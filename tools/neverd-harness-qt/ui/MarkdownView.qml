@@ -18,8 +18,8 @@ TextEdit {
     persistentSelection: true
     wrapMode: TextEdit.Wrap
     color: markdown ? Theme.prose : Theme.text
-    selectedTextColor: Theme.selectionText
-    selectionColor: Theme.selection
+    selectedTextColor: Theme.passageSelectionText
+    selectionColor: Theme.passageSelection
     readonly property real codePointSize: Theme.codePointSize
     font.pointSize: markdown ? Theme.bodyPointSize : codePointSize
     font.hintingPreference: Font.PreferNoHinting
@@ -33,6 +33,7 @@ TextEdit {
         panelData = renderer.codePanels()
         quoteBars.model = renderer.quoteBars()
         inlineBackgrounds.model = renderer.inlineCodeRects()
+        headers.model = renderer.tableHeaders()
         rules.model = renderer.tableRules()
     }
     function refresh(growing = false) {
@@ -50,7 +51,10 @@ TextEdit {
             select(backwards ? end : start, backwards ? start : end)
         }
     }
+    function attachSelection() { referenceRequested(selectedText.replace(/\u2029/g, "\n")) }
+    function askAboutSelection() { sideQuestionRequested(selectedText.replace(/\u2029/g, "\n")) }
     function copyMessage() { renderer.copySource() }
+    function copyParts() { return renderer.copyParts() }
     // The workspace batches deltas already. Show the first chunk now
     // instead of putting another timer between it and the document.
     onSourceChanged: refresh(streaming)
@@ -74,6 +78,23 @@ TextEdit {
             height: Math.max(0, modelData.height - 2)
             radius: 1
             color: Theme.highContrast ? Theme.text : Theme.tint(Theme.secondary, 0.65)
+        }
+    }
+    Repeater {
+        id: headers
+        delegate: Rectangle {
+            required property rect modelData
+            x: Math.round(modelData.x)
+            y: Math.round(modelData.y)
+            width: Math.round(modelData.width)
+            // Meet the first divider without doubling its contrast line.
+            height: Math.round(modelData.height) + border.width
+            topLeftRadius: Theme.toolRadius
+            topRightRadius: Theme.toolRadius
+            color: Theme.replyHeader
+            border.width: Theme.highContrast ? 1 : 0
+            border.color: Theme.tableRule
+            z: -1
         }
     }
     Repeater {
@@ -120,6 +141,14 @@ TextEdit {
                 color: Theme.code
                 border.width: 1
                 border.color: Theme.softLine
+            }
+            Rectangle {
+                x: 1; y: 1
+                width: Math.max(0, parent.width - 2)
+                height: panel.modelData.headerHeight - 1
+                topLeftRadius: Theme.radius - 1
+                topRightRadius: Theme.radius - 1
+                color: Theme.replyHeader
             }
             // Software Shapes can escape an empty ancestor clip as a
             // code header scrolls out of view. Isolate just its two small
@@ -195,7 +224,7 @@ TextEdit {
         ThemedMenuItem { text: qsTr("Copy code block"); enabled: renderer.hasCodeAt(messageMenu.codePosition); onTriggered: renderer.copyCodeAt(messageMenu.codePosition) }
         ThemedMenuItem { text: qsTr("Copy original text"); onTriggered: view.copyMessage() }
         ThemedSeparator { visible: view.canReference || view.canAskSide }
-        ThemedMenuItem { visible: view.canReference; text: qsTr("Attach as reference"); enabled: view.selectedText.length > 0; onTriggered: view.referenceRequested(view.selectedText.replace(/\u2029/g, "\n")) }
-        ThemedMenuItem { visible: view.canAskSide; text: qsTr("Follow up in side chat"); enabled: view.selectedText.length > 0; onTriggered: view.sideQuestionRequested(view.selectedText.replace(/\u2029/g, "\n")) }
+        ThemedMenuItem { visible: view.canReference; text: qsTr("Attach as reference"); enabled: view.selectedText.length > 0; onTriggered: view.attachSelection() }
+        ThemedMenuItem { visible: view.canAskSide; text: qsTr("Follow up in side chat"); enabled: view.selectedText.length > 0; onTriggered: view.askAboutSelection() }
     }
 }

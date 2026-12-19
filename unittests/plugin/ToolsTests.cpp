@@ -260,6 +260,7 @@ void deduplication() {
   auto T = F.tool("once", A);
   auto Set = F.resolve();
   const auto Id = F.call(Set, T, "key");
+  check(!F.Tools.forgetCompleted(Id), "forgot running operation");
   check(F.call(Set, T, "key", {{"count", 3}}) == Id && Runs == 1,
         "running call executed twice");
   check(!F.Tools.call(Set, T, "key", {{"count", 4}}, "", F.Error) &&
@@ -274,6 +275,9 @@ void deduplication() {
   check(Again != Id && Runs == 2, "new explicit request over-deduplicated");
   Pending->succeed(4);
   check(!F.Tools.operation("op-unknown"), "missing outcome invented");
+  check(F.Tools.forgetCompleted(Id) && !F.Tools.operation(Id) &&
+            !F.Tools.forgetCompleted(Id) && F.Tools.operation(Again),
+        "terminal release did not isolate the selected receipt");
 }
 void retirement() {
   Fixture F;

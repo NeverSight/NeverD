@@ -71,28 +71,25 @@ LinuxFiles::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
   case ServiceKind::Getcwd:
     return getWorkingDirectory(A0, A1, Result);
   case ServiceKind::Mkdir:
-    return makeDirectory(A0, A1, Result);
+    return makeDirectory(AtCurrentDirectory, A0, A1, Result);
   case ServiceKind::MkdirAt:
-    return makeDirectory(A1, A2, Result);
+    return makeDirectory(A0, A1, A2, Result);
   case ServiceKind::Access:
-    return access(A0, A1, Result);
+    return access(AtCurrentDirectory, A0, A1, Result);
   case ServiceKind::FaccessAt:
-    return access(A1, A2, Result);
+    return access(A0, A1, A2, Result);
   case ServiceKind::Open:
     return open(A0, A1, A2, Result);
   case ServiceKind::OpenAt:
     return open(A1, A2, A3, Result, A0);
   case ServiceKind::Unlink:
-    return unlinkPath(A0, 0, Result);
+    return unlinkPath(AtCurrentDirectory, A0, 0, Result);
   case ServiceKind::UnlinkAt:
-    // This bounded path contract admits absolute paths only. Linux ignores
-    // dirfd for those paths; relative walks remain unsupported in unlinkPath.
-    return unlinkPath(A1, A2, Result);
+    return unlinkPath(A0, A1, A2, Result);
   case ServiceKind::Rename:
-    return renameFile(A0, A1, Result);
+    return renameFile(AtCurrentDirectory, A0, AtCurrentDirectory, A1, Result);
   case ServiceKind::RenameAt:
-    // The admitted paths are absolute, so both dirfd values are ignored.
-    return renameFile(A1, A3, Result);
+    return renameFile(A0, A1, A2, A3, Result);
   case ServiceKind::Close:
     return close(A0, Result);
   case ServiceKind::Dup:
@@ -105,6 +102,8 @@ LinuxFiles::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
     return directoryEntries(A0, A1, A2, Result);
   case ServiceKind::Ioctl:
     return tracedIoctl(Event, Result);
+  case ServiceKind::PRead:
+    return readAt(A0, A1, A2, A3, Result);
   case ServiceKind::Readlink:
     return readLink(AtCurrentDirectory, A0, A1, A2, Result);
   case ServiceKind::ReadlinkAt:

@@ -467,7 +467,8 @@ TEST(FastDecompile, ShortIntegerWalkKeepsEveryInstructionOccurrence) {
 TEST(FastDecompile, SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte) {
   // MOV eax,imm32. The immediate's high byte is beyond the index key.
   // One cold value should leave room for every recurring form.
-  constexpr size_t Ways = fast::limits::kX64TemplateWays;
+  // Fill both the primary and the alternate bucket for this key.
+  constexpr size_t Ways = 2 * fast::limits::kX64TemplateWays;
   std::vector<uint8_t> Code;
   std::vector<va_t> Entries;
   for (size_t I = 0; I <= Ways; ++I) {
@@ -654,6 +655,55 @@ TEST(FastDecompile, SharedMemoryLiftsBindTheLocalPCAndKeepFixedAddresses) {
   };
   // A real NOP may be followed by different bytes at either occurrence.
   Compare(Arch::X64, false, {0x90, 0x90, 0xc3, 0xcc, 0xcc, 0xcc});
+  // These stores have identical first eight bytes. The tail contains
+  // part or all of the literal and must match as well.
+  Compare(Arch::X64, false,
+          {0x48, 0xc7, 0x44, 0x24, 8, 7, 0, 0, 0, 0x48, 0xc7, 0x44, 0x24, 8, 7,
+           0, 0, 0, 0xc3});
+  Compare(Arch::X64, false,
+          {0x48, 0xc7, 0x84, 0x24, 0, 1, 0, 0, 7, 0, 0, 0,   0x48,
+           0xc7, 0x84, 0x24, 0,    1, 0, 0, 7, 0, 0, 0, 0xc3});
+  Compare(Arch::X64, false,
+          {0x48, 0xc7, 0x44, 0x24, 8, 7, 0, 0, 0, 0x48, 0xc7, 0x44, 0x24, 8, 7,
+           0, 0, 1, 0xc3},
+          false);
+  // A long scalar load can still bind its own signed displacement.
+  Compare(Arch::X64, false,
+          {0xf3, 0x0f, 0x10, 0x84, 0x24, 4, 1, 0, 0, 0xf3, 0x0f, 0x10, 0x84,
+           0x24, 0xfc, 0xfe, 0xff, 0xff, 0xc3});
+  // A long store relative to RIP has a different destination at each
+  // site. Bind the next PC and the signed displacement independently,
+  // checking the entire literal that follows the displacement.
+  Compare(Arch::X64, false, {0x48, 0xc7, 5, 4, 1, 0, 0, 7, 0, 0, 0,   0x48,
+                             0xc7, 5,    4, 1, 0, 0, 7, 0, 0, 0, 0xc3});
+  Compare(Arch::X64, false,
+          {0x48, 0xc7, 5,    4,    1,    0,    0, 7, 0, 0, 0,   0x48,
+           0xc7, 5,    0xfc, 0xfe, 0xff, 0xff, 7, 0, 0, 0, 0xc3});
+  Compare(Arch::X64, false,
+          {0x48, 0xc7, 5,    4,    1,    0,    0, 7, 0, 0, 0,   0x48,
+           0xc7, 5,    0xfc, 0xfe, 0xff, 0xff, 7, 0, 0, 1, 0xc3},
+          false);
+  // Byte and sign-extended immediates must not enter the bound offset.
+  Compare(Arch::X64, false,
+          {0xc6, 0x44, 0x24, 8, 0xff, 0xc6, 0x44, 0x24, 0xf0, 0xff, 0xc3});
+  Compare(Arch::X64, false,
+          {0x83, 0x79, 8, 0xff, 0x83, 0x79, 0xf0, 0xff, 0xc3});
+  Compare(Arch::X64, false, {0x80, 0x79, 8, 0, 0x80, 0x79, 0xf0, 1, 0xc3},
+          false);
+  // A zero displacement has no address addition. Its exact encoding
+  // collides with the packed key for the first instruction.
+  Compare(Arch::X64, false, {0x83, 0x79, 8, 0, 0x83, 0x79, 0, 0, 0xc3});
+  // A displacement classified as an address needs its own lift.
+  Compare(
+      Arch::X64, true,
+      {0x83, 0xb9, 8, 0, 0, 0, 0xff, 0x83, 0xb9, 0, 0x10, 0x40, 0, 0xff, 0xc3},
+      false);
+  Compare(Arch::X64, false,
+          {0x81, 0x79, 4, 5, 0, 0, 0, 0x81, 0x79, 0xf8, 5, 0, 0, 0, 0xc3});
+  Compare(Arch::X64, false,
+          {0xf2, 0x0f, 0x2a, 0xc0, 0xf2, 0x0f, 0x2a, 0xc0, 0xc3});
+  Compare(Arch::X64, false, {0x0f, 0x2f, 0xc1, 0x0f, 0x2f, 0xc1, 0xc3});
+  Compare(Arch::X64, false, {0xf3, 0xa4, 0xf3, 0xa4, 0xc3});
   // A short segment tail has no readable bytes beyond the return.
   Compare(Arch::X64, false, {0x59, 0x59, 0xc3});
   Compare(Arch::X64, false, {0xff, 0xd0, 0xff, 0xd0, 0xc3});
@@ -700,6 +750,29 @@ TEST(FastDecompile, ShortLookupDoesNotCompleteATruncatedOperandWithZeroes) {
   const auto Key = fast::X64Templates::word(Tail, std::size(Tail));
   EXPECT_EQ(Key, Slot.Bytes);
   EXPECT_FALSE(Slot.matches(Key, Tail, std::size(Tail), Delta));
+
+  // An exact long store differs only in the final byte. The key may
+  // match even when the entire trailing literal lies outside the range.
+  constexpr uint8_t Store[] = {0x48, 0xc7, 0x84, 0x24, 0, 1, 0, 0, 7, 0, 0, 0};
+  Slot.Size = sizeof(Store);
+  Slot.Bytes = fast::X64Templates::word(Store, sizeof(Store));
+  Slot.Tail = 7;
+  EXPECT_FALSE(Slot.matches(Slot.Bytes, Store, sizeof(Slot.Bytes), Delta));
+  EXPECT_FALSE(Slot.matches(Slot.Bytes, Store, sizeof(Store) - 1, Delta));
+  EXPECT_TRUE(Slot.matches(Slot.Bytes, Store, sizeof(Store), Delta));
+  Slot.Tail |= 1u << 24;
+  EXPECT_FALSE(Slot.matches(Slot.Bytes, Store, sizeof(Store), Delta));
+
+  // With a variable disp32 the entire immediate still has to match.
+  Slot.Field = {4, 0, false, 4};
+  Slot.Mask = UINT64_MAX;
+  const uint64_t Word = Slot.Bytes;
+  Slot.Bytes = 0x000000072484c748ULL;
+  EXPECT_FALSE(Slot.matches(Word, Store, sizeof(Store) - 1, Delta));
+  EXPECT_TRUE(Slot.matches(Word, Store, sizeof(Store), Delta));
+  EXPECT_EQ(Delta, 256);
+  Slot.Bytes |= uint64_t{1} << 56;
+  EXPECT_FALSE(Slot.matches(Word, Store, sizeof(Store), Delta));
 }
 
 TEST(FastDecompile, RemembersNearAndDistantInstructionStartsOnlyForThisWalk) {
@@ -3230,6 +3303,49 @@ TEST(FastDecompile, DeepByteSlicesKeepTheUnexaminedOperand) {
   EXPECT_EQ(Values.bytes(Slice, 0, 1), Slice);
 }
 
+TEST(FastDecompile, FindsIncomingCellsBeforeAndAfterIndexGrowth) {
+  fast::ValueGraph Values;
+  const auto First = Values.entryOnFirstCellRead(5, 2, 8);
+  const auto Other = Values.entryOnFirstCellRead(5, 3, 8);
+  EXPECT_NE(First, Other);
+  EXPECT_EQ(Values.entry(5, 2, 8), First);
+  EXPECT_EQ(Values.entry(5, 3, 8), Other);
+  EXPECT_NE(Values.entry(5, 2, 4), First);
+
+  Values.clear();
+  const auto Known = Values.entry(6, 1, 4);
+  EXPECT_EQ(Values.entryOnFirstCellRead(6, 1, 4), Known);
+
+  Values.clear();
+  const auto Saved = Values.entryOnFirstCellRead(3, 8, 8);
+  for (size_t I = 0; I < fast::limits::kInitialValueIndexSlots; ++I)
+    Values.constant(I, 8);
+  EXPECT_EQ(Values.entry(3, 8, 8), Saved);
+  EXPECT_NE(Values.entry(4, 8, 8), Saved);
+}
+
+TEST(FastDecompile, KeepsValueNumbersAfterReleasingTheLookupTable) {
+  fast::ValueGraph Values;
+  const auto First = Values.entryOnFirstCellRead(3, 8, 8);
+  const auto Word = Values.constant(42, 8);
+  for (size_t I = 0; I < fast::limits::kInitialValueIndexSlots; ++I)
+    Values.constant(I, 8);
+  const size_t Count = Values.size();
+
+  Values.releaseValueIndex();
+  Values.releaseValueIndex();
+  EXPECT_EQ(Values.constantBits(Word), 42u);
+  EXPECT_EQ(Values.entry(3, 8, 8), First);
+  EXPECT_EQ(Values.constant(42, 8), Word);
+  EXPECT_EQ(Values.size(), Count);
+  EXPECT_NE(Values.entry(3, 9, 8), First);
+
+  Values.releaseValueIndex();
+  Values.clear();
+  EXPECT_EQ(Values.entryOnFirstCellRead(3, 8, 8), First);
+  EXPECT_EQ(Values.entry(3, 8, 8), First);
+}
+
 TEST(FastDecompile, KeepsValueIdentitiesAcrossIndexGrowth) {
   fast::ValueGraph Values;
   constexpr uint64_t Base = 0x18000000;
@@ -3348,6 +3464,60 @@ TEST(FastDecompile, ResolvesJumpTargetsWhenNumberingBlocks) {
   EXPECT_EQ(Graph.Entry, 0u);
   EXPECT_EQ(Graph.Blocks.front().Taken, fast::NoBlock);
   EXPECT_TRUE(Graph.Preds.empty());
+}
+
+// A call replaces earlier definitions, including a value read back as
+// a call result. Only later writes to clobbered cells restore ownership.
+TEST(FastDecompile, CountsOnlySurvivingWritesAfterACall) {
+  const auto Image = win64Caller({0xc3}, 1, "nd_fixture_334", "nd_fixture_335");
+  const auto Registers = fast::registerModel(Image);
+  fast::ValueGraph Values;
+  fast::FunctionBody Body;
+  fast::BlockEvaluator Evaluator(Registers, Values);
+  const uint32_t Result = Registers.IntegerResult;
+  const uint32_t Argument = Registers.IntegerArguments.front();
+  ASSERT_LT(Result, 64u);
+  ASSERT_LT(Argument, 64u);
+  std::string Why;
+  fast::ExploredFunction Function;
+  Function.Entry = Image.Entry;
+  const auto AppendBlockInstruction = [&](LowOp Op, bool Call) {
+    auto &Insn = Function.Instructions.emplace_back();
+    Insn.Address = Function.Entry + Function.Instructions.size() - 1;
+    Insn.Size = 1;
+    Insn.Calls = Call;
+    Insn.Count = 1;
+    Function.Ops.append(Insn, {Op});
+  };
+  LowOp Copy;
+  Copy.Opcode = NdOp::COPY;
+  Copy.Output = NdVar::reg(Registers.cellOffset(Result), 8);
+  Copy.addInput(NdVar::cst(9, 8));
+  AppendBlockInstruction(Copy, false);
+  LowOp Call;
+  Call.Opcode = NdOp::CALL;
+  Call.addInput(NdVar::cst(Function.Entry + 32, 8));
+  AppendBlockInstruction(Call, true);
+  Copy.Inputs[0] = Copy.Output;
+  Copy.Output = NdVar::reg(Registers.cellOffset(Argument), 8);
+  AppendBlockInstruction(Copy, false);
+  LowOp Ret;
+  Ret.Opcode = NdOp::RETURN;
+  AppendBlockInstruction(Ret, false);
+  Function.Instructions.back().Leaves = fast::Transfer::Return;
+  fast::FunctionGraph Graph;
+  Graph.build(Function, {});
+  ASSERT_TRUE(Evaluator.evaluate(Function, Graph, nullptr, Body, Why)) << Why;
+  ASSERT_EQ(Body.Blocks.size(), 1u);
+  const auto &Block = Body.Blocks.front();
+  uint64_t Expected = 0;
+  for (uint32_t I = 0; I < 64 && I < Registers.CellCount; ++I)
+    if (!Registers.CallPreserved[I] && I != Argument)
+      Expected |= uint64_t(1) << I;
+  EXPECT_EQ(Block.Lost, Expected);
+  EXPECT_NE(Block.Lost & (uint64_t(1) << Result), 0u);
+  EXPECT_EQ(Block.ResultOf[0], Block.LastCall);
+  EXPECT_EQ(Block.ArgumentsSet & 1u, 1u);
 }
 
 // The same worker continues after refusing a block. Writes in every word
@@ -6040,6 +6210,103 @@ TEST(FastDecompile, BoundsAnIndexWidenedWithItsSignOnlyBelowTheSign) {
     EXPECT_NE(Words.find(Cases), std::string::npos) << Cases << "\n" << Words;
 }
 
+// The first visit to a dispatch takes a constant index, and the loop that
+// reads later values reaches it as the branch `ja next` falls through, which
+// bounds the index on that edge. The cases go back to the loop, so the edge
+// closes it once their code is read: the guard still bounds the index there,
+// and the table stays the same from one reading to the next.
+//   xor r9d, r9d; mov eax, 1; mov ecx, eax; cmp eax, 3; jbe dispatch;
+//   jmp next
+//   next:     mov eax, [r8 + 4]; add r8, 4; mov ecx, eax; cmp eax, 3;
+//             ja next
+//   dispatch: lea rax, [table]; mov rdx, rax; movsxd rax, [rax + rcx*4];
+//             add rax, rdx; jmp rax
+//   cases 0 to 2: add r9d, 1 / 2 / 4; jmp next     case 3: mov eax, r9d; ret
+TEST(FastDecompile, AGuardOnTheEdgeThatClosesALoopBoundsItsIndex) {
+  constexpr uint8_t Body[] = {
+      0x45, 0x31, 0xc9, 0xb8, 0x01, 0x00, 0x00, 0x00, 0x89, 0xc1, 0x83,
+      0xf8, 0x03, 0x76, 0x11, 0xeb, 0x00, 0x41, 0x8b, 0x40, 0x04, 0x49,
+      0x83, 0xc0, 0x04, 0x89, 0xc1, 0x83, 0xf8, 0x03, 0x77, 0xf1, 0x48,
+      0x8d, 0x05, 0xd9, 0x0f, 0x00, 0x00, 0x48, 0x89, 0xc2, 0x48, 0x63,
+      0x04, 0x88, 0x48, 0x01, 0xd0, 0xff, 0xe0, 0x41, 0x83, 0xc1, 0x01,
+      0xeb, 0xd8, 0x41, 0x83, 0xc1, 0x02, 0xeb, 0xd2, 0x41, 0x83, 0xc1,
+      0x04, 0x90, 0xeb, 0xcb, 0x44, 0x89, 0xc8, 0xc3};
+  // Each case as its offset from the table.
+  constexpr uint8_t Table[] = {0x33, 0xf0, 0xff, 0xff, 0x39, 0xf0, 0xff, 0xff,
+                               0x3f, 0xf0, 0xff, 0xff, 0x46, 0xf0, 0xff, 0xff};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x140000000;
+  Image.Entry = Image.Base + 0x1000;
+  fasttest::mapBytes(Image, ".text", Image.Base + 0x1000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Body), std::end(Body));
+  fasttest::mapBytes(Image, ".rdata", Image.Base + 0x2000,
+                     SegmentFlags::Readable, std::begin(Table),
+                     std::end(Table));
+  const std::string Text =
+      fasttest::decompile(Image, {{Image.Base + 0x1000, "counts"}});
+  EXPECT_EQ(Text.find("is left out"), std::string::npos) << Text;
+  const std::string Counts = functionText(Text, "counts");
+  ASSERT_FALSE(Counts.empty()) << Text;
+  for (const char *Case : {"case 0:", "case 1:", "case 2:", "case 3:"})
+    EXPECT_NE(Counts.find(Case), std::string::npos) << Case << "\n" << Counts;
+}
+
+// A dispatch keeps its table's address in a volatile register across the
+// loop that reads it. One case keeps a copy in another register and runs a
+// loop of two entries whose call loses the first; it puts the address back
+// from the copy. Another case loads the address again. The first register is
+// given up only where the inner loop starts, and the copy keeps the address
+// through that loop, so the dispatch reads its table on every pass.
+//   push rbx; lea r8, [table]
+//   head:  cmp rcx, rdx; jae done; movzx eax, byte [rcx]; inc rcx;
+//          cmp eax, 1; ja head; movsxd rax, [r8 + rax*4]; add rax, r8;
+//          jmp rax
+//   case 0: mov r14, r8; test r9d, r9d; jnz again
+//   call:   call helper
+//   again:  dec r9d; jnz call; mov r8, r14; jmp head
+//   case 1: xor r8d, r8d; call helper; lea r10, [table]; mov r8, r10;
+//           jmp head
+//   done:   mov eax, r9d; pop rbx; ret
+//   helper: xor r8d, r8d; ret
+TEST(FastDecompile, AJumpBaseALoopLosesIsGivenUpAtThatLoopAlone) {
+  std::vector<uint8_t> Body = {
+      0x53, 0x4c, 0x8d, 0x05, 0xf8, 0x0f, 0x00, 0x00, 0x48, 0x39, 0xd1, 0x73,
+      0x3f, 0x0f, 0xb6, 0x01, 0x48, 0xff, 0xc1, 0x83, 0xf8, 0x01, 0x77, 0xf0,
+      0x49, 0x63, 0x04, 0x80, 0x4c, 0x01, 0xc0, 0xff, 0xe0, 0x4d, 0x89, 0xc6,
+      0x45, 0x85, 0xc9, 0x75, 0x05, 0xe8, 0x32, 0x00, 0x00, 0x00, 0x41, 0xff,
+      0xc9, 0x75, 0xf6, 0x4d, 0x89, 0xf0, 0xeb, 0xd0, 0x45, 0x31, 0xc0, 0xe8,
+      0x20, 0x00, 0x00, 0x00, 0x4c, 0x8d, 0x15, 0xb9, 0x0f, 0x00, 0x00, 0x4d,
+      0x89, 0xd0, 0xeb, 0xbc, 0x44, 0x89, 0xc8, 0x5b, 0xc3};
+  Body.resize(0x60, 0xcc);
+  Body.insert(Body.end(), {0x45, 0x31, 0xc0, 0xc3});
+  // Each case as its offset from the table.
+  constexpr uint8_t Table[] = {0x21, 0xf0, 0xff, 0xff, 0x38, 0xf0, 0xff, 0xff};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x140000000;
+  Image.Entry = Image.Base + 0x1000;
+  fasttest::mapBytes(Image, ".text", Image.Base + 0x1000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Body.data(), Body.data() + Body.size());
+  fasttest::mapBytes(Image, ".rdata", Image.Base + 0x2000,
+                     SegmentFlags::Readable, std::begin(Table),
+                     std::end(Table));
+  const std::string Text = fasttest::decompile(
+      Image, {{Image.Base + 0x1000, "reads"}, {Image.Base + 0x1060, "helper"}});
+  EXPECT_EQ(Text.find("is left out"), std::string::npos) << Text;
+  const std::string Reads = functionText(Text, "reads");
+  ASSERT_FALSE(Reads.empty()) << Text;
+  EXPECT_EQ(Reads.find("runtime target"), std::string::npos) << Reads;
+  for (const char *Case : {"case 0:", "case 1:"})
+    EXPECT_NE(Reads.find(Case), std::string::npos) << Case << "\n" << Reads;
+}
+
 // Win64 gives each of the first four argument positions one register, an
 // integer one or a floating one. int_double(int, double) reads RCX and
 // XMM1 and takes no XMM0; double_int(double, int) reads XMM0 and RDX and
@@ -6080,6 +6347,63 @@ TEST(FastDecompile, AWin64PositionTakesAnIntegerOrAFloatingArgument) {
     EXPECT_NE(Text.find(Heading), std::string::npos) << Heading << Text;
   const std::string Calls = functionText(Text, "calls_it");
   EXPECT_NE(Calls.find("int_double(5, 0);"), std::string::npos) << Calls;
+}
+
+TEST(FastDecompile, KeepsLaterWin64PositionsAcrossForwardingRounds) {
+  // The first jump supplies RCX + 1. The next function already reads
+  // RCX, but learns of XMM1 only through two more jumps.
+  // Repeat with a named stub that must follow the same definition.
+  constexpr uint8_t Code[] = {0x48, 0x8d, 0x49, 1,    0xeb, 2,    0xcc, 0xcc,
+                              0x48, 0x89, 0x09, 0xeb, 3,    0xcc, 0xcc, 0xcc,
+                              0xeb, 6,    0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+                              0xf2, 0x0f, 0x2c, 0xc1, 0x01, 0xc8, 0xc3, 0xcc,
+                              0xff, 0x25, 0xda, 0x1f, 0,    0};
+  const auto Image =
+      win64Caller(Code, /*Console=*/3, "nd_fixture_350", "nd_fixture_352");
+  std::vector<std::pair<va_t, std::string>> Functions = {
+      {0x401000, "nd_fixture_351"},
+      {0x401008, "nd_fixture_352"},
+      {0x401010, "nd_fixture_353"},
+      {0x401018, "nd_fixture_354"}};
+  for (bool Stub : {false, true}) {
+    if (Stub)
+      Functions.emplace_back(0x401020, "nd_fixture_355");
+    const std::string Text = fasttest::decompile(Image, Functions);
+    EXPECT_NE(Text.find("nd_fixture_351(uint64_t rcx, uint64_t xmm1_0)\n"),
+              std::string::npos)
+        << Text;
+    EXPECT_NE(Text.find("nd_fixture_352(uint64_t rcx, uint64_t xmm1_0)\n"),
+              std::string::npos)
+        << Text;
+    EXPECT_NE(Text.find("nd_fixture_353(rcx, xmm1_0)"), std::string::npos)
+        << Text;
+    if (Stub)
+      EXPECT_NE(Text.find("nd_fixture_355(uint64_t rcx, uint64_t xmm1_0)\n"),
+                std::string::npos)
+          << Text;
+  }
+}
+
+TEST(FastDecompile, PropagatesOnlyCountedWin64PositionsAsImplied) {
+  // The store through R9 counts four positions. It does not read RDX.
+  // When the final conversion reveals XMM1, both earlier jumps must
+  // pass it in position 1, including the jump that supplies RCX from R8.
+  constexpr uint8_t Code[] = {0x4c, 0x89, 0xc1, 0xeb, 3,    0xcc, 0xcc, 0xcc,
+                              0x41, 0x89, 0x09, 0xeb, 3,    0xcc, 0xcc, 0xcc,
+                              0xeb, 6,    0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+                              0xf2, 0x0f, 0x2c, 0xc1, 0x01, 0xc8, 0xc3};
+  const auto Image =
+      win64Caller(Code, /*Console=*/3, "nd_fixture_350", "nd_fixture_356");
+  const std::string Text =
+      fasttest::decompile(Image, {{0x401000, "nd_fixture_357"},
+                                  {0x401008, "nd_fixture_358"},
+                                  {0x401010, "nd_fixture_359"},
+                                  {0x401018, "nd_fixture_360"}});
+  for (const char *Heading : {"nd_fixture_357(uint64_t rcx, uint64_t r8, "
+                              "uint64_t r9, uint64_t xmm1_0)\n",
+                              "nd_fixture_358(uint64_t rcx, uint64_t r8, "
+                              "uint64_t r9, uint64_t xmm1_0)\n"})
+    EXPECT_NE(Text.find(Heading), std::string::npos) << Text;
 }
 
 // What the Windows headers declare a routine takes outranks what its body

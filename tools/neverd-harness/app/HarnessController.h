@@ -35,6 +35,7 @@
 namespace neverd::harness {
 struct WorkbenchConversation;
 class ModelMetadataLookup;
+class GatewayProbe;
 enum class ShutdownStatus { Ready, Pending, Failed };
 
 class HarnessController final : public QObject {
@@ -70,6 +71,8 @@ public:
   bool memoryWorking() const { return Learner.running(); }
   QVariantList projectMemory() const { return ProjectMemory; }
   bool lightTheme() const { return LightTheme; }
+  QString toolAccess() const;
+  bool updateToolAccess(const QString &mode);
   bool autoAddAnalysisObjects() const { return AutoAddAnalysisObjects; }
   QVariantList analysisObjectApprovals() const;
   bool busy() const { return PendingImports != 0; }
@@ -141,6 +144,7 @@ public:
   void closePreview();
   void showProjectFolder();
   bool updateSettings(bool sharing, bool lightTheme, const QString &guiPath);
+  QVariantMap manageTools(const QStringList &args);
   bool updateWorkspaceSettings(bool sharing, bool lightTheme,
                                const QString &guiPath, bool autoAddObjects);
   void enableInteractiveObjectApprovals() { InteractiveObjectApprovals = true; }
@@ -179,6 +183,8 @@ public:
   void setEagerHeadlessTools(bool enabled) { EagerTools = enabled; }
   void setHeadlessReviewAllGaps(bool enabled) { ReviewAllGaps = enabled; }
   void discardQueuedInput(const QString &id);
+  bool updateQueuedInput(const QString &id, const QString &action,
+                         const QString &text, bool side);
   bool resumeInputQueue();
   QVariantList execution(const QString &runId);
   bool openEvidence(const QString &id, qint64 offset = 0);
@@ -188,12 +194,17 @@ public:
                              bool side = false);
   void attachSelection(const QString &text, const QString &title,
                        bool side = false);
+  void attachPassage(const QString &text, const QString &title, bool side,
+                     const QString &messageId, int start);
   void attachEvidence(const QString &id, bool side = false);
   void attachPreview(bool side = false);
   void removeContext(int index, bool side = false);
   void createSideChatFromSelection(const QString &text);
   void cancelRun();
   bool createSideChat();
+  QVariantMap previewNextContext(bool side);
+  QVariantMap previewBranch(const QString &id, bool side);
+  bool branchFromMessage(const QString &id, bool side, const QString &revision);
   bool selectSideChat(const QString &id);
   bool sendSideRequest();
   bool submitSideRequest(const QString &mode);
@@ -214,6 +225,7 @@ signals:
   void memoryChanged();
   void credentialChanged();
   void modelSettingsSaved();
+  void gatewayTested(int requestId, const QJsonObject &result);
   void modelContextResolved(int requestId, int tokens, const QString &error,
                             const QJsonObject &capabilities = {});
   void modelListResolved(int requestId, const QJsonArray &models,
@@ -261,7 +273,7 @@ private:
   bool activateSession(const Project &project, SessionIndex index);
   enum class SessionAction { Archive, Restore, Delete };
   bool changeSession(const SessionKey &session, SessionAction action);
-  bool sessionBusy(const SessionKey &session) const;
+  bool sessionBusy(const SessionKey &session, bool includePaused = false) const;
   void showSession(const Project &project);
   void releaseSession(const SessionKey &session);
   void releaseSessions(const QString &projectId);
@@ -326,12 +338,16 @@ private:
                      QString &error);
   bool saveSideIndex(const Project &project, QString &error);
   void connectSideChat(SideChat *chat, const SessionKey &session);
+  QVariantMap branchHistory(const QString &id, bool side,
+                            QJsonArray &kept) const;
+  bool createBranch(const Project &project, const QJsonObject &conversation,
+                    const QJsonObject &context);
   bool beginRequest(const SessionKey &session, const QString &prompt,
                     const QString &objectId, bool goalRound,
                     const QJsonObject &input = {});
   bool commitConversation(const SessionKey &session, const QJsonObject &value);
   bool dispatchQueuedInput(const SessionKey &session);
-  void setQueuePaused(const SessionKey &session, bool paused);
+  bool setQueuePaused(const SessionKey &session, bool paused);
   bool appendContext(const QJsonObject &reference, bool side);
   bool runGoalRound(const SessionKey &session);
   void goalRunChanged(const SessionKey &session, const QString &goalId);
@@ -359,6 +375,7 @@ private:
   QString MemoryStatus;
   QVariantList ProjectMemory;
   bool LightTheme = false;
+  ToolAccess Access = ToolAccess::Full;
   bool AutoAddAnalysisObjects = false;
   bool InteractiveObjectApprovals = false;
   bool AutomaticTitles = false;
@@ -379,6 +396,8 @@ private:
   QString CachedCredentialId, CachedKey, CredentialError;
   QString McpPath, ConnectionStatus;
   QPointer<ModelClient> TestClient;
+  QPointer<GatewayProbe> Probe;
+  int ProbeId = 0;
   QPointer<ModelMetadataLookup> ContextLookup, ListLookup;
   int ContextRequestId = 0;
   QDeadlineTimer StartupContextExpiry;

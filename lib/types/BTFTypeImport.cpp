@@ -236,6 +236,36 @@ protected:
     }
   }
 
+  // Follow only the by-value size chain. Pointers break recursion; record
+  // sizes are explicit, including for later definitions and empty structs.
+  bool fits(uint32_t ID, uint64_t Available, unsigned PointerBytes) const {
+    for (unsigned I = 0; I < limits::types::kBTFMaxDepth; ++I) {
+      const Entry &T = Types[ID];
+      switch (T.Kind) {
+      case BTF_KIND_TYPEDEF:
+      case BTF_KIND_TYPE_TAG:
+      case BTF_KIND_CONST:
+      case BTF_KIND_VOLATILE:
+      case BTF_KIND_RESTRICT:
+        ID = T.Value;
+        break;
+      case BTF_KIND_ARRAY:
+        if (!T.word(8))
+          return true;
+        Available /= T.word(8);
+        ID = T.word(0);
+        break;
+      case BTF_KIND_PTR:
+        return PointerBytes <= Available;
+      default:
+        return (T.record() || T.enumeration() || T.Kind == BTF_KIND_INT ||
+                T.Kind == BTF_KIND_FLOAT) &&
+               T.Value <= Available;
+      }
+    }
+    return false;
+  }
+
   uint8_t scalarBytes(uint32_t ID, unsigned PointerBytes,
                       bool Parameter = false) const {
     uint32_t Wrapper = 0;
@@ -281,7 +311,8 @@ public:
   explicit TableIndex(const Table &Input) : Input(Input) {}
 
   llvm::Error
-  indexFunctions(llvm::DenseMap<llvm::StringRef, const Entry *> &Functions) {
+  indexCalls(llvm::DenseMap<llvm::StringRef, const Entry *> &Functions,
+             llvm::DenseMap<llvm::StringRef, const Entry *> &Records) {
     if (!index())
       return llvm::createStringError("invalid or oversized BTF type stream");
     for (uint32_t I = 1; I < Types.size(); ++I) {
@@ -289,8 +320,11 @@ public:
       if (!valid(T))
         return llvm::createStringError("invalid BTF type %u (kind %u)", I,
                                        unsigned(T.Kind));
-      if (T.Kind == BTF_KIND_FUNC && !T.Name.empty()) {
-        auto [It, Added] = Functions.try_emplace(T.Name, &T);
+      if (!T.Name.empty() &&
+          (T.Kind == BTF_KIND_FUNC || T.Kind == BTF_KIND_STRUCT ||
+           T.Kind == BTF_KIND_UNION)) {
+        auto &Map = T.Kind == BTF_KIND_FUNC ? Functions : Records;
+        auto [It, Added] = Map.try_emplace(T.Name, &T);
         if (!Added)
           It->second = nullptr;
       }
@@ -303,7 +337,7 @@ public:
 
 class BTFIntegerCallIndex final : private TableIndex {
   unsigned PointerBytes;
-  llvm::DenseMap<llvm::StringRef, const Entry *> Functions;
+  llvm::DenseMap<llvm::StringRef, const Entry *> Functions, Records;
 
   // Older producers encode all definitions as FUNC_STATIC. The ELF
   // owner must also require a unique binding before using a signature.
@@ -331,6 +365,50 @@ class BTFIntegerCallIndex final : private TableIndex {
     return nullptr;
   }
 
+  // A single machine displacement can cross several embedded structs.
+  // Descend only through the one by-value field covering the entire load.
+  // A pointer ends this displacement; following it takes another LOAD.
+  const Entry *pointerMember(const Entry *Record, uint32_t Offset) const {
+    for (unsigned Depth = 0; Depth < limits::types::kBTFMaxDepth; ++Depth) {
+      if (!Record || Record->Kind != BTF_KIND_STRUCT ||
+          uint64_t(Offset) + PointerBytes > Record->Value)
+        return nullptr;
+      const uint64_t Start = uint64_t(Offset) * 8;
+      const Entry *Field = nullptr;
+      uint32_t Base = 0;
+      for (unsigned I = 0; I < Record->Count; ++I) {
+        const unsigned At = I * BTFMemberSize;
+        const uint32_t Raw = Record->word(At + 8);
+        const uint32_t Bits = Record->Flag ? Raw & 0xffffff : Raw;
+        if (Bits >= Start + PointerBytes * 8)
+          continue;
+        if (Record->Flag && (Raw >> 24)) {
+          if (Bits + (Raw >> 24) > Start)
+            return nullptr;
+          continue;
+        }
+        const uint32_t ID = Record->word(At + 4);
+        if (Bits < Start && fits(ID, (Start - Bits) / 8, PointerBytes))
+          continue;
+        if (Field || Bits > Start || Bits % 8)
+          return nullptr;
+        Field = unqualified(ID);
+        Base = Bits / 8;
+        if (!Field || (Field->Kind != BTF_KIND_PTR &&
+                       (Field->Kind != BTF_KIND_STRUCT ||
+                        Field->Value > Record->Value - Base)))
+          return nullptr;
+      }
+      if (!Field)
+        return nullptr;
+      Offset -= Base;
+      if (Field->Kind == BTF_KIND_PTR)
+        return Offset ? nullptr : Field;
+      Record = Field;
+    }
+    return nullptr;
+  }
+
   bool signature(const Entry &Proto, llvm::SmallVectorImpl<uint16_t> &Widths,
                  bool &Variadic) const {
     // A returned record could insert an implicit result pointer.
@@ -354,7 +432,7 @@ public:
   BTFIntegerCallIndex(const Table &Input, unsigned PointerBytes)
       : TableIndex(Input), PointerBytes(PointerBytes) {}
 
-  llvm::Error build() { return indexFunctions(Functions); }
+  llvm::Error build() { return indexCalls(Functions, Records); }
 
   void visit(BTFIntegerFunctionVisitor Visit) const {
     llvm::SmallVector<uint16_t, 8> Widths;
@@ -365,51 +443,97 @@ public:
         Visit(Name, Widths, Variadic);
   }
 
+  bool hasRecordReceiver(llvm::StringRef Function,
+                         unsigned RegisterCount) const {
+    const auto *Proto = prototype(Functions.lookup(Function));
+    if (!Proto || !Proto->Count || Proto->Count > RegisterCount)
+      return false;
+    const auto *First = unqualified(Proto->word(4));
+    if (!First || First->Kind != BTF_KIND_PTR)
+      return false;
+    const auto *Record = unqualified(First->Value);
+    llvm::SmallVector<uint16_t, 6> Widths;
+    bool Variadic;
+    return Record && Record->Kind == BTF_KIND_STRUCT &&
+           signature(*Proto, Widths, Variadic) && !Variadic;
+  }
+
+  bool hasFunction(llvm::StringRef Name) const {
+    return Functions.contains(Name);
+  }
+
+  enum class Source { Owner, Guard, Peer };
+
   std::optional<BTFIntegerCallback> callback(llvm::StringRef Caller,
                                              unsigned Parameter,
                                              llvm::ArrayRef<uint32_t> Offsets,
-                                             unsigned RegisterCount) const {
-    const Entry *P = prototype(Functions.lookup(Caller));
-    BTFIntegerCallback Out;
-    bool Variadic;
-    if (!P || P->Count > RegisterCount || Parameter >= P->Count ||
-        !signature(*P, Out.Widths, Variadic) || Variadic)
+                                             unsigned RegisterCount,
+                                             Source From) const {
+    const Entry *Owner = prototype(Functions.lookup(Caller));
+    // Only the prefix through the root selects its register. An aggregate
+    // after it cannot shift that register; an implicit result pointer can.
+    if (!Owner || Owner->Flag || Parameter >= Owner->Count ||
+        Parameter >= RegisterCount ||
+        (Owner->Value && !scalarBytes(Owner->Value, PointerBytes)) ||
+        !Owner->word((Owner->Count - 1) * BTFParamSize + 4))
       return std::nullopt;
-    const Entry *T = unqualified(P->word(Parameter * BTFParamSize + 4));
+    for (unsigned I = 0; I < Parameter; ++I)
+      if (!scalarBytes(Owner->word(I * BTFParamSize + 4), PointerBytes,
+                       /*Parameter=*/true))
+        return std::nullopt;
+    const Entry *T = unqualified(Owner->word(Parameter * BTFParamSize + 4));
     for (uint32_t Offset : Offsets) {
       if (!T || T->Kind != BTF_KIND_PTR)
         return std::nullopt;
-      const Entry *Record = unqualified(T->Value);
-      if (!Record || Record->Kind != BTF_KIND_STRUCT ||
-          uint64_t(Offset) + PointerBytes > Record->Value)
-        return std::nullopt;
-      // A union, bit field, interior byte or overlapping member supplies
-      // no unique pointer type. Resolve by type ID, never by tag spelling.
-      uint32_t Field = 0;
-      for (unsigned I = 0; I < Record->Count; ++I) {
-        const unsigned At = I * BTFMemberSize;
-        const uint32_t Raw = Record->word(At + 8);
-        const uint32_t Bits = Record->Flag ? Raw & 0xffffff : Raw;
-        if (Bits < uint64_t(Offset) * 8 ||
-            Bits >= (uint64_t(Offset) + PointerBytes) * 8)
-          continue;
-        if (Field || Bits != uint64_t(Offset) * 8 ||
-            (Record->Flag && (Raw >> 24)))
-          return std::nullopt;
-        Field = Record->word(At + 4);
-      }
-      T = unqualified(Field);
+      T = pointerMember(unqualified(T->Value), Offset);
     }
     if (!T || T->Kind != BTF_KIND_PTR)
       return std::nullopt;
-    P = unqualified(T->Value);
+    const Entry *P = unqualified(T->Value);
+    auto Out = callbackSignature(P, RegisterCount, !Offsets.empty());
+    if (!Out)
+      return std::nullopt;
+    // A guarded alternative must have the very same prototype as the
+    // member. Equal widths alone cannot identify a receiver type.
+    if (From == Source::Peer && (!P->Count || P->word(4) != Owner->word(4)))
+      return std::nullopt;
+    if (From == Source::Guard) {
+      if (P->Count != Owner->Count || P->Value != Owner->Value)
+        return std::nullopt;
+      for (unsigned I = 0; I < P->Count; ++I) {
+        const unsigned At = I * BTFParamSize + 4;
+        if (P->word(At) != Owner->word(At))
+          return std::nullopt;
+      }
+    }
+    return Out;
+  }
+
+  std::optional<BTFIntegerCallback>
+  recordCallback(llvm::StringRef Name, uint32_t Size, uint32_t Offset,
+                 unsigned RegisterCount) const {
+    const Entry *Record = Records.lookup(Name);
+    if (!Record || Record->Value != Size)
+      return std::nullopt;
+    const Entry *Field = pointerMember(Record, Offset);
+    if (!Field)
+      return std::nullopt;
+    return callbackSignature(unqualified(Field->Value), RegisterCount,
+                             /*Member=*/true);
+  }
+
+private:
+  std::optional<BTFIntegerCallback>
+  callbackSignature(const Entry *P, unsigned RegisterCount, bool Member) const {
+    BTFIntegerCallback Out;
+    bool Variadic;
     // A typed member can explicitly point to int (*)(void) or
     // void (*)(void). Unlike a named assembly placeholder, that prototype
     // belongs to the field. A trailing type-zero parameter is still an
     // ellipsis and must not authorize a nullary call.
-    if (!P || P->Kind != BTF_KIND_FUNC_PROTO ||
-        (!P->Count && Offsets.empty()) || P->Count > RegisterCount ||
-        !signature(*P, Out.Widths, Variadic) || Variadic)
+    if (!P || P->Kind != BTF_KIND_FUNC_PROTO || (!P->Count && !Member) ||
+        P->Count > RegisterCount || !signature(*P, Out.Widths, Variadic) ||
+        Variadic)
       return std::nullopt;
     Out.ResultBytes = scalarBytes(P->Value, PointerBytes);
     return Out;
@@ -460,36 +584,6 @@ class Reader : private TableIndex {
     Cache[ID] = makeNamed(Local.Name, Kind);
   }
 
-  // Follow only the by-value size chain. Pointers break recursion; record
-  // sizes are explicit, including for later definitions and empty structs.
-  bool fits(uint32_t ID, uint64_t Available) const {
-    for (unsigned I = 0; I < limits::types::kBTFMaxDepth; ++I) {
-      const Entry &T = Types[ID];
-      switch (T.Kind) {
-      case BTF_KIND_TYPEDEF:
-      case BTF_KIND_TYPE_TAG:
-      case BTF_KIND_CONST:
-      case BTF_KIND_VOLATILE:
-      case BTF_KIND_RESTRICT:
-        ID = T.Value;
-        break;
-      case BTF_KIND_ARRAY:
-        if (!T.word(8))
-          return true;
-        Available /= T.word(8);
-        ID = T.word(0);
-        break;
-      case BTF_KIND_PTR:
-        return pointerBytes(Library.dataModel()) <= Available;
-      default:
-        return (T.record() || T.enumeration() || T.Kind == BTF_KIND_INT ||
-                T.Kind == BTF_KIND_FLOAT) &&
-               T.Value <= Available;
-      }
-    }
-    return false;
-  }
-
   TypeExprRef memberRecord(const Entry &T, unsigned Depth) {
     auto R = std::make_shared<RecordDef>();
     R->Union = T.Kind == BTF_KIND_UNION;
@@ -513,7 +607,8 @@ class Reader : private TableIndex {
         M.BitWidth = Field.word(0) & 255;
       }
       if (!M.BitWidth) {
-        if (!fits(ID, (R->Size * 8 - M.BitOffset) / 8))
+        if (!fits(ID, (R->Size * 8 - M.BitOffset) / 8,
+                  pointerBytes(Library.dataModel())))
           return {};
         continue;
       }
@@ -734,7 +829,38 @@ std::optional<BTFIntegerCallback>
 btfIntegerCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Caller,
                    unsigned Parameter, llvm::ArrayRef<uint32_t> Offsets,
                    unsigned RegisterCount) {
-  return Index.callback(Caller, Parameter, Offsets, RegisterCount);
+  return Index.callback(Caller, Parameter, Offsets, RegisterCount,
+                        BTFIntegerCallIndex::Source::Owner);
+}
+
+std::optional<BTFIntegerCallback>
+btfRecordCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Record,
+                  uint32_t Size, uint32_t Offset, unsigned RegisterCount) {
+  return Index.recordCallback(Record, Size, Offset, RegisterCount);
+}
+
+bool btfHasRecordReceiver(const BTFIntegerCallIndex &Index,
+                          llvm::StringRef Function, unsigned RegisterCount) {
+  return Index.hasRecordReceiver(Function, RegisterCount);
+}
+
+std::optional<BTFIntegerCallback>
+btfForwardedCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Caller,
+                     llvm::StringRef Peer, llvm::ArrayRef<uint32_t> Offsets,
+                     unsigned RegisterCount) {
+  if (Index.hasFunction(Caller) || Offsets.empty() ||
+      !Index.hasRecordReceiver(Peer, RegisterCount))
+    return std::nullopt;
+  return Index.callback(Peer, 0, Offsets, RegisterCount,
+                        BTFIntegerCallIndex::Source::Peer);
+}
+
+std::optional<BTFIntegerCallback>
+btfGuardedSelfCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Guard,
+                       unsigned Receiver, uint32_t Offset,
+                       unsigned RegisterCount) {
+  return Index.callback(Guard, Receiver, {Offset}, RegisterCount,
+                        BTFIntegerCallIndex::Source::Guard);
 }
 
 llvm::Expected<BTFTypeImportStats> importBTFTypes(Bytes Data, TypeLibrary &Into,

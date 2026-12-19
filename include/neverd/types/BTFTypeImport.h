@@ -68,6 +68,31 @@ btfIntegerCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Caller,
                    unsigned Parameter, llvm::ArrayRef<uint32_t> Offsets,
                    unsigned RegisterCount);
 
+/// Resolve a pointer field in a uniquely named struct. The caller must
+/// independently bind the object to the record and supply its byte size.
+std::optional<BTFIntegerCallback>
+btfRecordCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Record,
+                  uint32_t Size, uint32_t Offset, unsigned RegisterCount);
+
+/// The first argument must be a pointer to a record, all arguments must
+/// fit in registers, and there must be no hidden result or varargs.
+bool btfHasRecordReceiver(const BTFIntegerCallIndex &Index,
+                          llvm::StringRef Function, unsigned RegisterCount);
+
+/// A function absent from BTF may forward the same receiver to a unique
+/// typed peer and a method whose first argument has that exact type.
+std::optional<BTFIntegerCallback>
+btfForwardedCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Caller,
+                     llvm::StringRef Peer, llvm::ArrayRef<uint32_t> Offsets,
+                     unsigned RegisterCount);
+
+/// A dispatch guarded by a linked implementation and forwarding its receiver
+/// must agree with the receiver member's prototype, including the type IDs.
+std::optional<BTFIntegerCallback>
+btfGuardedSelfCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Guard,
+                       unsigned Receiver, uint32_t Offset,
+                       unsigned RegisterCount);
+
 } // namespace neverd::types
 
 #endif // NEVERD_TYPES_BTFTYPEIMPORT_H

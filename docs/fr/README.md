@@ -1,6 +1,6 @@
 **Langues**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 01afa414a1dbd25c2d6a5da72ca013dfa04b9edf8b3c4d8a7db917a589afa08f -->
+<!-- i18n-source: 1d833b4084bbf3f176764efa68387032cfa6bfcd4b4e0ca69b91511a6222c9c4 -->
 
 [← Projet NeverD](project.md)
 
@@ -30,6 +30,7 @@ Les guides anglais se trouvent directement dans `docs/`. Les traductions sont re
 | [Tests](testing.md) | Suites, fixtures générées, allers-retours Unicorn et commandes incrémentales |
 | [Atelier de bureau](gui.md) | Disposition de désassembleur classique, worker séparé, bases de projet, localisation et connexions MCP |
 | [NeverD Harness](../../tools/neverd-harness/README.md) | Conversations par projet, protocoles de modèles, analyse déléguée, mémoire portable et plugin de discussion graphique |
+| [Centre d’outils et passerelle MCP de Harness](harness-tools.md) | Catalogue commun des serveurs MCP locaux et des plugins de processus, avec des autorisations distinctes pour Harness et les clients externes |
 | [Sections de l’image d’analyse](analysis-sections.md) | Ajout de code et de données matérialisés via l’ABI C, le worker, la CLI et l’atelier ; vues natives et persistance du projet |
 | [Reconnaissance des bibliothèques](library-recognition.md) | Identités STL, ATL/MFC, COM et libc étayées, profils et repliage réversible du code C |
 | [Validation du bureau](gui-qualification.md) | Mesures GUI, limites du packaging et validations de plateforme restantes |

@@ -7,12 +7,22 @@ ToolButton {
     id: meter
     property var usage: ({})
     property var sessionBackend: null
+    property bool sideContext: false
+    signal branchRequested(string id)
     property bool compact: false
     property bool pinned: false
     readonly property bool known: usage.tokens !== undefined
     readonly property real fraction: known && usage.trigger > 0 ? usage.tokens / usage.trigger : 0
     readonly property real remaining: Math.max(0, (usage.trigger || 0) - (usage.tokens || 0))
     function number(value) { return Number(value || 0).toLocaleString(Qt.locale(), 'f', 0) }
+    function reported(heading, totals) {
+        const lines = [heading]
+        if (totals.input !== undefined)
+            lines.push(qsTr("Reported: %1 in / %2 out").arg(number(totals.input)).arg(number(totals.output)))
+        if (totals.unknown)
+            lines.push(qsTr("Unknown usage: %1").arg(number(totals.unknown)))
+        return lines.join("\n")
+    }
     function compactNumber(value) {
         const v = Number(value || 0)
         // Thousands and millions of tokens, with the language's own marks.
@@ -88,12 +98,34 @@ ToolButton {
                 text: meter.known ? (meter.usage.estimated ? qsTr("%1 / %2 tokens · Estimated") : qsTr("%1 / %2 tokens")).arg(meter.compactNumber(meter.usage.tokens)).arg(meter.compactNumber(meter.usage.trigger)) : qsTr("Measured after the first request")
                 color: Theme.secondary; font.pointSize: Theme.smallPointSize
             }
+            ActionButton {
+                objectName: "reviewNextContext"
+                Layout.fillWidth: true
+                text: qsTr("Next message context")
+                visible: !!meter.sessionBackend && typeof meter.sessionBackend.previewNextContext === "function"
+                enabled: !(meter.sideContext ? meter.sessionBackend?.sideChat?.running : meter.sessionBackend?.running)
+                onClicked: {
+                    const snapshot = meter.sessionBackend.previewNextContext(meter.sideContext)
+                    if (!snapshot?.entries) return
+                    details.close()
+                    review.snapshot = snapshot
+                    review.open()
+                }
+            }
             RunBudgetLabel { run: meter.usage.run || null; Layout.fillWidth: true }
             component Detail: Label {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: Theme.quiet; font.pointSize: Theme.smallPointSize
+            }
+            Detail {
+                objectName: "sessionTotals"
+                readonly property var totals: meter.usage.sessionTotals
+                visible: !!totals
+                text: !totals ? "" : totals.unavailable ? qsTr("Session usage unavailable")
+                    : meter.reported(qsTr("Session requests: %1 · For titles: %2")
+                        .arg(meter.number(totals.requests)).arg(meter.number(totals.titles)), totals)
             }
             Detail {
                 visible: !!meter.usage.awaitingOutput
@@ -109,6 +141,17 @@ ToolButton {
             TurnUsageLabel {
                 Layout.fillWidth: true
                 phases: meter.usage.manualUsage || (meter.usage.backgroundUsage ? {background: meter.usage.backgroundUsage} : null)
+            }
+            Detail {
+                objectName: "sessionPreviewTotals"
+                readonly property var totals: meter.usage.previewTotals
+                visible: !!totals
+                text: {
+                    if (!totals) return ""
+                    if (totals.unavailable) return qsTr("Background usage unavailable")
+                    return meter.reported(qsTr("Session summaries · Used: %1 · Unused: %2 · Cancelled: %3 · Failed: %4 · Pending: %5")
+                        .arg(totals.used).arg(totals.unused).arg(totals.cancelled).arg(totals.failed).arg(totals.pending), totals)
+                }
             }
             Detail {
                 visible: !!meter.usage.textOnlyHistory
@@ -158,6 +201,100 @@ ToolButton {
                 text: meter.usage.checkpointPreview || ""
                 maximumLineCount: 3
                 elide: Text.ElideRight
+            }
+        }
+    }
+    Dialog {
+        id: review
+        property var snapshot: ({})
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(490, parent ? parent.width - 32 : 490)
+        modal: true
+        focus: true
+        padding: Theme.dialogPadding
+        Overlay.modal: ModalDim {}
+        background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
+        onClosed: snapshot = ({})
+        contentItem: ColumnLayout {
+            spacing: Theme.spaceMedium
+            component Info: Label {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Theme.secondary
+            }
+            Info {
+                text: qsTr("Next message context")
+                color: Theme.text
+                font.weight: Font.Medium
+            }
+            Info {
+                objectName: "contextBoundary"
+                text: !review.snapshot.summary ? qsTr("No summary")
+                    : review.snapshot.through ? qsTr("Summary through message %1").arg(review.snapshot.through)
+                    : qsTr("Summary range unknown")
+            }
+            Info {
+                text: qsTr("Kept: %1 turns, %2 earlier requests").arg(review.snapshot.turns || 0).arg(review.snapshot.requests || 0)
+            }
+            ListView {
+                id: edits
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(contentHeight, review.parent ? review.parent.height * 0.38 : 240)
+                visible: count > 0
+                clip: true
+                spacing: Theme.spaceMedium
+                model: review.snapshot.entries || []
+                ScrollBar.vertical: ScrollBar {}
+                delegate: Label {
+                    required property var modelData
+                    width: edits.width - 12
+                    textFormat: Text.PlainText
+                    color: Theme.text
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 4
+                    elide: Text.ElideRight
+                    readonly property string kind: modelData.kind === "edit" ? qsTr("Active edit")
+                        : modelData.kind === "request" ? qsTr("Earlier request") : qsTr("Transcript only")
+                    text: "#" + modelData.number + " · " + kind + "\n" + modelData.excerpt
+                }
+            }
+            Info {
+                objectName: "lastChatStop"
+                visible: !!review.snapshot.stopReason
+                readonly property string why: ({
+                    stream: qsTr("Stream interrupted"),
+                    timeout: qsTr("Timed out"),
+                    no_answer: qsTr("No visible answer"),
+                    context_limit: qsTr("Context limit"),
+                    output_limit: qsTr("Output limit"),
+                    partial: qsTranslate("ChatTranscript", "Partially completed"),
+                    cancelled: qsTranslate("ChatTranscript", "Stopped")
+                })[review.snapshot.stopReason] || qsTranslate("ChatTranscript", "Not completed")
+                text: qsTr("Last stop: %1").arg(why)
+                    + (review.snapshot.manualRetry ? "\n" + qsTr("Send a message to continue.") : "")
+            }
+            GridLayout {
+                Layout.alignment: Qt.AlignRight
+                columns: closeReview.implicitWidth + branch.implicitWidth + columnSpacing <= review.availableWidth ? 2 : 1
+                ActionButton {
+                    id: closeReview
+                    Layout.alignment: Qt.AlignRight
+                    text: qsTranslate("WindowControl", "Close")
+                    onClicked: review.close()
+                }
+                ActionButton {
+                    id: branch
+                    objectName: "previewContextBranch"
+                    visible: !!review.snapshot.branchId
+                    text: qsTr("Preview branch")
+                    onClicked: {
+                        const messageId = review.snapshot.branchId
+                        review.close()
+                        meter.branchRequested(messageId)
+                    }
+                }
             }
         }
     }

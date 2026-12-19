@@ -747,6 +747,19 @@ bool isIntegerRegisterPair(const std::vector<MedReturnReg> &Fields,
          wholeRegister(Fields[1], Second);
 }
 
+/// Whether \p Stub is the stub of the import its call \p Call reaches, an
+/// import whose C declaration does not deny it a record.  The stub's shape
+/// is the one its callers read after calling it, the reads that declare the
+/// import in C, and the call is the import's own: what it returns is what
+/// the callers read.
+bool forwardsOwnImport(const BinaryImage &Img, const MedFunc &Stub,
+                       const MedOp &Call) {
+  const Import *Own = Img.findImportStubAt(Stub.Entry);
+  return Own && Call.NumInputs && Call.Inputs[0].isConst() &&
+         Img.findImportAt(Call.Inputs[0].ConstVal) == Own &&
+         !importDeclaresNoRecord(Img, Call.Inputs[0].ConstVal);
+}
+
 } // namespace
 
 // Struct-return tail-call forwarder: `struct S f(args){return g(args);}`
@@ -774,9 +787,12 @@ bool isIntegerRegisterPair(const std::vector<MedReturnReg> &Fields,
 // An import's stub forwards the same way, through the import's slot: to
 // this image's own routine, when the loader starts the slot there
 // (importOwnRoutine), which is then g; otherwise to another module's
-// routine, which keeps the ABI its declaration gives it, so only a compiler
+// routine, which keeps the ABI its declaration gives it, so a compiler
 // runtime routine declared to return a double word (`__udivti3`,
-// CompilerRuntimeDoubleWord.def) forwards the integer register pair.  A
+// CompilerRuntimeDoubleWord.def) forwards the integer register pair, and so
+// does the stub of one whose declaration denies it no record when its own
+// callers read the pair (GNAT's `ada__command_line__argument` returns a
+// String's two pointers): those reads declare the import in C.  A
 // forwarder hands its shape to the function it forwards to, which may come
 // earlier in the list and forward in turn (`__fixxfti` tail-calls the stub of
 // `__fixunsxfti`), so the remodel repeats until no call changes; a remodeled
@@ -834,9 +850,11 @@ void remodelStructReturnForwarderCalls(const BinaryImage &Img,
               if (!Match)
                 continue;
             } else if (!isIntegerRegisterPair(MF.MultiReturn, TRI) ||
-                       !importReturnsDoubleWord(Img, Op.Inputs[0].ConstVal,
-                                                TRI.PointerSize)) {
-              // Another module's routine: only a declared double word.
+                       (!importReturnsDoubleWord(Img, Op.Inputs[0].ConstVal,
+                                                 TRI.PointerSize) &&
+                        !forwardsOwnImport(Img, MF, Op))) {
+              // Another module's routine: a declared double word, or the
+              // pair its own stub's callers read.
               continue;
             }
             auto [NextId, NextVer] = freshIdentities(MF);

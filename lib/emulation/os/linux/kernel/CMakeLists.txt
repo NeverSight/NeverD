@@ -6,9 +6,16 @@ add_neverd_component_library(NeverDEmulationLinuxKernel
   LinuxClock.cpp
   LinuxCPUClock.cpp
   LinuxSleep.cpp
+  LinuxIntervalTimer.cpp
   LinuxSignals.cpp
   LinuxSignalFrame.cpp
+  LinuxFileMappings.cpp
+  LinuxFutex.cpp
+  LinuxUname.cpp
   LinuxPriority.cpp
+  LinuxRandom.cpp
+  LinuxResourceLimits.cpp
+  LinuxTaskState.cpp
   LinuxKernelAvailability.cpp
   LinuxUserMemory.cpp
   LinuxOutput.cpp

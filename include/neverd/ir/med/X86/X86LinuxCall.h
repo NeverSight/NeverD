@@ -26,6 +26,7 @@ struct MedBlock;
 struct MedOp;
 struct LowFunc;
 struct LowBlock;
+struct X86LinuxCalls;
 struct NdVar;
 
 /// Dispatch register of a verified direct call to an i386 kernel thunk.
@@ -38,7 +39,8 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image);
 /// Frame depth on a direct transfer into a separately selected cold part.
 /// Measured from EBP on i386 or from the parent's entry RSP on amd64.
 std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
-                                         const MedFunc &Func);
+                                         const MedFunc &Func,
+                                         const X86LinuxCalls *Calls = nullptr);
 
 /// Stable C declarations for linked kernel routines whose warning exits
 /// need not leave a result. Does not apply to architecture-specific thunks.
@@ -56,6 +58,9 @@ struct X86LinuxCall {
   // putuser.S has two entry points. Only the checked entry uses BX.
   enum class Store : uint8_t { None, Checked, Unchecked };
   Store UserStore = Store::None;
+  // Bind even a nonvoid definition when the reads alone cannot
+  // describe its inputs (weak hooks and stack-passed records).
+  bool BindDefinition = false;
 };
 
 /// One immutable inventory per unchanged image. Only the small set of
@@ -127,10 +132,12 @@ struct X86LinuxCalls {
   };
   std::optional<Member> WideMember;
 
-  /// The target stays indirect. Only a proven path from a typed caller
-  /// parameter to a function pointer supplies a register signature.
+  /// The target stays indirect. A proven path from a typed parameter or
+  /// a linked operations table supplies the register signature.
   struct CallbackIndex;
   std::shared_ptr<CallbackIndex> Callbacks;
+  std::optional<X86LinuxCall> slotCallback(const BinaryImage &Image,
+                                           va_t Slot) const;
   std::optional<X86LinuxCall> callback(const BinaryImage &Image,
                                        const LowFunc &Func,
                                        const LowBlock &Block, size_t Index,

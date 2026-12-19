@@ -418,16 +418,22 @@ bool Resolver::zeroUpper(Value V, unsigned Bytes) {
 std::optional<uint64_t> Resolver::guardedRange(Value Index, uint32_t Block,
                                                uint64_t &First,
                                                uint32_t Incoming) {
+  bool ClosedLoop = false;
   for (unsigned Depth = 0; Depth < fast::limits::kMaxGuardChain; ++Depth) {
     const auto &G = Graph.Blocks[Block];
-    if (Block == Graph.Entry || G.ExceptionEntry ||
+    if (ClosedLoop || Block == Graph.Entry || G.ExceptionEntry ||
         (G.PredCount != 1 && Incoming == NoBlock))
       break;
     const uint32_t Pred =
         Incoming != NoBlock ? Incoming : Graph.Preds[G.FirstPred];
+    // The branch that ends a given incoming block decides that one edge,
+    // so it bounds the index there even where the edge closes a loop. No
+    // block before it is read: the walk would go around the loop.
+    const bool OwnEdge = Incoming != NoBlock;
     Incoming = NoBlock;
     const auto &P = Graph.Blocks[Pred];
-    if (!Body.Blocks[Pred].Evaluated || P.OrderIndex >= G.OrderIndex)
+    ClosedLoop = P.OrderIndex >= G.OrderIndex;
+    if (!Body.Blocks[Pred].Evaluated || (ClosedLoop && !OwnEdge))
       break;
     const bool Holds = P.Taken == Block;
     Memo.clear();

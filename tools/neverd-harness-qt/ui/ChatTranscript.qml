@@ -25,33 +25,252 @@ ListView {
         followTail = atYEnd
     }
     signal linkRequested(string link)
+    signal focusComposerRequested()
     signal quoteRequested(string messageId)
     signal reuseRequested(string prompt)
+    function previewBranch(id) {
+        const preview = backend.previewBranch(id, sideContext)
+        if (!preview?.revision) return
+        branch.selector = id
+        branch.preview = preview
+        branch.open()
+    }
+    Dialog {
+        id: branch
+        objectName: "branchPreview"
+        property string selector: ""
+        property var preview: ({})
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(460, parent ? parent.width - 48 : 460)
+        modal: true
+        focus: true
+        padding: Theme.dialogPadding
+        Overlay.modal: ModalDim {}
+        background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
+        onAccepted: messageList.backend.branchFromMessage(selector, messageList.sideContext, preview.revision)
+        contentItem: ColumnLayout {
+            spacing: Theme.spaceMedium
+            Label {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                color: Theme.text; wrapMode: Text.Wrap
+                text: branch.selector ? qsTr("Branch from this message")
+                                      : qsTr("Branch before last compaction")
+            }
+            Label {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                color: Theme.secondary; wrapMode: Text.Wrap
+                maximumLineCount: 3; elide: Text.ElideRight
+                text: branch.preview.excerpt || ""
+            }
+            Label {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                color: Theme.text; wrapMode: Text.Wrap
+                text: qsTr("Original messages: %1 · Summarized: %2 · Omitted: %3 (%4 later)")
+                    .arg(branch.preview.kept || 0).arg(branch.preview.summarized || 0).arg(branch.preview.omitted || 0)
+                    .arg(branch.preview.later || 0)
+            }
+            Label {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                color: Theme.secondary; wrapMode: Text.Wrap
+                text: qsTr("Only public text through this message is copied. No model request is sent and no actions are undone.")
+            }
+            GridLayout {
+                Layout.alignment: Qt.AlignRight
+                columns: rejectButton.implicitWidth + acceptButton.implicitWidth + columnSpacing <= branch.availableWidth ? 2 : 1
+                ActionButton {
+                    id: rejectButton
+                    Layout.alignment: Qt.AlignRight
+                    text: qsTranslate("Main", "Cancel")
+                    onClicked: branch.reject()
+                }
+                ActionButton {
+                    id: acceptButton
+                    objectName: "confirmBranch"
+                    text: qsTr("Create branch")
+                    primary: true
+                    onClicked: branch.accept()
+                }
+            }
+        }
+    }
     function isPrompt(entry) {
         return entry.role === "user" && !entry.inherited && !entry.goalId
-               && entry.status !== "pending" && entry.text.trim().length > 0
+               && entry.status !== "pending" && entry.status !== "save_pending" && entry.text.trim().length > 0
     }
     // Take a snapshot only on opening the picker, not on every stream update.
-    function promptHistory() {
+    function promptHistory(navigating = false) {
         const result = [], seen = new Set()
         const items = messages
         for (let i = items.length - 1; i >= 0; --i) {
             const entry = items[i]
-            if (!isPrompt(entry) || seen.has(entry.text)) continue
-            seen.add(entry.text)
+            if (!isPrompt(entry) || (!navigating && seen.has(entry.text))) continue
+            if (!navigating) seen.add(entry.text)
             result.push({id: entry.id, text: entry.text, folded: entry.text.toLowerCase(), createdAt: entry.createdAt})
         }
+        if (navigating)
+            result.forEach((prompt, index) => prompt.number = result.length - index)
         return result
     }
-    function jumpToPrompt(messageId) {
-        // The picker is a snapshot; the visible rows can change while open.
-        const row = messages.findIndex(entry => entry.id === messageId)
+    // Keep a single departure point through a series of jumps. Delegates
+    // can be recycled, and originY depends on estimated heights, so retain
+    // a message ID, a text position and its offset in this viewport.
+    property string sessionKey: ""
+    property var readingPoint: null
+    property var destination: null
+    // A virtualized delegate starts with a single line. Align only after
+    // Qt has measured the full column and updated the ListView's extents.
+    Connections {
+        target: messageList.destination ? messageList.Window.window : null
+        function onFrameSwapped() { messageList.settleJump() }
+    }
+    onSessionKeyChanged: {
+        readingPoint = null
+        destination = null
+        flash.clear()
+    }
+    function visibleLine() {
+        if (count === 0 || !visible) return null
+        const y = Math.min(bodyMetrics.lineSpacing, height / 2)
+        const row = itemAt(width / 2, contentY + y) || itemAt(width / 2, contentY + y + spacing)
+        if (!row) return null
+        const body = row.messageBody
+        const start = body.positionAt(0, Math.max(0, body.mapFromItem(messageList, 0, y).y))
+        return {id: row.entry.id, row: row.index, start: start, y: lineY(body, start)}
+    }
+    function rememberReading() {
+        if (!readingPoint) readingPoint = visibleLine()
+    }
+    // Persistent selections can outlive focus. Only a passage in this
+    // pane's focused message (or its selection toolbar) belongs to Find.
+    function findSelection() {
+        for (const row of contentItem.children) {
+            const body = row.messageBody
+            if (!body || (!body.activeFocus && body !== selection.source)) continue
+            const text = body.selectedText
+            if (!text.trim() || /[\r\n\u2028\u2029]/.test(text)) return null
+            return {row: row.index, start: body.selectionStart, text: text}
+        }
+        return null
+    }
+    function lineY(body, start) {
+        return body.mapToItem(messageList, 0, body.positionToRectangle(start).y).y
+    }
+    function alignLine(body, start, y) {
+        const top = originY
+        const end = top + Math.max(0, contentHeight - height)
+        contentY = Math.max(top, Math.min(end, contentY + lineY(body, start) - y))
+    }
+    function jumpToPrompt(id) {
+        const row = messages.findIndex(entry => entry.id === id)
         if (row < 0) return
+        rememberReading()
+        moveToRow(row)
+        followTail = atYEnd
+    }
+    function moveToRow(row) {
+        flash.clear()
+        selection.dismiss()
+        destination = null
         cancelFlick()
         followTail = false
         positionViewAtIndex(row, ListView.Beginning)
-        followTail = atYEnd
     }
+    function returnToReading() {
+        const point = readingPoint
+        if (!point) return
+        readingPoint = null
+        const row = messages.findIndex(entry => entry.id === point.id)
+        if (row < 0) return
+        moveToRow(row)
+        destination = {row: row, point: point, returning: true}
+    }
+
+    // Compare the rendered range, not a substring search of raw Markdown.
+    // Old snapshots and edits must never redirect to a similar sentence.
+    Component { id: reader; MarkdownView { visible: false } }
+    // Count only completed replies in this conversation. Reuse a rendered
+    // body when possible; older rows need not be scrolled into view.
+    function replyForCopy(number, wholeOnly) {
+        const entries = messages
+        for (let i = entries.length - 1; i >= 0; --i) {
+            const item = entries[i]
+            if (item.role !== "assistant" || item.inherited || item.status !== "succeeded" || !item.text.trim()) continue
+            if (--number) continue
+            const whole = {kind: "copy", text: item.text}
+            if (wholeOnly) return [whole]
+            const cached = itemAtIndex(i)?.messageBody
+            if (cached && cached.source === item.text) return [whole, ...cached.copyParts()]
+            const probe = reader.createObject(messageList, {source: item.text})
+            const parts = probe.copyParts()
+            probe.destroy()
+            return [whole, ...parts]
+        }
+        return []
+    }
+    function matchesPassage(body, start, text) {
+        const end = start + text.length
+        return start >= 0 && end <= body.length && body.getText(start, end).replace(/\u2029/g, "\n") === text
+    }
+    function goToPassage(reference) {
+        const id = reference.passage.messageId
+        const row = messages.findIndex(entry => entry.id === id)
+        if (row < 0) return false
+        const cached = itemAtIndex(row)?.messageBody
+        const probe = cached || reader.createObject(messageList, {source: messages[row].text})
+        const matches = matchesPassage(probe, reference.passage.start, reference.text)
+        if (!cached) probe.destroy()
+        if (!matches) return false
+        const start = reference.passage.start
+        const text = reference.text
+        rememberReading()
+        moveToRow(row)
+        destination = {row: row, point: {id: id, start: start, y: height / 3}, text: text}
+        if (cached) settleJump()
+        return true
+    }
+    function settleJump() {
+        const target = destination
+        destination = null
+        if (!target || messages[target.row]?.id !== target.point.id) return
+        forceLayout()
+        const body = itemAtIndex(target.row)?.messageBody
+        if (!body) return
+        const start = Math.min(body.length, target.point.start)
+        followTail = false
+        alignLine(body, start, target.point.y)
+        if (target.text && matchesPassage(body, start, target.text))
+            flash.show(body, start, start + target.text.length)
+        else if (target.returning) followTail = atYEnd
+    }
+    Timer {
+        id: flash
+        interval: 1800
+        property var body: null
+        property int first: 0
+        property int last: 0
+        readonly property bool marked: !!body && body.selectionStart === first && body.selectionEnd === last
+        function show(item, start, end) {
+            body = item
+            first = start
+            last = end
+            item.select(start, end)
+            restart()
+        }
+        function clear() {
+            stop()
+            if (marked) body.deselect()
+            body = null
+        }
+        onTriggered: clear()
+    }
+    Binding { target: flash.body; when: flash.marked; property: "selectionColor"; value: Theme.findMark }
+    Binding { target: flash.body; when: flash.marked; property: "selectedTextColor"; value: Theme.findText }
+
     ListModel { id: messageModel }
     function refreshMessages() {
         const items = messages
@@ -59,6 +278,9 @@ ListView {
         for (let i = 0; !reset && i < messageModel.count; ++i)
             reset = messageModel.get(i).entry.id !== items[i].id
         if (reset) {
+            destination = null
+            flash.clear()
+            if (readingPoint && !items.some(item => item.id === readingPoint.id)) readingPoint = null
             if (editingId && !items.some(item => item.id === editingId)) closeEditor()
             tailMotion.stop()
             messageList.followTail = true
@@ -87,7 +309,7 @@ ListView {
     }
     Component.onCompleted: refreshMessages()
     onMessagesChanged: refreshMessages()
-    onHeightChanged: scheduleFollow()
+    onHeightChanged: { selection.dismiss(); scheduleFollow() }
     // A conversation of several turns is laid out from its first message, so
     // the end is found by going there again as the content is measured.
     // The messages near the end have to outlive those moves: one created
@@ -104,7 +326,7 @@ ListView {
     onFollowTailChanged: {
         if (followTail) {
             newReply = false
-            restoreReadingPosition = null
+            destination = null
         } else {
             followTimer.stop()
             tailMotion.stop()
@@ -139,89 +361,76 @@ ListView {
         }
     }
     FontMetrics { id: bodyMetrics; font.pointSize: Theme.bodyPointSize }
-    // Wait for the layout pass: a text document reflows before the
-    // delegates above it have reported their new heights to the view.
-    property var restoreReadingPosition: null
-    Connections {
-        target: messageList.restoreReadingPosition ? messageList.Window.window : null
-        function onFrameSwapped() {
-            const restore = messageList.restoreReadingPosition
-            messageList.restoreReadingPosition = null
-            if (restore) restore()
-        }
-    }
-    // When reading history, keep the line near the top under the eye
-    // rather than preserving a pixel offset through a Markdown reflow.
+    // Zoom keeps the same reading line without changing the back target.
     Connections {
         target: appearance
         function onReadingSizeAboutToChange() {
-            if (!messageList.visible || messageList.followTail || messageList.editingId
-                    || messageList.restoreReadingPosition) return
-            const y = bodyMetrics.lineSpacing
-            const x = messageList.width / 2
-            const row = messageList.itemAt(x, messageList.contentY + y)
-                     || messageList.itemAt(x, messageList.contentY + y + messageList.spacing)
-            const body = row?.messageBody
-            if (!body) return
-            const pos = body.positionAt(0, Math.max(0, body.mapFromItem(messageList, 0, y).y))
-            const lineY = () => body.mapToItem(messageList, 0, body.positionToRectangle(pos).y).y
-            const before = lineY()
-            messageList.restoreReadingPosition = () => {
-                messageList.forceLayout()
-                if (!body) return
-                const top = messageList.originY
-                const end = top + Math.max(0, messageList.contentHeight - messageList.height)
-                messageList.contentY = Math.max(top, Math.min(end, messageList.contentY + lineY() - before))
-            }
+            if (messageList.followTail || messageList.editingId || messageList.destination) return
+            const point = messageList.visibleLine()
+            if (point) messageList.destination = {row: point.row, point: point}
         }
     }
-    // Mouse wheels can send a tiny pixel hint alongside an angle. A
-    // trackpad, on the other hand, already includes system acceleration
-    // and momentum. Apply exactly one delta, even for partial notches.
-    WheelHandler {
+    VerticalWheel {
         id: readingWheel
         enabled: !messageList.editorHovered
-        target: null
-        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-        acceptedModifiers: Qt.NoModifier
-        onWheel: event => {
-            const pixels = event.pixelDelta.y
-            const angle = event.angleDelta.y
-            const precise = pixels && (!angle || event.phase !== Qt.NoScrollPhase
-                                        || event.device.type === PointerDevice.TouchPad)
-            // Two lines of prose per system scroll line, with overlap on
-            // short panes. Angle deltas are eighths of a degree (15°/step).
-            const step = Math.min(messageList.height * 0.75,
-                                  2 * bodyMetrics.lineSpacing * Math.max(1, Qt.styleHints.wheelScrollLines))
-            const dy = precise ? pixels : angle / 120 * step
-            if (!dy) return
-            event.accepted = true
+        // Two lines of prose per system scroll line with overlap on short panes.
+        step: Math.min(messageList.height * 0.75,
+                       2 * bodyMetrics.lineSpacing * Math.max(1, Qt.styleHints.wheelScrollLines))
+        onScroll: distance => {
+            messageList.destination = null
             messageList.cancelFlick()
             const top = messageList.originY
             const end = top + Math.max(0, messageList.contentHeight - messageList.height)
             messageList.followTail = false
-            messageList.contentY = Math.max(top, Math.min(end, messageList.contentY - dy))
+            messageList.contentY = Math.max(top, Math.min(end, messageList.contentY + distance))
             messageList.followTail = messageList.atYEnd
         }
     }
-    onMovementStarted: followTail = false
-    onMovementEnded: followTail = atYEnd
+    onMovementStarted: { destination = null; followTail = false }
+    onMovementEnded: if (!destination) followTail = atYEnd
     clip: true
     spacing: Theme.spaceSmall + Theme.spaceTiny
-    onWidthChanged: scheduleFollow()
+    onWidthChanged: { selection.dismiss(); scheduleFollow() }
     model: messageModel
     ScrollBar.vertical: ThemedScrollBar {
         active: readingWheel.active || pressed || hovered || messageList.moving
-        onPressedChanged: messageList.followTail = !pressed && messageList.atYEnd
+        onPressedChanged: {
+            if (pressed) messageList.destination = null
+            messageList.followTail = !pressed && messageList.atYEnd
+        }
     }
     ActionButton {
-        id: latest
-        objectName: "jumpToLatest"
+        id: backButton
         parent: messageList
         anchors.horizontalCenter: parent.horizontalCenter
+        anchors.horizontalCenterOffset: latest.visible ? -(latest.width + Theme.spaceSmall) / 2 : 0
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Theme.spaceSmall
         z: 2
+        objectName: "returnToReading"
+        visible: !messageList.editingId && !!messageList.readingPoint
+        glyph: "back"
+        round: true
+        text: messageList.width >= 400 ? qsTr("Back to reading") : ""
+        hint: qsTr("Back to reading")
+        font.pointSize: Theme.smallPointSize
+        width: Math.min(implicitWidth, Math.max(height, messageList.width / 2 - Theme.spaceSmall))
+        focusPolicy: Qt.TabFocus
+        onClicked: {
+            messageList.returnToReading()
+            messageList.focusComposerRequested()
+        }
+        background: JumpFace {}
+    }
+    ActionButton {
+        id: latest
+        parent: messageList
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.horizontalCenterOffset: backButton.visible ? (backButton.width + Theme.spaceSmall) / 2 : 0
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Theme.spaceSmall
+        z: 2
+        objectName: "jumpToLatest"
         visible: !messageList.editingId && !messageList.followTail && !messageList.atYEnd && messageList.contentHeight > messageList.height
         glyph: "latest"
         round: true
@@ -229,29 +438,41 @@ ListView {
         text: messageList.newReply ? qsTr("New reply") : ""
         leftPadding: labelled ? Theme.spaceSmall + Theme.spaceTiny : 7
         rightPadding: labelled ? Theme.spaceMedium : 7
-        width: Math.min(implicitWidth, Math.max(0, messageList.width - 2 * Theme.spaceSmall))
+        width: Math.min(implicitWidth, Math.max(height, messageList.width - (messageList.readingPoint ? messageList.width / 2 : 0) - 2 * Theme.spaceSmall))
         hint: qsTr("Jump to latest")
         Accessible.description: text
         onClicked: {
+            messageList.destination = null
+            messageList.readingPoint = null
             messageList.cancelFlick()
             messageList.followTail = true
             messageList.positionViewAtEnd()
             messageList.scheduleFollow()
         }
-        background: Rectangle {
-            radius: height / 2
-            color: latest.down ? Qt.tint(Theme.menu, Theme.pressed)
-                 : latest.hovered ? Qt.tint(Theme.menu, Theme.toolHover) : Theme.menu
-            border.color: latest.visualFocus || (latest.hovered && Theme.highContrast) ? Theme.focusBorder
-                        : Theme.highContrast ? Theme.borderStrong : Theme.inputLine
-        }
+        background: JumpFace {}
     }
+    component JumpFace: Rectangle {
+        radius: height / 2
+        color: parent.down ? Qt.tint(Theme.menu, Theme.pressed)
+             : parent.hovered ? Qt.tint(Theme.menu, Theme.toolHover) : Theme.menu
+        border.color: parent.visualFocus || (parent.hovered && Theme.highContrast) ? Theme.focusBorder
+                    : Theme.highContrast ? Theme.borderStrong : Theme.inputLine
+    }
+    SelectionActions {
+        id: selection
+        parent: messageList
+    }
+    onContentYChanged: if (selection.visible) selection.dismiss()
     delegate: Item {
         id: messageRow
         readonly property alias messageBody: messageText
         required property var entry
         required property int index
         readonly property bool editing: !!messageList.editingId && messageList.editingId === entry.id
+        function finishEdit() {
+            messageList.closeEditor()
+            if (editButton.visible) editButton.forceActiveFocus()
+        }
         readonly property bool fromUser: entry.role === "user"
         // Who spoke shows by where a message stands: the person's in a
         // bubble at the trailing edge, the answer plain across the column.
@@ -263,7 +484,7 @@ ListView {
         readonly property string interruptionText: entry.contextSkipped
             ? qsTr("Interrupted. This draft was not added to the model context. Copy any text you want to reuse.")
             : qsTr("Interrupted. This turn will not resume automatically.")
-        readonly property string statusText: ({running: execution.visible ? "" : qsTr("Analyzing…"), partial: qsTr("Partially completed"), failed: qsTr("Not completed"), cancelled: qsTr("Stopped"), interrupted: interruptionText, snapshot: qsTr("Partial reply captured when the side chat was created"), pending: qsTr("Will be added to the task when the current call finishes")}[entry.status] || (entry.inputKind === "steer" ? qsTr("Added to the current task") : ""))
+        readonly property string statusText: ({running: execution.visible ? "" : qsTr("Analyzing…"), partial: qsTr("Partially completed"), failed: qsTr("Not completed"), cancelled: qsTr("Stopped"), interrupted: interruptionText, save_pending: qsTr("Save pending. Reopen the project to recover this reply without resending."), snapshot: qsTr("Partial reply captured when the side chat was created"), pending: qsTr("Will be added to the task when the current call finishes")}[entry.status] || (entry.inputKind === "steer" ? qsTr("Added to the current task") : ""))
         width: messageList.width
         height: messageColumn.implicitHeight
         onHeightChanged: {
@@ -289,98 +510,146 @@ ListView {
                 Layout.rightMargin: messageRow.fromUser ? Theme.spaceMedium : 0
             }
             Loader {
+                id: sentQuotes
+                Layout.fillWidth: true
+                // Only instantiate a strip for messages with anchored quotes.
+                // Read the immutable snapshot rather than an item delegate.
+                readonly property var quotes: messageRow.fromUser && messageRow.entry.context
+                    ? messageRow.entry.context.filter(ref => ref.kind === "selection" && ref.passage) : []
+                active: quotes.length > 0
+                visible: active
+                sourceComponent: ContextChips {
+                    removable: false
+                    transcript: messageList
+                    references: sentQuotes.quotes
+                }
+            }
+            Loader {
                 Layout.fillWidth: true
                 active: messageRow.editing
                 visible: active
-                sourceComponent: ColumnLayout {
+                sourceComponent: Pane {
                     id: editPanel
-                    spacing: Theme.spaceTiny
+                    objectName: "messageEditPanel"
+                    padding: Theme.spaceSmall + Theme.spaceTiny
+                    // Include the button's lower hit inset in the visible gutter.
+                    bottomPadding: padding - Theme.spaceTiny
+                    background: Rectangle {
+                        radius: Theme.largeRadius
+                        color: Theme.userBubble
+                        border.width: Theme.highContrast ? 1 : 0
+                        border.color: body.activeFocus ? Theme.focusBorder : Theme.bubbleBorder
+                    }
                     property bool failed: false
                     function save() {
                         if (!saveButton.enabled) return
                         if (messageList.backend.editMessage(messageRow.entry.id, body.text, messageList.sideContext)) {
-                            messageList.closeEditor()
+                            messageRow.finishEdit()
                             return
                         }
                         failed = true
                         body.forceActiveFocus()
                     }
-                    ScrollView {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Math.min(Math.max(84, body.contentHeight + 2 * body.padding),
-                                                         Math.max(84, messageList.height * 0.45))
-                        clip: true
-                        contentWidth: availableWidth
-                        ScrollBar.vertical: ThemedScrollBar {}
-                        TextArea {
-                            id: body
-                            objectName: "messageEditor"
-                            Accessible.name: qsTr("Edit message")
-                            hoverEnabled: true
-                            Binding {
-                                target: messageList
-                                property: "editorHovered"
-                                value: body.hovered
-                            }
-                            ContextMenu.menu: EditMenu { editor: body }
-                            textFormat: TextEdit.PlainText
-                            selectByMouse: true
-                            wrapMode: TextEdit.Wrap
-                            font.pointSize: Theme.bodyPointSize
-                            color: Theme.text
-                            selectionColor: Theme.selection
-                            selectedTextColor: Theme.selectionText
-                            padding: Theme.spaceMedium
-                            background: Rectangle {
-                                radius: Theme.controlRadius
-                                color: Theme.composer
-                                border.color: body.activeFocus ? Theme.composerFocus : Theme.inputLine
-                            }
-                            Component.onCompleted: {
-                                text = messageList.editBuffer
-                                if (messageRow.fromUser) cursorPosition = length
-                                forceActiveFocus()
-                            }
-                            onTextChanged: {
-                                if (messageRow.editing) messageList.editBuffer = text
-                                editPanel.failed = false
-                            }
-                            Keys.onPressed: event => {
-                                if (inputMethodComposing) return
-                                if (event.key === Qt.Key_Escape) {
-                                    event.accepted = true
-                                    messageList.closeEditor()
-                                } else if ((event.key === Qt.Key_Enter || event.key === Qt.Key_Return)
-                                           && (event.modifiers & Qt.ControlModifier)) {
-                                    event.accepted = true
-                                    editPanel.save()
+                    contentItem: ColumnLayout {
+                        spacing: 0
+                        ScrollView {
+                            Layout.fillWidth: true
+                            // Keep the scroll bar in the gutter and the actions outside the scroll area.
+                            Layout.leftMargin: -editPanel.padding
+                            Layout.rightMargin: -editPanel.padding
+                            Layout.preferredHeight: Math.max(44, Math.min(Math.ceil(body.contentHeight),
+                                                                        Math.floor(messageList.height * 0.45)))
+                            clip: true
+                            contentWidth: availableWidth
+                            ScrollBar.vertical: ThemedScrollBar {}
+                            TextArea {
+                                id: body
+                                objectName: "messageEditor"
+                                Accessible.name: qsTr("Edit message")
+                                hoverEnabled: true
+                                Binding {
+                                    target: messageList
+                                    property: "editorHovered"
+                                    value: body.hovered
+                                }
+                                ContextMenu.menu: EditMenu { editor: body }
+                                textFormat: TextEdit.PlainText
+                                selectByMouse: true
+                                wrapMode: TextEdit.Wrap
+                                font.pointSize: Theme.bodyPointSize
+                                color: Theme.text
+                                selectionColor: Theme.passageSelection
+                                selectedTextColor: Theme.passageSelectionText
+                                padding: 0
+                                leftPadding: editPanel.padding
+                                rightPadding: editPanel.padding
+                                background: null
+                                Component.onCompleted: {
+                                    text = messageList.editBuffer
+                                    if (messageRow.fromUser) cursorPosition = length
+                                    forceActiveFocus()
+                                }
+                                onTextChanged: {
+                                    if (messageRow.editing) messageList.editBuffer = text
+                                    editPanel.failed = false
+                                }
+                                Keys.onPressed: event => {
+                                    if (inputMethodComposing) return
+                                    if (event.key === Qt.Key_Escape) {
+                                        event.accepted = true
+                                        messageRow.finishEdit()
+                                    } else if ((event.key === Qt.Key_Enter || event.key === Qt.Key_Return)
+                                               && (event.modifiers & Qt.ControlModifier)) {
+                                        event.accepted = true
+                                        editPanel.save()
+                                    }
                                 }
                             }
                         }
-                    }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: Theme.spaceSmall
                         Label {
                             Layout.fillWidth: true
+                            visible: editPanel.failed
                             textFormat: Text.PlainText
-                            text: editPanel.failed ? qsTr("Could not save this edit.") : ""
+                            text: qsTr("Could not save this edit.")
                             wrapMode: Text.Wrap
                             color: Theme.error
                             font.pointSize: Theme.smallPointSize
                         }
-                        ActionButton {
-                            text: qsTranslate("Main", "Cancel")
-                            quiet: true
-                            onClicked: messageList.closeEditor()
-                        }
-                        ActionButton {
-                            id: saveButton
-                            objectName: "saveMessage"
-                            text: qsTranslate("FunctionModesEditor", "Save")
-                            primary: true
-                            enabled: messageList.canEdit && body.text.trim().length > 0
-                            onClicked: editPanel.save()
+                        GridLayout {
+                            id: editActions
+                            // Equal shares of the *sum* can still clip the longer translation.
+                            readonly property real buttonWidth: Math.max(cancelButton.implicitWidth, saveButton.implicitWidth)
+                            // The loader has the column width before the pane is polished.
+                            columns: 2 * buttonWidth + columnSpacing + 2 * editPanel.padding <= messageColumn.width ? 2 : 1
+                            columnSpacing: 6
+                            rowSpacing: 0 // The two vertical insets already leave a small gap.
+                            Layout.alignment: Qt.AlignRight
+                            Layout.fillWidth: false
+                            Keys.onEscapePressed: messageRow.finishEdit()
+                            ActionButton {
+                                id: cancelButton
+                                compactFace: true
+                                font.pointSize: Theme.smallPointSize
+                                objectName: "cancelMessageEdit"
+                                Layout.preferredWidth: editActions.buttonWidth
+                                Layout.fillWidth: true
+                                text: qsTranslate("Main", "Cancel")
+                                hint: text + " · Esc"
+                                onClicked: messageRow.finishEdit()
+                            }
+                            ActionButton {
+                                id: saveButton
+                                compactFace: true
+                                font.pointSize: Theme.smallPointSize
+                                objectName: "saveMessage"
+                                Layout.preferredWidth: editActions.buttonWidth
+                                Layout.fillWidth: true
+                                text: qsTranslate("FunctionModesEditor", "Save")
+                                hint: text + " · " + (Qt.platform.os === "osx" ? "⌘↵" : "Ctrl+↵")
+                                primary: true
+                                enabled: messageList.canEdit && body.text.trim().length > 0
+                                onClicked: editPanel.save()
+                            }
                         }
                     }
                 }
@@ -421,7 +690,32 @@ ListView {
                         visible: messageRow.fromUser || source.length > 0
                         canReference: messageList.backend !== null
                         canAskSide: messageList.backend !== null && !messageList.sideContext
-                        onReferenceRequested: text => messageList.backend.attachSelection(text, qsTr("Conversation selection"), messageList.sideContext)
+                        onReferenceRequested: text => {
+                            messageList.backend.attachPassage(text, qsTr("Conversation selection"), messageList.sideContext,
+                                                              messageRow.entry.id, selectionStart)
+                            messageList.focusComposerRequested()
+                        }
+                        // TextEdit finalizes the selection on release. Wait for it,
+                        // and never treat a find hit or stream reflow as a gesture.
+                        PointHandler {
+                            acceptedButtons: Qt.LeftButton
+                            onActiveChanged: {
+                                if (active) { flash.clear(); selection.dismiss() }
+                                else Qt.callLater(selection.showFor, messageText)
+                            }
+                        }
+                        Keys.onReleased: event => {
+                            if (event.modifiers & Qt.ShiftModifier || event.matches(StandardKey.SelectAll))
+                                Qt.callLater(selection.showFor, messageText)
+                        }
+                        Keys.onTabPressed: event => {
+                            event.accepted = selection.source === messageText
+                            if (event.accepted) selection.focusFirst()
+                        }
+                        Keys.onEscapePressed: event => {
+                            event.accepted = selection.source === messageText
+                            if (event.accepted) selection.dismiss()
+                        }
                         onSideQuestionRequested: text => messageList.backend.createSideChatFromSelection(text)
                         streaming: messageRow.entry.status === "running"
                         onLinkRequested: link => messageList.linkRequested(link)
@@ -460,7 +754,7 @@ ListView {
                 textFormat: Text.PlainText
                 visible: !messageRow.editing && messageRow.statusText.length > 0
                 text: messageRow.statusText
-                color: messageRow.entry.status === "failed" ? Theme.error : Theme.secondary
+                color: messageRow.entry.status === "failed" || messageRow.entry.status === "save_pending" ? Theme.error : Theme.secondary
                 font.pointSize: Theme.smallPointSize
                 wrapMode: Text.Wrap
                 horizontalAlignment: messageRow.fromUser ? Text.AlignRight : Text.AlignLeft
@@ -476,6 +770,7 @@ ListView {
                 readonly property bool shown: messageHover.hovered || copyButton.activeFocus || quoteButton.activeFocus
                                               || copyButton.hovered || quoteButton.hovered || copyTimer.running
                                               || editButton.hovered || editButton.activeFocus
+                                              || branchButton.hovered || branchButton.activeFocus
                                               || reuseButton.hovered || reuseButton.activeFocus
                 // Keep timing visible, and the full accounting one click
                 // away. Reserve the whole column for it, even in side chat.
@@ -517,12 +812,28 @@ ListView {
                     Timer { id: copyTimer; interval: 1500 }
                 }
                 ActionButton {
+                    id: branchButton
+                    clipGlyph: true
+                    objectName: "branchMessage:" + messageRow.entry.id
+                    glyph: "graph"
+                    hint: qsTr("Branch from this message")
+                    visible: !!messageList.backend && !!messageRow.entry.id && !messageList.editingId
+                             && messageRow.entry.text.trim().length > 0
+                             && (messageRow.fromUser ? messageRow.entry.status === "saved"
+                                : messageRow.entry.role === "assistant" &&
+                                  (messageRow.entry.status === "succeeded" || messageRow.entry.status === "partial"))
+                    opacity: parent.shown ? 1 : 0
+                    implicitHeight: 28
+                    onClicked: messageList.previewBranch(messageRow.entry.id)
+                }
+                ActionButton {
                     id: editButton
                     clipGlyph: true
                     objectName: "editMessage:" + messageRow.entry.id
                     visible: !!messageRow.entry.id && !messageRow.entry.inherited && !messageRow.entry.goalId
                              && messageRow.entry.inputKind !== "steer" && messageRow.entry.status !== "snapshot"
                              && messageRow.entry.status !== "running" && messageRow.entry.status !== "pending"
+                             && messageRow.entry.status !== "save_pending"
                              && messageList.canEdit && !messageList.editingId
                     glyph: "edit"
                     hint: qsTr("Edit message")

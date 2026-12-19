@@ -1096,6 +1096,7 @@ private:
     bool Callback = false;
     uint64_t Owner = 0;
     uint64_t CallbackExecution = 0;
+    uint64_t CallbackToken = 0;
     uint64_t IRP = 0;
     uint8_t OldIRQL = 0;
     uint8_t CallbackIRQL = 0;

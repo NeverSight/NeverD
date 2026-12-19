@@ -5,6 +5,8 @@ import NeverD.Harness
 
 TextArea {
     id: composer
+    selectionColor: Theme.passageSelection
+    selectedTextColor: Theme.passageSelectionText
     property var commands: []
     property Item commandAnchor: composer
     readonly property var exportCommand: ({
@@ -12,7 +14,27 @@ TextArea {
         label: qsTr("Export conversation · clipboard or [file]"),
         run: fileName => composer.exportRequested(fileName)
     })
-    readonly property bool editingExportPath: commandMenu.query === exportCommand.key
+    readonly property var copyCommand: ({
+        key: "copy", icon: "copy", acceptsText: true,
+        label: qsTr("Copy reply or block · [N]"),
+        run: value => composer.copyReply(value)
+    })
+    readonly property bool editingCommandArgument: commandMenu.query === exportCommand.key || commandMenu.query === copyCommand.key
+    function copyReply(value, wholeOnly = false) {
+        const index = value.trim() || "1"
+        const parts = transcript && /^[1-9][0-9]*$/.test(index) ? transcript.replyForCopy(Number(index), wholeOnly) : []
+        if (!parts.length) {
+            ToolTip.show(qsTr("No matching completed reply in this chat."), 2400)
+            return
+        }
+        if (wholeOnly) copyText(parts[0].text)
+        else replyPicker.show(parts, index)
+    }
+    function copyText(value) {
+        clipboard.copyText(value)
+        ToolTip.show(qsTranslate("ChatTranscript", "Copied"), 1500)
+    }
+    MarkdownDocument { id: clipboard }
     readonly property var compactCommand: ({
         key: "compact", icon: "archive", label: qsTr("Compact conversation"),
         run: () => {
@@ -21,6 +43,8 @@ TextArea {
         }
     })
     property var contextUsage: ({})
+    // Commands depend on this value, not on the backend's shared runChanged
+    // notification, which also fires for progress and token usage.
     property bool chatRunning: false
     readonly property string intent: contextUsage.compactionIntent || ""
     readonly property string preview: contextUsage.backgroundSummary || ""
@@ -49,14 +73,21 @@ TextArea {
     property ChatTranscript transcript: null
     property string conversationKey: ""
     property bool insertingPrompt: false
-    readonly property bool canSubmit: enabled && !inputMethodComposing && !history.visible
-                                      && !commandMenu.local && text.trim().length > 0
+    readonly property bool localCommand: commandMenu.local
+    readonly property bool canSubmit: enabled && !inputMethodComposing && !history.visible && !replyPicker.visible
+                                      && !localCommand && text.trim().length > 0
     textFormat: TextEdit.PlainText
     CommandMenu { id: commandMenu; editor: composer }
     PromptHistory { id: history; editor: composer }
+    ReplyPicker { id: replyPicker; editor: composer }
     ContextMenu.menu: EditMenu {
         editor: composer
         ThemedSeparator { visible: !!composer.transcript }
+        ThemedMenuItem {
+            visible: !!composer.transcript
+            text: qsTr("Copy latest reply") + (Qt.platform.os === "osx" ? " · ⇧⌘C" : " · Ctrl+Shift+C")
+            onTriggered: composer.copyReply("", true)
+        }
         ThemedMenuItem {
             visible: !!composer.transcript
             text: qsTranslate("PromptHistory", "Search prompts in this chat")
@@ -66,10 +97,11 @@ TextArea {
     signal submitRequested()
     signal exportRequested(string fileName)
     signal compactRequested()
+    signal branchBeforeRequested()
     signal compactionAction(string run, string action)
-    onConversationKeyChanged: { history.close(); compactDialog.close() }
+    onConversationKeyChanged: { history.close(); replyPicker.close(); compactDialog.close() }
     onVisibleChanged: {
-        if (!visible) { history.close(); compactDialog.close() }
+        if (!visible) { history.close(); replyPicker.close(); compactDialog.close() }
         else if (intent === "confirm") showCompaction()
     }
 
@@ -116,6 +148,16 @@ TextArea {
                 color: Theme.secondary
             }
             ActionButton {
+                objectName: "branchBeforeCompaction"
+                visible: !!composer.contextUsage.beforeTurnId && !composer.intent
+                text: qsTranslate("ChatTranscript", "Branch before last compaction")
+                glyph: "graph"
+                onClicked: {
+                    compactDialog.close()
+                    composer.branchBeforeRequested()
+                }
+            }
+            ActionButton {
                 visible: !!composer.contextUsage.canPrepare && !composer.intent
                     && (!composer.preview || composer.preview === "failed")
                 text: qsTr("Prepare in background (experimental)")
@@ -149,9 +191,22 @@ TextArea {
         }
     }
 
+    function browseQuestions() {
+        if (!transcript || !enabled || inputMethodComposing || transcript.editingId) return
+        history.showPrompts(transcript.promptHistory(true), "", true)
+    }
     function searchPrompts(query = "") {
         if (!transcript || !enabled || inputMethodComposing) return
         history.showPrompts(transcript.promptHistory(), query)
+    }
+    function restoreDraft(value) {
+        // Progress can repeat the current draft. Keep its selection intact.
+        if (value === text) return
+        // Like a recalled prompt, a saved draft may end with a literal @.
+        insertingPrompt = true
+        text = value
+        cursorPosition = length
+        insertingPrompt = false
     }
     function insertPrompt(prompt) {
         // Insert once for Undo. Never replace a draft or replay a previous
@@ -195,6 +250,16 @@ TextArea {
 
     Keys.onPressed: event => {
         if (inputMethodComposing) return
+        if (transcript && event.key === Qt.Key_C && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
+            event.accepted = true
+            if (!event.isAutoRepeat) copyReply("", true)
+            return
+        }
+        if (transcript && event.key === Qt.Key_O && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
+            event.accepted = true
+            if (!event.isAutoRepeat) browseQuestions()
+            return
+        }
         if (transcript && event.key === Qt.Key_R && event.modifiers === Qt.ControlModifier) {
             searchPrompts()
             event.accepted = true

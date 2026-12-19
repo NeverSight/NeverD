@@ -80,7 +80,30 @@
     </message>
 </context>
 <context>
+    <name>ReplyPicker</name>
+    <message>
+        <source>Copy reply · %1 back</source>
+        <translation>新しい順に %1 件目の返信をコピー</translation>
+    </message>
+    <message>
+        <source>Full reply</source>
+        <translation>返信全体</translation>
+    </message>
+    <message>
+        <source>Quote</source>
+        <translation>引用</translation>
+    </message>
+    <message>
+        <source>Code</source>
+        <translation>コード</translation>
+    </message>
+</context>
+<context>
     <name>PromptHistory</name>
+    <message>
+        <source>Jump to question</source>
+        <translation>質問に移動</translation>
+    </message>
     <message>
         <source>Search prompts in this chat</source>
         <translation>このチャットでの質問を検索</translation>
@@ -152,6 +175,18 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Copy reply or block · [N]</source>
+        <translation>返信またはブロックをコピー · [N]</translation>
+    </message>
+    <message>
+        <source>No matching completed reply in this chat.</source>
+        <translation>この会話に該当する完了済みの返信はありません。</translation>
+    </message>
+    <message>
+        <source>Copy latest reply</source>
+        <translation>最新の返信をコピー</translation>
+    </message>
+    <message>
         <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
         <translation>この返信の後に確認します。/compact を再度入力すると予約を取り消せます。チャットを切り替えるかアプリを閉じると予約が解除されます。</translation>
     </message>
@@ -209,6 +244,10 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Back to reading</source>
+        <translation>元の位置に戻る</translation>
+    </message>
     <message>
         <source>New reply</source>
         <translation>新しい返信</translation>
@@ -290,6 +329,10 @@
         <translation>サイドチャット作成時に取得した途中までの返信</translation>
     </message>
     <message>
+        <source>Save pending. Reopen the project to recover this reply without resending.</source>
+        <translation>保存待ちです。プロジェクトを開き直すと、再送せずにこの返信を復元できます。</translation>
+    </message>
+    <message>
         <source>Will be added to the task when the current call finishes</source>
         <translation>現在の呼び出しの終了後にタスクへ追加</translation>
     </message>
@@ -309,9 +352,37 @@
         <source>Jump to latest</source>
         <translation>最新のメッセージに移動</translation>
     </message>
+    <message>
+        <source>Branch from this message</source>
+        <translation>このメッセージから分岐</translation>
+    </message>
+    <message>
+        <source>Branch before last compaction</source>
+        <translation>前回の圧縮前から分岐</translation>
+    </message>
+    <message>
+        <source>Original messages: %1 · Summarized: %2 · Omitted: %3 (%4 later)</source>
+        <translation>原文: %1 件 · 要約: %2 件 · 除外: %3 件（以降の %4 件を含む）</translation>
+    </message>
+    <message>
+        <source>Only public text through this message is copied. No model request is sent and no actions are undone.</source>
+        <translation>このメッセージまでの表示テキストのみをコピーします。モデルへのリクエストや操作の取り消しは行いません。</translation>
+    </message>
+    <message>
+        <source>Create branch</source>
+        <translation>分岐を作成</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
+    <message>
+        <source>Go to source · Right-click to preview</source>
+        <translation>引用元へ移動 · 右クリックでプレビュー</translation>
+    </message>
+    <message>
+        <source>The original passage has changed or is unavailable. Showing the saved quote.</source>
+        <translation>原文が変更されたか、見つかりません。保存した引用を表示しています。</translation>
+    </message>
     <message>
         <source>View the reference to be sent</source>
         <translation>送信する参照を表示</translation>
@@ -323,6 +394,66 @@
 </context>
 <context>
     <name>ContextMeter</name>
+    <message>
+        <source>Next message context</source>
+        <translation>次のメッセージのコンテキスト</translation>
+    </message>
+    <message>
+        <source>No summary</source>
+        <translation>要約なし</translation>
+    </message>
+    <message>
+        <source>Summary through message %1</source>
+        <translation>メッセージ %1 までの要約</translation>
+    </message>
+    <message>
+        <source>Summary range unknown</source>
+        <translation>要約範囲は不明です</translation>
+    </message>
+    <message>
+        <source>Active edit</source>
+        <translation>反映された編集</translation>
+    </message>
+    <message>
+        <source>Earlier request</source>
+        <translation>保持された過去のリクエスト</translation>
+    </message>
+    <message>
+        <source>Transcript only</source>
+        <translation>履歴のみ</translation>
+    </message>
+    <message>
+        <source>Stream interrupted</source>
+        <translation>ストリームが中断されました</translation>
+    </message>
+    <message>
+        <source>Timed out</source>
+        <translation>タイムアウト</translation>
+    </message>
+    <message>
+        <source>No visible answer</source>
+        <translation>表示できる回答なし</translation>
+    </message>
+    <message>
+        <source>Context limit</source>
+        <translation>コンテキスト上限</translation>
+    </message>
+    <message>
+        <source>Output limit</source>
+        <translation>出力上限</translation>
+    </message>
+    <message>
+        <source>Last stop: %1</source>
+        <translation>前回の停止理由：%1</translation>
+    </message>
+    <message>
+        <source>Send a message to continue.</source>
+        <translation>続けるにはメッセージを送信してください。</translation>
+    </message>
+    <message>
+        <source>Preview branch</source>
+        <translation>分岐をプレビュー</translation>
+    </message>
     <message>
         <source>%1M</source>
         <translation>%1M</translation>
@@ -394,6 +525,30 @@
     <message>
         <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
         <translation>キャッシュヒット / ミス：%1 / %2 → %3 / %4</translation>
+    </message>
+    <message>
+        <source>Session usage unavailable</source>
+        <translation>セッションの使用量を取得できません</translation>
+    </message>
+    <message>
+        <source>Session requests: %1 · For titles: %2</source>
+        <translation>セッションのリクエスト数：%1 · うちタイトル用：%2</translation>
+    </message>
+    <message>
+        <source>Background usage unavailable</source>
+        <translation>バックグラウンドの使用量を取得できません</translation>
+    </message>
+    <message>
+        <source>Session summaries · Used: %1 · Unused: %2 · Cancelled: %3 · Failed: %4 · Pending: %5</source>
+        <translation>この会話の要約 · 使用済み %1 · 未使用 %2 · キャンセル %3 · 失敗 %4 · 保留中: %5</translation>
+    </message>
+    <message>
+        <source>Reported: %1 in / %2 out</source>
+        <translation>報告済み: 入力 %1 / 出力 %2</translation>
+    </message>
+    <message>
+        <source>Unknown usage: %1</source>
+        <translation>使用量不明: %1 件</translation>
     </message>
 </context>
 <context>
@@ -728,6 +883,10 @@ Analysis revision %3 · %4</source>
         <translation>このラウンドではまだツール呼び出しがありません。</translation>
     </message>
     <message>
+        <source>Summarizing earlier messages before requesting an answer.</source>
+        <translation>回答をリクエストする前に、以前のメッセージを要約しています。</translation>
+    </message>
+    <message>
         <source>Compacting context…</source>
         <translation>コンテキストを圧縮中…</translation>
     </message>
@@ -755,12 +914,24 @@ Analysis revision %3 · %4</source>
 <context>
     <name>GoalEditor</name>
     <message>
+        <source>Completion is checked in a separate request. The goal pauses after %1 rounds without new evidence.</source>
+        <translation>完了報告は別のリクエストで検証します。%1 ラウンド連続で新しい根拠がないと目標を一時停止します。</translation>
+    </message>
+    <message>
+        <source>Completion review · %1/%2</source>
+        <translation>完了の検証 · %1/%2</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>新しい目標を開始</translation>
+    </message>
+    <message>
         <source>Persistent goal</source>
         <translation>継続目標</translation>
     </message>
     <message>
-        <source>NeverD Harness keeps working on one goal until the goal is completed, paused or reaches a limit.</source>
-        <translation>NeverD Harness は、目標が完了するか、一時停止されるか、上限に達するまで、1 つの目標に取り組み続けます。</translation>
+        <source>Usage so far: %1 tokens · Rounds: %2</source>
+        <translation>累計使用量：%1 トークン · ラウンド数：%2</translation>
     </message>
     <message>
         <source>Describe the expected outcome and when it is complete…</source>
@@ -773,6 +944,18 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Maximum rounds</source>
         <translation>最大ラウンド数</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>無制限</translation>
+    </message>
+    <message>
+        <source>Remove token limit</source>
+        <translation>トークン上限を解除</translation>
+    </message>
+    <message>
+        <source>Leave the budget blank for unlimited tokens. One round can make several requests. Provider limits and charges still apply.</source>
+        <translation>予算を空欄にすると累計トークン数は無制限です。1 ラウンドで複数のリクエストが発生する場合があります。プロバイダーの制限と料金は引き続き適用されます。</translation>
     </message>
     <message>
         <source>The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server&apos;s metering is authoritative. Resuming a goal keeps the budget already used.</source>
@@ -809,6 +992,18 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>GoalStrip</name>
+    <message>
+        <source>The budget includes estimates. Check actual usage with the provider.</source>
+        <translation>予算には推定値が含まれます。実際の使用量はプロバイダーで確認してください。</translation>
+    </message>
+    <message>
+        <source>Reviewing completion</source>
+        <translation>完了を検証中</translation>
+    </message>
+    <message>
+        <source>No new evidence · %1/%2</source>
+        <translation>新しい根拠なし · %1/%2</translation>
+    </message>
     <message>
         <source>In progress</source>
         <translation>進行中</translation>
@@ -861,6 +1056,10 @@ Analysis revision %3 · %4</source>
         <source>%1  ·  Round %2 of %3  ·  %4%5 / %6 tokens</source>
         <translation>%1  ·  ラウンド %2 / %3  ·  %4%5 / %6 トークン</translation>
     </message>
+    <message>
+        <source>%1  ·  Round %2 of %3  ·  %4%5 tokens</source>
+        <translation>%1  ·  ラウンド %2 / %3  ·  %4%5 トークン</translation>
+    </message>
 </context>
 <context>
     <name>InputQueue</name>
@@ -880,9 +1079,45 @@ Analysis revision %3 · %4</source>
         <source>Remove from queue</source>
         <translation>キューから削除</translation>
     </message>
+    <message>
+        <source>Edit queued message</source>
+        <translation>送信待ちのメッセージを編集</translation>
+    </message>
+    <message>
+        <source>Pause queue and edit</source>
+        <translation>キューを一時停止して編集</translation>
+    </message>
+    <message>
+        <source>Move up</source>
+        <translation>上へ移動</translation>
+    </message>
+    <message>
+        <source>Move down</source>
+        <translation>下へ移動</translation>
+    </message>
+    <message>
+        <source>Queue paused. Resume when ready.</source>
+        <translation>キューは一時停止中です。準備ができたら再開してください。</translation>
+    </message>
+    <message>
+        <source>Pause queue</source>
+        <translation>キューを一時停止</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Switch conversation · %1</source>
+        <translation>会話を切り替え · %1</translation>
+    </message>
+    <message>
+        <source>Search projects and conversations</source>
+        <translation>プロジェクトと会話を検索</translation>
+    </message>
+    <message>
+        <source>No matching conversations</source>
+        <translation>一致する会話はありません</translation>
+    </message>
     <message>
         <source>Reading size · %1 px</source>
         <translation>文字サイズ · %1 px</translation>
@@ -894,6 +1129,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Side chat</source>
         <translation>サイドチャット</translation>
+    </message>
+    <message>
+        <source>Hide projects · %1</source>
+        <translation>プロジェクトを非表示 · %1</translation>
+    </message>
+    <message>
+        <source>Show projects · %1</source>
+        <translation>プロジェクトを表示 · %1</translation>
     </message>
     <message>
         <source>Show or hide the sidebar · %1</source>
@@ -1781,8 +2024,23 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>目標の累計 · %1 / %2 トークン（キャッシュ入力を含む）</translation>
     </message>
     <message>
+        <source>Goal usage · %1 tokens, including cached input</source>
+        <translation>目標の累計 · %1 トークン（キャッシュ入力を含む）</translation>
+    </message>
+    <message>
         <source>Question usage · %1 tokens, including cached input</source>
         <translation>この質問の累計 · %1 トークン（キャッシュ入力を含む）</translation>
+    </message>
+</context>
+<context>
+    <name>SelectionActions</name>
+    <message>
+        <source>Quote</source>
+        <translation>引用</translation>
+    </message>
+    <message>
+        <source>Ask in side chat</source>
+        <translation>サイドチャットで質問</translation>
     </message>
 </context>
 <context>
@@ -1800,20 +2058,12 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>メイン会話から新しいサイドチャットを作成</translation>
     </message>
     <message>
-        <source>Inherited from the main conversation · Messages: %1</source>
-        <translation>メイン会話から引き継ぎ · メッセージ：%1</translation>
-    </message>
-    <message>
         <source>No main conversation history · Starts independently here</source>
         <translation>メイン会話の履歴なし · ここから独立して開始</translation>
     </message>
     <message>
         <source>Inherited on %1. Both conversations continue separately, and side answers can be quoted back into the main conversation.</source>
         <translation>%1 に引き継ぎました。以降は 2 つの会話が別々に進み、サイドの回答はメイン会話に引用できます。</translation>
-    </message>
-    <message>
-        <source>Explore a side question here, with the main conversation&apos;s context.</source>
-        <translation>メイン会話のコンテキストを引き継いで、ここで別の疑問を掘り下げられます。</translation>
     </message>
     <message>
         <source>Ask here · / for commands</source>
@@ -1858,6 +2108,14 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Queue for the next round</source>
         <translation>次のラウンドに回す</translation>
+    </message>
+    <message>
+        <source>Inherited messages: %1</source>
+        <translation>引き継いだメッセージ: %1 件</translation>
+    </message>
+    <message>
+        <source>Ask a question here using the inherited context.</source>
+        <translation>引き継いだコンテキストを使ってここで質問できます。</translation>
     </message>
 </context>
 <context>
@@ -2053,6 +2311,62 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Finish active requests and clear queued messages before changing tool access.</source>
+        <translation>実行中のリクエストを終了し、キューを空にしてからツール権限を変更してください。</translation>
+    </message>
+    <message>
+        <source>Goals require tools. Choose Read only or Full access first.</source>
+        <translation>目標の実行にはツールが必要です。「読み取り専用」か「フルアクセス」を選択してください。</translation>
+    </message>
+    <message>
+        <source>Unable to start a goal round. Check the model settings.</source>
+        <translation>ラウンドを開始できません。モデル設定を確認してください。</translation>
+    </message>
+    <message>
+        <source>The model did not report progress. Check the result before resuming.</source>
+        <translation>モデルから進捗報告がありません。結果を確認してから再開してください。</translation>
+    </message>
+    <message>
+        <source>The final submission still has unresolved work. The goal was not completed.</source>
+        <translation>最終提出には未解決の項目があります。目標は未達成です。</translation>
+    </message>
+    <message>
+        <source>A review citation does not match the recorded evidence.</source>
+        <translation>確認時の引用が記録済みの根拠と一致しません。</translation>
+    </message>
+    <message>
+        <source>The review did not cover every goal requirement.</source>
+        <translation>目標の要件の一部が確認されていません。</translation>
+    </message>
+    <message>
+        <source>The review did not return a valid verdict.</source>
+        <translation>有効な判定結果が返されませんでした。</translation>
+    </message>
+    <message>
+        <source>The review reached its output limit before returning a verdict.</source>
+        <translation>判定結果が返される前に確認の出力上限に達しました。</translation>
+    </message>
+    <message>
+        <source>The completion review request failed.</source>
+        <translation>完了確認のリクエストに失敗しました。</translation>
+    </message>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>検証回数の上限に達しました。続けるには新しい目標を開始してください。</translation>
+    </message>
+    <message>
+        <source>The same gap was reported twice without new evidence.</source>
+        <translation>新しい根拠がなく、同じ不足点が 2 回指摘されました。</translation>
+    </message>
+    <message>
+        <source>Completion could not be verified. Check the evidence before resuming.</source>
+        <translation>完了を確認できませんでした。根拠を確認してから再開してください。</translation>
+    </message>
+    <message>
+        <source>No new evidence for %1 rounds. Check the remaining work before resuming.</source>
+        <translation>%1 ラウンド連続で新しい根拠がありません。残りの作業を確認してから再開してください。</translation>
+    </message>
+    <message>
         <source>Selected text</source>
         <translation>選択したテキスト</translation>
     </message>
@@ -2209,10 +2523,6 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Cannot find the NeverD worker or the configured external MCP server.</source>
         <translation>NeverD ワーカーまたは設定済みの外部 MCP サーバーが見つかりません。</translation>
-    </message>
-    <message>
-        <source>Enter a goal and set a positive token budget and round limit.</source>
-        <translation>目標を入力し、トークン予算とラウンド上限に正の値を設定してください。</translation>
     </message>
     <message>
         <source>The goal, token budget or round limit is invalid.</source>
@@ -2390,9 +2700,17 @@ Notes, scripts and reports appear here.</source>
         <source>File relocated. The object&apos;s memory, conversations and NeverD project files are kept.</source>
         <translation>ファイルの場所を再指定しました。解析対象の記憶、会話、NeverD プロジェクトファイルは保持されています。</translation>
     </message>
+    <message>
+        <source>The conversation changed. Preview the branch again.</source>
+        <translation>会話が変更されました。分岐を再確認してください。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>The model tried to report progress twice in one round. The first report was kept.</source>
+        <translation>同じラウンドで進捗が再報告されたため、最初の報告を残して停止しました。</translation>
+    </message>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>会話が短いため圧縮は不要です。モデルへのリクエストは送信していません。</translation>
@@ -2488,6 +2806,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid saved Harness turn.</source>
         <translation>保存済みの Harness のターンが無効です。</translation>
+    </message>
+    <message>
+        <source>No visible answer. You can resend your question.</source>
+        <translation>表示できる回答がありません。質問を再送信できます。</translation>
+    </message>
+    <message>
+        <source>No answer requested. Wait another %1 s before retrying.</source>
+        <translation>回答はまだリクエストしていません。あと %1 秒待ってから再試行してください。</translation>
     </message>
     <message>
         <source>The model returned an empty answer.</source>
@@ -3010,6 +3336,555 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>BackupOverview</name>
+    <message>
+        <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>復元済み: %1 · 変更不要: %2 · スキップ: %3 · 失敗: %4</translation>
+    </message>
+    <message>
+        <source>Restart the restored clients.</source>
+        <translation>復元したクライアントを再起動してください。</translation>
+    </message>
+    <message>
+        <source>Restored</source>
+        <translation>復元済み</translation>
+    </message>
+    <message>
+        <source>Restore failed. Check permissions and backups.</source>
+        <translation>復元できませんでした。アクセス権とバックアップを確認してください。</translation>
+    </message>
+    <message>
+        <source>Skipped: conflict or changed file.</source>
+        <translation>競合またはファイルの変更があるためスキップしました。</translation>
+    </message>
+    <message>
+        <source>Ready: %1 · Unchanged: %2 · Skipped: %3</source>
+        <translation>復元可能: %1 · 変更不要: %2 · スキップ: %3</translation>
+    </message>
+    <message>
+        <source>The selected clients already use this limit.</source>
+        <translation>選択したクライアントには既にこの上限が設定されています。</translation>
+    </message>
+    <message>
+        <source>Clients updated: %1.</source>
+        <translation>更新したクライアント：%1 件。</translation>
+    </message>
+    <message>
+        <source>Stopped after %1 updates. Check the remaining backup files.</source>
+        <translation>%1 件の更新後に停止しました。残りのバックアップファイルを確認してください。</translation>
+    </message>
+    <message>
+        <source>Backups to delete: %1 · Estimated space freed: %2</source>
+        <translation>削除するバックアップ：%1 件 · 解放見込み：%2</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Selected: %3</source>
+        <translation>バックアップ：%1 件 · %2 · 選択中：%3 件</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>すべて選択</translation>
+    </message>
+    <message>
+        <source>Set limit…</source>
+        <translation>上限を設定…</translation>
+    </message>
+    <message>
+        <source>Unavailable · excluded from totals</source>
+        <translation>利用不可 · 集計対象外</translation>
+    </message>
+    <message>
+        <source>No changes</source>
+        <translation>変更なし</translation>
+    </message>
+    <message>
+        <source>Keep: %1 · Delete: %2 · Limit: %3 → %4</source>
+        <translation>保持：%1 件 · 削除：%2 件 · 上限：%3 → %4</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Limit: %3</source>
+        <translation>バックアップ：%1 件 · %2 · 上限：%3 件</translation>
+    </message>
+    <message>
+        <source>Latest: %1</source>
+        <translation>最終バックアップ：%1</translation>
+    </message>
+</context>
+<context>
+    <name>ToolAccessButton</name>
+    <message>
+        <source>Full access</source>
+        <translation>フルアクセス</translation>
+    </message>
+    <message>
+        <source>Use granted tools. Existing approvals still apply.</source>
+        <translation>許可済みのツールを使用します。承認設定は変わりません。</translation>
+    </message>
+    <message>
+        <source>Read only</source>
+        <translation>読み取り専用</translation>
+    </message>
+    <message>
+        <source>Use built-in project reads only. No edits or external tools.</source>
+        <translation>内蔵ツールでプロジェクトを読み取ります。変更や外部ツールの使用はできません。</translation>
+    </message>
+    <message>
+        <source>Chat only</source>
+        <translation>会話のみ</translation>
+    </message>
+    <message>
+        <source>Use the conversation and attached context without tools.</source>
+        <translation>会話履歴と添付した情報を使い、ツールは呼び出しません。</translation>
+    </message>
+    <message>
+        <source>Tool access · All chats</source>
+        <translation>ツール権限 · すべての会話</translation>
+    </message>
+</context>
+<context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Preview restore…</source>
+        <translation>復元をプレビュー…</translation>
+    </message>
+    <message>
+        <source>Backup overview</source>
+        <translation>バックアップ一覧</translation>
+    </message>
+    <message>
+        <source>Review backup changes</source>
+        <translation>バックアップの変更を確認</translation>
+    </message>
+    <message>
+        <source>Apply changes</source>
+        <translation>変更を適用</translation>
+    </message>
+    <message>
+        <source>History updated, but some backup files could not be deleted.</source>
+        <translation>履歴を更新しましたが、一部のバックアップファイルを削除できませんでした。</translation>
+    </message>
+    <message>
+        <source>Could not update backup history. Review the refreshed list and check the backup files.</source>
+        <translation>バックアップ履歴を更新できません。更新後の一覧とバックアップファイルを確認してください。</translation>
+    </message>
+    <message>
+        <source>Backups to keep (1–%1)</source>
+        <translation>保持する件数（1–%1）</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <source>Delete version…</source>
+        <translation>この版を削除…</translation>
+    </message>
+    <message>
+        <source>Clear old backups…</source>
+        <translation>古いバックアップを整理…</translation>
+    </message>
+    <message>
+        <source>Permanently delete the selected backup?</source>
+        <translation>選択したバックアップを完全に削除しますか？</translation>
+    </message>
+    <message>
+        <source>Keep only the newest backup? Backups to delete: %1.</source>
+        <translation>最新のバックアップだけを残しますか？ 古いバックアップを %1 件削除します。</translation>
+    </message>
+    <message>
+        <source>Set the limit to %1? Older backups to delete: %2.</source>
+        <translation>上限を %1 件に設定しますか？ 古いバックアップを %2 件削除します。</translation>
+    </message>
+    <message>
+        <source>This cannot be undone. Client settings will not change.</source>
+        <translation>削除は取り消せません。クライアント設定は変更されません。</translation>
+    </message>
+    <message>
+        <source>No backups yet.</source>
+        <translation>バックアップはまだありません。</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>削除</translation>
+    </message>
+    <message>
+        <source>Backup history</source>
+        <translation>バックアップ履歴</translation>
+    </message>
+    <message>
+        <source>%1: selected gateway setting restored. Restart the client.</source>
+        <translation>%1：選択したゲートウェイ設定を復元しました。クライアントを再起動してください。</translation>
+    </message>
+    <message>
+        <source>%1: settings changed, but the oldest backup could not be deleted. Restart the client.</source>
+        <translation>%1：設定を変更しましたが、最も古いバックアップを削除できませんでした。クライアントを再起動してください。</translation>
+    </message>
+    <message>
+        <source>Each change backs up the file locally. Restore only changes the gateway.</source>
+        <translation>変更のたびにファイルをローカルにバックアップします。復元の対象はゲートウェイのみです。</translation>
+    </message>
+    <message>
+        <source>Before restore</source>
+        <translation>復元前</translation>
+    </message>
+    <message>
+        <source>Before connecting</source>
+        <translation>接続前</translation>
+    </message>
+    <message>
+        <source>Before disconnecting</source>
+        <translation>切断前</translation>
+    </message>
+    <message>
+        <source>The gateway already matches this version. Nothing to restore.</source>
+        <translation>ゲートウェイは既にこのバージョンと一致しています。復元は不要です。</translation>
+    </message>
+    <message>
+        <source>Cannot safely restore this version. Check the backup and the current gateway settings.</source>
+        <translation>このバージョンを安全に復元できません。バックアップと現在のゲートウェイ設定を確認してください。</translation>
+    </message>
+    <message>
+        <source>Remove the unchanged file created by Tool Center.</source>
+        <translation>ツールセンターが作成し、その後変更されていないファイルを削除します。</translation>
+    </message>
+    <message>
+        <source>Recreate the file with only the gateway.</source>
+        <translation>ゲートウェイのみを含むファイルを再作成します。</translation>
+    </message>
+    <message>
+        <source>Add the gateway. Keep all other settings.</source>
+        <translation>ゲートウェイを追加します。他の設定は保持されます。</translation>
+    </message>
+    <message>
+        <source>Remove the gateway. Keep all other settings.</source>
+        <translation>ゲートウェイを削除します。他の設定は保持されます。</translation>
+    </message>
+    <message>
+        <source>Gateway changes</source>
+        <translation>ゲートウェイの差分</translation>
+    </message>
+    <message>
+        <source>Restore</source>
+        <translation>復元</translation>
+    </message>
+    <message>
+        <source>%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.</source>
+        <translation>%1：バックアップまたはゲートウェイが変更されたため、復元しませんでした。更新して設定を確認してください。</translation>
+    </message>
+    <message>
+        <source>%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.</source>
+        <translation>%1：バックアップに失敗しました。Harness のデータディレクトリ内の client-backups を確認してください。クライアントの設定は変更していません。</translation>
+    </message>
+    <message>
+        <source>Add MCP server</source>
+        <translation>MCP サーバーを追加</translation>
+    </message>
+    <message>
+        <source>Add process plugin</source>
+        <translation>プロセスプラグインを追加</translation>
+    </message>
+    <message>
+        <source>Connect external clients</source>
+        <translation>外部クライアントを接続</translation>
+    </message>
+    <message>
+        <source>Tool Center</source>
+        <translation>ツールセンター</translation>
+    </message>
+    <message>
+        <source>Only grant access to programs you trust. Start a new Harness run or reconnect external clients to pick up changes.</source>
+        <translation>信頼できるプログラムにのみアクセスを許可してください。変更を反映するには、Harness を新たに実行するか、外部クライアントを再接続してください。</translation>
+    </message>
+    <message>
+        <source>Add MCP server…</source>
+        <translation>MCP サーバーを追加…</translation>
+    </message>
+    <message>
+        <source>Add process plugin…</source>
+        <translation>プロセスプラグインを追加…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>更新</translation>
+    </message>
+    <message>
+        <source>No tool sources yet. Add a server or plugin, then choose who can use it.</source>
+        <translation>ツールの提供元がまだありません。サーバーまたはプラグインを追加し、利用を許可する相手を選択してください。</translation>
+    </message>
+    <message>
+        <source>MCP server</source>
+        <translation>MCP サーバー</translation>
+    </message>
+    <message>
+        <source>Process plugin</source>
+        <translation>プロセスプラグイン</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>有効</translation>
+    </message>
+    <message>
+        <source>NeverD Harness</source>
+        <translation>NeverD Harness</translation>
+    </message>
+    <message>
+        <source>External clients</source>
+        <translation>外部クライアント</translation>
+    </message>
+    <message>
+        <source>Remove…</source>
+        <translation>削除…</translation>
+    </message>
+    <message>
+        <source>Remove %1 from the list? Its files will be kept.</source>
+        <translation>%1 を一覧から削除しますか？ファイルは残ります。</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>キャンセル</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>削除</translation>
+    </message>
+    <message>
+        <source>Adding a source does not grant access. Choose who can use it in the list.</source>
+        <translation>提供元を追加しただけではアクセスは許可されません。一覧から利用を許可する相手を選択してください。</translation>
+    </message>
+    <message>
+        <source>Source ID</source>
+        <translation>提供元 ID</translation>
+    </message>
+    <message>
+        <source>e.g. local_docs</source>
+        <translation>例：local_docs</translation>
+    </message>
+    <message>
+        <source>Leave empty to use the plugin ID</source>
+        <translation>空欄の場合はプラグイン ID を使用</translation>
+    </message>
+    <message>
+        <source>Server executable</source>
+        <translation>サーバーの実行ファイル</translation>
+    </message>
+    <message>
+        <source>Plugin manifest (plugin.json)</source>
+        <translation>プラグインのマニフェスト (plugin.json)</translation>
+    </message>
+    <message>
+        <source>Absolute local path</source>
+        <translation>ローカルの絶対パス</translation>
+    </message>
+    <message>
+        <source>Browse…</source>
+        <translation>参照…</translation>
+    </message>
+    <message>
+        <source>Tool catalog (tools.json)</source>
+        <translation>ツールカタログ (tools.json)</translation>
+    </message>
+    <message>
+        <source>Arguments are saved locally. Enter one per field, without shell quotes or secrets.</source>
+        <translation>引数はローカルに保存されます。各欄に 1 つずつ入力してください。シェル用の引用符や機密情報は含めないでください。</translation>
+    </message>
+    <message>
+        <source>Argument %1</source>
+        <translation>引数 %1</translation>
+    </message>
+    <message>
+        <source>Remove argument %1</source>
+        <translation>引数 %1 を削除</translation>
+    </message>
+    <message>
+        <source>Add argument</source>
+        <translation>引数を追加</translation>
+    </message>
+    <message>
+        <source>Registered</source>
+        <translation>登録済み</translation>
+    </message>
+    <message>
+        <source>Not registered</source>
+        <translation>未登録</translation>
+    </message>
+    <message>
+        <source>Registered · not managed</source>
+        <translation>登録済み・管理対象外</translation>
+    </message>
+    <message>
+        <source>Customized entry · protected</source>
+        <translation>カスタマイズ済み・保護中</translation>
+    </message>
+    <message>
+        <source>Disabled entry · protected</source>
+        <translation>無効・保護中</translation>
+    </message>
+    <message>
+        <source>Name conflict: neverd</source>
+        <translation>名前の競合：neverd</translation>
+    </message>
+    <message>
+        <source>Cannot verify configuration</source>
+        <translation>設定を確認できません</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>接続</translation>
+    </message>
+    <message>
+        <source>Disconnect</source>
+        <translation>切断</translation>
+    </message>
+    <message>
+        <source>Disconnect %1</source>
+        <translation>%1 を切断</translation>
+    </message>
+    <message>
+        <source>%1: gateway removed. Restart the client to apply the change.</source>
+        <translation>%1 のゲートウェイを削除しました。クライアントを再起動すると反映されます。</translation>
+    </message>
+    <message>
+        <source>The %1 settings changed. Nothing was removed.</source>
+        <translation>%1 の設定が変更されました。何も削除していません。</translation>
+    </message>
+    <message>
+        <source>%1: gateway registered. Restart the client to load it.</source>
+        <translation>%1 にゲートウェイを登録しました。クライアントを再起動してください。</translation>
+    </message>
+    <message>
+        <source>%1: already registered. No settings changed.</source>
+        <translation>%1 は登録済みです。設定は変更していません。</translation>
+    </message>
+    <message>
+        <source>%1 already has a different “neverd” server. Nothing was replaced.</source>
+        <translation>%1 に別の「neverd」サーバーがあります。上書きしていません。</translation>
+    </message>
+    <message>
+        <source>Cannot safely edit the %1 configuration. Check the file or copy the configuration below.</source>
+        <translation>%1 の設定を安全に編集できません。ファイルを確認するか、下の設定をコピーしてください。</translation>
+    </message>
+    <message>
+        <source>Could not save the %1 configuration. Check file permissions and try again.</source>
+        <translation>%1 の設定を保存できませんでした。ファイルの権限を確認して再試行してください。</translation>
+    </message>
+    <message>
+        <source>MCP configuration</source>
+        <translation>MCP 設定</translation>
+    </message>
+    <message>
+        <source>Connect external clients…</source>
+        <translation>外部クライアントを接続…</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>戻る</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>閉じる</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>追加</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>コピーしました</translation>
+    </message>
+    <message>
+        <source>Copy configuration</source>
+        <translation>設定をコピー</translation>
+    </message>
+    <message>
+        <source>Tools listed: %1</source>
+        <translation>一覧のツール数：%1</translation>
+    </message>
+    <message>
+        <source>Client not found on PATH. Showing gateway tools only.</source>
+        <translation>PATH にクライアントがありません。ゲートウェイのツールのみ表示します。</translation>
+    </message>
+    <message>
+        <source>Client verification failed. Showing gateway tools only.</source>
+        <translation>クライアントの確認に失敗しました。ゲートウェイのツールのみ表示します。</translation>
+    </message>
+    <message>
+        <source>Connect %1</source>
+        <translation>%1 に接続</translation>
+    </message>
+    <message>
+        <source>Connection test timed out.</source>
+        <translation>接続テストがタイムアウトしました。</translation>
+    </message>
+    <message>
+        <source>Discovery only. No tool was called. Project settings and client approvals still apply.</source>
+        <translation>一覧の取得のみで、ツールは呼び出していません。プロジェクト設定とクライアントの承認は引き続き適用されます。</translation>
+    </message>
+    <message>
+        <source>Gateway discovery failed. Check the enabled sources and their permissions.</source>
+        <translation>ツールを取得できません。有効なソースと権限を確認してください。</translation>
+    </message>
+    <message>
+        <source>Gateway only. Refresh “neverd” in %1, keep it connected and test again.</source>
+        <translation>ゲートウェイのみ確認しました。%1 で「neverd」を更新し、接続したまま再テストしてください。</translation>
+    </message>
+    <message>
+        <source>Gateway only. Tool Center does not manage this registration.</source>
+        <translation>ゲートウェイのみ確認しました。この登録はツールセンターの管理外です。</translation>
+    </message>
+    <message>
+        <source>An active connection using this registration requested this list. The client may filter it.</source>
+        <translation>この登録を使った接続から一覧の要求があり、現在も接続中です。クライアント側で一部のツールが除外される場合があります。</translation>
+    </message>
+    <message>
+        <source>Opens a temporary VS Code window without your profile or extensions.</source>
+        <translation>個人のプロファイルや拡張機能を読み込まずに、一時的な VS Code ウィンドウを開きます。</translation>
+    </message>
+    <message>
+        <source>No tools listed. Check external access in Tool Center.</source>
+        <translation>ツールがありません。ツールセンターで外部アクセスを確認してください。</translation>
+    </message>
+    <message>
+        <source>Settings or tools changed. Refresh and test again.</source>
+        <translation>設定またはツールが変更されました。更新して再テストしてください。</translation>
+    </message>
+    <message>
+        <source>Status reflects user settings. Testing starts enabled sources with external access but never calls a tool.</source>
+        <translation>状態はユーザー設定に基づきます。テストでは外部アクセスを許可した有効なソースを起動しますが、ツールは呼び出しません。</translation>
+    </message>
+    <message>
+        <source>Test again</source>
+        <translation>再テスト</translation>
+    </message>
+    <message>
+        <source>Test connection</source>
+        <translation>接続テスト</translation>
+    </message>
+    <message>
+        <source>Testing connection…</source>
+        <translation>接続テスト中…</translation>
+    </message>
+    <message>
+        <source>The client’s MCP module confirmed these tools in an isolated profile.</source>
+        <translation>クライアントの MCP モジュールが隔離した設定で以下のツールを確認しました。</translation>
+    </message>
+    <message>
+        <source>Gateway only. OMP needs Bun and the @oh-my-pi/pi-coding-agent package.</source>
+        <translation>ゲートウェイのツールのみです。OMP には Bun と @oh-my-pi/pi-coding-agent パッケージが必要です。</translation>
+    </message>
+    <message>
+        <source>Gemini CLI connected. Names are from the gateway. To list tools in the client, install @google/gemini-cli-core alongside Gemini CLI.</source>
+        <translation>Gemini CLI に接続しました。ツール名はゲートウェイから取得しました。クライアントで一覧を取得するには、Gemini CLI と同じ場所に @google/gemini-cli-core をインストールしてください。</translation>
+    </message>
+    <message>
+        <source>The client confirmed these tools in an isolated profile.</source>
+        <translation>隔離されたプロファイルでクライアントが以下のツールを確認しました。</translation>
+    </message>
+    <message>
+        <source>The client connected. Tool names are from the gateway.</source>
+        <translation>クライアントは接続済みです。ツール名はゲートウェイから取得しました。</translation>
+    </message>
+</context>
+<context>
     <name>WorkspaceSettings</name>
     <message>
         <source>Allow automatically</source>
@@ -3074,6 +3949,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Memory</source>
         <translation>記憶</translation>
+    </message>
+    <message>
+        <source>Tool Center…</source>
+        <translation>ツールセンター…</translation>
     </message>
     <message>
         <source>Model and analysis settings…</source>

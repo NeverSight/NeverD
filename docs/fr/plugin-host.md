@@ -94,4 +94,6 @@ La lecture du catalogue ne lance aucun fournisseur, une activation en échec enr
 
 ## Limites actuelles
 
-Cette série met en œuvre l’hébergement de plugins de processus externes et la bibliothèque Tools indépendante des modèles. La négociation de paquets natifs, l’enregistrement de passes LowIR, MedIR et HighIR, les fournisseurs de projet persistants et les adaptateurs d’agent restent des travaux séparés. La GUI gère les manifestes de processus ([plugins de processus GUI](gui-plugins.md)) et ne découvre pas encore les catalogues Tools.
+Cette série met en œuvre l’hébergement de plugins de processus externes et la bibliothèque Tools indépendante des modèles. La négociation de paquets natifs, l’enregistrement de passes LowIR, MedIR et HighIR et les fournisseurs de projet persistants restent des travaux séparés. L’atelier gère les manifestes de processus ([plugins de processus GUI](gui-plugins.md)) et ne découvre pas encore les catalogues Tools.
+
+NeverD Harness et `neverd-harness gateway --stdio` utilisent la même bibliothèque Tools. Dans le [Centre d’outils](harness-tools.md) de `neverd-harness-qt`, ajoutez un plugin de processus ou un serveur MCP sur stdio, puis autorisez séparément l’accès de Harness et celui des clients externes. Aucun des deux consommateurs ne parcourt automatiquement les projets ni n’importe de plugins depuis le volet des tâches de l’atelier.

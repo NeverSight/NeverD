@@ -220,6 +220,15 @@ const char *typeOfDataObject(std::string_view Name);
 /// `__udivti3` on a 64-bit one.
 bool returnsDoubleWord(std::string_view Name, unsigned WordBytes);
 
+/// The bytes of the value an AArch64 outline atomic helper of GCC's libgcc
+/// and LLVM's compiler-rt returns, which -moutline-atomics calls in place of
+/// an LSE instruction: `__aarch64_ldadd8_rel` returns the old 8-byte value
+/// in X0, and `__aarch64_cas16_acq` the old 16 bytes in X0:X1.  Each keeps
+/// every register but its result, X15, X16 and X17, so a caller may hold a
+/// value in X1 across a call that returns one register.  None for any other
+/// name.
+std::optional<unsigned> outlineAtomicResultBytes(std::string_view Name);
+
 /// The fixed argument arity of a known NON-variadic libc function (e.g. fputs
 /// -> {2,0}, sqrt -> {0,1}), used to bound the heuristic argument recovery for
 /// an external call whose true signature is otherwise unknown.  Returns nullopt

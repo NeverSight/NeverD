@@ -29,14 +29,22 @@ neverd emulate guest.elf --profile=linux-elf64-v1 \
   --options='{"backend":"auto","arguments":["guest","argument"],"environment":["MODE=test"],"instruction_limit":100000}'
 ```
 
-Matching Linux hosts select KVM, matching Windows hosts select WHP, and
-matching macOS hosts select HVF. Other
-host/guest ISA combinations use Unicorn. An unavailable selected backend is an
-error, with no silent fallback. An ELF guest still uses the Linux process model
+With `auto`, matching Linux hosts prefer KVM, matching Windows hosts WHP and
+matching macOS hosts HVF. Other host/guest ISA combinations use Unicorn. A host
+that cannot provide its hypervisor (no device access, an older API, a missing
+capability or a build without it) runs the same request on Unicorn, and
+`backend_selection_reason` names the hypervisor and why it was unavailable. A
+backend named explicitly is never replaced: if it is unavailable, that is the
+error. An ELF guest still uses the Linux process model
 when executed on Windows. See [CPU execution](cpu-execution.md) for the checked
 instruction inventory, native availability and cancellation limitations.
 Instruction support follows the selected checked CPU contract; vector register
 storage does not imply unrestricted SIMD execution.
+The Linux profile runs the checked user contract of the image's instruction
+set; an `execution_contract` naming another contract is rejected before any
+guest code runs. Guest `CPUID`, `RDTSC` and `RDSSP` read the
+[checked user processor](cpu-execution.md), so a C library selects its
+baseline SSE2 paths on every backend.
 
 The CLI emits one JSON report. Its exit code is 0 for a guest exit status of
 zero, 2 for another guest exit status, 3 for incomplete execution (including
@@ -49,6 +57,14 @@ Pass a session, nonempty input path, explicit profile and optional options JSON.
 Free its result with `neverd_free_string`. A null result is a setup failure;
 read `neverd_last_error`. A guest fault or resource stop returns a report. The
 session's loaded analysis image is neither required nor changed.
+
+[`neverd_elf_dependencies_json`](../include/neverd/sdk/NeverDCAPIProcess.h)
+reports what Linux dynamic linking of an ELF file asks for, without loading or
+running it: its architecture, its `PT_INTERP` path or null, and its `DT_NEEDED`
+names in file order. A caller resolves those names on its own terms and supplies
+the files through `linux_files`; the engine reads no other file. Names that are
+not valid UTF-8 fail, since the interpreter opens them byte for byte. Python
+exposes it as `Session.elf_dependencies`.
 
 Python exposes the same native validation:
 
@@ -65,8 +81,9 @@ output = bytes.fromhex(report["stdout_hex"])
 ## Options and results
 
 Options are a JSON object with at most 64 KiB of metadata, excluding two
-hexadecimal characters per validated `android.dex_images` byte and per
-validated `linux_files.files[].bytes_hex` byte. The total wire ceiling is
+hexadecimal characters per validated `android.dex_images` byte, per
+validated `linux_files.files[].bytes_hex` byte and per validated
+`linux_files.stdin_hex` byte. The total wire ceiling is
 34880 KiB: up to 1 MiB of decoded DEX, up to 16 MiB of decoded Linux
 regular-file bytes, and the metadata allowance. The existing aggregate
 Linux file budget still charges paths, directories, links, devices and
@@ -94,7 +111,7 @@ invalid types, embedded NULs in strings and nonpositive limits are rejected.
 | `linux_files` | Absent | Explicit guest file catalogue, bounded write grants and optional live FD links |
 | `linux_signals` | Absent | Explicit dispositions, initial thread mask and disabled alternate-stack state; bounded AArch64 handlers |
 | `linux_priority` | Absent | Explicit per-task nice values and caller authority for raw Linux priority services |
-| `linux_kernel` | Absent | Explicit released GKI branch, fixed guest task catalogue or observed absent guest kernel interfaces |
+| `linux_kernel` | Absent | Explicit released GKI branch, fixed guest task catalogue, declared uname identity or observed absent guest kernel interfaces |
 
 `schema_version` is 1. Results include profile, architecture, selected backend
 and its selection reason, `stop_reason`, nullable `exit_status`, diagnostic,
@@ -131,20 +148,32 @@ The mapping source is explicitly the original file, so analysis-time pointer
 fixups cannot leak into guest execution. Guest startup must perform its own
 relocations and initialization. The loader decodes `PT_DYNAMIC` from bounded
 original file records, independently of optional sections; the process model
-requires a readable, terminated table of at most 4096 entries when present. `PT_INTERP`
-and external dependency/filter/audit tags are rejected. The model does not
-silently provide a dynamic linker, symbol resolver or constructor runner.
+requires a readable, terminated table of at most 4096 entries when present. A program
+with `PT_INTERP` is entered through that interpreter, which must be a
+`linux_files` catalogue file at exactly the named path; the model never reads
+a host path or provides a dynamic linker of its own. The interpreter must be
+an `ET_DYN` image of the program's architecture without its own `PT_INTERP`.
+It is mapped at the first mmap address, `0x100000000` aligned for its
+segments, and entered with that bias as `AT_BASE`, as Linux's
+[`load_elf_binary`](https://github.com/torvalds/linux/blob/v6.12/fs/binfmt_elf.c) enters it; the program's own `AT_PHDR` and
+`AT_ENTRY` stay in the auxiliary vector, and its program break follows the
+program. The interpreter loads the dependencies through the catalogue. Without
+`PT_INTERP`, external dependency, filter and audit tags are rejected, since
+nothing would load them.
 
 The initial stack contains aligned argc/argv/envp/auxv, mapped PHDR/PHENT/PHNUM,
 entry/page-size values and identity entries. Model PID/TID/UID/GID are 1000.
 `AT_RANDOM` contains the first 16 bytes of the input's SHA-256 for reproducible
 execution; this is explicitly a deterministic model policy, not cryptographic
-entropy. HWCAP/HWCAP2 are zero; there is no vDSO. Startup conventions follow the
+entropy. On x64, `AT_HWCAP` is the checked user processor's CPUID leaf 1 EDX,
+as Linux reports it; `AT_HWCAP2` and the AArch64 values are zero. There is no
+vDSO. Startup conventions follow the
 [Linux ELF loader](https://github.com/torvalds/linux/blob/master/fs/binfmt_elf.c).
 
 Implemented calls are `write`, `writev`, `exit`, `exit_group`, `getpid`, `gettid`,
 `getuid`, `geteuid`, `getgid`, `getegid`,
-`mmap`, `mprotect`, `munmap`, `madvise`, `brk`, `gettimeofday`, `clock_gettime` and
+`mmap`, `mprotect`, `munmap`, `madvise`, `brk`, `gettimeofday`, `clock_gettime`,
+`set_tid_address`, `set_robust_list`, `prlimit64`, `getrandom` and
 bounded `rt_sigaction`, with
 separate [x64](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl)
 and [asm-generic ARM64](https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/unistd.h)
@@ -154,6 +183,27 @@ stop as `unsupported_service`; they never execute host syscalls.
 Real/effective identity queries agree with the corresponding auxv entries.
 They use the deterministic model identity above; credential-changing services
 such as `setuid` remain unsupported.
+
+`set_tid_address` records the word and returns the caller's TID;
+`set_robust_list` accepts only the 24-byte LP64 head and otherwise returns
+`EINVAL`. When one task of a multithreaded workload exits, its
+`clear_child_tid` word is zeroed, ignoring a fault as Linux does; a robust list
+that still holds a futex or a pending lock stops the workload, because the
+owner-died walk is unmodeled. `prlimit64` finds the task by ID (`ESRCH`
+otherwise), checks the resource (`EINVAL` at 16 or above), then copies the old
+limit: `RLIMIT_STACK` is the fixed `stack_size` mapping, which never grows, and
+`RLIMIT_NOFILE` is `linux_files.descriptor_limit`. Other resources and every
+limit write stop as unsupported. `getrandom` validates its flags as Linux does,
+clamps the count to the transfer cap and checks the whole range before copying;
+a fault after copied bytes returns that prefix. Its bytes come from a
+deterministic model stream: block N is the SHA-256 of the input's SHA-256
+followed by N as a little-endian 64-bit integer. Like `AT_RANDOM`, this is
+explicitly reproducible model entropy, not cryptographic randomness, and no
+request blocks. See the Linux
+[getrandom](https://github.com/torvalds/linux/blob/v6.12/drivers/char/random.c),
+[prlimit64](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c) and
+[robust list](https://github.com/torvalds/linux/blob/v6.12/kernel/futex/core.c)
+implementations.
 
 The optional `linux_kernel` input records explicitly observed absent kernel
 interfaces. For example, a fixture with no `pidfd_open` implementation uses:
@@ -166,10 +216,22 @@ The selected raw call returns -ENOSYS before argument validation, as a missing
 kernel entry does, and creates no descriptor or guest-memory effect. Bionic's
 `syscall` wrapper retains its normal -1/errno translation. Missing input and an
 empty list retain the existing unsupported boundary for this interface;
-other unknown calls are not converted to ENOSYS. Currently only `pidfd_open`
-is admitted; unknown names, duplicates and wrong types are rejected. This
+other unknown calls are not converted to ENOSYS. `pidfd_open` and `rseq` are
+admitted; unknown names, duplicates and wrong types are rejected. A C library
+registers rseq during startup and continues without it after ENOSYS, as on a
+kernel built without `CONFIG_RSEQ`. This
 input does not infer a kernel version, host availability or a working pidfd
 implementation. See the [kernel missing-call implementation](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c).
+
+An optional `linux_kernel.uname` object declares the identity `uname` reports:
+exactly `nodename`, `release`, `version` and `domainname`, each at most 64 bytes
+without NUL, the kernel's `__NEW_UTS_LEN`. The system name is `Linux` and the
+machine follows the guest architecture, `x86_64` or `aarch64`. `uname` copies
+the whole NUL-padded utsname; an unwritable buffer returns `EFAULT` and a partly
+writable one stops. Without the declaration the call stops, since no host
+identity is ever read. A C library compares the release with the oldest kernel
+it supports. See
+[newuname](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c).
 
 An explicit `linux_kernel.gki` selects a released Android common kernel branch
 from 5.10 through 6.18. Its current implemented subset includes `pidfd_open`
@@ -390,8 +452,8 @@ one template, bounded file/memory extents, alignment congruence and readable
 initialized bytes. Guest startup allocates and initializes each TLS block and
 installs its thread pointer; the Linux model does not invent a libc-specific
 TCB or DTV. This permits compiler-generated local-exec TLS in freestanding
-programs. Dynamic TLS, a dynamic linker and OS thread creation remain separate
-work.
+programs. A loaded interpreter sets up dynamic TLS itself; OS thread creation
+remains separate work.
 
 On x64, `arch_prctl` supports `ARCH_SET_FS`, `ARCH_GET_FS`, `ARCH_SET_GS` and
 `ARCH_GET_GS`. Set accepts an unmapped user-range base; a later dereference still
@@ -415,8 +477,10 @@ Linux pipes can reject that same small cross-page write completely. Output
 limits stop before publishing an over-budget write.
 
 Anonymous memory services use the same process address space and physical
-memory budget as the loaded image and stack. `mmap` accepts exactly
-`MAP_PRIVATE | MAP_ANONYMOUS`, with ordinary `PROT_NONE`, `PROT_READ`,
+memory budget as the loaded image and stack. `mmap` accepts
+`MAP_PRIVATE | MAP_ANONYMOUS`, optionally with `MAP_FIXED` and the
+`MAP_DENYWRITE` and `MAP_NORESERVE` flags Linux ignores for private mappings,
+with ordinary `PROT_NONE`, `PROT_READ`,
 `PROT_READ | PROT_WRITE`, `PROT_READ | PROT_EXEC` and readable RWX permissions.
 Free, page-aligned hints are honored; otherwise placement searches gaps from
 `0x100000000`, then from the minimum user address, reserving the stack guards.
@@ -435,6 +499,48 @@ and the memory budget; shrinking preserves bytes in its remaining partial page.
 Rules and error precedence for the supported subset follow the Linux
 [mapping](https://github.com/torvalds/linux/blob/v6.8/mm/mmap.c) and
 [protection](https://github.com/torvalds/linux/blob/v6.8/mm/mprotect.c) services.
+
+`MAP_FIXED` refuses a range past the user limit with `ENOMEM`, then an
+unaligned address with `EINVAL` and one below `0x10000` with `EPERM`, and
+replaces what is mapped there only once every other check passes. The
+replaced pages count as released against the memory budget; a replacement
+that would still exceed it returns `ENOMEM` and keeps them, as Linux keeps
+them when its address-space limit refuses. If allocating the new pages then
+fails, the range is left unmapped. Replacing the stack, its guards, a device
+or a GPU object stops. A private mapping of a catalogue file copies
+its bytes when it is made: the contents up to the end of the file, zeros to
+the end of the last page, and no access to pages wholly past the end, which
+stay inaccessible whatever protection they are later given, where Linux raises
+SIGBUS. `MAP_FIXED` and `munmap` replace such pages, as a dynamic linker does
+when it maps a library's whole extent and then each segment over it. An
+unaligned offset is `EINVAL` before the descriptor is looked up. After
+placement, a last page past the largest file offset is `EOVERFLOW`; then the
+file must be open for reading, so an output stream declared as a pipe is
+`EACCES`, and an input stream declared as a pipe, a directory, an epoll or a
+process descriptor has no mapping (`ENODEV`). Mapping a writable memory file,
+a device, a proc file, a socket or an undeclared standard stream stops, as
+does `madvise(MADV_DONTNEED)` on file pages. `pread64` reads at its offset
+without moving the cursor: a negative offset is `EINVAL`, a pipe `ESPIPE` and
+a directory `EISDIR`. `ptrace(PTRACE_TRACEME)` makes the parent the task's
+tracer once and returns `EPERM` after, as for a program not started under a
+debugger; a traced task's later signal stop waits for its tracer, which is
+unmodeled, so delivering it a signal other than SIGKILL stops. Other ptrace
+requests stop. See the Linux [mmap](https://github.com/torvalds/linux/blob/v6.12/mm/mmap.c) and [ptrace](https://github.com/torvalds/linux/blob/v6.12/kernel/ptrace.c)
+implementations.
+
+`futex` is answered while the caller is its process's only task, as every raw
+Linux process here is, following
+[`kernel/futex`](https://github.com/torvalds/linux/tree/v6.12/kernel/futex). A
+timeout is copied and validated first for the commands that take one (`EFAULT`,
+`EINVAL`); `FUTEX_CLOCK_REALTIME` with a command that measures no timeout on
+that clock, or an unknown command, is `ENOSYS`; an empty bitset or an unaligned
+word is `EINVAL`, and a word past the user range `EFAULT`. A wake then finds no
+waiter and returns 0; a shared wake first needs its page present (`EFAULT`),
+which a private one does not. A wait reads the word (`EFAULT`) and returns
+`EAGAIN` when it differs; when it matches, the caller would sleep with no other
+task to wake it, so the run stops, as it does for a timed wait. Requeue, wake-op
+and priority-inheritance commands, which act on other tasks, stop, and so does
+any futex while an Android guest has more than one task.
 
 `madvise` admits `MADV_MERGEABLE` and `MADV_UNMERGEABLE`. It records KSM
 eligibility over guest RAM, including read-only and `PROT_NONE` pages. The
@@ -488,7 +594,7 @@ mapping lifetime independent of descriptor close and bounded permission
 changes. See [device contracts](linux-device-contracts.md) for the supplied
 page format and supported operations.
 
-Ordinary file, anonymous shared and fixed mappings, grow-down, huge pages, memory locking, protection
+Shared ordinary file and anonymous mappings, grow-down, huge pages, memory locking, protection
 keys, execute-only/write-only policy and other flags remain explicit unsupported
 service contracts. They stop before publishing effects or inventing a syscall
 return. Ordinary range/length/alignment errors within the admitted subset return
@@ -603,6 +709,31 @@ The copy/validation/completion boundary follows Linux's
 Android's error conversion follows the API 28
 [AArch64 Bionic wrapper](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/arch-arm64/syscalls/nanosleep.S).
 
+Raw `clock_nanosleep`, x64 230 and ARM64 115, selects its clock before it reads
+the request, as Linux's
+[posix-timers](https://github.com/torvalds/linux/blob/v6.12/kernel/time/posix-timers.c)
+do: an unknown clock returns `EINVAL`, and thread CPU time, monotonic raw and
+the coarse clocks, which cannot sleep, return `EOPNOTSUPP`. A relative sleep on
+realtime, monotonic, boottime or TAI then follows the relative `nanosleep`
+policy above, with the remaining-time pointer in its fourth argument. Process
+CPU time, the alarm clocks, encoded CPU and dynamic clocks stop, and so does a
+valid `TIMER_ABSTIME` request.
+
+The workload has one `ITIMER_REAL`, shared by x64 `alarm` (37) and x64/ARM64
+`getitimer` (36/102) and `setitimer` (38/103), after Linux's
+[itimer.c](https://github.com/torvalds/linux/blob/v6.12/kernel/time/itimer.c).
+It counts elapsed virtual time, which stands still unless the idle policy or an
+instruction rate advances it. `getitimer` and `setitimer` report the interval
+and the time left truncated to microseconds; `alarm` reports whole seconds,
+rounding up half a second or more, and any time left under a second.
+`setitimer` copies and validates both timevals before it selects the timer,
+disarms it for a null new value, and writes the old value after the change, so
+a failed write still returns `EFAULT` with the new timer set. Disarming clears
+the interval. Advancement that would reach an armed deadline stops before any
+clock moves, since SIGALRM delivery is unmodeled. `ITIMER_VIRTUAL` and
+`ITIMER_PROF` count CPU time and stop, and so does a deadline past the modeled
+range, where Linux saturates.
+
 `clock_gettime` consumes the low signed 32 bits of its clock ID, returns
 `EINVAL` for invalid positive IDs before accessing the destination. Admitted
 process CPU clocks validate their target before the destination; other encoded
@@ -645,7 +776,8 @@ copy the observed target prefix without adding NUL. Absolute queries ignore
 `dirfd`; the kernel's signed low-32-bit size check precedes pathname access.
 Link queries preserve file cursors and do not resolve the target, including
 relative or dangling targets. Traversal through links, link metadata,
-relative queries and unknown descriptor-backed links stop explicitly; other
+relative queries outside a declared working directory and unknown
+descriptor-backed links stop explicitly; other
 file operations cannot silently treat these links as missing regular files.
 Mixed-permission output copies remain unsupported before any bytes are written.
 The error ordering follows the [Linux readlink contract](https://github.com/torvalds/linux/blob/v6.12/fs/stat.c#L491-L540).
@@ -654,6 +786,31 @@ The error ordering follows the [Linux readlink contract](https://github.com/torv
 {"linux_files":{"files":[
   {"path":"/fixture/data","bytes_hex":"00ff410a805a"}],
   "descriptor_limit":256}}
+```
+
+`stdin_hex` declares the bytes a pipe on descriptor 0 holds; once they are
+read, the pipe reports end of file. A read checks the whole user range first,
+returns zero for an empty request and transfers at most the 64 KiB default
+pipe capacity. A wholly inaccessible buffer returns `EFAULT`; a buffer
+accessible only in part stops, because Linux counts such a copy per pipe
+buffer, which the declared input does not fix. Descriptor 0 then seeks with `ESPIPE`, like the output streams.
+Without `stdin_hex`, reading descriptor 0 stops instead of inventing data or
+end of file. Optional `stream_metadata` observations for `stdin`, `stdout` and
+`stderr` use the `metadata` object form and must describe a pipefs FIFO: mode
+`S_IFIFO` with permission bits, zero size and blocks, and a 4096-byte block
+size. `fstat` and empty-path `newfstatat` report them; an undeclared stream
+still stops. A declared pipe answers `TCGETS`, `TIOCGPGRP` and `TIOCGWINSZ`
+with `ENOTTY`, as Linux's pipe ioctl does; other stream ioctls stop. Input
+bytes count against the catalogue byte budget. See the
+[Linux pipe implementation](https://github.com/torvalds/linux/blob/v6.12/fs/pipe.c).
+
+```json
+{"linux_files":{"files":[],"stdin_hex":"666c61670a",
+  "stream_metadata":{"stdin":{"device":13,"inode":41,"mode":4480,
+    "link_count":1,"uid":1000,"gid":1000,"size":0,"block_size":4096,
+    "blocks":0,"access_time":{"seconds":0,"nanoseconds":0},
+    "modification_time":{"seconds":0,"nanoseconds":0},
+    "change_time":{"seconds":0,"nanoseconds":0}}}}}
 ```
 
 `files` is required and may be empty. Every entry requires `path` and
@@ -683,8 +840,11 @@ pathname and descriptor-exhaustion failures before reaching an opened file;
 the catalogue does not infer its backing filesystem's direct-I/O support.
 ARM64's directory/direct bits are `0x4000`/`0x10000`, while x64 uses
 `0x10000`/`0x4000`. These stable source-pinned rules do not require GKI selection.
-Unlisted flags, cwd-relative paths, symlink traversal and unsupported
-descriptor-control operations stop explicitly. Repeated separators and
+Unlisted flags, symlink traversal and unsupported descriptor-control operations
+stop explicitly. A cwd-relative name starts at a declared `working_directory`:
+`open` and `openat` walk it as from a directory FD, including `.` and `..`, and
+the other path services join it to a name without a `..` component. Without a
+working directory, cwd-relative names stop. Repeated separators and
 interior `.` components use the live namespace. `openat` also walks `.` and
 `..` and resolves relative names from a live directory FD; file creation needs
 the separate policy below. Exec is unmodeled, so close-on-exec flags have
@@ -811,15 +971,15 @@ Raw x64/AArch64 calls, Bionic `rename`/`renameat` and `unlink`/`unlinkat`, and
 variadic `syscall` share this owner. Bionic alone translates negative Linux
 results into `-1` and thread errno. Absolute unlink with zero flags also models
 known missing/non-directory paths and shared pathname-import errors without a
-mutation grant. Relative rename/unlink, symlink traversal and other unlink
-flags remain unsupported.
+mutation grant. A relative rename or unlink needs a declared working
+directory; symlink traversal and other unlink flags remain unsupported.
 
 Interior `.` components preserve the same live pathname. Open also resolves
 `.` and `..` one visited directory at a time, including relative paths from an
 open directory FD. Missing, non-directory and known search-denied components
 cannot disappear through lexical normalization. A directory FD starts the
-walk at that object; relative `AT_FDCWD` paths and general link traversal
-remain unsupported. Final-dot handling outside open keeps its prior boundary.
+walk at that object, and a declared working directory starts it for a relative
+`AT_FDCWD` path; general link traversal remains unsupported. Final-dot handling outside open keeps its prior boundary.
 
 Without its explicit provider, directory creation supports failures already
 determined by pathname lookup. Raw x64 `mkdir` (83), x64/ARM64 `mkdirat` (258/34), and Android
@@ -904,8 +1064,9 @@ The directory and flags arguments use their low 32 bits. Invalid flag bits
 return `EINVAL` before path errors; the complete pathname is imported before
 status output, so input and output may overlap.
 
-Relative paths, directory metadata, the current working directory, NULL with
-`AT_EMPTY_PATH`, and stat synchronization flags remain unsupported. The last two
+Relative paths outside a declared working directory, directory metadata, the
+current working directory itself, NULL with `AT_EMPTY_PATH`, and stat
+synchronization flags remain unsupported. The last two
 have changed across kernel releases; the model does not infer a kernel version.
 Path queries use the same fixed-copy policy and explicit metadata requirement
 as descriptor queries. Contracts were checked against Linux

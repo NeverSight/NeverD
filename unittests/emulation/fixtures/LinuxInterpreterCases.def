@@ -1,0 +1,30 @@
+//===- LinuxInterpreterCases.def - A program and its interpreter ----------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+// Values linux_interpreter.c and linux_dynamic.c check. The programs name
+// InterpreterPath as their PT_INTERP through the link in
+// ProcessFixtures.cmake, and the interpreter is mapped at the first mmap
+// address, aligned for its 4 KiB segments.
+#ifdef NEVERD_INTERPRETER_VALUE
+NEVERD_INTERPRETER_VALUE(InterpreterBase, 0x100000000)
+NEVERD_INTERPRETER_VALUE(AuxPhdr, 3)
+NEVERD_INTERPRETER_VALUE(AuxPhent, 4)
+NEVERD_INTERPRETER_VALUE(AuxPhnum, 5)
+NEVERD_INTERPRETER_VALUE(AuxBase, 7)
+NEVERD_INTERPRETER_VALUE(AuxEntry, 9)
+// Exit statuses for each check that fails.
+NEVERD_INTERPRETER_VALUE(BaseStatus, 71)
+NEVERD_INTERPRETER_VALUE(HeadersStatus, 72)
+NEVERD_INTERPRETER_VALUE(EntryStatus, 73)
+NEVERD_INTERPRETER_VALUE(ProgramEntryStatus, 81)
+NEVERD_INTERPRETER_VALUE(ProgramBaseStatus, 82)
+#endif
+#ifdef NEVERD_INTERPRETER_TEXT
+NEVERD_INTERPRETER_TEXT(InterpreterPath, "/fixture/interpreter")
+NEVERD_INTERPRETER_TEXT(InterpreterPrefix, "interpreter 0x")
+NEVERD_INTERPRETER_TEXT(ProgramLine, "program\n")
+// The stub library the dynamic-needed program is linked against.
+NEVERD_INTERPRETER_TEXT(NeededLibrary, "libfixture.so.1")
+#endif

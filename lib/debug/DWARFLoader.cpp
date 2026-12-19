@@ -1537,7 +1537,19 @@ TypeRef DWARFDebugContext::Impl::convertDwarfType(llvm::DWARFDie Die, int Depth,
       }
       bool IsSigned = (Enc == llvm::dwarf::DW_ATE_signed ||
                        Enc == llvm::dwarf::DW_ATE_signed_char);
-      return NdType::makeInt(Sz, IsSigned);
+      auto Int = NdType::makeInt(Sz, IsSigned);
+      // LP64 has two eight-byte integers, long and long long, and int64_t
+      // names long there.  What the source declares long long keeps that
+      // spelling, eight bytes on every data model; otherwise a vector of it,
+      // or a callback that takes it, is another type than the source's.
+      // long keeps the fixed-width spelling, since long is four bytes on
+      // LLP64.
+      if (Sz == 8 && (Enc == llvm::dwarf::DW_ATE_signed ||
+                      Enc == llvm::dwarf::DW_ATE_unsigned))
+        if (const char *Name = Die.getShortName();
+            Name && llvm::StringRef(Name).contains("long long"))
+          Int->SourceName = IsSigned ? "long long" : "unsigned long long";
+      return Int;
     }
     return NdType::makeInt(Sz);
   }
@@ -1913,12 +1925,11 @@ DWARFDebugContext::Impl::resolveDeclaredType(llvm::DWARFDie Die) {
   return Resolve(Die, 0);
 }
 
-// A linked image can carry the only evidence that a scratch return register
-// is not a result. Use the CU address index, not a full debug import: a
-// selection of one function should not materialize every DIE in a kernel.
-std::vector<va_t>
-DWARFDebugContext::embeddedVoidDefinitions(const BinaryImage &Image,
-                                           std::span<const va_t> Entries) {
+// Use the CU address index rather than a full debug import: a selection
+// of one function should not materialize every DIE in a kernel.
+static std::vector<va_t>
+embeddedCDefinitions(const BinaryImage &Image, std::span<const va_t> Entries,
+                     llvm::function_ref<bool(llvm::DWARFDie)> Matches) {
   if (Entries.empty() || !Image.isELF() || Image.IsRelocatable ||
       Image.Raw.empty() || !Image.BytePatchRanges.empty())
     return {};
@@ -1990,7 +2001,7 @@ DWARFDebugContext::embeddedVoidDefinitions(const BinaryImage &Image,
   auto Reader =
       llvm::DWARFContext::create(Sections, Width, Little, Report, Report);
   dwarf_loader_detail::SubprogramExtentRegistry Extents;
-  std::vector<va_t> Voids;
+  std::vector<va_t> Found;
   for (uint64_t Offset : Units) {
     auto *Unit = Reader->getCompileUnitForOffset(Offset);
     if (!Unit || Unit->getOffset() != Offset ||
@@ -2010,30 +2021,75 @@ DWARFDebugContext::embeddedVoidDefinitions(const BinaryImage &Image,
     for (auto Die : Root.children()) {
       if (Die.getTag() != llvm::dwarf::DW_TAG_subprogram)
         continue;
-      uint64_t Low, High, SectionIndex;
-      if (!Die.getLowAndHighPC(Low, High, SectionIndex) || Low >= High)
-        continue;
-      const dwarf_loader_detail::SubprogramRange Extent{Low, High};
-      Extents.insert(Low, {&Extent, 1});
+      llvm::SmallVector<dwarf_loader_detail::SubprogramRange, 2> Ranges;
+      if (Die.find(llvm::dwarf::DW_AT_ranges)) {
+        auto Parts = Die.getAddressRanges();
+        if (!Parts) {
+          Report(Parts.takeError());
+          return {};
+        }
+        for (const auto &Part : *Parts) {
+          if (!Part.valid())
+            return {};
+          if (Part.LowPC < Part.HighPC)
+            Ranges.emplace_back(Part.LowPC, Part.HighPC);
+        }
+        if (Ranges.empty())
+          continue;
+      } else {
+        uint64_t Low, High, SectionIndex;
+        if (!Die.getLowAndHighPC(Low, High, SectionIndex) || Low >= High)
+          continue;
+        Ranges.emplace_back(Low, High);
+      }
+      // A split C definition starts with its entry extent, not necessarily
+      // its lowest address. Check all parts for conflicts, but never grant
+      // the entry's contract to a separately named cold fragment.
+      const auto [Low, High] = Ranges.front();
+      Extents.insert(Low, Ranges);
       const Symbol *S = Symbols.lookup(Low);
       if (!S || S->Size != High - Low ||
           Die.find(llvm::dwarf::DW_AT_declaration) ||
-          Die.find(llvm::dwarf::DW_AT_ranges) ||
-          Die.find(llvm::dwarf::DW_AT_entry_pc) ||
-          Impl::resolveDeclaredType(Die).TheStatus !=
-              Impl::DeclaredTypeResolution::Status::Absent ||
-          !describesOwnSignature(Die))
+          Die.find(llvm::dwarf::DW_AT_entry_pc) || !Matches(Die))
         continue;
       const char *Name = Die.getName(llvm::DINameKind::ShortName);
       if (Name && Name == S->Name)
-        Voids.push_back(Low);
+        Found.push_back(Low);
     }
   }
   if (Failed)
     return {};
   Extents.finalize();
-  std::erase_if(Voids, [&](va_t Entry) { return Extents.isAmbiguous(Entry); });
-  return Voids;
+  std::erase_if(Found, [&](va_t Entry) { return Extents.isAmbiguous(Entry); });
+  return Found;
+}
+
+std::vector<va_t>
+DWARFDebugContext::embeddedVoidDefinitions(const BinaryImage &Image,
+                                           std::span<const va_t> Entries) {
+  return embeddedCDefinitions(Image, Entries, [](llvm::DWARFDie Die) {
+    return Impl::resolveDeclaredType(Die).TheStatus ==
+               Impl::DeclaredTypeResolution::Status::Absent &&
+           describesOwnSignature(Die);
+  });
+}
+
+std::vector<va_t> DWARFDebugContext::embeddedParameterlessDefinitions(
+    const BinaryImage &Image, std::span<const va_t> Entries) {
+  return embeddedCDefinitions(Image, Entries, [](llvm::DWARFDie Die) {
+    // No children alone is insufficient (line tables, K&R declarations,
+    // and concrete instances inheriting their declaration's parameters).
+    using namespace llvm::dwarf;
+    if (toUnsigned(Die.find(DW_AT_prototyped), 0) != 1 ||
+        Die.find(DW_AT_abstract_origin) || Die.find(DW_AT_specification) ||
+        Impl::resolveDeclaredType(Die).TheStatus ==
+            Impl::DeclaredTypeResolution::Status::Malformed)
+      return false;
+    return llvm::none_of(Die.children(), [](llvm::DWARFDie Child) {
+      return Child.getTag() == DW_TAG_formal_parameter ||
+             Child.getTag() == DW_TAG_unspecified_parameters;
+    });
+  });
 }
 
 llvm::DWARFDie

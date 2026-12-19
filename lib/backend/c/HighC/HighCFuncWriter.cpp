@@ -730,13 +730,57 @@ void HighCWriter::collectLabelTargets(const HighFunc &Func) {
   collectGotoTargets(Func.Body);
 }
 
+// The registration level in the original frame is not the one installed
+// by Clang. Accept only the CRT capture matching this frame's personality.
+// The arguments the macro replaces must not contain an effect or a load.
+bool HighCWriter::isRegistrationCapture(const HighExpr &Call, bool EH4) const {
+  if (Call.IsIndirectCall || Call.IntrinsicId != Intrinsic::None ||
+      Call.Operands.size() != (EH4 ? 5u : 4u) ||
+      !llvm::all_of(Call.Operands, [](const auto &Arg) {
+        return Arg && Arg->Type && Arg->Type->Size == sizeof(uint32_t);
+      }))
+    return false;
+  if (!c_stub::isRegistrationImportThunk(*Opts.Image, Call.CallAddr,
+                                         "_setjmp3"))
+    return false;
+  const auto &Count = *Call.Operands[1];
+  const auto &Level = *Call.Operands[3];
+  if (Count.Kind != ExprKind::Const ||
+      Count.ConstVal != Call.Operands.size() - 2 ||
+      (Level.Kind != ExprKind::Var && Level.Kind != ExprKind::Const))
+    return false;
+  if (EH4) {
+    const auto Cookie = constAddress(*Call.Operands[4]);
+    if (!Cookie || !isImageDataAt(*Opts.Image, *Cookie))
+      return false;
+  }
+  const auto Callback = constAddress(*Call.Operands[2]);
+  return Callback &&
+         c_stub::isRegistrationUnwindThunk(*Opts.Image, *Callback, EH4);
+}
+
 void HighCWriter::runAnalysisPasses(const HighFunc &Func) {
   SEHExceptionCodeNames.clear();
+  RegistrationCaptures.clear();
+  const auto *EH = EmitFunctionWrapper && Opts.TheArch == Arch::X86 &&
+                           Opts.Format == BinaryFormat::COFF && Opts.Image &&
+                           Opts.Image->Bits == Bitness::Bits32 &&
+                           Func.ExceptionMetadata &&
+                           Func.ExceptionMetadata->Registration
+                       ? &*Func.ExceptionMetadata
+                       : nullptr;
+  const bool EH4 =
+      EH && EH->Personality == ExceptionPersonality::ExceptHandler4;
+  const bool Registration =
+      EH4 || (EH && EH->Personality == ExceptionPersonality::ExceptHandler3);
   walkStmts(Func.Body, [&](const HighStmt &Stmt) {
     std::function<void(const HighExpr &)> Visit = [&](const HighExpr &E) {
       if ((E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) &&
           E.Var.Kind == MedVar::SEHExceptionCode)
         SEHExceptionCodeNames.emplace(E.Var.ConstVal, varName(E.Var));
+      if (Registration && E.Kind == ExprKind::Call &&
+          isRegistrationCapture(E, EH4))
+        RegistrationCaptures.insert(&E);
       E.forEachChildExpr([&](const ExprPtr &Child) { Visit(*Child); });
     };
     for (const ExprPtr *E :
@@ -5789,6 +5833,35 @@ TypeRef HighCWriter::callResultType(const HighExpr &Call) const {
   return ReturnType;
 }
 
+bool HighCWriter::bindIndirectReturnByLocation(const HighFunc &Func,
+                                               const FunctionSym &FS) const {
+  // Where the lift recovered other parameters than the declaration's, or
+  // left some out, as a method that also reads a vector register it is not
+  // declared to take does, their positions say nothing: each is bound where
+  // it arrives (bindMsvcIndirectResultParams).
+  if (highIRIncludesIndirectReturn(Func, FS) || Func.SourceTypeHint)
+    return false;
+  std::vector<RecoveredParamSite> Sites;
+  for (const HighParam &Param : Func.Params)
+    Sites.push_back({Param.RegOff, Param.MedIndex,
+                     static_cast<uint16_t>(Param.Type ? Param.Type->Size : 0)});
+  const auto Bound =
+      bindMsvcIndirectResultParams(Opts.TheArch, Opts.Format, FS, Sites, Dbg);
+  if (!Bound)
+    return false;
+  for (size_t PI = 0; PI < Func.Params.size(); ++PI) {
+    ParamBindings[PI] = Bound->Params[PI];
+    // The definition's `result`, a pointer to the record it returns.
+    if (ParamBindings[PI].Result)
+      if (const TypeRef Result = declaredFunctionReturnType(Func);
+          Result && Result->Kind == NdTypeKind::Ptr)
+        EmittedParamTypes[PI] = Result;
+  }
+  ParamsPlaced = true;
+  IndirectReturnPlaced = true;
+  return true;
+}
+
 void HighCWriter::bindParams(const HighFunc &Func) const {
   if (ParamCacheOf == &Func && ParamCacheEntry == Func.Entry &&
       ParamBindings.size() == Func.Params.size())
@@ -5798,6 +5871,7 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
   ParamBindings.assign(Func.Params.size(), {});
   ParamDebugNames.assign(Func.Params.size(), {});
   ParamsPlaced = false;
+  IndirectReturnPlaced = false;
   EmittedParamTypes.clear();
   const auto MayBeRecord = [](const TypeRef &Type) {
     return Type && (Type->Kind == NdTypeKind::Struct ||
@@ -5825,7 +5899,11 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
   auto Bind = [&](size_t PI, size_t DI) {
     ParamBindings[PI] = {static_cast<int>(DI), 0, true, false};
   };
-  if (isMsvcIndirectReturn(DebugFn->ReturnType, Opts.TheArch, Opts.Format)) {
+  if (isMsvcIndirectReturn(DebugFn->ReturnType, Opts.TheArch, Opts.Format) &&
+      bindIndirectReturnByLocation(Func, *DebugFn)) {
+    // Bound where each parameter arrives (bindIndirectReturnByLocation).
+  } else if (isMsvcIndirectReturn(DebugFn->ReturnType, Opts.TheArch,
+                                  Opts.Format)) {
     // MSVC's hidden result pointer keeps its own positions.
     const bool HighIRIncludesSret =
         highIRIncludesIndirectReturn(Func, *DebugFn);
@@ -7402,6 +7480,17 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   const bool Win32WaitFrame =
       Opts.TheArch == Arch::X86 && HasX87Wait && !FinallyTransfers.empty();
   if (EmitFunctionWrapper) {
+    if (!RegistrationCaptures.empty()) {
+      OS << c_stub::ClangRegistrationCapture;
+      // Keep the exceptional successor of a resume inside a cleanup. With
+      // noreturn, Clang can remove the handler selected by the first pass.
+      OS << R"c(#if defined(__clang__) && defined(_MSC_VER) && defined(__i386__)
+extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longjmpex");
+#else
+#define __neverd_eh_resume_jump _longjmpex
+#endif
+)c";
+    }
     // With an aligned Win32 registration frame, Clang can allocate the frame
     // base to a register reserved by inline assembly. Keep FWAIT in its real
     // protected instruction range rather than moving it to a helper.
@@ -7523,7 +7612,12 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
         emitHighIRParam(PI);
       }
     } else {
-      if (Indirect && !MemberSret)
+      // A result pointer found where it arrives is a recovered parameter of
+      // its own, printed in its place (bindIndirectReturnByLocation).
+      if (DebugFn)
+        bindParams(Func);
+      const bool Placed = DebugFn && IndirectReturnPlaced;
+      if (Indirect && !MemberSret && !Placed)
         emitParam(IndirectReturnPtr, IndirectReturnName);
       for (size_t I = 0; I < ParamIndices.size(); ++I) {
         const size_t PI = ParamIndices[I];
@@ -7531,7 +7625,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
           continue;
         emitHighIRParam(PI);
       }
-      if (Indirect && MemberSret && !HighIRIncludesSret)
+      if (Indirect && MemberSret && !HighIRIncludesSret && !Placed)
         emitParam(IndirectReturnPtr, IndirectReturnName);
     }
     // The declared parameters the code never reads, which its callers pass.
@@ -7907,7 +8001,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
           continue;
       }
       auto NotePrintedStore = [&](const HighExpr *Addr, const HighExpr *Val) {
-        if (!Addr || !Val || isCompilerEHConstant(*Val))
+        if (!Addr || !Val || isCompilerEHStore(S, *Val))
           return;
         if (auto Name = namedFrameSlot(*Addr);
             Name && !isCxxCatchObjectName(*Name))
@@ -8124,6 +8218,8 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     MemoryIdentifiers.allocate(Name);
   for (const auto &Name : ParamNames)
     MemoryIdentifiers.allocate(Name);
+  if (EmitFunctionWrapper && hasWin32HandlerContinuation(Func))
+    c_stub::preserveWin32HandlerRegisters(OS);
   collectDeferredUnknowns(Func);
   collectBitFieldStatements(Func);
 

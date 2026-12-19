@@ -118,6 +118,25 @@ linuxKernelOptionsFromJSON(const llvm::json::Value &Value) {
             !Catalogue.emplace(*ID, LinuxKernelTask{*Leader}).second)
           return invalid(field::KernelTasks);
       }
+    } else if (Key == field::KernelIdentity) {
+      // Exactly the four declared fields, each one utsname field long at
+      // most, so the kernel's NUL terminator still fits.
+      const auto *Fields = Entry.getAsObject();
+      if (!Fields || Fields->size() != 4)
+        return invalid(field::KernelIdentity);
+      LinuxKernelIdentity Identity;
+      for (const auto &[Name, Member] :
+           {std::pair{field::KernelNodeName, &Identity.NodeName},
+            std::pair{field::KernelRelease, &Identity.Release},
+            std::pair{field::KernelVersion, &Identity.Version},
+            std::pair{field::KernelDomainName, &Identity.DomainName}}) {
+        auto Text = Fields->getString(Name);
+        if (!Text || Text->size() >= linux_model::UtsFieldBytes ||
+            Text->contains('\0'))
+          return invalid(field::KernelIdentity);
+        *Member = Text->str();
+      }
+      Out.Identity = std::move(Identity);
     } else if (Key == field::UnavailableSyscalls) {
       const auto *Calls = Entry.getAsArray();
       if (!Calls)

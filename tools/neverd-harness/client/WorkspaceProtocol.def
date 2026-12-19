@@ -27,6 +27,7 @@ HARNESS_PROPERTY(QString, memoryStatus, memoryChanged)
 HARNESS_PROPERTY(bool, memoryWorking, memoryChanged)
 HARNESS_PROPERTY(QVariantList, projectMemory, objectChanged)
 HARNESS_PROPERTY(bool, lightTheme, settingsChanged)
+HARNESS_PROPERTY(QString, toolAccess, settingsChanged)
 HARNESS_PROPERTY(bool, autoAddAnalysisObjects, settingsChanged)
 HARNESS_PROPERTY(QVariantList, analysisObjectApprovals,
                  analysisObjectApprovalsChanged)
@@ -78,6 +79,7 @@ HARNESS_STATE_SIGNAL(sideChatChanged)
 #endif
 
 #ifdef HARNESS_ACTION
+HARNESS_ACTION(QVariantMap, manageTools, (const QStringList &args), (args))
 HARNESS_ACTION(void, reloadCredential, (), ())
 HARNESS_ACTION(QVariantMap, researchPlan, (bool side), (side))
 HARNESS_ACTION(bool, applyChange, (const QString &id, bool undo), (id, undo))
@@ -130,6 +132,7 @@ HARNESS_ACTION(void, showProjectFolder, (), ())
 HARNESS_ACTION(bool, updateSettings,
                (bool sharing, bool lightTheme, const QString &guiPath),
                (sharing, lightTheme, guiPath))
+HARNESS_ACTION(bool, updateToolAccess, (const QString &mode), (mode))
 HARNESS_ACTION(bool, updateWorkspaceSettings,
                (bool sharing, bool lightTheme, const QString &guiPath,
                 bool autoAddObjects),
@@ -183,6 +186,10 @@ HARNESS_ACTION(bool, submitRequest,
                (objectId, mode, false))
 HARNESS_ACTION(void, discardQueuedInput, (const QString &id), (id))
 HARNESS_ACTION(bool, resumeInputQueue, (), ())
+HARNESS_ACTION(bool, updateQueuedInput,
+               (const QString &id, const QString &action, const QString &text,
+                bool side),
+               (id, action, text, side))
 HARNESS_ACTION(QVariantList, execution, (const QString &runId), (runId))
 HARNESS_ACTION(bool, openEvidence, (const QString &id, qint64 offset),
                (id, offset))
@@ -196,12 +203,22 @@ HARNESS_ACTION(void, attachObjectReference,
 HARNESS_ACTION(void, attachSelection,
                (const QString &text, const QString &title, bool side),
                (text, title, side))
+HARNESS_ACTION(void, attachPassage,
+               (const QString &text, const QString &title, bool side,
+                const QString &messageId, int start),
+               (text, title, side, messageId, start))
 HARNESS_ACTION(void, attachEvidence, (const QString &id, bool side), (id, side))
 HARNESS_ACTION(void, attachPreview, (bool side), (side))
 HARNESS_ACTION(void, removeContext, (int index, bool side), (index, side))
 HARNESS_ACTION(void, createSideChatFromSelection, (const QString &text), (text))
 HARNESS_ACTION(void, cancelRun, (), ())
 HARNESS_ACTION(bool, createSideChat, (), ())
+HARNESS_ACTION(QVariantMap, previewNextContext, (bool side), (side))
+HARNESS_ACTION(QVariantMap, previewBranch, (const QString &id, bool side),
+               (id, side))
+HARNESS_ACTION(bool, branchFromMessage,
+               (const QString &id, bool side, const QString &revision),
+               (id, side, revision))
 HARNESS_ACTION(bool, selectSideChat, (const QString &id), (id))
 HARNESS_ACTION(bool, sendSideRequest, (), ())
 HARNESS_ACTION(bool, submitSideRequest, (const QString &mode), (mode))

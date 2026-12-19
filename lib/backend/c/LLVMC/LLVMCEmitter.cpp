@@ -500,7 +500,7 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
     FunctionSymbolNames.emplace(&Fn, CName.str());
     FunctionSources.emplace(&Fn, DebugName.empty() ? Name.str() : DebugName);
     if (Fn.isDeclaration() && !ImageCalleeAddress && Img &&
-        copiesHeaderRoutine(CName, Opts.Format)) {
+        copiesHeaderRoutine(CName, Opts.Format, Img)) {
       auto VA = rewrite_source::getOriginalVA(Fn);
       if (!VA)
         llvm::consumeError(VA.takeError());
@@ -527,8 +527,8 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
       const std::string Spelled =
           canonicalizeCProjectionIdentifier(CName, "nd_function");
       const bool SpelledCopy =
-          Spelled != CName && copiesHeaderRoutine(Spelled, Opts.Format);
-      const bool Copy = copiesHeaderRoutine(CName, Opts.Format) ||
+          Spelled != CName && copiesHeaderRoutine(Spelled, Opts.Format, Img);
+      const bool Copy = copiesHeaderRoutine(CName, Opts.Format, Img) ||
                         SpelledCopy ||
                         (libc::libcPrototype(CName, Opts.Format) &&
                          ImportCNames.count(CName.str()));
@@ -543,7 +543,8 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
       }
       if (Copy)
         HeaderRoutineCopies.insert(&Fn);
-    } else if (ImageCalleeAddress && copiesHeaderRoutine(CName, Opts.Format)) {
+    } else if (ImageCalleeAddress &&
+               copiesHeaderRoutine(CName, Opts.Format, Img)) {
       // A selected caller may omit this image-defined callee's body. Its
       // machine signature still belongs to that image, even when a host
       // header declares a library function under the same ordinary name.
@@ -4419,8 +4420,8 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
   // computations left by recovered control flow even when semantic
   // optimization is disabled; they can otherwise reference unneeded image
   // tables. LLVM DCE retains volatile/atomic accesses and side-effecting calls.
-  llvm::ValueToValueMapTy ValueMap;
-  auto Projection = llvm::CloneModule(Mod, ValueMap);
+  std::optional<llvm::ValueToValueMapTy> ValueMap(std::in_place);
+  auto Projection = llvm::CloneModule(Mod, *ValueMap);
   // Normalization can remove an otherwise unused frame_end/rsp_init marker.
   // Capture its display context on the private allocation before DCE so
   // debug stack offsets still name the same bytes after normalization.
@@ -4439,16 +4440,20 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
   std::optional<LLVMSourceMap> Sources;
   if (Opts.LLVMSources) {
     Sources = *Opts.LLVMSources;
-    Sources->remap([&](llvm::Value *Value) { return ValueMap.lookup(Value); });
+    Sources->remap([&](llvm::Value *Value) { return ValueMap->lookup(Value); });
   }
   const llvm::Function *ProjectionOnly = nullptr;
   if (Only) {
     ProjectionOnly =
-        llvm::dyn_cast_or_null<llvm::Function>(ValueMap.lookup(Only));
+        llvm::dyn_cast_or_null<llvm::Function>(ValueMap->lookup(Only));
     if (!ProjectionOnly)
       throw std::runtime_error(
           "C projection could not map the selected function into its clone");
   }
+  // Only omission diagnostics still need the clone map. Drop its handles
+  // before normalization for ordinary units and single-function views.
+  if (!CanLeaveOut)
+    ValueMap.reset();
   // C states a native x86 registration frame with __try, a filter expression
   // and helpers given their parent's storage, never by frame recovery.
   if (Opts.TheArch == Arch::X86)
@@ -4593,7 +4598,7 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
     if (CanLeaveOut)
       for (const auto &Function : Mod) {
         const auto *Projected =
-            llvm::dyn_cast_or_null<llvm::Function>(ValueMap.lookup(&Function));
+            llvm::dyn_cast_or_null<llvm::Function>(ValueMap->lookup(&Function));
         if (Projected && !Projected->isDeclaration())
           if (auto Finding = verificationFinding(*Projected))
             LeftOut.emplace_back(&Function, std::move(*Finding));
@@ -4628,7 +4633,7 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
     if (!Unwritable.empty()) {
       LeftOutDefinitions LeftOut;
       for (const auto &Function : Mod) {
-        const llvm::Value *Projected = ValueMap.lookup(&Function);
+        const llvm::Value *Projected = ValueMap->lookup(&Function);
         const auto Found = Unwritable.find(Projected);
         if (Found != Unwritable.end())
           LeftOut.emplace_back(&Function, Found->second);
@@ -4636,6 +4641,7 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
       return emitWithoutDefinitions(*this, Mod, LeftOut, Out, Opts, Dbg, Img);
     }
   }
+  ValueMap.reset();
   CEmitterOptions EditedOpts = Opts;
   SourceVariableTypes EditedTypes;
   if (Opts.VariableTypes)

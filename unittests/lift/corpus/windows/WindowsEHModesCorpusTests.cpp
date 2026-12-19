@@ -347,6 +347,49 @@ TEST(WindowsEHModesCorpus, Win32CallbacksReadTheirSavedFrame) {
   }
 }
 
+// MSVC ARM at /Od makes an empty `__except` a lone branch to the code after
+// the try, as the try's normal exit is: folding leaves the handler's block no
+// statement of its own.  Its arm resumes there, through the handler's label
+// where it jumps at all, which the code it branches to then carries.
+TEST(WindowsEHModesCorpus, ARMEmptyExceptHandlersKeepTheirLabels) {
+  for (const char *Program :
+       {"corpus/windows-eh/msvc/arm/native/gs/o0/windows-seh-tests/"
+        "xcpt4-msvc-arm-native-gs-o0.exe",
+        "corpus/windows-eh/msvc/arm/native/no-gs/o0/windows-seh-tests/"
+        "xcpt4-msvc-arm-native-no-gs-o0.exe",
+        "corpus/windows-eh/msvc/vs2019/arm/native/gs/o0/windows-seh-tests/"
+        "xcpt4-msvc-arm-native-gs-o0.exe",
+        "corpus/windows-eh/msvc/vs2019/arm/native/no-gs/o0/windows-seh-tests/"
+        "xcpt4-msvc-arm-native-no-gs-o0.exe"}) {
+    SCOPED_TRACE(Program);
+    auto Source = decompileToSource(
+        std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) / Program,
+        /*TimeoutSeconds=*/240);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    // Source mode indents labels inside structured arms. A definition in
+    // another function cannot satisfy a jump in this one.
+    const std::regex Label(R"(\n[ \t]*(L_[0-9A-F]+):)");
+    const std::regex Goto("goto (L_[0-9A-F]+);");
+    SmallVector<StringRef> Functions;
+    StringRef(*Source).split(Functions, "/* neverd.entry: ");
+    size_t Jumps = 0;
+    for (StringRef Function : Functions) {
+      std::set<std::string> Labels;
+      for (auto It =
+               std::cregex_iterator(Function.begin(), Function.end(), Label);
+           It != std::cregex_iterator(); ++It)
+        Labels.insert((*It)[1].str());
+      for (auto It =
+               std::cregex_iterator(Function.begin(), Function.end(), Goto);
+           It != std::cregex_iterator(); ++It) {
+        ++Jumps;
+        EXPECT_TRUE(Labels.count((*It)[1].str())) << (*It)[1].str();
+      }
+    }
+    EXPECT_GT(Jumps, 0u);
+  }
+}
+
 // The inner termination handler stores zero and returns to its invoker.
 // Leaving the outer scope still stores ten and returns the parent's result.
 TEST(WindowsEHModesCorpus, NestedFinallyReturnsToItsInvoker) {
@@ -715,6 +758,96 @@ TEST(WindowsEHModesCorpus, ObservedStoreAcrossPointerRoundTrip) {
   EXPECT_TRUE(Body.contains(" = ((uint32_t)neverd_startup_reg);"));
   EXPECT_TRUE(Body.contains("exit((uint32_t)(void*)v0);"));
   EXPECT_FALSE(Body.contains("_known"));
+}
+
+TEST(WindowsEHModesCorpus, RegistrationFilterKeepsInactiveLevelAsData) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o2/"
+                     "windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o2.exe";
+  auto Source = decompileToSource(Input, 240);
+  ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+  // The ordinary store before RaiseException also happens to be -1.
+  // The filter must continue execution. Leaving the slot at zero would
+  // propagate the exception out of the program.
+  const auto Try =
+      StringRef(*Source).split("test3...").second.split("__try {").second;
+  const auto Body = Try.split("RaiseException(");
+  ASSERT_FALSE(Body.second.empty());
+  EXPECT_TRUE(Body.first.contains("stack_storage->var_m8 = 0xFFFFFFFF;"));
+  EXPECT_TRUE(Body.second.split("test4...")
+                  .first.contains("__except ((int32_t)stack_storage->var_m8)"));
+}
+
+TEST(WindowsEHModesCorpus, RegistrationContinuationPreservesCallerRegisters) {
+  for (bool GS : {false, true}) {
+    const std::string Mode = GS ? "gs" : "no-gs";
+    const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                       "corpus/windows-eh/msvc/vs2019/x86/native" / Mode /
+                       "o2/windows-seh-tests" /
+                       ("xcpt4-msvc-x86-native-" + Mode + "-o2.exe");
+    auto Source = decompileToSource(Input, 240);
+    ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+    const StringRef Text(*Source);
+    // Test81 and Test88 resume with an empty handler before a cleanup.
+    // The next call in their caller still needs its nonvolatile registers.
+    const StringRef Save =
+        "__asm__ volatile (\"\" ::: \"esi\", \"edi\", \"ebx\");";
+    for (StringRef Function :
+         {GS ? "sub_405130" : "sub_404F50", GS ? "sub_405650" : "sub_4053F0"}) {
+      const StringRef Body = Text.split((Function + "(void* arg0) {").str())
+                                 .second.split("\n}")
+                                 .first;
+      ASSERT_TRUE(Body.contains("__except (EXCEPTION_EXECUTE_HANDLER)"));
+      ASSERT_TRUE(Body.contains("__finally"));
+      EXPECT_TRUE(Body.split("__try {").first.contains(Save)) << Function.str();
+    }
+    EXPECT_EQ(Text.count(Save), 2u);
+  }
+}
+
+TEST(WindowsEHModesCorpus, RegistrationCaptureUsesTheParentsLiveLevel) {
+  for (bool GS : {false, true}) {
+    SCOPED_TRACE(GS);
+    const std::string Mode = GS ? "gs" : "no-gs";
+    for (const std::string Opt : {"o0", "o2"}) {
+      SCOPED_TRACE(Opt);
+      const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                         "corpus/windows-eh/msvc/vs2019/x86/native" / Mode /
+                         Opt / "windows-seh-tests" /
+                         ("xcpt4-msvc-x86-native-" + Mode + "-" + Opt + ".exe");
+      auto Source = decompileToSource(Input, 240);
+      ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
+      const StringRef Text(*Source);
+      const auto Main = Text.split("test20...").second.split("test27...").first;
+      ASSERT_TRUE(Main.contains("test23..."));
+      EXPECT_EQ(
+          Main.count(GS ? "__neverd_eh4_setjmp(" : "__neverd_eh3_setjmp("), 7u);
+      EXPECT_FALSE(Main.contains("_setjmp3("));
+      EXPECT_TRUE(Main.contains("__neverd_eh_resume_jump("));
+      EXPECT_EQ(Text.count("static void __stdcall __neverd_parent_unwind("),
+                1u);
+      // The C++ registration in Test90 has a different unwind callback.
+      EXPECT_TRUE(Text.contains("_setjmp3((int32_t *)&stack_storage."));
+      // Test19 always returns from a cleanup. The void helpers under an
+      // outer exception filter can return from their conditional cleanups
+      // too, even when the original handler has a merged return register.
+      EXPECT_EQ(
+          Text.count("if (__neverd_seh_save(__neverd_seh_state, 0)) return;"),
+          10u);
+      // Two more unused helpers are present in unoptimized images. A
+      // transfer back inside the protected body needs no once flag.
+      EXPECT_EQ(Text.count("if (!__neverd_seh_cleaned) {"),
+                Opt == "o2" ? 3u : 5u);
+      EXPECT_FALSE(Text.split("test1...")
+                       .second.split("test19...")
+                       .first.contains("__neverd_seh_cleaned"));
+      // The filters in void parents must still yield their own decisions.
+      // Losing a merged EAX leaves a call to an undefined interior label.
+      EXPECT_FALSE(Text.contains("(GetExceptionInformation()))"));
+      EXPECT_TRUE(
+          Text.contains("__neverd_seh_restore(__neverd_seh_state, 1);"));
+    }
+  }
 }
 
 TEST(WindowsEHModesCorpus, RegistrationFinallyInsideFinally) {

@@ -49,17 +49,24 @@ QVariantMap HarnessController::contextUsage() const {
   QJsonObject saved;
   QString error;
   ContextUsage usage;
-  if (!ProjectStore::readJson(
-          QDir(ProjectStore::sessionDirectory(*project, activeSession().Id))
-              .filePath("router/context.json"),
-          saved, error, true) ||
+  const auto directory =
+      ProjectStore::sessionDirectory(*project, activeSession().Id);
+  const auto totals = ResearchRuntime::savedPreviewTotals(directory);
+  QVariantMap result;
+  const auto session = SessionUsage::saved(directory);
+  if (!session.isEmpty())
+    result["sessionTotals"] = session.toVariantMap();
+  if (!totals.isEmpty())
+    result["previewTotals"] = totals;
+  if (!ProjectStore::readJson(QDir(directory).filePath("router/context.json"),
+                              saved, error, true) ||
       saved["profile"] != Profile.identity() ||
       !usage.restore(saved["usage"].toObject()))
-    return {};
+    return result;
   auto active = Profile;
   if (project->Objects.isEmpty() && WorkbenchAttachment.isEmpty())
     active.OutputTokens = Profile.chatOutputLimit();
-  auto result = usage.toJson(active).toVariantMap();
+  result.insert(usage.toJson(active).toVariantMap());
   if (saved["plainCheckpoint"].toBool())
     result["checkpointPreview"] =
         saved["usage"].toObject()["checkpointPreview"].toString();
@@ -445,7 +452,7 @@ QString HarnessController::resolveMcp() const {
 QJsonArray HarnessController::sharedMemoryFor(const Project &project) {
   QJsonArray shared;
   QString error;
-  if (Sharing)
+  if (Sharing && Access == ToolAccess::Full)
     for (const auto &other : Projects)
       if (other.Id != project.Id)
         for (const auto &object : other.Objects) {
@@ -559,6 +566,8 @@ bool HarnessController::compactSession(bool side) {
       Runtimes.insert(session, runtime);
     }
     runtime->disconnect(this);
+    connect(runtime, &ResearchRuntime::previewStorageError, this,
+            &HarnessController::operationError);
     connect(runtime, &ResearchRuntime::changed, this, [this, session] {
       if (session == activeSession())
         emit runChanged();
@@ -650,6 +659,8 @@ bool HarnessController::beginRequest(const SessionKey &session,
     Runtimes.insert(session, runtime);
   }
   runtime->disconnect(this);
+  connect(runtime, &ResearchRuntime::previewStorageError, this,
+          &HarnessController::operationError);
   connect(runtime, &ResearchRuntime::memorySource, this,
           [this, session](const QJsonObject &source) {
             queueMemory(session.ProjectId, source);
@@ -699,12 +710,10 @@ bool HarnessController::beginRequest(const SessionKey &session,
               }
             }
             current["messages"] = pendingMessages;
-            if (!runtime->rejectedPrompt().isEmpty() &&
-                current["draft"].toString().isEmpty() &&
-                current["context"].toArray().isEmpty() &&
-                current["pendingInputs"].toArray().isEmpty())
-              current["draft"] = runtime->rejectedPrompt();
-            commitConversation(session, current);
+            runtime->restoreRejectedInput(current);
+            // Publish one final revision, not an intermediate running
+            // transcript after the context has already committed.
+            Conversations[session] = current;
             QString display = text;
             if (!error.isEmpty()) {
               const auto conversation = Conversations.value(session);
@@ -717,20 +726,27 @@ bool HarnessController::beginRequest(const SessionKey &session,
               display += error;
             }
             const auto reviewError = runtime->reviewError();
-            const auto interruption = error.isEmpty() ? reviewError : error;
-            updateAnswer(session, messageId, display, runtime->resultStatus(),
-                         false, runtime->turnUsage());
-            QString storageError;
-            if (const auto *target = findProject(session.ProjectId))
-              if (!ProjectStore::saveConversation(*target,
-                                                  Conversations.value(session),
-                                                  storageError, session.Id))
-                emit operationError(storageError);
-            DirtyRuns.remove(session);
+            auto interruption = error.isEmpty() ? reviewError : error;
             if ((cancelled || !interruption.isEmpty()) &&
                 (runtime->resultStatus() != "interrupted" ||
                  !current["pendingInputs"].toArray().isEmpty()))
-              setQueuePaused(session, true);
+              Conversations[session]["queuePaused"] = true;
+            updateAnswer(session, messageId, display, runtime->resultStatus(),
+                         false, runtime->turnUsage());
+            QString storageError;
+            const auto *target = findProject(session.ProjectId);
+            if (target && !ProjectStore::saveConversation(
+                              *target, Conversations.value(session),
+                              storageError, session.Id)) {
+              runtime->markSavePending(Conversations[session]);
+              interruption = storageError;
+              emit operationError(storageError);
+            }
+            DirtyRuns.remove(session);
+            if (session == activeSession()) {
+              emit conversationChanged();
+              emit messagesChanged();
+            }
             emit workspaceChanged();
             if (session == activeSession())
               emit runChanged();
@@ -738,7 +754,8 @@ bool HarnessController::beginRequest(const SessionKey &session,
               refreshFiles();
             if (!goalId.isEmpty())
               goalRunFinished(session, goalId, interruption, cancelled);
-            emit runFinished(session.ProjectId, text, error, cancelled,
+            emit runFinished(session.ProjectId, text,
+                             error.isEmpty() ? storageError : error, cancelled,
                              reviewError);
             scheduleMemory();
             if (!cancelled && interruption.isEmpty())
@@ -750,6 +767,7 @@ bool HarnessController::beginRequest(const SessionKey &session,
   options.SessionId = session.Id;
   options.OutputSchema = HeadlessOutputSchema;
   options.UseAnalysisRole = UseAnalysisRole;
+  options.Access = Access;
   options.EagerTools = EagerTools;
   options.ReviewAllGaps = ReviewAllGaps;
   options.UserPrompt = goalRound ? Goals.value(session).Objective
@@ -757,15 +775,25 @@ bool HarnessController::beginRequest(const SessionKey &session,
   options.UseMemory = UseMemory;
   options.GenerateMemory = GenerateMemory;
   options.GuiAttachment = WorkbenchAttachment;
+  options.ToolHome = DataDirectory;
   options.WorkerPath = resolveWorker();
   options.ImportObject = objectImportFor(session);
   if (goalRound) {
     const auto &goal = Goals[session];
     options.Budget = GoalBudgets.value(session);
+    // A queued human request pauses the goal but lets the answer finish.
+    // It must not trigger another paid request in the meantime.
+    options.CanReviewGoal = [this, session, goalId, round = goal.Rounds + 1] {
+      const auto current = Goals.value(session);
+      return current.Id == goalId && current.Rounds == round &&
+             current.Status == "active";
+    };
     options.Goal = {{"id", goal.Id},
                     {"objective", goal.Objective},
                     {"summary", goal.Summary},
                     {"nextStep", goal.NextStep},
+                    {"previousEvidence", goal.Evidence},
+                    {"reviewCount", goal.ReviewCount},
                     {"round", goal.Rounds + 1}};
   }
   foregroundStarted();

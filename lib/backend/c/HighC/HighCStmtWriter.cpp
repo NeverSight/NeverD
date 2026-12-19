@@ -349,6 +349,38 @@ bool isNoReturnCallStmt(const HighStmt &Stmt) {
   return E && isNoreturnCallExpr(*E);
 }
 
+// A handler which resumes directly into the enclosing cleanup has no
+// intervening call to restore the caller's nonvolatile registers. Limit
+// the Win32 prologue to a single cleanup without a realigned stack record.
+bool HighCWriter::hasWin32HandlerContinuation(const HighFunc &Func) const {
+  if (Opts.TheArch != Arch::X86 || Opts.Format != BinaryFormat::COFF ||
+      FrameStorageActive || !Func.ExceptionMetadata ||
+      !Func.ExceptionMetadata->Registration)
+    return false;
+  const auto &Scopes = Func.ExceptionMetadata->Registration->Scopes;
+  if (llvm::count_if(Scopes, [](const auto &S) { return S.IsFinally; }) != 1)
+    return false;
+  for (const HighStmt &Outer : Func.Body) {
+    if (Outer.Kind != StmtKind::SEHTry || !Outer.EHIsReducible ||
+        Outer.EHClauses.size() != 1 ||
+        Outer.EHClauses.front().Kind != HighEHClauseKind::SEHFinally)
+      continue;
+    for (const HighStmt &Inner : Outer.Body) {
+      if (!hasFallthroughExceptClause(Inner) ||
+          !llvm::all_of(Inner.EHClauseBodies.front(), [](const HighStmt &S) {
+            return S.Kind == StmtKind::Block && S.Body.empty();
+          }))
+        continue;
+      const auto &Clause = Inner.EHClauses.front();
+      const auto *Filter = unwrapIntegerView(Clause.FilterValue.get());
+      if (!Clause.FilterOrActionVA ||
+          (Filter && Filter->Kind == ExprKind::Const && Filter->ConstVal == 1))
+        return true;
+    }
+  }
+  return false;
+}
+
 /// Only an edge out of the handler requires a context transfer. Jumps
 /// between its own labels continue to be ordinary C branches.
 void HighCWriter::planFinallyTransfer(const HighStmt &Try) {
@@ -358,13 +390,26 @@ void HighCWriter::planFinallyTransfer(const HighStmt &Try) {
     return;
   const auto &Body = Try.EHClauseBodies.front();
   llvm::SmallSet<va_t, 4> Targets;
+  bool Returns = false;
+  bool Nested = false;
   walkStmts(Body, [&](const HighStmt &Stmt) {
+    Returns |= Stmt.Kind == StmtKind::Return;
+    Nested |= Stmt.Kind == StmtKind::SEHTry || Stmt.Kind == StmtKind::CxxTry;
     if (Stmt.Kind == StmtKind::Goto && !Stmt.LeavesTry &&
         Stmt.GotoTarget != InvalidVA)
       Targets.insert(Stmt.GotoTarget);
   });
   // Most cleanups have no transfer. Only look for local destinations if
   // the handler actually branches, without allocating a set of all labels.
+  if (Returns && Opts.TheArch == Arch::X86 && CurrentFunc &&
+      CurrentFunc->ExceptionMetadata &&
+      CurrentFunc->ExceptionMetadata->Registration) {
+    // A return in a nested handler belongs to its own outlined function.
+    // Never merge a return and a different nonlocal destination.
+    if (Targets.empty() && !Nested && InferredVoid && !currentVaStart())
+      FinallyTransfers.emplace(&Try, std::nullopt);
+    return;
+  }
   if (Targets.empty())
     return;
   walkStmts(Body, [&](const HighStmt &Stmt) {
@@ -979,7 +1024,10 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
          !DeclaredCNames.count(
              printedForwardedVar(varName(Stmt.Dst->Var), 0)))) {
       emitIndent(Indent);
-      OS << callStatementText(*Stmt.Val) << "\n";
+      // Only an omitted result can be wrapped here. Unwrap exactly
+      // the views that analyzeUnusedCallResults accepted.
+      const HighExpr *Call = returnedCall(*Stmt.Val);
+      OS << callStatementText(*Call) << "\n";
       break;
     }
     bool DeadIntrinsicResult = Stmt.Dst->Kind == ExprKind::Var &&
@@ -1012,7 +1060,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
           Stmt.Dst->MemoryAddressSpace == NdMemoryAddressSpace::Default)
         if (auto Slot =
                 namedFrameSlot(*Stmt.Dst->Operands[0], Stmt.Dst->Type)) {
-          if (isCompilerEHConstant(*Stmt.Val))
+          if (isCompilerEHStore(Stmt, *Stmt.Val))
             break;
           if (isParamCopy(*Stmt.Val)) {
             if (auto Src = copyForwardSource(*Stmt.Val)) {
@@ -1065,7 +1113,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
                << ValueText << ")";
           else if (ProjectedDestType &&
                    ProjectedDestType->Kind == NdTypeKind::Int &&
-                   printsPointer(*Stmt.Val, ValueText))
+                   (printsPointer(*Stmt.Val, ValueText) ||
+                    callPrintsPointer(*Stmt.Val)))
             OS << "(" << typeToC(ProjectedDestType) << ")(uintptr_t)("
                << ValueText << ")";
           else
@@ -1097,7 +1146,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
         // result types, is its address.
         if (Stmt.Dst->Type && Stmt.Dst->Type->Kind == NdTypeKind::Int &&
             ((Stmt.Val->Type && Stmt.Val->Type->Kind == NdTypeKind::Ptr) ||
-             printsPointer(*Stmt.Val, Value)))
+             printsPointer(*Stmt.Val, Value) || callPrintsPointer(*Stmt.Val)))
           Value = "(" + typeToC(Stmt.Dst->Type) + ")(uintptr_t)(" + Value + ")";
         return Value;
       };
@@ -1294,9 +1343,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
                  ((ProjectedValueType &&
                    ProjectedValueType->Kind == NdTypeKind::Ptr) ||
                   printsPointer(*Stmt.Val, ValueText) ||
-                  (Stmt.Val->Kind == ExprKind::Call &&
-                   callResultType(*Stmt.Val) &&
-                   callResultType(*Stmt.Val)->Kind == NdTypeKind::Ptr)))
+                  callPrintsPointer(*Stmt.Val)))
         OS << "(" << typeToC(IntegerDestination) << ")(uintptr_t)(" << ValueText
            << ")";
       else if (DeclaredType && DeclaredType->Kind == NdTypeKind::Int &&
@@ -1399,7 +1446,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     }
     if (IsEHRuntimeSpace(Stmt.MemoryAddressSpace))
       return;
-    if (isCompilerEHConstant(*Stmt.StoreVal))
+    if (isCompilerEHStore(Stmt, *Stmt.StoreVal))
       break;
     {
       int64_t Delta = 0;
@@ -1787,7 +1834,10 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
           emitIndent(Indent);
         }
       }
-      OS << "return;\n";
+      if (FinallyReturns)
+        c_stub::resumeSEHParent(OS, Opts.TheArch, {}, Indent);
+      else
+        OS << "return;\n";
     } else if (!Stmt.RetVal || Stmt.RetVal->Kind == ExprKind::Undef ||
                (Stmt.RetVal->Kind == ExprKind::Var &&
                 !isPlatformRegisterEntry(*Stmt.RetVal) &&
@@ -2073,26 +2123,55 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     }
     const HighEHClause &Clause = Stmt.EHClauses.front();
     const auto Found = FinallyTransfers.find(&Stmt);
+    const bool Transfer = Found != FinallyTransfers.end();
     const va_t Resume =
-        Found == FinallyTransfers.end() ? InvalidVA : Found->second;
+        Transfer ? Found->second.value_or(InvalidVA) : InvalidVA;
     // A goto to the next label after an outer finally can become a normal
     // fallthrough under Clang optimization. Record actual fallthrough (or
     // __leave) in the protected body for a projected abnormal-only action.
     const auto &Actions = Stmt.EHClauseBodies.front();
     const HighStmt *Test = nullptr;
+    bool InnerTransfer = false;
+    bool InnerReturn = false;
+    llvm::SmallSet<va_t, 4> Destinations;
     if (!FinallyTransfers.empty() &&
-        Clause.Kind == HighEHClauseKind::SEHFinally && Actions.size() == 1 &&
-        Actions.front().Kind == StmtKind::If && Actions.front().Cond &&
-        Actions.front().Cond->Kind == ExprKind::Call &&
-        Actions.front().Cond->CallTarget == "AbnormalTermination") {
-      bool Contains = Resume != InvalidVA;
-      if (!Contains)
-        walkStmts(Stmt.Body, [&](const HighStmt &Child) {
-          Contains |= FinallyTransfers.count(&Child) != 0;
-        });
-      if (Contains)
+        Clause.Kind == HighEHClauseKind::SEHFinally) {
+      walkStmts(Stmt.Body, [&](const HighStmt &Child) {
+        auto It = FinallyTransfers.find(&Child);
+        if (It == FinallyTransfers.end())
+          return;
+        InnerTransfer = true;
+        if (It->second)
+          Destinations.insert(*It->second);
+        else
+          InnerReturn = true;
+      });
+      if ((InnerTransfer || Transfer) && Actions.size() == 1 &&
+          Actions.front().Kind == StmtKind::If && Actions.front().Cond &&
+          Actions.front().Cond->Kind == ExprKind::Call &&
+          Actions.front().Cond->CallTarget == "AbnormalTermination")
         Test = &Actions.front();
     }
+    // On Win32 the CRT can already have crossed the enclosing cleanup
+    // when the inner transfer resumes. Clang also emits a normal call on
+    // leaving the parent. Give each invocation a single cleanup, whichever
+    // path gets there first.
+    const bool Registration = InnerTransfer && Opts.TheArch == Arch::X86 &&
+                              CurrentFunc && CurrentFunc->ExceptionMetadata &&
+                              CurrentFunc->ExceptionMetadata->Registration;
+    // A jump that stays in the protected body does not exit this scope.
+    if (Registration && !InnerReturn && !Destinations.empty())
+      walkStmts(Stmt.Body, [&](const HighStmt &Child) {
+        if (Child.Addr)
+          Destinations.erase(Child.Addr);
+      });
+    const bool Once = Registration && (InnerReturn || !Destinations.empty());
+    if (Once)
+      writeCIndentedSnippet(
+          OS,
+          "#if defined(__clang__) && defined(_MSC_VER)\n"
+          "{ volatile unsigned char __neverd_seh_cleaned = 0;\n#endif\n",
+          Indent);
     llvm::SaveAndRestore<bool> Track(TrackTryFallthrough, Test != nullptr);
     if (Test)
       writeCIndentedSnippet(
@@ -2100,8 +2179,9 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
           "#if defined(__clang__) && defined(_MSC_VER)\n{ volatile unsigned "
           "char __neverd_seh_normal = 0;\n#endif\n",
           Indent);
-    if (Resume != InvalidVA)
-      c_stub::beginSEHTransfer(OS, Opts.TheArch, blockLabel(Resume), Indent);
+    if (Transfer)
+      c_stub::beginSEHTransfer(OS, Opts.TheArch,
+                               Found->second ? blockLabel(Resume) : "", Indent);
     emitIndent(Indent);
     OS << "__try {\n";
     if (Clause.Kind == HighEHClauseKind::SEHExcept ||
@@ -2131,15 +2211,25 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
         emitIndent(Indent + 1);
         OS << ";\n";
       }
+      if (Once)
+        writeCIndentedSnippet(OS,
+                              "#if defined(__clang__) && defined(_MSC_VER)\n"
+                              "if (!__neverd_seh_cleaned) {\n"
+                              "    __neverd_seh_cleaned = 1;\n#endif\n",
+                              Indent + 1);
       {
         const bool SavedHandler = InEHClauseBody;
         llvm::SaveAndRestore<bool> Cleanup(InSEHFinally, true);
-        llvm::SaveAndRestore<va_t> Transfer(FinallyResume, Resume);
+        llvm::SaveAndRestore<bool> Returning(FinallyReturns,
+                                             Transfer && !Found->second);
+        llvm::SaveAndRestore<va_t> Destination(FinallyResume, Resume);
         llvm::SaveAndRestore<const HighStmt *> Guard(FinallyTest, Test);
         InEHClauseBody = true;
         writeStmtsIsolated(Stmt.EHClauseBodies.front(), Indent + 1, true);
         InEHClauseBody = SavedHandler;
       }
+      if (Once)
+        c_stub::endSEHTransfer(OS, Indent + 1);
     } else {
       OS << "} __except (";
       if (Clause.FilterOrActionVA == 0) {
@@ -2186,7 +2276,9 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
       emitIndent(Indent);
       OS << "__asm__ __volatile__(\"\" ::: \"memory\");\n#endif\n";
     }
-    if (Resume != InvalidVA)
+    if (Transfer)
+      c_stub::endSEHTransfer(OS, Indent);
+    if (Once)
       c_stub::endSEHTransfer(OS, Indent);
     if (Test)
       c_stub::endSEHTransfer(OS, Indent);
@@ -3404,7 +3496,8 @@ void HighCWriter::decideTryExits(const std::vector<HighStmt> &Stmts,
   }
 }
 
-bool HighCWriter::isCompilerEHConstant(const HighExpr &Val) const {
+bool HighCWriter::isCompilerEHStore(const HighStmt &Stmt,
+                                    const HighExpr &Val) const {
   if (Val.Kind != ExprKind::Const || !CurrentFunc ||
       !CurrentFunc->ExceptionMetadata)
     return false;
@@ -3413,16 +3506,18 @@ bool HighCWriter::isCompilerEHConstant(const HighExpr &Val) const {
   if (!EH.Registration)
     return false;
   const RegistrationChainInfo &Reg = *EH.Registration;
-  if (Reg.HandlerVA && C == Reg.HandlerVA)
-    return true;
-  if (Reg.ScopeTableVA && C == Reg.ScopeTableVA)
-    return true;
-  if (Reg.SeededTryLevel && static_cast<int32_t>(C) == *Reg.SeededTryLevel)
-    return true;
-  for (const RegistrationTryLevelStore &Store : Reg.TryLevelStores)
-    if (Store.Level < 0 && static_cast<int32_t>(C) == Store.Level)
-      return true;
-  return false;
+  // A user variable can hold the same -1 or -2 as the inactive level.
+  // After installation, only the matching state instruction owns that value.
+  if (Stmt.Addr >= CurrentFunc->Entry && Stmt.Addr < Reg.ChainInstallVA)
+    return (Reg.HandlerVA && C == Reg.HandlerVA) ||
+           (Reg.ScopeTableVA && C == Reg.ScopeTableVA) ||
+           (Reg.SeededTryLevel &&
+            static_cast<int32_t>(C) == *Reg.SeededTryLevel);
+  return llvm::any_of(Reg.TryLevelStores, [&](const auto &Store) {
+    return Store.StoreVA == Stmt.Addr && Store.Level < 0 && Val.Type &&
+           Store.Width == Val.Type->Size &&
+           static_cast<int32_t>(C) == Store.Level;
+  });
 }
 
 void HighCWriter::collectCopyForward(const HighFunc &Func) {

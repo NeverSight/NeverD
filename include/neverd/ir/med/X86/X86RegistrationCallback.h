@@ -14,6 +14,11 @@
 namespace neverd {
 using RegistrationCatchIdentity = std::pair<uint32_t, uint32_t>;
 
+/// The filter reports its decision in EAX even if the enclosing function
+/// returns void. Match the exit to the owner of its exact instruction range.
+bool isRegistrationSEHFilterReturn(const MedFunc &Function,
+                                   const MedOp &Return);
+
 /// Source block ownership for SEH callback CFGs, including unreachable tails
 /// after checked nonlocal exits. The key's boolean distinguishes finally
 /// entries from filters; ownership does not invent a reaching state.

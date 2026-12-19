@@ -80,7 +80,30 @@
     </message>
 </context>
 <context>
+    <name>ReplyPicker</name>
+    <message>
+        <source>Copy reply · %1 back</source>
+        <translation>Copiar respuesta · %1 desde el final</translation>
+    </message>
+    <message>
+        <source>Full reply</source>
+        <translation>Respuesta completa</translation>
+    </message>
+    <message>
+        <source>Quote</source>
+        <translation>Cita</translation>
+    </message>
+    <message>
+        <source>Code</source>
+        <translation>Código</translation>
+    </message>
+</context>
+<context>
     <name>PromptHistory</name>
+    <message>
+        <source>Jump to question</source>
+        <translation>Ir a una pregunta</translation>
+    </message>
     <message>
         <source>Search prompts in this chat</source>
         <translation>Buscar mis preguntas en este chat</translation>
@@ -152,6 +175,18 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Copy reply or block · [N]</source>
+        <translation>Copiar respuesta o bloque · [N]</translation>
+    </message>
+    <message>
+        <source>No matching completed reply in this chat.</source>
+        <translation>No hay una respuesta finalizada que coincida en este chat.</translation>
+    </message>
+    <message>
+        <source>Copy latest reply</source>
+        <translation>Copiar la última respuesta</translation>
+    </message>
+    <message>
         <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
         <translation>Se pedirá confirmación tras esta respuesta. Usa /compact otra vez para cancelar. Cambiar de chat o cerrar la aplicación cancela la solicitud.</translation>
     </message>
@@ -209,6 +244,10 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Back to reading</source>
+        <translation>Volver a la lectura</translation>
+    </message>
     <message>
         <source>New reply</source>
         <translation>Nueva respuesta</translation>
@@ -290,6 +329,10 @@
         <translation>Respuesta parcial capturada al crear el chat lateral</translation>
     </message>
     <message>
+        <source>Save pending. Reopen the project to recover this reply without resending.</source>
+        <translation>Guardado pendiente. Vuelve a abrir el proyecto para recuperar esta respuesta sin reenviar la solicitud.</translation>
+    </message>
+    <message>
         <source>Will be added to the task when the current call finishes</source>
         <translation>Se añadirá a la tarea cuando termine la llamada actual</translation>
     </message>
@@ -309,9 +352,37 @@
         <source>Jump to latest</source>
         <translation>Ir al último mensaje</translation>
     </message>
+    <message>
+        <source>Branch from this message</source>
+        <translation>Crear rama desde este mensaje</translation>
+    </message>
+    <message>
+        <source>Branch before last compaction</source>
+        <translation>Crear rama antes de la última compresión</translation>
+    </message>
+    <message>
+        <source>Original messages: %1 · Summarized: %2 · Omitted: %3 (%4 later)</source>
+        <translation>Originales: %1 · Resumidos: %2 · Omitidos: %3 (%4 posteriores)</translation>
+    </message>
+    <message>
+        <source>Only public text through this message is copied. No model request is sent and no actions are undone.</source>
+        <translation>Solo se copia el texto visible hasta este mensaje. No se envían solicitudes al modelo ni se deshacen acciones.</translation>
+    </message>
+    <message>
+        <source>Create branch</source>
+        <translation>Crear rama</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
+    <message>
+        <source>Go to source · Right-click to preview</source>
+        <translation>Ir al origen · Clic derecho para ver la cita</translation>
+    </message>
+    <message>
+        <source>The original passage has changed or is unavailable. Showing the saved quote.</source>
+        <translation>El texto original ha cambiado o no está disponible. Se muestra la cita guardada.</translation>
+    </message>
     <message>
         <source>View the reference to be sent</source>
         <translation>Ver la referencia que se enviará</translation>
@@ -323,6 +394,66 @@
 </context>
 <context>
     <name>ContextMeter</name>
+    <message>
+        <source>Next message context</source>
+        <translation>Contexto del próximo mensaje</translation>
+    </message>
+    <message>
+        <source>No summary</source>
+        <translation>Sin resumen</translation>
+    </message>
+    <message>
+        <source>Summary through message %1</source>
+        <translation>Resumen hasta el mensaje %1</translation>
+    </message>
+    <message>
+        <source>Summary range unknown</source>
+        <translation>Alcance del resumen desconocido</translation>
+    </message>
+    <message>
+        <source>Active edit</source>
+        <translation>Edición aplicada</translation>
+    </message>
+    <message>
+        <source>Earlier request</source>
+        <translation>Solicitud anterior</translation>
+    </message>
+    <message>
+        <source>Transcript only</source>
+        <translation>Solo en el historial</translation>
+    </message>
+    <message>
+        <source>Stream interrupted</source>
+        <translation>Flujo interrumpido</translation>
+    </message>
+    <message>
+        <source>Timed out</source>
+        <translation>Tiempo agotado</translation>
+    </message>
+    <message>
+        <source>No visible answer</source>
+        <translation>Sin respuesta visible</translation>
+    </message>
+    <message>
+        <source>Context limit</source>
+        <translation>Límite de contexto</translation>
+    </message>
+    <message>
+        <source>Output limit</source>
+        <translation>Límite de salida</translation>
+    </message>
+    <message>
+        <source>Last stop: %1</source>
+        <translation>Última interrupción: %1</translation>
+    </message>
+    <message>
+        <source>Send a message to continue.</source>
+        <translation>Envía un mensaje para continuar.</translation>
+    </message>
+    <message>
+        <source>Preview branch</source>
+        <translation>Vista previa de la rama</translation>
+    </message>
     <message>
         <source>%1M</source>
         <translation>%1M</translation>
@@ -394,6 +525,30 @@
     <message>
         <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
         <translation>Aciertos / fallos de caché: %1 / %2 → %3 / %4</translation>
+    </message>
+    <message>
+        <source>Session usage unavailable</source>
+        <translation>Uso de la sesión no disponible</translation>
+    </message>
+    <message>
+        <source>Session requests: %1 · For titles: %2</source>
+        <translation>Solicitudes de la sesión: %1 · Para títulos: %2</translation>
+    </message>
+    <message>
+        <source>Background usage unavailable</source>
+        <translation>Uso en segundo plano no disponible</translation>
+    </message>
+    <message>
+        <source>Session summaries · Used: %1 · Unused: %2 · Cancelled: %3 · Failed: %4 · Pending: %5</source>
+        <translation>Resúmenes de sesión · Usados: %1 · Sin usar: %2 · Cancelados: %3 · Fallidos: %4 · Pendientes: %5</translation>
+    </message>
+    <message>
+        <source>Reported: %1 in / %2 out</source>
+        <translation>Registrados: %1 de entrada / %2 de salida</translation>
+    </message>
+    <message>
+        <source>Unknown usage: %1</source>
+        <translation>Uso desconocido: %1</translation>
     </message>
 </context>
 <context>
@@ -728,6 +883,10 @@ Revisión del análisis %3 · %4</translation>
         <translation>Aún no hay llamadas a herramientas en esta ronda.</translation>
     </message>
     <message>
+        <source>Summarizing earlier messages before requesting an answer.</source>
+        <translation>Resumiendo los mensajes anteriores antes de solicitar una respuesta.</translation>
+    </message>
+    <message>
         <source>Compacting context…</source>
         <translation>Comprimiendo el contexto…</translation>
     </message>
@@ -755,12 +914,24 @@ Revisión del análisis %3 · %4</translation>
 <context>
     <name>GoalEditor</name>
     <message>
+        <source>Completion is checked in a separate request. The goal pauses after %1 rounds without new evidence.</source>
+        <translation>Una solicitud aparte verifica si se ha cumplido el objetivo. Se pausa tras %1 rondas sin nuevas pruebas.</translation>
+    </message>
+    <message>
+        <source>Completion review · %1/%2</source>
+        <translation>Verificación final · %1/%2</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>Iniciar otro objetivo</translation>
+    </message>
+    <message>
         <source>Persistent goal</source>
         <translation>Objetivo persistente</translation>
     </message>
     <message>
-        <source>NeverD Harness keeps working on one goal until the goal is completed, paused or reaches a limit.</source>
-        <translation>NeverD Harness sigue trabajando en un objetivo hasta que se completa, se pausa o alcanza un límite.</translation>
+        <source>Usage so far: %1 tokens · Rounds: %2</source>
+        <translation>Consumo hasta ahora: %1 tokens · Rondas: %2</translation>
     </message>
     <message>
         <source>Describe the expected outcome and when it is complete…</source>
@@ -773,6 +944,18 @@ Revisión del análisis %3 · %4</translation>
     <message>
         <source>Maximum rounds</source>
         <translation>Número máximo de rondas</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>Sin límite</translation>
+    </message>
+    <message>
+        <source>Remove token limit</source>
+        <translation>Quitar el límite de tokens</translation>
+    </message>
+    <message>
+        <source>Leave the budget blank for unlimited tokens. One round can make several requests. Provider limits and charges still apply.</source>
+        <translation>Deja el presupuesto en blanco para no limitar los tokens. Cada ronda puede incluir varias solicitudes. Se siguen aplicando los límites y las tarifas del proveedor.</translation>
     </message>
     <message>
         <source>The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server&apos;s metering is authoritative. Resuming a goal keeps the budget already used.</source>
@@ -809,6 +992,18 @@ Revisión del análisis %3 · %4</translation>
 </context>
 <context>
     <name>GoalStrip</name>
+    <message>
+        <source>The budget includes estimates. Check actual usage with the provider.</source>
+        <translation>El presupuesto incluye estimaciones. Consulta el uso real con el proveedor.</translation>
+    </message>
+    <message>
+        <source>Reviewing completion</source>
+        <translation>Verificando el resultado</translation>
+    </message>
+    <message>
+        <source>No new evidence · %1/%2</source>
+        <translation>Sin nuevas pruebas · %1/%2</translation>
+    </message>
     <message>
         <source>In progress</source>
         <translation>En curso</translation>
@@ -861,6 +1056,10 @@ Revisión del análisis %3 · %4</translation>
         <source>%1  ·  Round %2 of %3  ·  %4%5 / %6 tokens</source>
         <translation>%1  ·  Ronda %2 de %3  ·  %4%5 / %6 tokens</translation>
     </message>
+    <message>
+        <source>%1  ·  Round %2 of %3  ·  %4%5 tokens</source>
+        <translation>%1  ·  Ronda %2 de %3  ·  %4%5 tokens</translation>
+    </message>
 </context>
 <context>
     <name>InputQueue</name>
@@ -880,9 +1079,45 @@ Revisión del análisis %3 · %4</translation>
         <source>Remove from queue</source>
         <translation>Quitar de la cola</translation>
     </message>
+    <message>
+        <source>Edit queued message</source>
+        <translation>Editar mensaje en cola</translation>
+    </message>
+    <message>
+        <source>Pause queue and edit</source>
+        <translation>Pausar la cola y editar</translation>
+    </message>
+    <message>
+        <source>Move up</source>
+        <translation>Subir</translation>
+    </message>
+    <message>
+        <source>Move down</source>
+        <translation>Bajar</translation>
+    </message>
+    <message>
+        <source>Queue paused. Resume when ready.</source>
+        <translation>Cola en pausa. Reanúdala cuando quieras.</translation>
+    </message>
+    <message>
+        <source>Pause queue</source>
+        <translation>Pausar cola</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Switch conversation · %1</source>
+        <translation>Cambiar de conversación · %1</translation>
+    </message>
+    <message>
+        <source>Search projects and conversations</source>
+        <translation>Buscar proyectos y conversaciones</translation>
+    </message>
+    <message>
+        <source>No matching conversations</source>
+        <translation>No hay conversaciones que coincidan</translation>
+    </message>
     <message>
         <source>Reading size · %1 px</source>
         <translation>Tamaño de lectura · %1 px</translation>
@@ -894,6 +1129,14 @@ Revisión del análisis %3 · %4</translation>
     <message>
         <source>Side chat</source>
         <translation>Chat lateral</translation>
+    </message>
+    <message>
+        <source>Hide projects · %1</source>
+        <translation>Ocultar proyectos · %1</translation>
+    </message>
+    <message>
+        <source>Show projects · %1</source>
+        <translation>Mostrar proyectos · %1</translation>
     </message>
     <message>
         <source>Show or hide the sidebar · %1</source>
@@ -1781,8 +2024,23 @@ Durante el análisis puede pedir cambios de nombre, comentarios o tipos más pre
         <translation>Presupuesto del objetivo · %1 / %2 tokens, incluidas las entradas en caché</translation>
     </message>
     <message>
+        <source>Goal usage · %1 tokens, including cached input</source>
+        <translation>Consumo del objetivo · %1 tokens, incluidas las entradas en caché</translation>
+    </message>
+    <message>
         <source>Question usage · %1 tokens, including cached input</source>
         <translation>Consumo de la pregunta · %1 tokens, incluidas las entradas en caché</translation>
+    </message>
+</context>
+<context>
+    <name>SelectionActions</name>
+    <message>
+        <source>Quote</source>
+        <translation>Citar</translation>
+    </message>
+    <message>
+        <source>Ask in side chat</source>
+        <translation>Preguntar en el chat lateral</translation>
     </message>
 </context>
 <context>
@@ -1800,20 +2058,12 @@ Durante el análisis puede pedir cambios de nombre, comentarios o tipos más pre
         <translation>Nuevo chat lateral a partir de la conversación principal</translation>
     </message>
     <message>
-        <source>Inherited from the main conversation · Messages: %1</source>
-        <translation>Heredado de la conversación principal · Mensajes: %1</translation>
-    </message>
-    <message>
         <source>No main conversation history · Starts independently here</source>
         <translation>Sin historial en la conversación principal · Empieza aquí de forma independiente</translation>
     </message>
     <message>
         <source>Inherited on %1. Both conversations continue separately, and side answers can be quoted back into the main conversation.</source>
         <translation>Heredado el %1. Ambas conversaciones continúan por separado, y las respuestas del chat lateral se pueden citar en la conversación principal.</translation>
-    </message>
-    <message>
-        <source>Explore a side question here, with the main conversation&apos;s context.</source>
-        <translation>Explore aquí una pregunta secundaria con el contexto de la conversación principal.</translation>
     </message>
     <message>
         <source>Ask here · / for commands</source>
@@ -1858,6 +2108,14 @@ Durante el análisis puede pedir cambios de nombre, comentarios o tipos más pre
     <message>
         <source>Queue for the next round</source>
         <translation>Poner en cola para la siguiente ronda</translation>
+    </message>
+    <message>
+        <source>Inherited messages: %1</source>
+        <translation>Mensajes heredados: %1</translation>
+    </message>
+    <message>
+        <source>Ask a question here using the inherited context.</source>
+        <translation>Pregunta aquí usando el contexto heredado.</translation>
     </message>
 </context>
 <context>
@@ -2053,6 +2311,62 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Finish active requests and clear queued messages before changing tool access.</source>
+        <translation>Finaliza las solicitudes activas y vacía la cola antes de cambiar el acceso.</translation>
+    </message>
+    <message>
+        <source>Goals require tools. Choose Read only or Full access first.</source>
+        <translation>Los objetivos requieren herramientas. Elige Solo lectura o Acceso total.</translation>
+    </message>
+    <message>
+        <source>Unable to start a goal round. Check the model settings.</source>
+        <translation>No se puede iniciar la ronda. Revisa la configuración del modelo.</translation>
+    </message>
+    <message>
+        <source>The model did not report progress. Check the result before resuming.</source>
+        <translation>El modelo no informó del progreso. Revisa el resultado antes de reanudar.</translation>
+    </message>
+    <message>
+        <source>The final submission still has unresolved work. The goal was not completed.</source>
+        <translation>La entrega final tiene asuntos pendientes. El objetivo no se ha cumplido.</translation>
+    </message>
+    <message>
+        <source>A review citation does not match the recorded evidence.</source>
+        <translation>Una cita de la revisión no coincide con las pruebas registradas.</translation>
+    </message>
+    <message>
+        <source>The review did not cover every goal requirement.</source>
+        <translation>La revisión no abarcó todos los requisitos del objetivo.</translation>
+    </message>
+    <message>
+        <source>The review did not return a valid verdict.</source>
+        <translation>La revisión no devolvió un veredicto válido.</translation>
+    </message>
+    <message>
+        <source>The review reached its output limit before returning a verdict.</source>
+        <translation>La revisión alcanzó el límite de salida antes de emitir un veredicto.</translation>
+    </message>
+    <message>
+        <source>The completion review request failed.</source>
+        <translation>Falló la solicitud de revisión de finalización.</translation>
+    </message>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>Se alcanzó el límite de verificaciones. Inicia otro objetivo para continuar.</translation>
+    </message>
+    <message>
+        <source>The same gap was reported twice without new evidence.</source>
+        <translation>Se señaló la misma carencia dos veces sin nuevas pruebas.</translation>
+    </message>
+    <message>
+        <source>Completion could not be verified. Check the evidence before resuming.</source>
+        <translation>No se pudo verificar el resultado. Revisa las pruebas antes de reanudar.</translation>
+    </message>
+    <message>
+        <source>No new evidence for %1 rounds. Check the remaining work before resuming.</source>
+        <translation>Sin nuevas pruebas durante %1 rondas. Revisa las tareas pendientes antes de reanudar.</translation>
+    </message>
+    <message>
         <source>Selected text</source>
         <translation>Texto seleccionado</translation>
     </message>
@@ -2209,10 +2523,6 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Cannot find the NeverD worker or the configured external MCP server.</source>
         <translation>No se encuentra el proceso de trabajo de NeverD o el servidor MCP externo configurado.</translation>
-    </message>
-    <message>
-        <source>Enter a goal and set a positive token budget and round limit.</source>
-        <translation>Introduzca un objetivo y establezca un presupuesto de tokens y un límite de rondas positivos.</translation>
     </message>
     <message>
         <source>The goal, token budget or round limit is invalid.</source>
@@ -2390,9 +2700,17 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <source>File relocated. The object&apos;s memory, conversations and NeverD project files are kept.</source>
         <translation>Archivo reubicado. Se conservan la memoria, las conversaciones y los archivos de proyecto de NeverD del objeto.</translation>
     </message>
+    <message>
+        <source>The conversation changed. Preview the branch again.</source>
+        <translation>La conversación ha cambiado. Vuelve a revisar la rama.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>The model tried to report progress twice in one round. The first report was kept.</source>
+        <translation>El modelo intentó informar del progreso dos veces en una ronda. Se conservó el primer informe.</translation>
+    </message>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>La conversación es demasiado corta para compactarla. No se envió ninguna solicitud al modelo.</translation>
@@ -2488,6 +2806,14 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Invalid saved Harness turn.</source>
         <translation>El turno guardado del agente no es válido.</translation>
+    </message>
+    <message>
+        <source>No visible answer. You can resend your question.</source>
+        <translation>No hay una respuesta visible. Puedes volver a enviar tu pregunta.</translation>
+    </message>
+    <message>
+        <source>No answer requested. Wait another %1 s before retrying.</source>
+        <translation>No se ha solicitado una respuesta. Espera %1 s más antes de reintentar.</translation>
     </message>
     <message>
         <source>The model returned an empty answer.</source>
@@ -3010,6 +3336,555 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     </message>
 </context>
 <context>
+    <name>BackupOverview</name>
+    <message>
+        <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>Restaurados: %1 · Sin cambios: %2 · Omitidos: %3 · Fallidos: %4</translation>
+    </message>
+    <message>
+        <source>Restart the restored clients.</source>
+        <translation>Reinicia los clientes restaurados.</translation>
+    </message>
+    <message>
+        <source>Restored</source>
+        <translation>Restaurado</translation>
+    </message>
+    <message>
+        <source>Restore failed. Check permissions and backups.</source>
+        <translation>Error al restaurar. Comprueba los permisos y las copias de seguridad.</translation>
+    </message>
+    <message>
+        <source>Skipped: conflict or changed file.</source>
+        <translation>Omitido: hay un conflicto o se modificó el archivo.</translation>
+    </message>
+    <message>
+        <source>Ready: %1 · Unchanged: %2 · Skipped: %3</source>
+        <translation>Listos: %1 · Sin cambios: %2 · Omitidos: %3</translation>
+    </message>
+    <message>
+        <source>The selected clients already use this limit.</source>
+        <translation>Los clientes seleccionados ya usan este límite.</translation>
+    </message>
+    <message>
+        <source>Clients updated: %1.</source>
+        <translation>Clientes actualizados: %1.</translation>
+    </message>
+    <message>
+        <source>Stopped after %1 updates. Check the remaining backup files.</source>
+        <translation>Se ha detenido tras %1 actualizaciones. Revisa las copias restantes.</translation>
+    </message>
+    <message>
+        <source>Backups to delete: %1 · Estimated space freed: %2</source>
+        <translation>Copias que se eliminarán: %1 · Espacio estimado que se liberará: %2</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Selected: %3</source>
+        <translation>Copias: %1 · %2 · Seleccionados: %3</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>Seleccionar todo</translation>
+    </message>
+    <message>
+        <source>Set limit…</source>
+        <translation>Fijar límite…</translation>
+    </message>
+    <message>
+        <source>Unavailable · excluded from totals</source>
+        <translation>No disponible · no se incluye en el total</translation>
+    </message>
+    <message>
+        <source>No changes</source>
+        <translation>Sin cambios</translation>
+    </message>
+    <message>
+        <source>Keep: %1 · Delete: %2 · Limit: %3 → %4</source>
+        <translation>Conservar: %1 · Eliminar: %2 · Límite: %3 → %4</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Limit: %3</source>
+        <translation>Copias: %1 · %2 · Límite: %3</translation>
+    </message>
+    <message>
+        <source>Latest: %1</source>
+        <translation>Última copia: %1</translation>
+    </message>
+</context>
+<context>
+    <name>ToolAccessButton</name>
+    <message>
+        <source>Full access</source>
+        <translation>Acceso total</translation>
+    </message>
+    <message>
+        <source>Use granted tools. Existing approvals still apply.</source>
+        <translation>Usar las herramientas autorizadas. Se mantienen las aprobaciones.</translation>
+    </message>
+    <message>
+        <source>Read only</source>
+        <translation>Solo lectura</translation>
+    </message>
+    <message>
+        <source>Use built-in project reads only. No edits or external tools.</source>
+        <translation>Solo lectura del proyecto con herramientas integradas. Sin cambios ni herramientas externas.</translation>
+    </message>
+    <message>
+        <source>Chat only</source>
+        <translation>Solo chat</translation>
+    </message>
+    <message>
+        <source>Use the conversation and attached context without tools.</source>
+        <translation>Usar la conversación y el contexto adjunto sin herramientas.</translation>
+    </message>
+    <message>
+        <source>Tool access · All chats</source>
+        <translation>Herramientas · Todos los chats</translation>
+    </message>
+</context>
+<context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Preview restore…</source>
+        <translation>Vista previa de restauración…</translation>
+    </message>
+    <message>
+        <source>Backup overview</source>
+        <translation>Resumen de copias</translation>
+    </message>
+    <message>
+        <source>Review backup changes</source>
+        <translation>Revisar cambios en las copias</translation>
+    </message>
+    <message>
+        <source>Apply changes</source>
+        <translation>Aplicar cambios</translation>
+    </message>
+    <message>
+        <source>History updated, but some backup files could not be deleted.</source>
+        <translation>Se ha actualizado el historial, pero no se han podido borrar algunos archivos de copia.</translation>
+    </message>
+    <message>
+        <source>Could not update backup history. Review the refreshed list and check the backup files.</source>
+        <translation>No se pudo actualizar el historial. Revisa la lista actualizada y los archivos de copia.</translation>
+    </message>
+    <message>
+        <source>Backups to keep (1–%1)</source>
+        <translation>Copias que conservar (1–%1)</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Guardar</translation>
+    </message>
+    <message>
+        <source>Delete version…</source>
+        <translation>Eliminar versión…</translation>
+    </message>
+    <message>
+        <source>Clear old backups…</source>
+        <translation>Borrar copias antiguas…</translation>
+    </message>
+    <message>
+        <source>Permanently delete the selected backup?</source>
+        <translation>¿Eliminar para siempre la copia seleccionada?</translation>
+    </message>
+    <message>
+        <source>Keep only the newest backup? Backups to delete: %1.</source>
+        <translation>¿Conservar solo la copia más reciente? Copias que se eliminarán: %1.</translation>
+    </message>
+    <message>
+        <source>Set the limit to %1? Older backups to delete: %2.</source>
+        <translation>¿Fijar el límite en %1? Copias antiguas que se eliminarán: %2.</translation>
+    </message>
+    <message>
+        <source>This cannot be undone. Client settings will not change.</source>
+        <translation>Esta acción no se puede deshacer. No cambiará la configuración del cliente.</translation>
+    </message>
+    <message>
+        <source>No backups yet.</source>
+        <translation>Aún no hay copias.</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Eliminar</translation>
+    </message>
+    <message>
+        <source>Backup history</source>
+        <translation>Historial de copias</translation>
+    </message>
+    <message>
+        <source>%1: selected gateway setting restored. Restart the client.</source>
+        <translation>%1: se ha restaurado la configuración de la pasarela de la versión elegida. Reinicia el cliente.</translation>
+    </message>
+    <message>
+        <source>%1: settings changed, but the oldest backup could not be deleted. Restart the client.</source>
+        <translation>%1: se ha cambiado la configuración, pero no se ha podido borrar la copia más antigua. Reinicia el cliente.</translation>
+    </message>
+    <message>
+        <source>Each change backs up the file locally. Restore only changes the gateway.</source>
+        <translation>Antes de cada cambio se guarda una copia local del archivo. Solo se restaura la pasarela.</translation>
+    </message>
+    <message>
+        <source>Before restore</source>
+        <translation>Antes de restaurar</translation>
+    </message>
+    <message>
+        <source>Before connecting</source>
+        <translation>Antes de conectar</translation>
+    </message>
+    <message>
+        <source>Before disconnecting</source>
+        <translation>Antes de desconectar</translation>
+    </message>
+    <message>
+        <source>The gateway already matches this version. Nothing to restore.</source>
+        <translation>La pasarela ya coincide con esta versión. No hay nada que restaurar.</translation>
+    </message>
+    <message>
+        <source>Cannot safely restore this version. Check the backup and the current gateway settings.</source>
+        <translation>No es seguro restaurar esta versión. Comprueba la copia y la configuración actual de la pasarela.</translation>
+    </message>
+    <message>
+        <source>Remove the unchanged file created by Tool Center.</source>
+        <translation>Se eliminará el archivo que creó el Centro de herramientas y que no se ha modificado.</translation>
+    </message>
+    <message>
+        <source>Recreate the file with only the gateway.</source>
+        <translation>Se volverá a crear el archivo solo con la pasarela.</translation>
+    </message>
+    <message>
+        <source>Add the gateway. Keep all other settings.</source>
+        <translation>Se añadirá la pasarela sin cambiar los demás ajustes.</translation>
+    </message>
+    <message>
+        <source>Remove the gateway. Keep all other settings.</source>
+        <translation>Se eliminará la pasarela sin cambiar los demás ajustes.</translation>
+    </message>
+    <message>
+        <source>Gateway changes</source>
+        <translation>Cambios en la pasarela</translation>
+    </message>
+    <message>
+        <source>Restore</source>
+        <translation>Restaurar</translation>
+    </message>
+    <message>
+        <source>%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.</source>
+        <translation>%1: la copia o la pasarela ha cambiado. No se ha restaurado nada. Actualiza la lista y revisa la configuración.</translation>
+    </message>
+    <message>
+        <source>%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.</source>
+        <translation>%1: falló la copia de seguridad. Revisa client-backups en el directorio de datos de Harness. La configuración del cliente no ha cambiado.</translation>
+    </message>
+    <message>
+        <source>Add MCP server</source>
+        <translation>Añadir servidor MCP</translation>
+    </message>
+    <message>
+        <source>Add process plugin</source>
+        <translation>Añadir plugin de proceso</translation>
+    </message>
+    <message>
+        <source>Connect external clients</source>
+        <translation>Conectar clientes externos</translation>
+    </message>
+    <message>
+        <source>Tool Center</source>
+        <translation>Centro de herramientas</translation>
+    </message>
+    <message>
+        <source>Only grant access to programs you trust. Start a new Harness run or reconnect external clients to pick up changes.</source>
+        <translation>Conceda acceso solo a programas de confianza. Para aplicar los cambios, inicie una nueva ejecución de Harness o vuelva a conectar los clientes externos.</translation>
+    </message>
+    <message>
+        <source>Add MCP server…</source>
+        <translation>Añadir servidor MCP…</translation>
+    </message>
+    <message>
+        <source>Add process plugin…</source>
+        <translation>Añadir plugin de proceso…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>Actualizar</translation>
+    </message>
+    <message>
+        <source>No tool sources yet. Add a server or plugin, then choose who can use it.</source>
+        <translation>Aún no hay fuentes de herramientas. Añada un servidor o un plugin y elija quién puede usarlo.</translation>
+    </message>
+    <message>
+        <source>MCP server</source>
+        <translation>Servidor MCP</translation>
+    </message>
+    <message>
+        <source>Process plugin</source>
+        <translation>Plugin de proceso</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>Activado</translation>
+    </message>
+    <message>
+        <source>NeverD Harness</source>
+        <translation>NeverD Harness</translation>
+    </message>
+    <message>
+        <source>External clients</source>
+        <translation>Clientes externos</translation>
+    </message>
+    <message>
+        <source>Remove…</source>
+        <translation>Quitar…</translation>
+    </message>
+    <message>
+        <source>Remove %1 from the list? Its files will be kept.</source>
+        <translation>¿Quitar %1 de la lista? Se conservarán sus archivos.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancelar</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Quitar</translation>
+    </message>
+    <message>
+        <source>Adding a source does not grant access. Choose who can use it in the list.</source>
+        <translation>Añadir una fuente no concede acceso. Elija en la lista quién puede usarla.</translation>
+    </message>
+    <message>
+        <source>Source ID</source>
+        <translation>ID de la fuente</translation>
+    </message>
+    <message>
+        <source>e.g. local_docs</source>
+        <translation>Por ejemplo, local_docs</translation>
+    </message>
+    <message>
+        <source>Leave empty to use the plugin ID</source>
+        <translation>Deje el campo vacío para usar el ID del plugin</translation>
+    </message>
+    <message>
+        <source>Server executable</source>
+        <translation>Ejecutable del servidor</translation>
+    </message>
+    <message>
+        <source>Plugin manifest (plugin.json)</source>
+        <translation>Manifiesto del plugin (plugin.json)</translation>
+    </message>
+    <message>
+        <source>Absolute local path</source>
+        <translation>Ruta local absoluta</translation>
+    </message>
+    <message>
+        <source>Browse…</source>
+        <translation>Examinar…</translation>
+    </message>
+    <message>
+        <source>Tool catalog (tools.json)</source>
+        <translation>Catálogo de herramientas (tools.json)</translation>
+    </message>
+    <message>
+        <source>Arguments are saved locally. Enter one per field, without shell quotes or secrets.</source>
+        <translation>Los argumentos se guardan localmente. Introduzca uno por campo, sin comillas de shell ni datos confidenciales.</translation>
+    </message>
+    <message>
+        <source>Argument %1</source>
+        <translation>Argumento %1</translation>
+    </message>
+    <message>
+        <source>Remove argument %1</source>
+        <translation>Quitar argumento %1</translation>
+    </message>
+    <message>
+        <source>Add argument</source>
+        <translation>Añadir argumento</translation>
+    </message>
+    <message>
+        <source>Registered</source>
+        <translation>Registrado</translation>
+    </message>
+    <message>
+        <source>Not registered</source>
+        <translation>Sin registrar</translation>
+    </message>
+    <message>
+        <source>Registered · not managed</source>
+        <translation>Registrado · no gestionado</translation>
+    </message>
+    <message>
+        <source>Customized entry · protected</source>
+        <translation>Entrada personalizada · protegida</translation>
+    </message>
+    <message>
+        <source>Disabled entry · protected</source>
+        <translation>Entrada desactivada · protegida</translation>
+    </message>
+    <message>
+        <source>Name conflict: neverd</source>
+        <translation>Conflicto de nombre: neverd</translation>
+    </message>
+    <message>
+        <source>Cannot verify configuration</source>
+        <translation>No se puede verificar la configuración</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>Conectar</translation>
+    </message>
+    <message>
+        <source>Disconnect</source>
+        <translation>Desconectar</translation>
+    </message>
+    <message>
+        <source>Disconnect %1</source>
+        <translation>Desconectar %1</translation>
+    </message>
+    <message>
+        <source>%1: gateway removed. Restart the client to apply the change.</source>
+        <translation>%1: se eliminó la puerta de enlace. Reinicia el cliente para aplicar el cambio.</translation>
+    </message>
+    <message>
+        <source>The %1 settings changed. Nothing was removed.</source>
+        <translation>La configuración de %1 cambió. No se eliminó nada.</translation>
+    </message>
+    <message>
+        <source>%1: gateway registered. Restart the client to load it.</source>
+        <translation>%1: pasarela registrada. Reinicia el cliente para cargarla.</translation>
+    </message>
+    <message>
+        <source>%1: already registered. No settings changed.</source>
+        <translation>%1: ya está registrada. No se ha cambiado la configuración.</translation>
+    </message>
+    <message>
+        <source>%1 already has a different “neverd” server. Nothing was replaced.</source>
+        <translation>%1 ya tiene otro servidor «neverd». No se ha sustituido nada.</translation>
+    </message>
+    <message>
+        <source>Cannot safely edit the %1 configuration. Check the file or copy the configuration below.</source>
+        <translation>No se puede editar la configuración de %1 de forma segura. Revisa el archivo o copia la configuración de abajo.</translation>
+    </message>
+    <message>
+        <source>Could not save the %1 configuration. Check file permissions and try again.</source>
+        <translation>No se pudo guardar la configuración de %1. Revisa los permisos del archivo e inténtalo de nuevo.</translation>
+    </message>
+    <message>
+        <source>MCP configuration</source>
+        <translation>Configuración de MCP</translation>
+    </message>
+    <message>
+        <source>Connect external clients…</source>
+        <translation>Conectar clientes externos…</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>Atrás</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Cerrar</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>Añadir</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>Copiado</translation>
+    </message>
+    <message>
+        <source>Copy configuration</source>
+        <translation>Copiar configuración</translation>
+    </message>
+    <message>
+        <source>Tools listed: %1</source>
+        <translation>Herramientas enumeradas: %1</translation>
+    </message>
+    <message>
+        <source>Client not found on PATH. Showing gateway tools only.</source>
+        <translation>No se encontró el cliente en PATH. Solo se muestran las herramientas de la pasarela.</translation>
+    </message>
+    <message>
+        <source>Client verification failed. Showing gateway tools only.</source>
+        <translation>No se pudo verificar el cliente. Solo se muestran las herramientas de la pasarela.</translation>
+    </message>
+    <message>
+        <source>Connect %1</source>
+        <translation>Conectar %1</translation>
+    </message>
+    <message>
+        <source>Connection test timed out.</source>
+        <translation>Se agotó el tiempo de la prueba.</translation>
+    </message>
+    <message>
+        <source>Discovery only. No tool was called. Project settings and client approvals still apply.</source>
+        <translation>Solo se obtuvo la lista. No se llamó a ninguna herramienta. Se siguen aplicando los ajustes del proyecto y las aprobaciones del cliente.</translation>
+    </message>
+    <message>
+        <source>Gateway discovery failed. Check the enabled sources and their permissions.</source>
+        <translation>No se pudo consultar la pasarela. Revisa las fuentes activas y sus permisos.</translation>
+    </message>
+    <message>
+        <source>Gateway only. Refresh “neverd” in %1, keep it connected and test again.</source>
+        <translation>Solo se verificó la pasarela. Actualice «neverd» en %1 y repita la prueba sin desconectarse.</translation>
+    </message>
+    <message>
+        <source>Gateway only. Tool Center does not manage this registration.</source>
+        <translation>Solo se verificó la pasarela. El centro de herramientas no gestiona este registro.</translation>
+    </message>
+    <message>
+        <source>An active connection using this registration requested this list. The client may filter it.</source>
+        <translation>Una conexión activa con este registro solicitó esta lista. El cliente puede filtrarla.</translation>
+    </message>
+    <message>
+        <source>Opens a temporary VS Code window without your profile or extensions.</source>
+        <translation>Abre una ventana temporal de VS Code sin su perfil ni sus extensiones.</translation>
+    </message>
+    <message>
+        <source>No tools listed. Check external access in Tool Center.</source>
+        <translation>No hay herramientas. Revisa el acceso externo en el centro de herramientas.</translation>
+    </message>
+    <message>
+        <source>Settings or tools changed. Refresh and test again.</source>
+        <translation>Han cambiado los ajustes o las herramientas. Actualiza y vuelve a probar.</translation>
+    </message>
+    <message>
+        <source>Status reflects user settings. Testing starts enabled sources with external access but never calls a tool.</source>
+        <translation>El estado refleja los ajustes de usuario. La prueba inicia las fuentes activas con acceso externo sin llamar a ninguna herramienta.</translation>
+    </message>
+    <message>
+        <source>Test again</source>
+        <translation>Volver a probar</translation>
+    </message>
+    <message>
+        <source>Test connection</source>
+        <translation>Probar conexión</translation>
+    </message>
+    <message>
+        <source>Testing connection…</source>
+        <translation>Probando conexión…</translation>
+    </message>
+    <message>
+        <source>The client’s MCP module confirmed these tools in an isolated profile.</source>
+        <translation>El módulo MCP del cliente confirmó estas herramientas en un perfil aislado.</translation>
+    </message>
+    <message>
+        <source>Gateway only. OMP needs Bun and the @oh-my-pi/pi-coding-agent package.</source>
+        <translation>Solo se muestran las herramientas de la pasarela. OMP requiere Bun y el paquete @oh-my-pi/pi-coding-agent.</translation>
+    </message>
+    <message>
+        <source>Gemini CLI connected. Names are from the gateway. To list tools in the client, install @google/gemini-cli-core alongside Gemini CLI.</source>
+        <translation>Gemini CLI se conectó. Los nombres proceden de la pasarela. Para obtener la lista del cliente, instale @google/gemini-cli-core junto a Gemini CLI.</translation>
+    </message>
+    <message>
+        <source>The client confirmed these tools in an isolated profile.</source>
+        <translation>El cliente confirmó estas herramientas en un perfil aislado.</translation>
+    </message>
+    <message>
+        <source>The client connected. Tool names are from the gateway.</source>
+        <translation>El cliente se conectó. Los nombres de las herramientas provienen de la pasarela.</translation>
+    </message>
+</context>
+<context>
     <name>WorkspaceSettings</name>
     <message>
         <source>Allow automatically</source>
@@ -3074,6 +3949,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Memory</source>
         <translation>Memoria</translation>
+    </message>
+    <message>
+        <source>Tool Center…</source>
+        <translation>Centro de herramientas…</translation>
     </message>
     <message>
         <source>Model and analysis settings…</source>

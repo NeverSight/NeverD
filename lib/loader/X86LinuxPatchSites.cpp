@@ -396,13 +396,30 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
             .Case("verbose_linfo", {3, false, Logger::Prefix::ContextOffset})
             .Case("tomoyo_addprintf", {3, false, Logger::Prefix::ContextInt})
             .Case("device_create", {5, true, Logger::Prefix::Device})
-            .Case("xen_raw_printk", {1, false})
+            .Case("cpu_device_create", {4, true, Logger::Prefix::Factory})
+            .Cases({"clkdev_create", "clkdev_hw_create"},
+                   {3, true, Logger::Prefix::Clock})
+            .Case("dynamic_dname", {3, true, Logger::Prefix::DynamicName})
+            .Case("kthread_create_worker", {2, true, Logger::Prefix::Worker})
+            .Case("kthread_create_worker_on_cpu",
+                  {3, true, Logger::Prefix::Worker})
+            .Case("led_trigger_snprintf",
+                  {3, true, Logger::Prefix::SignedBounded})
+            .Case("audit_log", {4, false, Logger::Prefix::Audit})
+            .Case("xenbus_switch_fatal",
+                  {4, false, Logger::Prefix::ContextInts})
+            .Cases({"acpi_ut_predefined_warning", "acpi_ut_predefined_info",
+                    "acpi_ut_predefined_bios_error"},
+                   {5, false, Logger::Prefix::Predefined})
+            .Cases({"xen_raw_printk", "dump_stack_set_arch_desc"}, {1, false})
             .Cases({"slab_bug", "slab_fix", "tomoyo_write_log"}, {2, false})
-            .Cases({"fscrypt_msg", "fsverity_msg", "slab_err", "umip_printk"},
+            .Cases({"fscrypt_msg", "fsverity_msg", "slab_err", "umip_printk",
+                    "__quota_error"},
                    {3, false})
             .Cases({"btf_verifier_log_member", "btf_verifier_log_vsi"},
                    {4, false, Logger::Prefix::MemberDetail})
-            .Cases({"seq_buf_printf", "tomoyo_supervisor"}, {2, true})
+            .Cases({"seq_buf_printf", "tomoyo_supervisor", "bdi_register"},
+                   {2, true})
             .Cases({"sysfs_emit", "dev_set_name", "sprintf", "add_uevent_var",
                     "kobject_set_name", "cn_printf", "cn_esc_printf",
                     "pnp_printf"},
@@ -412,7 +429,8 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
                    {3, true, Logger::Prefix::Bounded})
             .Case("kasprintf", {2, true, Logger::Prefix::Allocating})
             .Case("devm_kasprintf", {3, true, Logger::Prefix::Allocating})
-            .Case("kobject_init_and_add", {4, true})
+            .Cases({"kobject_init_and_add", "iommu_device_sysfs_add"},
+                   {4, true})
             .Case("__request_module", {2, true, Logger::Prefix::WaitFlag})
             .Cases({"sysfs_emit_at", "dev_err_probe"},
                    {3, true, Logger::Prefix::ContextInt})
@@ -422,9 +440,9 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
                     "acpi_bios_warning"},
                    {3, false, Logger::Prefix::ModuleLine})
             .Case("acpi_exception", {4, false, Logger::Prefix::ModuleLine})
-            .Cases({"panic", "__warn_printk", "vmcoreinfo_append_str",
-                    "acpi_os_printf", "acpi_info", "early_printk",
-                    "rdt_last_cmd_printf"},
+            .Cases({"panic", "panic_show_mem", "__warn_printk",
+                    "vmcoreinfo_append_str", "acpi_os_printf", "acpi_info",
+                    "early_printk", "rdt_last_cmd_printf"},
                    {1, false})
             .Cases({"_dev_emerg", "_dev_alert", "_dev_crit", "_dev_err",
                     "_dev_warn", "_dev_notice", "_dev_info"},

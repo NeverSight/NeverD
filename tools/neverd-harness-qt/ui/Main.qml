@@ -38,6 +38,7 @@ ApplicationWindow {
     palette.link: Theme.chrome("Link")
     palette.accent: Theme.chrome("Accent")
 
+    property bool projectsVisible: true
     property bool sideOpen: false
     onSideOpenChanged: if (!sideOpen) backend.dismissPendingViews()
     property string menuObject: ""
@@ -76,6 +77,7 @@ ApplicationWindow {
         }
         sideOpen = true
         if (kind === "files") backend.refreshFiles()
+        if (kind === "chat") details.focusChat()
     }
     function selectSide(index) {
         const view = sideViews[index]
@@ -106,6 +108,7 @@ ApplicationWindow {
         deleteSessionDialog.sessionTitle = name
         deleteSessionDialog.open()
     }
+    function showToolCenter() { if (!startupError && !toolCenter.visible) toolCenter.open() }
     function showModelSettings() { modelSettingsDialog.open() }
     function showContextPicker(side) { contextPicker.side = side; contextPicker.open() }
     function showEvidence(id, title) {
@@ -150,11 +153,56 @@ ApplicationWindow {
     onClosing: close => { close.accepted = backend.prepareClose() }
 
     Shortcut {
+        id: switchChat
+        sequence: "Ctrl+K"
+        enabled: mainChat.canSwitchByKey && switchButton.enabled && !settingsDialog.visible
+        autoRepeat: false
+        onActivated: chatSwitcher.browse()
+    }
+    SearchPicker {
+        id: chatSwitcher
+        parent: heading
+        width: Math.min(480, window.width - 2 * margins)
+        margins: windowFrame.shadowMargin + Theme.spaceSmall
+        x: heading.LayoutMirroring.enabled ? heading.width - width : 0
+        filterName: "chatSwitchQuery"
+        listName: "chatSwitchRows"
+        placeholder: qsTr("Search projects and conversations")
+        emptyMessage: qsTr("No matching conversations")
+        titleRole: "title"
+        detailRole: "project"
+        property var chats: []
+        function browse() {
+            chats = projectSidebar.conversationChoices()
+            show()
+        }
+        matches: {
+            if (!query) return chats
+            const terms = query.split(/\s+/)
+            return chats.filter(chat => {
+                const text = (chat.project + " " + chat.title).toLowerCase()
+                return terms.every(term => text.includes(term))
+            })
+        }
+        checkedIndex: matches.findIndex(chat => chat.projectId === backend.activeId
+                                               && chat.sessionId === backend.activeProject.sessionId)
+        onClosed: chats = []
+        onChosen: chat => {
+            if (backend.selectSession(chat.projectId, chat.sessionId)) mainChat.focusComposer()
+        }
+    }
+    Shortcut {
         sequence: "Ctrl+F"
         enabled: !settingsDialog.visible
         onActivated: {
             if (!details.findInFocusedChat()) mainChat.findInChat()
         }
+    }
+    Shortcut {
+        id: openSideChat
+        sequence: "Ctrl+Alt+S"
+        enabled: !settingsDialog.visible && backend.activeId.length > 0
+        onActivated: window.openSide("chat", "")
     }
     function zoomReading(step) {
         zoomNotice.pixels = appearance.adjustReadingSize(step)
@@ -167,6 +215,12 @@ ApplicationWindow {
     Shortcut { enabled: !settingsDialog.visible; sequence: "Ctrl+O"; onActivated: openProjectDialog.open() }
     Shortcut { sequence: "Ctrl+,"; onActivated: window.showSettings() }
     Shortcut { enabled: !settingsDialog.visible; sequence: "Ctrl+B"; onActivated: window.sideOpen = !window.sideOpen }
+    Shortcut {
+        id: toggleProjects
+        enabled: !settingsDialog.visible && !startupError
+        sequence: "Ctrl+Shift+B"
+        onActivated: projectToggle.click()
+    }
 
     Item {
         id: shell
@@ -210,6 +264,7 @@ ApplicationWindow {
         ProjectSidebar {
             id: projectSidebar
             objectName: "projectSidebar"
+            visible: window.projectsVisible
             Layout.preferredWidth: splitter.sidebarWidth
             Layout.minimumWidth: splitter.sidebarWidth
             Layout.maximumWidth: splitter.sidebarWidth
@@ -237,6 +292,7 @@ ApplicationWindow {
         }
         Rectangle {
             id: splitter
+            visible: window.projectsVisible
             Layout.fillHeight: true
             Layout.preferredWidth: 1
             z: 1
@@ -304,30 +360,70 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.preferredHeight: Theme.topBarHeight
                     WindowDrag { anchors.fill: parent }
-                    Icon {
-                        id: projectIcon
-                        visible: !!backend.activeId
-                        name: "folder"
-                        width: Theme.iconSize
-                        height: width
+                    Item {
+                        id: heading
                         anchors.left: parent.left
-                        anchors.leftMargin: Theme.spaceLarge
-                        anchors.verticalCenter: parent.verticalCenter
-                        color: Theme.secondary
-                    }
-                    Label {
-                        textFormat: Text.PlainText
-                        anchors.left: projectIcon.right
-                        anchors.leftMargin: 10
+                        anchors.leftMargin: window.projectsVisible ? Theme.spaceLarge : Theme.captionButtonSize + Theme.spaceSmall
                         anchors.right: titleActions.left
                         anchors.rightMargin: Theme.spaceMedium
                         anchors.verticalCenter: parent.verticalCenter
-                        text: (backend.activeProject.name || "")
-                              + (backend.activeProject.sessionTitle ? "  /  " + backend.activeProject.sessionTitle : "")
-                        color: window.active ? Theme.text : Theme.secondary
-                        font.weight: Font.Medium
-                        font.pointSize: Theme.basePointSize
-                        elide: Text.ElideRight
+                        height: parent.height
+                        visible: width > 0
+                        // Keep the thread identifiable even when its project has a long name.
+                        readonly property string session: backend.activeProject.sessionTitle || ""
+                        readonly property string path: (backend.activeProject.name || "") + (session ? "  /  " + session : "")
+                        readonly property int iconSpace: Theme.iconSize + Theme.spaceSmall
+                        readonly property real titleWidth: width - (switchButton.visible ? switchButton.width : 0)
+                        readonly property bool fits: measure.advanceWidth + (window.projectsVisible ? iconSpace : 0) <= titleWidth
+                        TextMetrics { id: measure; font: titleLabel.font; text: heading.path }
+                        Icon {
+                            id: projectIcon
+                            visible: !!backend.activeId && window.projectsVisible && heading.fits
+                            name: "folder"
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: Theme.secondary
+                        }
+                        Label {
+                            id: titleLabel
+                            objectName: "conversationTitle"
+                            textFormat: Text.PlainText
+                            anchors.left: parent.left
+                            anchors.leftMargin: projectIcon.visible ? heading.iconSpace : 0
+                            width: Math.max(0, Math.min(implicitWidth, heading.titleWidth - anchors.leftMargin))
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: heading.fits || !heading.session ? heading.path : heading.session
+                            color: window.active ? Theme.text : Theme.secondary
+                            font.weight: Font.Medium
+                            font.pointSize: Theme.basePointSize
+                            elide: Text.ElideRight
+                            HoverHandler { id: titleHover }
+                            ThemedToolTip {
+                                visible: titleHover.hovered && (titleLabel.truncated || titleLabel.text !== heading.path)
+                                text: heading.path
+                                margins: windowFrame.shadowMargin + Theme.spaceTiny
+                            }
+                        }
+                        ActionButton {
+                            id: switchButton
+                            objectName: "switchConversation"
+                            anchors.left: titleLabel.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Theme.iconFaceSize + Theme.spaceTiny
+                            height: parent.height
+                            visible: !!backend.activeId && heading.width >= 2 * width
+                            enabled: !!backend.activeId && mainChat.canLeave && details.canLeaveChat
+                            focusPolicy: Qt.TabFocus
+                            glyph: "chevron_down"
+                            checked: chatSwitcher.visible
+                            hint: qsTr("Switch conversation · %1").arg(switchChat.nativeText)
+                            onClicked: chatSwitcher.browse()
+                        }
+                    }
+                    // Large interface fonts grow the strip, not the width
+                    // of icon-only tools at the expense of the conversation.
+                    component TitleAction: ActionButton {
+                        Layout.preferredWidth: Math.min(implicitWidth, Theme.captionButtonSize)
                     }
                     RowLayout {
                         id: titleActions
@@ -336,38 +432,42 @@ ApplicationWindow {
                         anchors.bottom: parent.bottom
                         spacing: 0
                         readonly property bool inProject: backend.activeId.length > 0 && backend.previewTitle.length === 0
-                        ActionButton {
+                        TitleAction {
                             visible: mainChat.canFind
                             glyph: "search"
                             hint: qsTranslate("ChatFindBar", "Find in chat")
+                            focusPolicy: Qt.TabFocus
                             onClicked: mainChat.findInChat()
                         }
-                        ActionButton {
+                        TitleAction {
+                            objectName: "goalButton"
                             visible: titleActions.inProject
-                            text: window.width >= 1000 ? qsTr("Goal") : ""
                             glyph: "bookmark"
-                            compactFace: true
+                            Accessible.name: qsTr("Goal")
+                            Accessible.description: hint
                             hint: qsTr("Set a persistent goal…")
                             checked: backend.goal.status === "active"
                             onClicked: goalEditor.open()
                         }
-                        ActionButton {
+                        TitleAction {
                             visible: titleActions.inProject
                             glyph: "file_load"
                             hint: qsTr("Add analysis object…")
                             onClicked: objectFileDialog.open()
                         }
-                        ActionButton {
+                        TitleAction {
+                            objectName: "projectFilesButton"
                             visible: titleActions.inProject
                             glyph: "folder"
                             hint: qsTr("Project files")
                             onClicked: window.openSide("files", "")
                         }
-                        ActionButton {
+                        TitleAction {
                             glyph: "comment"
                             readonly property bool waiting: backend.analysisObjectApprovals.some(request =>
                                 request.projectId === backend.activeId && request.sessionId === backend.activeProject.sessionId && !!request.sideChatId)
-                            hint: waiting ? qsTr("Side chat · Approval request pending") : qsTr("Side chat")
+                            hint: (waiting ? qsTr("Side chat · Approval request pending") : qsTr("Side chat"))
+                                  + " · " + openSideChat.nativeText
                             visible: backend.activeId.length > 0
                             onClicked: window.openSide("chat", "")
                             Rectangle {
@@ -377,7 +477,7 @@ ApplicationWindow {
                                 width: 6; height: 6; radius: 3; color: Theme.accent
                             }
                         }
-                        ActionButton {
+                        TitleAction {
                             id: panelToggle
                             glyph: "subviews"
                             hint: qsTr("Show or hide the sidebar · %1").arg(backend.shortcutText("Ctrl+B"))
@@ -476,6 +576,22 @@ ApplicationWindow {
                 }
             }
         }
+    }
+    // Stay in the same corner when the projects column leaves the layout.
+    ActionButton {
+        id: projectToggle
+        objectName: "projectSidebarToggle"
+        anchors.left: shell.left
+        anchors.top: shell.top
+        width: Theme.captionButtonSize
+        height: Theme.topBarHeight
+        enabled: toggleProjects.enabled
+        focusPolicy: Qt.TabFocus
+        glyph: "subviews"
+        // The projects pane is opposite the details pane in both directions.
+        transform: Scale { origin.x: projectToggle.width / 2; xScale: -1 }
+        hint: (window.projectsVisible ? qsTr("Hide projects · %1") : qsTr("Show projects · %1")).arg(toggleProjects.nativeText)
+        onClicked: window.projectsVisible = !window.projectsVisible
     }
     SidePanel {
         id: details
@@ -804,6 +920,7 @@ ApplicationWindow {
         backend: controller
         onChooseWorkbench: guiFileDialog.open()
         onOpenModel: window.showModelSettings()
+        onOpenToolCenter: window.showToolCenter()
         onExportRequested: (projectId, sessionId) => exportDialog.showFor(projectId, sessionId, "")
         onDeleteRequested: (projectId, sessionId, title) => window.confirmDeleteSession(projectId, sessionId, title)
     }
@@ -837,8 +954,9 @@ ApplicationWindow {
             }
         }
     }
+    ToolCenter { id: toolCenter; backend: controller; parent: Overlay.overlay }
     ModelSettings { id: modelSettingsDialog; backend: controller; parent: Overlay.overlay }
-    GoalEditor { id: goalEditor; backend: controller; parent: Overlay.overlay }
+    GoalEditor { id: goalEditor; objectName: "goalEditor"; backend: controller; parent: Overlay.overlay }
     Sheet {
         id: memoryDialog
         title: window.memoryRecordId ? qsTr("Edit and confirm memory") : window.memoryObject ? qsTr("Add object memory") : qsTr("Add project memory")
@@ -898,6 +1016,7 @@ ApplicationWindow {
             const session = backend.activeProject.sessionId || ""
             const changedProject = window.lastProject !== backend.activeId
             if (changedProject || window.lastSession !== session) {
+                chatSwitcher.close()
                 window.lastProject = backend.activeId
                 window.lastSession = session
                 window.sideViews = []

@@ -125,6 +125,11 @@ NEVERD_EXECUTION_DIAGNOSTIC(HostPlatform,
 NEVERD_EXECUTION_DIAGNOSTIC(ProbeReady,
                             "backend transport initialized successfully")
 NEVERD_EXECUTION_DIAGNOSTIC(
+    NoPortableFallback,
+    "only an automatic selection of a native backend falls back to Unicorn")
+NEVERD_EXECUTION_DIAGNOSTIC(TestUnavailable,
+                            "native backend made unavailable by a test")
+NEVERD_EXECUTION_DIAGNOSTIC(
     HostISA, "hardware execution requires matching host and guest ISA")
 NEVERD_EXECUTION_DIAGNOSTIC(
     ArmState, "invalid ARM64 machine state or exception gateway result")

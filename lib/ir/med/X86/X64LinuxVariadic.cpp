@@ -378,13 +378,16 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
       case NdOp::CALL:
         if (!Op.Inputs[0].isConst() || Op.NumInputs == 1)
           return false;
-        // security/tomoyo/audit.c: the consumer returns its separately
-        // allocated message, never a pointer into the list it formatted.
-        if (Repeated && Op.NumInputs == 5 &&
+        // Both consumers return a separately allocated object, never
+        // storage from the register save area. clkdev also links the
+        // result into the global clock list after formatting the name.
+        if ((Repeated || Log->Form == Prefix::Clock) && Op.NumInputs == 5 &&
             Offsets.offset(Op.Inputs[4]) == V->Base) {
           const auto Target = Op.Inputs[0].ConstVal;
           if (const auto *S = Image.findSymbolAt(Target);
-              S && S->IsFunc && S->Name == "tomoyo_init_log" &&
+              S && S->IsFunc && S->Origin == NameOrigin::Stated &&
+              ((Repeated && S->Name == "tomoyo_init_log") ||
+               (Log->Form == Prefix::Clock && S->Name == "vclkdev_alloc")) &&
               !Image.functionHasBytePatch(Target))
             continue;
         }
@@ -418,7 +421,7 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
     }
     return true;
   };
-  bool HasReturn = false;
+  bool HasExit = false;
   for (auto &B : F.Blocks) {
     if (!B.ExceptionalPreds.empty() || !B.ExceptionalSuccs.empty() ||
         (&B != &F.Blocks.front() && B.Preds.empty()))
@@ -471,8 +474,17 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
       if (Op.Opcode == NdOp::RETURN) {
         if (&Op != &B.Ops.back() || Before)
           return;
-        HasReturn = true;
+        HasExit = true;
       }
+      // A final non-returning consumer has no following va_end. The
+      // initializer and the complete spill area are still mandatory.
+      if (!Scoped && !Before && Op.Opcode == NdOp::CALL && Op.DoesNotReturn &&
+          &Op == &B.Ops.back() && B.Succs.empty() &&
+          llvm::any_of(llvm::ArrayRef(Op.Inputs).take_front(Op.NumInputs),
+                       [&](const MedVar &Arg) {
+                         return Offsets.offset(Arg) == V->Base;
+                       }))
+        HasExit = true;
       // No part of the old save area can be read separately or have a
       // second purpose. The compiler will now provide it in its own frame.
       if (isRepStore(Op)) {
@@ -493,7 +505,8 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
         // Retain context accesses. An escaping va_list or register
         // save pointer is not an ordinary field update.
         if (!At && !ContextAccess(Op) && !MessageSlot(Op, Bytes) &&
-            !((Repeated || (Guarded && Op.Opcode == NdOp::LOAD)) &&
+            !((Repeated || Log->Form == Prefix::Clock ||
+               (Guarded && Op.Opcode == NdOp::LOAD)) &&
               Op.MemoryOrdering == NdMemoryOrdering::None &&
               ExternalValue(Op.Inputs[0])))
           return;
@@ -544,7 +557,7 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
     if (Scoped && Active)
       return;
   }
-  if (!HasReturn || Next != Lists.size())
+  if (!HasExit || Next != Lists.size())
     return;
   // include/linux/fs_context.h: one bit per buffer slot in need_free.
   if (!MessageIndices.empty())

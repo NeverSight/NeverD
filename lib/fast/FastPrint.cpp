@@ -3091,9 +3091,8 @@ void FunctionPrinter::jump(Arm Kind, uint32_t To, const Statement *End) {
     if (!Dry) {
       // The jump goes to another function.
       Out->append("goto ");
-      if (const auto Known = Names.Functions.find(End ? End->Target : 0);
-          End && Known != Names.Functions.end()) {
-        Out->append(*Known->second);
+      if (const auto *Known = End ? Names.functionAt(End->Target) : nullptr) {
+        Out->append(*Known);
       } else {
         Out->append("sub_");
         hex(End ? End->Target : 0);
@@ -3727,9 +3726,9 @@ void FunctionPrinter::findProtector() {
     if (const std::string *Name = Names.importAt(Statements.front().Target))
       return *Name == Registers.ProtectorFailure;
     // Or the routine of the image itself that stands in for it.
-    const auto Own = Names.Functions.find(Statements.front().Target);
-    return Registers.ProtectorFailureOwn && Own != Names.Functions.end() &&
-           *Own->second == Registers.ProtectorFailureOwn;
+    const auto *Own = Names.functionAt(Statements.front().Target);
+    return Registers.ProtectorFailureOwn && Own &&
+           *Own == Registers.ProtectorFailureOwn;
   };
   // Every other statement and every register carried out of a block must
   // leave the slot alone.

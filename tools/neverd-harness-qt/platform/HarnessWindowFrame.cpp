@@ -73,10 +73,6 @@ int HarnessWindowFrame::shadowMargin() const {
              : metrics::kWindowFrameShadowExtent;
 }
 
-int HarnessWindowFrame::titleHeight() const { return metrics::kTitleBarHeight; }
-int HarnessWindowFrame::buttonWidth() const {
-  return metrics::kTitleBarButtonWidth;
-}
 bool HarnessWindowFrame::maximized() const {
   return Window && Window->windowStates().testFlag(Qt::WindowMaximized);
 }

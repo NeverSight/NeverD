@@ -18,6 +18,7 @@
 
 #include "neverd/ArchSupport.h"
 #include "neverd/Limits.h"
+#include "neverd/debug/DWARFLoader.h"
 #include "neverd/debug/DebugContext.h"
 #include "neverd/debug/UserPrototype.h"
 #include "neverd/decode/Decoder.h"
@@ -5149,7 +5150,8 @@ llvm::Error collectKernelRegisterArguments(
   }
   const auto &TRI = getTargetRegInfo(Img.Arch);
   const auto Layout = TRI.integerArgumentLayout(Img.abiFormat());
-  return types::visitBTFIntegerFunctions(
+  std::vector<va_t> Empty;
+  auto Error = types::visitBTFIntegerFunctions(
       *Data, TRI.PointerSize,
       [&](llvm::StringRef Name, llvm::ArrayRef<uint16_t> Widths,
           bool Variadic) {
@@ -5158,8 +5160,7 @@ llvm::Error collectKernelRegisterArguments(
         // Assembly routines also have zero-parameter placeholders in
         // linked BTF (including aliases of memcpy). Such records are not
         // evidence that a routine takes no machine inputs.
-        if (Variadic || Widths.empty() ||
-            Widths.size() > Layout.Registers.size())
+        if (Variadic || Widths.size() > Layout.Registers.size())
           return;
         const auto It = ByName.find(Name);
         if (It == ByName.end() || It->second == InvalidVA)
@@ -5169,6 +5170,11 @@ llvm::Error collectKernelRegisterArguments(
             Prototypes.PrototypeDeclared.count(Entry) ||
             (Dbg && Dbg->resolveFunction(Entry)))
           return;
+        if (Widths.empty()) {
+          if (!Reads.count(Entry))
+            Empty.push_back(Entry);
+          return;
+        }
         GPRReadWidths Inputs{};
         FixedIntegerCallArguments Args;
         for (unsigned I = 0; I < Widths.size(); ++I) {
@@ -5182,6 +5188,21 @@ llvm::Error collectKernelRegisterArguments(
         Arguments.emplace(Entry, std::move(Args));
         Result.CallPrototypeArguments.insert(Entry);
       });
+  if (Error)
+    return Error;
+  // Ask once for the selected candidates, not once per call. The BTF
+  // visitor has already excluded aggregate results (hidden sret pointer).
+  if (!Empty.empty() && Img.hasSection(".debug_aranges")) {
+    llvm::sort(Empty);
+    for (va_t Entry :
+         DWARFDebugContext::embeddedParameterlessDefinitions(Img, Empty)) {
+      Reads.try_emplace(Entry);
+      Stack.try_emplace(Entry, 0);
+      Arguments.try_emplace(Entry);
+      Result.CallPrototypeArguments.insert(Entry);
+    }
+  }
+  return llvm::Error::success();
 }
 
 /// With \p ImageSummaries, a run takes those, solved over the whole image,

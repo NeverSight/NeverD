@@ -5,8 +5,9 @@ import NeverD.Harness
 
 // Find reads the displayed conversation. It never inserts, queues or edits
 // text, unlike prompt history. Keep one independent cursor per open pane.
-RowLayout {
+FocusScope {
     id: bar
+    objectName: "chatFindBar"
     required property ChatTranscript transcript
     required property Item editor
     required property string sessionKey
@@ -16,15 +17,29 @@ RowLayout {
     property var matches: []
     readonly property int matchCount: matches.length
     property int current: -1
+    property bool jumped: false
+    property bool opening: false
     visible: opened
-    spacing: Theme.spaceTiny
+    implicitHeight: Theme.controlHeight
     Layout.maximumWidth: 440
     Layout.alignment: Qt.AlignRight
 
     function open() {
         if (!available) return
+        const selection = transcript.findSelection()
         opened = true
         query.forceActiveFocus()
+        if (selection) {
+            query.text = selection.text
+            // Keep the occurrence the reader chose, even when the same
+            // literal appears earlier in the same reply or its code.
+            const index = matches.findIndex(hit => hit.row === selection.row && hit.start === selection.start)
+            if (index >= 0) {
+                clearHighlight()
+                current = index
+                Qt.callLater(reveal)
+            }
+        }
         query.selectAll()
     }
     function dismiss() {
@@ -35,13 +50,25 @@ RowLayout {
     onSessionKeyChanged: opened = false
     onAvailableChanged: if (!available) opened = false
     onOpenedChanged: {
+        opening = opened
         if (opened) return
         refresh.stop()
         clearHighlight()
+        jumped = false
         pages = []
         matches = []
         current = -1
         query.clear()
+    }
+    // A selection can start Find before the layout has made room for
+    // the bar. Judge line visibility against the new viewport, otherwise
+    // even a short reply can end up behind a spurious Jump to latest.
+    Connections {
+        target: bar.opening ? bar.Window.window : null
+        function onFrameSwapped() {
+            bar.opening = false
+            if (bar.matchCount) bar.reveal()
+        }
     }
     // Delegates outside the ListView cache may not exist. Only then use
     // a spare renderer; its document has the same Markdown/fence offsets.
@@ -83,7 +110,7 @@ RowLayout {
         if (updating && hit && old && hit.row === old.row && hit.start === old.start) return
         if (updating) clearHighlight()
         current = hits.length ? 0 : -1
-        if (current >= 0) reveal()
+        if (current >= 0) Qt.callLater(reveal)
     }
     Connections {
         target: bar.transcript
@@ -116,78 +143,154 @@ RowLayout {
         if (!matchCount) return
         clearHighlight()
         current = (current + step + matchCount) % matchCount
-        reveal()
+        Qt.callLater(reveal)
     }
     function reveal() {
+        const hit = matches[current]
+        if (!hit || opening) return
+        transcript.forceLayout()
         transcript.cancelFlick()
+        if (transcript.followTail && !transcript.atYEnd) transcript.positionViewAtEnd()
+        const body = transcript.itemAtIndex(hit.row)?.messageBody
+        if (!body || !inView(body, hit.start)) {
+            // A reader at the live end already has Jump to latest. Else keep
+            // the first departure line, not a trail of intermediate matches.
+            if (!jumped && !transcript.followTail && !transcript.atYEnd) transcript.rememberReading()
+            jumped = true
+        }
         transcript.followTail = false
-        transcript.positionViewAtIndex(matches[current].row, ListView.Contain)
-        Qt.callLater(selectMatch)
+        if (body) selectMatch()
+        else {
+            transcript.positionViewAtIndex(hit.row, ListView.Contain)
+            Qt.callLater(selectMatch)
+        }
+    }
+    function inView(body, start) {
+        const y = transcript.lineY(body, start)
+        return y >= 0 && y + body.positionToRectangle(start).height <= transcript.height
     }
     function selectMatch() {
         const hit = matches[current]
         if (!hit) return
         transcript.forceLayout()
-        const body = transcript.itemAtIndex(hit.row)?.messageBody
+        const row = transcript.itemAtIndex(hit.row)
+        const body = row?.messageBody
         if (!body || hit.end > body.length) return
         body.select(hit.start, hit.end)
         highlight = {body: body, start: hit.start, end: hit.end}
-        // A single reply can be taller than the viewport. Reveal the
-        // matching line, not just the start of the message.
-        const rect = body.positionToRectangle(hit.start)
-        const y = body.mapToItem(transcript, rect.x, rect.y).y
-        if (y < 0 || y + rect.height > transcript.height) {
-            const top = transcript.originY
-            const end = top + Math.max(0, transcript.contentHeight - transcript.height)
-            transcript.contentY = Math.max(top, Math.min(end, transcript.contentY + y - transcript.height / 3))
-        }
+        if (inView(body, hit.start)) return
+        // Keep the whole reply for context when it fits. Otherwise expose
+        // the matching line, which may be pages below the start of the row.
+        if (row.height <= transcript.height)
+            transcript.positionViewAtIndex(hit.row, ListView.Contain)
+        else transcript.alignLine(body, hit.start, transcript.height / 3)
     }
 
-    Keys.onEscapePressed: dismiss()
-    Field {
-        id: query
-        objectName: "findInChat"
-        Layout.fillWidth: true
-        Layout.minimumWidth: 60
-        placeholderText: qsTr("Find in chat")
-        Accessible.name: placeholderText
-        onTextChanged: bar.search(false)
-        Keys.onPressed: event => {
-            if (inputMethodComposing) return
-            if (event.key === Qt.Key_Escape) bar.dismiss()
-            else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_F3
-                     || (event.key === Qt.Key_G && (event.modifiers & Qt.ControlModifier)))
-                bar.moveBy(event.modifiers & Qt.ShiftModifier ? -1 : 1)
-            else return
-            event.accepted = true
+    // Shortcuts belong only to the open pane that has focus. In particular,
+    // stepping from the draft must not take the caret away from it.
+    readonly property bool canStep: opened && matchCount > 0
+                                    && (activeFocus || transcript.activeFocus || editor.activeFocus)
+                                    && !Window.activeFocusItem?.inputMethodComposing
+    Shortcut {
+        sequences: ["Ctrl+G", "F3"]
+        enabled: bar.canStep
+        onActivated: bar.moveBy(1)
+    }
+    Shortcut {
+        sequences: ["Ctrl+Shift+G", "Shift+F3"]
+        enabled: bar.canStep
+        onActivated: bar.moveBy(-1)
+    }
+    Keys.onEscapePressed: event => {
+        event.accepted = !query.inputMethodComposing
+        if (event.accepted) dismiss()
+    }
+    Rectangle {
+        anchors.fill: parent
+        radius: Theme.controlRadius
+        color: Theme.raised
+        border.color: bar.activeFocus ? Theme.focusBorder : Theme.inputBorder
+    }
+    RowLayout {
+        anchors.fill: parent
+        anchors.leftMargin: Theme.spaceMedium
+        anchors.rightMargin: Theme.spaceTiny
+        spacing: 0
+        Icon {
+            name: "search"
+            visible: bar.width >= 10 * Theme.rowHeight
+            Layout.rightMargin: Theme.spaceSmall
         }
-    }
-    Label {
-        textFormat: Text.PlainText
-        visible: !!query.text
-        Layout.maximumWidth: bar.width / 3
-        elide: Text.ElideRight
-        text: bar.matchCount ? (bar.current + 1) + " / " + bar.matchCount
-                             : qsTranslate("WorkspaceSettings", "No matches")
-        color: Theme.secondary
-        font.pointSize: Theme.smallPointSize
-    }
-    ActionButton {
-        glyph: "chevron_down"
-        rotation: 180
-        hint: qsTr("Previous match")
-        enabled: bar.matchCount > 0
-        onClicked: { bar.moveBy(-1); query.forceActiveFocus() }
-    }
-    ActionButton {
-        glyph: "chevron_down"
-        hint: qsTr("Next match")
-        enabled: bar.matchCount > 0
-        onClicked: { bar.moveBy(1); query.forceActiveFocus() }
-    }
-    ActionButton {
-        glyph: "close_small"
-        hint: qsTr("Close search")
-        onClicked: bar.dismiss()
+        Field {
+            id: query
+            objectName: "findInChat"
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Layout.rightMargin: Theme.spaceSmall
+            leftPadding: 0
+            rightPadding: 0
+            background: null
+            selectionColor: Theme.passageSelection
+            selectedTextColor: Theme.passageSelectionText
+            placeholderText: qsTr("Find in chat")
+            Accessible.name: placeholderText
+            Accessible.description: !text ? "" : bar.matchCount ? counter.text : noResults.text
+            Keys.onPressed: event => {
+                if (inputMethodComposing) return
+                const mods = event.modifiers & ~Qt.KeypadModifier
+                if (mods === Qt.NoModifier && (event.key === Qt.Key_Up || event.key === Qt.Key_Down))
+                    bar.moveBy(event.key === Qt.Key_Up ? -1 : 1)
+                else if ((mods === Qt.NoModifier || mods === Qt.ShiftModifier)
+                         && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter))
+                    bar.moveBy(mods === Qt.ShiftModifier ? -1 : 1)
+                else return
+                event.accepted = true
+            }
+            onTextChanged: bar.search(false)
+        }
+        TextMetrics {
+            id: noResults
+            font.family: Theme.baseFont.family
+            font.pointSize: Theme.smallPointSize
+            text: qsTranslate("WorkspaceSettings", "No matches")
+        }
+        Label {
+            id: counter
+            readonly property real limit: bar.width / 4
+            textFormat: Text.PlainText
+            visible: !!query.text
+            Layout.maximumWidth: limit
+            Layout.rightMargin: Theme.spaceSmall
+            elide: Text.ElideMiddle
+            // Use 0 / 0 rather than clipping a translation or the query.
+            text: !query.text ? "" : !bar.matchCount && noResults.advanceWidth <= limit
+                  ? noResults.text : (bar.current + 1) + " / " + bar.matchCount
+            color: Theme.secondary
+            font.pointSize: Theme.smallPointSize
+        }
+        Rectangle {
+            implicitWidth: 1
+            implicitHeight: Theme.iconSize
+            color: Theme.highContrast ? Theme.borderStrong : Theme.inputLine
+            Layout.rightMargin: Theme.spaceTiny
+        }
+        ActionButton {
+            glyph: "chevron_down"
+            rotation: 180
+            hint: qsTr("Previous match")
+            enabled: bar.matchCount > 0
+            onClicked: { bar.moveBy(-1); query.forceActiveFocus() }
+        }
+        ActionButton {
+            glyph: "chevron_down"
+            hint: qsTr("Next match")
+            enabled: bar.matchCount > 0
+            onClicked: { bar.moveBy(1); query.forceActiveFocus() }
+        }
+        ActionButton {
+            glyph: "close_small"
+            hint: qsTr("Close search")
+            onClicked: bar.dismiss()
+        }
     }
 }

@@ -305,6 +305,12 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
                                !CurOp.ScalarCallSignature
                            ? x86LinuxLogger(Image, Target)
                            : nullptr;
+  // A clear pointer bit is inconclusive at a join of different formats.
+  // Only a single checked, constant format proves a numeric conversion.
+  const bool FixedFormat =
+      Logger && CurOp.ExactArguments &&
+      ((CurOp.ExactPointerInputs >> Logger->formatIndex()) & 1) &&
+      CurOp.Inputs[1 + Logger->formatIndex()].isConst();
   if (Image && (Image->LoadsAtLinkAddress || Logger) && !CurOp.SourceCallHint)
     for (size_t K = 0; K < Args.size(); ++K) {
       // A variadic pointer can be a zero-extended immediate too. Only
@@ -314,6 +320,14 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
                                ((CurOp.ExactPointerInputs >> K) & 1);
       ExprPtr &Arg = Args[K];
       HighExpr *Constant = Arg.get();
+      // The same bits may be passed to both %s and %lx. The latter
+      // prints the link-time word, not the address of a new C literal.
+      if (FixedFormat && K >= Logger->FixedCount && K < 64 && !PointerTail &&
+          Constant && Constant->Kind == ExprKind::Const &&
+          Constant->ConstProvenance == ConstantAddressProvenance::Unknown) {
+        Constant->ConstProvenance = ConstantAddressProvenance::Scalar;
+        continue;
+      }
       while (Constant && Constant->Operands.size() == 1 &&
              (Constant->Kind == ExprKind::Cast ||
               (Constant->Kind == ExprKind::UnaryOp &&

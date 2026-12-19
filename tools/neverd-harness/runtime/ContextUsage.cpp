@@ -70,8 +70,10 @@ QJsonObject ChatPhases::Phase::toJson() const {
   if (Counted) {
     data["input"] = Input;
     data["output"] = Output;
-    if (!CacheMissing)
+    if (!CacheMissing) {
       data["cached"] = Cached;
+      data["uncached"] = Input - Cached;
+    }
   }
   return data;
 }
@@ -90,6 +92,8 @@ QJsonObject ChatPhases::toJson() const {
     data["retryWaitMs"] = RetryWaitMs;
   if (Prepared)
     data["prepared"] = true;
+  if (!PrefixExperiment.isEmpty())
+    data["prefixExperiment"] = PrefixExperiment;
   return data;
 }
 
@@ -98,16 +102,25 @@ qint64 ContextUsage::estimate(const QJsonObject &request) {
              model_limits::kEstimatedBytesPerToken +
          model_limits::kContextEnvelopeTokens;
 }
-void ContextUsage::prepare(const QJsonObject &request) {
+qint64 ContextUsage::prepare(const QJsonObject &request,
+                             bool respectLocalEstimate) {
   const auto local = estimate(request);
-  Tokens =
-      Measured ? std::max<qint64>(0, Input + Output + local - Baseline) : local;
+  Tokens = local;
+  if (PrefixInput && local < Baseline)
+    PrefixInput = 0;
+  if (Measured || PrefixInput) {
+    const auto known = Measured ? Input + Output : PrefixInput;
+    Tokens = std::max<qint64>(respectLocalEstimate ? local : 0,
+                              known + local - Baseline);
+  }
   Estimated = !Measured || local != Baseline;
+  return local;
 }
 void ContextUsage::observe(ModelProtocol protocol, const QJsonObject &usage,
                            const QJsonObject &continuation,
                            qint64 estimateInput) {
   OverlapEnd = 0;
+  PrefixInput = 0;
   CacheReported = false;
   const bool sample = AwaitingCacheSample;
   AwaitingCacheSample = false;
@@ -174,10 +187,13 @@ qint64 ContextUsage::uncachedReplay(qint64 firstInput) const {
     return 0;
   return std::max<qint64>(0, OverlapEnd - std::max(firstInput, Cached));
 }
-void ContextUsage::reset(const QJsonObject &request) {
+void ContextUsage::reset(const QJsonObject &request, qint64 prefixInput,
+                         qint64 prefixEstimate) {
   Measured = false;
   CacheReported = false;
-  Input = Output = Cached = Baseline = OverlapEnd = 0;
+  Input = Output = Cached = OverlapEnd = 0;
+  PrefixInput = prefixInput;
+  Baseline = prefixEstimate;
   EstimatedInput = 0;
   prepare(request);
 }
@@ -203,8 +219,14 @@ QJsonObject ContextUsage::toJson(const ModelProfile &profile) const {
       {"trigger", profile.compactionThreshold()},
       {"remainingToCompaction",
        std::max<qint64>(0, profile.compactionThreshold() - Tokens)}};
+  if (PrefixInput)
+    result["prefixInput"] = PrefixInput;
   if (TextOnlyHistory)
     result["textOnlyHistory"] = true;
+  if (!BeforeTurnId.isEmpty())
+    result["beforeTurnId"] = BeforeTurnId;
+  if (!SummaryThroughId.isEmpty())
+    result["summaryThroughId"] = SummaryThroughId;
   if (Measured && CacheReported)
     result["cacheReported"] = true;
   if (Measured && EstimatedInput)
@@ -239,6 +261,8 @@ bool ContextUsage::restore(const QJsonObject &value) {
   candidate.Measured = value["measured"].toBool();
   candidate.Estimated = value["estimated"].toBool();
   candidate.TextOnlyHistory = value["textOnlyHistory"].toBool();
+  candidate.BeforeTurnId = value["beforeTurnId"].toString();
+  candidate.SummaryThroughId = value["summaryThroughId"].toString();
   candidate.CacheReported = value["cacheReported"].toBool() &&
                             candidate.Measured &&
                             candidate.Cached <= candidate.Input;
@@ -249,6 +273,9 @@ bool ContextUsage::restore(const QJsonObject &value) {
            (count(data, "hit", out.Hit) && count(data, "miss", out.Miss));
   };
   if (!count(value, "estimatedInput", candidate.EstimatedInput, false) ||
+      !count(value, "prefixInput", candidate.PrefixInput, false) ||
+      (candidate.PrefixInput &&
+       (candidate.Measured || !candidate.Estimated || !candidate.Baseline)) ||
       !sample("beforeCache", candidate.BeforeCache) ||
       !sample("afterCache", candidate.AfterCache))
     return false;

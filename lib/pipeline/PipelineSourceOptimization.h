@@ -16,11 +16,16 @@ namespace neverd {
 class LLVMSourceMap;
 struct SourceViewOptions;
 
+/// Only a refusal before the first pass leaves the input and its source
+/// handles available for the transactional fallback. Once a pass has run,
+/// a failed check requires a fresh emission even if no change was reported.
+enum class OwnedSourceResult { Optimized, Unchanged, Rebuild };
+
 /// Optimize a freshly emitted, LLVM-verified module whose only live observers
-/// belong to Sources. On failure both are disposable: the caller must rebuild
-/// the input before applying the ordinary transactional fallback.
-bool tryOptimizeOwnedSourceModule(llvm::Module &Mod, LLVMSourceMap *Sources,
-                                  const SourceViewOptions &View);
+/// belong to Sources.
+OwnedSourceResult tryOptimizeOwnedSourceModule(llvm::Module &Mod,
+                                               LLVMSourceMap *Sources,
+                                               const SourceViewOptions &View);
 } // namespace neverd
 
 #endif

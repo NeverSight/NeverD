@@ -42,7 +42,13 @@ namespace {
 // The saved credential ID is an opaque UUID, not the key. Rate limits are
 // per account and model; equal IDs establish a shared account, different
 // IDs don't tell us whether two sessions belong to the same account.
-thread_local QHash<QPair<QString, QString>, QDeadlineTimer> ChatCooldowns;
+using CooldownKey = QPair<QPair<QString, QString>, QUrl>;
+thread_local QHash<CooldownKey, QDeadlineTimer> ChatCooldowns;
+
+CooldownKey cooldownKey(const ModelProfile &profile) {
+  return {{profile.CredentialId, profile.Model},
+          profile.officialDeepSeek() ? QUrl{} : profile.endpoint()};
+}
 
 // Retry-After is a lower bound. Ignore malformed advice, but do not
 // schedule an earlier retry if a valid delay cannot fit our ms timer.
@@ -108,21 +114,23 @@ bool transientFailure(QNetworkReply::NetworkError error) {
 }
 
 int chatCooldownMs(const ModelProfile &profile) {
-  if (profile.CredentialId.isEmpty() || !profile.officialDeepSeekChat())
-    return 0;
-  return int(ChatCooldowns.value({profile.CredentialId, profile.Model})
-                 .remainingTime());
+  return int(ChatCooldowns.value(cooldownKey(profile)).remainingTime());
 }
 
 void recordChatCooldown(const ModelProfile &profile, int httpStatus,
                         int retryAfterSeconds) {
   if (httpStatus != 429 || retryAfterSeconds <= 0 ||
-      profile.CredentialId.isEmpty() || !profile.officialDeepSeekChat())
+      profile.CredentialId.isEmpty() || !profile.officialDeepSeek())
+    return;
+  recordPreflightCooldown(profile, retryAfterSeconds);
+}
+
+void recordPreflightCooldown(const ModelProfile &profile, int seconds) {
+  if (seconds <= 0)
     return;
   ChatCooldowns.removeIf([](auto it) { return it.value().hasExpired(); });
-  const QDeadlineTimer until(qint64(retryAfterSeconds) * 1000,
-                             Qt::PreciseTimer);
-  auto &current = ChatCooldowns[{profile.CredentialId, profile.Model}];
+  const QDeadlineTimer until(qint64(seconds) * 1000, Qt::PreciseTimer);
+  auto &current = ChatCooldowns[cooldownKey(profile)];
   if (until > current)
     current = until;
 }
@@ -147,7 +155,16 @@ ModelClient::ModelClient(QObject *parent) : QObject(parent) {
   Timer.setSingleShot(true);
   QueueDeadline.setSingleShot(true);
   QueueDeadline.setTimerType(Qt::PreciseTimer);
-  const auto timeout = [this] {
+  connect(&Timer, &QTimer::timeout, this, &ModelClient::timeout);
+  connect(&QueueDeadline, &QTimer::timeout, this, &ModelClient::timeout);
+}
+void ModelClient::timeout() {
+  if (!Reply)
+    return;
+  // A slow error body must not mask a 401 or a server Retry-After.
+  // Abort the read but let finished() process the known HTTP status.
+  if (Reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() <
+      300) {
     TimedOut = true;
     Failure = awaitingOutput()
                   ? tr("The server connected but did not start replying within "
@@ -155,11 +172,8 @@ ModelClient::ModelClient(QObject *parent) : QObject(parent) {
                         .arg((RequestClock.elapsed() + 500) / 1000)
                   : tr("The model sent nothing for %1 seconds.")
                         .arg(Timer.interval() / 1000);
-    if (Reply)
-      Reply->abort();
-  };
-  connect(&Timer, &QTimer::timeout, this, timeout);
-  connect(&QueueDeadline, &QTimer::timeout, this, timeout);
+  }
+  Reply->abort();
 }
 void ModelClient::start(const ModelProfile &profile, const QString &key,
                         const QString &system, const QJsonArray &history,
@@ -195,11 +209,12 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
   request->setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
   request->setRawHeader("Accept", "text/event-stream, application/json");
   RequestClock.start();
-  Reply = Network.post(*request,
-                       QJsonDocument(body).toJson(QJsonDocument::Compact));
+  Reply = Network->post(*request,
+                        QJsonDocument(body).toJson(QJsonDocument::Compact));
+  const auto id = QUuid::createUuid();
   Reply->setReadBufferSize(model_limits::kMaxEventBytes);
   connect(Reply, &QNetworkReply::readyRead, this, &ModelClient::read);
-  connect(Reply, &QNetworkReply::finished, this, [this, profile] {
+  connect(Reply, &QNetworkReply::finished, this, [this, profile, id] {
     Timer.stop();
     QueueDeadline.stop();
     read();
@@ -225,6 +240,26 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
       // The protocol finished. Closing an outstanding HTTP read is local
       // cleanup, not a user cancellation or a transport failure.
       turn = Codec->finish(true, {});
+      // abort() can deliver finished() before Qt's HTTP worker has retired
+      // the closing socket. A follow-up started by our finished() signal
+      // would then inherit its RemoteHostClosedError before sending a byte,
+      // so it goes out through a fresh manager on a fresh connection.
+      // Clearing this manager's cache instead would wait here for its HTTP
+      // thread, which can itself be waiting for this thread to reset the
+      // aborted reply's upload: both stall until Qt gives up after five
+      // seconds. The retired manager is deleted later, and deletes its
+      // replies before it waits for its thread, which ends any such wait.
+      // Otherwise this manager serves one request at a time. Keep reusable
+      // connections.
+      const auto closing = [](const QByteArray &token) {
+        return token.trimmed().compare("close", Qt::CaseInsensitive) == 0;
+      };
+      if (Reply->error() == QNetworkReply::OperationCanceledError &&
+          std::ranges::any_of(Reply->rawHeader("Connection").split(','),
+                              closing)) {
+        Network.release()->deleteLater();
+        Network = std::make_unique<QNetworkAccessManager>();
+      }
     } else if (status < 200 || status >= 300) {
       const auto error =
           QJsonDocument::fromJson(Body).object()["error"].toObject();
@@ -256,6 +291,7 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
       turn.UsageIncomplete = true;
     }
     turn.TimedOut = TimedOut;
+    turn.TimedOutBeforeHeaders = TimedOut && !status;
     // A queue comment isn't a model answer. Once generation has begun
     // neither an idle timeout nor a dropped connection can replay the turn.
     if (TimedOut && !Cancelled && Body.isEmpty() &&
@@ -289,11 +325,13 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
     Key.clear();
     Reply->deleteLater();
     Reply.clear();
+    emit settled(id, profile.Protocol, turn);
     emit finished(turn);
   });
   Timer.start(profile.TimeoutSeconds * 1000);
-  if (profile.deepSeekChat())
+  if (profile.deepSeekFamily())
     QueueDeadline.start(model_limits::kDeepSeekQueueMs);
+  emit posted(id);
 }
 void ModelClient::read() {
   if (!Reply || Cancelled || !Failure.isEmpty() || Codec->completed() ||

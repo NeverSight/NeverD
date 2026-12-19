@@ -58,6 +58,19 @@ void HarnessController::attachSelection(const QString &text, const QString &titl
                  {"text", text}},
                 side);
 }
+void HarnessController::attachPassage(const QString &text, const QString &title,
+                                      bool side, const QString &messageId,
+                                      int start) {
+  if (!findProject(ActiveId) || text.trimmed().isEmpty())
+    return;
+  // The range is in the rendered document, not the Markdown source.
+  appendContext(
+      {{"kind", "selection"},
+       {"title", title},
+       {"text", text},
+       {"passage", QJsonObject{{"messageId", messageId}, {"start", start}}}},
+      side);
+}
 void HarnessController::attachEvidence(const QString &id, bool side) {
   const auto *project = findProject(ActiveId);
   if (!project)

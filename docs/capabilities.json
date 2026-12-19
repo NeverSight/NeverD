@@ -6675,7 +6675,7 @@
         "Checked x64 admits register and ordinary-RAM DIV/IDIV at all integer widths. The actual processor #DE, including quotient overflow, is retained as a guest trap or explicitly admitted recoverable event. KVM authenticates a private supervisor IDT/IST gateway outside guest mappings; WHP intercepts an explicit exception bitmap. This boundary does not admit unlisted instructions or implement a general OS exception subsystem.",
         "x64 CPU snapshots and transports retain complete physical x87 state, TOP, abridged tags, 80-bit payloads and FP metadata. Existing register identities remain unchanged. Checked profiles still reject x87 instructions; exact host-oracle arithmetic is a state-transfer proof, not generic software x87 rounding evidence.",
         "Checked x64 scalar XCHG/XADD/CMPXCHG uses actual processor results at all integer widths, with natural alignment for locked or implicit-lock memory forms. Declared ordinary-RAM writes use a bounded physical-union transaction; observers see original CPU/RAM and exact staged results. Cancellation, observer exceptions and transport failures discard speculative effects; CPU exception status survives RAM rollback. ARM64 scalar/pair writes use the same RAM authority. Unknown footprints, device atomics and parallel hardware SMP remain unsupported.",
-        "Queries distinguish static semantic profiles, compiled adapter support and optional live initialization probes. Probe success establishes only bounded initialization and does not certify workload compatibility or replace independent native ARM64 validation; no unavailable backend silently falls back.",
+        "Queries distinguish static semantic profiles, compiled adapter support and optional live initialization probes. Probe success establishes only bounded initialization and does not certify workload compatibility or replace independent native ARM64 validation. A backend named explicitly never falls back; auto on a host that cannot provide its hypervisor runs a request Unicorn admits with the same privilege and address width on Unicorn, and reports the hypervisor and why it was unavailable.",
         "Fixed profiles use 4 KiB pages, 1 GiB physical/mapping ceilings and either a flat direct mapping namespace or checked 48-bit supervisor/user address spaces. Checked user profiles require explicit user page rights and execute at CPL3/EL0. Checked user service requests intercept SYSCALL/SVC before architectural entry and require explicit owner handling; OS service dispatch, port I/O and parallel CPUs remain unsupported. Checked instruction families do not admit every encoding or operand form.",
         "Checked x64 profiles admit the explicit SSE/SSE2 move, logical, scalar subtraction and truncating-conversion inventory with masked MXCSR exceptions and complete XMM/MXCSR state. AArch64 checked profiles admit bounded baseline FP32/FP64 and fixed-width SIMD register operations, exact FPCR/FPSR access and scalar/vector RAM transfers up to 128 bits per operand. All three transports capture 39 scalar fields and 32 vector registers atomically. Rounding, FZ, DN and sticky FPSR state are retained; unmasked exceptions, FP16, SVE/SME and unlisted extensions remain unsupported. Supervisor x64 additionally admits aligned scalar device transfers and bounded MOVS elements; device-source MOVS requires a pure prepared read and deferred commit. MMX, AVX, unmasked FP exceptions, device RMW and operands mixing RAM/device pages remain unsupported. Ordinary RAM operands can span separately owned or aliased pages; faults identify the first failed page without partial stores. REP preserves complete earlier elements and restart registers.",
         "Checked memory preflight differs from software engine memory callbacks. Stop and deadline control do not provide a hard wall-clock bound. Typed CPU exits do not imply OS/workload completion. The shared runtime owns cooperative quanta and explicit continuations; general dynamic linking, OS threads/signals and additional OS workloads remain unfinished.",
@@ -6687,7 +6687,8 @@
         "Native x64 KVM/WHP initialization executes `X64MachineProbe.def` in private supervisor pages. One deadline covers NOP, rounded FP32 addition, two-lane SIMD addition, FS/GS loads and CS/SS/CR8 reads; every step compares the complete scalar, XMM, physical x87 and control state. x64 and ARM64 probes require the exclusive physical-memory execution lease. `MemoryProjection` owns cache identity (ISA, address space, mapping generation, privilege and monitor variant) and committed root history per ISA. Builders invalidate before rewriting private bytes; failed replacement cannot reuse partially written tables, and callers cannot supply stale roots. These probes certify bounded initialization only; independent native ARM64 workload validation remains outstanding.",
         "The shared `encodeX64XsaveState` / `decodeX64XsaveState` codec owns standard/compacted FP/SSE packets, physical TOP rotation, absent-component init state and atomic validation. WHP uses complete XSAVE APIs, preferring `WHvGetVirtualProcessorState` / `WHvSetVirtualProcessorState` with the older XSAVE APIs as a compatibility path. Legacy individual x87 registers cannot replace complete packets. Non-initial extended components, malformed headers, invalid controls and truncated captures fail explicitly. WHP mapping failures retain HRESULT, GPA and size for diagnosis.",
         "Native-only builds retain independent physical-memory and shared-CPU lifecycle tests in NeverDMemoryLifecycleTests. The opt-in Windows native_cpu_only CI mode requires every declared native WHP memory registration case to be discovered and executed, and preserves inventory/JUnit/log evidence using the shared CI parsers. This memory-API evidence does not certify instruction execution or ARM64 workloads; separate native CPU tests verify WHP execution and XSAVE transfers.",
-        "`WhpResourceCache.h` separates logical CPU state from WHP partitions. The runtime keeps one active native partition: consecutive steps on the same CPU reuse it; switching CPU retires the old partition before rebuilding mappings, a virtual processor and full state. Logical CPUs retain independent `MemoryProjection` views and authoritative RAM. Lease acquisition observes cancellation and the current deadline; retiring an inactive CPU cannot destroy another CPU's partition. x64 preserves the host's default XSAVE feature set and validates the effective partition via `WHvGetPartitionProperty`; it does not clear dependent features to force a reduced mask. Cooperative CPU switching does not provide parallel hardware SMP."
+        "`WhpResourceCache.h` separates logical CPU state from WHP partitions. The runtime keeps one active native partition: consecutive steps on the same CPU reuse it; switching CPU retires the old partition before rebuilding mappings, a virtual processor and full state. Logical CPUs retain independent `MemoryProjection` views and authoritative RAM. Lease acquisition observes cancellation and the current deadline; retiring an inactive CPU cannot destroy another CPU's partition. x64 preserves the host's default XSAVE feature set and validates the effective partition via `WHvGetPartitionProperty`; it does not clear dependent features to force a reduced mask. Cooperative CPU switching does not provide parallel hardware SMP.",
+        "checked-user-x64-v1 presents one user processor on KVM, WHP and checked Unicorn: CPUID leaves from X64UserProcessor.def name the vendor whose branch model the instance measured and report only features whose instructions the contract admits, RDTSC counts retired instructions, and FXSAVE/FXRSTOR carry the 32-bit legacy layout of a state no x87 instruction has touched, refusing restored state the contract cannot carry. x87 and MMX instructions still stop."
       ],
       "tests": [
         {
@@ -7309,6 +7310,17 @@
           "target": "NeverDExecutionConfigurationTests",
           "source": "unittests/emulation/ExecutionConfigurationTests.cpp",
           "filter": "ExecutionConfiguration.UnsupportedRequirementsDoNotChangeAddressSpace",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDExecutionConfigurationTests",
+          "source": "unittests/emulation/ExecutionConfigurationTests.cpp",
+          "filter": "ExecutionConfiguration.AutoRunsOnUnicornWithoutTheHostHypervisor",
           "platforms": [
             "darwin",
             "linux",
@@ -8230,6 +8242,72 @@
             "linux",
             "windows"
           ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDX64IntegerTests",
+          "source": "unittests/emulation/x86_64/X64UserProcessorTests.cpp",
+          "filter": "*/X64UserProcessor.CPUIDReportsTheCheckedUserProcessor/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDX64IntegerTests",
+          "source": "unittests/emulation/x86_64/X64UserProcessorTests.cpp",
+          "filter": "*/X64UserProcessor.RDTSCReadsTheInstructionsTheGuestRetired/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDX64IntegerTests",
+          "source": "unittests/emulation/x86_64/X64UserProcessorTests.cpp",
+          "filter": "*/X64UserProcessor.BaselineInstructionsOutsideTheInventoryStop/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDX64FPTests",
+          "source": "unittests/emulation/x86_64/X64UserStateTests.cpp",
+          "filter": "*/X64UserState.SaveStoresTheLegacyAreaAndKeepsItsTail/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDX64FPTests",
+          "source": "unittests/emulation/x86_64/X64UserStateTests.cpp",
+          "filter": "*/X64UserState.RestoreLoadsTheAreaThatSaveReproduces/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDX64FPTests",
+          "source": "unittests/emulation/x86_64/X64UserStateTests.cpp",
+          "filter": "*/X64UserState.RestoreRefusesStateTheContractCannotCarry/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
         }
       ],
       "public_surfaces": {
@@ -8264,12 +8342,12 @@
         "docs/testing.md"
       ],
       "limitations": [
-        "Explicit linux-elf64-v1 executes freestanding little-endian x64/AArch64 ET_EXEC and self-relocating static ET_DYN images at CPL3/EL0 with real segment mapping, argc/argv/envp/auxv startup and bounded system-call continuations. PT_INTERP, external dynamic dependencies, page-overlapping loads and unsupported CPU instructions fail clearly. Static PIE uses one aligned deterministic load bias and original file bytes; guest startup owns relocation and initialization.",
-        "write, exit, exit_group, getpid, gettid, bounded mmap/mprotect/munmap/brk and x64 arch_prctl FS/GS operations are modeled. Output descriptors are virtual byte sinks with readable-prefix writes, not Linux pipe atomicity or real file objects. No host system calls or environment are forwarded; AT_RANDOM is deterministically derived from the input SHA-256.",
+        "Explicit linux-elf64-v1 executes freestanding little-endian x64/AArch64 ET_EXEC and self-relocating static ET_DYN images at CPL3/EL0 with real segment mapping, argc/argv/envp/auxv startup and bounded system-call continuations. A PT_INTERP program enters through its interpreter, which must be a linux_files catalogue file: an ET_DYN image of the same architecture without its own PT_INTERP, mapped at a deterministic aligned base given as AT_BASE. The interpreter loads dependencies from the catalogue; the model never reads a host path or supplies a dynamic linker. Dependency tags without an interpreter, page-overlapping loads and unsupported CPU instructions fail clearly. Static PIE uses one aligned deterministic load bias and original file bytes; guest startup owns relocation and initialization.",
+        "write, exit, exit_group, getpid, gettid, bounded mmap/mprotect/munmap/brk and x64 arch_prctl FS/GS operations are modeled. Output descriptors are virtual byte sinks with readable-prefix writes, not Linux pipe atomicity or real file objects. No host system calls or environment are forwarded; AT_RANDOM is deterministically derived from the input SHA-256. set_tid_address, set_robust_list, prlimit64 for the fixed stack and the declared descriptor ceiling, and getrandom over a reproducible SHA-256 stream derived from the input identity are modeled; rseq can be declared absent. With linux_files, stdin_hex declares a pipe on descriptor 0 that reaches end of file after its bytes, and stream_metadata declares pipefs status for the standard streams, which then answer terminal queries with ENOTTY; undeclared input and status stop. A cwd-relative name starts at a declared linux_files.working_directory: open and openat walk it as from a directory FD, other path services join it to a name without '..', and without one cwd-relative names stop. uname copies a declared linux_kernel.uname identity, completed with the system name Linux and the guest's machine, and stops without one. futex is answered while the caller is the process's only task: a wake finds no waiter, and a wait fails its checks or stops where nothing could wake it. clock_nanosleep sleeps relatively on realtime, monotonic, boottime and TAI under linux_time.advance_on_idle, and stops on absolute sleeps and CPU-time or alarm clocks. alarm, getitimer and setitimer share one ITIMER_REAL that counts elapsed virtual time; time that would reach an armed deadline stops, since SIGALRM delivery is unmodeled, and ITIMER_VIRTUAL and ITIMER_PROF stop. pread64 is modeled, and ptrace(PTRACE_TRACEME) succeeds once and then returns EPERM, as for a program not started under a debugger; a traced task's later signal stop, which waits for an unmodeled tracer, stops instead. Guest CPUID reads the checked user processor, named for the vendor whose branch model the instance measured; x64 AT_HWCAP matches its leaf 1.",
         "Sessions own CPU hooks and exactly-once service/fault consumption; cooperative instruction quanta share an absolute deadline and instruction/event budget without resetting credit. This does not implement parallel SMP or a hard native cancellation bound.",
-        "For matching native-capable contracts, Linux uses KVM, Windows uses WHP and macOS uses HVF with the native host ISA. Cross-ISA execution uses Unicorn. Runtime capability and availability remain distinct from workload compatibility; no silent fallback occurs. macOS ARM64 has native workload evidence; macOS Intel and native Windows/Linux ARM64 still require separate hardware validation.",
-        "CLI, C ABI and Python return lossless byte output and typed guest termination independently of a loaded analysis image. Linux dynamic linking/TLS, signals, threads and file systems remain implementation work. Windows uses the separate windows-pe64-v1 profile.",
-        "Anonymous mappings admit private anonymous pages and NONE/R/RW/RX/RWX permissions. Linux owns placement and raw brk policy; AddressSpace provides authoritative non-owning mapping snapshots. Partial unmap retires per-page owners after projection/view pins are released; mprotect preserves changed prefixes before a hole error. File/shared/fixed mappings, execute-only/write-only policy and additional flags remain unsupported. Original x64/ARM64 fixtures exercise real memory services; rewritten executable memory is additionally checked on x64.",
+        "For matching native-capable contracts, auto prefers KVM on Linux, WHP on Windows and HVF on macOS with the native host ISA. Cross-ISA execution uses Unicorn, and so does a host that cannot provide its hypervisor, with the reason in backend_selection_reason; an explicitly named backend never falls back. Runtime capability and availability remain distinct from workload compatibility. macOS ARM64 has native workload evidence; macOS Intel and native Windows/Linux ARM64 still require separate hardware validation.",
+        "CLI, C ABI and Python return lossless byte output and typed guest termination independently of a loaded analysis image. neverd_elf_dependencies_json reports an ELF file's architecture, PT_INTERP path and DT_NEEDED names without loading or running it, so a caller can supply those files through linux_files. Linux signals, threads and file systems beyond the declared catalogue remain implementation work. Windows uses the separate windows-pe64-v1 profile.",
+        "Anonymous mappings admit private anonymous pages and NONE/R/RW/RX/RWX permissions. Linux owns placement and raw brk policy; AddressSpace provides authoritative non-owning mapping snapshots. Partial unmap retires per-page owners after projection/view pins are released; mprotect preserves changed prefixes before a hole error. MAP_FIXED follows Linux's error order and replaces only after every check, counting the replaced pages against the budget and keeping them when refused; a failed allocation of the new pages afterwards leaves the range unmapped. Private mappings of catalogue files copy bytes up to the end of the file and zeros to the end of its page, and leave pages wholly past it inaccessible where Linux raises SIGBUS. Shared ordinary file and anonymous mappings, mappings of sockets and undeclared streams, execute-only/write-only policy and additional flags remain unsupported. Original x64/ARM64 fixtures exercise real memory services; rewritten executable memory is additionally checked on x64.",
         "Validated PT_TLS templates permit freestanding static local-exec TLS programs. Guest startup allocates and initializes each TLS block and installs the thread pointer, as on Linux. The model does not guess a libc-specific TCB or DTV. arch_prctl rejects kernel-range bases with guest EPERM and bad get destinations with EFAULT; unimplemented operations stop explicitly. Compiler-emitted initialized and zero TLS is checked across block switches and process quanta.",
         "`windows-pe64-v1` supports bounded Windows x64/ARM64 console processes with PEB/TEB, static and dynamic TLS, `DllMain`, named Win32 APIs and explicit acyclic DLL graphs. Guest modules support named/ordinal code and data imports, DIR64 rebasing, forwarded exports and actual loader-list identities. `LoadLibraryA` / `LoadLibraryW`, `FreeLibrary` and `GetProcAddress` use the configured module catalogue. CRT/GUI, user SEH, threads and general Windows application compatibility remain unfinished; native ARM64 KVM/WHP evidence is still pending. `WindowsProcessLoader` loads ASCII DLL basenames from `windows.modules` and owns explicit references, shared dependencies and startup retention. Repeated forwarded queries do not acquire extra references. Catalogue slots carry a new resident generation on reload. TLS and `DllMain` execute on the same CPU below suspended API frames; restoring registers preserves guest writes and uses the live return slot. Dynamic attach/detach reserved pointers are zero. Failed runtime attach returns error 1114 after cleanup, retaining successful independent nested loads. Unload releases image mappings and TLS; reload restores original image contents. Loader-list or TLS-pointer changes outside the model fail explicitly. File, image and metadata work credits remain cumulative across failures and reloads. API providers have no fabricated DLL handles. Filesystem search, non-ASCII paths, `LoadLibraryEx` flags, cyclic imports and reentrant transitions of an already initializing or unloading module remain unsupported."
       ],
@@ -8438,14 +8516,179 @@
             "linux",
             "windows"
           ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxProcessTests",
+          "source": "unittests/emulation/LinuxStartupTests.cpp",
+          "filter": "*/LinuxStartup.LibraryStartupCallsInputAndProcessorAgree/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxProcessTests",
+          "source": "unittests/emulation/LinuxStartupTests.cpp",
+          "filter": "*/LinuxStartup.UndeclaredInputsAndUnmodeledRequestsStop/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxProcessTests",
+          "source": "unittests/emulation/LinuxStartupTests.cpp",
+          "filter": "*/LinuxStartup.PrivateFileMappingsCopyBytesAndKeepTheTailUnmapped/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxProcessTests",
+          "source": "unittests/emulation/LinuxStartupTests.cpp",
+          "filter": "*/LinuxStartup.HostedProgramRunsThroughTheHostInterpreter/*",
+          "platforms": [
+            "linux"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxProcessTests",
+          "source": "unittests/emulation/LinuxMemoryTests.cpp",
+          "filter": "LinuxMemory.FixedMappingsReplaceOnlyAfterEveryCheck",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxProcessTests",
+          "source": "unittests/emulation/LinuxMemoryTests.cpp",
+          "filter": "LinuxMemory.FixedReplacementBudgetCountsThePagesItReplaces",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxProcessTests",
+          "source": "unittests/emulation/LinuxProcessTests.cpp",
+          "filter": "*/LinuxProcess.FixedReplacementOfTheStackStopsWithoutAMappingResult/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxProcessTests",
+          "source": "unittests/emulation/LinuxStartupTests.cpp",
+          "filter": "*/LinuxStartup.InterpreterEntersTheProgramFromItsOwnBase/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxProcessTests",
+          "source": "unittests/emulation/LinuxStartupTests.cpp",
+          "filter": "*/LinuxStartup.InterpretersOutsideTheContractAreRefused/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxProcessTests",
+          "source": "unittests/emulation/LinuxStartupTests.cpp",
+          "filter": "*/LinuxStartup.TracedTasksStopWhereTheirTracerWouldWait/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDProcessPublicTests",
+          "source": "unittests/emulation/ProcessPublicTests.cpp",
+          "filter": "ProcessDependencies.ReportTheInterpreterAndNeededNamesOfAnELFFile",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxProcessTests",
+          "source": "unittests/emulation/LinuxStartupTests.cpp",
+          "filter": "*/LinuxStartup.UnameCopiesTheDeclaredIdentity/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxProcessTests",
+          "source": "unittests/emulation/LinuxStartupTests.cpp",
+          "filter": "LinuxStartupOptions.KernelIdentityNeedsFourFieldsThatFitUtsname",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxProcessTests",
+          "source": "unittests/emulation/LinuxStartupTests.cpp",
+          "filter": "*/LinuxStartup.RelativeNamesStartAtTheWorkingDirectory/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxProcessTests",
+          "source": "unittests/emulation/LinuxStartupTests.cpp",
+          "filter": "*/LinuxStartup.IntervalTimersAndClockSleepsShareElapsedTime/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
         }
       ],
       "public_surfaces": {
         "c": [
-          "neverd_emulate_process_json"
+          "neverd_emulate_process_json",
+          "neverd_elf_dependencies_json"
         ],
         "python": [
-          "Session.emulate_process"
+          "Session.emulate_process",
+          "Session.elf_dependencies"
         ],
         "cli": [
           "neverd emulate",
@@ -8453,7 +8696,8 @@
           "neverd emulate --options"
         ],
         "json": [
-          "neverd_emulate_process_json"
+          "neverd_emulate_process_json",
+          "neverd_elf_dependencies_json"
         ]
       }
     },

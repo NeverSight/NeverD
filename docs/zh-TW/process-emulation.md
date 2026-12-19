@@ -19,9 +19,13 @@ neverd emulate guest.elf --profile=linux-elf64-v1 \
   --options='{"backend":"auto","arguments":["guest","argument"],"environment":["MODE=test"],"instruction_limit":100000}'
 ```
 
-相符的 Linux 主機選擇 KVM，相符的 Windows 主機選擇 WHP；其他主機／客體 ISA 組合使用 Unicorn。所選後端不可用時會報錯，不會靜默回退。在 Windows 執行 ELF 時仍使用 Linux 程序模型。CPU 指令範圍與限制請見[CPU 執行](cpu-execution.md)。
+相符的 Linux 主機選擇 KVM，相符的 Windows 主機選擇 WHP；其他主機／客體 ISA 組合使用 Unicorn。使用 `auto` 時優先使用主機的硬體虛擬化；主機無法提供時（無裝置存取權限、API 版本過舊、缺少能力或建置未包含），同一請求改由 Unicorn 執行，`backend_selection_reason` 寫明哪個虛擬化後端不可用及原因。明確指定的後端不會被替換：它不可用時即報錯。在 Windows 執行 ELF 時仍使用 Linux 程序模型。CPU 指令範圍與限制請見[CPU 執行](cpu-execution.md)。
+
+Linux 設定檔執行與映像指令集對應的受檢使用者契約；`execution_contract` 指定其他契約時，會在任何客體程式碼執行前被拒絕。客體的 `CPUID`、`RDTSC` 與 `RDSSP` 讀取[受檢使用者處理器](cpu-execution.md)，因此 C 函式庫在每個後端上都選擇基線 SSE2 路徑。
 
 CLI 輸出一份 JSON 報告。客體狀態為 0 時 CLI 回傳 0，其他狀態回傳 2，執行未完成（含故障與限制）回傳 3，設定/API 無效回傳 1。實際客體狀態位於 `exit_status`。新增 C 入口 [`neverd_emulate_process_json`](../../include/neverd/sdk/NeverDCAPIProcess.h) 接受 session、非空輸入路徑、明確設定檔與選用 options JSON。使用 `neverd_free_string` 釋放結果；NULL 表示設定失敗，可由 `neverd_last_error` 取得原因。客體故障或資源停止都會回傳報告。session 已載入的分析映像不需要，也不會被變更。
+
+[`neverd_elf_dependencies_json`](../../include/neverd/sdk/NeverDCAPIProcess.h) 在不載入、不執行的情況下回報 ELF 檔案的 Linux 動態連結需要什麼：架構、`PT_INTERP` 路徑（沒有則為 null）以及依檔案順序排列的 `DT_NEEDED` 名稱。呼叫端依自己的規則解析這些名稱，再透過 `linux_files` 提供檔案；引擎不讀取其他任何檔案。名稱不是合法 UTF-8 時會失敗，因為 interpreter 會逐位元組開啟它們。Python 中對應 `Session.elf_dependencies`。
 
 ```python
 report = session.emulate_process(
@@ -49,7 +53,7 @@ output = bytes.fromhex(report["stdout_hex"])
 | `stack_size` | 1048576 | 預算內按頁對齊的堆疊 |
 | `output_limit` | 1048576 | 擷取的 stdout/stderr 總位元組數 |
 | `instruction_quantum` | 1024 | 交還 runtime 前的准入間隔 |
-| `linux_kernel` | 未提供 | 明確的 GKI 分支、固定客體工作清單或核心介面缺失觀察值 |
+| `linux_kernel` | 未提供 | 明確的 GKI 分支、固定客體工作清單、已宣告的 uname 身分或核心介面缺失觀察值 |
 | `linux_priority` | 未提供 | 明確的逐任務 nice 值與原始 Linux 優先權服務所需的呼叫者權限 |
 
 `schema_version` 為 1。結果包含 profile、架構、所選後端與原因、`stop_reason`、可為 null 的 `exit_status`、診斷、進入／目前 PC、計數器、服務記錄與最後的型別化 CPU exit。位址、syscall 編號、參數暫存器及原始回傳位元均為**不含** `0x` 的十六進位字串；`stdout_hex`／`stderr_hex` 保留 NUL 與無效 UTF-8。syscall 結果為 null 表示沒有建模回傳值（例如 exit 或不支援要求），不代表成功回傳 0。
@@ -62,23 +66,29 @@ output = bytes.fromhex(report["stdout_hex"])
 
 OS 政策重用既有 ELF 載入器解碼的 program headers。它驗證 ABI 標籤、區段對齊、已對映的 program-header tables 和使用者位址範圍。通用對映計畫會在配置前檢查範圍、權限、重疊和預算，且只公開完全準備好的私有位址空間。保留檔案頁面前／尾位元組、將 BSS 清零、遵循區段權限並為堆疊保留 guard gaps。頁面重疊版面與矛盾 header 會被拒絕，不會猜測。
 
-靜態 PIE 使用至少 `0x40000000` 的確定性 load bias，並依較大的 `PT_LOAD` 對齊需求提高。所有對映區段、入口 PC、`AT_PHDR`/`AT_ENTRY` 使用相同 bias；原始 program header 值不變，且無 interpreter 時 `AT_BASE` 為 0。對映來源明確採用原始檔案位元組，不包含分析階段 pointer fixup；客體啟動必須自行執行 relocation 與初始化。Loader 從有界的原始檔案記錄解碼 `PT_DYNAMIC`，不依賴 section header。若存在，table 必須可讀、正確終止且最多 4096 筆。拒絕 `PT_INTERP` 與外部 dependency/filter/audit 標籤；不提供 dynamic linker、symbol resolver 或 constructor runner。
+靜態 PIE 使用至少 `0x40000000` 的確定性 load bias，並依較大的 `PT_LOAD` 對齊需求提高。所有對映區段、入口 PC、`AT_PHDR`/`AT_ENTRY` 使用相同 bias；原始 program header 值不變，且無 interpreter 時 `AT_BASE` 為 0。對映來源明確採用原始檔案位元組，不包含分析階段 pointer fixup；客體啟動必須自行執行 relocation 與初始化。Loader 從有界的原始檔案記錄解碼 `PT_DYNAMIC`，不依賴 section header。若存在，table 必須可讀、正確終止且最多 4096 筆。帶 `PT_INTERP` 的程式經由該 interpreter 進入：它必須是 `linux_files` 中路徑完全一致的檔案，模型從不讀取主機路徑，也不自帶 dynamic linker。interpreter 必須是同一架構、自身不帶 `PT_INTERP` 的 `ET_DYN` 映像；它依其段對齊對映在首個 mmap 位址 `0x100000000`，並像 Linux [`load_elf_binary`](https://github.com/torvalds/linux/blob/v6.12/fs/binfmt_elf.c) 那樣以該 bias 作為 `AT_BASE` 進入。程式自己的 `AT_PHDR`、`AT_ENTRY` 保留在輔助向量中，program break 跟隨程式。相依項由 interpreter 從 `linux_files` 載入；沒有 `PT_INTERP` 時仍拒絕外部 dependency/filter/audit 標籤，因為沒有人會載入它們。
 
-初始堆疊包含對齊的 argc/argv/envp/auxv、PHDR/PHENT/PHNUM、entry、頁面大小與 identity 值。模型 PID/TID/UID/GID 均為 1000。為了可重現，`AT_RANDOM` 使用輸入 SHA-256 的前 16 個位元組；這是確定性模型政策，不是密碼學熵。HWCAP/HWCAP2 為 0，沒有 vDSO。
+初始堆疊包含對齊的 argc/argv/envp/auxv、PHDR/PHENT/PHNUM、entry、頁面大小與 identity 值。模型 PID/TID/UID/GID 均為 1000。為了可重現，`AT_RANDOM` 使用輸入 SHA-256 的前 16 個位元組；這是確定性模型政策，不是密碼學熵。x64 上 `AT_HWCAP` 是受檢使用者處理器的 CPUID 葉 1 EDX，與 Linux 的回報方式一致；`AT_HWCAP2` 及 AArch64 的值為 0。沒有 vDSO。
 
 已實作 `write`、`exit`、`exit_group`、`getpid`、`gettid`, `mmap`, `mprotect`, `munmap`, `brk`，編號分別採用 [x64](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl) 與 [ARM64](https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/unistd.h)。x64 SYSCALL 返回時會套用 RCX/R11 clobber、RAX 與下一個 PC；ARM64 使用 x8 作為編號，x0 作為結果。未知呼叫會以 `unsupported_service` 停止，絕不執行主機 syscall。
 
-靜態 `PT_TLS` 樣板會視為 loader 提供的事實加以驗證：單一樣板、有限的檔案／記憶體範圍、相符對齊及可讀的初始化位元組。客體啟動會配置並初始化 TLS 區塊、安裝 thread pointer；Linux 模型不會虛構 libc 專用 TCB/DTV。這讓 freestanding 程式支援 compiler-generated local-exec TLS。Dynamic TLS 與 OS 執行緒仍是獨立工作。
+另外實作了 `set_tid_address`、`set_robust_list`、`prlimit64` 與 `getrandom`。`set_tid_address` 記錄該字並回傳呼叫者的 TID；`set_robust_list` 只接受 24 位元組的 LP64 串列頭，否則回傳 `EINVAL`。多執行緒工作負載中某個任務結束時，其 `clear_child_tid` 字會被清零，並像 Linux 一樣忽略故障；若穩健串列仍持有 futex 或待處理的鎖，工作負載會停止，因為 owner-died 走訪尚未建模。`prlimit64` 依 ID 尋找任務（否則回傳 `ESRCH`），檢查資源（16 以上回傳 `EINVAL`），再複製舊限制：`RLIMIT_STACK` 是固定且不會成長的 `stack_size` 對映，`RLIMIT_NOFILE` 是 `linux_files.descriptor_limit`；其他資源與所有寫入限制的請求都會停止。`getrandom` 依 Linux 的方式驗證旗標，將長度限制在傳輸上限內，並在複製前檢查整個範圍；已複製部分之後的故障回傳該前綴。其位元組來自確定性的模型串流：第 N 區塊是對輸入的 SHA-256 加上以 64 位元小端整數表示的 N 計算出的 SHA-256。與 `AT_RANDOM` 一樣，這是明確可重現的模型熵，不是密碼學隨機數，請求也從不阻塞。參見 Linux 的 [getrandom](https://github.com/torvalds/linux/blob/v6.12/drivers/char/random.c)、[prlimit64](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c) 與[穩健串列](https://github.com/torvalds/linux/blob/v6.12/kernel/futex/core.c)實作。
+
+靜態 `PT_TLS` 樣板會視為 loader 提供的事實加以驗證：單一樣板、有限的檔案／記憶體範圍、相符對齊及可讀的初始化位元組。客體啟動會配置並初始化 TLS 區塊、安裝 thread pointer；Linux 模型不會虛構 libc 專用 TCB/DTV。這讓 freestanding 程式支援 compiler-generated local-exec TLS。Dynamic TLS 由載入的 interpreter 自行設定；OS 執行緒仍是獨立工作。
 
 x64 的 `arch_prctl` 支援 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS`、`ARCH_GET_GS`。Set 可接受尚未對映的 user-range 基底，後續解參照仍會檢查權限。kernel-range 基底回傳客體 `EPERM`；無效 Get 目標回傳 `EFAULT`，不觸發 CPU fault。其他操作明確失敗。ARM64 啟動以 `MSR` 安裝 `TPIDR_EL0`；`MRS`、FS/GS 記憶體存取與內容還原會跨執行量和 backend 入口保留 thread pointer。這本身不實作 thread scheduler。
 
 描述元 1、2 是虛擬位元組 sink。`write` 會驗證可讀的 user pages；若後續頁面無法存取，回傳可讀前綴；若沒有任何位元組可讀，回傳客體 `EFAULT`。錯誤描述元回傳 `EBADF`；零位元組寫入仍檢查使用者位址範圍，但不要求頁面已映射，也不讀取資料。此處不模擬 Linux pipe 原子性或檔案物件。輸出超過限制時，會在發布寫入前停止。
 
-匿名記憶體服務與映像、堆疊共用行程位址空間及實體記憶體預算。`mmap` 僅接受 `MAP_PRIVATE | MAP_ANONYMOUS`，權限為一般 `PROT_NONE`、`PROT_READ`、`PROT_READ | PROT_WRITE`、`PROT_READ | PROT_EXEC` 或可讀的 RWX。空閒且頁對齊的提示位址會被採用；否則先從 `0x100000000`、再從最低使用者位址搜尋空隙，並保留堆疊保護區。此確定性配置不模擬 Linux ASLR。新頁各自配置並清零；部分解除映射能回收未被固定的頁。CPU 投影或仍持有的 backing view 可將退役配置的生命週期延長至自身釋放時。
+匿名記憶體服務與映像、堆疊共用行程位址空間及實體記憶體預算。`mmap` 接受 `MAP_PRIVATE | MAP_ANONYMOUS`，可附加 `MAP_FIXED` 以及 Linux 對私有對映忽略的 `MAP_DENYWRITE`、`MAP_NORESERVE`，權限為一般 `PROT_NONE`、`PROT_READ`、`PROT_READ | PROT_WRITE`、`PROT_READ | PROT_EXEC` 或可讀的 RWX。空閒且頁對齊的提示位址會被採用；否則先從 `0x100000000`、再從最低使用者位址搜尋空隙，並保留堆疊保護區。此確定性配置不模擬 Linux ASLR。新頁各自配置並清零；部分解除映射能回收未被固定的頁。CPU 投影或仍持有的 backing view 可將退役配置的生命週期延長至自身釋放時。
 
 長度向上取整至頁。`munmap` 允許空洞及重複移除；`mprotect` 遇到空洞前會修改已映射前綴，再回傳 `ENOMEM`。`PROT_NONE` 保留配置與位元組，但禁止客體存取。原始 `brk` 成功時回傳請求的位元組邊界，失敗時回傳舊邊界，不採用 libc 包裝器的零／負一慣例。初始 break 為頁對齊的映像結尾。成長受其他映射及預算限制；縮減保留剩餘部分頁的位元組。支援子集的規則與錯誤優先序遵循 Linux [映射](https://github.com/torvalds/linux/blob/v6.8/mm/mmap.c)及[保護](https://github.com/torvalds/linux/blob/v6.8/mm/mprotect.c)服務。
 
-檔案、共享、固定映射，向下成長、大頁、記憶體鎖定、保護鍵、僅執行／僅寫入策略及其他旗標均明確不支援：在發布效果或建立回傳值前停止。支援子集內的一般範圍、長度及對齊錯誤會回傳客體錯誤，允許繼續執行。任何記憶體服務均不會將客體指標或映射請求轉交主機 OS。
+`MAP_FIXED` 先對超出使用者範圍的區間回傳 `ENOMEM`，再對未對齊位址回傳 `EINVAL`、對低於 `0x10000` 的位址回傳 `EPERM`，所有其他檢查通過後才取代該處原有對映。被取代的頁在記憶體預算中按已釋放計算；取代後仍超出預算時回傳 `ENOMEM` 並保留這些頁，與 Linux 位址空間限額拒絕時一樣。若隨後配置新頁失敗，該範圍將保持未對映。取代堆疊、堆疊保護區、裝置或 GPU 物件會停止。`linux_files` 中檔案的私有對映在建立時複製其位元組：檔案結尾之前是檔案內容，最後一頁其餘部分為零，完全超過檔案結尾的頁不可存取，之後無論設定何種保護都保持不可存取（Linux 在存取時發出 SIGBUS）；`MAP_FIXED` 與 `munmap` 會取代這些頁，dynamic linker 先對映程式庫的整個範圍再逐段覆蓋時正是如此。未對齊的偏移在查找描述元之前就回傳 `EINVAL`。放置之後，最後一頁超過最大檔案偏移時回傳 `EOVERFLOW`；接著檔案必須可讀，因此宣告為管道的輸出串流回傳 `EACCES`，宣告為管道的輸入串流、目錄、epoll 與行程描述元沒有對映操作（`ENODEV`）。對映可寫的記憶體檔案、裝置、proc 檔案、通訊端或未宣告的標準串流會停止，對檔案頁執行 `madvise(MADV_DONTNEED)` 也會停止。`pread64` 依偏移讀取而不移動游標：負偏移回傳 `EINVAL`，管道回傳 `ESPIPE`，目錄回傳 `EISDIR`。`ptrace(PTRACE_TRACEME)` 使父行程成為該任務的追蹤者，只成功一次，之後回傳 `EPERM`，與未在除錯器下啟動的程式相同；受追蹤任務之後的信號停止要等待追蹤者，而追蹤者未建模，因此向它遞送 SIGKILL 以外的信號會停止。其他 ptrace 請求會停止。參見 Linux 的 [mmap](https://github.com/torvalds/linux/blob/v6.12/mm/mmap.c) 與 [ptrace](https://github.com/torvalds/linux/blob/v6.12/kernel/ptrace.c) 實作。
+
+呼叫端是行程唯一的任務時（此處每個原始 Linux 行程皆然）會回應 `futex`，遵循 [`kernel/futex`](https://github.com/torvalds/linux/tree/v6.12/kernel/futex)。對帶逾時的命令先複製並驗證逾時（`EFAULT`、`EINVAL`）；對不依即時時鐘計時的命令使用 `FUTEX_CLOCK_REALTIME`，或使用未知命令，回傳 `ENOSYS`；空位元集或未對齊的字回傳 `EINVAL`，超出使用者範圍的字回傳 `EFAULT`。喚醒隨後找不到等待者，回傳 0；共享喚醒先要求其頁存在（`EFAULT`），私有喚醒則不要求。等待會讀取該字（`EFAULT`），值不同時回傳 `EAGAIN`；值相同時呼叫端會進入睡眠且沒有其他任務能喚醒它，因此執行停止，帶逾時的等待同樣停止。作用於其他任務的重新排隊、喚醒操作與優先權繼承命令會停止；Android 客體有多個任務時，任何 futex 也會停止。
+
+一般檔案與匿名記憶體的共享映射，向下成長、大頁、記憶體鎖定、保護鍵、僅執行／僅寫入策略及其他旗標均明確不支援：在發布效果或建立回傳值前停止。支援子集內的一般範圍、長度及對齊錯誤會回傳客體錯誤，允許繼續執行。任何記憶體服務均不會將客體指標或映射請求轉交主機 OS。
 
 選用的 `linux_kernel` 輸入記錄明確觀測到的核心介面缺失。例如，沒有 `pidfd_open` 實作的測試夾具使用：
 
@@ -86,7 +96,9 @@ x64 的 `arch_prctl` 支援 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS`、`ARC
 {"linux_kernel":{"unavailable_syscalls":["pidfd_open"]}}
 ```
 
-選定的原始呼叫在引數檢查前回傳 -ENOSYS，與核心入口缺失一致，不建立描述符，也不修改客體記憶體。Bionic 的 `syscall` 包裝器保留通常的 -1/errno 轉換。省略輸入或使用空清單時，此介面仍停在原有的未支援邊界；其他未知呼叫不會變成 ENOSYS。目前僅接受 `pidfd_open`，未知名稱、重複項目和錯誤型別皆被拒絕。輸入不推導核心版本、主機可用性或可運作的 pidfd 實作。參見[核心缺失呼叫實作](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c)。
+選定的原始呼叫在引數檢查前回傳 -ENOSYS，與核心入口缺失一致，不建立描述符，也不修改客體記憶體。Bionic 的 `syscall` 包裝器保留通常的 -1/errno 轉換。省略輸入或使用空清單時，此介面仍停在原有的未支援邊界；其他未知呼叫不會變成 ENOSYS。接受 `pidfd_open` 與 `rseq`，未知名稱、重複項目和錯誤型別皆被拒絕。C 函式庫在啟動時註冊 rseq，收到 ENOSYS 後不使用它繼續執行，與未啟用 `CONFIG_RSEQ` 的核心上一樣。輸入不推導核心版本、主機可用性或可運作的 pidfd 實作。參見[核心缺失呼叫實作](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c)。
+
+選用的 `linux_kernel.uname` 物件宣告 `uname` 回報的身分：恰好包含 `nodename`、`release`、`version` 與 `domainname`，每項最多 64 位元組（核心的 `__NEW_UTS_LEN`）且不含 NUL。系統名稱為 `Linux`，機器名稱取決於客體架構（`x86_64` 或 `aarch64`）。`uname` 複製整個以 NUL 填充的 utsname；不可寫的緩衝區回傳 `EFAULT`，部分可寫的會停止。沒有該宣告時呼叫會停止，因為從不讀取主機身分。C 函式庫會將 release 與其支援的最舊核心比較。參見 [newuname](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c)。
 
 明確的 `linux_kernel.gki` 選擇 5.10 至 6.18 的已發布 Android common 核心分支。實作子集包含存活模型行程及明確目錄內客體任務的 `pidfd_open`，以及依版本選取的向量匯入；它與 `linux_files` 共用描述元表，Bionic 與原始陷阱共用所有權及錯誤順序。GKI 不得與 `pidfd_open` 缺失觀測同時選擇。選用的 `linux_kernel.tasks` 陣列宣告其他存活任務的封閉固定目錄，例如 `{ "id": 2000, "group_leader": true }`。省略陣列時，其他目標查詢仍不支援；空陣列只確認目前執行的群組首領。PID 不在已宣告目錄時回傳 ESRCH。目錄與優先權觀測必須一致，且不能搭配協作式 Android 客體執行緒。Android API 等級不選擇核心。請參閱[已發布 GKI 契約](android-gki-kernels.md)，包含八個固定原始碼版本、描述元行為、測試及剩餘範圍。
 
@@ -134,6 +146,8 @@ x64 的 `arch_prctl` 支援 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS`、`ARC
 
 `advance_on_idle: true` 顯式啟用 x64／ARM64 的相對 `nanosleep`，包括 Android 命名及 variadic 包裝。牆鍾 ID 0、1、7 隨虛擬空閒時間推進，程序 CPU 樣本可同時存在且保持固定；其他時鐘不接受此策略。已阻塞執行緒保留原服務，其他可執行執行緒先執行；全部阻塞時推進至最早期限，單執行緒直接推進。指令執行不增加時間或 CPU 用量。
 
+原始 `clock_nanosleep`（x64 230、ARM64 115）先檢查時鐘：未知時鐘回傳 `EINVAL`，執行緒 CPU 時間、monotonic raw 與 coarse 時鐘回傳 `EOPNOTSUPP`。realtime、monotonic、boottime 或 TAI 上的相對睡眠遵循 `nanosleep` 策略；其他時鐘及有效的 `TIMER_ABSTIME` 請求明確停止。x64 `alarm` 與 x64／ARM64 `getitimer`／`setitimer` 共用一個依已流逝虛擬時間計時的 `ITIMER_REAL`；回報值截斷至微秒，`alarm` 依 Linux 規則向上取整。會到達已設定期限的時間推進在任何時鐘變動前停止，因為 SIGALRM 投遞尚未建模；`ITIMER_VIRTUAL` 與 `ITIMER_PROF` 停止。
+
 `clock_gettime` 取 ID 的低 32 位有符號值，在目標複製前檢查類別、任務及觀察值；非法類別／外部目標可返回 `EINVAL`，有效樣本的目標複製可返回 `EFAULT`。缺少觀察值和未支援的動態／FD／編碼執行緒時鐘明確停止。原始陷阱保留負錯誤，Bionic 單獨轉換 errno。已有 `gettimeofday` 與 `time` 的有序寫入及部分故障規則仍適用；參見[已釋出 GKI 時鐘契約](android-gki-kernels.md)與[完整時鐘規則](../process-emulation.md#explicit-guest-clocks)。
 
 <a id="explicit-memory-files"></a>
@@ -150,7 +164,18 @@ x64 的 `arch_prctl` 支援 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS`、`ARC
   "descriptor_limit":256}}
 ```
 
-各次開啟擁有獨立游標；Bionic、`syscall`、原始陷阱和 guest 執行緒共用描述符表。關閉後重用最低可用編號。支援唯讀 `open/openat`、`read/close` 及一般 `lseek`，可選 `O_CLOEXEC` 和架構對應的 `O_LARGEFILE`。只有 Bionic 轉換 errno。讀取故障保留已複製前綴；stdin 無預設資料。相對路徑、目錄、寫入和連結仍不支援。
+`stdin_hex` 宣告描述符 0 上的管道所含的位元組；讀完後管道回報檔案結尾。讀取先檢查整個使用者範圍，空請求回傳 0，每次最多傳輸 64 KiB 的預設管道容量。緩衝區完全無法存取時回傳 `EFAULT`；僅部分可存取時會停止，因為 Linux 依管道緩衝區計算這類複製，而宣告的輸入並未確定管道緩衝區的劃分。描述符 0 隨後與輸出串流一樣，`lseek` 回傳 `ESPIPE`。沒有 `stdin_hex` 時，讀取描述符 0 會停止，而不是捏造資料或檔案結尾。選用的 `stream_metadata` 為 `stdin`、`stdout` 與 `stderr` 提供觀測值，格式與 `metadata` 物件相同，且必須描述 pipefs 的 FIFO：模式為帶權限位元的 `S_IFIFO`，大小與區塊數為 0，區塊大小為 4096 位元組。`fstat` 與空路徑的 `newfstatat` 回報這些值；未宣告的串流仍會停止。已宣告的管道對 `TCGETS`、`TIOCGPGRP` 與 `TIOCGWINSZ` 回傳 `ENOTTY`，與 Linux 管道的 ioctl 一致；其他串流 ioctl 會停止。輸入位元組計入目錄的位元組預算。參見 [Linux 管道實作](https://github.com/torvalds/linux/blob/v6.12/fs/pipe.c)。
+
+```json
+{"linux_files":{"files":[],"stdin_hex":"666c61670a",
+  "stream_metadata":{"stdin":{"device":13,"inode":41,"mode":4480,
+    "link_count":1,"uid":1000,"gid":1000,"size":0,"block_size":4096,
+    "blocks":0,"access_time":{"seconds":0,"nanoseconds":0},
+    "modification_time":{"seconds":0,"nanoseconds":0},
+    "change_time":{"seconds":0,"nanoseconds":0}}}}}
+```
+
+各次開啟擁有獨立游標；Bionic、`syscall`、原始陷阱和 guest 執行緒共用描述符表。關閉後重用最低可用編號。支援唯讀 `open/openat`、`read/close` 及一般 `lseek`，可選 `O_CLOEXEC` 和架構對應的 `O_LARGEFILE`。只有 Bionic 轉換 errno。讀取故障保留已複製前綴；stdin 只含 `stdin_hex` 宣告的內容。相對名稱從已宣告的 `working_directory` 起算：`open`/`openat` 像從目錄 FD 出發一樣逐段走訪，包括 `.` 與 `..`；其他路徑服務把不含 `..` 的名稱接在其後；沒有該宣告時停止。目錄、寫入與連結需要各自的明確宣告。
 
 C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; JSON ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
 

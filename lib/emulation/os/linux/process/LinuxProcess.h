@@ -20,13 +20,15 @@ struct ProcessLayout {
   MemoryLayout Memory;
   uint64_t ProgramHeaderAddress, LoadBias;
   bool ExecutableStack;
+  /// The PT_INTERP path, empty for a program entered directly.
+  std::string Interpreter = {};
 };
 llvm::Expected<ProcessLayout> processLayout(const BinaryImage &Image);
-llvm::Expected<uint64_t> prepareStack(GuestMemory &Memory,
-                                      const BinaryImage &Image,
-                                      const ProcessLayout &Layout,
-                                      const ProcessOptions &Options,
-                                      llvm::StringRef ExecutableName);
+/// InterpreterBase is AT_BASE: where the interpreter is loaded, or zero.
+llvm::Expected<uint64_t>
+prepareStack(GuestMemory &Memory, const BinaryImage &Image,
+             const ProcessLayout &Layout, const ProcessOptions &Options,
+             llvm::StringRef ExecutableName, uint64_t InterpreterBase = 0);
 llvm::Expected<ProcessResult> runProcess(const std::filesystem::path &Path,
                                          const ProcessOptions &Options);
 } // namespace emulation::linux_model

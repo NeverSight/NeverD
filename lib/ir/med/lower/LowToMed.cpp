@@ -78,7 +78,6 @@
 #include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedShiftedReturnPaths.h"
 #include "neverd/ir/med/MedSyscallConvention.h"
-#include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/ir/med/X86/X86CpuidSubleaf.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/ir/med/X86/X86PlainFloating.h"
@@ -129,6 +128,28 @@
 
 namespace neverd {
 
+// SETcc on i386 is a masked full-register merge. It can be followed
+// by a wide shift even though only the new low byte is consumed.
+static bool preservedUpperWord(const MedOp &Op) {
+  return Op.Opcode == NdOp::INT_AND && Op.NumInputs == 2 &&
+         Op.Output.Kind == MedVar::Temp && Op.Output.Size == 4 &&
+         Op.Inputs[0].Kind == MedVar::Reg && Op.Inputs[0].Size == 4 &&
+         Op.Inputs[1].Size == 4 &&
+         return_contract::isScalarLiteral(Op.Inputs[1]) &&
+         (Op.Inputs[1].ConstVal == UINT32_C(0xffffff00) ||
+          Op.Inputs[1].ConstVal == UINT32_C(0xffff0000)) &&
+         !medReadsInputsWhole(Op);
+}
+
+static bool hasShiftedPartialWrite(const MedFunc &Func) {
+  return llvm::any_of(Func.Blocks, [](const MedBlock &B) {
+    return llvm::any_of(B.Ops, preservedUpperWord) &&
+           llvm::any_of(B.Ops, [](const MedOp &Op) {
+             return Op.Opcode == NdOp::INT_LEFT;
+           });
+  });
+}
+
 // A partial register write merges the new low bytes with the old high
 // bytes. If the latter reach no observer, the synthetic slice is not an
 // entry-register use. Establish this before calling-convention discovery.
@@ -142,6 +163,11 @@ static bool discardUnreadRegisterSlices(MedFunc &Func, const TargetRegInfo &TRI,
       return false;
     Count += Block.Ops.size() + Block.Phis.size();
     for (auto &Op : Block.Ops) {
+      if (TRI.TheArch == Arch::X86) {
+        if (preservedUpperWord(Op))
+          Slices.push_back(&Op);
+        continue;
+      }
       if (Op.Opcode != NdOp::SUBBYTES || Op.OriginSeq >= 0 ||
           Op.NumInputs != 2 || Op.Output.Kind != MedVar::Temp ||
           Op.Inputs[0].Kind != MedVar::Reg || !Op.Inputs[1].isConst() ||
@@ -184,7 +210,10 @@ static bool discardUnreadRegisterSlices(MedFunc &Func, const TargetRegInfo &TRI,
   Demand.settle();
   bool Changed = false;
   for (MedOp *Slice : Slices) {
-    if (Demand.reads(Slice->Output))
+    const auto Zero = Slice->Opcode == NdOp::INT_AND
+                          ? Demand.zeroBytes(Slice->Inputs[1])
+                          : MedByteMask(0);
+    if (Demand.bytesRead(Slice->Output) & ~Zero)
       continue;
     Slice->Opcode = NdOp::COPY;
     Slice->NumInputs = 1;
@@ -2259,14 +2288,14 @@ MedFunc LowToMedConverter::convertFunction(
         for (uint8_t I = 0; I < LOp.NumInputs; ++I)
           MOp.addInput(ndVarToMedVar(LOp.Inputs[I]));
       }
-      // A store of a buffer size can coincide with a per-CPU symbol
-      // just like a field displacement. Do not rebase the payload.
+      // A stored scalar can coincide with a per-CPU symbol. This also
+      // applies to a PUSH of a flag below the usual global threshold:
+      // another use can materialize the template at offset zero.
       if (MOp.Opcode == NdOp::STORE && LinuxCalls && Image &&
           SourceReturnProjectionEnabled) {
         auto &Value = MOp.Inputs[1];
         if (Value.isConst() &&
             Value.Provenance == ConstantAddressProvenance::Unknown &&
-            Value.ConstVal >= limits::kMinGlobalDataAddr &&
             isLinkedPerCpuOffset(*Image, Value.ConstVal))
           Value.Provenance = ConstantAddressProvenance::Scalar;
       }
@@ -2604,16 +2633,29 @@ MedFunc LowToMedConverter::convertFunction(
           (LinuxCalls->Callbacks ||
            (TheArch == Arch::X86 && ResolvedCall && !TailCall &&
             Physical.Opcode == NdOp::CALL)) &&
-          SourceReturnProjectionEnabled && !CachedTarget &&
+          SourceReturnProjectionEnabled &&
+          (!CachedTarget ||
+           (LinuxCalls->Callbacks && CachedTarget->ThroughSlot &&
+            Physical.Opcode == NdOp::INDIR_CALL)) &&
           MOp.Opcode == NdOp::INDIR_CALL && MOp.NumInputs == 1 &&
           !MOp.IntegerCallSignature && !MOp.ScalarCallSignature &&
           !MOp.SourceCallHint && !X87Arguments &&
           (!SourceEntryTypeHints ||
            !SourceEntryTypeHints->contains(Func.Entry)) &&
           (!UserPrototypeCallees || !UserPrototypeCallees->count(Func.Entry))) {
-        if (auto ABI = LinuxCalls->callback(*Image, Low, LB, LowOpIndex,
-                                            LOp.Inputs[0], CallbackWork);
-            ABI && (!TailCall || ABI->Result)) {
+        std::optional<X86LinuxCall> ABI;
+        if (CachedTarget || LOp.Inputs[0].isConst()) {
+          const va_t Slot =
+              CachedTarget ? CachedTarget->Address : LOp.Inputs[0].Offset;
+          if ((!UserPrototypeCallees || !UserPrototypeCallees->count(Slot)) &&
+              (!SourceEntryTypeHints ||
+               !SourceEntryTypeHints->contains(Slot)) &&
+              !LinuxCalls->ParavirtSites.contains(MOp.Addr))
+            ABI = LinuxCalls->slotCallback(*Image, Slot);
+        } else
+          ABI = LinuxCalls->callback(*Image, Low, LB, LowOpIndex, LOp.Inputs[0],
+                                     CallbackWork);
+        if (ABI && (!TailCall || ABI->Result)) {
           // A sibling transfer still feeds the physical return. As for
           // direct integer signatures, keep the full AX carrier for the
           // existing return-use analysis, including narrower reads.
@@ -3212,6 +3254,46 @@ MedFunc LowToMedConverter::convertFunction(
           [&](unsigned Even) {
             return ndVarToMedVar(NdVar::reg(mipsreg::w(Even), 8));
           });
+
+    // A selected definition must agree with the fixed void or zero-argument
+    // contract used at its callers. A stack reservation made with PUSH
+    // is not an additional C parameter. For a boolean result observe
+    // AL before subregister repair: MOV EAX, ECX after SETcc CL needs
+    // a slice of the reaching EAX, not a distinct live-in AL.
+    if (LinuxCalls && SourceReturnProjectionEnabled && !BoundEntry &&
+        !Func.SourceTypeHint &&
+        (!SourceEntryTypeHints ||
+         !SourceEntryTypeHints->contains(Func.Entry)) &&
+        (!UserPrototypeCallees ||
+         !UserPrototypeCallees->contains(Func.Entry))) {
+      auto It = LinuxCalls->Direct.find(Func.Entry);
+      if (It != LinuxCalls->Direct.end() &&
+          (!It->second.Result || It->second.Arguments.Parameters.empty() ||
+           It->second.BindDefinition ||
+           It->second.UserStore != X86LinuxCall::Store::None)) {
+        const auto &ABI = It->second;
+        BoundEntry = &ABI.Arguments;
+        if (!ABI.Result || ABI.ResultBytes == 1 ||
+            ABI.UserStore != X86LinuxCall::Store::None)
+          for (auto &Block : Func.Blocks)
+            for (auto &Op : Block.Ops) {
+              if (Op.Opcode != NdOp::RETURN)
+                continue;
+              if (!ABI.Result)
+                Op.NumInputs = 0;
+              else if (ABI.UserStore != X86LinuxCall::Store::None) {
+                Op.NumInputs = 0;
+                Op.addInput(
+                    ndVarToMedVar(NdVar::reg(*ABI.Result, ABI.ResultBytes)));
+              } else if (Op.NumInputs == 1 &&
+                         Op.Inputs[0].Kind == MedVar::Reg &&
+                         Op.Inputs[0].RegOff == *ABI.Result &&
+                         Op.Inputs[0].Size == 4)
+                Op.Inputs[0] =
+                    ndVarToMedVar(NdVar::reg(*ABI.Result, ABI.ResultBytes));
+            }
+      }
+    }
     fixupSubRegisters(Func);
     debugVerifyMedFunc(Func, "fixupSubRegisters");
 
@@ -3312,47 +3394,7 @@ MedFunc LowToMedConverter::convertFunction(
           if (Op.Opcode == NdOp::RETURN)
             for (uint64_t Reg : SavedMIPSFPRs)
               Op.addInput(ndVarToMedVar(NdVar::reg(Reg, 8)));
-    // A selected definition must agree with the fixed void or zero-argument
-    // contract used at its callers. A stack reservation made with PUSH
-    // is not an additional C parameter. For a boolean result observe
-    // AL before SSA, not the incoming high bytes retained by SETcc.
-    if (LinuxCalls && SourceReturnProjectionEnabled && !BoundEntry &&
-        !Func.SourceTypeHint &&
-        (!SourceEntryTypeHints ||
-         !SourceEntryTypeHints->contains(Func.Entry)) &&
-        (!UserPrototypeCallees ||
-         !UserPrototypeCallees->contains(Func.Entry))) {
-      auto It = LinuxCalls->Direct.find(Func.Entry);
-      if (It != LinuxCalls->Direct.end() &&
-          (!It->second.Result || It->second.Arguments.Parameters.empty() ||
-           It->second.UserStore != X86LinuxCall::Store::None)) {
-        const auto &ABI = It->second;
-        BoundEntry = &ABI.Arguments;
-        if (!ABI.Result || ABI.ResultBytes == 1 ||
-            ABI.UserStore != X86LinuxCall::Store::None)
-          for (auto &Block : Func.Blocks)
-            for (auto &Op : Block.Ops) {
-              if (Op.Opcode != NdOp::RETURN)
-                continue;
-              if (!ABI.Result)
-                Op.NumInputs = 0;
-              else if (ABI.UserStore != X86LinuxCall::Store::None) {
-                Op.NumInputs = 0;
-                Op.addInput(
-                    ndVarToMedVar(NdVar::reg(*ABI.Result, ABI.ResultBytes)));
-              } else if (Op.NumInputs == 1 &&
-                         Op.Inputs[0].Kind == MedVar::Reg &&
-                         Op.Inputs[0].RegOff == *ABI.Result &&
-                         Op.Inputs[0].Size == 4)
-                Op.Inputs[0] =
-                    ndVarToMedVar(NdVar::reg(*ABI.Result, ABI.ResultBytes));
-            }
-      }
-    }
     buildSsa(Func, UnwindEvidence);
-    if (LinuxCalls && SourceReturnProjectionEnabled &&
-        (TheArch == Arch::X86 || TheArch == Arch::X64))
-      bindX86EntryHighBytes(Func);
     if (PPC32PIC)
       recoverPPC32PICAddresses(Func, *Image, PPC32Calls);
     if (isPowerPC64ELFv1(TheArch) ||
@@ -3651,10 +3693,21 @@ MedFunc LowToMedConverter::convertFunction(
               Bound != CallEntryIntegerArguments->end())
             GoFixedArguments = Bound->second;
     }
-    if (SourceReturnProjectionEnabled && TheArch == Arch::X64 && !BoundEntry &&
-        discardUnreadRegisterSlices(Func, getTargetRegInfo(TheArch), Fmt)) {
-      runDce(Func);
-      debugVerifyMedFunc(Func, "discardUnreadRegisterSlices");
+    if (!BoundEntry) {
+      // Omitted i386 callees use the same byte proof as selected bodies.
+      // Their signature-only conversion does not enable source returns.
+      const bool Shifted =
+          TheArch == Arch::X86 && LinuxCalls && hasShiftedPartialWrite(Func);
+      // The flag expressions for a shift can read the high lanes.
+      // Only drop them if DCE has proved that no flag consumer remains.
+      if (Shifted)
+        runDce(Func);
+      if (((SourceReturnProjectionEnabled && TheArch == Arch::X64) ||
+           Shifted) &&
+          discardUnreadRegisterSlices(Func, getTargetRegInfo(TheArch), Fmt)) {
+        runDce(Func);
+        debugVerifyMedFunc(Func, "discardUnreadRegisterSlices");
+      }
     }
     if (SourceReturnProjectionEnabled &&
         return_contract::foldUnusedShiftCarriers(

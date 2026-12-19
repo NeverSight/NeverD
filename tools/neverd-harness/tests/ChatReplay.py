@@ -102,6 +102,55 @@ def stream(text, stop="stop", done=True):
     return frame(text) + frame("", stop) + (b"data: [DONE]\n\n" if done else b"")
 
 
+def packet(**data):
+    return b"data: " + json.dumps(data).encode() + b"\n\n"
+
+
+def response_item(text):
+    return dict(type="message", role="assistant", content=[dict(type="output_text", text=text)])
+
+
+def protocol_reply(protocol, text, *, tokens=112, limited=False):
+    if protocol == "chat-completions":
+        if limited or tokens != 112:
+            return chat(text, "length" if limited else "stop", native=True, tokens=tokens)
+        return stream(text)
+    if protocol == "responses":
+        usage = dict(
+            input_tokens=tokens, output_tokens=30, input_tokens_details=dict(cached_tokens=90)
+        )
+        status = "incomplete" if limited else "completed"
+        response = dict(status=status, output=[response_item(text)], usage=usage)
+        if limited:
+            response["incomplete_details"] = dict(reason="max_output_tokens")
+        return packet(type="response.output_text.delta", delta=text) + packet(
+            type="response." + status, response=response
+        )
+    usage = dict(
+        input_tokens=tokens - 92,
+        cache_creation_input_tokens=2,
+        cache_read_input_tokens=90,
+        output_tokens=0,
+    )
+    return b"".join(
+        [
+            packet(
+                type="message_start",
+                message=dict(type="message", role="assistant", content=[], usage=usage),
+            ),
+            packet(type="content_block_start", index=0, content_block=dict(type="text", text="")),
+            packet(type="content_block_delta", index=0, delta=dict(type="text_delta", text=text)),
+            packet(type="content_block_stop", index=0),
+            packet(
+                type="message_delta",
+                delta=dict(stop_reason="max_tokens" if limited else "end_turn"),
+                usage=dict(output_tokens=30),
+            ),
+            packet(type="message_stop"),
+        ]
+    )
+
+
 def long_stream(width):
     # Same logical reply with 800 versus 80,000 SSE envelopes.
     body = dict(
@@ -154,6 +203,21 @@ class Handler(BaseHTTPRequestHandler):
             pass  # terminal event, timeout or deliberate process interruption
 
     def chunked(self, mode):
+        if mode.startswith("slow_error:"):
+            # Headers have already established the rejection or cooldown.
+            # The summary deadline must not forget them while reading the body.
+            status = int(mode.split(":")[1])
+            if status == 0:
+                time.sleep(1.6)
+                return
+            self.send_response(status)
+            if status == 503:
+                self.send_header("Retry-After", "120")
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            time.sleep(1.6)
+            self.wfile.write(b"{}")
+            return
         self.protocol_version = "HTTP/1.1"
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -164,6 +228,29 @@ class Handler(BaseHTTPRequestHandler):
         def emit(data):
             self.wfile.write(b"%x\r\n" % len(data) + data + b"\r\n")
 
+        if mode.startswith(("wait:", "stall:")) or mode in (
+            "busy_summary",
+            "queued_summary",
+            "wrong_comment",
+        ):
+            protocol = mode.split(":")[-1]
+            reply = protocol_reply(protocol, TAIL) if ":" in mode else stream(SUMMARY)
+            if mode.startswith("stall:"):
+                # Keep-alives after actual output cannot renew the idle timeout.
+                parts = reply.split(b"\n\n", 3 if protocol == "messages" else 1)
+                emit(b"\n\n".join(parts[:-1]) + b"\n\n")
+                reply = parts[-1]
+            for _ in range(6):
+                if mode == "busy_summary":
+                    emit(packet(choices=[dict(index=0, delta=dict(reasoning_content="working"))]))
+                elif mode == "wrong_comment":
+                    emit(b": ping\n\n")
+                else:
+                    emit(b": keep-alive\n\n")
+                time.sleep(0.26)
+            emit(reply)
+            self.wfile.write(b"0\r\n\r\n")
+            return
         if mode == "hold_text":
             # The client may finish writing its request while still reading
             # the reply. Only the test controls when this stream can end.
@@ -203,14 +290,24 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class Workspace:
-    def __init__(self, cli, server, root):
+    def __init__(self, cli, server, root, prefix_test=""):
         self.cli, self.server, self.root = cli, server, root
+        self.prefix_test = prefix_test
+        self.policy_test = ""
+        self.automatic_titles = False
         self.book = root / "book"
         self.proc = None
 
-    def open(self):
+    def open(self, *, env=None, cwd=None, stderr=None):
         self.state, self.rows, self.notices, self.i = {}, [], [], 0
+        self.side_opened = 0
         self.side, self.side_rows, self.side_id = {}, [], ""
+        if env is None:
+            env = dict(os.environ, NEVERD_HARNESS_CHAT_PREFIX=self.prefix_test)
+            if self.policy_test:
+                env.update(
+                    NEVERD_HARNESS_CHAT_TEXT_ONLY="1", NEVERD_HARNESS_CHAT_POLICY=self.policy_test
+                )
         self.proc = subprocess.Popen(
             [
                 self.cli,
@@ -223,10 +320,18 @@ class Workspace:
             ],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
+            env=env,
+            cwd=cwd,
+            stderr=stderr,
             text=True,
             encoding="utf-8",
         )
-        self.send(command="initialize", protocol=1, mode="workspace")
+        self.send(
+            command="initialize",
+            protocol=1,
+            mode="workspace",
+            automaticTitles=self.automatic_titles,
+        )
 
     def create(self, settings):
         self.open()
@@ -235,10 +340,9 @@ class Workspace:
             protocol="chat-completions",
             model="deepseek-flash",
             url=f"http://127.0.0.1:{self.server.server_port}/chat/completions",
-            timeoutSeconds=10,
-            contextTokens=64000,
-            outputTokens=4096,
         )
+        if not settings.pop("useModelDefaults", False):
+            options.update(timeoutSeconds=10, contextTokens=64000, outputTokens=4096)
         options.update(settings)
         assert self.invoke("updateModelSettings", options, "", False, "")
 
@@ -274,6 +378,8 @@ class Workspace:
             self.state.update(msg["values"])
         elif kind == "workspace_messages":
             self.rows[msg["from"] :] = msg["entries"]
+        elif kind == "side_chat_opened":
+            self.side_opened += 1
         elif kind == "side_chat":
             self.side_id = msg["id"]
             self.side.update(msg["values"])
@@ -383,7 +489,11 @@ def case(name, plan, **settings):
     server.plan, server.requests, server.times = plan, [], []
     server.release_stream = threading.Event()
     with tempfile.TemporaryDirectory() as root:
-        c = Workspace(args.cli, server, Path(root))
+        c = Workspace(args.cli, server, Path(root), settings.pop("prefix_test", ""))
+        c.automatic_titles = settings.pop("automatic_titles", False)
+        c.policy_test = settings.pop("policy_test", "")
+        if settings.get("protocol") in ("messages", "responses"):
+            settings["url"] = f"http://127.0.0.1:{server.server_port}/{settings['protocol']}"
         try:
             c.create(settings)
             yield c
@@ -436,7 +546,12 @@ def initial():
             counts(c.ask(status="succeeded" if done else "failed"), incomplete=not done)
     for name, plan, status, expected in [
         ("continuation_503", [cut, BUSY], "failed", DRAFT),
-        ("double_length_next", [cut, stream(TAIL, "length")], "interrupted", answer),
+        (
+            "double_length_next",
+            [cut, stream(TAIL, "length"), stream(answer, "length")],
+            "interrupted",
+            answer,
+        ),
         ("continuation_busy_next", [cut, BUSY], "failed", DRAFT),
         ("missing_done_next", [stream(DRAFT, done=False)], "failed", DRAFT),
     ]:
@@ -565,8 +680,18 @@ def reopen_cases():
     cut = chat(a, "length", native=True)
     for side in (False, True):
         for name, plan, status, expected in [
-            ("both_cut", [cut, chat(b, "length", native=True)], "interrupted", a + b),
-            ("503_first_restarted", [BUSY, cut, stream(a + b, "length")], "interrupted", a + b),
+            (
+                "both_cut",
+                [cut, chat(b, "length", native=True), stream(a + b, "length")],
+                "interrupted",
+                a + b,
+            ),
+            (
+                "503_first_restarted",
+                [BUSY, cut, stream(a + b, "length"), stream(a + b, "length")],
+                "interrupted",
+                a + b,
+            ),
             ("busy_suffix", [cut, BUSY], "failed", a),
             ("abrupt_end", [stream(a, done=False)], "failed", a),
             ("echo_abrupt_end", [cut, stream(a + b, done=False)], "failed", a + b),
@@ -638,8 +763,12 @@ def sections():
             reply += frame("", "stop" if mode == "eof" else mode)
             if mode != "eof":
                 reply += b"data: [DONE]\n\n"
-        with case(name, [chat(opening, "length", native=True), reply, chat("OK")]) as c:
-            status = {"length": "interrupted", "eof": "failed"}.get(mode, "succeeded")
+        plan = [chat(opening, "length", native=True), reply]
+        if mode == "length":
+            plan.append(stream(" Done."))
+            expected += " Done."
+        with case(name, plan + [chat("OK")]) as c:
+            status = "failed" if mode == "eof" else "succeeded"
             row = c.ask(status=status)
             assert (
                 row["text"] == expected
@@ -1066,18 +1195,24 @@ def public_replies():
     for side in (False, True):
         for name, reply, status in [
             ("ok", chat(TAIL, native=True), "succeeded"),
-            ("limit", stream(TAIL, "length"), "interrupted"),
+            ("limit", stream(TAIL, "length"), "succeeded"),
             ("aborted", stream(TAIL, "aborted"), "interrupted"),
             ("eof", frame(TAIL), "failed"),
         ]:
-            plan = [chat("", "length", native=True), reply, chat("Next")]
+            plan = [chat("", "length", native=True), reply]
+            if name == "limit":
+                plan.append(stream(" Done."))
+            plan.append(chat("Next"))
             with case(f"short_reply_{name}_{side}", plan) as c:
                 if side:
                     assert c.invoke("createSideChat")
                 row = c.ask(QUESTION, side, status)
                 assert TAIL in row["text"] and TAIL in c.export(side)
-                assert len(c.requests) == 2 and not c.requests[1].get("tools")
-                assert "shorter reply" in c.last[-1]["content"]
+                assert len(c.requests) == len(plan) - 1 and not c.requests[1].get("tools")
+                assert "shorter reply" in c.requests[1]["messages"][-1]["content"]
+                if name == "limit":
+                    assert row["text"] == TAIL + " Done." and not c.requests[2].get("tools")
+                    assert "Continue exactly" in c.last[-1]["content"]
                 c.reopen()
                 c.ask("Continue", side)
                 assert [m["role"] for m in c.last if m["role"] != "system"] == [
@@ -1087,7 +1222,7 @@ def public_replies():
                 ]
                 assert c.last[-3]["content"] == QUESTION
                 assert c.last[-2]["content"] == (
-                    TAIL if status == "succeeded" else "Unfinished reply:\n" + TAIL
+                    row["text"] if status == "succeeded" else "Unfinished reply:\n" + TAIL
                 )
                 assert "shorter reply" not in str(c.last)
         mixed = chat(TAIL, "length", native=True)
@@ -1299,6 +1434,2027 @@ def saved_replies():
                     assert str(c.last).count("Already committed") == 1
 
 
+PROTOCOLS = ("responses", "messages", "chat-completions")
+MORPH_FLASH = "morph-dsv41flash-1214"
+
+
+def length_stop(protocol, text):
+    return protocol_reply(protocol, text, limited=True)
+
+
+def stream_failure(protocol, text="", mode="server"):
+    if protocol == "chat-completions":
+        return frame(text) + service_error()
+    if protocol == "messages":
+        prefix = protocol_reply(protocol, text).split(b'data: {"type": "content_block_stop"')[0]
+        return prefix + packet(
+            type="error", error=dict(type="overloaded_error", message="diagnostic-only")
+        )
+    prefix = packet(type="response.output_text.delta", delta=text) if text else b""
+    error = dict(code="server_error", message="diagnostic-only")
+    if mode == "error":
+        return prefix + packet(type="error", **error)
+    if mode == "conflict":
+        error["type"] = "authentication_error"
+    output = []
+    if mode == "terminal":
+        prefix = b""
+        output.append(response_item(text))
+    if mode == "mixed":
+        output.append(dict(type="function_call", arguments="partial-tool-args"))
+    return prefix + packet(
+        type="response.failed", response=dict(status="failed", error=error, output=output)
+    )
+
+
+def preflight_recovery():
+    for side in (False, True):
+        for p in PROTOCOLS:
+            for kind in ("server", "margin", "payment", "auth"):
+                final = 59800 if kind == "margin" else 49500
+                plan = [protocol_reply(p, "Noted", tokens=n) for n in (18000, 32000, final)]
+                if kind in ("payment", "auth"):
+                    plan.append((402 if kind == "payment" else 401, "diagnostic-only"))
+                    status = "failed"
+                else:
+                    plan.append(stream_failure(p))
+                    status = "interrupted"
+                if kind == "server":
+                    plan.append(protocol_reply(p, TAIL))
+                    status = "succeeded"
+                with case(f"preflight_{p}_{kind}_{side}", plan, protocol=p, model=MORPH_FLASH) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    for prompt in NOTES:
+                        c.ask(prompt, side)
+                    row = c.ask(QUESTION, side, status)
+                    assert not c.requests[3].get("tools")
+                    assert c.context(side)["compactions"] == 0
+                    if kind == "server":
+                        assert (
+                            row["text"] == TAIL and not (c.side if side else c.state)["queuePaused"]
+                        )
+                        assert NOTES[0].rstrip() in str(c.requests[-1])
+                        assert "diagnostic-only" not in str(c.requests[-1])
+                        assert row["turnUsage"]["phases"]["answer"]["requests"] == 1
+                    else:
+                        c.reopen()
+                        state = c.side if side else c.state
+                        assert state["draft"] == QUESTION and state["queuePaused"] == (
+                            status == "failed"
+                        )
+
+
+def interrupted_drafts():
+    for p, mode in [
+        ("responses", k) for k in ("server", "error", "terminal", "mixed", "conflict")
+    ] + [("messages", "server")]:
+        for side in (False, True):
+            for joined in (False, True):
+                plan = ([length_stop(p, DRAFT)] if joined else []) + [
+                    stream_failure(p, TAIL, mode),
+                    protocol_reply(p, "OK"),
+                ]
+                with case(
+                    f"draft_{p}_{mode}_{joined}_{side}", plan, protocol=p, model=MORPH_FLASH
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    keep = mode not in ("mixed", "conflict")
+                    row = c.ask(QUESTION, side, "interrupted" if keep else "failed")
+                    expected = (DRAFT if joined else "") + TAIL
+                    if keep:
+                        assert row["text"].startswith(expected) and expected in c.export(side)
+                    c.reopen()
+                    assert len(c.requests) == len(plan) - 1
+                    c.ask("Continue", side)
+                    v = json.dumps(
+                        c.requests[-1].get("input", c.requests[-1].get("messages")),
+                        ensure_ascii=False,
+                    )
+                    assert "diagnostic-only" not in v and "partial-tool-args" not in v
+                    assert (TAIL in v) == keep
+                    if keep:
+                        assert json.dumps("Unfinished reply:\n" + expected, ensure_ascii=False) in v
+
+
+def continued_limits():
+    for p in PROTOCOLS:
+        model = MORPH_FLASH if p == "responses" else "deepseek-v4-pro"
+        for side in (False, True):
+            for kind in ("progress", "restart", "cap", "echo", "blank"):
+                pieces = ["甲，", "乙，", "丙，", "丁。"]
+                plan = [length_stop(p, pieces[0]), length_stop(p, pieces[1])]
+                if kind == "restart":
+                    plan[1] = length_stop(p, pieces[0] + pieces[1])
+                if kind in ("echo", "blank"):
+                    plan.append(length_stop(p, "".join(pieces[:2]) if kind == "echo" else " "))
+                else:
+                    plan.append(length_stop(p, pieces[2]))
+                    plan.append((length_stop if kind == "cap" else protocol_reply)(p, pieces[3]))
+                complete = kind in ("progress", "restart")
+                plan.append(protocol_reply(p, "Next"))
+                with case(f"multi_{p}_{kind}_{side}", plan, protocol=p, model=model) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    row = c.ask(QUESTION, side, "succeeded" if complete else "interrupted")
+                    assert len(c.requests) == len(plan) - 1
+                    for i, req in enumerate(c.requests[1:], 1):
+                        assert not req.get("tools") and "fixture-private" not in str(req)
+                        assert "".join(pieces[:i]) in str(req)
+                        assert req.get("max_output_tokens", req.get("max_tokens")) == 4096
+                    expected = "".join(pieces[:2] if kind in ("echo", "blank") else pieces)
+                    assert row["text"].startswith(expected) and c.export(side).count(expected) == 1
+                    c.reopen()
+                    assert len(c.requests) == len(plan) - 1
+                    c.ask("Next?", side)
+                    history = str(c.requests[-1])
+                    assert (
+                        history.count(expected) == 1
+                        and ("Unfinished reply:" in history) != complete
+                    )
+                    assert "Continue exactly" not in history and "fixture-private" not in history
+                    if complete:
+                        assert row["text"] == expected
+                        assert row["turnUsage"]["phases"]["answer"]["requests"] == 4
+
+
+def recovery_edges():
+    for side in (False, True):
+        for p in PROTOCOLS:
+            for blank in ("", " "):
+                plan = [length_stop(p, ""), length_stop(p, blank)]
+                with case(f"length_no_prose_{p}_{side}_{len(blank)}", plan, protocol=p) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    c.ask(QUESTION, side, "interrupted")
+                    assert not c.requests[1].get("tools")
+                    c.reopen()
+                    assert (c.side if side else c.state)["draft"] == QUESTION
+
+        # A hard preflight failure must never overwrite work typed while waiting.
+        for queued in (False, True):
+            with case(f"preflight_newer_{queued}_{side}", capacity() + ["slow_error:402"]) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                for note in NOTES:
+                    c.ask(note, side)
+                c.submit(QUESTION, side)
+                if queued:
+                    c.submit(RULE, side)
+                else:
+                    c.invoke("side.setDraft" if side else "setDraft", RULE)
+                c.idle(side)
+                c.reopen()
+                state = c.side if side else c.state
+                assert state["queuePaused"] and state["draft"] == ("" if queued else RULE)
+                if queued:
+                    assert [i["text"] for i in state["pendingInputs"]] == [RULE]
+
+        # The answer has its own continuation budget even after an automatic
+        # checkpoint. The checkpoint survives every text-only continuation.
+        p = "responses"
+        plan = [protocol_reply(p, "Noted", tokens=n) for n in (18000, 32000, 49500)]
+        plan += [
+            protocol_reply(p, SUMMARY.replace("BLUE-KITE", "ORANGE-123")),
+            length_stop(p, DRAFT),
+            length_stop(p, TAIL),
+            protocol_reply(p, "."),
+        ]
+        with case(f"post_summary_continue_{side}", plan, protocol=p, model=MORPH_FLASH) as c:
+            if side:
+                assert c.invoke("createSideChat")
+            for note in NOTES:
+                c.ask(note, side)
+            assert c.ask(QUESTION, side)["text"] == DRAFT + TAIL + "."
+            assert c.context(side)["compactions"] == 1
+            for req in c.requests[-2:]:
+                assert "ORANGE-123" in str(req["input"]) and not req.get("tools")
+
+
+def queue_protocols():
+    for p in PROTOCOLS:
+        with case(
+            f"queue_catalog_{p}",
+            ["wait:" + p],
+            protocol=p,
+            model="catalog-alias",
+            capabilities={"owned_by": "DeepSeek"},
+            timeoutSeconds=1,
+        ) as c:
+            assert c.ask()["text"] == TAIL and len(c.requests) == 1
+            assert "thinking" not in c.requests[0]
+            if p == "chat-completions":
+                assert "max_completion_tokens" in c.requests[0]
+        with case(f"stall_after_output_{p}", ["stall:" + p], protocol=p, timeoutSeconds=1) as c:
+            row = c.ask(status="interrupted")
+            assert row["text"].count(TAIL) == 1 and row["turnUsage"]["incomplete"]
+        for model in ("deepseek-flash", "deepseek/deepseek-v4-pro", MORPH_FLASH):
+            with case(
+                f"queue_{p}_{model}", ["wait:" + p], protocol=p, model=model, timeoutSeconds=1
+            ) as c:
+                row = c.ask()
+                assert row["text"] == TAIL and len(c.requests) == 1
+                usage = row["turnUsage"]
+                phase = usage["phases"]["answer"]
+                assert 1200 <= phase["queueMs"] <= usage["phases"]["firstTextMs"]
+                assert phase["requests"] == 1 and phase["output"] == 30
+                assert phase["input"] == 112 and phase["cached"] == 90 and phase["uncached"] == 22
+                assert "thinking" not in c.requests[0] and "retry" not in usage["phases"]
+                if model.startswith("morph-") and p == "chat-completions":
+                    assert "max_completion_tokens" in c.requests[0]
+        for mode, model in [("wait:" + p, "other-model"), ("wrong_comment", "deepseek-flash")]:
+            # Only a recognized queue comment can establish that nothing
+            # started. An arbitrary ping must not extend or replay a POST.
+            unknown = mode == "wrong_comment"
+            with case(
+                f"ordinary_timeout_{p}_{model}",
+                [mode] if unknown else [mode, protocol_reply(p, TAIL)],
+                protocol=p,
+                model=model,
+                timeoutSeconds=1,
+            ) as c:
+                row = c.ask(status="failed" if unknown else "succeeded")
+                if unknown:
+                    assert len(c.requests) == 1 and TAIL not in row["text"]
+                else:
+                    assert (
+                        row["text"] == TAIL and row["turnUsage"]["phases"]["retry"]["requests"] == 1
+                    )
+
+
+def empty_replies():
+    for side in (False, True):
+        for name, empty in [
+            ("reasoning", chat("", native=True)),
+            ("blank", stream("   \n")),
+            ("stream", stream("")),
+            ("choices", {"choices": []}),
+            ("responses", protocol_reply("responses", "")),
+            ("messages", protocol_reply("messages", "")),
+        ]:
+            p = name if name in PROTOCOLS else "chat-completions"
+            with case(
+                f"empty_{side}_{name}",
+                [empty, protocol_reply(p, TAIL), protocol_reply(p, "Next")],
+                protocol=p,
+            ) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                row = c.ask(QUESTION, side)
+                assert row["text"] == TAIL and len(c.requests) == 2
+                assert not c.requests[1].get("tools") and "fixture-private" not in str(
+                    c.requests[1]
+                )
+                assert "no visible answer" in str(c.requests[1])
+                phases = row["turnUsage"]["phases"]
+                assert phases["answer"]["requests"] == phases["retry"]["requests"] == 1
+                if name != "choices":
+                    assert row["turnUsage"]["input"] == 224 and row["turnUsage"]["output"] == 60
+                c.reopen()
+                c.ask("Again", side)
+                body = str(c.requests[-1])
+                assert (
+                    "no visible answer" not in body
+                    and body.count(TAIL) == 1
+                    and body.count(QUESTION) == 1
+                )
+        for name, plan in [
+            ("twice", [chat("", native=True), stream(" ")]),
+            ("short", [chat("", "length", native=True), chat("")]),
+            ("transport", [BUSY, chat("")]),
+        ]:
+            with case(f"empty_budget_{side}_{name}", plan, timeoutSeconds=1) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                c.ask(QUESTION, side, "interrupted")
+                assert len(c.requests) == 2
+                c.reopen()
+                assert (c.side if side else c.state)["draft"] == QUESTION
+
+    def with_fields(**fields):
+        value = chat("")
+        value["choices"][0]["message"].update(fields)
+        return value
+
+    for name, response in [
+        ("filter", chat("", "content_filter")),
+        ("refusal", with_fields(refusal="declined")),
+        ("structured_refusal", with_fields(refusal={"reason": "declined"})),
+        ("invalid_calls", with_fields(tool_calls={})),
+        (
+            "stream_audio",
+            packet(choices=[dict(delta=dict(audio={}), finish_reason="stop")])
+            + b"data: [DONE]\n\n",
+        ),
+        ("shape", {}),
+        ("invalid", {"choices": [dict(finish_reason="stop")]}),
+        ("denied", (401, "unauthorized")),
+        ("error", dict(choices=[], error=dict(message="denied"))),
+        ("eof", frame("")),
+        ("ambiguous", {"choices": [], "refusal": "denied"}),
+    ]:
+        with case("empty_stop_" + name, [response]) as c:
+            c.ask(status="failed")
+            assert len(c.requests) == 1
+    for p, response in [
+        ("messages", dict(stop_reason="end_turn", content=[dict(type="text")])),
+        ("responses", dict(status="completed", output=[dict(type="message", role="assistant")])),
+    ]:
+        with case("empty_invalid_" + p, [response], protocol=p) as c:
+            c.ask(status="failed")
+    with case("empty_after_visible", [stream(DRAFT, "length"), chat(""), chat("Next")]) as c:
+        c.ask(status="interrupted")
+        c.ask("Next")
+        assert c.last[-2]["content"] == "Unfinished reply:\n" + DRAFT
+    with case("empty_then_length", [chat(""), stream(TAIL, "length"), chat("Next")]) as c:
+        c.ask(status="interrupted")
+        c.ask("Next")
+        assert c.last[-2]["content"] == "Unfinished reply:\n" + TAIL
+
+
+def preflight_budget():
+    for code in (0, 401, 403, 503):
+        with case(
+            f"deadline_headers_{code}", capacity() + [f"slow_error:{code}"], timeoutSeconds=1
+        ) as c:
+            pressure(c)
+            c.submit(QUESTION)
+            c.idle()
+            row = c.rows[-1]
+            assert len(c.requests) == 4
+            if code == 503:
+                assert row["status"] == "interrupted" and c.state["draft"] == QUESTION
+                assert any(str(t) in row["text"] for t in range(115, 121))
+            elif code == 0 or (code == 401 and row["status"] == "interrupted"):
+                # Some Qt transports defer 401 headers until the body completes.
+                assert row["status"] == "interrupted" and c.state["draft"] == QUESTION
+            else:
+                assert row["status"] == "failed" and str(code) in row["text"]
+    for side in (False, True):
+        for name, extra in [
+            ("progress", ["busy_summary"]),
+            ("queue", ["queued_summary"]),
+            ("backoff", [BUSY]),
+            ("correction", [chat("not JSON"), "busy_summary"]),
+        ]:
+            with case(
+                f"deadline_{name}_{side}", capacity() + extra + [chat(TAIL)], timeoutSeconds=1
+            ) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                for note in NOTES:
+                    c.ask(note, side)
+                submitted = time.monotonic()
+                row = c.ask(QUESTION, side)
+                assert row["text"] == TAIL and c.context(side)["compactions"] == 0
+                assert sum(r["messages"][-1]["content"] == QUESTION for r in c.requests) == 1
+                assert NOTES[0].rstrip() in str(c.last) and "working" not in str(c.last)
+                # The preflight clock starts before the first POST. Time spent
+                # preparing it or waiting for the fixture to read it is still
+                # charged. Use the run's own clock, and bound user-visible wait
+                # separately from submission to receipt of the answer request.
+                events = c.events()
+                (start,) = [e for e in events if e["kind"] == "context_compaction_started"]
+                (end,) = [e for e in events if e["kind"] == "context_compaction_skipped"]
+                assert start["runId"] == end["runId"] == row["runId"]
+                assert end["reason"] == "preflight_deadline"
+                elapsed = end["elapsedMs"] - start["elapsedMs"]
+                assert 850 <= elapsed < 3000, elapsed
+                assert server.times[-1] - submitted < 3
+                assert row["turnUsage"]["phases"]["summary"]["requests"] == 1
+                if name == "backoff":
+                    assert c.journal("ended")["outcome"] == "expired"
+        for status in (429, 503):
+            with case(
+                f"deadline_cooldown_{status}_{side}",
+                capacity() + [(status, "120")],
+                timeoutSeconds=1,
+            ) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                for note in NOTES:
+                    c.ask(note, side)
+                row = c.ask(QUESTION, side, "interrupted")
+                assert (c.side if side else c.state)["draft"] == QUESTION and len(c.requests) == 4
+                assert any(str(t) in row["text"] for t in range(115, 121))
+                assert c.journal("ended")["outcome"] == "expired"
+                assert c.context(side)["compactions"] == 0
+        with case(
+            f"deadline_margin_{side}", capacity(final=59800) + ["busy_summary"], timeoutSeconds=1
+        ) as c:
+            if side:
+                assert c.invoke("createSideChat")
+            for note in NOTES:
+                c.ask(note, side)
+            c.ask(QUESTION, side, "interrupted")
+            assert (c.side if side else c.state)["draft"] == QUESTION
+    with case("deadline_cancel", capacity() + ["queued_summary"], timeoutSeconds=1) as c:
+        pressure(c)
+        c.submit(QUESTION)
+        while not c.usage.get("preflighting"):
+            assert c.state["running"]
+            c.read()
+        deadline = time.monotonic() + 2
+        while len(c.requests) < 4:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        c.invoke("cancelRun")
+        c.idle()
+        assert c.rows[-1]["status"] == "cancelled" and len(c.requests) == 4
+    with case("deadline_manual", capacity() + ["busy_summary"], timeoutSeconds=1) as c:
+        pressure(c)
+        c.compact(True)
+        assert c.usage["compactions"] == 1
+
+
+def prefix_experiment():
+    for model in ("deepseek-flash", "deepseek-v4-pro"):
+        control = None
+        for mode in ("control", "reuse"):
+            plan = [chat("Noted.", tokens=n, cached=n - 128) for n in (18000, 32000, 49500)]
+            plan.extend([chat(SUMMARY), chat(TAIL)])
+            with case(f"prefix_{model}_{mode}", plan, model=model, prefix_test=mode) as c:
+                c.ask(RULE + "\n" + NOTES[0])
+                for note in NOTES[1:]:
+                    c.ask(note)
+                c.reopen()
+                row = c.ask(QUESTION)
+                prior, summary, answer = c.requests[2:]
+                assert row["text"] == TAIL and c.usage["compactions"] == 1
+                assert not prior.get("tools") and not summary.get("tools")
+                phases = row["turnUsage"]["phases"]
+                sample = phases["prefixExperiment"]
+                assert sample["mode"] == mode and sample["eligible"]
+                n = sample["messages"]
+                assert n > 1
+                pair = (answer, sample["route"], sample["head"], sample["cut"], n)
+                assert RULE in str(summary) and row["text"].endswith("BLUE-KITE")
+                if mode == "reuse":
+                    assert prior["messages"][:n] == summary["messages"][:n]
+                    assert summary["messages"][-1]["role"] == "user"
+                    assert "Write a short handoff" in summary["messages"][-1]["content"]
+                    assert control == pair
+                else:
+                    assert prior["messages"][0] != summary["messages"][0]
+                    control = pair
+                assert NOTES[-1].rstrip() not in str(summary)
+                assert NOTES[-1].rstrip() in str(answer) and "Keep BLUE-KITE" in str(answer)
+                assert phases["summary"]["uncached"] == 22 and "firstTextMs" in phases
+                print("PREFIX", json.dumps(dict(model=model, phases=phases, constraint=True)))
+    for name in ("default", "cold", "missing", "tools", "changed", "edited", "disabled"):
+        plan = [
+            chat(
+                "Noted.", native=name == "tools", tokens=n, cached=90 if name == "cold" else n - 128
+            )
+            for n in (18000, 32000, 49500)
+        ]
+        if name == "missing":
+            del plan[-1]["usage"]["prompt_cache_hit_tokens"]
+        with case(
+            "prefix_skip_" + name,
+            plan + [chat(SUMMARY), chat(TAIL)],
+            prefix_test={"default": "", "disabled": "other"}.get(name, "reuse"),
+        ) as c:
+            pressure(c)
+            if name in ("changed", "edited"):
+                path = next(c.book.rglob("context.json"))
+                data = json.loads(path.read_bytes())
+                if name == "changed":
+                    data["groups"][0]["items"][0]["content"] = "Changed text. " * 3200
+                else:
+                    data["groups"][0]["answer"] = "Changed elsewhere"
+                path.write_text(json.dumps(data))
+                c.reopen()
+            c.ask()
+            summary = c.requests[3]
+            assert not summary.get("tools") and "fixture-private" not in str(summary)
+            assert "Write a short handoff" in summary["messages"][0]["content"]
+            assert summary["messages"][0] != c.requests[2]["messages"][0]
+    for status in ("retry", "denied", "invalid"):
+        plan = [chat("Noted.", tokens=n, cached=n - 128) for n in (18000, 32000, 49500)]
+        extra = {
+            "retry": [chat("broken"), chat(SUMMARY), chat(TAIL)],
+            "denied": [(401, "unauthorized")],
+            "invalid": [chat("bad")] * 2 + [chat(TAIL)],
+        }[status]
+        with case("prefix_" + status, plan + extra, prefix_test="reuse") as c:
+            pressure(c)
+            row = c.ask(status="failed" if status == "denied" else "succeeded")
+            assert row["turnUsage"]["phases"]["prefixExperiment"]["mode"] == "reuse"
+            assert c.requests[3]["messages"][0] == c.requests[2]["messages"][0]
+            if status != "denied":
+                assert "Write a short handoff" in c.requests[4]["messages"][0]["content"]
+                assert c.usage["compactions"] == (status == "retry")
+
+
+def history_branches():
+    for source in (False, True):
+        for cut in (0, 1, 2, 3):
+            with case(
+                f"branch_{source}_{cut}",
+                [
+                    chat("ALPHA-ANSWER", native=True),
+                    chat("BETA-ANSWER"),
+                    chat("GAMMA-ANSWER"),
+                    chat("NEW"),
+                ],
+            ) as c:
+                if source:
+                    assert c.invoke("createSideChat")
+                for q in ("ALPHA-QUESTION", "BETA-QUESTION", "GAMMA-QUESTION"):
+                    c.ask(q, source)
+                rows = list(c.side_rows if source else c.rows)
+                entry = rows[cut]["id"]
+                original = c.side_id
+                c.invoke("side.setDraft" if source else "setDraft", "UNSENT")
+                snapshot = {p: p.read_bytes() for p in c.book.rglob("context.json")}
+                view = c.invoke("previewBranch", entry, source)
+                assert (
+                    view["kept"] == cut + 1
+                    and view["omitted"] == 5 - cut
+                    and view["summarized"] == 0
+                )
+                assert view["through"] == entry and view["revision"]
+                assert not c.side_opened
+                assert c.invoke("branchFromMessage", entry, source, view["revision"])
+                c.export(True)
+                assert c.side_opened == 1
+                assert all(p.read_bytes() == v for p, v in snapshot.items())
+                assert len(c.requests) == 3 and c.side_id != original and not c.side["draft"]
+                c.reopen()
+                inherited = c.side["inheritedMessages"]
+                assert [m["text"] for m in inherited] == [m["text"] for m in rows[: cut + 1]]
+                assert all("runId" not in m and "turnUsage" not in m for m in inherited)
+                c.ask("New direction", True)
+                wire = str(c.requests[-1])
+                assert "fixture-private" not in wire and "UNSENT" not in wire
+                for i, m in enumerate(rows):
+                    assert (m["text"] in wire) == (i <= cut)
+                if source:
+                    assert c.invoke("selectSideChat", original)
+                assert (c.side if source else c.state)["draft"] == "UNSENT"
+        for kind in ("stale", "unknown", "precompact", "after"):
+            manual = kind in ("precompact", "after")
+            plan = [chat("First answer. " * 720, native=True)]
+            if manual:
+                plan.extend([chat(SUMMARY), chat("After"), chat("NEW")])
+            with case(f"branch_{kind}_{source}", plan) as c:
+                if source:
+                    assert c.invoke("createSideChat")
+                row = c.ask("Original", source)
+                entry = row["id"]
+                if not manual:
+                    assert not c.invoke("previewBranch", "", source)
+                    view = c.invoke("previewBranch", entry, source)
+                    if kind == "stale":
+                        assert c.invoke("editMessage", entry, "Edited", source)
+                    else:
+                        entry = "missing"
+                    assert not c.invoke("branchFromMessage", entry, source, view["revision"])
+                    continue
+                assert c.invoke("compactSession", source)
+                c.idle(source)
+                assert c.context(source)["beforeTurnId"] == row["runId"]
+                c.ask("After question", source)
+                c.reopen()
+                marker = "" if kind == "precompact" else entry
+                view = c.invoke("previewBranch", marker, source)
+                assert view["through"] == entry and view["kept"] == 2 and view["omitted"] == 2
+                assert c.invoke("branchFromMessage", marker, source, view["revision"])
+                c.ask("New direction", True)
+                wire = str(c.requests[-1])
+                assert "First answer." in wire and "After question" not in wire
+                assert "Keep BLUE-KITE" not in wire and "fixture-private" not in wire
+    for protocol in ("responses", "messages"):
+        with case(
+            f"branch_wire_{protocol}",
+            [protocol_reply(protocol, "Past"), protocol_reply(protocol, "NEW")],
+            protocol=protocol,
+        ) as c:
+            mid = c.ask("Origin")["id"]
+            rev = c.invoke("previewBranch", mid, False)["revision"]
+            assert c.invoke("branchFromMessage", mid, False, rev)
+            c.ask("Continue", True)
+            assert "Origin" in str(c.requests[-1]) and "Past" in str(c.requests[-1])
+    with case("branch_automatic", capacity() + [chat(SUMMARY), chat("Later")]) as c:
+        pressure(c)
+        prior = c.rows[-1]["id"]
+        c.ask("Newer")
+        view = c.invoke("previewBranch", "", False)
+        assert view["through"] == prior and view["kept"] == 6
+        assert c.invoke("branchFromMessage", "", False, view["revision"])
+        assert len(c.side["inheritedMessages"]) == 6
+    with case("branch_failed", [(401, "unauthorized"), chat("Later"), chat("NEW")]) as c:
+        failed = c.ask("Old", status="failed")
+        assert not c.invoke("previewBranch", failed["id"], False)
+        mid = c.ask("Next")["id"]
+        view = c.invoke("previewBranch", mid, False)
+        assert view["omitted"] == 1 and view["kept"] == 3
+        assert c.invoke("branchFromMessage", mid, False, view["revision"])
+        c.ask("Continue", True)
+        assert "unauthorized" not in str(c.requests[-1])
+    for cut in (1, 2):
+        with case(
+            f"branch_inherited_{cut}",
+            [chat("Early. " * 1400), chat("Not inherited"), chat(SUMMARY)],
+        ) as c:
+            c.ask("First")
+            c.ask("Second")
+            mid = c.rows[cut]["id"]
+            view = c.invoke("previewBranch", mid, False)
+            assert c.invoke("branchFromMessage", mid, False, view["revision"])
+            assert c.invoke("compactSession", True)
+            c.idle(True)
+            c.reopen()
+            view = c.invoke("previewBranch", "", True)
+            assert view["through"] == mid and view["kept"] == cut + 1
+            assert c.invoke("branchFromMessage", "", True, view["revision"])
+            assert len(c.side["inheritedMessages"]) == cut + 1
+            assert "Not inherited" not in str(c.side["inheritedMessages"])
+
+
+def preview_charges():
+    long_reply = chat("Spring. " * 1000, native=True)
+    for side in (False, True):
+        for kind in (
+            "discard",
+            "used",
+            "unused",
+            "failure",
+            "missing",
+            "cancel",
+            "again",
+            "switch",
+            "crash",
+            "changed",
+        ):
+            summary = chat("not a summary" if kind == "failure" else SUMMARY)
+            if kind == "missing":
+                del summary["usage"]
+            plan = [long_reply, "slow_summary" if kind == "cancel" else summary]
+            if kind == "again":
+                plan.append(chat(SUMMARY))
+            if kind == "unused":
+                plan.append(chat("Next"))
+            with case(f"charge_{side}_{kind}", plan) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                c.ask(QUESTION, side)
+                assert c.manage("prepare", side)
+                if kind == "cancel":
+                    deadline = time.monotonic() + 3
+                    while len(c.requests) < 2:
+                        assert time.monotonic() < deadline
+                        time.sleep(0.01)
+                    assert c.manage("cancel", side)
+                    while not c.context(side).get("previewTotals", {}).get("cancelled"):
+                        c.read()
+                else:
+                    c.wait_summary("failed" if kind == "failure" else "ready", side)
+                if kind in ("discard", "again", "missing"):
+                    assert c.manage("cancel", side)
+                if kind == "again":
+                    assert c.manage("prepare", side)
+                    c.wait_summary("ready", side)
+                if kind in ("used", "again"):
+                    assert c.invoke("compactSession", side)
+                    c.idle(side)
+                    assert c.context(side)["manualUsage"]["prepared"]
+                if kind == "unused":
+                    row = c.ask("Next", side)
+                    assert row["turnUsage"]["output"] == 30
+                if kind == "switch":
+                    original = c.state["activeProject"]["sessionId"]
+                    project = c.state["activeId"]
+                    assert c.invoke("createSession", project)
+                    assert not c.context().get("previewTotals")
+                    assert c.invoke("selectSession", project, original)
+                if kind == "changed":
+                    saved = dict(c.state["modelSettings"], model="deepseek-v4-pro")
+                    assert c.invoke("updateModelSettings", saved, "", False, "")
+                c.reopen(crash=kind == "crash")
+                totals = c.context(side)["previewTotals"]
+                assert totals["count"] == (2 if kind == "again" else 1)
+                assert totals["used"] == int(kind in ("used", "again"))
+                assert totals["failed"] == int(kind == "failure")
+                assert totals["cancelled"] == int(kind == "cancel")
+                assert totals["unused"] == int(kind not in ("cancel", "failure", "used"))
+                assert totals["unknown"] == int(kind in ("cancel", "missing"))
+                if totals["unknown"]:
+                    assert "input" not in totals and "output" not in totals
+                else:
+                    n = totals["count"]
+                    assert (totals["input"], totals["output"], totals["cached"]) == (
+                        112 * n,
+                        30 * n,
+                        90 * n,
+                    )
+                assert (
+                    not (c.state if side else c.side).get("contextUsage", {}).get("previewTotals")
+                )
+                c.reopen()
+                assert totals == c.context(side)["previewTotals"]
+
+
+def preview_routes():
+    for protocol in PROTOCOLS:
+        for model in (MORPH_FLASH, "catalog-alias"):
+            capabilities = {"owned_by": "DeepSeek"} if model == "catalog-alias" else {}
+            with case(
+                f"preview_{protocol}_{model}",
+                [protocol_reply(protocol, text) for text in ("Spring. " * 1000, SUMMARY)],
+                protocol=protocol,
+                model=model,
+                capabilities=capabilities,
+            ) as c:
+                c.ask()
+                assert c.manage("prepare")
+                c.wait_summary("ready")
+                assert "tools" not in c.requests[-1]
+                assert "thinking" not in c.requests[-1]
+                assert c.manage("cancel")
+                c.reopen()
+                totals = c.usage["previewTotals"]
+                assert totals["unused"] == 1 and totals["unknown"] == 0
+                assert (totals["input"], totals["output"], totals["cached"]) == (112, 30, 90)
+    long_reply = chat("Spring. " * 1000)
+    for defect in ("json", "pair", "cache"):
+        with case("preview_corrupt_" + defect, [long_reply, chat(SUMMARY), chat("Next")]) as c:
+            c.ask()
+            assert c.manage("prepare")
+            c.wait_summary("ready")
+            path = next(c.book.rglob("preview-usage.json"))
+            saved = json.loads(path.read_bytes())
+            receipt = next(iter(saved["entries"].values()))
+            if defect == "pair":
+                del receipt["input"]
+            if defect == "cache":
+                receipt["cached"] = receipt["input"] + 1
+            broken = b"{" if defect == "json" else json.dumps(saved).encode()
+            path.write_bytes(broken)
+            c.reopen()
+            assert c.usage["previewTotals"] == {"unavailable": True}
+            assert c.ask("Another")["text"] == "Next"
+            assert not c.manage("prepare") and path.read_bytes() == broken
+    with case("preview_crash_pending", [long_reply, "hold_text", chat("Next")]) as c:
+        c.ask()
+        assert c.manage("prepare")
+        deadline = time.monotonic() + 5
+        while len(c.requests) < 2:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        c.reopen(crash=True)
+        totals = c.usage["previewTotals"]
+        assert totals["count"] == totals["pending"] == totals["unknown"] == 1
+        assert "output" not in totals and "backgroundSummary" not in c.usage
+        assert c.ask("Another")["text"] == "Next"
+        assert c.usage["previewTotals"] == totals
+
+
+def continuation_join():
+    # Responses gateways may strip all leading whitespace on a fresh
+    # message. Never guess a separator, or trim arbitrary repeated words.
+    draft = " ".join(str(n) for n in range(1, 53))
+    anchor = "45 46 47 48 49 50 51 52"
+    for p in PROTOCOLS:
+        for side in (False, True):
+            for kind in ("echo", "plain", "partial", "fenced"):
+                prefix = "```text\n" + draft if kind == "fenced" else draft
+                overlap = "45 46" if kind == "partial" else "" if kind == "plain" else anchor
+                plan = [length_stop(p, prefix), protocol_reply(p, overlap + " 53 END")]
+                with case(f"join_{p}_{side}_{kind}", plan, protocol=p, model=MORPH_FLASH) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    row = c.ask("Copy the sequence.", side)
+                    body = c.requests[-1]
+                    instruction = body.get("input", body.get("messages"))[-1]["content"]
+                    assert (anchor in str(instruction)) == (kind != "fenced")
+                    expected = prefix + ("" if kind == "echo" else overlap) + " 53 END"
+                    assert row["text"] == expected
+                    c.reopen()
+                    assert (c.side_rows if side else c.rows)[-1]["text"] == expected
+
+
+def context_review():
+    for p in PROTOCOLS:
+        for side in (False, True):
+            for kind in ("summary", "legacy", "edit"):
+                compact = kind != "edit"
+                plan = [
+                    protocol_reply(p, "Spring. " * (1200 if compact else 1)),
+                    protocol_reply(p, "Second"),
+                ]
+                if compact:
+                    plan.append(protocol_reply(p, SUMMARY))
+                plan.append(protocol_reply(p, "Next"))
+                with case(f"review_{p}_{side}_{kind}", plan, protocol=p, model=MORPH_FLASH) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    c.ask("Remember MAPLE.", side)
+                    c.ask("What next?", side)
+                    if compact:
+                        assert c.invoke("compactSession", side)
+                        c.idle(side)
+                    path = next(c.book.rglob("context.json"))
+                    if kind == "legacy":
+                        saved = json.loads(path.read_bytes())
+                        del saved["usage"]["summaryThroughId"]
+                        del saved["groups"][0]["runId"]
+                        path.write_text(json.dumps(saved), encoding="utf-8")
+                    c.reopen()
+                    rows = list(c.side_rows if side else c.rows)
+                    preview = c.invoke("previewNextContext", side)
+                    assert preview["summary"] == compact
+                    assert preview["through"] == (2 if kind == "summary" else 0), preview
+                    assert preview["turns"] == (1 if compact else 2)
+                    assert preview["requests"] == int(compact)
+                    if kind == "summary":
+                        assert preview["entries"] == [
+                            dict(kind="request", number=1, excerpt="Remember MAPLE."),
+                            dict(kind="request", number=3, excerpt="What next?"),
+                        ]
+                    for i, text in (
+                        (0, "Correction: ORCHID."),
+                        (1, "Earlier answer"),
+                        (3, "Latest answer"),
+                    ):
+                        assert c.invoke("editMessage", rows[i]["id"], text, side)
+                    c.reopen()
+                    before = path.read_bytes()
+                    view = c.invoke("previewNextContext", side)
+                    kinds = [e["kind"] for e in view["entries"]]
+                    assert kinds == [
+                        "record" if kind == "legacy" else "edit",
+                        "record" if compact else "edit",
+                        "request",
+                        "edit",
+                    ], view
+                    assert not view["stopReason"] and not view["manualRetry"]
+                    assert "fixture-private" not in str(view) and "items" not in str(view)
+                    assert view["branchId"] == rows[1 if compact else 3]["id"]
+                    branch = c.invoke("previewBranch", view["branchId"], side)
+                    assert branch["kept"] == (2 if compact else 4) and not c.side_opened
+                    assert path.read_bytes() == before and len(c.requests) == len(plan) - 1
+                    c.ask("Please confirm.", side)
+                    wire = str(c.requests[-1])
+                    assert wire.count("Latest answer") == 1
+                    assert ("Earlier answer" in wire) != compact
+                    assert ("ORCHID" in wire) == (kind != "legacy")
+                    assert ("MAPLE" in wire) == (kind == "legacy")
+            with case(
+                f"review_empty_{p}_{side}",
+                [length_stop(p, ""), length_stop(p, ""), protocol_reply(p, "Next")],
+                protocol=p,
+                model=MORPH_FLASH,
+                outputTokens=128,
+            ) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                c.ask(QUESTION, side, "interrupted")
+                c.reopen()
+                view = c.invoke("previewNextContext", side)
+                assert view["manualRetry"] and view["stopReason"] == "no_answer", view
+                assert len(c.requests) == 2
+                c.ask("Next?", side)
+                latest = c.invoke("previewNextContext", side)
+                assert not latest["manualRetry"] and latest["stopReason"] == "no_answer"
+
+
+def prepared_tail():
+    for p in PROTOCOLS:
+        for side in (False, True):
+            for reason in ("append", "prefix", "restart", "edit", "model"):
+                plan = [protocol_reply(p, "Spring. " * 1200), protocol_reply(p, SUMMARY)]
+                if reason != "append":
+                    plan.append(
+                        protocol_reply(p, SUMMARY.replace("Keep BLUE-KITE", "New checkpoint"))
+                    )
+                plan.append(protocol_reply(p, "Confirmed."))
+                with case(
+                    f"prepared_tail_{p}_{side}_{reason}", plan, protocol=p, model=MORPH_FLASH
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    c.ask("Question", side)
+                    assert c.manage("prepare", side)
+                    c.wait_summary("ready", side)
+                    path = next(c.book.rglob("context.json"))
+                    if reason in ("append", "prefix"):
+                        saved = json.loads(path.read_bytes())
+                        if reason == "prefix":
+                            saved["groups"][0]["prompt"] = "Edited question"
+                            saved["groups"][0]["items"][0]["content"] = "Edited question"
+                        saved["groups"].append(
+                            dict(
+                                plainChat=True,
+                                prompt="Late turn",
+                                answer="Late answer",
+                                runId="tail",
+                                items=[
+                                    dict(role="user", content="Late turn"),
+                                    dict(role="assistant", content="Late answer"),
+                                ],
+                            )
+                        )
+                        saved.pop("chatInputHash", None)
+                        path.write_text(json.dumps(saved), encoding="utf-8")
+                    if reason == "restart":
+                        c.reopen()
+                    if reason == "edit":
+                        rows = c.side_rows if side else c.rows
+                        assert c.invoke("editMessage", rows[0]["id"], "Updated question", side)
+                    if reason == "model":
+                        profile = dict(c.state["modelSettings"], model="deepseek-v4-pro")
+                        assert c.invoke("updateModelSettings", profile, "", False, "")
+                    assert c.invoke("compactSession", side)
+                    c.idle(side)
+                    usage = c.context(side)
+                    assert usage["compactions"] == 1, (reason, c.notices)
+                    assert usage["manualUsage"].get("prepared", False) == (reason == "append")
+                    c.ask("Latest request", side)
+                    wire = str(c.requests[-1])
+                    assert ("New checkpoint" in wire) != (reason == "append")
+                    assert wire.count("Late answer") == int(reason in ("append", "prefix"))
+                    assert wire.count("Latest request") == 1
+                    if reason == "prefix":
+                        assert "Edited question" in str(c.requests[-2])
+                    if reason == "edit":
+                        assert "Updated question" in str(c.requests[-2])
+
+
+def route_policy():
+    # Identical transcripts and pressure within each route. Change one knob
+    # at a time; the control and aliases never acquire DeepSeek wire fields.
+    routes = [
+        ("responses", MORPH_FLASH),
+        ("chat-completions", "deepseek-flash"),
+        ("chat-completions", "deepseek-v4-pro"),
+        ("responses", "text-fixture"),
+    ]
+    correction = "蓝风筝 Blue Kite: 37, not 42."
+    tail = "Autumn. " * 6100
+    for p, model in routes:
+        for pressure in (44000, 49500, 50500):
+            for arm in ("control", "earlier", "retention", "prepare"):
+                earlier = arm == "earlier" and model != "text-fixture"
+                retention = arm == "retention" and model != "text-fixture"
+                due = pressure >= 49500 or earlier
+                # At 50500 a shorter prefix gives the manual preview a
+                # different history cut, so the foreground must replan.
+                same_cut = pressure != 50500
+                preview = arm == "prepare" and model != "text-fixture"
+                plan = [
+                    protocol_reply(p, "Spring. " * (11500 if same_cut else 9500), tokens=22000),
+                    protocol_reply(p, tail, tokens=pressure),
+                ]
+                if preview:
+                    plan.append(protocol_reply(p, SUMMARY))
+                if due and not (preview and same_cut):
+                    plan.append(protocol_reply(p, SUMMARY))
+                plan.append(protocol_reply(p, "37"))
+                with case(
+                    f"policy_{p}_{model}_{pressure}_{arm}",
+                    plan,
+                    protocol=p,
+                    model=model,
+                    policy_test=arm,
+                ) as c:
+                    c.ask(correction)
+                    c.ask("Read the autumn story.")
+                    assert c.usage["trigger"] == (64000 - 4096) * (70 if earlier else 80) // 100, (
+                        c.usage
+                    )
+                    if preview:
+                        assert c.manage("prepare")
+                        c.wait_summary("ready")
+                    elif arm == "prepare":
+                        assert not c.manage("prepare")
+                    row = c.ask("How many? 请确认。")
+                    wire = str(c.requests[-1])
+                    assert row["text"] == "37" and wire.count(correction) == 1
+                    assert c.usage["compactions"] == int(due)
+                    assert ("Autumn." in wire) == (not due or not retention)
+                    assert ("Spring." in wire) != due
+                    if p == "responses":
+                        assert "thinking" not in c.requests[-1]
+                    totals = c.usage["sessionTotals"]
+                    assert totals["requests"] == len(plan) and totals["unknown"] == 0
+                    ready = bool(row["turnUsage"]["phases"].get("prepared"))
+                    assert ready == (due and preview and same_cut)
+                    if preview:
+                        assert c.usage["previewTotals"]["unused"] == int(not ready)
+                    print(
+                        "POLICY",
+                        json.dumps(
+                            dict(
+                                model=model,
+                                protocol=p,
+                                arm=arm,
+                                pressure=pressure,
+                                trigger=c.usage["trigger"],
+                                retained=c.usage["retainedTurns"],
+                                preserved=c.usage["preservedRequests"],
+                                compacted=due,
+                                used=ready,
+                                unused=preview and not ready,
+                                requests=totals["requests"],
+                                input=totals["input"],
+                                output=totals["output"],
+                                cached=totals.get("cached"),
+                                answerBytes=len(json.dumps(c.requests[-1]).encode()),
+                            )
+                        ),
+                    )
+
+
+def sequenced_responses():
+    def delta(n, word):
+        return packet(type="response.output_text.delta", sequence_number=n, delta=word)
+
+    def stop(n, text, status="completed", **extra):
+        final = dict(
+            status=extra.get("status_override", status),
+            output=[response_item(text)] if text else [],
+            usage=dict(input_tokens=112, output_tokens=30),
+        )
+        if status == "incomplete" or extra.get("cutoff"):
+            final["incomplete_details"] = dict(reason="max_output_tokens")
+        if extra.get("error"):
+            final["error"] = dict(message="BAD")
+        return packet(type="response." + status, sequence_number=n, response=final)
+
+    prefix = "Spring "
+    first = delta(1, prefix)
+    limit = stop(2, prefix, "incomplete")
+    normal = stop(2, prefix)
+    for side in (False, True):
+        for name, wire in (
+            ("duplicate_limit", first + first + limit),
+            ("duplicate", first + delta(1, "BAD") + normal),
+            ("gap", first + stop(3, prefix)),
+            ("error_and_success", first + stop(2, prefix, error=True)),
+            ("limit_and_success", first + stop(2, prefix, cutoff=True)),
+            ("late_number", packet(type="response.output_text.delta", delta=prefix) + normal),
+            ("backward", first + delta(0, "BAD") + normal),
+            ("lost_number", first + packet(type="response.output_text.delta", delta="BAD")),
+            ("string", first + delta("2", "BAD")),
+            ("fraction", first + delta(2.5, "BAD")),
+            ("status", first + stop(2, prefix, "incomplete", status_override="completed")),
+            ("empty_final", first + stop(2, "")),
+            ("conflict", first + stop(2, "BAD")),
+            ("shifted_limit", first + stop(2, "BAD", "incomplete")),
+        ):
+            with case(
+                f"sequence_{name}_{side}",
+                [wire, protocol_reply("responses", "Next")],
+                protocol="responses",
+                model=MORPH_FLASH,
+            ) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                row = c.ask(QUESTION, side, "interrupted")
+                assert len(c.requests) == 1 and row["text"].startswith(prefix)
+                assert row["text"].count(prefix) == 1 and "BAD" not in row["text"]
+                c.reopen()
+                c.ask("Please continue.", side)
+                history = str(c.requests[-1]["input"])
+                preview = c.invoke("previewNextContext", side)
+                assert not preview["manualRetry"] and preview["stopReason"] == "stream", preview
+                assert "Unfinished reply:" in history and history.count(prefix) == 1
+                assert "BAD" not in history
+        for name, plan, answer in (
+            ("ordered", [delta(0, "Ha") + delta(1, "Ha") + stop(2, "HaHa")], "HaHa"),
+            ("terminal_only", [stop(1, "Sun")], "Sun"),
+            ("terminal_suffix", [first + stop(2, prefix + "time")], prefix + "time"),
+            ("length", [first + limit, stop(0, "time")], prefix + "time"),
+            ("draft_only", [first + stop(2, "", "incomplete"), stop(0, "time")], prefix + "time"),
+            ("unnumbered", [protocol_reply("responses", "Sun")], "Sun"),
+        ):
+            with case(f"sequence_{name}_{side}", plan, protocol="responses") as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                assert c.ask(QUESTION, side)["text"] == answer
+
+
+def short_tail_join():
+    # An SSE gateway may strip whitespace at the start of every new reply.
+    # Echo only when the request actually supplies a verbatim join anchor.
+    for p in PROTOCOLS:
+        model = "deepseek-flash" if p == "chat-completions" else MORPH_FLASH
+        for side in (False, True):
+            for mode, prefix, suffix in (
+                ("digits", "1 2 3 4 5", " 6 7 8 9 10"),
+                ("word", "The green riv", "er ends here."),
+                ("boundary", "spring and bright waters", " return"),
+                ("single", "Spring", " is coming"),
+                ("fenced", "~~~\nOne two", "Three"),
+            ):
+
+                class Gateway(list):
+                    def __getitem__(self, i):
+                        if i != 1:
+                            return super().__getitem__(i)
+                        request = server.requests[-1]
+                        instruction = request.get("input", request.get("messages"))[-1]["content"]
+                        echo = prefix if prefix in str(instruction) else ""
+                        return protocol_reply(p, (echo + suffix).lstrip())
+
+                plan = Gateway([length_stop(p, prefix), None, protocol_reply(p, "OK")])
+                with case(
+                    f"short_join_{p}_{side}_{mode}", plan, protocol=p, model=model, outputTokens=128
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    expected = prefix + suffix
+                    row = c.ask("Continue the text exactly.", side)
+                    assert row["text"] == expected, (expected, row["text"])
+                    assert c.export(side).count(expected) == 1
+                    retry = c.requests[1]
+                    assert not retry.get("tools")
+                    assert retry.get("max_output_tokens", retry.get("max_tokens")) == 128
+                    instruction = retry.get("input", retry.get("messages"))[-1]["content"]
+                    assert (prefix in str(instruction)) == (mode != "fenced")
+                    c.reopen()
+                    assert c.ask("Next?", side)["text"] == "OK"
+                    wire = json.dumps(c.requests[-1])
+                    assert (
+                        wire.count(json.dumps(expected)[1:-1]) == 1
+                        and "Continue exactly" not in wire
+                    )
+
+
+def response_consistency():
+    public = "春天"
+    bad = "CONFLICT"
+    coords = dict(item_id="m1", output_index=0, content_index=0)
+    for numbered in (False, True):
+
+        def event(n, kind, **data):
+            if numbered:
+                data["sequence_number"] = n
+            return packet(type="response." + kind, **data)
+
+        def finish(n, text, cut=False, **item):
+            status = "incomplete" if cut else "completed"
+            output = [] if text is None else [dict(response_item(text), **item)]
+            response = dict(
+                status=status, output=output, usage=dict(input_tokens=112, output_tokens=30)
+            )
+            if cut:
+                response["incomplete_details"] = dict(reason="max_output_tokens")
+            return event(n, status, response=response)
+
+        first = event(0, "output_text.delta", delta=public, **coords)
+        done = event(1, "output_text.done", text=public, **coords)
+        sealed = event(2, "content_part.done", part=dict(type="output_text", text=public), **coords)
+        for side in (False, True):
+            suffix = f"_{numbered}_{side}"
+            for fault, tail in (
+                ("replace", finish(1, bad)),
+                ("cut", finish(1, bad, True)),
+                ("missing", finish(1, None)),
+                ("user", finish(1, public, role="user")),
+                ("unfinished", finish(1, public, status="incomplete")),
+                ("other_id", finish(1, public, id="m2")),
+                ("done", event(1, "output_text.done", text=bad, **coords) + finish(2, public)),
+                ("sealed", done + finish(2, public + bad)),
+                (
+                    "late_delta",
+                    done
+                    + event(2, "output_text.delta", delta=bad, **coords)
+                    + finish(3, public + bad),
+                ),
+                (
+                    "part",
+                    event(1, "content_part.done", part=dict(type="output_text", text=bad), **coords)
+                    + finish(2, public),
+                ),
+                (
+                    "item",
+                    event(
+                        1,
+                        "output_item.done",
+                        output_index=0,
+                        item=dict(response_item(bad), id="m1"),
+                    )
+                    + finish(2, public),
+                ),
+                (
+                    "index",
+                    event(1, "output_text.done", text=public, **dict(coords, content_index=1))
+                    + finish(2, public),
+                ),
+            ):
+                with case(
+                    "response_conflict_" + fault + suffix,
+                    [first + tail, protocol_reply("responses", "OK")],
+                    protocol="responses",
+                    model=MORPH_FLASH,
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    row = c.ask(QUESTION, side, "interrupted")
+                    assert row["text"].startswith(public) and row["text"].count(public) == 1
+                    assert len(c.requests) == 1 and "Inconsistent response" in row["text"]
+                    assert bad not in c.export(side)
+                    c.reopen()
+                    assert c.ask("Continue", side)["text"] == "OK"
+                    wire = str(c.requests[-1]["input"])
+                    assert (
+                        "Unfinished reply:" in wire and bad not in wire and wire.count(public) == 1
+                    )
+            for name, tail, answer in (
+                ("done", done + sealed + finish(3, public, id="m1"), public),
+                (
+                    "repeat",
+                    event(1, "output_text.delta", delta=public, **coords) + finish(2, public * 2),
+                    public * 2,
+                ),
+                ("suffix", finish(1, public + "来了"), public + "来了"),
+                ("draft", finish(1, None, True), public + "来了"),
+            ):
+                plan = [first + tail]
+                if name == "draft":
+                    plan.append(protocol_reply("responses", "来了"))
+                with case(
+                    "response_match_" + name + suffix, plan, protocol="responses", model=MORPH_FLASH
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    assert c.ask(QUESTION, side)["text"] == answer
+                    assert c.export(side).count(answer) == 1
+    for name, fields in (("role", dict(role="user")), ("status", dict(status="incomplete"))):
+        reply = dict(status="completed", output=[dict(response_item(bad), **fields)])
+        with case("response_json_" + name, [reply], protocol="responses", model=MORPH_FLASH) as c:
+            c.ask(status="failed")
+            assert bad not in c.export()
+
+
+def response_framing():
+    # The same 100k reasoning bytes and short public answer across the
+    # JSON-body threshold. Don't store or display reasoning as an answer.
+    for width in (100, 2, 1):
+        frame = packet(
+            type="response.reasoning_text.delta",
+            item_id="reasoning_fixture_abad000011112222",
+            output_index=0,
+            content_index=0,
+            delta="x" * width,
+        )
+        prefix = (b"event: response.reasoning_text.delta\n" + frame) * (100000 // width)
+        assert (len(prefix) > 16 * 1024 * 1024) == (width == 1)
+        body = prefix + protocol_reply("responses", TAIL)
+        with case(
+            f"response_frames_{width}",
+            [body],
+            protocol="responses",
+            model=MORPH_FLASH,
+            timeoutSeconds=45,
+            contextTokens=1048576,
+            outputTokens=256000,
+        ) as c:
+            assert c.ask()["text"] == TAIL and c.requests[0]["max_output_tokens"] == 256000
+            assert "xxxx" not in c.export() and not c.state["queuePaused"]
+
+
+def edited_checkpoints():
+    old, new = "MAPLE-4378", "ORCHID-1567"
+    for p in PROTOCOLS:
+        for side in (False, True):
+            for mode in ("covered", "suffix", "migrate", "again"):
+                checkpoint = json.loads(SUMMARY)
+                checkpoint.update(objective="Remember " + old, facts=["Name: " + old])
+                plan = [
+                    protocol_reply(p, t)
+                    for t in ("Spring. " * 1600, "Tail answer", json.dumps(checkpoint), "OK")
+                ]
+                model = "deepseek-flash" if p == "chat-completions" else MORPH_FLASH
+                with case(f"edited_source_{p}_{side}_{mode}", plan, protocol=p, model=model) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    c.ask("Park name: " + old, side)
+                    c.ask("Keep the map.", side)
+                    rows = list(c.side_rows if side else c.rows)
+                    assert c.invoke("compactSession", side)
+                    c.idle(side)
+                    prior = c.invoke("previewNextContext", side)
+                    assert prior["summary"] and prior["requests"] == 1 and prior["through"] == 2
+                    audit = c.events()
+                    assert old in str(audit)
+                    covered = mode != "suffix"
+                    mid = rows[0 if covered else 2]["id"]
+                    if mode == "again":
+                        assert c.invoke("editMessage", mid, "Park name: OAK-115", side)
+                    assert c.invoke("editMessage", mid, "Park name: " + new, side)
+                    assert c.events() == audit
+                    # The idle runtime still owns the context meter until
+                    # reopen. It must agree with the saved preview now.
+                    assert (old in c.context(side).get("checkpointPreview", "")) != covered
+                    c.reopen()
+                    if mode == "migrate":
+                        profile = dict(c.state["modelSettings"], model="deepseek-v4-pro")
+                        assert c.invoke("updateModelSettings", profile, "", False, "")
+                    preview = c.invoke("previewNextContext", side)
+                    assert preview["summary"] != covered and preview["through"] == (
+                        0 if covered else 2
+                    )
+                    assert any(
+                        e["kind"] == "edit" and new in e["excerpt"] for e in preview["entries"]
+                    )
+                    assert (old in c.export(side)) != covered
+                    assert c.ask("Which park?", side)["text"] == "OK"
+                    wire = str(c.requests[-1])
+                    assert wire.count(new) == 1 and (old in wire) != covered
+                    assert ("Historical context checkpoint" in wire) != covered
+                    assert (
+                        "OAK-115" not in wire and "Tail answer" in wire and "Spring. " not in wire
+                    )
+                    if covered:
+                        assert "supersedes" in wire and "Keep the map." in wire
+
+
+def checkpoint_backoff():
+    for p in PROTOCOLS:
+
+        def answer(text, tokens=49500):
+            return protocol_reply(p, text, tokens=tokens)
+
+        for side in (False, True):
+            for mode in (
+                "expiry",
+                "transient",
+                "budget",
+                "no_savings",
+                "route",
+                "modified",
+                "growth",
+                "headroom",
+                "manual",
+                "overflow",
+                "window",
+                "edit",
+            ):
+                plan = [answer("Noted.", n) for n in (18000, 32000, 49500)]
+                invalid = [answer("Invalid checkpoint.", 22000)] * 2
+                if mode == "transient":
+                    invalid = [stream_failure(p)]
+                elif mode == "budget":
+                    invalid = [protocol_reply(p, "Partial", tokens=22000, limited=True)] * 2
+                elif mode == "no_savings":
+                    invalid = [answer(SUMMARY.replace("BLUE-KITE", "x" * 125000), 22000)]
+                plan += invalid + [answer("First", 59800 if mode == "headroom" else 49500)]
+                skips = {
+                    "expiry": 2,
+                    "budget": 2,
+                    "no_savings": 2,
+                    "overflow": 1,
+                    "transient": 1,
+                }.get(mode, 0)
+                if mode == "overflow":
+                    plan.append(OVERFLOW)
+                else:
+                    plan += [answer("Follow-up")] * skips
+                if mode != "edit":
+                    plan.append(answer(SUMMARY, 22000))
+                plan.append(answer("Last", 12000))
+                model = "deepseek-flash" if p == "chat-completions" else MORPH_FLASH
+                with case(
+                    f"checkpoint_pause_{p}_{side}_{mode}", plan, protocol=p, model=model
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    notes = NOTES.copy()
+                    # After a route change the old receipt is inapplicable.
+                    # Keep the local estimate above the capacity threshold too.
+                    if mode == "route":
+                        notes[0] += "story. " * 4000
+                    for note in notes:
+                        c.ask(note, side)
+                    assert c.ask("Use the same notes.", side)["text"] == "First"
+                    assert c.context(side)["compactions"] == 0
+                    c.reopen()
+                    if mode == "manual":
+                        assert c.invoke("compactSession", side)
+                        c.idle(side)
+                        assert c.context(side)["compactions"] == 1
+                    elif mode == "window":
+                        profile = dict(
+                            c.state["modelSettings"],
+                            contextTokens=63000,
+                            useModelDefaults=False,
+                            followModelContext=False,
+                        )
+                        assert c.invoke("updateModelSettings", profile, "", False, "")
+                    elif mode == "route":
+                        profile = dict(c.state["modelSettings"], model="deepseek-v4-pro")
+                        assert c.invoke("updateModelSettings", profile, "", False, "")
+                    elif mode == "modified":
+                        # A same-size external edit can't reuse the old decision.
+                        path = next(c.book.rglob("context.json"))
+                        saved = path.read_bytes()
+                        assert b"Noted." in saved
+                        path.write_bytes(saved.replace(b"Noted.", b"Saved."))
+                    elif mode == "edit":
+                        mid = (c.side_rows if side else c.rows)[-2]["id"]
+                        assert c.invoke("editMessage", mid, "Use the revised notes.", side)
+                        state = json.loads(next(c.book.rglob("context.json")).read_bytes())
+                        assert "checkpointBackoff" not in state["usage"]
+                    elif mode != "overflow":
+                        for n in range(skips):
+                            row = c.ask(f"Follow up #{n}", side)
+                            assert row["text"] == "Follow-up"
+                            assert "Invalid checkpoint" not in str(c.requests[-1])
+                            assert NOTES[0].rstrip() in str(c.requests[-1])
+                            c.reopen()
+                    prompt = "Several paragraphs. " * 90 if mode == "growth" else "Last question"
+                    assert c.ask(prompt, side)["text"] == "Last"
+                    events = c.events()
+                    paused = [
+                        e
+                        for e in events
+                        if e["kind"] == "context_compaction_skipped"
+                        and e["reason"] == "checkpoint_backoff"
+                    ]
+                    cause = mode if mode in ("budget", "transient", "no_savings") else "format"
+                    assert len(paused) == skips and all(e["cause"] == cause for e in paused)
+                    assert sum(e["kind"] == "context_summary_request" for e in events) == len(
+                        invalid
+                    ) + int(mode != "edit")
+                    assert c.context(side)["compactions"] == int(mode != "edit")
+                    if mode == "overflow":
+                        assert any(e.get("trigger") == "input_overflow" for e in events)
+                    if mode == "edit":
+                        assert "Use the revised notes." in str(c.requests[-1])
+                    assert prompt.rstrip() in str(c.requests[-1])
+
+
+def small_output_windows():
+    prompt = (
+        "Print the integers 1 through 100 in order, separated by spaces, then END. Nothing else."
+    )
+    numbers = " ".join(map(str, range(1, 101))) + " END"
+    head = numbers[: numbers.index(" 39 ")]
+    tail = numbers[numbers.index(" 95 ") :]
+    anchor = "31 32 33 34 35 36 37 38"
+    middle = numbers[numbers.index(anchor) : -len(tail)]
+    last_anchor = "87 88 89 90 91 92 93 94"
+
+    def cutoff(p, text):
+        # A provider can exhaust the entire allowance without a message.
+        details = dict(reasoning_tokens=52 if text == head else 0 if text else 128)
+        if p == "responses":
+            response = dict(
+                status="incomplete",
+                incomplete_details=dict(reason="max_output_tokens"),
+                output=[response_item(text)] if text else [],
+                usage=dict(input_tokens=112, output_tokens=128, output_tokens_details=details),
+            )
+            return packet(type="response.incomplete", response=response)
+        if p == "messages":
+            return dict(
+                stop_reason="max_tokens",
+                content=[dict(type="text", text=text)] if text else [],
+                usage=dict(input_tokens=112, output_tokens=128),
+            )
+        result = length_stop(p, text)
+        result["usage"].update(completion_tokens=128, completion_tokens_details=details)
+        return result
+
+    for p in PROTOCOLS:
+        # A loopback alias must not inherit an official service's wire fields.
+        model = MORPH_FLASH if p == "responses" else "deepseek-flash"
+        for side in (False, True):
+            for kind in ("reasoning", "partial", "stalled", "empty"):
+                visible = kind in ("partial", "stalled")
+                complete = kind in ("reasoning", "partial")
+                plan = [cutoff(p, head if visible else "")]
+                if kind == "reasoning":
+                    plan.append(cutoff(p, head))
+                if complete:
+                    plan.append(cutoff(p, middle))
+                    plan.append(protocol_reply(p, last_anchor + tail))
+                else:
+                    plan.append(cutoff(p, ""))
+                n = len(plan)
+                if complete:
+                    plan.append(protocol_reply(p, "Next"))
+                with case(
+                    f"small_window_{p}_{side}_{kind}",
+                    plan,
+                    protocol=p,
+                    model=model,
+                    outputTokens=128,
+                    reasoningEffort="high",
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    row = c.ask(prompt, side, "succeeded" if complete else "interrupted")
+                    assert len(c.requests) == n
+                    totals = c.context(side)["sessionTotals"]
+                    assert totals["requests"] == n and totals["unknown"] == 0
+                    assert (
+                        row["turnUsage"]["output"]
+                        == totals["output"]
+                        == ((n - 1) * 128 + (30 if complete else 128))
+                    )
+                    if complete:
+                        assert anchor in str(c.requests[-2]) and last_anchor in str(c.requests[-1])
+                        assert row["text"] == numbers and c.export(side).count(numbers) == 1
+                    elif visible:
+                        assert row["text"].startswith(head)
+                    c.reopen()
+                    assert len(c.requests) == n
+                    if complete:
+                        c.ask("Next?", side)
+                        history = str(c.requests[-1])
+                        assert history.count(numbers) == 1 and "Continue exactly" not in history
+                    elif not visible:
+                        assert (c.side if side else c.state)["draft"] == prompt
+                    for i, req in enumerate(c.requests):
+                        assert req.get("max_output_tokens", req.get("max_tokens")) == 128
+                        assert "thinking" not in req
+                        effort = (
+                            req.get("reasoning_effort")
+                            or req.get("reasoning", req.get("output_config"))["effort"]
+                        )
+                        if 0 < i < n:
+                            assert effort == "low" and not req.get("tools")
+                            assert "fixture-private" not in str(req)
+                        else:
+                            assert effort == "high"
+
+
+def correction_routes():
+    routes = [(p, MORPH_FLASH) for p in PROTOCOLS]
+    routes += [
+        ("chat-completions", "deepseek-flash"),
+        ("responses", "deepseek-flash"),
+        ("chat-completions", "deepseek-v4-pro"),
+    ]
+    for p, model in routes:
+        for side in (False, True):
+            for manual in (False, True):
+                name = f"correction_{p}_{model}_{side}_{manual}"
+                # The checkpoint is valid but omits both earlier names.
+                old = "Use the name MAPLE-4378."
+                latest = "Correction: use ORCHID-1567 instead."
+                paste = "Read this: " + "a story. " * 13800
+                plan = [
+                    protocol_reply(p, "Noted.", tokens=400),
+                    protocol_reply(p, "Updated.", tokens=500),
+                    protocol_reply(p, "I read the story.", tokens=49500),
+                    protocol_reply(p, SUMMARY),
+                    protocol_reply(p, "OK"),
+                ]
+                with case(name, plan, protocol=p, model=model, prefix_test="control") as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    for text in (old, latest, paste):
+                        c.ask(text, side)
+                    if manual:
+                        assert c.invoke("compactSession", side)
+                        c.idle(side)
+                    c.reopen()
+                    c.ask("Which name is current?", side)
+                    assert c.context(side)["compactions"] == 1
+                    assert latest in str(c.requests[3])
+                    answer = c.requests[-1]
+                    wire = str(answer.get("input", answer.get("messages")))
+                    assert wire.count(latest) == 1 and paste not in wire
+                    assert old not in wire or wire.index(old) < wire.index(latest)
+                    if p == "chat-completions":
+                        assert ("max_completion_tokens" in answer) == (model == MORPH_FLASH)
+                    if model == MORPH_FLASH:
+                        assert "thinking" not in answer and "reasoning_effort" not in answer
+
+
+def smaller_window():
+    p = "responses"
+    for side in (False, True):
+        for switch in (False, True):
+            for kind in ("summary", "ok", "large", "answer", "draft", "queue"):
+                name = f"handoff_{switch}_{side}_{kind}"
+                plan = [protocol_reply(p, "Ocean. " * 10500)]
+                if kind in ("ok", "answer"):
+                    plan += [protocol_reply(p, SUMMARY)] * 3
+                    plan += [protocol_reply(p, TAIL) if kind == "ok" else (402, "payment")]
+                elif kind == "summary":
+                    plan += [OVERFLOW]
+                elif kind in ("draft", "queue"):
+                    plan += ["slow_error:402"]
+                with case(name, plan, protocol=p, model="deepseek-v4-pro") as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    c.ask("Keep the original.", side)
+                    path = next(c.book.rglob("context.json"))
+                    original = path.read_bytes()
+                    saved = c.state["modelSettings"]
+                    model = MORPH_FLASH if switch else saved["model"]
+                    profile = dict(
+                        saved,
+                        contextTokens=16000,
+                        outputTokens=4096,
+                        model=model,
+                        followModelContext=False,
+                        useModelDefaults=False,
+                    )
+                    assert c.invoke("updateModelSettings", profile, "", False, "")
+                    prompt = "a" * 37000 if kind == "large" else QUESTION
+                    if kind in ("draft", "queue"):
+                        c.submit(prompt, side)
+                        if kind == "queue":
+                            c.submit(RULE, side)
+                        else:
+                            c.invoke("side.setDraft" if side else "setDraft", RULE)
+                        c.idle(side)
+                    else:
+                        status = (
+                            "succeeded"
+                            if kind == "ok"
+                            else "interrupted"
+                            if kind == "large"
+                            else "failed"
+                        )
+                        row = c.ask(prompt, side, status)
+                        if kind == "ok":
+                            assert row["text"] == TAIL and c.context(side)["compactions"] == 1
+                    assert all(body["model"] == model for body in c.requests[1:])
+                    assert sum(
+                        body["input"][-1]["content"] == prompt for body in c.requests[1:]
+                    ) == int(kind in ("ok", "answer"))
+                    c.reopen()
+                    state = c.side if side else c.state
+                    if kind == "ok":
+                        assert not state["draft"] and path.read_bytes() != original
+                    else:
+                        assert path.read_bytes() == original
+                        if kind in ("draft", "queue"):
+                            assert state["queuePaused"]
+                            assert state["draft"] == (RULE if kind == "draft" else "")
+                            assert [r["text"] for r in state["pendingInputs"]] == (
+                                [prompt, RULE] if kind == "queue" else [prompt]
+                            )
+                        else:
+                            assert state["draft"] == prompt
+
+
+def calibrated_chat():
+    # The retry receipt is deliberately tiny. Only the first request's
+    # input describes the original full history; no output cap may grow.
+    rule = "后续回复必须以 BLUE-KITE 结尾。"
+    note = rule + " September October November December." * 660
+    question = "Notes:" + " December" * 1440 + "\n按之前的要求继续。"
+    for protocol in PROTOCOLS:
+        for side in (False, True):
+            for mode, prefix, suffix in (
+                ("reasoning", "", "好"),
+                ("text", "已", "阅"),
+                ("lines", "重复\n重复\n", "重复"),
+                ("table", "|月份|总数|\n|---|---|\n|十二月|", "12|"),
+                ("fence", "~~~text\nhello\n", "world\n~~~"),
+            ):
+                plan = [
+                    protocol_reply(protocol, prefix, tokens=3654, limited=True),
+                    protocol_reply(protocol, suffix, tokens=144),
+                    protocol_reply(protocol, "结尾：BLUE-", tokens=6163, limited=True),
+                    protocol_reply(protocol, "KITE", tokens=154),
+                ]
+                with case(
+                    f"calibrated_{protocol}_{side}_{mode}",
+                    plan,
+                    protocol=protocol,
+                    model=MORPH_FLASH,
+                    contextTokens=12288,
+                    outputTokens=128,
+                    policy_test="control",
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    assert c.ask(note, side)["text"] == prefix + suffix
+                    usage = c.context(side)
+                    assert not usage["measured"] and usage["estimated"]
+                    assert 3654 < usage["tokens"] < 3900
+                    c.reopen()
+                    assert c.ask(question, side)["text"] == "结尾：BLUE-KITE"
+                    assert c.context(side)["compactions"] == 0
+                    for i, req in enumerate(c.requests):
+                        history = req.get("input", req.get("messages"))
+                        assert note in [x["content"] for x in history]
+                        if i >= 2:
+                            assert question in [x["content"] for x in history]
+                        if i == 3:
+                            assert "exact spelling" in history[-1]["content"]
+                        assert not req.get("tools") and "fixture-private" not in str(req)
+                        assert (
+                            next(
+                                req[k]
+                                for k in (
+                                    "max_output_tokens",
+                                    "max_tokens",
+                                    "max_completion_tokens",
+                                )
+                                if k in req
+                            )
+                            == 128
+                        )
+
+
+def recovery_budget():
+    for side in (False, True):
+        # The last full prompt fit the local estimate but triggered proactive
+        # compaction on measured input. Two unusable summaries must not
+        # suppress the answer; no headroom still means no POST.
+        for room in (True, False):
+            plan = capacity()[:2] + [
+                # Of 59,904 input tokens, leave 204 for the continuation:
+                # enough for the join instruction but not the next turn's
+                # 256-token safety margin after a failed summary.
+                chat("Cut", "length", tokens=49500 if room else 59700, native=True),
+                chat(" off", tokens=153, native=True),
+                chat("bad checkpoint"),
+                chat("bad checkpoint"),
+            ]
+            if room:
+                plan.append(chat("Answer"))
+            with case(f"retry_headroom_{side}_{room}", plan, policy_test="control") as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                c.ask("Use BLUE-KITE. " + NOTES[0], side)
+                c.ask(NOTES[1], side)
+                assert c.ask(NOTES[2], side)["text"] == "Cut off"
+                c.reopen()
+                row = c.ask(QUESTION, side, "succeeded" if room else "interrupted")
+                assert sum(e["kind"] == "context_summary_request" for e in c.events()) == 2
+                if room:
+                    assert row["text"] == "Answer"
+                    assert "BLUE-KITE" in str(c.last) and "Cut off" in str(c.last)
+                else:
+                    assert (c.side if side else c.state)["draft"] == QUESTION
+
+        # If even the join would overrun the measured window, do not
+        # discard the earlier question or send another request.
+        with case(
+            f"retry_no_join_{side}",
+            capacity()[:2] + [chat("Cut", "length", tokens=59800, native=True)],
+            policy_test="control",
+        ) as c:
+            if side:
+                assert c.invoke("createSideChat")
+            c.ask("Use BLUE-KITE. " + NOTES[0], side)
+            c.ask(NOTES[1], side)
+            row = c.ask(NOTES[2], side, "interrupted")
+            assert (
+                row["text"].startswith("Cut") and row["turnUsage"]["stopReason"] == "context_limit"
+            )
+            c.reopen()
+            assert (c.side_rows if side else c.rows)[-1]["text"] == row["text"]
+
+        # A missing cutoff receipt must not drop an old correction along
+        # with a very long assistant answer. Do not replay private fields.
+        cut = chat("The answer: ", "length", native=True)
+        del cut["usage"]
+        long_answer = " December" * 21000
+        plan = [
+            chat(long_answer, tokens=500, native=True),
+            chat("Ready", tokens=21800, native=True),
+            cut,
+            chat("ORCHID", native=True),
+        ]
+        plan[0]["usage"]["completion_tokens"] = 21000
+        with case(f"unmetered_history_{side}", plan, contextTokens=80000, outputTokens=24576) as c:
+            if side:
+                assert c.invoke("createSideChat")
+            c.ask("Correction: ORCHID.", side)
+            c.ask("Ready?", side)
+            assert c.ask("Which name?", side)["text"] == "The answer: ORCHID"
+            assert "ORCHID" in str(c.last) and "Ready?" in str(c.last)
+            assert long_answer not in str(c.last) and "fixture-private" not in str(c.last)
+            assert not c.context(side).get("prefixInput")
+
+
+def migrated_chat():
+    for p in PROTOCOLS:
+        for side in (False, True):
+            for change in ("model", "effort", "protocol", "legacy", "damaged", "type"):
+                target = (
+                    ("chat-completions" if p == "responses" else "responses")
+                    if change == "protocol"
+                    else p
+                )
+                plan = [protocol_reply(p, "Noted", tokens=150), protocol_reply(target, "Two")]
+                valid = change not in ("damaged", "type")
+                if valid:
+                    plan.extend(
+                        [
+                            protocol_reply(target, "Three"),
+                            protocol_reply(target, "Four"),
+                            protocol_reply(p, "Five"),
+                        ]
+                    )
+                with case(
+                    f"migrated_{p}_{side}_{change}", plan, protocol=p, model=MORPH_FLASH
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    c.ask("Remember RIVER-413.", side)
+                    original = dict(c.state["modelSettings"])
+                    settings = dict(original)
+                    if change == "protocol":
+                        route = "responses" if target == "responses" else "chat/completions"
+                        settings.update(
+                            protocol=target, url=f"http://127.0.0.1:{server.server_port}/{route}"
+                        )
+                    elif change == "effort":
+                        settings["reasoningEffort"] = "high"
+                    else:
+                        settings["model"] = "deepseek-v4-pro"
+                    assert c.invoke("updateModelSettings", settings, "", False, "")
+                    assert c.ask("Second", side)["text"] == "Two"
+                    path = next(c.book.rglob("context.json"))
+                    state = json.loads(path.read_bytes())
+                    pair = state["groups"][0]
+                    assert "requestOnly" not in pair
+                    assert "fixture-private" not in str(pair)
+                    backup = path.with_name(path.name + ".before-request-only-v2")
+                    if change in ("legacy", "damaged", "type"):
+                        pair["requestOnly"] = "false" if change == "type" else None
+                        if change == "damaged":
+                            pair["items"][1]["content"] = "Different"
+                        path.write_text(json.dumps(state), encoding="utf-8")
+                        source = path.read_bytes()
+                    if not valid:
+                        c.ask("Third", side, "failed")
+                        assert path.read_bytes() == source and not backup.exists()
+                        continue
+                    assert c.ask("Third", side)["text"] == "Three"
+                    c.reopen()
+                    assert c.ask("Fourth", side)["text"] == "Four"
+                    assert c.invoke("updateModelSettings", original, "", False, "")
+                    assert c.ask("Fifth", side)["text"] == "Five"
+                    assert "requestOnly" not in json.loads(path.read_bytes())["groups"][0]
+                    for request in c.requests[1:]:
+                        assert str(request).count("RIVER-413") == 1
+                        assert "fixture-private" not in str(request)
+                    if change == "legacy":
+                        assert backup.read_bytes() == source
+                    else:
+                        assert not backup.exists()
+
+
+def transcript_commit():
+    for side in (False, True):
+        for mode in ("failed_write", "stale_run", "stale_prompt", "no_commit", "crash"):
+            # Save the real running snapshot at POST time. In the failure
+            # case a directory blocks just the final transcript replacement.
+            class Plan(list):
+                def __getitem__(self, index):
+                    if index == 0:
+                        self.path = next(
+                            path
+                            for path in c.book.rglob("conversation.json")
+                            if "Which park?" in path.read_text()
+                        )
+                        self.before = json.loads(self.path.read_bytes())
+                        if mode == "failed_write":
+                            self.path.unlink()
+                            self.path.mkdir()
+                    return super().__getitem__(index)
+
+            valid = mode in ("crash", "failed_write")
+            plan = Plan([chat("SAVED-428")])
+            if valid:
+                plan.append(chat("Continued"))
+            with case(f"commit_{side}_{mode}", plan) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                status = "save_pending" if mode == "failed_write" else "succeeded"
+                assert c.ask("Which park?", side, status)["text"] == "SAVED-428"
+                if mode == "failed_write":
+                    assert (c.side if side else c.state)["queuePaused"]
+                c.close(crash=True)
+                if mode == "failed_write":
+                    plan.path.rmdir()
+                prior = plan.before
+                context = plan.path.with_name("context.json")
+                saved = json.loads(context.read_bytes())
+                assert saved["committedChat"] == prior["messages"][-1]["runId"]
+                if mode == "stale_run":
+                    saved["committedChat"] = prior["messages"][-2]["id"]
+                if mode == "stale_prompt":
+                    prior["messages"][-2]["text"] = "Changed question"
+                if mode == "no_commit":
+                    del saved["committedChat"]
+                context.write_text(json.dumps(saved))
+                plan.path.write_text(json.dumps(prior))
+                c.open()
+                c.reopen()
+                row = (c.side_rows if side else c.rows)[-1]
+                assert len(c.requests) == 1
+                assert row["status"] == ("succeeded" if valid else "interrupted")
+                assert c.export(side).count("SAVED-428") == int(valid)
+                if valid:
+                    assert row["text"] == "SAVED-428"
+                    assert json.loads(plan.path.read_bytes())["messages"][-1]["text"] == row["text"]
+                    c.ask("Again", side)
+                    assert str(c.last).count("SAVED-428") == 1
+
+
+def session_totals():
+    for side in (False, True):
+        for p in PROTOCOLS:
+            for missing in (False, True):
+                reply = protocol_reply(p, "River notes")
+                # The title may finish before or after the answer.
+                with case(
+                    f"totals_title_{p}_{side}_{missing}",
+                    [reply, reply],
+                    protocol=p,
+                    model=MORPH_FLASH,
+                    automatic_titles=True,
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    if missing:
+
+                        class TitleFailure(list):
+                            def __getitem__(self, index):
+                                body = c.requests[-1]
+                                if 1024 in [
+                                    body.get(k)
+                                    for k in (
+                                        "max_output_tokens",
+                                        "max_completion_tokens",
+                                        "max_tokens",
+                                    )
+                                ]:
+                                    return (402, "payment")
+                                return super().__getitem__(index)
+
+                        c.server.plan = TitleFailure(c.server.plan)
+                    row = c.ask("What is a river?", side)
+                    assert row["turnUsage"]["output"] == 30
+                    totals = c.context(side)["sessionTotals"]
+                    while totals["requests"] < 2 or (totals["unknown"] and not totals["failed"]):
+                        c.read()
+                        totals = c.context(side)["sessionTotals"]
+                    assert totals["requests"] == 2 and totals["titles"] == 1
+                    assert totals["output"] == (30 if missing else 60)
+                    assert totals["input"] == (112 if missing else 224)
+                    assert totals["unknown"] == totals["failed"] == int(missing)
+                    c.reopen()
+                    assert c.context(side)["sessionTotals"] == totals
+                    if side:
+                        assert "sessionTotals" not in c.usage
+
+        for kind in ("used", "discarded", "retry", "missing", "crash", "corrupt"):
+            plan = [chat("Spring. " * 1000, native=True)]
+            if kind in ("used", "discarded"):
+                plan += [chat(SUMMARY)]
+            if kind == "missing":
+                plan += [dict(choices=chat("Done")["choices"])]
+            if kind == "retry":
+                plan += [(503, "0"), chat("Done")]
+            if kind == "crash":
+                plan += ["hold_text"]
+            if kind == "corrupt":
+                plan += [chat("Still working")]
+            with case(f"totals_{kind}_{side}", plan) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                c.ask(QUESTION, side)
+                if kind in ("used", "discarded"):
+                    assert c.manage("prepare", side)
+                    c.wait_summary("ready", side)
+                    if kind == "used":
+                        assert c.invoke("compactSession", side)
+                        c.idle(side)
+                    else:
+                        assert c.manage("cancel", side)
+                elif kind == "crash":
+                    c.submit(RULE, side)
+                    deadline = time.monotonic() + 5
+                    while len(c.requests) < 2:
+                        assert time.monotonic() < deadline
+                        time.sleep(0.01)
+                    c.reopen(crash=True)
+                elif kind == "corrupt":
+                    path = next(c.book.rglob("session-usage.json"))
+                    path.write_text('{"version":1,"requests":-1}')
+                    c.reopen()
+                    assert c.context(side)["sessionTotals"] == {"unavailable": True}
+                    c.ask("Next", side)
+                    assert path.read_text() == '{"version":1,"requests":-1}'
+                    continue
+                else:
+                    c.ask("Next", side)
+                c.reopen()
+                totals = c.context(side)["sessionTotals"]
+                assert totals["requests"] == len(plan)
+                assert totals["output"] == (30 if kind in ("missing", "crash") else 60)
+                assert totals["unknown"] == int(kind in ("missing", "retry", "crash"))
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Chat replay requires Python assertions")
@@ -1318,9 +3474,53 @@ if __name__ == "__main__":
         public_replies: 22,
         optional_envelopes: 12,
         saved_replies: 22,
+        prefix_experiment: 14,
+        queue_protocols: 21,
+        empty_replies: 33,
+        preflight_budget: 20,
+        history_branches: 22,
+        preview_charges: 20,
+        preview_routes: 10,
+        preflight_recovery: 24,
+        interrupted_drafts: 24,
+        continued_limits: 30,
+        recovery_edges: 18,
     }
-    parser.add_argument("--group", choices=[fn.__name__ for fn in groups])
+    continuity = {
+        continuation_join: 24,
+        small_output_windows: 24,
+        correction_routes: 24,
+        smaller_window: 24,
+        session_totals: 24,
+        calibrated_chat: 30,
+        migrated_chat: 36,
+        recovery_budget: 8,
+        transcript_commit: 10,
+    }
+    reliability = {
+        sequenced_responses: 40,
+        context_review: 24,
+        prepared_tail: 30,
+        route_policy: 48,
+        short_tail_join: 30,
+        response_consistency: 66,
+        response_framing: 3,
+        edited_checkpoints: 24,
+        checkpoint_backoff: 72,
+    }
+    select = parser.add_mutually_exclusive_group()
+    select.add_argument(
+        "--group", choices=[fn.__name__ for fn in groups | continuity | reliability]
+    )
+    select.add_argument("--suite", choices=("replay", "continuity", "reliability"))
     args = parser.parse_args()
+    if args.suite == "continuity":
+        groups = continuity
+    elif args.suite == "reliability":
+        groups = reliability
+    elif not args.suite:
+        groups.update(continuity)
+        groups.update(reliability)
     passed = set()
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()

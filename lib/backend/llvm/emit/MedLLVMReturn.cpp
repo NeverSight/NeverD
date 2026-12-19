@@ -10,8 +10,6 @@
 ///
 //===----------------------------------------------------------------------===//
 
-#include "../X86/MedLLVMSourceSEHFilter.h"
-
 #include "neverd/backend/LLVMSourceUnknownValue.h"
 #include "neverd/backend/LLVMValueProvenance.h"
 #include "neverd/backend/llvm/LLVMSourceSEHFilter.h"
@@ -24,6 +22,7 @@
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/MedReturnValue.h"
+#include "neverd/ir/med/X86/X86RegistrationCallback.h"
 
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/IR/Constants.h"
@@ -151,7 +150,7 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       TargetFormat == BinaryFormat::COFF && CurMedFunc &&
       (RetTy->isVoidTy() ||
        (RetTy->isIntegerTy() && !RetTy->isIntegerTy(32))) &&
-      x86_registration::isSourceFilterReturn(*CurMedFunc, Op)) {
+      isRegistrationSEHFilterReturn(*CurMedFunc, Op)) {
     auto *Value = getVar(Op.Inputs[0], Builder);
     if (Value->getType()->isIntegerTy(32))
       FilterResult = Value;
@@ -597,13 +596,14 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         rejectEscapingAddressFragment(*HiVar,
                                       "the high half of a return value");
         SecondWord = GetReturnValue(*HiVar);
-      } else if (WantPair && !RetVar && !HiVar &&
-                 ParamRegoffMap.count(IntRetOff) &&
+      } else if (WantPair && !HiVar && ParamRegoffMap.count(IntRetOff) &&
                  ParamRegoffMap.count(HiRetOff) &&
-                 registerUntouchedFromEntry(*CurMedFunc, Blk, IntRetOff,
-                                            WordBytes, TargetArch) &&
-                 registerUntouchedFromEntry(*CurMedFunc, Blk, HiRetOff,
-                                            WordBytes, TargetArch)) {
+                 (returnsIncomingI386Pair(*CurMedFunc, Blk, Op, TRI) ||
+                  (!RetVar &&
+                   registerUntouchedFromEntry(*CurMedFunc, Blk, IntRetOff,
+                                              WordBytes, TargetArch) &&
+                   registerUntouchedFromEntry(*CurMedFunc, Blk, HiRetOff,
+                                              WordBytes, TargetArch)))) {
         // A bare return can forward the entire incoming argument pair.
         MedVar Incoming;
         Incoming.Kind = MedVar::Reg;

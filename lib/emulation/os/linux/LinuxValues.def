@@ -23,6 +23,7 @@ NEVERD_LINUX_VALUE(MaxIOVectors, 1024)
 NEVERD_LINUX_VALUE(IOVectorSize, 16)
 NEVERD_LINUX_VALUE(IOVectorLengthOffset, 8)
 NEVERD_LINUX_VALUE(MaxSignedIOSize, 0x7fffffffffffffffULL)
+NEVERD_LINUX_VALUE(LargestFileOffset, 0x7fffffffffffffffULL)
 NEVERD_LINUX_VALUE(MaxReadWriteSize, 0x7fffffff)
 NEVERD_LINUX_VALUE(PriorityProcess, 0)
 NEVERD_LINUX_VALUE(PriorityUser, 2)
@@ -75,7 +76,8 @@ NEVERD_LINUX_VALUE(DeviceMappingPageSize, 4096)
 // Explicit residency observations currently select the 4 KiB LP64 contract.
 NEVERD_LINUX_VALUE(ResidencyPageSize, 4096)
 NEVERD_LINUX_VALUE(DeviceMemoryLimit, 16)
-NEVERD_LINUX_VALUE(FileByteLimit, 16 * 1024 * 1024)
+NEVERD_LINUX_VALUE(FileByteLimit,
+                  ::neverd::limits::emulation::kMaxLinuxFileBytes)
 NEVERD_LINUX_VALUE(ProcBlockSize, 1024)
 NEVERD_LINUX_VALUE(FilePathLimit, 4096)
 NEVERD_LINUX_VALUE(FileNameLimit, 255)
@@ -110,6 +112,37 @@ NEVERD_LINUX_VALUE(MmapBase, 0x100000000ULL)
 NEVERD_LINUX_VALUE(MapPrivate, 0x02)
 NEVERD_LINUX_VALUE(MapShared, 0x01)
 NEVERD_LINUX_VALUE(MapAnonymous, 0x20)
+NEVERD_LINUX_VALUE(MapFixed, 0x10)
+// Accepted and ignored by Linux for private mappings.
+NEVERD_LINUX_VALUE(MapDenyWrite, 0x800)
+NEVERD_LINUX_VALUE(MapNoReserve, 0x4000)
+NEVERD_LINUX_VALUE(NoDevice, 19)
+NEVERD_LINUX_VALUE(PtraceTraceMe, 0)
+// futex(2): the commands a process's only task answers or refuses, the
+// operation flags, a bitset matching every waiter, and the word and timeout
+// sizes.
+NEVERD_LINUX_VALUE(FutexWait, 0)
+NEVERD_LINUX_VALUE(FutexWake, 1)
+NEVERD_LINUX_VALUE(FutexLockPI, 6)
+NEVERD_LINUX_VALUE(FutexWaitBitset, 9)
+NEVERD_LINUX_VALUE(FutexWakeBitset, 10)
+NEVERD_LINUX_VALUE(FutexWaitRequeuePI, 11)
+NEVERD_LINUX_VALUE(FutexLockPI2, 13)
+NEVERD_LINUX_VALUE(FutexPrivate, 128)
+NEVERD_LINUX_VALUE(FutexClockRealtime, 256)
+NEVERD_LINUX_VALUE(FutexBitsetAny, 0xffffffff)
+NEVERD_LINUX_VALUE(FutexWordBytes, 4)
+NEVERD_LINUX_VALUE(FutexTimeoutBytes, 16)
+// setitimer's timers, clock_nanosleep's TIMER_ABSTIME, and struct itimerval:
+// an interval timeval, then a value timeval, of two 64-bit fields each.
+NEVERD_LINUX_VALUE(IntervalTimerReal, 0)
+NEVERD_LINUX_VALUE(IntervalTimerVirtual, 1)
+NEVERD_LINUX_VALUE(IntervalTimerProfile, 2)
+NEVERD_LINUX_VALUE(TimerAbsoluteTime, 1)
+NEVERD_LINUX_VALUE(IntervalTimerBytes, 32)
+// struct new_utsname: six NUL-padded fields of __NEW_UTS_LEN + 1 bytes.
+NEVERD_LINUX_VALUE(UtsFieldBytes, 65)
+NEVERD_LINUX_VALUE(UtsFieldCount, 6)
 NEVERD_LINUX_VALUE(ProtRead, 0x01)
 NEVERD_LINUX_VALUE(ProtWrite, 0x02)
 NEVERD_LINUX_VALUE(ProtExecute, 0x04)
@@ -125,6 +158,28 @@ NEVERD_LINUX_VALUE(SignalKill, 9)
 NEVERD_LINUX_VALUE(SignalStop, 19)
 NEVERD_LINUX_VALUE(SignalActionSize, 32)
 NEVERD_LINUX_VALUE(SignalMaskSize, 8)
+// struct robust_list_head: next, futex_offset and list_op_pending.
+NEVERD_LINUX_VALUE(RobustListHeadSize, 24)
+// RLIM_NLIMITS, RLIMIT_STACK, RLIMIT_NOFILE and struct rlimit64.
+NEVERD_LINUX_VALUE(ResourceLimitCount, 16)
+NEVERD_LINUX_VALUE(ResourceLimitStack, 3)
+NEVERD_LINUX_VALUE(ResourceLimitFiles, 7)
+NEVERD_LINUX_VALUE(ResourceLimitSize, 16)
+// GRND_NONBLOCK, GRND_RANDOM and GRND_INSECURE.
+NEVERD_LINUX_VALUE(RandomNonBlock, 0x1)
+NEVERD_LINUX_VALUE(RandomBlockingPool, 0x2)
+NEVERD_LINUX_VALUE(RandomInsecure, 0x4)
+// One block of the deterministic getrandom stream: SHA-256 output.
+NEVERD_LINUX_VALUE(RandomBlockSize, 32)
+// PIPE_DEF_BUFFERS pages, and the block size pipefs reports.
+NEVERD_LINUX_VALUE(PipeCapacity, 65536)
+NEVERD_LINUX_VALUE(PipeBlockSize, 4096)
+NEVERD_LINUX_VALUE(FileFIFOMode, 0010000)
+NEVERD_LINUX_VALUE(NotTerminal, 25)
+// TCGETS, TIOCGPGRP and TIOCGWINSZ, shared by x64 and asm-generic ARM64.
+NEVERD_LINUX_VALUE(TerminalGetAttributes, 0x5401)
+NEVERD_LINUX_VALUE(TerminalGetProcessGroup, 0x540f)
+NEVERD_LINUX_VALUE(TerminalGetWindowSize, 0x5413)
 #endif
 #ifdef NEVERD_LINUX_X64_SERVICE
 NEVERD_LINUX_X64_SERVICE(Poll, 7, 3)
@@ -163,14 +218,14 @@ NEVERD_LINUX_AUX(PHDR, 3, Layout.ProgramHeaderAddress)
 NEVERD_LINUX_AUX(PHENT, 4, Image.ELFMetadata->ProgramHeaderEntrySize)
 NEVERD_LINUX_AUX(PHNUM, 5, Image.ELFMetadata->ProgramHeaders.size())
 NEVERD_LINUX_AUX(PAGESZ, 6, Layout.Memory.PageSize)
-NEVERD_LINUX_AUX(BASE, 7, 0)
+NEVERD_LINUX_AUX(BASE, 7, InterpreterBase)
 NEVERD_LINUX_AUX(FLAGS, 8, 0)
 NEVERD_LINUX_AUX(ENTRY, 9, Image.Entry + Layout.LoadBias)
 NEVERD_LINUX_AUX(UID, 11, UserID)
 NEVERD_LINUX_AUX(EUID, 12, UserID)
 NEVERD_LINUX_AUX(GID, 13, GroupID)
 NEVERD_LINUX_AUX(EGID, 14, GroupID)
-NEVERD_LINUX_AUX(HWCAP, 16, 0)
+NEVERD_LINUX_AUX(HWCAP, 16, hardwareCapabilities(Layout.Architecture))
 NEVERD_LINUX_AUX(CLKTCK, 17, ClockTicks)
 NEVERD_LINUX_AUX(SECURE, 23, 0)
 NEVERD_LINUX_AUX(RANDOM, 25, RandomAddress)
@@ -202,6 +257,7 @@ NEVERD_LINUX_SERVICE(FaccessAt, 269, 48, 3)
 NEVERD_LINUX_SERVICE(MkdirAt, 258, 34, 3)
 NEVERD_LINUX_SERVICE(ReadlinkAt, 267, 78, 4)
 NEVERD_LINUX_SERVICE(Read, 0, 63, 3)
+NEVERD_LINUX_SERVICE(PRead, 17, 67, 4)
 NEVERD_LINUX_SERVICE(Getdents64, 217, 61, 3)
 NEVERD_LINUX_SERVICE(Ioctl, 16, 29, 3)
 NEVERD_LINUX_SERVICE(Close, 3, 57, 1)
@@ -241,6 +297,13 @@ NEVERD_LINUX_SERVICE(Munmap, 11, 215, 2)
 NEVERD_LINUX_SERVICE(Madvise, 28, 233, 3)
 NEVERD_LINUX_SERVICE(Brk, 12, 214, 1)
 NEVERD_LINUX_SERVICE(Prctl, 157, 167, 5)
+NEVERD_LINUX_SERVICE(SetTidAddress, 218, 96, 1)
+NEVERD_LINUX_SERVICE(SetRobustList, 273, 99, 2)
+NEVERD_LINUX_SERVICE(ResourceLimit, 302, 261, 4)
+NEVERD_LINUX_SERVICE(GetRandom, 318, 278, 3)
+NEVERD_LINUX_SERVICE(Ptrace, 101, 117, 4)
+NEVERD_LINUX_SERVICE(Futex, 202, 98, 6)
+NEVERD_LINUX_SERVICE(Uname, 63, 160, 1)
 #endif
 #ifdef NEVERD_LINUX_ABI
 NEVERD_LINUX_ABI(X64, X64Syscall, X64AX, X64AX, X64SP, X64PC, X64DI, X64SI,
@@ -248,6 +311,12 @@ NEVERD_LINUX_ABI(X64, X64Syscall, X64AX, X64AX, X64SP, X64PC, X64DI, X64SI,
 NEVERD_LINUX_ABI(AArch64, AArch64SVC, AArch64X8, AArch64X0, AArch64SP,
                  AArch64PC, AArch64X0, AArch64X1, AArch64X2, AArch64X3,
                  AArch64X4, AArch64X5)
+#endif
+// The system name uname reports for this profile, and the machine for each
+// guest architecture, as the kernel's utsname and UTS_MACHINE give them.
+#ifdef NEVERD_LINUX_UTS
+NEVERD_LINUX_UTS(X64, "Linux", "x86_64")
+NEVERD_LINUX_UTS(AArch64, "Linux", "aarch64")
 #endif
 #ifdef NEVERD_LINUX_DYNAMIC_DEPENDENCY
 NEVERD_LINUX_DYNAMIC_DEPENDENCY(Needed, llvm::ELF::DT_NEEDED)
@@ -365,6 +434,53 @@ NEVERD_LINUX_DIAGNOSTIC(FileDirectoryCreation,
                         "Linux memory-file directory creation is unmodeled")
 NEVERD_LINUX_DIAGNOSTIC(FileInputStream,
                         "Linux standard input has no explicit input model")
+NEVERD_LINUX_DIAGNOSTIC(FileInputPartialOutput,
+                        "partial Linux standard input output fault is "
+                        "unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(PtraceRequest, "Linux ptrace request {0} is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(FutexTasks, "Linux futex among several tasks is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(FutexCommand,
+                        "Linux futex command {0} acts on other tasks, which "
+                        "are unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(FutexSleep, "a Linux futex wait would sleep with no "
+                                    "other task to wake it")
+NEVERD_LINUX_DIAGNOSTIC(FutexTimedSleep,
+                        "a timed Linux futex wait is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(UnameIdentity, "Linux uname requires a declared "
+                                       "linux_kernel.uname identity")
+NEVERD_LINUX_DIAGNOSTIC(UnameMixedAccess,
+                        "a partly writable Linux uname buffer is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(UnameMachine,
+                        "no Linux utsname machine for this architecture")
+NEVERD_LINUX_DIAGNOSTIC(TracedSignal,
+                        "a traced task's signal stop waits for its tracer, "
+                        "which is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(MemoryFixedOverlap,
+                        "Linux MAP_FIXED over the stack, a device or a GPU "
+                        "object is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(FileMappingKind,
+                        "Linux private mapping of this descriptor is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(InterpreterMissing,
+                        "the ELF interpreter is not a linux_files catalogue "
+                        "file")
+NEVERD_LINUX_DIAGNOSTIC(InterpreterImage,
+                        "the ELF interpreter is not a loadable ELF64 image of "
+                        "the program's architecture")
+NEVERD_LINUX_DIAGNOSTIC(StreamOptions,
+                        "linux_files stream metadata must describe a pipe")
+NEVERD_LINUX_DIAGNOSTIC(StreamIoctl,
+                        "Linux standard stream ioctl is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(ResourceLimitWrite,
+                        "setting a Linux resource limit is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(ResourceLimitValue,
+                        "Linux resource limit {0} has no modeled value")
+NEVERD_LINUX_DIAGNOSTIC(ResourceLimitPartialOutput,
+                        "partial Linux resource-limit output fault is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(RandomSource,
+                        "getrandom has no deterministic model entropy source")
+NEVERD_LINUX_DIAGNOSTIC(RobustListExit,
+                        "Linux robust futex list cleanup at task exit is "
+                        "unmodeled")
 NEVERD_LINUX_DIAGNOSTIC(
     FileMetadataOption,
     "linux_files metadata requires bounded regular-file observations")
@@ -426,6 +542,9 @@ NEVERD_LINUX_DIAGNOSTIC(
 NEVERD_LINUX_DIAGNOSTIC(
     String, "process argument or environment string contains a NUL byte")
 NEVERD_LINUX_DIAGNOSTIC(Service, "unsupported Linux system call {0}")
+NEVERD_LINUX_DIAGNOSTIC(ProcessContract,
+                        "the Linux ELF64 process profile runs only the checked "
+                        "user contract of the image's instruction set")
 NEVERD_LINUX_DIAGNOSTIC(
     Trap, "service request does not match the process system-call ABI")
 NEVERD_LINUX_DIAGNOSTIC(Output,
@@ -472,6 +591,22 @@ NEVERD_LINUX_DIAGNOSTIC(
     SleepRange, "Linux sleep deadline exceeds the modeled virtual time range")
 NEVERD_LINUX_DIAGNOSTIC(SleepPartialOutput,
                         "unmodeled partial Linux nanosleep remainder output")
+NEVERD_LINUX_DIAGNOSTIC(ClockSleepClock,
+                        "Linux clock_nanosleep on this clock is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(ClockSleepAbsolute,
+                        "absolute Linux clock_nanosleep is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(
+    RealTimerExpiry,
+    "an armed Linux ITIMER_REAL expires here; SIGALRM delivery from interval "
+    "timers is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(
+    CPUIntervalTimer,
+    "Linux ITIMER_VIRTUAL and ITIMER_PROF count CPU time, which is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(
+    TimerRange,
+    "Linux interval timer deadline exceeds the modeled virtual time range")
+NEVERD_LINUX_DIAGNOSTIC(TimerPartialOutput,
+                        "unmodeled partial Linux interval timer output")
 #endif
 
 // Append service identities; existing internal catalogue values stay stable.
@@ -487,4 +622,13 @@ NEVERD_LINUX_X64_SERVICE(Rename, 82, 2)
 #endif
 #ifdef NEVERD_LINUX_SERVICE
 NEVERD_LINUX_SERVICE(RenameAt, 264, 38, 4)
+#endif
+
+#ifdef NEVERD_LINUX_X64_SERVICE
+NEVERD_LINUX_X64_SERVICE(Alarm, 37, 1)
+#endif
+#ifdef NEVERD_LINUX_SERVICE
+NEVERD_LINUX_SERVICE(ClockNanosleep, 230, 115, 4)
+NEVERD_LINUX_SERVICE(GetIntervalTimer, 36, 102, 2)
+NEVERD_LINUX_SERVICE(SetIntervalTimer, 38, 103, 3)
 #endif

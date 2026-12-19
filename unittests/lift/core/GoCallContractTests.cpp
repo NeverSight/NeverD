@@ -141,6 +141,91 @@ bool readsRBXTheCallLeft(const MedFunc &F, const MedOp &Call) {
   return false;
 }
 
+TEST(GoCallContract, TheLinkersTextFramingIsNoFunction) {
+  // The Go linker names places in text that hold no function.  runtime.text
+  // and runtime.etext bound it with no bytes of their own; an ELF symbol
+  // table types each a function, and the Mach-O loader gives a function
+  // symbol an export.  runtime.text takes the first function's place, whose
+  // name stays.  go:buildid holds a non-ELF image's build ID string and
+  // go:textfipsstart and go:textfipsend a byte each, which the function
+  // table lists with the functions: their symbols stay, as the module data
+  // points at them, and no function is lifted there.
+  constexpr va_t BuildID = kTextVA, Work = kTextVA + 0x100;
+  constexpr va_t FipsStart = kTextVA + 0x200, FipsEnd = kTextVA + 0x210;
+  constexpr va_t End = kTextVA + 0x220;
+  GoTestImage T;
+  T.writeText(BuildID, {0xFF, ' ', 'G', 'o', ' ', 'b', 'u', 'i', 'l', 'd'});
+  T.writeText(Work, {0xB8, 1, 0, 0, 0, 0xC3}); // mov eax, 1; ret
+  T.writeText(FipsStart, {0xCC});
+  T.writeText(FipsEnd, {0xCC});
+  for (const auto &[At, Name] :
+       {std::pair<va_t, const char *>{Work, "runtime.text"},
+        std::pair<va_t, const char *>{End, "runtime.etext"}}) {
+    Symbol Bound = Symbol::makeFunc(At, 0);
+    Bound.Name = Name;
+    Bound.Origin = NameOrigin::Stated;
+    T.Img.Symbols.push_back(std::move(Bound));
+    Export Exported;
+    Exported.Name = Name;
+    Exported.Addr = At;
+    T.Img.Exports.push_back(std::move(Exported));
+  }
+  const auto Framing = [](const char *Name, va_t Entry) {
+    GoFuncSpec F;
+    F.Name = Name;
+    F.EntryVA = Entry;
+    return F;
+  };
+  T.installPclnTab(buildPclnTab(kGo116Magic,
+                                {Framing("go:buildid", BuildID),
+                                 goFunction("main.work", Work),
+                                 Framing("go:textfipsstart", FipsStart),
+                                 Framing("go:textfipsend", FipsEnd)},
+                                End)
+                       .Bytes);
+  go_loader::parseGoExceptions(T.Img);
+  const auto &Module = T.Img.ExceptionMetadata.GoModule;
+  ASSERT_TRUE(Module.has_value());
+  EXPECT_EQ(Module->TextFraming,
+            (std::vector<va_t>{BuildID, FipsStart, FipsEnd}));
+  std::map<va_t, std::set<std::string>> Functions;
+  for (const Symbol &S : T.Img.Symbols)
+    if (S.IsFunc)
+      Functions[S.Addr].insert(S.Name);
+  EXPECT_EQ(Functions[Work], std::set<std::string>{"main.work"});
+  EXPECT_FALSE(Functions.count(End));
+  for (const auto &[At, Name] :
+       {std::pair<va_t, const char *>{BuildID, "go:buildid"},
+        std::pair<va_t, const char *>{FipsStart, "go:textfipsstart"},
+        std::pair<va_t, const char *>{FipsEnd, "go:textfipsend"}})
+    EXPECT_EQ(Functions[At], std::set<std::string>{Name});
+  for (const Export &E : T.Img.Exports)
+    EXPECT_NE(llvm::StringRef(E.Name).find("runtime."), 0u) << E.Name;
+  EXPECT_TRUE(T.Img.DataInCode.empty());
+
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  llvm::LLVMContext Context;
+  const PipelineResult R = Pipeline().run(T.Img, Context, Options);
+  ASSERT_TRUE(R.Success) << R.Error;
+  for (const va_t At : {BuildID, FipsStart, FipsEnd}) {
+    SCOPED_TRACE(At);
+    EXPECT_FALSE(llvm::any_of(R.LowFuncs, [&](const LowFunc &Function) {
+      return Function.Entry == At;
+    }));
+    const auto Audit =
+        llvm::find_if(R.FunctionAudits, [&](const PipelineFunctionAudit &A) {
+          return A.Entry == At;
+        });
+    ASSERT_NE(Audit, R.FunctionAudits.end());
+    EXPECT_EQ(Audit->Disposition,
+              PipelineFunctionDisposition::SkippedRuntimeScaffold);
+  }
+  EXPECT_TRUE(llvm::any_of(R.LowFuncs, [&](const LowFunc &Function) {
+    return Function.Entry == Work;
+  }));
+}
+
 TEST(GoCallContract, ACallFromGoCodeChangesRBX) {
   const BinaryImage Img = image(true);
   ASSERT_TRUE(isGoCode(Img, IndirectCaller));
@@ -4580,8 +4665,15 @@ TEST(GoStackABI, AnIndirectCallPassesNothingInARegister) {
   const std::string Method = highCBody(R, T.Img, "main_m");
   EXPECT_NE(Method.find(")(arg0);"), std::string::npos) << Method;
   EXPECT_EQ(Method.find("__builtin_trap"), std::string::npos) << Method;
-  // The goroutine the check read reaches nothing now.
-  EXPECT_EQ(Method.find("neverd_mem_load_fs"), std::string::npos) << Method;
+  // Removing the stack check leaves its FS read observable. The read
+  // must stay at FS:-8 exactly once, without becoming a call argument.
+  const size_t Read = Method.find("neverd_mem_load_fs_i64(");
+  ASSERT_NE(Read, std::string::npos) << Method;
+  EXPECT_EQ(Method.find("neverd_mem_load_fs", Read + 1), std::string::npos)
+      << Method;
+  EXPECT_LT(Method.find("(-8)", Read), Method.find(';', Read)) << Method;
+  EXPECT_LT(Read, Method.find(")(arg0);")) << Method;
+  EXPECT_EQ(Method.find("morestack"), std::string::npos) << Method;
   const std::string FuncValue = highCBody(R, T.Img, "main_n");
   EXPECT_NE(FuncValue.find(")))();"), std::string::npos) << FuncValue;
   EXPECT_EQ(FuncValue.find("__builtin_trap"), std::string::npos) << FuncValue;

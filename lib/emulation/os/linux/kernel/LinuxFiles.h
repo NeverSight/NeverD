@@ -72,6 +72,19 @@ public:
           const std::optional<LinuxNetworkOptions> &Network,
           ProcessResult &Result, ThreadContext *Thread = nullptr);
   bool isRegularFile(uint32_t FD) const;
+  /// The bytes a private mapping of FD copies, and the errno do_mmap returns
+  /// after placement: EACCES for a file not open for reading, ENODEV for a
+  /// description without an mmap operation. EBADF without the descriptor;
+  /// none once Result records that the mapping is unmodeled.
+  struct MappedFile {
+    llvm::ArrayRef<uint8_t> Bytes;
+    std::optional<uint64_t> AccessError;
+    /// file_mmap_size_max: regular files end at the largest file offset;
+    /// pipes, directories and anonymous inodes at the largest address.
+    uint64_t SizeLimit = UINT64_MAX;
+  };
+  std::variant<MappedFile, uint64_t, std::monostate>
+  mappingFile(uint32_t FD, ProcessResult &Result) const;
   /// Missing descriptor returns EBADF; another descriptor kind returns null.
   /// The borrowed catalogue identity outlives every mapping in this process.
   std::variant<std::shared_ptr<LinuxDeviceState>, uint64_t>
@@ -222,6 +235,8 @@ private:
   std::function<std::vector<ProcTask>()> TaskProvider;
   uint32_t CurrentTask = ThreadID;
   uint64_t IoctlTraceBytes = 0;
+  // A pipe's bytes are consumed once for every description that reads it.
+  uint64_t InputConsumed = 0;
   llvm::Expected<std::optional<uint64_t>>
   tracedIoctl(const ProcessServiceEvent &Event, ProcessResult &Result);
   std::vector<std::weak_ptr<LinuxDeviceState>> DeviceDescriptions;
@@ -299,15 +314,25 @@ private:
   llvm::Expected<Pathname> readPath(uint64_t Address, bool AllowEmpty = false);
   llvm::Expected<std::optional<uint64_t>> attributeNameError(uint64_t Address);
   static std::optional<ParsedPath> parsePath(llvm::StringRef Path);
+  /// Name as Linux resolves it from Directory: an absolute name alone, and a
+  /// relative one under the declared working directory when Directory is
+  /// AT_FDCWD. Relative names elsewhere, and without a working directory,
+  /// have none.
+  std::optional<ParsedPath> resolvePath(llvm::StringRef Name,
+                                        uint32_t Directory) const;
   PathKind lookupPath(const std::string &Path,
                       bool RequiresDirectory = false) const;
   llvm::Expected<std::optional<uint64_t>>
   readLink(uint32_t Directory, uint64_t Path, uint64_t Address, uint32_t Size,
            ProcessResult &Result);
-  llvm::Expected<std::optional<uint64_t>>
-  access(uint64_t Address, uint32_t Mode, ProcessResult &Result);
-  llvm::Expected<std::optional<uint64_t>>
-  makeDirectory(uint64_t Address, uint32_t Mode, ProcessResult &Result);
+  llvm::Expected<std::optional<uint64_t>> access(uint32_t DirectoryFD,
+                                                 uint64_t Address,
+                                                 uint32_t Mode,
+                                                 ProcessResult &Result);
+  llvm::Expected<std::optional<uint64_t>> makeDirectory(uint32_t DirectoryFD,
+                                                        uint64_t Address,
+                                                        uint32_t Mode,
+                                                        ProcessResult &Result);
   llvm::Expected<std::optional<uint64_t>>
   createFile(const std::string &Path, uint32_t Flags, uint32_t Mode,
              uint32_t FD, bool SearchAncestors, ProcessResult &Result);
@@ -316,12 +341,26 @@ private:
        uint32_t Directory = AtCurrentDirectory);
   llvm::Expected<std::optional<uint64_t>>
   getWorkingDirectory(uint64_t Address, uint64_t Size, ProcessResult &Result);
-  llvm::Expected<std::optional<uint64_t>>
-  unlinkPath(uint64_t Address, uint32_t Flags, ProcessResult &Result);
-  llvm::Expected<std::optional<uint64_t>>
-  renameFile(uint64_t OldAddress, uint64_t NewAddress, ProcessResult &Result);
+  llvm::Expected<std::optional<uint64_t>> unlinkPath(uint32_t DirectoryFD,
+                                                     uint64_t Address,
+                                                     uint32_t Flags,
+                                                     ProcessResult &Result);
+  llvm::Expected<std::optional<uint64_t>> renameFile(uint32_t OldDirectoryFD,
+                                                     uint64_t OldAddress,
+                                                     uint32_t NewDirectoryFD,
+                                                     uint64_t NewAddress,
+                                                     ProcessResult &Result);
   llvm::Expected<uint64_t> read(OpenFile &File, uint64_t Address,
                                 uint64_t Size);
+  /// pread64: a read at Offset that leaves the description's cursor alone.
+  llvm::Expected<std::optional<uint64_t>> readAt(uint32_t FD, uint64_t Address,
+                                                 uint64_t Size, uint64_t Offset,
+                                                 ProcessResult &Result);
+  /// Reads the declared standard input pipe, then end of file.
+  llvm::Expected<std::optional<uint64_t>>
+  readInput(uint64_t Address, uint64_t Size, ProcessResult &Result);
+  /// The declared pipe observation for a standard stream, if any.
+  const LinuxFileMetadata *streamMetadata(Stream S) const;
   uint64_t seek(OpenFile &File, uint64_t Offset, uint32_t Whence);
   llvm::Expected<std::optional<uint64_t>> close(uint32_t FD,
                                                 ProcessResult &Result);

@@ -6,10 +6,12 @@
 
 > 이 문서는 [영문 가이드](../tools-layer.md)를 요약한 것입니다. 아키텍처, 등록과 호출 규칙, 작업 기록, 헤드리스 프로토콜, 검증 명령을 담고 있으며, 이어 호출·취소·종료의 자세한 동작은 영문 가이드에 남아 있습니다.
 
-`neverd_tools`는 NPH 위에 놓인 C++20 라이브러리입니다. 도구를 검색하고, 소비자 단계를 고정하고, 정확한 동작 등록을 호출하고, 작업 기록을 보관하고, 명시적인 후속 호출을 라우팅합니다. Qt, Agent, 모델 클라이언트, 분석 엔진에는 의존하지 않으며, `neverd-plugin-host tools`와 `neverd-harness`가 레지스트리를 사용합니다.
+`neverd_tools`는 NPH 위에 놓인 C++20 라이브러리입니다. 도구를 검색하고, 소비자 단계를 고정하고, 정확한 동작 등록을 호출하고, 작업 기록을 보관하고, 명시적인 후속 호출을 라우팅합니다. Qt, Harness, 모델 클라이언트, 분석 엔진에는 의존하지 않으며, `neverd-plugin-host tools`와 `neverd-harness`가 레지스트리를 사용합니다.
+
+[Harness 도구 센터와 MCP 게이트웨이](harness-tools.md) — 로컬 MCP 서버와 프로세스 플러그인을 한곳에서 관리하고 Harness와 외부 클라이언트에 별도로 권한 부여
 
 ```text
-headless JSON-lines caller / NeverD Harness
+neverd-plugin-host tools / NeverD Harness / MCP gateway
                          ↓
                  neverd_tools
        frozen sets, policy, call IDs, continuations
@@ -17,9 +19,7 @@ headless JSON-lines caller / NeverD Harness
               NPH Actions / ProcessActions
        owner registrations, leases, Tasks, Process, Protocol
                          ↓
-             external plugin and project adapter
-                         ↓
-         existing ND worker / SDK revision and journal
+           process plugin / MCP server / ND worker
 ```
 
 ## 구현된 기능

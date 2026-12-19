@@ -661,7 +661,7 @@ public:
   /// protected body do not reach them, and their assignments do not leak out.
   void writeStmtsUnproved(const std::vector<HighStmt> &Stmts, int Indent);
   void writeTryBodyUnisolated(const std::vector<HighStmt> &Stmts, int Indent);
-  bool isCompilerEHConstant(const HighExpr &Val) const;
+  bool isCompilerEHStore(const HighStmt &Stmt, const HighExpr &Val) const;
   void emitIndent(int Indent);
   /// Emit a possibly multi-line rendered statement, indenting every line.
   void emitRenderedStatement(int Indent, llvm::StringRef Text);
@@ -1187,6 +1187,11 @@ public:
   /// as the value or as the definition it is forwarded from.  An integer it
   /// is stored or assigned to takes it as the address it is.
   bool printsPointer(const HighExpr &Value, llvm::StringRef Text) const;
+  /// Whether the C of \p Call yields a pointer: its result type is one, or
+  /// the unit declares its callee by a portable declaration that returns one
+  /// typeToC cannot spell, as an unprototyped function pointer (Windows'
+  /// FARPROC, which a program's debug information can give GetProcAddress).
+  bool callPrintsPointer(const HighExpr &Call) const;
   /// What \p Value prints as where that is a pointer printedPointerType
   /// knows: the value, the definition it is forwarded from, or the member
   /// load a temporary carries; null otherwise.
@@ -1788,10 +1793,15 @@ public:
   /// tryLeaveTargets of the try statement writeStmts is about to print.
   std::vector<va_t> NextTryLeaveTargets;
   /// The enclosing finally's single nonlocal destination, if any.
+  bool FinallyReturns = false;
   va_t FinallyResume = InvalidVA;
+  std::set<const HighExpr *> RegistrationCaptures;
+  bool isRegistrationCapture(const HighExpr &Call, bool EH4) const;
   bool TrackTryFallthrough = false;
   const HighStmt *FinallyTest = nullptr;
-  std::map<const HighStmt *, va_t> FinallyTransfers;
+  // A present entry with no label resumes with a void return.
+  std::map<const HighStmt *, std::optional<va_t>> FinallyTransfers;
+  bool hasWin32HandlerContinuation(const HighFunc &Func) const;
   void planFinallyTransfer(const HighStmt &Stmt);
   /// Labels already printed in the current function; C allows each once.
   std::set<va_t> EmittedLabels;
@@ -1942,8 +1952,17 @@ public:
   /// The convention's rules placed the cached function's debug parameters
   /// by where they arrive, rather than by position.
   mutable bool ParamsPlaced = false;
+  /// One of the cached function's recovered parameters is its MSVC hidden
+  /// result pointer, found where it arrives (bindIndirectReturnByLocation).
+  mutable bool IndirectReturnPlaced = false;
   /// Fills the cache for \p Func.
   void bindParams(const HighFunc &Func) const;
+  /// Binds \p Func's parameters where each arrives under \p FS with its
+  /// hidden result pointer in its place, where the recovered parameters
+  /// are not the declaration's and that pointer; false where they are or
+  /// the pointer is not among them.
+  bool bindIndirectReturnByLocation(const HighFunc &Func,
+                                    const FunctionSym &FS) const;
   /// emittedParamIndices' answers, which walk the function's body.
   mutable std::map<std::pair<const HighFunc *, va_t>, std::vector<size_t>>
       EmittedParamIndices;
@@ -2357,6 +2376,9 @@ public:
   /// table a compiler emits under an assembler-local label), cut at the data
   /// symbols around \p Addr, which begin objects even when unsized.
   std::optional<std::pair<va_t, uint64_t>> indexedObjectAt(va_t Addr) const;
+  /// The end of the nonzero bytes the image holds in [\p Begin, \p End):
+  /// past it every byte reads as zero.  \p Begin when it holds none.
+  va_t imageBytesEnd(va_t Begin, va_t End) const;
   /// The image's data objects, read by collectImageObjects(): those the
   /// emitter prepared for the image when it did (SharedDataObjects), else the
   /// writer's own.  Until then none, as before they were shared.

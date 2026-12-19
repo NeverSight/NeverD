@@ -10631,7 +10631,7 @@ TEST_F(SessionCAPITest, DarwinCallsPassWhatLibSystemDeclares) {
        "0x201, (int32_t)(uintptr_t)(arg2))"},
       // Preserve the recovered wide carrier in the untyped variadic tail.
       {"_Shared", "shm_open((char*)(uintptr_t)arg0, 0x202, (uint64_t)0x180)",
-       "0x202, 0x180)"},
+       "0x202, (uint64_t)(0x180))"},
       // off_t is libSystem's typedef, which the unit does not name: the
       // address passes through void *, which converts to it.
       {"_Send", "sendfile(arg0, arg1, 0, (void*)arg2, 0, 0)",
@@ -11893,10 +11893,11 @@ TEST_F(SessionCAPITest, ImageViewKeepsUnknownStorageOutOfStandaloneC) {
   for (unsigned I = 0; I < 4; ++I)
     Code += static_cast<char>(Delta >> (8 * I));
   Code += '\xc3';
+  // Its bytes run past any initializer C is given (zeros would need none).
   const auto Path =
       write("image-view.elf",
             makeDataELF(
-                std::string(neverd::limits::kMaxSingleGlobalEmbedLen + 1, '\0'),
+                std::string(neverd::limits::kMaxSingleGlobalEmbedLen + 1, 'Z'),
                 Code, /*Writable=*/true));
   for (bool ViewFirst : {false, true}) {
     ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);

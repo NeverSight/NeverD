@@ -148,11 +148,22 @@ protected:
   KernelGuestCall cancel(uint64_t IRP) {
     const uint64_t Routine = get(IRP + IRPCancelRoutineOffset);
     EXPECT_NE(Routine, 0u);
+    const auto CallerIRQL = Model->currentIRQL();
     EXPECT_EQ(call("IoCancelIrp", {IRP}), 0u);
     auto Call = pending(Routine);
     EXPECT_EQ(Call.Arguments, (std::vector<uint64_t>{PDO, IRP}));
+    // The driver session saves the parent after taking the child call.
+    // Neither that frame nor a different WDM continuation owns the lock.
+    Model->enterExecution(10, 10);
+    EXPECT_EQ(Model->captureExecutionContext().IRQL, CallerIRQL);
+    rejected(Model->call("IoReleaseCancelSpinLock", {0}),
+             "current cancel lock owner");
+    Model->enterExecution(10, 10, {GuestCallOwner::WDM, Call.Token.ID + 1});
+    rejected(Model->call("IoReleaseCancelSpinLock", {0}),
+             "current cancel lock owner");
     Model->enterExecution(11, 11, Call.Token);
     success(Model->beginGuestCall(Call.Token));
+    EXPECT_EQ(Model->currentIRQL(), scheduler::DispatchLevel);
     return Call;
   }
   uint64_t invoke(const KernelGuestCall &Call) {

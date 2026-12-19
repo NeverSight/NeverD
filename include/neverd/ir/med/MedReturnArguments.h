@@ -46,6 +46,32 @@ inline bool isRegisterLowView(const MedOp &Op) {
 bool registerUntouchedFromEntry(const MedFunc &Med, const MedBlock &Block,
                                 uint64_t Reg, uint16_t Width, Arch TheArch);
 
+/// For an independently established i386 double-word result, both
+/// argument words can reach a bare exit. The low word can also have
+/// been restored: its authoritative SSA return operand must then name
+/// the original EAX parameter, not simply another write to EAX.
+inline bool returnsIncomingI386Pair(const MedFunc &F, const MedBlock &Block,
+                                    const MedOp &Return,
+                                    const TargetRegInfo &TRI) {
+  if (TRI.TheArch != Arch::X86 || F.SkippedSSA || F.Params.size() < 2 ||
+      F.Params[0].RegOff != TRI.IntReturnReg ||
+      F.Params[1].RegOff != TRI.IntReturnReg2 ||
+      F.Params[0].Size != TRI.PointerSize ||
+      F.Params[1].Size != TRI.PointerSize ||
+      !registerUntouchedFromEntry(F, Block, TRI.IntReturnReg2, TRI.PointerSize,
+                                  TRI.TheArch))
+    return false;
+  if (Return.NumInputs == 1) {
+    const auto &V = Return.Inputs[0];
+    if (V.Kind == MedVar::Reg && V.RegOff == TRI.IntReturnReg &&
+        V.Size == TRI.PointerSize && V.Id >= 0 && V.Id == F.Params[0].Id &&
+        V.SSAVer == 0 && F.Params[0].SSAVer == 0)
+      return true;
+  }
+  return registerUntouchedFromEntry(F, Block, TRI.IntReturnReg, TRI.PointerSize,
+                                    TRI.TheArch);
+}
+
 /// Whether an operation or phi of \p Func writes a byte of the \p Size bytes
 /// at register offset \p RegOff.  A call may: the callee leaves its own
 /// results in the caller-saved return registers (a getter that tail-calls its

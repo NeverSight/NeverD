@@ -3,6 +3,7 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+#include "../../../arch/x86_64/X64UserProcessor.h"
 #include "WindowsProcessModules.h"
 
 #include "neverd/emulation/CPU.h"
@@ -1332,7 +1333,19 @@ Services::toolhelp(const Service &S, const NativeCallEvent &Event) {
     write32le(Info.data() + 0x20, ProcessorCount);
     write32le(Info.data() + 0x24, ProcessorTypeAmd64);
     write32le(Info.data() + 0x28, ImageAlignment);
-    write16le(Info.data() + 0x2c, 6);
+    // An x64 guest of the checked user contract reads the processor in
+    // X64UserProcessor.def through CPUID; Windows derives wProcessorLevel and
+    // wProcessorRevision from that leaf 1 signature. Other contracts keep the
+    // fixed family 6.
+    if (CPU.architecture() == GuestArchitecture::X64 &&
+        Options.Contract.value_or(ExecutionContract::CheckedUserX64) ==
+            ExecutionContract::CheckedUserX64) {
+      const auto Signature = x64ProcessorSignature(x64UserProcessorLeaf(1).EAX);
+      write16le(Info.data() + 0x2c, Signature.Family);
+      write16le(Info.data() + 0x2e, Signature.Model << 8 | Signature.Stepping);
+    } else {
+      write16le(Info.data() + 0x2c, 6);
+    }
     if (auto E = CPU.write(A[0], Info))
       return std::move(E);
     return std::optional<uint64_t>(0);

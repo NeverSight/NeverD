@@ -41,6 +41,8 @@ NEVERD_GUEST_ARCHITECTURE(AArch64, "aarch64")
 NEVERD_EXECUTION_TEXT(CrossISASelection,
                       "guest ISA differs from host; selected Unicorn")
 NEVERD_EXECUTION_TEXT(PortableSelection, "selected portable software execution")
+NEVERD_EXECUTION_TEXT(HostUnavailableSelection,
+                      "is unavailable on this host; selected Unicorn")
 #endif
 
 #ifdef NEVERD_EXECUTION_AVAILABILITY

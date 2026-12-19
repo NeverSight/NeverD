@@ -141,7 +141,83 @@ and [shortcut](https://learn.chatgpt.com/docs/reference/commands) references.
 The palette uses NeverD's chrome and listing roles. The interaction uses Qt
 text selection and the existing local Codicons; no external assets were added.
 
-The reading-size controls follow the [Codex font shortcuts](https://learn.chatgpt.com/docs/reference/commands).
+The reading-size controls and side-chat shortcut follow the
+[Codex shortcut reference](https://learn.chatgpt.com/docs/reference/commands).
+The edit bubble follows the proportions in a user-supplied Codex screenshot.
+Its actions keep NeverD's local edit behavior: Save does not send a message.
 Question navigation, live-edge labels and expandable usage were designed and
 checked against NeverD's own Qt conversation views. They reuse existing
 Codicons and theme roles; no third-party code or assets were imported.
+
+The passage actions and draft reference previews are local Harness designs.
+The comparison used the [desktop commands](https://learn.chatgpt.com/docs/app/commands)
+for side chat and find. The strip reuses NeverD's existing context-menu
+actions and bundled Codicons. No external assets or source were added.
+
+The return-to-reading control, per-question index, quote anchors and reply
+spacing are local Harness refinements. They use the existing Qt renderer,
+theme roles and bundled Codicons without new third-party code or artwork.
+
+The 1.53 composer checks reflect the Qt progress-notification and resize
+regressions in NeverD. [Codex's command picker](https://github.com/openai/codex/blob/main/codex-rs/tui/src/bottom_pane/command_popup.rs)
+was a behavior reference for retaining a choice across refreshes. The Qt
+implementation uses NeverD's own components, theme roles and existing icons.
+
+The 1.54 Find checks use the [Codex shortcut list](https://learn.chatgpt.com/docs/reference/commands)
+as a reference for Find, Next and Previous. Starting at the selected
+occurrence, independent pane navigation and returning to the reading line
+are local Harness decisions. No external code or assets were imported.
+
+The 1.55 selection and picker checks come from NeverD's own Qt Quick
+regressions for the main and side composers. No external code or assets
+were added.
+
+The 1.56 follow-up checks use [Codex's queuing guidance](https://learn.chatgpt.com/docs/prompting)
+as a reference for editing and rearranging pending messages. The pause,
+resume and captured-context behavior belongs to Harness. No external code
+or assets were used.
+
+The 1.57 caption review compares user-supplied Codex and Harness screenshots.
+The Quick layout, project toggle and checks are local work; no code or assets
+were taken from Codex.
+
+The 1.58 caption review uses the user's screenshots and local Qt renders
+of the one-line and two-line alternatives. [Codex keyboard shortcuts](https://learn.chatgpt.com/docs/reference/commands)
+informed the previous/next chat gesture. Project scope, draft handling and
+the shared caption geometry are local decisions. No code or assets were imported.
+
+The 1.59 review uses the user's saved-model and goal screenshots and local
+Qt renders. Compare [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/goal/goal/README.md),
+[Claude Code](https://code.claude.com/docs/en/goal),
+[Codex](https://learn.chatgpt.com/docs/config-file/config-reference) and
+[Grok Build](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/04-slash-commands.md#goal)
+for the distinction between goal continuation and token budgets. The 20-round
+default at that revision was a local choice, not a shared standard. No external code or assets
+were imported.
+
+The 1.60 review compares [Codex chat commands](https://learn.chatgpt.com/docs/reference/commands)
+with the existing Harness sidebar and conversation shortcuts. The caption
+chevron, Ctrl+K binding, title-only project search and wheel distances are
+local design decisions tested with Quick input events and four themes.
+No external code or assets were imported.
+
+
+The 1.61 review uses the same public references as 1.59, plus local
+Harness runs with scripted model replies. The 256-round default, three
+automatic review attempts, evidence quotations and stall indicators describe
+NeverD's own policy, not a reproduction of another client's design. No
+external code or assets were imported.
+
+The 1.62 review uses isolated NeverD goal runs with the configured Morph
+model and reproducible local fixtures. Compact stop reasons, selectable
+review text and the checks for renumbered evidence are NeverD additions.
+No external code or assets were imported.
+
+The 1.63 review compares [Codex commands](https://learn.chatgpt.com/docs/developer-commands?surface=cli)
+and [Claude Code commands](https://code.claude.com/docs/en/commands) with
+NeverD's existing Markdown view. The tool-mode control uses the user's
+composer reference and NeverD's own capability and approval rules. See
+[Codex permissions](https://learn.chatgpt.com/docs/agent-approvals-security)
+and [Claude Code sandboxing](https://code.claude.com/docs/en/sandboxing)
+for the distinction between a tool policy and process isolation. No external
+code or assets were imported.

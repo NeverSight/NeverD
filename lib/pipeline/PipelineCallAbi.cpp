@@ -49,6 +49,7 @@
 #include "neverd/support/HostMemory.h"
 #include "neverd/support/Parallel.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 
@@ -1239,6 +1240,59 @@ private:
   CFGBuilder Builder;
 };
 
+bool hasRegparmPrefix(const MedFunc &F, llvm::ArrayRef<uint64_t> Order,
+                      size_t Words) {
+  if (F.SkippedSSA || F.IsVariadic || F.StackArgumentsOnly ||
+      F.SourceParametersBound || F.ExactRegisterParameters ||
+      F.Params.size() < Words || Words > Order.size() ||
+      !llvm::equal(F.IntegerArgumentRegisters, Order))
+    return false;
+  for (size_t I = 0; I < Words; ++I)
+    if (F.Params[I].RegOff != Order[I])
+      return false;
+  return true;
+}
+
+struct RegparmConsumer {
+  va_t Target;
+  size_t RequiredWords;
+};
+
+/// An omitted regparm callee may forward words it never reads locally.
+/// Its initial register prefix (possibly empty) then gives only a lower
+/// bound. Request the first consumer's body, not an extra argument: normal
+/// call recovery must still prove both register demand and reaching value.
+std::optional<RegparmConsumer>
+regparmForwardingTarget(const MedFunc &F, llvm::ArrayRef<uint64_t> Order) {
+  if (F.Params.size() >= Order.size() ||
+      !hasRegparmPrefix(F, Order, F.Params.size()))
+    return std::nullopt;
+  const uint64_t Next = Order[F.Params.size()];
+  size_t Words = F.Params.size() + 1;
+  for (const MedBlock &B : F.Blocks)
+    for (const MedOp &Op : B.Ops) {
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+        if (Op.PreservesCallerSaved)
+          continue;
+        if (Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst())
+          return RegparmConsumer{Op.Inputs[0].ConstVal, Words};
+        return std::nullopt;
+      }
+      if (Op.Output.Kind != MedVar::Reg || !Op.Output.Size ||
+          med_calling_conv_detail::isEntryLiveInCopy(Op, Op.Output.RegOff))
+        continue;
+      if (Op.Output.RegOff == Next)
+        return std::nullopt;
+      // A wrapper can forward EAX while moving EDX to ECX. Accepting a
+      // two-word consumer there would discard the moved argument, even
+      // for other callers of the same target.
+      for (size_t I = Words; I < Order.size(); ++I)
+        if (Op.Output.RegOff == Order[I])
+          Words = I + 1;
+    }
+  return std::nullopt;
+}
+
 std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
     const BinaryImage &Img, const PipelineResult &Result,
     bool SourceDeclarations, bool SourceParameterReads,
@@ -1361,10 +1415,32 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
   // caller must not lose its later callees' argument bounds.
   const size_t MaxReads =
       DirectReads + limits::pipeline::kPipelineCallAbiMaxTransitiveCalleeReads;
-  while (!Pending.empty() && Inspected < MaxReads) {
-    const size_t Wave =
-        std::min({Pending.size(), MaxReads - Inspected,
-                  limits::pipeline::kPipelineCallAbiCalleeReadAhead});
+  size_t DirectSignatures = 0;
+  llvm::DenseMap<va_t, size_t> RequiredPrefix;
+  while (!Pending.empty()) {
+    // Preserve the ordinary breadth-first selection. At its boundary keep
+    // only queued dependencies of direct regparm callees (at most one per
+    // body). They still pay the aggregate operation budget and never expand.
+    if (Inspected == MaxReads) {
+      if (!Convention || !Convention->RegparmOnlyForInternalCalls)
+        break;
+      for (size_t I = 0; I < DirectSignatures; ++I) {
+        const MedFunc &F = *Signatures[I];
+        if (auto T = regparmForwardingTarget(
+                F, Convention->AlternateRegisterOrder)) {
+          auto &Words = RequiredPrefix[T->Target];
+          Words = std::max(Words, T->RequiredWords);
+        }
+      }
+      std::erase_if(Pending,
+                    [&](va_t T) { return !RequiredPrefix.contains(T); });
+      if (Pending.empty())
+        break;
+    }
+    size_t Wave = std::min(Pending.size(),
+                           limits::pipeline::kPipelineCallAbiCalleeReadAhead);
+    if (Inspected < MaxReads)
+      Wave = std::min(Wave, MaxReads - Inspected);
     const std::vector<va_t> Next(
         Pending.begin(), Pending.begin() + static_cast<std::ptrdiff_t>(Wave));
     std::vector<CalleeReader::Ahead> Computed =
@@ -1392,20 +1468,32 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
           Reader.conversion(Target, Read, &Read != &Local, Low, Ahead);
       if (!Conversion.Body)
         continue;
-      if (Conversion.Summary)
-        enqueueCallees(Conversion.CalleesRead);
-      else
-        enqueueCallees(calleesToRead(*Conversion.Body, Img, Result));
-      // Descendants retain this reader's deterministic breadth-first budget:
-      // a late child cannot consume another direct callee's support
-      // allowance.
-      enqueueSourcePrefixes(Conversion);
+      if (Inspected <= MaxReads) {
+        if (Conversion.Summary)
+          enqueueCallees(Conversion.CalleesRead);
+        else
+          enqueueCallees(calleesToRead(*Conversion.Body, Img, Result));
+        enqueueSourcePrefixes(Conversion);
+      } else {
+        // Additional evidence must establish the missing word locally.
+        // Another wrapper's partial (possibly empty) parameter list is
+        // not an upper bound: publishing it could shrink unrelated calls
+        // to that wrapper in the same batch.
+        const MedFunc &Body = *Conversion.Body;
+        const size_t Words = RequiredPrefix.lookup(Target);
+        const auto Order = Convention->AlternateRegisterOrder;
+        if (!hasRegparmPrefix(Body, Order, Words) ||
+            regparmForwardingTarget(Body, Order))
+          continue;
+      }
       // System V's model takes every register a variadic prologue saves: as
       // an omitted callee's signature it would make its callers pass
       // registers they never set.
       if (Conversion.Body->takesVectorArgumentRegisters())
         continue;
       Signatures.push_back(Conversion.Body);
+      if (Inspected <= DirectReads)
+        ++DirectSignatures;
       if (SourceParameterReads && Conversion.SourceOriginalBlocks)
         SourceBlocks.emplace(Target, Conversion.SourceOriginalBlocks);
     }
@@ -1455,10 +1543,9 @@ void boundRecoveredArguments(MedCallInfo &Call, RecoveredArgumentBound Bound) {
     return;
   if (Call.Args.size() == Bound.Parameters)
     return;
-  if (!Bound.X87Parameters.empty() && !Call.Args.empty()) {
-    if (Call.Args.size() > Bound.Parameters)
-      Call.Args.erase(Call.Args.begin() + Bound.Parameters - 1,
-                      Call.Args.end() - 1);
+  if (Call.Args.size() < Bound.Parameters) {
+    if (Bound.X87Parameters.empty() || Call.Args.empty())
+      return;
     // A missing ordinary value cannot move the x87 argument into its slot.
     // Keep the missing value explicit for source views and native refusal.
     while (Call.Args.size() < Bound.Parameters) {
@@ -1466,9 +1553,26 @@ void boundRecoveredArguments(MedCallInfo &Call, RecoveredArgumentBound Bound) {
       Call.Args.insert(Call.Args.end() - 1,
                        MedVar::makeUnspecified(Param.Size, Param.TheArch));
     }
-  } else if (Call.Args.size() > Bound.Parameters) {
-    Call.Args.resize(Bound.Parameters);
+    return;
   }
+
+  // The x87 input sits outside the integer, floating and stack runs.
+  // Bound those runs in argument order too: a scratch register removed
+  // from Args cannot count as an input during later ABI binding.
+  const size_t Tail = Bound.X87Parameters.empty() ? 0 : 1;
+  size_t Remaining = Bound.Parameters - Tail;
+  Call.Args.erase(Call.Args.begin() + Remaining, Call.Args.end() - Tail);
+  if (Call.ArgReadBytes.size() > Remaining)
+    Call.ArgReadBytes.resize(Remaining);
+  if (Call.IntegerRegisterArgCount < 0 || Call.FloatingRegisterArgCount < 0)
+    return;
+  for (int *Count :
+       {&Call.IntegerRegisterArgCount, &Call.FloatingRegisterArgCount}) {
+    *Count = std::min<size_t>(*Count, Remaining);
+    Remaining -= *Count;
+  }
+  if (Call.StackArgumentOffsets.size() > Remaining)
+    Call.StackArgumentOffsets.resize(Remaining);
 }
 
 void boundRecoveredArguments(MedCallInfo &Call, const MedFunc &Callee) {

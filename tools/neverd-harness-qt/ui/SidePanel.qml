@@ -252,6 +252,8 @@ Surface {
             onExportRequested: sideChatId => panel.exportRequested(sideChatId)
         }
     }
+    function focusChat() { sideConversation.focusComposer() }
+    readonly property bool canLeaveChat: !sideConversation.visible || sideConversation.canLeave
     function findInFocusedChat() {
         if (!sideConversation.visible) return false
         for (let item = Window.activeFocusItem; item; item = item.parent) {

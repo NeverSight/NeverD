@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.47"
+  version: "1.63"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Preserve a reader's place through reflow, separate prompt jumps from insertion, and disclose usage without crowding reply status."
+  changelog: "Show the effective tool policy in both composers and copy a completed reply, block or quote without moving the conversation."
 ---
 # Qt UI Design
 
@@ -27,7 +27,51 @@ For the standalone Harness, use [the conversation and composer rules](references
 rather than the workbench's dense command colors. Check both chat inputs,
 their keyboard paths, and a rendered answer, not just the welcome page.
 Compare primary, secondary, hover, press, focus and disabled faces on each
-actual surface. Check that finding text and recalling a prompt remain separate.
+actual surface. Inspect the whole edit bubble, not just its buttons. Match
+the visible right and bottom gutters. Test a long translation and a draft
+that scrolls without moving Save and Cancel. Test keyboard
+focus after editing and when reopening a side draft. Keep finding text and
+recalling a prompt separate. Select real text with the pointer in both
+transcripts. Compare quoting it, asking in a side chat and copying it with
+finding the same words. Preview two references with the same title and
+confirm which one will be removed before clicking. Follow a sent quote back
+to the second of two identical phrases. Verify the saved text after an edit.
+Jump through repeated questions, then return to the same line in a long
+reply. Check headings, wrapped tables and code at two reading sizes.
+Select the third occurrence of a word in code and open **Find**. Check the
+highlight as well as the count. With both searches open, step from each
+draft without moving the other pane or taking focus from the composer.
+Drag to select part of a draft in each composer and copy it. Clear the
+draft and click the padding to type again. During a reply, type **/** and
+hold Down past the first page. Interrupt repeats with progress notifications
+and a menu borrowing focus. Check the selected command, visible rows, input
+focus and draft, not only whether the menu opens.
+End the reply while Stop is highlighted: neither Enter nor Tab may choose
+a replacement. Shrink the window and repeat the check in a contrast theme.
+Queue two follow-ups, move the second up and edit it as the reply ends.
+Check the saved order, unchanged references and separate composer draft.
+Only an explicit resume should dispatch a paused queue.
+Measure the caption from the visible frame, not its shadow. Compare the
+control centers on the conversation and settings pages. Hide and restore
+projects with a draft focused, the other pane open and a long title.
+Check the one-line brand and compare the bookmark with the folder at
+ordinary and large text sizes. Open the goal dialog by keyboard. Cycle
+project conversations with the sidebar hidden and verify each draft.
+Switch across two projects with identically named chats and a hidden sidebar.
+Check the project qualifier, the checkmark, the moving highlight and Escape.
+Reopen model settings with a saved ID but no fetched list. Check the
+arrow, Down, type-ahead and Escape during loading. In a long list, compare
+one mouse detent with four partial steps and a precision gesture. Reverse
+mid-scroll, then filter and page by keyboard without changing the saved ID.
+Check a new 256-round goal with the token cap blank and reopen a saved
+20-round goal. In each theme inspect the completion review, a missing
+requirement, a pause during review and a stalled run. Confirm that the
+review is charged to this round without entering the transcript. Test
+explicit restart at the review limit as well as ordinary edit and resume.
+Renumber identical evidence and check that it still stalls. Distinguish
+a blocked worker from a failed review, and a missing check from a bad
+citation or truncated response. Select and copy the exact note in Details.
+Compare the workbench's main, dialog and floating controls with Harness.
 Exercise [live answers](references/neverd-desktop.md#streaming-a-harness-reply)
 as well: a plain reply, a tool round, and a growing code block with the
 reader scrolled away from the end. Zoom in that state, jump to a question

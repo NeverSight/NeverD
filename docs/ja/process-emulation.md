@@ -19,9 +19,13 @@ neverd emulate guest.elf --profile=linux-elf64-v1 \
   --options='{"backend":"auto","arguments":["guest","argument"],"environment":["MODE=test"],"instruction_limit":100000}'
 ```
 
-対応する Linux host では KVM、Windows host では WHP を選びます。その他の host/guest ISA 組み合わせは Unicorn を使用します。選択 backend が利用不可なら error となり、暗黙 fallback はありません。Windows 上で実行しても ELF は Linux process model を使用します。命令範囲と制限は[CPU 実行](cpu-execution.md)を参照してください。
+対応する Linux host では KVM、Windows host では WHP を選びます。その他の host/guest ISA 組み合わせは Unicorn を使用します。`auto` ではホストのハードウェア仮想化を優先します。ホストがそれを提供できない場合（デバイスへのアクセス不可、古い API、能力の不足、ビルドに含まれない）は同じ要求を Unicorn で実行し、`backend_selection_reason` に利用できなかった仮想化 backend とその理由を記録します。明示的に指定した backend は置き換えず、利用不可ならその error となります。Windows 上で実行しても ELF は Linux process model を使用します。命令範囲と制限は[CPU 実行](cpu-execution.md)を参照してください。
+
+Linux プロファイルはイメージの命令セットに対応する checked user 契約で実行します。別の契約を指定する `execution_contract` は、ゲストコードが実行される前に拒否されます。ゲストの `CPUID`、`RDTSC`、`RDSSP` は [checked user プロセッサ](cpu-execution.md)を読むため、C ライブラリはどのバックエンドでもベースラインの SSE2 経路を選びます。
 
 CLI は JSON report を一つ出力します。exit code は guest status が 0 なら 0、その他なら 2、未完了（fault/limit 含む）なら 3、setup/API error なら 1 です。実際の guest status は `exit_status` にあります。追加 C entry [`neverd_emulate_process_json`](../../include/neverd/sdk/NeverDCAPIProcess.h) は session、空でない input path、明示 profile、任意の options JSON を受け取ります。結果を `neverd_free_string` で解放します。NULL は setup error で、`neverd_last_error` に詳細があります。guest fault や resource stop も report を返します。session の分析用ロード済み image は不要で、変更もしません。
+
+[`neverd_elf_dependencies_json`](../../include/neverd/sdk/NeverDCAPIProcess.h) は、ELF ファイルを読み込みも実行もせずに、その Linux 動的リンクが求めるものを報告します。アーキテクチャ、`PT_INTERP` のパス（なければ null）、ファイル順の `DT_NEEDED` 名です。呼び出し側はそれらの名前を自分の方針で解決し、`linux_files` でファイルを渡します。エンジンは他のファイルを読みません。interpreter は名前をバイト単位で開くため、有効な UTF-8 でない名前は失敗します。Python では `Session.elf_dependencies` です。
 
 ```python
 report = session.emulate_process(
@@ -49,7 +53,7 @@ options は最大 64 KiB の JSON object です。未知/null field、不正な�
 | `stack_size` | 1048576 | 予算内の page-aligned stack |
 | `output_limit` | 1048576 | stdout/stderr 合計の捕捉 byte 数 |
 | `instruction_quantum` | 1024 | runtime に戻るまでの admission 間隔 |
-| `linux_kernel` | 未指定 | 明示的な GKI ブランチ、固定ゲストタスク一覧、またはカーネルインターフェイス不在の観測 |
+| `linux_kernel` | 未指定 | 明示的な GKI ブランチ、固定ゲストタスク一覧、宣言済みの uname 識別情報、またはカーネルインターフェイス不在の観測 |
 | `linux_priority` | 未指定 | タスクごとの明示的な nice 値と、生の Linux 優先度サービスに必要な呼び出し元権限 |
 
 `schema_version` は 1 です。report には profile、architecture、選択 backend と理由、`stop_reason`、nullable `exit_status`、診断、入口/現在 PC、counter、service record、最後の型付き CPU exit が含まれます。address、syscall number、引数 register、raw return bit は `0x` なしの hex string です。`stdout_hex`/`stderr_hex` は NUL と不正 UTF-8 を保持します。syscall 結果 null は model が戻り値を定義しないこと（exit や未対応 request など）を示し、成功値 0 とは異なります。
@@ -62,23 +66,29 @@ options は最大 64 KiB の JSON object です。未知/null field、不正な�
 
 OS policy は既存 ELF loader のデコード済み program header を使用します。ABI tag、segment alignment、map 済み PHDR table、user address 範囲を検証します。mapping plan は allocation 前に範囲、権限、重なり、budget を確認し、完全に準備できた private address space だけを公開します。file page の prefix/tail を保持し、BSS を zero 化し、segment 権限を守り、stack guard gap を予約します。ページが重なる layout や矛盾 header は推測せず拒否します。
 
-Static PIE は少なくとも `0x40000000` の決定的 load bias を使い、大きな `PT_LOAD` alignment に応じて増加します。各 segment、entry PC、`AT_PHDR`/`AT_ENTRY` に同じ bias を使い、元の program header 値は変更せず、interpreter がないため `AT_BASE` は0です。mapping source は元の file bytes であり、analysis pointer fixup は混入しません。guest startup が relocation と初期化を実行します。loader は section header に依存せず、元ファイルの範囲検証済み record から `PT_DYNAMIC` を decode します。存在する場合、table は readable/terminated で最大4096 entries。`PT_INTERP`、外部 dependency/filter/audit tag は拒否し、dynamic linker、symbol resolver、constructor runner は提供しません。
+Static PIE は少なくとも `0x40000000` の決定的 load bias を使い、大きな `PT_LOAD` alignment に応じて増加します。各 segment、entry PC、`AT_PHDR`/`AT_ENTRY` に同じ bias を使い、元の program header 値は変更せず、interpreter がないため `AT_BASE` は0です。mapping source は元の file bytes であり、analysis pointer fixup は混入しません。guest startup が relocation と初期化を実行します。loader は section header に依存せず、元ファイルの範囲検証済み record から `PT_DYNAMIC` を decode します。存在する場合、table は readable/terminated で最大4096 entries。`PT_INTERP` を持つ program はその interpreter から開始します。interpreter は名前どおりの path にある `linux_files` catalogue のファイルでなければならず、model は host path を読まず、独自の dynamic linker も提供しません。interpreter は同じ architecture で自身の `PT_INTERP` を持たない `ET_DYN` image でなければならず、segment の alignment に合わせた最初の mmap address `0x100000000` に map され、Linux の [`load_elf_binary`](https://github.com/torvalds/linux/blob/v6.12/fs/binfmt_elf.c) と同じくその bias を `AT_BASE` として開始します。program 自身の `AT_PHDR` と `AT_ENTRY` は auxiliary vector に残り、program break は program に従います。依存関係は interpreter が catalogue から読み込みます。`PT_INTERP` がない場合、読み込む者がいないため外部 dependency/filter/audit tag は引き続き拒否します。
 
-初期 stack には aligned argc/argv/envp/auxv、PHDR/PHENT/PHNUM、entry、page size、identity value が入ります。model PID/TID/UID/GID は 1000 です。再現可能な実行のため `AT_RANDOM` は入力 SHA-256 の先頭16 byte です。暗号学的 entropy ではなくモデルの決定的 policy です。HWCAP/HWCAP2 は 0、vDSO はありません。
+初期 stack には aligned argc/argv/envp/auxv、PHDR/PHENT/PHNUM、entry、page size、identity value が入ります。model PID/TID/UID/GID は 1000 です。再現可能な実行のため `AT_RANDOM` は入力 SHA-256 の先頭16 byte です。暗号学的 entropy ではなくモデルの決定的 policy です。x64 では `AT_HWCAP` は Linux と同じく checked user プロセッサの CPUID リーフ 1 EDX で、`AT_HWCAP2` と AArch64 の値は 0 です。vDSO はありません。
 
 実装済み syscall は `write`、`exit`、`exit_group`、`getpid`、`gettid`, `mmap`, `mprotect`, `munmap`, `brk` で、番号は [x64](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl) と [ARM64](https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/unistd.h) で別です。戻る x64 SYSCALL は RCX/R11 clobber、RAX、次 PC を反映します。ARM64 は番号に x8、結果に x0 を使います。未知の呼び出しは `unsupported_service` で停止し、host syscall は実行しません。
 
-Static TLS template `PT_TLS` は loader fact として検証されます。template は1つ、file/memory extent は bounded、alignment は congruent、初期 byte は readable でなければなりません。guest startup が各 TLS block を allocate/init し thread pointer を設定します。Linux model は libc 固有の TCB/DTV を作りません。これにより freestanding program の compiler-generated local-exec TLS を許可します。dynamic TLS と OS thread は別の範囲です。
+`set_tid_address`、`set_robust_list`、`prlimit64`、`getrandom` も実装しています。`set_tid_address` はワードを記録して呼出し元の TID を返し、`set_robust_list` は 24 byte の LP64 ヘッドのみを受理し、それ以外は `EINVAL` を返します。マルチスレッドのワークロードで 1 つのタスクが終了すると、その `clear_child_tid` ワードを 0 にし、Linux と同様にフォルトを無視します。robust リストがまだ futex や保留中のロックを保持している場合は、owner-died の走査が未モデルのためワークロードを停止します。`prlimit64` は ID でタスクを探し（なければ `ESRCH`）、リソースを検査し（16 以上は `EINVAL`）、古い制限をコピーします。`RLIMIT_STACK` は伸長しない固定の `stack_size` マッピング、`RLIMIT_NOFILE` は `linux_files.descriptor_limit` です。他のリソースと制限の書込みはすべて停止します。`getrandom` は Linux と同じくフラグを検証し、転送上限で長さを切り詰め、コピー前に範囲全体を検査します。コピー済み部分の後のフォルトはその前半部分を返します。バイトは決定的なモデルストリームから来ます。ブロック N は、入力の SHA-256 に N を 64 ビットのリトルエンディアン整数として続けたものの SHA-256 です。`AT_RANDOM` と同様、これは明示的に再現可能なモデルの entropy であり暗号学的な乱数ではなく、要求がブロックすることもありません。Linux の [getrandom](https://github.com/torvalds/linux/blob/v6.12/drivers/char/random.c)、[prlimit64](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c)、[robust リスト](https://github.com/torvalds/linux/blob/v6.12/kernel/futex/core.c)の実装を参照してください。
+
+Static TLS template `PT_TLS` は loader fact として検証されます。template は1つ、file/memory extent は bounded、alignment は congruent、初期 byte は readable でなければなりません。guest startup が各 TLS block を allocate/init し thread pointer を設定します。Linux model は libc 固有の TCB/DTV を作りません。これにより freestanding program の compiler-generated local-exec TLS を許可します。dynamic TLS は読み込まれた interpreter 自身が設定し、OS thread は別の範囲です。
 
 x64 の `arch_prctl` は `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS`、`ARCH_GET_GS` をサポートします。Set は未mapの user-range base も受け入れますが、後の dereference では権限を検査します。kernel-range base は guest `EPERM`、無効な Get destination は CPU fault なしで guest `EFAULT`。その他の操作は明示的に失敗します。ARM64 startup は `MSR` で `TPIDR_EL0` を設定します。`MRS`、FS/GS memory access、context restore は quantum/backend entry 間で thread pointer を維持します。thread scheduler は実装しません。
 
 descriptor 1 と 2 は仮想 byte sink です。`write` は読取可能な user page を検証し、後続 page にアクセスできなければ読取済み prefix を返し、1 byte も読めなければ guest `EFAULT` を返します。不正 descriptor は `EBADF`。長さ 0 の書き込みでもユーザーアドレス範囲を検査しますが、ページのマッピングやデータ読み取りは不要です。Linux pipe atomicity や file object はモデル化しません。出力上限を超える write は公開前に停止します。
 
-匿名メモリサービスは、イメージやスタックと同じプロセスアドレス空間と物理メモリ予算を使います。`mmap` が受け付けるのは `MAP_PRIVATE | MAP_ANONYMOUS` と、通常の `PROT_NONE`、`PROT_READ`、`PROT_READ | PROT_WRITE`、`PROT_READ | PROT_EXEC`、読み取り可能な RWX です。空いているページ境界のヒントを優先し、それ以外は `0x100000000`、次いで最小ユーザーアドレスから空きを探し、スタックガードを確保します。これは決定的配置であり Linux ASLR ではありません。新しいページは独立所有されゼロ初期化されるため、部分的な解除でも固定されていないページを回収できます。CPU 投影や保持中の backing view は、退役した割り当てを自身の寿命まで保持する場合があります。
+匿名メモリサービスは、イメージやスタックと同じプロセスアドレス空間と物理メモリ予算を使います。`mmap` が受け付けるのは `MAP_PRIVATE | MAP_ANONYMOUS`（`MAP_FIXED` と、Linux が private mapping では無視する `MAP_DENYWRITE`、`MAP_NORESERVE` を付けてもよい）と、通常の `PROT_NONE`、`PROT_READ`、`PROT_READ | PROT_WRITE`、`PROT_READ | PROT_EXEC`、読み取り可能な RWX です。空いているページ境界のヒントを優先し、それ以外は `0x100000000`、次いで最小ユーザーアドレスから空きを探し、スタックガードを確保します。これは決定的配置であり Linux ASLR ではありません。新しいページは独立所有されゼロ初期化されるため、部分的な解除でも固定されていないページを回収できます。CPU 投影や保持中の backing view は、退役した割り当てを自身の寿命まで保持する場合があります。
 
 長さはページ単位に切り上げます。`munmap` は穴や重複解除を許容し、`mprotect` は穴までのマッピングを変更してから `ENOMEM` を返します。`PROT_NONE` は割り当てと内容を保持しつつゲストアクセスを禁止します。生の `brk` は成功時に要求したバイト境界、失敗時に旧境界を返し、libc のゼロ／負一の規約とは異なります。初期 break はページ境界に揃えたイメージ終端です。拡張は他のマッピングと予算に従い、縮小は残る部分ページの内容を保持します。対象範囲の規則とエラー優先順位は Linux の[マッピング](https://github.com/torvalds/linux/blob/v6.8/mm/mmap.c)および[保護](https://github.com/torvalds/linux/blob/v6.8/mm/mprotect.c)に従います。
 
-ファイル／共有／固定マッピング、下方拡張、巨大ページ、メモリ固定、保護キー、実行専用／書き込み専用方針、その他のフラグは明示的に未対応です。効果の公開や戻り値の生成前に停止します。対応範囲内の通常の範囲・長さ・整列エラーはゲストエラーを返して実行を続けます。ゲストポインタやマッピング要求をホスト OS に転送することはありません。
+`MAP_FIXED` はユーザー範囲を超える範囲に `ENOMEM`、次に境界に揃わない address に `EINVAL`、`0x10000` 未満に `EPERM` を返し、他の検査がすべて通ってから既存の mapping を置き換えます。置き換えられるページはメモリ予算上で解放済みとして数え、それでも予算を超える置き換えは `ENOMEM` を返してページを残します。Linux も address space limit で拒否したときは同じく残します。その後で新しいページの割り当てに失敗した場合、その範囲は未マップのまま残ります。stack、その guard、device、GPU object の置き換えは停止します。`linux_files` の file の private mapping は作成時にバイトをコピーします。file の終端までは内容、最後のページの残りは 0、終端を完全に越えるページはアクセス不能で、後からどの protection を与えてもアクセス不能のままです（Linux はアクセス時に SIGBUS を送ります）。dynamic linker が library の全範囲を map してから各 segment を重ねるように、`MAP_FIXED` と `munmap` はそのページを置き換えます。境界に揃わない offset は descriptor を探す前に `EINVAL` です。配置の後、最後のページが最大 file offset を越えると `EOVERFLOW` です。続いて file は読み取り可能でなければならないため、pipe と宣言した出力 stream は `EACCES`、pipe と宣言した入力 stream、directory、epoll、process descriptor には mapping 操作がありません（`ENODEV`）。書き込み可能な memory file、device、proc file、socket、宣言のない標準 stream の mapping と、file page への `madvise(MADV_DONTNEED)` は停止します。`pread64` は cursor を動かさずに offset から読み、負の offset は `EINVAL`、pipe は `ESPIPE`、directory は `EISDIR` です。`ptrace(PTRACE_TRACEME)` は親を task の tracer にし、成功は一度だけで以後は `EPERM` を返します。debugger の下で起動されていない program と同じです。traced task の以後の signal stop は tracer を待ちますが tracer はモデル化していないため、SIGKILL 以外の signal を配送すると停止します。他の ptrace 要求は停止します。Linux の [mmap](https://github.com/torvalds/linux/blob/v6.12/mm/mmap.c) と [ptrace](https://github.com/torvalds/linux/blob/v6.12/kernel/ptrace.c) の実装を参照してください。
+
+`futex` は、呼び出し側がプロセス唯一のタスクである間（ここでの生の Linux プロセスは常にそうです）、[`kernel/futex`](https://github.com/torvalds/linux/tree/v6.12/kernel/futex) に従って応答します。タイムアウトを取るコマンドでは先にそれをコピーして検証します（`EFAULT`、`EINVAL`）。リアルタイムクロックで計時しないコマンドへの `FUTEX_CLOCK_REALTIME` や未知のコマンドは `ENOSYS`、空のビットセットや整列していないワードは `EINVAL`、ユーザー範囲外のワードは `EFAULT` です。その後ウェイクは待機者を見つけず 0 を返します。共有ウェイクはページの存在を要しますが（`EFAULT`）、プライベートウェイクは要しません。ウェイトはワードを読み（`EFAULT`）、値が違えば `EAGAIN` を返します。一致すれば呼び出し側は起こすタスクのないまま眠るため実行は停止し、タイムアウト付きのウェイトも停止します。他のタスクに作用する再キュー、wake-op、優先度継承のコマンドは停止し、Android ゲストに複数のタスクがある間はどの futex も停止します。
+
+通常ファイルと匿名メモリの共有マッピング、下方拡張、巨大ページ、メモリ固定、保護キー、実行専用／書き込み専用方針、その他のフラグは明示的に未対応です。効果の公開や戻り値の生成前に停止します。対応範囲内の通常の範囲・長さ・整列エラーはゲストエラーを返して実行を続けます。ゲストポインタやマッピング要求をホスト OS に転送することはありません。
 
 任意の `linux_kernel` 入力は、明確に観測したカーネルインターフェースの欠如を記録します。例えば `pidfd_open` 実装がない fixture は次を使用します。
 
@@ -86,7 +96,9 @@ descriptor 1 と 2 は仮想 byte sink です。`write` は読取可能な user 
 {"linux_kernel":{"unavailable_syscalls":["pidfd_open"]}}
 ```
 
-選択した生の呼出しは、カーネル入口がない場合と同様に引数検査前に -ENOSYS を返し、記述子を作らずゲストメモリも変更しません。Bionic の `syscall` wrapper は通常の -1/errno 変換を保ちます。入力の省略と空リストでは、このインターフェースは従来の未対応境界に留まり、他の未知の呼出しを ENOSYS に変換しません。現在は `pidfd_open` のみを受理し、未知の名前、重複、誤った型を拒否します。入力からカーネル版、ホストの可用性、動作する pidfd 実装を推定しません。[カーネルの欠落呼出し実装](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c)を参照してください。
+選択した生の呼出しは、カーネル入口がない場合と同様に引数検査前に -ENOSYS を返し、記述子を作らずゲストメモリも変更しません。Bionic の `syscall` wrapper は通常の -1/errno 変換を保ちます。入力の省略と空リストでは、このインターフェースは従来の未対応境界に留まり、他の未知の呼出しを ENOSYS に変換しません。`pidfd_open` と `rseq` を受理し、未知の名前、重複、誤った型を拒否します。C ライブラリは起動時に rseq を登録し、ENOSYS の後はそれなしで続行します。`CONFIG_RSEQ` なしでビルドされたカーネルと同じです。入力からカーネル版、ホストの可用性、動作する pidfd 実装を推定しません。[カーネルの欠落呼出し実装](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c)を参照してください。
+
+任意の `linux_kernel.uname` オブジェクトは `uname` が報告する識別情報を宣言します。`nodename`、`release`、`version`、`domainname` のちょうど 4 つで、それぞれ NUL を含まず最大 64 バイト（カーネルの `__NEW_UTS_LEN`）です。システム名は `Linux`、マシン名はゲストのアーキテクチャ（`x86_64` または `aarch64`）に従います。`uname` は NUL で埋めた utsname 全体をコピーし、書き込めないバッファは `EFAULT`、一部だけ書き込めるバッファは停止します。ホストの識別情報は決して読まないため、宣言がなければ呼び出しは停止します。C ライブラリは release をサポートする最古のカーネルと比べます。[newuname](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c) を参照してください。
 
 明示した `linux_kernel.gki` は、5.10～6.18 の公開済み Android common カーネル系列を選びます。実装範囲は、生存するモデルプロセスと明示したゲストタスクに対する `pidfd_open`、および版別のベクトル取り込みです。`linux_files` と記述子表を共有し、Bionic と生のトラップは所有権とエラー順序を共有します。GKI と `pidfd_open` 不在観測は同時に指定できません。任意の `linux_kernel.tasks` 配列は、他の生存タスクの固定された閉じた一覧を宣言します。項目例は `{ "id": 2000, "group_leader": true }` です。配列省略時は他の対象の検索が未対応、空配列では現在のグループリーダーだけが既知です。宣言した一覧外の PID は ESRCH になります。一覧と優先度観測は整合が必要で、協調型 Android ゲストスレッドとは併用できません。Android API レベルはカーネルを選びません。8 個のソース版、記述子動作、テストと残る範囲は[公開済み GKI 契約](android-gki-kernels.md)を参照してください。
 
@@ -136,6 +148,8 @@ descriptor 1 と 2 は仮想 byte sink です。`write` は読取可能な user 
 
 `advance_on_idle: true` は x64／ARM64 の相対 `nanosleep` と Android の名前付き／variadic ラッパーを有効にします。壁時計 0、1、7 と固定 CPU 標本を共存させられ、他の種類はこの方針で拒否します。実行可能なスレッドが先に進み、全スレッドが停止すると最初の期限まで時刻を進めます。単一スレッドは直接進みます。FD／動的／符号化スレッドクロックは未対応です。
 
+生の `clock_nanosleep`（x64 230、ARM64 115）はまずクロックを検査します。未知のクロックは `EINVAL` を、スレッド CPU 時間・monotonic raw・coarse クロックは `EOPNOTSUPP` を返します。realtime、monotonic、boottime、TAI の相対スリープは `nanosleep` の方針に従い、その他のクロックと有効な `TIMER_ABSTIME` 要求は停止します。x64 の `alarm` と x64／ARM64 の `getitimer`／`setitimer` は、経過した仮想時間を数える一つの `ITIMER_REAL` を共有します。報告値はマイクロ秒に切り捨て、`alarm` は Linux と同様に切り上げます。設定済みの期限に達する時間進行は、SIGALRM の配送がモデル化されていないため、どのクロックも動かす前に停止します。`ITIMER_VIRTUAL` と `ITIMER_PROF` は停止します。
+
 現在のタスク自身の TID はそのプロセスグループも指定します。外部一覧を持たない Android 協調スレッドでも同じです。閉じた一覧にない外部 PID と存続中の非リーダーは、出力先に触れる前に `EINVAL` になります。一覧省略時の外部検索と、既知グループの標本欠落は出力前に未対応として停止します。無効な種類は `EINVAL`、有効な標本のユーザーコピーは `EFAULT` を返す場合があります。raw トラップは負のエラーを保持し、Bionic だけが errno を更新して -1 を返します。 [GKI](android-gki-kernels.md).
 
 <a id="explicit-memory-files"></a>
@@ -152,7 +166,18 @@ descriptor 1 と 2 は仮想 byte sink です。`write` は読取可能な user 
   "descriptor_limit":256}}
 ```
 
-各 open は独立した位置を持ち、Bionic、`syscall`、生のトラップと guest スレッドは記述子表を共有します。close は最小の空き番号を再利用可能にします。読み取り専用の `open/openat`、`read/close`、通常の `lseek`、`O_CLOEXEC` とアーキテクチャ固有の `O_LARGEFILE` に対応します。errno は Bionic が変換します。読み取り障害ではコピー済みの部分を保持します。stdin の内容、相対パス、ディレクトリ、書き込み、リンクは未対応です。
+`stdin_hex` は記述子 0 のパイプが保持するバイトを宣言し、読み終わるとパイプはファイル終端を報告します。読込みはまずユーザ範囲全体を検査し、空の要求には 0 を返し、1 回あたり最大で 64 KiB の既定パイプ容量を転送します。バッファ全体にアクセスできなければ `EFAULT` を返し、一部だけアクセスできる場合は停止します。Linux はこのコピーをパイプバッファ単位で数えますが、宣言された入力はその区切りを定めないためです。記述子 0 の `lseek` は出力ストリームと同様に `ESPIPE` を返します。`stdin_hex` がなければ、記述子 0 の読込みはデータやファイル終端を作り出さずに停止します。任意の `stream_metadata` は `stdin`、`stdout`、`stderr` の観測値を `metadata` オブジェクトと同じ形式で与え、pipefs の FIFO を記述しなければなりません。モードは権限ビット付きの `S_IFIFO`、サイズとブロック数は 0、ブロックサイズは 4096 byte です。`fstat` と空パスの `newfstatat` はこれを報告し、宣言のないストリームは引き続き停止します。宣言されたパイプは Linux のパイプ ioctl と同じく `TCGETS`、`TIOCGPGRP`、`TIOCGWINSZ` に `ENOTTY` を返し、他のストリーム ioctl は停止します。入力バイトはカタログのバイト予算に含まれます。[Linux のパイプ実装](https://github.com/torvalds/linux/blob/v6.12/fs/pipe.c)を参照してください。
+
+```json
+{"linux_files":{"files":[],"stdin_hex":"666c61670a",
+  "stream_metadata":{"stdin":{"device":13,"inode":41,"mode":4480,
+    "link_count":1,"uid":1000,"gid":1000,"size":0,"block_size":4096,
+    "blocks":0,"access_time":{"seconds":0,"nanoseconds":0},
+    "modification_time":{"seconds":0,"nanoseconds":0},
+    "change_time":{"seconds":0,"nanoseconds":0}}}}}
+```
+
+各 open は独立した位置を持ち、Bionic、`syscall`、生のトラップと guest スレッドは記述子表を共有します。close は最小の空き番号を再利用可能にします。読み取り専用の `open/openat`、`read/close`、通常の `lseek`、`O_CLOEXEC` とアーキテクチャ固有の `O_LARGEFILE` に対応します。errno は Bionic が変換します。読み取り障害ではコピー済みの部分を保持します。stdin の内容は `stdin_hex` で宣言したものだけです。相対名は宣言した `working_directory` から始まり、`open`/`openat` はディレクトリ FD からと同じく `.` と `..` を含めてたどり、他のパスサービスは `..` を含まない名前をそこに連結します。宣言がなければ停止します。ディレクトリ、書き込み、リンクには明示的な宣言が必要です。
 
 C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; JSON ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
 

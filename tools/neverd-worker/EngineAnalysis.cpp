@@ -12,6 +12,7 @@
 
 #include "Engine.h"
 #include "EngineSymbols.h"
+#include "LinuxGuest.h"
 #include "ResourceLimits.h"
 #include "common/binary/Tools.h"
 
@@ -22,7 +23,10 @@
 #include "neverd/sdk/NeverDCAPISimplify.h"
 #include "neverd/sdk/NeverDCAPISymbolic.h"
 
+#include <filesystem>
 #include <functional>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -153,6 +157,51 @@ Json Engine::analysisQuery(const binary_tools::AnalysisQuery &Query,
     const auto Profile = stringField(Payload, "profile");
     auto Options = Payload;
     Options.erase("profile");
+    for (const auto &[Key, Value] :
+         {std::pair<const char *, std::uint64_t>{
+              "instruction_limit", kQueryEmulateDefaultInstructions},
+          {"event_limit", kQueryEmulateDefaultEvents},
+          {"timeout_microseconds", kQueryEmulateDefaultMicroseconds}})
+      if (!Options.contains(Key))
+        Options[Key] = Value;
+    if (Options.contains("stdin") && Options.contains("stdin_hex"))
+      throw Error("invalid", "Give stdin or stdin_hex, not both");
+    std::optional<std::string> Input;
+    if (const auto Text = Options.find("stdin"); Text != Options.end()) {
+      Input = hexOf(Text->get_ref<const std::string &>());
+      Options.erase(Text);
+    } else if (const auto Hex = Options.find("stdin_hex");
+               Hex != Options.end()) {
+      Input = Hex->get<std::string>();
+      Options.erase(Hex);
+    }
+    std::optional<std::int64_t> UnixTime;
+    if (const auto Time = Options.find("unix_time"); Time != Options.end()) {
+      if (!Time->is_number_integer() || Time->get<std::int64_t>() < 0 ||
+          Time->get<std::int64_t>() > kQueryEmulateMaxUnixTime)
+        throw Error("invalid", "unix_time is whole seconds since 1970, from "
+                               "0 to " +
+                                   std::to_string(kQueryEmulateMaxUnixTime));
+      UnixTime = Time->get<std::int64_t>();
+      Options.erase(Time);
+    }
+    if (Profile == "linux-elf64-v1") {
+      const auto Dependencies =
+          engineSymbol<decltype(&neverd_elf_dependencies_json)>(
+              "neverd_elf_dependencies_json");
+      DependencyReader Read;
+      if (Dependencies)
+        Read = [&](const std::filesystem::path &File) {
+          const auto Text = File.u8string();
+          const std::string UTF8(Text.begin(), Text.end());
+          return Report(Dependencies(session_, UTF8.c_str()));
+        };
+      declareLinuxGuest(
+          Options, Input, UnixTime.value_or(limits::worker::kGuestUnixTime),
+          std::filesystem::path(std::u8string(Path.begin(), Path.end())), Read);
+    } else if (Input || UnixTime)
+      throw Error("invalid",
+                  "stdin and unix_time apply to linux-elf64-v1 guests only");
     return Report(Emulate(session_, Path.c_str(), Profile.c_str(),
                           Options.dump().c_str()));
   }

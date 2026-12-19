@@ -144,6 +144,16 @@ class ComponentDependencyTests(unittest.TestCase):
         self.assertNotIn(("NeverDSolver", "PUBLIC"), links)
         self.assertNotIn(("NeverDSolver", "INTERFACE"), links)
 
+    def test_apple_cli_can_extract_loader_members_unused_by_the_sdk(self) -> None:
+        source = _without_comments(CLI_CMAKE.read_text(encoding="utf-8"))
+        self.assertRegex(
+            source,
+            re.compile(
+                r"if\(APPLE\)\s+"
+                r'target_link_libraries\(neverd PRIVATE "\$<TARGET_FILE:NeverDLoader>"\)'
+            ),
+        )
+
     def test_cli_links_support_archive_except_on_apple(self) -> None:
         source = _without_comments(CLI_CMAKE.read_text(encoding="utf-8"))
         self.assertRegex(

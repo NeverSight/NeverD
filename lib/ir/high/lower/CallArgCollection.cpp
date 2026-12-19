@@ -550,6 +550,17 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
   auto JoinOf = [&](const MedVar &Arg) -> const PhiNode * {
     return uniqueMedPhi(Arg);
   };
+  // Nor does what earlier calls left in the register on every path
+  // (ValuesLeftByCalls), though the register carries a parameter on entry.
+  auto LeftByCall = [&](const MedVar &LiveIn, uint64_t RegOff) {
+    if (!CurMed)
+      return false;
+    if (LeftByCallsFor != CurMed) {
+      LeftByCalls.emplace(*CurMed);
+      LeftByCallsFor = CurMed;
+    }
+    return LeftByCalls->containsForRegister(LiveIn, RegOff);
+  };
   auto ParameterRegister = [&](const MedVar &Arg) {
     return Arg.Kind == MedVar::Reg && CurMed &&
            llvm::any_of(CurMed->Params, [&](const MedVar &P) {
@@ -578,7 +589,9 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
         Def && !(Def->Opcode == NdOp::COPY && Def->NumInputs >= 1 &&
                  Def->Inputs[0] == Def->Output))
       return true;
-    return ParameterRegister(Arg);
+    // Parameter identity belongs to the entry value. A subsequent call
+    // kill can use that same register without defining a new argument.
+    return ParameterRegister(Arg) && !LeftByCall(Arg, Arg.RegOff);
   };
 
   if (CallIdx < Ops.size() && Ops[CallIdx].IntegerCallSignature) {
@@ -915,17 +928,6 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
     JoinsSeen.clear();
     return PhiOutputVars.count(varKey(LiveIn)) && !SetInFunction(LiveIn);
   };
-  // Nor does what earlier calls left in the register on every path
-  // (ValuesLeftByCalls), though the register carries a parameter on entry.
-  auto LeftByCall = [&](const MedVar &LiveIn, uint64_t RegOff) {
-    if (!CurMed)
-      return false;
-    if (LeftByCallsFor != CurMed) {
-      LeftByCalls.emplace(*CurMed);
-      LeftByCallsFor = CurMed;
-    }
-    return LeftByCalls->containsForRegister(LiveIn, RegOff);
-  };
   auto tryPredSetupArg = [&](int K) -> bool {
     MedVar LiveIn;
     if (!ReachingAtCall(ParamRegs[K], LiveIn))
@@ -935,6 +937,10 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
     ExprPtr E = predSetupExpr(LiveIn);
     if (!E || E->Kind == ExprKind::Undef)
       return false;
+    // Keep the SSA origin just as for a local setup. A predecessor PHI
+    // can merge only kills from earlier calls, including on a backedge;
+    // its expression alone cannot distinguish that from a real argument.
+    FoundSource[K] = LiveIn;
     Found[K] = std::move(E);
     return true;
   };
@@ -1035,6 +1041,19 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
     }
   }
 
+  // A variadic callee that saves the vector argument registers takes every
+  // integer and vector argument register, as its parameters say: a caller
+  // passes the ones it sets, and the vector registers' low doubles carry its
+  // floating arguments.  Its summary lists none of them.
+  const VariadicVectorCallee *VariadicCallee = nullptr;
+  if (VariadicVectorCallees && CallIdx < Ops.size() &&
+      Ops[CallIdx].Opcode == NdOp::CALL && Ops[CallIdx].NumInputs >= 1 &&
+      Ops[CallIdx].Inputs[0].isConst())
+    if (const auto Callee =
+            VariadicVectorCallees->find(Ops[CallIdx].Inputs[0].ConstVal);
+        Callee != VariadicVectorCallees->end())
+      VariadicCallee = &Callee->second;
+
   if (ReachedBlockStart) {
     int MaxRegArg = -1;
     for (int K = 0; K < MaxArgs; ++K)
@@ -1123,10 +1142,15 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
           break;
         continue;
       }
-      // The arguments end before such a join, and past the fixed ones an
-      // import reads, before what earlier calls left.  A parameter passed on
-      // is one only while nothing else has been in its register.
-      if (EntryJoin(LiveIn) ||
+      // A join with an unknown incoming value normally ends the arguments.
+      // A named System V register still occupies its slot when the callee
+      // specializes away its use. Keep the join, including its unknown
+      // paths, so it cannot discard later arguments set in this iteration.
+      // A previous call's clobber and a lost incoming parameter still end
+      // the scan.
+      const bool Named =
+          VariadicCallee && K < VariadicCallee->NamedIntegerRegisters;
+      if ((!Named && EntryJoin(LiveIn)) ||
           (K >= static_cast<int>(Fixed) && LeftByCall(LiveIn, ParamRegs[K])) ||
           (PassedOn && !HoldsIncoming(LiveIn, ParamRegs[K]))) {
         std::fill(Found.begin() + K, Found.end(), nullptr);
@@ -1341,19 +1365,6 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
     for (size_t K = 0; K < ParamRegs.size() && K < static_cast<size_t>(MaxArgs);
          ++K)
       Found[K] = nullptr;
-
-  // A variadic callee that saves the vector argument registers takes every
-  // integer and vector argument register, as its parameters say: a caller
-  // passes the ones it sets, and the vector registers' low doubles carry its
-  // floating arguments.  Its summary lists none of them.
-  const VariadicVectorCallee *VariadicCallee = nullptr;
-  if (VariadicVectorCallees && CallIdx < Ops.size() &&
-      Ops[CallIdx].Opcode == NdOp::CALL && Ops[CallIdx].NumInputs >= 1 &&
-      Ops[CallIdx].Inputs[0].isConst())
-    if (const auto Callee =
-            VariadicVectorCallees->find(Ops[CallIdx].Inputs[0].ConstVal);
-        Callee != VariadicVectorCallees->end())
-      VariadicCallee = &Callee->second;
 
   // Stack arguments follow the register arguments found, though a variadic
   // callee's follow every register: a store to the outgoing area before a
@@ -1652,7 +1663,8 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
   if (Policy && Policy->FillUnwrittenParams && CurMed && !SummarizedCallee)
     Policy->FillUnwrittenParams(Ctx, Hinted.size(), SelfCall, OwnParamCount);
 
-  auto BoundKnownCalleeArity = [&](std::vector<ExprPtr> Collected) {
+  auto BoundKnownCalleeArity = [&](std::vector<ExprPtr> Collected,
+                                   bool InternalRegparm = false) {
     if (CallIdx >= Ops.size())
       return Collected;
     if (PassesOwnSignature)
@@ -1700,8 +1712,11 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
           Image ? getTargetRegInfo(Image->Arch).PointerSize : 0);
       // A linked kernel routine can share a name with a libc API
       // without sharing its signature. Keep the callee's measured inputs.
-      if (!Arity || (SummarizedCallee && Scan.CalleeInImage && Image &&
-                     isLinuxKernelTypeImage(*Image)))
+      // i386 records the regparm prefix and stack tail in MedCallInfo,
+      // not necessarily in the operation's register summary.
+      if (!Arity ||
+          ((SummarizedCallee || InternalRegparm) && Scan.CalleeInImage &&
+           Image && isLinuxKernelTypeImage(*Image)))
         return Collected;
       N = static_cast<size_t>(std::max(0, Arity->IntArgs) +
                               std::max(0, Arity->FpArgs));
@@ -1989,7 +2004,11 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
                K < FromABI.size();
                ++K)
             FromABI[K] = HighExpr::makeUndef(TRI.PointerSize);
-        return BoundKnownCalleeArity(std::move(FromABI));
+        return BoundKnownCalleeArity(
+            std::move(FromABI), CompleteSetup && Convention &&
+                                    Convention->RegparmOnlyForInternalCalls &&
+                                    CI->IntegerRegisterArgCount > 0 &&
+                                    !Call.SourceCallHint);
       }
     }
   }
@@ -2206,6 +2225,8 @@ bool MedToHighConverter::isCallArgSetupDef(const MedBlock &CallBlk,
                                            uint64_t RegOff) {
   if (!CurMed)
     return false;
+  const auto *Convention = callArgumentConvention(
+      TargetArch, Image ? Image->abiFormat() : BinaryFormat::Unknown);
   for (int PredId : CallBlk.Preds) {
     const MedBlock *Pred = nullptr;
     for (const auto &Blk : CurMed->Blocks)
@@ -2215,11 +2236,13 @@ bool MedToHighConverter::isCallArgSetupDef(const MedBlock &CallBlk,
       }
     if (!Pred)
       continue;
-    for (const auto &Phi : Pred->Phis)
-      if (Phi.Output.Id == LiveIn.Id && Phi.Output.SSAVer == LiveIn.SSAVer)
-        return Phi.Output.Kind == MedVar::Reg && Phi.Output.RegOff == RegOff &&
-               Phi.Output.Size > 0;
-    for (const auto &Op : Pred->Ops) {
+    for (const auto &Op : llvm::reverse(Pred->Ops)) {
+      // The argument of a preceding predicate is not setup for the
+      // guarded callback, even if the predicate happened to preserve it.
+      if (Convention && Convention->IndirectCallsTakePrecedingSetup &&
+          !Op.PreservesCallerSaved &&
+          endsCallArgumentSetup(Op, /*RegistersOnly=*/true))
+        return false;
       if (Op.Output.Id != LiveIn.Id || Op.Output.SSAVer != LiveIn.SSAVer)
         continue;
       if (Op.Opcode == NdOp::COPY && Op.NumInputs >= 1 &&
@@ -2230,6 +2253,10 @@ bool MedToHighConverter::isCallArgSetupDef(const MedBlock &CallBlk,
       return Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == RegOff &&
              Op.Output.Size > 0;
     }
+    for (const auto &Phi : Pred->Phis)
+      if (Phi.Output.Id == LiveIn.Id && Phi.Output.SSAVer == LiveIn.SSAVer)
+        return Phi.Output.Kind == MedVar::Reg && Phi.Output.RegOff == RegOff &&
+               Phi.Output.Size > 0;
   }
   // `lea rcx` before `ja` / `test; jz` sits in a dominating ancestor, not
   // the immediate pred. Leftover r9 from an earlier Find is not a lea.

@@ -211,9 +211,12 @@ llvm::Expected<ProcessOptions> processOptionsFromJSON(llvm::StringRef Text) {
   if (Options.Android && Options.Android->TextLogWrites)
     for (const auto &Write : *Options.Android->TextLogWrites)
       EncodedPayloadBytes += Write.Payload.size() * 2;
-  if (Options.LinuxFiles)
+  if (Options.LinuxFiles) {
     for (const auto &[Path, Bytes] : Options.LinuxFiles->Files)
       EncodedPayloadBytes += Bytes.size() * 2;
+    if (Options.LinuxFiles->StandardInput)
+      EncodedPayloadBytes += Options.LinuxFiles->StandardInput->size() * 2;
+  }
   if (EncodedPayloadBytes > Text.size() ||
       Text.size() - EncodedPayloadBytes > field::JSONMetadataLimit)
     return invalid(field::TooLarge);

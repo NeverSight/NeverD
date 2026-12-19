@@ -9,6 +9,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <string>
 #include <vector>
 namespace neverd::emulation {
 enum class AndroidGKIKernel {
@@ -37,6 +38,12 @@ struct LinuxResidencyObservation {
   uint64_t Address = 0;
   std::vector<uint8_t> Pages;
 };
+/// The identity uname reports beyond the system name and machine, which the
+/// profile and the guest architecture fix: each field at most 64 bytes, the
+/// kernel's __NEW_UTS_LEN, with no NUL.
+struct LinuxKernelIdentity {
+  std::string NodeName, Release, Version, DomainName;
+};
 /// Explicit Linux kernel contracts and observed absent kernel interfaces.
 /// Unmodeled interfaces retain their unsupported execution boundary.
 struct LinuxKernelOptions {
@@ -59,6 +66,8 @@ struct LinuxKernelOptions {
   /// Missing or exhausted observations do not imply residency. Only live
   /// anonymous allocations made through the Linux memory owner are admitted.
   std::optional<std::vector<LinuxResidencyObservation>> ResidencyObservations;
+  /// The declared utsname; without it, uname stops.
+  std::optional<LinuxKernelIdentity> Identity;
 };
 } // namespace neverd::emulation
 #endif

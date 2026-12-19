@@ -16,6 +16,7 @@
 #include "../CExceptionSupport.h"
 #include "../CLogicalCondition.h"
 #include "../COFFArm64Break.h"
+#include "../COFFSEHTransfer.h"
 #include "../CRecordCall.h"
 #include "../CVaList.h"
 #include "../HeaderPrototype.h"
@@ -89,6 +90,7 @@
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ELF/LinkedGlobalPointer.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
+#include "neverd/loader/RelocationProvenance.h"
 #include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/loader/SymbolSpelling.h"
@@ -3116,6 +3118,15 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
           ? DefinedIndices.size()
       : Defined && !Defined->SourceTypeHint ? emittedParamCount(*Defined)
                                             : E.Operands.size();
+  if (!RegistrationCaptures.empty() && !Defined && !CalleeIsTarget &&
+      ArgCount == E.Operands.size()) {
+    if (Name == "_setjmp3" && RegistrationCaptures.count(&E))
+      Name = ArgCount == 5 ? "__neverd_eh4_setjmp" : "__neverd_eh3_setjmp";
+    else if (Name == "_longjmpex" && ArgCount == 2 && !E.IsIndirectCall) {
+      if (c_stub::isRegistrationImportThunk(*Opts.Image, E.CallAddr, Name))
+        Name = "__neverd_eh_resume_jump";
+    }
+  }
   // A function of this unit that takes AArch64 result storage in X8 is
   // called at its body; its symbol names its native entry.
   std::string S = (callsAArch64ResultBody(E, CalleeIsTarget)
@@ -4271,6 +4282,21 @@ bool HighCWriter::printsPointer(const HighExpr &Value,
           (llvm::isAlpha(Text.front()) || Text.front() == '_') &&
           llvm::all_of(Text,
                        [](char C) { return llvm::isAlnum(C) || C == '_'; }));
+}
+
+bool HighCWriter::callPrintsPointer(const HighExpr &Call) const {
+  if (Call.Kind != ExprKind::Call)
+    return false;
+  if (const TypeRef Result = callResultType(Call);
+      Result && Result->Kind == NdTypeKind::Ptr)
+    return true;
+  const std::string Name = callIdentifier(Call);
+  const auto Declared = DebugExternSigs.find(Name);
+  return Declared != DebugExternSigs.end() &&
+         !ConflictingDebugExternSigs.count(Name) &&
+         Declared->second.ReturnType &&
+         Declared->second.ReturnType->Kind == NdTypeKind::Ptr &&
+         !portableExternDeclaration(Declared->second, Name).empty();
 }
 
 TypeRef HighCWriter::globalPointerType(const HighExpr &Load) const {
@@ -6040,6 +6066,7 @@ HighCWriter::exprStrAsTypedArg(const HighExpr &E, const TypeRef &Expected,
     // loads (`f->file`), as the value or the definition it is forwarded
     // from, or a member's it is the address of (`&o->m`).
     TypeRef Held = declaredTypeNamed(Text);
+    bool CastsAcross = false;
     if (!Held)
       Held = printedPointerType(E);
     if (!Held)
@@ -6069,7 +6096,7 @@ HighCWriter::exprStrAsTypedArg(const HighExpr &E, const TypeRef &Expected,
           if (const TypeRef Record = declaredRecordPointee(*Peeled->first)) {
             const std::string Wanted = typeToC(Expected->Pointee);
             TypeRef Outermost;
-            bool Matches = false;
+            bool Matches = false, Unspelled = false;
             TypeRef Level = Record;
             uint64_t Offset = Peeled->second;
             for (unsigned Depth = 0;
@@ -6088,6 +6115,12 @@ HighCWriter::exprStrAsTypedArg(const HighExpr &E, const TypeRef &Expected,
                 if (!Member || Start > Offset || Offset >= Start + Member->Size)
                   continue;
                 if (Start == Offset) {
+                  // A member C cannot spell, as an untagged record the debug
+                  // information gives no layout, is no type the text has.
+                  if (!hasCSpelling(Member)) {
+                    Unspelled = true;
+                    continue;
+                  }
                   if (!Outermost)
                     Outermost = Member;
                   if (typeToC(Member) == Wanted)
@@ -6113,6 +6146,9 @@ HighCWriter::exprStrAsTypedArg(const HighExpr &E, const TypeRef &Expected,
               return Text;
             if (Outermost)
               Held = NdType::makePtr(Outermost);
+            // The address of a member of no spelled type converts by a cast.
+            else if (Unspelled)
+              CastsAcross = true;
           }
     }
     // A pointer to the same record, whatever its qualifiers, converts as C
@@ -6129,9 +6165,9 @@ HighCWriter::exprStrAsTypedArg(const HighExpr &E, const TypeRef &Expected,
         Expected->Pointee->Kind == NdTypeKind::Struct &&
         !Held->Pointee->SourceName.empty() &&
         Held->Pointee->SourceName == Expected->Pointee->SourceName;
-    if (ObjectPointer(Held) && !SameRecord &&
-        declaredAs(Held, "") != declarationToC(Expected, "") &&
-        declaredAs(Held, "") != Wanted)
+    if (CastsAcross || (ObjectPointer(Held) && !SameRecord &&
+                        declaredAs(Held, "") != declarationToC(Expected, "") &&
+                        declaredAs(Held, "") != Wanted))
       return "(" + Wanted + ")" + castOperand(Text);
   }
   return Text;
@@ -9780,11 +9816,31 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
       return "(" + typeToC(E.Type) + ")" + *Address;
     if (E.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
       if (auto VA = constAddress(*E.Operands[0])) {
-        if (imageBackingAddress(*VA))
+        if (imageBackingAddress(*VA)) {
+          // A plain read of the image's read-only data is its value whether
+          // a backing holds the bytes or none does, as a read no backing
+          // covers folds below.  Instruction bytes are no image data, so a
+          // read of code a program may rewrite keeps the backing's, and so
+          // does a word the loader relocates (a MinGW `.refptr` slot), whose
+          // value is the address the backing's initializer spells, not the
+          // number the file holds.
+          const uint16_t Size = E.Type ? E.Type->Size : 0;
+          const uint32_t PointerBytes = Opts.Image->getPointerSize();
+          const va_t Reach = PointerBytes ? PointerBytes - 1 : 7;
+          if (E.MemoryOrdering == NdMemoryOrdering::None &&
+              !hasRelocationProvenanceIn(*Opts.Image,
+                                         *VA >= Reach ? *VA - Reach : 0,
+                                         *VA + Size, SharedRelocations))
+            if (const auto Imm = foldReadonlyScalar(*VA, Size)) {
+              if (const auto Float = floatConstantText(*Imm, E.Type))
+                return *Float;
+              return constStr(*Imm);
+            }
           return Access(bareLoad(
               memoryLoadExpr(E.Type, addrStr(*E.Operands[0]), E.MemoryOrdering,
                              E.MemoryAddressSpace, true, Destination),
               ParentPrec));
+        }
       }
     }
     if (E.MemoryOrdering == NdMemoryOrdering::None &&
@@ -10073,15 +10129,29 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
         Src.MemoryAddressSpace == NdMemoryAddressSpace::Default)
       if (const auto Member = floatAlternative(*Src.Operands[0], *E.Type))
         return *Member;
-    // An x87 value's 80 bits are the low ten bytes of a `long double`, whose
-    // size the unit asserts is that of the `unsigned _BitInt(80)` carrying
-    // them; the bytes past them are padding to both.
-    if (isX87Value(E))
-      return "__builtin_bit_cast(long double, (unsigned _BitInt(80))(" +
-             exprStr(Src) + "))";
-    if (isX87Value(Src))
-      return "__builtin_bit_cast(unsigned _BitInt(80), (long double)(" +
-             exprStr(Src) + "))";
+    // An x87 value's 80 bits are the low ten bytes of a `long double` and
+    // of the `unsigned _BitInt(80)` carrying them; the bytes past them are
+    // padding to both, which every x86-64 ABI gives 16 bytes, so one
+    // __builtin_bit_cast converts either way.  The i386 ABIs disagree, 12
+    // and 12 bytes on Linux, 12 and 16 on MinGW, 16 and 12 on Darwin, so
+    // there the bytes convert through a union where the value is used.
+    if (isX87Value(E) || isX87Value(Src)) {
+      const bool ToValue = isX87Value(E);
+      const std::string Operand =
+          (ToValue ? "(unsigned _BitInt(80))(" : "(long double)(") +
+          exprStr(Src) + ")";
+      if (Opts.TheArch != Arch::X86)
+        return (ToValue ? "__builtin_bit_cast(long double, "
+                        : "__builtin_bit_cast(unsigned _BitInt(80), ") +
+               Operand + ")";
+      // Set through the first member, read through the second.
+      const char *Union =
+          ToValue ? "((union { unsigned _BitInt(80) bits; long double value; "
+                    "}){"
+                  : "((union { long double value; unsigned _BitInt(80) bits; "
+                    "}){";
+      return Union + Operand + (ToValue ? "}).value" : "}).bits");
+    }
     // The explicit source cast prevents integer promotions (or an unsuffixed
     // constant) from changing the operand's byte width inside the builtin.
     return "__builtin_bit_cast(" + typeToC(E.Type) + ", (" + typeToC(Src.Type) +
@@ -10264,6 +10334,10 @@ std::string HighCWriter::collapseHiLo(const HighExpr &Expr) {
   return Result.Collapsed;
 }
 
+// A conversion of the returned value spells the type as the function's
+// signature does (declaredAs): a typedef the unit defines by its name, which
+// its expansion need not match where the unit spells an integer otherwise
+// (Windows' LONG in LPTOP_LEVEL_EXCEPTION_FILTER).
 std::string HighCWriter::formatReturnExpr(const HighExpr &Expr) {
   if (FuncReturnType && FuncReturnType->Kind == NdTypeKind::Int) {
     const HighExpr *Value = &Expr;
@@ -10315,8 +10389,8 @@ std::string HighCWriter::formatReturnExpr(const HighExpr &Expr) {
     }
     if (Expr.Type && equalSourceTypes(Expr.Type, FuncReturnType))
       return exprStr(Expr);
-    return "(" + typeToC(FuncReturnType) + ")(uintptr_t)(" + exprStr(Expr) +
-           ")";
+    return "(" + declaredAs(FuncReturnType, "") + ")(uintptr_t)(" +
+           exprStr(Expr) + ")";
   }
 
   auto HiLo = collapseHiLo(Expr);
@@ -10338,7 +10412,7 @@ std::string HighCWriter::formatReturnExpr(const HighExpr &Expr) {
     if (Raw->Type && Raw->Type->Kind == NdTypeKind::Int &&
         Raw->Type->Size >= FuncReturnType->Size) {
       auto RawType = NdType::makeInt(FuncReturnType->Size, false);
-      return "__builtin_bit_cast(" + typeToC(FuncReturnType) + ", (" +
+      return "__builtin_bit_cast(" + declaredAs(FuncReturnType, "") + ", (" +
              typeToC(RawType) + ")(" + exprStr(*Raw) + "))";
     }
   }
@@ -10350,7 +10424,8 @@ std::string HighCWriter::formatReturnExpr(const HighExpr &Expr) {
   if (const HighExpr *Inner = unwrapIntegerView(&Expr);
       Inner && Inner->Kind == ExprKind::Const)
     if (std::string Text = exprStr(*Inner); isStringLiteralText(Text))
-      return "(" + typeToC(FuncReturnType) + ")(uintptr_t)(" + Text + ")";
+      return "(" + declaredAs(FuncReturnType, "") + ")(uintptr_t)(" + Text +
+             ")";
 
   // EAX/RAX leftovers are Cast / same-width zext / SUBBYTES 0 around the
   // i32 add. A real widen (i16→i64) stays so narrowing the C return does
@@ -10366,17 +10441,10 @@ std::string HighCWriter::formatReturnExpr(const HighExpr &Expr) {
       Inner = PeelReturnViews(Fwd->second);
   }
   // A call that returns a pointer returns the address it is, which the
-  // integer result takes.
-  auto PointerCall = [&](const HighExpr &Value) {
-    if (Value.Kind != ExprKind::Call)
-      return false;
-    const TypeRef Result = callResultType(Value);
-    return Result && Result->Kind == NdTypeKind::Ptr;
-  };
-  // So does an object the unit declares a pointer (`return
-  // variable_buffer;`), whose integer the machine returns.
-  if (Inner && (PointerCall(*Inner) || printedPointerType(*Inner)))
-    return "(" + typeToC(FuncReturnType) + ")(uintptr_t)" +
+  // integer result takes; so does an object the unit declares a pointer
+  // (`return variable_buffer;`), whose integer the machine returns.
+  if (Inner && (callPrintsPointer(*Inner) || printedPointerType(*Inner)))
+    return "(" + declaredAs(FuncReturnType, "") + ")(uintptr_t)" +
            castOperand(exprStr(*Inner));
   if (Inner && Inner != &Expr) {
     const bool SameWidth = Inner->Type &&
@@ -10388,7 +10456,7 @@ std::string HighCWriter::formatReturnExpr(const HighExpr &Expr) {
       return *Converted;
     if (Inner->Kind == ExprKind::Const || SameSign)
       return exprStr(*Inner);
-    return "(" + typeToC(FuncReturnType) + ")" + exprStr(*Inner, 99);
+    return "(" + declaredAs(FuncReturnType, "") + ")" + exprStr(*Inner, 99);
   }
 
   if (Expr.Kind == ExprKind::UnaryOp &&
@@ -10407,7 +10475,7 @@ std::string HighCWriter::formatReturnExpr(const HighExpr &Expr) {
           Printed && Printed->first == FuncReturnType->Size &&
           Printed->second == FuncReturnType->IsSigned)
         return Text;
-      return "(" + typeToC(FuncReturnType) + ")(" + Text + ")";
+      return "(" + declaredAs(FuncReturnType, "") + ")(" + Text + ")";
     }
   }
 
@@ -10415,7 +10483,7 @@ std::string HighCWriter::formatReturnExpr(const HighExpr &Expr) {
       Expr.Type->Size > FuncReturnType->Size) {
     if (auto Converted = implicitIntegerConversion(Expr, FuncReturnType))
       return *Converted;
-    return "(" + typeToC(FuncReturnType) + ")" + exprStr(Expr);
+    return "(" + declaredAs(FuncReturnType, "") + ")" + exprStr(Expr);
   }
 
   if (Expr.Type && Expr.Type->Kind == NdTypeKind::Int &&
@@ -10428,9 +10496,10 @@ std::string HighCWriter::formatReturnExpr(const HighExpr &Expr) {
   // an assignment converts it.
   std::string Text = exprStr(Expr);
   if (printsPointer(Expr, Text))
-    return "(" + typeToC(FuncReturnType) + ")(uintptr_t)" + castOperand(Text);
+    return "(" + declaredAs(FuncReturnType, "") + ")(uintptr_t)" +
+           castOperand(Text);
   if (!Text.empty() && Text.front() == '&')
-    return "(" + typeToC(FuncReturnType) + ")(uintptr_t)(" + Text + ")";
+    return "(" + declaredAs(FuncReturnType, "") + ")(uintptr_t)(" + Text + ")";
   return Text;
 }
 
@@ -10815,8 +10884,17 @@ HighCWriter::indexedObjectAt(va_t Addr) const {
   // code.
   const ARMCodeRegion *Pool = armLiteralPoolAt(*Opts.Image, Addr);
   const bool AmongCode = isCodeSectionData(Opts.Image, Addr) || Pool;
+  // A Mach-O section holds code only where it says it holds instructions:
+  // the __cstring and __const of an executable __TEXT are its data, as
+  // hasObjectDataProvenance takes them.  Data among instructions stays
+  // among code.
+  const bool SectionCode =
+      Sec && (Opts.Image->isMachO()
+                  ? (Sec->Type & (llvm::MachO::S_ATTR_PURE_INSTRUCTIONS |
+                                  llvm::MachO::S_ATTR_SOME_INSTRUCTIONS)) != 0
+                  : Sec->isExecutable());
   if ((!Sec && (!Seg || Opts.Image->layoutAddressOwner(Addr) != Seg->VA)) ||
-      (Sec ? !Sec->isReadable() || (Sec->isExecutable() && !AmongCode)
+      (Sec ? !Sec->isReadable() || (SectionCode && !AmongCode)
            : !Seg->isReadable() || Seg->isExecutable()))
     return std::nullopt;
   va_t Begin = Sec ? Sec->VA : Seg->VA;
@@ -10866,10 +10944,41 @@ HighCWriter::indexedObjectAt(va_t Addr) const {
     if (NextCode != CodeStarts.end() && *NextCode < End)
       End = *NextCode;
   }
+  // C writes an initializer only up to the last nonzero byte: the bound
+  // is on those bytes, however long the zeros after them.
   if (Begin > Addr || End <= Addr ||
-      End - Begin > limits::kMaxSingleGlobalEmbedLen)
+      (End - Begin > limits::kMaxSingleGlobalEmbedLen &&
+       imageBytesEnd(Begin, End) - Begin > limits::kMaxSingleGlobalEmbedLen))
     return std::nullopt;
   return std::pair{Begin, static_cast<uint64_t>(End - Begin)};
+}
+
+va_t HighCWriter::imageBytesEnd(va_t Begin, va_t End) const {
+  va_t Held = Begin;
+  if (!Opts.Image)
+    return Held;
+  for (const Segment &Seg : Opts.Image->Segments) {
+    // What readVA reads: the bytes the segment holds.  A loader zero-fills
+    // a section's uninitialized tail into them, as the PE loader does, and
+    // a zero byte needs no initializer either: the end is past the last
+    // nonzero byte.
+    const uint64_t Bytes = Seg.Data.size();
+    if (!Bytes || Seg.VA >= End || Seg.VA + Bytes <= Begin)
+      continue;
+    // Only a nonzero byte past the end found so far moves it.
+    const va_t From = std::max({Begin, Seg.VA, Held});
+    const va_t To = std::min<va_t>(End, Seg.VA + Bytes);
+    if (To <= From)
+      continue;
+    const auto First = Seg.Data.begin() + (From - Seg.VA);
+    const auto Last = Seg.Data.begin() + (To - Seg.VA);
+    const auto Nonzero = std::find_if(std::make_reverse_iterator(Last),
+                                      std::make_reverse_iterator(First),
+                                      [](uint8_t Byte) { return Byte != 0; });
+    if (Nonzero.base() != First)
+      Held = Seg.VA + (Nonzero.base() - Seg.Data.begin());
+  }
+  return Held;
 }
 
 bool HighCWriter::objectOutgrowsLiteral(va_t Addr,
@@ -11802,7 +11911,7 @@ bool HighCWriter::stmtHiddenFromC(const HighStmt &Stmt) const {
         if (auto Slot = namedFrameSlot(*Stmt.Dst->Operands[0])) {
           if (isReservedParamDisplayName(*Slot))
             return true;
-          if (isCompilerEHConstant(*Stmt.Val))
+          if (isCompilerEHStore(Stmt, *Stmt.Val))
             return true;
           if (isParamCopy(*Stmt.Val)) {
             // Hide the Win64 sret/home write into an address-taken C
@@ -11858,7 +11967,7 @@ bool HighCWriter::stmtHiddenFromC(const HighStmt &Stmt) const {
       return true;
     if (HiddenEH(Stmt.MemoryAddressSpace))
       return true;
-    if (isCompilerEHConstant(*Stmt.StoreVal))
+    if (isCompilerEHStore(Stmt, *Stmt.StoreVal))
       return true;
     if (Stmt.MemoryOrdering == NdMemoryOrdering::None &&
         Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default) {

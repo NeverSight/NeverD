@@ -30,6 +30,7 @@
 #include "FastWalk.h"
 #include "PowerPC/FastPowerPCLinkage.h"
 #include "X86/FastWin64Arguments.h"
+#include "X86/FastX86Gaps.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/Limits.h"
@@ -230,6 +231,34 @@ template <class Fn> void eachCallerRange(size_t Count, Fn Work) {
   });
 }
 
+/// Give each worker its own cursor within the current batch. Keep this
+/// loop outside the generic scheduling lambda. MSVC 19.52 crashes while
+/// instantiating the third nested closure there.
+template <class Fn>
+void eachWalk(llvm::ArrayRef<size_t> Order, size_t SingleWalkCount, Fn &Work) {
+  const size_t Count = Order.size();
+  constexpr size_t WalkBatchSize = fast::limits::kShortWalkBatch;
+  const size_t Short = Count - SingleWalkCount;
+  const size_t WalkClaims =
+      SingleWalkCount + Short / WalkBatchSize + (Short % WalkBatchSize != 0);
+  parallelForEach(WalkClaims, [&](auto Claim, size_t Total) {
+    size_t WalkCursor = 0, End = 0;
+    auto Next = [&] {
+      if (WalkCursor == End) {
+        const size_t I = Claim();
+        if (I >= Total)
+          return Count;
+        if (I < SingleWalkCount)
+          return Order[I];
+        WalkCursor = SingleWalkCount + (I - SingleWalkCount) * WalkBatchSize;
+        End = std::min(WalkCursor + WalkBatchSize, Count);
+      }
+      return Order[WalkCursor++];
+    };
+    Work(Next, Count);
+  });
+}
+
 /// The walks of the workers of one reading, handed from those of one pass
 /// to those of the next: a worker starts with the room the walks before it
 /// grew, instead of growing its operations again from nothing each pass. Only
@@ -357,7 +386,7 @@ public:
     uint64_t Cells = 0;
     llvm::SmallVector<int64_t, 4> Slots;
   };
-  enum class Purpose { Summary, Listing, Walk };
+  enum class Purpose { Summary, Listing, Walk, EntryCall };
   /// Reads the function at \p Entry: its instructions, its computed jumps
   /// and the code they name, its values, with what \p Facts says of its
   /// callees. False with refusal() set when the route does not take it.
@@ -464,9 +493,13 @@ public:
     Body.Operands.clear();
     Body.Operands.swap(SpareWalkBuffers.Operands);
   }
-  /// Flow and the printer read the evaluated body and instruction starts.
-  /// Release the much larger operation buffers before building the text.
-  void finishWalk() { Function.Ops.clear(); }
+  /// Flow and the printer read values by number. Release the operations
+  /// and any large walk's lookup table before building the text.
+  void finishWalk() {
+    Function.Ops.clear();
+    if (Function.Instructions.size() >= fast::limits::kLargeListingInstructions)
+      Values.releaseValueIndex();
+  }
   bool needsPartialListingNote() const {
     return Body.UnverifiedReturn || Body.ConditionalStack ||
            !Function.Gaps.empty() || !Function.FloatingFailure.empty() ||
@@ -483,6 +516,7 @@ private:
   bool readIndependentArm(va_t Entry, const CallFacts &Facts,
                           const Refused *Known,
                           const std::string *FloatingFailure = nullptr);
+  bool keepEntryCall();
   bool readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
                               const Refused *Known,
                               const std::string *FloatingFailure,
@@ -559,9 +593,9 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
   Explorer.setListing(true);
   if (readBody(Entry, Facts, Use, Known, &Why))
     return true;
-  // An opaque floating operand can expose a second, independent
-  // failure at a call. Keep both diagnostics when the prefix survives.
-  if (Function.UnprovedStackAt != InvalidVA &&
+  // Opaque floating operands may expose a failing call or a shared
+  // continuation. Try the local paths only after the full listing.
+  if ((Function.UnprovedStackAt != InvalidVA || Explorer.reachedSharedCode()) &&
       readIndependentArm(Entry, Facts, Known, &Why))
     return true;
   Function.Refusal = std::move(Why);
@@ -580,7 +614,18 @@ bool Worker::readIndependentArm(va_t Entry, const CallFacts &Facts,
   const bool TryFloating = FailedFloating && !FloatingFailure;
   auto Why = std::move(Function.Refusal);
   Explorer.setListing(true, true);
-  if (!readBody(Entry, Facts, Purpose::Listing, Known, FloatingFailure) &&
+  bool Read = readBody(Entry, Facts, Purpose::Listing, Known, FloatingFailure);
+  // A failure in a shared stream can hide an unrelated local x87
+  // failure. Keep the shared boundary closed while reading the local
+  // operands again. An originally floating failure still gets its full
+  // retry first, so a readable shared path is never shortened here.
+  std::string LocalFloating;
+  if (!Read && !TryFloating && FailedFloating && !FloatingFailure) {
+    LocalFloating = std::move(Function.Refusal);
+    FloatingFailure = &LocalFloating;
+    Read = readBody(Entry, Facts, Purpose::Listing, Known, FloatingFailure);
+  }
+  if (!Read &&
       (TryFloating || FailedFloating ||
        !readBeforeStackFailure(Entry, Facts, Known, FloatingFailure, true))) {
     Function.Refusal = std::move(Why);
@@ -591,6 +636,44 @@ bool Worker::readIndependentArm(va_t Entry, const CallFacts &Facts,
   return true;
 }
 
+// A contradictory cleanup can belong to the first instruction itself.
+// Keep a fully decoded indirect call as machine bytes, never its guessed
+// arguments, a successor or any of the rejected stack equations.
+bool Worker::keepEntryCall() {
+  const va_t Entry = Function.Entry;
+  const uint32_t I = Function.indexOf(Entry);
+  if (I == UINT32_MAX || !Function.ExceptionEntries.empty() ||
+      Function.OverlappingStreams)
+    return false;
+  const auto &First = Function.Instructions[I];
+  if (!First.Calls || First.Size < 2 || First.CallNeverReturns ||
+      First.FallsIntoEntry || First.Leaves != Transfer::None)
+    return false;
+  const auto Ops = Function.Ops[First];
+  if (Ops.empty() || Ops.back().Opcode != NdOp::INDIR_CALL)
+    return false;
+  // Only an unprefixed near FF /2 has the operand form accepted here.
+  // An instruction-relative call cannot be quoted at a different PC.
+  const auto Bytes = readImmutableCodeBytes(Image, Entry, First.Size);
+  if (!Bytes || (*Bytes)[0] != 0xff || ((*Bytes)[1] & 0x38) != 0x10)
+    return false;
+
+  auto Why = std::move(Function.Refusal);
+  Function.clear();
+  Function.Entry = Entry;
+  auto &Stop = Function.Instructions.emplace_back();
+  Stop.Address = Entry;
+  Stop.Size = static_cast<uint16_t>(Bytes->size());
+  Stop.Gap = true;
+  Stop.Leaves = Transfer::Stop;
+  Function.Ops.append(Stop, {});
+  Function.RuntimeNotes[Entry] = x86AssemblyBytes(*Bytes) +
+                                 " // Indirect call. Incomplete path, " + Why +
+                                 ".";
+  Function.Gaps[Entry].Reason = std::move(Why);
+  return true;
+}
+
 bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
                                     const Refused *Known,
                                     const std::string *FloatingFailure,
@@ -598,6 +681,8 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
   if (Image.Arch != Arch::X86 || Image.Format != BinaryFormat::COFF ||
       Function.UnprovedStackAt == InvalidVA)
     return false;
+  if (Function.UnprovedStackAt == Entry && !FailedFloating && !FloatingFailure)
+    return readBody(Entry, Facts, Purpose::EntryCall, Known);
   const bool IntegerStack = !FailedFloating;
   const bool Large =
       Function.Instructions.size() >= fast::limits::kLargeListingInstructions;
@@ -610,6 +695,33 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
   const auto HasIndependentWork = [&] {
     if (IntegerStack && Body.hasIndependentEffect(Values, KeepStackWork))
       return true;
+    const auto FrameWord = [&](const Statement &S, int64_t Offset) {
+      if (S.Kind != StatementKind::Store || S.Space ||
+          S.Size != Registers.AddressBytes || !Values.isStack(S.A) ||
+          Values.stackOffset(S.A) != Offset)
+        return false;
+      const ValueNode &Word = Values.node(S.B);
+      return Values.isConstant(S.B) ||
+             (Word.Kind == ValueKind::Entry && Word.B == S.Block &&
+              Word.Size == S.Size && Word.A != Registers.StackPointer);
+    };
+    // A lone word or a pair of register saves can be just frame setup.
+    // Keep a literal beside another literal or a full incoming word.
+    // Neither store proves that the callee consumes it.
+    if (IntegerStack && !CutReturn) {
+      const int64_t Slot = -int64_t(Registers.AddressBytes);
+      for (size_t I = 2; I < Body.Statements.size(); ++I) {
+        const auto &Stop = Body.Statements[I];
+        const auto &First = Body.Statements[I - 2];
+        const auto &Second = Body.Statements[I - 1];
+        if (Stop.Kind == StatementKind::Gap &&
+            llvm::is_contained(StackCutPoints, Stop.Address) &&
+            First.Block == Stop.Block && Second.Block == Stop.Block &&
+            FrameWord(First, Slot) && FrameWord(Second, 2 * Slot) &&
+            (Values.isConstant(First.B) || Values.isConstant(Second.B)))
+          return true;
+      }
+    }
     return llvm::any_of(Body.Statements, [&](const Statement &S) {
       if (S.Kind == StatementKind::Gap &&
           llvm::is_contained(StackCutPoints, S.Address))
@@ -630,6 +742,7 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
   };
   // Independent paths can each expose a different contradiction. Rebuild
   // from the entry with all previous stops, never reusing failed equations.
+  size_t Remaining = fast::limits::kListingStackReplayInstructions;
   for (;;) {
     const va_t Before = Function.UnprovedStackAt;
     if (Before == InvalidVA || Before == Entry || Graph.Entry == NoBlock ||
@@ -637,9 +750,11 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
         StackCutPoints.size() == fast::limits::kMaxListingStackCuts ||
         (!StackCutPoints.empty() &&
          (FailedFloating || !IntegerStack || Large ||
+          Function.Instructions.size() > Remaining ||
           Function.Instructions.size() >=
               fast::limits::kLargeListingInstructions)))
       break;
+    Remaining -= std::min(Remaining, Function.Instructions.size());
     const uint32_t Index = Function.indexOf(Before);
     if (Index == UINT32_MAX)
       break;
@@ -652,7 +767,10 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
     CutReturn |= FailedReturn != ReturnStackFailure::None;
     StackCutPoints.push_back(Before);
     Reasons.push_back(std::move(Function.Refusal));
-    Explorer.setListing(true, CutShared, StackCutPoints);
+    // An interior cut on an x87 failure would preempt the opaque retry
+    // that can retain the rest of the overlapping instruction stream.
+    Explorer.setListing(true, CutShared, StackCutPoints,
+                        /*AllowInteriorStackStops=*/IntegerStack);
     if (!readBody(Entry, Facts, Purpose::Listing, Known, FloatingFailure))
       continue;
     if (!Function.Gaps.contains(Before) || !HasIndependentWork())
@@ -694,7 +812,13 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
   AssumptionRounds = 0;
   Evaluator.setAssumptions(nullptr);
   Explorer.setEndingCalls(EndingCalls);
-  Explorer.explore(Entry, Function);
+  if (Use == Purpose::EntryCall) {
+    if (!keepEntryCall())
+      return false;
+    Use = Purpose::Listing;
+  } else {
+    Explorer.explore(Entry, Function);
+  }
   WalkFailed = !Function.Refusal.empty();
   if (Function.Refusal.empty() && Function.UsesUnfollowed &&
       !Registers.RebaseStack)
@@ -806,6 +930,14 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
           Unassumed = "the computed jump at 0x" + llvm::utohexstr(S.Address) +
                       ": " + Jump.Why;
           Again = true;
+          break;
+        }
+        // A loop the jump is read in gave up what it asked for, and nothing
+        // more is there to ask for: as where nothing it asked for is left,
+        // the function is read as it was before the jump asked.
+        if (Jump.Unmatched && (Evaluator.refusedGivenCells() & Given.Cells)) {
+          NotHeld.Cells |= Evaluator.refusedGivenCells() & Given.Cells;
+          Function.Refusal = Unassumed;
           break;
         }
         if (Use == Purpose::Listing && Jump.OpenTarget) {
@@ -2461,7 +2593,7 @@ static DefinitionIndex indexDefinitions(llvm::ArrayRef<va_t> Entries,
   DefinitionIndex Definitions;
   Definitions.reserve(Entries.size());
   for (va_t Entry : Entries)
-    Definitions.try_emplace(*Names.find(Entry)->second, Entry);
+    Definitions.try_emplace(*Names.lookup(Entry), Entry);
   for (const Export &Exported : Exports)
     if (!Exported.Name.empty() &&
         std::binary_search(Entries.begin(), Entries.end(), Exported.Addr))
@@ -2571,15 +2703,16 @@ void NativeFunctionIndex::indexListedNames(
   // A name that starts with a digit, as a linker gives the code it adds,
   // would read as a number: it is written with an underscore before it,
   // and with its address after it where another function has that name.
-  Names.reserve(Order.size());
+  Names.Index.reserve(Order.size());
+  Names.Spellings.reserve(Order.size());
   llvm::DenseSet<llvm::StringRef> Given;
   for (size_t I : Order) {
+    Names.Index.try_emplace(Functions[I].first, Names.Spellings.size());
     const std::string &Name = Functions[I].second;
     if (Name.empty() || Name[0] < '0' || Name[0] > '9') {
-      Names.try_emplace(Functions[I].first,
-                        Lifetime == NameLifetime::Borrow
-                            ? &Name
-                            : &OwnedNames.emplace_back(Name));
+      Names.Spellings.push_back(Lifetime == NameLifetime::Borrow
+                                    ? &Name
+                                    : &OwnedNames.emplace_back(Name));
       continue;
     }
     // Only a leading digit needs a collision check. Include names at
@@ -2592,8 +2725,7 @@ void NativeFunctionIndex::indexListedNames(
     std::string Spelled = "_" + Name;
     if (Given.count(Spelled))
       Spelled += "_" + llvm::utohexstr(Functions[I].first, /*LowerCase=*/true);
-    Names.try_emplace(Functions[I].first,
-                      &OwnedNames.emplace_back(std::move(Spelled)));
+    Names.Spellings.push_back(&OwnedNames.emplace_back(std::move(Spelled)));
   }
 }
 
@@ -2791,12 +2923,16 @@ llvm::Error run(const BinaryImage &Image,
     if (!CalledFunctions)
       Entries = llvm::ArrayRef<va_t>(*Only);
   }
-  llvm::DenseMap<va_t, size_t> IndexOf;
-  if (!CalledFunctions) {
-    IndexOf.reserve(Entries.size());
-    for (size_t I = 0; I < Entries.size(); ++I)
-      IndexOf.try_emplace(Entries[I], I);
-  }
+  // A bounded reading numbers its selected entries locally. Whole-image
+  // reads already have exactly this numbering from the name index.
+  llvm::DenseMap<va_t, size_t> SubsetEntryIndex;
+  const auto &IndexOf = Only ? SubsetEntryIndex : Prepared->Names.Index;
+  if (Only && !CalledFunctions)
+    SubsetEntryIndex.try_emplace(*Only, 0);
+  const auto SpellingAtIndex = [&](size_t I) -> const std::string & {
+    return *(Only ? Prepared->Names.lookup(Entries[I])
+                  : Prepared->Names.Spellings[I]);
+  };
   WalkStorage Walks;
   if (!Only)
     Walks.indexUnwind(Image.ExceptionMetadata, Listed);
@@ -3011,9 +3147,9 @@ llvm::Error run(const BinaryImage &Image,
   for (const auto &[Address, Name] : Names.Imports)
     if (isFloatingEnvironmentRoutine(Name))
       Facts.FloatingEnvironment.insert(Address);
-  for (const auto &[Address, Name] : Names.Functions)
-    if (Name && isFloatingEnvironmentRoutine(*Name))
-      Facts.FloatingEnvironment.insert(Address);
+  for (size_t I = 0; I < Listed.size(); ++I)
+    if (isFloatingEnvironmentRoutine(*Names.Functions.Spellings[I]))
+      Facts.FloatingEnvironment.insert(Listed[I]);
   for (const auto &[Address, Name] : Names.Imports)
     if (const std::optional<CalleeFacts> Known = Catalog(Name)) {
       Facts.Slots.try_emplace(Address, *Known);
@@ -3189,9 +3325,9 @@ llvm::Error run(const BinaryImage &Image,
 
     llvm::sort(Selected);
     Entries = Selected;
-    IndexOf.reserve(Entries.size());
+    SubsetEntryIndex.reserve(Entries.size());
     for (size_t I = 0; I < Entries.size(); ++I)
-      IndexOf.try_emplace(Entries[I], I);
+      SubsetEntryIndex.try_emplace(Entries[I], I);
     const auto AllStubs = std::move(StubsOfOwn);
     StubsOfOwn.clear();
     for (const auto &[Stub, I] : AllStubs) {
@@ -3256,11 +3392,7 @@ llvm::Error run(const BinaryImage &Image,
   // Both full visits see the same entries with the same weights.
   std::vector<size_t> Order;
   size_t SingleWalkCount = Count;
-  // Both schedulers finish before returning. A borrowed callback keeps MSVC
-  // from instantiating a nested generic lambda for every pair of workers.
-  using WalkClaim = llvm::function_ref<size_t()>;
-  using WalkBody = llvm::function_ref<void(WalkClaim, size_t)>;
-  const auto Schedule = [&](WalkBody Work) {
+  const auto Schedule = [&](auto Work) {
     if (Todo.size() != Count || CalledFunctions ||
         Count < neverd::limits::kMinParallelIRWorkItems) {
       // A full visit always uses entry order. Only a subset needs a
@@ -3294,26 +3426,7 @@ llvm::Error run(const BinaryImage &Image,
       for (size_t I = 0; I < Count; ++I)
         Order[Starts[llvm::countl_zero(Weight[I])]++] = I;
     }
-    constexpr size_t WalkBatchSize = fast::limits::kShortWalkBatch;
-    const size_t Short = Count - SingleWalkCount;
-    const size_t WalkClaims =
-        SingleWalkCount + Short / WalkBatchSize + (Short % WalkBatchSize != 0);
-    parallelForEach(WalkClaims, [&](WalkClaim Claim, size_t Total) {
-      size_t WalkCursor = 0, End = 0;
-      auto Next = [&] {
-        if (WalkCursor == End) {
-          const size_t I = Claim();
-          if (I >= Total)
-            return Count;
-          if (I < SingleWalkCount)
-            return Order[I];
-          WalkCursor = SingleWalkCount + (I - SingleWalkCount) * WalkBatchSize;
-          End = std::min(WalkCursor + WalkBatchSize, Count);
-        }
-        return Order[WalkCursor++];
-      };
-      Work(Next, Count);
-    });
+    eachWalk(Order, SingleWalkCount, Work);
   };
   // Both passes start the longest walks first. Keep one outlier's
   // arrays for its own listing, even if a different worker claims it.
@@ -3323,7 +3436,7 @@ llvm::Error run(const BinaryImage &Image,
   std::vector<std::pair<va_t, int>> RejectedPops;
   for (bool Reuse = CalledFunctions; !Todo.empty(); Reuse = false) {
     if (!Reuse)
-      Schedule([&](WalkClaim Claim, size_t Total) {
+      Schedule([&](auto Claim, size_t Total) {
         ReadOnlyBytesScope Reads(Fixups);
         Worker W(Image, Listed, Owners, NoReturn, Registers, Names,
                  NeverReturns, Budget, &Walks);
@@ -3623,14 +3736,12 @@ llvm::Error run(const BinaryImage &Image,
         Shape[I] = ArgumentShape{Summaries[I].Named, 0,
                                  Summaries[I].Arguments.ResultAddress, 0,
                                  Summaries[I].Arguments.Stack};
-      if (const auto Name = Names.Functions.find(Entries[I]);
-          Name != Names.Functions.end())
-        if (const std::optional<ArgumentShape> Prototype =
-                declaredArguments(Image, Registers, *Name->second)) {
-          Shape[I] = *Prototype;
-          SavesAll[I] = 0;
-          Declared[I] = 1;
-        }
+      if (const std::optional<ArgumentShape> Prototype =
+              declaredArguments(Image, Registers, SpellingAtIndex(I))) {
+        Shape[I] = *Prototype;
+        SavesAll[I] = 0;
+        Declared[I] = 1;
+      }
       Local += HasArguments(I);
       if (!Declared[I]) {
         Forwards += Summaries[I].Forwards.size();
@@ -3698,10 +3809,12 @@ llvm::Error run(const BinaryImage &Image,
   // positions below it too: where the function takes the floating cell of
   // such a position the integer cell there is not passed, and otherwise it
   // is counted only.
-  const auto RaiseIntegers = [&](size_t I, unsigned To) {
+  const auto RaiseIntegers = [&](size_t I, unsigned To,
+                                 bool LastImplied = false) {
     ArgumentShape &Of = Shape[I];
+    const unsigned Counted = LastImplied ? To : To - 1;
     if (Registers.SharesArgumentPositions)
-      for (unsigned K = Of.Integers; K + 1 < To && K < 8; ++K) {
+      for (unsigned K = Of.Integers; K < Counted && K < 8; ++K) {
         if (K < Of.Floats && !((Of.FloatSkipped >> K) & 1))
           Of.Skipped |= static_cast<uint8_t>(1u << K);
         else
@@ -3745,6 +3858,8 @@ llvm::Error run(const BinaryImage &Image,
     const ArgumentShape *Callee;
     uint16_t Positions;
     bool ResultAddress;
+    // Only a callee in Shape can have provisional integer positions.
+    bool TracksImplied;
   };
   std::vector<ResolvedForward> Forwards;
   const auto ResolveForwards = [&] {
@@ -3752,15 +3867,19 @@ llvm::Error run(const BinaryImage &Image,
     for (size_t I = 0; I < Count; ++I)
       for (const Summary::Forward &F : Summaries[I].Forwards) {
         const ArgumentShape *Callee = nullptr;
+        bool TracksImplied = false;
         if (const CalleeFacts *Known = Facts.find(F.Target, F.ThroughSlot)) {
           Callee = &Known->Arguments;
         } else if (!F.ThroughSlot) {
           const size_t Index = Defined(F.Target);
-          if (Index != NoFunction && HasArguments(Index))
+          if (Index != NoFunction && HasArguments(Index)) {
             Callee = &Shape[Index];
+            TracksImplied = Registers.SharesArgumentPositions;
+          }
         }
         if (Callee && !Declared[I])
-          Forwards.push_back({I, Callee, F.Positions, F.ResultAddress});
+          Forwards.push_back(
+              {I, Callee, F.Positions, F.ResultAddress, TracksImplied});
       }
   };
   const unsigned Integers = Registers.IntegerArguments.size();
@@ -3886,6 +4005,12 @@ llvm::Error run(const BinaryImage &Image,
   buildFastIndexes(
       Facts.Dependencies ? 0 : Count,
       {ResolveForwards, ResolveWrites, ResolveLater, Bounds, ResolveTails});
+  // At shared register positions a real integer read permanently wins
+  // over a float. A float wins over an implied integer until such a read.
+  // Either way, applying the same evidence again cannot change the caller.
+  // Named stubs can replace both skip masks, so keep replaying their edges.
+  const bool RetireApplied =
+      Registers.SharesArgumentPositions && NamedAliases.empty();
   for (bool Changed = true; Changed;) {
     Changed = false;
     // The words on the stack are still there for a function another
@@ -3930,37 +4055,50 @@ llvm::Error run(const BinaryImage &Image,
         Changed = true;
       }
     }
-    for (const ResolvedForward &F : Forwards) {
+    for (ResolvedForward &F : Forwards) {
       const size_t I = F.Function;
       const ArgumentShape &Callee = *F.Callee;
       // A self-edge must see the positions from before any updates.
-      const unsigned Floats =
-          Positions(Callee.Floats, floatingSkips(Registers, Callee));
+      const unsigned Taken =
+          Positions(Callee.Integers, Callee.Skipped) |
+          (Positions(Callee.Floats, floatingSkips(Registers, Callee)) << 8);
+      const unsigned Ready = F.Positions & Taken;
       if (F.ResultAddress && Callee.ResultAddress && !Shape[I].ResultAddress) {
         Shape[I].ResultAddress = true;
         Changed = true;
       }
       // The cells past the named ones are the variable arguments.
-      if (SavesAll[I])
+      if (!Ready || SavesAll[I])
         continue;
+      // A position counted only to reach a later argument remains
+      // provisional in the caller. Keep the edge until the callee actually
+      // reads the integer cell or takes its floating counterpart.
+      const unsigned CountedOnly =
+          F.TracksImplied ? Implied[F.Callee - Shape.data()] : 0;
+      if (RetireApplied)
+        F.Positions &= ~(Ready & ~CountedOnly);
       // A cell the callee reads and the function passes on as it was
       // passed is one the function takes, also where its own reads
       // left it out as padding.
-      for (unsigned Left =
-               F.Positions & Positions(Callee.Integers, Callee.Skipped);
-           Left; Left &= Left - 1) {
+      for (unsigned Left = Ready & UINT8_MAX; Left; Left &= Left - 1) {
         const unsigned P = llvm::countr_zero(Left);
+        const bool LastImplied = (CountedOnly >> P) & 1;
         if (Shape[I].Integers < P + 1) {
-          RaiseIntegers(I, P + 1);
+          RaiseIntegers(I, P + 1, LastImplied);
           Changed = true;
         }
+        if (LastImplied)
+          continue;
+        // Confirming a position can affect an earlier caller even when
+        // neither the argument count nor the skip mask changes.
+        Changed |= ((Implied[I] >> P) & 1) != 0;
         Implied[I] &= static_cast<uint8_t>(~(1u << P));
         if ((Shape[I].Skipped >> P) & 1) {
           Shape[I].Skipped &= static_cast<uint8_t>(~(1u << P));
           Changed = true;
         }
       }
-      for (unsigned Left = (F.Positions >> 8) & Floats; Left; Left &= Left - 1)
+      for (unsigned Left = Ready >> 8; Left; Left &= Left - 1)
         Changed |= TakeFloat(I, llvm::countr_zero(Left));
     }
     // What it passes a function whose facts came later, made from what it
@@ -3969,10 +4107,14 @@ llvm::Error run(const BinaryImage &Image,
     // definition as that, one of an import as the import. One left out, a
     // stub of an import nothing is known of, or one that saves its
     // argument registers for a variable list may take any.
+    size_t UnresolvedPassCount = 0;
     for (const ResolvedLater &L : Laters) {
       const size_t I = L.Function;
-      if (L.Callee && !Takes(*L.Callee, L.Position))
+      if (L.Callee && !Takes(*L.Callee, L.Position)) {
+        if (RetireApplied)
+          Laters[UnresolvedPassCount++] = L;
         continue;
+      }
       ArgumentShape &Own = Shape[I];
       for (unsigned Left = L.From & UINT8_MAX; Left; Left &= Left - 1) {
         const unsigned P = llvm::countr_zero(Left);
@@ -3986,6 +4128,7 @@ llvm::Error run(const BinaryImage &Image,
           RaiseIntegers(I, P + 1);
           Changed = true;
         }
+        Changed |= ((Implied[I] >> P) & 1) != 0;
         Implied[I] &= static_cast<uint8_t>(~(1u << P));
         if ((Own.Skipped >> P) & 1) {
           Own.Skipped &= static_cast<uint8_t>(~(1u << P));
@@ -3999,6 +4142,8 @@ llvm::Error run(const BinaryImage &Image,
         Changed = true;
       }
     }
+    if (RetireApplied)
+      Laters.resize(UnresolvedPassCount);
     // The positions the integer arguments now take have no floating one.
     if (!Registers.SharesArgumentPositions)
       continue;
@@ -4468,7 +4613,7 @@ llvm::Error run(const BinaryImage &Image,
   for (bool First = true; !Todo.empty(); First = false) {
     llvm::DenseSet<va_t> Needed;
     std::mutex NeededLock;
-    Schedule([&](WalkClaim Claim, size_t Total) {
+    Schedule([&](auto Claim, size_t Total) {
       // Fixup access is thread-local. A retained body can be revisited
       // by another thread after this task has joined.
       ReadOnlyBytesScope Reads(Fixups);
@@ -4497,7 +4642,7 @@ llvm::Error run(const BinaryImage &Image,
         }
         std::string &Output = Page ? Page->Text : Text[I];
         // As every mention of the function spells it.
-        const std::string &Name = *Names.Functions.find(Entries[I])->second;
+        const std::string &Name = SpellingAtIndex(I);
         const bool Reuse =
             !First && DeferredBodyIndex.load(std::memory_order_relaxed) == I;
         // Longest walks run first. Release their graph, statements and
@@ -4692,8 +4837,7 @@ llvm::Error run(const BinaryImage &Image,
     parallelForEach(1, [&](auto, size_t) {
       ReadOnlyBytesScope Reads(Fixups);
       FastFunctionText *Page = Apart ? &Pages[I] : nullptr;
-      Saved->print(*Names.Functions.find(Entries[I])->second,
-                   Page ? Page->Text : Text[I], Page,
+      Saved->print(SpellingAtIndex(I), Page ? Page->Text : Text[I], Page,
                    Maps ? &(*Maps)[I] : nullptr);
     });
     Saved.reset();

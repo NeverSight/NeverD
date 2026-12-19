@@ -13,6 +13,7 @@
 #include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/loader/Limits.h"
+#include "neverd/loader/SymbolDecoration.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
@@ -114,6 +115,40 @@ std::optional<GoWriteBarrier> writeBarrierAt(Arch A, va_t Entry,
   return std::nullopt;
 }
 
+/// Whether \p Name, a symbol's C name, is one the Go linker gives a place
+/// in text with no bytes of its own (cmd/link): runtime.text and
+/// runtime.etext bound the text, and runtime.text.N starts each further
+/// section of it.  runtime.text shares its place with the first function,
+/// which an ELF symbol table types it.
+bool boundsGoText(llvm::StringRef Name) {
+  if (Name.consume_front("runtime.text.")) {
+    unsigned Section;
+    return !Name.getAsInteger(10, Section);
+  }
+  return Name == "runtime.text" || Name == "runtime.etext";
+}
+
+/// Whether \p Name is one the Go linker gives bytes in text that hold no
+/// function (GoModuleInfo::TextFraming): the build ID string and the FIPS
+/// module's framing.
+bool framesGoText(llvm::StringRef Name) {
+  return Name == "go:buildid" || Name == "go.buildid" ||
+         Name == "go:textfipsstart" || Name == "go:textfipsend";
+}
+
+/// Take the linker's text bounds (boundsGoText) for no function wherever the
+/// container names them: an ELF symbol table types each one a function, and
+/// the Mach-O loader gives each function symbol an export.
+void dropGoTextBounds(BinaryImage &Img) {
+  const auto Bounds = [&](llvm::StringRef Name) {
+    return boundsGoText(cNameOfSymbol(Name, Img.Format, Img.Arch));
+  };
+  for (Symbol &S : Img.Symbols)
+    if (S.IsFunc && Bounds(S.Name))
+      S.IsFunc = false;
+  llvm::erase_if(Img.Exports, [&](const Export &E) { return Bounds(E.Name); });
+}
+
 /// Publish the linker's function inventory independently of runtime frame
 /// and calling-convention support. Preserve names stated by the container.
 void publishGoSymbols(BinaryImage &Img, llvm::ArrayRef<GoFunction> Funcs) {
@@ -122,6 +157,10 @@ void publishGoSymbols(BinaryImage &Img, llvm::ArrayRef<GoFunction> Funcs) {
     if (!G.Name.empty() && G.CodeRange.isValid())
       ByEntry.try_emplace(G.CodeRange.Begin, &G);
   for (Symbol &S : Img.Symbols) {
+    // A bound names no function (dropGoTextBounds), though it shares the
+    // first one's place.
+    if (boundsGoText(cNameOfSymbol(S.Name, Img.Format, Img.Arch)))
+      continue;
     auto It = ByEntry.find(S.Addr);
     if (It == ByEntry.end())
       continue;
@@ -225,6 +264,7 @@ void parseGoExceptions(BinaryImage &Img) {
   std::optional<PcHeader> Header = findPcHeader(R, Img);
   if (!Header)
     return;
+  dropGoTextBounds(Img);
 
   ExceptionInfo &Info = Img.ExceptionMetadata;
   // Anything the module walk could not prove degrades the whole table, not
@@ -477,6 +517,14 @@ void parseGoExceptions(BinaryImage &Img) {
     llvm::sort(Module.WrapperEntries);
     Module.WrapperEntries.erase(llvm::unique(Module.WrapperEntries),
                                 Module.WrapperEntries.end());
+  }
+  if (TextBaseProven) {
+    for (const GoFunction &G : Funcs)
+      if (framesGoText(G.Name) && G.CodeRange.isValid())
+        Module.TextFraming.push_back(G.CodeRange.Begin);
+    llvm::sort(Module.TextFraming);
+    Module.TextFraming.erase(llvm::unique(Module.TextFraming),
+                             Module.TextFraming.end());
   }
   if (TextBaseProven)
     for (const GoFunction &G : Funcs) {

@@ -373,6 +373,8 @@ ctest --test-dir build-cpu/unittests/emulation -L '^NeverD(ParallelExecution|MMI
 
 独立的[进程测试套件](process-emulation.md#验证)编译真实 x64/AArch64 ELF fixture。`NeverDLinuxProcessTests` 检查启动、program-header 策略、服务续接、二进制输出、来宾故障和资源停止。`NeverDProcessPublicTests` 通过 C API/CLI 验证且不修改分析映像。`NeverDExecutionSessionTests` 检查两个 CPU 共享内存／预算以及请求／故障恰好消费一次。`NeverDX64MemoryUpdateTests` 检查内存算术、SETcc、BT、XMM/MXCSR、写入观察器、REP 边界和预备设备读取。`DriverBackendParityTests.cpp` 运行原始与重定位 WDK fixture，并将完整可观察报告与 Unicorn 比较；缺失镜像／后端会明确跳过。
 
+`LinuxStartupTests.cpp` 在每个已配置的传输上运行编译出的 x64/AArch64 fixture 的 C 库启动：已声明的标准输入管道及其状态、资源限制、随机字节、鲁棒链表、声明为缺失的 rseq，以及随实测分支模型而定的 CPUID 厂商。其文件映射用例用 `pread64` 读取 `linux_files` 中的文件，私有映射一段越过文件末尾的范围，用 `MAP_FIXED` 替换一页，并检查管道、输出流、无效描述符、未对齐偏移、低于最小地址和超出用户范围的固定地址，以及越过最大文件偏移的偏移所对应的错误；访问文件末尾之后的页必须引发故障。主机有 x86-64 glibc 时，一个针对它构建、采用延迟绑定的程序经由主机自己的 `ld.so` 和 `libc.so.6`（连同其状态作为 `linux_files` 文件提供）运行，读取标准输入，并看到 `ptrace(PTRACE_TRACEME)` 像未被跟踪的程序那样应答。`LinuxMemory.Fixed*` 检查固定地址的错误顺序，以及替换在预算中计入被替换的页、被拒绝时保留它们。interpreter 夹具把一个独立的 `ET_DYN` interpreter 与指名它的程序配对，程序分别以位置无关和固定地址方式链接：interpreter 检查 `AT_BASE` 是自己的基址、`AT_PHDR` 与 `AT_ENTRY` 描述的是程序，报告其基址后进入程序，程序再次检查自己的辅助向量；缺失的 interpreter、其他架构的 interpreter、自带 `PT_INTERP` 的 interpreter 和固定地址可执行文件都会被拒绝。原始 `ptrace` 模式检查 `PTRACE_TRACEME` 只成功一次、其他请求会停止、被跟踪任务的信号会停止，而 SIGKILL 仍会终止它。原始 `futex` 模式检查唤醒与等待在主机内核上给出的错误，之后一个无人能唤醒的等待会停止。原始 `uname` 模式读取已声明的身份（补上系统名和机器名），没有声明时停止。相对名称模式从已声明的工作目录出发打开名称（包括 `.` 和 `..`），并读取简单名称的状态与链接，没有工作目录时停止。定时器模式依据已声明的 monotonic 时钟检查原始 `clock_nanosleep`、`getitimer`、`setitimer` 及 x64 `alarm`；停止模式覆盖将要到期的定时器、CPU 时间定时器和绝对睡眠。
+
 checked x64 还支持带屏蔽的传统 `ADD`、`SUB`、`MUL`、`DIV`、`SQRT`、`MIN` 和 `MAX` 的 `SS`、`SD`、`PS`、`PD` 形式。`X64SSEInstructions.def` 统一定义操作数宽度、对齐和准入规则。`MaskedSSEArithmeticMatchesIndependentHostExecution` 使用独立的本机 CPU 参照验证寄存器与 RAM 形式，覆盖四种舍入模式、FTZ、有符号零、次正规输入和 NaN；`SSEMemoryObserverStopsBeforeResultAndStatusChanges` 验证停止请求发生在效果提交之前。这不开放 未屏蔽异常、x87 或 AVX。
 
 `X64PackedIntegerTests.cpp` 使用 `X64PackedIntegerCases.def` 中的原始编码和 180 组固定向量结果，并与原生 x64 编译器 intrinsic 独立核对。寄存器及页尾别名 RAM 用例保留其他 XMM、整数哨兵值、FLAGS、MXCSR 和源字节。观察器停止／失败与可恢复读取故障保留状态，修复后可重试一次。未对齐触发 `#GP(0)`；MMX、LOCK 和 MMIO 仍在回调前拒绝。原生 CI 强制执行 WHP 的两个特权级。
@@ -1264,6 +1266,10 @@ KVM 验收要求真实的不主动退出 vCPU 取消，以及 `KvmStateTransferC
 `X64PopFlagsTests.cpp` 检查两种权限及 `driver-strict`：全部 256 种允许的标志输入与两种初态、九种编码、全部 64 个输入位、只读和可执行别名、跨页故障与修复、观察器中止及失败、设备栈拒绝和后续原生指令边界。`X64PopFlagsOracle` 在 x64 主机独立执行原始指令，核验 CPL3/IOPL0 和精确栈消耗。`driver_resource_flags.def` 使原 WDK 资源驱动通过两种操作数宽度设置、清除并恢复标志。测试保留完整整数、控制、x87、SSE 状态，不代表支持客体 TF/NT/AC/ID 或已有 ARM64 原生执行证据。
 
 `X64StatusFlagsTests.cpp` 检查 `CLC/STC/CMC`、`LAHF/SAHF`、全部 256 个 AH 输入及已接纳的标志组合、所有 REX 前缀、完整 CPU 状态、内存不变性、观察器停止或错误、保存上下文和原生 ADC/存储续行。无效 LOCK 编码无副作用拒绝。独立主机指令判据在验证 CPUID 支持后检查 24 组前缀。原有 WDK 资源驱动覆盖全部五条指令，新增 22 项原生必测结果；不可用的主机或 ISA 组合明确跳过。 可移植 Unicorn 配置运行相同的七项用例；依赖的直接测试覆盖 16/32/64 位 AH 与 LOCK 行为、显式 REX 寄存器，以及长模式缺少特性时的拒绝。
+
+`X64UserProcessorTests.cpp` 依据对 `X64UserProcessor.def` 的独立解读，检查 `checked-user-x64-v1` 在 KVM、WHP 和 checked Unicorn 上呈现的处理器：带预置 EAX 高位和 ECX 的十个 CPUID 叶、无内存访问时的完整寄存器状态、带 REX 前缀的 CPUID、在已知退休步数（含 REP 元素和已接管的服务指令）之后的 RDTSC，以及作为 NOP 的 RDSSPD/RDSSPQ。CPUID 上的 REP、操作数大小和段前缀会在产生效果前被拒绝，监管态配置和原生 `driver-strict` 仍然拒绝 CPUID。x86-64 基线之外报告的每个特性所指的指令都必须在已发布的 `checked-user-x64-v1` 指令清单中被接纳，而基线中的 x87 和 MMX 指令仍必须停止。不可用的原生传输会明确跳过。
+
+`X64UserStateTests.cpp` 检查 `checked-user-x64-v1` 在 KVM、WHP 和 checked Unicorn 上的 FXSAVE 与 FXRSTOR：保存写出未执行过 x87 指令的状态的 32 位指针布局，操作码和各指针为零，字节 416–511 保持原样；恢复载入的映像能被随后的保存原样再现。未对齐的区域引发 #GP，跨入未映射页的区域引发页错误，二者都发生在任何效果之前。恢复会拒绝非零的操作码、指令指针或数据选择子，以及传输层无法精确投递的未屏蔽 SIMD 异常；MXCSR 保留位引发 #GP。REP 与操作数大小前缀、FXSAVE64 和监管态契约仍被拒绝。
 
 `X64DoubleShiftTests.cpp` 覆盖全部已接纳的 imm8/CL 计数、重叠与扩展寄存器、已定义标志、准确的跨页 RAM 观察、取消、权限/未映射/设备故障、LOCK 与未定义计数拒绝、上下文及原生 ADC 续行。独立主机判据检查 5,184 次原始执行，12 个原有 WDK 驱动探针覆盖寄存器与 RAM 形式。原生门禁新增 145 项必测结果。
 

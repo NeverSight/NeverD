@@ -36,6 +36,9 @@
 #include <QtTest>
 #ifndef Q_OS_WIN
 #include <sys/stat.h>
+#ifdef Q_OS_LINUX
+#include <sched.h>
+#endif
 #endif
 
 using namespace neverd::harness;
@@ -132,6 +135,18 @@ public:
     }
     return Requests.size() == index + 1;
   }
+  // Like waitForRequest, in an event loop as an application waits, and also
+  // false when the request takes Ms or longer to arrive.
+  bool waitForRequestWithin(qsizetype index, int ms) {
+    QElapsedTimer clock;
+    clock.start();
+    if (Requests.size() == index) {
+      QSignalSpy ready(this, &Server::requestReceived);
+      if (!ready.wait(3 * ms))
+        return false;
+    }
+    return Requests.size() == index + 1 && clock.elapsed() < ms;
+  }
   void respond(int i, QJsonObject object, int status = 200,
                const QByteArray &extraHeaders = {}) {
     auto *socket = Sockets[i].data();
@@ -150,6 +165,22 @@ signals:
 class ModelTests : public QObject {
   Q_OBJECT
 private slots:
+  void initTestCase() {
+#ifdef Q_OS_LINUX
+    // NEVERD_HARNESS_TEST_ONE_CPU runs every thread on the CPU the tests
+    // start on, and the threads Qt creates later inherit it, so threads that
+    // wait for each other interleave as on a saturated host.
+    if (!qEnvironmentVariableIsSet("NEVERD_HARNESS_TEST_ONE_CPU"))
+      return;
+    cpu_set_t one;
+    CPU_ZERO(&one);
+    CPU_SET(sched_getcpu(), &one);
+    const auto tasks =
+        QDir("/proc/self/task").entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    for (const auto &task : tasks)
+      QCOMPARE(sched_setaffinity(task.toInt(), sizeof one, &one), 0);
+#endif
+  }
   void modelListWorksBeforeChoosingOrSavingAModel() {
     QTemporaryDir home;
     HarnessController controller(home.path());
@@ -1993,6 +2024,39 @@ private slots:
     QTRY_COMPARE(finished.size(), 1);
     QVERIFY2(finished[0][1].toString().isEmpty(),
              qPrintable(finished[0][1].toString()));
+  }
+  void processEmulationNeedsNoDiscovery() {
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Research", error);
+    QVERIFY2(project, qPrintable(error));
+    QFile sample(directory.filePath("sample.bin"));
+    QVERIFY(sample.open(QIODevice::WriteOnly));
+    QCOMPARE(sample.write("fixture"), 7);
+    sample.close();
+    QVERIFY(ProjectStore::addObject(
+        *project, ProjectStore::fingerprint(sample.fileName()), error));
+    auto fixture = QDir(QCoreApplication::applicationDirPath())
+                       .filePath("NeverDHarnessFixtureMcp");
+#ifdef Q_OS_WIN
+    fixture += ".exe";
+#endif
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    // A task that names no analysis still sees that the program can be run,
+    // while the other deferred analyses wait for discovery.
+    QVERIFY2(runtime.start(*project, profile, {}, fixture,
+                           QStringLiteral("Find the accepted input"),
+                           project->Objects.first().Id, {}, error),
+             qPrintable(error));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    QVERIFY(advertises(server.Requests[0], "emulate_process"));
+    QVERIFY(!advertises(server.Requests[0], "symbolic_explore"));
+    QVERIFY(!advertises(server.Requests[0], "emulate_driver_init"));
   }
   void modelToolsFollowTheObjectCatalog() {
     Server server;
@@ -5327,9 +5391,18 @@ private slots:
     if (stop != "eof")
       socket->write("data: [DONE]\r\n\r\n");
     socket->disconnectFromHost();
-    QTRY_COMPARE(done.size(), 1);
     const QString expected =
         opening + (deduplicate ? QString{} : repeated) + ending;
+    if (stop == "length") {
+      QVERIFY(server.waitForRequest(2));
+      const auto input = server.Requests[2]["messages"].toArray();
+      QCOMPARE(input.at(input.size() - 2).toObject(),
+               ProviderCodec::message("assistant", expected));
+      auto echo = choice;
+      echo["message"] = ProviderCodec::message("assistant", expected);
+      server.respond(2, {{"choices", QJsonArray{echo}}});
+    }
+    QTRY_COMPARE(done.size(), 1);
     QCOMPARE(live, expected);
     QCOMPARE(loop.status(), stop == "stop"  ? "succeeded"
                             : stop == "eof" ? "failed"
@@ -5343,7 +5416,7 @@ private slots:
              stop == "stop" ? expected : "Unfinished reply:\n" + expected);
     QCOMPARE(group["items"].toArray().last().toObject()["content"].toString(),
              body);
-    QCOMPARE(server.Requests.size(), 2);
+    QCOMPARE(server.Requests.size(), stop == "length" ? 3 : 2);
   }
   void streamEndsBeforeDone_data() {
     QTest::addColumn<QString>("mode");
@@ -6600,6 +6673,369 @@ private slots:
     QCOMPARE(budget->Active, 0);
     QVERIFY(done[0][2].toBool());
   }
+  void goalEvidenceIgnoresListFormattingNotMeasurements() {
+    GoalState goal;
+    goal.Evidence = QStringLiteral("1. 苹果 12 个\n- Report A");
+    QVERIFY(goal.recordEvidence());
+    goal.Evidence = QStringLiteral("*  report   A\n2) 苹果 12 个");
+    QVERIFY(!goal.recordEvidence());
+    goal.Evidence = QStringLiteral("苹果 12 个");
+    QVERIFY(!goal.recordEvidence());
+    for (const auto *text : {"1.2 kg", "2.2 kg", "-12 C", "+12 C",
+                             "1. Report B", "ID 2. Report B"}) {
+      goal.Evidence = text;
+      QVERIFY(goal.recordEvidence());
+    }
+  }
+  void goalProgressIsOneReportPerRound_data() {
+    QTest::addColumn<QString>("scenario");
+    for (const auto *name :
+         {"batch", "repeat", "repair", "submit", "unmetered"})
+      QTest::newRow(name) << QString(name);
+  }
+  void goalProgressIsOneReportPerRound() {
+    QFETCH(QString, scenario);
+    Server server;
+    QTemporaryDir dir;
+    HarnessController controller(dir.filePath("global"));
+    QString error;
+    QVERIFY(controller.initialize(error));
+    QVERIFY(controller.createProject("cards", dir.filePath("cards")));
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    QVERIFY(controller.updateModelSettings(profile.toJson().toVariantMap(), "",
+                                           false, ""));
+    QVERIFY(controller.startGoal("Check the cards",
+                                 scenario == "unmetered" ? 12000 : 0, 2));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const QString tool = "report_goal_progress";
+    QVERIFY(advertises(server.Requests.first(), tool));
+    if (scenario == "unmetered") {
+      server.respond(0, {{"error", QJsonObject{{"message", "busy"}}}}, 503);
+      QTRY_COMPARE(controller.goal()["status"].toString(), "budget_exhausted");
+      QVERIFY(controller.goal()["estimated"].toBool());
+      QCOMPARE(controller.goal()["usedTokens"].toLongLong(), 12000);
+      QVERIFY(controller.goal()["error"].toString().contains("busy"));
+      QCOMPARE(server.Requests.size(), 1);
+      return;
+    }
+    const auto first = toolCall(tool, "first",
+                                {{"status", "continue"},
+                                 {"summary", "A only"},
+                                 {"next_step", "Read B"},
+                                 {"evidence", "1. A"}});
+    const auto done = toolCall(tool, "final",
+                               {{"status", "completed"},
+                                {"summary", "Both"},
+                                {"next_step", ""},
+                                {"evidence", "A and B"}});
+    if (scenario == "batch" || scenario == "repeat") {
+      const bool batch = scenario == "batch";
+      server.respond(
+          0, response(batch ? QJsonArray{first, done} : QJsonArray{first}));
+      if (!batch) {
+        QTRY_COMPARE(server.Requests.size(), 2);
+        QVERIFY(!advertises(server.Requests.last(), tool));
+        server.respond(1, response({done}));
+      }
+      QTRY_VERIFY(!controller.running());
+      const auto goal = controller.goal();
+      QCOMPARE(goal["status"].toString(), "failed");
+      QCOMPARE(goal["rounds"].toInt(), 1);
+      QCOMPARE(goal["evidence"].toString(), "1. A");
+      QCOMPARE(goal["reviewCount"].toInt(), 0);
+      QCOMPARE(server.Requests.size(), batch ? 1 : 2);
+      return;
+    }
+
+    // A malformed progress call cannot authorize delivery. The corrected
+    // one can accompany a submission, but still needs independent review.
+    int n = 0;
+    if (scenario == "repair") {
+      server.respond(n++, response({toolCall(tool, "invalid",
+                                             {{"status", "continue"},
+                                              {"summary", "A only"},
+                                              {"next_step", ""},
+                                              {"evidence", "A"}}),
+                                    submission("premature", "Finished", {})}));
+      QTRY_COMPARE(server.Requests.size(), n + 1);
+      QVERIFY(advertises(server.Requests.last(), tool));
+    }
+    server.respond(n++, response({done, submission("send", "Both cards", {})}));
+    QTRY_COMPARE(server.Requests.size(), n + 1);
+    QVERIFY(controller.goal()["reviewing"].toBool());
+    QVERIFY(server.Requests.last()["tools"].toArray().isEmpty());
+    server.respond(
+        n++,
+        response(answer(
+            R"({"verdict":"pass","checks":[{"item":1,"quote":"A and B"}]})")));
+    QTRY_COMPARE(controller.goal()["status"].toString(), "completed");
+    QCOMPARE(controller.goal()["rounds"].toInt(), 1);
+    QCOMPARE(controller.goal()["reviewCount"].toInt(), 1);
+    QCOMPARE(server.Requests.size(), n);
+  }
+
+  void goalGuards_data() {
+    QTest::addColumn<QString>("scenario");
+    for (const auto *name :
+         {"stall",  "numbered",      "empty",     "newEvidence",  "repeatedGap",
+          "fixGap", "manual",        "pause",     "invalid",      "fakeQuote",
+          "tool",   "reviewLimit",   "lastRound", "reviewBudget", "missingItem",
+          "queued", "reviewFailure", "cutoff",    "smallOutput",  "workerBlock",
+          "lines",  "missingLine",   "blankLine", "badLine",      "mixedQuote"})
+      QTest::newRow(name) << QString(name);
+  }
+  void goalGuards() {
+    QFETCH(QString, scenario);
+    Server server;
+    QTemporaryDir dir;
+    HarnessController controller(dir.filePath("global"));
+    QString error;
+    QVERIFY(controller.initialize(error));
+    QVERIFY(controller.createProject("project", dir.filePath("project")));
+    ModelProfile profile;
+    profile.Model = scenario == "cutoff" || scenario == "smallOutput"
+                        ? "deepseek-flash"
+                        : "mock";
+    if (scenario == "smallOutput")
+      profile.OutputTokens = 1024;
+    profile.BaseUrl = server.url();
+    QVERIFY(controller.updateModelSettings(profile.toJson().toVariantMap(), "",
+                                           false, ""));
+    const auto objective =
+        scenario == "missingItem" || scenario == "lines"
+            ? QStringLiteral("Check both reports\nConfirm dates")
+            : QStringLiteral("Check both reports");
+    const int limit = scenario == "lastRound" ? 1 : 256;
+    QVERIFY(controller.startGoal(
+        objective,
+        scenario == "reviewBudget" || scenario == "lastRound" ? 100000 : 0,
+        limit));
+    int request = 0;
+    auto round = [&](const QString &status, const QString &evidence) {
+      QTRY_COMPARE(server.Requests.size(), request + 1);
+      const auto id = QString::number(request);
+      server.respond(
+          request++,
+          response({toolCall(
+              "report_goal_progress", id,
+              {{"status", status},
+               {"summary", "Summary " + id},
+               {"next_step", status == "continue" ? "Try " + id : QString("")},
+               {"evidence", evidence}})}));
+      QTRY_COMPARE(server.Requests.size(), request + 1);
+      auto message = response(answer("The reports are ready."));
+      if (scenario == "reviewBudget")
+        message["usage"] =
+            QJsonObject{{"input_tokens", 99973}, {"output_tokens", 7}};
+      server.respond(request++, message);
+    };
+    if (scenario == "stall" || scenario == "numbered" || scenario == "empty" ||
+        scenario == "newEvidence") {
+      if (scenario != "empty")
+        round("continue", scenario == "numbered" ? "1. Report A" : "Report A");
+      for (int n = 0; n < 3; ++n)
+        round("continue",
+              scenario == "numbered" ? QString("%1. Report A").arg(n + 2)
+              : scenario == "empty"  ? ""
+              : n == 2 && scenario == "newEvidence" ? "Report B"
+                                                    : " REPORT   a ");
+      if (scenario == "newEvidence") {
+        QTRY_COMPARE(server.Requests.size(), request + 1);
+        QCOMPARE(controller.goal()["stalledRounds"].toInt(), 0);
+        controller.pauseGoal();
+        QTRY_VERIFY(!controller.running());
+        return;
+      }
+      QTRY_VERIFY(controller.goal()["status"].toString() == "blocked" ||
+                  server.Requests.size() > request);
+      QCOMPARE(controller.goal()["status"].toString(), "blocked");
+      if (scenario == "numbered")
+        QCOMPARE(controller.goal()["evidence"].toString(), "4. Report A");
+      QCOMPARE(controller.goal()["stalledRounds"].toInt(), 3);
+      QCOMPARE(controller.goal()["rounds"].toInt(),
+               scenario == "empty" ? 3 : 4);
+      QVERIFY(!controller.goal()["error"].toString().isEmpty());
+      QCOMPARE(controller.goal()["reviewCount"].toInt(), 0);
+      QCOMPARE(server.Requests.size(), request);
+      return;
+    }
+    if (scenario == "queued") {
+      controller.setDraft("Summarize the remaining questions.");
+      QVERIFY(controller.submitRequest({}, "queue"));
+    }
+    if (scenario == "lines" || scenario == "blankLine")
+      round("completed",
+            QStringLiteral(
+                "Report A: 17+25=42\n   \nReport B: 6×8=48; dates checked"));
+    else
+      round("completed", scenario == "lastRound" || scenario == "missingItem" ||
+                                 scenario == "cutoff" ||
+                                 scenario == "smallOutput"
+                             ? "Reports A and B"
+                             : "Report A");
+    if (scenario == "queued") {
+      QTRY_COMPARE(server.Requests.size(), request + 1);
+      QCOMPARE(controller.goal()["status"].toString(), "paused");
+      QCOMPARE(controller.goal()["reviewCount"].toInt(), 0);
+      QVERIFY(QJsonDocument(server.Requests.at(request))
+                  .toJson()
+                  .contains("Summarize the remaining questions."));
+      server.respond(request++, response(answer("No more questions.")));
+      QTRY_VERIFY(!controller.running());
+      return;
+    }
+    if (scenario == "reviewBudget") {
+      QTRY_COMPARE(controller.goal()["status"].toString(), "budget_exhausted");
+      QCOMPARE(controller.goal()["usedTokens"].toLongLong(), 99999);
+      QCOMPARE(controller.goal()["reviewCount"].toInt(), 0);
+      QCOMPARE(server.Requests.size(), request);
+      return;
+    }
+    QTRY_COMPARE(server.Requests.size(), request + 1);
+    QVERIFY(controller.goal()["reviewing"].toBool());
+    QVERIFY(controller.running());
+    QCOMPARE(controller.goal()["reviewCount"].toInt(), 1);
+    QVERIFY(controller.goal()["pendingTokens"].toLongLong() > 0);
+    const auto review = server.Requests.at(request);
+    QVERIFY(review["tools"].toArray().isEmpty());
+    QCOMPARE(review["max_output_tokens"].toInt(),
+             scenario == "smallOutput" ? 1024 : 2048);
+    QCOMPARE(review["input"].toArray().size(), 1);
+    const auto body = QJsonDocument(review).toJson();
+    QVERIFY(body.contains("Check both reports"));
+    QVERIFY(body.contains("Report A") || body.contains("Reports A and B"));
+    QVERIFY(!body.contains("report_goal_progress"));
+    if (scenario == "reviewFailure") {
+      server.respond(
+          request++,
+          {{"error", QJsonObject{{"message", "Temporarily unavailable"}}}},
+          503);
+      QTRY_VERIFY(!controller.running());
+      QCOMPARE(controller.goal()["status"].toString(), "blocked");
+      QCOMPARE(controller.goal()["pendingTokens"].toLongLong(), 0);
+      QVERIFY(controller.goal()["estimated"].toBool());
+      QCOMPARE(controller.goal()["error"].toString(),
+               HarnessController::tr("The completion review request failed."));
+      QCOMPARE(server.Requests.size(), request);
+      return;
+    }
+    if (scenario == "pause") {
+      controller.pauseGoal();
+      QTRY_VERIFY(!controller.running());
+      QCOMPARE(controller.goal()["status"].toString(), "paused");
+      QCOMPARE(controller.goal()["pendingTokens"].toLongLong(), 0);
+      QCOMPARE(server.Requests.size(), request + 1);
+      return;
+    }
+    const QString gap = R"({"verdict":"continue","reason":"Check report B"})";
+    if (scenario == "workerBlock" || scenario == "fixGap" ||
+        scenario == "repeatedGap" || scenario == "reviewLimit") {
+      server.respond(request++, response(answer(gap)));
+      QTRY_COMPARE(server.Requests.size(), request + 1);
+      QVERIFY(QJsonDocument(server.Requests.at(request))
+                  .toJson()
+                  .contains("Check report B"));
+      if (scenario == "workerBlock") {
+        round("blocked", "Missing input");
+        QTRY_COMPARE(controller.goal()["status"].toString(), "blocked");
+        QCOMPARE(controller.goal()["reviewCount"].toInt(), 1);
+        QVERIFY(controller.goal()["reviewNote"].toString().isEmpty());
+        QVERIFY(!controller.goal()["summary"].toString().isEmpty());
+        QCOMPARE(server.Requests.size(), request);
+        return;
+      }
+      round("completed",
+            scenario == "repeatedGap" ? "Report A" : "Reports A and B");
+      QTRY_COMPARE(server.Requests.size(), request + 1);
+      if (scenario == "reviewLimit") {
+        server.respond(
+            request++,
+            response(answer(
+                R"({"verdict":"continue","reason":"Verify the dates"})")));
+        round("completed", "Both dates");
+        QTRY_COMPARE(server.Requests.size(), request + 1);
+      }
+    }
+    const QString pass =
+        R"({"verdict":"pass","checks":[{"item":1,"quote":"Reports A and B"}]})";
+    if (scenario == "tool")
+      server.respond(request++, response({toolCall("report_goal_progress",
+                                                   "forbidden", {})}));
+    else {
+      const QString verdict =
+          scenario == "manual"
+              ? R"({"verdict":"blocked","reason":"Need report B"})"
+          : scenario == "lines"
+              ? R"({"verdict":"pass","checks":[{"item":1,"line":1},{"item":1,"line":3},{"item":2,"line":3}]})"
+          : scenario == "blankLine" || scenario == "missingLine"
+              ? R"({"verdict":"pass","checks":[{"item":1,"line":2}]})"
+          : scenario == "badLine"
+              ? R"({"verdict":"pass","checks":[{"item":1,"line":1.5}]})"
+          : scenario == "mixedQuote"
+              ? R"({"verdict":"pass","checks":[{"item":1,"line":1,"quote":"fabricated"}]})"
+          : scenario == "invalid" ? "I checked everything."
+          : scenario == "repeatedGap" || scenario == "reviewLimit" ? gap
+                                                                   : pass;
+      auto reply = response(answer(verdict));
+      if (scenario == "cutoff" || scenario == "smallOutput") {
+        reply["status"] = "incomplete";
+        reply["incomplete_details"] =
+            QJsonObject{{"reason", "max_output_tokens"}};
+      }
+      if (scenario == "lastRound")
+        reply["usage"] =
+            QJsonObject{{"input_tokens", 99955}, {"output_tokens", 7}};
+      server.respond(request++, reply);
+    }
+    QTRY_VERIFY(!controller.running());
+    const auto goal = controller.goal();
+    QCOMPARE(goal["status"].toString(), scenario == "fixGap" ||
+                                                scenario == "lastRound" ||
+                                                scenario == "lines"
+                                            ? "completed"
+                                            : "blocked");
+    if (scenario == "lines")
+      QCOMPARE(
+          goal["reviewNote"].toString(),
+          QStringLiteral(
+              "1. Report A: 17+25=42\n1, 2. Report B: 6×8=48; dates checked"));
+    QVERIFY(!goal["reviewing"].toBool());
+    QCOMPARE(goal["pendingTokens"].toLongLong(), 0);
+    QCOMPARE(goal["usedTokens"].toLongLong(),
+             scenario == "lastRound" ? 100000 : 19 * request);
+    QCOMPARE(goal["reviewCount"].toInt(), request / 3);
+    QCOMPARE(goal["rounds"].toInt(), request / 3);
+    QCOMPARE(server.Requests.size(), request);
+    if (scenario == "reviewLimit") {
+      QVERIFY(goal["reviewLimitReached"].toBool());
+      QVERIFY(!controller.resumeGoal());
+      QVERIFY(!controller.updateGoal(objective, 0, 300));
+    }
+    if (scenario == "manual")
+      QCOMPARE(goal["reviewNote"].toString(), "Need report B");
+    if (scenario == "cutoff" || scenario == "smallOutput")
+      QCOMPARE(goal["error"].toString(),
+               HarnessController::tr("The review reached its output limit "
+                                     "before returning a verdict."));
+    if (scenario == "fakeQuote" || scenario == "missingLine" ||
+        scenario == "blankLine" || scenario == "badLine")
+      QCOMPARE(goal["error"].toString(),
+               HarnessController::tr(
+                   "A review citation does not match the recorded evidence."));
+    if (scenario == "missingItem")
+      QCOMPARE(goal["error"].toString(),
+               HarnessController::tr(
+                   "The review did not cover every goal requirement."));
+    if (scenario == "invalid" || scenario == "tool" || scenario == "mixedQuote")
+      QCOMPARE(
+          goal["error"].toString(),
+          HarnessController::tr("The review did not return a valid verdict."));
+    QVERIFY(!QJsonDocument::fromVariant(controller.messages())
+                 .toJson()
+                 .contains("verdict"));
+  }
   void partialDeliveryDoesNotCompleteGoal() {
     Server server;
     QTemporaryDir dir;
@@ -6631,7 +7067,13 @@ private slots:
     QCOMPARE(controller.goal()["rounds"].toInt(), 1);
     QCOMPARE(server.Requests.size(), 2);
   }
+  void persistentGoalContinuesAndCompletes_data() {
+    QTest::addColumn<qint64>("budget");
+    QTest::newRow("finite") << qint64(100000);
+    QTest::newRow("unlimited") << qint64(0);
+  }
   void persistentGoalContinuesAndCompletes() {
+    QFETCH(qint64, budget);
     // Goal rounds have no user message to follow, so their English
     // instructions name the interface language for the reply.
     installTranslations("ja");
@@ -6648,7 +7090,7 @@ private slots:
     QVERIFY(controller.updateModelSettings(profile.toJson().toVariantMap(), "",
                                            false, ""));
     controller.setDraft("unrelated draft");
-    QVERIFY(controller.startGoal("Verify both steps", 100000, 4));
+    QVERIFY(controller.startGoal("Verify both steps", budget, 4));
     QTRY_VERIFY(!server.Requests.isEmpty() || !controller.running());
     QVERIFY2(controller.running(),
              qPrintable(controller.goal()["error"].toString()));
@@ -6670,22 +7112,34 @@ private slots:
                QString::fromUtf8(QJsonDocument(parameters)
                                      .toJson(QJsonDocument::Compact))}}}));
       QTRY_COMPARE(server.Requests.size(), request + 2);
-      server.respond(request + 1,
-                     response(answer(round ? "Completed with evidence"
-                                           : "First step done")));
+      auto result = response(
+          answer(round ? "Completed with evidence" : "First step done"));
+      // Across both rounds the uncapped goal exceeds the old 100k default.
+      if (!budget)
+        result["usage"] =
+            QJsonObject{{"input_tokens", 51000}, {"output_tokens", 7}};
+      server.respond(request + 1, result);
     }
+    QTRY_COMPARE(server.Requests.size(), 5);
+    server.respond(
+        4,
+        response(answer(
+            R"({"verdict":"pass","checks":[{"item":1,"quote":"Observed test results"}]})")));
     QTRY_COMPARE(controller.goal()["status"].toString(), "completed");
     for (const int request : {0, 2})
       QVERIFY(server.Requests[request]["instructions"].toString().contains(
           "Japanese"));
     QCOMPARE(controller.goal()["rounds"].toInt(), 2);
-    QCOMPARE(controller.goal()["usedTokens"].toLongLong(), 76);
+    const qint64 inputPerRound = budget ? 24 : 51012;
+    QCOMPARE(controller.goal()["usedTokens"].toLongLong(),
+             2 * (inputPerRound + 14) + 19);
     QCOMPARE(controller.goal()["pendingTokens"].toLongLong(), 0);
     for (int round : {1, 2}) {
       const auto usage =
           controller.messages().at(round).toMap()["turnUsage"].toMap();
-      QCOMPARE(usage["input"].toLongLong(), 24);
-      QCOMPARE(usage["output"].toLongLong(), 14);
+      QCOMPARE(usage["input"].toLongLong(),
+               inputPerRound + (round == 2 ? 12 : 0));
+      QCOMPARE(usage["output"].toLongLong(), round == 2 ? 21 : 14);
     }
     QCOMPARE(controller.draft(), "unrelated draft");
     QCOMPARE(controller.messages().size(), 3);
@@ -6726,6 +7180,10 @@ private slots:
     QCOMPARE(controller.goal()["pendingTokens"].toLongLong(), 0);
     QCOMPARE(server.Requests.size(), 1);
     QVERIFY(controller.updateGoal("Test pause", 120000, 6));
+    QCOMPARE(controller.goal()["tokenBudget"].toLongLong(), 120000);
+    QVERIFY(!controller.updateGoal("Test pause", -1, 6));
+    QVERIFY(!controller.updateGoal("Test pause", 0, 0));
+    QVERIFY(controller.updateGoal("Test pause", 0, 6));
     QCOMPARE(controller.goal()["usedTokens"].toLongLong(), spent);
     QVERIFY(controller.resumeGoal());
     QTRY_COMPARE(server.Requests.size(), 2);
@@ -6757,36 +7215,59 @@ private slots:
     QCOMPARE(server.Requests.size(), 0);
     QCOMPARE(controller.goal()["usedTokens"].toLongLong(), 0);
   }
+  void goalRoundLimitStopsAutomaticContinuation_data() {
+    persistentGoalContinuesAndCompletes_data();
+  }
   void goalRoundLimitStopsAutomaticContinuation() {
+    QFETCH(qint64, budget);
     Server server;
     QTemporaryDir directory;
-    HarnessController controller(directory.filePath("global"));
     QString error;
-    QVERIFY(controller.initialize(error));
-    QVERIFY(controller.createProject("project", directory.filePath("project")));
-    ModelProfile profile;
-    profile.Model = "mock";
-    profile.BaseUrl = server.url();
-    QVERIFY(controller.updateModelSettings(profile.toJson().toVariantMap(), "",
-                                           false, ""));
-    QVERIFY(controller.startGoal("Bounded exploration", 100000, 1));
-    QTRY_COMPARE(server.Requests.size(), 1);
-    server.respond(
-        0,
-        response({QJsonObject{
-            {"type", "function_call"},
-            {"call_id", "progress"},
-            {"name", "report_goal_progress"},
-            {"arguments",
-             R"({"status":"continue","summary":"First step done","next_step":"Second step","evidence":"First observation"})"}}}));
-    QTRY_COMPARE(server.Requests.size(), 2);
-    server.respond(1, response(answer("More work remains")));
-    QTRY_COMPARE(controller.goal()["status"].toString(), "round_limit");
-    QVERIFY(!controller.running());
-    QVERIFY(!controller.resumeGoal());
-    QCoreApplication::processEvents();
-    QCOMPARE(server.Requests.size(), 2);
-    QCOMPARE(controller.goal()["rounds"].toInt(), 1);
+    {
+      HarnessController controller(directory.filePath("global"));
+      QVERIFY(controller.initialize(error));
+      QVERIFY(
+          controller.createProject("project", directory.filePath("project")));
+      ModelProfile profile;
+      profile.Model = "mock";
+      profile.BaseUrl = server.url();
+      QVERIFY(controller.updateModelSettings(profile.toJson().toVariantMap(),
+                                             "", false, ""));
+      QCOMPARE(controller.goal()["defaultTokenBudget"].toLongLong(), 0);
+      QCOMPARE(controller.goal()["defaultRoundLimit"].toInt(), 256);
+      QVERIFY(!controller.startGoal("Invalid budget", -1, 1));
+      QVERIFY(!controller.startGoal("Overflow", qint64{1} << 53, 1));
+      QVERIFY(!controller.startGoal("Invalid rounds", budget, 0));
+      QVERIFY(controller.startGoal("Bounded exploration", budget, 1));
+      QTRY_COMPARE(server.Requests.size(), 1);
+      const auto usage = controller.contextUsage()["run"].toMap();
+      QVERIFY(usage["goal"].toBool());
+      QCOMPARE(usage["limit"].toLongLong(), budget);
+      server.respond(
+          0,
+          response({QJsonObject{
+              {"type", "function_call"},
+              {"call_id", "progress"},
+              {"name", "report_goal_progress"},
+              {"arguments",
+               R"({"status":"continue","summary":"First step done","next_step":"Second step","evidence":"First observation"})"}}}));
+      QTRY_COMPARE(server.Requests.size(), 2);
+      server.respond(1, response(answer("More work remains")));
+      QTRY_COMPARE(controller.goal()["status"].toString(), "round_limit");
+      QVERIFY(!controller.running());
+      QVERIFY(!controller.resumeGoal());
+      QCoreApplication::processEvents();
+      QCOMPARE(server.Requests.size(), 2);
+      QCOMPARE(controller.goal()["rounds"].toInt(), 1);
+      QCOMPARE(controller.goal()["usedTokens"].toLongLong(), 38);
+      QVERIFY(controller.flush(error));
+    }
+    HarnessController reopened(directory.filePath("global"));
+    QVERIFY(reopened.initialize(error));
+    QCOMPARE(reopened.goal()["status"].toString(), "round_limit");
+    QCOMPARE(reopened.goal()["tokenBudget"].toLongLong(), budget);
+    QCOMPARE(reopened.goal()["usedTokens"].toLongLong(), 38);
+    QVERIFY(!reopened.resumeGoal());
   }
   void interruptedGoalNeedsExplicitResume() {
     QTemporaryDir directory;
@@ -6801,6 +7282,7 @@ private slots:
     original.TokenBudget = 10000;
     original.UsedTokens = 100;
     original.PendingTokens = 700;
+    original.ReviewCount = 1;
     original.Rounds = 1;
     original.RoundLimit = 5;
     original.CreatedAt =
@@ -6813,9 +7295,25 @@ private slots:
     QCOMPARE(resumed.PendingTokens, 0);
     QVERIFY(resumed.Estimated);
     QJsonObject malformed = resumed.toJson();
-    malformed["tokenBudget"] = -1;
     const auto path =
         directory.filePath("project/.nd-harness/router/goal.json");
+    QCOMPARE(resumed.ReviewCount, 1);
+    malformed["reviewCount"] = -1;
+    QVERIFY(ProjectStore::writeJson(path, malformed, error));
+    QVERIFY(!GoalState::load(*project, resumed, error));
+    // Pre-review saves keep their explicit limits, not the current defaults.
+    malformed.remove("reviewCount");
+    malformed.remove("reviewNote");
+    malformed["roundLimit"] = 20;
+    QVERIFY(ProjectStore::writeJson(path, malformed, error));
+    QVERIFY(GoalState::load(*project, resumed, error));
+    QCOMPARE(resumed.ReviewCount, 0);
+    QCOMPARE(resumed.RoundLimit, 20);
+    QCOMPARE(resumed.TokenBudget, 10000);
+    malformed.remove("tokenBudget");
+    QVERIFY(ProjectStore::writeJson(path, malformed, error));
+    QVERIFY(!GoalState::load(*project, resumed, error));
+    malformed["tokenBudget"] = -1;
     QVERIFY(ProjectStore::writeJson(path, malformed, error));
     QVERIFY(!GoalState::load(*project, resumed, error));
     QJsonObject untouched;
@@ -8773,6 +9271,140 @@ private slots:
         ProviderCodec::contextExceeded({{"type", "context_window_exceeded"}}));
   }
 
+  void streamConnectionHandoff_data() {
+    QTest::addColumn<bool>("closeAtDone");
+    QTest::newRow("close-with-marker") << true;
+    QTest::newRow("marker-before-close") << false;
+  }
+  void streamConnectionHandoff() {
+    QFETCH(bool, closeAtDone);
+    Server server;
+    ModelProfile profile;
+    profile.Model = "deepseek-flash";
+    profile.Protocol = ModelProtocol::ChatCompletions;
+    profile.BaseUrl = server.url().replace("/responses", "/chat/completions");
+    ModelClient client;
+    QSignalSpy posted(&client, &ModelClient::posted);
+    QSignalSpy settled(&client, &ModelClient::settled);
+    QList<ModelTurn> turns;
+    connect(&client, &ModelClient::finished, this, [&](const ModelTurn &turn) {
+      turns.append(turn);
+      if (turns.size() == 1)
+        client.start(profile, {}, "Continue", {}, {});
+    });
+    client.start(profile, {}, "Start", {}, {});
+    QVERIFY(server.waitForRequest(0));
+    const QJsonObject choice{{"delta", QJsonObject{{"content", "One"}}},
+                             {"finish_reason", "length"}};
+    auto first = server.Sockets.first();
+    first->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                 "Connection: Close\r\n\r\n");
+    first->write(sseEvent({{"choices", QJsonArray{choice}}}));
+    first->write("data: [DONE]\r\n\r\n");
+    if (closeAtDone)
+      first->disconnectFromHost();
+    // Don't wait for EOF, resend, or inherit a late close on the next POST.
+    QVERIFY(server.waitForRequest(1));
+    QVERIFY(server.Sockets[1] != first);
+    QCOMPARE(turns.size(), 1);
+    QVERIFY(turns.first().OutputLimited);
+    QCOMPARE(turns.first().Text, "One");
+    const QJsonObject finalChoice{
+        {"message", ProviderCodec::message("assistant", "Two")},
+        {"finish_reason", "stop"}};
+    server.respond(1, {{"choices", QJsonArray{finalChoice}}});
+    QTRY_COMPARE(turns.size(), 2);
+    QVERIFY2(turns.last().Error.isEmpty(), qPrintable(turns.last().Error));
+    QCOMPARE(turns.last().Text, "Two");
+    QCOMPARE(server.Requests.size(), 2);
+    QCOMPARE(posted.size(), 2);
+    QCOMPARE(settled.size(), 2);
+    for (int i = 0; i < 2; ++i)
+      QCOMPARE(posted[i][0], settled[i][0]);
+  }
+
+  void closingStreamsHandOffWithoutWaiting() {
+    // A server closes the connection after each complete answer, and after
+    // each stream the client ends at its completion event. Every follow-up
+    // goes out once, on a fresh connection, without a wait for Qt's HTTP
+    // thread: run on one CPU, as NeverDHarness.ModelsOnOneCPU does, a client
+    // that waited there would stall for Qt's five-second limit.
+    Server server;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    ModelClient client;
+    constexpr int Rounds = 6;
+    QList<ModelTurn> turns;
+    connect(&client, &ModelClient::finished, this, [&](const ModelTurn &turn) {
+      turns.append(turn);
+      if (turns.size() < Rounds)
+        client.start(profile, {}, "Continue", {}, {});
+    });
+    client.start(profile, {}, "Start", {}, {});
+    for (int round = 0; round < Rounds; ++round) {
+      QVERIFY2(server.waitForRequestWithin(round, 2000),
+               qPrintable(QString::number(round)));
+      if (round % 2 == 0) {
+        server.respond(round, response(answer("Two")));
+        continue;
+      }
+      auto *socket = server.Sockets[round].data();
+      QVERIFY(socket != server.Sockets[round - 1].data());
+      socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                    "Connection: close\r\n\r\n");
+      socket->write(
+          sseEvent({{"type", "response.output_text.delta"}, {"delta", "One"}}));
+      socket->write(sseEvent({{"type", "response.completed"},
+                              {"response", response(answer("One"))}}));
+      socket->disconnectFromHost();
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(turns.size(), Rounds, 3000);
+    for (int round = 0; round < Rounds; ++round) {
+      QVERIFY2(turns[round].Error.isEmpty(), qPrintable(turns[round].Error));
+      QCOMPARE(turns[round].Text.trimmed(), round % 2 ? "One" : "Two");
+    }
+    QCOMPARE(server.Requests.size(), Rounds);
+  }
+
+  void closingStreamDoesNotDelayTheNextTurn() {
+    // A turn's stream ends at its completion event as the server closes the
+    // connection, and the tool call in it leads to the next request. On one
+    // CPU, as NeverDHarness.ModelsOnOneCPU runs it, Qt's HTTP thread nearly
+    // always waits for this thread at that moment; a client that then waited
+    // for the HTTP thread would delay the next request by five seconds.
+    Server server;
+    QTemporaryDir directory;
+    HarnessController controller(directory.filePath("global"));
+    QString error;
+    QVERIFY(controller.initialize(error));
+    QVERIFY(controller.createProject("Handoff", directory.filePath("project")));
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    QVERIFY(controller.updateModelSettings(profile.toJson().toVariantMap(), "",
+                                           false, ""));
+    controller.setDraft("Summarize my project");
+    QVERIFY(controller.sendRequest(""));
+    QVERIFY(server.waitForRequest(0));
+    server.respond(0, response({toolCall("list_objects", "one")}));
+    QVERIFY(server.waitForRequest(1));
+    auto output = answer("A result.");
+    output.append(toolCall("list_objects", "two"));
+    auto *socket = server.Sockets[1].data();
+    socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                  "Connection: close\r\n\r\n");
+    socket->write(
+        sseEvent({{"type", "response.output_text.delta"}, {"delta", "A "}}));
+    socket->write(sseEvent(
+        {{"type", "response.completed"}, {"response", response(output)}}));
+    socket->disconnectFromHost();
+    QVERIFY(server.waitForRequestWithin(2, 2000));
+    QVERIFY(server.Sockets[2] != server.Sockets[1]);
+    server.respond(2, response(answer("Final answer.")));
+    QTRY_VERIFY(!controller.running());
+  }
+
   void modelStreamUsesProgressTimeout_data() {
     QTest::addColumn<bool>("progress");
     QTest::newRow("thinking-deltas-extend-the-investigation") << true;
@@ -8889,6 +9521,172 @@ private slots:
     QCOMPARE(ended["id"], waiting["id"]);
     QCOMPARE(ended["outcome"].toString(), "cancelled");
   }
+  void deepSeekCompatibleProtocols_data() {
+    QTest::addColumn<bool>("messages");
+    QTest::addColumn<QString>("effort");
+    for (bool messages : {true, false})
+      for (const auto *effort : {"", "off", "low", "medium", "high", "max"})
+        QTest::addRow("%s-%s", messages ? "messages" : "responses",
+                      *effort ? effort : "default")
+            << messages << QString(effort);
+  }
+  void deepSeekCompatibleProtocols() {
+    QFETCH(bool, messages);
+    QFETCH(QString, effort);
+    ModelProfile p;
+    p.Protocol = messages ? ModelProtocol::Messages : ModelProtocol::Responses;
+    p.BaseUrl = messages ? "https://api.deepseek.com/anthropic"
+                         : "https://api.deepseek.com";
+    p.Model = "account-alias";
+    p.ReasoningEffort = effort;
+    QString error;
+    const auto saved = ModelProfile::fromJson(p.toJson(), error);
+    QVERIFY2(saved, qPrintable(error));
+    QVERIFY(saved->deepSeekFamily() && !saved->deepSeekChat());
+    for (bool retry : {false, true}) {
+      auto profile = *saved;
+      if (retry)
+        profile.useShortReplyEffort(true);
+      const auto wire = ProviderCodec::request(profile, "Test", {}, {});
+      const auto field = messages ? "output_config" : "reasoning";
+      const auto value = wire.value(field).toObject()["effort"].toString();
+      if (effort == "off")
+        QCOMPARE(value, messages ? "" : "none");
+      else
+        QCOMPARE(value, retry                ? QString("low")
+                        : effort == "medium" ? QString("high")
+                                             : effort);
+      QCOMPARE(wire.contains("thinking"), messages);
+      if (messages)
+        QCOMPARE(wire["thinking"].toObject()["type"].toString(),
+                 effort == "off" ? "disabled" : "enabled");
+      QVERIFY(!wire.contains("reasoning_effort"));
+      QCOMPARE(wire[messages ? "max_tokens" : "max_output_tokens"].toInt(),
+               p.OutputTokens);
+    }
+    p.BaseUrl = "https://api.deepseek.com.example.org/v1";
+    QVERIFY(!p.deepSeekFamily());
+    QCOMPARE(p.validate(error), effort != "off");
+    p.Model = "deepseek-flash";
+    QVERIFY(p.deepSeekFamily() && !p.officialDeepSeek());
+    QCOMPARE(p.validate(error), effort != "off");
+  }
+  void textCutoffEffort_data() {
+    QTest::addColumn<QString>("url");
+    QTest::addColumn<QString>("model");
+    QTest::addColumn<ModelProtocol>("protocol");
+    QTest::addColumn<QString>("expected");
+    using P = ModelProtocol;
+    const QString flash = "morph-dsv41flash-1214";
+    const QString morph = "https://api.morphllm.com/v1";
+    const QString native = "https://api.deepseek.com";
+    QTest::newRow("native-responses") << native << QString("deepseek-flash")
+                                      << P::Responses << QString("none");
+    QTest::newRow("native-messages")
+        << (native + "/anthropic") << QString("deepseek-v4-pro") << P::Messages
+        << QString("disabled");
+    QTest::newRow("native-chat") << native << QString("deepseek-flash")
+                                 << P::ChatCompletions << QString("disabled");
+    QTest::newRow("morph-responses")
+        << morph << flash << P::Responses << QString("none");
+    QTest::newRow("full-url")
+        << (morph + "/responses/") << flash << P::Responses << QString("none");
+    QTest::newRow("other-model")
+        << morph << QString("morph-kimik31") << P::Responses << QString("low");
+    QTest::newRow("lookalike-model")
+        << morph << (flash + "-other") << P::Responses << QString("low");
+    QTest::newRow("lookalike-host")
+        << QString("https://api.morphllm.com.example.org/v1") << flash
+        << P::Responses << QString("low");
+    QTest::newRow("other-port") << QString("https://api.morphllm.com:8443/v1")
+                                << flash << P::Responses << QString("low");
+    QTest::newRow("other-path")
+        << (morph + "/proxy") << flash << P::Responses << QString("low");
+    QTest::newRow("morph-chat")
+        << morph << flash << P::ChatCompletions << QString("low");
+    QTest::newRow("morph-messages")
+        << morph << flash << P::Messages << QString("low");
+  }
+  void textCutoffEffort() {
+    QFETCH(QString, url);
+    QFETCH(QString, model);
+    QFETCH(ModelProtocol, protocol);
+    QFETCH(QString, expected);
+    ModelProfile original;
+    original.BaseUrl = url;
+    original.Model = model;
+    original.Protocol = protocol;
+    original.OutputTokens = 128;
+    original.Capabilities = {{"owned_by", "deepseek"}};
+    for (const auto *effort : {"", "high"}) {
+      original.ReasoningEffort = effort;
+      auto recovery = original;
+      recovery.useTextContinuationEffort();
+      const auto wire = ProviderCodec::request(recovery, {}, {}, {});
+      const bool responses = protocol == ModelProtocol::Responses;
+      const auto value = protocol == ModelProtocol::ChatCompletions
+                             ? wire["reasoning_effort"].toString()
+                             : wire[responses ? "reasoning" : "output_config"]
+                                   .toObject()["effort"]
+                                   .toString();
+      QCOMPARE(wire.contains("thinking"), expected == "disabled");
+      if (expected == "disabled") {
+        QCOMPARE(wire["thinking"].toObject()["type"].toString(), expected);
+        QVERIFY(value.isEmpty());
+      } else {
+        QCOMPARE(value, expected == "low" && !*effort ? QString{} : expected);
+      }
+      const auto limit = responses ? "max_output_tokens"
+                         : protocol == ModelProtocol::Messages
+                             ? "max_tokens"
+                             : original.chatTokenField();
+      QCOMPARE(wire[limit].toInt(), 128);
+      QCOMPARE(original.ReasoningEffort, QString(effort));
+      auto summary = original;
+      summary.useShortReplyEffort(true);
+      QCOMPARE(summary.ReasoningEffort,
+               original.officialDeepSeek() || *effort ? "low" : "");
+      auto review = original;
+      review.useGoalReviewEffort();
+      if (!*effort && expected == "none" && !original.officialDeepSeek()) {
+        const auto verdict = ProviderCodec::request(review, {}, {}, {});
+        QCOMPARE(verdict["reasoning"].toObject()["effort"].toString(), "none");
+      } else {
+        QCOMPARE(review.ReasoningEffort, summary.ReasoningEffort);
+      }
+      QCOMPARE(original.ReasoningEffort, QString(effort));
+    }
+  }
+  void gatewayQueueAliasDoesNotChangeWireDefaults() {
+    ModelProfile p;
+    p.Protocol = ModelProtocol::ChatCompletions;
+    p.BaseUrl = "https://api.morphllm.com/v1";
+    p.Model = "morph-dsv41flash-1214-fast";
+    QVERIFY(p.deepSeekFamily() && !p.officialDeepSeek() && !p.deepSeekChat());
+    QCOMPARE(p.chatTokenField(), "max_completion_tokens");
+    p.Model += "-other";
+    QVERIFY(!p.deepSeekFamily());
+    p.Model = "morph-kimik31";
+    QVERIFY(!p.deepSeekFamily());
+  }
+  void preflightRetryAfterScope() {
+    ModelProfile a;
+    a.Model = "deepseek-flash";
+    a.BaseUrl = "https://api.deepseek.com";
+    a.CredentialId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    recordPreflightCooldown(a, 120);
+    a.Protocol = ModelProtocol::Messages;
+    a.BaseUrl += "/anthropic";
+    recordPreflightCooldown(a, 1);
+    QVERIFY(chatCooldownMs(a) > 60000);
+    a.BaseUrl = "https://gateway.example.org";
+    QCOMPARE(chatCooldownMs(a), 0);
+    recordPreflightCooldown(a, 120);
+    a.ReasoningEffort = "low";
+    QVERIFY(chatCooldownMs(a) > 60000);
+    a.Model += "-other";
+    QCOMPARE(chatCooldownMs(a), 0);
+  }
   void deepSeekThinking_data() {
     QTest::addColumn<QString>("effort");
     for (const auto *name : {"", "off", "low", "medium", "high", "max"})
@@ -8926,7 +9724,7 @@ private slots:
                             "https://api.deepseek.com:8443/v1",
                             "https://gateway.example.org/v1"}) {
       p.BaseUrl = url;
-      QVERIFY(!p.officialDeepSeekChat());
+      QVERIFY(!p.officialDeepSeek());
       QCOMPARE(p.validate(error), effort != "off");
       if (effort == "off")
         continue;
@@ -9167,6 +9965,163 @@ private slots:
     ProviderCodec codec(ModelProtocol::Responses);
     QVERIFY(!codec.feed("data: [DONE]\n\n", [](auto) {}));
     QCOMPARE(codec.finish(true, {}).Error, "Unexpected stream terminator.");
+  }
+  void numberedResponseFragments() {
+    const QByteArray first =
+        R"(data: {"type":"response.output_text.delta","sequence_number":1,"delta":"Ha"})"
+        "\n\n";
+    const QByteArray last =
+        R"(data: {"type":"response.completed","sequence_number":2,"response":{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Ha"}]}]}})"
+        "\n\n";
+    const QByteArray wire = first + last;
+    for (qsizetype split = 0; split < wire.size(); ++split) {
+      ProviderCodec codec(ModelProtocol::Responses);
+      QString shown;
+      const auto append = [&](QString text) { shown += text; };
+      QVERIFY(codec.feed(wire.left(split), append));
+      QVERIFY(codec.feed(wire.mid(split) + "data: [DONE]\n\n", append));
+      QCOMPARE(shown, "Ha");
+      QCOMPARE(codec.finish(true, {}).Text, shown);
+    }
+    for (const auto &tail : {first, last}) {
+      ProviderCodec codec(ModelProtocol::Responses);
+      QVERIFY(!codec.feed(wire + tail, [](auto) {}));
+      const auto turn = codec.finish(true, {});
+      QVERIFY(turn.MalformedResponse);
+      QVERIFY(!turn.OutputLimited && turn.Calls.isEmpty() &&
+              !codec.completed());
+    }
+  }
+  void responsesPartBoundaries() {
+    const auto frame = [](int index, const char *value, bool done) {
+      return sseEvent({{"type", done ? "response.output_text.done"
+                                     : "response.output_text.delta"},
+                       {"item_id", "m"},
+                       {"output_index", 0},
+                       {"content_index", index},
+                       {done ? "text" : "delta", value}});
+    };
+    auto item = answer("A").first().toObject();
+    item["id"] = "m";
+    auto parts = item["content"].toArray();
+    parts.append(QJsonObject{{"type", "output_text"}, {"text", "B"}});
+    item["content"] = parts;
+    const auto prefix = frame(0, "A", false) + frame(0, "A", true) +
+                        frame(1, "B", false) + frame(1, "B", true);
+    const auto sealed = sseEvent({{"type", "response.output_item.done"},
+                                  {"output_index", 0},
+                                  {"item", item}});
+    const auto end = sseEvent(
+        {{"type", "response.completed"}, {"response", response({item})}});
+    ProviderCodec valid(ModelProtocol::Responses);
+    QString shown;
+    QVERIFY(valid.feed(prefix + sealed + end + "data: [DONE]\n\n",
+                       [&](auto text) { shown += text; }));
+    QCOMPARE(shown, "AB");
+    QCOMPARE(valid.finish(true, {}).Text, shown);
+    QCOMPARE(valid.streamedBytes(), 2);
+
+    // Equal flattened text does not establish item identity. Neither a
+    // completed tool call nor a second terminal can rescue a contradiction.
+    const QJsonObject call{{"type", "function_call"},
+                           {"call_id", "id"},
+                           {"name", "inspect"},
+                           {"arguments", "{}"}};
+    const auto joined =
+        sseEvent({{"type", "response.completed"},
+                  {"response", response({answer("AB").first(), call})}});
+    item["status"] = "incomplete";
+    const auto unfinished = sseEvent({{"type", "response.output_item.done"},
+                                      {"output_index", 0},
+                                      {"item", item}});
+    for (const auto &tail :
+         {joined, unfinished + end, end + end, frame(1, "B", false) + end}) {
+      ProviderCodec codec(ModelProtocol::Responses);
+      QVERIFY(!codec.feed(prefix + tail, [](auto) {}));
+      const auto result = codec.finish(true, {});
+      QVERIFY(result.MalformedResponse && !result.OutputLimited &&
+              result.Calls.isEmpty());
+    }
+    for (const auto &role : {"user", "assistant"}) {
+      item["role"] = role;
+      const auto bytes = QJsonDocument(response({call, item})).toJson();
+      ProviderCodec codec(ModelProtocol::Responses);
+      const auto result = codec.finish(false, bytes);
+      QVERIFY(result.MalformedResponse && result.Calls.isEmpty() &&
+              result.Text.isEmpty());
+    }
+  }
+  void responsesPartialMessageRole() {
+    for (const auto &role :
+         {QJsonValue(QJsonValue::Undefined), QJsonValue(QJsonValue::Null),
+          QJsonValue("user")}) {
+      auto item = answer("draft").first().toObject();
+      item["role"] = role;
+      auto final = response({item});
+      ProviderCodec complete(ModelProtocol::Responses);
+      QVERIFY(complete.finish(false, QJsonDocument(final).toJson())
+                  .MalformedResponse);
+      final["status"] = "incomplete";
+      final["incomplete_details"] =
+          QJsonObject{{"reason", "max_output_tokens"}};
+      ProviderCodec partial(ModelProtocol::Responses);
+      QVERIFY(!partial.feed(
+          sseEvent({{"type", "response.incomplete"}, {"response", final}}),
+          [](auto) {}));
+      const auto stopped = partial.finish(true, {});
+      QCOMPARE(stopped.OutputLimited, role.isUndefined());
+      QCOMPARE(stopped.MalformedResponse, !role.isUndefined());
+      QCOMPARE(stopped.Text, role.isUndefined() ? QString("draft") : QString{});
+      QVERIFY(stopped.Calls.isEmpty());
+    }
+  }
+  void responsesStreamByteLimits() {
+    const auto ignore = [](auto) {};
+    ProviderCodec event(ModelProtocol::Responses);
+    const auto half =
+        "data: " + QByteArray(model_limits::kMaxEventBytes / 2, 'x') + "\n";
+    QVERIFY(event.feed(half, ignore));
+    QVERIFY(!event.feed(half, ignore));
+    QCOMPARE(event.exceededLimit(), model_limits::kMaxEventBytes);
+
+    const auto frame = [](const QString &type, const QString &value) {
+      return sseEvent({{"type", type}, {"delta", value}});
+    };
+    const auto block =
+        frame("response.reasoning_text.delta", QString(1024 * 1024, 'x'));
+    for (const auto &last :
+         {frame("response.output_text.delta", "x"),
+          frame("response.function_call_arguments.delta", "{"),
+          sseEvent({{"type", "response.completed"},
+                    {"response", response(answer("x"))}})}) {
+      ProviderCodec codec(ModelProtocol::Responses);
+      for (int i = 0; i < model_limits::kMaxResponseBytes / (1024 * 1024); ++i)
+        QVERIFY(codec.feed(block, ignore));
+      QCOMPARE(codec.streamedBytes(), model_limits::kMaxResponseBytes);
+      QString visible;
+      QVERIFY(!codec.feed(last, [&](auto text) { visible += text; }));
+      QCOMPARE(codec.exceededLimit(), model_limits::kMaxResponseBytes);
+      QVERIFY(visible.isEmpty() && !codec.completed());
+    }
+
+    // Idle traffic cannot impersonate output or consume the long-stream
+    // allowance. Genuine output resets the stall counter, never the wire cap.
+    const QByteArray comment = ":" + QByteArray(1024 * 1024 - 2, ' ') + "\n";
+    ProviderCodec idle(ModelProtocol::Responses);
+    for (qint64 n = 0; n < model_limits::kMaxResponseBytes; n += comment.size())
+      QVERIFY(idle.feed(comment, ignore));
+    QVERIFY(!idle.feed(frame("response.output_text.delta", ""), ignore));
+    QCOMPARE(idle.exceededLimit(), model_limits::kMaxResponseBytes);
+    QCOMPARE(idle.progressEvents(), 0);
+    ProviderCodec wire(ModelProtocol::Responses);
+    const auto pulse = frame("response.reasoning_text.delta", "x");
+    const auto padding =
+        comment.left(comment.size() - pulse.size() - 1) + "\n" + pulse;
+    for (qint64 n = 0; n < model_limits::kMaxChatStreamBytes;
+         n += padding.size())
+      QVERIFY(wire.feed(padding, ignore));
+    QVERIFY(!wire.feed("\n", ignore));
+    QCOMPARE(wire.exceededLimit(), model_limits::kMaxChatStreamBytes);
   }
   void chatStreamByteLimits() {
     const auto ignore = [](auto) {};

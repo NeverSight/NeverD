@@ -4,7 +4,7 @@
 
 `neverd_tools` is an implemented C++20 library above NPH. It discovers tools,
 freezes a consumer step, invokes exact action registrations, retains operation
-records and routes explicit follow-up calls. It does not depend on Qt, an agent,
+records and routes explicit follow-up calls. It does not depend on Qt, Harness,
 a model client or the analysis engine. `neverd-plugin-host tools` and
 `neverd-harness` consume the registry.
 
@@ -13,8 +13,10 @@ The same manifest declarations and Python helper calls work in the ordinary CLI
 and GUI. Event frames can interleave with command receipts; the shared helper
 demultiplexes them without replacing Tools' operation ledger or command adapter.
 
+[Harness Tool Center and MCP gateway](harness-tools.md) — One catalog for local MCP servers and process plugins, with separate grants for Harness and external clients
+
 ```text
-headless JSON-lines caller / NeverD Harness
+neverd-plugin-host tools / NeverD Harness / MCP gateway
                          ↓
                  neverd_tools
        frozen sets, policy, call IDs, continuations
@@ -22,9 +24,7 @@ headless JSON-lines caller / NeverD Harness
               NPH Actions / ProcessActions
        owner registrations, leases, Tasks, Process, Protocol
                          ↓
-             external plugin and project adapter
-                         ↓
-         existing ND worker / SDK revision and journal
+           process plugin / MCP server / ND worker
 ```
 
 NPH never links to Tools or a model SDK. Tool algorithms live in actions, not in
@@ -50,19 +50,18 @@ saved intent, activation and cleanup diagnostics use NPH installation snapshots.
 | Deduplication | One live-runtime operation per consumer session/step/call ID; changed input or binding conflicts |
 | External provider | Optional tools.json catalog referencing ordinary manifest actions; structured data and declared command extensions |
 | Project adapter | CLI reads through the existing worker; explicitly enabled rename commands use the existing revision/journal implementation |
-| Future consumers | The same library can be embedded in GUI or exposed through an Agent/MCP adapter |
+| Harness and MCP | Separate grants for internal model runs and external MCP clients |
 
-Agent's analysis actions use the native read-only worker. The worker and the
+Harness analysis actions use the native read-only worker. The worker and the
 external MCP server use the same binary query definitions and dispatch in
-`tools/common/binary`. Tool discovery in the Agent selects which registered
+`tools/common/binary`. Tool discovery in Harness selects which registered
 definitions the model sees after `resolve` and uses the same exact action
 registration for invocation.
 
-The GUI task pane does not yet discover Tools catalogs or provide a Tools
-manager. Agent/model clients, prompt construction, model authorization UI and
-full model-context archival are separate work. The C++ headers are host library
-interfaces, not a frozen native plugin DLL ABI. Existing native and embedded
-Python loaders are unchanged.
+The workbench task pane manages process manifests, not Tools catalogs.
+Model clients, prompts and conversation storage belong to Harness, not the
+Tools library. The C++ headers are host library interfaces, not a frozen
+native plugin DLL ABI. Existing native and embedded Python loaders are unchanged.
 
 ## Registration and execution
 

@@ -25,6 +25,7 @@
 #include "neverd/evm/emit/EVMLLVMEmitter.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/ImportCallee.h"
+#include "neverd/ir/low/MachineOutlinedRoutine.h"
 #include "neverd/ir/med/MedNoReturn.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/pipeline/Limits.h"
@@ -528,6 +529,43 @@ PipelineResult Pipeline::run(const BinaryImage &Img, llvm::LLVMContext &Ctx,
                                                return Absorbed.count(LF.Entry);
                                              }),
                               Result.LowFuncs.end());
+      }
+    }
+
+    // A routine LLVM's machine outliner synthesized runs in its callers'
+    // place, where each call lifted its body (machineOutlinedRoutineBody).
+    // One no lifted code names otherwise, by a call that kept it, a jump
+    // or its address, is part of its callers and no function: its own
+    // body reads registers only they set.
+    if (Opts.OnlyFunctionEntries.empty()) {
+      std::set<va_t> Absorbed;
+      for (const auto &[Entry, Size] : machineOutlinedRoutineEntries(Img))
+        Absorbed.insert(Entry);
+      for (const auto &LF : Result.LowFuncs) {
+        if (Absorbed.empty())
+          break;
+        for (const auto &Block : LF.Blocks)
+          for (const auto &Op : Block.Ops)
+            for (uint8_t I = 0; I < Op.NumInputs; ++I)
+              if (Op.Inputs[I].isConst() && Op.Inputs[I].Offset != LF.Entry)
+                Absorbed.erase(Op.Inputs[I].Offset);
+      }
+      std::erase_if(Absorbed, [&](va_t Entry) {
+        return llvm::none_of(Result.LowFuncs, [&](const LowFunc &LF) {
+          return LF.Entry == Entry;
+        });
+      });
+      if (!Absorbed.empty()) {
+        completeCallEffects(Opts, Result);
+        for (auto &Audit : Result.FunctionAudits)
+          if (Absorbed.count(Audit.Entry)) {
+            Audit.Disposition =
+                PipelineFunctionDisposition::AbsorbedFunctionChunk;
+            Audit.HasLowIR = false;
+          }
+        llvm::erase_if(Result.LowFuncs, [&](const LowFunc &LF) {
+          return Absorbed.count(LF.Entry) != 0;
+        });
       }
     }
   }

@@ -222,6 +222,10 @@ struct BackendSelection {
   ExecutionBackendKind Kind;
   std::string Reason;
 };
+/// For tests: the native backends report \p Availability, as on a host
+/// without its hypervisor, until this is called with std::nullopt.
+void setNativeBackendUnavailabilityForTesting(
+    std::optional<BackendAvailability> Availability);
 llvm::Expected<BackendSelection>
 createExecutionBackend(const ExecutionConfiguration &Configuration,
                        std::shared_ptr<AddressSpace> Space);

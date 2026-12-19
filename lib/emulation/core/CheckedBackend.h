@@ -127,6 +127,10 @@ protected:
   bool Running = false, TimedOut = false;
   bool DeviceFailed = false;
   std::atomic<bool> StopRequested{false};
+  // Instruction steps the guest retired, a REP element or a service
+  // instruction being one step each, as the instruction budget charges them.
+  // A user processor's time stamp counter reads it.
+  uint64_t RetiredInstructions = 0;
   std::chrono::steady_clock::time_point Deadline;
   // Watches a direct run marks non-executable, and a counter that changes
   // whenever the set does, so the page-table projection is rebuilt for it.

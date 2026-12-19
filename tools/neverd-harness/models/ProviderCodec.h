@@ -34,11 +34,14 @@ struct ModelTurn {
   qint64 QueueMs = 0, BodyMs = -1;
   bool Cancelled = false;
   bool TimedOut = false;
+  bool TimedOutBeforeHeaders = false;
   bool OutputLimited = false;
   bool ContextExceeded = false;
   // Calls is deliberately empty on a length stop, even if a tool call
   // started. Only plain public prose may be continued as text.
   bool TextOnly = false;
+  // A terminal, unambiguous empty answer. An SSE usage frame is not one.
+  bool EmptyReply = false;
   // No terminal event. Only the already displayed text deltas
   // can be kept as an unfinished reply, never the provider's partial items.
   bool UnfinishedTextStream = false;
@@ -56,6 +59,8 @@ struct ModelTurn {
   // send the request again.
   bool BrokenOff = false;
   int RetryAfterSeconds = 0;
+  // A provider may return a revision, an alias or no model at all.
+  QString ReportedModel;
 };
 
 class ProviderCodec {
@@ -92,13 +97,26 @@ public:
 
 private:
   bool exceed(qint64 limit);
+  bool inconsistentStream(const char *reason = "event order");
+  bool publicPart(const QJsonObject &event, const QJsonValue &text, bool done);
+  bool matchesPublicText(const QJsonObject &response);
   bool event(const QByteArray &data, const std::function<void(QString)> &delta);
   ModelTurn decode(const QJsonObject &object);
   ModelProtocol Protocol;
   QByteArray Buffer, EventData;
-  QString Error, StopReason;
+  QString Error, StopReason, StreamModel;
   QJsonObject Final, Usage;
   QString Text, Reasoning;
+  // Only public text, in display order. Never allocate by a wire index.
+  struct ResponsePart {
+    int Output, Content;
+    QString Item, Value;
+    bool Done;
+  };
+  QList<ResponsePart> Parts;
+  bool IncompleteItem = false;
+  qint64 IdleBytes = 0;
+  qint64 LastSequence = -1;
   QMap<int, QJsonObject> Blocks;
   QMap<int, QString> Arguments;
   bool Completed = false;
@@ -107,7 +125,7 @@ private:
   bool MalformedResponse = false;
   bool ProviderFailed = false;
   quint64 ProgressEvents = 0, KeepAlives = 0;
-  qint64 WireBytes = 0, StreamedBytes = 0, ChatBytes = 0, ExceededLimit = 0;
+  qint64 WireBytes = 0, StreamedBytes = 0, DecodedBytes = 0, ExceededLimit = 0;
 };
 } // namespace neverd::harness
 #endif // NEVERD_TOOLS_HARNESS_MODELS_PROVIDERCODEC_H

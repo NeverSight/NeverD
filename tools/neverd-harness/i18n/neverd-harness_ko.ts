@@ -80,7 +80,30 @@
     </message>
 </context>
 <context>
+    <name>ReplyPicker</name>
+    <message>
+        <source>Copy reply · %1 back</source>
+        <translation>최근 %1번째 답변 복사</translation>
+    </message>
+    <message>
+        <source>Full reply</source>
+        <translation>답변 전체</translation>
+    </message>
+    <message>
+        <source>Quote</source>
+        <translation>인용</translation>
+    </message>
+    <message>
+        <source>Code</source>
+        <translation>코드</translation>
+    </message>
+</context>
+<context>
     <name>PromptHistory</name>
+    <message>
+        <source>Jump to question</source>
+        <translation>질문으로 이동</translation>
+    </message>
     <message>
         <source>Search prompts in this chat</source>
         <translation>이 채팅에서 내가 한 질문 검색</translation>
@@ -152,6 +175,18 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Copy reply or block · [N]</source>
+        <translation>답변 또는 블록 복사 · [N]</translation>
+    </message>
+    <message>
+        <source>No matching completed reply in this chat.</source>
+        <translation>이 대화에 해당하는 완료된 답변이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Copy latest reply</source>
+        <translation>최근 답변 복사</translation>
+    </message>
+    <message>
         <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
         <translation>답변이 끝난 후 확인합니다. /compact 를 다시 입력하면 취소할 수 있습니다. 채팅을 바꾸거나 앱을 닫으면 요청이 취소됩니다.</translation>
     </message>
@@ -209,6 +244,10 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Back to reading</source>
+        <translation>읽던 곳으로</translation>
+    </message>
     <message>
         <source>New reply</source>
         <translation>새 답변</translation>
@@ -290,6 +329,10 @@
         <translation>사이드 채팅을 만들 때 캡처한 부분 응답</translation>
     </message>
     <message>
+        <source>Save pending. Reopen the project to recover this reply without resending.</source>
+        <translation>저장 대기 중입니다. 프로젝트를 다시 열면 재전송 없이 이 답변을 복원할 수 있습니다.</translation>
+    </message>
+    <message>
         <source>Will be added to the task when the current call finishes</source>
         <translation>현재 호출이 끝나면 작업에 추가됩니다</translation>
     </message>
@@ -309,9 +352,37 @@
         <source>Jump to latest</source>
         <translation>최신 메시지로 이동</translation>
     </message>
+    <message>
+        <source>Branch from this message</source>
+        <translation>이 메시지에서 분기</translation>
+    </message>
+    <message>
+        <source>Branch before last compaction</source>
+        <translation>마지막 압축 전에서 분기</translation>
+    </message>
+    <message>
+        <source>Original messages: %1 · Summarized: %2 · Omitted: %3 (%4 later)</source>
+        <translation>원문 %1개 · 요약 %2개 · 제외 %3개 (이후 %4개 포함)</translation>
+    </message>
+    <message>
+        <source>Only public text through this message is copied. No model request is sent and no actions are undone.</source>
+        <translation>이 메시지까지 표시된 본문만 복사합니다. 모델에 요청을 보내거나 실행한 작업을 되돌리지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Create branch</source>
+        <translation>분기 만들기</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
+    <message>
+        <source>Go to source · Right-click to preview</source>
+        <translation>원문으로 이동 · 우클릭하여 미리 보기</translation>
+    </message>
+    <message>
+        <source>The original passage has changed or is unavailable. Showing the saved quote.</source>
+        <translation>원문이 변경되었거나 찾을 수 없습니다. 저장한 인용문을 표시합니다.</translation>
+    </message>
     <message>
         <source>View the reference to be sent</source>
         <translation>보낼 참조 보기</translation>
@@ -323,6 +394,66 @@
 </context>
 <context>
     <name>ContextMeter</name>
+    <message>
+        <source>Next message context</source>
+        <translation>다음 메시지의 컨텍스트</translation>
+    </message>
+    <message>
+        <source>No summary</source>
+        <translation>요약 없음</translation>
+    </message>
+    <message>
+        <source>Summary through message %1</source>
+        <translation>메시지 %1까지 요약됨</translation>
+    </message>
+    <message>
+        <source>Summary range unknown</source>
+        <translation>요약 범위 알 수 없음</translation>
+    </message>
+    <message>
+        <source>Active edit</source>
+        <translation>적용된 수정</translation>
+    </message>
+    <message>
+        <source>Earlier request</source>
+        <translation>보관된 이전 요청</translation>
+    </message>
+    <message>
+        <source>Transcript only</source>
+        <translation>대화 기록에만 반영</translation>
+    </message>
+    <message>
+        <source>Stream interrupted</source>
+        <translation>응답 스트림 중단</translation>
+    </message>
+    <message>
+        <source>Timed out</source>
+        <translation>시간 초과</translation>
+    </message>
+    <message>
+        <source>No visible answer</source>
+        <translation>표시할 답변 없음</translation>
+    </message>
+    <message>
+        <source>Context limit</source>
+        <translation>컨텍스트 한도</translation>
+    </message>
+    <message>
+        <source>Output limit</source>
+        <translation>출력 한도</translation>
+    </message>
+    <message>
+        <source>Last stop: %1</source>
+        <translation>최근 중단 사유: %1</translation>
+    </message>
+    <message>
+        <source>Send a message to continue.</source>
+        <translation>계속하려면 메시지를 보내세요.</translation>
+    </message>
+    <message>
+        <source>Preview branch</source>
+        <translation>분기 미리 보기</translation>
+    </message>
     <message>
         <source>%1M</source>
         <translation>%1M</translation>
@@ -394,6 +525,30 @@
     <message>
         <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
         <translation>캐시 적중 / 미스: %1 / %2 → %3 / %4</translation>
+    </message>
+    <message>
+        <source>Session usage unavailable</source>
+        <translation>세션 사용량을 확인할 수 없습니다</translation>
+    </message>
+    <message>
+        <source>Session requests: %1 · For titles: %2</source>
+        <translation>세션 요청: %1회 · 제목 생성: %2회</translation>
+    </message>
+    <message>
+        <source>Background usage unavailable</source>
+        <translation>백그라운드 사용량을 볼 수 없음</translation>
+    </message>
+    <message>
+        <source>Session summaries · Used: %1 · Unused: %2 · Cancelled: %3 · Failed: %4 · Pending: %5</source>
+        <translation>세션 요약 · 사용 %1 · 미사용 %2 · 취소 %3 · 실패 %4 · 대기 중: %5</translation>
+    </message>
+    <message>
+        <source>Reported: %1 in / %2 out</source>
+        <translation>보고됨: 입력 %1 / 출력 %2</translation>
+    </message>
+    <message>
+        <source>Unknown usage: %1</source>
+        <translation>사용량 미확인: %1개</translation>
     </message>
 </context>
 <context>
@@ -728,6 +883,10 @@ Analysis revision %3 · %4</source>
         <translation>이 라운드에는 아직 도구 호출이 없습니다.</translation>
     </message>
     <message>
+        <source>Summarizing earlier messages before requesting an answer.</source>
+        <translation>답변을 요청하기 전에 이전 메시지를 요약하고 있습니다.</translation>
+    </message>
+    <message>
         <source>Compacting context…</source>
         <translation>컨텍스트 압축 중…</translation>
     </message>
@@ -755,12 +914,24 @@ Analysis revision %3 · %4</source>
 <context>
     <name>GoalEditor</name>
     <message>
+        <source>Completion is checked in a separate request. The goal pauses after %1 rounds without new evidence.</source>
+        <translation>완료 보고는 별도 요청으로 검토합니다. %1회 연속으로 새 근거가 없으면 목표를 일시 중지합니다.</translation>
+    </message>
+    <message>
+        <source>Completion review · %1/%2</source>
+        <translation>완료 검토 · %1/%2</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>새 목표 시작</translation>
+    </message>
+    <message>
         <source>Persistent goal</source>
         <translation>지속 목표</translation>
     </message>
     <message>
-        <source>NeverD Harness keeps working on one goal until the goal is completed, paused or reaches a limit.</source>
-        <translation>NeverD Harness는 목표가 완료되거나 일시 중지되거나 한도에 도달할 때까지 하나의 목표를 계속 수행합니다.</translation>
+        <source>Usage so far: %1 tokens · Rounds: %2</source>
+        <translation>누적 사용량: %1 토큰 · 라운드 수: %2</translation>
     </message>
     <message>
         <source>Describe the expected outcome and when it is complete…</source>
@@ -773,6 +944,18 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Maximum rounds</source>
         <translation>최대 라운드 수</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>무제한</translation>
+    </message>
+    <message>
+        <source>Remove token limit</source>
+        <translation>토큰 제한 해제</translation>
+    </message>
+    <message>
+        <source>Leave the budget blank for unlimited tokens. One round can make several requests. Provider limits and charges still apply.</source>
+        <translation>예산을 비워 두면 누적 토큰 수에 제한이 없습니다. 한 라운드에 여러 번 요청할 수 있으며 제공업체의 한도 및 요금은 그대로 적용됩니다.</translation>
     </message>
     <message>
         <source>The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server&apos;s metering is authoritative. Resuming a goal keeps the budget already used.</source>
@@ -809,6 +992,18 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>GoalStrip</name>
+    <message>
+        <source>The budget includes estimates. Check actual usage with the provider.</source>
+        <translation>예산에는 추정치가 포함됩니다. 실제 사용량은 제공업체에서 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Reviewing completion</source>
+        <translation>완료 여부 검토 중</translation>
+    </message>
+    <message>
+        <source>No new evidence · %1/%2</source>
+        <translation>새 근거 없음 · %1/%2</translation>
+    </message>
     <message>
         <source>In progress</source>
         <translation>진행 중</translation>
@@ -861,6 +1056,10 @@ Analysis revision %3 · %4</source>
         <source>%1  ·  Round %2 of %3  ·  %4%5 / %6 tokens</source>
         <translation>%1  ·  라운드 %2/%3  ·  %4%5 / %6 토큰</translation>
     </message>
+    <message>
+        <source>%1  ·  Round %2 of %3  ·  %4%5 tokens</source>
+        <translation>%1  ·  라운드 %2/%3  ·  %4%5 토큰</translation>
+    </message>
 </context>
 <context>
     <name>InputQueue</name>
@@ -880,9 +1079,45 @@ Analysis revision %3 · %4</source>
         <source>Remove from queue</source>
         <translation>대기열에서 제거</translation>
     </message>
+    <message>
+        <source>Edit queued message</source>
+        <translation>대기 중인 메시지 편집</translation>
+    </message>
+    <message>
+        <source>Pause queue and edit</source>
+        <translation>대기열 일시 중지 후 편집</translation>
+    </message>
+    <message>
+        <source>Move up</source>
+        <translation>위로 이동</translation>
+    </message>
+    <message>
+        <source>Move down</source>
+        <translation>아래로 이동</translation>
+    </message>
+    <message>
+        <source>Queue paused. Resume when ready.</source>
+        <translation>대기열이 일시 중지되었습니다. 준비되면 다시 시작하세요.</translation>
+    </message>
+    <message>
+        <source>Pause queue</source>
+        <translation>대기열 일시 중지</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Switch conversation · %1</source>
+        <translation>대화 전환 · %1</translation>
+    </message>
+    <message>
+        <source>Search projects and conversations</source>
+        <translation>프로젝트 및 대화 검색</translation>
+    </message>
+    <message>
+        <source>No matching conversations</source>
+        <translation>일치하는 대화가 없습니다</translation>
+    </message>
     <message>
         <source>Reading size · %1 px</source>
         <translation>읽기 글자 크기 · %1px</translation>
@@ -894,6 +1129,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Side chat</source>
         <translation>사이드 채팅</translation>
+    </message>
+    <message>
+        <source>Hide projects · %1</source>
+        <translation>프로젝트 숨기기 · %1</translation>
+    </message>
+    <message>
+        <source>Show projects · %1</source>
+        <translation>프로젝트 표시 · %1</translation>
     </message>
     <message>
         <source>Show or hide the sidebar · %1</source>
@@ -1781,8 +2024,23 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>목표 누적 사용량 · %1 / %2 토큰(캐시 입력 포함)</translation>
     </message>
     <message>
+        <source>Goal usage · %1 tokens, including cached input</source>
+        <translation>목표 누적 사용량 · %1 토큰(캐시 입력 포함)</translation>
+    </message>
+    <message>
         <source>Question usage · %1 tokens, including cached input</source>
         <translation>질문 누적 사용량 · %1 토큰(캐시 입력 포함)</translation>
+    </message>
+</context>
+<context>
+    <name>SelectionActions</name>
+    <message>
+        <source>Quote</source>
+        <translation>인용</translation>
+    </message>
+    <message>
+        <source>Ask in side chat</source>
+        <translation>사이드 채팅에서 질문</translation>
     </message>
 </context>
 <context>
@@ -1800,20 +2058,12 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>메인 대화에서 새 사이드 채팅</translation>
     </message>
     <message>
-        <source>Inherited from the main conversation · Messages: %1</source>
-        <translation>메인 대화에서 이어받음 · 메시지: %1</translation>
-    </message>
-    <message>
         <source>No main conversation history · Starts independently here</source>
         <translation>메인 대화 기록 없음 · 여기서 독립적으로 시작</translation>
     </message>
     <message>
         <source>Inherited on %1. Both conversations continue separately, and side answers can be quoted back into the main conversation.</source>
         <translation>%1에 이어받았습니다. 두 대화는 따로 계속되며, 사이드 채팅의 답변은 메인 대화에 인용할 수 있습니다.</translation>
-    </message>
-    <message>
-        <source>Explore a side question here, with the main conversation&apos;s context.</source>
-        <translation>메인 대화의 컨텍스트를 바탕으로 여기에서 곁가지 질문을 살펴보세요.</translation>
     </message>
     <message>
         <source>Ask here · / for commands</source>
@@ -1858,6 +2108,14 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Queue for the next round</source>
         <translation>다음 라운드 대기열에 추가</translation>
+    </message>
+    <message>
+        <source>Inherited messages: %1</source>
+        <translation>이어받은 메시지: %1개</translation>
+    </message>
+    <message>
+        <source>Ask a question here using the inherited context.</source>
+        <translation>이어받은 문맥을 바탕으로 질문하세요.</translation>
     </message>
 </context>
 <context>
@@ -2053,6 +2311,62 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Finish active requests and clear queued messages before changing tool access.</source>
+        <translation>실행 중인 요청을 종료하고 메시지 대기열을 비운 후 도구 권한을 변경하세요.</translation>
+    </message>
+    <message>
+        <source>Goals require tools. Choose Read only or Full access first.</source>
+        <translation>목표에는 도구가 필요합니다. 읽기 전용 또는 전체 권한을 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Unable to start a goal round. Check the model settings.</source>
+        <translation>목표 라운드를 시작할 수 없습니다. 모델 설정을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>The model did not report progress. Check the result before resuming.</source>
+        <translation>모델이 진행 상황을 보고하지 않았습니다. 결과를 확인한 후 재개하세요.</translation>
+    </message>
+    <message>
+        <source>The final submission still has unresolved work. The goal was not completed.</source>
+        <translation>최종 제출에 미해결 항목이 있어 목표가 완료되지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>A review citation does not match the recorded evidence.</source>
+        <translation>검토에서 인용한 내용이 기록된 근거와 일치하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>The review did not cover every goal requirement.</source>
+        <translation>검토에서 목표의 일부 요건이 누락되었습니다.</translation>
+    </message>
+    <message>
+        <source>The review did not return a valid verdict.</source>
+        <translation>검토에서 유효한 판정이 반환되지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>The review reached its output limit before returning a verdict.</source>
+        <translation>판정을 내리기 전에 검토 출력 한도에 도달했습니다.</translation>
+    </message>
+    <message>
+        <source>The completion review request failed.</source>
+        <translation>완료 검토 요청에 실패했습니다.</translation>
+    </message>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>검토 횟수 한도에 도달했습니다. 계속하려면 새 목표를 시작하세요.</translation>
+    </message>
+    <message>
+        <source>The same gap was reported twice without new evidence.</source>
+        <translation>새 근거 없이 같은 누락 사항이 두 번 보고되었습니다.</translation>
+    </message>
+    <message>
+        <source>Completion could not be verified. Check the evidence before resuming.</source>
+        <translation>완료 여부를 확인하지 못했습니다. 근거를 확인한 후 재개하세요.</translation>
+    </message>
+    <message>
+        <source>No new evidence for %1 rounds. Check the remaining work before resuming.</source>
+        <translation>%1회 연속으로 새 근거가 없습니다. 남은 작업을 확인한 후 재개하세요.</translation>
+    </message>
+    <message>
         <source>Selected text</source>
         <translation>선택한 텍스트</translation>
     </message>
@@ -2209,10 +2523,6 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Cannot find the NeverD worker or the configured external MCP server.</source>
         <translation>NeverD 작업 프로세스 또는 설정한 외부 MCP 서버를 찾을 수 없습니다.</translation>
-    </message>
-    <message>
-        <source>Enter a goal and set a positive token budget and round limit.</source>
-        <translation>목표를 입력하고 토큰 예산과 라운드 한도를 양수로 설정하세요.</translation>
     </message>
     <message>
         <source>The goal, token budget or round limit is invalid.</source>
@@ -2390,9 +2700,17 @@ Notes, scripts and reports appear here.</source>
         <source>File relocated. The object&apos;s memory, conversations and NeverD project files are kept.</source>
         <translation>파일 위치를 다시 지정했습니다. 대상의 메모리, 대화, NeverD 프로젝트 파일은 유지됩니다.</translation>
     </message>
+    <message>
+        <source>The conversation changed. Preview the branch again.</source>
+        <translation>대화가 변경되었습니다. 분기를 다시 확인하세요.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>The model tried to report progress twice in one round. The first report was kept.</source>
+        <translation>같은 라운드에서 진행 상황을 두 번 보고하여 중지했습니다. 첫 번째 보고를 유지했습니다.</translation>
+    </message>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>대화가 너무 짧아 압축할 수 없습니다. 모델에 요청을 보내지 않았습니다.</translation>
@@ -2488,6 +2806,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid saved Harness turn.</source>
         <translation>저장된 에이전트 턴이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>No visible answer. You can resend your question.</source>
+        <translation>표시할 답변이 없습니다. 질문을 다시 보낼 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>No answer requested. Wait another %1 s before retrying.</source>
+        <translation>아직 답변을 요청하지 않았습니다. %1초 더 기다린 후 다시 시도하세요.</translation>
     </message>
     <message>
         <source>The model returned an empty answer.</source>
@@ -3010,6 +3336,555 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>BackupOverview</name>
+    <message>
+        <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>복원 완료: %1 · 변경 불필요: %2 · 건너뜀: %3 · 실패: %4</translation>
+    </message>
+    <message>
+        <source>Restart the restored clients.</source>
+        <translation>복원된 클라이언트를 다시 시작하세요.</translation>
+    </message>
+    <message>
+        <source>Restored</source>
+        <translation>복원 완료</translation>
+    </message>
+    <message>
+        <source>Restore failed. Check permissions and backups.</source>
+        <translation>복원에 실패했습니다. 권한과 백업을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Skipped: conflict or changed file.</source>
+        <translation>충돌 또는 파일 변경으로 건너뛰었습니다.</translation>
+    </message>
+    <message>
+        <source>Ready: %1 · Unchanged: %2 · Skipped: %3</source>
+        <translation>복원 가능: %1 · 변경 불필요: %2 · 건너뜀: %3</translation>
+    </message>
+    <message>
+        <source>The selected clients already use this limit.</source>
+        <translation>선택한 클라이언트가 이미 이 한도를 사용하고 있습니다.</translation>
+    </message>
+    <message>
+        <source>Clients updated: %1.</source>
+        <translation>클라이언트 %1개의 백업을 업데이트했습니다.</translation>
+    </message>
+    <message>
+        <source>Stopped after %1 updates. Check the remaining backup files.</source>
+        <translation>%1개 업데이트 후 중단되었습니다. 남은 백업 파일을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Backups to delete: %1 · Estimated space freed: %2</source>
+        <translation>삭제할 백업: %1개 · 예상 확보 공간: %2</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Selected: %3</source>
+        <translation>백업: %1개 · %2 · 선택: %3개</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>모두 선택</translation>
+    </message>
+    <message>
+        <source>Set limit…</source>
+        <translation>한도 설정…</translation>
+    </message>
+    <message>
+        <source>Unavailable · excluded from totals</source>
+        <translation>사용 불가 · 합계에서 제외</translation>
+    </message>
+    <message>
+        <source>No changes</source>
+        <translation>변경 없음</translation>
+    </message>
+    <message>
+        <source>Keep: %1 · Delete: %2 · Limit: %3 → %4</source>
+        <translation>보관: %1개 · 삭제: %2개 · 한도: %3 → %4</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Limit: %3</source>
+        <translation>백업: %1개 · %2 · 한도: %3개</translation>
+    </message>
+    <message>
+        <source>Latest: %1</source>
+        <translation>최근 백업: %1</translation>
+    </message>
+</context>
+<context>
+    <name>ToolAccessButton</name>
+    <message>
+        <source>Full access</source>
+        <translation>전체 권한</translation>
+    </message>
+    <message>
+        <source>Use granted tools. Existing approvals still apply.</source>
+        <translation>허용된 도구를 사용합니다. 기존 승인 절차는 유지됩니다.</translation>
+    </message>
+    <message>
+        <source>Read only</source>
+        <translation>읽기 전용</translation>
+    </message>
+    <message>
+        <source>Use built-in project reads only. No edits or external tools.</source>
+        <translation>내장 도구로 프로젝트를 읽기만 합니다. 변경 또는 외부 도구 사용은 금지됩니다.</translation>
+    </message>
+    <message>
+        <source>Chat only</source>
+        <translation>대화만</translation>
+    </message>
+    <message>
+        <source>Use the conversation and attached context without tools.</source>
+        <translation>도구 없이 대화 기록과 첨부된 컨텍스트를 사용합니다.</translation>
+    </message>
+    <message>
+        <source>Tool access · All chats</source>
+        <translation>도구 권한 · 모든 대화</translation>
+    </message>
+</context>
+<context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Preview restore…</source>
+        <translation>복원 미리 보기…</translation>
+    </message>
+    <message>
+        <source>Backup overview</source>
+        <translation>백업 개요</translation>
+    </message>
+    <message>
+        <source>Review backup changes</source>
+        <translation>백업 변경 사항 검토</translation>
+    </message>
+    <message>
+        <source>Apply changes</source>
+        <translation>변경 사항 적용</translation>
+    </message>
+    <message>
+        <source>History updated, but some backup files could not be deleted.</source>
+        <translation>기록은 업데이트했지만 일부 백업 파일을 삭제하지 못했습니다.</translation>
+    </message>
+    <message>
+        <source>Could not update backup history. Review the refreshed list and check the backup files.</source>
+        <translation>백업 기록을 업데이트할 수 없습니다. 새로 고친 목록과 백업 파일을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Backups to keep (1–%1)</source>
+        <translation>보관할 백업 수(1–%1)</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>저장</translation>
+    </message>
+    <message>
+        <source>Delete version…</source>
+        <translation>이 버전 삭제…</translation>
+    </message>
+    <message>
+        <source>Clear old backups…</source>
+        <translation>이전 백업 정리…</translation>
+    </message>
+    <message>
+        <source>Permanently delete the selected backup?</source>
+        <translation>선택한 백업을 영구적으로 삭제할까요?</translation>
+    </message>
+    <message>
+        <source>Keep only the newest backup? Backups to delete: %1.</source>
+        <translation>최신 백업만 보관할까요? 이전 백업 %1개를 삭제합니다.</translation>
+    </message>
+    <message>
+        <source>Set the limit to %1? Older backups to delete: %2.</source>
+        <translation>보관 한도를 %1개로 설정할까요? 이전 백업 %2개를 삭제합니다.</translation>
+    </message>
+    <message>
+        <source>This cannot be undone. Client settings will not change.</source>
+        <translation>삭제한 후에는 되돌릴 수 없습니다. 클라이언트 설정은 변경되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>No backups yet.</source>
+        <translation>아직 백업이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>삭제</translation>
+    </message>
+    <message>
+        <source>Backup history</source>
+        <translation>백업 기록</translation>
+    </message>
+    <message>
+        <source>%1: selected gateway setting restored. Restart the client.</source>
+        <translation>%1: 선택한 게이트웨이 설정을 복원했습니다. 클라이언트를 다시 시작하세요.</translation>
+    </message>
+    <message>
+        <source>%1: settings changed, but the oldest backup could not be deleted. Restart the client.</source>
+        <translation>%1: 설정을 변경했지만 가장 오래된 백업을 삭제하지 못했습니다. 클라이언트를 다시 시작하세요.</translation>
+    </message>
+    <message>
+        <source>Each change backs up the file locally. Restore only changes the gateway.</source>
+        <translation>변경할 때마다 파일을 로컬에 백업합니다. 복원 시에는 게이트웨이만 변경합니다.</translation>
+    </message>
+    <message>
+        <source>Before restore</source>
+        <translation>복원 전</translation>
+    </message>
+    <message>
+        <source>Before connecting</source>
+        <translation>연결 전</translation>
+    </message>
+    <message>
+        <source>Before disconnecting</source>
+        <translation>연결 해제 전</translation>
+    </message>
+    <message>
+        <source>The gateway already matches this version. Nothing to restore.</source>
+        <translation>게이트웨이가 이미 이 버전과 일치합니다. 복원할 필요가 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot safely restore this version. Check the backup and the current gateway settings.</source>
+        <translation>이 버전을 안전하게 복원할 수 없습니다. 백업과 현재 게이트웨이 설정을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Remove the unchanged file created by Tool Center.</source>
+        <translation>도구 센터에서 만든 후 변경되지 않은 파일을 삭제합니다.</translation>
+    </message>
+    <message>
+        <source>Recreate the file with only the gateway.</source>
+        <translation>게이트웨이만 포함된 파일을 다시 만듭니다.</translation>
+    </message>
+    <message>
+        <source>Add the gateway. Keep all other settings.</source>
+        <translation>게이트웨이를 추가하고 다른 설정은 모두 유지합니다.</translation>
+    </message>
+    <message>
+        <source>Remove the gateway. Keep all other settings.</source>
+        <translation>게이트웨이를 제거하고 다른 설정은 모두 유지합니다.</translation>
+    </message>
+    <message>
+        <source>Gateway changes</source>
+        <translation>게이트웨이 변경 사항</translation>
+    </message>
+    <message>
+        <source>Restore</source>
+        <translation>복원</translation>
+    </message>
+    <message>
+        <source>%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.</source>
+        <translation>%1: 백업 또는 게이트웨이가 변경되어 복원하지 않았습니다. 새로 고침 후 설정을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.</source>
+        <translation>%1: 백업에 실패했습니다. Harness 데이터 디렉터리의 client-backups를 확인하세요. 클라이언트 설정은 변경되지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Add MCP server</source>
+        <translation>MCP 서버 추가</translation>
+    </message>
+    <message>
+        <source>Add process plugin</source>
+        <translation>프로세스 플러그인 추가</translation>
+    </message>
+    <message>
+        <source>Connect external clients</source>
+        <translation>외부 클라이언트 연결</translation>
+    </message>
+    <message>
+        <source>Tool Center</source>
+        <translation>도구 센터</translation>
+    </message>
+    <message>
+        <source>Only grant access to programs you trust. Start a new Harness run or reconnect external clients to pick up changes.</source>
+        <translation>신뢰하는 프로그램에만 액세스를 허용하세요. 변경 사항을 적용하려면 새 Harness 작업을 시작하거나 외부 클라이언트를 다시 연결하세요.</translation>
+    </message>
+    <message>
+        <source>Add MCP server…</source>
+        <translation>MCP 서버 추가…</translation>
+    </message>
+    <message>
+        <source>Add process plugin…</source>
+        <translation>프로세스 플러그인 추가…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>새로 고침</translation>
+    </message>
+    <message>
+        <source>No tool sources yet. Add a server or plugin, then choose who can use it.</source>
+        <translation>아직 도구 소스가 없습니다. 서버나 플러그인을 추가한 다음 사용 대상을 선택하세요.</translation>
+    </message>
+    <message>
+        <source>MCP server</source>
+        <translation>MCP 서버</translation>
+    </message>
+    <message>
+        <source>Process plugin</source>
+        <translation>프로세스 플러그인</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>활성화됨</translation>
+    </message>
+    <message>
+        <source>NeverD Harness</source>
+        <translation>NeverD Harness</translation>
+    </message>
+    <message>
+        <source>External clients</source>
+        <translation>외부 클라이언트</translation>
+    </message>
+    <message>
+        <source>Remove…</source>
+        <translation>제거…</translation>
+    </message>
+    <message>
+        <source>Remove %1 from the list? Its files will be kept.</source>
+        <translation>목록에서 %1 항목을 제거하시겠습니까? 파일은 유지됩니다.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>취소</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>제거</translation>
+    </message>
+    <message>
+        <source>Adding a source does not grant access. Choose who can use it in the list.</source>
+        <translation>소스를 추가해도 액세스 권한은 부여되지 않습니다. 목록에서 사용 대상을 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Source ID</source>
+        <translation>소스 ID</translation>
+    </message>
+    <message>
+        <source>e.g. local_docs</source>
+        <translation>예: local_docs</translation>
+    </message>
+    <message>
+        <source>Leave empty to use the plugin ID</source>
+        <translation>비워 두면 플러그인 ID 사용</translation>
+    </message>
+    <message>
+        <source>Server executable</source>
+        <translation>서버 실행 파일</translation>
+    </message>
+    <message>
+        <source>Plugin manifest (plugin.json)</source>
+        <translation>플러그인 매니페스트 (plugin.json)</translation>
+    </message>
+    <message>
+        <source>Absolute local path</source>
+        <translation>로컬 절대 경로</translation>
+    </message>
+    <message>
+        <source>Browse…</source>
+        <translation>찾아보기…</translation>
+    </message>
+    <message>
+        <source>Tool catalog (tools.json)</source>
+        <translation>도구 카탈로그 (tools.json)</translation>
+    </message>
+    <message>
+        <source>Arguments are saved locally. Enter one per field, without shell quotes or secrets.</source>
+        <translation>인수는 로컬에 저장됩니다. 필드마다 인수를 하나씩 입력하세요. 셸 따옴표나 기밀 정보는 포함하지 마세요.</translation>
+    </message>
+    <message>
+        <source>Argument %1</source>
+        <translation>인수 %1</translation>
+    </message>
+    <message>
+        <source>Remove argument %1</source>
+        <translation>인수 %1 제거</translation>
+    </message>
+    <message>
+        <source>Add argument</source>
+        <translation>인수 추가</translation>
+    </message>
+    <message>
+        <source>Registered</source>
+        <translation>등록됨</translation>
+    </message>
+    <message>
+        <source>Not registered</source>
+        <translation>등록되지 않음</translation>
+    </message>
+    <message>
+        <source>Registered · not managed</source>
+        <translation>등록됨 · 관리 대상 아님</translation>
+    </message>
+    <message>
+        <source>Customized entry · protected</source>
+        <translation>사용자 지정 · 보호됨</translation>
+    </message>
+    <message>
+        <source>Disabled entry · protected</source>
+        <translation>비활성화 · 보호됨</translation>
+    </message>
+    <message>
+        <source>Name conflict: neverd</source>
+        <translation>이름 충돌: neverd</translation>
+    </message>
+    <message>
+        <source>Cannot verify configuration</source>
+        <translation>설정을 확인할 수 없음</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>연결</translation>
+    </message>
+    <message>
+        <source>Disconnect</source>
+        <translation>연결 해제</translation>
+    </message>
+    <message>
+        <source>Disconnect %1</source>
+        <translation>%1 연결 해제</translation>
+    </message>
+    <message>
+        <source>%1: gateway removed. Restart the client to apply the change.</source>
+        <translation>%1에서 게이트웨이를 제거했습니다. 적용하려면 클라이언트를 다시 시작하세요.</translation>
+    </message>
+    <message>
+        <source>The %1 settings changed. Nothing was removed.</source>
+        <translation>%1 설정이 변경되어 아무것도 제거하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>%1: gateway registered. Restart the client to load it.</source>
+        <translation>%1에 게이트웨이를 등록했습니다. 클라이언트를 다시 시작하세요.</translation>
+    </message>
+    <message>
+        <source>%1: already registered. No settings changed.</source>
+        <translation>%1에 이미 등록되어 있습니다. 설정은 변경하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>%1 already has a different “neverd” server. Nothing was replaced.</source>
+        <translation>%1에 “neverd”라는 다른 서버가 있어 덮어쓰지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot safely edit the %1 configuration. Check the file or copy the configuration below.</source>
+        <translation>%1 설정을 안전하게 편집할 수 없습니다. 파일을 확인하거나 아래 설정을 복사하세요.</translation>
+    </message>
+    <message>
+        <source>Could not save the %1 configuration. Check file permissions and try again.</source>
+        <translation>%1 설정을 저장할 수 없습니다. 파일 권한을 확인하고 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <source>MCP configuration</source>
+        <translation>MCP 구성</translation>
+    </message>
+    <message>
+        <source>Connect external clients…</source>
+        <translation>외부 클라이언트 연결…</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>뒤로</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>닫기</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>추가</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>복사됨</translation>
+    </message>
+    <message>
+        <source>Copy configuration</source>
+        <translation>구성 복사</translation>
+    </message>
+    <message>
+        <source>Tools listed: %1</source>
+        <translation>목록에 표시된 도구: %1</translation>
+    </message>
+    <message>
+        <source>Client not found on PATH. Showing gateway tools only.</source>
+        <translation>PATH에서 클라이언트를 찾지 못했습니다. 게이트웨이 도구만 표시합니다.</translation>
+    </message>
+    <message>
+        <source>Client verification failed. Showing gateway tools only.</source>
+        <translation>클라이언트 확인에 실패했습니다. 게이트웨이 도구만 표시합니다.</translation>
+    </message>
+    <message>
+        <source>Connect %1</source>
+        <translation>%1 연결</translation>
+    </message>
+    <message>
+        <source>Connection test timed out.</source>
+        <translation>연결 테스트 시간이 초과되었습니다.</translation>
+    </message>
+    <message>
+        <source>Discovery only. No tool was called. Project settings and client approvals still apply.</source>
+        <translation>목록만 가져오며 도구를 호출하지 않았습니다. 프로젝트 설정과 클라이언트 승인 규칙은 계속 적용됩니다.</translation>
+    </message>
+    <message>
+        <source>Gateway discovery failed. Check the enabled sources and their permissions.</source>
+        <translation>게이트웨이 도구를 가져오지 못했습니다. 활성 소스와 권한을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Gateway only. Refresh “neverd” in %1, keep it connected and test again.</source>
+        <translation>게이트웨이만 확인했습니다. %1에서 ‘neverd’를 새로 고치고 연결을 유지한 채 다시 테스트하세요.</translation>
+    </message>
+    <message>
+        <source>Gateway only. Tool Center does not manage this registration.</source>
+        <translation>게이트웨이만 확인했습니다. 도구 센터에서 관리하지 않는 등록입니다.</translation>
+    </message>
+    <message>
+        <source>An active connection using this registration requested this list. The client may filter it.</source>
+        <translation>이 등록을 사용하는 활성 연결이 목록을 요청했습니다. 클라이언트가 일부 도구를 제외할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Opens a temporary VS Code window without your profile or extensions.</source>
+        <translation>개인 프로필과 확장을 로드하지 않고 임시 VS Code 창을 엽니다.</translation>
+    </message>
+    <message>
+        <source>No tools listed. Check external access in Tool Center.</source>
+        <translation>도구가 없습니다. 도구 센터에서 외부 액세스 권한을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Settings or tools changed. Refresh and test again.</source>
+        <translation>설정이나 도구가 변경되었습니다. 새로 고침 후 다시 테스트하세요.</translation>
+    </message>
+    <message>
+        <source>Status reflects user settings. Testing starts enabled sources with external access but never calls a tool.</source>
+        <translation>상태는 사용자 설정을 나타냅니다. 테스트는 외부 액세스가 허용된 활성 소스를 시작하지만 도구를 호출하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Test again</source>
+        <translation>다시 테스트</translation>
+    </message>
+    <message>
+        <source>Test connection</source>
+        <translation>연결 테스트</translation>
+    </message>
+    <message>
+        <source>Testing connection…</source>
+        <translation>연결 테스트 중…</translation>
+    </message>
+    <message>
+        <source>The client’s MCP module confirmed these tools in an isolated profile.</source>
+        <translation>클라이언트의 MCP 모듈이 격리된 설정에서 다음 도구를 확인했습니다.</translation>
+    </message>
+    <message>
+        <source>Gateway only. OMP needs Bun and the @oh-my-pi/pi-coding-agent package.</source>
+        <translation>게이트웨이 도구만 표시합니다. OMP에는 Bun과 @oh-my-pi/pi-coding-agent 패키지가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>Gemini CLI connected. Names are from the gateway. To list tools in the client, install @google/gemini-cli-core alongside Gemini CLI.</source>
+        <translation>Gemini CLI에 연결했습니다. 도구 이름은 게이트웨이에서 가져왔습니다. 클라이언트에서 목록을 확인하려면 Gemini CLI와 같은 위치에 @google/gemini-cli-core를 설치하세요.</translation>
+    </message>
+    <message>
+        <source>The client confirmed these tools in an isolated profile.</source>
+        <translation>클라이언트가 격리된 프로필에서 다음 도구를 확인했습니다.</translation>
+    </message>
+    <message>
+        <source>The client connected. Tool names are from the gateway.</source>
+        <translation>클라이언트가 연결되었습니다. 도구 목록은 게이트웨이에서 가져왔습니다.</translation>
+    </message>
+</context>
+<context>
     <name>WorkspaceSettings</name>
     <message>
         <source>Allow automatically</source>
@@ -3074,6 +3949,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Memory</source>
         <translation>메모리</translation>
+    </message>
+    <message>
+        <source>Tool Center…</source>
+        <translation>도구 센터…</translation>
     </message>
     <message>
         <source>Model and analysis settings…</source>

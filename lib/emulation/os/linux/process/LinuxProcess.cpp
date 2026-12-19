@@ -14,7 +14,40 @@
 #include "neverd/emulation/ImageMapping.h"
 #include "neverd/loader/ELF/ELFLoader.h"
 
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/BinaryFormat/ELF.h"
+#include "llvm/Support/MemoryBuffer.h"
+
 namespace neverd::emulation::linux_model {
+namespace {
+// The interpreter PT_INTERP names, from the declared catalogue and never a
+// host path. load_elf_binary maps it apart from the program and enters it,
+// passing its load bias as AT_BASE; it loads everything else itself. The
+// bias is the first mmap address, aligned for its segments: a deterministic
+// placement policy, not ASLR.
+llvm::Expected<std::unique_ptr<BinaryImage>>
+interpreterImage(const ProcessLayout &Program, const ProcessOptions &Options) {
+  if (!Options.LinuxFiles)
+    return failure(InterpreterMissing);
+  auto File = Options.LinuxFiles->Files.find(Program.Interpreter);
+  if (File == Options.LinuxFiles->Files.end())
+    return failure(InterpreterMissing);
+  ELFLoader Loader;
+  auto Image = Loader.loadBuffer(llvm::MemoryBufferRef(
+      llvm::toStringRef(File->second), Program.Interpreter));
+  if (!Image)
+    return Image.takeError();
+  auto Layout = processLayout(*Image);
+  if (!Layout)
+    return Layout.takeError();
+  if (Layout->Architecture != Program.Architecture ||
+      !Layout->Interpreter.empty() ||
+      Image->ELFMetadata->Type != llvm::ELF::ET_DYN)
+    return failure(InterpreterImage);
+  return std::make_unique<BinaryImage>(std::move(*Image));
+}
+} // namespace
+
 llvm::Expected<ProcessResult> runProcess(const std::filesystem::path &Path,
                                          const ProcessOptions &Options) {
   if (Options.Android)
@@ -36,6 +69,11 @@ llvm::Expected<ProcessResult> runProcess(const std::filesystem::path &Path,
   auto Layout = processLayout(*Image);
   if (!Layout)
     return Layout.takeError();
+  const auto Contract = Layout->Architecture == GuestArchitecture::X64
+                            ? ExecutionContract::CheckedUserX64
+                            : ExecutionContract::CheckedUserAArch64;
+  if (Options.Contract && *Options.Contract != Contract)
+    return failure(ProcessContract);
   if (Options.StackSize % Layout->Memory.PageSize ||
       Options.Arguments.size() >
           Options.StackSize / Layout->Calls.info().WordSize ||
@@ -58,23 +96,50 @@ llvm::Expected<ProcessResult> runProcess(const std::filesystem::path &Path,
   uint64_t InitialBreak = MinimumAddress;
   // Setup uses a private, unpublished address space. Any failure destroys the
   // whole tentative process, so no running CPU can observe partial loading.
-  for (const auto &Region : Plan->Regions) {
-    const uint64_t End = Region.Address + Region.Bytes.size();
-    InitialBreak = std::max(InitialBreak, End);
-    if (Region.Address < MinimumAddress || End > Layout->Memory.UserLimit ||
-        (Region.Address < StackTop + Layout->Memory.PageSize &&
-         End > StackBase - Layout->Memory.PageSize))
-      return failure(AddressRange);
-    if (auto E =
-            (*Space)->map(Region.Address, Region.Bytes.size(), Read | Write))
+  auto MapRegions = [&](const ImageMappingPlan &Mapped) -> llvm::Error {
+    for (const auto &Region : Mapped.Regions) {
+      const uint64_t End = Region.Address + Region.Bytes.size();
+      if (Region.Address < MinimumAddress || End > Layout->Memory.UserLimit ||
+          (Region.Address < StackTop + Layout->Memory.PageSize &&
+           End > StackBase - Layout->Memory.PageSize))
+        return failure(AddressRange);
+      if (auto E =
+              (*Space)->map(Region.Address, Region.Bytes.size(), Read | Write))
+        return E;
+      if (auto E = (*Space)->write(Region.Address, Region.Bytes))
+        return E;
+      if (auto E = (*Space)->protect(Region.Address, Region.Bytes.size(),
+                                     Region.Permissions))
+        return E;
+    }
+    return llvm::Error::success();
+  };
+  // The program break follows the program, not its interpreter.
+  for (const auto &Region : Plan->Regions)
+    InitialBreak = std::max(InitialBreak, Region.Address + Region.Bytes.size());
+  if (auto E = MapRegions(*Plan))
+    return std::move(E);
+  uint64_t InterpreterBase = 0, EntryPC = Plan->Entry;
+  if (!Layout->Interpreter.empty()) {
+    auto Interpreter = interpreterImage(*Layout, Options);
+    if (!Interpreter)
+      return Interpreter.takeError();
+    uint64_t Alignment = Layout->Memory.PageSize;
+    for (const auto &Header : (*Interpreter)->ELFMetadata->ProgramHeaders)
+      if (Header.Type == llvm::ELF::PT_LOAD)
+        Alignment = std::max(Alignment, Header.Alignment);
+    InterpreterBase = (MmapBase + Alignment - 1) & ~(Alignment - 1);
+    auto Mapped = ImageMappingPlan::create(
+        **Interpreter, InterpreterBase, Layout->Memory.PageSize,
+        Options.MemoryLimit - Options.StackSize, true,
+        ImagePagePadding::FilePages, ImageByteSource::OriginalFile);
+    if (!Mapped)
+      return Mapped.takeError();
+    if (auto E = MapRegions(*Mapped))
       return std::move(E);
-    if (auto E = (*Space)->write(Region.Address, Region.Bytes))
-      return std::move(E);
-    if (auto E = (*Space)->protect(Region.Address, Region.Bytes.size(),
-                                   Region.Permissions))
-      return std::move(E);
+    EntryPC = Mapped->Entry;
   }
-  auto Entry = (*Space)->canAccess(Plan->Entry, 1, Execute | UserAccessible);
+  auto Entry = (*Space)->canAccess(EntryPC, 1, Execute | UserAccessible);
   if (!Entry)
     return Entry.takeError();
   if (!*Entry)
@@ -83,13 +148,10 @@ llvm::Expected<ProcessResult> runProcess(const std::filesystem::path &Path,
       Read | Write | UserAccessible | (Layout->ExecutableStack ? Execute : 0u);
   if (auto E = (*Space)->map(StackBase, Options.StackSize, StackPermissions))
     return std::move(E);
-  auto SP =
-      prepareStack(**Space, *Image, *Layout, Options, Path.filename().string());
+  auto SP = prepareStack(**Space, *Image, *Layout, Options,
+                         Path.filename().string(), InterpreterBase);
   if (!SP)
     return SP.takeError();
-  const auto Contract = Layout->Architecture == GuestArchitecture::X64
-                            ? ExecutionContract::CheckedUserX64
-                            : ExecutionContract::CheckedUserAArch64;
   auto Backend = createExecutionBackend(Options.Backend, Contract, *Space,
                                         Layout->Architecture);
   if (!Backend)
@@ -97,7 +159,7 @@ llvm::Expected<ProcessResult> runProcess(const std::filesystem::path &Path,
   const auto &ABI = serviceABI(Layout->Architecture);
   if (auto E = Backend->CPU->writeRegister(ABI.StackPointer, {*SP, 0}))
     return std::move(E);
-  if (auto E = Backend->CPU->writeRegister(ABI.PC, {Plan->Entry, 0}))
+  if (auto E = Backend->CPU->writeRegister(ABI.PC, {EntryPC, 0}))
     return std::move(E);
   auto Budget = ExecutionBudget::create(Options.Limits);
   if (!Budget)
@@ -109,10 +171,11 @@ llvm::Expected<ProcessResult> runProcess(const std::filesystem::path &Path,
   auto &CPU = (*Session)->cpu();
   ProcessResult Result{ProcessProfile::LinuxELF64, Layout->Architecture,
                        Backend->Kind, Backend->Reason};
-  LinuxServices Kernel(CPU, Layout->Memory, InitialBreak, Options, Result);
+  LinuxServices Kernel(CPU, Layout->Memory, InitialBreak, Options, Result,
+                       Image->InputFileSHA256);
   if (auto E = Kernel.initializeProc())
     return std::move(E);
-  Result.Entry = Result.PC = Plan->Entry;
+  Result.Entry = Result.PC = EntryPC;
   auto RuntimeFailure = [&](llvm::Error E) {
     Result.Stop = ProcessStopReason::RuntimeFailure;
     Result.Diagnostic = llvm::toString(std::move(E));

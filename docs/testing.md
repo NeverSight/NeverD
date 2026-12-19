@@ -1077,6 +1077,17 @@ are observed through integer registers, including raw x87-converted NaN bits;
 an unused floating temporary must not determine the source return type.
 The x64 test also executes F16C stores and reads when the host supports AVX
 and F16C; hosts without those features still check both source projections.
+`Win64CallContract.AMemberWithAnUndeclaredInputBindsItsResultPointer` gives a
+method declared to return a record one more recovered parameter than its
+declaration, a vector register read before its stack argument: in both
+routes the result pointer, the declared parameters and the stack argument
+keep their names, and the method returns `result`.
+`Win64CallContract.ADeclaredRecordResultIsNoFloatTheBodyLeaves` gives a method
+that leaves a float in XMM0 a declaration returning a record, an integer or a
+float, and checks both routes: the record and the integer make its result
+RAX, so the method returns the pointer it came with. A float declaration, a
+vector union such as `__m128`, no declaration and a convention the debug
+information does not name keep the float its body shows.
 
 `MedABIPass.IntrinsicStoresInvalidateStackSetupButPreserveRegisters` checks
 i386/x64 F16C and ARM64 writeback calls in COFF, ELF and Mach-O. Local and
@@ -3165,6 +3176,10 @@ definition where its identifier is another, and a C function to take no label.
 whose caller names its definitions itself, as the Objective-C source
 projection does (`CEmitterOptions::LinkDefinitionsByImageSymbol` off), to
 take no label, and a unit with the default to take one.
+`CSymbolNames.MsvcInstancesOfDifferentFloatResultsKeepTheirOwnNames`
+requires the float and double instances of one MSVC template a unit calls to
+take two names, each linking its own symbol, and two instances whose calls
+agree to keep one.
 `CSymbolNames.ASelectedDefinitionKeepsItsSymbolBesideItsCleanup` checks
 that a single-function HighC unit keeps the requested function's original
 link name when its native EH cleanup also has a definition in that unit.
@@ -8234,10 +8249,20 @@ one variable, and the comparison takes the width of the test rather than the
 variable's. A variable declared wider than its value is cast in equality and
 truth tests too. `PipelineOutcome.HighCRefusesOnlyTheFunctionKeepingAnUnbackedAddress`
 omits one function, not the unit, when an escaped image address has no storage
-extent. `CSourceAnchors.SignedZeroPairSpellsTheSameWhenMarked` requires a marked
-render to spell that comparison as the ordinary one does, or the map is refused.
-`PipelineOutcome.HighCBacksAnAddressOfDataPlacedAmongCode` declares data the image
-places in an executable section whole, up to the next function.
+extent. `PipelineOutcome.HighCDeclaresStorageTheImageHoldsNoBytesOf` backs the
+same address in an uninitialized section of that length, which C declares
+without an initializer, and in a section whose uninitialized tail the loader
+zero-filled, as the PE loader does: the initializer stops at the last
+nonzero byte, and only those bytes count against the bound. A nonzero byte
+past the bound still refuses the address.
+`CSourceAnchors.SignedZeroPairSpellsTheSameWhenMarked`
+requires a marked render to spell that comparison as the ordinary one does, or
+the map is refused. `PipelineOutcome.HighCBacksAnAddressOfDataPlacedAmongCode`
+declares data the image places in an executable section whole, up to the next
+function. `HighCPointerAddresses.AMemberOfNoSpelledTypePassesByACast` passes
+the address of a member whose debug type is an untagged record with no layout
+to a parameter that points to another record: the argument converts by a cast,
+and the C compiles with incompatible pointer types as errors.
 
 `NeverDHighSymSimplifyTests` provides the focused HighIR suite, including
 8–256-bit affine and quadratic synthesis, synthesis inside signed/unsigned
@@ -15064,6 +15089,9 @@ physical CALL writes, unchanged refusals for ambiguous stacks and stale
 instruction/detail evidence. `SourceCallReturnWrites.*` in
 `NeverDOwnInteriorCallTests` executes original next-PC values and partial output
 writes in both C routes, with and without pipeline optimization, at O0/O2.
+A probed allocation keeps its bound after the MSVC runtime's probe in its plain
+and MPX-hinted (`bnd`) forms, each probe byte flipped in turn to show it is
+checked, and across the x87 state hand-off around the probe's call.
 `NativeTimestampSource.*` checks ordinary RDTSCP counter-only source as well.
 The LLVMC timestamp contract tests retain dead reads and reject changed types,
 calling conventions and side-effect attributes.
@@ -16107,6 +16135,37 @@ Unicorn, KVM and WHP separately at supported privileges, with explicit unavailab
 backend skips. The public Python wrapper also participates in
 the ordinary Python SDK tests and declaration audit.
 
+`LinuxStartupTests.cpp` runs C library startup from compiled x64/AArch64
+fixtures on every configured transport: declared stdin pipes and their status,
+resource limits, random bytes, the robust list, rseq declared absent and a CPUID
+vendor that follows the measured branch model. Its file mapping case reads a
+catalogue file with `pread64`, maps it privately with a tail past the end of the
+file, replaces a page with `MAP_FIXED` and checks the errors for a pipe, an
+output stream, a bad descriptor, an unaligned offset, fixed addresses below the
+minimum and past the user range and an offset past the largest file offset; a
+touch past the end of the file must fault. Where the host has an x86-64 glibc, a
+lazily bound program built against it runs through the host's own `ld.so` and
+`libc.so.6`, supplied as catalogue files with their status; it reads stdin and
+sees `ptrace(PTRACE_TRACEME)` answer as for an untraced program.
+`LinuxMemory.Fixed*` checks the fixed-address error order and that a replacement
+counts the pages it replaces against the budget and keeps them when refused. The
+interpreter fixtures pair a freestanding `ET_DYN` interpreter with a program
+that names it, linked both position-independent and fixed: the interpreter
+checks that `AT_BASE` is its own base and that `AT_PHDR` and `AT_ENTRY` describe
+the program, reports its base and enters the program, which checks its auxiliary
+vector again; a missing interpreter, another architecture's, one with its own
+`PT_INTERP` and a fixed executable are refused. Raw `ptrace` modes check that
+`PTRACE_TRACEME` succeeds once, that another request stops, that a traced task's
+signal stops and that SIGKILL still terminates it. A raw `futex` mode checks the
+wake and wait errors a host kernel gives before a wait nothing can wake stops. A
+raw `uname` mode reads a declared identity completed with the system name and
+machine, and stops without one. A relative-name mode opens names from a declared
+working directory, through `.` and `..`, reads the status and links of plain
+names from it, and stops without one. A timer mode checks raw `clock_nanosleep`,
+`getitimer`, `setitimer` and x64 `alarm` against a declared monotonic clock;
+stop modes cover a timer that would expire, a CPU-time timer and an absolute
+sleep.
+
 Checked x64 also admits masked legacy `ADD`, `SUB`, `MUL`, `DIV`, `SQRT`, `MIN` and `MAX` in `SS`, `SD`, `PS` and `PD` forms. `X64SSEInstructions.def` owns operand widths, alignment and admission. `MaskedSSEArithmeticMatchesIndependentHostExecution` compares register and RAM forms against an independent host CPU oracle, including all four rounding modes, FTZ, signed zero, subnormal inputs and NaNs; `SSEMemoryObserverStopsBeforeResultAndStatusChanges` verifies cancellation before effects. This does not admit unmasked exceptions, x87 or AVX.
 
 `X64PackedIntegerTests.cpp` uses original encodings and 180 literal vectors in `X64PackedIntegerCases.def`, checked independently against native x64 compiler intrinsics. Register and aliased page-end RAM cases preserve other XMM registers, integer sentinels, FLAGS, MXCSR and source bytes. Observer stops/failures and recoverable read faults preserve state; repair permits a single retry. Misalignment raises `#GP(0)`; MMX, LOCK and MMIO reject before callbacks. Both WHP privileges are mandatory in native CI.
@@ -16608,7 +16667,9 @@ the index alone, a test of the value before the shift that makes the index,
 a test of a copy of the index made two blocks back, a guard tighter than the
 mask of the index and a guard of the low byte of a count of bits, a table
 whose address a register keeps around a loop after another loop counts in
-that register, a jump and a read through a slot bound to a function of the
+that register, a table whose base a loop of two entries loses to a call
+while a copy keeps it, one a guard bounds on the edge that closes the loop its
+cases go back to, a jump and a read through a slot bound to a function of the
 image by its name, a jump to a callback kept across a loop, arithmetic on
 the address of a frame slot, a choice whose way taken or way run into only
 passes a block that writes nothing, written with no empty arm and no block
@@ -21532,6 +21593,18 @@ The genuine WDK inventory also builds `driver_device_queries.c`, `driver_file_ob
 
 `X64StatusFlagsTests.cpp` checks `CLC/STC/CMC`, `LAHF/SAHF`, all 256 AH inputs and admitted flag combinations, every REX prefix, complete CPU state, unchanged memory, observer stops/errors, saved contexts and native ADC/store continuation. Invalid LOCK forms reject without effects. An independent host-instruction oracle checks 24 prefix sequences after verifying CPUID support. Original WDK resource drivers exercise all five instructions. These cases add 22 mandatory native outcomes; unavailable host/ISA cells remain explicit skips. The portable Unicorn profile runs the same seven cases; direct dependency tests cover 16/32/64-bit AH and LOCK behavior, explicit REX registers and long-mode feature rejection.
 
+`X64UserProcessorTests.cpp` checks the processor `checked-user-x64-v1` presents on KVM, WHP and checked Unicorn against an independent reading of `X64UserProcessor.def`: ten CPUID leaves with seeded upper EAX bits and ECX, complete register state without memory access, REX-prefixed CPUID, RDTSC after a known number of retired steps, REP elements and a taken service instruction included, and RDSSPD/RDSSPQ as NOPs. REP, operand-size and segment prefixes on CPUID reject before effects, and the supervisor profile and native `driver-strict` still reject CPUID. Every reported feature beyond the x86-64 baseline must name instructions the published `checked-user-x64-v1` inventory admits, and the baseline's x87 and MMX instructions must still stop. Unavailable native transports skip explicitly.
+
+`X64UserStateTests.cpp` checks FXSAVE and FXRSTOR under `checked-user-x64-v1` on
+KVM, WHP and checked Unicorn. A save writes the 32-bit pointer layout of a state
+no x87 instruction has touched, with zero opcode and pointers, and leaves bytes
+416-511 as they were; a restore loads an image that a later save reproduces. A
+misaligned area raises #GP and an area crossing into an unmapped page faults,
+both before any effect. A restore refuses a nonzero opcode, instruction pointer
+or data selector and an unmasked SIMD exception the transport cannot deliver
+precisely, and raises #GP for a reserved MXCSR bit. REP and operand-size
+prefixes, FXSAVE64 and the supervisor contract stay refused.
+
 `X64DoubleShiftTests.cpp` covers every admitted imm8/CL count, aliased and extended registers, defined flags, exact cross-page RAM observations, cancellation, permission/unmapped/device faults, rejected LOCK/undefined counts, contexts and native ADC continuation. An independent host oracle checks 5,184 original executions. Twelve original WDK probes cover register and RAM forms. The native gate adds 145 mandatory outcomes.
 
 `X64ScalarShiftTests.cpp` checks all byte counts, both carry inputs, zero/all-one and signed operands, implicit-one forms, AH/SPL and count-register aliases, full CPU state, exact RAM spans, observer rollback, faults and context continuation. An independent native oracle checks 65,536 executions. The WDK resource driver adds 72 original probes. The KVM/WHP gate requires 769 outcomes for this family. Only a zero masked count guarantees that all flags are preserved. A nonzero full `RCL/RCR` carry-ring rotation preserves the operand and CF but leaves OF undefined; the oracle excludes only that undefined bit.
@@ -24718,6 +24791,10 @@ unaligned scan took for a frame setup. `AnInt3ByteInsideAnInstructionIsNoPadding
 runs the loader's padding scan over a loop whose `jne` displacement is 0xcc:
 the entry falls into the start guessed after it, which it owns, while the start
 guessed after real padding past the entry's return stays an entry.
+`FunctionAdmission.AnEntrysStraightLineCodeOwnsAGuessInItsOperand` gives a
+named x64 leaf a first instruction with 0xcc in its displacement and a
+computed jump after it: the guess after that byte is dropped, though no walk
+of the leaf's code can rule on it.
 `CallbacksPushedPastTheReturnAreFunctions` pushes a constructor and a
 destructor that sit right after the pushing function's return, with no call,
 prologue or padding to mark them, and recovers both as functions; a catch

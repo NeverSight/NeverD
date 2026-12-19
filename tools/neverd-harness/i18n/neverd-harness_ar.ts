@@ -80,7 +80,30 @@
     </message>
 </context>
 <context>
+    <name>ReplyPicker</name>
+    <message>
+        <source>Copy reply · %1 back</source>
+        <translation>نسخ الرد رقم %1 من النهاية</translation>
+    </message>
+    <message>
+        <source>Full reply</source>
+        <translation>الرد الكامل</translation>
+    </message>
+    <message>
+        <source>Quote</source>
+        <translation>اقتباس</translation>
+    </message>
+    <message>
+        <source>Code</source>
+        <translation>شفرة</translation>
+    </message>
+</context>
+<context>
     <name>PromptHistory</name>
+    <message>
+        <source>Jump to question</source>
+        <translation>الانتقال إلى سؤال</translation>
+    </message>
     <message>
         <source>Search prompts in this chat</source>
         <translation>البحث في أسئلتي في هذه المحادثة</translation>
@@ -152,6 +175,18 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Copy reply or block · [N]</source>
+        <translation>نسخ رد أو مقطع · [N]</translation>
+    </message>
+    <message>
+        <source>No matching completed reply in this chat.</source>
+        <translation>لا يوجد رد مكتمل مطابق في هذه المحادثة.</translation>
+    </message>
+    <message>
+        <source>Copy latest reply</source>
+        <translation>نسخ أحدث رد</translation>
+    </message>
+    <message>
         <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
         <translation>سنطلب تأكيدك بعد هذا الرد. استخدم ‎/compact مجددًا للإلغاء. يُلغى الطلب عند تبديل المحادثة أو إغلاق التطبيق.</translation>
     </message>
@@ -209,6 +244,10 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Back to reading</source>
+        <translation>العودة إلى القراءة</translation>
+    </message>
     <message>
         <source>New reply</source>
         <translation>رد جديد</translation>
@@ -290,6 +329,10 @@
         <translation>رد جزئي التُقط عند إنشاء الدردشة الجانبية</translation>
     </message>
     <message>
+        <source>Save pending. Reopen the project to recover this reply without resending.</source>
+        <translation>الحفظ معلّق. أعد فتح المشروع لاستعادة هذا الرد دون إعادة الإرسال.</translation>
+    </message>
+    <message>
         <source>Will be added to the task when the current call finishes</source>
         <translation>ستُضاف إلى المهمة عند انتهاء الاستدعاء الحالي</translation>
     </message>
@@ -309,9 +352,37 @@
         <source>Jump to latest</source>
         <translation>الانتقال إلى أحدث رسالة</translation>
     </message>
+    <message>
+        <source>Branch from this message</source>
+        <translation>إنشاء فرع من هذه الرسالة</translation>
+    </message>
+    <message>
+        <source>Branch before last compaction</source>
+        <translation>إنشاء فرع من قبل آخر ضغط</translation>
+    </message>
+    <message>
+        <source>Original messages: %1 · Summarized: %2 · Omitted: %3 (%4 later)</source>
+        <translation>أصلية: %1 · ملخّصة: %2 · مستبعدة: %3 (منها %4 لاحقة)</translation>
+    </message>
+    <message>
+        <source>Only public text through this message is copied. No model request is sent and no actions are undone.</source>
+        <translation>يُنسخ النص الظاهر فقط حتى هذه الرسالة. لن يُرسل طلب إلى النموذج ولن يتم التراجع عن أي إجراء.</translation>
+    </message>
+    <message>
+        <source>Create branch</source>
+        <translation>إنشاء فرع</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
+    <message>
+        <source>Go to source · Right-click to preview</source>
+        <translation>الانتقال إلى المصدر · انقر بزر الماوس الأيمن للمعاينة</translation>
+    </message>
+    <message>
+        <source>The original passage has changed or is unavailable. Showing the saved quote.</source>
+        <translation>تغيّر النص الأصلي أو لم يعد متاحًا. هذا هو الاقتباس المحفوظ.</translation>
+    </message>
     <message>
         <source>View the reference to be sent</source>
         <translation>عرض المرجع المراد إرساله</translation>
@@ -323,6 +394,66 @@
 </context>
 <context>
     <name>ContextMeter</name>
+    <message>
+        <source>Next message context</source>
+        <translation>سياق الرسالة التالية</translation>
+    </message>
+    <message>
+        <source>No summary</source>
+        <translation>لا يوجد ملخص</translation>
+    </message>
+    <message>
+        <source>Summary through message %1</source>
+        <translation>ملخص حتى الرسالة %1</translation>
+    </message>
+    <message>
+        <source>Summary range unknown</source>
+        <translation>نطاق الملخص غير معروف</translation>
+    </message>
+    <message>
+        <source>Active edit</source>
+        <translation>تعديل مطبّق</translation>
+    </message>
+    <message>
+        <source>Earlier request</source>
+        <translation>طلب سابق</translation>
+    </message>
+    <message>
+        <source>Transcript only</source>
+        <translation>في السجل فقط</translation>
+    </message>
+    <message>
+        <source>Stream interrupted</source>
+        <translation>انقطع تدفق الرد</translation>
+    </message>
+    <message>
+        <source>Timed out</source>
+        <translation>انتهت المهلة</translation>
+    </message>
+    <message>
+        <source>No visible answer</source>
+        <translation>لا توجد إجابة ظاهرة</translation>
+    </message>
+    <message>
+        <source>Context limit</source>
+        <translation>حد السياق</translation>
+    </message>
+    <message>
+        <source>Output limit</source>
+        <translation>حد الإخراج</translation>
+    </message>
+    <message>
+        <source>Last stop: %1</source>
+        <translation>آخر توقف: %1</translation>
+    </message>
+    <message>
+        <source>Send a message to continue.</source>
+        <translation>أرسل رسالة للمتابعة.</translation>
+    </message>
+    <message>
+        <source>Preview branch</source>
+        <translation>معاينة الفرع</translation>
+    </message>
     <message>
         <source>%1M</source>
         <translation>%1 مليون</translation>
@@ -394,6 +525,30 @@
     <message>
         <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
         <translation>إصابات ذاكرة التخزين المؤقت / إخفاقاتها: %1 / %2 → %3 / %4</translation>
+    </message>
+    <message>
+        <source>Session usage unavailable</source>
+        <translation>استهلاك الجلسة غير متاح</translation>
+    </message>
+    <message>
+        <source>Session requests: %1 · For titles: %2</source>
+        <translation>طلبات الجلسة: %1 · منها للعناوين: %2</translation>
+    </message>
+    <message>
+        <source>Background usage unavailable</source>
+        <translation>استهلاك الخلفية غير متاح</translation>
+    </message>
+    <message>
+        <source>Session summaries · Used: %1 · Unused: %2 · Cancelled: %3 · Failed: %4 · Pending: %5</source>
+        <translation>ملخصات الجلسة · مستخدمة: %1 · غير مستخدمة: %2 · ملغاة: %3 · فاشلة: %4 · قيد الانتظار: %5</translation>
+    </message>
+    <message>
+        <source>Reported: %1 in / %2 out</source>
+        <translation>المبلّغ عنه: %1 إدخال / %2 إخراج</translation>
+    </message>
+    <message>
+        <source>Unknown usage: %1</source>
+        <translation>استهلاك غير معروف: %1</translation>
     </message>
 </context>
 <context>
@@ -728,6 +883,10 @@ Analysis revision %3 · %4</source>
         <translation>لا توجد استدعاءات أدوات في هذه الجولة بعد.</translation>
     </message>
     <message>
+        <source>Summarizing earlier messages before requesting an answer.</source>
+        <translation>جارٍ تلخيص الرسائل السابقة قبل طلب الإجابة.</translation>
+    </message>
+    <message>
         <source>Compacting context…</source>
         <translation>جارٍ ضغط السياق…</translation>
     </message>
@@ -755,12 +914,24 @@ Analysis revision %3 · %4</source>
 <context>
     <name>GoalEditor</name>
     <message>
+        <source>Completion is checked in a separate request. The goal pauses after %1 rounds without new evidence.</source>
+        <translation>يُتحقّق من اكتمال الهدف بطلب منفصل. يتوقف العمل مؤقتًا بعد %1 جولات بلا أدلة جديدة.</translation>
+    </message>
+    <message>
+        <source>Completion review · %1/%2</source>
+        <translation>مراجعة الاكتمال · %1/%2</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>بدء هدف جديد</translation>
+    </message>
+    <message>
         <source>Persistent goal</source>
         <translation>الهدف المستمر</translation>
     </message>
     <message>
-        <source>NeverD Harness keeps working on one goal until the goal is completed, paused or reaches a limit.</source>
-        <translation>يواصل NeverD Harness العمل على هدف واحد حتى يكتمل أو يُوقَف مؤقتًا أو يبلغ حدًّا.</translation>
+        <source>Usage so far: %1 tokens · Rounds: %2</source>
+        <translation>الاستهلاك حتى الآن: %1 رمز · الجولات: %2</translation>
     </message>
     <message>
         <source>Describe the expected outcome and when it is complete…</source>
@@ -773,6 +944,18 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Maximum rounds</source>
         <translation>الحد الأقصى للجولات</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>بلا حد</translation>
+    </message>
+    <message>
+        <source>Remove token limit</source>
+        <translation>إزالة حد الرموز</translation>
+    </message>
+    <message>
+        <source>Leave the budget blank for unlimited tokens. One round can make several requests. Provider limits and charges still apply.</source>
+        <translation>اترك الميزانية فارغة لعدم تقييد إجمالي الرموز. قد تشمل الجولة عدة طلبات. تظل حدود مزوّد الخدمة ورسومه سارية.</translation>
     </message>
     <message>
         <source>The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server&apos;s metering is authoritative. Resuming a goal keeps the budget already used.</source>
@@ -809,6 +992,18 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>GoalStrip</name>
+    <message>
+        <source>The budget includes estimates. Check actual usage with the provider.</source>
+        <translation>تشمل الميزانية قيمًا تقديرية. تحقق من الاستخدام الفعلي لدى المزوّد.</translation>
+    </message>
+    <message>
+        <source>Reviewing completion</source>
+        <translation>جارٍ التحقق من الاكتمال</translation>
+    </message>
+    <message>
+        <source>No new evidence · %1/%2</source>
+        <translation>لا أدلة جديدة · %1/%2</translation>
+    </message>
     <message>
         <source>In progress</source>
         <translation>قيد التنفيذ</translation>
@@ -861,6 +1056,10 @@ Analysis revision %3 · %4</source>
         <source>%1  ·  Round %2 of %3  ·  %4%5 / %6 tokens</source>
         <translation>%1  ·  الجولة %2 من %3  ·  %4%5 / %6 رمز مميز</translation>
     </message>
+    <message>
+        <source>%1  ·  Round %2 of %3  ·  %4%5 tokens</source>
+        <translation>%1  ·  الجولة %2 من %3  ·  %4%5 رمز مميز</translation>
+    </message>
 </context>
 <context>
     <name>InputQueue</name>
@@ -880,9 +1079,45 @@ Analysis revision %3 · %4</source>
         <source>Remove from queue</source>
         <translation>إزالة من قائمة الانتظار</translation>
     </message>
+    <message>
+        <source>Edit queued message</source>
+        <translation>تعديل الرسالة في قائمة الانتظار</translation>
+    </message>
+    <message>
+        <source>Pause queue and edit</source>
+        <translation>إيقاف قائمة الانتظار مؤقتًا والتعديل</translation>
+    </message>
+    <message>
+        <source>Move up</source>
+        <translation>نقل لأعلى</translation>
+    </message>
+    <message>
+        <source>Move down</source>
+        <translation>نقل لأسفل</translation>
+    </message>
+    <message>
+        <source>Queue paused. Resume when ready.</source>
+        <translation>قائمة الانتظار متوقفة مؤقتًا. استأنفها عندما تكون جاهزًا.</translation>
+    </message>
+    <message>
+        <source>Pause queue</source>
+        <translation>إيقاف قائمة الانتظار مؤقتًا</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Switch conversation · %1</source>
+        <translation>تبديل المحادثة · %1</translation>
+    </message>
+    <message>
+        <source>Search projects and conversations</source>
+        <translation>البحث في المشاريع والمحادثات</translation>
+    </message>
+    <message>
+        <source>No matching conversations</source>
+        <translation>لا توجد محادثات مطابقة</translation>
+    </message>
     <message>
         <source>Reading size · %1 px</source>
         <translation>حجم خط القراءة · %1 بكسل</translation>
@@ -894,6 +1129,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Side chat</source>
         <translation>الدردشة الجانبية</translation>
+    </message>
+    <message>
+        <source>Hide projects · %1</source>
+        <translation>إخفاء المشاريع · %1</translation>
+    </message>
+    <message>
+        <source>Show projects · %1</source>
+        <translation>إظهار المشاريع · %1</translation>
     </message>
     <message>
         <source>Show or hide the sidebar · %1</source>
@@ -1781,8 +2024,23 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>ميزانية الهدف · %1 / %2 رمز، بما في ذلك المدخلات المخزنة مؤقتًا</translation>
     </message>
     <message>
+        <source>Goal usage · %1 tokens, including cached input</source>
+        <translation>استهلاك الهدف · %1 رمز، بما في ذلك المدخلات المخزنة مؤقتًا</translation>
+    </message>
+    <message>
         <source>Question usage · %1 tokens, including cached input</source>
         <translation>استهلاك السؤال · %1 رمز، بما في ذلك المدخلات المخزنة مؤقتًا</translation>
+    </message>
+</context>
+<context>
+    <name>SelectionActions</name>
+    <message>
+        <source>Quote</source>
+        <translation>اقتباس</translation>
+    </message>
+    <message>
+        <source>Ask in side chat</source>
+        <translation>اسأل في محادثة جانبية</translation>
     </message>
 </context>
 <context>
@@ -1800,20 +2058,12 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>دردشة جانبية جديدة من المحادثة الرئيسية</translation>
     </message>
     <message>
-        <source>Inherited from the main conversation · Messages: %1</source>
-        <translation>موروثة من المحادثة الرئيسية · الرسائل: %1</translation>
-    </message>
-    <message>
         <source>No main conversation history · Starts independently here</source>
         <translation>لا يوجد سجل للمحادثة الرئيسية · تبدأ هنا بشكل مستقل</translation>
     </message>
     <message>
         <source>Inherited on %1. Both conversations continue separately, and side answers can be quoted back into the main conversation.</source>
         <translation>وُرثت في %1. تستمر المحادثتان بشكل منفصل، ويمكن اقتباس الإجابات الجانبية في المحادثة الرئيسية.</translation>
-    </message>
-    <message>
-        <source>Explore a side question here, with the main conversation&apos;s context.</source>
-        <translation>استكشف سؤالًا جانبيًا هنا، مع سياق المحادثة الرئيسية.</translation>
     </message>
     <message>
         <source>Ask here · / for commands</source>
@@ -1858,6 +2108,14 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Queue for the next round</source>
         <translation>إدراج في قائمة الانتظار للجولة التالية</translation>
+    </message>
+    <message>
+        <source>Inherited messages: %1</source>
+        <translation>الرسائل الموروثة: %1</translation>
+    </message>
+    <message>
+        <source>Ask a question here using the inherited context.</source>
+        <translation>اطرح سؤالك هنا باستخدام السياق الموروث.</translation>
     </message>
 </context>
 <context>
@@ -2053,6 +2311,62 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Finish active requests and clear queued messages before changing tool access.</source>
+        <translation>أنهِ الطلبات النشطة وأفرغ قائمة الانتظار قبل تغيير صلاحيات الأدوات.</translation>
+    </message>
+    <message>
+        <source>Goals require tools. Choose Read only or Full access first.</source>
+        <translation>تتطلب الأهداف أدوات. اختر وضع القراءة فقط أو الوصول الكامل.</translation>
+    </message>
+    <message>
+        <source>Unable to start a goal round. Check the model settings.</source>
+        <translation>تعذر بدء جولة للهدف. تحقق من إعدادات النموذج.</translation>
+    </message>
+    <message>
+        <source>The model did not report progress. Check the result before resuming.</source>
+        <translation>لم يبلّغ النموذج عن التقدم. تحقق من النتيجة قبل الاستئناف.</translation>
+    </message>
+    <message>
+        <source>The final submission still has unresolved work. The goal was not completed.</source>
+        <translation>ما زالت هناك مسائل عالقة في التسليم النهائي. لم يتحقق الهدف.</translation>
+    </message>
+    <message>
+        <source>A review citation does not match the recorded evidence.</source>
+        <translation>أحد اقتباسات المراجعة لا يطابق الأدلة المسجلة.</translation>
+    </message>
+    <message>
+        <source>The review did not cover every goal requirement.</source>
+        <translation>لم تشمل المراجعة جميع متطلبات الهدف.</translation>
+    </message>
+    <message>
+        <source>The review did not return a valid verdict.</source>
+        <translation>لم تُرجع المراجعة قرارًا صالحًا.</translation>
+    </message>
+    <message>
+        <source>The review reached its output limit before returning a verdict.</source>
+        <translation>بلغت المراجعة حد الإخراج قبل إصدار القرار.</translation>
+    </message>
+    <message>
+        <source>The completion review request failed.</source>
+        <translation>تعذر إجراء طلب مراجعة الاكتمال.</translation>
+    </message>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>بلغت الحد الأقصى للمراجعات. ابدأ هدفًا جديدًا للمتابعة.</translation>
+    </message>
+    <message>
+        <source>The same gap was reported twice without new evidence.</source>
+        <translation>أُبلغ عن النقص نفسه مرتين دون أدلة جديدة.</translation>
+    </message>
+    <message>
+        <source>Completion could not be verified. Check the evidence before resuming.</source>
+        <translation>تعذر التحقق من اكتمال الهدف. راجع الأدلة قبل الاستئناف.</translation>
+    </message>
+    <message>
+        <source>No new evidence for %1 rounds. Check the remaining work before resuming.</source>
+        <translation>لم تظهر أدلة جديدة خلال %1 جولات. راجع العمل المتبقي قبل الاستئناف.</translation>
+    </message>
+    <message>
         <source>Selected text</source>
         <translation>النص المحدد</translation>
     </message>
@@ -2209,10 +2523,6 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Cannot find the NeverD worker or the configured external MCP server.</source>
         <translation>تعذر العثور على عملية NeverD أو خادم MCP الخارجي المحدد.</translation>
-    </message>
-    <message>
-        <source>Enter a goal and set a positive token budget and round limit.</source>
-        <translation>أدخل هدفًا وعيّن قيمتين موجبتين لميزانية الرموز المميزة وحد الجولات.</translation>
     </message>
     <message>
         <source>The goal, token budget or round limit is invalid.</source>
@@ -2390,9 +2700,17 @@ Notes, scripts and reports appear here.</source>
         <source>File relocated. The object&apos;s memory, conversations and NeverD project files are kept.</source>
         <translation>أُعيد تحديد موقع الملف. يُحتفَظ بذاكرة الكائن ومحادثاته وملفات مشروع NeverD الخاصة به.</translation>
     </message>
+    <message>
+        <source>The conversation changed. Preview the branch again.</source>
+        <translation>تغيّرت المحادثة. عاين الفرع مجددًا.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>The model tried to report progress twice in one round. The first report was kept.</source>
+        <translation>حاول النموذج الإبلاغ عن التقدم مرتين في جولة واحدة. تم الاحتفاظ بالتقرير الأول.</translation>
+    </message>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>المحادثة قصيرة جدًا ولا تحتاج إلى ضغط. لم يُرسل أي طلب إلى النموذج.</translation>
@@ -2488,6 +2806,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid saved Harness turn.</source>
         <translation>دور الوكيل المحفوظ غير صالح.</translation>
+    </message>
+    <message>
+        <source>No visible answer. You can resend your question.</source>
+        <translation>لا توجد إجابة ظاهرة. يمكنك إعادة إرسال سؤالك.</translation>
+    </message>
+    <message>
+        <source>No answer requested. Wait another %1 s before retrying.</source>
+        <translation>لم تُطلب إجابة. انتظر %1 ث إضافية قبل إعادة المحاولة.</translation>
     </message>
     <message>
         <source>The model returned an empty answer.</source>
@@ -3010,6 +3336,555 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>BackupOverview</name>
+    <message>
+        <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>تمت الاستعادة: %1 · بلا تغيير: %2 · تم التخطي: %3 · فشل: %4</translation>
+    </message>
+    <message>
+        <source>Restart the restored clients.</source>
+        <translation>أعد تشغيل العملاء الذين استُعيدت إعداداتهم.</translation>
+    </message>
+    <message>
+        <source>Restored</source>
+        <translation>تمت الاستعادة</translation>
+    </message>
+    <message>
+        <source>Restore failed. Check permissions and backups.</source>
+        <translation>تعذرت الاستعادة. تحقق من الأذونات والنسخ الاحتياطية.</translation>
+    </message>
+    <message>
+        <source>Skipped: conflict or changed file.</source>
+        <translation>تم التخطي بسبب تعارض أو تغيير في الملف.</translation>
+    </message>
+    <message>
+        <source>Ready: %1 · Unchanged: %2 · Skipped: %3</source>
+        <translation>جاهز: %1 · بلا تغيير: %2 · تم التخطي: %3</translation>
+    </message>
+    <message>
+        <source>The selected clients already use this limit.</source>
+        <translation>تستخدم البرامج المحددة هذا الحد بالفعل.</translation>
+    </message>
+    <message>
+        <source>Clients updated: %1.</source>
+        <translation>عدد العملاء الذين تم تحديثهم: %1.</translation>
+    </message>
+    <message>
+        <source>Stopped after %1 updates. Check the remaining backup files.</source>
+        <translation>توقّف بعد %1 من التحديثات. تحقّق من ملفات النسخ الاحتياطية المتبقية.</translation>
+    </message>
+    <message>
+        <source>Backups to delete: %1 · Estimated space freed: %2</source>
+        <translation>النسخ التي ستُحذف: %1 · المساحة المتوقع تحريرها: %2</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Selected: %3</source>
+        <translation>النسخ: %1 · %2 · المحدد: %3</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>تحديد الكل</translation>
+    </message>
+    <message>
+        <source>Set limit…</source>
+        <translation>ضبط الحد…</translation>
+    </message>
+    <message>
+        <source>Unavailable · excluded from totals</source>
+        <translation>غير متاح · غير مشمول في الإجمالي</translation>
+    </message>
+    <message>
+        <source>No changes</source>
+        <translation>لا تغييرات</translation>
+    </message>
+    <message>
+        <source>Keep: %1 · Delete: %2 · Limit: %3 → %4</source>
+        <translation>الاحتفاظ: %1 · الحذف: %2 · الحد: %3 ← %4</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Limit: %3</source>
+        <translation>النسخ: %1 · %2 · الحد: %3</translation>
+    </message>
+    <message>
+        <source>Latest: %1</source>
+        <translation>آخر نسخة: %1</translation>
+    </message>
+</context>
+<context>
+    <name>ToolAccessButton</name>
+    <message>
+        <source>Full access</source>
+        <translation>وصول كامل</translation>
+    </message>
+    <message>
+        <source>Use granted tools. Existing approvals still apply.</source>
+        <translation>استخدام الأدوات المصرح بها مع الإبقاء على متطلبات الموافقة.</translation>
+    </message>
+    <message>
+        <source>Read only</source>
+        <translation>للقراءة فقط</translation>
+    </message>
+    <message>
+        <source>Use built-in project reads only. No edits or external tools.</source>
+        <translation>قراءة المشروع بالأدوات المضمنة فقط، دون تعديل أو أدوات خارجية.</translation>
+    </message>
+    <message>
+        <source>Chat only</source>
+        <translation>محادثة فقط</translation>
+    </message>
+    <message>
+        <source>Use the conversation and attached context without tools.</source>
+        <translation>استخدام المحادثة والسياق المرفق دون أدوات.</translation>
+    </message>
+    <message>
+        <source>Tool access · All chats</source>
+        <translation>صلاحيات الأدوات · كل المحادثات</translation>
+    </message>
+</context>
+<context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Preview restore…</source>
+        <translation>معاينة الاستعادة…</translation>
+    </message>
+    <message>
+        <source>Backup overview</source>
+        <translation>نظرة عامة على النسخ</translation>
+    </message>
+    <message>
+        <source>Review backup changes</source>
+        <translation>مراجعة تغييرات النسخ الاحتياطية</translation>
+    </message>
+    <message>
+        <source>Apply changes</source>
+        <translation>تطبيق التغييرات</translation>
+    </message>
+    <message>
+        <source>History updated, but some backup files could not be deleted.</source>
+        <translation>تم تحديث السجل، لكن تعذّر حذف بعض ملفات النسخ الاحتياطية.</translation>
+    </message>
+    <message>
+        <source>Could not update backup history. Review the refreshed list and check the backup files.</source>
+        <translation>تعذّر تحديث سجل النسخ الاحتياطية. راجع القائمة المحدّثة وتحقّق من ملفات النسخ الاحتياطية.</translation>
+    </message>
+    <message>
+        <source>Backups to keep (1–%1)</source>
+        <translation>عدد النسخ للاحتفاظ بها (1–%1)</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>حفظ</translation>
+    </message>
+    <message>
+        <source>Delete version…</source>
+        <translation>حذف الإصدار…</translation>
+    </message>
+    <message>
+        <source>Clear old backups…</source>
+        <translation>مسح النسخ القديمة…</translation>
+    </message>
+    <message>
+        <source>Permanently delete the selected backup?</source>
+        <translation>هل تريد حذف النسخة الاحتياطية المحددة نهائيًا؟</translation>
+    </message>
+    <message>
+        <source>Keep only the newest backup? Backups to delete: %1.</source>
+        <translation>هل تريد الاحتفاظ بأحدث نسخة فقط؟ عدد النسخ التي ستُحذف: %1.</translation>
+    </message>
+    <message>
+        <source>Set the limit to %1? Older backups to delete: %2.</source>
+        <translation>هل تريد ضبط الحد على %1؟ عدد النسخ القديمة التي ستُحذف: %2.</translation>
+    </message>
+    <message>
+        <source>This cannot be undone. Client settings will not change.</source>
+        <translation>لا يمكن التراجع عن هذا الإجراء. لن تتغير إعدادات العميل.</translation>
+    </message>
+    <message>
+        <source>No backups yet.</source>
+        <translation>لا توجد نسخ احتياطية بعد.</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>حذف</translation>
+    </message>
+    <message>
+        <source>Backup history</source>
+        <translation>سجل النسخ الاحتياطية</translation>
+    </message>
+    <message>
+        <source>%1: selected gateway setting restored. Restart the client.</source>
+        <translation>%1: تمت استعادة إعدادات البوابة للإصدار المحدد. أعد تشغيل العميل.</translation>
+    </message>
+    <message>
+        <source>%1: settings changed, but the oldest backup could not be deleted. Restart the client.</source>
+        <translation>%1: تغيّرت الإعدادات ولكن تعذّر حذف أقدم نسخة احتياطية. أعد تشغيل العميل.</translation>
+    </message>
+    <message>
+        <source>Each change backs up the file locally. Restore only changes the gateway.</source>
+        <translation>يُنسخ الملف احتياطيًا على الجهاز قبل كل تغيير. الاستعادة تغيّر البوابة فقط.</translation>
+    </message>
+    <message>
+        <source>Before restore</source>
+        <translation>قبل الاستعادة</translation>
+    </message>
+    <message>
+        <source>Before connecting</source>
+        <translation>قبل الاتصال</translation>
+    </message>
+    <message>
+        <source>Before disconnecting</source>
+        <translation>قبل قطع الاتصال</translation>
+    </message>
+    <message>
+        <source>The gateway already matches this version. Nothing to restore.</source>
+        <translation>تطابق البوابة هذا الإصدار بالفعل. لا حاجة إلى الاستعادة.</translation>
+    </message>
+    <message>
+        <source>Cannot safely restore this version. Check the backup and the current gateway settings.</source>
+        <translation>لا يمكن استعادة هذا الإصدار بأمان. تحقّق من النسخة الاحتياطية وإعدادات البوابة الحالية.</translation>
+    </message>
+    <message>
+        <source>Remove the unchanged file created by Tool Center.</source>
+        <translation>سيُحذف الملف الذي أنشأه مركز الأدوات ولم يطرأ عليه أي تعديل.</translation>
+    </message>
+    <message>
+        <source>Recreate the file with only the gateway.</source>
+        <translation>سيُعاد إنشاء الملف ليتضمن البوابة فقط.</translation>
+    </message>
+    <message>
+        <source>Add the gateway. Keep all other settings.</source>
+        <translation>ستُضاف البوابة مع الاحتفاظ بجميع الإعدادات الأخرى.</translation>
+    </message>
+    <message>
+        <source>Remove the gateway. Keep all other settings.</source>
+        <translation>ستُزال البوابة مع الاحتفاظ بجميع الإعدادات الأخرى.</translation>
+    </message>
+    <message>
+        <source>Gateway changes</source>
+        <translation>تغييرات البوابة</translation>
+    </message>
+    <message>
+        <source>Restore</source>
+        <translation>استعادة</translation>
+    </message>
+    <message>
+        <source>%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.</source>
+        <translation>%1: تغيّرت النسخة الاحتياطية أو البوابة. لم تتم الاستعادة. حدّث القائمة وراجع الإعدادات.</translation>
+    </message>
+    <message>
+        <source>%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.</source>
+        <translation>%1: تعذر إنشاء نسخة احتياطية. تحقّق من client-backups في مجلد بيانات Harness. لم تتغيّر إعدادات العميل.</translation>
+    </message>
+    <message>
+        <source>Add MCP server</source>
+        <translation>إضافة خادم MCP</translation>
+    </message>
+    <message>
+        <source>Add process plugin</source>
+        <translation>إضافة ملحق عملية</translation>
+    </message>
+    <message>
+        <source>Connect external clients</source>
+        <translation>توصيل عملاء خارجيين</translation>
+    </message>
+    <message>
+        <source>Tool Center</source>
+        <translation>مركز الأدوات</translation>
+    </message>
+    <message>
+        <source>Only grant access to programs you trust. Start a new Harness run or reconnect external clients to pick up changes.</source>
+        <translation>لا تمنح حق الوصول إلا للبرامج التي تثق بها. لتطبيق التغييرات، ابدأ مهمة جديدة في Harness أو أعد توصيل العملاء الخارجيين.</translation>
+    </message>
+    <message>
+        <source>Add MCP server…</source>
+        <translation>إضافة خادم MCP…</translation>
+    </message>
+    <message>
+        <source>Add process plugin…</source>
+        <translation>إضافة ملحق عملية…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>تحديث</translation>
+    </message>
+    <message>
+        <source>No tool sources yet. Add a server or plugin, then choose who can use it.</source>
+        <translation>لا توجد مصادر أدوات بعد. أضف خادمًا أو ملحقًا، ثم اختر من يمكنه استخدامه.</translation>
+    </message>
+    <message>
+        <source>MCP server</source>
+        <translation>خادم MCP</translation>
+    </message>
+    <message>
+        <source>Process plugin</source>
+        <translation>ملحق عملية</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>مفعّل</translation>
+    </message>
+    <message>
+        <source>NeverD Harness</source>
+        <translation>NeverD Harness</translation>
+    </message>
+    <message>
+        <source>External clients</source>
+        <translation>العملاء الخارجيون</translation>
+    </message>
+    <message>
+        <source>Remove…</source>
+        <translation>إزالة…</translation>
+    </message>
+    <message>
+        <source>Remove %1 from the list? Its files will be kept.</source>
+        <translation>هل تريد إزالة %1 من القائمة؟ سيُحتفظ بملفاته.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>إلغاء</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>إزالة</translation>
+    </message>
+    <message>
+        <source>Adding a source does not grant access. Choose who can use it in the list.</source>
+        <translation>لا تمنح إضافة المصدر حق الوصول تلقائيًا. اختر من القائمة من يمكنه استخدامه.</translation>
+    </message>
+    <message>
+        <source>Source ID</source>
+        <translation>معرّف المصدر</translation>
+    </message>
+    <message>
+        <source>e.g. local_docs</source>
+        <translation>مثال: local_docs</translation>
+    </message>
+    <message>
+        <source>Leave empty to use the plugin ID</source>
+        <translation>اتركه فارغًا لاستخدام معرّف الملحق</translation>
+    </message>
+    <message>
+        <source>Server executable</source>
+        <translation>الملف التنفيذي للخادم</translation>
+    </message>
+    <message>
+        <source>Plugin manifest (plugin.json)</source>
+        <translation>ملف بيان الملحق (plugin.json)</translation>
+    </message>
+    <message>
+        <source>Absolute local path</source>
+        <translation>مسار محلي مطلق</translation>
+    </message>
+    <message>
+        <source>Browse…</source>
+        <translation>استعراض…</translation>
+    </message>
+    <message>
+        <source>Tool catalog (tools.json)</source>
+        <translation>دليل الأدوات (tools.json)</translation>
+    </message>
+    <message>
+        <source>Arguments are saved locally. Enter one per field, without shell quotes or secrets.</source>
+        <translation>تُحفظ الوسيطات محليًا. أدخل وسيطة واحدة في كل حقل، من دون علامات اقتباس الصدفة أو معلومات سرية.</translation>
+    </message>
+    <message>
+        <source>Argument %1</source>
+        <translation>الوسيطة %1</translation>
+    </message>
+    <message>
+        <source>Remove argument %1</source>
+        <translation>إزالة الوسيطة %1</translation>
+    </message>
+    <message>
+        <source>Add argument</source>
+        <translation>إضافة وسيطة</translation>
+    </message>
+    <message>
+        <source>Registered</source>
+        <translation>مسجّل</translation>
+    </message>
+    <message>
+        <source>Not registered</source>
+        <translation>غير مسجّل</translation>
+    </message>
+    <message>
+        <source>Registered · not managed</source>
+        <translation>مسجّل · غير مُدار</translation>
+    </message>
+    <message>
+        <source>Customized entry · protected</source>
+        <translation>إدخال مخصّص · محمي</translation>
+    </message>
+    <message>
+        <source>Disabled entry · protected</source>
+        <translation>إدخال معطّل · محمي</translation>
+    </message>
+    <message>
+        <source>Name conflict: neverd</source>
+        <translation>تعارض في الاسم: neverd</translation>
+    </message>
+    <message>
+        <source>Cannot verify configuration</source>
+        <translation>تعذّر التحقق من الإعدادات</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>اتصال</translation>
+    </message>
+    <message>
+        <source>Disconnect</source>
+        <translation>قطع الاتصال</translation>
+    </message>
+    <message>
+        <source>Disconnect %1</source>
+        <translation>قطع اتصال %1</translation>
+    </message>
+    <message>
+        <source>%1: gateway removed. Restart the client to apply the change.</source>
+        <translation>%1: أُزيلت البوابة. أعد تشغيل العميل لتطبيق التغيير.</translation>
+    </message>
+    <message>
+        <source>The %1 settings changed. Nothing was removed.</source>
+        <translation>تغيّرت إعدادات %1. لم تتم إزالة أي شيء.</translation>
+    </message>
+    <message>
+        <source>%1: gateway registered. Restart the client to load it.</source>
+        <translation>%1: سُجّلت البوابة. أعد تشغيل العميل لتحميلها.</translation>
+    </message>
+    <message>
+        <source>%1: already registered. No settings changed.</source>
+        <translation>%1: البوابة مسجّلة مسبقًا. لم تتغيّر الإعدادات.</translation>
+    </message>
+    <message>
+        <source>%1 already has a different “neverd” server. Nothing was replaced.</source>
+        <translation>يوجد في %1 خادم آخر باسم «neverd». لم يتم استبداله.</translation>
+    </message>
+    <message>
+        <source>Cannot safely edit the %1 configuration. Check the file or copy the configuration below.</source>
+        <translation>لا يمكن تعديل إعدادات %1 بأمان. تحقّق من الملف أو انسخ الإعدادات أدناه.</translation>
+    </message>
+    <message>
+        <source>Could not save the %1 configuration. Check file permissions and try again.</source>
+        <translation>تعذّر حفظ إعدادات %1. تحقّق من أذونات الملف وحاول مجددًا.</translation>
+    </message>
+    <message>
+        <source>MCP configuration</source>
+        <translation>إعدادات MCP</translation>
+    </message>
+    <message>
+        <source>Connect external clients…</source>
+        <translation>توصيل عملاء خارجيين…</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>رجوع</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>إغلاق</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>إضافة</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>تم النسخ</translation>
+    </message>
+    <message>
+        <source>Copy configuration</source>
+        <translation>نسخ الإعدادات</translation>
+    </message>
+    <message>
+        <source>Tools listed: %1</source>
+        <translation>الأدوات المدرجة: %1</translation>
+    </message>
+    <message>
+        <source>Client not found on PATH. Showing gateway tools only.</source>
+        <translation>لم يُعثر على العميل في PATH. تظهر أدوات البوابة فقط.</translation>
+    </message>
+    <message>
+        <source>Client verification failed. Showing gateway tools only.</source>
+        <translation>تعذّر التحقق من العميل. تظهر أدوات البوابة فقط.</translation>
+    </message>
+    <message>
+        <source>Connect %1</source>
+        <translation>الاتصال بـ %1</translation>
+    </message>
+    <message>
+        <source>Connection test timed out.</source>
+        <translation>انتهت مهلة اختبار الاتصال.</translation>
+    </message>
+    <message>
+        <source>Discovery only. No tool was called. Project settings and client approvals still apply.</source>
+        <translation>تم جلب القائمة فقط من دون استدعاء أي أداة. تظل إعدادات المشروع وموافقات العميل سارية.</translation>
+    </message>
+    <message>
+        <source>Gateway discovery failed. Check the enabled sources and their permissions.</source>
+        <translation>تعذّر جلب أدوات البوابة. تحقّق من المصادر المفعّلة وأذوناتها.</translation>
+    </message>
+    <message>
+        <source>Gateway only. Refresh “neverd” in %1, keep it connected and test again.</source>
+        <translation>تم التحقق من البوابة فقط. حدّث «neverd» في %1 وأعِد الاختبار مع إبقاء الاتصال مفتوحًا.</translation>
+    </message>
+    <message>
+        <source>Gateway only. Tool Center does not manage this registration.</source>
+        <translation>تم التحقق من البوابة فقط. لا يدير مركز الأدوات هذا التسجيل.</translation>
+    </message>
+    <message>
+        <source>An active connection using this registration requested this list. The client may filter it.</source>
+        <translation>طُلِبت هذه القائمة عبر اتصال نشط يستخدم هذا التسجيل. قد يستبعد العميل بعض الأدوات.</translation>
+    </message>
+    <message>
+        <source>Opens a temporary VS Code window without your profile or extensions.</source>
+        <translation>يفتح نافذة مؤقتة في VS Code من دون ملفك الشخصي أو إضافاتك.</translation>
+    </message>
+    <message>
+        <source>No tools listed. Check external access in Tool Center.</source>
+        <translation>لا توجد أدوات. تحقّق من الوصول الخارجي في مركز الأدوات.</translation>
+    </message>
+    <message>
+        <source>Settings or tools changed. Refresh and test again.</source>
+        <translation>تغيّرت الإعدادات أو الأدوات. حدّث القائمة وأعد الاختبار.</translation>
+    </message>
+    <message>
+        <source>Status reflects user settings. Testing starts enabled sources with external access but never calls a tool.</source>
+        <translation>تعكس الحالة إعدادات المستخدم. يبدأ الاختبار تشغيل المصادر المفعّلة التي تسمح بالوصول الخارجي من دون استدعاء الأدوات.</translation>
+    </message>
+    <message>
+        <source>Test again</source>
+        <translation>إعادة الاختبار</translation>
+    </message>
+    <message>
+        <source>Test connection</source>
+        <translation>اختبار الاتصال</translation>
+    </message>
+    <message>
+        <source>Testing connection…</source>
+        <translation>جارٍ اختبار الاتصال…</translation>
+    </message>
+    <message>
+        <source>The client’s MCP module confirmed these tools in an isolated profile.</source>
+        <translation>أكّدت وحدة MCP للعميل هذه الأدوات في ملف إعدادات معزول.</translation>
+    </message>
+    <message>
+        <source>Gateway only. OMP needs Bun and the @oh-my-pi/pi-coding-agent package.</source>
+        <translation>تظهر أدوات البوابة فقط. يتطلب OMP وجود Bun وحزمة ‎@oh-my-pi/pi-coding-agent.</translation>
+    </message>
+    <message>
+        <source>Gemini CLI connected. Names are from the gateway. To list tools in the client, install @google/gemini-cli-core alongside Gemini CLI.</source>
+        <translation>تم توصيل Gemini CLI. مصدر الأسماء هو البوابة. لعرض قائمة العميل، ثبّت ‎@google/gemini-cli-core بجانب Gemini CLI.</translation>
+    </message>
+    <message>
+        <source>The client confirmed these tools in an isolated profile.</source>
+        <translation>أكّد العميل توفر هذه الأدوات في ملف تعريف معزول.</translation>
+    </message>
+    <message>
+        <source>The client connected. Tool names are from the gateway.</source>
+        <translation>تم توصيل العميل. أسماء الأدوات مأخوذة من البوابة.</translation>
+    </message>
+</context>
+<context>
     <name>WorkspaceSettings</name>
     <message>
         <source>Allow automatically</source>
@@ -3074,6 +3949,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Memory</source>
         <translation>الذاكرة</translation>
+    </message>
+    <message>
+        <source>Tool Center…</source>
+        <translation>مركز الأدوات…</translation>
     </message>
     <message>
         <source>Model and analysis settings…</source>

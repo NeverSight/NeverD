@@ -97,7 +97,7 @@ inline constexpr size_t kMaxIndependentViewFunctions = 16;
 
 /// Slots the index of a function's values starts with; a power of two. The
 /// index doubles as a function needs more.
-inline constexpr size_t kInitialValueIndexSlots = 1024;
+inline constexpr size_t kInitialValueIndexSlots = 128;
 
 /// Keep a worker's usual value storage across functions. A small walk
 /// following a large one can give back both the nodes and their index.
@@ -166,17 +166,27 @@ inline constexpr unsigned kMaxAssumptionDepth = 8;
 /// Times a function is evaluated again with more assumed for its computed
 /// jumps.
 inline constexpr unsigned kMaxAssumptionRounds = 8;
+/// Loop starts one evaluation may give up a cell a computed jump asked for
+/// at, while still assuming it where other loops start. A loop that calls
+/// a routine in its body loses a volatile register the jump's table base
+/// is kept in, which the code after it sets again. Past this many, the
+/// cell is given up everywhere.
+inline constexpr unsigned kMaxGivenLoopRefusals = 16;
 /// Times one evaluation starts over because something it assumed about a
-/// loop did not hold. Each time gives up a kind of assumption or a
-/// register cell for good, so this is past what can happen.
-inline constexpr unsigned kMaxEvaluationRestarts = 80;
+/// loop did not hold. Each time gives up a kind of assumption, a register
+/// cell for good, or a cell at one of at most kMaxGivenLoopRefusals loop
+/// starts, so this is past what can happen.
+inline constexpr unsigned kMaxEvaluationRestarts = 80 + kMaxGivenLoopRefusals;
 /// Times one evaluation starts over with more found of what calls of
 /// unknown effect on the stack pointer took off. Each time finds at least
 /// one more; most functions need one.
 inline constexpr unsigned kMaxStackEffectRounds = 8;
-/// Distinct stack failures a partial listing can stop at on separate paths.
-/// Each stop costs another walk, so keep the retries bounded.
-inline constexpr unsigned kMaxListingStackCuts = 4;
+/// Limit both the number of independent stack failures and the work
+/// spent replaying them. Short paths may have many exits. Preserve the
+/// previous instruction budget of four walks below the large-body limit.
+inline constexpr unsigned kMaxListingStackCuts = 16;
+inline constexpr size_t kListingStackReplayInstructions =
+    4 * kLargeListingInstructions;
 /// Bound the number of call and equation pairs visited across rounds
 /// when the linear stack cleanup rules leave coupled amounts.
 inline constexpr size_t kMaxStackConstraintVisits = size_t{1} << 20;

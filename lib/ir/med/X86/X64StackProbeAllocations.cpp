@@ -13,6 +13,7 @@
 
 #include "X64StackProbeAllocations.h"
 
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedStackAlignment.h"
@@ -32,6 +33,21 @@
 namespace neverd::x64_stack_probe {
 
 namespace {
+
+/// Whether \p Op is the x87 state hand-off a function that uses the x87
+/// stack makes around a call: an intrinsic of no register output that moves
+/// that state between the stack and memory.
+bool isX87CallStateTransfer(const LowOp &Op) {
+  if (Op.Opcode != NdOp::INTRINSIC || Op.NumInputs == 0 ||
+      !Op.Inputs[0].isConst() || Op.Inputs[0].Size != 2 ||
+      Op.Inputs[0].Offset >= static_cast<uint64_t>(Intrinsic::_Count) ||
+      Op.Output.isReg() || Op.Output.isTemp())
+    return false;
+  const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+  return Id == Intrinsic::X87ContextExport ||
+         Id == Intrinsic::X87ContextRefresh;
+}
+
 /// The current subtractions that follow an authenticated probe, with the
 /// stack pointer each starts from.
 struct ProbedSubtractions {
@@ -123,6 +139,12 @@ ProbedSubtractions probedSubtractions(const MedFunc &Func,
             Op.Output == SP && Op.Inputs[0] == SP && IsWhole(Op.Inputs[1]) &&
             Checked.count(Op.Inputs[1].Offset))
           Allocations.emplace(Op.Addr, Op.Seq);
+        // A function that uses the x87 stack hands its state to memory
+        // before each call and takes it back after (X87ContextExport,
+        // X87ContextRefresh). That moves x87 state only and writes no general
+        // register, so the size a probe checked lives on past it.
+        if (isX87CallStateTransfer(Op))
+          continue;
         // Calls other than the authenticated probe, and opaque effects,
         // supply no register-preservation evidence here.
         if (Op.Opcode == NdOp::INDIR_CALL || Op.Opcode == NdOp::INTRINSIC) {

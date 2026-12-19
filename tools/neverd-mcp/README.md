@@ -269,7 +269,21 @@ exposed.
 
 The two emulators reopen the original file, **not** in-memory edits. Keep
 it unchanged while open. They accept no path, host environment, file mapping
-or plugin. Build with `NEVERD_ENABLE_CPU_EMULATION=ON` for guest processes;
+or plugin. A `linux-elf64-v1` guest takes optional `stdin` text or
+`stdin_hex` bytes, starts in `/` with a fixed `uname` identity, and opens no
+host file except, for a dynamically linked program, its interpreter and the
+libraries it needs. Its realtime clock reads 2026-01-01 00:00:00 UTC, or the
+optional `unix_time` seconds, beside fixed monotonic, boot and CPU times; they
+stand still while it computes, and its sleeps advance them without waiting. The worker reads those under the Linux library root:
+`NEVERD_LINUX_LIBRARY_ROOT` when it is set in the worker's environment,
+otherwise `/` on a Linux host of the program's architecture. It supplies an
+x86-64 or AArch64 file only when it is an ELF file of the program's
+architecture directly inside one of the
+[library directories](../neverd-worker/LinuxLibraryDirectories.def), so an
+interpreter or library path elsewhere is refused unread. The interpreter, the
+libraries and standard input share the engine's 16 MiB Linux file budget,
+which is checked before a file is read. Build with
+`NEVERD_ENABLE_CPU_EMULATION=ON` for guest processes;
 `NEVERD_ENABLE_DRIVER_EMULATION=ON` includes both. A disabled engine reports
 an explicit error. An instruction limit, guest fault, or incomplete analysis
 is a report, not evidence of success. See `tools/list` for the bounded

@@ -9,11 +9,11 @@ Dialog {
     property var protocols: ["responses", "messages", "chat-completions"]
     readonly property var tokenFields: ["auto", "max_completion_tokens", "max_tokens"]
     property var capabilities: ({})
-    readonly property bool nativeChat: protocols[protocol.currentIndex] === "chat-completions" && !!defaults.deepSeekServer
+    readonly property bool nativeDeepSeek: !!defaults.deepSeekServer
     property string selectedEffort: ""
     readonly property var efforts: {
         const levels = capabilities.effort?.supported_levels || ["low", "medium", "high", "max"]
-        if (!nativeChat) return [""].concat(levels)
+        if (!nativeDeepSeek) return [""].concat(levels)
         return ["", "off"].concat(["low", "high", "max"].filter(key =>
             levels.includes(key) || (key === "high" && levels.includes("medium"))))
     }
@@ -79,7 +79,12 @@ Dialog {
     function fetchModels() {
         invalidateModels()
         fetchingModels = true
+        picker.show()
         backend.requestModelList(listId, serverSettings(), secret.text, removeKey.checked)
+    }
+    function chooseModel() {
+        if (picker.models.length) picker.show()
+        else fetchModels()
     }
     function useDefaults() {
         usingDefaults = defaults.known
@@ -172,10 +177,8 @@ Dialog {
             if (requestId !== dialog.listId || !dialog.fetchingModels || !dialog.visible) return
             dialog.fetchingModels = false
             dialog.listError = error
-            if (models.length) {
-                picker.models = models
-                picker.show(modelName.text.trim())
-            }
+            if (error && !models.length) picker.close()
+            else picker.models = models
         }
         function onModelContextResolved(requestId, tokens, error, caps) {
             if (requestId !== dialog.lookupId || !dialog.checkingLimit || !dialog.visible) return
@@ -274,9 +277,13 @@ Dialog {
                     Accessible.name: modelLabel.text
                     Layout.fillWidth: true
                     Layout.preferredWidth: 0
-                    rightPadding: openPicker.visible && !mirrored ? openPicker.width + 4 : 10
-                    leftPadding: openPicker.visible && mirrored ? openPicker.width + 4 : 10
+                    rightPadding: !mirrored ? openPicker.width + 4 : 10
+                    leftPadding: mirrored ? openPicker.width + 4 : 10
                     placeholderText: qsTr("Model ID used by the server")
+                    Keys.onDownPressed: event => {
+                        event.accepted = openPicker.enabled
+                        if (event.accepted) dialog.chooseModel()
+                    }
                     onTextEdited: {
                         if (dialog.fetchingModels) dialog.invalidateModels()
                         dialog.listError = ""
@@ -286,24 +293,30 @@ Dialog {
                     onEditingFinished: dialog.checkLimit()
                     ActionButton {
                         id: openPicker
-                        visible: picker.models.length > 0
+                        objectName: "chooseModel"
+                        enabled: refreshModels.enabled
+                        checked: picker.visible
                         x: mirrored ? 1 : parent.width - width - 1
                         anchors.verticalCenter: parent.verticalCenter
                         glyph: "chevron_down"
                         hint: qsTr("Choose a model")
-                        onClicked: picker.show(modelName.text.trim())
+                        onClicked: dialog.chooseModel()
                     }
                 }
                 ActionButton {
+                    id: refreshModels
                     objectName: "fetchModels"
                     glyph: "refresh"
-                    text: dialog.fetchingModels ? qsTr("Fetching…") : qsTr("Fetch models")
+                    text: qsTr("Fetch models")
                     enabled: !dialog.fetchingModels && !dialog.backend.credentialBusy && !!endpoint.text.trim()
                     onClicked: dialog.fetchModels()
                 }
                 ModelPicker {
                     id: picker
                     parent: modelRow
+                    fetching: dialog.fetchingModels
+                    currentId: modelName.text.trim()
+                    onClosed: if (dialog.fetchingModels) dialog.invalidateModels()
                     onSelected: (modelId, tokens, caps) => {
                         // An ID-only list must not forget a lower limit already
                         // reported for this model on this server.
@@ -470,11 +483,11 @@ Dialog {
                 Field { id: depth; validator: IntValidator { bottom: 0 } Layout.fillWidth: true }
                 ChoiceField {
                     id: effort
-                    readonly property string defaultKey: dialog.nativeChat ? "high" : (dialog.capabilities.effort?.default_level || "")
+                    readonly property string defaultKey: dialog.nativeDeepSeek ? "high" : (dialog.capabilities.effort?.default_level || "")
                     model: dialog.efforts.map(key => key === "" && defaultKey
                         ? dialog.effortLabels[""] + " · " + dialog.effortLabels[defaultKey]
                         : dialog.effortLabels[key])
-                    currentIndex: Math.max(0, dialog.efforts.indexOf(dialog.nativeChat && dialog.selectedEffort === "medium" ? "high" : dialog.selectedEffort))
+                    currentIndex: Math.max(0, dialog.efforts.indexOf(dialog.nativeDeepSeek && dialog.selectedEffort === "medium" ? "high" : dialog.selectedEffort))
                     onActivated: index => dialog.selectedEffort = dialog.efforts[index]
                     Layout.fillWidth: true
                 }
@@ -504,7 +517,9 @@ Dialog {
         }
     }
     footer: RowLayout {
-        spacing: 8
+        id: modelActions
+        readonly property real buttonWidth: Math.max(cancelButton.implicitWidth, saveButton.implicitWidth)
+        spacing: Theme.spaceSmall
         ActionButton {
             Layout.leftMargin: Theme.dialogPadding; Layout.bottomMargin: Theme.dialogPadding - 4
             quiet: !backend.testingConnection
@@ -513,10 +528,25 @@ Dialog {
             onClicked: backend.testingConnection ? backend.cancelConnectionTest() : backend.testConnection(dialog.values(), secret.text, removeKey.checked)
         }
         Item { Layout.fillWidth: true }
-        ActionButton { text: qsTr("Cancel"); Layout.bottomMargin: Theme.dialogPadding - 4; onClicked: dialog.close() }
         ActionButton {
+            id: cancelButton
+            compactFace: true
+            font.pointSize: Theme.smallPointSize
+            Layout.preferredWidth: modelActions.buttonWidth
+            Layout.bottomMargin: Theme.dialogPadding - 4
+            text: qsTr("Cancel")
+            onClicked: dialog.close()
+        }
+        ActionButton {
+            id: saveButton
+            compactFace: true
+            font.pointSize: Theme.smallPointSize
             objectName: "saveModelSettings"
-            text: qsTr("Save"); primary: true; Layout.rightMargin: Theme.dialogPadding; Layout.bottomMargin: Theme.dialogPadding - 4
+            Layout.preferredWidth: modelActions.buttonWidth
+            Layout.rightMargin: Theme.dialogPadding
+            Layout.bottomMargin: Theme.dialogPadding - 4
+            text: qsTr("Save")
+            primary: true
             enabled: !backend.credentialBusy && dialog.contextReady && dialog.validTokenPair
             onClicked: backend.updateModelSettings(dialog.values(), secret.text, removeKey.checked, mcp.text)
         }

@@ -7,6 +7,9 @@ Surface {
     id: conversation
     readonly property alias canFind: findBar.available
     function findInChat() { findBar.open() }
+    readonly property bool canLeave: !composer.inputMethodComposing && !messageList.editingId
+    readonly property alias canSwitchByKey: nextChat.enabled
+    function focusComposer() { composer.forceActiveFocus() }
     required property var backend
     readonly property var objectApproval: backend.analysisObjectApprovals.find(
         request => request.projectId === backend.activeId && request.sessionId === backend.activeProject.sessionId && !request.sideChatId) || null
@@ -22,6 +25,31 @@ Surface {
     signal contextRequested()
     color: Theme.content
     radius: Theme.workspaceRadius
+
+    // Follow sidebar order even if the projects column is folded. The
+    // original conversation has an empty id, not a missing selection.
+    function cycleChat(step) {
+        const project = backend.projects.find(p => p.id === backend.activeId)
+        if (!project || project.sessions.length < 2) return
+        const chats = project.sessions
+        const index = chats.findIndex(chat => chat.id === backend.activeProject.sessionId)
+        if (index < 0) return
+        backend.selectSession(project.id, chats[(index + step + chats.length) % chats.length].id)
+    }
+    Shortcut {
+        id: nextChat
+        // Qt maps Control to Command on macOS. Keep Command+Tab for the OS.
+        sequence: Qt.platform.os === "osx" ? "Meta+Tab" : "Ctrl+Tab"
+        enabled: composer.activeFocus && !composer.localCommand && conversation.canLeave
+        autoRepeat: false
+        onActivated: conversation.cycleChat(1)
+    }
+    Shortcut {
+        sequence: Qt.platform.os === "osx" ? "Meta+Shift+Tab" : "Ctrl+Shift+Tab"
+        enabled: nextChat.enabled
+        autoRepeat: false
+        onActivated: conversation.cycleChat(-1)
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -151,10 +179,12 @@ Surface {
         }
         ChatTranscript {
             id: messageList
+            sessionKey: composer.conversationKey
             readingInset: parent.anchors.leftMargin
             Layout.leftMargin: -readingInset
             Layout.rightMargin: -readingInset
             onReuseRequested: prompt => composer.insertPrompt(prompt)
+            onFocusComposerRequested: composer.forceActiveFocus()
             backend: conversation.backend
             visible: conversation.backend.previewTitle.length === 0 && conversation.backend.messages.length > 0
             Layout.fillWidth: true
@@ -163,6 +193,8 @@ Surface {
             onLinkRequested: link => conversation.backend.openTextLink(link)
         }
         InputQueue {
+            id: inputQueue
+            backend: conversation.backend
             Layout.fillWidth: true
             inputs: conversation.backend.pendingInputs
             active: conversation.backend.running
@@ -172,6 +204,7 @@ Surface {
         }
         ContextChips {
             Layout.fillWidth: true
+            transcript: messageList
             references: conversation.backend.draftContext
             onRemoveRequested: index => conversation.backend.removeContext(index)
         }
@@ -231,13 +264,13 @@ Surface {
                             {key: "history", icon: "search", label: qsTranslate("PromptHistory", "Search prompts in this chat"),
                              acceptsText: true, run: query => composer.searchPrompts(query)},
                             {key: "goal", icon: "bookmark", label: qsTranslate("GoalEditor", "Persistent goal"),
-                             acceptsText: !conversation.backend.running, run: value => conversation.goalRequested(value)},
+                             acceptsText: !composer.chatRunning, run: value => conversation.goalRequested(value)},
                             {key: "context", aliases: ["attach"], icon: "link", label: qsTr("Add context… · @"),
                              run: () => conversation.contextRequested()},
                             {key: "side", aliases: ["chat"], icon: "comment", label: qsTranslate("Main", "Side chat"),
                              run: () => conversation.panelRequested("chat")},
                             {key: "files", icon: "folder", label: qsTr("Project files"), run: () => conversation.filesRequested()},
-                            composer.exportCommand, composer.compactCommand,
+                            composer.exportCommand, composer.compactCommand, composer.copyCommand,
                             {key: "progress", icon: "graph", label: qsTranslate("Main", "Analysis progress"),
                              run: () => conversation.panelRequested("progress")},
                             {key: "research", aliases: ["log"], icon: "file", label: qsTranslate("Main", "Research log"),
@@ -250,7 +283,7 @@ Surface {
                              run: () => conversation.panelRequested("memory")},
                             {key: "settings", aliases: ["config"], icon: "settings", label: qsTranslate("ProjectSidebar", "Workspace settings…"),
                              run: () => conversation.settingsRequested()}
-                        ].concat(conversation.backend.running ? [
+                        ].concat(composer.chatRunning ? [
                             {key: "stop", icon: "stop", label: qsTr("Stop the current task and pause the queue"),
                              run: () => conversation.backend.cancelRun()}
                         ] : [])
@@ -268,90 +301,134 @@ Surface {
                         background: null
                         onTextChanged: {
                             conversation.backend.setDraft(text)
-                            if (activeFocus && !editingExportPath && !insertingPrompt && text.endsWith("@")) {
+                            if (activeFocus && !editingCommandArgument && !insertingPrompt && text.endsWith("@")) {
                                 text = text.slice(0, -1)
                                 conversation.contextRequested()
                             }
                         }
-                        Component.onCompleted: text = conversation.backend.draft
+                        Component.onCompleted: restoreDraft(conversation.backend.draft)
                         onExportRequested: fileName => conversation.backend.exportCurrentSession(fileName, false)
                         contextUsage: conversation.backend.contextUsage
                         chatRunning: conversation.backend.running
                         onCompactionAction: (run, action) => conversation.backend.manageCompaction(false, run, action)
+                        onBranchBeforeRequested: messageList.previewBranch("")
                         onCompactRequested: conversation.backend.compactSession(false)
                         onSubmitRequested: conversation.backend.sendRequest(scope.currentIndex > 0 ? scope.currentValue : "")
                     }
                 }
-                RowLayout {
+                GridLayout {
                     id: composerActions
+                    objectName: "requestActions"
                     Layout.fillWidth: true
-                    spacing: 7
-                    ActionButton { glyph: "plus"; hint: qsTr("Add context… · @"); onClicked: conversation.contextRequested() }
-                    ChoiceField {
-                        id: scope
-                        quiet: true
-                        font.pointSize: Theme.smallPointSize
-                        // As wide as the chosen scope's name, so a longer
-                        // language does not cut it, within a third of the row.
-                        TextMetrics { id: scopeText; font: scope.font; text: scope.displayText }
-                        Layout.preferredWidth: Math.min(Math.ceil(scopeText.width) + scope.leftPadding + scope.rightPadding + 4,
-                                                        conversation.width / 3)
-                        textRole: "name"
-                        valueRole: "id"
-                        model: [{id: "", name: qsTr("Whole project")}].concat(conversation.backend.activeProject.objects || [])
-                        // Sidebar titles and run status also refresh the workspace.
-                        // Keep the user's scope with its own conversation.
-                        property var selections: ({})
-                        function sessionKey() {
-                            const project = conversation.backend.activeProject
-                            return project.id + "/" + project.sessionId
+                    // Wrap whole groups, not individual actions. At maximum
+                    // text size even the two left groups may need separate rows.
+                    readonly property real leftWidth: inputTools.implicitWidth + columnSpacing + analysisTools.implicitWidth
+                    columns: leftWidth > composerColumn.width ? 1
+                           : leftWidth + columnSpacing + sendTools.implicitWidth > composerColumn.width ? 2 : 3
+                    columnSpacing: 7
+                    rowSpacing: Theme.spaceTiny
+                    RowLayout {
+                        id: inputTools
+                        spacing: composerActions.columnSpacing
+                        ActionButton { glyph: "plus"; hint: qsTr("Add context… · @"); onClicked: conversation.contextRequested() }
+                        ToolAccessButton { backend: conversation.backend }
+                        ActionButton {
+                            visible: messageList.count > 2
+                            objectName: "browseQuestions"
+                            glyph: "clock"
+                            hint: qsTranslate("PromptHistory", "Jump to question") + (Qt.platform.os === "osx" ? " · ⇧⌘O" : " · Ctrl+Shift+O")
+                            enabled: !messageList.editingId && composer.enabled
+                            onClicked: composer.browseQuestions()
                         }
-                        onActivated: selections[sessionKey()] = currentValue
-                        onModelChanged: {
-                            const id = selections[sessionKey()]
-                            currentIndex = id ? Math.max(0, model.findIndex(item => item.id === id)) : 0
+                    }
+                    RowLayout {
+                        id: analysisTools
+                        Layout.fillWidth: true
+                        spacing: composerActions.columnSpacing
+                        ChoiceField {
+                            id: scope
+                            quiet: true
+                            font.pointSize: Theme.smallPointSize
+                            // As wide as the chosen scope's name, so a longer
+                            // language does not cut it, within a third of the row.
+                            TextMetrics { id: scopeText; font: scope.font; text: scope.displayText }
+                            Layout.preferredWidth: Math.min(Math.ceil(scopeText.width) + scope.leftPadding + scope.rightPadding + 4,
+                                                            composerColumn.width / 3)
+                            textRole: "name"
+                            valueRole: "id"
+                            model: [{id: "", name: qsTr("Whole project")}].concat(conversation.backend.activeProject.objects || [])
+                            // Sidebar titles and run status also refresh the workspace.
+                            // Keep the user's scope with its own conversation.
+                            property var selections: ({})
+                            function sessionKey() {
+                                const project = conversation.backend.activeProject
+                                return project.id + "/" + project.sessionId
+                            }
+                            onActivated: selections[sessionKey()] = currentValue
+                            onModelChanged: {
+                                const id = selections[sessionKey()]
+                                currentIndex = id ? Math.max(0, model.findIndex(item => item.id === id)) : 0
+                            }
+                            palette.text: Theme.text
+                            palette.buttonText: Theme.text
+                            palette.button: Theme.raised
+                            palette.base: Theme.raised
+                            Accessible.name: qsTr("Analysis scope for this request")
                         }
-                        palette.text: Theme.text
-                        palette.buttonText: Theme.text
-                        palette.button: Theme.raised
-                        palette.base: Theme.raised
-                        Accessible.name: qsTr("Analysis scope for this request")
+                        ActionButton {
+                            chip: text.length > 0
+                            font.pointSize: Theme.smallPointSize
+                            text: conversation.width >= 660 ? (conversation.backend.modelConfigured ? conversation.backend.modelSettings.model : qsTr("Configure model…")) : ""
+                            glyph: "options"
+                            hint: qsTr("Model settings… · %1").arg(conversation.backend.modelSettings.model || qsTr("Not configured"))
+                            Layout.maximumWidth: 200
+                            onClicked: conversation.modelSettingsRequested()
+                        }
+                        Item { Layout.fillWidth: true }
                     }
-                    ActionButton {
-                        chip: text.length > 0
-                        font.pointSize: Theme.smallPointSize
-                        text: conversation.width >= 660 ? (conversation.backend.modelConfigured ? conversation.backend.modelSettings.model : qsTr("Configure model…")) : ""
-                        glyph: "options"
-                        hint: qsTr("Model settings… · %1").arg(conversation.backend.modelSettings.model || qsTr("Not configured"))
-                        Layout.maximumWidth: 200
-                        onClicked: conversation.modelSettingsRequested()
-                    }
-                    Item { Layout.fillWidth: true }
-                    OutputRateLabel { session: conversation.backend }
-                    ContextMeter { usage: conversation.backend.contextUsage; compact: conversation.width < 660; sessionBackend: conversation.backend }
-                    ActionButton {
-                        visible: conversation.backend.running
-                        glyph: "stop"; hint: qsTr("Stop the current task and pause the queue")
-                        onClicked: conversation.backend.cancelRun()
-                    }
-                    ActionButton {
-                        glyph: conversation.backend.running ? "clock" : "send"
-                        hint: conversation.backend.running ? qsTr("Queue for the next round · Enter") : qsTr("Send · Enter")
-                        primary: true
-                        round: true
-                        enabled: composer.canSubmit
-                        onClicked: composer.submitRequested()
-                    }
-                    ActionButton {
-                        visible: conversation.backend.running
-                        glyph: "chevron_down"; hint: qsTr("Send options")
-                        enabled: composer.canSubmit
-                        onClicked: sendMode.open()
-                        ThemedMenu {
-                            id: sendMode
-                            y: -height - 8
-                            ThemedMenuItem { text: qsTr("Add to the current task"); onTriggered: conversation.backend.submitRequest(scope.currentIndex > 0 ? scope.currentValue : "", "steer") }
-                            ThemedMenuItem { text: qsTr("Queue for the next round"); onTriggered: conversation.backend.submitRequest(scope.currentIndex > 0 ? scope.currentValue : "", "queue") }
+                    RowLayout {
+                        id: sendTools
+                        Layout.columnSpan: composerActions.columns === 2 ? 2 : 1
+                        Layout.alignment: Qt.AlignRight
+                        Layout.fillWidth: false
+                        Layout.maximumWidth: composerColumn.width
+                        spacing: composerActions.columnSpacing
+                        OutputRateLabel {
+                            session: conversation.backend
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                        }
+                        ContextMeter {
+                            usage: conversation.backend.contextUsage
+                            sessionBackend: conversation.backend
+                            compact: conversation.width < 660
+                            onBranchRequested: id => messageList.previewBranch(id)
+                        }
+                        ActionButton {
+                            visible: conversation.backend.running
+                            glyph: "stop"; hint: qsTr("Stop the current task and pause the queue")
+                            onClicked: conversation.backend.cancelRun()
+                        }
+                        ActionButton {
+                            objectName: "requestSend"
+                            glyph: inputQueue.queueing ? "clock" : "send"
+                            hint: inputQueue.queueing ? qsTr("Queue for the next round · Enter") : qsTr("Send · Enter")
+                            primary: true
+                            round: true
+                            enabled: composer.canSubmit
+                            onClicked: composer.submitRequested()
+                        }
+                        ActionButton {
+                            visible: conversation.backend.running
+                            glyph: "chevron_down"; hint: qsTr("Send options")
+                            enabled: composer.canSubmit
+                            onClicked: sendMode.open()
+                            ThemedMenu {
+                                id: sendMode
+                                y: -height - 8
+                                ThemedMenuItem { text: qsTr("Add to the current task"); onTriggered: conversation.backend.submitRequest(scope.currentIndex > 0 ? scope.currentValue : "", "steer") }
+                                ThemedMenuItem { text: qsTr("Queue for the next round"); onTriggered: conversation.backend.submitRequest(scope.currentIndex > 0 ? scope.currentValue : "", "queue") }
+                            }
                         }
                     }
                 }
@@ -383,13 +460,15 @@ Surface {
             // The key hint gives way first when both do not fit.
             Label {
                 textFormat: Text.PlainText
-                visible: composerStatus.implicitWidth + implicitWidth + parent.spacing <= parent.width
-                text: qsTr("Enter to send · Shift+Enter for a new line"); color: Theme.quiet; font.pointSize: Theme.smallPointSize
+                visible: !composer.localCommand && composerStatus.implicitWidth + implicitWidth + parent.spacing <= parent.width
+                text: inputQueue.queueing ? qsTranslate("SideChatView", "Enter to queue for the next round · Shift+Enter for a new line")
+                                          : qsTr("Enter to send · Shift+Enter for a new line")
+                color: Theme.quiet; font.pointSize: Theme.smallPointSize
             }
         }
     }
     Connections {
         target: conversation.backend
-        function onConversationChanged() { composer.text = conversation.backend.draft }
+        function onConversationChanged() { composer.restoreDraft(conversation.backend.draft) }
     }
 }

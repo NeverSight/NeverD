@@ -13,8 +13,23 @@
 #include <QtGlobal>
 
 namespace neverd::harness {
+// Tool names are shared by the model adapters and the stdio gateway.
+inline constexpr int kPublicToolNameCharacters = 64;
+inline constexpr int kToolNameDigestCharacters = 12;
+inline constexpr int kToolProcessPollMs = 20;
+// Claude and Copilot report pending while a stdio server starts.
+inline constexpr int kClientStatusPollMs = 250;
 inline constexpr int kStorageVersion = 1;
 inline constexpr qint64 kMaxStateBytes = 8 * 1024 * 1024;
+// A complete client file in Base64 plus its versioned restore metadata.
+inline constexpr qint64 kMaxClientBackupBytes = 2 * kMaxStateBytes;
+// Count the newest snapshot too. Each retained version may contain an
+// entire client file, so bound disk usage per registration.
+inline constexpr int kDefaultClientBackupVersions = 10;
+inline constexpr int kMaxClientBackupVersions = 50;
+// A session is still materialized for editing and export. Bound the total
+// independently of the size of each atomic state file.
+inline constexpr qint64 kMaxTranscriptBytes = 128 * 1024 * 1024;
 inline constexpr qint64 kMaxPreviewBytes = 256 * 1024;
 // An execution row carries at most this much of a tool's result; the whole
 // result stays in the run's record and its evidence. Rows travel to the
@@ -81,8 +96,16 @@ inline constexpr int kChatTitleCharacters = 24;
 inline constexpr int kTitleQuestionCharacters = 4096;
 inline constexpr int kTitleOutputTokens = 1024;
 inline constexpr int kTitleTimeoutSeconds = 20;
-inline constexpr qint64 kDefaultGoalTokens = 100000;
-inline constexpr int kDefaultGoalRounds = 20;
+// Zero keeps metering without a cumulative cap. Each goal still has a
+// positive round limit, independent of the model's per-request limits.
+inline constexpr qint64 kDefaultGoalTokens = 0;
+inline constexpr int kDefaultGoalRounds = 256;
+// A review is a separate, tool-free request, not a new work round.
+inline constexpr int kGoalReviewLimit = 3;
+inline constexpr int kGoalReviewOutputTokens = 2048;
+inline constexpr int kGoalStallRounds = 3;
+// Goal counters must round-trip through the JSON state and QML numbers.
+inline constexpr qint64 kMaxGoalCounter = (qint64{1} << 53) - 1;
 // Memory maintenance waits for an idle interaction, outside foreground work.
 inline constexpr int kMemoryIdleDelayMs = 15000;
 // Retrieval is a compact index. Complete records are fetched with read_memory.

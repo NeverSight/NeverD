@@ -46,6 +46,18 @@ namespace {
 
 std::string hex(va_t Address) { return "0x" + llvm::utohexstr(Address); }
 
+/// Quote the decoder's view of the file without emitting executable bytes.
+/// An instruction can have a known extent even when its path ends here.
+std::string fileInstruction(const DecodedInsn &DI, const std::string &Why) {
+  std::string Text = "// File decodes as ";
+  Text += DI.Raw->mnemonic;
+  if (*DI.Raw->op_str) {
+    Text += " ";
+    Text += DI.Raw->op_str;
+  }
+  return Text + ". Incomplete path, " + Why + ".";
+}
+
 /// For each state of the flags at [\p FlagBegin, \p FlagEnd) of the
 /// register file, no more than four of them, whether \p Condition holds
 /// once \p Guard has run: bit K is the answer where flag F is bit F of K.
@@ -951,6 +963,30 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       std::vector<LowOp> &Ops = Lifted;
       Ops.clear();
       const InstructionRelocations Relocations = Fields.read(DI);
+      // If even the first instruction crosses a listed start, there is
+      // no prefix to keep. Show just its file disassembly. Neither the
+      // lifted effects nor a successor can be attributed to this entry.
+      const auto DescribeCrossing = [&](const std::string &Why) {
+        if (!Listing || Cur != Entry || Image.Arch != Arch::X86 ||
+            Image.Format != BinaryFormat::COFF || !Instructions.empty() ||
+            !DI.Raw || DI.Raw->illegal || !*DI.Raw->mnemonic ||
+            DI.Raw->size != DI.Size || DI.Size != Size ||
+            !Relocations.Scalars.empty() ||
+            !x86FileAddressMatches(DI, Relocations.Addresses) ||
+            !isFileBackedCodeImageRange(Image, Cur, DI.Size))
+          return false;
+        ExploredInstruction Stop;
+        Stop.Address = Cur;
+        Stop.Size = DI.Size;
+        Stop.StackIn = Stop.StackOut = Insn.StackIn;
+        Stop.Gap = true;
+        Stop.Leaves = Transfer::Stop;
+        Function.RuntimeNotes[Cur] = fileInstruction(DI, Why);
+        Function.Gaps[Cur].Reason = Why;
+        Function.Ops.append(Stop, {});
+        Instructions.push_back(Stop);
+        return true;
+      };
       try {
         Insn.StackIn = StackTop;
         Dec.liftUnitToLow(Unit, Ops, Relocations.Addresses,
@@ -1019,14 +1055,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
                        isFileBackedCodeImageRange(Image, Cur, DI.Size)) {
               // A decoded file instruction can be shown as disassembly.
               // Do not copy mutable bytes into assembly or infer an exit.
-              auto &Text = Function.RuntimeNotes[Cur];
-              Text = "// File decodes as ";
-              Text += DI.Raw->mnemonic;
-              if (*DI.Raw->op_str) {
-                Text += " ";
-                Text += DI.Raw->op_str;
-              }
-              Text += ". Incomplete path, " + Gap.Reason + ".";
+              Function.RuntimeNotes[Cur] = fileInstruction(DI, Gap.Reason);
             }
           }
           // The lifter may have emitted a prefix before failing. No part
@@ -1051,11 +1080,15 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         // As with a lifted crossing, the prefix owns none of its bytes.
         if (Straddles && Image.Arch == Arch::X86 &&
             Image.Format == BinaryFormat::COFF && Failure.getAddr() == Cur &&
-            Insn.StackIn == StackTop &&
-            EndPath(std::string(Failure.what()) +
-                    " runs into the function at " + hex(Boundary))) {
-          Function.Gaps.find(Cur)->second.CrossesEntry = true;
-          break;
+            Insn.StackIn == StackTop) {
+          const auto Why = std::string(Failure.what()) +
+                           " runs into the function at " + hex(Boundary);
+          if (DescribeCrossing(Why))
+            break;
+          if (EndPath(Why)) {
+            Function.Gaps.find(Cur)->second.CrossesEntry = true;
+            break;
+          }
         }
         if (AfterCall && Following == 0) {
           LeaveUnread(Failure.what());
@@ -1611,7 +1644,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
            (Insn.Leaves == Transfer::None && !Insn.CallNeverReturns))) {
         std::string Why = "the instruction at " + hex(Cur) +
                           " runs into the function at " + hex(Boundary);
-        if (EndPath(Why))
+        if (DescribeCrossing(Why) || EndPath(Why))
           break;
         return Refuse(std::move(Why));
       }
@@ -1625,8 +1658,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       if (Vacant && Insn.Size <= Available && Insn.Leaves == Transfer::None &&
           Relocations.Addresses.empty() && Relocations.Scalars.empty() &&
           Unrelocated(Cur, Insn.Size))
-        Templates.remember(*Vacant, Word, DI, Function.Ops[Insn], Floating,
-                           Insn.Calls, Insn.Intrinsic);
+        Templates.remember(*Vacant, Word, BytesHere, DI, Function.Ops[Insn],
+                           Floating, Insn.Calls, Insn.Intrinsic);
       Instructions.push_back(Insn);
       if (!Continues)
         break;
@@ -1645,15 +1678,16 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
     // The listing can follow separately reached x86 streams. Every
     // fallthrough must land on a recorded start, including when several
     // instructions on one path lie inside a single instruction on another.
-    // A zero-length stop at an interior target owns no bytes. Leave
-    // its diagnostic on that edge without splitting the other instruction.
+    // A zero-length stop at an interior target owns no bytes. This also
+    // holds when the retry stopped before a call with unproved cleanup.
+    // Keep its diagnostic on that edge without splitting the other path.
     // For an interior target in another function, prefer stopping at the
     // shared boundary over absorbing the other function's instruction stream.
     if (Listing && Image.Arch == Arch::X86 &&
         Image.Format == BinaryFormat::COFF && A.Size &&
-        (B.Size ||
-         (B.Gap && B.Leaves == Transfer::Stop &&
-          !stopsBeforeStackUse(B.Address) && inEntryRange(B.Address))) &&
+        (B.Size || (B.Gap && B.Leaves == Transfer::Stop &&
+                    (InteriorStackStops || !stopsBeforeStackUse(B.Address)) &&
+                    inEntryRange(B.Address))) &&
         (!A.fallsThrough() || Function.indexOf(End) != UINT32_MAX) &&
         (!B.fallsThrough() ||
          Function.indexOf(B.Address + B.Size) != UINT32_MAX)) {

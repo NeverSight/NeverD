@@ -93,6 +93,7 @@ class WorkspaceClient final : public QObject {
   Q_PROPERTY(bool memoryWorking READ memoryWorking NOTIFY memoryChanged)
   Q_PROPERTY(QVariantList projectMemory READ projectMemory NOTIFY objectChanged)
   Q_PROPERTY(bool lightTheme READ lightTheme NOTIFY settingsChanged)
+  Q_PROPERTY(QString toolAccess READ toolAccess NOTIFY settingsChanged)
   Q_PROPERTY(bool autoAddAnalysisObjects READ autoAddAnalysisObjects NOTIFY
                  settingsChanged)
   Q_PROPERTY(QVariantList analysisObjectApprovals READ analysisObjectApprovals
@@ -190,6 +191,8 @@ public:
   Q_INVOKABLE void showProjectFolder();
   Q_INVOKABLE bool updateSettings(bool sharing, bool lightTheme,
                                   const QString &guiPath);
+  Q_INVOKABLE QVariantMap manageTools(const QStringList &args);
+  Q_INVOKABLE bool updateToolAccess(const QString &mode);
   Q_INVOKABLE bool updateWorkspaceSettings(bool sharing, bool lightTheme,
                                            const QString &guiPath,
                                            bool autoAddObjects);
@@ -229,6 +232,8 @@ public:
   Q_INVOKABLE bool submitRequest(const QString &objectId, const QString &mode);
   Q_INVOKABLE void discardQueuedInput(const QString &id);
   Q_INVOKABLE bool resumeInputQueue();
+  Q_INVOKABLE bool updateQueuedInput(const QString &id, const QString &action,
+                                     const QString &text, bool side);
   Q_INVOKABLE QVariantList execution(const QString &runId);
   Q_INVOKABLE bool openEvidence(const QString &id, qint64 offset = 0);
   Q_INVOKABLE void inspectObject(const QString &objectId, const QString &query,
@@ -238,12 +243,19 @@ public:
                                          bool side = false);
   Q_INVOKABLE void attachSelection(const QString &text, const QString &title,
                                    bool side = false);
+  Q_INVOKABLE void attachPassage(const QString &text, const QString &title,
+                                 bool side, const QString &messageId,
+                                 int start);
   Q_INVOKABLE void attachEvidence(const QString &id, bool side = false);
   Q_INVOKABLE void attachPreview(bool side = false);
   Q_INVOKABLE void removeContext(int index, bool side = false);
   Q_INVOKABLE void createSideChatFromSelection(const QString &text);
   Q_INVOKABLE void cancelRun();
   Q_INVOKABLE bool createSideChat();
+  Q_INVOKABLE QVariantMap previewNextContext(bool side);
+  Q_INVOKABLE QVariantMap previewBranch(const QString &id, bool side);
+  Q_INVOKABLE bool branchFromMessage(const QString &id, bool side,
+                                     const QString &revision);
   Q_INVOKABLE bool selectSideChat(const QString &id);
   Q_INVOKABLE bool sendSideRequest();
   Q_INVOKABLE bool submitSideRequest(const QString &mode);
@@ -278,6 +290,7 @@ signals:
   void operationError(const QString &message);
   void notice(const QString &message);
   void modelSettingsSaved();
+  void gatewayTested(int requestId, const QVariantMap &result);
   void modelContextResolved(int requestId, int tokens, const QString &error,
                             const QVariantMap &capabilities);
   void modelListResolved(int requestId, const QVariantList &models,
@@ -311,6 +324,7 @@ private:
   QJsonValue Reply;
   qint64 RequestId = 0;
   qint64 PendingDraftId = 0;
+  QByteArray Transcript;
   bool Ready = false;
   bool Initialized = false;
   bool ReplyReceived = false;

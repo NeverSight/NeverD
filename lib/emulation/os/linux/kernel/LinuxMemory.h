@@ -12,6 +12,7 @@
 #include "neverd/emulation/AddressSpace.h"
 
 #include <cstddef>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -38,6 +39,16 @@ public:
   llvm::Expected<std::string> procAnonymousName(uint64_t Address) const;
   /// KSM eligibility only; the deterministic profile has no background scanner.
   bool isMergeable(uint64_t Address) const;
+  /// A private mapping of catalogue file bytes, copied when it is made. Pages
+  /// wholly past the end of the file stay inaccessible whatever their
+  /// protection, where Linux raises SIGBUS; munmap or MAP_FIXED replaces them.
+  /// SizeLimit is the file kind's largest offset for file_mmap_ok, and
+  /// AccessError the errno do_mmap returns after it for a descriptor that is
+  /// not readable or cannot be mapped.
+  llvm::Expected<std::optional<uint64_t>>
+  mapFile(const ProcessServiceEvent &Event, llvm::ArrayRef<uint8_t> File,
+          uint64_t SizeLimit, std::optional<uint64_t> AccessError,
+          ProcessResult &Result);
   llvm::Expected<std::optional<uint64_t>>
   mapDevice(const ProcessServiceEvent &Event, const LinuxDeviceOptions *Device,
             ProcessResult &Result,
@@ -55,6 +66,7 @@ public:
 
 private:
   static unsigned permissions(uint64_t Protection);
+  static bool supportedProtection(uint64_t Protection);
   AddressSpace &Space;
   const ProcessOptions &Options;
   std::vector<LinuxProcMapping> ProcMappings;
@@ -127,7 +139,24 @@ private:
   llvm::Expected<bool> mapPages(uint64_t Address, uint64_t Size,
                                 unsigned Permissions);
   llvm::Expected<bool> unmapPages(uint64_t Address, uint64_t Size);
-  llvm::Expected<uint64_t> map(const ProcessServiceEvent &Event);
+  // Where a new mapping goes, without effects. Error is a Linux errno, and
+  // Stopped means Result records an unsupported request. A Fixed placement
+  // replaces what is mapped there once every check has passed.
+  struct Placement {
+    uint64_t Address = 0, Error = 0;
+    bool Stopped = false, Fixed = false;
+  };
+  llvm::Expected<Placement> place(const ProcessServiceEvent &Event,
+                                  uint64_t Size, ProcessResult &Result);
+  /// False when the replacement would exceed the memory budget, with no
+  /// effects.
+  llvm::Expected<bool> replace(const Placement &Where, uint64_t Size);
+  llvm::Expected<std::optional<uint64_t>>
+  mapAnonymous(const ProcessServiceEvent &Event, ProcessResult &Result);
+  llvm::Expected<bool> mapFilePages(uint64_t Address, uint64_t Size,
+                                    llvm::ArrayRef<uint8_t> File,
+                                    uint64_t Offset, unsigned Permissions);
+  std::set<uint64_t> BeyondFilePages;
   llvm::Expected<uint64_t> protect(const ProcessServiceEvent &Event);
   llvm::Expected<uint64_t> unmap(const ProcessServiceEvent &Event);
   llvm::Expected<uint64_t> advise(const ProcessServiceEvent &Event);

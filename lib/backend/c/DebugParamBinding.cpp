@@ -6,6 +6,7 @@
 
 #include "DebugParamBinding.h"
 
+#include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/ir/SourceParameterPlacement.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/MedCallConvention.h"
@@ -14,6 +15,7 @@
 #include "llvm/ADT/Twine.h"
 
 #include <algorithm>
+#include <set>
 
 using namespace neverd;
 
@@ -44,6 +46,49 @@ neverd::stackParamOffset(Arch A, BinaryFormat F,
     return std::nullopt;
   return Layout.EntryStackBase +
          static_cast<int64_t>(Site.MedIndex - First) * Layout.SlotBytes;
+}
+
+std::optional<DebugParamBindings> neverd::bindMsvcIndirectResultParams(
+    Arch A, BinaryFormat F, const FunctionSym &Signature,
+    llvm::ArrayRef<RecoveredParamSite> Sites, const DebugContext *Dbg) {
+  const TypeRef Record =
+      msvcIndirectReturnRecordType(Signature.ReturnType, A, F);
+  if (!Record)
+    return std::nullopt;
+  const bool Member =
+      !Signature.Params.empty() && Signature.Params[0].first == "this";
+  const bool RegisterSized = Record->Size == 1 || Record->Size == 2 ||
+                             Record->Size == 4 || Record->Size == 8;
+  if (!Member && (RegisterSized || !Record->Size))
+    return std::nullopt;
+  const int SretId = Member ? 1 : 0;
+  FunctionSym Explicit = Signature;
+  const TypeRef Pointer = NdType::makePtr(Record);
+  Explicit.Params.insert(Explicit.Params.begin() + SretId, {"result", Pointer});
+  Explicit.ReturnType = Pointer;
+  const DebugParamBindings Bound =
+      bindDebugParams(A, F, Explicit, Sites, Dbg, InstructionMode::Default);
+  if (!Bound.Placed || llvm::none_of(Bound.Params, [&](const auto &B) {
+        return B.Index == SretId;
+      }))
+    return std::nullopt;
+  DebugParamBindings Result;
+  Result.Placed = true;
+  Result.Params.assign(Bound.Params.size(), {});
+  std::set<std::pair<int, uint16_t>> Taken;
+  for (size_t PI = 0; PI < Bound.Params.size(); ++PI) {
+    DebugParamBinding B = Bound.Params[PI];
+    if (B.Index < 0 || !Taken.insert({B.Index, B.Offset}).second)
+      continue;
+    if (B.Index == SretId) {
+      Result.Params[PI].Result = true;
+      continue;
+    }
+    if (B.Index > SretId)
+      --B.Index;
+    Result.Params[PI] = B;
+  }
+  return Result;
 }
 
 DebugParamBindings

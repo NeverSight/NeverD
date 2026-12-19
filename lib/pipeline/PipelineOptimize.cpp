@@ -415,6 +415,20 @@ runCheckedOptimization(llvm::Module &Mod,
   return Result;
 }
 
+// The source observations own their remapped tracking handles. Drop the
+// clone's per-value handles and bucket storage before running the passes.
+static std::unique_ptr<llvm::Module>
+cloneForOptimization(const llvm::Module &Mod, const LLVMSourceMap *Sources,
+                     std::optional<LLVMSourceMap> &CandidateSources) {
+  llvm::ValueToValueMapTy Values;
+  auto Candidate = llvm::CloneModule(Mod, Values);
+  if (Sources) {
+    CandidateSources = *Sources;
+    CandidateSources->remap([&](llvm::Value *V) { return Values.lookup(V); });
+  }
+  return Candidate;
+}
+
 OptimizationResult
 Pipeline::optimizeModule(llvm::Module &Mod,
                          const OptimizationOptions &Options) {
@@ -444,15 +458,9 @@ Pipeline::optimizeModule(llvm::Module &Mod,
   }
 
   const auto InputHash = llvm::StructuralHash(Mod, /*DetailedHash=*/true);
-  llvm::ValueToValueMapTy SourceValues;
-  std::unique_ptr<llvm::Module> Candidate =
-      llvm::CloneModule(Mod, SourceValues);
   std::optional<LLVMSourceMap> CandidateSources;
-  if (Options.SourceMap) {
-    CandidateSources = *Options.SourceMap;
-    CandidateSources->remap(
-        [&](llvm::Value *V) { return SourceValues.lookup(V); });
-  }
+  auto Candidate =
+      cloneForOptimization(Mod, Options.SourceMap, CandidateSources);
   auto CandidateOptions = Options;
   CandidateOptions.SourceMap = CandidateSources ? &*CandidateSources : nullptr;
   Result = runCheckedOptimization(*Candidate, CandidateOptions);
@@ -513,18 +521,21 @@ sourceOptimizationOptions(LLVMSourceMap *Sources,
   return Options;
 }
 
-bool tryOptimizeOwnedSourceModule(llvm::Module &Mod, LLVMSourceMap *Sources,
-                                  const SourceViewOptions &View) {
+OwnedSourceResult tryOptimizeOwnedSourceModule(llvm::Module &Mod,
+                                               LLVMSourceMap *Sources,
+                                               const SourceViewOptions &View) {
   auto Input = exception_rewrite::validateExceptionRewriteContracts(Mod);
   if (!Input) {
     llvm::consumeError(Input.takeError());
-    return false;
+    return OwnedSourceResult::Unchanged;
   }
   // No IR handles have escaped from this emission, so promotion and later
   // passes can update the source map's tracking handles in place.
   auto Result =
       runCheckedOptimization(Mod, sourceOptimizationOptions(Sources, View));
-  return Result.Stop != OptimizationStopReason::VerificationFailed;
+  return Result.Stop == OptimizationStopReason::VerificationFailed
+             ? OwnedSourceResult::Rebuild
+             : OwnedSourceResult::Optimized;
 }
 
 /// Promotes the scaffolding allocas of \p Function alone, as
@@ -622,15 +633,8 @@ Pipeline::optimizeOrPromoteModule(llvm::Module &Mod, LLVMSourceMap *Sources,
     return Result;
 
   const auto InputHash = llvm::StructuralHash(Mod, /*DetailedHash=*/true);
-  llvm::ValueToValueMapTy SourceValues;
-  std::unique_ptr<llvm::Module> Candidate =
-      llvm::CloneModule(Mod, SourceValues);
   std::optional<LLVMSourceMap> CandidateSources;
-  if (Sources) {
-    CandidateSources = *Sources;
-    CandidateSources->remap(
-        [&](llvm::Value *V) { return SourceValues.lookup(V); });
-  }
+  auto Candidate = cloneForOptimization(Mod, Sources, CandidateSources);
   promoteScaffoldingAllocas(*Candidate);
   if (CandidateSources)
     CandidateSources->refreshExpressionOrigins();

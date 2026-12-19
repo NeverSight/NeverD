@@ -490,8 +490,9 @@ void analyzeDeadStores(HighCAnalysisState &State, const HighFunc &Func,
   for (const HighStmt *S : Live) {
     if (S->Kind != StmtKind::Assign || !S->Dst || S->Dst->Kind != ExprKind::Var)
       continue;
-    if (S->Val &&
-        (S->Val->Kind == ExprKind::Call || S->Val->hasOrderedMemoryAccess()))
+    // A call can sit below a cast or SUBBYTES even after its result
+    // stops feeding the function return. Drop the value, not the call.
+    if (S->Val && highCExpressionHasEffect(*S->Val))
       continue;
     std::vector<unsigned> &Defined = Defines[S];
     Defined.push_back(IdOf(VarFn(S->Dst->Var)));

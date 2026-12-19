@@ -129,6 +129,7 @@
   {"id": "mai-code-2-flash", "context_length": 1050000, "max_completion_tokens": 128000},
   {
     "id": "morph-dsv41flash",
+    "family": "deepseek",
     "aliases": [
       "morph-dsv41flash-1017",
       "morph-dsv41flash-abliterated",
@@ -142,6 +143,7 @@
   },
   {
     "id": "morph-dsv41flash-1214",
+    "family": "deepseek",
     "aliases": [
       "morph-dsv41flash-1214-fast"
     ],
@@ -160,6 +162,7 @@
   },
   {
     "id": "morph-dsv4flash",
+    "family": "deepseek",
     "aliases": [
       "morph-dsv4flash-0731"
     ],

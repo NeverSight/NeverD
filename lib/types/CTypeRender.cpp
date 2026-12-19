@@ -923,11 +923,15 @@ void CWriter::record(const LocalType &Type, std::string &Out) {
       const std::string Member = memberName(Field.Name);
       const std::string Access = "((" + tagged(Type) + " *)0)->" + Member;
       const std::string Expected = declare(*Field.Type, "");
+      // Compare addresses in C so _Generic preserves array bounds and
+      // qualifiers instead of applying array and lvalue conversions.
+      const std::string AddressType = declare(
+          *makePointer(Field.Type, pointerBytes(Library.dataModel())), "");
       const std::string Message = stringLiteralBody(Type.Name + "." + Member);
       Out += "#if defined(__cplusplus)\nstatic_assert(std::is_same<decltype(" +
              Access + "), " + Expected + ">::value, \"" + Message +
-             " type\");\n#else\nstatic_assert(_Generic((" + Access + "), " +
-             Expected + ": 1, default: 0), \"" + Message +
+             " type\");\n#else\nstatic_assert(_Generic(&(" + Access + "), " +
+             AddressType + ": 1, default: 0), \"" + Message +
              " type\");\n#endif\n";
     }
   }
@@ -1406,6 +1410,27 @@ writeDefinitions(CWriter &Writer, const TypeLibrary &Library,
   return Order;
 }
 
+/// Whether a C library's own headers may define \p Name as a macro
+/// (PreludeNames.def).
+bool preludeMacro(llvm::StringRef Name) {
+#define NEVERD_PRELUDE_MACRO(Macro)                                            \
+  if (Name == #Macro)                                                          \
+    return true;
+#include "neverd/types/PreludeNames.def"
+  return false;
+}
+
+/// The names \p Record's members take, in records in place too.
+void memberNames(const RecordDef &Record, std::set<std::string> &Names) {
+  for (const Member &Field : Record.Members) {
+    if (!Field.Name.empty())
+      Names.insert(Field.Name);
+    if (Field.Type && Field.Type->Kind == TypeExprKind::Record &&
+        Field.Type->Record)
+      memberNames(*Field.Type->Record, Names);
+  }
+}
+
 } // namespace
 
 EmbeddedC renderEmbeddedC(const TypeLibrary &Library,
@@ -1556,6 +1581,23 @@ EmbeddedC renderEmbeddedC(const TypeLibrary &Library,
       Result.Text += "#include <" + Header + ">\n";
   }
   Result.Text += prelude(Writer, Library, Options);
+  // A member a C library's headers name by a macro (preludeMacro) is the
+  // member itself to the definitions and the code after them, which spell
+  // each member's whole path, the system's records' too.
+  std::set<std::string> Members;
+  for (llvm::ArrayRef<const LocalType *> Types :
+       {llvm::ArrayRef(Theirs), llvm::ArrayRef(Order)})
+    for (const LocalType *Type : Types)
+      if (Type->Record)
+        memberNames(*Type->Record, Members);
+  std::string Undefines;
+  for (const std::string &Member : Members)
+    if (preludeMacro(Member))
+      Undefines += "#undef " + Member + "\n";
+  if (!Undefines.empty())
+    Result.Text += "\n// The member names a C library's headers define as "
+                   "macros.\n" +
+                   Undefines;
   if (!Declarations.empty())
     Result.Text += "\n" + Declarations;
   Result.Text += "\n" + Enums + Body;
@@ -1574,31 +1616,10 @@ std::optional<llvm::StringRef> preludeType(llvm::StringRef Name) {
   return std::nullopt;
 }
 
-/// Whether a C library's own headers may define \p Name as a macro
-/// (PreludeNames.def).
-bool preludeMacro(llvm::StringRef Name) {
-#define NEVERD_PRELUDE_MACRO(Macro)                                            \
-  if (Name == #Macro)                                                          \
-    return true;
-#include "neverd/types/PreludeNames.def"
-  return false;
-}
-
 /// Whether C reserves \p Name, a type's, to its implementations: every
 /// name a file declares that begins with an underscore, as macOS's
 /// _opaque_pthread_t does.
 bool reservedName(llvm::StringRef Name) { return Name.starts_with("_"); }
-
-/// The names \p Record's members take, in records in place too.
-void memberNames(const RecordDef &Record, std::set<std::string> &Names) {
-  for (const Member &Field : Record.Members) {
-    if (!Field.Name.empty())
-      Names.insert(Field.Name);
-    if (Field.Type && Field.Type->Kind == TypeExprKind::Record &&
-        Field.Type->Record)
-      memberNames(*Field.Type->Record, Names);
-  }
-}
 
 /// \p Lines under the preprocessor condition \p Condition, where it is not
 /// "1".

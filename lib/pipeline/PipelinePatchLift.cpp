@@ -324,7 +324,7 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
 
   materializeKnownStructReturnCallSites(Img, Result);
 
-  bindFloatCallResults(Img, Result);
+  bindFloatCallResults(Img, Result, Opts.SourceProjection ? Dbg : nullptr);
   keepCallersValueInReturnRegister(Img, Result);
 
   // LLVM-to-C uses the same declared source returns as HighC. Binary lifting

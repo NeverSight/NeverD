@@ -23,6 +23,24 @@ Surface {
     // The workspace model is replaced when a title, run or object changes.
     // Keep disclosure state outside its delegates, keyed by project.
     property var folded: []
+    function sessionTitle(session, count, index) {
+        return session.title || (qsTr("New conversation") + (count > 1 ? " " + (count - index) : ""))
+    }
+    // Snapshot only the visible session metadata, in sidebar order. A
+    // title or progress notification must not move a row under Enter.
+    function conversationChoices() {
+        const choices = []
+        for (const project of backend.projects) {
+            const sessions = project.sessions
+            for (let i = 0; i < sessions.length; ++i) {
+                const session = sessions[i]
+                choices.push({projectId: project.id, sessionId: session.id, project: project.name,
+                              title: sessionTitle(session, sessions.length, i)})
+            }
+        }
+        return choices
+    }
+
     function setExpanded(key, expanded) {
         if (expanded) folded = folded.filter(item => item !== key)
         else if (!folded.includes(key)) folded = folded.concat([key])
@@ -76,24 +94,23 @@ Surface {
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.topBarHeight
             WindowDrag { anchors.fill: parent }
-            RowLayout {
-                anchors.left: parent.left
-                anchors.leftMargin: Theme.spaceMedium + Theme.spaceTiny
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: Theme.spaceSmall
-                Image {
-                    source: "qrc:/harness/icons/brand.svg"
-                    sourceSize: Qt.size(24, 24)
-                    Layout.preferredWidth: 24
-                    Layout.preferredHeight: 24
-                }
-                Label {
-                    textFormat: Text.PlainText
-                    text: "NeverD Harness"
-                    color: sidebar.windowActive ? Theme.text : Theme.secondary
-                    font.pointSize: Theme.basePointSize
-                    font.weight: Font.Medium
-                }
+            // Align the name with the actions below. The only icon on
+            // this strip is the projects toggle, even when space is tight.
+            Label {
+                id: brandLabel
+                objectName: "projectBrand"
+                anchors.fill: parent
+                anchors.leftMargin: Theme.captionButtonSize + Theme.spaceTiny
+                anchors.rightMargin: Theme.spaceSmall
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                horizontalAlignment: Text.AlignLeft
+                verticalAlignment: Text.AlignVCenter
+                TextMetrics { id: brand; text: "NeverD Harness"; font: brandLabel.font }
+                text: brand.advanceWidth <= width ? brand.text : "Harness"
+                color: sidebar.windowActive ? Theme.text : Theme.secondary
+                font.pointSize: Theme.basePointSize
+                font.weight: Font.Medium
             }
         }
         ColumnLayout {
@@ -245,8 +262,7 @@ Surface {
                                 Layout.fillWidth: true
                                 indent: 42
                                 glyph: "comment"
-                                text: modelData.title || (qsTr("New conversation")
-                                      + (sessionsHeader.count > 1 ? " " + (sessionsHeader.count - index) : ""))
+                                text: sidebar.sessionTitle(modelData, sessionsHeader.count, index)
                                 selected: projectNode.open && sidebar.backend.activeProject.sessionId === modelData.id
                                 marked: awaitingApproval
                                 running: !!modelData.running

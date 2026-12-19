@@ -1,6 +1,6 @@
 **語言**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 64dda9e236ed5b1ff0f08828eb1c1ed42ef8fad6d506297b0e07dc0dd625ba40 -->
+<!-- i18n-source: 7633131a56f849a653496e26dfca16eaaa9f89fcc6bc41cdafb85f3a6017ef91 -->
 
 <div align="center">
 
@@ -209,10 +209,7 @@ neverd <command> [options] <binary>
 | `mobile` | `.java` / `.c` / `.m` / `.swift` + JSON | 實驗性：[Android](android.md)、[iOS](ios.md) |
 | `patch` | 二進位檔 | 重寫機器碼 |
 
-若某條指令導致無法完整提升，`decompile --func`（預設輸出 C）以及工作台的 C 和
-LLVM 轉 C 頁面仍會保留部分檢視，供查閱。檢視逐條顯示虛擬碼，以行內組合語言和位址標出
-無法處理的指令。遇到長度未知的指令時，只有目前的路徑停止，其他已知基本區塊仍會顯示。
-這份清單無法重新編譯為 C 程式。`--check-all`、整個單元的輸出和原生提升仍會回報原先的失敗原因。
+若某條指令無法提升，`decompile --func`（預設輸出 C）以及工作台的 C 和 LLVM 轉 C 頁面會保留部分檢視。檢視逐條指令顯示虛擬碼，並以行內組合語言和位址標示遭拒的位置。若無法確定指令長度，僅停止目前的路徑，不影響其他已知基本區塊。這份程式碼無法當作 C 重新編譯。`--check-all`、整個單元的輸出和原生提升仍會回報原先的拒絕原因。
 
 ```bash
 # 以程式自身的語言輸出虛擬碼（C++、Rust、Go 或 C）
@@ -300,6 +297,8 @@ neverd_session_destroy(s);
 對於 EVM，`neverd_decompile_all_ex(..., NEVERD_OUTPUT_SOLIDITY, ...)` 可明確選擇 Solidity；舊版 `neverd_decompile_all` 仍輸出 C。請參閱 [EVM C API 範例](evm.md#c-api)。
 
 原生共享函式庫與 Python `.py` 檔共用同一套外掛生命週期，並會自動從 `<neverd-dir>/plugins`、`~/.neverd/plugins` 與 `$NEVERD_PLUGIN_PATH` 偵測。以 `-DNEVERD_BUILD_PLUGINS=ON` 建置原生範例；[原生外掛指南](plugins.md)涵蓋描述元、回呼、建置步驟與 ABI 規則。Python 支援預設啟用，可透過 `-DNEVERD_ENABLE_PYTHON_PLUGINS=OFF` 關閉；[Python 外掛指南](python-plugins.md)涵蓋其具型別的 SDK 與套件流程。
+
+在 [Harness 工具中心](harness-tools.md) 統一設定本機 stdio MCP 伺服器和行程外掛，分別為 Harness 和外部用戶端授權。每個用戶端只需新增一個 MCP 閘道項目。
 
 <!-- i18n-section: contributing -->
 

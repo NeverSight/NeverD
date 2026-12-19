@@ -51,7 +51,8 @@ public:
   QString runId() const { return Runtime.runId(); }
   QVariantList execution() const { return Runtime.execution(); }
   QVariantMap contextUsage() const;
-  QString WorkerPath;
+  ToolAccess Access = ToolAccess::Full;
+  QString ToolHome, WorkerPath;
   RequestObjectImport ImportObject;
   bool UseMemory = true, GenerateMemory = false;
   bool AutomaticTitles = false;
@@ -62,6 +63,8 @@ public:
   void resumeQueue();
   bool editMessage(const QString &id, const QString &text);
   void discardQueuedInput(const QString &id);
+  bool updateQueuedInput(const QString &id, const QString &action,
+                         const QString &text);
   QString answer(const QString &messageId) const;
 signals:
   void messagesChanged();

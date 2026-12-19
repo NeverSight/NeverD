@@ -33,6 +33,8 @@ SideChat::SideChat(Project project, QString id, QObject *parent)
     }
   });
   connect(&Runtime, &ResearchRuntime::changed, this, &SideChat::runChanged);
+  connect(&Runtime, &ResearchRuntime::previewStorageError, this,
+          &SideChat::operationError);
   connect(&Runtime, &ResearchRuntime::memorySource, this,
           &SideChat::memorySource);
   connect(&Runtime, &ResearchRuntime::artifactsChanged, this,
@@ -76,9 +78,7 @@ SideChat::SideChat(Project project, QString id, QObject *parent)
               }
             }
             Conversation["messages"] = messages;
-            if (!Runtime.rejectedPrompt().isEmpty() && draft().isEmpty() &&
-                draftContext().isEmpty() && pendingInputs().isEmpty())
-              Conversation["draft"] = Runtime.rejectedPrompt();
+            Runtime.restoreRejectedInput(Conversation);
             if ((cancelled || !error.isEmpty() ||
                  !Runtime.reviewError().isEmpty()) &&
                 (Runtime.resultStatus() != "interrupted" ||
@@ -94,8 +94,10 @@ SideChat::SideChat(Project project, QString id, QObject *parent)
             updateAnswer(text, Runtime.resultStatus(), false,
                          Runtime.turnUsage());
             QString storageError;
-            if (!flush(storageError))
+            if (!flush(storageError)) {
+              Runtime.markSavePending(Conversation);
               emit operationError(storageError);
+            }
             emit messagesChanged();
             emit runChanged();
             emit finished();
@@ -203,12 +205,18 @@ QVariantMap SideChat::contextUsage() const {
     return Runtime.contextUsage();
   QJsonObject saved;
   QString error;
-  if (ProjectStore::readJson(
-          QDir(ProjectStore::sessionDirectory(ProjectValue, Id))
-              .filePath("router/context.json"),
-          saved, error, true))
-    return saved["usage"].toObject().toVariantMap();
-  return {};
+  const auto directory = ProjectStore::sessionDirectory(ProjectValue, Id);
+  QVariantMap result;
+  if (ProjectStore::readJson(QDir(directory).filePath("router/context.json"),
+                             saved, error, true))
+    result = saved["usage"].toObject().toVariantMap();
+  const auto totals = ResearchRuntime::savedPreviewTotals(directory);
+  const auto session = SessionUsage::saved(directory);
+  if (!session.isEmpty())
+    result["sessionTotals"] = session.toVariantMap();
+  if (!totals.isEmpty())
+    result["previewTotals"] = totals;
+  return result;
 }
 QString SideChat::answer(const QString &messageId) const {
   for (const auto &entry : Conversation["messages"].toArray()) {
@@ -240,10 +248,7 @@ bool SideChat::send(const ModelProfile &profile, QString key, QString mcp,
     messages.append(message);
     Conversation["messages"] = messages;
   } else {
-    auto pending = Conversation["pendingInputs"].toArray();
-    pending.append(input.toJson());
-    Conversation["pendingInputs"] = pending;
-    Conversation["queuePaused"] = false;
+    input.enqueue(Conversation);
   }
   Dirty = true;
   if (!flush(error)) {
@@ -255,8 +260,8 @@ bool SideChat::send(const ModelProfile &profile, QString key, QString mcp,
   if (running())
     return mode != "steer" ||
            Runtime.steer(input.Id, input.prompt(), error, input.Text);
-  return startNext(profile, std::move(key), std::move(mcp),
-                   std::move(sharedMemory), error);
+  return queuePaused() || startNext(profile, std::move(key), std::move(mcp),
+                                    std::move(sharedMemory), error);
 }
 bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
                          QJsonArray sharedMemory, QString &error) {
@@ -297,9 +302,11 @@ bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
   emit draftChanged();
   emit messagesChanged();
   ResearchRunOptions options;
+  options.Access = Access;
   options.UserPrompt = input->Text;
   options.UseMemory = UseMemory;
   options.GenerateMemory = GenerateMemory;
+  options.ToolHome = ToolHome;
   options.WorkerPath = WorkerPath;
   options.ImportObject = ImportObject;
   options.SessionId = Id;
@@ -324,7 +331,7 @@ bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
   }
   if (AutomaticTitles && firstQuestion) {
     requestConversationTitle(
-        *this, profile, key, input->Text, [this](const QString &title) {
+        Runtime, profile, key, input->Text, [this](const QString &title) {
           auto updated = Conversation;
           updated["generatedTitle"] = title;
           QString error;
@@ -352,17 +359,20 @@ void SideChat::cancel() {
   Runtime.cancel();
 }
 void SideChat::resumeQueue() {
-  if (running())
+  if (Conversation["pendingInputs"].toArray().isEmpty())
     return;
+  const bool paused = queuePaused();
   Conversation["queuePaused"] = false;
   Dirty = true;
   QString error;
   if (!flush(error)) {
+    Conversation["queuePaused"] = paused;
     emit operationError(error);
     return;
   }
   emit draftChanged();
-  emit nextInputRequested();
+  if (!running())
+    emit nextInputRequested();
 }
 void SideChat::discardQueuedInput(const QString &id) {
   auto pending = Conversation["pendingInputs"].toArray();

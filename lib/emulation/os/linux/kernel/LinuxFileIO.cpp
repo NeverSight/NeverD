@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 #include "LinuxFiles.h"
+#include "LinuxUserMemory.h"
 
 #include <algorithm>
 
@@ -83,9 +84,11 @@ LinuxFiles::readDescriptor(uint32_t FD, uint64_t Address, uint64_t Size,
     return readProc(*P, Address, Size, Result);
   auto *File = std::get_if<OpenFile>(I->second.get());
   if (!File) {
-    if (std::get<Stream>(*I->second) == Stream::Input)
+    if (std::get<Stream>(*I->second) != Stream::Input)
+      return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
+    if (!Options->StandardInput)
       return unsupported(Result, FileInputStream);
-    return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
+    return readInput(Address, Size, Result);
   }
   if ((File->Flags & 3) == 1)
     return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
@@ -130,7 +133,9 @@ LinuxFiles::seekDescriptor(uint32_t FD, uint64_t Offset, uint32_t Whence,
     return seekProc(*P, Offset, Whence, Result);
   auto *File = std::get_if<OpenFile>(I->second.get());
   if (!File) {
-    if (std::get<Stream>(*I->second) == Stream::Input)
+    // Declared input is a pipe; like the output streams it has no cursor.
+    if (std::get<Stream>(*I->second) == Stream::Input &&
+        !Options->StandardInput)
       return unsupported(Result, FileInputStream);
     return std::optional<uint64_t>(uint64_t(0) - IllegalSeek);
   }
@@ -168,6 +173,115 @@ llvm::Expected<uint64_t> LinuxFiles::read(OpenFile &File, uint64_t Address,
     File.Offset += Count;
   }
   return Copied;
+}
+
+llvm::Expected<std::optional<uint64_t>>
+LinuxFiles::readInput(uint64_t Address, uint64_t Size, ProcessResult &Result) {
+  // vfs_read checks the original extent; pipe_read then returns zero for an
+  // empty request and otherwise at most what the pipe holds, which is end of
+  // file once the declared bytes are consumed. A buffer that is accessible
+  // only in part is counted per pipe buffer, whose layout the declared input
+  // does not fix, so that copy stops instead of choosing a prefix.
+  if (Address > Layout.UserLimit || Size > Layout.UserLimit - Address)
+    return std::optional<uint64_t>(uint64_t(0) - BadAddress);
+  const llvm::ArrayRef<uint8_t> Input = *Options->StandardInput;
+  Size = std::min({Size, uint64_t(Input.size()) - InputConsumed,
+                   uint64_t(PipeCapacity), Layout.maxReadWriteCount()});
+  auto Stored =
+      writeUserMemory(CPU, Layout, Address, Input.slice(InputConsumed, Size));
+  if (!Stored)
+    return Stored.takeError();
+  switch (*Stored) {
+  case UserWriteResult::Stored:
+    InputConsumed += Size;
+    return std::optional<uint64_t>(Size);
+  case UserWriteResult::BadAddress:
+    return std::optional<uint64_t>(uint64_t(0) - BadAddress);
+  case UserWriteResult::MixedAccess:
+    return unsupported(Result, FileInputPartialOutput);
+  }
+  llvm_unreachable("unknown Linux user-copy outcome");
+}
+
+llvm::Expected<std::optional<uint64_t>>
+LinuxFiles::readAt(uint32_t FD, uint64_t Address, uint64_t Size,
+                   uint64_t Offset, ProcessResult &Result) {
+  // ksys_pread64 refuses a negative position, then the descriptor, then a
+  // description without positioned reads; vfs_read then checks the range.
+  if (Offset > MaxSignedIOSize)
+    return std::optional<uint64_t>(uint64_t(0) - InvalidArgument);
+  auto I = Descriptors.find(FD);
+  if (I == Descriptors.end())
+    return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
+  if (std::holds_alternative<OpenDirectory>(*I->second))
+    return std::optional<uint64_t>(uint64_t(0) - IsDirectory);
+  if (std::holds_alternative<OpenDevice>(*I->second) ||
+      std::holds_alternative<OpenProcFile>(*I->second))
+    return unsupported(Result, DeviceOperation);
+  auto *File = std::get_if<OpenFile>(I->second.get());
+  if (!File)
+    return std::optional<uint64_t>(uint64_t(0) - IllegalSeek);
+  if ((File->Flags & 3) == 1)
+    return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
+  OpenFile At = *File;
+  At.Offset = Offset;
+  auto Value = read(At, Address, Size);
+  if (!Value)
+    return Value.takeError();
+  return std::optional<uint64_t>(*Value);
+}
+
+std::variant<LinuxFiles::MappedFile, uint64_t, std::monostate>
+LinuxFiles::mappingFile(uint32_t FD, ProcessResult &Result) const {
+  // Like every other file service, a file mapping needs declared inputs.
+  if (!Options) {
+    unsupported(Result, FileInputsMissing);
+    return std::monostate{};
+  }
+  auto I = Descriptors.find(FD);
+  if (I == Descriptors.end())
+    return uint64_t(0) - BadDescriptor;
+  if (const auto *File = std::get_if<OpenFile>(I->second.get())) {
+    // A writable memory file shows its later writes through every page a
+    // private mapping has not yet copied, which is unmodeled.
+    if (MutableFiles.contains(File->Path) ||
+        Options->WriteLimits.contains(File->Path) ||
+        CreatedFileLimits.contains(File->Path)) {
+      unsupported(Result, FileMappingKind);
+      return std::monostate{};
+    }
+    if ((File->Flags & 3) == 1)
+      return MappedFile{{}, uint64_t(0) - AccessDenied, LargestFileOffset};
+    return MappedFile{fileBytes(*File), std::nullopt, LargestFileOffset};
+  }
+  // A socket's mapping belongs to its protocol, which may accept it.
+  if (std::holds_alternative<OpenDevice>(*I->second) ||
+      std::holds_alternative<OpenProcFile>(*I->second) ||
+      std::holds_alternative<OpenSocket>(*I->second)) {
+    unsupported(Result, FileMappingKind);
+    return std::monostate{};
+  }
+  if (const auto *S = std::get_if<Stream>(I->second.get())) {
+    // Only a declared pipe has a known kind. Its write ends are not
+    // readable, and pipes have no mmap operation.
+    if (!streamMetadata(*S)) {
+      unsupported(Result, FileMappingKind);
+      return std::monostate{};
+    }
+    return MappedFile{
+        {}, uint64_t(0) - (*S == Stream::Input ? NoDevice : AccessDenied)};
+  }
+  // Directories, epoll and process descriptors are readable and have no mmap
+  // operation.
+  return MappedFile{{}, uint64_t(0) - NoDevice};
+}
+
+const LinuxFileMetadata *LinuxFiles::streamMetadata(Stream S) const {
+  const uint32_t FD = S == Stream::Input    ? 0
+                      : S == Stream::Output ? uint32_t(StandardOutput)
+                                            : uint32_t(StandardError);
+  auto M = Options->StreamMetadata.find(FD);
+  return M == Options->StreamMetadata.end() ? nullptr : &M->second;
 }
 
 uint64_t LinuxFiles::seek(OpenFile &File, uint64_t Offset, uint32_t Whence) {

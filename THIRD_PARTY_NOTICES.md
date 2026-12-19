@@ -62,6 +62,13 @@ contributor credits from `third_party/capstone/LICENSES` and `CREDITS.TXT` under
 `share/neverd/licenses/capstone`; the product receipt records that source
 revision. The fork's original license and component notices remain applicable.
 
+## toml++
+
+NeverD Harness uses the MIT-licensed toml++ 3.4.0 to read Codex configuration
+without replacing existing server entries. The upstream license is installed
+under share/neverd/licenses/tomlplusplus.
+[Upstream source and notice](https://github.com/marzer/tomlplusplus/tree/v3.4.0)
+
 ## JSON Schema Validator
 
 NeverD Harness uses the MIT-licensed Modern C++ JSON Schema Validator 2.3.0
@@ -678,8 +685,8 @@ are retained beside the fixtures. They are test inputs, not a runtime dependency
 
 ## CLIProxyAPI model limits
 
-The offline Harness defaults in `tools/neverd-harness/models/models.json`
-use model identifiers and numeric limits from
+For the offline Harness defaults in `tools/neverd-harness/models/models.json`,
+NeverD adapted model identifiers and numeric limits published in
 [CLIProxyAPI's bundled model registry](https://github.com/router-for-me/CLIProxyAPI/blob/88bc4f757c09e2604cd84a1215f2c0dc0d5ff461/internal/registry/models/models.json).
 NeverD combines routes conservatively and maintains DeepSeek aliases separately.
 

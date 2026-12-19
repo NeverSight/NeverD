@@ -7,8 +7,11 @@
 
 #include "neverd/emulation/AddressSpace.h"
 #include "neverd/emulation/CPU.h"
+#include "neverd/emulation/ExecutionReport.h"
 
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/Support/Endian.h"
+#include "llvm/Support/JSON.h"
 
 #include <algorithm>
 
@@ -279,6 +282,88 @@ TEST(ExecutionConfiguration,
   ASSERT_FALSE(bool(Unknown));
   llvm::consumeError(Unknown.takeError());
 }
+// Auto prefers the host's hypervisor. On a host that cannot provide it the
+// same request runs on Unicorn, and the selection, the probe and the report
+// say why; an explicit native choice and a request Unicorn would run with
+// another privilege keep the native error.
+TEST(ExecutionConfiguration, AutoRunsOnUnicornWithoutTheHostHypervisor) {
+  auto Restore = llvm::scope_exit(
+      [] { setNativeBackendUnavailabilityForTesting(std::nullopt); });
+  ExecutionConfiguration Config;
+  Config.Contract = ExecutionContract::CheckedUserX64;
+  Config.Architecture = GuestArchitecture::X64;
+  const auto Native = llvm::cantFail(resolveExecutionConfiguration(Config));
+  if (Native.Configuration.Backend == ExecutionBackendKind::Unicorn)
+    GTEST_SKIP() << "no native backend for this host";
+  const auto Portable = llvm::cantFail(queryExecutionBackendBuild(
+      ExecutionBackendKind::Unicorn, GuestArchitecture::X64));
+  if (Portable.Availability != BackendAvailability::Available)
+    GTEST_SKIP() << "Unicorn is not in this build";
+  setNativeBackendUnavailabilityForTesting(BackendAvailability::DeviceAccess);
+  auto CPU = createExecutionBackend(Config, MemoryLimit);
+  ASSERT_TRUE(bool(CPU)) << llvm::toString(CPU.takeError());
+  EXPECT_EQ(CPU->Kind, ExecutionBackendKind::Unicorn);
+  const std::string NativeName =
+      executionBackendName(Native.Configuration.Backend);
+  EXPECT_EQ(CPU->Reason.rfind(NativeName, 0), 0u) << CPU->Reason;
+  EXPECT_NE(CPU->Reason.find(execution::HostUnavailableSelection),
+            std::string::npos)
+      << CPU->Reason;
+  const auto Fallback = llvm::cantFail(portableFallback(Config, Native));
+  EXPECT_EQ(Fallback.Configuration.Backend, ExecutionBackendKind::Unicorn);
+  EXPECT_EQ(Fallback.Configuration.Privilege, Native.Configuration.Privilege);
+  EXPECT_EQ(Fallback.Configuration.VirtualAddressBits,
+            Native.Configuration.VirtualAddressBits);
+
+  const auto Probe = llvm::cantFail(probeExecutionBackend(Config));
+  EXPECT_EQ(Probe.Availability, BackendAvailability::Available);
+  EXPECT_EQ(Probe.Selected, ExecutionBackendKind::Unicorn);
+  EXPECT_EQ(Probe.Reason, CPU->Reason);
+  // Resolution stays static: it names the host's preference.
+  EXPECT_EQ(Probe.Resolved.Configuration.Backend, Native.Configuration.Backend);
+  auto Report = executionCapabilitiesJSON(Config, /*ProbeHost=*/true);
+  ASSERT_TRUE(bool(Report)) << llvm::toString(Report.takeError());
+  auto Parsed = llvm::json::parse(*Report);
+  ASSERT_TRUE(bool(Parsed)) << llvm::toString(Parsed.takeError());
+  const auto *Host = Parsed->getAsObject()->getObject(execution_report::Host);
+  ASSERT_NE(Host, nullptr);
+  EXPECT_EQ(Host->getString(execution_report::Backend), "unicorn");
+  // The rest of the report describes the backend that ran, too.
+  const auto *Described =
+      Parsed->getAsObject()->getObject(execution_report::Configuration);
+  ASSERT_NE(Described, nullptr);
+  EXPECT_EQ(Described->getString(execution_report::Backend), "unicorn");
+  EXPECT_EQ(Parsed->getAsObject()->getString(execution_report::SelectionReason),
+            CPU->Reason);
+
+  const auto Refused = [&](ExecutionConfiguration Request) {
+    auto Result = createExecutionBackend(Request, MemoryLimit);
+    ASSERT_FALSE(bool(Result));
+    bool Unavailable = false;
+    llvm::handleAllErrors(
+        Result.takeError(), [&](const BackendUnavailableError &E) {
+          Unavailable = true;
+          EXPECT_EQ(E.availability(), BackendAvailability::DeviceAccess);
+        });
+    EXPECT_TRUE(Unavailable);
+  };
+  // A backend named explicitly is never replaced.
+  auto Explicit = Config;
+  Explicit.Backend = Native.Configuration.Backend;
+  Refused(Explicit);
+  auto NotAuto = portableFallback(Explicit, Native);
+  EXPECT_FALSE(bool(NotAuto));
+  llvm::consumeError(NotAuto.takeError());
+  // The driver profile runs at supervisor privilege natively and flat on
+  // Unicorn: not the same request.
+  ExecutionConfiguration Driver;
+  Driver.Contract = ExecutionContract::Legacy;
+  Driver.Architecture = GuestArchitecture::X64;
+  if (llvm::cantFail(resolveExecutionConfiguration(Driver))
+          .Configuration.Backend != ExecutionBackendKind::Unicorn)
+    Refused(Driver);
+}
+
 TEST(ExecutionConfiguration,
      StaticSupportIsSeparateFromHostPlatformAvailability) {
   auto Config = checked(GuestArchitecture::X64);

@@ -26,6 +26,7 @@
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/ir/med/MedStackAlignment.h"
+#include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/ir/med/X86/X86RegistrationDisplayJoins.h"
 #include "neverd/lift/IntegerRegisters.h"
@@ -1230,8 +1231,16 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
       auto &RootOps = Func.Blocks[Root].Ops;
       // The function entry's live-in copies are this prefix. Rename records
       // each identity copy's version from it; a later copy is a real write.
-      if (Root == 0)
+      if (Root == 0) {
+        const auto &Entry = Func.Blocks.front();
+        if (LinuxCalls && SourceReturnProjectionEnabled &&
+            Entry.isFunctionEntry(Func.Entry) && Entry.Preds.empty() &&
+            Entry.ExceptionalPreds.empty())
+          bindX86EntryHighBytes(InitOps, [&](uint64_t Reg) {
+            return ndVarToMedVar(NdVar::reg(Reg, 2));
+          });
         EntrySeedPrefix = InitOps.size();
+      }
       RootOps.insert(RootOps.begin(), InitOps.begin(), InitOps.end());
     }
     PhiLiveIn = std::move(LiveIn);

@@ -33,6 +33,73 @@ using namespace neverd::harness;
 class ProjectStoreTests : public QObject {
   Q_OBJECT
 private slots:
+  void segmentedTranscriptKeepsOneCommittedRevision() {
+    QTemporaryDir temp;
+    QString error;
+    const auto project = ProjectStore::create(temp.path(), "History", error);
+    QVERIFY2(project, qPrintable(error));
+    const QDir router(
+        QDir(ProjectStore::stateDirectory(*project)).filePath("router"));
+    const auto path = router.filePath("conversation.json");
+    QJsonObject saved;
+    QVERIFY(ProjectStore::readConversation(*project, saved, error));
+    QJsonArray rows;
+    for (int i = 0; i < 18; ++i)
+      rows.append(QJsonObject{
+          {"id", QUuid::createUuid().toString(QUuid::WithoutBraces)},
+          {"role", i % 2 ? "assistant" : "user"},
+          {"status", i % 2 ? "succeeded" : "saved"},
+          {"text", QString(kMaxStateBytes / 8, QChar('a' + i))},
+          {"objectId", ""},
+          {"createdAt", "2026-12-14T10:00:00.123Z"}});
+    saved["messages"] = rows;
+    QVERIFY2(ProjectStore::saveConversation(*project, saved, error),
+             qPrintable(error));
+    QJsonObject index, restored;
+    QVERIFY(ProjectStore::readJson(path, index, error));
+    const auto parts = index["messageSegments"].toArray();
+    QVERIFY(parts.size() > 1);
+    QCOMPARE(index["messages"].toArray().last(), rows.last());
+    QVERIFY(ProjectStore::readConversation(*project, restored, error));
+    QCOMPARE(restored, saved);
+
+    // The new tail cannot be stored. No prefix referenced by the last
+    // successful commit may be removed, even after a historical edit.
+    auto changed = rows.first().toObject();
+    changed["text"] = "Updated";
+    rows[0] = changed;
+    auto edit = saved;
+    edit["messages"] = rows;
+    edit["draft"] = QString(kMaxStateBytes, 'x');
+    QVERIFY(!ProjectStore::saveConversation(*project, edit, error));
+    error.clear();
+    QVERIFY(ProjectStore::readConversation(*project, restored, error));
+    QCOMPARE(restored, saved);
+    edit["draft"] = "";
+    QVERIFY(ProjectStore::saveConversation(*project, edit, error));
+    QVERIFY(ProjectStore::readConversation(*project, restored, error));
+    QCOMPARE(restored, edit);
+    QVERIFY(
+        !router.exists("conversation-" + parts.first().toString() + ".json"));
+    QVERIFY(ProjectStore::readJson(path, index, error));
+    const auto name = "conversation-" +
+                      index["messageSegments"].toArray().first().toString() +
+                      ".json";
+    QFile part(router.filePath(name));
+    QVERIFY(part.open(QIODevice::Append));
+    QCOMPARE(part.write(" "), 1);
+    part.close();
+    // A parseable replacement is still a different revision.
+    QVERIFY(!ProjectStore::readConversation(*project, restored, error));
+    QVERIFY(part.remove());
+    error.clear();
+    QVERIFY(!ProjectStore::readConversation(*project, restored, error));
+    error.clear();
+    index["messageSegments"] = QJsonArray{"../unrelated"};
+    QVERIFY(ProjectStore::writeJson(path, index, error));
+    QVERIFY(!ProjectStore::readConversation(*project, restored, error));
+  }
+
   void partialRepliesSurviveReopening() {
     QTemporaryDir temp;
     QVERIFY(temp.isValid());

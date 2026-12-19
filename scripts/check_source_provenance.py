@@ -427,13 +427,19 @@ HISTORY_ALLOWED: tuple[HistoryAllowance, ...] = (
     HistoryAllowance(
         path="THIRD_PARTY_NOTICES.md",
         rule="provenance-phrase",
-        commits=frozenset({"390f97e2f3e25a5afa2b792cab3725e979e01336"}),
-        line="include model identifiers and numeric limits adapted from",
+        commits=frozenset({
+            "170d17de4973751e8d0d604870ebffdfd71ae77e",
+            "390f97e2f3e25a5afa2b792cab3725e979e01336",
+        }),
+        line="",
         reason=(
-            "The replaced CLIProxyAPI attribution is followed by the registry "
-            "permalink at 88bc4f757c09e2604cd84a1215f2c0dc0d5ff461. The notice "
-            "retains the link, copyright and MIT license."
+            "The deleted line introduced the following permalink to the "
+            "CLIProxyAPI model registry at 88bc4f757c09e2604cd84a1215f2c0dc0d5ff461. "
+            "The revised attribution keeps both that source and the MIT notice."
         ),
+        line_sha256=frozenset({
+            "6101e1796c59522457dc5f15dbbc3ddd476de286998bd348d33074a8b7e3bbe9",
+        }),
     ),
     HistoryAllowance(
         path="tools/neverd-qt/tests/WorkbenchUnitTests.cpp",

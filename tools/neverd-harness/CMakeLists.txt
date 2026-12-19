@@ -32,8 +32,21 @@ set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME NeverDDesktop)
 install(FILES "${neverd_answer_schema_SOURCE_DIR}/LICENSE"
   DESTINATION share/neverd/licenses/json-schema-validator)
 
+# Parse existing TOML before appending the shared MCP setup entry. Do not
+# round-trip a user's config (including comments) through a TOML serializer.
+FetchContent_Declare(neverd_harness_toml
+  URL https://codeload.github.com/marzer/tomlplusplus/tar.gz/refs/tags/v3.4.0
+  URL_HASH SHA256=8517f65938a4faae9ccf8ebb36631a38c1cadfb5efa85d9a72e15b9e97d25155
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(neverd_harness_toml)
+install(FILES "${neverd_harness_toml_SOURCE_DIR}/LICENSE"
+  DESTINATION share/neverd/licenses/tomlplusplus)
+
 set(NEVERD_HARNESS_SOURCES
+  gateway/ClientRegistration.cpp gateway/ClientListing.cpp gateway/GatewayProbe.cpp ../neverd-mcp/ClientSetup.cpp
+  ToolCommands.cpp runtime/ToolCatalog.cpp runtime/ToolHub.cpp runtime/StdioMcpClient.cpp
   project/ProjectStore.cpp project/MemoryStore.cpp project/GoalState.cpp project/ConversationInput.cpp project/EvidenceStore.cpp
+  runtime/SessionUsage.cpp runtime/GoalReview.cpp
   platform/AppPaths.cpp platform/Translation.cpp platform/WorkbenchSettings.cpp
   models/ModelProfile.cpp models/Credentials.cpp models/ProviderCodec.cpp models/ModelClient.cpp
   models/ModelMetadataLookup.cpp
@@ -51,6 +64,7 @@ qt_add_resources(neverd-harness-model-defaults harness_model_defaults
 # The CLI owns the runtime. Direct unit tests reuse the private build objects.
 add_library(neverd-harness-objects OBJECT ${NEVERD_HARNESS_CONTROLLERS} ${NEVERD_HARNESS_SOURCES})
 target_compile_features(neverd-harness-objects PUBLIC cxx_std_20)
+target_link_libraries(neverd-harness-objects PRIVATE tomlplusplus::tomlplusplus)
 target_include_directories(neverd-harness-objects PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 # Languages.def: the workbench's interface languages are the Harness's too.
 target_include_directories(neverd-harness-objects PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-qt/app")
@@ -70,8 +84,11 @@ if(MSVC)
   target_compile_options(neverd-harness-objects PRIVATE /utf-8 /W4)
 endif()
 qt_add_executable(neverd-harness HarnessCli.cpp bridge/HarnessWorkbench.cpp
-  bridge/HarnessWorkspace.cpp)
+  bridge/HarnessWorkspace.cpp bridge/Stdio.cpp gateway/Gateway.cpp)
 target_link_libraries(neverd-harness PRIVATE neverd-harness-objects)
+qt_add_resources(neverd-harness harness_client_probes
+  PREFIX "/harness" FILES gateway/omp.mjs gateway/opencode.mjs gateway/gemini.mjs
+  gateway/vscode.js gateway/vscode-package.json)
 include(runtime/Monty.cmake)
 set_target_properties(neverd-harness PROPERTIES WIN32_EXECUTABLE FALSE MACOSX_BUNDLE FALSE)
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
@@ -107,11 +124,33 @@ target_link_libraries(neverd-harness PRIVATE neverd-harness-translations)
 if(BUILD_TESTING)
   find_package(Qt6 6.12 REQUIRED COMPONENTS Gui Test)
   find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
-  add_test(NAME NeverDHarness.ChatReplay
-    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatReplay.py"
+  foreach(test gateway_protocol tool_hub client_registration)
+    add_test(NAME NeverDHarness.${test} COMMAND "${Python3_EXECUTABLE}" -I -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/${test}.py" "$<TARGET_FILE:neverd-harness>")
+    set_tests_properties(NeverDHarness.${test} PROPERTIES LABELS "NeverDHarness" TIMEOUT 90)
+  endforeach()
+  foreach(suite Replay Continuity Reliability)
+    string(TOLOWER "${suite}" selection)
+    add_test(NAME NeverDHarness.Chat${suite}
+      COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatReplay.py"
+              "$<TARGET_FILE:neverd-harness>" --suite "${selection}")
+    set_tests_properties(NeverDHarness.Chat${suite} PROPERTIES
+      LABELS "NeverDHarness" TIMEOUT 360)
+  endforeach()
+  add_test(NAME NeverDHarness.ChatScore
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatScore.py"
+            --replay "$<TARGET_FILE:neverd-harness>")
+  add_test(NAME NeverDHarness.ChatScoreAccounting
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatScoreTests.py")
+  add_test(NAME NeverDHarness.ChatPolicy
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatPolicy.py"
             "$<TARGET_FILE:neverd-harness>")
-  set_tests_properties(NeverDHarness.ChatReplay PROPERTIES
-    LABELS "NeverDHarness" TIMEOUT 300)
+  set_tests_properties(NeverDHarness.ChatPolicy PROPERTIES LABELS "NeverDHarness" TIMEOUT 600)
+  add_test(NAME NeverDHarness.ChatQuality
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatLive.py"
+            "$<TARGET_FILE:neverd-harness>" --self-test)
+  set_tests_properties(NeverDHarness.ChatScore NeverDHarness.ChatScoreAccounting NeverDHarness.ChatQuality
+    PROPERTIES LABELS "NeverDHarness" TIMEOUT 120)
   add_test(NAME NeverDHarness.CommandLine COMMAND neverd-harness --help)
   set_tests_properties(NeverDHarness.CommandLine PROPERTIES
     LABELS "NeverDHarness" PASS_REGULAR_EXPRESSION "serve --stdio or run")
@@ -156,6 +195,17 @@ if(BUILD_TESTING)
     endif()
   endforeach()
   add_test(NAME NeverDHarness.Models COMMAND NeverDHarnessModelTests)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # On one CPU, Qt's HTTP thread nearly always waits for this thread as a
+    # stream the server closes ends, so a client that then waited for the
+    # HTTP thread would stall its follow-up for Qt's five-second limit.
+    add_test(NAME NeverDHarness.ModelsOnOneCPU COMMAND NeverDHarnessModelTests
+      closingStreamDoesNotDelayTheNextTurn closingStreamsHandOffWithoutWaiting
+      streamConnectionHandoff toolTurnsPublishProgressAndOnlyPublicText)
+    set_tests_properties(NeverDHarness.ModelsOnOneCPU PROPERTIES
+      ENVIRONMENT NEVERD_HARNESS_TEST_ONE_CPU=1 LABELS "NeverDHarness"
+      TIMEOUT 60)
+  endif()
   add_dependencies(NeverDHarnessModelTests NeverDHarnessFixtureMcp neverd-harness-python-runtime)
   add_test(NAME NeverDHarness.Interactions COMMAND NeverDHarnessInteractionTests)
   add_test(NAME NeverDHarness.Memories COMMAND NeverDHarnessMemoryTests)

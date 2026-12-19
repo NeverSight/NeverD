@@ -7760,6 +7760,143 @@ TEST(MedABIPass, CallClobberPhisDoNotInventTrailingArguments) {
         }
 }
 
+TEST(MedABIPass, SysVCallbackDoesNotTakeJoinedEntryScratchAndClobber) {
+  constexpr Arch A = Arch::X64;
+  const auto &TRI = getTargetRegInfo(A);
+  const auto Layout = TRI.integerArgumentLayout(BinaryFormat::ELF);
+  const auto Third = Layout.Registers[2];
+  for (bool RealWrite : {false, true}) {
+    SCOPED_TRACE(RealWrite);
+    MedFunc F;
+    F.Entry = 0x1000;
+    F.Blocks.resize(4);
+    for (int I = 0; I < 4; ++I) {
+      F.Blocks[I].Id = I;
+      F.Blocks[I].StartAddr = F.Entry + 16 * I;
+    }
+    F.Blocks[0].Succs = {1, 2};
+    for (int I : {1, 2}) {
+      F.Blocks[I].Preds = {0};
+      F.Blocks[I].Succs = {3};
+    }
+    // One predecessor carries entry scratch through an empty block. The
+    // other carries a call kill. A genuine first definition may also be
+    // numbered zero, so a version check alone is not a proof.
+    const auto Initial = reg(20, 0, 8, Third, A);
+    if (RealWrite)
+      F.Blocks[1].Ops.push_back(
+          unary(NdOp::COPY, Initial, MedVar::makeConst(29, 8)));
+    MedOp Prior;
+    Prior.Opcode = NdOp::CALL;
+    Prior.CallSiteId = 1;
+    Prior.addInput(MedVar::makeConst(0x2000, 8));
+    F.Blocks[2].Ops.push_back(Prior);
+    const auto Kill = reg(20, 1, 8, Third, A);
+    F.CallClobbers.push_back({Kill, 1});
+    auto &Join = F.Blocks[3];
+    Join.Preds = {1, 2};
+    const auto Merged = reg(20, 2, 8, Third, A);
+    PhiNode Phi;
+    Phi.Output = Merged;
+    Phi.Args = {{1, Initial}, {2, Kill}};
+    Join.Phis.push_back(Phi);
+    for (int K = 0; K < 2; ++K)
+      Join.Ops.push_back(unary(NdOp::COPY,
+                               reg(100 + K, 1, 8, Layout.Registers[K], A),
+                               MedVar::makeConst(11 + K, 8)));
+    // A later scratch write makes recovery inspect the gap. It cannot
+    // establish a third argument unless that position has a real source.
+    Join.Ops.push_back(unary(NdOp::COPY, reg(103, 1, 8, Layout.Registers[3], A),
+                             MedVar::makeConst(47, 8)));
+    MedOp Call;
+    Call.Opcode = NdOp::INDIR_CALL;
+    Call.CallSiteId = 2;
+    Call.addInput(reg(90, 1, 8, TRI.IntReturnReg, A));
+    Join.Ops.push_back(Call);
+    BinaryImage Image;
+    Image.Arch = A;
+    Image.Format = BinaryFormat::ELF;
+    recoverCallAbi(F, A, {}, &Image);
+    ASSERT_EQ(F.CallInfos.size(), 2u);
+    const auto &CI = F.CallInfos.back();
+    ASSERT_TRUE(CI.IsIndirect);
+    ASSERT_EQ(CI.Args.size(), RealWrite ? 4u : 2u);
+    if (RealWrite)
+      EXPECT_EQ(CI.Args[2], Merged);
+    else
+      EXPECT_EQ(CI.LeftoverRegisterArgIdx, 2);
+  }
+}
+
+TEST(MedABIPass, LoadedSysVCallbackNeedsTheWholeSetupSuffix) {
+  constexpr Arch A = Arch::X64;
+  const auto &TRI = getTargetRegInfo(A);
+  const auto Layout = TRI.integerArgumentLayout(BinaryFormat::ELF);
+  for (bool LastWritten : {false, true}) {
+    SCOPED_TRACE(LastWritten);
+    MedFunc F;
+    F.Entry = 0x1000;
+    F.Blocks.resize(5);
+    for (int I = 0; I < 5; ++I) {
+      F.Blocks[I].Id = I;
+      F.Blocks[I].StartAddr = F.Entry + 16 * I;
+    }
+    F.Blocks[0].Succs = {1, 2};
+    for (int I : {1, 2}) {
+      F.Blocks[I].Preds = {0};
+      F.Blocks[I].Succs = {3};
+    }
+    MedOp Prior;
+    Prior.Opcode = NdOp::CALL;
+    Prior.CallSiteId = 1;
+    Prior.addInput(MedVar::makeConst(0x2000, 8));
+    F.Blocks[2].Ops.push_back(Prior);
+    F.Blocks[1].Succs.push_back(4);
+    F.Blocks[3].Preds = {1, 2};
+    F.Blocks[3].Succs = {4};
+    auto &Join = F.Blocks[4];
+    Join.Preds = {1, 3};
+    // Optional tracing calls leave several consecutive registers with
+    // definitions only on the path that skipped tracing.
+    for (int I : {1, 2, 3}) {
+      auto Word = [&](int Version) {
+        return reg(20 + I, Version, 8, Layout.Registers[I], A);
+      };
+      F.Blocks[1].Ops.push_back(
+          unary(NdOp::COPY, Word(1), MedVar::makeConst(40 + I, 8)));
+      F.CallClobbers.push_back({Word(2), 1});
+      PhiNode Phi;
+      Phi.Output = Word(3);
+      Phi.Args = {{1, Word(1)}, {2, Word(2)}};
+      F.Blocks[3].Phis.push_back(Phi);
+      Phi.Output = Word(4);
+      Phi.Args = {{1, Word(1)}, {3, Word(3)}};
+      Join.Phis.push_back(Phi);
+    }
+    Join.Ops.push_back(unary(NdOp::COPY, reg(30, 1, 8, Layout.Registers[0], A),
+                             MedVar::makeConst(7, 8)));
+    if (LastWritten)
+      Join.Ops.push_back(unary(NdOp::COPY,
+                               reg(31, 1, 8, Layout.Registers[3], A),
+                               MedVar::makeConst(47, 8)));
+    auto Target = reg(90, 1, 8, TRI.IntReturnReg, A);
+    Join.Ops.push_back(unary(NdOp::LOAD, Target, temp(91, 0, 8, A)));
+    MedOp Call;
+    Call.Opcode = NdOp::INDIR_CALL;
+    Call.CallSiteId = 2;
+    Call.addInput(Target);
+    Join.Ops.push_back(Call);
+    BinaryImage Image;
+    Image.Arch = A;
+    Image.Format = BinaryFormat::ELF;
+    recoverCallAbi(F, A, {}, &Image);
+    ASSERT_EQ(F.CallInfos.size(), 2u);
+    const auto &CI = F.CallInfos.back();
+    ASSERT_TRUE(CI.IsIndirect);
+    EXPECT_EQ(CI.Args.size(), LastWritten ? 4u : 1u);
+  }
+}
+
 TEST(MedABIPass, DirectCallUsesWidestEquallySeededArgumentPhi) {
   constexpr Arch TheArch = Arch::AArch64;
   const TargetRegInfo &TRI = getTargetRegInfo(TheArch);
@@ -12524,6 +12661,65 @@ TEST(GuardedZeroSelect, ANonzeroSourceDecidesTheBsrSelect) {
   EXPECT_EQ(foldGuardedZeroSelects(ZeroEdge), 0u);
   LowFunc Rewritten = Build(/*OnNonzeroEdge=*/true, /*WriteRdiFirst=*/true);
   EXPECT_EQ(foldGuardedZeroSelects(Rewritten), 0u);
+
+  // A loop checks the initial count on one edge and its current value on
+  // the back edge. A test on just one of those edges is insufficient.
+  auto Loop = [&](bool EnterNonzero, bool RepeatNonzero) {
+    LowFunc F = Build(EnterNonzero, false);
+    auto &B = F.Blocks[1];
+    B.Ops.pop_back();
+    LowOp Decrement;
+    Decrement.Addr = 0x100C;
+    Decrement.Opcode = NdOp::INT_SUB;
+    Decrement.Output = Rdi;
+    Decrement.addInput(Rdi);
+    Decrement.addInput(NdVar::cst(1, 8));
+    B.Ops.push_back(Decrement);
+    LowOp Test = F.Blocks[0].Ops[1];
+    Test.Addr = Decrement.Addr;
+    Test.Inputs[0] = Rdi;
+    B.Ops.push_back(Test);
+    LowOp Edge = F.Blocks[0].Ops.back();
+    Edge.Addr = 0x100E;
+    Edge.Inputs[0] = NdVar::cst(RepeatNonzero ? 0x1010 : 0x1005, 8);
+    B.Ops.push_back(Edge);
+    B.Succs = {1, 2};
+    return F;
+  };
+  for (bool Enter : {true, false})
+    for (bool Repeat : {true, false}) {
+      auto F = Loop(Enter, Repeat);
+      EXPECT_EQ(foldGuardedZeroSelects(F), unsigned(Enter && Repeat));
+    }
+  auto Exceptional = Loop(true, true);
+  Exceptional.Blocks[1].ExceptionalPreds.emplace_back();
+  EXPECT_EQ(foldGuardedZeroSelects(Exceptional), 0u);
+  auto Entry = Loop(true, true);
+  Entry.Entry = Entry.Blocks[1].StartAddr;
+  EXPECT_EQ(foldGuardedZeroSelects(Entry), 0u);
+
+  // The first test can be on the original count rather than its copy.
+  // A partial write to either one in between invalidates that proof.
+  const NdVar Rdx = NdVar::reg(x86reg::RDX, 8);
+  auto Copied = Loop(true, true);
+  auto &Head = Copied.Blocks.front();
+  Head.Ops.front().Inputs[0] = Head.Ops.front().Inputs[1] = Rdx;
+  LowOp Save;
+  Save.Addr = 0x1000;
+  Save.Opcode = NdOp::COPY;
+  Save.Output = Rdi;
+  Save.addInput(Rdx);
+  Head.Ops.insert(Head.Ops.begin(), Save);
+  for (auto Register : {Rdi, Rdx}) {
+    auto Changed = Copied;
+    auto &Ops = Changed.Blocks.front().Ops;
+    LowOp Write = Save;
+    Write.Output = NdVar::reg(Register.Offset + 1, 1);
+    Write.Inputs[0] = NdVar::cst(0, 1);
+    Ops.insert(Ops.begin() + 1, Write);
+    EXPECT_EQ(foldGuardedZeroSelects(Changed), 0u);
+  }
+  EXPECT_EQ(foldGuardedZeroSelects(Copied), 1u);
 }
 
 TEST(CallRegisterEffects, BoundsTheIncomingStackSlotsABodyReads) {

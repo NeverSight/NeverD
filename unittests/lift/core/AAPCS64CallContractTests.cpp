@@ -443,6 +443,45 @@ int main(void) {
   }
 }
 
+TEST(AAPCS64CallContract, AnOutlineAtomicReturnsOneWordAcrossItsKeptX1) {
+  // __aarch64_ldadd8_rel returns the old value in X0 and keeps X1, where the
+  // caller still holds the pointer it passed: the next call that takes X0
+  // and X1 takes the caller's own X1, not a second word of the helper's
+  // result, whose X1 the helper never writes.
+  constexpr va_t Helper = Text + 0x40, Taker = Text + 0x60;
+  const auto bl = [](va_t At, va_t Target) {
+    return 0x94000000u | (((Target - At) / 4) & 0x03FFFFFFu);
+  };
+  const BinaryImage Image =
+      makeImage({{Text,
+                  {PushFrame, SetFrame,
+                   0xAA0003E1u, // mov x1, x0
+                   0x92800000u, // mov x0, #-1
+                   bl(Text + 16, Helper), bl(Text + 20, Taker), PopFrame, Ret}},
+                 {Helper, {0xF8600020u, Ret}}, // ldaddl x0, x0, [x1]
+                 {Taker, {0xF9000020u, Ret}}}, // str x0, [x1]
+                {{Text, "release_one"},
+                 {Helper, "__aarch64_ldadd8_rel"},
+                 {Taker, "consume"}},
+                {});
+  llvm::LLVMContext Context;
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  const auto Result = Pipeline().run(Image, Context, Options);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  const auto Med =
+      std::find_if(Result.MedFuncs.begin(), Result.MedFuncs.end(),
+                   [&](const MedFunc &F) { return F.Entry == Helper; });
+  ASSERT_NE(Med, Result.MedFuncs.end());
+  EXPECT_TRUE(Med->MultiReturn.empty());
+  const auto High =
+      std::find_if(Result.HighFuncs.begin(), Result.HighFuncs.end(),
+                   [&](const HighFunc &F) { return F.Entry == Helper; });
+  ASSERT_NE(High, Result.HighFuncs.end());
+  ASSERT_TRUE(High->ReturnType);
+  EXPECT_EQ(High->ReturnType->Size, 8u);
+}
+
 TEST(AAPCS64CallContract, AWordTakenInPlaceKeepsBothProvenReturnWords) {
   // pair_caller passes what omitted_pair returns straight on to the next
   // call, as `resume_unwind(catch_unwind::cleanup(p))` does: no instruction
@@ -4705,6 +4744,72 @@ TEST(AAPCS64CallContract, AMachineOutlinedRoutineRunsInItsCallersPlace) {
     ASSERT_FALSE(Body.empty()) << Name << "\n" << Source;
     EXPECT_NE(Body.find(Kept), std::string::npos) << Name << "\n" << Source;
   }
+}
+
+TEST(AAPCS64CallContract, ARoutineEveryCallLiftsIsNoFunctionOfItsOwn) {
+  // A machine-outlined routine each call lifts in its caller's place is
+  // part of its callers: the whole image takes it for no function, whose
+  // own body would read a stack slot its callers alone set.  One a call
+  // keeps, as it branches, or a tail jump names, stays a function, and so
+  // does one a run asks for.
+  constexpr va_t UseFlags = Text, UseBranchy = Text + 0x40;
+  constexpr va_t TailUser = Text + 0x80, Flags = Text + 0x100;
+  constexpr va_t Branchy = Text + 0x120, Tail = Text + 0x140;
+  constexpr uint32_t SaveFrame = 0xA9BE7BFDu;    // stp x29, x30, [sp, #-32]!
+  constexpr uint32_t RestoreFrame = 0xA8C27BFDu; // ldp x29, x30, [sp], #32
+  constexpr uint32_t KeepX0 = 0xF9000FE0u;       // str x0, [sp, #24]
+  constexpr uint32_t ReadKept = 0xF9400FE0u;     // ldr x0, [sp, #24]
+  const auto Caller = [&](va_t At, va_t Target) {
+    return std::vector<uint32_t>{
+        SaveFrame, SetFrame,     KeepX0, bl(At + 12, Target),
+        AddW0One,  RestoreFrame, Ret};
+  };
+  const BinaryImage Img = outlinedImage({
+      {UseFlags, "use_kept", 28, Caller(UseFlags, Flags)},
+      {UseBranchy, "use_branchy", 28, Caller(UseBranchy, Branchy)},
+      {TailUser, "tail_user", 4, {b(TailUser, Tail)}},
+      {Flags, "OUTLINED_FUNCTION_0", 8, {ReadKept, Ret}},
+      // No size: the branch alone keeps its call.
+      {Branchy,
+       "OUTLINED_FUNCTION_3",
+       0,
+       {0xB4000040u /* cbz x0, +8 */, 0xD2800020u /* mov x0, #1 */, Ret}},
+      {Tail, "OUTLINED_FUNCTION_6", 8, {ReadKept, Ret}},
+  });
+  for (const bool Whole : {true, false}) {
+    SCOPED_TRACE(Whole);
+    llvm::LLVMContext Context;
+    const PipelineResult Result =
+        run(Img, Context,
+            Whole ? std::set<va_t>{}
+                  : std::set<va_t>{UseFlags, UseBranchy, TailUser, Flags,
+                                   Branchy, Tail});
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    const auto Lifted = [&](va_t Entry) {
+      return llvm::any_of(Result.LowFuncs, [&](const LowFunc &Function) {
+        return Function.Entry == Entry;
+      });
+    };
+    EXPECT_TRUE(Lifted(UseFlags));
+    EXPECT_EQ(Lifted(Flags), !Whole);
+    EXPECT_TRUE(Lifted(Branchy));
+    EXPECT_TRUE(Lifted(Tail));
+    if (!Whole)
+      continue;
+    const auto Audit = llvm::find_if(
+        Result.FunctionAudits,
+        [&](const PipelineFunctionAudit &A) { return A.Entry == Flags; });
+    ASSERT_NE(Audit, Result.FunctionAudits.end());
+    EXPECT_EQ(Audit->Disposition,
+              PipelineFunctionDisposition::AbsorbedFunctionChunk);
+  }
+  const std::string Source = highC(Img, {});
+  EXPECT_EQ(Source.find("OUTLINED_FUNCTION_0("), std::string::npos) << Source;
+  const std::string Kept = body(Source, "use_kept");
+  ASSERT_FALSE(Kept.empty()) << Source;
+  EXPECT_EQ(Kept.find("__builtin_trap"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("OUTLINED_FUNCTION_3("), std::string::npos) << Source;
+  EXPECT_NE(Source.find("OUTLINED_FUNCTION_6("), std::string::npos) << Source;
 }
 
 TEST(AAPCS64CallContract, AWindowsWordPairSurvivesARetryLoop) {

@@ -3114,6 +3114,19 @@ int main(int argc, char **argv) {
         self.assertEqual(result.skipped, 1)
         self.assertEqual(result.runtime_names, frozenset())
 
+    def test_long_gtest_filter_is_replayed_in_one_flag_file(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            flagfile = Path(temp) / "many cases.flags"
+            argument = capabilities._gtest_selection_argument
+            self.assertEqual(argument("One.Case", flagfile), "--gtest_filter=One.Case")
+            self.assertFalse(flagfile.exists())
+            names = ":".join(f"Suite.Example{number}" for number in range(3000))
+            self.assertEqual(argument(names, flagfile), f"--gtest_flagfile={flagfile}")
+            self.assertEqual(flagfile.read_bytes(), f"--gtest_filter={names}\n".encode())
+            for bad in ("\r", "\n", "\0"):
+                with self.assertRaises(ValueError):
+                    argument(names + bad + "--gtest_list_tests", flagfile)
+
     def test_optional_skips_require_two_matching_observations(self) -> None:
         target = "NeverDThreadPointerTests"
         name = "Transports/State.Registers/2"
@@ -3579,10 +3592,12 @@ class RepositoryCapabilityTests(unittest.TestCase):
             },
             "emulation.linux-process": {
                 "c": [
-                    "neverd_emulate_process_json"
+                    "neverd_emulate_process_json",
+                    "neverd_elf_dependencies_json"
                 ],
                 "python": [
-                    "Session.emulate_process"
+                    "Session.emulate_process",
+                    "Session.elf_dependencies"
                 ],
                 "cli": [
                     "neverd emulate",
@@ -3590,7 +3605,8 @@ class RepositoryCapabilityTests(unittest.TestCase):
                     "neverd emulate --options"
                 ],
                 "json": [
-                    "neverd_emulate_process_json"
+                    "neverd_emulate_process_json",
+                    "neverd_elf_dependencies_json"
                 ]
             },
             "emulation.build-features": {

@@ -335,6 +335,36 @@ linuxFileOptionsFromJSON(const llvm::json::Value &Value) {
       }
       continue;
     }
+    if (Name == field::StandardInput) {
+      auto Hex = V.getAsString();
+      if (!Hex || Hex->size() % 2 || !llvm::all_of(*Hex, llvm::isHexDigit) ||
+          Hex->size() / 2 > linux_model::FileByteLimit - PayloadBytes)
+        return invalid(Name);
+      PayloadBytes += Hex->size() / 2;
+      std::string Data = llvm::fromHex(*Hex);
+      Out.StandardInput.emplace(Data.begin(), Data.end());
+      continue;
+    }
+    if (Name == field::StreamMetadata) {
+      const auto *Streams = V.getAsObject();
+      if (!Streams)
+        return invalid(Name);
+      for (const auto &[Stream, M] : *Streams) {
+        const uint32_t FD = Stream == field::StreamInput ? 0
+                            : Stream == field::StreamOutput
+                                ? uint32_t(linux_model::StandardOutput)
+                            : Stream == field::StreamError
+                                ? uint32_t(linux_model::StandardError)
+                                : UINT32_MAX;
+        if (FD == UINT32_MAX)
+          return invalid(Name);
+        auto Parsed = metadata(M);
+        if (!Parsed)
+          return Parsed.takeError();
+        Out.StreamMetadata.emplace(FD, std::move(*Parsed));
+      }
+      continue;
+    }
     if (Name == field::DescriptorLimit) {
       auto N = V.getAsUINT64();
       if (!N || *N > UINT32_MAX)

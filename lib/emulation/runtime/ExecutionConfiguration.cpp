@@ -44,6 +44,11 @@ const char *const X64UserInstructions[] = {
 #define NEVERD_X64_SERVICE(Kind, Name, ...) #Name,
 #include "../arch/x86_64/X64ServiceInstructions.def"
 #undef NEVERD_X64_SERVICE
+#define NEVERD_X64_USER_PROCESSOR_INSTRUCTION(Name, ...) #Name,
+#define NEVERD_X64_USER_STATE_INSTRUCTION(Name, Access) #Name,
+#include "../arch/x86_64/X64UserProcessor.def"
+#undef NEVERD_X64_USER_STATE_INSTRUCTION
+#undef NEVERD_X64_USER_PROCESSOR_INSTRUCTION
 };
 const char *const ARMUserInstructions[] = {
 #define NEVERD_AARCH64_INSTRUCTION(Name, Kind) #Name,
@@ -278,6 +283,22 @@ const char *executionControlPrecisionName(ExecutionControlPrecision Precision) {
   llvm_unreachable(diagnostic::UnknownControlPrecision);
 }
 
+llvm::Expected<ResolvedExecutionConfiguration>
+portableFallback(const ExecutionConfiguration &Configuration,
+                 const ResolvedExecutionConfiguration &Native) {
+  if (Configuration.Backend != ExecutionBackendKind::Auto ||
+      Native.Configuration.Backend == ExecutionBackendKind::Unicorn)
+    return diagnostic::error(diagnostic::NoPortableFallback);
+  // The request as the native profile resolved it: Unicorn has to admit the
+  // same privilege, address width and page size, not its own defaults.
+  auto Portable = Configuration;
+  Portable.Backend = ExecutionBackendKind::Unicorn;
+  Portable.Privilege = Native.Configuration.Privilege;
+  Portable.VirtualAddressBits = Native.Configuration.VirtualAddressBits;
+  Portable.PageSize = Native.Configuration.PageSize;
+  return resolveExecutionConfiguration(Portable);
+}
+
 llvm::Expected<ExecutionBackendProbe>
 probeExecutionBackend(const ExecutionConfiguration &Configuration) {
   auto Resolved = resolveExecutionConfiguration(Configuration);
@@ -287,6 +308,12 @@ probeExecutionBackend(const ExecutionConfiguration &Configuration) {
       createExecutionBackend(Configuration, Resolved->Capabilities.PageSize);
   BackendAvailability Availability = BackendAvailability::Available;
   std::string Reason = diagnostic::ProbeReady;
+  auto Selected = Resolved->Configuration.Backend;
+  // A fallback is available on this host, and says why it was taken.
+  if (Result && Result->Kind != Selected) {
+    Selected = Result->Kind;
+    Reason = Result->Reason;
+  }
   if (!Result) {
     Availability = BackendAvailability::InitializationFailed;
     auto E = llvm::handleErrors(
@@ -299,6 +326,6 @@ probeExecutionBackend(const ExecutionConfiguration &Configuration) {
     Reason = llvm::toString(std::move(E));
   }
   return ExecutionBackendProbe{std::move(*Resolved), Availability,
-                               std::move(Reason)};
+                               std::move(Reason), Selected};
 }
 } // namespace neverd::emulation

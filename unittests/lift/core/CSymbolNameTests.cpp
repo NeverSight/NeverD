@@ -94,6 +94,39 @@ std::vector<HighFunc> cxxCaller(const char *Prefix) {
        callStatement(P + "__nd_probe_hook", 0x2030)})};
 }
 
+TEST(CSymbolNames, MsvcInstancesOfDifferentFloatResultsKeepTheirOwnNames) {
+  // Math::Clamp<float> and Math::Clamp<double> share the stem `Clamp`, as
+  // every instance of one template does, and MSVC stems merge into one
+  // declaration.  One declaration cannot return both a float and a double:
+  // where the calls need both, each instance keeps a name of its own and
+  // links by its symbol.  Instances whose calls agree still merge.
+  const std::string Single = "??$Clamp@M@Math@@YAMM@Z";
+  const std::string Double = "??$Clamp@N@Math@@YANN@Z";
+  const auto Emit = [&](uint16_t SecondWidth) {
+    HighStmt First = callStatement(Single, 0x2000);
+    First.CallExpr->Type = NdType::makeFloat(4);
+    HighStmt Second = callStatement(Double, 0x2010);
+    Second.CallExpr->Type = NdType::makeFloat(SecondWidth);
+    std::string Text;
+    try {
+      Text = emitHighC(
+          {function("run_math", 0x1000, {std::move(First), std::move(Second)})},
+          BinaryFormat::COFF, Arch::X64);
+    } catch (const std::exception &Error) {
+      ADD_FAILURE() << Error.what();
+    }
+    return Text;
+  };
+  const std::string Apart = Emit(8);
+  EXPECT_NE(Apart.find("Clamp("), NotFound) << Apart;
+  EXPECT_NE(Apart.find("Clamp_2("), NotFound) << Apart;
+  EXPECT_NE(Apart.find(Single), NotFound) << Apart;
+  EXPECT_NE(Apart.find(Double), NotFound) << Apart;
+  const std::string Merged = Emit(4);
+  EXPECT_NE(Merged.find("Clamp("), NotFound) << Merged;
+  EXPECT_EQ(Merged.find("Clamp_2("), NotFound) << Merged;
+}
+
 TEST(CSymbolNames, ABIUnderscoreOnlyWhereTheFormatAddsOne) {
   EXPECT_TRUE(hasABIUnderscore(BinaryFormat::MachO, Arch::AArch64));
   EXPECT_TRUE(hasABIUnderscore(BinaryFormat::COFF, Arch::X86));

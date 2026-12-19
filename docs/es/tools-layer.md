@@ -6,10 +6,12 @@
 
 > Esta página resume la [guía en inglés](../tools-layer.md). Conserva la arquitectura, las reglas de registro y llamada, el registro de operaciones, el protocolo sin interfaz y los comandos de verificación; la semántica detallada de las continuaciones, la cancelación y el cierre permanece en la guía en inglés.
 
-`neverd_tools` es una biblioteca C++20 situada sobre NPH. Descubre herramientas, congela un paso del consumidor, invoca registros de acción exactos, conserva los registros de operaciones y enruta las llamadas posteriores explícitas. No depende de Qt, de un Agent, de un cliente de modelos ni del motor de análisis, y tanto `neverd-plugin-host tools` como `neverd-harness` usan el registro.
+`neverd_tools` es una biblioteca C++20 situada sobre NPH. Descubre herramientas, congela un paso del consumidor, invoca registros de acción exactos, conserva los registros de operaciones y enruta las llamadas posteriores explícitas. No depende de Qt, de Harness, de un cliente de modelos ni del motor de análisis, y tanto `neverd-plugin-host tools` como `neverd-harness` usan el registro.
+
+[Centro de herramientas y pasarela MCP de Harness](harness-tools.md) — Catálogo común de servidores MCP locales y complementos de proceso con permisos separados para Harness y los clientes externos
 
 ```text
-headless JSON-lines caller / NeverD Harness
+neverd-plugin-host tools / NeverD Harness / MCP gateway
                          ↓
                  neverd_tools
        frozen sets, policy, call IDs, continuations
@@ -17,9 +19,7 @@ headless JSON-lines caller / NeverD Harness
               NPH Actions / ProcessActions
        owner registrations, leases, Tasks, Process, Protocol
                          ↓
-             external plugin and project adapter
-                         ↓
-         existing ND worker / SDK revision and journal
+           process plugin / MCP server / ND worker
 ```
 
 ## Funciones implementadas

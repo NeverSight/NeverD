@@ -99,6 +99,9 @@ public:
   /// retry.
   std::optional<Operation> operation(const std::string &Id) const;
   bool cancel(const std::string &Id);
+  /// Release an acknowledged terminal operation and its deduplication key.
+  /// Only for consumers that never replay call IDs or use continuations.
+  bool forgetCompleted(const std::string &Id);
   /// Detach notifications without losing in-flight operations or receipts.
   void setObserver(Changed Notify);
   std::string runtimeId() const;

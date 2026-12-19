@@ -217,18 +217,39 @@ TEST(CPUSelection, MatchingGuestUsesTheNativeHostBackend) {
   constexpr auto ISA = GuestArchitecture::AArch64;
   constexpr auto Contract = ExecutionContract::CheckedAArch64;
 #endif
+  const bool Required =
+      std::getenv(RequireNative) || requireHvf(Native, ISA) ||
+      (Native == ExecutionBackendKind::WHP && std::getenv(RequireWhp));
   auto B =
       createExecutionBackend(ExecutionBackendKind::Auto, Contract, Limit, ISA);
   if (!B) {
     auto E = B.takeError();
     const bool Unavailable = E.isA<BackendUnavailableError>();
     const auto Reason = llvm::toString(std::move(E));
-    if (Unavailable && !std::getenv(RequireNative) && !requireHvf(Native, ISA))
+    if (Unavailable && !Required)
       GTEST_SKIP() << Reason;
     FAIL() << Reason;
   }
+  ASSERT_NE(B->CPU, nullptr);
+  EXPECT_EQ(B->CPU->architecture(), ISA);
 #if defined(__linux__) || defined(_WIN32) || defined(__APPLE__)
-  EXPECT_EQ(B->Kind, Native);
+  // A hosted VM can match the guest ISA without providing a hypervisor.
+  // Auto may use Unicorn only when the identical explicit request reports
+  // the native backend unavailable. A required hardware run must use it.
+  if (B->Kind == ExecutionBackendKind::Unicorn && !Required) {
+    auto Hardware = createExecutionBackend(Native, Contract, Limit, ISA);
+    ASSERT_FALSE(bool(Hardware)) << B->Reason;
+    auto Error = Hardware.takeError();
+    const bool Unavailable = Error.isA<BackendUnavailableError>();
+    const auto Reason = llvm::toString(std::move(Error));
+    ASSERT_TRUE(Unavailable) << Reason;
+    EXPECT_TRUE(B->Reason.starts_with(executionBackendName(Native)))
+        << B->Reason;
+    EXPECT_TRUE(B->Reason.ends_with(execution::HostUnavailableSelection))
+        << B->Reason;
+    return;
+  }
+  EXPECT_EQ(B->Kind, Native) << B->Reason;
 #else
   EXPECT_EQ(B->Kind, ExecutionBackendKind::Unicorn);
 #endif

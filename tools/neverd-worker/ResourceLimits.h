@@ -43,6 +43,49 @@ inline constexpr std::size_t kPatchTextBytes =
 /// Paired Clang/GCC requests cross over to streamed range rows at 32 entries.
 inline constexpr std::size_t kPatchMinEncodedRangeRows = 32;
 
+// tools/neverd-worker/LinuxGuest.cpp
+// The pipes a Linux guest's standard streams are, as `printf input | guest`
+// creates them: pipefs FIFOs of mode 0600 owned by the model's identity, with
+// page-sized I/O and fixed workload-local identities and times.
+inline constexpr std::uint32_t kGuestPipeDevice = 13;
+inline constexpr std::uint64_t kGuestPipeFirstInode = 41;
+inline constexpr std::uint32_t kGuestPipeMode = 010600;
+inline constexpr std::uint32_t kGuestPipeBlockSize = 4096;
+inline constexpr std::uint32_t kGuestIdentity = 1000;
+// The status a guest sees for the interpreter and libraries supplied from the
+// Linux library root: root-owned regular files with their own permission bits
+// and size, on one fixed device with sequential inodes and epoch times, so a
+// run does not depend on the host's file system. Path resolution under the
+// root follows at most as many symbolic links as Linux's MAXSYMLINKS.
+inline constexpr std::uint32_t kGuestLibraryDevice = 2049;
+inline constexpr std::uint64_t kGuestLibraryFirstInode = 1000;
+inline constexpr std::uint32_t kGuestLibraryBlockSize = 4096;
+inline constexpr std::uint32_t kGuestLibraryStatBlock = 512;
+inline constexpr std::uint32_t kGuestRegularFile = 0100000;
+inline constexpr std::uint32_t kGuestPermissionBits = 0777;
+inline constexpr unsigned kGuestLibraryLinkLimit = 40;
+// The Linux signals a guest starts with, all at their default disposition
+// with nothing blocked, as a program a shell starts has them.
+inline constexpr int kGuestSignalCount = 64;
+// The kernel identity a guest's uname reports instead of the host's: a
+// neutral node name, a release no supported C library refuses, and no NIS
+// domain, as the kernel reports one unset.
+inline constexpr char kGuestNodeName[] = "localhost";
+inline constexpr char kGuestKernelRelease[] = "6.12.0";
+inline constexpr char kGuestKernelVersion[] = "#1 SMP PREEMPT_DYNAMIC";
+inline constexpr char kGuestDomainName[] = "(none)";
+// The working directory a guest starts in, from which its relative names
+// resolve.
+inline constexpr char kGuestWorkingDirectory[] = "/";
+// The clocks a guest reads, which stand still while it computes and advance
+// by its sleeps without waiting: Unix time at 2026-01-01 00:00:00 UTC unless a
+// request names another, the monotonic clocks and boot time a little over a
+// minute and a half after boot, no CPU time used yet, and UTC.
+inline constexpr std::int64_t kGuestUnixTime = 1767225600;
+inline constexpr std::int64_t kGuestUptimeSeconds = 100;
+inline constexpr std::int64_t kGuestCPUTimeSeconds = 0;
+inline constexpr std::int32_t kGuestMinutesWest = 0;
+
 // tools/neverd-worker/Engine.cpp
 // The most source one declaration reads.
 inline constexpr std::size_t kEngineMaxDeclarationBytes = 4u << 20;

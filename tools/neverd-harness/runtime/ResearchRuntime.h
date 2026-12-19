@@ -11,6 +11,7 @@
 #include "AnalysisSession.h"
 #include "ExecutionTrace.h"
 #include "HarnessLoop.h"
+#include "SessionUsage.h"
 
 #include <QElapsedTimer>
 #include <QFile>
@@ -34,12 +35,14 @@ struct ResearchRunOptions {
   bool SideConversation = false;
   std::shared_ptr<RunBudget> Budget;
   QJsonObject Goal;
+  std::function<bool()> CanReviewGoal;
   QString WorkerPath;
-  QString GuiAttachment;
+  QString ToolHome, GuiAttachment;
   QString UserPrompt;
   RequestObjectImport ImportObject;
   std::shared_ptr<const AnswerSchema> OutputSchema;
   bool UseAnalysisRole = true;
+  ToolAccess Access = ToolAccess::Full;
   bool EagerTools = false;
   bool ReviewAllGaps = false;
   bool UseMemory = true;
@@ -52,6 +55,7 @@ public:
   // Only the on-disk transcript carries the receipt for an in-flight reply.
   static QJsonObject autosave(QJsonObject conversation,
                               const ResearchRuntime *runtime);
+  void markSavePending(QJsonObject &conversation) const;
   static bool recoverChat(const Project &project, const QString &session,
                           QJsonObject &conversation, QString &error);
   bool compact(const Project &project, const ModelProfile &profile,
@@ -62,9 +66,10 @@ public:
   bool awaitingConfirmation() const { return CompactIntent && !Running; }
   bool prepareSummary(const ModelProfile &profile, const QString &key);
   bool discardCompaction();
-  QString rejectedPrompt() const {
-    return Root ? Root->RejectedPrompt : QString{};
-  }
+  void messageEdited(const QJsonObject &usage);
+  static QVariantMap savedPreviewTotals(const QString &directory);
+  SessionUsage &sessionUsage() { return SessionTotals; }
+  void restoreRejectedInput(QJsonObject &conversation) const;
   bool start(const Project &project, const ModelProfile &profile, QString key,
              QString mcp, const QString &prompt, const QString &objectId,
              QJsonArray sharedMemory, QString &error,
@@ -85,12 +90,14 @@ public:
   QJsonObject turnUsage() const { return TurnUsage; }
   QString runId() const { return RunId; }
   QJsonObject goalReport() const { return GoalReport; }
+  bool reviewingGoal() const { return !GoalReviewer.isNull(); }
   QVariantList execution() const { return Trace.rows(); }
   QJsonObject forkContext(const QString &visibleAnswer) const {
     return Root ? Root->forkContext(visibleAnswer) : QJsonObject{};
   }
 signals:
   void changed();
+  void previewStorageError(const QString &error);
   void executionRow(const QString &runId, qsizetype index,
                     const QJsonObject &record);
   void textDelta(const QString &text);
@@ -149,15 +156,18 @@ private:
   Project ProjectValue;
   ModelProfile Profile;
   QString Key, McpPath, WorkerPath, RunId, SelectedId;
-  QString GuiAttachment;
+  QString ToolHome, GuiAttachment;
   RequestObjectImport ImportObject;
   QString SessionId, ContextDirectory, UserPrompt;
   bool SideConversation = false;
   QJsonObject Goal, GoalReport;
+  QPointer<ModelClient> GoalReviewer;
+  void reviewGoal(const QString &answer, std::function<void()> finish);
   QJsonArray SharedMemory;
   QJsonArray MemoryEvidence;
   bool UseMemory = true, GenerateMemory = false;
   bool UseAnalysisRole = true;
+  ToolAccess Access = ToolAccess::Full;
   bool EagerTools = false;
   bool ReviewAllGaps = false;
   std::shared_ptr<RunBudget> Budget;
@@ -190,6 +200,10 @@ private:
   QPointer<HarnessLoop> Preview;
   PreparedChat Prepared;
   QJsonObject BackgroundUsage;
+  QVariantMap PreviewTotals;
+  SessionUsage SessionTotals;
+  bool recordPreview(const QString &id, const QString &state,
+                     const QJsonObject &phases = {});
   bool canPrepare() const;
   QFile AuditFile;
   ExecutionTrace Trace;

@@ -19,6 +19,7 @@
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/MinGWHeaderFunctions.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/loader/SymbolSpelling.h"
 
@@ -495,7 +496,13 @@ inline llvm::StringRef cDefinitionName(llvm::StringRef Name,
 /// routines a Windows program links (`__mingw_printf`).  It is not the
 /// routine the header declares, whose declaration keeps the name: the
 /// definition takes its address (`strlen_8048A10`), in HighC and LLVM-C.
-inline bool copiesHeaderRoutine(llvm::StringRef Name, BinaryFormat Format) {
+inline bool copiesHeaderRoutine(llvm::StringRef Name, BinaryFormat Format,
+                                const BinaryImage *Image = nullptr) {
+  // libcArityForSymbol strips leading underscores. A linked kernel helper
+  // such as __sched_setaffinity is not the user-space syscall wrapper.
+  if (Format == BinaryFormat::ELF && Image && Name.starts_with("__") &&
+      libc::isKnownFunction(Name.ltrim('_')) && isLinuxKernelTypeImage(*Image))
+    return true;
   // Header namespace collisions are not libc signatures. A kernel
   // definition may share a spelling with a GNU macro or a declaration
   // pulled in transitively by sched.h or signal.h.

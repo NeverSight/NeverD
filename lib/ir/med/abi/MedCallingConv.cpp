@@ -1007,7 +1007,8 @@ namespace med_calling_conv_detail {
 void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
                        int64_t MaxStackOff, const BinaryImage *Image,
                        const SourceFunctionTypeHint *RecordABI,
-                       bool InterruptFrame) {
+                       bool InterruptFrame, const X86LinuxCalls *LinuxCalls,
+                       unsigned BoundStackWords) {
   // Stack parameters that follow the used registers (i386) are recovered by
   // detectCdeclStackParams instead.
   const CallArgumentConvention *Convention =
@@ -1026,10 +1027,15 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
                           ? goStackArgumentLayout(TargetArch)
                       : GoRegisters ? *GoRegisters
                                     : TRI.integerArgumentLayout(Fmt);
-  const auto ParamRegs = Layout.Registers;
+  // A declared MEMORY argument need not exhaust the integer registers.
+  // Its first word follows the declared prefix, just as at the call site.
+  const auto ParamRegs = BoundStackWords
+                             ? Layout.Registers.take_front(Func.Params.size())
+                             : Layout.Registers;
   const int MaxRegArgs = static_cast<int>(ParamRegs.size());
   const int Slot = Layout.SlotBytes;
-  if ((MaxRegArgs <= 0 && !Func.StackArgumentsOnly) || Slot <= 0)
+  if ((MaxRegArgs <= 0 && !Func.StackArgumentsOnly && !BoundStackWords) ||
+      Slot <= 0)
     return;
   // The bound is exact there, and an empty frame reads none (MaxStackOff
   // equals the base).
@@ -1041,6 +1047,8 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
   // the four home slots. Home bytes are not additional incoming arguments.
   // Hardware exception delivery and a verified Xen jump push no CALL PC.
   int64_t Base = InterruptFrame ? 0 : Layout.EntryStackBase;
+  if (BoundStackWords)
+    MaxStackOff = Base + int64_t(BoundStackWords) * Slot;
 
   // Count the leading integer parameter registers already recovered.  A stack
   // argument implies every register slot is a real argument and the stack
@@ -1212,7 +1220,7 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
   };
 
   // A direct hot-to-cold transfer does not push a new return PC. Only
-  // consult the owner when a narrow read actually needs that first word.
+  // consult the owner when a read actually needs that first word.
   // Keep physical offsets (including escaped homes) unchanged: the slot
   // extraction below handles byte lanes and wider continuation inputs.
   if (TargetArch == Arch::X64 && Fmt == BinaryFormat::ELF && Image &&
@@ -1222,7 +1230,7 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
       !Func.StackArgumentsOnly && !GoRegisters && Base == Slot) {
     auto FirstWordRead = [&](const MedOp &Op) {
       const auto Read = med_calling_conv_detail::stackMemoryRead(Op);
-      if (!Read || !Read->Bytes || Read->Bytes >= unsigned(Slot))
+      if (!Read || !Read->Bytes || Read->Bytes > unsigned(Slot))
         return false;
       auto Off = traceOff(Op.Inputs[Read->AddressInput], 0);
       return Off && *Off >= 0 && *Off <= Slot - int64_t(Read->Bytes);
@@ -1231,7 +1239,7 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
                      [&](const MedBlock &Block) {
                        return llvm::any_of(Block.Ops, FirstWordRead);
                      }) &&
-        x86LinuxColdFrame(*Image, Func).value_or(0) >= Slot)
+        x86LinuxColdFrame(*Image, Func, LinuxCalls).value_or(0) >= Slot)
       Base = 0;
   }
 
@@ -1320,6 +1328,10 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
             MaxStackOff <= 0 || Off < MaxStackOff)
           Offsets.insert(Off);
     }
+  // The last declared word fixes the full extent even if only an
+  // interior field of the record is read.
+  if (BoundStackWords)
+    Offsets.insert(MaxStackOff - Slot);
   if (Offsets.empty() && !RecordABI)
     return;
 
@@ -1896,9 +1908,26 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
     Func.IntegerArgumentRegisters.clear();
     IntegerRegs = {};
   }
+  // Only a declaration selected for this definition can replace the
+  // platform register order. In particular a store through CX takes
+  // AX and CX, not the first four SysV parameters up to CX.
+  bool BoundLinuxEntry = false;
+  if (BoundEntry && LinuxCalls) {
+    const auto It = LinuxCalls->Direct.find(Func.Entry);
+    BoundLinuxEntry =
+        It != LinuxCalls->Direct.end() && BoundEntry == &It->second.Arguments;
+    if (BoundLinuxEntry && It->second.UserStore != X86LinuxCall::Store::None) {
+      Func.IntegerArgumentRegisters.clear();
+      for (const auto &P : BoundEntry->Parameters)
+        Func.IntegerArgumentRegisters.push_back(P.Register);
+      IntegerRegs = Func.IntegerArgumentRegisters;
+    }
+  }
   const auto Frame =
       KernelRegparm && !BoundEntry ? inheritedFrameUse(Func) : FrameUse::None;
-  if (TheArch == Arch::X86) {
+  // The selected Linux definition already fixes the register order.
+  // Scratch high bytes left after SETcc cannot make it a private ABI.
+  if (TheArch == Arch::X86 && !BoundLinuxEntry) {
     auto Additional = med_calling_conv_detail::additionalI386ParameterRegisters(
         Func, Frame == FrameUse::Data);
     if (Frame == FrameUse::Data)
@@ -1914,21 +1943,6 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
           Registers.push_back(Register);
       Registers.insert(Registers.end(), Additional.begin(), Additional.end());
       Func.IntegerArgumentRegisters = std::move(Registers);
-      IntegerRegs = Func.IntegerArgumentRegisters;
-    }
-  }
-  // Only a declaration selected for this definition can replace the
-  // platform register order. In particular a store through CX takes
-  // AX and CX, not the first four SysV parameters up to CX.
-  bool BoundLinuxEntry = false;
-  if (BoundEntry && LinuxCalls) {
-    const auto It = LinuxCalls->Direct.find(Func.Entry);
-    BoundLinuxEntry =
-        It != LinuxCalls->Direct.end() && BoundEntry == &It->second.Arguments;
-    if (BoundLinuxEntry && It->second.UserStore != X86LinuxCall::Store::None) {
-      Func.IntegerArgumentRegisters.clear();
-      for (const auto &P : BoundEntry->Parameters)
-        Func.IntegerArgumentRegisters.push_back(P.Register);
       IntegerRegs = Func.IntegerArgumentRegisters;
     }
   }
@@ -1955,6 +1969,7 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
   // components fit the integer registers (goRegisterArgumentBound).
   bool GoRegisterArgumentsOnly = false;
   std::optional<size_t> BoundRegisters;
+  unsigned BoundStackWords = 0;
   bool InterruptFrame = RestoreFrame;
   if (SourceReturnProjectionEnabled && !BoundEntry && LinuxCalls &&
       !LinuxCalls->ExceptionFrames.empty() && !Func.Blocks.empty()) {
@@ -1973,7 +1988,25 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
   if (BoundEntry && (BoundLinuxEntry ||
                      (SourceCallHintsEnabled && TargetArch == Arch::AArch64) ||
                      (KernelRegparm && BoundEntry->Parameters.empty()))) {
-    const auto &Parameters = BoundEntry->Parameters;
+    llvm::ArrayRef Parameters(BoundEntry->Parameters);
+    if (BoundLinuxEntry && !Parameters.empty() &&
+        Parameters.back().Kind == SourceABICarrierKind::Stack) {
+      // The Linux contract is expressed in physical words. Only a
+      // contiguous stack suffix can use the ordinary slot numbering.
+      const auto Layout = TRI.integerArgumentLayout(Fmt);
+      int64_t Next = Layout.EntryStackBase;
+      const auto Prefix = Parameters.take_until(
+          [](const auto &P) { return P.Kind == SourceABICarrierKind::Stack; });
+      const auto Stack = Parameters.drop_front(Prefix.size());
+      if (llvm::all_of(Stack, [&](const auto &P) {
+            if (P.Kind != SourceABICarrierKind::Stack ||
+                P.StackOffset != Next || P.Bytes != Layout.SlotBytes)
+              return false;
+            Next += Layout.SlotBytes;
+            return true;
+          }))
+        Parameters = Prefix;
+    }
     if (Parameters.size() <= IntegerRegs.size() &&
         llvm::all_of(llvm::enumerate(Parameters), [&](const auto &Item) {
           const auto &P = Item.value();
@@ -1982,6 +2015,7 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
                  P.Bytes <= TRI.FullRegWidth;
         })) {
       BoundRegisters = Parameters.size();
+      BoundStackWords = BoundEntry->Parameters.size() - Parameters.size();
       Func.ExactRegisterParameters = true;
     }
   }
@@ -2281,7 +2315,7 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
   // A routine with fixed operands takes no stack word: a register stub writes
   // the slots it passes on itself, and a write barrier's frame is its own.
   if (!Func.IsVariadic && !GoFixedOperands &&
-      (!BoundRegisters || InterruptFrame)) {
+      (!BoundRegisters || BoundStackWords || InterruptFrame)) {
     // A hidden-result wrapper still sees a physical entry body. Its callee
     // declaration gives the object boundaries even without typed parameters.
     const SourceFunctionTypeHint *RecordABI = nullptr;
@@ -2303,7 +2337,7 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
                   GoRegisterArgumentsOnly
                       ? goStackArgumentLayout(TargetArch).EntryStackBase
                       : 0),
-        Image, RecordABI, InterruptFrame);
+        Image, RecordABI, InterruptFrame, LinuxCalls.get(), BoundStackWords);
   } else if (Convention && Convention->VariadicArgumentsOnStack &&
              Func.VariadicOverflowBase > 0) {
     // A variadic function (Darwin AArch64) with more than the register count
@@ -2324,7 +2358,7 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
   // Stack parameters that follow the registers used (i386 cdecl and regparm).
   if (Convention && Convention->StackArgumentsFollowUsedRegisters)
     med_calling_conv_detail::detectCdeclStackParams(Func, TargetArch, Fmt,
-                                                    Image);
+                                                    Image, BoundStackWords);
 
   if (Func.ConsumesX87Argument && TheArch == Arch::X86) {
     const auto It = RegVarMap.find({x86reg::ST0, x86reg::FPURegSize});

@@ -21,6 +21,7 @@
 #include <QPair>
 #include <QSet>
 #include <QStringList>
+#include <QTimer>
 #include <memory>
 #include <optional>
 
@@ -30,6 +31,8 @@ class AnswerSchema;
 struct PreparedChat {
   QJsonObject Source;
   QJsonArray Retained;
+  qsizetype Summarized = 0;
+  bool matches(const QJsonObject &context);
   QString Summary;
 };
 struct RunBudget {
@@ -38,6 +41,10 @@ struct RunBudget {
   // Only an explicitly configured goal supplies a positive token limit.
   qint64 TokenLimit = 0, Tokens = 0, Reserved = 0;
   bool Estimated = false, LimitReached = false;
+  // The same admission and settlement rules apply to tool-free goal reviews.
+  qint64 reserve(ModelProfile &profile, qint64 estimate);
+  void settle(const ModelTurn &turn, const ContextUsage &measured,
+              qint64 estimate, qint64 reservation);
   // All loops in one reply share these counters. A goal can span replies.
   struct {
     ChatPhases Phases;
@@ -57,10 +64,12 @@ public:
   /// A loop destroyed while it runs, or while its tools close, returns its
   /// share of the run budget.
   ~HarnessLoop() override;
-  void start(QString system, QString prompt, QString sessionPath);
+  void start(QString system, QString prompt, QString sessionPath,
+             const QString &toolHome = {});
   void cancel();
   bool steer(const QString &inputId, const QString &text);
   NphTools &tools() { return Tools; }
+  ModelClient &modelClient() { return Client; }
   QString id() const { return Id; }
   QString requestText() const { return Prompt; }
   QString status() const { return Status; }
@@ -69,8 +78,12 @@ public:
   bool running() const { return Running; }
   double liveTps() const { return Client.liveTps(); }
   QJsonObject forkContext(const QString &visibleAnswer) const;
+  static QString historicalRequest(const QString &prompt, bool edited = false);
+  static QJsonObject publicHistory(const ModelProfile &profile,
+                                   const QJsonArray &messages);
   std::optional<QByteArray> streamingChatBase() const;
   QVariantMap contextUsage() const;
+  void refreshEditedUsage(const QJsonObject &saved);
   // The project root is supplied by the runtime, never by saved history.
   QString ProjectDirectory;
   bool prepareReport(const QString &reportId, const QByteArray &bytes,
@@ -89,7 +102,8 @@ public:
   bool CompactOnly = false;
   bool PrepareOnly = false;
   PreparedChat Prepared;
-  QString RejectedPrompt;
+  QString RejectedPrompt, StopReason;
+  bool HandoffBlocked = false;
   // Link a retained turn to its transcript without sending IDs to the model.
   QString TranscriptRunId;
   bool ReviewAllGaps = false;
@@ -99,6 +113,9 @@ public:
   /// research step's (model_limits).
   int transientRetryLimit() const;
   int ChatTurnLimitMs = model_limits::kMaxChatTurnMs;
+  // A root goal round accepts one report. Check at dispatch as well as
+  // when advertising tools: one response may contain multiple calls.
+  NphTools::Availability CanReportGoal;
   std::function<QJsonObject(const QString &)> ReadResultEvidence;
   std::function<QJsonArray()> DecompilationRepresentations;
   // Canonical object ID for an independent read. Empty means a barrier.
@@ -126,6 +143,7 @@ public:
   // Records read in this task as label and evidence ID, the latest first.
   QList<std::pair<QString, QString>> records() const { return Notes.records(); }
 signals:
+  void preparedUsed();
   void changed();
   void textDelta(const QString &text);
   void steeringApplied(const QString &inputId);
@@ -136,13 +154,17 @@ private:
   void appendText(const QString &text);
   QString visibleDraft() const;
   void finishChatTimeout(bool unfinishedText);
+  void expirePreflight();
   void finishOutputLimit(const QString &text, bool plainText);
   void rejectInput(const QString &reason = {});
-  QJsonArray continuationInput(const QString &instructions) const;
+  QJsonArray continuationInput(const ModelProfile &profile,
+                               const QString &instructions, qint64 &estimate);
   bool needsTextOnlyHistory(const QJsonArray &groups) const;
+  bool continueText(const ModelTurn &turn);
   bool acceptContinuation(ModelTurn &turn);
-  void sendTurn(const QString &instructions, const QJsonArray &input,
-                const QJsonArray &tools, const QJsonObject &estimate);
+  void sendTurn(ModelProfile requestProfile, const QString &instructions,
+                const QJsonArray &input, const QJsonArray &tools,
+                const QJsonObject &estimate);
   QJsonArray history(const QString &checkpoint, const QJsonArray &groups,
                      const QJsonArray &current) const;
   bool reserveRequest(ModelProfile &requestProfile, const QJsonObject &request);
@@ -154,7 +176,9 @@ private:
   void beginCompaction(bool forReplay);
   QString checkpointHint() const;
   void keepHistory(const QString &reason);
+  void deferCheckpoint(const QString &cause);
   void compactNext();
+  bool tryChatPrefix(const QJsonArray &older);
   void sendCheckpoint(ModelProfile profile, const QString &system,
                       const QJsonArray &input, const QJsonArray &tools);
   void acceptCompaction(const ModelTurn &turn);
@@ -164,7 +188,8 @@ private:
   bool restoreResearch(const QJsonObject &context, QString &error);
   bool recoverEffect(QJsonObject &group, bool native, QString &error);
   bool saveToolProgress();
-  bool persist(const QString &answer, const QJsonArray &items, QString &error);
+  bool persist(const QString &answer, const QJsonArray &items, QString &error,
+               bool commitReply = false);
   QJsonObject contextSnapshot(const QString &answer, const QJsonArray &items,
                               const QJsonObject &pending = {}) const;
   void describeResearchTools();
@@ -188,9 +213,13 @@ private:
   ModelClient Client;
   QString StreamedText;
   QByteArray ChatBase;
+  QString PrefixArm, PreviousChatInput, ChatInput;
   QString ContinuationPrefix;
-  qsizetype MatchingLength = 0;
+  qint64 FullChatInput = 0;
+  int TextFollowups = 0;
+  qsizetype MatchingLength = 0, RequestedOverlap = 0;
   bool PlainChat = false, PublicReply = false, RecoveringOverflow = false;
+  bool TextOnlyTrial = false;
   bool RebuiltThinkingReply = false;
   NphTools Tools;
   QJsonArray PastGroups, History, Current, VisibleTools;
@@ -207,6 +236,9 @@ private:
   bool SerialCallActive = false;
   QList<QPair<QString, QString>> PendingSteers;
   ContextUsage Usage;
+  // A smaller destination must accept the question before it can replace
+  // the source history. Until then the original is still on disk.
+  std::optional<ContextUsage> BeforeHandoff;
   QString Checkpoint, CompactSource, CompactSummary, CheckpointPreview;
   // The active task can carry small exact observations independently of
   // the model's prose. Never ask the next summarizer to transcribe them.
@@ -214,12 +246,14 @@ private:
   QString ModelCheckpoint;
   QString CompactRetryReason;
   QJsonArray RetainedGroups, RetainedCurrent;
+  qsizetype SummarizedGroups = 0;
   QList<qsizetype> ExchangeStarts, RetainedExchangeStarts;
   qsizetype CompactOffset = 0, CompactEnd = 0;
   qsizetype CompactRetryLimit = 0;
   bool CompactRetryAfterLimit = false;
   bool CompactOutputLimited = false;
   qint64 CompactBeforeEstimate = 0;
+  QJsonObject CheckpointBackoff;
   qint64 RequestReservation = 0, RequestEstimate = 0;
   int Steps = 0, CompactRequests = 0, SummaryRetries = 0;
   // Requests sent again in a row because the last one got no answer.
@@ -239,11 +273,14 @@ private:
   QMap<QString, QString> SavedScripts;
   bool Running = false, Cancelling = false, Completing = false;
   bool ChatExpired = false;
+  QTimer PreflightTimer;
+  bool PreflightExpired = false;
   bool RequestSent = false;
   bool RequestedAnswerCorrection = false;
   bool RequestedArgumentCorrection = false;
-  // Set while the turn after a reply cut off at the output limit is awaited.
+  // A blank reply and an output cutoff share one tool-free recovery.
   bool RequestedShorterReply = false;
+  bool RetryingEmpty = false;
   bool PendingSubmissionRepair = false, DeferredForRepair = false;
   // A review only applies until the next distinct successful operation.
   // Call IDs and plan edits do not identify work.

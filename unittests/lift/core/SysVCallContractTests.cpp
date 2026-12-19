@@ -4511,6 +4511,76 @@ TEST(SysVCallContract, AForwarderReadsItsCalleesPairBeforeReturningIt) {
   EXPECT_NE(Source.find("__int128 viewtail("), std::string::npos) << Source;
 }
 
+TEST(SysVCallContract, AForwarderKeepsItsCalleesPairPastAThreadPointerRead) {
+  // tlsret keeps pairof's RAX in RBX across a thread-local counter's
+  // increment, whose thread pointer it reads into RAX, and returns the pair:
+  // the RETURN reads the call's own RAX past that write, and RDX is the
+  // call's, so tlsret forwards pairof's pair.  tlszero does the same with
+  // lowonly, but zeroes EDX after the call, so it forwards no pair and
+  // lowonly, which sets RAX alone, takes none.
+  constexpr va_t PairOf = Text, TlsRet = Text + 0x10, Reader = Text + 0x30,
+                 LowOnly = Text + 0x40, TlsZero = Text + 0x50,
+                 Reader2 = Text + 0x70;
+  const std::vector<uint8_t> Code = {
+      0x48, 0x89, 0xF8, // pairof: mov rax,rdi
+      0x48, 0x89, 0xF2, // mov rdx,rsi
+      0xC3,             // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x53,                                                 // tlsret: push rbx
+      0xE8, 0xEA, 0xFF, 0xFF, 0xFF,                         // call pairof
+      0x48, 0x89, 0xC3,                                     // mov rbx,rax
+      0x64, 0x48, 0x8B, 0x04, 0x25, 0x00, 0x00,             // mov rax,fs:0x0
+      0x00, 0x00,                                           //
+      0x48, 0xFF, 0x40, 0x10,       // inc qword [rax+0x10]
+      0x48, 0x89, 0xD8,             // mov rax,rbx
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x53,                         // reader: push rbx
+      0xE8, 0xDA, 0xFF, 0xFF, 0xFF, // call tlsret
+      0x48, 0x01, 0xD0,             // add rax,rdx
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x89, 0xF8,             // lowonly: mov rax,rdi
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC,                         // padding
+      0x53,                                     // tlszero: push rbx
+      0xE8, 0xEA, 0xFF, 0xFF, 0xFF,             // call lowonly
+      0x48, 0x89, 0xC3,                         // mov rbx,rax
+      0x64, 0x48, 0x8B, 0x04, 0x25, 0x00, 0x00, // mov rax,fs:0x0
+      0x00, 0x00,                               //
+      0x48, 0xFF, 0x40, 0x10,                   // inc qword [rax+0x10]
+      0x48, 0x89, 0xD8,                         // mov rax,rbx
+      0x31, 0xD2,                               // xor edx,edx
+      0x5B,                                     // pop rbx
+      0xC3,                                     // ret
+      0xCC, 0xCC, 0xCC,                         // padding
+      0x53,                                     // reader2: push rbx
+      0xE8, 0xDA, 0xFF, 0xFF, 0xFF,             // call tlszero
+      0x48, 0x01, 0xD0,                         // add rax,rdx
+      0x5B,                                     // pop rbx
+      0xC3                                      // ret
+  };
+  const BinaryImage Img = makeImportImage(Code,
+                                          {{PairOf, "pairof"},
+                                           {TlsRet, "tlsret"},
+                                           {Reader, "reader"},
+                                           {LowOnly, "lowonly"},
+                                           {TlsZero, "tlszero"},
+                                           {Reader2, "reader2"}},
+                                          {});
+  const std::string Source =
+      liftEntries(Img, {PairOf, TlsRet, Reader, LowOnly, TlsZero, Reader2});
+  EXPECT_EQ(Source.find("not-decompiled: tlsret"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("__int128 tlsret("), std::string::npos) << Source;
+  const std::string Body = body(Source, "tlsret");
+  ASSERT_FALSE(Body.empty()) << Source;
+  EXPECT_NE(Body.find("= pairof("), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("__int128 lowonly("), std::string::npos) << Source;
+}
+
 TEST(SysVCallContract, APairReadOnlyPastItsCallsBlockIsItsCallees) {
   // joined keeps pairof's pair in R14:R15 and reads nullpair's RAX:RDX only
   // after a join, where they reach it through PHIs; reader shows both

@@ -64,9 +64,10 @@ protected:
 
   // A relocated MinGW GCC can have an empty configured sysroot. Its startup
   // object still identifies the target installation used to link the PE.
-  ::testing::AssertionResult mingwSysroot(std::string &Argument) const {
-    const auto CRT =
-        exec("x86_64-w64-mingw32-gcc", {"-print-file-name=crt2.o"});
+  ::testing::AssertionResult
+  mingwSysroot(std::string &Argument,
+               const char *Compiler = "x86_64-w64-mingw32-gcc") const {
+    const auto CRT = exec(Compiler, {"-print-file-name=crt2.o"});
     if (!CRT.ok())
       return ::testing::AssertionFailure() << CRT.err;
     const fs::path Object(llvm::StringRef(CRT.out).trim().str());
@@ -2810,6 +2811,148 @@ int main(int argc, char **argv) {
               tmpFile("mingw-c.obj").string()});
     EXPECT_TRUE(Object.ok()) << Level << '\n' << Object.err;
   }
+}
+
+TEST_F(NativePointerRelocationBoundary,
+       AReturnConvertsToTheTypeItsSignatureSpells) {
+  // An MSVC program's SetUnhandledExceptionFilter returns the
+  // LPTOP_LEVEL_EXCEPTION_FILTER its unit defines, whose LONG is int32_t.
+  // Its return converted the import's result to the type's expansion as
+  // the import's declaration spells it, whose LONG is long: C's pointers to
+  // functions returning int and long do not convert to each other.
+  if (!exec("x86_64-w64-mingw32-gcc", {"--version"}).ok())
+    GTEST_SKIP() << "needs the MinGW headers";
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "compiling the program's C needs Clang's GNU driver";
+  std::string Sysroot;
+  ASSERT_TRUE(mingwSysroot(Sysroot));
+  const fs::path Program = fs::path(__FILE__).parent_path().parent_path() /
+                           ".." / "Inputs" / "source-patch" /
+                           "native-processes" / "x64-original.exe";
+  ASSERT_TRUE(fs::is_regular_file(Program)) << Program;
+  const fs::path CFile = tmpFile("filter_return.c");
+  const RunResult C =
+      exec(ndBin(), {"decompile", "-o", CFile.string(), Program.string()});
+  ASSERT_TRUE(C.ok()) << C.err;
+  std::ifstream Input(CFile);
+  const std::string Text((std::istreambuf_iterator<char>(Input)), {});
+  ASSERT_NE(Text.find("LPTOP_LEVEL_EXCEPTION_FILTER "
+                      "SetUnhandledExceptionFilter("),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("return (LPTOP_LEVEL_EXCEPTION_FILTER)"),
+            std::string::npos)
+      << Text;
+  const RunResult Syntax =
+      exec(NEVERD_TEST_CLANG,
+           {"--target=x86_64-w64-mingw32", Sysroot, "-fms-extensions",
+            "-fsyntax-only", "-w", CFile.string()});
+  EXPECT_TRUE(Syntax.ok()) << Syntax.err;
+}
+
+TEST_F(NativePointerRelocationBoundary, AnI386X87ValueConvertsAtEitherSize) {
+  // An x87 value's bits travel in an unsigned _BitInt(80) and compute as a
+  // long double, which i386 MinGW gives 16 and 12 bytes: no
+  // __builtin_bit_cast converts between them there.  They convert through
+  // a union where the value is used, with no helper function.
+  if (!exec("i686-w64-mingw32-gcc", {"--version"}).ok())
+    GTEST_SKIP() << "needs the i686 MinGW compiler";
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "compiling the program's C needs Clang's GNU driver";
+  std::string Sysroot;
+  ASSERT_TRUE(mingwSysroot(Sysroot, "i686-w64-mingw32-gcc"));
+  const fs::path Source = tmpFile("x87_value.c");
+  {
+    std::ofstream Out(Source);
+    ASSERT_TRUE(Out);
+    Out << "__attribute__((noinline)) long double twice(const long double "
+           "*p) {\n"
+           "  return *p * 2;\n"
+           "}\n"
+           "__attribute__((noinline)) void store(long double *p, long double "
+           "v) {\n"
+           "  *p = v + 1;\n"
+           "}\n"
+           "int main(int argc, char **argv) {\n"
+           "  long double x = argc, y;\n"
+           "  store(&y, twice(&x));\n"
+           "  return (int)y;\n"
+           "}\n";
+  }
+  const fs::path Program = tmpFile("x87_value.exe");
+  const RunResult Built = exec(
+      "i686-w64-mingw32-gcc", {"-O2", "-o", Program.string(), Source.string()});
+  ASSERT_TRUE(Built.ok()) << Built.err;
+  const fs::path CFile = tmpFile("x87_value_decompiled.c");
+  const RunResult C =
+      exec(ndBin(), {"decompile", "-o", CFile.string(), Program.string()});
+  ASSERT_TRUE(C.ok()) << C.err;
+  std::ifstream Input(CFile);
+  const std::string Text((std::istreambuf_iterator<char>(Input)), {});
+  EXPECT_NE(Text.find("}).value"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("__builtin_bit_cast(long double"), std::string::npos)
+      << Text;
+  EXPECT_EQ(Text.find("__builtin_bit_cast(unsigned _BitInt(80)"),
+            std::string::npos)
+      << Text;
+  EXPECT_EQ(Text.find("neverd_x87_value"), std::string::npos) << Text;
+  const RunResult Syntax =
+      exec(NEVERD_TEST_CLANG,
+           {"--target=i686-w64-mingw32", Sysroot, "-fms-extensions",
+            "-fsyntax-only", "-w", CFile.string()});
+  EXPECT_TRUE(Syntax.ok()) << Syntax.err;
+}
+
+TEST_F(NativePointerRelocationBoundary,
+       AnUnprototypedPointerResultConvertsToAnInteger) {
+  // The program's debug information gives GetProcAddress its FARPROC, a
+  // pointer to an unprototyped function, which C spells but HighC's own
+  // types do not. The local that takes the address and an integer as well
+  // took the call's result unconverted.
+  if (!exec("x86_64-w64-mingw32-gcc", {"--version"}).ok())
+    GTEST_SKIP() << "needs the MinGW compiler and headers";
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "compiling the program's C needs Clang's GNU driver";
+  std::string Sysroot;
+  ASSERT_TRUE(mingwSysroot(Sysroot));
+  const fs::path Source = tmpFile("proc_address.c");
+  const fs::path Exe = tmpFile("proc_address.exe");
+  {
+    std::ofstream OS(Source);
+    ASSERT_TRUE(OS) << Source;
+    OS << R"c(#include <windows.h>
+typedef int(__cdecl *rand_fn)(unsigned int *);
+static int __cdecl own_rand(unsigned int *v) { *v = 4; return 0; }
+static UINT_PTR chosen;
+__declspec(noinline) int pick(unsigned int *v) {
+  FARPROC p = GetProcAddress(GetModuleHandleW(L"msvcrt.dll"), "rand_s");
+  if (p) {
+    chosen = (UINT_PTR)p;
+    return ((rand_fn)p)(v);
+  }
+  chosen = (UINT_PTR)own_rand;
+  return own_rand(v);
+}
+int main(void) { unsigned int v; return pick(&v); }
+)c";
+  }
+  const RunResult Built =
+      exec("x86_64-w64-mingw32-gcc", {"-O2", "-g", "-Wl,--no-insert-timestamp",
+                                      Source.string(), "-o", Exe.string()});
+  ASSERT_TRUE(Built.ok()) << Built.err;
+  const fs::path CFile = tmpFile("proc_address_decompiled.c");
+  const RunResult C =
+      exec(ndBin(), {"decompile", "-o", CFile.string(), Exe.string()});
+  ASSERT_TRUE(C.ok()) << C.err;
+  std::ifstream Input(CFile);
+  const std::string Text((std::istreambuf_iterator<char>(Input)), {});
+  EXPECT_NE(Text.find("(uintptr_t)(GetProcAddress("), std::string::npos)
+      << Text;
+  const RunResult Syntax =
+      exec(NEVERD_TEST_CLANG,
+           {"--target=x86_64-w64-mingw32", Sysroot, "-fms-extensions",
+            "-fsyntax-only", "-w", CFile.string()});
+  EXPECT_TRUE(Syntax.ok()) << Syntax.err;
 }
 
 TEST_F(NativePointerRelocationBoundary,

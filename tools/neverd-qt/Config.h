@@ -291,10 +291,13 @@ inline constexpr int kSecondaryTextDelegateSecondaryMargin = 8;
 
 // tools/neverd-qt/app/TitleBar.cpp
 // Shared title-bar geometry in logical pixels on every desktop.
-inline constexpr int kTitleBarHeight = 35;
-inline constexpr int kTitleBarIconSlot = 35;
+inline constexpr int kTitleBarHeight = 36;
+inline constexpr int kTitleBarIconSlot = kTitleBarHeight;
 inline constexpr int kTitleBarIconSize = 16;
-inline constexpr int kTitleBarButtonWidth = 46;
+inline constexpr int kTitleBarButtonWidth = kTitleBarHeight;
+/// Leave the outer eight pixels clear, as on the Harness caption.
+inline constexpr int kTitleBarButtonFaceSize = 20;
+inline constexpr qreal kTitleBarButtonFaceRadius = 4.0;
 /// The window controls draw their glyphs in a square of this side.
 inline constexpr int kTitleBarGlyphSize = 10;
 /// The chrome-close Codicon includes padding around its ten-pixel ink box.
@@ -376,7 +379,7 @@ inline constexpr int kWorkbenchStyleDialogSpacing = 8;
 /// circle, half of its box.
 inline constexpr qreal kWorkbenchStyleControlRadius = 3.0;
 inline constexpr qreal kWorkbenchStyleToolButtonRadius = 3.0;
-/// Icon-only commands and window buttons share a face, not a hit target.
+/// Regular icon commands have a larger face than the window controls.
 inline constexpr int kIconButtonFaceSize = 24;
 inline constexpr qreal kIconButtonFaceRadius = 5.0;
 inline constexpr qreal kWorkbenchStyleCheckBoxRadius = 3.0;

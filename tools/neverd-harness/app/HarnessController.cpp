@@ -12,6 +12,8 @@
 
 #include "Config.h"
 #include "ConversationTitle.h"
+#include "ToolCommands.h"
+#include "gateway/GatewayProbe.h"
 #include "platform/AppPaths.h"
 #include "project/MemoryStore.h"
 
@@ -22,7 +24,9 @@
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QLockFile>
+#include <QMap>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QStringDecoder>
@@ -34,6 +38,14 @@
 
 namespace neverd::harness {
 namespace {
+const QMap<QString, ToolAccess> &accessModes() {
+  static const QMap<QString, ToolAccess> Modes{
+      {"full", ToolAccess::Full},
+      {"read-only", ToolAccess::ReadOnly},
+      {"chat-only", ToolAccess::ChatOnly}};
+  return Modes;
+}
+
 QVariantMap objectView(const AnalysisObject &object) {
   return {{"id", object.Id},
           {"name", object.Name},
@@ -63,6 +75,75 @@ bool sameDirectory(const QString &left, const QString &right) {
   return !canonical.isEmpty() && canonical == second.canonicalFilePath();
 }
 } // namespace
+
+QVariantMap HarnessController::manageTools(const QStringList &args) {
+  const auto command = QCoreApplication::applicationFilePath();
+  const QStringList arguments{"gateway", "--stdio", "--data-dir",
+                              DataDirectory};
+  if (args == QStringList{"clients"})
+    return {{"clients", gatewayClients(command, arguments)}};
+  if (!args.isEmpty() &&
+      (args.first() == "backup-overview" || args.first() == "preview-backups" ||
+       args.first() == "apply-backups"))
+    return gatewayBackups(args, command, arguments);
+  if (!args.isEmpty() &&
+      (args.first() == "history" || args.first() == "preview" ||
+       args.first() == "restore" || args.first() == "set-retention" ||
+       args.first() == "delete-backup" || args.first() == "clear-old")) {
+    const int count = args.first() == "history"   ? 3
+                      : args.first() == "preview" ? 4
+                                                  : 5;
+    if (args.size() != count || !QDir::isAbsolutePath(args[2]))
+      return {{"registration", "restore-blocked"}};
+    return manageGatewayClient(args.first(), args[1], command, arguments,
+                               nullptr, args[2], args.value(3), args.value(4));
+  }
+  // Older windows send just the id. New ones also bind the operation to
+  // the displayed file, which can change between listing and clicking.
+  const bool clientRequest =
+      args.size() == 2 || (args.size() == 3 && QDir::isAbsolutePath(args[2]));
+  const auto path = args.size() == 3 ? args[2] : QString{};
+  if (clientRequest && (args.first() == "connect" || args.first() == "status" ||
+                        args.first() == "disconnect"))
+    return manageGatewayClient(args.first(), args[1], command, arguments,
+                               nullptr, path);
+  if (args == QStringList{"cancel-test"}) {
+    delete Probe.data();
+    return {{"cancelled", true}};
+  }
+  if (clientRequest && args.first() == "test") {
+    const auto client = args[1];
+    QByteArray profile;
+    const auto status = manageGatewayClient("status", client, command,
+                                            arguments, &profile, path);
+    if (profile.isEmpty())
+      return status;
+    delete Probe.data();
+    Probe = new GatewayProbe(this);
+    const auto request = ++ProbeId;
+    Probe->start(client, command, arguments, profile,
+                 [this, request, client, command, arguments, profile,
+                  path = status.value("path").toString()](QJsonObject result) {
+                   Probe = nullptr;
+                   QByteArray current;
+                   manageGatewayClient("status", client, command, arguments,
+                                       &current, path);
+                   if (profile != current)
+                     result = {{"scope", "changed"}};
+                   emit gatewayTested(request, result);
+                 });
+    return {{"requestId", request}};
+  }
+  auto result = toolCommand(DataDirectory, args);
+  if (!result.contains("error")) {
+    const QJsonObject server{{"command", command},
+                             {"args", QJsonArray::fromStringList(arguments)}};
+    const QJsonObject config{
+        {"mcpServers", QJsonObject{{kGatewayServerName, server}}}};
+    result["gateway"] = QString::fromUtf8(QJsonDocument(config).toJson());
+  }
+  return result;
+}
 
 HarnessController::HarnessController(QString directory, QObject *parent)
     : QObject(parent), DataDirectory(std::move(directory)) {
@@ -138,6 +219,8 @@ bool HarnessController::loadConfiguration(QJsonObject &config, QString &error) {
     };
     if (config.value("version").toInt(-1) != kStorageVersion ||
         !config.value("projects").isArray() ||
+        (config.contains("toolAccess") &&
+         !accessModes().contains(config.value("toolAccess").toString())) ||
         !optional("sharing", &QJsonValue::isBool) ||
         !optional("lightTheme", &QJsonValue::isBool) ||
         !optional("guiPath", &QJsonValue::isString) ||
@@ -145,6 +228,8 @@ bool HarnessController::loadConfiguration(QJsonObject &config, QString &error) {
       error = tr("The global configuration is invalid. Check %1.").arg(path);
       return false;
     }
+    Access = accessModes().value(config.value("toolAccess").toString(),
+                                 ToolAccess::Full);
     Sharing = config.value("sharing").toBool();
     for (const auto *field : {"useMemory", "generateMemory"})
       if (config.contains(field) && !config[field].isBool()) {
@@ -452,6 +537,7 @@ bool HarnessController::saveSettings(QString &error) {
        {"useMemory", UseMemory},
        {"generateMemory", GenerateMemory},
        {"lightTheme", LightTheme},
+       {"toolAccess", toolAccess()},
        {"autoAddAnalysisObjects", AutoAddAnalysisObjects},
        {"guiPath", GuiPath},
        {"mcpPath", McpPath},
@@ -742,18 +828,20 @@ bool HarnessController::deleteSession(const QString &projectId,
   return changeSession({projectId, id}, SessionAction::Delete);
 }
 
-bool HarnessController::sessionBusy(const SessionKey &session) const {
+bool HarnessController::sessionBusy(const SessionKey &session,
+                                    bool includePaused) const {
   const auto *runtime = Runtimes.value(session);
   const auto conversation = Conversations.value(session);
   if ((runtime && (runtime->running() || runtime->reviewPending())) ||
       Goals.value(session).Status == "active" ||
-      (!conversation["queuePaused"].toBool() &&
+      ((includePaused || !conversation["queuePaused"].toBool()) &&
        !conversation["pendingInputs"].toArray().isEmpty()))
     return true;
   for (const auto &id : SideChatIds.value(session)) {
     const auto *chat = SideChats.value(session.ProjectId + '/' + id);
     if (chat->running() || chat->reviewPending() ||
-        (!chat->queuePaused() && !chat->pendingInputs().isEmpty()))
+        ((includePaused || !chat->queuePaused()) &&
+         !chat->pendingInputs().isEmpty()))
       return true;
   }
   return false;
@@ -1401,6 +1489,36 @@ void HarnessController::showProjectFolder() {
   if (project)
     emit desktopUrlRequested(QUrl::fromLocalFile(project->Directory).toString(),
                              tr("Could not open the project folder."));
+}
+
+QString HarnessController::toolAccess() const {
+  return accessModes().key(Access);
+}
+
+bool HarnessController::updateToolAccess(const QString &mode) {
+  const auto next = accessModes().constFind(mode);
+  if (next == accessModes().cend() || !WorkbenchAttachment.isEmpty())
+    return false;
+  if (*next == Access)
+    return true;
+  // A request queued under a lower ceiling must not inherit a later grant.
+  // Check every project, not just the conversation visible in this client.
+  for (auto it = Conversations.keyBegin(); it != Conversations.keyEnd(); ++it) {
+    if (sessionBusy(*it, true)) {
+      emit operationError(tr("Finish active requests and clear queued messages "
+                             "before changing tool access."));
+      return false;
+    }
+  }
+  const auto previous = std::exchange(Access, *next);
+  QString error;
+  if (!saveSettings(error)) {
+    Access = previous;
+    emit operationError(error);
+    return false;
+  }
+  emit settingsChanged();
+  return true;
 }
 
 bool HarnessController::updateSettings(bool sharing, bool lightTheme,

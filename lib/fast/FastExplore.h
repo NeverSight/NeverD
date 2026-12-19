@@ -206,10 +206,12 @@ public:
   }
   /// Give every occurrence its own evaluation bits, even where two
   /// instructions refer to the same lift. The evaluator assigns these
-  /// positions after each extension, with shared lifts after stored ones.
+  /// positions after each extension. Put shared lifts first so their offsets
+  /// need no lookup in the arena of stored operations.
   size_t offset(const ExploredInstruction &Insn) const {
-    return (Insn.Template ? storedSize() : Chunks[Insn.Chunk].Base) +
-           Insn.First;
+    if (Insn.Template)
+      return Insn.First;
+    return SharedSize + Chunks[Insn.Chunk].Base + Insn.First;
   }
   /// Template numbers are local to this reading.
   const X64Templates::Table &templates() const { return Templates; }
@@ -513,9 +515,11 @@ public:
   /// Only a listing can contain gaps. Summaries and independent checks
   /// must see the original failure, including on a repeated walk.
   void setListing(bool Enabled, bool StopAtSharedBoundary = false,
-                  llvm::ArrayRef<va_t> Before = {}) {
+                  llvm::ArrayRef<va_t> Before = {},
+                  bool AllowInteriorStackStops = false) {
     Listing = Enabled;
     StopAtSharedCode = StopAtSharedBoundary;
+    InteriorStackStops = AllowInteriorStackStops;
     StackStops.assign(Before.begin(), Before.end());
     ReachedSharedCode = false;
   }
@@ -590,6 +594,7 @@ private:
   bool Ready = false;
   bool Listing = false;
   bool StopAtSharedCode = false;
+  bool InteriorStackStops = false;
   /// Boundaries to stop at before executing the disputed instruction.
   llvm::SmallVector<va_t, 2> StackStops;
   bool stopsBeforeStackUse(va_t Address) const;

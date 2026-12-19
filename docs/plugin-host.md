@@ -327,8 +327,13 @@ separate headless consumer; neither adapter links analysis semantics into NPH.
 This series implements external process-plugin hosting and the model-independent
 Tools library. The C++ interfaces remain internal. Existing native and embedded
 Python engine plugins keep their current loaders. Native package negotiation,
-LowIR/MedIR/HighIR pass registration, persistent project providers, and agent
-adapters remain separate work. The GUI manages process manifests and does not
-yet discover Tools catalogs. No external source-IR renderer or F5 source
-provider is part of this series.
+LowIR/MedIR/HighIR pass registration and persistent project providers remain
+separate work. The workbench manages process manifests, not Tools catalogs.
+No external source-IR renderer or F5 source provider is part of this series.
+
+NeverD Harness and `neverd-harness gateway --stdio` use the same Tools library.
+In the [Tool Center](harness-tools.md)
+of `neverd-harness-qt`, add a process plugin or stdio MCP server and grant
+access separately to Harness and external clients. Neither consumer scans
+projects or imports plugins from the workbench task pane.
 

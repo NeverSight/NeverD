@@ -53,6 +53,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <iterator>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -84,6 +85,13 @@ namespace tls_fixture {
 #undef NEVERD_TLS_VALUE
 #undef NEVERD_TLS_TEXT
 } // namespace tls_fixture
+namespace interpreter_fixture {
+#define NEVERD_INTERPRETER_VALUE(Name, Value) constexpr uint64_t Name = Value;
+#define NEVERD_INTERPRETER_TEXT(Name, Text) constexpr char Name[] = Text;
+#include "fixtures/LinuxInterpreterCases.def"
+#undef NEVERD_INTERPRETER_TEXT
+#undef NEVERD_INTERPRETER_VALUE
+} // namespace interpreter_fixture
 namespace pie_fixture {
 #define NEVERD_PIE_VALUE(Name, Value) constexpr uint64_t Name = Value;
 #define NEVERD_PIE_TEXT(Name, Text) constexpr char Name[] = Text;
@@ -250,6 +258,48 @@ protected:
     return llvm::cantFail(llvm::json::parse(Text));
   }
 };
+
+TEST(ProcessDependencies, ReportTheInterpreterAndNeededNamesOfAnELFFile) {
+#ifndef NEVERD_PROCESS_FIXTURE_DIR
+  GTEST_SKIP() << MissingTools;
+#else
+  neverd_session_t Session = neverd_session_create();
+  ASSERT_NE(Session, nullptr);
+  auto Destroy =
+      llvm::make_scope_exit([&] { neverd_session_destroy(Session); });
+  const std::filesystem::path Directory = NEVERD_PROCESS_FIXTURE_DIR;
+  auto Report = [&](const char *File) -> std::optional<llvm::json::Value> {
+    auto Text = takeString(neverd_elf_dependencies_json(
+        Session, (Directory / File).string().c_str()));
+    if (Text.empty())
+      return std::nullopt;
+    return llvm::cantFail(llvm::json::parse(Text));
+  };
+  auto Expected = [](const char *Architecture, llvm::json::Value Interpreter,
+                     llvm::json::Array Needed) {
+    return llvm::json::Value(
+        llvm::json::Object{{field::Architecture, Architecture},
+                           {field::Interpreter, std::move(Interpreter)},
+                           {field::Needed, std::move(Needed)}});
+  };
+  using interpreter_fixture::InterpreterPath;
+  // A program needing a library through its interpreter, one naming only
+  // the interpreter, and a static program.
+  EXPECT_EQ(Report("X64-dynamic-needed.elf"),
+            Expected("x86_64", InterpreterPath,
+                     llvm::json::Array{interpreter_fixture::NeededLibrary}));
+  EXPECT_EQ(Report("AArch64-dynamic.elf"),
+            Expected("aarch64", InterpreterPath, {}));
+  EXPECT_EQ(Report(X64File), Expected("x86_64", nullptr, {}));
+  // A file the ELF loader cannot read reports why; no path is refused first.
+  EXPECT_FALSE(Report("missing.elf"));
+  EXPECT_NE(
+      takeString(neverd_last_error(Session)).find(field::DependencyFailed),
+      std::string::npos);
+  EXPECT_EQ(neverd_elf_dependencies_json(Session, ""), nullptr);
+  EXPECT_EQ(takeString(neverd_last_error(Session)), field::PathRequired);
+#endif
+}
 
 TEST_F(ProcessPublic, ReturnsOutputAndGuestStatusWithoutLoadingAnalysisImage) {
   for (const char *File : {X64File, ARMFile}) {

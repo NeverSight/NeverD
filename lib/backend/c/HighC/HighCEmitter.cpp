@@ -495,7 +495,7 @@ void HighCWriter::prepareFunctionIdentifiers(
     if (Stem.empty())
       Stem = RenderedName.str();
     Stem = canonicalizeCProjectionIdentifier(Stem, "nd_function");
-    if (Func.Entry && (copiesHeaderRoutine(Stem, Opts.Format) ||
+    if (Func.Entry && (copiesHeaderRoutine(Stem, Opts.Format, Opts.Image) ||
                        libraryDeclaresDefinition(Func))) {
       Stem += "_" + llvm::utohexstr(Func.Entry);
       HeaderRoutineCopies.insert(&Func);
@@ -524,9 +524,11 @@ void HighCWriter::prepareExternalFunctionIdentifiers(
   // `QDomNodeList_ctor`), instances of one Rust generic, Go and GCC names
   // with punctuation.  Each symbol of such a stem takes its own identifier,
   // in encounter order after a symbol that is its own identifier.  MSVC
-  // stems merge, as the MSVC rules want.
+  // stems merge, as the MSVC rules want, unless the functions they merge
+  // return floats of different widths.
   std::map<std::string, std::vector<std::string>> SymbolsByStem;
   std::map<std::string, std::set<std::string>> SourcesBySymbol;
+  std::map<std::string, std::set<uint16_t>> FloatWidthsBySymbol;
   ImageHeaderSymbols.clear();
   HighExprSet Calls;
   std::function<void(const ExprPtr &)> VisitCall = [&](const ExprPtr &Expr) {
@@ -547,7 +549,7 @@ void HighCWriter::prepareExternalFunctionIdentifiers(
     std::string Stem = canonicalizeCProjectionIdentifier(Symbol, "nd_function");
     // A single-entry load can omit the callee's symbol. A direct target in
     // image code still owns its recovered signature and assembler link name.
-    if (Expr->CallAddr && copiesHeaderRoutine(Stem, Opts.Format) &&
+    if (Expr->CallAddr && copiesHeaderRoutine(Stem, Opts.Format, Opts.Image) &&
         Opts.Image && !Opts.Image->findImportAt(Expr->CallAddr) &&
         !Opts.Image->findImportStubAt(Expr->CallAddr) &&
         (Opts.Image->isCodeAddress(Expr->CallAddr) ||
@@ -571,6 +573,8 @@ void HighCWriter::prepareExternalFunctionIdentifiers(
     if (!llvm::is_contained(Symbols, Symbol))
       Symbols.push_back(Symbol);
     SourcesBySymbol[Symbol].insert(SourceName);
+    if (Expr->Type && Expr->Type->Kind == NdTypeKind::Float)
+      FloatWidthsBySymbol[Symbol].insert(Expr->Type->Size);
   };
   for (const auto &Func : Funcs)
     walkStmts(Func.Body,
@@ -590,7 +594,18 @@ void HighCWriter::prepareExternalFunctionIdentifiers(
     SourcesBySymbol[Symbol].insert(SourceName);
   }
   for (auto &[Stem, Symbols] : SymbolsByStem) {
-    if (llvm::none_of(Symbols,
+    // One declaration types every call to its identifier.  Distinct
+    // functions an MSVC stem merges whose calls return floats of different
+    // widths, as the float and double instances of one template do, keep
+    // identifiers of their own.
+    std::set<uint16_t> FloatWidths;
+    for (const std::string &Symbol : Symbols)
+      if (const auto Widths = FloatWidthsBySymbol.find(Symbol);
+          Widths != FloatWidthsBySymbol.end())
+        FloatWidths.insert(Widths->second.begin(), Widths->second.end());
+    const bool FloatsDiffer = Symbols.size() > 1 && FloatWidths.size() > 1;
+    if (!FloatsDiffer &&
+        llvm::none_of(Symbols,
                       [&](const std::string &Symbol) {
                         return ImageHeaderSymbols.count(Symbol);
                       }) &&
@@ -4131,6 +4146,9 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   std::set<const ExprPtr *> AccessOperands;
   std::vector<const HighExpr *> ImageConstants;
   HighExprSet SeenImageConstants;
+  // The function each image constant is read in: the one an escape of it
+  // that has no extent fails.
+  llvm::DenseMap<const HighExpr *, const HighFunc *> ImageConstantFunctions;
   auto NoteAccessAddress = [&](const ExprPtr &Address,
                                const TypeRef &Access = nullptr,
                                bool Written = false) {
@@ -4304,8 +4322,10 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           NoteWhole(*Owner, nullptr, false);
         return;
       }
-    if (E.Kind == ExprKind::Const && SeenImageConstants.insert(&E).second)
+    if (E.Kind == ExprKind::Const && SeenImageConstants.insert(&E).second) {
       ImageConstants.push_back(&E);
+      ImageConstantFunctions.try_emplace(&E, Reading);
+    }
     // A data import read names the import's slot; the read-only pointer it
     // may be read through (MinGW's `.refptr`) is no object of the program's.
     if (E.Kind == ExprKind::Load &&
@@ -4549,7 +4569,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   // to the original storage. Other routes report an unknown extent when the
   // function that exposes the pointer is rendered.
   const bool SharedRustStorage = readsRustOriginalImageStorage();
-  const auto NoteEscapingStorage = [&](va_t Addr) {
+  const auto NoteEscapingStorage = [&](va_t Addr, const HighFunc *Exposer) {
     if (SharedRustStorage)
       return;
     if (NoteWhole(Addr, nullptr, false))
@@ -4595,7 +4615,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       noteImageAddress(Addr);
       ImageObjects[Addr].UsesOriginalAddress = true;
     } else {
-      UnbackedEscapes.try_emplace(ValueFunction, Addr);
+      UnbackedEscapes.try_emplace(Exposer, Addr);
     }
   };
   std::function<void(const HighExpr &, bool)> NoteValues =
@@ -4675,6 +4695,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   }
   for (const HighExpr *Constant : ImageConstants) {
     const HighExpr &E = *Constant;
+    const HighFunc *Exposer = ImageConstantFunctions.lookup(Constant);
     if (const auto *Page = linuxLinkerAddress(
             Opts.Image, E.ConstVal, E.Type ? E.Type->Size : 0,
             E.ConstProvenance, E.AddressOwnerVA)) {
@@ -4727,7 +4748,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           if ((E.ConstProvenance == ConstantAddressProvenance::Address ||
                E.ConstProvenance == ConstantAddressProvenance::DataAddress) &&
               !sizedObjectAt(E.ConstVal))
-            NoteEscapingStorage(E.ConstVal);
+            NoteEscapingStorage(E.ConstVal, Exposer);
         }
       } else if (ValueExpressions.count(&E) && Opts.Image &&
                  Opts.Image->isELF() && Opts.Image->IsRelocatable &&
@@ -4739,7 +4760,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         // of a local table that -O0 code copies with memcpy. Without listing
         // names, only ELF object sections supply this implicit materialization;
         // linked images and Mach-O metadata retain their existing admission.
-        NoteEscapingStorage(E.ConstVal);
+        NoteEscapingStorage(E.ConstVal, Exposer);
       } else if (ValueExpressions.count(&E) &&
                  (E.ConstProvenance == ConstantAddressProvenance::Address ||
                   E.ConstProvenance ==
@@ -4758,7 +4779,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           // storage bounded by the same symbols and section as an indexed
           // access, including bytes before an interior address.
           if (!Object)
-            NoteEscapingStorage(E.ConstVal);
+            NoteEscapingStorage(E.ConstVal, Exposer);
         }
       }
     }
@@ -5378,9 +5399,12 @@ void HighCWriter::writeImageObjects() {
 
 void HighCWriter::writeBackingBytes(const ImageBacking &Backing) {
   // The bytes after the alignment padding are the image's; a byte it does
-  // not hold is zero.
-  std::vector<uint8_t> Bytes(Backing.Pad + (Backing.End - Backing.Base));
-  for (va_t Addr = Backing.Base; Addr < Backing.End; ++Addr)
+  // not hold is zero, and so is every byte past the last it holds, which is
+  // not read.
+  const uint64_t Total = Backing.Pad + (Backing.End - Backing.Base);
+  const va_t Held = imageBytesEnd(Backing.Base, Backing.End);
+  std::vector<uint8_t> Bytes(Backing.Pad + (Held - Backing.Base));
+  for (va_t Addr = Backing.Base; Addr < Held; ++Addr)
     if (const uint8_t *Byte = Opts.Image->readVA(Addr, 1))
       Bytes[Backing.Pad + (Addr - Backing.Base)] = *Byte;
   // C zeroes what an initializer leaves out, so it stops at the last nonzero
@@ -5411,7 +5435,7 @@ void HighCWriter::writeBackingBytes(const ImageBacking &Backing) {
   // array needs a byte to spare (C++ and GCC's
   // -Wunterminated-string-initialization require it).
   if (Used <= ::neverd::limits::backend::kHighCEmitterImageStringMaxBytes &&
-      Used < Bytes.size()) {
+      Used < Total) {
     std::string Escaped;
     std::vector<size_t> Ends(Used);
     for (size_t I = 0; I < Used; ++I) {

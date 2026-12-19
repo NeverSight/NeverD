@@ -14,9 +14,52 @@
 
 namespace neverd::harness {
 namespace {
+bool textChatMessage(const QJsonObject &message) {
+  // Apply the same test to stream deltas and a complete message. Never
+  // collapse a non-text action or refusal into an empty string to retry.
+  const auto content = message["content"];
+  const auto calls = message["tool_calls"];
+  const auto absent = [](const QJsonValue &v) {
+    return v.isUndefined() || v.isNull();
+  };
+  return (absent(content) || content.isString()) &&
+         (absent(calls) || (calls.isArray() && calls.toArray().isEmpty())) &&
+         absent(message["function_call"]) && absent(message["refusal"]) &&
+         absent(message["audio"]);
+}
 bool textMessageBlock(const QJsonObject &block) {
   const auto type = block["type"].toString();
   return type == "text" || type == "thinking" || type == "redacted_thinking";
+}
+// Only explicit service failures are interruptions. An HTTP 200 stream
+// can also end with a refusal or an authentication error.
+bool serviceInterruption(ModelProtocol protocol, const QJsonObject &error) {
+  const auto code = error["code"];
+  const auto type = error["type"];
+  if (protocol == ModelProtocol::Messages && type == "overloaded_error")
+    return code.isUndefined() || code == type;
+  return code == "server_error" &&
+         (type.isUndefined() || type == "server_error" ||
+          (protocol == ModelProtocol::Responses && type == "error"));
+}
+// A terminal message is never a user instruction. Some compatible routes
+// omit the item status; an explicit status must agree with the envelope.
+bool validMessage(const QJsonObject &item, bool incomplete) {
+  const auto status = item["status"];
+  const auto role = item["role"];
+  // A cut-off item can end before the gateway supplies a role. Keep
+  // its draft, but never accept a different role or promote it to success.
+  if ((role != "assistant" && !(incomplete && role.isUndefined())) ||
+      !item["content"].isArray() ||
+      !(status.isUndefined() || status == "completed" ||
+        (incomplete && status == "incomplete")))
+    return false;
+  for (const auto &part : item["content"].toArray()) {
+    const auto block = part.toObject();
+    if (block["type"] == "output_text" && !block["text"].isString())
+      return false;
+  }
+  return true;
 }
 bool textResponseItem(const QJsonObject &item) {
   if (item["type"] == "reasoning")
@@ -71,19 +114,27 @@ QJsonObject ProviderCodec::request(const ModelProfile &profile,
   }
   if (!definitions.isEmpty())
     result["tools"] = definitions;
-  if (profile.officialDeepSeekChat()) {
-    const auto effort = profile.ReasoningEffort;
-    result["thinking"] =
-        QJsonObject{{"type", effort == "off" ? "disabled" : "enabled"}};
-    if (!effort.isEmpty() && effort != "off")
-      result["reasoning_effort"] = effort == "medium" ? "high" : effort;
-  } else if (!profile.ReasoningEffort.isEmpty()) {
+  auto effort = profile.ReasoningEffort;
+  if (profile.officialDeepSeek()) {
+    if (effort == "medium")
+      effort = "high";
+    if (profile.Protocol == ModelProtocol::Responses) {
+      if (effort == "off")
+        effort = "none";
+    } else {
+      result["thinking"] =
+          QJsonObject{{"type", effort == "off" ? "disabled" : "enabled"}};
+      if (effort == "off")
+        effort.clear();
+    }
+  }
+  if (!effort.isEmpty()) {
     if (profile.Protocol == ModelProtocol::ChatCompletions)
-      result["reasoning_effort"] = profile.ReasoningEffort;
+      result["reasoning_effort"] = effort;
     else
       result[profile.Protocol == ModelProtocol::Responses ? "reasoning"
                                                           : "output_config"] =
-          QJsonObject{{"effort", profile.ReasoningEffort}};
+          QJsonObject{{"effort", effort}};
   }
   if (profile.Protocol == ModelProtocol::Responses) {
     if (!system.isEmpty())
@@ -128,10 +179,11 @@ QJsonObject toolResult(ModelProtocol protocol, const QString &id,
         {"type", "function_call_output"}, {"call_id", id}, {"output", text}};
   if (protocol == ModelProtocol::ChatCompletions)
     return {{"role", "tool"}, {"tool_call_id", id}, {"content", text}};
-  return {{"type", "tool_result"},
-          {"tool_use_id", id},
-          {"content", text},
-          {"is_error", result["error"].isString()}};
+  return {
+      {"type", "tool_result"},
+      {"tool_use_id", id},
+      {"content", text},
+      {"is_error", result["error"].isString() || result["isError"].toBool()}};
 }
 } // namespace
 
@@ -184,9 +236,10 @@ bool ProviderCodec::feed(const QByteArray &bytes,
                          const std::function<void(QString)> &delta) {
   if (Completed || !Error.isEmpty())
     return Error.isEmpty();
-  const auto limit = Protocol == ModelProtocol::ChatCompletions
-                         ? model_limits::kMaxChatStreamBytes
-                         : model_limits::kMaxResponseBytes;
+  const bool responses = Protocol == ModelProtocol::Responses;
+  const auto limit = Protocol == ModelProtocol::Messages
+                         ? model_limits::kMaxResponseBytes
+                         : model_limits::kMaxChatStreamBytes;
   if (bytes.size() > limit - WireBytes)
     return exceed(limit);
   WireBytes += bytes.size();
@@ -197,6 +250,10 @@ bool ProviderCodec::feed(const QByteArray &bytes,
       return exceed(model_limits::kMaxEventBytes);
     if (end < 0)
       break;
+    // Bound stalls independently of framing around useful deltas. Neither
+    // comments nor empty events count as inference progress.
+    if (responses && (IdleBytes += end + 1) > model_limits::kMaxResponseBytes)
+      return exceed(model_limits::kMaxResponseBytes);
     QByteArray line = Buffer.left(end);
     Buffer.remove(0, end + 1);
     if (line.endsWith('\r'))
@@ -204,10 +261,16 @@ bool ProviderCodec::feed(const QByteArray &bytes,
     if (line.isEmpty()) {
       if (!EventData.isEmpty()) {
         EventData.chop(1);
-        if (!event(EventData, delta))
+        if (responses && (Completed || !StopReason.isEmpty())) {
+          // Reject contradictory terminal frames already in this read, but
+          // tolerate a gateway's trailing compatibility marker.
+          if (EventData != "[DONE]")
+            return inconsistentStream();
+        } else if (!event(EventData, delta) &&
+                   (!responses || StopReason.isEmpty()))
           return false;
         EventData.clear();
-        if (Completed)
+        if (Completed && !responses)
           return true;
       }
     } else if (line == ": keep-alive") {
@@ -223,6 +286,133 @@ bool ProviderCodec::feed(const QByteArray &bytes,
     }
   }
   return Error.isEmpty();
+}
+
+bool ProviderCodec::inconsistentStream(const char *reason) {
+  if (ExceededLimit)
+    return false;
+  Error =
+      QString("Inconsistent response stream (%1); no tool calls were executed.")
+          .arg(reason);
+  MalformedResponse = true;
+  Completed = false;
+  StopReason.clear();
+  Final = {};
+  return false;
+}
+
+bool ProviderCodec::publicPart(const QJsonObject &event, const QJsonValue &text,
+                               bool done) {
+  const auto index = [](const QJsonValue &v) {
+    if (v.isUndefined())
+      return -1;
+    const auto n = v.toInt(-1);
+    return n >= 0 ? n : -2;
+  };
+  const int output = index(event["output_index"]);
+  const int content = index(event["content_index"]);
+  const auto id = event["item_id"];
+  if (!text.isString() || output < -1 || content < -1 ||
+      (!id.isUndefined() && !id.isString()))
+    return false;
+  const auto item = id.toString();
+  // Anonymous gateways send a single stream of text. Bind coordinates as
+  // soon as they appear, without inferring missing sequence numbers.
+  if (Parts.isEmpty() ||
+      (Parts.last().Output >= 0 && output > Parts.last().Output) ||
+      (Parts.last().Content >= 0 && content > Parts.last().Content))
+    Parts.append({output, content, item, {}, false});
+  // output_item.done repeats all parts, not just the last one. Revisit
+  // only sealed parts of this item; deltas cannot move the cursor back.
+  auto at = Parts.size() - 1;
+  if (done && content >= 0 && content < Parts.last().Content &&
+      output == Parts.last().Output) {
+    at -= Parts.last().Content - content;
+    if (at < 0 || !Parts.at(at).Done)
+      return false;
+  }
+  auto &part = Parts[at];
+  if (part.Output < 0)
+    part.Output = output;
+  if (part.Content < 0)
+    part.Content = content;
+  if (part.Item.isEmpty())
+    part.Item = item;
+  if ((output >= 0 && part.Output != output) ||
+      (content >= 0 && part.Content != content) ||
+      (!item.isEmpty() && part.Item != item))
+    return false;
+  const auto value = text.toString();
+  if (part.Done)
+    return done && value == part.Value;
+  if (done) {
+    if (!value.startsWith(part.Value))
+      return false;
+    DecodedBytes += value.mid(part.Value.size()).toUtf8().size();
+    if (DecodedBytes > model_limits::kMaxResponseBytes)
+      return exceed(model_limits::kMaxResponseBytes);
+    part.Value = value;
+    part.Done = true;
+  } else {
+    part.Value += value;
+  }
+  return true;
+}
+
+bool ProviderCodec::matchesPublicText(const QJsonObject &response) {
+  const bool incomplete = response["status"] == "incomplete";
+  if (!incomplete && IncompleteItem)
+    return false;
+  auto decoded = DecodedBytes;
+  qsizetype next = 0;
+  bool call = false;
+  const auto output = response["output"].toArray();
+  for (qsizetype i = 0; i < output.size(); ++i) {
+    const auto item = output.at(i).toObject();
+    if (item["type"] == "function_call") {
+      if (!incomplete && item.contains("status") &&
+          item["status"] != "completed")
+        return false;
+      call = true;
+    }
+    if (item["type"] != "message")
+      continue;
+    if (!validMessage(item, incomplete))
+      return false;
+    const auto content = item["content"].toArray();
+    for (qsizetype j = 0; j < content.size(); ++j) {
+      const auto block = content.at(j).toObject();
+      if (block["type"] != "output_text")
+        continue;
+      const auto text = block["text"].toString();
+      const auto seen = next < Parts.size() ? Parts.at(next).Value.size() : 0;
+      if (text.size() > seen) {
+        decoded += text.mid(seen).toUtf8().size();
+        if (decoded > model_limits::kMaxResponseBytes)
+          return exceed(model_limits::kMaxResponseBytes);
+      }
+      if (next == Parts.size())
+        continue;
+      const auto &part = Parts.at(next++);
+      // A gateway may deliver the last suffix only in the terminal copy.
+      // Once a part is sealed its entire value must agree, not just a prefix.
+      if ((part.Output >= 0 && i != part.Output) ||
+          (part.Content >= 0 && j != part.Content) ||
+          (!part.Item.isEmpty() && item.contains("id") &&
+           item["id"] != part.Item) ||
+          (part.Done || next < Parts.size() ? text != part.Value
+                                            : !text.startsWith(part.Value)))
+        return false;
+    }
+  }
+  // A length stop may omit the unfinished draft. A native tool turn can
+  // have unnumbered progress prose but no final message at all.
+  if (next == Parts.size())
+    return true;
+  const bool progress = call && LastSequence < 0 && Parts.size() == 1 &&
+                        Parts.first().Output < 0 && Parts.first().Content < 0 &&
+                        Parts.first().Item.isEmpty() && !Parts.first().Done;
+  return !next && (incomplete || progress);
 }
 
 bool ProviderCodec::event(const QByteArray &data,
@@ -247,16 +437,38 @@ bool ProviderCodec::event(const QByteArray &data,
   }
   const auto obj = document.object();
   const QString type = obj["type"].toString();
+  if (Protocol == ModelProtocol::Responses &&
+      (LastSequence >= 0 || obj.contains("sequence_number"))) {
+    // Numbering is scoped to one HTTP response. Gateways may omit it
+    // entirely. Never deduplicate text by value: repeated words are valid.
+    const auto n = obj["sequence_number"].toInteger(-1);
+    if (n < 0 || (LastSequence < 0 && ProgressEvents) ||
+        (LastSequence >= 0 && (n <= LastSequence || n - LastSequence != 1)))
+      return inconsistentStream();
+    LastSequence = n;
+  }
+  if (Protocol == ModelProtocol::Responses) {
+    if (type == "response.created")
+      StreamModel = obj["response"].toObject()["model"].toString();
+    if (type == "response.completed" || type == "response.incomplete" ||
+        type == "response.failed") {
+      const auto response = obj["response"].toObject();
+      Usage = response["usage"].toObject();
+      if (type != "response." + response["status"].toString() ||
+          (type == "response.completed" &&
+           response["incomplete_details"].isObject()) ||
+          (type != "response.failed" && response.contains("error") &&
+           !response["error"].isNull()))
+        return inconsistentStream("terminal status");
+      if (type != "response.failed" && !matchesPublicText(response))
+        return inconsistentStream("terminal status, role or text");
+    }
+  }
   if (obj.contains("error")) {
     Final = obj;
     const auto error = obj["error"].toObject();
     Error = error["message"].toString("Model returned an error.");
-    // An explicit server interruption can end a successful HTTP stream.
-    // Do not treat an arbitrary error (especially a refusal) as a cutoff.
-    InterruptedChat =
-        Protocol == ModelProtocol::ChatCompletions &&
-        error["code"] == "server_error" &&
-        (!error.contains("type") || error["type"] == "server_error");
+    InterruptedChat = serviceInterruption(Protocol, error);
     ProviderFailed = true;
     return false;
   }
@@ -269,19 +481,49 @@ bool ProviderCodec::event(const QByteArray &data,
           type == "response.output_item.done") &&
          !textResponseItem(obj["item"].toObject())))
       NonTextOutput = true;
-    if (type.endsWith(".delta") && !obj["delta"].toString().isEmpty())
-      ++ProgressEvents;
-    // Count decoded model output, excluding SSE framing, signatures and the
-    // final copy of the answer. A stream event can contain many tokens.
-    if (type == "response.output_text.delta" ||
-        type == "response.function_call_arguments.delta" ||
-        type == "response.reasoning_summary_text.delta" ||
-        type == "response.reasoning_text.delta" ||
-        type == "response.custom_tool_call_input.delta")
-      StreamedBytes += obj["delta"].toString().toUtf8().size();
-    if (type == "response.output_text.delta")
+    // Count each decoded delta once, never the repeated done/terminal
+    // snapshots. Check before retaining or publishing any public bytes.
+    if (type.endsWith(".delta")) {
+      const auto bytes = obj["delta"].toString().toUtf8().size();
+      DecodedBytes += bytes;
+      if (DecodedBytes > model_limits::kMaxResponseBytes)
+        return exceed(model_limits::kMaxResponseBytes);
+      if (bytes) {
+        StreamedBytes += bytes;
+        IdleBytes = 0;
+        ++ProgressEvents;
+      }
+    }
+    if (type == "response.output_text.delta") {
+      if (!publicPart(obj, obj["delta"], false))
+        return inconsistentStream("text delta");
       delta(obj["delta"].toString());
-    else if (type == "response.completed") {
+    } else if (type == "response.output_text.done" ||
+               (type == "response.content_part.done" &&
+                obj["part"].toObject()["type"] == "output_text")) {
+      const auto text = type == "response.output_text.done"
+                            ? obj["text"]
+                            : obj["part"].toObject()["text"];
+      if (!publicPart(obj, text, true))
+        return inconsistentStream("text completion");
+    } else if (type == "response.output_item.done" &&
+               obj["item"].toObject()["type"] == "message") {
+      const auto item = obj["item"].toObject();
+      if (!validMessage(item, true))
+        return inconsistentStream("message completion");
+      IncompleteItem |= item["status"] == "incomplete";
+      const auto content = item["content"].toArray();
+      for (qsizetype j = 0; j < content.size(); ++j) {
+        const auto part = content.at(j).toObject();
+        if (part["type"] != "output_text")
+          continue;
+        const QJsonObject coordinates{{"item_id", item["id"]},
+                                      {"output_index", obj["output_index"]},
+                                      {"content_index", j}};
+        if (!publicPart(coordinates, part["text"], true))
+          return inconsistentStream("message text");
+      }
+    } else if (type == "response.completed") {
       Final = obj["response"].toObject();
       Completed = true;
     } else if (type == "response.failed" || type == "response.incomplete") {
@@ -291,17 +533,30 @@ bool ProviderCodec::event(const QByteArray &data,
           Final["incomplete_details"].toObject()["reason"].toString();
       if (type == "response.incomplete")
         StopReason = reason;
-      else
+      else {
         ProviderFailed = true;
+        InterruptedChat =
+            serviceInterruption(Protocol, Final["error"].toObject());
+      }
       Error = Final["error"].toObject()["message"].toString(
           "Model response incomplete (" + reason +
           "); no tool calls were executed.");
     } else if (type == "error") {
       Final["error"] = obj;
       Error = obj["message"].toString("Model stream error.");
+      InterruptedChat = serviceInterruption(Protocol, obj);
       ProviderFailed = true;
     }
+    // Legitimate repeated snapshots can be several MiB each. They are
+    // not empty traffic and never refresh the client's inference timer.
+    if (type.endsWith(".done") &&
+        (!obj["text"].toString().isEmpty() ||
+         !obj["part"].toObject()["text"].toString().isEmpty() ||
+         !obj["item"].toObject()["content"].toArray().isEmpty()))
+      IdleBytes = 0;
   } else if (Protocol == ModelProtocol::ChatCompletions) {
+    if (StreamModel.isEmpty())
+      StreamModel = obj["model"].toString();
     if (obj["usage"].isObject())
       Usage = obj["usage"].toObject();
     const auto choices = obj["choices"].toArray();
@@ -312,18 +567,19 @@ bool ProviderCodec::event(const QByteArray &data,
     if (choice["finish_reason"].isString())
       StopReason = choice["finish_reason"].toString();
     const auto calls = d["tool_calls"].toArray();
-    if (d["function_call"].isObject() || d["refusal"].isString() ||
-        !calls.isEmpty())
+    if (choices.size() != 1 || !textChatMessage(d) ||
+        choice.contains("error") || choice.contains("refusal"))
       NonTextOutput = true;
     const auto text = d["content"].toString();
     const auto reasoning = d["reasoning_content"].toString();
     const auto bytes = text.toUtf8().size() + reasoning.toUtf8().size();
     // Charge the complete call records (including IDs and indices) but not
     // the repeated outer envelope. Check before retaining or emitting text.
-    ChatBytes += bytes;
+    DecodedBytes += bytes;
     if (!calls.isEmpty())
-      ChatBytes += QJsonDocument(calls).toJson(QJsonDocument::Compact).size();
-    if (ChatBytes > model_limits::kMaxResponseBytes)
+      DecodedBytes +=
+          QJsonDocument(calls).toJson(QJsonDocument::Compact).size();
+    if (DecodedBytes > model_limits::kMaxResponseBytes)
       return exceed(model_limits::kMaxResponseBytes);
     StreamedBytes += bytes;
     if (bytes || !calls.isEmpty())
@@ -354,9 +610,11 @@ bool ProviderCodec::event(const QByteArray &data,
     }
   } else {
     const int index = obj["index"].toInt(-1);
-    if (type == "message_start")
-      Usage = obj["message"].toObject()["usage"].toObject();
-    else if (type == "content_block_start") {
+    if (type == "message_start") {
+      const auto message = obj["message"].toObject();
+      StreamModel = message["model"].toString();
+      Usage = message["usage"].toObject();
+    } else if (type == "content_block_start") {
       if (index < 0 || Blocks.contains(index)) {
         Error = "Invalid content block index.";
         return false;
@@ -419,6 +677,7 @@ bool ProviderCodec::plainTextStream() const {
 ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
   if (!Error.isEmpty()) {
     ModelTurn r;
+    r.ReportedModel = Final["model"].toString(StreamModel);
     r.Error = Error;
     r.MalformedResponse = MalformedResponse;
     r.ContextExceeded = !NonTextOutput && !ProgressEvents &&
@@ -426,13 +685,8 @@ ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
     r.OutputLimited = Protocol == ModelProtocol::Responses &&
                       StopReason == "max_output_tokens";
     r.Usage = Usage;
-    if (InterruptedChat && plainTextStream()) {
-      r.Interrupted = ModelTurn::Interruption::Stream;
-      r.UnfinishedTextStream = true;
-      r.UsageIncomplete = true;
-    }
     r.Output = Final["output"].toArray();
-    r.TextOnly = r.OutputLimited && !NonTextOutput;
+    r.TextOnly = (r.OutputLimited || InterruptedChat) && plainTextStream();
     for (const auto &item : r.Output) {
       r.TextOnly &= textResponseItem(item.toObject());
       if (item.toObject()["type"] != "message")
@@ -440,6 +694,12 @@ ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
       for (const auto &part : item.toObject()["content"].toArray())
         if (part.toObject()["type"] == "output_text")
           r.Text += part.toObject()["text"].toString();
+    }
+    // The terminal output can contain calls or refusals not seen in deltas.
+    if (InterruptedChat && r.TextOnly) {
+      r.Interrupted = ModelTurn::Interruption::Stream;
+      r.UnfinishedTextStream = true;
+      r.UsageIncomplete = true;
     }
     return r;
   }
@@ -456,6 +716,7 @@ ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
   }
   if (!Completed) {
     ModelTurn r;
+    r.ReportedModel = StreamModel;
     r.Error = "Model stream ended without a completion event.";
     // Chat Completions can put all counters on the final choice, before
     // [DONE]. Keep the measurement without accepting an unfinished reply.
@@ -503,6 +764,7 @@ ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
 
 ModelTurn ProviderCodec::decode(const QJsonObject &object) {
   ModelTurn result;
+  result.ReportedModel = object["model"].toString(StreamModel);
   result.Usage = object["usage"].toObject();
   if (object.contains("error") && !object["error"].isNull()) {
     result.ContextExceeded = contextExceeded(object["error"].toObject());
@@ -512,9 +774,20 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
   }
   QJsonArray blocks;
   QString stop;
+  bool answerEnvelope = false;
   result.TextOnly = !NonTextOutput;
   if (Protocol == ModelProtocol::Responses) {
     stop = object["status"].toString();
+    // Validate the entire envelope before decoding any call, including
+    // when the provider answered with a single JSON body instead of SSE.
+    if ((stop == "completed" && object["incomplete_details"].isObject()) ||
+        (!Completed && (stop == "completed" || stop == "incomplete") &&
+         !matchesPublicText(object))) {
+      result.Error = "Inconsistent response status or message; no tool calls "
+                     "were executed.";
+      result.MalformedResponse = true;
+      return result;
+    }
     result.OutputLimited = stop == "incomplete" &&
                            object["incomplete_details"].toObject()["reason"] ==
                                "max_output_tokens";
@@ -522,12 +795,14 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
       result.Error = "Model response did not complete.";
     result.Output = object["output"].toArray();
     blocks = result.Output;
+    answerEnvelope = stop == "completed" && object["output"].isArray();
   } else if (Protocol == ModelProtocol::Messages) {
     stop = object["stop_reason"].toString();
     result.OutputLimited = stop == "max_tokens";
     if (stop != "end_turn" && stop != "tool_use" && stop != "stop_sequence")
       result.Error = "Model stopped before completion: " + stop;
     blocks = object["content"].toArray();
+    answerEnvelope = stop == "end_turn" && object["content"].isArray();
     result.Output = {QJsonObject{{"role", "assistant"}, {"content", blocks}}};
   } else {
     const auto choices = object["choices"].toArray();
@@ -539,6 +814,9 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
         result.Interrupted = ModelTurn::Interruption::EmptyEnvelope;
       result.TextOnly = false;
       result.MalformedResponse = object["choices"].isArray();
+      // Only an explicit, bare empty choices array on a complete JSON
+      // response. Unknown fields may carry a provider refusal or action.
+      result.EmptyReply = result.MalformedResponse && object.size() == 1;
       return result;
     }
     const auto choice = choices[0].toObject();
@@ -551,12 +829,16 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
     if (stop != "stop" && stop != "tool_calls")
       result.Error = "Model stopped before completion: " + stop;
     const auto message = choice["message"].toObject();
+    const auto content = message["content"];
+    answerEnvelope = stop == "stop" && choices.size() == 1 &&
+                     message["role"] == "assistant" &&
+                     (content.isString() || content.isNull()) &&
+                     !message.contains("annotations") &&
+                     !choice.contains("refusal") && !choice.contains("error");
     result.Text = message["content"].toString();
     result.Output = {message};
     blocks = message["tool_calls"].toArray();
-    result.TextOnly &= blocks.isEmpty() &&
-                       !message["function_call"].isObject() &&
-                       !message["refusal"].isString();
+    result.TextOnly &= textChatMessage(message);
   }
   // A length stop can carry public prose even without streaming. Never
   // parse, validate or dispatch any calls from that unfinished turn.
@@ -570,15 +852,18 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
       result.TextOnly &= textMessageBlock(block);
     if (Protocol == ModelProtocol::Responses)
       result.TextOnly &= textResponseItem(block);
-    if (Protocol == ModelProtocol::Messages && type == "text")
+    if (Protocol == ModelProtocol::Messages && type == "text") {
+      answerEnvelope &= block["text"].isString();
       result.Text += block["text"].toString();
-    if (Protocol == ModelProtocol::Responses && type == "message")
+    }
+    if (Protocol == ModelProtocol::Responses && type == "message") {
       for (const auto &part : block["content"].toArray()) {
         if (part.toObject()["type"] == "output_text")
           result.Text += part.toObject()["text"].toString();
         if (part.toObject()["type"] == "refusal")
           result.Text += part.toObject()["refusal"].toString();
       }
+    }
     if (result.OutputLimited ||
         (type != "function_call" && type != "tool_use" && type != "function"))
       continue;
@@ -615,6 +900,10 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
     result.Error = "Tool stop reason has no tool calls.";
   if (!result.Error.isEmpty())
     result.Calls.clear();
+  result.EmptyReply = answerEnvelope && result.TextOnly &&
+                      result.Error.isEmpty() && result.Calls.isEmpty() &&
+                      result.Text.trimmed().isEmpty() &&
+                      !object.contains("refusal");
   return result;
 }
 } // namespace neverd::harness

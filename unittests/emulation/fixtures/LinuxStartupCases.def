@@ -1,0 +1,74 @@
+//===- LinuxStartupCases.def - C library startup and stdin cases ---------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+// Values linux_startup.c checks: the default stack, the declared descriptor
+// ceiling, the eight input bytes it reads and the random bytes it requests.
+#ifdef NEVERD_STARTUP_VALUE
+NEVERD_STARTUP_VALUE(StackBytes, 1024 * 1024)
+NEVERD_STARTUP_VALUE(DescriptorLimit, 64)
+NEVERD_STARTUP_VALUE(RandomBytes, 64)
+NEVERD_STARTUP_VALUE(PipeMode, 010600)
+NEVERD_STARTUP_VALUE(PipeDevice, 13)
+NEVERD_STARTUP_VALUE(PipeBlockSize, 4096)
+NEVERD_STARTUP_VALUE(PipeInode, 41)
+// /fixture/map: one page of 0xa5, then 100 bytes of 0x5a.
+NEVERD_STARTUP_VALUE(MapPage, 4096)
+NEVERD_STARTUP_VALUE(MapTail, 100)
+NEVERD_STARTUP_VALUE(MapHead, 0xa5)
+NEVERD_STARTUP_VALUE(MapRest, 0x5a)
+// The hosted program's budget and the status declared for its libraries.
+NEVERD_STARTUP_VALUE(HostedInstructions, 5000000)
+NEVERD_STARTUP_VALUE(HostedMicroseconds, 120000000)
+NEVERD_STARTUP_VALUE(LibraryDevice, 2049)
+NEVERD_STARTUP_VALUE(LibraryInode, 100)
+NEVERD_STARTUP_VALUE(LibraryMode, 0100755)
+// The signal a traced task still dies of.
+NEVERD_STARTUP_VALUE(KillSignal, 9)
+// The monotonic seconds declared for the timer and sleep mode.
+NEVERD_STARTUP_VALUE(BootSeconds, 100)
+#endif
+#ifdef NEVERD_STARTUP_TEXT
+NEVERD_STARTUP_TEXT(Input, "abcdefgh")
+NEVERD_STARTUP_TEXT(IntelVendor, "GenuineIntel")
+NEVERD_STARTUP_TEXT(AMDVendor, "AuthenticAMD")
+NEVERD_STARTUP_TEXT(Name, "startup")
+NEVERD_STARTUP_TEXT(MapPath, "/fixture/map")
+NEVERD_STARTUP_TEXT(MapDirectory, "/fixture")
+NEVERD_STARTUP_TEXT(HostedInput, "guest input\n")
+NEVERD_STARTUP_TEXT(HostedArgument, "argument")
+NEVERD_STARTUP_TEXT(TracedStop, "a traced task's signal stop waits for its tracer")
+// The kernel identity a test declares for uname.
+NEVERD_STARTUP_TEXT(NodeName, "guest")
+NEVERD_STARTUP_TEXT(Release, "6.12.0")
+NEVERD_STARTUP_TEXT(KernelVersion, "#1 SMP PREEMPT_DYNAMIC")
+NEVERD_STARTUP_TEXT(DomainName, "(none)")
+#endif
+// Modes that stop: undeclared input, an undeclared stream status, a limit
+// write, an undeclared rseq, a non-terminal pipe ioctl, a partly mapped
+// input buffer, a ptrace request other than PTRACE_TRACEME, a file mapping
+// with no linux_files declared, a futex wait nothing can wake, uname with no
+// declared identity and a relative name with no working directory.
+// The host's interpreter and C library, each at the path its own search
+// uses.
+#ifdef NEVERD_STARTUP_HOSTED_LIBRARY
+NEVERD_STARTUP_HOSTED_LIBRARY("/lib64/ld-linux-x86-64.so.2")
+NEVERD_STARTUP_HOSTED_LIBRARY("/lib/x86_64-linux-gnu/libc.so.6")
+#endif
+#ifdef NEVERD_STARTUP_STOP
+NEVERD_STARTUP_STOP('i', "Linux standard input has no explicit input model")
+NEVERD_STARTUP_STOP('f', "Linux file status requires explicit file metadata")
+NEVERD_STARTUP_STOP('w', "setting a Linux resource limit is unmodeled")
+NEVERD_STARTUP_STOP('r', "unsupported Linux system call")
+NEVERD_STARTUP_STOP('t', "Linux standard stream ioctl is unmodeled")
+NEVERD_STARTUP_STOP('p', "partial Linux standard input output fault is unmodeled")
+NEVERD_STARTUP_STOP('T', "Linux ptrace request 16 is unmodeled")
+NEVERD_STARTUP_STOP('M', "Linux file services require explicit linux_files input")
+NEVERD_STARTUP_STOP('F', "a Linux futex wait would sleep with no other task to wake it")
+NEVERD_STARTUP_STOP('U', "Linux uname requires a declared linux_kernel.uname identity")
+NEVERD_STARTUP_STOP('R', "unsupported Linux memory-file path form")
+NEVERD_STARTUP_STOP('A', "an armed Linux ITIMER_REAL expires here")
+NEVERD_STARTUP_STOP('V', "Linux ITIMER_VIRTUAL and ITIMER_PROF count CPU time")
+NEVERD_STARTUP_STOP('N', "absolute Linux clock_nanosleep is unmodeled")
+#endif

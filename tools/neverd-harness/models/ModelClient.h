@@ -17,6 +17,7 @@
 #include <QNetworkRequest>
 #include <QPointer>
 #include <QTimer>
+#include <QUuid>
 #include <memory>
 #include <optional>
 
@@ -35,6 +36,9 @@ int chatCooldownMs(const ModelProfile &profile);
 bool transientFailure(QNetworkReply::NetworkError error);
 void recordChatCooldown(const ModelProfile &profile, int httpStatus,
                         int retryAfterSeconds);
+// An optional summary must not bypass Retry-After by sending the main
+// question or switching conversations on the same route.
+void recordPreflightCooldown(const ModelProfile &profile, int seconds);
 
 class ModelClient final : public QObject {
   Q_OBJECT
@@ -45,6 +49,8 @@ public:
              const QJsonArray &tools);
   void startRequest(const ModelProfile &profile, const QString &key,
                     const QJsonObject &body);
+  /// End the wait, preserving a rejection already received in HTTP headers.
+  void timeout();
   void cancel();
   bool running() const { return !Reply.isNull(); }
   bool streamingText() const {
@@ -55,6 +61,10 @@ public:
   }
   double liveTps() const { return LiveTps; }
 signals:
+  // Only actual POSTs have a local ID. Settle before finished() can
+  // start the next request, even on failure or cancellation.
+  void posted(const QUuid &id);
+  void settled(const QUuid &id, ModelProtocol protocol, const ModelTurn &turn);
   void awaitingOutputChanged();
   void outputRateChanged();
   void textDelta(const QString &text);
@@ -62,7 +72,10 @@ signals:
 
 private:
   void read();
-  QNetworkAccessManager Network;
+  // Replaced, not cleared, when a server closes the connection of a stream
+  // this client ended: see the reply's finished handler.
+  std::unique_ptr<QNetworkAccessManager> Network =
+      std::make_unique<QNetworkAccessManager>();
   QPointer<QNetworkReply> Reply;
   QTimer Timer, QueueDeadline;
   QTimer RateTimer;

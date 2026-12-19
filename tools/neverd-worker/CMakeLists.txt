@@ -44,7 +44,7 @@ target_link_libraries(neverd_worker_format PUBLIC neverd_worker_protocol)
 target_include_directories(neverd_worker_format PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
 target_link_libraries(neverd_worker_graph PUBLIC neverd_worker_protocol)
 # The engine the worker serves, which neverd-mcp also runs in its own process.
-set(_worker_engine_sources Engine.cpp EngineAnalysis.cpp EngineComputedStrings.cpp EnginePatch.cpp EngineRenderAhead.cpp
+set(_worker_engine_sources Engine.cpp EngineAnalysis.cpp LinuxGuest.cpp EngineComputedStrings.cpp EnginePatch.cpp EngineRenderAhead.cpp
   PageCodec.cpp RenderStore.cpp DeferredRelease.cpp ComparisonService.cpp
   LineageService.cpp Listing.cpp BrowseCache.cpp StringReferences.cpp TextFold.cpp
   ProjectHistory.cpp Contributions.cpp ToolQueries.cpp InputBytes.cpp WasmSource.cpp PythonCode.cpp
@@ -105,6 +105,13 @@ if(BUILD_TESTING OR NEVERD_BUILD_TESTS)
   add_executable(neverd-worker-history-tests tests/history_tests.cpp ProjectHistory.cpp)
   target_link_libraries(neverd-worker-history-tests PRIVATE neverd_worker_format)
   add_test(NAME NeverDWorkerHistory COMMAND neverd-worker-history-tests)
+  add_executable(neverd-worker-linux-guest-tests tests/linux_guest_tests.cpp LinuxGuest.cpp)
+  target_compile_features(neverd-worker-linux-guest-tests PRIVATE cxx_std_20)
+  target_include_directories(neverd-worker-linux-guest-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
+  target_link_libraries(neverd-worker-linux-guest-tests PRIVATE neverd_worker_protocol)
+  add_test(NAME NeverDWorkerLinuxGuest COMMAND neverd-worker-linux-guest-tests)
+  set_tests_properties(NeverDWorkerLinuxGuest PROPERTIES SKIP_RETURN_CODE 77)
   add_executable(neverd-worker-graph-tests tests/graph_tests.cpp)
   target_link_libraries(neverd-worker-graph-tests PRIVATE neverd_worker_graph)
   add_test(NAME NeverDWorkerGraph COMMAND neverd-worker-graph-tests)

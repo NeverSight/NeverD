@@ -8,6 +8,8 @@
 
 #include "LinuxKernel.h"
 
+#include <set>
+
 namespace neverd::emulation::linux_model {
 class LinuxMemory;
 llvm::Error validateSignalOptions(const LinuxSignalOptions &Options);
@@ -59,6 +61,9 @@ public:
                                const MemoryLayout &Layout, uint64_t TID,
                                ProcessResult &Result);
   bool ready(uint64_t TID) const;
+  /// PTRACE_TRACEME for a task without a tracer: its parent becomes one. A
+  /// second request fails; a traced task's later signal stops are unmodeled.
+  bool trace(uint64_t TID) { return TracedTasks.insert(TID).second; }
   struct Delivery {
     int32_t Signal = 0;
     LinuxSignalAction Action;
@@ -87,6 +92,7 @@ private:
     uint64_t Pending = 0;
   };
   std::map<uint64_t, ThreadState> Threads;
+  std::set<uint64_t> TracedTasks;
   std::function<std::vector<ProcTask>()> Tasks;
   uint64_t Pending = 0, Trampoline = 0;
   std::optional<uint64_t> queue(int32_t Signal, uint64_t TID,

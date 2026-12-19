@@ -115,4 +115,46 @@ TEST(X86_64PltStub, ADoubleWordRoutineReturnsBothRegisters) {
       << Source;
   EXPECT_EQ(Source.find("void high_quotient("), std::string::npos) << Source;
   EXPECT_NE(Source.find(">> 64"), std::string::npos) << Source;
+  // The entry returns the routine's pair though its only caller reads RDX.
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  const PipelineResult Result = Pipeline().run(*Img, Ctx, Opts);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  const HighFunc *Entry = nullptr;
+  for (const HighFunc &HF : Result.HighFuncs)
+    if (const Import *Imp = Img->findImportStubAt(HF.Entry);
+        Imp && Imp->Name == "__udivti3")
+      Entry = &HF;
+  ASSERT_NE(Entry, nullptr);
+  EXPECT_EQ(Entry->ConversionFailure, "");
+  ASSERT_TRUE(Entry->ReturnType);
+  EXPECT_EQ(Entry->ReturnType->Size, 16u);
+}
+
+// str_length reads both words str_of returns, which no C library declares:
+// those reads declare str_of with its pair in C, and str_of's PLT entry
+// returns the pair the import leaves, its high word included, rather than
+// failing to find it past the call.
+TEST(X86_64PltStub, AnUndeclaredImportsEntryReturnsThePairItsCallersRead) {
+  const std::optional<BinaryImage> Img =
+      loadFixture("test_plt_pair_returns_x64.so");
+  if (!Img)
+    GTEST_SKIP() << "the fixture links with ld.lld";
+  llvm::LLVMContext Ctx;
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  const PipelineResult Result = Pipeline().run(*Img, Ctx, Opts);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  const HighFunc *Entry = nullptr;
+  for (const HighFunc &HF : Result.HighFuncs)
+    if (const Import *Imp = Img->findImportStubAt(HF.Entry);
+        Imp && Imp->Name == "str_of")
+      Entry = &HF;
+  ASSERT_NE(Entry, nullptr);
+  EXPECT_EQ(Entry->ConversionFailure, "");
+  ASSERT_TRUE(Entry->ReturnType);
+  EXPECT_EQ(Entry->ReturnType->Size, 16u);
+  const std::string Source = decompile(*Img, Ctx);
+  EXPECT_NE(Source.find("extern unsigned __int128 str_of("), std::string::npos)
+      << Source;
 }

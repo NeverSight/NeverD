@@ -1449,8 +1449,10 @@ def check_legacy_bug(neverd, folder):
     # decoding. Give the census the same explicit entry as the single view.
     census = [*unit, f"--load-entry={base + entry:#x}", "--check-all"]
     subprocess.run(census, check=True)
-    for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
-        subprocess.run([*cmd, *route], check=True)
+    views = (cmd, [*cmd, "--llvm", "--llvm-opt=O0"])
+    direct = ([*cmd, "--llvm"], [*cmd, "--llvm", "--no-opt"])
+    for route in (*views, *direct):
+        subprocess.run(route, check=True)
         source = output.read_text()
         assert '__asm__ volatile(".inst 0xE7F001F2"' in source, source
         assert "__builtin_unreachable()" in source and "__builtin_trap" not in source, source
@@ -1458,18 +1460,22 @@ def check_legacy_bug(neverd, folder):
         bad = bytearray(data)
         bad[at] ^= 1
         path.write_bytes(bad)
-        # A single-function C view keeps the rejected instruction visible.
-        # Neither the native LLVM route nor the full audit may accept it.
         failure = f"decode failure at {base + entry + 4:#x}"
-        output.unlink(missing_ok=True)
-        subprocess.run(cmd, check=True)
-        partial = output.read_text()
-        assert "Partial pseudocode" in partial, partial
-        assert f"{failure}; effects unknown" in partial, partial
-        assert "__builtin_unreachable()" not in partial, partial
-        for strict in ([*cmd, "--llvm"], census):
+        # Inspection views may show independent instructions up to the gap.
+        # A damaged instruction or table must never authorize a BUG trap.
+        for route in views:
+            output.unlink(missing_ok=True)
+            subprocess.run(route, check=True)
+            source = output.read_text()
+            assert "Partial pseudocode" in source and "not for recompilation" in source, source
+            assert failure in source and "effects unknown" in source, source
+            assert ".inst" not in source and "__builtin_" not in source, source
+        # Direct LLVM emission and the whole-unit audit require a complete function.
+        for strict in (*direct, census):
+            output.unlink(missing_ok=True)
             result = subprocess.run(strict, capture_output=True, text=True)
             assert result.returncode and failure in result.stderr, result
+            assert not output.exists(), output
 
 
 def check_text_only_contracts(neverd, folder):

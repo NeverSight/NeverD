@@ -19,9 +19,13 @@ neverd emulate guest.elf --profile=linux-elf64-v1 \
   --options='{"backend":"auto","arguments":["guest","argument"],"environment":["MODE=test"],"instruction_limit":100000}'
 ```
 
-호환 Linux 호스트는 KVM, 호환 Windows 호스트는 WHP를 선택합니다. 그 외 호스트/게스트 ISA 조합은 Unicorn을 사용합니다. 선택한 백엔드를 사용할 수 없으면 조용한 대체 없이 오류입니다. Windows에서도 ELF 게스트는 Linux 프로세스 모델을 사용합니다. 명령 목록과 제한은 [CPU 실행](cpu-execution.md)을 참조하세요.
+호환 Linux 호스트는 KVM, 호환 Windows 호스트는 WHP를 선택합니다. 그 외 호스트/게스트 ISA 조합은 Unicorn을 사용합니다. `auto`는 호스트의 하드웨어 가상화를 우선 사용합니다. 호스트가 이를 제공할 수 없으면(장치 접근 불가, 오래된 API, 기능 부족, 빌드에 미포함) 같은 요청을 Unicorn에서 실행하고, `backend_selection_reason`에 사용할 수 없었던 가상화 백엔드와 그 이유를 기록합니다. 명시적으로 지정한 백엔드는 대체하지 않으며, 사용할 수 없으면 그것이 오류입니다. Windows에서도 ELF 게스트는 Linux 프로세스 모델을 사용합니다. 명령 목록과 제한은 [CPU 실행](cpu-execution.md)을 참조하세요.
+
+Linux 프로필은 이미지의 명령어 집합에 맞는 checked user 계약으로 실행합니다. 다른 계약을 지정한 `execution_contract`는 게스트 코드가 실행되기 전에 거부됩니다. 게스트의 `CPUID`, `RDTSC`, `RDSSP`는 [checked user 프로세서](cpu-execution.md)를 읽으므로 C 라이브러리는 모든 백엔드에서 기본 SSE2 경로를 선택합니다.
 
 CLI는 JSON 보고서 하나를 출력합니다. 게스트 상태 0은 종료 코드 0, 다른 상태는 2, 불완전 실행(오류/한도 포함)은 3, 잘못된 설정/API는 1입니다. 실제 게스트 상태는 `exit_status`에 있습니다. 추가 C 진입점 [`neverd_emulate_process_json`](../../include/neverd/sdk/NeverDCAPIProcess.h)은 session, 비어 있지 않은 입력 경로, 명시 프로필, 선택적 옵션 JSON을 받습니다. 결과는 `neverd_free_string`으로 해제합니다. NULL은 설정 실패이며 `neverd_last_error`에 원인이 있습니다. 게스트 fault나 자원 중지도 보고서를 반환합니다. session의 분석용 로드 이미지는 필요하지 않고 변경되지 않습니다.
+
+[`neverd_elf_dependencies_json`](../../include/neverd/sdk/NeverDCAPIProcess.h)은 ELF 파일을 로드하거나 실행하지 않고 그 Linux 동적 링크가 요구하는 것을 보고합니다. 아키텍처, `PT_INTERP` 경로(없으면 null), 파일 순서의 `DT_NEEDED` 이름입니다. 호출자는 이 이름들을 자신의 기준으로 해석하고 `linux_files`로 파일을 제공하며, 엔진은 다른 파일을 읽지 않습니다. interpreter가 이름을 바이트 그대로 열기 때문에 유효한 UTF-8이 아닌 이름은 실패합니다. Python에서는 `Session.elf_dependencies`입니다.
 
 ```python
 report = session.emulate_process(
@@ -49,7 +53,7 @@ output = bytes.fromhex(report["stdout_hex"])
 | `stack_size` | 1048576 | 예산 내 페이지 정렬 스택 |
 | `output_limit` | 1048576 | stdout/stderr 합산 캡처 바이트 |
 | `instruction_quantum` | 1024 | runtime으로 양보하기 전 admission 간격 |
-| `linux_kernel` | 없음 | 명시적 GKI 분기, 고정 게스트 태스크 목록 또는 커널 인터페이스 부재 관측 |
+| `linux_kernel` | 없음 | 명시적 GKI 분기, 고정 게스트 태스크 목록, 선언된 uname 식별 정보 또는 커널 인터페이스 부재 관측 |
 | `linux_priority` | 없음 | 명시적인 작업별 nice 값과 원시 Linux 우선순위 서비스의 호출자 권한 |
 
 `schema_version`은 1입니다. 보고서에는 프로필, 아키텍처, 선택 백엔드와 이유, `stop_reason`, nullable `exit_status`, 진단, 진입/현재 PC, 카운터, 서비스 기록, 마지막 typed CPU exit가 포함됩니다. 주소, syscall 번호, 인자 레지스터, raw 반환 비트는 `0x` 없는 16진수 문자열입니다. `stdout_hex`/`stderr_hex`는 NUL과 잘못된 UTF-8을 보존합니다. syscall 결과 null은 모델링된 반환이 없다는 뜻(exit 또는 미지원 요청 등)이지 성공한 0이 아닙니다.
@@ -62,23 +66,29 @@ output = bytes.fromhex(report["stdout_hex"])
 
 OS 정책은 기존 ELF 로더가 디코딩한 프로그램 헤더를 사용합니다. ABI 태그, 세그먼트 정렬, 매핑된 프로그램 헤더 테이블, user 주소 범위를 검증합니다. 매핑 계획은 할당 전에 범위, 권한, 겹침, 예산을 확인하고 완전히 준비한 전용 주소 공간만 공개합니다. 파일 페이지 앞/뒤 바이트를 보존하고 BSS를 0으로 채우며 세그먼트 권한을 지키고 스택 guard gap을 예약합니다. 페이지가 겹치는 레이아웃과 모순 헤더는 추측하지 않고 거부합니다.
 
-Static PIE는 최소 `0x40000000`의 결정적 load bias를 사용하고 더 큰 `PT_LOAD` 정렬 요구에 따라 높입니다. 모든 매핑 세그먼트, entry PC, `AT_PHDR`/`AT_ENTRY`가 같은 bias를 사용하며 원래 program-header 값은 유지되고 interpreter가 없으므로 `AT_BASE`는 0입니다. 매핑 원본은 분석 fixup이 적용되지 않은 파일 바이트입니다. guest 시작 코드가 직접 relocation과 초기화를 수행해야 합니다. loader는 section header 없이 원본 파일의 제한된 record에서 `PT_DYNAMIC`을 decode합니다. 존재 시 readable/terminated 상태이며 최대 4096개 항목이어야 합니다. `PT_INTERP`와 외부 dependency/filter/audit tag는 거부합니다. dynamic linker, symbol resolver, constructor runner는 제공하지 않습니다.
+Static PIE는 최소 `0x40000000`의 결정적 load bias를 사용하고 더 큰 `PT_LOAD` 정렬 요구에 따라 높입니다. 모든 매핑 세그먼트, entry PC, `AT_PHDR`/`AT_ENTRY`가 같은 bias를 사용하며 원래 program-header 값은 유지되고 interpreter가 없으므로 `AT_BASE`는 0입니다. 매핑 원본은 분석 fixup이 적용되지 않은 파일 바이트입니다. guest 시작 코드가 직접 relocation과 초기화를 수행해야 합니다. loader는 section header 없이 원본 파일의 제한된 record에서 `PT_DYNAMIC`을 decode합니다. 존재 시 readable/terminated 상태이며 최대 4096개 항목이어야 합니다. `PT_INTERP`가 있는 프로그램은 그 interpreter를 통해 시작합니다. interpreter는 이름과 정확히 같은 경로의 `linux_files` 카탈로그 파일이어야 하며, 모델은 호스트 경로를 읽지 않고 자체 dynamic linker도 제공하지 않습니다. interpreter는 같은 아키텍처이고 자체 `PT_INTERP`가 없는 `ET_DYN` 이미지여야 하며, 세그먼트 정렬에 맞춘 첫 mmap 주소 `0x100000000`에 매핑되고 Linux [`load_elf_binary`](https://github.com/torvalds/linux/blob/v6.12/fs/binfmt_elf.c)처럼 그 bias를 `AT_BASE`로 하여 시작합니다. 프로그램 자체의 `AT_PHDR`와 `AT_ENTRY`는 보조 벡터에 남고, program break는 프로그램을 따릅니다. 의존성은 interpreter가 카탈로그에서 로드합니다. `PT_INTERP`가 없으면 로드할 주체가 없으므로 외부 dependency/filter/audit tag는 계속 거부합니다. dynamic linker, symbol resolver, constructor runner는 제공하지 않습니다.
 
-초기 스택은 정렬된 argc/argv/envp/auxv, PHDR/PHENT/PHNUM, entry, 페이지 크기 및 identity 값을 포함합니다. 모델 PID/TID/UID/GID는 1000입니다. 재현성을 위해 `AT_RANDOM`은 입력 SHA-256의 첫 16바이트입니다. 이는 암호학적 엔트로피가 아닌 결정적 모델 정책입니다. HWCAP/HWCAP2는 0이며 vDSO는 없습니다.
+초기 스택은 정렬된 argc/argv/envp/auxv, PHDR/PHENT/PHNUM, entry, 페이지 크기 및 identity 값을 포함합니다. 모델 PID/TID/UID/GID는 1000입니다. 재현성을 위해 `AT_RANDOM`은 입력 SHA-256의 첫 16바이트입니다. 이는 암호학적 엔트로피가 아닌 결정적 모델 정책입니다. x64에서 `AT_HWCAP`은 Linux와 같이 checked user 프로세서의 CPUID 리프 1 EDX이며, `AT_HWCAP2`와 AArch64 값은 0입니다. vDSO는 없습니다.
 
 `write`, `writev`, `exit`, `exit_group`, `getpid`, `gettid`, `mmap`, `mprotect`, `munmap`, `brk`를 구현하며 번호는 [x64](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl)와 [ARM64](https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/unistd.h)에서 다릅니다. 반환하는 x64 SYSCALL은 RCX/R11 clobber, RAX, 다음 PC를 반영합니다. ARM64는 번호에 x8, 결과에 x0을 사용합니다. 나머지는 `unsupported_service`로 중단하며 호스트 syscall을 실행하지 않습니다.
 
-Static TLS template `PT_TLS`는 loader 소유 사실로 검증합니다. template 하나, 제한된 file/memory 범위, 일치하는 정렬, 읽을 수 있는 초기화 바이트가 필요합니다. guest startup이 TLS block을 할당·초기화하고 thread pointer를 설치합니다. Linux 모델은 libc별 TCB/DTV를 만들지 않습니다. 이에 따라 freestanding 프로그램의 컴파일러 생성 local-exec TLS를 지원합니다. dynamic TLS와 OS 스레드는 별도 작업입니다.
+`set_tid_address`, `set_robust_list`, `prlimit64`, `getrandom`도 구현합니다. `set_tid_address`는 워드를 기록하고 호출자의 TID를 반환하며, `set_robust_list`는 24바이트 LP64 헤드만 허용하고 그 밖에는 `EINVAL`을 반환합니다. 멀티스레드 워크로드에서 한 태스크가 종료하면 그 `clear_child_tid` 워드를 0으로 만들고 Linux처럼 폴트를 무시합니다. robust 리스트가 여전히 futex나 대기 중인 잠금을 갖고 있으면 owner-died 순회가 모델링되지 않았으므로 워크로드를 중지합니다. `prlimit64`는 ID로 태스크를 찾고(없으면 `ESRCH`), 리소스를 검사한 뒤(16 이상은 `EINVAL`) 이전 한도를 복사합니다. `RLIMIT_STACK`은 늘어나지 않는 고정 `stack_size` 매핑이고 `RLIMIT_NOFILE`은 `linux_files.descriptor_limit`입니다. 다른 리소스와 모든 한도 쓰기는 중지됩니다. `getrandom`은 Linux처럼 플래그를 검증하고, 전송 상한으로 길이를 제한하며, 복사 전에 전체 범위를 검사합니다. 복사된 부분 뒤의 폴트는 그 앞부분을 반환합니다. 바이트는 결정적 모델 스트림에서 나옵니다. 블록 N은 입력의 SHA-256 뒤에 N을 64비트 리틀 엔디언 정수로 붙인 값의 SHA-256입니다. `AT_RANDOM`처럼 이는 명시적으로 재현 가능한 모델 엔트로피이며 암호학적 난수가 아니고, 요청이 차단되지도 않습니다. Linux [getrandom](https://github.com/torvalds/linux/blob/v6.12/drivers/char/random.c), [prlimit64](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c), [robust 리스트](https://github.com/torvalds/linux/blob/v6.12/kernel/futex/core.c) 구현을 참고하십시오.
+
+Static TLS template `PT_TLS`는 loader 소유 사실로 검증합니다. template 하나, 제한된 file/memory 범위, 일치하는 정렬, 읽을 수 있는 초기화 바이트가 필요합니다. guest startup이 TLS block을 할당·초기화하고 thread pointer를 설치합니다. Linux 모델은 libc별 TCB/DTV를 만들지 않습니다. 이에 따라 freestanding 프로그램의 컴파일러 생성 local-exec TLS를 지원합니다. dynamic TLS는 로드된 interpreter가 직접 설정하며, OS 스레드는 별도 작업입니다.
 
 x64 `arch_prctl`은 `ARCH_SET_FS`, `ARCH_GET_FS`, `ARCH_SET_GS`, `ARCH_GET_GS`를 지원합니다. Set은 매핑되지 않은 user 범위 base도 받아들이지만 이후 역참조는 권한을 검사합니다. kernel 범위 base는 guest `EPERM`, 잘못된 Get 대상은 CPU fault 없이 `EFAULT`를 반환합니다. 나머지 operation은 명시적으로 실패합니다. ARM64 시작은 `MSR`로 `TPIDR_EL0`를 설정합니다. `MRS`, FS/GS 메모리 접근, context 복원은 quantum 및 backend 진입 사이에서 thread pointer를 보존합니다. 이는 thread scheduler를 구현하지 않습니다.
 
 파일 디스크립터 1과 2는 가상 바이트 sink입니다. `write`는 읽기 가능한 user 페이지를 검증하고, 뒤쪽 페이지 접근이 막히면 읽을 수 있는 prefix를 반환하며 한 바이트도 읽지 못하면 게스트 `EFAULT`를 반환합니다. 잘못된 디스크립터는 `EBADF`; 0바이트 쓰기도 사용자 주소 범위를 검사하지만 페이지 매핑이나 데이터 읽기를 요구하지 않습니다. Linux pipe 원자성이나 파일 객체는 모델링하지 않습니다. 출력 한도를 넘을 쓰기는 게시 전에 중단됩니다.
 
-익명 메모리 서비스는 이미지 및 스택과 같은 프로세스 주소 공간과 물리 메모리 예산을 사용합니다. `mmap`은 정확히 `MAP_PRIVATE | MAP_ANONYMOUS`와 일반 `PROT_NONE`, `PROT_READ`, `PROT_READ | PROT_WRITE`, `PROT_READ | PROT_EXEC` 또는 읽기 가능한 RWX 권한을 허용합니다. 비어 있고 페이지 정렬된 힌트를 우선하며, 그렇지 않으면 `0x100000000`부터, 이어 최소 사용자 주소부터 빈 영역을 찾고 스택 보호 영역을 보존합니다. 이 결정적 배치는 Linux ASLR을 모방하지 않습니다. 새 페이지는 개별 소유하며 0으로 채우므로 부분 해제로 고정되지 않은 페이지를 회수할 수 있습니다. CPU 투영이나 유지된 backing view는 자신의 수명이 끝날 때까지 폐기된 할당을 유지할 수 있습니다.
+익명 메모리 서비스는 이미지 및 스택과 같은 프로세스 주소 공간과 물리 메모리 예산을 사용합니다. `mmap`은 `MAP_PRIVATE | MAP_ANONYMOUS`(`MAP_FIXED`와 Linux가 private 매핑에서 무시하는 `MAP_DENYWRITE`, `MAP_NORESERVE`를 더할 수 있음)와 일반 `PROT_NONE`, `PROT_READ`, `PROT_READ | PROT_WRITE`, `PROT_READ | PROT_EXEC` 또는 읽기 가능한 RWX 권한을 허용합니다. 비어 있고 페이지 정렬된 힌트를 우선하며, 그렇지 않으면 `0x100000000`부터, 이어 최소 사용자 주소부터 빈 영역을 찾고 스택 보호 영역을 보존합니다. 이 결정적 배치는 Linux ASLR을 모방하지 않습니다. 새 페이지는 개별 소유하며 0으로 채우므로 부분 해제로 고정되지 않은 페이지를 회수할 수 있습니다. CPU 투영이나 유지된 backing view는 자신의 수명이 끝날 때까지 폐기된 할당을 유지할 수 있습니다.
 
 길이는 페이지 단위로 올림합니다. `munmap`은 빈 영역과 반복 해제를 허용하며, `mprotect`는 빈 영역 앞의 매핑을 변경한 후 `ENOMEM`을 반환합니다. `PROT_NONE`은 할당과 바이트를 보존하면서 게스트 접근을 거부합니다. 원시 `brk`는 성공 시 요청한 바이트 경계, 실패 시 이전 경계를 반환하며 libc의 0/-1 규약을 사용하지 않습니다. 초기 break는 페이지 정렬된 이미지 끝입니다. 확장은 다른 매핑과 예산을 준수하며 축소는 남은 부분 페이지의 바이트를 보존합니다. 지원 범위의 규칙과 오류 우선순위는 Linux [매핑](https://github.com/torvalds/linux/blob/v6.8/mm/mmap.c) 및 [보호](https://github.com/torvalds/linux/blob/v6.8/mm/mprotect.c)를 따릅니다.
 
-파일/공유/고정 매핑, 아래 방향 확장, 대형 페이지, 메모리 잠금, 보호 키, 실행 전용/쓰기 전용 정책 및 다른 플래그는 명시적으로 지원하지 않습니다. 효과를 게시하거나 반환값을 만들기 전에 중단합니다. 지원 범위 안의 일반 범위/길이/정렬 오류는 게스트 오류를 반환하고 실행을 계속합니다. 게스트 포인터나 매핑 요청을 호스트 OS에 전달하지 않습니다.
+`MAP_FIXED`는 사용자 범위를 넘는 범위에 `ENOMEM`, 그다음 정렬되지 않은 주소에 `EINVAL`, `0x10000` 미만에 `EPERM`을 반환하며, 다른 검사가 모두 통과한 뒤에야 그 자리의 기존 매핑을 대체합니다. 대체되는 페이지는 메모리 예산에서 해제된 것으로 계산하며, 그래도 예산을 넘는 대체는 `ENOMEM`을 반환하고 페이지를 유지합니다. Linux도 주소 공간 한도로 거부할 때 페이지를 유지합니다. 그 뒤 새 페이지 할당에 실패하면 그 범위는 매핑되지 않은 채 남습니다. 스택, 그 가드, 장치 또는 GPU 객체를 대체하면 중지합니다. `linux_files` 파일의 private 매핑은 만들 때 바이트를 복사합니다. 파일 끝까지는 내용, 마지막 페이지의 나머지는 0이며, 파일 끝을 완전히 넘는 페이지는 접근할 수 없고 이후 어떤 보호를 주어도 접근할 수 없습니다(Linux는 접근 시 SIGBUS를 보냅니다). dynamic linker가 라이브러리 전체 범위를 매핑한 뒤 각 세그먼트를 덮어쓸 때처럼 `MAP_FIXED`와 `munmap`이 그 페이지를 대체합니다. 정렬되지 않은 오프셋은 설명자를 찾기 전에 `EINVAL`입니다. 배치 후 마지막 페이지가 최대 파일 오프셋을 넘으면 `EOVERFLOW`입니다. 이어서 파일은 읽을 수 있어야 하므로 파이프로 선언한 출력 스트림은 `EACCES`이고, 파이프로 선언한 입력 스트림, 디렉터리, epoll, 프로세스 설명자에는 매핑 연산이 없습니다(`ENODEV`). 쓰기 가능한 메모리 파일, 장치, proc 파일, 소켓 또는 선언되지 않은 표준 스트림의 매핑과 파일 페이지에 대한 `madvise(MADV_DONTNEED)`는 중지합니다. `pread64`는 커서를 옮기지 않고 오프셋에서 읽으며, 음수 오프셋은 `EINVAL`, 파이프는 `ESPIPE`, 디렉터리는 `EISDIR`입니다. `ptrace(PTRACE_TRACEME)`는 부모를 태스크의 tracer로 만들며 한 번만 성공하고 이후에는 `EPERM`을 반환합니다. 디버거 아래에서 시작하지 않은 프로그램과 같습니다. 추적되는 태스크의 이후 시그널 정지는 tracer를 기다리지만 tracer는 모델링되지 않으므로, SIGKILL 이외의 시그널을 전달하면 중지합니다. 다른 ptrace 요청은 중지합니다. Linux [mmap](https://github.com/torvalds/linux/blob/v6.12/mm/mmap.c)과 [ptrace](https://github.com/torvalds/linux/blob/v6.12/kernel/ptrace.c) 구현을 참고하십시오.
+
+`futex`는 호출자가 프로세스의 유일한 태스크인 동안(여기의 모든 원시 Linux 프로세스가 그렇습니다) [`kernel/futex`](https://github.com/torvalds/linux/tree/v6.12/kernel/futex)를 따라 응답합니다. 타임아웃을 받는 명령은 먼저 타임아웃을 복사하고 검증합니다(`EFAULT`, `EINVAL`). 실시간 시계로 재지 않는 명령에 대한 `FUTEX_CLOCK_REALTIME`이나 알 수 없는 명령은 `ENOSYS`, 빈 비트셋이나 정렬되지 않은 워드는 `EINVAL`, 사용자 범위를 넘는 워드는 `EFAULT`입니다. 그다음 wake는 대기자를 찾지 못해 0을 반환합니다. 공유 wake는 페이지가 있어야 하지만(`EFAULT`) private wake는 그렇지 않습니다. wait는 워드를 읽고(`EFAULT`) 값이 다르면 `EAGAIN`을 반환합니다. 같으면 호출자는 깨워 줄 다른 태스크 없이 잠들게 되므로 실행이 중지되며, 타임아웃이 있는 wait도 중지됩니다. 다른 태스크에 작용하는 requeue, wake-op, 우선순위 상속 명령은 중지하며, Android 게스트에 태스크가 여럿 있는 동안에는 모든 futex가 중지합니다.
+
+일반 파일과 익명 메모리의 공유 매핑, 아래 방향 확장, 대형 페이지, 메모리 잠금, 보호 키, 실행 전용/쓰기 전용 정책 및 다른 플래그는 명시적으로 지원하지 않습니다. 효과를 게시하거나 반환값을 만들기 전에 중단합니다. 지원 범위 안의 일반 범위/길이/정렬 오류는 게스트 오류를 반환하고 실행을 계속합니다. 게스트 포인터나 매핑 요청을 호스트 OS에 전달하지 않습니다.
 
 선택적인 `linux_kernel` 입력은 명확히 관측한 커널 인터페이스 부재를 기록합니다. 예를 들어 `pidfd_open` 구현이 없는 fixture는 다음을 사용합니다.
 
@@ -86,7 +96,9 @@ x64 `arch_prctl`은 `ARCH_SET_FS`, `ARCH_GET_FS`, `ARCH_SET_GS`, `ARCH_GET_GS`�
 {"linux_kernel":{"unavailable_syscalls":["pidfd_open"]}}
 ```
 
-선택한 raw 호출은 커널 진입점이 없는 경우처럼 인자 검증 전에 -ENOSYS를 반환하며, descriptor를 생성하거나 게스트 메모리를 변경하지 않습니다. Bionic `syscall` wrapper는 일반적인 -1/errno 변환을 유지합니다. 입력을 생략하거나 빈 목록을 주면 이 인터페이스의 기존 미지원 경계가 유지되며, 다른 알 수 없는 호출을 ENOSYS로 변환하지 않습니다. 현재 `pidfd_open`만 허용하며 알 수 없는 이름, 중복, 잘못된 타입은 거부합니다. 입력으로 커널 버전, 호스트 가용성 또는 작동하는 pidfd 구현을 추정하지 않습니다. [커널의 누락 호출 구현](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c)을 참조하십시오.
+선택한 raw 호출은 커널 진입점이 없는 경우처럼 인자 검증 전에 -ENOSYS를 반환하며, descriptor를 생성하거나 게스트 메모리를 변경하지 않습니다. Bionic `syscall` wrapper는 일반적인 -1/errno 변환을 유지합니다. 입력을 생략하거나 빈 목록을 주면 이 인터페이스의 기존 미지원 경계가 유지되며, 다른 알 수 없는 호출을 ENOSYS로 변환하지 않습니다. `pidfd_open`과 `rseq`를 허용하며 알 수 없는 이름, 중복, 잘못된 타입은 거부합니다. C 라이브러리는 시작 시 rseq를 등록하고 ENOSYS 이후에는 그것 없이 계속 실행하며, 이는 `CONFIG_RSEQ` 없이 빌드된 커널과 같습니다. 입력으로 커널 버전, 호스트 가용성 또는 작동하는 pidfd 구현을 추정하지 않습니다. [커널의 누락 호출 구현](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c)을 참조하십시오.
+
+선택적인 `linux_kernel.uname` 객체는 `uname`이 보고하는 식별 정보를 선언합니다. 정확히 `nodename`, `release`, `version`, `domainname`이며, 각각 NUL 없이 최대 64바이트(커널의 `__NEW_UTS_LEN`)입니다. 시스템 이름은 `Linux`이고 머신 이름은 게스트 아키텍처(`x86_64` 또는 `aarch64`)를 따릅니다. `uname`은 NUL로 채운 utsname 전체를 복사하며, 쓸 수 없는 버퍼는 `EFAULT`, 일부만 쓸 수 있는 버퍼는 중지합니다. 호스트 식별 정보는 절대 읽지 않으므로 선언이 없으면 호출이 중지됩니다. C 라이브러리는 release를 지원하는 가장 오래된 커널과 비교합니다. [newuname](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c)을 참고하십시오.
 
 명시적인 `linux_kernel.gki`는 5.10~6.18의 출시된 Android common 커널 계열을 선택합니다. 구현 범위는 살아 있는 모델 프로세스와 명시한 게스트 작업의 `pidfd_open`, 버전별 벡터 가져오기입니다. `linux_files`와 설명자 표를 공유하며 Bionic과 원시 트랩의 소유권과 오류 순서가 같습니다. GKI와 `pidfd_open` 부재 관측은 함께 지정할 수 없습니다. 선택적인 `linux_kernel.tasks` 배열은 다른 살아 있는 작업의 고정된 닫힌 목록을 선언합니다. 항목 예는 `{ "id": 2000, "group_leader": true }`입니다. 배열을 생략하면 다른 대상 조회는 미지원이며, 빈 배열은 실행 중인 그룹 리더만 알고 있습니다. 선언한 목록 밖 PID는 ESRCH를 반환합니다. 목록과 우선순위 관측은 일치해야 하며 협력형 Android 게스트 스레드와 함께 사용할 수 없습니다. Android API 수준은 커널을 선택하지 않습니다. 여덟 소스 버전, 설명자 동작, 테스트와 남은 범위는[출시된 GKI 계약](android-gki-kernels.md)을 참조하세요.
 
@@ -136,6 +148,8 @@ x64 `arch_prctl`은 `ARCH_SET_FS`, `ARCH_GET_FS`, `ARCH_SET_GS`, `ARCH_GET_GS`�
 
 `advance_on_idle: true`는 x64/ARM64 상대 `nanosleep`과 Android 이름 기반/variadic 래퍼를 활성화합니다. 벽시계 0, 1, 7과 고정 CPU 표본이 공존할 수 있으며 다른 종류는 이 정책에서 거부합니다. 실행 가능한 스레드가 먼저 진행하고 모두 차단되면 가장 이른 기한까지 시간을 진행합니다. 단일 스레드는 직접 진행합니다. FD/동적/인코딩된 스레드 시계는 미지원입니다.
 
+원시 `clock_nanosleep`(x64 230, ARM64 115)은 먼저 클록을 검사합니다. 알 수 없는 클록은 `EINVAL`을, 스레드 CPU 시간·monotonic raw·coarse 클록은 `EOPNOTSUPP`를 반환합니다. realtime, monotonic, boottime, TAI의 상대 대기는 `nanosleep` 정책을 따르고, 다른 클록과 유효한 `TIMER_ABSTIME` 요청은 중지됩니다. x64 `alarm`과 x64/ARM64 `getitimer`/`setitimer`는 경과한 가상 시간을 세는 하나의 `ITIMER_REAL`을 공유합니다. 보고 값은 마이크로초로 잘리고 `alarm`은 Linux처럼 올림합니다. 설정된 기한에 도달할 시간 진행은 SIGALRM 전달이 모델링되지 않았으므로 어떤 클록도 움직이기 전에 중지됩니다. `ITIMER_VIRTUAL`과 `ITIMER_PROF`는 중지됩니다.
+
 현재 작업의 TID도 해당 프로세스 그룹을 식별하며 외부 목록이 없는 Android 협력 스레드에도 적용됩니다. 닫힌 목록에 없는 외부 PID나 살아 있는 비리더는 출력 접근 전에 `EINVAL`을 반환합니다. 목록 생략 시 외부 조회와 알려진 그룹의 표본 누락은 출력 전에 미지원으로 중단합니다. 잘못된 종류는 `EINVAL`, 유효한 표본의 사용자 복사는 `EFAULT`를 반환할 수 있습니다. 원시 트랩은 음수 오류를 유지하며 Bionic만 errno를 갱신하고 -1을 반환합니다. [GKI](android-gki-kernels.md).
 
 <a id="explicit-memory-files"></a>
@@ -152,7 +166,18 @@ x64 `arch_prctl`은 `ARCH_SET_FS`, `ARCH_GET_FS`, `ARCH_SET_GS`, `ARCH_GET_GS`�
   "descriptor_limit":256}}
 ```
 
-각 open은 독립된 위치를 가지며 Bionic, `syscall`, 원시 트랩과 guest 스레드는 설명자 표를 공유합니다. close 후 가장 작은 빈 번호를 재사용합니다. 읽기 전용 `open/openat`, `read/close`, 일반 `lseek`, `O_CLOEXEC`와 아키텍처별 `O_LARGEFILE`을 지원합니다. Bionic만 errno를 변환합니다. 읽기 오류는 복사한 접두부를 보존합니다. stdin에는 기본 내용이 없으며 상대 경로, 디렉터리, 쓰기와 링크는 지원하지 않습니다.
+`stdin_hex`는 기술자 0의 파이프가 담은 바이트를 선언하며, 모두 읽으면 파이프는 파일 끝을 보고합니다. 읽기는 먼저 전체 사용자 범위를 검사하고, 빈 요청에는 0을 반환하며, 한 번에 최대 64 KiB의 기본 파이프 용량을 전송합니다. 버퍼 전체에 접근할 수 없으면 `EFAULT`를 반환하고, 일부만 접근할 수 있으면 중지합니다. Linux는 이런 복사를 파이프 버퍼 단위로 세지만 선언된 입력은 그 구분을 정하지 않기 때문입니다. 기술자 0의 `lseek`는 출력 스트림처럼 `ESPIPE`를 반환합니다. `stdin_hex`가 없으면 기술자 0 읽기는 데이터나 파일 끝을 지어내지 않고 중지됩니다. 선택적 `stream_metadata`는 `stdin`, `stdout`, `stderr`의 관측값을 `metadata` 객체와 같은 형식으로 제공하며 pipefs FIFO를 기술해야 합니다. 모드는 권한 비트가 있는 `S_IFIFO`, 크기와 블록 수는 0, 블록 크기는 4096바이트입니다. `fstat`와 빈 경로 `newfstatat`가 이를 보고하며 선언되지 않은 스트림은 여전히 중지됩니다. 선언된 파이프는 Linux 파이프 ioctl처럼 `TCGETS`, `TIOCGPGRP`, `TIOCGWINSZ`에 `ENOTTY`를 반환하고 다른 스트림 ioctl은 중지됩니다. 입력 바이트는 카탈로그 바이트 예산에 포함됩니다. [Linux 파이프 구현](https://github.com/torvalds/linux/blob/v6.12/fs/pipe.c)을 참고하십시오.
+
+```json
+{"linux_files":{"files":[],"stdin_hex":"666c61670a",
+  "stream_metadata":{"stdin":{"device":13,"inode":41,"mode":4480,
+    "link_count":1,"uid":1000,"gid":1000,"size":0,"block_size":4096,
+    "blocks":0,"access_time":{"seconds":0,"nanoseconds":0},
+    "modification_time":{"seconds":0,"nanoseconds":0},
+    "change_time":{"seconds":0,"nanoseconds":0}}}}}
+```
+
+각 open은 독립된 위치를 가지며 Bionic, `syscall`, 원시 트랩과 guest 스레드는 설명자 표를 공유합니다. close 후 가장 작은 빈 번호를 재사용합니다. 읽기 전용 `open/openat`, `read/close`, 일반 `lseek`, `O_CLOEXEC`와 아키텍처별 `O_LARGEFILE`을 지원합니다. Bionic만 errno를 변환합니다. 읽기 오류는 복사한 접두부를 보존합니다. stdin에는 `stdin_hex`로 선언한 내용만 있습니다. 상대 이름은 선언한 `working_directory`에서 시작하며, `open`/`openat`은 디렉터리 FD에서처럼 `.`와 `..`를 포함해 따라가고, 다른 경로 서비스는 `..`가 없는 이름을 거기에 이어 붙입니다. 선언이 없으면 중지합니다. 디렉터리, 쓰기와 링크는 명시적 선언이 필요합니다.
 
 C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; JSON ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
 

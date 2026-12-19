@@ -30,8 +30,11 @@ enum {
 /// Reports static semantic capabilities, normalized configuration and compiled
 /// backend availability separately. ProbeHost must be 0 or 1. With 0, host is
 /// null and no CPU is created. With 1, a temporary initialization probe reports
-/// live availability; this does not establish workload compatibility or native
-/// execution coverage. Unavailable backends produce a report, never fallback.
+/// live availability and the backend it initialized; this does not establish
+/// workload compatibility or native execution coverage. An explicitly selected
+/// backend that is unavailable produces a report, never a fallback; with
+/// "auto", a host that cannot provide its hypervisor reports "unicorn" when
+/// Unicorn admits the same request, with the reason.
 ///
 /// Returns owned JSON; release with neverd_free_string(). NULL indicates an
 /// invalid session/configuration, allocation failure or disabled CPU emulation;

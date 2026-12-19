@@ -493,6 +493,34 @@ bool returnsDoubleWord(std::string_view Name, unsigned WordBytes) {
   return It != Words.end() && It->second == WordBytes;
 }
 
+std::optional<unsigned> outlineAtomicResultBytes(std::string_view Name) {
+  // __aarch64_<operation><bytes>_<ordering>
+  if (!Name.starts_with("__aarch64_"))
+    return std::nullopt;
+  Name.remove_prefix(std::string_view("__aarch64_").size());
+  const auto Operation = Name.find_first_of("0123456789");
+  if (Operation == std::string_view::npos)
+    return std::nullopt;
+  const std::string_view Kind = Name.substr(0, Operation);
+  if (Kind != "cas" && Kind != "swp" && Kind != "ldadd" && Kind != "ldclr" &&
+      Kind != "ldeor" && Kind != "ldset")
+    return std::nullopt;
+  Name.remove_prefix(Operation);
+  const auto Separator = Name.find('_');
+  if (Separator == std::string_view::npos)
+    return std::nullopt;
+  const std::string_view Bytes = Name.substr(0, Separator);
+  const std::string_view Ordering = Name.substr(Separator + 1);
+  if (Ordering != "relax" && Ordering != "acq" && Ordering != "rel" &&
+      Ordering != "acq_rel")
+    return std::nullopt;
+  // Only compare-and-swap has a 16-byte form.
+  for (const unsigned Width : {1u, 2u, 4u, 8u, 16u})
+    if (Bytes == std::to_string(Width) && (Width != 16 || Kind == "cas"))
+      return Width;
+  return std::nullopt;
+}
+
 std::optional<LibCArity> libcArityForSymbol(std::string_view Name,
                                             LibCVariant Variant,
                                             unsigned WordBytes) {

@@ -123,6 +123,12 @@ std::optional<uint64_t> LinuxClock::deadline(const LinuxTimespec &Duration,
 bool LinuxClock::advanceTo(uint64_t Deadline, ProcessResult &Result) {
   assert(Options && (advancesOnIdle() || Options->NanosecondsPerInstruction) &&
          Deadline >= Elapsed && Deadline <= INT64_MAX);
+  // Reaching an armed ITIMER_REAL raises SIGALRM, whose delivery is
+  // unmodeled: stop before any clock moves rather than skip the signal.
+  if (RealTimerDeadline && *RealTimerDeadline <= Deadline) {
+    unsupported(Result, RealTimerExpiry);
+    return false;
+  }
   for (const auto &[ID, Value] : Options->Clocks) {
     if (advancingClock(ID) && !shifted(Value, Deadline)) {
       unsupported(Result, TimeAdvanceOverflow);
@@ -130,6 +136,24 @@ bool LinuxClock::advanceTo(uint64_t Deadline, ProcessResult &Result) {
     }
   }
   Elapsed = Deadline;
+  return true;
+}
+
+bool LinuxClock::setRealTimer(uint64_t Value, uint64_t Interval,
+                              ProcessResult &Result) {
+  // Disarming also clears the interval, as do_setitimer clears it_real_incr.
+  if (!Value) {
+    RealTimerDeadline.reset();
+    RealTimerInterval = 0;
+    return true;
+  }
+  // Linux saturates such deadlines at KTIME_MAX; this finite model stops.
+  if (Value > uint64_t(INT64_MAX) - Elapsed) {
+    unsupported(Result, TimerRange);
+    return false;
+  }
+  RealTimerDeadline = Elapsed + Value;
+  RealTimerInterval = Interval;
   return true;
 }
 

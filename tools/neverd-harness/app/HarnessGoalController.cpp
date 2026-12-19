@@ -14,8 +14,24 @@
 #include <QUuid>
 
 namespace neverd::harness {
+static bool validGoal(const QString &objective, qint64 tokenBudget,
+                      int roundLimit) {
+  return !objective.trimmed().isEmpty() && tokenBudget >= 0 &&
+         tokenBudget <= kMaxGoalCounter && roundLimit > 0;
+}
+
 QVariantMap HarnessController::goal() const {
-  auto result = Goals.value(activeSession()).toJson().toVariantMap();
+  const auto current = Goals.value(activeSession());
+  auto result = current.toJson().toVariantMap();
+  auto *runtime = Runtimes.value(activeSession());
+  result["reviewing"] =
+      current.Status == "active" && runtime && runtime->reviewingGoal();
+  result["stalledRounds"] = current.StalledRounds;
+  result["stallLimit"] = kGoalStallRounds;
+  result["reviewLimit"] = kGoalReviewLimit;
+  result["reviewLimitReached"] = current.Status != "active" &&
+                                 current.Status != "completed" &&
+                                 current.ReviewCount >= kGoalReviewLimit;
   result["defaultTokenBudget"] = kDefaultGoalTokens;
   result["defaultRoundLimit"] = kDefaultGoalRounds;
   return result;
@@ -25,9 +41,14 @@ bool HarnessController::startGoal(const QString &objective, qint64 tokenBudget,
   const auto *project = findProject(ActiveId);
   if (!project || running())
     return false;
-  if (objective.trimmed().isEmpty() || tokenBudget <= 0 || roundLimit <= 0) {
-    emit operationError(tr("Enter a goal and set a positive token budget and "
-                           "round limit."));
+  if (Access == ToolAccess::ChatOnly) {
+    emit operationError(
+        tr("Goals require tools. Choose Read only or Full access first."));
+    return false;
+  }
+  if (!validGoal(objective, tokenBudget, roundLimit)) {
+    emit operationError(
+        tr("The goal, token budget or round limit is invalid."));
     return false;
   }
   const auto old = Goals.value(activeSession());
@@ -63,10 +84,21 @@ bool HarnessController::updateGoal(const QString &objective, qint64 tokenBudget,
   auto next = Goals.value(activeSession());
   if (!project || next.Id.isEmpty() || running() || next.Status == "active")
     return false;
-  if (objective.trimmed().isEmpty() || tokenBudget <= 0 || roundLimit <= 0) {
+  if (!validGoal(objective, tokenBudget, roundLimit)) {
     emit operationError(
         tr("The goal, token budget or round limit is invalid."));
     return false;
+  }
+  if (next.ReviewCount >= kGoalReviewLimit) {
+    emit operationError(
+        tr("Review limit reached. Start a new goal to continue."));
+    return false;
+  }
+  if (next.Objective != objective.trimmed()) {
+    next.Summary.clear();
+    next.Evidence.clear();
+    next.NextStep.clear();
+    next.ReviewNote.clear();
   }
   next.Objective = objective.trimmed();
   next.TokenBudget = tokenBudget;
@@ -88,7 +120,17 @@ bool HarnessController::resumeGoal() {
   if (!project || goal.Id.isEmpty() || running() || goal.Status == "active" ||
       goal.Status == "completed")
     return false;
-  if (goal.UsedTokens >= goal.TokenBudget || goal.Rounds >= goal.RoundLimit) {
+  if (Access == ToolAccess::ChatOnly) {
+    emit operationError(
+        tr("Goals require tools. Choose Read only or Full access first."));
+    return false;
+  }
+  if (goal.ReviewCount >= kGoalReviewLimit) {
+    emit operationError(
+        tr("Review limit reached. Start a new goal to continue."));
+    return false;
+  }
+  if (goal.tokenBudgetReached() || goal.Rounds >= goal.RoundLimit) {
     emit operationError(tr("The goal has reached its budget or round limit. "
                            "Adjust the goal settings first."));
     return false;
@@ -98,6 +140,10 @@ bool HarnessController::resumeGoal() {
   budget->Tokens = goal.UsedTokens;
   budget->Estimated = goal.Estimated;
   GoalBudgets[activeSession()] = budget;
+  goal.SeenEvidence.clear();
+  goal.recordEvidence();
+  goal.StalledRounds = 0;
+  goal.LastGap.clear();
   goal.Status = "active";
   goal.Error.clear();
   QString error;
@@ -117,9 +163,9 @@ bool HarnessController::runGoalRound(const SessionKey &session) {
   const auto *runtime = Runtimes.value(session);
   if (runtime && runtime->running())
     return false;
-  if (goal.UsedTokens >= goal.TokenBudget || goal.Rounds >= goal.RoundLimit) {
-    goal.Status = goal.UsedTokens >= goal.TokenBudget ? "budget_exhausted"
-                                                      : "round_limit";
+  if (goal.tokenBudgetReached() || goal.Rounds >= goal.RoundLimit) {
+    goal.Status =
+        goal.tokenBudgetReached() ? "budget_exhausted" : "round_limit";
     QString error;
     if (!goal.save(*project, error, session.Id))
       emit operationError(error);
@@ -137,8 +183,7 @@ bool HarnessController::runGoalRound(const SessionKey &session) {
                              .arg(goal.Objective, goal.Summary, goal.NextStep);
   if (!beginRequest(session, prompt, {}, true)) {
     goal.Status = "failed";
-    goal.Error =
-        "Unable to start goal round. Check model settings and the run error.";
+    goal.Error = tr("Unable to start a goal round. Check the model settings.");
     QString error;
     if (!goal.save(*project, error, session.Id))
       emit operationError(error);
@@ -165,10 +210,18 @@ void HarnessController::goalRunChanged(const SessionKey &session,
   const auto budget = GoalBudgets.value(session);
   if (goal.Id != goalId || !budget)
     return;
-  if (goal.UsedTokens == budget->Tokens &&
+  const auto *runtime = Runtimes.value(session);
+  const int reviews = runtime && runtime->reviewingGoal()
+                          ? runtime->goalReport()["reviewCount"].toInt()
+                          : goal.ReviewCount;
+  if (goal.ReviewCount == reviews && goal.UsedTokens == budget->Tokens &&
       goal.PendingTokens == budget->Reserved &&
       goal.Estimated == budget->Estimated)
     return;
+  if (reviews != goal.ReviewCount) {
+    goal.ReviewCount = reviews;
+    goal.ReviewNote.clear();
+  }
   goal.UsedTokens = budget->Tokens;
   goal.PendingTokens = budget->Reserved;
   goal.Estimated = budget->Estimated;
@@ -183,6 +236,90 @@ void HarnessController::goalRunChanged(const SessionKey &session,
   if (session == activeSession())
     emit goalChanged();
 }
+static QString reviewFailure(const QJsonObject &report) {
+  if (report.contains("reviewError"))
+    return report["reviewError"].toString();
+  const auto issue = report["reviewIssue"].toString();
+  if (issue == "unmatched_quote")
+    return HarnessController::tr(
+        "A review citation does not match the recorded evidence.");
+  if (issue == "missing_item")
+    return HarnessController::tr(
+        "The review did not cover every goal requirement.");
+  if (issue == "invalid_verdict")
+    return HarnessController::tr("The review did not return a valid verdict.");
+  if (issue == "output_limit")
+    return HarnessController::tr(
+        "The review reached its output limit before returning a verdict.");
+  if (issue == "request_failed")
+    return HarnessController::tr("The completion review request failed.");
+  return HarnessController::tr("Completion could not be verified. Check the "
+                               "evidence before resuming.");
+}
+// Only a successful work round reaches this decision. A completion claim
+// never bypasses an unresolved submission or a failed independent review.
+static void applyProgress(GoalState &goal, const QJsonObject &report,
+                          bool partial) {
+  if (report.isEmpty() || report["status"] == "blocked") {
+    goal.Status = "blocked";
+    // A fresh blocker belongs to the worker, not an earlier review.
+    goal.ReviewNote.clear();
+    if (report.isEmpty())
+      goal.Error = HarnessController::tr("The model did not report progress. "
+                                         "Check the result before resuming.");
+    return;
+  }
+
+  const bool progress = goal.recordEvidence();
+  if (progress)
+    goal.LastGap.clear();
+  if (report["status"] == "completed") {
+    const auto verdict = report["verdict"].toString();
+    goal.ReviewNote = report["reviewNote"].toString();
+    if (partial) {
+      goal.Status = "blocked";
+      goal.Error =
+          HarnessController::tr("The final submission still has unresolved "
+                                "work. The goal was not completed.");
+      return;
+    }
+    if (verdict == "pass") {
+      goal.Status = "completed";
+      goal.NextStep.clear();
+      return;
+    }
+    if (verdict != "continue") {
+      goal.Status = "blocked";
+      if (verdict != "blocked")
+        goal.Error = reviewFailure(report);
+      return;
+    }
+    goal.NextStep = goal.ReviewNote;
+    const auto gap = goal.ReviewNote.simplified().toCaseFolded();
+    if (gap == goal.LastGap) {
+      goal.Status = "blocked";
+      goal.Error = HarnessController::tr(
+          "The same gap was reported twice without new evidence.");
+      return;
+    }
+    goal.LastGap = gap;
+  }
+
+  goal.StalledRounds = progress ? 0 : goal.StalledRounds + 1;
+  if (goal.ReviewCount >= kGoalReviewLimit) {
+    goal.Status = "blocked";
+    goal.Error = HarnessController::tr(
+        "Review limit reached. Start a new goal to continue.");
+  } else if (goal.StalledRounds >= kGoalStallRounds) {
+    goal.Status = "blocked";
+    goal.Error = HarnessController::tr("No new evidence for %1 rounds. Check "
+                                       "the remaining work before resuming.")
+                     .arg(goal.StalledRounds);
+  } else if (goal.Rounds >= goal.RoundLimit) {
+    goal.Status = "round_limit";
+  }
+}
+
 void HarnessController::goalRunFinished(const SessionKey &session,
                                         const QString &goalId,
                                         const QString &error, bool cancelled) {
@@ -191,7 +328,8 @@ void HarnessController::goalRunFinished(const SessionKey &session,
     return;
   goalRunChanged(session, goalId);
   const auto budget = GoalBudgets.value(session);
-  const auto report = Runtimes.value(session)->goalReport();
+  const auto *runtime = Runtimes.value(session);
+  const auto report = runtime->goalReport();
   if (!report.isEmpty()) {
     goal.Summary = report["summary"].toString();
     goal.NextStep = report["nextStep"].toString();
@@ -200,30 +338,16 @@ void HarnessController::goalRunFinished(const SessionKey &session,
   if (goal.Status == "active") {
     if (cancelled)
       goal.Status = "paused";
-    else if (budget->LimitReached)
+    // Finishing exactly at the cap permits acceptance, never another turn.
+    else if (budget->LimitReached && (report["verdict"] != "pass" ||
+                                      budget->Tokens > budget->TokenLimit))
       goal.Status = "budget_exhausted";
-    else if (Runtimes.value(session)->resultStatus() == "interrupted")
+    else if (runtime->resultStatus() == "interrupted")
       goal.Status = "interrupted";
     else if (!error.isEmpty())
       goal.Status = "failed";
-    else if (report.isEmpty()) {
-      goal.Status = "blocked";
-      goal.Error = "The model finished without reporting goal progress. Review "
-                   "before resuming.";
-    } else {
-      if (report["status"] == "completed") {
-        if (Runtimes.value(session)->resultStatus() == "partial") {
-          goal.Status = "blocked";
-          goal.Error = "The goal was marked complete but its final submission "
-                       "still has unresolved work.";
-        } else {
-          goal.Status = "completed";
-        }
-      } else if (report["status"] == "blocked")
-        goal.Status = "blocked";
-      else if (goal.Rounds >= goal.RoundLimit)
-        goal.Status = "round_limit";
-    }
+    else
+      applyProgress(goal, report, runtime->resultStatus() == "partial");
   }
   if (!error.isEmpty())
     goal.Error = error;
@@ -235,9 +359,10 @@ void HarnessController::goalRunFinished(const SessionKey &session,
   if (session == activeSession())
     emit goalChanged();
   if (goal.Status == "active")
-    QTimer::singleShot(0, this, [this, session, goalId] {
-      if (Goals.value(session).Id == goalId &&
-          Goals.value(session).Status == "active")
+    QTimer::singleShot(0, this, [this, session, goalId, round = goal.Rounds] {
+      const auto current = Goals.value(session);
+      if (current.Id == goalId && current.Rounds == round &&
+          current.Status == "active")
         runGoalRound(session);
     });
 }

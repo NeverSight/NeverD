@@ -37,6 +37,7 @@
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
@@ -227,6 +228,51 @@ void settleFloatReturnsByCallers(const BinaryImage &Img, PipelineResult &Result,
       MF->CallersReadIntegerResult = true;
       inferMedTypes(*MF, Img.Arch, &Result.CallFloatReturns.get());
     }
+}
+
+/// A function whose debug declaration gives it a result the Microsoft x64
+/// convention returns in RAX, an integer, a pointer, an enumeration or any
+/// record, returns no floating value.  A record of one, two, four or eight
+/// bytes comes back as its bytes and any other through a hidden pointer to
+/// the caller's copy, which the function hands back in RAX; an instance
+/// method returns every record so ("Return values" in Microsoft's x64
+/// calling convention).  A float its body leaves in XMM0, as a method that
+/// clamps floats and stores the result through that pointer does, is no
+/// result: the function is typed again without it.  A `__vectorcall`
+/// function, whose convention the debug information does not name here, may
+/// return a record of floats in vector registers and keeps what its body
+/// shows, as does one that returns a vector type such as `__m128`.
+void settleFloatReturnsByDeclarations(const BinaryImage &Img,
+                                      PipelineResult &Result,
+                                      const DebugContext *Dbg) {
+  if (!Dbg || Img.Arch != Arch::X64 || Img.abiFormat() != BinaryFormat::COFF)
+    return;
+  for (MedFunc &MF : Result.MedFuncs) {
+    if (!floatReturnBytes(MF) || MF.SourceTypeHint ||
+        MF.SourceParametersBound || MF.CallersReadIntegerResult ||
+        Result.CallFloatReturns.get().count(MF.Entry))
+      continue;
+    const std::optional<FunctionSym> Declared = Dbg->resolveFunction(MF.Entry);
+    if (!Declared || !Declared->enteredAt(MF.Entry) ||
+        !Declared->PlatformConvention || !Declared->ReturnType ||
+        (Declared->CallConv != DebugCallConv::Cdecl &&
+         Declared->CallConv != DebugCallConv::Thiscall))
+      continue;
+    const NdTypeKind Kind = Declared->ReturnType->Kind;
+    if (Kind != NdTypeKind::Int && Kind != NdTypeKind::Ptr &&
+        Kind != NdTypeKind::Struct)
+      continue;
+    // The compiler's own vector types are unions it returns in XMM0 and its
+    // wider registers: `__m128`, `__m256i`, `__m512d`.  `__m64` comes back
+    // in RAX.
+    llvm::StringRef Vector = Declared->ReturnType->SourceName;
+    if (Kind == NdTypeKind::Struct && Vector.consume_front("__m") &&
+        (Vector.starts_with("128") || Vector.starts_with("256") ||
+         Vector.starts_with("512")))
+      continue;
+    MF.CallersReadIntegerResult = true;
+    inferMedTypes(MF, Img.Arch, &Result.CallFloatReturns.get());
+  }
 }
 
 /// The operations of a function that read each value, and the PHIs that
@@ -671,12 +717,14 @@ bool returnHoldsACalleesLeftover(const MedFunc &Func, const TargetRegInfo &TRI,
 }
 } // namespace
 
-void bindFloatCallResults(const BinaryImage &Img, PipelineResult &Result) {
+void bindFloatCallResults(const BinaryImage &Img, PipelineResult &Result,
+                          const DebugContext *Dbg) {
   const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
   // VMX returns vectors in v2. A scalar float uses the separate FPR bank.
   if (isPowerPC(Img.Arch) || TRI.FPReturnReg == 0 || TRI.ReturnsFPInX87 ||
       !TRI.isVectorReg(TRI.fpReturnModelReg()))
     return;
+  settleFloatReturnsByDeclarations(Img, Result, Dbg);
   settleFloatReturnsByCallers(Img, Result, TRI);
   const FloatCallTargets Targets(Img, Result);
   promoteFloatReturnsByCallers(Img, Result, TRI, Targets);
@@ -849,7 +897,7 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
   recoverVectorReturnFromCallers(Img, Result);
   recoverPackedScalarReturnFromCallers(Img, Result);
   materializeKnownStructReturnCallSites(Img, Result);
-  bindFloatCallResults(Img, Result);
+  bindFloatCallResults(Img, Result, Dbg);
   keepCallersValueInReturnRegister(Img, Result);
   settleReturnContracts(Img, Result, Dbg, MedStackProjection::Source);
 
@@ -874,13 +922,29 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
       Convention && (Convention->ArgumentsFromCallSetup ||
                      (Convention->StackArgumentSummary &&
                       Convention->PositionalArgumentSlots));
-  const bool HasIndirectCalls =
-      llvm::any_of(Result.MedFuncs, [](const auto &F) {
-        return llvm::any_of(F.Blocks, [](const auto &B) {
-          return llvm::any_of(B.Ops, [](const auto &Op) {
-            return Op.Opcode == NdOp::INDIR_CALL;
-          });
-        });
+  // A direct call after split pushes needs the same MedIR stack PHI
+  // whether or not another selected function contains an indirect call.
+  const bool KernelStack = !SetupArguments && Img.Arch == Arch::X64 &&
+                           Img.isELF() && isLinuxKernelTypeImage(Img);
+  const auto StackPointer = getTargetRegInfo(Img.Arch).StackPointer;
+  const bool NeedsCallSetup =
+      !SetupArguments && llvm::any_of(Result.MedFuncs, [&](const auto &F) {
+        bool Direct = false, JoinedSP = false;
+        for (const auto &B : F.Blocks) {
+          if (KernelStack && !JoinedSP && B.Preds.size() > 1)
+            JoinedSP = llvm::any_of(B.Phis, [&](const auto &Phi) {
+              return Phi.Output.Kind == MedVar::Reg &&
+                     Phi.Output.RegOff == StackPointer;
+            });
+          for (const auto &Op : B.Ops) {
+            if (Op.Opcode == NdOp::INDIR_CALL)
+              return true;
+            Direct |= Op.Opcode == NdOp::CALL;
+          }
+          if (Direct && JoinedSP)
+            return true;
+        }
+        return false;
       });
   // Before Go's internal ABI a call passes its arguments on the stack, as
   // call recovery reads them (MedFunc::StackArgumentsOnly) and the HighIR
@@ -903,7 +967,7 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
                   });
                 });
               })));
-  if (SetupArguments || HasIndirectCalls || GoArguments) {
+  if (SetupArguments || NeedsCallSetup || GoArguments) {
     recoverModuleCallAbi(Img, Result, AllFuncNames,
                          /*SourceDeclarations=*/false,
                          /*SourceParameterReads=*/true);
@@ -1087,7 +1151,7 @@ void Pipeline::rebuildHighIR(const BinaryImage &Img,
   for (const MedFunc &MF : Result.MedFuncs)
     if (MF.takesVectorArgumentRegisters())
       VariadicVectorCallees[MF.Entry] = {MF.VariadicOverflowCount,
-                                         MF.VaNamedIntegerRegisters};
+                                         MF.VaStartNamedGPRs};
 
   const size_t Total = Result.MedFuncs.size();
   std::map<va_t, const LowFunc *> ReceiverFunctions;

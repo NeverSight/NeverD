@@ -31,11 +31,18 @@ struct ModelProfile {
   // even when a provider advertises a smaller per-response ceiling.
   QJsonObject Capabilities;
   static QJsonObject capabilities(const QJsonObject &entry);
+  // Local history and queue policies include gateway aliases. Only
+  // deepSeekChat() selects DeepSeek-specific Chat request fields.
+  bool deepSeekFamily() const;
+  bool officialDeepSeek() const;
   bool deepSeekChat() const;
-  bool officialDeepSeekChat() const;
   QString chatTokenField() const;
   int chatOutputLimit() const;
   void useShortReplyEffort(bool plainChat);
+  // For the tool-free review request, not the worker's conversation.
+  void useGoalReviewEffort();
+  // For a request-local copy only, after a plain text output cutoff.
+  void useTextContinuationEffort();
   // Store the last resolved limit as well as the choice to follow the server.
   static constexpr int kDefaultContextTokens = 128000;
   static constexpr int kDefaultOutputTokens = 8192;
@@ -48,6 +55,9 @@ struct ModelProfile {
   int MaxAgents = 4;
   int MaxDepth = 3;
 
+  // Process-local text replay arm; not part of profile storage or identity.
+  enum class ChatTrial { Control, Earlier, Retention };
+  ChatTrial Trial = ChatTrial::Control;
   QString protocolName() const;
   QUrl endpoint() const;
   QUrl modelsEndpoint() const;
@@ -70,18 +80,30 @@ namespace model_limits {
 inline constexpr qint64 kMaxResponseBytes = 16 * 1024 * 1024;
 inline constexpr qint64 kMaxEventBytes = 8 * 1024 * 1024;
 // A 256k completion can repeat hundreds of bytes of SSE metadata per token.
-// Budget up to 1 KiB per frame separately from the retained model output.
+// Chat Completions and Responses budget up to 1 KiB per frame separately
+// from decoded output. Idle Responses framing still has the body limit.
 inline constexpr qint64 kMaxChatStreamBytes = 256 * 1024 * 1024;
 // DeepSeek can send queue comments for up to ten minutes before inference.
 inline constexpr int kDeepSeekQueueMs = 10 * 60 * 1000;
+// Automatic preflight is optional. It gets at most one configured idle
+// interval (capped at 30 s) across all segments, corrections and waits.
+inline constexpr int kPreflightLimitMs = 30 * 1000;
 // Bound the entire plain reply, including preflight, backoff and continuation.
 // Leave room for a 256k answer at about 20 tokens/s plus the initial wait.
 inline constexpr int kMaxChatTurnMs = 4 * 60 * 60 * 1000;
+// A plain reply may span four output windows. Shortening a reasoning-only
+// first response uses one follow-up too; further requests require new text.
+inline constexpr int kMaxTextFollowups = 3;
+// Ask for a small exact overlap on a word boundary, not a full replay.
+inline constexpr int kContinuationTailCharacters = 24;
 inline constexpr qint64 kMaxCredentialBytes = 16 * 1024;
 inline constexpr int kConnectionTestOutputTokens = 1024;
 inline constexpr int kContextLookupTimeoutMs = 8000;
 inline constexpr int kStartupContextReuseMs = 15000;
 inline constexpr int kContextEnvelopeTokens = 256;
+// After exhausting checkpoint correction, defer up to two small follow-ups
+// on the same history. Retry a temporary service failure one turn sooner.
+inline constexpr int kCheckpointBackoffTurns = 2;
 // Compact before the input allowance fills, leaving room for the summary
 // request itself. Keep recent complete exchanges only within the target.
 inline constexpr int kAutoCompactPercent = 80;
@@ -91,6 +113,8 @@ inline constexpr int kReplayHistoryPercent = 25;
 inline constexpr int kCompactTargetPercent = 50;
 // Reserve part of retained history for exact earlier user requests.
 inline constexpr int kCompactUserPercent = 25;
+inline constexpr int kTrialUserPercent = 40;
+inline constexpr int kTrialAutoCompactPercent = 70;
 inline constexpr int kCompactOutputTokens = 4096;
 // Target the visible handoff at half the ordinary completion allowance.
 // Reasoning headroom and truncation retries must not enlarge this target.

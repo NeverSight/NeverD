@@ -36,9 +36,11 @@ QtObject {
     // The hover and focus face is smaller than a desktop pointer target.
     readonly property int iconFaceSize: iconSize + 2 * spaceTiny
     readonly property int iconFaceRadius: 5
-    // The strip that carries the window's title and controls, the side list,
-    // and the column a conversation is read in.
-    readonly property int topBarHeight: Math.max(54, rowHeight + 14)
+    // Keep the painted caption clear of the frame's 8 px resize band. Grow
+    // the whole strip for larger fonts without moving just the glyphs.
+    readonly property int captionFaceSize: iconSize + spaceTiny
+    readonly property int captionButtonSize: captionFaceSize + 2 * spaceSmall
+    readonly property int topBarHeight: Math.max(captionButtonSize, 2 * Math.ceil(rowHeight / 2))
     readonly property int sidebarWidth: 268
     readonly property int sidebarNarrowWidth: 232
     readonly property int sidebarMinimumWidth: 200
@@ -68,6 +70,7 @@ QtObject {
     readonly property color prose: highContrast ? text : ink(0.92)
     readonly property color inlineCode: highContrast ? content : ink(light ? 0.07 : 0.105)
     readonly property color proseLink: chrome("Link")
+    readonly property color replyHeader: highContrast ? code : ink(light ? 0.065 : 0.075)
     readonly property color tableRule: highContrast ? border : Qt.tint(content, tint(text, light ? 0.16 : 0.095))
 
     // Code uses the workbench token roles. Bring the quieter colors a
@@ -91,11 +94,17 @@ QtObject {
     // A persistent selection is distinct from a momentary press.
     readonly property color rowSelected: highContrast ? chrome("ToolButtonChecked") : tint(text, 0.105)
     readonly property color rowSelectedText: highContrast ? chrome("ToolButtonCheckedText") : text
+    readonly property color pickerTitle: highContrast ? rowSelectedText : emphasis
+    readonly property color pickerEdge: highContrast ? focusBorder : Qt.tint(menu, inputLine)
     readonly property color paneLine: highContrast ? chrome("Separator") : "transparent"
     readonly property color selected: chrome("ListSelection")
     readonly property color selectedText: chrome("ListSelectionText")
     readonly property color selection: chrome("Highlight")
     readonly property color selectionText: chrome("HighlightedText")
+    // Softer, opaque selection across bubbles, prose and code. In contrast
+    // modes keep the platform's paired highlight colors, including the ink.
+    readonly property color passageSelection: highContrast ? selection : Qt.tint(content, tint(focusBorder, light ? 0.30 : 0.52))
+    readonly property color passageSelectionText: highContrast ? selectionText : emphasis
     // A search hit isn't a user selection. Reuse the workbench's warm
     // listing match without changing the user's selection or code palette.
     readonly property color findMark: highContrast ? selection : appearance.themeColor("ListingHighlight", mode)
@@ -113,6 +122,8 @@ QtObject {
     readonly property color disabledText: highContrast ? chrome("DisabledText") : ink(light ? 0.52 : 0.44)
     readonly property color focusBorder: highContrast ? chrome("Focus") : chrome("FieldFocus")
     readonly property color accent: chrome("Accent")
+    readonly property color fullAccessText: highContrast ? text
+        : Qt.tint(chrome("IconWarning"), tint(text, light ? 0.32 : 0.16))
     readonly property color link: graphite ? Qt.lighter(chrome("Link"), 1.36) : chrome("Link")
     readonly property color focus: chrome("Focus")
     // Send, Save and other primary actions share one inverse face. Reserve
@@ -138,6 +149,7 @@ QtObject {
     readonly property color menu: chrome("Menu")
     readonly property color menuText: chrome("MenuText")
     readonly property color menuSelection: chrome("MenuSelection")
+    readonly property color menuSelectionBorder: chrome("MenuSelectionBorder")
     readonly property color menuSelectionText: chrome("MenuSelectionText")
     readonly property color menuSeparator: chrome("MenuSeparator")
     readonly property color scrollbar: chrome("ScrollbarSlider")

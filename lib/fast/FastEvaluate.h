@@ -321,12 +321,15 @@ struct FunctionBody {
   /// A path ends at a machine return whose destination is not proved
   /// to be the caller. Such an exit supplies no return value or ABI.
   bool UnverifiedReturn = false;
+  /// A proved PUSH/RET transfer must keep the word supplying its target.
+  /// Other unverified exits only expose stores at or above the entry ESP.
+  int64_t FirstReturnSlot = 0;
   /// A listing can continue conditionally after a displaced callee, or
   /// stop before it. Both can expose words in the caller's argument area.
   bool ConditionalStack = false;
   bool StoppedAtGap = false;
   bool keepsIncomingStore(int64_t Offset) const {
-    return Offset >= 0 &&
+    return Offset >= FirstReturnSlot &&
            (UnverifiedReturn || ConditionalStack || StoppedAtGap);
   }
   /// An unplaced floating instruction may read any frame slot.
@@ -362,6 +365,7 @@ struct FunctionBody {
     Equations.clear();
     LeavesOutSigning = false;
     UnverifiedReturn = false;
+    FirstReturnSlot = 0;
     ConditionalStack = false;
     StoppedAtGap = false;
     OpaqueFloating = false;
@@ -451,6 +455,9 @@ public:
   /// nothing it was given to assume was left: the function is then as it
   /// was evaluated without, which the caller already knows the end of.
   bool nothingLeftToAssume() const { return NothingLeft; }
+  /// The cells the last evaluation was given to assume, or took as copies
+  /// of such a cell, and gave up where a loop starts but kept elsewhere.
+  uint64_t refusedGivenCells() const { return RefusedGivenCells; }
   /// The cells below 64 that held an address of the image where a loop of
   /// the last evaluation starts, which it did not take past there because
   /// the loop writes the cell.
@@ -839,12 +846,20 @@ private:
   const Assumptions *Given = nullptr;
   uint64_t GivenCells = 0;
   uint64_t DroppedCells = 0;
+  /// The loop starts and cells given up at them alone, by dropGiven, and
+  /// the cells given up everywhere, even as copies of a jump's base.
+  llvm::SmallVector<std::pair<uint32_t, uint32_t>, 4> GivenRefusals;
+  uint64_t RefusedGivenCells = 0;
+  uint64_t RefusedCopies = 0;
   uint64_t LostAddresses = 0;
   bool NothingLeft = false;
   /// Gives up the cell of entry \p Index of FunctionBody::Assumed, which
-  /// a computed jump asked for and an edge into its block does not bear
-  /// out.
-  void dropGiven(uint32_t Index);
+  /// a computed jump asked for and an edge into its block \p Head does
+  /// not bear out: at that block, or everywhere once
+  /// fast::limits::kMaxGivenLoopRefusals blocks have given cells up.
+  void dropGiven(uint32_t Head, uint32_t Index);
+  /// Whether \p Cell was given up where block \p Head starts.
+  bool givenRefusedAt(uint32_t Head, uint32_t Cell) const;
   /// Whether every cell a computed jump asked to have assumed where a
   /// block that block \p Pred leads to starts is what \p Pred ends with;
   /// drops the first that is not.

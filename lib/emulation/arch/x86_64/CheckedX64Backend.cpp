@@ -783,6 +783,9 @@ llvm::Error CheckedX64Backend::execute(const cs_insn &I) {
     StringRestart.reset();
   if (I.id == X86_INS_ENTER)
     return executeEnter(I);
+  if (UserMode)
+    if (auto Completed = executeUserProcessor(I))
+      return std::move(*Completed);
   // MOVSD and CMPSD share decoder identities with scalar SSE operations.
   // Only their string forms have two implicit memory operands.
   if ((I.id != X86_INS_MOVSD && I.id != X86_INS_CMPSD) ||
@@ -798,14 +801,41 @@ llvm::Error CheckedX64Backend::execute(const cs_insn &I) {
       break;
     }
   }
-  switch (I.id) {
+  // FXSAVE and FXRSTOR move the 512-byte legacy state. Only a checked user
+  // guest admits them; X64UserProcessor.def owns their contract.
+  std::optional<unsigned> StateTransfer;
+  if (UserMode)
+    switch (I.id) {
+#define NEVERD_X64_USER_STATE_INSTRUCTION(Name, Access)                        \
+  case X86_INS_##Name:                                                         \
+    StateTransfer = Access;                                                    \
+    break;
+#include "X64UserProcessor.def"
+#undef NEVERD_X64_USER_STATE_INSTRUCTION
+    default:
+      break;
+    }
+  if (!StateTransfer)
+    switch (I.id) {
 #define NEVERD_CHECKED_X64_INSTRUCTION(Name)                                   \
   case X86_INS_##Name:                                                         \
     break;
 #include "CheckedX64Instructions.def"
 #undef NEVERD_CHECKED_X64_INSTRUCTION
-  default:
-    return llvm::make_error<UnsupportedExecutionError>();
+    default:
+      return llvm::make_error<UnsupportedExecutionError>();
+    }
+  if (StateTransfer) {
+    // The decoder omits ignored prefixes from its metadata; read the bytes
+    // before the two opcode bytes. Only REX and a segment override belong.
+    if (X.op_count != 1 || X.operands[0].type != X86_OP_MEM ||
+        X.encoding.modrm_offset < x64::WideAtomicOpcodeBytes)
+      return llvm::make_error<UnsupportedExecutionError>();
+    for (uint8_t Prefix : llvm::ArrayRef(
+             I.bytes, X.encoding.modrm_offset - x64::WideAtomicOpcodeBytes))
+      if (Prefix == X86_PREFIX_LOCK || Prefix == X86_PREFIX_REP ||
+          Prefix == X86_PREFIX_REPNE || Prefix == X86_PREFIX_OPSIZE)
+        return llvm::make_error<UnsupportedExecutionError>();
   }
   const bool LoadMXCSR = I.id == X86_INS_LDMXCSR;
   const bool StoreMXCSR = I.id == X86_INS_STMXCSR;
@@ -948,12 +978,23 @@ llvm::Error CheckedX64Backend::execute(const cs_insn &I) {
     // Keep this architectural outcome identical on native and software
     // transports, including an absent/protected operand or a wrapped span.
     if ((Vector && A % Vector->Alignment) ||
-        (WideAtomic && *PairWidth == x64::VectorBytes && A % *PairWidth)) {
+        (WideAtomic && *PairWidth == x64::VectorBytes && A % *PairWidth) ||
+        (StateTransfer && A % x64::VectorBytes)) {
       BackendFault Fault{BackendFaultKind::Interrupt, I.address};
       Fault.Interrupt = unsigned(x64::ExceptionVector::GeneralProtection);
       Fault.ErrorCode = x64::NoSelectorErrorCode;
       Fault.Cause = BackendFaultCause::OperandAlignment;
       return raiseFault(Fault, true);
+    }
+    if (StateTransfer) {
+      // The decoder reports eight bytes; the operand is the whole legacy
+      // area. FXSAVE's bytes are observed after the processor stores them.
+      if (*StateTransfer == Write)
+        Accesses.push_back(
+            {A, x64::fp::LegacyBytes, Write, 0, std::nullopt, 0, true});
+      else
+        Accesses.push_back({A, x64::fp::LegacyBytes, Read, 0});
+      continue;
     }
     // Memory XCHG is implicitly locked, including unaligned ordinary RAM.
     // The RAM transaction retains the entry address and owns atomic publish;
@@ -1135,6 +1176,9 @@ llvm::Error CheckedX64Backend::execute(const cs_insn &I) {
     if (!permitsMXCSR(*Value))
       return llvm::make_error<UnsupportedExecutionError>();
   }
+  if (StateTransfer && *StateTransfer == Read)
+    if (auto E = admitRestoredState(I, Accesses.front().Address))
+      return E;
   if (DeviceAccess)
     return deviceTransfer(I, DeviceAccess->Address, DeviceAccess->Size,
                           DeviceAccess->Permission, DeviceAccess->Value);

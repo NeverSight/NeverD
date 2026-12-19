@@ -989,6 +989,23 @@ class Session:
             raise NeverDError(self.last_error)
         return _decode_json("process emulation", value)
 
+    def elf_dependencies(self, path: str) -> object:
+        """Report what Linux dynamic linking of an ELF file asks for.
+
+        The report names the ``architecture``, the PT_INTERP ``interpreter``
+        or ``None``, and the DT_NEEDED names in file order as ``needed``. The
+        file is read without loading it into the session or running it, so a
+        caller can supply those files through ``linux_files``. Failures raise
+        NeverDError.
+        """
+        value = self._owned_string(
+            "neverd_elf_dependencies_json",
+            _utf8_argument("ELF path", path, allow_empty=False),
+        )
+        if value is None:
+            raise NeverDError(self.last_error)
+        return _decode_json("ELF dependencies", value)
+
     def unpack(
         self, path: str, output: str, options: str | None = None
     ) -> object:

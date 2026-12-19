@@ -494,7 +494,7 @@ DeviceBox toolButtonFace(const QToolButton &button, QRect &bounds) {
   }
   const bool compact = compactIconTool(button);
   if (compact) {
-    bounds = iconButtonFaceRect(bounds);
+    bounds = iconButtonFaceRect(bounds, config::kIconButtonFaceSize);
     face.radius = config::kIconButtonFaceRadius;
   } else {
     face.radius = config::kWorkbenchStyleToolButtonRadius;
@@ -718,8 +718,7 @@ private:
 };
 } // namespace
 
-QRect iconButtonFaceRect(const QRect &target) {
-  constexpr int side = ::neverd::limits::gui_config::kIconButtonFaceSize;
+QRect iconButtonFaceRect(const QRect &target, int side) {
   const QSize size = QSize(side, side).boundedTo(target.size());
   // Round a half-pixel up, just like the title-bar glyph.
   return QRect(target.left() + (target.width() - size.width() + 1) / 2,

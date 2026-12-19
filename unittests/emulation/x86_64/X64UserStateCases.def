@@ -1,0 +1,41 @@
+//===- X64UserStateCases.def - Checked user FXSAVE and FXRSTOR cases ------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+#ifdef NEVERD_USER_STATE_VALUE
+NEVERD_USER_STATE_VALUE(Limit, 1024 * 1024)
+NEVERD_USER_STATE_VALUE(Page, 4096)
+NEVERD_USER_STATE_VALUE(Code, 0x10000)
+NEVERD_USER_STATE_VALUE(Data, 0x20000)
+NEVERD_USER_STATE_VALUE(Timeout, 1'000'000)
+NEVERD_USER_STATE_VALUE(Area, 512)
+NEVERD_USER_STATE_VALUE(Written, 416)
+NEVERD_USER_STATE_VALUE(Fill, 0xa5)
+NEVERD_USER_STATE_VALUE(Seed, 0x0123456789abcdefULL)
+NEVERD_USER_STATE_VALUE(Control, 0x027f)
+NEVERD_USER_STATE_VALUE(Status, 0x0021)
+NEVERD_USER_STATE_VALUE(Tags, 0x81)
+NEVERD_USER_STATE_VALUE(MXCSR, 0x1fa1)
+NEVERD_USER_STATE_VALUE(Exponent, 0x3fff)
+// An MXCSR with an unmasked exception, and one with a reserved bit.
+NEVERD_USER_STATE_VALUE(UnmaskedMXCSR, 0x1f00)
+NEVERD_USER_STATE_VALUE(ReservedMXCSR, 0x11f80)
+#endif
+#ifdef NEVERD_USER_STATE_BYTES
+// FXSAVE [RDI]; NOP. FXRSTOR [RDI]; NOP.
+NEVERD_USER_STATE_BYTES(Save, 0x0f, 0xae, 0x07, 0x90)
+NEVERD_USER_STATE_BYTES(Restore, 0x0f, 0xae, 0x0f, 0x90)
+// FXSAVE [RDI+8]: misaligned.
+NEVERD_USER_STATE_BYTES(SaveOffset, 0x0f, 0xae, 0x47, 0x08, 0x90)
+// REP and operand-size prefixes change no admitted form.
+NEVERD_USER_STATE_BYTES(RepeatedSave, 0xf3, 0x0f, 0xae, 0x07, 0x90)
+NEVERD_USER_STATE_BYTES(SizedSave, 0x66, 0x0f, 0xae, 0x07, 0x90)
+// FXSAVE64 [RDI]: the 64-bit pointer layout stays outside the contract.
+NEVERD_USER_STATE_BYTES(WideSave, 0x48, 0x0f, 0xae, 0x07, 0x90)
+#endif
+#ifdef NEVERD_USER_STATE_BACKEND
+NEVERD_USER_STATE_BACKEND(kvm, KVM)
+NEVERD_USER_STATE_BACKEND(whp, WHP)
+NEVERD_USER_STATE_BACKEND(unicorn, Unicorn)
+#endif

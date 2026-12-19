@@ -16,6 +16,7 @@
 #include <atomic>
 #include <capstone/capstone.h>
 #include <map>
+#include <optional>
 #include <vector>
 
 namespace neverd::emulation {
@@ -118,6 +119,13 @@ private:
                            std::vector<Access> &) const;
   static unsigned implicitStackWidth(const cs_x86 &);
   llvm::Error executeEnter(const cs_insn &);
+  /// The processor instructions a checked user guest completes in the
+  /// shared ISA layer (X64UserProcessor.def); none for another instruction.
+  std::optional<llvm::Error> executeUserProcessor(const cs_insn &);
+  /// Checks the legacy area an FXRSTOR loads before the processor runs it:
+  /// reserved MXCSR bits raise #GP, and any other state the contract or the
+  /// state model cannot carry is refused.
+  llvm::Error admitRestoredState(const cs_insn &, uint64_t Address);
   void setOperandRegister(unsigned Register, uint64_t Value);
   std::shared_ptr<MemoryProjection::Device> deviceAt(uint64_t Address) const;
   llvm::Error validateDevice(const MemoryProjection::Device &, uint64_t,

@@ -12,6 +12,7 @@ Popup {
     required property var frame
     signal chooseWorkbench()
     signal openModel()
+    signal openToolCenter()
     signal exportRequested(string projectId, string sessionId)
     signal deleteRequested(string projectId, string sessionId, string title)
 
@@ -229,7 +230,7 @@ Popup {
                             objectName: "settingsGeneral"
                             number: 0
                             glyph: "options"
-                            keywords: [modelLink.hint, permissionLabel.text, guiLabel.text, dataLabel.text, "API"].join(" ")
+                            keywords: [modelLink.hint, toolLink.text, toolsLabel.text, permissionLabel.text, guiLabel.text, dataLabel.text, "API"].join(" ")
                         }
                         SectionButton {
                             id: appearanceTab
@@ -335,6 +336,24 @@ Popup {
                                 hint: qsTr("Model and analysis settings…")
                                 Layout.maximumWidth: content.availableWidth * 0.58
                                 onClicked: settings.openModel()
+                            }
+                        }
+                        Rule {}
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Caption {
+                                id: toolsLabel
+                                color: Theme.text
+                                font.pointSize: Theme.basePointSize
+                                text: qsTranslate("ToolCenter", "MCP server") + " · " + qsTranslate("ToolCenter", "Process plugin")
+                            }
+                            ActionButton {
+                                id: toolLink
+                                objectName: "settingsToolCenter"
+                                glyph: "link"
+                                text: qsTr("Tool Center…")
+                                Layout.maximumWidth: content.availableWidth * 0.58
+                                onClicked: settings.openToolCenter()
                             }
                         }
                         Rule {}

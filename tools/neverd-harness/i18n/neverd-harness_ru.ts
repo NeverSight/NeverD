@@ -80,7 +80,30 @@
     </message>
 </context>
 <context>
+    <name>ReplyPicker</name>
+    <message>
+        <source>Copy reply · %1 back</source>
+        <translation>Копировать ответ · %1-й с конца</translation>
+    </message>
+    <message>
+        <source>Full reply</source>
+        <translation>Весь ответ</translation>
+    </message>
+    <message>
+        <source>Quote</source>
+        <translation>Цитата</translation>
+    </message>
+    <message>
+        <source>Code</source>
+        <translation>Код</translation>
+    </message>
+</context>
+<context>
     <name>PromptHistory</name>
+    <message>
+        <source>Jump to question</source>
+        <translation>Перейти к вопросу</translation>
+    </message>
     <message>
         <source>Search prompts in this chat</source>
         <translation>Поиск по моим вопросам в этом чате</translation>
@@ -152,6 +175,18 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Copy reply or block · [N]</source>
+        <translation>Копировать ответ или блок · [N]</translation>
+    </message>
+    <message>
+        <source>No matching completed reply in this chat.</source>
+        <translation>В этом чате нет подходящего завершённого ответа.</translation>
+    </message>
+    <message>
+        <source>Copy latest reply</source>
+        <translation>Копировать последний ответ</translation>
+    </message>
+    <message>
         <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
         <translation>После ответа потребуется подтверждение. Повторите /compact для отмены. При смене чата или закрытии приложения запрос отменяется.</translation>
     </message>
@@ -209,6 +244,10 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Back to reading</source>
+        <translation>Продолжить чтение</translation>
+    </message>
     <message>
         <source>New reply</source>
         <translation>Новый ответ</translation>
@@ -290,6 +329,10 @@
         <translation>Часть ответа, сохранённая при создании побочного чата</translation>
     </message>
     <message>
+        <source>Save pending. Reopen the project to recover this reply without resending.</source>
+        <translation>Ожидается сохранение. Снова откройте проект, чтобы восстановить ответ без повторной отправки.</translation>
+    </message>
+    <message>
         <source>Will be added to the task when the current call finishes</source>
         <translation>Будет добавлено в задачу после завершения текущего вызова</translation>
     </message>
@@ -309,9 +352,37 @@
         <source>Jump to latest</source>
         <translation>К последнему сообщению</translation>
     </message>
+    <message>
+        <source>Branch from this message</source>
+        <translation>Создать ветку с этого сообщения</translation>
+    </message>
+    <message>
+        <source>Branch before last compaction</source>
+        <translation>Создать ветку до последнего сжатия</translation>
+    </message>
+    <message>
+        <source>Original messages: %1 · Summarized: %2 · Omitted: %3 (%4 later)</source>
+        <translation>В исходном виде: %1 · Сжато: %2 · Пропущено: %3 (из них %4 позже)</translation>
+    </message>
+    <message>
+        <source>Only public text through this message is copied. No model request is sent and no actions are undone.</source>
+        <translation>Копируется только видимый текст до этого сообщения включительно. Запрос к модели не отправляется, действия не отменяются.</translation>
+    </message>
+    <message>
+        <source>Create branch</source>
+        <translation>Создать ветку</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
+    <message>
+        <source>Go to source · Right-click to preview</source>
+        <translation>К источнику · Правый щелчок для просмотра</translation>
+    </message>
+    <message>
+        <source>The original passage has changed or is unavailable. Showing the saved quote.</source>
+        <translation>Исходный фрагмент изменён или недоступен. Показана сохранённая цитата.</translation>
+    </message>
     <message>
         <source>View the reference to be sent</source>
         <translation>Просмотреть отправляемую ссылку</translation>
@@ -323,6 +394,66 @@
 </context>
 <context>
     <name>ContextMeter</name>
+    <message>
+        <source>Next message context</source>
+        <translation>Контекст следующего сообщения</translation>
+    </message>
+    <message>
+        <source>No summary</source>
+        <translation>Сводки нет</translation>
+    </message>
+    <message>
+        <source>Summary through message %1</source>
+        <translation>Сводка до сообщения %1 включительно</translation>
+    </message>
+    <message>
+        <source>Summary range unknown</source>
+        <translation>Охват сводки неизвестен</translation>
+    </message>
+    <message>
+        <source>Active edit</source>
+        <translation>Применённая правка</translation>
+    </message>
+    <message>
+        <source>Earlier request</source>
+        <translation>Предыдущий запрос</translation>
+    </message>
+    <message>
+        <source>Transcript only</source>
+        <translation>Только в истории</translation>
+    </message>
+    <message>
+        <source>Stream interrupted</source>
+        <translation>Поток прерван</translation>
+    </message>
+    <message>
+        <source>Timed out</source>
+        <translation>Время истекло</translation>
+    </message>
+    <message>
+        <source>No visible answer</source>
+        <translation>Нет видимого ответа</translation>
+    </message>
+    <message>
+        <source>Context limit</source>
+        <translation>Лимит контекста</translation>
+    </message>
+    <message>
+        <source>Output limit</source>
+        <translation>Лимит вывода</translation>
+    </message>
+    <message>
+        <source>Last stop: %1</source>
+        <translation>Последняя остановка: %1</translation>
+    </message>
+    <message>
+        <source>Send a message to continue.</source>
+        <translation>Отправьте сообщение, чтобы продолжить.</translation>
+    </message>
+    <message>
+        <source>Preview branch</source>
+        <translation>Предпросмотр ветки</translation>
+    </message>
     <message>
         <source>%1M</source>
         <translation>%1 млн</translation>
@@ -394,6 +525,30 @@
     <message>
         <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
         <translation>Кэш, попадания / промахи: %1 / %2 → %3 / %4</translation>
+    </message>
+    <message>
+        <source>Session usage unavailable</source>
+        <translation>Данные о расходе за сеанс недоступны</translation>
+    </message>
+    <message>
+        <source>Session requests: %1 · For titles: %2</source>
+        <translation>Запросов за сеанс: %1 · Из них для заголовков: %2</translation>
+    </message>
+    <message>
+        <source>Background usage unavailable</source>
+        <translation>Данные о фоновом расходе недоступны</translation>
+    </message>
+    <message>
+        <source>Session summaries · Used: %1 · Unused: %2 · Cancelled: %3 · Failed: %4 · Pending: %5</source>
+        <translation>Сводки сеанса · Использовано: %1 · Не использовано: %2 · Отменено: %3 · Ошибки: %4 · В ожидании: %5</translation>
+    </message>
+    <message>
+        <source>Reported: %1 in / %2 out</source>
+        <translation>По отчёту: %1 на входе / %2 на выходе</translation>
+    </message>
+    <message>
+        <source>Unknown usage: %1</source>
+        <translation>Расход неизвестен: %1</translation>
     </message>
 </context>
 <context>
@@ -728,6 +883,10 @@ Analysis revision %3 · %4</source>
         <translation>В этом раунде ещё нет вызовов инструментов.</translation>
     </message>
     <message>
+        <source>Summarizing earlier messages before requesting an answer.</source>
+        <translation>Составляется сводка предыдущих сообщений перед запросом ответа.</translation>
+    </message>
+    <message>
         <source>Compacting context…</source>
         <translation>Сжатие контекста…</translation>
     </message>
@@ -755,12 +914,24 @@ Analysis revision %3 · %4</source>
 <context>
     <name>GoalEditor</name>
     <message>
+        <source>Completion is checked in a separate request. The goal pauses after %1 rounds without new evidence.</source>
+        <translation>Выполнение цели проверяется отдельным запросом. Через %1 раунда без новых подтверждений работа приостановится.</translation>
+    </message>
+    <message>
+        <source>Completion review · %1/%2</source>
+        <translation>Проверка результата · %1/%2</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>Начать новую цель</translation>
+    </message>
+    <message>
         <source>Persistent goal</source>
         <translation>Постоянная цель</translation>
     </message>
     <message>
-        <source>NeverD Harness keeps working on one goal until the goal is completed, paused or reaches a limit.</source>
-        <translation>NeverD Harness работает над одной целью, пока она не будет выполнена, приостановлена или не достигнет лимита.</translation>
+        <source>Usage so far: %1 tokens · Rounds: %2</source>
+        <translation>Использовано токенов: %1 · Раундов: %2</translation>
     </message>
     <message>
         <source>Describe the expected outcome and when it is complete…</source>
@@ -773,6 +944,18 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Maximum rounds</source>
         <translation>Максимум раундов</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>Без ограничений</translation>
+    </message>
+    <message>
+        <source>Remove token limit</source>
+        <translation>Снять ограничение токенов</translation>
+    </message>
+    <message>
+        <source>Leave the budget blank for unlimited tokens. One round can make several requests. Provider limits and charges still apply.</source>
+        <translation>Оставьте бюджет пустым, чтобы не ограничивать токены. В одном раунде может быть несколько запросов. Лимиты и тарифы провайдера по-прежнему действуют.</translation>
     </message>
     <message>
         <source>The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server&apos;s metering is authoritative. Resuming a goal keeps the budget already used.</source>
@@ -809,6 +992,18 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>GoalStrip</name>
+    <message>
+        <source>The budget includes estimates. Check actual usage with the provider.</source>
+        <translation>Бюджет включает оценки. Проверьте фактический расход у поставщика.</translation>
+    </message>
+    <message>
+        <source>Reviewing completion</source>
+        <translation>Проверка результата</translation>
+    </message>
+    <message>
+        <source>No new evidence · %1/%2</source>
+        <translation>Нет новых подтверждений · %1/%2</translation>
+    </message>
     <message>
         <source>In progress</source>
         <translation>Выполняется</translation>
@@ -861,6 +1056,10 @@ Analysis revision %3 · %4</source>
         <source>%1  ·  Round %2 of %3  ·  %4%5 / %6 tokens</source>
         <translation>%1  ·  Раунд %2 из %3  ·  Токены: %4%5 / %6</translation>
     </message>
+    <message>
+        <source>%1  ·  Round %2 of %3  ·  %4%5 tokens</source>
+        <translation>%1  ·  Раунд %2 из %3  ·  Токены: %4%5</translation>
+    </message>
 </context>
 <context>
     <name>InputQueue</name>
@@ -880,9 +1079,45 @@ Analysis revision %3 · %4</source>
         <source>Remove from queue</source>
         <translation>Удалить из очереди</translation>
     </message>
+    <message>
+        <source>Edit queued message</source>
+        <translation>Изменить сообщение в очереди</translation>
+    </message>
+    <message>
+        <source>Pause queue and edit</source>
+        <translation>Приостановить очередь и изменить</translation>
+    </message>
+    <message>
+        <source>Move up</source>
+        <translation>Переместить вверх</translation>
+    </message>
+    <message>
+        <source>Move down</source>
+        <translation>Переместить вниз</translation>
+    </message>
+    <message>
+        <source>Queue paused. Resume when ready.</source>
+        <translation>Очередь приостановлена. Возобновите её, когда будете готовы.</translation>
+    </message>
+    <message>
+        <source>Pause queue</source>
+        <translation>Приостановить очередь</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Switch conversation · %1</source>
+        <translation>Переключить диалог · %1</translation>
+    </message>
+    <message>
+        <source>Search projects and conversations</source>
+        <translation>Поиск проектов и диалогов</translation>
+    </message>
+    <message>
+        <source>No matching conversations</source>
+        <translation>Подходящих диалогов нет</translation>
+    </message>
     <message>
         <source>Reading size · %1 px</source>
         <translation>Размер текста · %1 пикс.</translation>
@@ -894,6 +1129,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Side chat</source>
         <translation>Побочный чат</translation>
+    </message>
+    <message>
+        <source>Hide projects · %1</source>
+        <translation>Скрыть проекты · %1</translation>
+    </message>
+    <message>
+        <source>Show projects · %1</source>
+        <translation>Показать проекты · %1</translation>
     </message>
     <message>
         <source>Show or hide the sidebar · %1</source>
@@ -1781,8 +2024,23 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>Бюджет цели · %1 / %2 токенов с учётом ввода из кеша</translation>
     </message>
     <message>
+        <source>Goal usage · %1 tokens, including cached input</source>
+        <translation>Расход по цели · %1 токенов с учётом ввода из кеша</translation>
+    </message>
+    <message>
         <source>Question usage · %1 tokens, including cached input</source>
         <translation>Расход на вопрос · %1 токенов с учётом ввода из кеша</translation>
+    </message>
+</context>
+<context>
+    <name>SelectionActions</name>
+    <message>
+        <source>Quote</source>
+        <translation>Цитировать</translation>
+    </message>
+    <message>
+        <source>Ask in side chat</source>
+        <translation>Спросить в боковом чате</translation>
     </message>
 </context>
 <context>
@@ -1800,20 +2058,12 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>Новый побочный чат из основной беседы</translation>
     </message>
     <message>
-        <source>Inherited from the main conversation · Messages: %1</source>
-        <translation>Унаследовано из основной беседы · Сообщений: %1</translation>
-    </message>
-    <message>
         <source>No main conversation history · Starts independently here</source>
         <translation>В основной беседе нет истории · Чат начинается здесь независимо</translation>
     </message>
     <message>
         <source>Inherited on %1. Both conversations continue separately, and side answers can be quoted back into the main conversation.</source>
         <translation>Унаследовано %1. Обе беседы продолжаются раздельно, а ответы из побочного чата можно цитировать в основной беседе.</translation>
-    </message>
-    <message>
-        <source>Explore a side question here, with the main conversation&apos;s context.</source>
-        <translation>Обсудите здесь побочный вопрос с учётом контекста основной беседы.</translation>
     </message>
     <message>
         <source>Ask here · / for commands</source>
@@ -1858,6 +2108,14 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Queue for the next round</source>
         <translation>В очередь на следующий раунд</translation>
+    </message>
+    <message>
+        <source>Inherited messages: %1</source>
+        <translation>Унаследовано сообщений: %1</translation>
+    </message>
+    <message>
+        <source>Ask a question here using the inherited context.</source>
+        <translation>Задайте вопрос с учётом унаследованного контекста.</translation>
     </message>
 </context>
 <context>
@@ -2053,6 +2311,62 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Finish active requests and clear queued messages before changing tool access.</source>
+        <translation>Прежде чем изменить доступ, завершите запросы и очистите очередь сообщений.</translation>
+    </message>
+    <message>
+        <source>Goals require tools. Choose Read only or Full access first.</source>
+        <translation>Для целей нужны инструменты. Выберите «Только чтение» или «Полный доступ».</translation>
+    </message>
+    <message>
+        <source>Unable to start a goal round. Check the model settings.</source>
+        <translation>Не удалось начать раунд. Проверьте настройки модели.</translation>
+    </message>
+    <message>
+        <source>The model did not report progress. Check the result before resuming.</source>
+        <translation>Модель не сообщила о ходе работы. Перед продолжением проверьте результат.</translation>
+    </message>
+    <message>
+        <source>The final submission still has unresolved work. The goal was not completed.</source>
+        <translation>В итоговой работе остались нерешённые вопросы. Цель не достигнута.</translation>
+    </message>
+    <message>
+        <source>A review citation does not match the recorded evidence.</source>
+        <translation>Цитата из проверки не совпадает с зафиксированными данными.</translation>
+    </message>
+    <message>
+        <source>The review did not cover every goal requirement.</source>
+        <translation>Проверка охватила не все требования цели.</translation>
+    </message>
+    <message>
+        <source>The review did not return a valid verdict.</source>
+        <translation>Проверка не дала корректного заключения.</translation>
+    </message>
+    <message>
+        <source>The review reached its output limit before returning a verdict.</source>
+        <translation>До вынесения решения был исчерпан лимит вывода проверки.</translation>
+    </message>
+    <message>
+        <source>The completion review request failed.</source>
+        <translation>Не удалось выполнить запрос на проверку завершения.</translation>
+    </message>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>Лимит проверок исчерпан. Задайте новую цель, чтобы продолжить.</translation>
+    </message>
+    <message>
+        <source>The same gap was reported twice without new evidence.</source>
+        <translation>Один и тот же недочёт отмечен дважды без новых подтверждений.</translation>
+    </message>
+    <message>
+        <source>Completion could not be verified. Check the evidence before resuming.</source>
+        <translation>Выполнение цели не подтверждено. Проверьте данные перед продолжением.</translation>
+    </message>
+    <message>
+        <source>No new evidence for %1 rounds. Check the remaining work before resuming.</source>
+        <translation>Нет новых подтверждений за %1 раунда. Проверьте оставшиеся задачи перед продолжением.</translation>
+    </message>
+    <message>
         <source>Selected text</source>
         <translation>Выделенный текст</translation>
     </message>
@@ -2209,10 +2523,6 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Cannot find the NeverD worker or the configured external MCP server.</source>
         <translation>Не найден рабочий процесс NeverD или настроенный внешний сервер MCP.</translation>
-    </message>
-    <message>
-        <source>Enter a goal and set a positive token budget and round limit.</source>
-        <translation>Введите цель и задайте положительные бюджет токенов и лимит раундов.</translation>
     </message>
     <message>
         <source>The goal, token budget or round limit is invalid.</source>
@@ -2390,9 +2700,17 @@ Notes, scripts and reports appear here.</source>
         <source>File relocated. The object&apos;s memory, conversations and NeverD project files are kept.</source>
         <translation>Расположение файла обновлено. Память, беседы и файлы проекта NeverD объекта сохранены.</translation>
     </message>
+    <message>
+        <source>The conversation changed. Preview the branch again.</source>
+        <translation>Разговор изменился. Проверьте ветку ещё раз.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>The model tried to report progress twice in one round. The first report was kept.</source>
+        <translation>Модель попыталась дважды сообщить о ходе работы за один раунд. Сохранён первый отчёт.</translation>
+    </message>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>Диалог слишком короткий для сжатия. Запрос к модели не отправлен.</translation>
@@ -2488,6 +2806,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid saved Harness turn.</source>
         <translation>Некорректный сохранённый ход агента.</translation>
+    </message>
+    <message>
+        <source>No visible answer. You can resend your question.</source>
+        <translation>Нет видимого ответа. Вы можете отправить вопрос повторно.</translation>
+    </message>
+    <message>
+        <source>No answer requested. Wait another %1 s before retrying.</source>
+        <translation>Ответ ещё не запрошен. Подождите ещё %1 с перед повторной попыткой.</translation>
     </message>
     <message>
         <source>The model returned an empty answer.</source>
@@ -3010,6 +3336,555 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>BackupOverview</name>
+    <message>
+        <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>Восстановлено: %1 · Без изменений: %2 · Пропущено: %3 · Ошибок: %4</translation>
+    </message>
+    <message>
+        <source>Restart the restored clients.</source>
+        <translation>Перезапустите восстановленные клиенты.</translation>
+    </message>
+    <message>
+        <source>Restored</source>
+        <translation>Восстановлено</translation>
+    </message>
+    <message>
+        <source>Restore failed. Check permissions and backups.</source>
+        <translation>Не удалось восстановить. Проверьте права доступа и резервные копии.</translation>
+    </message>
+    <message>
+        <source>Skipped: conflict or changed file.</source>
+        <translation>Пропущено: конфликт или изменение файла.</translation>
+    </message>
+    <message>
+        <source>Ready: %1 · Unchanged: %2 · Skipped: %3</source>
+        <translation>Готово: %1 · Без изменений: %2 · Пропущено: %3</translation>
+    </message>
+    <message>
+        <source>The selected clients already use this limit.</source>
+        <translation>Для выбранных клиентов уже задан этот лимит.</translation>
+    </message>
+    <message>
+        <source>Clients updated: %1.</source>
+        <translation>Обновлено клиентов: %1.</translation>
+    </message>
+    <message>
+        <source>Stopped after %1 updates. Check the remaining backup files.</source>
+        <translation>Остановлено после обновлений: %1. Проверьте оставшиеся файлы копий.</translation>
+    </message>
+    <message>
+        <source>Backups to delete: %1 · Estimated space freed: %2</source>
+        <translation>Копий к удалению: %1 · Освободится примерно %2</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Selected: %3</source>
+        <translation>Копий: %1 · %2 · Выбрано: %3</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>Выбрать все</translation>
+    </message>
+    <message>
+        <source>Set limit…</source>
+        <translation>Задать лимит…</translation>
+    </message>
+    <message>
+        <source>Unavailable · excluded from totals</source>
+        <translation>Недоступно · не учтено в итоге</translation>
+    </message>
+    <message>
+        <source>No changes</source>
+        <translation>Без изменений</translation>
+    </message>
+    <message>
+        <source>Keep: %1 · Delete: %2 · Limit: %3 → %4</source>
+        <translation>Оставить: %1 · Удалить: %2 · Лимит: %3 → %4</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Limit: %3</source>
+        <translation>Копий: %1 · %2 · Лимит: %3</translation>
+    </message>
+    <message>
+        <source>Latest: %1</source>
+        <translation>Последняя копия: %1</translation>
+    </message>
+</context>
+<context>
+    <name>ToolAccessButton</name>
+    <message>
+        <source>Full access</source>
+        <translation>Полный доступ</translation>
+    </message>
+    <message>
+        <source>Use granted tools. Existing approvals still apply.</source>
+        <translation>Использовать разрешённые инструменты. Правила подтверждения сохраняются.</translation>
+    </message>
+    <message>
+        <source>Read only</source>
+        <translation>Только чтение</translation>
+    </message>
+    <message>
+        <source>Use built-in project reads only. No edits or external tools.</source>
+        <translation>Только чтение проекта встроенными средствами. Без изменений и внешних инструментов.</translation>
+    </message>
+    <message>
+        <source>Chat only</source>
+        <translation>Только чат</translation>
+    </message>
+    <message>
+        <source>Use the conversation and attached context without tools.</source>
+        <translation>Использовать чат и вложенный контекст без инструментов.</translation>
+    </message>
+    <message>
+        <source>Tool access · All chats</source>
+        <translation>Инструменты · Все чаты</translation>
+    </message>
+</context>
+<context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Preview restore…</source>
+        <translation>Предпросмотр восстановления…</translation>
+    </message>
+    <message>
+        <source>Backup overview</source>
+        <translation>Обзор копий</translation>
+    </message>
+    <message>
+        <source>Review backup changes</source>
+        <translation>Проверка изменений резервных копий</translation>
+    </message>
+    <message>
+        <source>Apply changes</source>
+        <translation>Применить</translation>
+    </message>
+    <message>
+        <source>History updated, but some backup files could not be deleted.</source>
+        <translation>История обновлена, но не все файлы резервных копий удалось удалить.</translation>
+    </message>
+    <message>
+        <source>Could not update backup history. Review the refreshed list and check the backup files.</source>
+        <translation>Не удалось обновить историю копий. Проверьте обновлённый список и файлы копий.</translation>
+    </message>
+    <message>
+        <source>Backups to keep (1–%1)</source>
+        <translation>Сколько копий хранить (1–%1)</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Сохранить</translation>
+    </message>
+    <message>
+        <source>Delete version…</source>
+        <translation>Удалить версию…</translation>
+    </message>
+    <message>
+        <source>Clear old backups…</source>
+        <translation>Удалить старые копии…</translation>
+    </message>
+    <message>
+        <source>Permanently delete the selected backup?</source>
+        <translation>Навсегда удалить выбранную копию?</translation>
+    </message>
+    <message>
+        <source>Keep only the newest backup? Backups to delete: %1.</source>
+        <translation>Оставить только последнюю копию? Будет удалено копий: %1.</translation>
+    </message>
+    <message>
+        <source>Set the limit to %1? Older backups to delete: %2.</source>
+        <translation>Установить лимит %1? Будет удалено старых копий: %2.</translation>
+    </message>
+    <message>
+        <source>This cannot be undone. Client settings will not change.</source>
+        <translation>Это действие нельзя отменить. Настройки клиента не изменятся.</translation>
+    </message>
+    <message>
+        <source>No backups yet.</source>
+        <translation>Резервных копий пока нет.</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Удалить</translation>
+    </message>
+    <message>
+        <source>Backup history</source>
+        <translation>История копий</translation>
+    </message>
+    <message>
+        <source>%1: selected gateway setting restored. Restart the client.</source>
+        <translation>%1: настройки шлюза восстановлены из выбранной версии. Перезапустите клиент.</translation>
+    </message>
+    <message>
+        <source>%1: settings changed, but the oldest backup could not be deleted. Restart the client.</source>
+        <translation>%1: настройки изменены, но удалить самую старую копию не удалось. Перезапустите клиент.</translation>
+    </message>
+    <message>
+        <source>Each change backs up the file locally. Restore only changes the gateway.</source>
+        <translation>Перед каждым изменением файл сохраняется локально. Восстанавливаются только настройки шлюза.</translation>
+    </message>
+    <message>
+        <source>Before restore</source>
+        <translation>До восстановления</translation>
+    </message>
+    <message>
+        <source>Before connecting</source>
+        <translation>До подключения</translation>
+    </message>
+    <message>
+        <source>Before disconnecting</source>
+        <translation>До отключения</translation>
+    </message>
+    <message>
+        <source>The gateway already matches this version. Nothing to restore.</source>
+        <translation>Шлюз уже соответствует этой версии. Восстанавливать нечего.</translation>
+    </message>
+    <message>
+        <source>Cannot safely restore this version. Check the backup and the current gateway settings.</source>
+        <translation>Безопасное восстановление этой версии невозможно. Проверьте копию и текущие настройки шлюза.</translation>
+    </message>
+    <message>
+        <source>Remove the unchanged file created by Tool Center.</source>
+        <translation>Будет удалён файл, созданный Центром инструментов и с тех пор не менявшийся.</translation>
+    </message>
+    <message>
+        <source>Recreate the file with only the gateway.</source>
+        <translation>Файл будет создан заново только с настройками шлюза.</translation>
+    </message>
+    <message>
+        <source>Add the gateway. Keep all other settings.</source>
+        <translation>Шлюз будет добавлен. Остальные настройки сохранятся.</translation>
+    </message>
+    <message>
+        <source>Remove the gateway. Keep all other settings.</source>
+        <translation>Шлюз будет удалён. Остальные настройки сохранятся.</translation>
+    </message>
+    <message>
+        <source>Gateway changes</source>
+        <translation>Изменения шлюза</translation>
+    </message>
+    <message>
+        <source>Restore</source>
+        <translation>Восстановить</translation>
+    </message>
+    <message>
+        <source>%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.</source>
+        <translation>%1: резервная копия или шлюз изменились. Восстановление отменено. Обновите список и проверьте настройки.</translation>
+    </message>
+    <message>
+        <source>%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.</source>
+        <translation>%1: не удалось создать резервную копию. Проверьте папку client-backups в каталоге данных Harness. Настройки клиента не изменены.</translation>
+    </message>
+    <message>
+        <source>Add MCP server</source>
+        <translation>Добавить сервер MCP</translation>
+    </message>
+    <message>
+        <source>Add process plugin</source>
+        <translation>Добавить процессный плагин</translation>
+    </message>
+    <message>
+        <source>Connect external clients</source>
+        <translation>Подключить внешние клиенты</translation>
+    </message>
+    <message>
+        <source>Tool Center</source>
+        <translation>Центр инструментов</translation>
+    </message>
+    <message>
+        <source>Only grant access to programs you trust. Start a new Harness run or reconnect external clients to pick up changes.</source>
+        <translation>Предоставляйте доступ только доверенным программам. Чтобы применить изменения, запустите новую задачу Harness или переподключите внешние клиенты.</translation>
+    </message>
+    <message>
+        <source>Add MCP server…</source>
+        <translation>Добавить сервер MCP…</translation>
+    </message>
+    <message>
+        <source>Add process plugin…</source>
+        <translation>Добавить процессный плагин…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>Обновить</translation>
+    </message>
+    <message>
+        <source>No tool sources yet. Add a server or plugin, then choose who can use it.</source>
+        <translation>Источников инструментов пока нет. Добавьте сервер или плагин и выберите, кто сможет им пользоваться.</translation>
+    </message>
+    <message>
+        <source>MCP server</source>
+        <translation>Сервер MCP</translation>
+    </message>
+    <message>
+        <source>Process plugin</source>
+        <translation>Процессный плагин</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>Включён</translation>
+    </message>
+    <message>
+        <source>NeverD Harness</source>
+        <translation>NeverD Harness</translation>
+    </message>
+    <message>
+        <source>External clients</source>
+        <translation>Внешние клиенты</translation>
+    </message>
+    <message>
+        <source>Remove…</source>
+        <translation>Удалить…</translation>
+    </message>
+    <message>
+        <source>Remove %1 from the list? Its files will be kept.</source>
+        <translation>Удалить %1 из списка? Файлы сохранятся.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Удалить</translation>
+    </message>
+    <message>
+        <source>Adding a source does not grant access. Choose who can use it in the list.</source>
+        <translation>Добавление источника не даёт права доступа. Выберите в списке, кто сможет им пользоваться.</translation>
+    </message>
+    <message>
+        <source>Source ID</source>
+        <translation>ID источника</translation>
+    </message>
+    <message>
+        <source>e.g. local_docs</source>
+        <translation>Например, local_docs</translation>
+    </message>
+    <message>
+        <source>Leave empty to use the plugin ID</source>
+        <translation>Оставьте поле пустым, чтобы использовать ID плагина</translation>
+    </message>
+    <message>
+        <source>Server executable</source>
+        <translation>Исполняемый файл сервера</translation>
+    </message>
+    <message>
+        <source>Plugin manifest (plugin.json)</source>
+        <translation>Манифест плагина (plugin.json)</translation>
+    </message>
+    <message>
+        <source>Absolute local path</source>
+        <translation>Абсолютный локальный путь</translation>
+    </message>
+    <message>
+        <source>Browse…</source>
+        <translation>Обзор…</translation>
+    </message>
+    <message>
+        <source>Tool catalog (tools.json)</source>
+        <translation>Каталог инструментов (tools.json)</translation>
+    </message>
+    <message>
+        <source>Arguments are saved locally. Enter one per field, without shell quotes or secrets.</source>
+        <translation>Аргументы сохраняются локально. Вводите по одному аргументу в каждое поле, без кавычек командной оболочки и конфиденциальных данных.</translation>
+    </message>
+    <message>
+        <source>Argument %1</source>
+        <translation>Аргумент %1</translation>
+    </message>
+    <message>
+        <source>Remove argument %1</source>
+        <translation>Удалить аргумент %1</translation>
+    </message>
+    <message>
+        <source>Add argument</source>
+        <translation>Добавить аргумент</translation>
+    </message>
+    <message>
+        <source>Registered</source>
+        <translation>Зарегистрирован</translation>
+    </message>
+    <message>
+        <source>Not registered</source>
+        <translation>Не зарегистрирован</translation>
+    </message>
+    <message>
+        <source>Registered · not managed</source>
+        <translation>Зарегистрирован · вне управления</translation>
+    </message>
+    <message>
+        <source>Customized entry · protected</source>
+        <translation>Запись изменена · защищена</translation>
+    </message>
+    <message>
+        <source>Disabled entry · protected</source>
+        <translation>Запись отключена · защищена</translation>
+    </message>
+    <message>
+        <source>Name conflict: neverd</source>
+        <translation>Конфликт имён: neverd</translation>
+    </message>
+    <message>
+        <source>Cannot verify configuration</source>
+        <translation>Не удалось проверить настройки</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>Подключить</translation>
+    </message>
+    <message>
+        <source>Disconnect</source>
+        <translation>Отключить</translation>
+    </message>
+    <message>
+        <source>Disconnect %1</source>
+        <translation>Отключить %1</translation>
+    </message>
+    <message>
+        <source>%1: gateway removed. Restart the client to apply the change.</source>
+        <translation>%1: шлюз удалён. Перезапустите клиент, чтобы применить изменение.</translation>
+    </message>
+    <message>
+        <source>The %1 settings changed. Nothing was removed.</source>
+        <translation>Настройки %1 изменились. Ничего не удалено.</translation>
+    </message>
+    <message>
+        <source>%1: gateway registered. Restart the client to load it.</source>
+        <translation>%1: шлюз зарегистрирован. Перезапустите клиент, чтобы загрузить его.</translation>
+    </message>
+    <message>
+        <source>%1: already registered. No settings changed.</source>
+        <translation>%1: шлюз уже зарегистрирован. Настройки не изменены.</translation>
+    </message>
+    <message>
+        <source>%1 already has a different “neverd” server. Nothing was replaced.</source>
+        <translation>В %1 уже есть другой сервер «neverd». Ничего не заменено.</translation>
+    </message>
+    <message>
+        <source>Cannot safely edit the %1 configuration. Check the file or copy the configuration below.</source>
+        <translation>Невозможно безопасно изменить настройки %1. Проверьте файл или скопируйте конфигурацию ниже.</translation>
+    </message>
+    <message>
+        <source>Could not save the %1 configuration. Check file permissions and try again.</source>
+        <translation>Не удалось сохранить настройки %1. Проверьте права на файл и повторите попытку.</translation>
+    </message>
+    <message>
+        <source>MCP configuration</source>
+        <translation>Конфигурация MCP</translation>
+    </message>
+    <message>
+        <source>Connect external clients…</source>
+        <translation>Подключить внешние клиенты…</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>Назад</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Закрыть</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>Добавить</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>Скопировано</translation>
+    </message>
+    <message>
+        <source>Copy configuration</source>
+        <translation>Копировать конфигурацию</translation>
+    </message>
+    <message>
+        <source>Tools listed: %1</source>
+        <translation>Инструментов в списке: %1</translation>
+    </message>
+    <message>
+        <source>Client not found on PATH. Showing gateway tools only.</source>
+        <translation>Клиент не найден в PATH. Показаны только инструменты шлюза.</translation>
+    </message>
+    <message>
+        <source>Client verification failed. Showing gateway tools only.</source>
+        <translation>Не удалось проверить клиент. Показаны только инструменты шлюза.</translation>
+    </message>
+    <message>
+        <source>Connect %1</source>
+        <translation>Подключить %1</translation>
+    </message>
+    <message>
+        <source>Connection test timed out.</source>
+        <translation>Истекло время проверки подключения.</translation>
+    </message>
+    <message>
+        <source>Discovery only. No tool was called. Project settings and client approvals still apply.</source>
+        <translation>Вызовов инструментов не было. Настройки проекта и правила подтверждения клиента по-прежнему действуют.</translation>
+    </message>
+    <message>
+        <source>Gateway discovery failed. Check the enabled sources and their permissions.</source>
+        <translation>Не удалось получить список шлюза. Проверьте включённые источники и права доступа.</translation>
+    </message>
+    <message>
+        <source>Gateway only. Refresh “neverd” in %1, keep it connected and test again.</source>
+        <translation>Проверен только шлюз. Обновите «neverd» в %1 и повторите проверку, не разрывая соединение.</translation>
+    </message>
+    <message>
+        <source>Gateway only. Tool Center does not manage this registration.</source>
+        <translation>Проверен только шлюз. Центр инструментов не управляет этой регистрацией.</translation>
+    </message>
+    <message>
+        <source>An active connection using this registration requested this list. The client may filter it.</source>
+        <translation>По активному соединению с этой регистрацией запрошен список. Клиент может отфильтровать часть инструментов.</translation>
+    </message>
+    <message>
+        <source>Opens a temporary VS Code window without your profile or extensions.</source>
+        <translation>Открывает временное окно VS Code без вашего профиля и расширений.</translation>
+    </message>
+    <message>
+        <source>No tools listed. Check external access in Tool Center.</source>
+        <translation>Инструментов нет. Проверьте внешний доступ в центре инструментов.</translation>
+    </message>
+    <message>
+        <source>Settings or tools changed. Refresh and test again.</source>
+        <translation>Настройки или инструменты изменились. Обновите список и повторите проверку.</translation>
+    </message>
+    <message>
+        <source>Status reflects user settings. Testing starts enabled sources with external access but never calls a tool.</source>
+        <translation>Статус отражает настройки пользователя. Проверка запускает включённые источники с внешним доступом, но не вызывает инструменты.</translation>
+    </message>
+    <message>
+        <source>Test again</source>
+        <translation>Проверить снова</translation>
+    </message>
+    <message>
+        <source>Test connection</source>
+        <translation>Проверить связь</translation>
+    </message>
+    <message>
+        <source>Testing connection…</source>
+        <translation>Проверка подключения…</translation>
+    </message>
+    <message>
+        <source>The client’s MCP module confirmed these tools in an isolated profile.</source>
+        <translation>Модуль MCP клиента подтвердил эти инструменты в изолированном профиле.</translation>
+    </message>
+    <message>
+        <source>Gateway only. OMP needs Bun and the @oh-my-pi/pi-coding-agent package.</source>
+        <translation>Показаны только инструменты шлюза. Для OMP нужны Bun и пакет @oh-my-pi/pi-coding-agent.</translation>
+    </message>
+    <message>
+        <source>Gemini CLI connected. Names are from the gateway. To list tools in the client, install @google/gemini-cli-core alongside Gemini CLI.</source>
+        <translation>Gemini CLI подключён. Имена получены от шлюза. Для получения списка от клиента установите @google/gemini-cli-core рядом с Gemini CLI.</translation>
+    </message>
+    <message>
+        <source>The client confirmed these tools in an isolated profile.</source>
+        <translation>Клиент подтвердил эти инструменты в изолированном профиле.</translation>
+    </message>
+    <message>
+        <source>The client connected. Tool names are from the gateway.</source>
+        <translation>Клиент подключён. Список инструментов получен от шлюза.</translation>
+    </message>
+</context>
+<context>
     <name>WorkspaceSettings</name>
     <message>
         <source>Allow automatically</source>
@@ -3074,6 +3949,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Memory</source>
         <translation>Память</translation>
+    </message>
+    <message>
+        <source>Tool Center…</source>
+        <translation>Центр инструментов…</translation>
     </message>
     <message>
         <source>Model and analysis settings…</source>

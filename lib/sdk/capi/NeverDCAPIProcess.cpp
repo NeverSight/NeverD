@@ -11,8 +11,13 @@
 #ifdef NEVERD_ENABLE_CPU_EMULATION
 #include "neverd/emulation/ProcessReport.h"
 #endif
+#include "neverd/loader/ELF/ELFLoader.h"
+
+#include "llvm/Support/JSON.h"
 
 #include <exception>
+#include <filesystem>
+#include <string>
 
 using namespace neverd;
 using namespace neverd::sdk;
@@ -74,6 +79,62 @@ extern "C" const char *neverd_emulate_process_json(neverd_session_t Sess,
 #endif
   } catch (const std::exception &Error) {
     S->setError(std::string(field::RunFailed) + Error.what());
+  } catch (...) {
+    S->setError(field::UnexpectedException);
+  }
+  return nullptr;
+}
+
+extern "C" const char *neverd_elf_dependencies_json(neverd_session_t Sess,
+                                                    const char *Path) {
+  namespace field = emulation::process_report;
+  auto *S = toSession(Sess);
+  if (!S)
+    return nullptr;
+  S->clearError();
+  try {
+    if (!Path || !*Path) {
+      S->setError(field::PathRequired);
+      return nullptr;
+    }
+    ELFLoader Loader;
+    auto Image = Loader.load(std::filesystem::path(
+        std::u8string(reinterpret_cast<const char8_t *>(Path))));
+    if (!Image) {
+      S->setError(std::string(field::DependencyFailed) +
+                  llvm::toString(Image.takeError()));
+      return nullptr;
+    }
+    // The names are what the guest's interpreter will open, byte for byte;
+    // one JSON cannot carry is refused rather than altered.
+    const std::string Interpreter =
+        Image->ELFMetadata ? Image->ELFMetadata->Interpreter : std::string();
+    llvm::json::Array Needed;
+    for (const auto &Name : Image->DynInfo.NeededLibs) {
+      if (!llvm::json::isUTF8(Name)) {
+        S->setError(field::DependencyNames);
+        return nullptr;
+      }
+      Needed.push_back(Name);
+    }
+    if (!llvm::json::isUTF8(Interpreter)) {
+      S->setError(field::DependencyNames);
+      return nullptr;
+    }
+    llvm::json::Object Report;
+    Report[field::Architecture] = getArchName(Image->Arch);
+    Report[field::Interpreter] = Interpreter.empty()
+                                     ? llvm::json::Value(nullptr)
+                                     : llvm::json::Value(Interpreter);
+    Report[field::Needed] = std::move(Needed);
+    std::string Text;
+    llvm::raw_string_ostream(Text) << llvm::json::Value(std::move(Report));
+    char *Out = dupStr(Text);
+    if (!Out)
+      S->setError(field::AllocationFailed);
+    return Out;
+  } catch (const std::exception &Error) {
+    S->setError(std::string(field::DependencyFailed) + Error.what());
   } catch (...) {
     S->setError(field::UnexpectedException);
   }

@@ -94,4 +94,6 @@ La lettura del catalogo non avvia alcun provider, un’abilitazione fallita salv
 
 ## Limiti attuali
 
-Questa serie realizza l’hosting di plugin di processo esterni e la libreria Tools indipendente dai modelli. La negoziazione dei pacchetti nativi, la registrazione dei passaggi LowIR, MedIR e HighIR, i provider di progetto persistenti e gli adattatori per agenti restano lavoro separato. La GUI gestisce i manifest di processo ([plugin di processo GUI](gui-plugins.md)) e non scopre ancora i cataloghi Tools.
+Questa serie realizza l’hosting di plugin di processo esterni e la libreria Tools indipendente dai modelli. La negoziazione dei pacchetti nativi, la registrazione dei passaggi LowIR, MedIR e HighIR e i provider di progetto persistenti restano lavoro separato. Il workbench gestisce i manifest di processo ([plugin di processo GUI](gui-plugins.md)) e non scopre ancora i cataloghi Tools.
+
+NeverD Harness e `neverd-harness gateway --stdio` usano la stessa libreria Tools. Nel [Centro strumenti](harness-tools.md) di `neverd-harness-qt`, aggiungi un plugin di processo o un server MCP su stdio e concedi l’accesso separatamente a Harness e ai client esterni. Nessuno dei due consumatori esamina automaticamente i progetti o importa plugin dal pannello delle attività del workbench.

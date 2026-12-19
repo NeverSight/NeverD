@@ -37,7 +37,10 @@ and execute at supervisor privilege. `checked-user-x64-v1` and
 `checked-user-aarch64-v1` execute the corresponding bounded instruction inventory
 at CPL3 and EL0, respectively, with architectural MMU isolation and explicit
 service-request exits. They support Unicorn and matching-host KVM/WHP/HVF; `auto`
-follows the existing host selection.
+prefers the matching host's hypervisor and, on a host that cannot provide it,
+runs the same request on Unicorn, which admits these profiles with the same
+privilege and address width. `driver-strict` runs flat on Unicorn, so it never
+falls back.
 `direct-user-x64-v1` runs the x64 user inventory on Unicorn or the matching-host KVM/WHP transport
 between architectural events instead of single-stepping it, for workloads whose
 startup needs billions of instructions. It admits nothing and observes neither
@@ -100,6 +103,10 @@ KVM, WHP and checked Unicorn also admit 16/64-bit `LEAVE`. It reads the saved fr
 KVM, WHP and checked Unicorn admit 16/64-bit `ENTER`, with unsigned 16-bit allocation and nesting modulo 32. Full RSP/RBP and effective prefix order determine the accesses. On a guest fault, completed stack stores remain visible while RSP, RBP and PC retain their entry values. The final stack check validates write permission over the operand width without storing data. LOCK, REP, APX prefixes and device frames remain unsupported.
 
 Checked x64 admits the two-byte near return `F3 C3`. Compilers emit the repeat prefix before a return that is a branch target, and the processor ignores it, so the instruction is the admitted `C3` transfer with the same stack read. Every other prefixed return, including `F2 C3`, a second prefix, an operand-size override and `F3 C2 iw`, remains outside the contract. `X64ReturnPrefixTests.cpp` checks KVM, WHP and checked Unicorn.
+
+`X64UserProcessor.def` describes the processor `checked-user-x64-v1` presents to its guest. The shared ISA layer completes its instructions, so KVM, WHP and checked Unicorn report one processor instead of the host's or Unicorn's model. `CPUID` names the vendor whose branch decoding the instance measured, `GenuineIntel` or `AuthenticAMD` (see `X64BranchModel` below), since a C library reads the feature leaf only of a vendor it knows. It reports no family, model or stepping, highest basic leaf 1 and highest extended leaf `0x80000001`. The x86-64 baseline is reported whole, since every AMD64 processor reports it and a C library checks it before it runs: FPU, TSC, CX8, CMOV, MMX, FXSR, SSE, SSE2, SYSCALL and LM. Its x87 and MMX instructions remain outside the inventory and stop; FXSAVE and FXRSTOR are admitted as described below. Beyond the baseline, a feature bit is set only when the inventory admits the instructions it states, as for CX16 and 64-bit LAHF/SAHF. SSE3 and later families, POPCNT, LZCNT, XSAVE and AVX are absent, so a library that dispatches on CPUID selects its baseline paths. The low 32 bits of EAX select the leaf; every other leaf and subleaf reads as zero. `RDTSC` reads the instruction steps the guest retired before it, the count the instruction budget charges: an instruction, a REP element and a service instruction are one step each. The counter is reproducible on every backend and is not a host time. `RDSSPD/RDSSPQ` leave their destination unchanged, as a processor without enabled CET does. Any prefix other than the `F3` RDSSP requires is rejected before effects. The supervisor profile and `driver-strict` keep CPUID outside their inventory; driver sessions answer it from declared rows. `X64UserProcessorTests.cpp` checks every reported feature against the published inventory, complete register state, the counter and prefix rejection.
+
+Checked user guests also admit `FXSAVE` and `FXRSTOR` without REX.W, the 32-bit pointer layout a dynamic linker's lazy resolver uses when XSAVE is absent. The decoder reports eight bytes; the operand is the whole 512-byte area, which must be 16-byte aligned (#GP otherwise, before any page lookup) and accessible throughout. FXSAVE stores bytes 0–415 and leaves the rest untouched, as hardware does. Hosts save the x87 opcode and pointers by different rules, so FXRSTOR accepts only zero ones, which every transport saves alike; it also refuses an MXCSR the contract does not admit and a control word the state model cannot represent, and raises #GP for reserved MXCSR bits. FXSAVE64, FXRSTOR64 and the supervisor contracts stay excluded. `X64UserStateTests.cpp` compares both instructions on KVM, WHP and checked Unicorn against an independent encoding of the area.
 
 `X64PackedIntegerInstructions.def` admits 45 legacy SSE2 packed integer operations: wrapping and saturating addition/subtraction, comparisons, multiplication, averages, extrema, byte differences, packing and unpacking. XMM and aligned 128-bit RAM sources share the existing checked path on KVM, WHP and Unicorn. FLAGS and MXCSR remain unchanged; faults or observer cancellation preserve state. MMX, VEX/EVEX and device operands remain excluded.
 
@@ -234,7 +241,8 @@ The schema version is 1. The report separates:
 - `build`: adapter build and compiled host ABI compatibility, without creating
   a CPU or calling a hypervisor API.
 - `host`: null unless `--probe-host` is requested. A probe initializes a
-  temporary CPU over private RAM and reports live availability.
+  temporary CPU over private RAM and reports live availability and the
+  `backend` it initialized.
 
 `native_execution` means the contract permits a native adapter. It does not
 mean this build includes it or this machine can initialize it. Instruction
@@ -243,7 +251,10 @@ authoritative. Host probing checks initialization only, including any adapter
 startup probe, and does not certify a workload or replace independent native ARM64 validation.
 Availability can change after the query. Reasons distinguish disabled builds,
 host platform/ISA mismatches, device access, host API errors, missing capability
-and other initialization failures. No unavailable backend silently falls back.
+and other initialization failures. A backend named explicitly never falls
+back. With `auto`, a host that cannot provide its hypervisor reports `host`
+available with `backend` `unicorn` when Unicorn admits the same request, and
+the reason names the hypervisor and why it was unavailable.
 
 `thread_pointer` covers x64 FS/GS base state and admitted scalar memory operands,
 and ARM64 `TPIDR_EL0` state with its exact `MRS`/`MSR` encodings. Each native

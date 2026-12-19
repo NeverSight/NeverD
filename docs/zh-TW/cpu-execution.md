@@ -22,7 +22,7 @@ CPU 執行獨立於客體 OS、映像載入器與呼叫慣例。啟用 `NEVERD_E
 | `page_size` | 4096 | 客體對映粒度；拒絕其他值 |
 | `required_features` | `[]` | [`ExecutionConfiguration.def`](../../include/neverd/emulation/ExecutionConfiguration.def) 中的必要功能名稱 |
 
-`driver-strict` 接受 x64；`software-cpu-v1` 接受 x64 與 ARM64。`checked-x64-v1`、`checked-aarch64-v1` 要求相符架構並以 supervisor 權限執行。`checked-user-x64-v1`、`checked-user-aarch64-v1` 分別在 CPL3、EL0 執行與契約相符的有限指令集合，並具備 MMU 隔離與明確的服務要求退出。支援 Unicorn 與符合主機條件的 KVM/WHP；`auto` 沿用主機選擇。`direct-user-x64-v1` 在 Unicorn 或符合主機條件的 KVM/WHP 傳輸上於架構事件之間執行 x64 user 指令集，而非逐指令單步，面向啟動需要數十億條指令的工作負載。它不準入任何指令，也不觀察指令或記憶體存取；僅由來賓分頁表提供 CPL3 隔離。其服務邊界與 `checked-user-x64-v1` 一致：系統呼叫擴充保持停用，因此服務指令在來賓請求服務的位址上表現為未定義操作碼事件，並作為相同的擱置服務回報。該執行採用時間預算，而非指令預算或配額。 Unicorn 與符合主機條件的 KVM/WHP 實作此契約；HVF 仍不支援。Unicorn 將服務指令掛鉤轉換為相同的原始 PC 邊界，並在中斷時儲存停止位置的 CPU 狀態。執行監視仍然生效：其分頁被標記為不可執行，因此首次取指進入受監視範圍會在與受檢指令監視相同的邊界處觸發分頁錯誤。基於觀察的脫殼在明確的監視邊界之間復原入口。flat 設定不保證架構層級的 user/supervisor MMU 隔離。checked ARM64 與 x64 設定支援下文列出的有限 FP/SIMD 指令族。supervisor x64 另支援受限 MMIO 交易與預備讀取的字串傳輸；user 設定拒絕裝置對映。連接埠 I/O 仍不支援。只有 user 設定會宣告 `service_traps`。
+`driver-strict` 接受 x64；`software-cpu-v1` 接受 x64 與 ARM64。`checked-x64-v1`、`checked-aarch64-v1` 要求相符架構並以 supervisor 權限執行。`checked-user-x64-v1`、`checked-user-aarch64-v1` 分別在 CPL3、EL0 執行與契約相符的有限指令集合，並具備 MMU 隔離與明確的服務要求退出。支援 Unicorn 與符合主機條件的 KVM/WHP；`auto` 優先使用符合主機的硬體虛擬化；主機無法提供時，同一請求改由 Unicorn 執行，Unicorn 以相同的特權等級與位址寬度承接這些設定。`driver-strict` 在 Unicorn 上以平坦模式執行，因此不會回退。`direct-user-x64-v1` 在 Unicorn 或符合主機條件的 KVM/WHP 傳輸上於架構事件之間執行 x64 user 指令集，而非逐指令單步，面向啟動需要數十億條指令的工作負載。它不準入任何指令，也不觀察指令或記憶體存取；僅由來賓分頁表提供 CPL3 隔離。其服務邊界與 `checked-user-x64-v1` 一致：系統呼叫擴充保持停用，因此服務指令在來賓請求服務的位址上表現為未定義操作碼事件，並作為相同的擱置服務回報。該執行採用時間預算，而非指令預算或配額。 Unicorn 與符合主機條件的 KVM/WHP 實作此契約；HVF 仍不支援。Unicorn 將服務指令掛鉤轉換為相同的原始 PC 邊界，並在中斷時儲存停止位置的 CPU 狀態。執行監視仍然生效：其分頁被標記為不可執行，因此首次取指進入受監視範圍會在與受檢指令監視相同的邊界處觸發分頁錯誤。基於觀察的脫殼在明確的監視邊界之間復原入口。flat 設定不保證架構層級的 user/supervisor MMU 隔離。checked ARM64 與 x64 設定支援下文列出的有限 FP/SIMD 指令族。supervisor x64 另支援受限 MMIO 交易與預備讀取的字串傳輸；user 設定拒絕裝置對映。連接埠 I/O 仍不支援。只有 user 設定會宣告 `service_traps`。
 
 `ExecutionSession::watchMemoryWrites` 在指令效果提交後請求 RAM 記錄失效通知。受檢 CPU 按物理位元組範圍比對；x64 直接執行也可能回報同一物理頁中的其他寫入。通知不證明位元組已變更，也不對下一條指令計費。來賓錯誤和擱置服務仍優先處理。監視跟隨目前映射和別名；不支援的 CPU 會拒絕非空集合。`instructionSize` 使用執行層解碼器檢查已停止的指令，不發布來賓錯誤。
 
@@ -60,7 +60,7 @@ neverd cpu-capabilities \
   --probe-host
 ```
 
-schema 版本為 1。報告分別列出補齊設定前的 `requested_configuration`、正規化後的 `configuration`、靜態語意能力 `capabilities`、adapter 建置與 ABI 相容性 `build`，以及僅在指定 `--probe-host` 時提供的 `host`（未指定為 null）。主機探測會在私有 RAM 上初始化暫存 CPU，只證明該初始化流程成功，不能證明任意工作負載相容性。可用性可能改變；不可用後端不會被靜默替換。合法報告即使後端不可用，CLI 仍回傳 0；組態或查詢無效則回傳 1。
+schema 版本為 1。報告分別列出補齊設定前的 `requested_configuration`、正規化後的 `configuration`、靜態語意能力 `capabilities`、adapter 建置與 ABI 相容性 `build`，以及僅在指定 `--probe-host` 時提供的 `host`（未指定為 null）。主機探測會在私有 RAM 上初始化暫存 CPU，只證明該初始化流程成功，不能證明任意工作負載相容性。可用性可能改變。明確指定的後端不會被替換；使用 `auto` 時，主機無法提供硬體虛擬化且 Unicorn 能承接同一請求時，`host` 回報可用、`backend` 為 `unicorn`，原因寫明哪個虛擬化後端不可用及原因。合法報告即使後端不可用，CLI 仍回傳 0；組態或查詢無效則回傳 1。
 
 ## SDK 與 C++ 邊界
 
@@ -115,6 +115,10 @@ KVM、WHP 與 checked Unicorn 也支援 16/64 位元 `LEAVE`。它始終透過�
 KVM、WHP 與 checked Unicorn 支援 16/64 位元 `ENTER`，配置量按無號 16 位元解讀，巢狀層級取模 32。存取使用完整 RSP/RBP，並遵循有效前綴順序。客體故障會保留已完成的堆疊寫入，RSP、RBP 與 PC 則維持入口值。最終堆疊檢查涵蓋整個運算元寬度的寫入權限，但不寫入資料。LOCK、REP、APX 前綴及裝置堆疊框架仍不支援。
 
 受檢 x64 放行雙位元組近返回 `F3 C3`。編譯器會在作為分支目標的返回指令前加上重複前綴，而處理器忽略它，因此該指令就是已放行的 `C3` 轉移，堆疊讀取也相同。其它帶前綴的返回，包括 `F2 C3`、第二個前綴、運算元大小覆寫以及 `F3 C2 iw`，仍在契約之外。`X64ReturnPrefixTests.cpp` 檢查 KVM、WHP 和受檢 Unicorn。
+
+`X64UserProcessor.def` 描述 `checked-user-x64-v1` 向客體呈現的處理器。其指令由共用 ISA 層完成，因此 KVM、WHP 和 checked Unicorn 回報同一個處理器，而非主機或 Unicorn 自帶的模型。`CPUID` 回報該實例實測分支解碼所屬的廠商，即 `GenuineIntel` 或 `AuthenticAMD`（見下文 `X64BranchModel`），因為 C 函式庫只讀取它認得的廠商的特性葉。它不含系列、型號與步進，最高基本葉為 1，最高延伸葉為 `0x80000001`。x86-64 基線整體回報，因為每顆 AMD64 處理器都回報它，C 函式庫執行前也會檢查：FPU、TSC、CX8、CMOV、MMX、FXSR、SSE、SSE2、SYSCALL 與 LM。其中的 x87 與 MMX 指令仍不在指令清單內，執行時會停止；FXSAVE 與 FXRSTOR 依下文所述接納。基線之外，只有當指令清單接納某個特性所代表的指令時才設定該特性位元，例如 CX16 與 64 位元 LAHF/SAHF。SSE3 及之後的指令族、POPCNT、LZCNT、XSAVE 和 AVX 都不回報，因此依 CPUID 分派的函式庫會選擇基線路徑。EAX 的低 32 位元選擇葉；其餘葉與子葉皆讀為零。`RDTSC` 讀取客體在它之前退休的指令步數，即指令預算計費的計數：一條指令、一個 REP 元素、一條服務指令各算一步。此計數在每個後端上皆可重現，並非主機時間。`RDSSPD/RDSSPQ` 保持目的地不變，與未啟用 CET 的處理器一致。除 RDSSP 必需的 `F3` 之外，任何前綴都會在產生效果前被拒絕。監督態設定檔與 `driver-strict` 的指令清單不含 CPUID；驅動程式工作階段依宣告的列回應它。`X64UserProcessorTests.cpp` 對照已發布的指令清單檢查每個回報的特性，並檢查完整暫存器狀態、計數器與前綴拒絕。
+
+受檢使用者客體還接納不帶 REX.W 的 `FXSAVE` 與 `FXRSTOR`，即沒有 XSAVE 時動態連結器的惰性解析器所用的 32 位元指標佈局。解碼器回報的是 8 位元組，而運算元是完整的 512 位元組區域，必須 16 位元組對齊（否則在任何頁查找前觸發 #GP），且整個區域都可存取。FXSAVE 與硬體一樣寫入 0–415 位元組，其餘保持不變。不同主機儲存 x87 操作碼與指標的規則不同，因此 FXRSTOR 只接受這些欄位為零的映像，使每個傳輸儲存的結果一致；它也拒絕契約不接納的 MXCSR 與狀態模型無法表示的控制字，並對 MXCSR 保留位元觸發 #GP。FXSAVE64、FXRSTOR64 與監督態契約仍被排除。`X64UserStateTests.cpp` 在 KVM、WHP 與 checked Unicorn 上對照該區域的獨立編碼檢查這兩條指令。
 
 `X64PackedIntegerInstructions.def` 允許 45 條 legacy SSE2 packed integer 指令，涵蓋回繞／飽和加減、比較、乘法、平均值、極值、位元組差、打包及解包。XMM 和對齊的 128 位元 RAM 來源運算元在 KVM、WHP、Unicorn 上共用現有 checked 路徑。FLAGS 與 MXCSR 保持不變；故障或觀察器取消保留狀態。MMX、VEX/EVEX 和裝置運算元仍不支援。
 

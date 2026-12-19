@@ -23,6 +23,8 @@ struct ContextUsage {
   qint64 RetainedTurns = 0, RetainedExchanges = 0, PreservedRequests = 0,
          SummaryRequests = 0;
   int Compactions = 0;
+  // Last completed chat turn before the most recent committed checkpoint.
+  QString BeforeTurnId, SummaryThroughId;
   bool Measured = false, Estimated = true, Compacting = false;
   // A provider can report a real zero or omit cache accounting entirely.
   bool CacheReported = false;
@@ -34,14 +36,19 @@ struct ContextUsage {
   } BeforeCache, AfterCache;
   bool AwaitingCacheSample = false;
   qint64 EstimatedInput = 0;
+  // An isolated text retry has no receipt for the assembled reply. Only
+  // the original full input is known; its public suffix remains estimated.
+  qint64 PrefixInput = 0;
 
   static qint64 estimate(const QJsonObject &request);
-  void prepare(const QJsonObject &request);
+  // Return the local estimate as well as updating the calibrated Tokens.
+  qint64 prepare(const QJsonObject &request, bool respectLocalEstimate = false);
   void observe(ModelProtocol protocol, const QJsonObject &usage,
                const QJsonObject &continuation, qint64 estimateInput = 0);
   void beginCacheComparison();
   qint64 uncachedReplay(qint64 firstInput) const;
-  void reset(const QJsonObject &request);
+  void reset(const QJsonObject &request, qint64 prefixInput = 0,
+             qint64 prefixEstimate = 0);
   QJsonObject toJson(const ModelProfile &profile) const;
   bool restore(const QJsonObject &value);
 
@@ -63,6 +70,7 @@ struct ChatPhases {
     QJsonObject toJson() const;
   } Answer, Summary, Retry;
   qint64 FirstTextMs = -1, RetryWaitMs = 0;
+  QJsonObject PrefixExperiment;
   bool Prepared = false;
   QJsonObject toJson() const;
 };

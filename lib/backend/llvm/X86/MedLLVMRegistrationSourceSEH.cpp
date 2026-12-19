@@ -725,7 +725,7 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
     std::vector<llvm::Value *> Captures;
   };
   std::map<va_t, FilterPlan> Filters;
-  size_t FilterWork = 0;
+  x86_registration::SourceFilterWork FilterWork;
   for (size_t K = 0; K < Scopes.size(); ++K) {
     const RegistrationScopeRecord &Scope = Scopes[K];
     Region &R = Regions[K];
@@ -1107,9 +1107,9 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
     if (Filter.Constant)
       continue;
     const auto &Plan = *Filter.Outline;
-    size_t Cost =
-        Plan.Callback.Recipes.size() + Plan.Callback.PrivateSlots.size() +
-        2 * Plan.Initializers.size() + 3 * Plan.Callback.Arguments.size();
+    size_t Cost = Plan.Callback.Recipes.size() + Plan.PrivateSlots.size() +
+                  2 * Plan.Initializers.size() +
+                  3 * Plan.Callback.Arguments.size();
     for (const auto *Block : Filter.Request.Blocks)
       Cost += Block->size();
     if (Cost > Remaining)

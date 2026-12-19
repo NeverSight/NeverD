@@ -74,14 +74,19 @@ bool sameNode(const ValueNode &L, const ValueNode &R) {
   return Left[0] == Right[0] && Left[1] == Right[1];
 }
 
+size_t valueIndexSlots(size_t Expected) {
+  size_t Slots = fast::limits::kInitialValueIndexSlots;
+  while (Slots < Expected * 2)
+    Slots *= 2;
+  return Slots;
+}
+
 } // namespace
 
 ValueGraph::ValueGraph() { clear(); }
 
 void ValueGraph::clear(size_t Expected) {
-  size_t Slots = limits::kInitialValueIndexSlots;
-  while (Slots < Expected * 2)
-    Slots *= 2;
+  const size_t Slots = valueIndexSlots(Expected);
   // The workers see the largest functions first. Reclaim excess storage
   // once a function fits the initial index, keeping it across large walks.
   if (Slots == limits::kInitialValueIndexSlots) {
@@ -97,12 +102,16 @@ void ValueGraph::clear(size_t Expected) {
     Nodes.reserve(Expected + 1);
   Nodes.emplace_back();
   Watched.clear();
+  IndexEntries = false;
   Index.assign(Slots, NoValue);
 }
 
-void ValueGraph::grow() {
+void ValueGraph::rebuildIndex(size_t Slots) {
   // Rebuild from the dense node list, keeping node numbers unchanged.
-  Index.assign(Index.size() * 2, NoValue);
+  if (!Slots)
+    Slots = valueIndexSlots(Nodes.size());
+  Index.assign(Slots, NoValue);
+  IndexEntries = true;
   const size_t Mask = Index.size() - 1;
   for (size_t V = 1; V < Nodes.size(); ++V) {
     size_t Slot = hashOf(Nodes[V]) & Mask;
@@ -115,7 +124,7 @@ void ValueGraph::grow() {
 Value ValueGraph::intern(ValueNode Node) {
   // Nodes includes the sentinel, so its size counts the next insertion.
   if (Nodes.size() > Index.size() / 2)
-    grow();
+    rebuildIndex(Index.size() * 2);
   const size_t Mask = Index.size() - 1;
   size_t Slot = hashOf(Node) & Mask;
   for (Value Held; (Held = Index[Slot]) != NoValue; Slot = (Slot + 1) & Mask)
@@ -161,7 +170,22 @@ Value ValueGraph::stack(int64_t Offset, unsigned Size, uint32_t After) {
               static_cast<uint32_t>(Bits >> 32), After);
 }
 
+Value ValueGraph::entryOnFirstCellRead(uint32_t Cell, uint32_t Block,
+                                       unsigned Size) {
+  if (IndexEntries || Nodes.size() > Index.size() / 2)
+    return entry(Cell, Block, Size);
+  const auto V = static_cast<Value>(Nodes.size());
+  Nodes.push_back({ValueKind::Entry, NdOp::NOP, static_cast<uint8_t>(Size), 0,
+                   Cell, Block, 0});
+  return V;
+}
+
 Value ValueGraph::entry(uint32_t Cell, uint32_t Block, unsigned Size) {
+  // A landing pad can name a shared cell and a jump resolver can ask
+  // about a predecessor. Include all first reads before looking one up.
+  // When the next insertion grows the table, intern does this itself.
+  if (!IndexEntries && Nodes.size() <= Index.size() / 2)
+    rebuildIndex(Index.size());
   return make(ValueKind::Entry, NdOp::NOP, Size, 0, Cell, Block, 0);
 }
 

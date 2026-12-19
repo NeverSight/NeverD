@@ -446,7 +446,7 @@ TEST_F(LinuxMemory, BreakShrinkCannotReportRemovingAnAlreadyUnmappedTail) {
 TEST_F(LinuxMemory, UnsupportedMappingContractsHaveNoReturnOrMemoryEffects) {
   const auto Generation = Space->mappingGeneration();
   EXPECT_FALSE(call(ServiceKind::Mmap, UnitHint, PageSize, ProtRead | ProtWrite,
-                    PrivateAnonymous | MapFixed));
+                    PrivateAnonymous | MapGrowsDown));
   EXPECT_EQ(Report.Stop, ProcessStopReason::UnsupportedService);
   EXPECT_FALSE(Report.Diagnostic.empty());
   EXPECT_FALSE(
@@ -454,6 +454,56 @@ TEST_F(LinuxMemory, UnsupportedMappingContractsHaveNoReturnOrMemoryEffects) {
   EXPECT_FALSE(call(ServiceKind::Mprotect, UnitHint, PageSize, ProtExecute));
   EXPECT_EQ(Space->mappingGeneration(), Generation);
   EXPECT_EQ(RAM->allocatedBytes(), 0u);
+}
+
+TEST_F(LinuxMemory, FixedMappingsReplaceOnlyAfterEveryCheck) {
+  ASSERT_EQ(map(2 * PageSize), UnitHint);
+  llvm::cantFail(
+      Space->write(UnitHint, std::vector<uint8_t>(2 * PageSize, FirstByte)));
+  const auto Generation = Space->mappingGeneration();
+  auto Fixed = [&](uint64_t Address, uint64_t Size) {
+    return call(ServiceKind::Mmap, Address, Size, ProtRead | ProtWrite,
+                PrivateAnonymous | MapFixed, UINT64_MAX);
+  };
+  // __get_unmapped_area refuses a range past the user limit before an
+  // unaligned address, and that before one below mmap_min_addr.
+  EXPECT_EQ(Fixed(UserLimit + 1, PageSize), uint64_t(0) - NoMemory);
+  EXPECT_EQ(Fixed(UserLimit - PageSize, 2 * PageSize), uint64_t(0) - NoMemory);
+  EXPECT_EQ(Fixed(PageSize + 1, PageSize), uint64_t(0) - InvalidArgument);
+  EXPECT_EQ(Fixed(PageSize, PageSize),
+            uint64_t(0) - linux_model::PermissionDenied);
+  EXPECT_EQ(Space->mappingGeneration(), Generation);
+  // A fixed page replaces the second page with zeros and keeps the first.
+  EXPECT_EQ(Fixed(UnitHint + PageSize, PageSize), UnitHint + PageSize);
+  EXPECT_EQ(readBytes(UnitHint, PageSize),
+            std::vector<uint8_t>(PageSize, FirstByte));
+  EXPECT_EQ(readBytes(UnitHint + PageSize, PageSize),
+            std::vector<uint8_t>(PageSize, 0));
+  // Replacing the stack guard has no modeled owner.
+  EXPECT_FALSE(
+      Fixed(linux_model::StackTop - Options.StackSize - PageSize, PageSize));
+  EXPECT_EQ(Report.Stop, ProcessStopReason::UnsupportedService);
+}
+
+TEST_F(LinuxMemory, FixedReplacementBudgetCountsThePagesItReplaces) {
+  // Two pages here and five elsewhere leave one page of the eight.
+  ASSERT_EQ(map(2 * PageSize), UnitHint);
+  ASSERT_EQ(map(5 * PageSize, 2 * UnitHint), 2 * UnitHint);
+  llvm::cantFail(
+      Space->write(UnitHint, std::vector<uint8_t>(2 * PageSize, FirstByte)));
+  auto Fixed = [&](uint64_t Size) {
+    return call(ServiceKind::Mmap, UnitHint, Size, ProtRead | ProtWrite,
+                PrivateAnonymous | MapFixed, UINT64_MAX);
+  };
+  // mmap_region releases the replaced pages before checking the limit, and
+  // restores them when the check fails.
+  EXPECT_EQ(Fixed(4 * PageSize), uint64_t(0) - NoMemory);
+  EXPECT_EQ(readBytes(UnitHint, 2 * PageSize),
+            std::vector<uint8_t>(2 * PageSize, FirstByte));
+  EXPECT_EQ(Fixed(3 * PageSize), UnitHint);
+  EXPECT_EQ(readBytes(UnitHint, 3 * PageSize),
+            std::vector<uint8_t>(3 * PageSize, 0));
+  EXPECT_EQ(Space->mappedBytes(), UnitLimit);
 }
 
 TEST_F(LinuxMemory, EmptyAndOverflowingRangesFollowTheirOwnSystemCallRules) {

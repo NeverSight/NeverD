@@ -1440,13 +1440,18 @@ register restoration. Under the ordinary uninterrupted 48/57-bit linear-address
 contract, a descending probe cannot return normally after traversing the
 noncanonical address gap. The MSVC runtime's `__chkstk` instead walks down from
 the thread's committed stack limit in the TEB; a new top that borrows becomes
-zero, and its walk touches page zero, which Windows never maps. Either form,
-once authenticated, is a stack probe however the image names it, or when it is
-unnamed (`libc::stackProbeEffect`). The shared CALL-slot owner binds that fact
-to a subsequent `sub rsp` in the same original block of RAX or a whole-register
-copy of it, made before or after the call, which the probe preserves. It
-invalidates the fact on writes to those registers, other calls and exceptional
-entries, and composes only query-local stack ranges; ranges after one probed
+zero, and its walk touches page zero, which Windows never maps. A runtime
+built with MPX branch hints has the same helper with a `bnd` prefix on both
+branches and the return, which a processor without MPX, or with it off,
+ignores. Each form, once authenticated, is a stack probe however the image
+names it, or when it is unnamed (`libc::stackProbeEffect`). The shared
+CALL-slot owner binds that fact to a subsequent `sub rsp` in the same original
+block of RAX or a whole-register copy of it, made before or after the call,
+which the probe preserves. It invalidates the fact on writes to those
+registers, other calls and exceptional entries, and composes only query-local
+stack ranges. The x87 state hand-off a function that uses the x87 stack makes
+around each call (`X87ContextExport`, `X87ContextRefresh`) writes no general
+register and keeps the fact; ranges after one probed
 allocation seed the next. A block a scope guards keeps the fact: its
 exceptional edges leave at a call, so a path that leaves at the probe never
 reaches the subtraction. A helper name alone, a changed body, or a path
@@ -2892,7 +2897,10 @@ propagation, matching LLVM instead of silently skipping result transport.
 HighC liveness treats auxiliary results of both call and assignment statements
 as definitions. It omits unused result assignments while retaining the original
 instruction and every live Var/PHI result, so discarded fields need no warning
-suppression in strict C builds.
+suppression in strict C builds. Before removing an assignment, dead-store
+and forwarding passes check its entire value expression for effects. A
+discarded low byte, cast or PHI does not license removing an embedded
+call, observed load or address-space access.
 
 Both source routes and LLVM validate the complete contract before source-only
 filtering. A discarded result retains the memory instruction. Exact image-base
@@ -6522,7 +6530,19 @@ register beside an integer in the integer one. The type pass chooses from
 the body first (`inferReturnType`); where something a direct caller does
 depends on the integer register after the call and nothing depends on the
 vector one, the integer is the result and the function is typed again
-without the float (`settleFloatReturnsByCallers`).
+without the float (`settleFloatReturnsByCallers`). A declaration settles
+it first (`settleFloatReturnsByDeclarations`): on an x64 COFF image, a
+function the debug information declares under the C convention returning an
+integer, a pointer, an enumeration or any record returns it in RAX. The
+Microsoft convention returns a record of one, two, four or eight bytes as
+its bytes, and any other through a hidden pointer to the caller's copy,
+which the function hands back in RAX; an instance method returns every
+record that way. A method that clamps floats and stores the result through
+that pointer still leaves the float in XMM0, which is no result. A
+`__vectorcall` function, which may return a record of floats in vector
+registers, keeps what its body shows: the PDB loader does not name that
+convention. So does a function returning one of the compiler's vector
+unions (`__m128` and wider), which come back in XMM0.
 `sqlite3IntFloatCompare` reloads the double it compares before it returns
 -1, 0 or 1, and its callers test EAX. A caller that hands a register back
 as the call left it shows nothing itself, and a read of what that caller
@@ -10048,7 +10068,11 @@ template arguments and explicit ABI arguments remain visible. DWARF record
 identities supply type spellings, not guessed layouts or implicit member-call
 conventions. Overloads that C numbers apart (`f` and `f_2`) read by their one
 C++ name, each linking its own symbol; two functions of one symbol, or a
-function and an object of one name, keep their C identifiers. C declares a
+function and an object of one name, keep their C identifiers. The MSVC
+functions a unit calls under one C name merge into one declaration, unless
+their calls return floats of different widths, as the float and double
+instances of one template do: one declaration cannot return both, so each
+takes a name of its own. C declares a
 record by the last component of its C++ name (`std::__ndk1::__sp_mut` is
 `__sp_mut`), which the C++ view names back, and spells one whose name a
 function of the unit or of the C library has by its tag (`struct stat`,
@@ -10673,7 +10697,10 @@ a string as the runtime prints one, and ends the process with status 2.
 A conditional that alone enters a run of blocks prints them inside its braces,
 in function order, so inside them the block that prints next is the next of
 theirs; only after the last, where the braces close, is it the next in the
-function (`joinPrintsNext`, `BracedRegion`).
+function (`joinPrintsNext`, `BracedRegion`). A forward skip can emit a
+`goto` immediately after the closing brace. Track its target with the
+region so a conditional exit to a different shared block keeps its own
+transfer. Nested regions restore the enclosing layout when they close.
 
 AArch64 hands a callee the storage of a result it returns in memory in X8,
 the indirect result location register, which C passes only for a record wider
@@ -15920,6 +15947,13 @@ not their unknown values. Where no store of that constant into a va_list
 shows, the count stays unknown and every saved register remains one a call
 passes.
 
+HighIR uses the same `gp_offset` count even when optimization obscures the
+other `va_list` fields. A named register may carry an incoming value on the
+first iteration and an unknown value on the back edge. Its slot stays in
+the argument list, so a later register set for this call keeps its position.
+HighC can substitute zero on the unknown path only when the emitted
+definition leaves the parameter unread.
+
 System V's vector registers do not share it. A call that loads AL with a
 constant, in its own block (`lowByteConstantAtCall`, which gives
 `MedOp::VariadicVectorCount`), passes a routine that saves the vector
@@ -16320,10 +16354,15 @@ since the jump may be a tail call, and so does a frame prologue right after a
 call that may not return. An int3 byte inside an instruction, a `jne` whose
 displacement is 0xcc or `mov eax, [ebp-34h]`, reads as padding to the loader;
 the descent decodes that instruction whole and falls into the guess, while
-real padding stops it at the int3. Off the 16-byte grid the scan takes only
-the frame setup itself, `push ebp; mov ebp, esp` (55 8B EC or 55 89 E5): a
-byte 0x55 followed by any move opcode starts no function inside an
-instruction. Code no function reaches is not rechecked this way, so the
+real padding stops it at the int3. A computed jump in the owner's code keeps
+that walk from ruling on it, as another instruction stream may begin there.
+The straight-line instructions an x64 entry with other evidence begins with
+still own a padding guess they run across, as `movss xmm0, [rip+X]` holds an
+int3 byte in its displacement: nothing before them decodes them differently
+(`FuncDetector`, within `kMaxVerifyInsns` instructions). Off the 16-byte grid
+the scan takes only the frame setup itself, `push ebp; mov ebp, esp` (55 8B EC
+or 55 89 E5): a byte 0x55 followed by any move opcode starts no function inside
+an instruction. Code no function reaches is not rechecked this way, so the
 padding scan itself takes no byte 0x40-0x4F after an int3 in a 32-bit image
 (`isPrologueAt`): those are REX prefixes only in 64-bit code, and IA-32 decodes
 them as INC/DEC, as in the operand of `mov [0x4048cc], eax`.
@@ -17356,8 +17395,15 @@ local code never reads them. A full integer argument register can also
 carry a constant, computation or non-frame load up to the cutoff. The
 printer anchors that assignment to its last write in the block. The
 missing call supplies no instruction position and no evidence for a
-parameter. Saving incoming registers below the entry stack alone does
-not suffice. When the caller constrains a continuation but the callee
+parameter. When the register's own incoming word is still saved directly
+below the return slot, the listing can retain a load of the return word
+or the assignment of a different preserved register to an argument
+register. A save alone is insufficient. If the disputed call itself is
+the first instruction, an immutable, fully decoded indirect near call
+can stand alone as assembly with the original diagnostic. It supplies
+no argument list, cleanup or fallthrough.
+
+When the caller constrains a continuation but the callee
 has a displaced return, the listing marks the continuation conditional.
 That local requirement supplies no callee cleanup fact. A feasible but ambiguous
 system may produce a partial listing. Each unresolved call gets a note,
@@ -17396,8 +17442,12 @@ The listing can also keep a verified near return as machine code when
 the pointer has passed the entry address on the stack or a displaced
 return ends a path with independent effects or a known register
 assignment. An unplaced stack can retain the machine return after an
-independent store. This terminates the path without supplying a C return
-value or a cleanup amount. If a displaced return cannot be quoted, the
+independent store. A preserved register can supply the incoming frame
+when it reloads its own word from that frame. A copy of the incoming
+return word can also occupy the exact slot consumed by a displaced RET
+below a saved and restored register. These cases end the path without
+supplying a C return value or a cleanup amount.
+If a displaced return cannot be quoted, the
 evaluator checks for a surviving register assignment before clearing the
 block. It rebuilds the prefix and verifies the assignment again before
 showing it. The omitted return has no instruction position.
@@ -17525,6 +17575,13 @@ The function is then walked again with that said. Otherwise the summary
 retains the refusal and the listing may show a partial path. Every path the walk ended at a call by values has to be
 confirmed by the values the function has once nothing about it is new.
 
+Where no one guard bounds a table's index, each way into the jump is read on
+its own: the branch that ends the block a way comes from bounds the index on
+that edge, also where the edge closes a loop the table's cases go back to. No
+block before such a branch is read, since the walk would go around the loop.
+Without that, a table read before its cases were known would no longer be once
+they were, and its function would never settle.
+
 A computed jump whose destination has none of the forms a jump table has,
 while the frame is still in place, may be computed from a constant the
 evaluation did not follow. A register may hold one around a loop that
@@ -17539,11 +17596,16 @@ and for a slot to which every store of a constant is of the same one. Where it
 finds any, the function is evaluated again with them taken to hold the
 constant (`Assumptions`): the register where a loop starts with an address of
 the image in it, which is all a jump asks for, so that a count the register
-holds in another loop does not give it up; the slot in every block that every
+holds in another loop gives it up only where that loop starts. So does a loop
+whose call loses a volatile register the code after it sets again. Another
+register that holds an address so taken where a loop starts is taken to keep
+it too, as code saves the jump's base in a register where the loop needs the
+one it is read from, and puts it back. The slot in every block that every
 path reaches past a block storing that constant to it, one store or another. Both are checked against the
 values the function then has. A register's constant has to come back on every
 edge that closes its loop, as the stack pointer's does; one that does not is
-dropped and the function evaluated without it. A slot has to pass
+dropped where that loop starts, past `kMaxGivenLoopRefusals` loops everywhere,
+and the function evaluated again. A slot has to pass
 `FunctionFlow::slotsHold`: every store to it, or to a part of it, is of the
 whole slot and of that constant; a block that stores through a computed
 address, calls, or runs an operation on memory starts and ends with the
@@ -17752,9 +17814,14 @@ A worker can reuse the liveness of a shared scalar lift when both the
 template table and slot match and the same flags are live on exit. The
 worker copies the dead bits to this occurrence and accounts for all writes
 and surviving operations. A lift with a module save slot uses the full
-walk. The surviving operation count sizes the initial value index. When
-a small function follows a large one, the worker releases excess space in
-the value nodes and index.
+walk. Shared lifts get the first range of evaluation bits. A stored lift
+uses its chunk offset after that range. The surviving operation count
+sizes the initial value index. A block reads each incoming register cell
+once and keeps its value until block exit. The graph can defer indexing
+those first reads until a general lookup or index growth, preserving
+value identities across both. A retry clears the graph. When a small
+function follows a large one, the worker releases excess space in the
+value nodes and index.
 
 Only the reading pass may retain a partial function. The heading counts
 partial listings, and the body marks each gap with its reason. A decoded
@@ -18225,7 +18292,19 @@ entry SSA seed. A published parameter wins. A version after a clobber is
 not a seed, and no additional argument is appended to a known prototype.
 An observed low byte or word without a parameter uses its 32-bit physical
 carrier at entry. Only the requested bits define that SSA view, including
-in a separately selected cold continuation.
+in a separately selected cold continuation. An incoming AH, BH, CH or DH
+uses byte one of the narrowest live containing register. If only byte
+views are live, seed the incoming word before SSA renaming. A real write
+after entry is not an entry seed.
+
+A bit scan's zero-source path can retain its old destination. LowIR
+removes this read before computing call summaries only if every incoming
+edge establishes a nonzero source. A loop can test the original count
+on entry and its decrement on the back edge. When the two registers
+differ, their last write must be an exact copy between them. An
+intervening write to either view, a call or an exceptional entry breaks
+the proof. The branch and its successors stay intact.
+
 A partial write drops a dependency on old high bytes only when byte demand
 through joins, calls and returns proves those bytes unobserved. In
 particular, a conditional move reads its condition and carries the selected
@@ -18284,10 +18363,40 @@ does not itself read result bits, but still evaluates observable operands.
 A null check on an indirect target does not identify the first argument
 of the call.
 
+In a restricted run, the initial register prefix of an omitted i386
+regparm callee can be empty even when it forwards arguments. Once the
+ordinary breadth-first reads run out, keep at most one queued consumer
+per direct callee: the first non-preserving direct call before a write to
+the next register. These reads still share the descendant operation limit
+and never expand the queue. Only publish a body whose local register
+prefix covers the missing word and any higher argument register written
+before that call, without requiring another such read. A reshuffle such
+as moving the second word to the third register is not evidence that
+two registers suffice. A partial prefix would otherwise suppress
+unrelated callers' setup. Only ABI recovery can prove that a consumer
+needs the word and the incoming value reaches it. Do not infer arguments
+from the extra read itself.
+
+An untyped amd64 ELF callback cannot acquire an argument from a merge
+of call clobbers and unbound entry scratch. When the target is loaded
+in the call block, each register in the trailing run with no setup there
+needs a value on every path. Preserve declared inputs, actual writes
+and the positions of gaps before later established arguments. HighC
+carries the predecessor setup's SSA identity through its argument scan
+so a loop merging only clobbers cannot regrow an input rejected by MedIR.
+This scan stops at a preceding ordinary call: a predicate leaving its
+argument intact does not set it up for the callback it guards.
+
 For i386 regparm, a word pushed from a live-in register into a required
-stack slot of a fixed kernel call is not alignment padding. A variadic
-logger also consumes incoming words when its format proves the word
-count and the complete stack prefix agrees. Bind those words to the
+stack slot of a fixed kernel call is not alignment padding. Both x86 C
+routes share the kernel format slot, fixed parameter types and result
+for formatted interfaces, including device names, worker creation,
+audit records and ACPI diagnostics. An explicit null device format for
+a clock lookup consumes no unnamed arguments; an unknown format is not
+a null one. The clock allocator returns a fresh object: accesses linking
+that object into the clock list must survive reconstruction of the
+caller's private va_list. A variadic logger also consumes incoming words
+when its format proves the word count and the complete stack prefix agrees. Bind those words to the
 caller's registers, not to the logger's cdecl positions. Pushes beyond
 that prefix are not evidence of parameters. When a split continuation
 reads from its parent's EBP, its physical input list can also contain a
@@ -18301,7 +18410,76 @@ transfer is a tail jump. Explicit prototypes retain priority.
 A void exit does not observe a dead EAX merge. Calls that feed the merge
 still execute.
 
+On i386, a byte write can preserve bits that a later word shift and OR
+carry only as scratch. Check byte demand before counting regparm inputs,
+both in selected bodies and in signature-only callee conversions. A wide
+store or a live flag computation still observes the incoming bits.
+
+A zero-parameter BTF function alone does not establish an empty input
+list: assembly placeholders can look identical. For an amd64 kernel
+function with a scalar or void result, require a matching embedded C
+definition with its own explicit prototype, no formals and no ellipsis.
+For hot/cold partitions, match the entry extent to the stated symbol
+and check every range for conflicts, without granting the same signature
+to separate cold entries.
+
 For amd64, a typed BTF member can be a callback taking no arguments.
+One machine displacement can cross embedded structures. Each pointer
+indirection still requires its own load. The containing field must be
+unique, and the argument registers through the starting pointer must
+be known. An aggregate later in the parameter list cannot move it.
+For linked x86 initialization tables, the stated data object and its
+published struct name supply the root instead. Require a unique record
+and exact byte extent; follow the proven slot load without folding the
+pointer to its initializer. Early boot can replace that pointer.
+The same rule applies to typed members of the linked `pv_ops` object.
+An untyped `paravirt_callee_save.func` does not establish a normal
+callback ABI. Site-specific paravirt contracts still take precedence.
+
+A declared stack argument need not exhaust the integer register bank.
+Use the same physical word order at a call and a co-selected definition.
+For example, a SysV amd64 `ZSTD_customMem` descriptor occupies three
+consecutive stack words, even when only its middle field is read. On
+i386, a `tnum` occupies four stack words; a sequence writer takes both
+halves of its 64-bit argument on the stack after EAX and EDX. Recover
+the values from the outgoing area after copies, not from a spare argument
+register. For `tnum_subreg`, EAX points to the result and the complete
+input record follows on the stack even though only its first and third
+words are read. Do not infer this layout from a gap in a register read set.
+
+In i386 ACPICA, `acpi_ns_get_normalized_pathname` receives `no_trailing`
+in DL and forwards it as the fourth, stacked word of both calls to
+`acpi_ns_build_normalized_path`. Keep the byte parameter at the wrapper
+boundary: reading an ambient EDX in its definition would let selected
+callers omit the flag.
+
+On i386 a call returning a 64-bit time, ratio or counter can have only
+its high word read, or feed both EDX:EAX words directly to a conversion.
+Bind both halves before SSA. A second 64-bit operand that does not fit
+in the regparm bank goes wholly on the stack. A declared pair can pass
+through an exit unchanged only if both parameter words reach the exit.
+A restored low word must have the original EAX parameter's SSA identity;
+the high word must survive all predecessors. A weak PCI device mapping
+that returns its input unchanged still consumes EAX. Bind PCI size and
+alignment results as pairs only with evidence of wide physical addresses;
+a pointer or an `unsigned long` is still one word. The i386 time namespace
+conversion takes a clock ID in EAX, a duration in EDX and ECX, and the
+offsets pointer on the stack. Its result is a new EDX:EAX pair.
+
+For a declared byte predicate, narrow the return read before subregister
+repair. In `setne cl; mov eax, ecx; ret`, AL comes from the new EAX.
+It is neither an independent live-in nor a use of ECX's upper bytes.
+
+An adjacent spill and reload of the same receiver around a unary
+register-only observer can preserve a path through a join. For a caller
+absent from BTF, a unique typed peer must receive the same incoming
+pointer as the callback, whose first parameter must match that type.
+A guarded dispatch from a local requires more than a comparison with a
+known function: trace its member and the forwarded receiver to the same
+unmodified slot, and check the complete member prototype against the
+compared definition. The call remains indirect. Neither proof changes
+which branch runs or which function pointer the program loads.
+
 A resumed WARN or a locked bit or logic update preserves the register
 holding the table pointer, not the contents of the table. A conflicting
 register write on either incoming edge invalidates the proof. String
@@ -18420,6 +18598,17 @@ On i386 a printed long or size_t occupies one word; a long long does not.
 A pointer conversion still needs a pointer at the LLVM ellipsis. Keep it
 only if the format alternatives agree on that argument, and resolve it
 like a fixed pointer rather than printing a linked address as an int.
+Copying a full pointer register also copies its bounded set of format
+alternatives. Arithmetic still requires a single known value.
+LLVMC can spell a linked string on the incoming edge of a full-width
+merge used only as a verified format. A PHI's own backedge does not
+observe the address; a second consumer does.
+At a direct or indirect ellipsis, a small integer literal gets no
+conversion from a named parameter. LLVMC preserves the i64 operand
+width even for zero and negative values that fit in an int, so i386
+does not lose the upper stack word and amd64 retains the high bits.
+Explicit scalar argument types and library forwarding contracts take
+precedence over this signless carrier.
 For an LLVM register slot initialized with unknown entry state, a full
 integer write can also define a narrower read at the same address. It
 must dominate every read; a partial write, escaping slot, volatile access
@@ -18437,8 +18626,12 @@ This does not reclassify saves outside the prefix. The prefix remains
 typed when later arguments spill to the stack. The amd64 binding uses
 the callee-entry stack offsets from the same ABI layout as the registers.
 A fixed, register-only call does not consume a caller spill. At an i386
-join, an ESP PHI can bind stack slots on its individual incoming edges
-without assuming equal absolute depths. Every path must supply the slot.
+join or a fixed direct amd64 kernel call with a stack tail, a stack
+pointer PHI can bind stack slots on its individual incoming edges without
+assuming equal absolute depths. Every path must supply the complete slot.
+The proof does not depend on selecting an unrelated indirect caller.
+Even small pushed flags remain scalar when a zero-based per-CPU
+template covers their values. Explicit relocations still take precedence.
 A scheduled CR or DR read does not overwrite a pushed argument.
 When a loop branches to the entry address, both C routes capture the
 register live-ins from the one-time preheader, not from the backedge. On both
@@ -18467,14 +18660,37 @@ and resume return a 32-bit status. An empty BTF record alone is not such
 a contract for an assembly routine.
 At a split i386 cdecl call, a spill through the incoming EBP can be
 distinguished from a pushed argument only with a proved frame distance.
-An independently selected amd64 cold partition can read a byte or word
-at the parent's stack pointer. Require a direct branch with a consistent
-allocated frame before exposing this first word as a continuation input.
-A call pushes its own return address and is not such a branch.
+An independently selected amd64 cold partition can read part or all
+of the first word at the parent's stack pointer. Require a direct branch
+with a consistent allocated frame before exposing this continuation
+input. A seeded home there cannot also denote a CALL return address.
+Check interior hot and cold edges on both x86 ABIs, including both
+states of reached jump labels. On amd64 follow both exits of a verified
+`.altinstr_aux` feature test and require a restored stack for a sibling
+jump. A verified fatal BUG can end a path, but a WARN cannot. A verified
+paravirt site or a typed, RIP-relative BTF callback slot can preserve
+stack depth without fixing the mutable call target.
+
+When tracing a callback through a join, track each register separately
+at a predecessor exit. Different copies must still lead to the same
+entry register and sequence of field offsets. In a private i386 entry,
+merge proved forwarded regparm inputs before the nonstandard register
+suffix even when EBP is not an input. Never insert an unused register
+to close a gap in that sparse layout.
+
+Whether a linked kernel callee is selected or not, a libc name obtained
+by stripping underscores cannot override its recovered arity. For
+example, `__sched_setaffinity` takes two pointers, while
+`__sched_setscheduler` needs four arguments, not the three of the
+user-space wrapper. On i386, preserve the verified stack tail after
+the regparm prefix even when only the call-info record carries it.
+
 For amd64 loggers, GPR spills are not extra named parameters when they
 form a private integer-only SysV register save area. The fixed prefix,
 every unnamed register, the GP offset and both pointers must agree before
-using native `va_start` and `va_end`. A guarded list needs one consumer on the
+using native `va_start` and `va_end`. A final non-returning call that
+consumes an unguarded list has no following `va_end`; keep that call as
+the block terminator. A guarded list needs one consumer on the
 initialization path. End the list there, not after the paths merge. A
 merge of saved inputs and call clobbers is removable only if unused.
 Accesses to a fixed field of the incoming context remain in place. A
@@ -18494,6 +18710,11 @@ When emitting a recovered logger alongside its caller, keep the format
 parameter pointer-typed even if the wrapper merely forwards it. Otherwise
 optimizing the call can turn a relocatable string into an integer literal
 from the original image.
+For an exact call with a single constant format, numeric conversions
+also constrain the opposite direction: an untyped word passed for
+`%lx` must not become a new string literal just because its value
+points at printable data. An intersected pointer mask alone cannot
+prove that at a join of formats.
 An independent cleanup call may follow a guarded consumer. Keep it
 after `va_end`, and reject a second use of the list address, including
 a low-word view. Check all incoming definitions of a guarded address or
@@ -18577,7 +18798,9 @@ is selected alone or with the checked and inner `nocheck` entries. This
 models the call boundary; it does not emulate a faulting memory access.
 
 On i386 a user load can produce EDX:EAX. A register pair is not two
-independent C calls. `__sock_gen_cookie` returns a 64-bit value;
+independent C calls. Block throttling forwards the 64-bit rate from
+`tg_bps_limit` in EDX:EAX and passes elapsed jiffies in ECX to
+`calculate_bytes_allowed`. `__sock_gen_cookie` returns a 64-bit value;
 `sock_diag_save_cookie` stores the two words and returns nothing.
 `resource_alignment` returns `resource_size_t`: require evidence that
 `phys_addr_t` is eight bytes before assigning a register pair. For an
@@ -25060,7 +25283,7 @@ rejects.
 
 The shared `SourceABI` owner distinguishes a logical by-value record from its physical address carrier. Darwin ARM64 C declarations for six or sixteen doubles keep the complete record type and use an eight-byte integer-register or naturally aligned stack carrier, independently of floating argument registers and the x8 result pointer. ABI equality and projection batching retain this distinction, calling convention and parameter roles. Partial, overlapping, incompatible or stale carriers are rejected. This declaration alone does not bind LowIR calls, project entries, emit HighC calls or authorize frame borrows: those require a separate copy-storage proof. Compiler and native ABI tests cover register exhaustion, stack packing, arbitrary floating bits, copy mutation isolation and independent indirect results; they are not a complete `setTransform:` recovery test.
 
-Debug signatures name recovered parameters by where they arrive, never by position. `SourceParameterPlacement` places each source parameter under the ordinary convention of its target: System V x86-64, Microsoft x64, AAPCS64 and i386 cdecl/stdcall, each in its own file. It returns the registers and stack slots that hold each parameter's pieces, and the hidden result pointer. HighC binds a recovered parameter to the piece at its register or entry stack offset; an i386 stack parameter's offset counts from the lowest stack parameter number, since MedABIPass numbers the stack parameters before it promotes a register parameter a call passes on. LLVM-C binds its arguments the same way, through the binding the two writers share (`bindDebugParams`, `lib/backend/c/DebugParamBinding`): the LLVM emitter records where each argument arrives in the `neverd.parameter-sites` function metadata, its register or the MedIR parameter index that numbers its stack slot. An argument of no recorded place binds by position only while every parameter before it fills one integer slot, as in every convention, and an MSVC indirect result keeps its arguments' positions in both writers. Both writers name a piece alike (`debugParamName`): after its parameter and the record member it holds (`s_len`), or, for a later piece no one member is, after its byte offset (`p_8`); HighC also gives it that member's type. The declared type applies only where the location holds the whole value as its bytes. A DWARF pointer is as wide as its unit's addresses, four bytes on i386 and 32-bit ARM, so the parameter after it is the next slot's. An i386 function whose DWARF says its parameters enter it in registers is placed where it says (`FunctionSym::ParamEntryLocations`, `placeEnteredParameters`): GCC passes a local function's first three in EAX, EDX and ECX (regparm), clang its first two in ECX and EDX (fastcc), and the rest follow in stack slots while every parameter before has a known place. No call to such a function takes argument types by position. Unoptimized code locates parameters only in their spill slots, so it binds by cdecl's. Placement stops at the first parameter whose place the rules cannot be sure of: a record whose passing the source does not state, a scalar wider than a register, a memory record of unknown alignment, or an Apple arm64 aggregate spill without a described layout. Later parameters keep their machine names. A function of a language with conventions of its own binds nothing, but Go code built for Go's register ABI, whose parameters `placeGoParameters` places (below). The DWARF loader gives parameter and result types alone a passing mode and scalar layout: C records pass by value, C++ classes as `DW_AT_calling_convention` states, and `_Complex` values as complex numbers. Rust records stay unknown, because Rust's own ABI and `extern "C"` pass some records differently. PDB records follow the Microsoft C++ ABI: i386 passes them as their bytes, while x64 passes them as their bytes or as an address in the same position. Call prototypes and argument casts still come only from signatures that map by position, whose parameters are all integers or all floating values.
+Debug signatures name recovered parameters by where they arrive, never by position. `SourceParameterPlacement` places each source parameter under the ordinary convention of its target: System V x86-64, Microsoft x64, AAPCS64 and i386 cdecl/stdcall, each in its own file. It returns the registers and stack slots that hold each parameter's pieces, and the hidden result pointer. HighC binds a recovered parameter to the piece at its register or entry stack offset; an i386 stack parameter's offset counts from the lowest stack parameter number, since MedABIPass numbers the stack parameters before it promotes a register parameter a call passes on. LLVM-C binds its arguments the same way, through the binding the two writers share (`bindDebugParams`, `lib/backend/c/DebugParamBinding`): the LLVM emitter records where each argument arrives in the `neverd.parameter-sites` function metadata, its register or the MedIR parameter index that numbers its stack slot. An argument of no recorded place binds by position only while every parameter before it fills one integer slot, as in every convention, and an MSVC indirect result keeps its arguments' positions in both writers where the lift recovered exactly the declaration's parameters and the result pointer. Where it recovered others, as a method that also reads a vector register it is not declared to take, both writers bind each where it arrives under the declaration with the pointer in its place, after `this` in an instance method (`bindMsvcIndirectResultParams`); a register and the home slot it is spilled to bind once. That holds only where the convention certainly passes the pointer: an instance method returns every record through it, and other functions a record of other than one, two, four or eight bytes, since a free or static function may return a small one in RAX. Both writers name a piece alike (`debugParamName`): after its parameter and the record member it holds (`s_len`), or, for a later piece no one member is, after its byte offset (`p_8`); HighC also gives it that member's type. The declared type applies only where the location holds the whole value as its bytes. A DWARF pointer is as wide as its unit's addresses, four bytes on i386 and 32-bit ARM, so the parameter after it is the next slot's. An i386 function whose DWARF says its parameters enter it in registers is placed where it says (`FunctionSym::ParamEntryLocations`, `placeEnteredParameters`): GCC passes a local function's first three in EAX, EDX and ECX (regparm), clang its first two in ECX and EDX (fastcc), and the rest follow in stack slots while every parameter before has a known place. No call to such a function takes argument types by position. Unoptimized code locates parameters only in their spill slots, so it binds by cdecl's. Placement stops at the first parameter whose place the rules cannot be sure of: a record whose passing the source does not state, a scalar wider than a register, a memory record of unknown alignment, or an Apple arm64 aggregate spill without a described layout. Later parameters keep their machine names. A function of a language with conventions of its own binds nothing, but Go code built for Go's register ABI, whose parameters `placeGoParameters` places (below). The DWARF loader gives parameter and result types alone a passing mode and scalar layout: C records pass by value, C++ classes as `DW_AT_calling_convention` states, and `_Complex` values as complex numbers. Rust records stay unknown, because Rust's own ABI and `extern "C"` pass some records differently. PDB records follow the Microsoft C++ ABI: i386 passes them as their bytes, while x64 passes them as their bytes or as an address in the same position. Call prototypes and argument casts still come only from signatures that map by position, whose parameters are all integers or all floating values.
 
 On 64-bit targets, LLVM-C keeps a declared 8-, 16- or 32-bit integer parameter when it binds to one wider 32- or 64-bit argument and every use truncates or masks the value to the declared width or less. The definition and declarations for direct callers use the same signed or unsigned type. A wider observation or a stored function address keeps the machine signature. Exact LLVM-type export also retains that signature.
 

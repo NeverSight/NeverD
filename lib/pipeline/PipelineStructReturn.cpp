@@ -43,6 +43,18 @@ namespace neverd {
 // backedge alone supplies no initial value, and calls cut off older writes.
 // A caller that reads only the second word observed no argument passed
 // through: an untouched register is then what the caller itself left.
+namespace {
+/// Whether \p Function is an outline atomic helper that returns one register
+/// (libc::outlineAtomicResultBytes), which keeps the X1 its callers may hold
+/// a value in across the call: a later read of X1 is the caller's own.
+bool returnsOneWordAtomically(const MedFunc &Function, Arch Architecture,
+                              BinaryFormat Format, unsigned WordBytes) {
+  const auto Bytes = libc::outlineAtomicResultBytes(
+      cNameOfSymbol(Function.Name, Format, Architecture));
+  return Bytes && *Bytes <= WordBytes;
+}
+} // namespace
+
 bool returnsStructFields(const MedFunc &Function,
                          llvm::ArrayRef<MedReturnReg> Shape, Arch Architecture,
                          BinaryFormat Format, bool PreservedArguments,
@@ -50,6 +62,9 @@ bool returnsStructFields(const MedFunc &Function,
   if (Function.SkippedSSA || Function.Blocks.empty())
     return false;
   const auto &TRI = getTargetRegInfo(Architecture);
+  if (Shape.size() >= 2 &&
+      returnsOneWordAtomically(Function, Architecture, Format, TRI.PointerSize))
+    return false;
   using Key = std::tuple<MedVar::VarKind, int, int>;
   const auto Identity = [](const MedVar &V) -> Key {
     return {V.Kind, V.Id, V.SSAVer};
@@ -500,16 +515,24 @@ void recoverStructReturnFromCallers(const BinaryImage &Img,
     if (!StructRetCallees.empty())
       for (auto &MF : Result.MedFuncs)
         if (auto It = StructRetCallees.find(MF.Entry);
-            It != StructRetCallees.end())
+            It != StructRetCallees.end() &&
+            !returnsOneWordAtomically(MF, Img.Arch, Img.Format,
+                                      TRI.PointerSize))
           MF.MultiReturn = It->second;
     // A compiler runtime routine declared to return a double word returns
     // the integer pair from its definition too (CompilerRuntimeDoubleWord.def):
     // libgcc_s defines the __fixunsdfti its calls reach through its PLT entry.
+    // So does the routine's PLT entry, which returns what the routine does,
+    // whichever half its callers read: `(n / d) >> 64` reads only RDX after
+    // `call __udivti3@plt`.
     if (TRI.IntReturnReg2)
       for (auto &MF : Result.MedFuncs)
         if (MF.MultiReturn.empty() && !MF.SourceParametersBound &&
-            libc::returnsDoubleWord(
-                cNameOfSymbol(MF.Name, Img.Format, Img.Arch), TRI.PointerSize))
+            (libc::returnsDoubleWord(
+                 cNameOfSymbol(MF.Name, Img.Format, Img.Arch),
+                 TRI.PointerSize) ||
+             (Img.findImportStubAt(MF.Entry) &&
+              importReturnsDoubleWord(Img, MF.Entry, TRI.PointerSize))))
           MF.MultiReturn = {{TRI.IntReturnReg, TRI.PointerSize, false},
                             {TRI.IntReturnReg2, TRI.PointerSize, false}};
   }
@@ -533,11 +556,22 @@ forwardingCallBefore(const MedFunc &MF, size_t ReturnBlock, size_t ReturnOp,
   const MedOp &Return = MF.Blocks[ReturnBlock].Ops[ReturnOp];
   if (Return.Opcode != NdOp::RETURN)
     return std::nullopt;
+  // The register the RETURN reads holds what it read from the call however
+  // often it is written between them, since a call that is not the operation
+  // just before the RETURN must have written the very value the RETURN reads
+  // (below): `r = g(); h(); return r;` keeps g's result in another register
+  // across a thread-local access that writes RAX.  Only a write of another
+  // field leaves something else there.
+  const std::optional<uint64_t> Returned =
+      Return.NumInputs && Return.Inputs[0].Kind == MedVar::Reg
+          ? std::optional<uint64_t>(Return.Inputs[0].RegOff)
+          : std::nullopt;
   const auto WritesField = [&](const MedVar &Out) {
     return Out.Kind == MedVar::Reg && Out.Size &&
            llvm::any_of(Fields, [&](const MedReturnReg &Field) {
              const uint64_t Bytes = Field.Size ? Field.Size : 8;
-             return Out.RegOff < Field.RegOff + Bytes &&
+             return Field.RegOff != Returned &&
+                    Out.RegOff < Field.RegOff + Bytes &&
                     Field.RegOff < Out.RegOff + Out.Size;
            });
   };

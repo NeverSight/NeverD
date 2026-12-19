@@ -3,6 +3,7 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+#include "../../../arch/x86_64/X64UserProcessor.h"
 #include "LinuxProcess.h"
 
 #include "neverd/loader/BinaryImageModel.h"
@@ -10,11 +11,19 @@
 #include "llvm/Support/Endian.h"
 
 namespace neverd::emulation::linux_model {
-llvm::Expected<uint64_t> prepareStack(GuestMemory &Memory,
-                                      const BinaryImage &Image,
-                                      const ProcessLayout &Layout,
-                                      const ProcessOptions &Options,
-                                      llvm::StringRef ExecutableName) {
+namespace {
+// x86 Linux reports CPUID leaf 1 EDX as AT_HWCAP (arch/x86/include/asm/elf.h),
+// here from the checked user processor the guest's CPUID reads.
+uint64_t hardwareCapabilities(GuestArchitecture Architecture) {
+  return Architecture == GuestArchitecture::X64 ? x64UserProcessorLeaf(1).EDX
+                                                : 0;
+}
+} // namespace
+
+llvm::Expected<uint64_t>
+prepareStack(GuestMemory &Memory, const BinaryImage &Image,
+             const ProcessLayout &Layout, const ProcessOptions &Options,
+             llvm::StringRef ExecutableName, uint64_t InterpreterBase) {
   if (!Image.InputFileSHA256 || Options.StackSize > StackTop)
     return failure(ProgramHeaders);
   const uint64_t Base = StackTop - Options.StackSize;

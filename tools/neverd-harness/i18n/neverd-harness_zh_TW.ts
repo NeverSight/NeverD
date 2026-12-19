@@ -80,7 +80,30 @@
     </message>
 </context>
 <context>
+    <name>ReplyPicker</name>
+    <message>
+        <source>Copy reply · %1 back</source>
+        <translation>複製倒數第 %1 則回覆</translation>
+    </message>
+    <message>
+        <source>Full reply</source>
+        <translation>完整回覆</translation>
+    </message>
+    <message>
+        <source>Quote</source>
+        <translation>引用</translation>
+    </message>
+    <message>
+        <source>Code</source>
+        <translation>程式碼</translation>
+    </message>
+</context>
+<context>
     <name>PromptHistory</name>
+    <message>
+        <source>Jump to question</source>
+        <translation>跳至問題</translation>
+    </message>
     <message>
         <source>Search prompts in this chat</source>
         <translation>搜尋這段對話中問過的問題</translation>
@@ -152,6 +175,18 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Copy reply or block · [N]</source>
+        <translation>複製回覆、程式碼或引用 · [N]</translation>
+    </message>
+    <message>
+        <source>No matching completed reply in this chat.</source>
+        <translation>目前交談中沒有對應的已完成回覆。</translation>
+    </message>
+    <message>
+        <source>Copy latest reply</source>
+        <translation>複製最新回覆</translation>
+    </message>
+    <message>
         <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
         <translation>這次回覆結束後會請你確認。再次輸入 /compact 可取消預約。切換對話或關閉應用程式將清除預約。</translation>
     </message>
@@ -209,6 +244,10 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Back to reading</source>
+        <translation>返回原處</translation>
+    </message>
     <message>
         <source>New reply</source>
         <translation>有新回覆</translation>
@@ -290,6 +329,10 @@
         <translation>建立側邊聊天時擷取的部分回覆</translation>
     </message>
     <message>
+        <source>Save pending. Reopen the project to recover this reply without resending.</source>
+        <translation>待儲存。重新開啟專案即可復原這則回覆，無須重新傳送。</translation>
+    </message>
+    <message>
         <source>Will be added to the task when the current call finishes</source>
         <translation>將在目前的呼叫結束後補充到工作中</translation>
     </message>
@@ -309,9 +352,37 @@
         <source>Jump to latest</source>
         <translation>跳至最新訊息</translation>
     </message>
+    <message>
+        <source>Branch from this message</source>
+        <translation>從這則訊息建立分支</translation>
+    </message>
+    <message>
+        <source>Branch before last compaction</source>
+        <translation>從上次壓縮前建立分支</translation>
+    </message>
+    <message>
+        <source>Original messages: %1 · Summarized: %2 · Omitted: %3 (%4 later)</source>
+        <translation>保留原文 %1 則 · 轉為摘要 %2 則 · 未帶入 %3 則（含之後的 %4 則）</translation>
+    </message>
+    <message>
+        <source>Only public text through this message is copied. No model request is sent and no actions are undone.</source>
+        <translation>只複製截至這則訊息的可見文字。不會請求模型，也不會復原已執行的操作。</translation>
+    </message>
+    <message>
+        <source>Create branch</source>
+        <translation>建立分支</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
+    <message>
+        <source>Go to source · Right-click to preview</source>
+        <translation>定位原文 · 按右鍵預覽</translation>
+    </message>
+    <message>
+        <source>The original passage has changed or is unavailable. Showing the saved quote.</source>
+        <translation>原文已變更或無法定位。以下是引用時的內容。</translation>
+    </message>
     <message>
         <source>View the reference to be sent</source>
         <translation>檢視將要傳送的參照</translation>
@@ -323,6 +394,66 @@
 </context>
 <context>
     <name>ContextMeter</name>
+    <message>
+        <source>Next message context</source>
+        <translation>下一則訊息的上下文</translation>
+    </message>
+    <message>
+        <source>No summary</source>
+        <translation>尚無摘要</translation>
+    </message>
+    <message>
+        <source>Summary through message %1</source>
+        <translation>摘要涵蓋至第 %1 則訊息</translation>
+    </message>
+    <message>
+        <source>Summary range unknown</source>
+        <translation>摘要範圍未知</translation>
+    </message>
+    <message>
+        <source>Active edit</source>
+        <translation>已生效的編輯</translation>
+    </message>
+    <message>
+        <source>Earlier request</source>
+        <translation>保留的原始請求</translation>
+    </message>
+    <message>
+        <source>Transcript only</source>
+        <translation>僅修改對話紀錄</translation>
+    </message>
+    <message>
+        <source>Stream interrupted</source>
+        <translation>回應串流中斷</translation>
+    </message>
+    <message>
+        <source>Timed out</source>
+        <translation>請求逾時</translation>
+    </message>
+    <message>
+        <source>No visible answer</source>
+        <translation>未產生可見回覆</translation>
+    </message>
+    <message>
+        <source>Context limit</source>
+        <translation>達到上下文上限</translation>
+    </message>
+    <message>
+        <source>Output limit</source>
+        <translation>達到輸出上限</translation>
+    </message>
+    <message>
+        <source>Last stop: %1</source>
+        <translation>上次中斷：%1</translation>
+    </message>
+    <message>
+        <source>Send a message to continue.</source>
+        <translation>請手動傳送訊息以繼續。</translation>
+    </message>
+    <message>
+        <source>Preview branch</source>
+        <translation>預覽分支</translation>
+    </message>
     <message>
         <source>%1M</source>
         <translation>%1M</translation>
@@ -394,6 +525,30 @@
     <message>
         <source>Cache hit / miss: %1 / %2 → %3 / %4</source>
         <translation>快取命中 / 未命中：%1 / %2 → %3 / %4</translation>
+    </message>
+    <message>
+        <source>Session usage unavailable</source>
+        <translation>無法讀取對話用量</translation>
+    </message>
+    <message>
+        <source>Session requests: %1 · For titles: %2</source>
+        <translation>本對話共 %1 次請求 · 其中標題 %2 次</translation>
+    </message>
+    <message>
+        <source>Background usage unavailable</source>
+        <translation>無法讀取背景摘要用量</translation>
+    </message>
+    <message>
+        <source>Session summaries · Used: %1 · Unused: %2 · Cancelled: %3 · Failed: %4 · Pending: %5</source>
+        <translation>本次對話背景摘要 · 已用 %1 · 未用 %2 · 已取消 %3 · 失敗 %4 · 待確認 %5</translation>
+    </message>
+    <message>
+        <source>Reported: %1 in / %2 out</source>
+        <translation>已回報：輸入 %1 / 輸出 %2</translation>
+    </message>
+    <message>
+        <source>Unknown usage: %1</source>
+        <translation>用量未知：%1 次</translation>
     </message>
 </context>
 <context>
@@ -728,6 +883,10 @@ Analysis revision %3 · %4</source>
         <translation>本輪尚無工具呼叫。</translation>
     </message>
     <message>
+        <source>Summarizing earlier messages before requesting an answer.</source>
+        <translation>正在整理先前的訊息，尚未請求正式回答。</translation>
+    </message>
+    <message>
         <source>Compacting context…</source>
         <translation>正在壓縮上下文…</translation>
     </message>
@@ -755,12 +914,24 @@ Analysis revision %3 · %4</source>
 <context>
     <name>GoalEditor</name>
     <message>
+        <source>Completion is checked in a separate request. The goal pauses after %1 rounds without new evidence.</source>
+        <translation>回報完成時會另行發出一次複核請求。若連續 %1 輪沒有新證據，目標將自動暫停。</translation>
+    </message>
+    <message>
+        <source>Completion review · %1/%2</source>
+        <translation>完成複核 · %1/%2</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>開始新目標</translation>
+    </message>
+    <message>
         <source>Persistent goal</source>
         <translation>持續目標</translation>
     </message>
     <message>
-        <source>NeverD Harness keeps working on one goal until the goal is completed, paused or reaches a limit.</source>
-        <translation>NeverD Harness 會持續處理同一個目標，直到目標完成、暫停或達到上限為止。</translation>
+        <source>Usage so far: %1 tokens · Rounds: %2</source>
+        <translation>已用 %1 tokens · 已執行 %2 輪</translation>
     </message>
     <message>
         <source>Describe the expected outcome and when it is complete…</source>
@@ -773,6 +944,18 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Maximum rounds</source>
         <translation>最多輪數</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>不限</translation>
+    </message>
+    <message>
+        <source>Remove token limit</source>
+        <translation>移除 token 上限</translation>
+    </message>
+    <message>
+        <source>Leave the budget blank for unlimited tokens. One round can make several requests. Provider limits and charges still apply.</source>
+        <translation>預算留空時不限累計用量。每輪可能發出多次請求，仍適用服務商的限制與計費規則。</translation>
     </message>
     <message>
         <source>The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server&apos;s metering is authoritative. Resuming a goal keeps the budget already used.</source>
@@ -809,6 +992,18 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>GoalStrip</name>
+    <message>
+        <source>The budget includes estimates. Check actual usage with the provider.</source>
+        <translation>預算統計含估計值，實際用量請以服務商記錄為準。</translation>
+    </message>
+    <message>
+        <source>Reviewing completion</source>
+        <translation>正在複核完成情況</translation>
+    </message>
+    <message>
+        <source>No new evidence · %1/%2</source>
+        <translation>尚無新證據 · %1/%2</translation>
+    </message>
     <message>
         <source>In progress</source>
         <translation>進行中</translation>
@@ -861,6 +1056,10 @@ Analysis revision %3 · %4</source>
         <source>%1  ·  Round %2 of %3  ·  %4%5 / %6 tokens</source>
         <translation>%1  ·  第 %2 / %3 輪  ·  %4%5 / %6 tokens</translation>
     </message>
+    <message>
+        <source>%1  ·  Round %2 of %3  ·  %4%5 tokens</source>
+        <translation>%1  ·  第 %2 / %3 輪  ·  %4%5 tokens</translation>
+    </message>
 </context>
 <context>
     <name>InputQueue</name>
@@ -874,15 +1073,51 @@ Analysis revision %3 · %4</source>
     </message>
     <message>
         <source>Resume queue</source>
-        <translation>繼續佇列</translation>
+        <translation>繼續傳送</translation>
     </message>
     <message>
         <source>Remove from queue</source>
         <translation>從佇列中移除</translation>
     </message>
+    <message>
+        <source>Edit queued message</source>
+        <translation>編輯待傳送的訊息</translation>
+    </message>
+    <message>
+        <source>Pause queue and edit</source>
+        <translation>暫停佇列並編輯</translation>
+    </message>
+    <message>
+        <source>Move up</source>
+        <translation>上移</translation>
+    </message>
+    <message>
+        <source>Move down</source>
+        <translation>下移</translation>
+    </message>
+    <message>
+        <source>Queue paused. Resume when ready.</source>
+        <translation>佇列已暫停，確認後再按「繼續傳送」。</translation>
+    </message>
+    <message>
+        <source>Pause queue</source>
+        <translation>暫停佇列</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Switch conversation · %1</source>
+        <translation>切換對話 · %1</translation>
+    </message>
+    <message>
+        <source>Search projects and conversations</source>
+        <translation>搜尋專案和對話</translation>
+    </message>
+    <message>
+        <source>No matching conversations</source>
+        <translation>沒有符合的對話</translation>
+    </message>
     <message>
         <source>Reading size · %1 px</source>
         <translation>閱讀字級 · %1 像素</translation>
@@ -894,6 +1129,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Side chat</source>
         <translation>側邊聊天</translation>
+    </message>
+    <message>
+        <source>Hide projects · %1</source>
+        <translation>收合專案欄 · %1</translation>
+    </message>
+    <message>
+        <source>Show projects · %1</source>
+        <translation>展開專案欄 · %1</translation>
     </message>
     <message>
         <source>Show or hide the sidebar · %1</source>
@@ -1781,8 +2024,23 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>目標累計用量 · %1 / %2 tokens（含快取輸入）</translation>
     </message>
     <message>
+        <source>Goal usage · %1 tokens, including cached input</source>
+        <translation>目標累計用量 · %1 tokens（含快取輸入）</translation>
+    </message>
+    <message>
         <source>Question usage · %1 tokens, including cached input</source>
         <translation>本次提問累計用量 · %1 tokens（含快取輸入）</translation>
+    </message>
+</context>
+<context>
+    <name>SelectionActions</name>
+    <message>
+        <source>Quote</source>
+        <translation>引用</translation>
+    </message>
+    <message>
+        <source>Ask in side chat</source>
+        <translation>在側邊追問</translation>
     </message>
 </context>
 <context>
@@ -1800,20 +2058,12 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>從主對話新增側邊聊天</translation>
     </message>
     <message>
-        <source>Inherited from the main conversation · Messages: %1</source>
-        <translation>已繼承主對話 · 訊息：%1</translation>
-    </message>
-    <message>
         <source>No main conversation history · Starts independently here</source>
         <translation>主對話尚無記錄 · 從這裡獨立開始</translation>
     </message>
     <message>
         <source>Inherited on %1. Both conversations continue separately, and side answers can be quoted back into the main conversation.</source>
         <translation>於 %1 繼承。之後兩邊的對話會各自進行，側邊的回答可以引用回主對話。</translation>
-    </message>
-    <message>
-        <source>Explore a side question here, with the main conversation&apos;s context.</source>
-        <translation>帶著主對話的上下文，在這裡探討旁支問題。</translation>
     </message>
     <message>
         <source>Ask here · / for commands</source>
@@ -1858,6 +2108,14 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Queue for the next round</source>
         <translation>排入下一輪</translation>
+    </message>
+    <message>
+        <source>Inherited messages: %1</source>
+        <translation>已繼承 %1 則訊息</translation>
+    </message>
+    <message>
+        <source>Ask a question here using the inherited context.</source>
+        <translation>在這裡依據繼承的上下文提問。</translation>
     </message>
 </context>
 <context>
@@ -2053,6 +2311,62 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Finish active requests and clear queued messages before changing tool access.</source>
+        <translation>請先結束執行中的要求並清空訊息佇列，再切換工具權限。</translation>
+    </message>
+    <message>
+        <source>Goals require tools. Choose Read only or Full access first.</source>
+        <translation>持續目標需要呼叫工具。請先切換至「唯讀」或「完整權限」。</translation>
+    </message>
+    <message>
+        <source>Unable to start a goal round. Check the model settings.</source>
+        <translation>無法開始這一輪。請檢查模型設定。</translation>
+    </message>
+    <message>
+        <source>The model did not report progress. Check the result before resuming.</source>
+        <translation>模型未回報進度。請先核對結果，再繼續。</translation>
+    </message>
+    <message>
+        <source>The final submission still has unresolved work. The goal was not completed.</source>
+        <translation>最終提交仍有未解決的事項，目標尚未完成。</translation>
+    </message>
+    <message>
+        <source>A review citation does not match the recorded evidence.</source>
+        <translation>複核引用的內容與已記錄的證據不符。</translation>
+    </message>
+    <message>
+        <source>The review did not cover every goal requirement.</source>
+        <translation>複核未涵蓋目標的全部要求。</translation>
+    </message>
+    <message>
+        <source>The review did not return a valid verdict.</source>
+        <translation>複核未傳回有效結論。</translation>
+    </message>
+    <message>
+        <source>The review reached its output limit before returning a verdict.</source>
+        <translation>複核在給出結論前已達到輸出上限。</translation>
+    </message>
+    <message>
+        <source>The completion review request failed.</source>
+        <translation>完成複核要求失敗。</translation>
+    </message>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>已達複核次數上限。若要繼續，請開始新目標。</translation>
+    </message>
+    <message>
+        <source>The same gap was reported twice without new evidence.</source>
+        <translation>兩次複核發現相同的遺漏，且沒有新證據。</translation>
+    </message>
+    <message>
+        <source>Completion could not be verified. Check the evidence before resuming.</source>
+        <translation>無法確認目標已完成。請先核對證據再繼續。</translation>
+    </message>
+    <message>
+        <source>No new evidence for %1 rounds. Check the remaining work before resuming.</source>
+        <translation>連續 %1 輪沒有新證據。請先檢查剩餘工作再繼續。</translation>
+    </message>
+    <message>
         <source>Selected text</source>
         <translation>選取的文字</translation>
     </message>
@@ -2209,10 +2523,6 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Cannot find the NeverD worker or the configured external MCP server.</source>
         <translation>找不到 NeverD 工作程序或設定的外部 MCP 伺服器。</translation>
-    </message>
-    <message>
-        <source>Enter a goal and set a positive token budget and round limit.</source>
-        <translation>請輸入目標，並將 token 預算與輪數上限設為正數。</translation>
     </message>
     <message>
         <source>The goal, token budget or round limit is invalid.</source>
@@ -2390,9 +2700,17 @@ Notes, scripts and reports appear here.</source>
         <source>File relocated. The object&apos;s memory, conversations and NeverD project files are kept.</source>
         <translation>已重新定位檔案。此物件的記憶、對話與 NeverD 專案檔案均已保留。</translation>
     </message>
+    <message>
+        <source>The conversation changed. Preview the branch again.</source>
+        <translation>對話已變更，請重新預覽分支。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
+    <message>
+        <source>The model tried to report progress twice in one round. The first report was kept.</source>
+        <translation>模型在同一輪重複回報，已停止並保留首次報告。</translation>
+    </message>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>目前對話太短，壓縮無法節省空間。未傳送模型請求。</translation>
@@ -2488,6 +2806,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid saved Harness turn.</source>
         <translation>已儲存的 Harness 回合無效。</translation>
+    </message>
+    <message>
+        <source>No visible answer. You can resend your question.</source>
+        <translation>模型未傳回可見的回答。你可以重新送出問題。</translation>
+    </message>
+    <message>
+        <source>No answer requested. Wait another %1 s before retrying.</source>
+        <translation>尚未請求正式回答。請再等 %1 秒後重試。</translation>
     </message>
     <message>
         <source>The model returned an empty answer.</source>
@@ -3010,6 +3336,555 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>BackupOverview</name>
+    <message>
+        <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>已還原 %1 · 無需變更 %2 · 已略過 %3 · 失敗 %4</translation>
+    </message>
+    <message>
+        <source>Restart the restored clients.</source>
+        <translation>請重新啟動已還原的用戶端。</translation>
+    </message>
+    <message>
+        <source>Restored</source>
+        <translation>已還原</translation>
+    </message>
+    <message>
+        <source>Restore failed. Check permissions and backups.</source>
+        <translation>還原失敗。請檢查檔案權限和備份。</translation>
+    </message>
+    <message>
+        <source>Skipped: conflict or changed file.</source>
+        <translation>已略過：有衝突或檔案已變更。</translation>
+    </message>
+    <message>
+        <source>Ready: %1 · Unchanged: %2 · Skipped: %3</source>
+        <translation>可還原 %1 · 無需變更 %2 · 已略過 %3</translation>
+    </message>
+    <message>
+        <source>The selected clients already use this limit.</source>
+        <translation>所選用戶端已使用此保留上限。</translation>
+    </message>
+    <message>
+        <source>Clients updated: %1.</source>
+        <translation>已更新 %1 個用戶端的備份。</translation>
+    </message>
+    <message>
+        <source>Stopped after %1 updates. Check the remaining backup files.</source>
+        <translation>完成 %1 項更新後停止。請檢查剩餘的備份檔案。</translation>
+    </message>
+    <message>
+        <source>Backups to delete: %1 · Estimated space freed: %2</source>
+        <translation>將刪除 %1 份備份 · 預計釋出 %2</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Selected: %3</source>
+        <translation>共 %1 份備份 · 佔用 %2 · 已選 %3 項</translation>
+    </message>
+    <message>
+        <source>Select all</source>
+        <translation>全選</translation>
+    </message>
+    <message>
+        <source>Set limit…</source>
+        <translation>設定上限…</translation>
+    </message>
+    <message>
+        <source>Unavailable · excluded from totals</source>
+        <translation>無法使用 · 未計入總數</translation>
+    </message>
+    <message>
+        <source>No changes</source>
+        <translation>沒有變更</translation>
+    </message>
+    <message>
+        <source>Keep: %1 · Delete: %2 · Limit: %3 → %4</source>
+        <translation>保留 %1 份 · 刪除 %2 份 · 上限 %3 → %4</translation>
+    </message>
+    <message>
+        <source>Backups: %1 · %2 · Limit: %3</source>
+        <translation>備份 %1 份 · 佔用 %2 · 上限 %3 份</translation>
+    </message>
+    <message>
+        <source>Latest: %1</source>
+        <translation>最近備份：%1</translation>
+    </message>
+</context>
+<context>
+    <name>ToolAccessButton</name>
+    <message>
+        <source>Full access</source>
+        <translation>完整權限</translation>
+    </message>
+    <message>
+        <source>Use granted tools. Existing approvals still apply.</source>
+        <translation>可使用已授權的工具，仍依原設定審核。</translation>
+    </message>
+    <message>
+        <source>Read only</source>
+        <translation>唯讀</translation>
+    </message>
+    <message>
+        <source>Use built-in project reads only. No edits or external tools.</source>
+        <translation>僅限內建讀取工具，不修改專案或呼叫外部工具。</translation>
+    </message>
+    <message>
+        <source>Chat only</source>
+        <translation>僅交談</translation>
+    </message>
+    <message>
+        <source>Use the conversation and attached context without tools.</source>
+        <translation>使用交談記錄和附加的內容，不呼叫工具。</translation>
+    </message>
+    <message>
+        <source>Tool access · All chats</source>
+        <translation>工具權限 · 所有交談</translation>
+    </message>
+</context>
+<context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Preview restore…</source>
+        <translation>預覽還原…</translation>
+    </message>
+    <message>
+        <source>Backup overview</source>
+        <translation>備份總覽</translation>
+    </message>
+    <message>
+        <source>Review backup changes</source>
+        <translation>預覽備份變更</translation>
+    </message>
+    <message>
+        <source>Apply changes</source>
+        <translation>確認套用</translation>
+    </message>
+    <message>
+        <source>History updated, but some backup files could not be deleted.</source>
+        <translation>歷程已更新，但部分備份檔案無法刪除。</translation>
+    </message>
+    <message>
+        <source>Could not update backup history. Review the refreshed list and check the backup files.</source>
+        <translation>無法更新備份歷程。請核對重新整理後的清單並檢查備份檔案。</translation>
+    </message>
+    <message>
+        <source>Backups to keep (1–%1)</source>
+        <translation>保留份數（1–%1）</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>儲存</translation>
+    </message>
+    <message>
+        <source>Delete version…</source>
+        <translation>刪除此版本…</translation>
+    </message>
+    <message>
+        <source>Clear old backups…</source>
+        <translation>清理舊備份…</translation>
+    </message>
+    <message>
+        <source>Permanently delete the selected backup?</source>
+        <translation>永久刪除選取的備份？</translation>
+    </message>
+    <message>
+        <source>Keep only the newest backup? Backups to delete: %1.</source>
+        <translation>只保留最新一份備份？將刪除 %1 份舊備份。</translation>
+    </message>
+    <message>
+        <source>Set the limit to %1? Older backups to delete: %2.</source>
+        <translation>將保留上限設為 %1 份？將刪除 %2 份舊備份。</translation>
+    </message>
+    <message>
+        <source>This cannot be undone. Client settings will not change.</source>
+        <translation>刪除後無法復原。不會變更用戶端設定。</translation>
+    </message>
+    <message>
+        <source>No backups yet.</source>
+        <translation>目前沒有備份。</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>刪除</translation>
+    </message>
+    <message>
+        <source>Backup history</source>
+        <translation>備份歷程</translation>
+    </message>
+    <message>
+        <source>%1: selected gateway setting restored. Restart the client.</source>
+        <translation>%1：已還原所選版本的閘道設定。請重新啟動用戶端。</translation>
+    </message>
+    <message>
+        <source>%1: settings changed, but the oldest backup could not be deleted. Restart the client.</source>
+        <translation>%1：已變更設定，但無法刪除最舊的備份。請重新啟動用戶端。</translation>
+    </message>
+    <message>
+        <source>Each change backs up the file locally. Restore only changes the gateway.</source>
+        <translation>每次變更前都會在本機備份整份檔案。還原時只變更閘道項目。</translation>
+    </message>
+    <message>
+        <source>Before restore</source>
+        <translation>還原前</translation>
+    </message>
+    <message>
+        <source>Before connecting</source>
+        <translation>連線前</translation>
+    </message>
+    <message>
+        <source>Before disconnecting</source>
+        <translation>中斷連線前</translation>
+    </message>
+    <message>
+        <source>The gateway already matches this version. Nothing to restore.</source>
+        <translation>目前的閘道與此版本相同，無需還原。</translation>
+    </message>
+    <message>
+        <source>Cannot safely restore this version. Check the backup and the current gateway settings.</source>
+        <translation>無法安全還原此版本。請檢查備份和目前的閘道設定。</translation>
+    </message>
+    <message>
+        <source>Remove the unchanged file created by Tool Center.</source>
+        <translation>將刪除工具中心建立且未經修改的檔案。</translation>
+    </message>
+    <message>
+        <source>Recreate the file with only the gateway.</source>
+        <translation>將重新建立檔案，只寫入閘道項目。</translation>
+    </message>
+    <message>
+        <source>Add the gateway. Keep all other settings.</source>
+        <translation>將新增閘道，保留其他所有設定。</translation>
+    </message>
+    <message>
+        <source>Remove the gateway. Keep all other settings.</source>
+        <translation>將移除閘道，保留其他所有設定。</translation>
+    </message>
+    <message>
+        <source>Gateway changes</source>
+        <translation>閘道差異</translation>
+    </message>
+    <message>
+        <source>Restore</source>
+        <translation>還原</translation>
+    </message>
+    <message>
+        <source>%1: the backup or gateway has changed. Nothing was restored. Refresh and check the settings.</source>
+        <translation>%1：備份或閘道已變更，未執行還原。請重新整理並確認設定。</translation>
+    </message>
+    <message>
+        <source>%1: backup failed. Check client-backups in the Harness data directory. No client settings changed.</source>
+        <translation>%1：備份失敗，未變更用戶端設定。請檢查 Harness 資料目錄中的 client-backups。</translation>
+    </message>
+    <message>
+        <source>Add MCP server</source>
+        <translation>新增 MCP 伺服器</translation>
+    </message>
+    <message>
+        <source>Add process plugin</source>
+        <translation>新增行程外掛</translation>
+    </message>
+    <message>
+        <source>Connect external clients</source>
+        <translation>連接外部用戶端</translation>
+    </message>
+    <message>
+        <source>Tool Center</source>
+        <translation>工具中心</translation>
+    </message>
+    <message>
+        <source>Only grant access to programs you trust. Start a new Harness run or reconnect external clients to pick up changes.</source>
+        <translation>請只授權給您信任的程式。變更後，請啟動新的 Harness 工作或重新連接外部用戶端。</translation>
+    </message>
+    <message>
+        <source>Add MCP server…</source>
+        <translation>新增 MCP 伺服器…</translation>
+    </message>
+    <message>
+        <source>Add process plugin…</source>
+        <translation>新增行程外掛…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>重新整理</translation>
+    </message>
+    <message>
+        <source>No tool sources yet. Add a server or plugin, then choose who can use it.</source>
+        <translation>尚無工具來源。請新增伺服器或外掛，再選擇誰可以使用。</translation>
+    </message>
+    <message>
+        <source>MCP server</source>
+        <translation>MCP 伺服器</translation>
+    </message>
+    <message>
+        <source>Process plugin</source>
+        <translation>行程外掛</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>已啟用</translation>
+    </message>
+    <message>
+        <source>NeverD Harness</source>
+        <translation>NeverD Harness</translation>
+    </message>
+    <message>
+        <source>External clients</source>
+        <translation>外部用戶端</translation>
+    </message>
+    <message>
+        <source>Remove…</source>
+        <translation>移除…</translation>
+    </message>
+    <message>
+        <source>Remove %1 from the list? Its files will be kept.</source>
+        <translation>要從清單移除 %1 嗎？相關檔案將會保留。</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>移除</translation>
+    </message>
+    <message>
+        <source>Adding a source does not grant access. Choose who can use it in the list.</source>
+        <translation>新增來源不會自動授權。請在清單中選擇誰可以使用。</translation>
+    </message>
+    <message>
+        <source>Source ID</source>
+        <translation>來源 ID</translation>
+    </message>
+    <message>
+        <source>e.g. local_docs</source>
+        <translation>例如 local_docs</translation>
+    </message>
+    <message>
+        <source>Leave empty to use the plugin ID</source>
+        <translation>留空則使用外掛 ID</translation>
+    </message>
+    <message>
+        <source>Server executable</source>
+        <translation>伺服器執行檔</translation>
+    </message>
+    <message>
+        <source>Plugin manifest (plugin.json)</source>
+        <translation>外掛資訊清單 (plugin.json)</translation>
+    </message>
+    <message>
+        <source>Absolute local path</source>
+        <translation>本機絕對路徑</translation>
+    </message>
+    <message>
+        <source>Browse…</source>
+        <translation>瀏覽…</translation>
+    </message>
+    <message>
+        <source>Tool catalog (tools.json)</source>
+        <translation>工具目錄 (tools.json)</translation>
+    </message>
+    <message>
+        <source>Arguments are saved locally. Enter one per field, without shell quotes or secrets.</source>
+        <translation>引數會儲存在本機。每個欄位只填一個引數，不要加上 Shell 引號，也不要輸入金鑰等機密資訊。</translation>
+    </message>
+    <message>
+        <source>Argument %1</source>
+        <translation>引數 %1</translation>
+    </message>
+    <message>
+        <source>Remove argument %1</source>
+        <translation>移除引數 %1</translation>
+    </message>
+    <message>
+        <source>Add argument</source>
+        <translation>新增引數</translation>
+    </message>
+    <message>
+        <source>Registered</source>
+        <translation>已註冊</translation>
+    </message>
+    <message>
+        <source>Not registered</source>
+        <translation>未註冊</translation>
+    </message>
+    <message>
+        <source>Registered · not managed</source>
+        <translation>已註冊 · 非代管</translation>
+    </message>
+    <message>
+        <source>Customized entry · protected</source>
+        <translation>已自訂 · 受保護</translation>
+    </message>
+    <message>
+        <source>Disabled entry · protected</source>
+        <translation>已停用 · 受保護</translation>
+    </message>
+    <message>
+        <source>Name conflict: neverd</source>
+        <translation>名稱衝突：neverd</translation>
+    </message>
+    <message>
+        <source>Cannot verify configuration</source>
+        <translation>無法確認設定</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>連接</translation>
+    </message>
+    <message>
+        <source>Disconnect</source>
+        <translation>中斷連線</translation>
+    </message>
+    <message>
+        <source>Disconnect %1</source>
+        <translation>中斷與 %1 的連線</translation>
+    </message>
+    <message>
+        <source>%1: gateway removed. Restart the client to apply the change.</source>
+        <translation>已移除 %1 的閘道。請重新啟動用戶端以套用變更。</translation>
+    </message>
+    <message>
+        <source>The %1 settings changed. Nothing was removed.</source>
+        <translation>%1 的設定已變更，未移除任何內容。</translation>
+    </message>
+    <message>
+        <source>%1: gateway registered. Restart the client to load it.</source>
+        <translation>已為 %1 註冊閘道。請重新啟動用戶端以載入設定。</translation>
+    </message>
+    <message>
+        <source>%1: already registered. No settings changed.</source>
+        <translation>%1 已連接，未變更設定。</translation>
+    </message>
+    <message>
+        <source>%1 already has a different “neverd” server. Nothing was replaced.</source>
+        <translation>%1 已有其他名為「neverd」的伺服器，未覆寫原設定。</translation>
+    </message>
+    <message>
+        <source>Cannot safely edit the %1 configuration. Check the file or copy the configuration below.</source>
+        <translation>無法安全修改 %1 的設定。請檢查檔案，或複製下方設定手動加入。</translation>
+    </message>
+    <message>
+        <source>Could not save the %1 configuration. Check file permissions and try again.</source>
+        <translation>無法儲存 %1 的設定。請檢查檔案權限後再試一次。</translation>
+    </message>
+    <message>
+        <source>MCP configuration</source>
+        <translation>MCP 設定</translation>
+    </message>
+    <message>
+        <source>Connect external clients…</source>
+        <translation>連接外部用戶端…</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>返回</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>關閉</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>新增</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>已複製</translation>
+    </message>
+    <message>
+        <source>Copy configuration</source>
+        <translation>複製設定</translation>
+    </message>
+    <message>
+        <source>Tools listed: %1</source>
+        <translation>列出的工具：%1</translation>
+    </message>
+    <message>
+        <source>Client not found on PATH. Showing gateway tools only.</source>
+        <translation>在 PATH 中找不到用戶端。僅顯示閘道工具。</translation>
+    </message>
+    <message>
+        <source>Client verification failed. Showing gateway tools only.</source>
+        <translation>用戶端驗證失敗。僅顯示閘道工具。</translation>
+    </message>
+    <message>
+        <source>Connect %1</source>
+        <translation>連接 %1</translation>
+    </message>
+    <message>
+        <source>Connection test timed out.</source>
+        <translation>連線測試逾時。</translation>
+    </message>
+    <message>
+        <source>Discovery only. No tool was called. Project settings and client approvals still apply.</source>
+        <translation>測試只讀取清單，未呼叫工具。實際使用仍受專案設定和用戶端核准限制。</translation>
+    </message>
+    <message>
+        <source>Gateway discovery failed. Check the enabled sources and their permissions.</source>
+        <translation>無法取得閘道工具。請檢查已啟用的來源和權限。</translation>
+    </message>
+    <message>
+        <source>Gateway only. Refresh “neverd” in %1, keep it connected and test again.</source>
+        <translation>僅驗證了閘道。請在 %1 中重新整理「neverd」，保持連線後再次測試。</translation>
+    </message>
+    <message>
+        <source>Gateway only. Tool Center does not manage this registration.</source>
+        <translation>僅驗證了閘道。此註冊項目不由工具中心管理。</translation>
+    </message>
+    <message>
+        <source>An active connection using this registration requested this list. The client may filter it.</source>
+        <translation>使用此註冊項目的連線已要求這份清單，且仍在線上。用戶端可能會篩選部分工具。</translation>
+    </message>
+    <message>
+        <source>Opens a temporary VS Code window without your profile or extensions.</source>
+        <translation>將開啟暫時的 VS Code 視窗，不載入你的個人設定和擴充功能。</translation>
+    </message>
+    <message>
+        <source>No tools listed. Check external access in Tool Center.</source>
+        <translation>未找到工具。請在工具中心檢查外部存取權限。</translation>
+    </message>
+    <message>
+        <source>Settings or tools changed. Refresh and test again.</source>
+        <translation>設定或工具已變更。請重新整理後再試。</translation>
+    </message>
+    <message>
+        <source>Status reflects user settings. Testing starts enabled sources with external access but never calls a tool.</source>
+        <translation>狀態以使用者設定為準。測試會啟動已啟用且允許外部存取的來源，但不會呼叫工具。</translation>
+    </message>
+    <message>
+        <source>Test again</source>
+        <translation>重新測試</translation>
+    </message>
+    <message>
+        <source>Test connection</source>
+        <translation>測試連線</translation>
+    </message>
+    <message>
+        <source>Testing connection…</source>
+        <translation>正在測試連線…</translation>
+    </message>
+    <message>
+        <source>The client’s MCP module confirmed these tools in an isolated profile.</source>
+        <translation>用戶端的 MCP 模組已在隔離設定中確認以下工具。</translation>
+    </message>
+    <message>
+        <source>Gateway only. OMP needs Bun and the @oh-my-pi/pi-coding-agent package.</source>
+        <translation>僅顯示閘道工具。OMP 需要 Bun 和 @oh-my-pi/pi-coding-agent 套件。</translation>
+    </message>
+    <message>
+        <source>Gemini CLI connected. Names are from the gateway. To list tools in the client, install @google/gemini-cli-core alongside Gemini CLI.</source>
+        <translation>Gemini CLI 已連線，工具名稱來自閘道。若要由用戶端列出工具，請在 Gemini CLI 旁安裝 @google/gemini-cli-core。</translation>
+    </message>
+    <message>
+        <source>The client confirmed these tools in an isolated profile.</source>
+        <translation>用戶端已在隔離設定中確認以下工具。</translation>
+    </message>
+    <message>
+        <source>The client connected. Tool names are from the gateway.</source>
+        <translation>用戶端已連線。工具清單來自閘道。</translation>
+    </message>
+</context>
+<context>
     <name>WorkspaceSettings</name>
     <message>
         <source>Allow automatically</source>
@@ -3074,6 +3949,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Memory</source>
         <translation>記憶</translation>
+    </message>
+    <message>
+        <source>Tool Center…</source>
+        <translation>工具中心…</translation>
     </message>
     <message>
         <source>Model and analysis settings…</source>

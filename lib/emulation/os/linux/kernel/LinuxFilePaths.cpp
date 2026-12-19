@@ -103,6 +103,18 @@ LinuxFiles::parsePath(llvm::StringRef Path) {
   return ParsedPath{std::move(Name), RequiresDirectory};
 }
 
+std::optional<LinuxFiles::ParsedPath>
+LinuxFiles::resolvePath(llvm::StringRef Name, uint32_t Directory) const {
+  if (Name.starts_with('/'))
+    return parsePath(Name);
+  // A relative name starts at the working directory, as at a directory FD;
+  // this join leaves parent components, which need that walk, refused.
+  if (Name.empty() || Directory != AtCurrentDirectory ||
+      !Options->WorkingDirectory)
+    return std::nullopt;
+  return parsePath(*Options->WorkingDirectory + "/" + Name.str());
+}
+
 LinuxFiles::PathKind LinuxFiles::lookupPath(const std::string &Path,
                                             bool RequiresDirectory) const {
   if (Path == "/" || DirectoryMetadata.contains(Path) ||
@@ -158,7 +170,8 @@ LinuxFiles::PathKind LinuxFiles::lookupPath(const std::string &Path,
 }
 
 llvm::Expected<std::optional<uint64_t>>
-LinuxFiles::access(uint64_t Address, uint32_t Mode, ProcessResult &Result) {
+LinuxFiles::access(uint32_t DirectoryFD, uint64_t Address, uint32_t Mode,
+                   ProcessResult &Result) {
   // Linux validates the int mode before importing the pathname. Credentials,
   // ACLs and mount policy are not implied by a file's metadata observation.
   if (Mode & ~uint32_t(FileAccessMask))
@@ -168,7 +181,7 @@ LinuxFiles::access(uint64_t Address, uint32_t Mode, ProcessResult &Result) {
     return Imported.takeError();
   if (const auto *Error = std::get_if<uint32_t>(&*Imported))
     return std::optional<uint64_t>(uint64_t(0) - *Error);
-  auto Path = parsePath(std::get<std::string>(*Imported));
+  auto Path = resolvePath(std::get<std::string>(*Imported), DirectoryFD);
   if (!Path)
     return unsupported(Result, FilePathForm);
   switch (lookupPath(Path->Name, Path->RequiresDirectory)) {
@@ -215,8 +228,15 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
     return std::optional<uint64_t>(uint64_t(0) - *Error);
   const auto &Original = std::get<std::string>(*Imported);
   std::string Start = "/";
-  const bool FromDirectory = !llvm::StringRef(Original).starts_with('/') &&
-                             DirectoryFD != AtCurrentDirectory;
+  const bool Relative = !llvm::StringRef(Original).starts_with('/');
+  const bool FromDirectory = Relative && DirectoryFD != AtCurrentDirectory;
+  // The working directory is where a cwd-relative name starts, as a
+  // directory FD is for a name relative to it.
+  const bool FromWorkingDirectory = Relative && !Original.empty() &&
+                                    DirectoryFD == AtCurrentDirectory &&
+                                    Options->WorkingDirectory.has_value();
+  if (FromWorkingDirectory)
+    Start = *Options->WorkingDirectory;
   if (FromDirectory) {
     auto I = Descriptors.find(DirectoryFD);
     if (I == Descriptors.end())
@@ -226,11 +246,12 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
       return std::optional<uint64_t>(uint64_t(0) - NotDirectory);
     Start = D->Path;
   }
-  auto Path = FromDirectory ? std::nullopt : parsePath(Original);
+  auto Path = FromDirectory || FromWorkingDirectory ? std::nullopt
+                                                    : parsePath(Original);
   const bool Walked = !Path;
   if (Walked) {
     if (!llvm::StringRef(Original).starts_with('/') &&
-        DirectoryFD == AtCurrentDirectory)
+        DirectoryFD == AtCurrentDirectory && !FromWorkingDirectory)
       return unsupported(Result, FilePathForm);
     llvm::SmallVector<llvm::StringRef> Components;
     llvm::StringRef(Original).split(Components, '/', -1, false);

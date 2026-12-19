@@ -59,8 +59,9 @@ QHash<QString, CatalogEntry> readDefaults() {
                qPrintable(entry["id"].toString()));
       continue;
     }
-    const CatalogEntry route{entry["host"].toString(),
-                             {context, output, !displayOnly, name}};
+    const CatalogEntry route{
+        entry["host"].toString(),
+        {context, output, !displayOnly, name, entry["family"] == "deepseek"}};
     auto ids = entry["aliases"].toArray();
     ids.append(entry["id"]);
     for (const auto &alias : ids) {

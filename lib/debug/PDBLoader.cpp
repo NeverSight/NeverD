@@ -56,6 +56,7 @@
 #include "llvm/DebugInfo/PDB/Native/TpiStream.h"
 #include "llvm/DebugInfo/PDB/PDB.h"
 #include "llvm/Object/COFF.h"
+#include "llvm/Support/Allocator.h"
 #include "llvm/Support/BinaryStreamReader.h"
 #include "llvm/Support/BinaryStreamRef.h"
 #include "llvm/Support/Debug.h"
@@ -661,7 +662,13 @@ struct PDBDebugContext::Impl {
   std::unique_ptr<llvm::pdb::IPDBSession> Session;
   llvm::pdb::NativeSession *Native = nullptr;
   llvm::codeview::CPUType CPU = llvm::codeview::CPUType::Unknown;
-  std::vector<Section> Sections;
+  // Publics, locals and procedure records refer to the original section
+  // numbers. Only the ranges need to outlive the image used at load time.
+  struct PDBSectionSpan {
+    va_t VA;
+    uint64_t Size;
+  };
+  std::vector<PDBSectionSpan> Sections;
 
   using ModuleRange = pdb_loader_detail::ModuleRange;
   std::vector<ModuleRange> Contribs;
@@ -791,7 +798,7 @@ struct PDBDebugContext::Impl {
   va_t resolveVA(uint16_t Seg, uint32_t Off) const {
     if (Seg == 0 || Seg > Sections.size())
       return 0;
-    const Section &Owner = Sections[Seg - 1];
+    const PDBSectionSpan &Owner = Sections[Seg - 1];
     if (Off >= Owner.Size || Off > InvalidVA - Owner.VA)
       return 0;
     return Owner.VA + Off;
@@ -834,7 +841,7 @@ struct PDBDebugContext::Impl {
 
   std::optional<std::pair<uint16_t, uint32_t>> sectOffForVA(va_t Addr) const {
     for (size_t I = 0; I < Sections.size(); ++I) {
-      const Section &Owner = Sections[I];
+      const PDBSectionSpan &Owner = Sections[I];
       if (Addr < Owner.VA || Addr - Owner.VA >= Owner.Size)
         continue;
       return std::make_pair(static_cast<uint16_t>(I + 1),
@@ -1786,17 +1793,22 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
   Ctx->PImpl->CPU = cpuTypeFromMachine(DBI.getMachineType());
   Ctx->PImpl->PtrSize =
       (Image.Arch == Arch::X64 || Image.Arch == Arch::AArch64) ? 8 : 4;
-  Ctx->PImpl->Sections.assign(Image.Sections.begin(),
-                              Image.Sections.begin() + SecHeaders.size());
   {
-    const size_t FixedSectionCount = pdb_loader_detail::firstPostLinkSection(
-        Ctx->PImpl->Sections.size(), [&](size_t I) {
-          return llvm::StringRef(Ctx->PImpl->Sections[I].Name);
+    const auto Sections =
+        llvm::ArrayRef(Image.Sections).take_front(SecHeaders.size());
+    Ctx->PImpl->Sections.reserve(Sections.size());
+    for (const Section &S : Sections)
+      Ctx->PImpl->Sections.push_back({S.VA, S.Size});
+    const size_t FixedSectionCount =
+        pdb_loader_detail::firstPostLinkSection(Sections.size(), [&](size_t I) {
+          return llvm::StringRef(Sections[I].Name);
         });
     class Visitor : public llvm::pdb::ISectionContribVisitor {
     public:
-      Visitor(Impl &Owner, size_t FixedSectionCount)
-          : Owner(Owner), FixedSectionCount(FixedSectionCount) {}
+      Visitor(Impl &Owner, llvm::ArrayRef<Section> Sections,
+              size_t FixedSectionCount)
+          : Owner(Owner), Sections(Sections),
+            FixedSectionCount(FixedSectionCount) {}
       void visit(const llvm::pdb::SectionContrib &C) override {
         if (C.Size <= 0)
           return;
@@ -1806,7 +1818,7 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
         const uint64_t Size = static_cast<uint64_t>(C.Size);
         if (Size > InvalidVA - VA)
           return;
-        const Section &Section = Owner.Sections[C.ISect - 1];
+        const Section &Section = Sections[C.ISect - 1];
         const uint32_t Flags = C.Characteristics;
         const bool ReadOnlyData =
             C.ISect <= FixedSectionCount &&
@@ -1830,9 +1842,10 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
         visit(C.Base);
       }
       Impl &Owner;
+      llvm::ArrayRef<Section> Sections;
       size_t FixedSectionCount;
     };
-    Visitor ContribVisitor(*Ctx->PImpl, FixedSectionCount);
+    Visitor ContribVisitor(*Ctx->PImpl, Sections, FixedSectionCount);
     DBI.visitSectionContributions(ContribVisitor);
     std::sort(Ctx->PImpl->Contribs.begin(), Ctx->PImpl->Contribs.end(),
               [](const Impl::ModuleRange &A, const Impl::ModuleRange &B) {
@@ -1859,15 +1872,6 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
   }
   // Phase B walks TPI/IPI records on first type use.  Load still does not
   // enter LLVM's SymbolCache lazy type graph.
-
-  auto ResolveVA = [&](uint16_t Seg, uint32_t Off) -> va_t {
-    if (Seg == 0 || Seg > SecHeaders.size())
-      return 0;
-    const Section &Owner = Image.Sections[Seg - 1];
-    if (Off >= Owner.Size || Off > InvalidVA - Owner.VA)
-      return 0;
-    return Owner.VA + Off;
-  };
 
   pdb_loader_detail::FunctionNameRegistry FunctionNames;
   pdb_loader_detail::FunctionNameRegistry DataNames;
@@ -1908,8 +1912,16 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
       // backing stream once and parse those records from the contiguous view.
       // `--func` keeps the stream and address map instead: a 328MB companion
       // must not copy every S_PUB32 to name one entry.
-      std::unique_ptr<llvm::msf::MappedBlockStream> SymStream =
-          PDB.createIndexedStream(static_cast<uint16_t>(SymIndex));
+      // LLVM materializes a fragmented stream in its allocator. The full
+      // scan copies the names it keeps, so its scratch can die with the
+      // stream. A selected read retains the stream and uses the PDB arena.
+      llvm::BumpPtrAllocator PublicRecordStorage;
+      auto SymStream =
+          RestrictPublics
+              ? PDB.createIndexedStream(static_cast<uint16_t>(SymIndex))
+              : llvm::msf::MappedBlockStream::createIndexedStream(
+                    PDB.getMsfLayout(), PDB.getMsfBuffer(), SymIndex,
+                    PublicRecordStorage);
       if (!SymStream)
         return pdbLoadError("cannot read backing symbol stream");
       if (RestrictPublics) {
@@ -1956,7 +1968,7 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
           if (auto ParseErr =
                   pdb_loader_detail::parsePublicSym32At(SymBytes, Off, Pub))
             return ParseErr;
-          const va_t VA = ResolveVA(Pub.Segment, Pub.Offset);
+          const va_t VA = Ctx->PImpl->resolveVA(Pub.Segment, Pub.Offset);
           if (VA == 0)
             continue;
           if (Pub.IsFunction)
@@ -2008,7 +2020,8 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
             for (const auto &Ref : Refs) {
               const auto Start = readReferencedProcedure(*ModuleOr, Ref);
               const va_t VA =
-                  Start ? ResolveVA(Start->Segment, Start->Offset) : 0;
+                  Start ? Ctx->PImpl->resolveVA(Start->Segment, Start->Offset)
+                        : 0;
               if (VA == 0)
                 continue;
               // Publics name the linked functions as callers spell them; a
@@ -2062,7 +2075,7 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
     }
     llvm::Error ScanErr = forEachProcedureSymbol(
         ModuleOr->getSymbolArray(), [&](const llvm::codeview::ProcSym &Proc) {
-          const va_t VA = ResolveVA(Proc.Segment, Proc.CodeOffset);
+          const va_t VA = Ctx->PImpl->resolveVA(Proc.Segment, Proc.CodeOffset);
           if (VA == 0)
             return llvm::Error::success();
           std::lock_guard<std::mutex> Guard(NamesMutex);
@@ -2118,8 +2131,11 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
   Ctx->PImpl->Loaded =
       !Ctx->PImpl->Functions.empty() || Ctx->PImpl->hasLazyPublics();
   Ctx->PImpl->Session = std::move(Session);
-  // Types serve every PDB that analysis reads; an inspection only counts names.
-  if (Ctx->PImpl->Loaded && Ctx->PImpl->Native && Policy != LoadPolicy::Inspect)
+  // A selected function can overlap the type read with analysis. A full
+  // image can serve names alone for its entire lifetime. Let ensureGraph
+  // open its type streams on demand under TypeMutex.
+  if (RestrictPublics && Ctx->PImpl->Loaded && Ctx->PImpl->Native &&
+      Policy != LoadPolicy::Inspect)
     Ctx->PImpl->startTypePrefetch();
   LLVM_DEBUG(llvm::dbgs() << "pdb: loaded " << Ctx->PImpl->Functions.size()
                           << " function symbols from "

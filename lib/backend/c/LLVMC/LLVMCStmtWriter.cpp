@@ -3469,9 +3469,8 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
               // Only nested block emission uses the inner layout. Once
               // the braces close, the join must be tested against the
               // enclosing region, which can still have a late side arm.
-              llvm::SaveAndRestore<
-                  const llvm::SmallPtrSetImpl<const llvm::BasicBlock *> *>
-                  InRelease(BracedRegion, &ReleaseSet);
+              llvm::SaveAndRestore<BracedLayout> InRelease(BracedRegion,
+                                                           {&ReleaseSet});
               writeBasicBlock(RegionBB, Indent + 1);
               continue;
             }
@@ -3673,9 +3672,8 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
               InlinedFallthroughBlocks.insert(PhiStep);
           }
           {
-            llvm::SaveAndRestore<
-                const llvm::SmallPtrSetImpl<const llvm::BasicBlock *> *>
-                InSkip(BracedRegion, &SkipSet);
+            llvm::SaveAndRestore<BracedLayout> InSkip(BracedRegion,
+                                                      {&SkipSet, SkipTarget});
             for (const llvm::BasicBlock &RegionBB : *From->getParent()) {
               if (SkipSet.count(&RegionBB))
                 writeBasicBlock(RegionBB, Indent + 1);
@@ -3727,9 +3725,7 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
         emitIndent(Indent);
         OS << "} else {\n";
         {
-          llvm::SaveAndRestore<
-              const llvm::SmallPtrSetImpl<const llvm::BasicBlock *> *>
-              InJoin(BracedRegion, &JoinSet);
+          llvm::SaveAndRestore<BracedLayout> InJoin(BracedRegion, {&JoinSet});
           for (const llvm::BasicBlock &RegionBB : *From->getParent()) {
             if (JoinSet.count(&RegionBB))
               writeBasicBlock(RegionBB, Indent + 1);
@@ -7808,6 +7804,14 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
                      !Call.getFunctionType()->isVarArg()))
         throw std::runtime_error("invalid source scalar argument");
       Argument = "(" + Spelling.str() + ")(" + Argument + ")";
+    } else if (Operand->getType()->isIntegerTy(64) &&
+               llvm::isa<llvm::ConstantInt>(Operand) &&
+               Source >= Call.getFunctionType()->getNumParams() &&
+               Call.getFunctionType()->isVarArg() && !BoundedVarargs &&
+               !PointerSpelling) {
+      // No parameter converts a literal at an ellipsis. A small or negative
+      // i64 otherwise becomes an int, losing the high word or a stack slot.
+      Argument = "(uint64_t)(" + Argument + ")";
     }
     const bool Integer = Operand->getType()->isIntegerTy();
     if (VaListParameter && ArgIdx == *VaListParameter &&
@@ -8491,16 +8495,26 @@ kernelLogLiteral(const BinaryImage &Img, va_t Address,
 }
 
 // A scalar PHI or select has no inherent pointer identity. Only a full-width
-// conversion feeding a verified %s can replace a linked address on its
-// incoming edge. %p observes the address; a scanner writes through it.
+// conversion feeding a verified format or %s slot can replace a linked
+// address on its incoming edge. %p observes the address; a scanner
+// writes through its conversion operands.
 std::optional<std::string> mergedStringLiteral(
     const BinaryImage &Img, const llvm::Instruction &Merge,
     const llvm::ConstantInt &Incoming,
     const RelocationProvenanceIndex *Relocations,
     llvm::function_ref<std::optional<va_t>(const llvm::Value *)> AddressOf) {
-  if (!Merge.hasOneUse() || Incoming.getBitWidth() != Img.getPointerSize() * 8)
+  if (Incoming.getBitWidth() != Img.getPointerSize() * 8)
     return std::nullopt;
-  const auto *Cast = llvm::dyn_cast<llvm::IntToPtrInst>(*Merge.user_begin());
+  // A loop-carried PHI can feed itself on the edge that skips the
+  // logger. Require a single external use of the merged value.
+  const llvm::IntToPtrInst *Cast = nullptr;
+  for (const auto *User : Merge.users()) {
+    if (User == &Merge)
+      continue;
+    if (Cast || !llvm::isa<llvm::IntToPtrInst>(User))
+      return std::nullopt;
+    Cast = llvm::cast<llvm::IntToPtrInst>(User);
+  }
   if (!Cast || !Cast->hasOneUse() || Cast->getAddressSpace() != 0)
     return std::nullopt;
   const auto &Use = *Cast->use_begin();
@@ -8509,7 +8523,11 @@ std::optional<std::string> mergedStringLiteral(
     return std::nullopt;
   const auto *Log = linkedLogger(Img, *Call);
   const unsigned Index = Call->getArgOperandNo(&Use);
-  if (!Log || Log->Scan || Index < Log->FixedCount)
+  if (!Log)
+    return std::nullopt;
+  if (Index == Log->formatIndex())
+    return kernelLogLiteral(Img, Incoming.getZExtValue(), Relocations);
+  if (Log->Scan || Index < Log->FixedCount)
     return std::nullopt;
   const auto Format = AddressOf(Call->getArgOperand(Log->formatIndex()));
   llvm::StringRef Text;
