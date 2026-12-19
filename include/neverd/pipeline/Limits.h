@@ -320,6 +320,10 @@ inline constexpr int
     kPipelineLibraryRecognitionPipelineRecognizeLibrariesCallsSizeLimit = 128;
 
 // lib/pipeline/PipelineLowIR.cpp
+// Optional i386 register-effect proofs for repeated omitted calls. Keep
+// both the number of probes and each physical code range bounded.
+inline constexpr size_t kI386RepeatedLeafTargets = 32;
+inline constexpr size_t kI386RepeatedLeafBytes = 256;
 inline constexpr int kPipelineLowIRComputeCallRegisterEffectsBatchSizeSelected =
     32;
 inline constexpr int kPipelineLowIRComputeCallRegisterEffectsBatchSizeDefault =

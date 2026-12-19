@@ -192,6 +192,11 @@ TEST(BTFTypeImport, CallbackRequiresTheWholeTypedPointerPath) {
       EXPECT_FALSE(btfIntegerCallback(**Index, "code", 0, {4, 0}, 6));
       const auto Callback = btfIntegerCallback(**Index, "code", 0, {8, 0}, 6);
       ASSERT_EQ(bool(Callback), Info == 0x04000001u && Parameter == 1);
+      EXPECT_EQ(bool(btfRecordCallback(**Index, "node", 16, {8, 0}, 6)),
+                bool(Callback));
+      EXPECT_FALSE(btfRecordCallback(**Index, "node", 16, {8, 4}, 6));
+      EXPECT_FALSE(btfRecordCallback(**Index, "node", 8, {8, 0}, 6));
+      EXPECT_FALSE(btfRecordCallback(**Index, "node", 16, {8, 0, 0}, 6));
       if (Callback) {
         EXPECT_EQ(Callback->ResultBytes, 0u);
         ASSERT_EQ(Callback->Widths.size(), 1u);

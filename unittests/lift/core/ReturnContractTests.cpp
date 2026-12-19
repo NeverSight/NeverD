@@ -2649,6 +2649,42 @@ TEST(ReturnContracts, WideResultDoesNotReuseAnUnreadCallClobber) {
   EXPECT_EQ(F.CallClobbers[1].Value, High);
 }
 
+TEST(ReturnContracts, AResultUsedByTheNextCallKeepsItsSsaDefinition) {
+  // f(); consume(eax); ... loop. Dead phis after consume are not
+  // evidence that f returned a pair. If f really does return a pair,
+  // the explicit argument of consume must still name its low word.
+  for (bool Wide : {false, true}) {
+    SCOPED_TRACE(Wide);
+    auto Low = inRegister(x86reg::RAX, 4, 1, 1);
+    auto High = inRegister(x86reg::RDX, 4, 2, 2);
+    Low.TheArch = High.TheArch = Arch::X86;
+    auto Word = [](uint32_t N) { return MedVar::makeConst(N, 4); };
+    auto Call = operation(NdOp::CALL, Low, {Word(CalleeEntry)});
+    Call.Addr = CallerEntry;
+    auto Consume = operation(NdOp::CALL, {}, {Word(CalleeEntry + 64), Low});
+    Consume.Addr = CallerEntry + 5;
+    auto F =
+        function(CallerEntry,
+                 {block({Call, Consume, operation(NdOp::BRANCH, {}, {Word(0)})},
+                        {0}, {0})});
+    auto &B = F.Blocks.front();
+    for (auto Value : {Low, High}) {
+      auto &Phi = B.Phis.emplace_back();
+      Phi.Output = Value;
+      Phi.Output.SSAVer += 2;
+      Value.SSAVer += 4;
+      Phi.Args = {{0, Value}};
+    }
+    const std::set<va_t> Known{CalleeEntry};
+    modelCallWideIntReturn(F, Arch::X86, Wide ? &Known : nullptr);
+    ASSERT_EQ(B.Ops.size(), Wide ? 5u : 3u);
+    EXPECT_EQ(B.Ops[0].Output.Size, Wide ? 8u : 4u);
+    EXPECT_EQ(B.Ops[Wide ? 3 : 1].Inputs[1], B.Ops[Wide ? 1 : 0].Output);
+    EXPECT_EQ(B.Phis[0].Args.front().second.SSAVer, Low.SSAVer + 4);
+    EXPECT_EQ(B.Phis[1].Args.front().second.SSAVer, High.SSAVer + 4);
+  }
+}
+
 TEST(ReturnContracts, AResultLowWordReachesAJoinThroughASplitEdge) {
   // The low word is live on one arm only. The SSA edge block contains
   // no uses of its own and the join names the old call result.

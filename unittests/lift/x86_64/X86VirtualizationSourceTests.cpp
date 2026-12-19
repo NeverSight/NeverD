@@ -4729,6 +4729,27 @@ TEST(X86LinuxKernelSource, I386PairTimeConversionForwardsBothWords) {
   }
 }
 
+TEST(X86LinuxKernelSource, I386TraceAndPerfQueriesReturnBothWords) {
+  for (const char *Name :
+       {"tracing_map_read_sum", "tracing_map_read_var",
+        "tracing_map_read_var_once", "perf_get_pgtable_size"}) {
+    SCOPED_TRACE(Name);
+    // ECX is a decoy; only the high half of the result is consumed.
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0xb9, 9, 0, 0, 0, 0xe8, 3, 0, 0, 0, 0x89, 0xd0, 0xc3, 0x8b,
+                    0x14, 0xd0, 0x8b, 0x00, 0xc3});
+    I.Symbols.front().Size = 13;
+    I.addSymbol(Name, Entry + 13, 6, true).Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      EXPECT_EQ(CI.Args.size(), 2u) << C.str();
+      EXPECT_EQ(F.Blocks[CI.BlockId].Ops[CI.OpIdx].Output.Size, 8u);
+      EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, I386PairKeepsUntouchedInputExit) {
   // Return the original EDX:EAX pair on one path; otherwise double
   // it with ADD/ADC. The second variant uses EAX as scratch but
@@ -5015,6 +5036,89 @@ TEST(X86LinuxKernelSource, I386PredicateDoesNotReadTheRestOfECX) {
     ASSERT_TRUE(F.ReturnType);
     EXPECT_EQ(F.ReturnType->Size, 1u) << C.str();
     EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+  });
+}
+
+TEST(X86LinuxKernelSource, I386RepeatedOmittedLeafProvesTheReusedIp) {
+  for (bool WritesDX : {false, true}) {
+    // Two lookups with different hashes, one definition of EDX. A
+    // callee writing just DL invalidates the whole-word proof.
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0xba,
+                    37,
+                    0,
+                    0,
+                    0,
+                    0xb8,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0xe8,
+                    11,
+                    0,
+                    0,
+                    0,
+                    0xb8,
+                    2,
+                    0,
+                    0,
+                    0,
+                    0xe8,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0xc3,
+                    0x01,
+                    0xd0,
+                    uint8_t(WritesDX ? 0xb2 : 0x90),
+                    uint8_t(WritesDX ? 0x07 : 0x90),
+                    0xc3});
+    I.Symbols.front().Size = 26;
+    I.addSymbol("lookup", Entry + 26, 5, true).Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 2u);
+      const auto &CI = F.CallInfos.back();
+      const auto &Call = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      EXPECT_EQ(bool(Call.CallPreservedGPRs & (1u << (x86reg::RDX / 8))),
+                !WritesDX)
+          << C.str();
+      if (!WritesDX) {
+        ASSERT_EQ(CI.Args.size(), 2u) << C.str();
+        EXPECT_EQ(CI.Args[1].ConstVal, 37u);
+        EXPECT_FALSE(C.contains("no recovered")) << C.str();
+      }
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, I386PciIrqRoutingHasThreeRegisterArguments) {
+  // A saved value in the outgoing stack slot isn't a fourth parameter.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x6a, 99, 0xb8, 7, 0,    0, 0, 0xba, 3, 0,    0,    0,   0xb9,
+                  11,   0,  0,    0, 0xe8, 2, 0, 0,    0, 0x5b, 0xc3, 0xc3});
+  I.Symbols.front().Size = 24;
+  I.addSymbol("pcibios_set_irq_routing", Entry + 24, 1, true).Origin =
+      NameOrigin::Stated;
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef Text) {
+    ASSERT_EQ(F.CallInfos.size(), 1u);
+    const auto &Args = F.CallInfos.front().Args;
+    ASSERT_EQ(Args.size(), 3u) << Text.str();
+    EXPECT_EQ(Args[0].ConstVal, 7u);
+    EXPECT_EQ(Args[1].ConstVal, 3u);
+    EXPECT_EQ(Args[2].ConstVal, 11u);
+    EXPECT_FALSE(Text.contains("no recovered")) << Text.str();
+  });
+  // Its callback has four arguments instead. EDX is the device and
+  // [esp+4] is irq; the unused ECX parameter still owns its position.
+  auto Router = image(Arch::X86, BinaryFormat::ELF,
+                      {0x8b, 0x44, 0x24, 4, 0x01, 0xd0, 0xc3});
+  Router.Symbols.front().Name = "pirq_bios_set";
+  Router.Symbols.front().Origin = NameOrigin::Stated;
+  checkKernelProjection(Router, [](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_EQ(F.Params.size(), 4u) << C.str();
+    EXPECT_EQ(F.Params[2].RegOff, x86reg::RCX);
   });
 }
 
@@ -8014,6 +8118,29 @@ TEST(X86LinuxKernelSource, RetpolineFrameOutputUsesTheRegparmPrefix) {
   }
 }
 
+TEST(X86LinuxKernelSource, I386SeekForwardsOffsetAndStackWhenceThroughThunk) {
+  // file->f_op->llseek(file, loff_t, whence). EDX and ECX are both
+  // incoming, the pushed fourth word is read above the saved EDI.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x57, 0x8b, 0x78, 0x14, 0x8b, 0x7f, 4,    0xff, 0x74, 0x24,
+                  8,    0xe8, 3,    0,    0,    0,    0x59, 0x5f, 0xc3, 0xe8,
+                  1,    0,    0,    0,    0xcc, 0x89, 0x3c, 0x24, 0xc3});
+  I.Symbols.front().Size = 19;
+  I.Symbols.front().Name = "vfs_llseek";
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  I.addSymbol("dispatch", Entry + 19, 10, true);
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+    const auto &CI = F.CallInfos.front();
+    EXPECT_TRUE(CI.IsIndirect);
+    ASSERT_EQ(CI.Args.size(), 4u) << C.str();
+    EXPECT_EQ(CI.IntegerRegisterArgCount, 3);
+    EXPECT_EQ(F.Blocks[CI.BlockId].Ops[CI.OpIdx].Output.Size, 8u);
+    EXPECT_TRUE(C.contains("arg3")) << C.str();
+    EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+  });
+}
+
 TEST(X86LinuxKernelSource, I386ParamCallbackUsesBufferAndParameter) {
   for (bool Store : {false, true})
     for (bool Matching : {false, true}) {
@@ -9449,6 +9576,11 @@ TEST(X86LinuxKernelSource, KernelFormatSlotAndScanDestinations) {
       {"cpu_device_create", "cpu%d", 4, 3, 1, NdTypeKind::Ptr},
       {"clkdev_create", "clk%u", 3, 2, 1, NdTypeKind::Ptr},
       {"clkdev_hw_create", nullptr, 3, 2, 0, NdTypeKind::Ptr},
+      {"kobject_add", nullptr, 3, 2, 0, NdTypeKind::Int},
+      {"kobject_set_name", nullptr, 2, 1, 0, NdTypeKind::Int},
+      {"kobject_init_and_add", nullptr, 4, 3, 0, NdTypeKind::Int},
+      {"btf_show", ",", 2, 1, 0, NdTypeKind::Void},
+      {"btf_show", "%s%s%s", 2, 1, 3, NdTypeKind::Void},
       {"dynamic_dname", "%s", 3, 2, 1, NdTypeKind::Ptr},
       {"kthread_create_worker", "%u", 2, 1, 1, NdTypeKind::Ptr},
       {"kthread_create_worker_on_cpu", "%u", 3, 2, 1, NdTypeKind::Ptr},
@@ -9908,6 +10040,115 @@ TEST(X86LinuxKernelSource, XenStaticCallBindsOperationAndNonSysVFourthWord) {
     EXPECT_EQ(Commas, (std::vector<size_t>{2, 3, 1, 2, 4, 5, 2, 2, 5, 5, 2, 1,
                                            5, 1, 2, 1}))
         << Text.str();
+  });
+}
+
+TEST(X86LinuxKernelSource, GovernorStopPartRetainsOnlyThePolicy) {
+  for (auto A : {Arch::X64, Arch::X86}) {
+    EXPECT_EQ(x86LinuxVoidParameters("cpufreq_stop_governor", A), 1u);
+    EXPECT_EQ(x86LinuxVoidParameters("cpufreq_stop_governor.part.17", A), 1u);
+    EXPECT_FALSE(x86LinuxVoidParameters("cpufreq_stop_governor.part.", A));
+    EXPECT_FALSE(
+        x86LinuxVoidParameters("cpufreq_stop_governor.part.2.isra.1", A));
+    EXPECT_FALSE(
+        x86LinuxVoidParameters("cpufreq_stop_governor.constprop.0", A));
+  }
+}
+
+TEST(X86LinuxKernelSource, EfiPrmRequiresTheSameParameterRecord) {
+  for (bool Match : {false, true}) {
+    auto I = image(Arch::X64, BinaryFormat::ELF,
+                   {0x53, 0x6a, 0x00,
+                    0x48, 0x89, 0xfb,
+                    0x48, 0x8b, uint8_t(Match ? 0x73 : 0x75),
+                    32,   0x48, 0x8b,
+                    0x7b, 16,   0x48,
+                    0x89, 0xe2, 0xe8,
+                    3,    0,    0,
+                    0,    0x59, 0x5b,
+                    0xc3, 0xc3});
+    I.Symbols.front().Name = "acpi_platformrt_space_handler";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Symbols.front().Size = 25;
+    I.addSymbol("__efi_call", Entry + 25, 1, true).Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      unsigned Seen = 0;
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          if (Op.Opcode == NdOp::CALL) {
+            ++Seen;
+            EXPECT_EQ(bool(Op.IntegerCallSignature), Match);
+            if (Op.IntegerCallSignature)
+              EXPECT_EQ(Op.IntegerCallSignature->Parameters.size(), 3u);
+          }
+      EXPECT_EQ(Seen, 1u);
+      if (Match)
+        EXPECT_FALSE(C.contains("no recovered")) << C.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, NativeEfiCallsUseTheSelectedServicePrototype) {
+  std::vector<uint8_t> B;
+  auto Service = [&](uint8_t Offset, va_t Root) {
+    // RDI names a service, not the first EFI argument. R9 is live only
+    // for five-payload services. A 64-bit payload must survive in RDX.
+    B.insert(B.end(),
+             {0xbe, 17, 0,    0,    0,  0x48, 0xba, 2, 0,    0,    0,   3,
+              0,    0,  0,    0xb9, 19, 0,    0,    0, 0x41, 0xb8, 20,  0,
+              0,    0,  0x41, 0xb9, 21, 0,    0,    0, 0x48, 0x8b, 0x05});
+    const auto Rip = B.size();
+    B.insert(B.end(), {0, 0, 0, 0, 0x48, 0x8b, 0x78, Offset, 0xe8, 0, 0, 0, 0});
+    llvm::support::endian::write32le(B.data() + Rip, Root - Entry - Rip - 4);
+    return Rip + 8;
+  };
+  auto Short = Service(0x20, SiteTable); // set_time
+  auto Reset = Service(0x68, SiteTable);
+  auto Long = Service(0x58, SiteTable); // set_variable
+  auto Other = Service(0x68, SiteTable + 8);
+  auto Unknown = Service(0x40, SiteTable); // untyped convert_pointer
+  B.push_back(0xc3);
+  const auto T = B.size();
+  for (auto Site : {Short, Reset, Long, Other, Unknown})
+    llvm::support::endian::write32le(B.data() + Site + 1, T - Site - 5);
+  B.push_back(0xc3);
+  auto I = linkedSiteImage(Arch::X64, std::move(B), ".data.efi", 0x100);
+  I.Symbols.front().Size = T;
+  I.addSymbol("__efi_call", Entry + T, 1, true).Origin = NameOrigin::Stated;
+  I.addSymbol("efi", SiteTable, 0x100, false).Origin = NameOrigin::Stated;
+  checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+    unsigned Found = 0;
+    for (const auto &BB : F.Blocks)
+      for (const auto &Op : BB.Ops) {
+        if (Op.Opcode != NdOp::CALL)
+          continue;
+        ++Found;
+        if (Op.Addr == Entry + Other || Op.Addr == Entry + Unknown) {
+          EXPECT_FALSE(Op.IntegerCallSignature);
+          continue;
+        }
+        ASSERT_TRUE(Op.IntegerCallSignature);
+        const auto &Params = Op.IntegerCallSignature->Parameters;
+        ASSERT_EQ(Params.size(), Op.Addr == Entry + Short   ? 2u
+                                 : Op.Addr == Entry + Reset ? 5u
+                                                            : 6u);
+        EXPECT_EQ(Params.front().Register, x86reg::RDI);
+        if (Params.size() > 2) {
+          EXPECT_EQ(Params[2].Register, x86reg::RDX);
+          EXPECT_EQ(Params[2].Bytes, 8u);
+        }
+        EXPECT_EQ(Op.Output.Size, 8u);
+      }
+    EXPECT_EQ(Found, 5u);
+    llvm::SmallVector<llvm::StringRef> Lines;
+    Text.split(Lines, '\n');
+    std::vector<size_t> Commas;
+    for (auto Line : Lines)
+      if (Line.starts_with(" ") && Line.contains("__efi_call(") &&
+          Commas.size() < 3)
+        Commas.push_back(Line.count(','));
+    EXPECT_EQ(Commas, (std::vector<size_t>{1, 4, 5})) << Text.str();
+    EXPECT_TRUE(Text.contains("0x300000002")) << Text.str();
   });
 }
 

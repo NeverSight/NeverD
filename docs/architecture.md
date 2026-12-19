@@ -18862,6 +18862,36 @@ sequence and native target together. A callee-save call with the i386
 return-register clobber mask takes EAX and preserves ECX, not EDX. The
 slot remains indirect; only the predicate has a result.
 
+Two consecutive calls to the same i386 helper can share an untouched
+regparm input. In a linked Linux kernel, the register-effect pass can
+inspect a bounded set of small omitted callees reached repeatedly from
+one caller. Decoding the stated byte range only screens out calls; the
+complete in-range CFG and the normal register-write solver establish
+preservation. A write to DL invalidates a whole-word EDX proof. These
+extra bodies never become selected functions or seed a recursive walk.
+
+When widening a 32-bit call result to a pair after SSA, keep the low
+word's original identity on the extraction. An explicit operand of the next
+call can already refer to that identity. Only the high word needs a new
+definition. A later call stops inference from loop-carried register phis;
+the phis may describe the later call's clobbers instead. On i386 the
+seek wrapper and its file-operation dispatch both take an offset in
+EDX:ECX (low word first) and whence on the stack, and return EDX:EAX.
+PCI IRQ routing has a different boundary: the four-word callback forwards
+the stacked IRQ, not the unused pin-routing argument in ECX, to a
+three-word helper.
+
+An amd64 native EFI service call takes the service pointer in RDI followed
+by its SysV payload. Resolve the runtime-table load and typed slot before
+using the service arity. The assembly bridge's unconditional shadow-space
+copies do not prove extra arguments. A PRM handler instead requires both
+handler-record loads and the context setup. Neither proof applies to the
+mixed-mode thunk. The flag checker consumes the service name as text.
+For driver callbacks, use the linked private record or the registration
+prototype to establish a BTF root. Follow full-pointer loads only when
+all incoming paths agree; never fold a mutable dispatch slot to its
+initial target.
+
 Rebuilding a caller for a register
 pair reapplies the source contracts; a selected zero-argument helper uses
 the same arity as its callers. In particular an

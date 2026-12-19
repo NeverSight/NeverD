@@ -2660,6 +2660,8 @@ MedFunc LowToMedConverter::convertFunction(
           // direct integer signatures, keep the full AX carrier for the
           // existing return-use analysis, including narrower reads.
           bindIntegerCall(MB, MOp, LOp, ABI->Arguments, TailCall);
+          if (TheArch == Arch::X86 && ABI->Result && ABI->ResultBytes == 8)
+            LinuxWideSites.push_back(MOp.Addr);
           if (!ABI->Result) {
             MOp.Output = MedVar{};
             MOp.Output.Id = -1;
@@ -2778,8 +2780,12 @@ MedFunc LowToMedConverter::convertFunction(
             const bool SourceSite = SourceReturnProjectionEnabled &&
                                     (!SourceEntryTypeHints ||
                                      !SourceEntryTypeHints->contains(Target));
-            if (auto ABI =
-                    LinuxCalls->siteCall(Func, MB, MOp, Selector, SourceSite))
+            if (!TailCall && SourceSite && Target == LinuxCalls->EfiCall) {
+              if (auto ABI = LinuxCalls->efiRuntimeCall(
+                      *Image, Low, LB, LowOpIndex, CallTargetWork))
+                BindKernel(*ABI);
+            } else if (auto ABI = LinuxCalls->siteCall(Func, MB, MOp, Selector,
+                                                       SourceSite))
               BindKernel(*ABI);
           }
         } else if (!TailCall && MOp.Opcode == NdOp::INDIR_CALL) {
