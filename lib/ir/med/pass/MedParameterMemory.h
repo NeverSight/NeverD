@@ -5,9 +5,8 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Infer a source pointee from consistent byte extensions in a leaf. Only
-/// the declaration changes. The original addresses, memory widths and
-/// extension operations are still the ones the instruction supplied.
+/// Infer byte reads and indexed stores for source display. No inferred
+/// type changes a memory width, a machine address or a calling convention.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -15,6 +14,7 @@
 #define NEVERD_IR_MED_PASS_MEDPARAMETERMEMORY_H
 
 #include "../../../safety/StackSlotFlow.h"
+#include "MedAlignmentPrecondition.h"
 
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -29,6 +29,7 @@
 #include <optional>
 #include <set>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace neverd::detail {
@@ -67,7 +68,7 @@ class ParameterMemory {
     return true;
   }
 
-  bool collect(EntryParameter Parameter) {
+  bool collect(EntryParameter Parameter, bool IndexedWrites = false) {
     if (Func.Blocks.empty() || !Func.CallInfos.empty() ||
         !Func.CallClobbers.empty() || Func.SourceTypeHint ||
         !charge(Func.Blocks.size()))
@@ -112,8 +113,11 @@ class ParameterMemory {
         if (Op.Dead || Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
             Op.MemoryOrdering != NdMemoryOrdering::None ||
             Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
-            Op.Opcode == NdOp::INTRINSIC || Op.NumInputs > Op.Inputs.size() ||
-            !Op.IntrinsicOutputs.empty() || Op.Opcode == NdOp::INDIR_BR ||
+            Op.NumInputs > Op.Inputs.size() || !Op.IntrinsicOutputs.empty() ||
+            Op.Opcode == NdOp::INDIR_BR ||
+            (Op.Opcode == NdOp::INTRINSIC &&
+             (!IndexedWrites || !alignmentPrecondition(Op, TRI.TheArch) ||
+              Op.NumInputs != 3 || !Op.Inputs[1].isConst())) ||
             Op.Opcode == NdOp::ATOMIC_ADD || Op.Opcode == NdOp::ATOMIC_XCHG ||
             Op.Opcode == NdOp::ATOMIC_CMPXCHG || !charge(Op.NumInputs))
           return false;
@@ -300,10 +304,11 @@ class ParameterMemory {
   }
 
   // An unoptimized leaf stores its incoming pointer once. Every write
-  // must have a known frame address and every overlapping read must
-  // retrieve exactly that word. Only the display uses this equality.
+  // to that slot must be known and every overlapping read must retrieve
+  // exactly that word. The caller checks all non-frame accesses separately.
   bool reloads(const MedOp &Store, std::vector<Key> &Work,
-               std::set<const MedOp *> &OtherReads) {
+               std::set<const MedOp *> &OtherReads,
+               bool IndexedWrites = false) {
     const auto &Entry = Func.Blocks.front();
     if (!EntryStores.count(&Store) || !Entry.isFunctionEntry(Func.Entry) ||
         !Entry.Preds.empty() || Func.FrameSize <= 0 || !charge(Memory.size()) ||
@@ -327,7 +332,7 @@ class ParameterMemory {
       const auto Address = Offsets.offset(Op->Inputs[0]);
       const bool Load = Op->Opcode == NdOp::LOAD;
       if (!Address) {
-        if (!Load)
+        if (IndexedWrites ? Load : !Load)
           return false;
         OtherReads.insert(Op);
         continue;
@@ -557,11 +562,316 @@ class ParameterMemory {
     return Signed;
   }
 
+  // A compare may see the index after its update or the count rounded
+  // down to a full unrolled iteration. Follow only scalar views, a
+  // constant increment of the cursor or a constant mask of the count.
+  const MedVar *loopSource(const MedVar &Input, bool Bound) {
+    const MedVar *V = &Input;
+    while (!V->isConst() && charge(1)) {
+      const auto *Op = Values[key(*V)].Def;
+      if (!Op)
+        return V;
+      if (Op->Output.Size != V->Size)
+        return nullptr;
+      if ((Op->NumInputs == 1 &&
+           (Op->Opcode == NdOp::INT_ZEXT || Op->Opcode == NdOp::INT_SEXT ||
+            Op->Opcode == NdOp::COPY)) ||
+          (Op->NumInputs == 2 && Op->Inputs[1].isConst() &&
+           ((Op->Opcode == NdOp::SUBBYTES && !Op->Inputs[1].ConstVal) ||
+            (Op->Opcode == (Bound ? NdOp::INT_AND : NdOp::INT_ADD) &&
+             Op->Inputs[1].ConstVal)))) {
+        V = &Op->Inputs[0];
+        continue;
+      }
+      return V;
+    }
+    return nullptr;
+  }
+
+  std::optional<int64_t> frameLoad(const MedVar &Value) {
+    const auto *Op = Values[key(Value)].Def;
+    if (!Op || Op->Opcode != NdOp::LOAD || Op->Output.Size != Value.Size)
+      return std::nullopt;
+    const auto At = Offsets.offset(Op->Inputs[0]);
+    if (!At || Func.FrameSize <= 0 || *At < -Func.FrameSize ||
+        *At > -int64_t(Value.Size))
+      return std::nullopt;
+    return At;
+  }
+
+  bool readsCount(const MedVar &V) {
+    const auto Incoming = [&](const MedVar &Value) {
+      const auto &P = Func.Params[1];
+      const auto &N = Values[key(Value)];
+      return (Value.Kind == MedVar::Reg ||
+              (Value.Kind == MedVar::Param && Value.Id == P.Id)) &&
+             !Value.SSAVer && !N.Def && !N.Join && Value.Size == P.Size &&
+             Value.RegOff == P.RegOff;
+    };
+    if (Incoming(V))
+      return true;
+    const auto Slot = frameLoad(V);
+    if (!Slot || !charge(Memory.size()))
+      return false;
+    bool Saved = false;
+    for (const auto *Op : Memory) {
+      if (Op == Values[key(V)].Def && !Saved)
+        return false;
+      if (Op->Opcode != NdOp::STORE)
+        continue;
+      const auto At = Offsets.offset(Op->Inputs[0]);
+      if (!At || !safety::detail::stackRangesOverlap(*Slot, V.Size, *At,
+                                                     Op->Inputs[1].Size))
+        continue;
+      if (Saved || !EntryStores.count(Op) || *At != *Slot ||
+          Op->Inputs[1].Size != V.Size || !Incoming(Op->Inputs[1]))
+        return false;
+      Saved = true;
+    }
+    return Saved;
+  }
+
+  // A constant operand of a call might instead be the value to write.
+  // Require the callee to compare its second input with the very index
+  // used in the address, and use that result to decide a branch.
+  bool comparesCount(const std::set<Key> &Cursors,
+                     const std::set<std::pair<int64_t, uint16_t>> &Slots) {
+    for (const auto &B : Func.Blocks) {
+      if (B.Ops.empty())
+        continue;
+      const auto &Branch = B.Ops.back();
+      if (Branch.Opcode != NdOp::COND_BR || Branch.NumInputs != 2 ||
+          Branch.Inputs[1].isConst() || Branch.Inputs[1].Size != 1)
+        continue;
+      const auto *Test = Values[key(Branch.Inputs[1])].Def;
+      if (!Test || Test->Output.Size != 1 || Test->NumInputs != 2 ||
+          (Test->Opcode != NdOp::INT_EQUAL &&
+           Test->Opcode != NdOp::INT_NOTEQUAL &&
+           Test->Opcode != NdOp::INT_LESS && Test->Opcode != NdOp::INT_SLESS &&
+           Test->Opcode != NdOp::INT_LESSEQUAL &&
+           Test->Opcode != NdOp::INT_SLESSEQUAL))
+        continue;
+      for (unsigned I : {0u, 1u}) {
+        const auto *Index = loopSource(Test->Inputs[I], false);
+        if (!Index)
+          continue;
+        if (!Cursors.count(key(*Index))) {
+          const auto At = frameLoad(*Index);
+          if (!At || !Slots.count({*At, Index->Size}))
+            continue;
+        }
+        const auto *Count = loopSource(Test->Inputs[1 - I], true);
+        if (Count && readsCount(*Count))
+          return true;
+      }
+    }
+    return false;
+  }
+
+  // A vector loop can step a byte cursor while its scalar remainder
+  // steps an element index. It supplies no element width on its own.
+  // Require a zero origin, one fixed step and complete consecutive stores
+  // of whole lanes at the matching width.
+  using PackedStores = std::map<Key, std::map<uint64_t, const MedOp *>>;
+  bool notePackedStore(const MedVar &Cursor, const MedVar &Addr,
+                       PackedStores &Groups, std::set<const MedOp *> &Writes) {
+    const auto &N = Values[key(Cursor)];
+    if (!N.Join || N.Join->Output.Size != TRI.PointerSize)
+      return false;
+    auto *At = soleUse(Addr);
+    if (!At)
+      return false;
+    uint64_t Offset = 0;
+    if (At->Op->Opcode == NdOp::INT_ADD && At->Op->NumInputs == 2 &&
+        At->Op->Output.Size == TRI.PointerSize) {
+      const auto &Displacement = At->Op->Inputs[1 - At->Index];
+      if (!Displacement.isConst() || Displacement.Size != TRI.PointerSize)
+        return false;
+      Offset = Displacement.ConstVal;
+      At = soleUse(At->Op->Output);
+    }
+    if (!At || At->Index || At->Op->Opcode != NdOp::STORE ||
+        At->Op->PrologueSave)
+      return false;
+    Writes.insert(At->Op);
+    return Groups[key(Cursor)].emplace(Offset, At->Op).second;
+  }
+
+  bool zeroStart(const MedVar &Start) {
+    const auto *V = &Start;
+    while (!V->isConst() && charge(1)) {
+      const auto *D = Values[key(*V)].Def;
+      if (!D || D->Output.Size != V->Size ||
+          !((D->NumInputs == 1 &&
+             (D->Opcode == NdOp::COPY || D->Opcode == NdOp::INT_ZEXT)) ||
+            (D->NumInputs == 2 && D->Opcode == NdOp::SUBBYTES &&
+             D->Inputs[1].isConst() && !D->Inputs[1].ConstVal)))
+        return false;
+      V = &D->Inputs[0];
+    }
+    return V->isConst() && !V->ConstVal;
+  }
+
+  bool wholeLanes(const MedVar &Value, uint16_t Width) {
+    std::vector<const MedVar *> Work{&Value};
+    while (!Work.empty()) {
+      const auto *V = Work.back();
+      Work.pop_back();
+      if (!charge(1) || V->Size < Width || V->Size % Width)
+        return false;
+      if (V->Size == Width)
+        continue;
+      if (V->isConst())
+        return false;
+      const auto *D = Values[key(*V)].Def;
+      if (!D || D->Opcode != NdOp::CONCAT || D->NumInputs != 2 ||
+          D->Output.Size != V->Size ||
+          D->Inputs[0].Size + D->Inputs[1].Size != V->Size)
+        return false;
+      Work.push_back(&D->Inputs[0]);
+      Work.push_back(&D->Inputs[1]);
+    }
+    return true;
+  }
+
+  bool coversWholeSteps(const PackedStores &Groups, uint16_t Width) {
+    for (const auto &[Cursor, Stores] : Groups) {
+      const auto &Join = *Values[Cursor].Join;
+      if (Join.Args.size() != 2)
+        return false;
+      uint64_t Step = 0;
+      for (const auto &[Offset, Store] : Stores) {
+        const auto &Value = Store->Inputs[1];
+        if (Offset != Step || Value.Size <= Width || !wholeLanes(Value, Width))
+          return false;
+        Step += Value.Size;
+      }
+      bool Updated = false;
+      for (const auto &[Pred, Input] : Join.Args) {
+        if (Input.Size != TRI.PointerSize)
+          return false;
+        if (zeroStart(Input))
+          continue;
+        const auto *D = Input.isConst() ? nullptr : Values[key(Input)].Def;
+        if (!D || Updated || D->Opcode != NdOp::INT_ADD || D->NumInputs != 2 ||
+            D->Output.Size != TRI.PointerSize || D->Inputs[0] != Join.Output ||
+            D->Inputs[0].Size != TRI.PointerSize || !D->Inputs[1].isConst() ||
+            D->Inputs[1].ConstVal != Step)
+          return false;
+        Updated = true;
+      }
+      if (!Updated)
+        return false;
+    }
+    return true;
+  }
+
 public:
   ParameterMemory(const MedFunc &Function, const TargetRegInfo &Registers,
                   const std::set<size_t> &Indices)
       : Func(Function), TRI(Registers), Indices(Indices),
         Offsets(Func, TRI.TheArch, BinaryFormat::Unknown, Func.EntryKind) {}
+
+  // The first parameter of a buffer/count leaf can also describe storage
+  // at its call sites. Each external access must write a full element at
+  // base + index * width, optionally plus a whole-element displacement.
+  // This establishes a stride, never a bound or an alignment guarantee.
+  uint16_t indexedWriteBytes(EntryParameter Parameter) {
+    if (!collect(Parameter, /*IndexedWrites=*/true) || !Roots.count(0) ||
+        Conflicting.count(0))
+      return 0;
+    const auto &Bases = Roots.at(0);
+    std::vector<std::pair<Key, uint16_t>> Work;
+    for (const auto &K : Bases)
+      Work.emplace_back(K, 0);
+    std::set<Key> Seen;
+    PackedStores Packed;
+    std::set<Key> Cursors;
+    std::set<std::pair<int64_t, uint16_t>> Slots;
+    std::set<const MedOp *> Writes;
+    uint16_t Width = 0;
+    bool Spilled = false;
+    while (!Work.empty()) {
+      const auto [K, Scale] = Work.back();
+      Work.pop_back();
+      const auto &N = Values[K];
+      if (!Seen.insert(K).second || N.crossesJoin() || N.Uses.empty() ||
+          !charge(N.Uses.size()))
+        return 0;
+      for (const auto &[Op, I] : N.Uses) {
+        if (Op->Inputs[I].Size != TRI.PointerSize)
+          return 0;
+        if (Op->Opcode == NdOp::COPY && Op->NumInputs == 1 &&
+            Op->Output.Size == TRI.PointerSize) {
+          Work.emplace_back(key(Op->Output), Scale);
+          continue;
+        }
+        if (Op->Opcode == NdOp::INT_ADD && Op->NumInputs == 2 &&
+            Op->Output.Size == TRI.PointerSize) {
+          const auto &Offset = Op->Inputs[1 - I];
+          if (Offset.Size != TRI.PointerSize)
+            return 0;
+          if (Scale) {
+            if (!Offset.isConst() || Offset.ConstVal % Scale)
+              return 0;
+            Work.emplace_back(key(Op->Output), Scale);
+            continue;
+          }
+          if (Offset.isConst())
+            return 0;
+          if (Values[key(Offset)].Join) {
+            if (!notePackedStore(Offset, Op->Output, Packed, Writes))
+              return 0;
+            continue;
+          }
+          const auto *Product = Values[key(Offset)].Def;
+          if (!Product || Product->Opcode != NdOp::INT_MULT ||
+              Product->NumInputs != 2 ||
+              Product->Output.Size != TRI.PointerSize ||
+              Product->Inputs[0].isConst() || !Product->Inputs[1].isConst() ||
+              !indexValue(Product->Inputs[0], Parameter))
+            return 0;
+          const auto Factor = Product->Inputs[1].ConstVal;
+          if (Factor != 2 && Factor != 4 && Factor != 8)
+            return 0;
+          const auto *Index = loopSource(Product->Inputs[0], false);
+          if (!Index)
+            return 0;
+          Cursors.insert(key(*Index));
+          if (const auto Slot = frameLoad(*Index))
+            Slots.emplace(*Slot, Index->Size);
+          Work.emplace_back(key(Op->Output), static_cast<uint16_t>(Factor));
+          continue;
+        }
+        if (Op->Opcode != NdOp::STORE || Op->PrologueSave)
+          return 0;
+        if (I == 1 && !Spilled && !Scale && Bases.count(K)) {
+          std::vector<Key> Reloads;
+          std::set<const MedOp *> Other;
+          if (!reloads(*Op, Reloads, Other, /*IndexedWrites=*/true) ||
+              Reloads.empty())
+            return 0;
+          for (const auto &V : Reloads)
+            Work.emplace_back(V, 0);
+          Spilled = true;
+          continue;
+        }
+        if (I || !Scale || Op->Inputs[1].Size != Scale ||
+            (Width && Scale != Width))
+          return 0;
+        Writes.insert(Op);
+        Width = Scale;
+      }
+    }
+    for (const auto *Op : Memory)
+      if (!Writes.count(Op) && !Offsets.offset(Op->Inputs[0]) &&
+          !(Op->Opcode == NdOp::LOAD && Op->Inputs[0].isConst()))
+        return 0;
+    if (!Width || !coversWholeSteps(Packed, Width) ||
+        !comparesCount(Cursors, Slots))
+      return 0;
+    return Width;
+  }
 
   std::map<size_t, bool> infer(EntryParameter Parameter) {
     std::map<size_t, bool> Result;

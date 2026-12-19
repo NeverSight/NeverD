@@ -2206,6 +2206,22 @@ public:
 };
 } // namespace
 
+uint16_t indexedOutputElementBytes(const MedFunc &Func, Arch TheArch) {
+  if (TheArch != Arch::X64 || Func.Params.size() != 2 ||
+      Func.Params[0].RegOff == kNoParamReg ||
+      Func.Params[1].RegOff == kNoParamReg || Func.Blocks.size() < 2 ||
+      Func.EntryKind != StackEntryKind::Call || Func.SourceParametersBound ||
+      Func.IsVariadic || Func.AnalysisOnly || Func.SourceTypeHint ||
+      !Func.CallInfos.empty() || !Func.MutableStackParamHomes.empty())
+    return 0;
+  const auto &TRI = getTargetRegInfo(TheArch);
+  const EntryParameterValues Entry(Func, TRI.PointerSize);
+  const std::set<size_t> Indices;
+  return detail::ParameterMemory(Func, TRI, Indices)
+      .indexedWriteBytes(
+          [&](const MedVar &V) { return Entry.parameterIndex(V); });
+}
+
 static void inferParamTypes(MedFunc &Func, const TargetRegInfo &TRI,
                             const EntryParameterValues &EntryValues) {
   std::map<std::pair<int, int>, const MedOp *> DefMap;

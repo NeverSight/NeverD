@@ -1012,3 +1012,198 @@ TEST(MedParameterEntry, I386StackIntegersRequireAnExactLowSlice) {
     }
   }
 }
+
+// A call argument equal to the last index plus one can be incidental.
+// Look for a comparison of the actual induction variable against the count.
+TEST(MedParameterEntry, ACountMustBoundTheIndexedStores) {
+  enum class Case {
+    Loop,
+    Reversed,
+    Unrolled,
+    NarrowStore,
+    Misaligned,
+    WrongScale,
+    NoCount,
+    UnrelatedCounter,
+    UnusedComparison,
+    OtherWrite,
+    Loaded,
+    PartialAddress,
+    PointerEscapes,
+    NonDefaultSegment,
+    Atomic,
+    BoundClobbered,
+    ExternalCall,
+    InvalidFlow,
+    ReusedParameter,
+    Variadic,
+    Packed,
+    OffsetStart,
+    WrongStep,
+    WrongUpdate,
+    MissingPack,
+    MixedLanes,
+    DuplicatePack,
+    RawPack,
+    ReadBack,
+    PackedEscape
+  };
+  const auto &TRI = getTargetRegInfo(Arch::X64);
+  const auto Word = TRI.PointerSize;
+  for (const auto Shape : {Case::Loop,
+                           Case::Reversed,
+                           Case::Unrolled,
+                           Case::NarrowStore,
+                           Case::Misaligned,
+                           Case::WrongScale,
+                           Case::NoCount,
+                           Case::UnrelatedCounter,
+                           Case::UnusedComparison,
+                           Case::OtherWrite,
+                           Case::Loaded,
+                           Case::PartialAddress,
+                           Case::PointerEscapes,
+                           Case::NonDefaultSegment,
+                           Case::Atomic,
+                           Case::BoundClobbered,
+                           Case::ExternalCall,
+                           Case::InvalidFlow,
+                           Case::ReusedParameter,
+                           Case::Variadic,
+                           Case::Packed,
+                           Case::OffsetStart,
+                           Case::WrongStep,
+                           Case::WrongUpdate,
+                           Case::MissingPack,
+                           Case::MixedLanes,
+                           Case::DuplicatePack,
+                           Case::RawPack,
+                           Case::ReadBack,
+                           Case::PackedEscape}) {
+    SCOPED_TRACE(unsigned(Shape));
+    MedFunc F;
+    F.IsVariadic = Shape == Case::Variadic;
+    F.Blocks.resize(3);
+    auto &Entry = F.Blocks[0];
+    auto &Loop = F.Blocks[1];
+    auto &Exit = F.Blocks[2];
+    Entry.Id = 0;
+    Entry.Succs = {1};
+    Loop.Id = 1;
+    Loop.StartAddr = 1;
+    Loop.Preds = {0, 1};
+    Loop.Succs = {1, 2};
+    Exit.Id = 2;
+    Exit.StartAddr = 2;
+    Exit.Preds = {1};
+    for (unsigned I : {0u, 1u}) {
+      auto &P = F.Params.emplace_back();
+      P.Kind = MedVar::Param;
+      P.Id = I;
+      P.TheArch = Arch::X64;
+      P.Size = Word;
+      P.RegOff = TRI.IntParamRegs[I];
+    }
+    auto Base = F.Params[0];
+    auto Count = F.Params[1];
+    int Next = 2;
+    auto Var = [&](uint16_t Size) {
+      MedVar V;
+      V.Kind = MedVar::Temp;
+      V.TheArch = Arch::X64;
+      V.Size = Size;
+      V.Id = Next++;
+      return V;
+    };
+    auto Emit = [&](NdOp Op, uint16_t Size,
+                    std::initializer_list<MedVar> Inputs) {
+      auto &O = Loop.Ops.emplace_back();
+      O.Opcode = Op;
+      O.Output = Var(Size);
+      for (const auto &V : Inputs)
+        O.addInput(V);
+      return O.Output;
+    };
+    const auto Zero = MedVar::makeConst(0, Word);
+    const auto One = MedVar::makeConst(1, Word);
+    auto &Phi = Loop.Phis.emplace_back();
+    const auto Index = Phi.Output = Var(Word);
+    const auto Offset = Emit(
+        NdOp::INT_MULT, Word,
+        {Index, MedVar::makeConst(Shape == Case::WrongScale ? 2 : 4, Word)});
+    const auto Address = Shape == Case::Reversed
+                             ? Emit(NdOp::INT_ADD, Word, {Offset, Base})
+                             : Emit(NdOp::INT_ADD, Word, {Base, Offset});
+    const auto Stored =
+        MedVar::makeConst(19, Shape == Case::NarrowStore ? 2 : 4);
+    Emit(NdOp::STORE, 0, {Address, Stored});
+    if (Shape == Case::NonDefaultSegment)
+      Loop.Ops.back().MemoryAddressSpace = NdMemoryAddressSpace::X86GS;
+    if (Shape == Case::Atomic)
+      Loop.Ops.back().MemoryOrdering = NdMemoryOrdering::Release;
+    if (Shape == Case::Unrolled || Shape == Case::Misaligned) {
+      const auto More = Emit(
+          NdOp::INT_ADD, Word,
+          {Address, MedVar::makeConst(Shape == Case::Unrolled ? 4 : 1, Word)});
+      Emit(NdOp::STORE, 0, {More, Stored});
+    }
+    if (Shape == Case::OtherWrite)
+      Emit(NdOp::STORE, 0, {Count, Stored});
+    if (Shape == Case::Loaded)
+      Emit(NdOp::LOAD, 4, {Address});
+    if (Shape == Case::PartialAddress)
+      Emit(NdOp::SUBBYTES, 4, {Base, Zero});
+    if (Shape == Case::PointerEscapes)
+      Emit(NdOp::STORE, 0, {Zero, Base});
+    if (Shape == Case::ExternalCall)
+      Emit(NdOp::CALL, 0, {Zero});
+    if (Shape == Case::ReusedParameter)
+      Emit(NdOp::INT_MULT, Word, {Base, Count});
+    const auto Advance = Emit(
+        NdOp::INT_ADD, Word,
+        {Index, Shape == Case::Unrolled ? MedVar::makeConst(2, Word) : One});
+    Phi.Args.emplace_back(0, Zero);
+    Phi.Args.emplace_back(Shape == Case::InvalidFlow ? 0 : 1, Advance);
+    if (Shape >= Case::Packed) {
+      auto &Bytes = Loop.Phis.emplace_back();
+      const auto Cursor = Bytes.Output = Var(Word);
+      const auto Group =
+          Shape == Case::RawPack
+              ? Var(8)
+              : Emit(NdOp::CONCAT, 8,
+                     {MedVar::makeConst(0, Shape == Case::MixedLanes ? 2 : 4),
+                      MedVar::makeConst(0, Shape == Case::MixedLanes ? 6 : 4)});
+      for (unsigned I : {0u, 1u}) {
+        if (I && Shape == Case::MissingPack)
+          continue;
+        auto To = Emit(NdOp::INT_ADD, Word, {Base, Cursor});
+        if (I && Shape != Case::DuplicatePack)
+          To = Emit(NdOp::INT_ADD, Word, {To, MedVar::makeConst(8, Word)});
+        Emit(NdOp::STORE, 0, {To, Group});
+        if (Shape == Case::ReadBack)
+          Emit(NdOp::LOAD, 8, {To});
+        if (Shape == Case::PackedEscape)
+          Emit(NdOp::INT_ADD, Word, {To, Count});
+      }
+      auto Step =
+          Emit(NdOp::INT_ADD, Word,
+               {Shape == Case::WrongUpdate ? Index : Cursor,
+                MedVar::makeConst(Shape == Case::WrongStep ? 24 : 16, Word)});
+      Bytes.Args.emplace_back(0, Shape == Case::OffsetStart ? One : Zero);
+      Bytes.Args.emplace_back(1, Step);
+    }
+    if (Shape == Case::BoundClobbered)
+      Count.SSAVer = 1;
+    const auto Compare =
+        Emit(NdOp::INT_NOTEQUAL, 1,
+             {Shape == Case::UnrelatedCounter ? Var(Word) : Advance,
+              Shape == Case::NoCount ? MedVar::makeConst(8, Word) : Count});
+    Emit(NdOp::COND_BR, 0,
+         {One, Shape == Case::UnusedComparison ? Var(1) : Compare});
+    Exit.Ops.emplace_back().Opcode = NdOp::RETURN;
+    const bool Known = Shape == Case::Loop || Shape == Case::Reversed ||
+                       Shape == Case::Unrolled || Shape == Case::Packed;
+    EXPECT_EQ(indexedOutputElementBytes(F, Arch::X64), Known ? 4u : 0u);
+    EXPECT_EQ(indexedOutputElementBytes(F, Arch::AArch64), 0u);
+  }
+}

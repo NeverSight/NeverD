@@ -35,6 +35,11 @@ void inferMedTypes(
     MedFunc &Func, Arch TheArch,
     const std::map<va_t, uint16_t> *CalleeFloatReturns = nullptr);
 
+/// Element stride of uniform indexed writes through a buffer/count leaf's
+/// first parameter. Zero means unknown. This is evidence for frame display
+/// only and does not prove the extent of any object.
+uint16_t indexedOutputElementBytes(const MedFunc &Func, Arch TheArch);
+
 /// Refresh inferred parameter types after call recovery changes the carrier
 /// list. Preserve explicit source signatures and the return/local types.
 void refreshInferredMedParameters(MedFunc &Func, Arch TheArch);

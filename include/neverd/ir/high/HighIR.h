@@ -674,6 +674,8 @@ struct HighParam {
   int MedIndex = -1;
   /// Local presentation of a cdecl stack word. Type remains the carrier.
   I386StackInteger StackInteger = {};
+  /// Stride of homogeneous indexed stores, for callers' frame displays.
+  uint16_t IndexedWriteBytes = 0;
 };
 
 struct HighLocal {

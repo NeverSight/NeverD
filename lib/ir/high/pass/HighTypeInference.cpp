@@ -190,6 +190,11 @@ void MedToHighConverter::inferTypes(HighFunc &Func) {
       Param.Type = NdType::makePtr();
   }
 
+  if (CurMed && TargetArch == Arch::X64 && !Func.SourceTypeHint &&
+      Func.Params.size() == 2 && Func.Params.size() == CurMed->Params.size())
+    Func.Params.front().IndexedWriteBytes =
+        indexedOutputElementBytes(*CurMed, TargetArch);
+
   if (CurMed && Image && TargetArch == Arch::X86 &&
       Func.Params.size() == CurMed->Params.size())
     for (const auto &[I, View] :

@@ -643,6 +643,18 @@ std::optional<FrameField> frameIntegerField(const TypeRef &Record,
   return FrameField{std::move(*Name), std::move(Field)};
 }
 
+/// An element is also its own complete access. Do not turn a view of
+/// part of an element into a wider read.
+TypeRef frameArrayElement(const TypeRef &Array, uint64_t Offset,
+                          const TypeRef &Access) {
+  if (!Array || Array->Kind != NdTypeKind::Array ||
+      !isPlainInteger(Array->ElemType) || !isPlainInteger(Access) ||
+      Array->ElemType->Size != Access->Size || Offset % Access->Size ||
+      Offset / Access->Size >= Array->ArrayCount)
+    return nullptr;
+  return Array->ElemType;
+}
+
 /// A float or a double, which a member of its own type holds unconverted.
 bool isPlainFloat(const TypeRef &T) {
   return T && T->Kind == NdTypeKind::Float && (T->Size == 4 || T->Size == 8);
@@ -829,7 +841,8 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
   for (const auto &Entry : FrameSlotNamesBeforeStorage)
     Starts.insert(Entry.first);
   for (const auto &[Disp, Types] : CallPointees)
-    if (Types.front() && Types.front()->Kind == NdTypeKind::Struct)
+    if (Types.front() && (Types.front()->Kind == NdTypeKind::Struct ||
+                          Types.front()->Kind == NdTypeKind::Array))
       Starts.insert(Disp);
   std::map<int64_t, TypeRef> DebugTypes;
   std::vector<std::pair<int64_t, int64_t>> RawObjects;
@@ -866,23 +879,33 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
       return;
     FrameRecordMembers[Disp] = {Name, std::move(Type), Size};
   };
-  // A header-declared output object can span several reads. Keep it
-  // together only when every address use agrees and each overlapping
-  // access reads a complete field. No call establishes a frame extent.
+  // An output object can span several reads. Keep it together only when
+  // every address use agrees and each overlapping access reads a complete
+  // field or element. No call establishes a frame extent.
   auto Earlier = Accesses.begin();
   int64_t EarlierEnd = Low;
   for (const auto &[Disp, Types] : CallPointees) {
     const TypeRef &Record = Types.front();
-    if (!isCDisplayFrameRecord(Record) || Disp < Low || Disp >= 0 ||
+    const bool Array = Record && Record->Kind == NdTypeKind::Array;
+    if (Array) {
+      if (Types.size() != 1 || Func.FrameSize <= 0 || Disp < -Func.FrameSize)
+        continue;
+    } else if (!isCDisplayFrameRecord(Record) ||
+               !llvm::all_of(Types, [&](const TypeRef &Type) {
+                 // A header can own a complete C layout without a by-value ABI.
+                 return Type == Record ||
+                        (isCDisplayFrameRecord(Type) &&
+                         Type->SourceName == Record->SourceName &&
+                         equalSourceTypes(Type, Record));
+               })) {
+      continue;
+    }
+    const auto Alignment =
+        Array ? Record->ElemType->Size : cDisplayFrameRecordAlignment(Record);
+    if (Disp < Low || Disp >= 0 ||
         Disp + Record->Size > std::min<int64_t>(High, 0) ||
-        (FrameBaseOffset + Disp) % cDisplayFrameRecordAlignment(Record) ||
-        AddressUses[Disp] != Types.size() ||
-        !llvm::all_of(Types, [&](const TypeRef &Type) {
-          // A header can own a complete C layout without a by-value ABI.
-          return Type == Record || (isCDisplayFrameRecord(Type) &&
-                                    Type->SourceName == Record->SourceName &&
-                                    equalSourceTypes(Type, Record));
-        }))
+        (FrameBaseOffset + Disp) % Alignment ||
+        AddressUses[Disp] != Types.size())
       continue;
     const int64_t End = Disp + Record->Size;
     const auto Interior = Addresses.upper_bound(Disp);
@@ -907,15 +930,23 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
     if (EarlierEnd > Disp || Earlier == Accesses.end() || Earlier->first >= End)
       continue;
     const auto Last = Accesses.lower_bound(End);
+    // Two distinct subscript reads, including the last element, must
+    // independently confirm the extent suggested by the count argument.
+    if (Array && (std::next(Earlier) == Last ||
+                  std::prev(Last)->first != End - Record->ElemType->Size))
+      continue;
     if (!std::all_of(Earlier, Last, [&](const auto &Entry) {
           return llvm::all_of(Entry.second, [&](const Access &A) {
-            return A.Plain && A.Read &&
-                   A.Size <= static_cast<uint64_t>(End - Entry.first) &&
-                   frameIntegerField(Record, Entry.first - Disp, A.Type);
+            if (!A.Plain || !A.Read ||
+                A.Size > static_cast<uint64_t>(End - Entry.first))
+              return false;
+            const auto Offset = Entry.first - Disp;
+            return Array ? bool(frameArrayElement(Record, Offset, A.Type))
+                         : bool(frameIntegerField(Record, Offset, A.Type));
           });
         }))
       continue;
-    if (!definesRecord(Record)) {
+    if (!Array && !definesRecord(Record)) {
       wantRecord(Record);
       continue;
     }
@@ -1077,6 +1108,11 @@ HighCWriter::frameRecordLvalue(int64_t Disp, const TypeRef &Ty) const {
       ((frameRecordInteger(Member.Type) && frameRecordInteger(Ty)) ||
        (isPlainFloat(Member.Type) && isPlainFloat(Ty))))
     return FrameLvalue{frameMemberName(Member.Name), Member.Type};
+  if (auto Element = frameArrayElement(Member.Type, Disp - Held->first, Ty))
+    return FrameLvalue{
+        frameMemberName(Member.Name) + "[" +
+            std::to_string((Disp - Held->first) / Element->Size) + "]",
+        std::move(Element)};
   if (auto Field = frameIntegerField(Member.Type, Disp - Held->first, Ty))
     return FrameLvalue{frameMemberName(Member.Name) + "." + Field->Path,
                        std::move(Field->Type)};
@@ -1107,6 +1143,28 @@ HighCWriter::statedFrameRecordMember(const HighExpr &Addr,
 
 TypeRef HighCWriter::frameCallPointee(const HighExpr &Call,
                                       size_t Index) const {
+  // This count is a candidate only. The caller has to corroborate it
+  // with distinct, complete reads extending through the last element.
+  if (Index == 0 && Opts.TheArch == Arch::X64 && !Call.IsIndirectCall &&
+      !Call.IsTailCall && !Call.IndirectResultArgument &&
+      Call.Operands.size() == 2 && Call.Operands[1]) {
+    const auto *Definition = calledDefinition(Call);
+    const auto *Count = unwrapIntegerView(Call.Operands[1].get());
+    if (Definition && Definition->Params.size() == 2 &&
+        !Definition->SourceTypeHint && !Definition->IsVariadic &&
+        !Definition->AnalysisOnly && Count && Count->Kind == ExprKind::Const &&
+        (Count->ConstProvenance == ConstantAddressProvenance::Scalar ||
+         Count->ConstProvenance == ConstantAddressProvenance::Unknown) &&
+        Count->ConstVal > 1) {
+      const uint16_t Bytes = Definition->Params.front().IndexedWriteBytes;
+      if (Bytes &&
+          Count->ConstVal <= std::numeric_limits<uint16_t>::max() / Bytes)
+        return NdType::makeArray(
+            NdType::makeInt(Bytes, false),
+            static_cast<uint32_t>(Count->ConstVal),
+            static_cast<uint16_t>(Count->ConstVal * Bytes));
+    }
+  }
   // A header may supply the complete record layout even when the call
   // renders a pointer to that record through void *.
   const std::string Name = callIdentifier(Call);
@@ -1161,8 +1219,11 @@ std::string HighCWriter::frameRecordPointer(int64_t Disp) const {
     return frameStorageAddress(Disp);
   const std::string Name = frameMemberName(Held->second.Name);
   const int64_t Offset = Disp - Held->first;
-  if (!Offset)
+  if (!Offset) {
+    if (Held->second.Type && Held->second.Type->Kind == NdTypeKind::Array)
+      return Name;
     return "&" + Name;
+  }
   if (!Held->second.Type)
     return "&" + Name + "[" + std::to_string(Offset) + "]";
   return "((uint8_t *)&" + Name + " + " + std::to_string(Offset) + ")";
@@ -3983,7 +4044,19 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         S += "(" + typeToC(Param) + ")" + uintptrOperand(Arg);
         continue;
       }
-      const bool ArgPtr = Op->Type->Kind == NdTypeKind::Ptr ||
+      // An array member passed by name decays to a pointer in C, even
+      // when the IR still carries the frame address in an integer word.
+      bool ArrayAddress = false;
+      if (Defined->Params[I].IndexedWriteBytes) {
+        const auto *Value = unwrapIntegerView(Op);
+        if (const auto Disp =
+                certifiedFrameStorageDisplacement(Value ? *Value : *Op)) {
+          const auto It = FrameRecordMembers.find(*Disp);
+          ArrayAddress = It != FrameRecordMembers.end() && It->second.Type &&
+                         It->second.Type->Kind == NdTypeKind::Array;
+        }
+      }
+      const bool ArgPtr = ArrayAddress || Op->Type->Kind == NdTypeKind::Ptr ||
                           (!ParamPtr && (printsPointerValue(*Op, Arg) ||
                                          printsPointerElement(*Op, Arg)));
       if (ParamPtr != ArgPtr && (ParamPtr ? Op->Type->Kind == NdTypeKind::Int
@@ -6424,7 +6497,8 @@ HighCWriter::typedArgumentText(const HighExpr &E, const TypeRef &Expected,
       // the header declares or the pointer the callee stores.
       if (const auto Member = FrameRecordMembers.find(*Disp);
           Member != FrameRecordMembers.end() && Member->second.Type &&
-          ((Member->second.Type->Kind == NdTypeKind::Struct &&
+          (((Member->second.Type->Kind == NdTypeKind::Struct ||
+             Member->second.Type->Kind == NdTypeKind::Array) &&
             Parameter() == "void*") ||
            (Member->second.Type->Kind == NdTypeKind::Ptr &&
             typeToC(NdType::makePtr(Member->second.Type)) == Parameter())))

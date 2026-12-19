@@ -2040,7 +2040,7 @@ public:
   /// debug object of another type keeps its bytes raw, as in LLVM C.
   struct FrameRecordMember {
     std::string Name;
-    /// The scalar or complete record type, or null for a byte array.
+    /// The scalar, array or complete record type, or null for raw bytes.
     TypeRef Type;
     uint64_t Size = 0;
   };
@@ -2049,8 +2049,8 @@ public:
   /// stores (collectFrameRecordMembers), read whole or at its address.
   const FrameRecordMember *statedFrameRecordMember(const HighExpr &Addr,
                                                    uint16_t AccessSize) const;
-  /// A named record or record pointer the call's parameter \p Index points
-  /// to. This is evidence for displaying a slot, not a memory effect.
+  /// A record, record pointer or indexed buffer the call's parameter \p Index
+  /// points to. This is evidence for displaying a slot, not a memory effect.
   TypeRef frameCallPointee(const HighExpr &Call, size_t Index) const;
   /// What each slot was named before frame storage replaced it.
   std::map<int64_t, std::string> FrameSlotNamesBeforeStorage;

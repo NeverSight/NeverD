@@ -170,3 +170,83 @@ int reused_record(int fd) {
   EXPECT_EQ(Source.find(".st_ino"), std::string::npos) << Source;
   EXPECT_EQ(Source.find(".tv_nsec"), std::string::npos) << Source;
 }
+
+// The count agrees with the last observed element in each independent
+// buffer. At -O0 both the pointer and the bound pass through frame homes.
+TEST_F(X86_64_FrameAlias, IndexedOutputsKeepEachArrayTogether) {
+  for (const char *Level : {"-O0", "-O2"}) {
+    SCOPED_TRACE(Level);
+    KernelOptimization = Level;
+    expectHighCRunsLikeSource({"-target", "x86_64-linux-gnu"}, R"C(
+__attribute__((noinline)) void fill_items(unsigned *out, int n) {
+  for (int i = 0; i < n; ++i)
+    out[i] = (unsigned)i * i;
+}
+int read_arrays(int x) {
+  unsigned a[8], b[16];
+  fill_items(a, 8);
+  fill_items(b, 16);
+  return (int)(a[3] + a[7] + b[9] + b[15] + (unsigned)x);
+}
+)C",
+                              "read_arrays", {"read_arrays", "fill_items"},
+                              {-7, 0, 1, 12345});
+    if (IsSkipped() || HasFatalFailure())
+      return;
+    const std::string C = generatedC();
+    const auto Body = C.find("read_arrays(");
+    ASSERT_NE(Body, std::string::npos) << C;
+    const auto End = C.find("} stack_storage;", Body);
+    ASSERT_NE(End, std::string::npos) << C;
+    // Ignore byte padding of the same length as the array.
+    const auto ElementName = [&](const std::string &Count) {
+      const std::string Prefix = "uint32_t ";
+      size_t Start = Body;
+      while ((Start = C.find(Prefix, Start)) < End) {
+        Start += Prefix.size();
+        const auto Bracket = C.find_first_of("[; \n", Start);
+        if (Bracket < End && C.compare(Bracket, Count.size(), Count) == 0)
+          return "stack_storage." + C.substr(Start, Bracket - Start);
+      }
+      return std::string();
+    };
+    const auto A = ElementName("[8];");
+    const auto B = ElementName("[16];");
+    ASSERT_FALSE(A.empty()) << C;
+    ASSERT_FALSE(B.empty()) << C;
+    EXPECT_NE(C.find(A + "[3]", End), std::string::npos) << C;
+    EXPECT_NE(C.find(A + "[7]", End), std::string::npos) << C;
+    EXPECT_NE(C.find(B + "[9]", End), std::string::npos) << C;
+    EXPECT_NE(C.find(B + "[15]", End), std::string::npos) << C;
+  }
+}
+
+// A count alone says nothing about element width. A partial read inside
+// the buffer or an output routine with no indexed write keeps the slots.
+TEST_F(X86_64_FrameAlias, ACountAloneDoesNotEstablishArrayElements) {
+  expectHighCRunsLikeSource({"-target", "x86_64-linux-gnu"}, R"C(
+__attribute__((noinline)) void scatter_items(unsigned *p, int n) {
+  p[2] = 21; p[4] = 7; p[7] = n;
+}
+__attribute__((noinline)) void fill_items(unsigned *p, int n) {
+  for (int i = 0; i < n; ++i)
+    p[i] = i * 351u;
+}
+int partial_items(int x) {
+  unsigned a[8], b[8];
+  scatter_items(a, 8);
+  fill_items(b, 8);
+  return (int)(a[2] + a[4] + a[7] + b[3] + b[7] +
+               ((unsigned char *)b)[10] + (unsigned)x);
+}
+)C",
+                            "partial_items",
+                            {"partial_items", "scatter_items", "fill_items"},
+                            {-1, 0, 33});
+  if (IsSkipped() || HasFatalFailure())
+    return;
+  const std::string C = generatedC();
+  const auto Body = C.find("partial_items(");
+  ASSERT_NE(Body, std::string::npos) << C;
+  EXPECT_EQ(C.find("[7]", Body), std::string::npos) << C;
+}
