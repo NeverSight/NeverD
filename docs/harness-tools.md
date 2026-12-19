@@ -88,6 +88,8 @@ History lists the last 50 batches that changed a client, newest first. It record
 - **Rotate encryption key** re-encrypts protected histories and creates a new recovery file. If interrupted, keep the new file and choose **Resume rotation**. Older exports still require the key that matched them when exported.
 - **Export encrypted backups** creates a new `client-backups` folder for the current profiles. Transfer the complete folder and the key separately. Enable encryption on the new device, choose **Import from another device** and preview the import. Existing histories are skipped. Import re-encrypts versions locally without editing settings. To restore, preview and confirm separately: only the managed `neverd` entry changes, using local paths. Conflicts are skipped.
 
+**Moving between systems.** Harness uses macOS Keychain, Windows DPAPI or Linux Secret Service. On macOS, keep the account’s `HOME` unchanged when redirecting a client profile. On Linux, sign in to a desktop session with a running, unlocked Secret Service. On Windows, copying the `credentials` directory to another account does not move access. In either direction, use the encrypted export and its matching `.ndkey`, not the system credential. After import, create a recovery file for the destination if it does not have one. Keep the source copy until you have verified a restore.
+
 ### Test connection
 
 For a matching registration, click **Test connection**. Harness starts a fresh gateway, performs the MCP handshake and reads `tools/list`. The results show each public name and whether it comes from an MCP server or a process plugin. Only enabled sources with external access participate. No request is sent to a model and no `tools/call` is issued.

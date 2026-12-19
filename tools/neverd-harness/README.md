@@ -1215,6 +1215,15 @@ marker on both devices; an older reader cannot unlock it.
    paths and arguments. NeverD does not run a command from the export,
    copy old settings into the live file or take over a conflicting entry.
 
+When moving between macOS, Windows and Linux, do not copy a Keychain
+item, a DPAPI blob or a Secret Service collection. The matching recovery
+file unlocks the export independently of the old account. The new account
+must be able to save its own credentials. On macOS keep the account's
+`HOME` intact and redirect individual profiles with `CODEX_HOME`,
+`CLAUDE_CONFIG_DIR` or `PI_CODING_AGENT_DIR` as needed. On Linux, unlock
+Secret Service in the desktop session. Keep the recovery file separate
+from the export. Retain both until you verify the restore on the new machine.
+
 The recovery file contains an independent random 32-byte wrapping key
 (`NDK1`), not the native credential. The existing NDB2 cipher authenticates
 the wrapped keys with distinct recovery and rotation labels. The overview
@@ -2998,6 +3007,33 @@ in-memory keyring (Windows uses DPAPI) to exercise migration, tamper
 rejection, key loss, rotation and cross-device restore with different
 commands and profiles. The keyring double also injects a rotation failure
 to test resumption. No personal credentials are required.
+
+**Native credential qualification.** Run
+[`Harness native backup recovery`](../../.github/workflows/harness-native-backups.yml)
+with `gh workflow run harness-native-backups.yml --ref dev`. Run the whole
+workflow, not just one failed job: the three hosted runners create fresh
+transport identities for each attempt. The Release build sets
+`NEVERD_HARNESS_NATIVE_BACKUP_TESTS=ON` for the backup test only. It links
+the same credential backend as the CLI. Do not enable this on a personal
+machine. Normal CTest runs need no Keychain or Secret Service prompts.
+
+- macOS limits the search list to a temporary keychain and fails on an
+  interactive authorization prompt. Windows uses the hosted user's
+  DPAPI with blobs in the temporary profile. Linux starts a fresh GNOME
+  Keyring on a private session bus for each transfer. The fixture checks
+  key loss, re-enrollment, rotation, retirement of the previous credential
+  and rejection of a wrong recovery file before exchanging synthetic histories.
+- Each runner exports once and imports from the other two. All six routes
+  must pass. After import the fixture loses and recovers the **destination**
+  credential, checks that existing Claude Code history and settings are
+  intact, rejects a conflicting entry, then previews and restores Codex
+  and OMP with destination paths. These are configuration tests, not
+  interactive logins to the external clients.
+- The workflow shares only ephemeral public keys, synthetic encrypted
+  exports and a copy of the fixture key wrapped separately for each
+  recipient. Private transport keys, raw `.ndkey` files and native
+  credentials stay out of artifacts. The transport wrapping is for this
+  test only; it does not change the product's backup format.
 
 `NeverDHarness.ChatReplay` and `NeverDHarness.ChatContinuity` start the built
 CLI and a loopback fixture with Python 3.10+ (standard library only).
