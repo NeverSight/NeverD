@@ -8,6 +8,8 @@
 #include "LanguageEHTestsDetail.h"
 #include "gtest/gtest.h"
 
+#include "neverd/loader/ExceptionFunction.h"
+#include "neverd/loader/ExceptionUnwindOp.h"
 #include "neverd/loader/Limits.h"
 #include "neverd/sigs/SignatureDB.h"
 #include "neverd/sigs/SignatureMatcher.h"
@@ -16,7 +18,9 @@
 #include "llvm/Support/Format.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <iterator>
 #include <type_traits>
+#include <utility>
 
 namespace {
 
@@ -26,6 +30,105 @@ using namespace neverd::language_eh_test;
 
 static_assert(std::is_aggregate_v<ExceptionFunction>);
 static_assert(std::is_aggregate_v<ExceptionInfo>);
+
+TEST(ExceptionFunctionStorage, RetainsShortAndExtendedUnwindOperands) {
+  // An x64 operation can occupy three two-byte slots. No operand in
+  // that range should need a separate allocation.
+  UnwindOperation Op;
+  constexpr uint8_t Short[] = {1, 2, 3, 4, 5, 6};
+  ASSERT_GE(Op.OperandBytes.capacity(), std::size(Short));
+  const auto *Initial = Op.OperandBytes.data();
+  Op.OperandBytes.assign(std::begin(Short), std::end(Short));
+  EXPECT_EQ(Op.OperandBytes.data(), Initial);
+  UnwindOperation Copy = Op;
+  Op.OperandBytes.front() = 9;
+  EXPECT_EQ(llvm::ArrayRef<uint8_t>(Copy.OperandBytes),
+            llvm::ArrayRef<uint8_t>(Short));
+
+  // Opaque encodings can retain more bytes than the common forms.
+  const auto Longer = Copy.OperandBytes.capacity() + 1;
+  Copy.OperandBytes.resize(Longer, 7);
+  UnwindOperation Moved = std::move(Copy);
+  ASSERT_EQ(Moved.OperandBytes.size(), Longer);
+  EXPECT_EQ(
+      llvm::ArrayRef<uint8_t>(Moved.OperandBytes).take_front(std::size(Short)),
+      llvm::ArrayRef<uint8_t>(Short));
+  EXPECT_EQ(Moved.OperandBytes.back(), 7u);
+}
+
+TEST(ExceptionFunctionStorage, KeepsSparseFrameDataAndParseHistoryIndependent) {
+  ExceptionFunction Frame;
+  EXPECT_LE(sizeof(Frame.SEH), sizeof(void *));
+  EXPECT_LE(sizeof(Frame.Cxx), sizeof(void *));
+  EXPECT_LE(sizeof(Frame.GSCookie), sizeof(void *));
+  EXPECT_LE(sizeof(Frame.Dwarf), sizeof(void *));
+  EXPECT_LE(sizeof(Frame.DecodeProvenance), sizeof(void *));
+  EXPECT_FALSE(Frame.DecodeProvenance);
+  Frame.Diagnostics.emplace_back("structural");
+  Frame.establishDecodeProvenance().Language.Diagnostics.emplace_back(
+      "language");
+  Frame.SEH.emplace().Scopes.emplace_back();
+  Frame.Cxx.emplace().MaxState = 3;
+  Frame.GSCookie.emplace().CookieOffset = -8;
+
+  ExceptionFunction Copy;
+  Copy.Dwarf.emplace().Instructions.emplace_back();
+  ExceptionFunction Other = Copy;
+  Copy = Frame;
+  EXPECT_FALSE(Copy.Dwarf);
+  ASSERT_TRUE(Other.Dwarf);
+  EXPECT_EQ(Other.Dwarf->Instructions.size(), 1u);
+  ASSERT_TRUE(Copy.SEH);
+  ASSERT_TRUE(Copy.Cxx);
+  ASSERT_TRUE(Copy.GSCookie);
+  ASSERT_TRUE(Copy.DecodeProvenance);
+  Copy.SEH->Scopes.clear();
+  Copy.Cxx->MaxState = 1;
+  Copy.GSCookie.reset();
+  Copy.DecodeProvenance->Language.Diagnostics.clear();
+  Copy.rebuildParseSummary();
+  Frame.rebuildParseSummary();
+  EXPECT_EQ(Frame.SEH->Scopes.size(), 1u);
+  EXPECT_EQ(Frame.Cxx->MaxState, 3u);
+  ASSERT_TRUE(Frame.GSCookie);
+  EXPECT_EQ(Frame.GSCookie->CookieOffset, -8);
+  ASSERT_EQ(Copy.Diagnostics.size(), 1u);
+  EXPECT_EQ(Copy.Diagnostics.front(), "structural");
+  ASSERT_EQ(Frame.Diagnostics.size(), 2u);
+  EXPECT_EQ(Frame.Diagnostics.back(), "language");
+}
+
+TEST(ExceptionFunctionStorage, CopiesOverlappingLanguageRecordsIndependently) {
+  ExceptionFunction Frame;
+  EXPECT_LE(sizeof(Frame.Go), sizeof(void *));
+  EXPECT_LE(sizeof(Frame.Itanium), sizeof(void *));
+  EXPECT_FALSE(Frame.Go);
+  Frame.Itanium.emplace().LSDAVA = 0x2000;
+  Frame.Itanium->Actions.emplace_back();
+  Frame.Rust.emplace().LandingPads.emplace_back();
+
+  ExceptionFunction Copy = Frame;
+  ASSERT_TRUE(Copy.Itanium);
+  ASSERT_TRUE(Copy.Rust);
+  Copy.Itanium->Actions.clear();
+  Copy.Rust.reset();
+  EXPECT_EQ(Frame.Itanium->Actions.size(), 1u);
+  ASSERT_TRUE(Frame.Rust);
+  EXPECT_EQ(Frame.Rust->LandingPads.size(), 1u);
+
+  Copy = Frame;
+  Copy.Itanium->LSDAVA = 0x3000;
+  EXPECT_EQ(Frame.Itanium->LSDAVA, 0x2000u);
+  ExceptionFunction Moved = std::move(Copy);
+  ASSERT_TRUE(Moved.Itanium);
+  ASSERT_TRUE(Moved.Rust);
+  EXPECT_EQ(Moved.Itanium->LSDAVA, 0x3000u);
+  EXPECT_EQ(Moved.Itanium->Actions.size(), 1u);
+  Frame = ExceptionFunction{};
+  EXPECT_FALSE(Frame.Itanium);
+  EXPECT_FALSE(Frame.Rust);
+  EXPECT_EQ(Moved.Rust->LandingPads.size(), 1u);
+}
 
 //===----------------------------------------------------------------------===//
 // Language runtime identity

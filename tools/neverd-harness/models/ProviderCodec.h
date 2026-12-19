@@ -37,6 +37,7 @@ struct ModelTurn {
   bool TimedOutBeforeHeaders = false;
   bool OutputLimited = false;
   bool ContextExceeded = false;
+  bool Rejected = false;
   // Calls is deliberately empty on a length stop, even if a tool call
   // started. Only plain public prose may be continued as text.
   bool TextOnly = false;
@@ -61,6 +62,9 @@ struct ModelTurn {
   int RetryAfterSeconds = 0;
   // A provider may return a revision, an alias or no model at all.
   QString ReportedModel;
+  bool ReportedModelChanged = false;
+  // The provider's terminal code, distinct from our run's final status.
+  QString ProviderStop;
 };
 
 class ProviderCodec {
@@ -104,7 +108,10 @@ private:
   ModelTurn decode(const QJsonObject &object);
   ModelProtocol Protocol;
   QByteArray Buffer, EventData;
-  QString Error, StopReason, StreamModel;
+  bool FirstLine = true, SkipLF = false;
+  QString Error, StopReason, StreamModel, StreamId;
+  qint64 ChoiceIndex = -1;
+  bool ModelChanged = false;
   QJsonObject Final, Usage;
   QString Text, Reasoning;
   // Only public text, in display order. Never allocate by a wire index.

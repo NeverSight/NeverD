@@ -1740,6 +1740,8 @@ private slots:
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 15000);
     QVERIFY2(finished[0][1].toString().isEmpty(),
              qPrintable(finished[0][1].toString()));
+    QCOMPARE(runtime.reportedUnknownMode(project->Objects.first().Id), refused);
+    QVERIFY(!runtime.reportedUnknownMode("other"));
     QCOMPARE(finished[0][0].toString().contains("0x1000:arm"), named);
     QCOMPARE(server.Requests.size(), refused && !named ? 3 : 2);
   }
@@ -7407,6 +7409,48 @@ private slots:
     usage.reset(request);
     QCOMPARE(usage.uncachedReplay(50), 0);
   }
+  void deepSeekProjectionIsNotBilling() {
+    ModelProfile profile;
+    profile.Protocol = ModelProtocol::ChatCompletions;
+    profile.Model = "deepseek-v4-flash";
+    const QJsonObject request{{"messages", QJsonArray{}}};
+    QJsonObject receipt{{"prompt_tokens", 4200},
+                        {"completion_tokens", 4404},
+                        {"total_tokens", 8604}};
+    auto observe = [&](QJsonValue reasoning, bool eligible = true) {
+      auto data = receipt;
+      data["completion_tokens_details"] =
+          QJsonObject{{"reasoning_tokens", reasoning}};
+      ContextUsage usage;
+      usage.observe(profile.Protocol, data, request, 0, eligible);
+      return usage;
+    };
+    const auto initial = observe(4400);
+    QCOMPARE(initial.Tokens, 4204);
+    QCOMPARE(initial.Output, 4404);
+    QVERIFY(initial.Estimated);
+    ContextUsage resumed;
+    auto saved = initial.toJson(profile);
+    QVERIFY(resumed.restore(saved));
+    resumed.prepare(request);
+    QCOMPARE(resumed.Tokens, 4204);
+    auto tools = request;
+    tools["tools"] = QJsonArray{QJsonObject{}};
+    resumed.prepare(tools);
+    QVERIFY(resumed.Tokens >= 8604);
+    resumed.prepare(request);
+    QCOMPARE(resumed.Tokens, 4204);
+    resumed.reset(request);
+    QVERIFY(!resumed.toJson(profile).contains("omittedReasoning"));
+    saved["omittedReasoning"] = 4405;
+    QVERIFY(!resumed.restore(saved));
+    QCOMPARE(observe(4400, false).Tokens, 8604);
+    for (const QJsonValue &invalid :
+         QJsonArray{QJsonValue{}, "4400", -1, 1.5, 4404, 4405})
+      QCOMPARE(observe(invalid).Tokens, 8604);
+    receipt["total_tokens"] = 4204;
+    QCOMPARE(observe(4400).Tokens, 8604);
+  }
   void checkpointTargetsStateWithoutEchoingPrivateFacts() {
     ModelProfile profile;
     profile.ReasoningEffort = "high";
@@ -9530,7 +9574,8 @@ private slots:
     QTest::addColumn<bool>("messages");
     QTest::addColumn<QString>("effort");
     for (bool messages : {true, false})
-      for (const auto *effort : {"", "off", "low", "medium", "high", "max"})
+      for (const auto *effort :
+           {"", "off", "low", "medium", "high", "xhigh", "max"})
         QTest::addRow("%s-%s", messages ? "messages" : "responses",
                       *effort ? effort : "default")
             << messages << QString(effort);
@@ -9558,9 +9603,10 @@ private slots:
       if (effort == "off")
         QCOMPARE(value, messages ? "" : "none");
       else
-        QCOMPARE(value, retry                ? QString("low")
-                        : effort == "medium" ? QString("high")
-                                             : effort);
+        QCOMPARE(value, retry ? QString("low")
+                        : (effort == "medium" || effort == "xhigh")
+                            ? QString("high")
+                            : effort);
       QCOMPARE(wire.contains("thinking"), messages);
       if (messages)
         QCOMPARE(wire["thinking"].toObject()["type"].toString(),
@@ -9692,9 +9738,118 @@ private slots:
     a.Model += "-other";
     QCOMPARE(chatCooldownMs(a), 0);
   }
+  void deepSeekRouteContract_data() {
+    QTest::addColumn<QString>("model");
+    QTest::addColumn<ModelProtocol>("protocol");
+    QTest::addColumn<int>("cap");
+    using P = ModelProtocol;
+    for (const auto *model : {"deepseek-flash", "deepseek-v4-flash",
+                              "deepseek-v4-pro", "morph-dsv41flash-1214"})
+      for (auto protocol : {P::Responses, P::ChatCompletions, P::Messages}) {
+        if (QString(model).startsWith("morph-") && protocol != P::Responses)
+          continue;
+        for (int cap : {128, 256000})
+          QTest::addRow("%s-%d-%d", model, int(protocol), cap)
+              << QString(model) << protocol << cap;
+      }
+  }
+  void deepSeekRouteContract() {
+    QFETCH(QString, model);
+    QFETCH(ModelProtocol, protocol);
+    QFETCH(int, cap);
+    using P = ModelProtocol;
+    const bool morph = model.startsWith("morph-");
+    const bool responses = protocol == P::Responses;
+    ModelProfile base;
+    base.BaseUrl = morph ? "https://api.morphllm.com/v1"
+                   : protocol == P::Messages
+                       ? "https://api.deepseek.com/anthropic"
+                       : "https://api.deepseek.com";
+    base.Model = model;
+    base.Protocol = protocol;
+    base.OutputTokens = cap;
+    base.ContextTokens = cap == 128 ? 12288 : 1048576;
+    const QJsonArray input{
+        ProviderCodec::message("user", "Return the current label.")};
+    for (bool disabled : {false, true}) {
+      base.ReasoningEffort = disabled ? (morph ? "" : "off") : "high";
+      for (const QString phase : {"summary", "answer", "continuation"}) {
+        auto request = base;
+        if (phase == "summary") {
+          request.OutputTokens = base.compactionOutputTokens();
+          request.useShortReplyEffort(true);
+        } else if (phase == "continuation") {
+          request.useTextContinuationEffort();
+        }
+        const auto wire = ProviderCodec::request(request, {}, input, {});
+        QCOMPARE(wire["model"].toString(), model);
+        QCOMPARE(wire[responses ? "input" : "messages"].toArray(), input);
+        QCOMPARE(wire[responses ? "max_output_tokens" : "max_tokens"].toInt(),
+                 request.OutputTokens);
+        QVERIFY(request.OutputTokens > 0 && request.OutputTokens <= cap);
+        QCOMPARE(wire.contains("include"), morph);
+        QVERIFY(!wire.contains("tools"));
+        const bool off = (disabled && !morph) || phase == "continuation";
+        const auto effort =
+            protocol == P::ChatCompletions
+                ? wire["reasoning_effort"].toString()
+                : wire[responses ? "reasoning" : "output_config"]
+                      .toObject()["effort"]
+                      .toString();
+        QCOMPARE(effort, off ? QString(responses ? "none" : "")
+                         : disabled
+                             ? QString{}
+                             : QString(phase == "summary" ? "low" : "high"));
+        if (!responses)
+          QCOMPARE(wire["thinking"].toObject()["type"].toString(),
+                   off ? "disabled" : "enabled");
+      }
+    }
+
+    // A synthetic round trip, not a text continuation or an executed tool.
+    const QJsonObject echo{{"name", "echo"}, {"arguments", "{}"}};
+    QJsonObject reply;
+    if (responses)
+      reply = response({QJsonObject{{"type", "function_call"},
+                                    {"call_id", "one"},
+                                    {"name", "echo"},
+                                    {"arguments", "{}"}}});
+    else if (protocol == P::Messages)
+      reply = {{"stop_reason", "tool_use"},
+               {"content", QJsonArray{QJsonObject{{"type", "tool_use"},
+                                                  {"id", "one"},
+                                                  {"name", "echo"},
+                                                  {"input", QJsonObject{}}}}}};
+    else {
+      const QJsonObject call{
+          {"type", "function"}, {"id", "one"}, {"function", echo}};
+      const QJsonObject message{{"role", "assistant"},
+                                {"tool_calls", QJsonArray{call}}};
+      reply = {
+          {"choices", QJsonArray{QJsonObject{{"finish_reason", "tool_calls"},
+                                             {"message", message}}}}};
+    }
+    ProviderCodec codec(protocol);
+    const auto turn = codec.finish(false, QJsonDocument(reply).toJson());
+    QVERIFY2(turn.Error.isEmpty(), qPrintable(turn.Error));
+    QCOMPARE(turn.Calls.size(), 1);
+    QCOMPARE(turn.Calls.first().Id, "one");
+    auto items = turn.Output;
+    ProviderCodec::toolResults(protocol, items, turn.Calls,
+                               {QJsonObject{{"text", "label"}}});
+    const auto wire = ProviderCodec::request(
+        base, {}, items,
+        {QJsonObject{{"name", "echo"},
+                     {"input_schema", QJsonObject{{"type", "object"}}}}});
+    QCOMPARE(wire["tools"].toArray().size(), 1);
+    const auto history = wire[responses ? "input" : "messages"].toArray();
+    QCOMPARE(history, items);
+    QCOMPARE(QJsonDocument(history).toJson().count("\"one\""), 2);
+  }
   void deepSeekThinking_data() {
     QTest::addColumn<QString>("effort");
-    for (const auto *name : {"", "off", "low", "medium", "high", "max"})
+    for (const auto *name :
+         {"", "off", "low", "medium", "high", "xhigh", "max"})
       QTest::newRow(*name ? name : "default") << QString(name);
   }
   void deepSeekThinking() {
@@ -9707,7 +9862,8 @@ private slots:
     QString error;
     const auto saved = ModelProfile::fromJson(p.toJson(), error);
     QVERIFY2(saved, qPrintable(error));
-    const QString native = effort == "medium" ? "high" : effort;
+    const QString native =
+        effort == "medium" || effort == "xhigh" ? "high" : effort;
     QCOMPARE(saved->ReasoningEffort, native);
     for (const auto *phase : {"main", "continue_text", "checkpoint"}) {
       auto request = *saved;
@@ -9965,6 +10121,31 @@ private slots:
     ProviderCodec::toolResults(ModelProtocol::Responses, history, result.Calls,
                                {QJsonObject{{"ok", true}}});
     QCOMPARE(history.last().toObject()["call_id"].toString(), "call-identity");
+  }
+  void eventLinesIndependentOfReadBoundaries() {
+    const QString expected = QStringLiteral("春\ufeff天");
+    const auto first =
+        sseEvent({{"type", "response.output_text.delta"}, {"delta", expected}});
+    const auto last = sseEvent({{"type", "response.completed"},
+                                {"response", response(answer(expected))}});
+    const QByteArray bom = "\xef\xbb\xbf";
+    for (const auto &ending :
+         {QByteArray("\r"), QByteArray("\n"), QByteArray("\r\n")}) {
+      auto wire = bom + first;
+      wire.replace("\r\n", ending);
+      wire += ": keep-alive\r\n\r" + last;
+      for (qsizetype split = 0; split <= wire.size(); ++split) {
+        ProviderCodec codec(ModelProtocol::Responses);
+        QString text;
+        const auto append = [&](const QString &value) { text += value; };
+        QVERIFY(codec.feed(wire.first(split), append));
+        QVERIFY(codec.feed(wire.sliced(split), append));
+        QVERIFY(codec.completed());
+        QCOMPARE(text, expected);
+        QCOMPARE(codec.keepAlives(), 1);
+        QCOMPARE(codec.finish(true, {}).Text, expected);
+      }
+    }
   }
   void responsesStillRequireACompletionEvent() {
     ProviderCodec codec(ModelProtocol::Responses);
@@ -10478,6 +10659,33 @@ private slots:
         R"({"status":"failed","error":{"message":"max_output_tokens"}})");
     QVERIFY(!failure.OutputLimited);
   }
+  void extraHighEffortSurvivesModelDiscoveryAndReload() {
+    const QJsonObject capabilities{
+        {"effort",
+         QJsonObject{{"supported_levels", QJsonArray{"high", "xhigh", "max"}},
+                     {"default_level", "xhigh"}}}};
+    ModelProfile profile;
+    profile.Model = "morph-dsv41flash-1214";
+    profile.BaseUrl = "https://api.morphllm.com/v1";
+    profile.ReasoningEffort = "xhigh";
+    profile.Capabilities = capabilities;
+    QString error;
+    auto saved = ModelProfile::fromJson(profile.toJson(), error);
+    QVERIFY2(saved, qPrintable(error));
+    QCOMPARE(saved->Capabilities, capabilities);
+    QCOMPARE(saved->ReasoningEffort, "xhigh");
+    const auto request = [&] {
+      return ProviderCodec::request(*saved, "", {}, {});
+    };
+    QCOMPARE(request()["reasoning"].toObject()["effort"].toString(), "xhigh");
+    saved->Protocol = ModelProtocol::Messages;
+    QCOMPARE(request()["output_config"].toObject()["effort"].toString(),
+             "xhigh");
+    saved->Protocol = ModelProtocol::ChatCompletions;
+    QCOMPARE(request()["reasoning_effort"].toString(), "xhigh");
+    saved->ReasoningEffort = "xhighest";
+    QVERIFY(!saved->validate(error));
+  }
   void reasoningControlsAreProtocolSpecific() {
     ModelProfile profile;
     profile.Model = "test";
@@ -10622,6 +10830,8 @@ private slots:
     const auto totals =
         controller.messages().last().toMap()["turnUsage"].toMap();
     QVERIFY(totals["hasExecution"].toBool());
+    QCOMPARE(totals["executionRows"].toInt(), 3);
+    QCOMPARE(totals["failedTools"].toInt(), 0);
     QCOMPARE(totals["input"].toLongLong(), 1236);
     QCOMPARE(totals["cached"].toLongLong(), 1018);
     QVERIFY(!totals["cacheIncomplete"].toBool());

@@ -107,7 +107,7 @@ Die CLI erwirbt die Schreibsperre des Projekts **vor** dem Wiederherstellen des 
 `NeverDWorkerAnalysisSections` testet die echte gemeinsam genutzte Bibliothek direkt und über IPC, `NeverDGuiAnalysisSections` steuert den produktiven Dialog zum Hinzufügen eines Abschnitts gegen den echten Worker, und `NeverDAnalysisSectionsCLI` startet echte Unterprozesse zum Hinzufügen, Auflisten und Entfernen über PE32, PE64 und ELF für x64 und AArch64.
 
 ```sh
-python scripts/build.py build --target neverd-worker neverd-qt-analysis-section-tests
+python scripts/build.py build --target neverd-worker neverd-gui-analysis-section-tests
 ctest --test-dir build -R 'NeverD(WorkerAnalysisSections|GuiAnalysisSections|GuiUnits|GuiQueries)$' --output-on-failure
 
 python scripts/build.py build --target neverd neverd-worker

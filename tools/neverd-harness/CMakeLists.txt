@@ -42,11 +42,24 @@ FetchContent_MakeAvailable(neverd_harness_toml)
 install(FILES "${neverd_harness_toml_SOURCE_DIR}/LICENSE"
   DESTINATION share/neverd/licenses/tomlplusplus)
 
+# The standalone builds do not all ship OpenSSL. Use the same authenticated
+# backup format on each desktop; no new shared library to deploy.
+enable_language(C)
+FetchContent_Declare(neverd_monocypher
+  URL https://monocypher.org/download/monocypher-4.0.3.tar.gz
+  URL_HASH SHA512=40904ada5c7ee4f7741733e38b69a30a4b0561cbffba5ffe7c2dce16136d540251ec0d9056ff606510d3b5b708fb8a40db7e0870d4a0b2dc17ba2bfb880f8965
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(neverd_monocypher)
+add_library(neverd-harness-crypto STATIC "${neverd_monocypher_SOURCE_DIR}/src/monocypher.c")
+target_include_directories(neverd-harness-crypto PUBLIC "${neverd_monocypher_SOURCE_DIR}/src")
+install(FILES "${neverd_monocypher_SOURCE_DIR}/LICENCE.md"
+  DESTINATION share/neverd/licenses/monocypher)
+
 set(NEVERD_HARNESS_SOURCES
-  gateway/ClientRegistration.cpp gateway/ClientListing.cpp gateway/GatewayProbe.cpp ../neverd-mcp/ClientSetup.cpp
+  gateway/ClientRegistration.cpp gateway/ClientListing.cpp gateway/GatewayProbe.cpp gateway/BackupCipher.cpp ../neverd-mcp/ClientSetup.cpp
   ToolCommands.cpp runtime/ToolCatalog.cpp runtime/ToolHub.cpp runtime/StdioMcpClient.cpp
   project/ProjectStore.cpp project/MemoryStore.cpp project/GoalState.cpp project/ConversationInput.cpp project/EvidenceStore.cpp
-  runtime/SessionUsage.cpp runtime/GoalReview.cpp
+  runtime/SessionUsage.cpp runtime/GoalReview.cpp runtime/Advisor.cpp
   platform/AppPaths.cpp platform/Translation.cpp platform/WorkbenchSettings.cpp
   models/ModelProfile.cpp models/Credentials.cpp models/ProviderCodec.cpp models/ModelClient.cpp
   models/ModelMetadataLookup.cpp
@@ -65,21 +78,27 @@ qt_add_resources(neverd-harness-model-defaults harness_model_defaults
 add_library(neverd-harness-objects OBJECT ${NEVERD_HARNESS_CONTROLLERS} ${NEVERD_HARNESS_SOURCES})
 target_compile_features(neverd-harness-objects PUBLIC cxx_std_20)
 target_link_libraries(neverd-harness-objects PRIVATE tomlplusplus::tomlplusplus)
+target_link_libraries(neverd-harness-objects PUBLIC neverd-harness-crypto)
 target_include_directories(neverd-harness-objects PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 # Languages.def: the workbench's interface languages are the Harness's too.
-target_include_directories(neverd-harness-objects PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-qt/app")
+target_include_directories(neverd-harness-objects PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app")
 target_link_libraries(neverd-harness-objects PUBLIC neverd-harness-model-defaults Qt6::Core Qt6::Concurrent Qt6::Network neverd_tools neverd_binary_queries nlohmann_json_schema_validator::validator)
-if(WIN32)
-  target_link_libraries(neverd-harness-objects PUBLIC crypt32)
-elseif(APPLE)
-  target_sources(neverd-harness-objects PRIVATE platform/KeyringMac.cpp)
-  target_link_libraries(neverd-harness-objects PUBLIC "-framework Security" "-framework CoreFoundation")
-else()
+if(NOT WIN32 AND NOT APPLE)
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(HARNESS_SECRET REQUIRED IMPORTED_TARGET libsecret-1)
-  target_sources(neverd-harness-objects PRIVATE platform/KeyringUnix.cpp)
-  target_link_libraries(neverd-harness-objects PUBLIC PkgConfig::HARNESS_SECRET)
 endif()
+function(harness_native_credentials target)
+  if(WIN32)
+    target_link_libraries(${target} PUBLIC crypt32)
+  elseif(APPLE)
+    target_sources(${target} PRIVATE platform/KeyringMac.cpp)
+    target_link_libraries(${target} PUBLIC "-framework Security" "-framework CoreFoundation")
+  else()
+    target_sources(${target} PRIVATE platform/KeyringUnix.cpp)
+    target_link_libraries(${target} PUBLIC PkgConfig::HARNESS_SECRET)
+  endif()
+endfunction()
+harness_native_credentials(neverd-harness-objects)
 if(MSVC)
   target_compile_options(neverd-harness-objects PRIVATE /utf-8 /W4)
 endif()
@@ -107,16 +126,19 @@ if(MSVC)
   target_compile_options(neverd-harness PRIVATE /utf-8 /W4)
 endif()
 install(TARGETS neverd-harness RUNTIME DESTINATION bin)
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDCommandAliases.cmake")
+neverd_build_alias(neverd-harness ndh)
+neverd_install_alias(neverd-harness ndh)
 
 # The CLI and desktop clients use one catalog for each language.
 add_library(neverd-harness-translations OBJECT)
 target_link_libraries(neverd-harness-translations PRIVATE Qt6::Core)
 file(GLOB harness_catalogs CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/i18n/*.ts")
-set(harness_qt_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness-qt")
+set(harness_gui_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness-gui")
 qt_add_translations(neverd-harness-translations TS_FILES ${harness_catalogs}
   SOURCE_TARGETS neverd-harness neverd-harness-objects
-  SOURCES client "${harness_qt_dir}/main.cpp" "${harness_qt_dir}/app"
-    "${harness_qt_dir}/platform" "${harness_qt_dir}/ui"
+  SOURCES client "${harness_gui_dir}/main.cpp" "${harness_gui_dir}/app"
+    "${harness_gui_dir}/platform" "${harness_gui_dir}/ui"
   RESOURCE_PREFIX /i18n
   LUPDATE_TARGET neverd-harness_lupdate LRELEASE_TARGET neverd-harness_lrelease)
 target_link_libraries(neverd-harness PRIVATE neverd-harness-translations)
@@ -124,6 +146,29 @@ target_link_libraries(neverd-harness PRIVATE neverd-harness-translations)
 if(BUILD_TESTING)
   find_package(Qt6 6.12 REQUIRED COMPONENTS Gui Test)
   find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+  # Native keyring qualification is opt-in on disposable hosted runners.
+  # The normal test uses a process-local double (temporary DPAPI files on
+  # Windows). Neither build exposes a credential override to the CLI.
+  option(NEVERD_HARNESS_NATIVE_BACKUP_TESTS "Exercise native backup credentials on hosted runners" OFF)
+  qt_add_executable(NeverDHarnessBackupTests tests/BackupTests.cpp
+    gateway/ClientRegistration.cpp gateway/BackupCipher.cpp
+    ../neverd-mcp/ClientSetup.cpp platform/AppPaths.cpp)
+  target_include_directories(NeverDHarnessBackupTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(NeverDHarnessBackupTests PRIVATE Qt6::Test neverd_tool_json
+    neverd-harness-crypto tomlplusplus::tomlplusplus)
+  if(WIN32)
+    target_sources(NeverDHarnessBackupTests PRIVATE models/Credentials.cpp)
+  endif()
+  if(WIN32 OR NEVERD_HARNESS_NATIVE_BACKUP_TESTS)
+    harness_native_credentials(NeverDHarnessBackupTests)
+  endif()
+  if(NEVERD_HARNESS_NATIVE_BACKUP_TESTS)
+    target_compile_definitions(NeverDHarnessBackupTests PRIVATE NEVERD_HARNESS_NATIVE_BACKUP_TESTS)
+    add_test(NAME NeverDHarness.Backups COMMAND NeverDHarnessBackupTests recoverRotateAndTransfer)
+  else()
+    add_test(NAME NeverDHarness.Backups COMMAND NeverDHarnessBackupTests)
+  endif()
+  set_tests_properties(NeverDHarness.Backups PROPERTIES LABELS "NeverDHarness")
   foreach(test gateway_protocol tool_hub client_registration)
     add_test(NAME NeverDHarness.${test} COMMAND "${Python3_EXECUTABLE}" -I -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/${test}.py" "$<TARGET_FILE:neverd-harness>")
@@ -135,7 +180,7 @@ if(BUILD_TESTING)
     set_tests_properties(NeverDHarness.client_registration PROPERTIES
       ENVIRONMENT "NEVERD_TEST_QT_BIN=$<TARGET_FILE_DIR:Qt6::Core>")
   endif()
-  foreach(suite Replay Continuity Reliability)
+  foreach(suite Replay Continuity Reliability Recovery Memory Preview Integrity Evidence Resumption)
     string(TOLOWER "${suite}" selection)
     add_test(NAME NeverDHarness.Chat${suite}
       COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatReplay.py"
@@ -143,6 +188,18 @@ if(BUILD_TESTING)
     set_tests_properties(NeverDHarness.Chat${suite} PROPERTIES
       LABELS "NeverDHarness" TIMEOUT 360)
   endforeach()
+  add_test(NAME NeverDHarness.ChatPreviewPolicy
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatPreview.py"
+            "$<TARGET_FILE:neverd-harness>" --self-test)
+  set_tests_properties(NeverDHarness.ChatPreviewPolicy PROPERTIES LABELS "NeverDHarness" TIMEOUT 120)
+  add_test(NAME NeverDHarness.ChatStudies
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatStudies.py"
+            --self-test "$<TARGET_FILE:neverd-harness>")
+  set_tests_properties(NeverDHarness.ChatStudies PROPERTIES LABELS "NeverDHarness" TIMEOUT 120)
+  add_test(NAME NeverDHarness.ChatArena
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatArena.py"
+            --self-test "$<TARGET_FILE:neverd-harness>")
+  set_tests_properties(NeverDHarness.ChatArena PROPERTIES LABELS "NeverDHarness" TIMEOUT 120)
   add_test(NAME NeverDHarness.ChatScore
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatScore.py"
             --replay "$<TARGET_FILE:neverd-harness>")

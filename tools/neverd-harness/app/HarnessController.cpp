@@ -82,14 +82,51 @@ QVariantMap HarnessController::manageTools(const QStringList &args) {
                               DataDirectory};
   if (args == QStringList{"clients"})
     return {{"clients", gatewayClients(command, arguments)}};
-  if (!args.isEmpty() &&
-      (args.first() == "backup-overview" || args.first() == "preview-backups" ||
-       args.first() == "apply-backups"))
+  // A system authorization prompt and a full archive migration can outlast
+  // the workspace request deadline. Serialize backup access until completion.
+  const auto action = args.value(0);
+  const bool batch = action == "backup-overview" ||
+                     action == "preview-backups" || action == "apply-backups";
+  const bool history = action == "history" || action == "preview" ||
+                       action == "restore" || action == "set-retention" ||
+                       action == "delete-backup" || action == "clear-old";
+  const bool protection =
+      action == "encrypt-backups" || action == "create-backup-key" ||
+      action == "recover-backups" || action == "rotate-backups" ||
+      action == "resume-rotation" || action == "export-backups" ||
+      action == "preview-import" || action == "import-backups";
+  if (EncryptingBackups && (batch || history || action == "connect" ||
+                            action == "disconnect" || protection))
+    return {{"registration", "backup-locked"}};
+  if (protection) {
+    if (action == "encrypt-backups" && args.size() != 1)
+      return {{"registration", "encryption-blocked"}};
+    auto *watcher = new QFutureWatcher<QVariantMap>(this);
+    const int request = ++ToolRequestId;
+    EncryptingBackups = true;
+    ++CredentialJobs;
+    emit credentialChanged();
+    // Keep agent.lock until the last private write, even on a stdio EOF.
+    connect(this, &QObject::destroyed, watcher,
+            [watcher] { watcher->waitForFinished(); });
+    connect(watcher, &QFutureWatcher<QVariantMap>::finished, this,
+            [this, watcher, request] {
+              const auto result = watcher->result();
+              watcher->deleteLater();
+              EncryptingBackups = false;
+              --CredentialJobs;
+              emit credentialChanged();
+              emit backupEncryptionFinished(
+                  request, QJsonObject::fromVariantMap(result));
+            });
+    watcher->setFuture(QtConcurrent::run([args, command, arguments] {
+      return gatewayBackups(args, command, arguments);
+    }));
+    return {{"requestId", request}};
+  }
+  if (batch)
     return gatewayBackups(args, command, arguments);
-  if (!args.isEmpty() &&
-      (args.first() == "history" || args.first() == "preview" ||
-       args.first() == "restore" || args.first() == "set-retention" ||
-       args.first() == "delete-backup" || args.first() == "clear-old")) {
+  if (history) {
     const int count = args.first() == "history"   ? 3
                       : args.first() == "preview" ? 4
                                                   : 5;
@@ -120,7 +157,7 @@ QVariantMap HarnessController::manageTools(const QStringList &args) {
       return status;
     delete Probe.data();
     Probe = new GatewayProbe(this);
-    const auto request = ++ProbeId;
+    const auto request = ++ToolRequestId;
     Probe->start(client, command, arguments, profile,
                  [this, request, client, command, arguments, profile,
                   path = status.value("path").toString()](QJsonObject result) {
@@ -395,18 +432,32 @@ QVariantList HarnessController::projects() const {
   QVariantList values;
   for (const auto &project : Projects) {
     auto view = projectView(project);
-    QVariantList sessions, archived;
+    QVariantList pinned, sessions, archived;
     const auto index = SessionIndexes.value(project.Id);
     for (const auto &id : index.Ids) {
       const SessionKey key{project.Id, id};
       const bool hidden = index.Archived.contains(id);
-      auto &list = hidden ? archived : sessions;
-      list.prepend(
-          QVariantMap{{"id", id},
-                      {"title", conversationTitle(Conversations.value(key))},
-                      {"running", !hidden && sessionBusy(key)}});
+      const bool pin = index.Pinned.contains(id);
+      // Number blank or duplicate titles before moving pinned rows to the top.
+      const auto number = pinned.size() + sessions.size() + 1;
+      auto &list = hidden ? archived : pin ? pinned : sessions;
+      const auto conversation = Conversations.value(key);
+      const auto messages = conversation["messages"].toArray();
+      list.prepend(QVariantMap{
+          {"id", id},
+          {"pinned", pin},
+          {"hasDraft", !conversation["draft"].toString().isEmpty() ||
+                           !conversation["context"].toArray().isEmpty() ||
+                           conversation.contains("stashedDraft")},
+          {"number", hidden ? 0 : number},
+          {"title", conversationTitle(conversation)},
+          {"lastMessageAt",
+           messages.isEmpty()
+               ? QString{}
+               : messages.last().toObject()["createdAt"].toString()},
+          {"running", !hidden && sessionBusy(key)}});
     }
-    view["sessions"] = sessions;
+    view["sessions"] = pinned.isEmpty() ? sessions : pinned + sessions;
     view["archived"] = archived;
     values.append(view);
   }
@@ -433,7 +484,9 @@ QVariantMap HarnessController::activeProject() const {
   if (!project)
     return {};
   auto view = projectView(*project);
-  view["sessionId"] = activeSession().Id;
+  const auto index = SessionIndexes.value(project->Id);
+  view["sessionId"] = index.Active;
+  view["sessionPinned"] = index.Pinned.contains(index.Active);
   view["sessionTitle"] = conversationTitle(activeConversation());
   return view;
 }
@@ -442,7 +495,18 @@ QVariantMap HarnessController::selectedObject() const {
   const auto *project = findProject(ActiveId);
   const auto *object =
       project ? findObject(*project, SelectedObjectId) : nullptr;
-  return object ? objectView(*object) : QVariantMap{};
+  if (!object)
+    return {};
+  auto view = objectView(*object);
+  // The override writes beside the file. Offer it only after a concrete
+  // refusal in the current conversation, never from a file name or suffix.
+  const auto *runtime = Runtimes.value(activeSession());
+  auto *side = sideChat();
+  if ((runtime && runtime->reportedUnknownMode(object->Id)) ||
+      (side && side->chatRuntime()->reportedUnknownMode(object->Id)))
+    view["canSetFunctionModes"] =
+        view.value("exists").toBool() && !resolveWorker().isEmpty();
+  return view;
 }
 
 QVariantList HarnessController::messages() const {
@@ -468,6 +532,7 @@ bool HarnessController::flush(QString &error) {
 }
 
 ShutdownStatus HarnessController::prepareShutdown() {
+  cancelAdvisor(AdvisorId);
   discardInactiveCompactions(true);
   cancelModelContext();
   cancelModelList();
@@ -813,6 +878,64 @@ QString HarnessController::sessionMarkdown(const QString &projectId,
   return markdown;
 }
 
+bool HarnessController::renameSession(const QString &projectId,
+                                      const QString &sessionId,
+                                      const QString &sideChatId,
+                                      const QString &name) {
+  // The picker can name a background session. Never infer the target from
+  // the current project, a row number or a possibly duplicated title.
+  const SessionKey session{projectId, sessionId};
+  if (!WorkbenchAttachment.isEmpty() || !Conversations.contains(session) ||
+      !SessionIndexes.value(projectId).visible(sessionId) ||
+      (!sideChatId.isEmpty() &&
+       !SideChatIds.value(session).contains(sideChatId))) {
+    emit operationError(tr("This conversation is no longer available."));
+    return false;
+  }
+  const auto title = name.simplified();
+  if (title.isEmpty() || title.size() > kManualTitleCharacters ||
+      std::any_of(title.cbegin(), title.cend(), [](QChar c) {
+        return c.category() == QChar::Other_Control;
+      })) {
+    emit operationError(tr("Enter a conversation title of up to %1 characters.")
+                            .arg(kManualTitleCharacters));
+    return false;
+  }
+  if (!sideChatId.isEmpty())
+    return SideChats.value(projectId + '/' + sideChatId)->rename(title);
+
+  auto value = Conversations.value(session);
+  value["customTitle"] = title;
+  if (!commitConversation(session, value))
+    return false;
+  emit workspaceChanged();
+  return true;
+}
+
+bool HarnessController::setSessionPinned(const QString &projectId,
+                                         const QString &id, bool pinned) {
+  const auto *project = findProject(projectId);
+  auto index = SessionIndexes.value(projectId);
+  if (!project || !WorkbenchAttachment.isEmpty() || !index.visible(id)) {
+    emit operationError(tr("This conversation is no longer available."));
+    return false;
+  }
+  if (index.Pinned.contains(id) == pinned)
+    return true;
+  if (pinned)
+    index.Pinned.insert(id);
+  else
+    index.Pinned.remove(id);
+  QString error;
+  if (!index.save(*project, error)) {
+    emit operationError(error);
+    return false;
+  }
+  SessionIndexes[projectId] = std::move(index);
+  emit workspaceChanged();
+  return true;
+}
+
 bool HarnessController::archiveSession(const QString &projectId,
                                        const QString &id) {
   return changeSession({projectId, id}, SessionAction::Archive);
@@ -869,6 +992,7 @@ bool HarnessController::changeSession(const SessionKey &session,
     index.Archived.insert(session.Id);
   } else {
     index.Archived.remove(session.Id);
+    index.Pinned.remove(session.Id);
     index.Ids.removeOne(session.Id);
   }
 
@@ -925,6 +1049,12 @@ bool HarnessController::changeSession(const SessionKey &session,
 }
 
 bool HarnessController::createSession(const QString &projectId) {
+  return createSessionWithHistory(projectId, {}, {});
+}
+
+bool HarnessController::createSessionWithHistory(const QString &projectId,
+                                                 const QJsonObject &seed,
+                                                 const QJsonObject &context) {
   const auto *project = findProject(projectId);
   if (!project || !WorkbenchAttachment.isEmpty())
     return false;
@@ -937,6 +1067,20 @@ bool HarnessController::createSession(const QString &projectId) {
   if (!ProjectStore::readConversation(*project, empty, error, session.Id)) {
     emit operationError(error);
     return false;
+  }
+  // Publish the new index only after the visible draft and its matching
+  // model history are durable. The original conversation is never truncated.
+  if (!seed.isEmpty()) {
+    for (auto it = seed.begin(); it != seed.end(); ++it)
+      empty.insert(it.key(), it.value());
+    if (!ProjectStore::writeJson(
+            QDir(ProjectStore::sessionDirectory(*project, session.Id))
+                .filePath("router/context.json"),
+            context, error) ||
+        !ProjectStore::saveConversation(*project, empty, error, session.Id)) {
+      emit operationError(error);
+      return false;
+    }
   }
   Conversations.insert(session, empty);
   Goals.insert(session, {});
@@ -1341,10 +1485,29 @@ void HarnessController::relocateObject(const QString &projectId,
       QtConcurrent::run([path] { return ProjectStore::fingerprint(path); }));
 }
 
+bool HarnessController::swapDraft(bool side, int cursor) {
+  if (side) {
+    auto *chat = sideChat();
+    QString error;
+    if (chat && chat->swapDraft(cursor, error))
+      return true;
+    if (!error.isEmpty())
+      emit operationError(error);
+    return false;
+  }
+  if (ActiveId.isEmpty())
+    return false;
+  auto value = activeConversation();
+  return exchangeDraft(value, cursor) &&
+         commitConversation(activeSession(), value);
+}
+
 void HarnessController::setDraft(const QString &text) {
   if (ActiveId.isEmpty() || draft() == text)
     return;
   Conversations[activeSession()]["draft"] = text;
+  if (text.isEmpty())
+    Conversations[activeSession()].remove("recoveryDraft");
   DraftDirty = true;
   DraftTimer.start();
 }
@@ -1366,6 +1529,7 @@ bool HarnessController::saveRequest(const QString &objectId) {
                   {"status", "saved"}});
   next["messages"] = messages;
   next["draft"] = "";
+  next.remove("recoveryDraft");
   if (!commitConversation(activeSession(), next))
     return false;
   emit notice(tr("Request saved."));

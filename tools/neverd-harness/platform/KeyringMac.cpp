@@ -37,10 +37,11 @@ CFMutableDictionaryRef query(const QString &id) {
 bool checked(OSStatus status, QString &error) {
   if (status == errSecSuccess)
     return true;
-  error = Text::tr("Cannot access the macOS keychain (error %1). Unlock the "
-                   "login keychain and allow NeverD Harness access, or enter the "
-                   "API key again.")
-              .arg(status);
+  error =
+      Text::tr("Cannot access the macOS keychain (error %1). Unlock the "
+               "login keychain and allow NeverD Harness access, or enter the "
+               "API key again.")
+          .arg(status);
   return false;
 }
 } // namespace
@@ -56,7 +57,9 @@ bool store(const QString &id, const QByteArray &secret, QString &error) {
   });
   CFDictionarySetValue(attributes, kSecValueData, data);
   CFDictionarySetValue(attributes, kSecAttrLabel,
-                       CFSTR("NeverD Harness API Key"));
+                       id.startsWith("backup:")
+                           ? CFSTR("NeverD Harness Backup Key")
+                           : CFSTR("NeverD Harness API Key"));
   auto status = SecItemAdd(attributes, nullptr);
   if (status == errSecDuplicateItem) {
     // A legacy-file migration can be resumed after the native write succeeded.

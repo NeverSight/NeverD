@@ -3422,8 +3422,8 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
             // With only a straight prefix, there may be no printed
             // statement to select. Anchor its last real instruction.
             const auto &Gap = Function->Gaps.find(End->Address)->second;
-            if (Gap.CrossesEntry && G.Count > 1 && LineMarks &&
-                LineMarks->empty())
+            if ((Gap.CrossesEntry || Gap.StackBoundary) && G.Count > 1 &&
+                LineMarks && LineMarks->empty())
               mark(Function->Instructions[G.First + G.Count - 2].Address);
             Out->append("// Incomplete path, ");
             Out->append(Gap.Reason);

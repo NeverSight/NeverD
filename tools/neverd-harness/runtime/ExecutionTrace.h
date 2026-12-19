@@ -19,6 +19,7 @@ public:
   QJsonObject record(qsizetype index) const {
     return Rows.at(index).toObject();
   }
+  qsizetype size() const { return Rows.size(); }
   QVariantList rows() const { return Rows.toVariantList(); }
   static QVariantList read(const Project &project, const QString &runId,
                            QString &error);

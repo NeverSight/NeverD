@@ -94,28 +94,30 @@ void visitFunctionFragments(const BinaryImage &Image, std::optional<va_t> Owner,
     return Function.Kind == RuntimeFunctionKind::Primary &&
            (!Owner || Function.CodeRange.Begin == *Owner);
   };
-  for (const auto &Function : Functions) {
-    if (!IsPrimary(Function))
-      continue;
-    // An unwind chain can pass through other chained records before it
-    // reaches its primary record; the chain resolution records each fragment
-    // on the primary that governs it.
-    for (const ExceptionAddressRange &Range : Function.FragmentRanges)
-      if (Range.Begin < Range.End)
-        Visit(Function.CodeRange.Begin, Range);
-  }
-  // Indexed parent links and resolved fragments never need a lookup by
-  // start. Build that lookup only when a fragment names a parent range.
-  std::optional<std::set<va_t>> PrimaryStarts;
+  std::optional<std::vector<va_t>> PrimaryStarts;
   for (const auto &Fragment : Functions) {
-    if (Fragment.Kind == RuntimeFunctionKind::Primary ||
-        Fragment.CodeRange.Begin >= Fragment.CodeRange.End)
+    if (Fragment.Kind == RuntimeFunctionKind::Primary) {
+      // A chain can pass through intermediate records. The resolved
+      // primary can own ranges that do not directly name it.
+      if (IsPrimary(Fragment))
+        for (const auto &Range : Fragment.FragmentRanges)
+          if (Range.Begin < Range.End)
+            Visit(Fragment.CodeRange.Begin, Range);
+      continue;
+    }
+    if (Fragment.CodeRange.Begin >= Fragment.CodeRange.End)
       continue;
     if (Fragment.PrimaryFunctionIndex &&
         *Fragment.PrimaryFunctionIndex < Functions.size()) {
       const auto &Primary = Functions[*Fragment.PrimaryFunctionIndex];
-      if (IsPrimary(Primary))
+      if (IsPrimary(Primary)) {
         Visit(Primary.CodeRange.Begin, Fragment.CodeRange);
+        // A matching range adds no owner. A different range still
+        // needs to be checked, even with a valid indexed parent.
+        if (Fragment.ChainedPrimaryRange &&
+            Primary.CodeRange.Begin == Fragment.ChainedPrimaryRange->Begin)
+          continue;
+      }
     }
     if (!Fragment.ChainedPrimaryRange)
       continue;
@@ -123,9 +125,11 @@ void visitFunctionFragments(const BinaryImage &Image, std::optional<va_t> Owner,
       PrimaryStarts.emplace();
       for (const auto &Function : Functions)
         if (IsPrimary(Function))
-          PrimaryStarts->insert(Function.CodeRange.Begin);
+          PrimaryStarts->push_back(Function.CodeRange.Begin);
+      sortIfNeeded(PrimaryStarts->begin(), PrimaryStarts->end());
     }
-    if (PrimaryStarts->contains(Fragment.ChainedPrimaryRange->Begin))
+    if (std::binary_search(PrimaryStarts->begin(), PrimaryStarts->end(),
+                           Fragment.ChainedPrimaryRange->Begin))
       Visit(Fragment.ChainedPrimaryRange->Begin, Fragment.CodeRange);
   }
 }
@@ -146,13 +150,13 @@ ExecutableCodeOwnerIndex::ExecutableCodeOwnerIndex(const BinaryImage &Image)
         ImportStubs.push_back(Imp.IATAddr);
   const auto BoundaryGuesses = Image.boundaryGuessFunctionStarts();
   bool RawRangesMatchOwners = true;
+  bool RawStarts = true;
   for (const Symbol &Sym : Image.Symbols) {
     if (!Sym.IsFunc)
       continue;
     const va_t Start = normalizeCodeAddress(Sym.Addr, Image.Arch, Image.Mode);
     FunctionStarts.push_back(Start);
-    if (!BoundaryGuesses.count(Sym.Addr))
-      NonGuessedFunctionStarts.push_back(Start);
+    RawStarts &= Start == Sym.Addr;
     if (Sym.Size != 0) {
       RawRangesMatchOwners &= Start == Sym.Addr;
       if (Sym.Size <= InvalidVA - Start)
@@ -161,7 +165,20 @@ ExecutableCodeOwnerIndex::ExecutableCodeOwnerIndex(const BinaryImage &Image)
   }
   sortUnique(ImportStubs);
   sortUnique(FunctionStarts);
-  sortUnique(NonGuessedFunctionStarts);
+  NonGuessedFunctionStarts.reserve(FunctionStarts.size());
+  if (RawStarts || BoundaryGuesses.empty()) {
+    std::set_difference(FunctionStarts.begin(), FunctionStarts.end(),
+                        BoundaryGuesses.begin(), BoundaryGuesses.end(),
+                        std::back_inserter(NonGuessedFunctionStarts));
+  } else {
+    // A guessed and a confirmed raw address can normalize to one entry.
+    // Filter before normalization in this case.
+    for (const Symbol &Sym : Image.Symbols)
+      if (Sym.IsFunc && !BoundaryGuesses.count(Sym.Addr))
+        NonGuessedFunctionStarts.push_back(
+            normalizeCodeAddress(Sym.Addr, Image.Arch, Image.Mode));
+    sortUnique(NonGuessedFunctionStarts);
+  }
   sortIfNeeded(ImportRanges.begin(), ImportRanges.end());
   mergeSortedRanges(ImportRanges);
   sortMetadataRanges(CodeRanges, Image.KnownCodeRanges.size());

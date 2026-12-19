@@ -175,12 +175,40 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Search commands</source>
+        <translation>Buscar comandos</translation>
+    </message>
+    <message>
+        <source>Stash draft</source>
+        <translation>Apartar borrador</translation>
+    </message>
+    <message>
+        <source>Restore draft</source>
+        <translation>Recuperar borrador</translation>
+    </message>
+    <message>
+        <source>Swap drafts</source>
+        <translation>Intercambiar borradores</translation>
+    </message>
+    <message>
+        <source>Ask for a second opinion</source>
+        <translation>Pedir una segunda opinión</translation>
+    </message>
+    <message>
+        <source>Rewind to a question</source>
+        <translation>Volver a antes de una pregunta</translation>
+    </message>
+    <message>
         <source>Copy reply or block · [N]</source>
         <translation>Copiar respuesta o bloque · [N]</translation>
     </message>
     <message>
         <source>No matching completed reply in this chat.</source>
         <translation>No hay una respuesta finalizada que coincida en este chat.</translation>
+    </message>
+    <message>
+        <source>Restore last prompt</source>
+        <translation>Recuperar la última pregunta</translation>
     </message>
     <message>
         <source>Copy latest reply</source>
@@ -244,6 +272,66 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Message actions</source>
+        <translation>Acciones del mensaje</translation>
+    </message>
+    <message>
+        <source>Rewind to this question</source>
+        <translation>Retroceder hasta esta pregunta</translation>
+    </message>
+    <message>
+        <source>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</source>
+        <translation>Se guardaron %1 caracteres. Continúa en otra respuesta o corrige una copia. Revisa el borrador antes de enviarlo.</translation>
+    </message>
+    <message>
+        <source>%1 characters saved. Format not verified. Review the repair draft in a copy before sending.</source>
+        <translation>Se guardaron %1 caracteres. Formato sin verificar. Revisa el borrador de corrección en una copia antes de enviarlo.</translation>
+    </message>
+    <message>
+        <source>No answer request was sent. Check the question before resending.</source>
+        <translation>No se solicitó una respuesta. Revisa la pregunta antes de reenviarla.</translation>
+    </message>
+    <message>
+        <source>No visible answer. Review the question before resending.</source>
+        <translation>No hay respuesta visible. Revisa la pregunta antes de reenviarla.</translation>
+    </message>
+    <message>
+        <source>The provider rejected the request. Check the error before retrying.</source>
+        <translation>El proveedor rechazó la solicitud. Revisa el error antes de volver a intentarlo.</translation>
+    </message>
+    <message>
+        <source>Draft continuation</source>
+        <translation>Preparar continuación</translation>
+    </message>
+    <message>
+        <source>Repair in a copy</source>
+        <translation>Corregir en una copia</translation>
+    </message>
+    <message>
+        <source>Reply outline</source>
+        <translation>Índice de la respuesta</translation>
+    </message>
+    <message>
+        <source>Start of reply</source>
+        <translation>Inicio de la respuesta</translation>
+    </message>
+    <message>
+        <source>End of reply</source>
+        <translation>Fin de la respuesta</translation>
+    </message>
+    <message>
+        <source>Earlier messages: %1 · Later messages: %2</source>
+        <translation>Mensajes anteriores: %1 · Posteriores: %2</translation>
+    </message>
+    <message>
+        <source>Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.</source>
+        <translation>Solo se copia el texto público anterior. La pregunta pasa al borrador de un chat nuevo sin enviarse. El chat original y los archivos no cambian.</translation>
+    </message>
+    <message>
+        <source>Rewind</source>
+        <translation>Retroceder</translation>
+    </message>
     <message>
         <source>Back to reading</source>
         <translation>Volver a la lectura</translation>
@@ -394,6 +482,34 @@
 </context>
 <context>
     <name>ContextMeter</name>
+    <message>
+        <source>Retained text</source>
+        <translation>Texto conservado</translation>
+    </message>
+    <message>
+        <source>Partial request</source>
+        <translation>Extracto de la solicitud</translation>
+    </message>
+    <message>
+        <source>In summary range</source>
+        <translation>Dentro del resumen</translation>
+    </message>
+    <message>
+        <source>Source unknown</source>
+        <translation>Origen desconocido</translation>
+    </message>
+    <message>
+        <source>Replaces previous version</source>
+        <translation>Reemplaza la versión anterior</translation>
+    </message>
+    <message>
+        <source>Show message</source>
+        <translation>Ver mensaje</translation>
+    </message>
+    <message>
+        <source>Try in a copy</source>
+        <translation>Probar en una copia</translation>
+    </message>
     <message>
         <source>Next message context</source>
         <translation>Contexto del próximo mensaje</translation>
@@ -709,6 +825,33 @@
     </message>
 </context>
 <context>
+    <name>ConversationPicker</name>
+    <message>
+        <source>Drafts</source>
+        <translation>Borradores</translation>
+    </message>
+    <message>
+        <source>Draft</source>
+        <translation>Borrador</translation>
+    </message>
+    <message>
+        <source>All</source>
+        <translation>Todas</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>Fijadas</translation>
+    </message>
+    <message>
+        <source>Running</source>
+        <translation>En curso</translation>
+    </message>
+    <message>
+        <source>Needs approval</source>
+        <translation>Por aprobar</translation>
+    </message>
+</context>
+<context>
     <name>EditMenu</name>
     <message>
         <source>Undo</source>
@@ -802,6 +945,14 @@ Revisión del análisis %3 · %4</translation>
 </context>
 <context>
     <name>ExecutionView</name>
+    <message>
+        <source>Show all · %1</source>
+        <translation>Ver todo · %1</translation>
+    </message>
+    <message>
+        <source>Show less</source>
+        <translation>Ver menos</translation>
+    </message>
     <message>
         <source>Queued</source>
         <translation>En cola</translation>
@@ -1107,6 +1258,14 @@ Revisión del análisis %3 · %4</translation>
 <context>
     <name>Main</name>
     <message>
+        <source>Pin conversation</source>
+        <translation>Fijar conversación</translation>
+    </message>
+    <message>
+        <source>Unpin conversation</source>
+        <translation>Desfijar conversación</translation>
+    </message>
+    <message>
         <source>Switch conversation · %1</source>
         <translation>Cambiar de conversación · %1</translation>
     </message>
@@ -1347,6 +1506,10 @@ Revisión del análisis %3 · %4</translation>
         <translation>Quitar y eliminar</translation>
     </message>
     <message>
+        <source>Rename conversation</source>
+        <translation>Cambiar nombre de la conversación</translation>
+    </message>
+    <message>
         <source>Export conversation…</source>
         <translation>Exportar conversación…</translation>
     </message>
@@ -1393,6 +1556,10 @@ Revisión del análisis %3 · %4</translation>
 </context>
 <context>
     <name>MarkdownView</name>
+    <message>
+        <source>Lines: %1</source>
+        <translation>Líneas: %1</translation>
+    </message>
     <message>
         <source>Code</source>
         <translation>Código</translation>
@@ -1695,8 +1862,8 @@ Revisión del análisis %3 · %4</translation>
         <translation>Esfuerzo de razonamiento</translation>
     </message>
     <message>
-        <source>Server default</source>
-        <translation>Predeterminado del servidor</translation>
+        <source>Default</source>
+        <translation>Predeterminado</translation>
     </message>
     <message>
         <source>Low</source>
@@ -1709,6 +1876,10 @@ Revisión del análisis %3 · %4</translation>
     <message>
         <source>High</source>
         <translation>Alto</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>Muy alto</translation>
     </message>
     <message>
         <source>Maximum</source>
@@ -1906,6 +2077,13 @@ Revisión del análisis %3 · %4</translation>
     <message>
         <source>Nothing recorded yet</source>
         <translation>Aún no hay nada registrado</translation>
+    </message>
+</context>
+<context>
+    <name>ReasoningChoice</name>
+    <message>
+        <source>Effort: %1</source>
+        <translation>Esfuerzo: %1</translation>
     </message>
 </context>
 <context>
@@ -2311,6 +2489,26 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Continue from the end of the unfinished reply without repeating it.</source>
+        <translation>Continúa desde el final de la respuesta incompleta sin repetirla.</translation>
+    </message>
+    <message>
+        <source>Repair the unfinished reply and return the complete result in the requested format.</source>
+        <translation>Corrige la respuesta incompleta y devuelve el resultado completo en el formato solicitado.</translation>
+    </message>
+    <message>
+        <source>Check the advisor request and try again.</source>
+        <translation>Revisa la consulta y vuelve a intentarlo.</translation>
+    </message>
+    <message>
+        <source>Rewind requires an idle, standalone conversation.</source>
+        <translation>Se requiere un chat independiente sin tareas activas para retroceder.</translation>
+    </message>
+    <message>
+        <source>Rewind · %1</source>
+        <translation>Retroceso · %1</translation>
+    </message>
+    <message>
         <source>Finish active requests and clear queued messages before changing tool access.</source>
         <translation>Finaliza las solicitudes activas y vacía la cola antes de cambiar el acceso.</translation>
     </message>
@@ -2689,6 +2887,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <translation>No hay mensajes para exportar.</translation>
     </message>
     <message>
+        <source>Enter a conversation title of up to %1 characters.</source>
+        <translation>Introduce un título de hasta %1 caracteres para la conversación.</translation>
+    </message>
+    <message>
         <source>This conversation is no longer available.</source>
         <translation>Esta conversación ya no está disponible.</translation>
     </message>
@@ -2734,6 +2936,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>This reply reached its time limit. You can continue in this chat.</source>
         <translation>Se agotó el tiempo de esta respuesta. Puedes continuar en este chat.</translation>
+    </message>
+    <message>
+        <source>The continuation could not be verified. The earlier draft was kept.</source>
+        <translation>No se pudo verificar la continuación. Se conservó el borrador anterior.</translation>
     </message>
     <message>
         <source>The model reached its output limit. You can send another message here.</source>
@@ -3336,7 +3542,198 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     </message>
 </context>
 <context>
+    <name>BackupKeys</name>
+    <message>
+        <source>Recover access</source>
+        <translation>Recuperar acceso</translation>
+    </message>
+    <message>
+        <source>Resume rotation</source>
+        <translation>Reanudar rotación</translation>
+    </message>
+    <message>
+        <source>Create recovery key</source>
+        <translation>Crear clave de recuperación</translation>
+    </message>
+    <message>
+        <source>Rotate encryption key</source>
+        <translation>Rotar clave de cifrado</translation>
+    </message>
+    <message>
+        <source>Export encrypted backups</source>
+        <translation>Exportar copias cifradas</translation>
+    </message>
+    <message>
+        <source>Import from another device</source>
+        <translation>Importar desde otro dispositivo</translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation>Importar</translation>
+    </message>
+    <message>
+        <source>Preview import</source>
+        <translation>Vista previa</translation>
+    </message>
+    <message>
+        <source>Keys and transfer</source>
+        <translation>Claves y transferencia</translation>
+    </message>
+    <message>
+        <source>Re-encrypt all backup histories. The old recovery key will no longer unlock them.</source>
+        <translation>Se volverán a cifrar todos los historiales de copias. La clave de recuperación anterior ya no podrá abrirlos.</translation>
+    </message>
+    <message>
+        <source>Create or replace the recovery key for this device.</source>
+        <translation>Crea o sustituye la clave de recuperación de este dispositivo.</translation>
+    </message>
+    <message>
+        <source>Choose a new .ndkey file outside the Harness data directory. Keep it separate and private. Anyone with both files and key can read the backups.</source>
+        <translation>Elige un archivo .ndkey nuevo fuera del directorio de datos de Harness. Guárdalo por separado y en privado. Quien tenga los archivos y la clave podrá leer las copias.</translation>
+    </message>
+    <message>
+        <source>Create a new client-backups folder in the selected directory. Transfer your recovery key separately.</source>
+        <translation>Crea una carpeta client-backups nueva en el directorio seleccionado. Transfiere la clave de recuperación por separado.</translation>
+    </message>
+    <message>
+        <source>Select the client-backups folder and its recovery key. Existing histories are skipped. Import does not change client settings.</source>
+        <translation>Selecciona la carpeta client-backups y su clave de recuperación. Se omiten los historiales existentes. La importación no cambia la configuración de los clientes.</translation>
+    </message>
+    <message>
+        <source>Finish the interrupted rotation using the new key. Already converted backups are kept.</source>
+        <translation>Completa la rotación interrumpida con la nueva clave. Se conservan las copias ya convertidas.</translation>
+    </message>
+    <message>
+        <source>Use the matching recovery file to save a fresh system credential. Client settings will not change.</source>
+        <translation>Usa el archivo de recuperación correspondiente para guardar una nueva credencial del sistema. No cambia la configuración de los clientes.</translation>
+    </message>
+    <message>
+        <source>No recovery key was set up before access was lost.</source>
+        <translation>No se configuró una clave de recuperación antes de perder el acceso.</translation>
+    </message>
+    <message>
+        <source>Destination folder</source>
+        <translation>Carpeta de destino</translation>
+    </message>
+    <message>
+        <source>Choose folder…</source>
+        <translation>Elegir carpeta…</translation>
+    </message>
+    <message>
+        <source>Recovery key file</source>
+        <translation>Archivo de clave de recuperación</translation>
+    </message>
+    <message>
+        <source>Choose key file…</source>
+        <translation>Elegir clave…</translation>
+    </message>
+    <message>
+        <source>No new histories to import.</source>
+        <translation>No hay historiales nuevos para importar.</translation>
+    </message>
+    <message>
+        <source>Versions to import: %1</source>
+        <translation>Versiones para importar: %1</translation>
+    </message>
+    <message>
+        <source>Skipped: local history or unavailable profile</source>
+        <translation>Omitido: historial local o perfil no disponible</translation>
+    </message>
+</context>
+<context>
     <name>BackupOverview</name>
+    <message>
+        <source>Histories imported: %1. Preview a restore to change a gateway.</source>
+        <translation>Historiales importados: %1. Previsualiza una restauración para modificar una pasarela.</translation>
+    </message>
+    <message>
+        <source>Imported %1 histories before stopping. Preview again to continue.</source>
+        <translation>Se importaron %1 historiales antes de detenerse. Vuelve a la vista previa para continuar.</translation>
+    </message>
+    <message>
+        <source>Encrypted backups exported. Transfer the recovery key separately.</source>
+        <translation>Copias cifradas exportadas. Transfiere la clave de recuperación por separado.</translation>
+    </message>
+    <message>
+        <source>Rotation interrupted. Resume it in Keys and transfer.</source>
+        <translation>Rotación interrumpida. Reanúdala en Claves y transferencia.</translation>
+    </message>
+    <message>
+        <source>Operation blocked. Check the key, backup folder and permissions. Use a new destination when saving.</source>
+        <translation>Operación bloqueada. Comprueba la clave, la carpeta de copias y los permisos. Guarda en un destino nuevo.</translation>
+    </message>
+    <message>
+        <source>Backup key updated. Keep your recovery file safe.</source>
+        <translation>Clave de copia actualizada. Guarda el archivo de recuperación en un lugar seguro.</translation>
+    </message>
+    <message>
+        <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
+        <translation>Cifrado incompleto. Comprueba el almacén de credenciales del sistema y los archivos de copia e inténtalo de nuevo.</translation>
+    </message>
+    <message>
+        <source>Current profiles’ backups are encrypted.</source>
+        <translation>Las copias de los perfiles actuales están cifradas.</translation>
+    </message>
+    <message>
+        <source>Backups locked. Unlock the system credential store and refresh.</source>
+        <translation>Copias bloqueadas. Desbloquea el almacén de credenciales del sistema y actualiza la vista.</translation>
+    </message>
+    <message>
+        <source>Not run</source>
+        <translation>Sin ejecutar</translation>
+    </message>
+    <message>
+        <source>Unconfirmed · check current settings</source>
+        <translation>Sin confirmar · comprueba la configuración actual</translation>
+    </message>
+    <message>
+        <source>Encrypt existing backups for current profiles and all new backups with a system-stored key. Losing the key makes them unreadable. Client settings will not change.</source>
+        <translation>Cifra las copias existentes de los perfiles actuales y todas las nuevas con una clave guardada por el sistema. Si la pierdes, no podrás leerlas. La configuración de los clientes no cambiará.</translation>
+    </message>
+    <message>
+        <source>Interrupted batch detected. Check restore history. No client edits were replayed.</source>
+        <translation>Se detectó un lote interrumpido. Revisa el historial de restauración. No se repitió ningún cambio en los clientes.</translation>
+    </message>
+    <message>
+        <source>Verify encryption…</source>
+        <translation>Verificar cifrado…</translation>
+    </message>
+    <message>
+        <source>Encrypt backups…</source>
+        <translation>Cifrar copias…</translation>
+    </message>
+    <message>
+        <source>Gateway added</source>
+        <translation>Puerta de enlace añadida</translation>
+    </message>
+    <message>
+        <source>Gateway removed</source>
+        <translation>Puerta de enlace eliminada</translation>
+    </message>
+    <message>
+        <source>Restore history is unavailable. Check the history file.</source>
+        <translation>El historial de restauraciones no está disponible. Comprueba el archivo de historial.</translation>
+    </message>
+    <message>
+        <source>Could not save restore history. Check individual backups.</source>
+        <translation>No se pudo guardar el historial de restauraciones. Revisa las copias de cada cliente.</translation>
+    </message>
+    <message>
+        <source>Undone: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>Deshechos: %1 · Sin cambios: %2 · Omitidos: %3 · Fallidos: %4</translation>
+    </message>
+    <message>
+        <source>Restart the affected clients.</source>
+        <translation>Reinicia los clientes afectados.</translation>
+    </message>
+    <message>
+        <source>Undone</source>
+        <translation>Deshecho</translation>
+    </message>
+    <message>
+        <source>Skipped: backup missing or superseded.</source>
+        <translation>Omitido: falta la copia o hay una operación posterior.</translation>
+    </message>
     <message>
         <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
         <translation>Restaurados: %1 · Sin cambios: %2 · Omitidos: %3 · Fallidos: %4</translation>
@@ -3443,6 +3840,22 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Encrypt backups</source>
+        <translation>Cifrar copias</translation>
+    </message>
+    <message>
+        <source>Restore history</source>
+        <translation>Historial de restauraciones</translation>
+    </message>
+    <message>
+        <source>Preview undo…</source>
+        <translation>Vista previa al deshacer…</translation>
+    </message>
+    <message>
+        <source>Undo batch</source>
+        <translation>Deshacer lote</translation>
+    </message>
     <message>
         <source>Preview restore…</source>
         <translation>Vista previa de restauración…</translation>
@@ -4075,6 +4488,49 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>NeverD did not keep the function modes as entered.</source>
         <translation>NeverD no conservó los modos de función tal como se introdujeron.</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>Asesor</translation>
+    </message>
+    <message>
+        <source>Advisor settings saved</source>
+        <translation>Ajustes del asesor guardados</translation>
+    </message>
+    <message>
+        <source>Allow automatic consultation</source>
+        <translation>Permitir consultas automáticas</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>Consultar una vez</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>Última respuesta</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>Consulta puntual</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>Solo se enviará este texto. Tu chat no cambiará.</translation>
+    </message>
+    <message>
+        <source>The advisor did not return a complete text reply.</source>
+        <translation>El asesor no devolvió una respuesta de texto completa.</translation>
+    </message>
+    <message>
+        <source>The question exceeds the advisor&apos;s context window.</source>
+        <translation>La pregunta supera la ventana de contexto del asesor.</translation>
+    </message>
+    <message>
+        <source>When enabled, the main model can send one question per turn, including relevant context. No advisor tools. Extra tokens apply.</source>
+        <translation>El modelo principal podrá enviar una pregunta por turno con el contexto pertinente. El asesor no usa herramientas. Se consumen tokens adicionales.</translation>
     </message>
 </context>
 </TS>

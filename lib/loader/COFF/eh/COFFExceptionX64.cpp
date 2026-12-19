@@ -8,13 +8,16 @@
 #include "COFFExceptionDetail.h"
 
 #include "neverd/loader/COFF/COFFException.h"
+#include "neverd/loader/Limits.h"
 #include "neverd/support/BinaryEncoding.h"
 
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Win64EH.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -107,7 +110,8 @@ bool decodeV2Epilogs(ExceptionFunction &F, const uint8_t *Codes, uint8_t Count,
 }
 
 bool decodeV1V2Operations(ExceptionFunction &F, const uint8_t *Codes,
-                          uint8_t Count) {
+                          uint8_t Count,
+                          llvm::SmallVectorImpl<UnwindOperation> &Operations) {
   size_t I = 0;
   if (F.UnwindVersion == 2 && !decodeV2Epilogs(F, Codes, Count, I))
     return false;
@@ -250,7 +254,7 @@ bool decodeV1V2Operations(ExceptionFunction &F, const uint8_t *Codes,
     default:
       break;
     }
-    F.UnwindOperations.push_back(std::move(Op));
+    Operations.push_back(std::move(Op));
     I += Slots;
   }
   return true;
@@ -724,7 +728,16 @@ void unwind_detail::decodeX64ExceptionFunctionInto(
                "truncated x64 unwind-code array");
       return;
     }
-    if (!decodeV1V2Operations(F, Codes, Count))
+    // Count measures slots, not operations. Keep the decoded prefix even
+    // on a malformed tail, allocating only for the actions we retained.
+    llvm::SmallVector<UnwindOperation,
+                      limits::loader::kInlineX64UnwindOperations>
+        Operations;
+    const bool Complete = decodeV1V2Operations(F, Codes, Count, Operations);
+    F.UnwindOperations.insert(F.UnwindOperations.end(),
+                              std::make_move_iterator(Operations.begin()),
+                              std::make_move_iterator(Operations.end()));
+    if (!Complete)
       return;
     uint64_t TrailingOffset = alignUp(4 + CodeBytes, 4);
     if (TrailingOffset > InvalidVA - F.UnwindInfoVA) {

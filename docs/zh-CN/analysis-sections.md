@@ -107,7 +107,7 @@ CLI 会在恢复已保存状态 **之前** 获取项目写入锁，因此当 GUI
 `NeverDWorkerAnalysisSections` 直接并通过 IPC 测试真实的共享库，`NeverDGuiAnalysisSections` 针对真实的工作进程驱动正式的添加节区对话框，`NeverDAnalysisSectionsCLI` 则在 PE32、PE64 和 ELF（x64 与 AArch64）上运行真实的添加、列出和移除子进程。
 
 ```sh
-python scripts/build.py build --target neverd-worker neverd-qt-analysis-section-tests
+python scripts/build.py build --target neverd-worker neverd-gui-analysis-section-tests
 ctest --test-dir build -R 'NeverD(WorkerAnalysisSections|GuiAnalysisSections|GuiUnits|GuiQueries)$' --output-on-failure
 
 python scripts/build.py build --target neverd neverd-worker

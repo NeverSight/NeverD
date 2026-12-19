@@ -20,7 +20,7 @@ from check_gui_i18n import PLACEHOLDER, messages
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 AGENT = REPOSITORY / "tools" / "neverd-harness"
-HARNESS_QT = REPOSITORY / "tools" / "neverd-harness-qt"
+HARNESS_GUI = REPOSITORY / "tools" / "neverd-harness-gui"
 PLUGIN = REPOSITORY / "plugins" / "neverd-harness-ui"
 
 
@@ -28,7 +28,7 @@ def harness_sources():
     """The Harness's QML and C++: the window, its client and the CLI runtime."""
     patterns = ("*.cpp", "ui/*.qml", "app/*.cpp", "bridge/*.cpp", "client/*.cpp",
                 "models/*.cpp", "platform/*.cpp", "project/*.cpp", "runtime/*.cpp")
-    return [str(path) for root in (AGENT, HARNESS_QT)
+    return [str(path) for root in (AGENT, HARNESS_GUI)
             for pattern in patterns for path in sorted(root.glob(pattern))]
 
 

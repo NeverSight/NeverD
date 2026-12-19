@@ -15,6 +15,10 @@
 #ifndef NEVERD_LOADER_EXCEPTIONUNWINDOP_H
 #define NEVERD_LOADER_EXCEPTIONUNWINDOP_H
 
+#include "neverd/loader/Limits.h"
+
+#include "llvm/ADT/SmallVector.h"
+
 #include <cstdint>
 #include <vector>
 
@@ -130,7 +134,8 @@ struct UnwindOperation {
   /// targets whose unwind codes map one-to-one onto instructions.  Zero on
   /// x64, where no such mapping exists.
   uint8_t InstructionSize = 0;
-  std::vector<uint8_t> OperandBytes;
+  llvm::SmallVector<uint8_t, limits::loader::kInlineUnwindOperandBytes>
+      OperandBytes;
 };
 
 struct UnwindEpilog {

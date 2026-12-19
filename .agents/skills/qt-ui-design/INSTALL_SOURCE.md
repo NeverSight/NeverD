@@ -221,3 +221,91 @@ composer reference and NeverD's own capability and approval rules. See
 and [Claude Code sandboxing](https://code.claude.com/docs/en/sandboxing)
 for the distinction between a tool policy and process isolation. No external
 code or assets were imported.
+
+The 1.64 model-form review compares [Codex model selection](https://learn.chatgpt.com/docs/developer-commands?surface=cli)
+and [Claude Code effort controls](https://code.claude.com/docs/en/model-config).
+NeverD keeps effort changes in its existing save/cancel form. See also
+[Qt Quick ScrollBar](https://doc.qt.io/qt-6/qml-qtquick-controls-scrollbar.html)
+for positioning an attached bar independently of the scrolling content.
+No external code or assets were imported.
+
+The 1.65 conversation review compares [Codex commands](https://learn.chatgpt.com/docs/developer-commands?surface=cli)
+and [Claude Code commands](https://code.claude.com/docs/en/commands).
+[Grok Build rewind](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/src/app/dispatch/rewind.rs)
+informed the question picker and confirmation; NeverD keeps the source
+as a separate chat. Compare the opt-in advisor in the
+[Claude Code changelog](https://code.claude.com/docs/en/changelog) and
+[Pi advisor extension](https://github.com/philipbrembeck/pi-advisor).
+The isolated one-shot request, tool limits and scrolling distances are
+NeverD choices. No external code or assets were imported.
+
+The 1.66 pass compares [Codex model and effort selection](https://learn.chatgpt.com/docs/codex/cli),
+[Codex rename keys](https://learn.chatgpt.com/docs/reference/commands),
+[Claude Code effort settings](https://code.claude.com/docs/en/model-config)
+and [page navigation](https://code.claude.com/docs/en/keybindings).
+NeverD shares the saved profile across both composers, stages tool access
+in General and reserves the draft's editing keys. Wheel timing and nested
+scroll handoff are local Qt choices. No external code or assets were imported.
+
+The 1.67 review compares the [Codex effort shortcut](https://learn.chatgpt.com/docs/reference/commands)
+and [Claude Code effort commands](https://code.claude.com/docs/en/model-config).
+Protocol references: [OpenAI](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create),
+[Anthropic](https://platform.claude.com/docs/en/build-with-claude/effort)
+and [DeepSeek's native effort aliases](https://api-docs.deepseek.com/guides/thinking_mode/).
+The explicit slash retry, local argument picker and focus behavior are
+NeverD decisions. No external code or assets were imported.
+
+The 1.68 review compared the [Codex effort shortcut](https://learn.chatgpt.com/docs/reference/commands)
+and [Claude Code effort controls](https://code.claude.com/docs/en/model-config#adjust-effort-level).
+The single-column menu, translated command arguments and pointer handoff
+are NeverD choices. See Qt's [HoverHandler](https://doc.qt.io/qt-6/qml-qtquick-hoverhandler.html).
+No external code or assets were imported.
+
+The 1.69 review compared [Codex prompt recall](https://learn.chatgpt.com/docs/reference/commands)
+and [Claude Code's classic reverse search](https://code.claude.com/docs/en/interactive-mode#reverse-search-with-ctrl-r).
+NeverD keeps ↑ for its picker, limits recall to the active chat and never
+sends a result on selection. No external code or assets were imported.
+
+The 1.70 review compared [Codex conversation search](https://learn.chatgpt.com/docs/reference/commands)
+with the [Claude Code transcript viewer](https://code.claude.com/docs/en/interactive-mode#transcript-viewer)
+and [copy command](https://code.claude.com/docs/en/commands). The per-reply
+outline, compact trace policy and direct block references are
+NeverD choices. The list glyph reuses the repository's Microsoft Codicons
+list-unordered path from tools/neverd-gui/resources/icons/view_list.svg.
+No external implementation was imported.
+
+The 1.71 review compared [Codex chat shortcuts](https://learn.chatgpt.com/docs/reference/commands)
+and [Claude Code desktop session organization](https://code.claude.com/docs/en/desktop#organize-and-find-sessions).
+The project-scoped pin state and snapshot filters belong to NeverD. The pin
+and activity paths reuse pin.svg and sync.svg in tools/neverd-gui/resources/icons
+from the same Microsoft Codicons set already credited in the Harness
+notices. No external implementation was imported.
+
+The 1.72 review compared [Codex chat navigation](https://learn.chatgpt.com/docs/reference/commands),
+[Claude Code prompt stashing](https://code.claude.com/docs/en/interactive-mode)
+and [background tasks](https://code.claude.com/docs/en/desktop#watch-background-tasks).
+The [VS Code color reference](https://code.visualstudio.com/api/references/theme-color)
+informed the use of distinct state roles. NeverD uses its own ChromeColors
+and existing Codicons. Persistent draft exchange and the return marker
+are local designs; no new assets or implementation were imported.
+
+The 1.73 review used [Fluent 2 proximity and spacing](https://fluent2.microsoft.design/layout)
+and [type hierarchy](https://fluent2.microsoft.design/typography),
+[VS Code view actions](https://code.visualstudio.com/api/ux-guidelines/views)
+and [Linear's sidebar and border review](https://linear.app/now/behind-the-latest-design-refresh).
+These are design references only. The measured column, tool wrapping and
+draft footer came from local Qt captures. No outside code or assets were added.
+
+The 1.74 review compared the [Codex command menu](https://learn.chatgpt.com/docs/reference/commands)
+and [Claude Code slash filtering](https://code.claude.com/docs/en/commands).
+Qt's [input method events](https://doc.qt.io/qt-6/qinputmethodevent.html)
+and [TextEdit editing signal](https://doc.qt.io/qt-6/qml-qtquick-textedit.html#textEdited-signal)
+informed the separate commit and preedit checks. The Harness keeps its
+existing conversation shortcut and local actions. No code or assets copied.
+
+The 1.75 review compared [Codex MCP status](https://developers.openai.com/codex/mcp/)
+with [Claude Code setup diagnostics](https://code.claude.com/docs/en/troubleshooting).
+[VS Code color roles](https://code.visualstudio.com/api/references/theme-color)
+informed the distinction between navigation, counts and error messages.
+The presentation and contextual checks are local to Harness. No outside
+code or assets were added.

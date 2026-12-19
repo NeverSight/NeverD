@@ -8,7 +8,7 @@ Register a program once in Harness. Each external CLI needs one MCP entry for th
 
 ## Register a source
 
-In `neverd-harness-qt` open **Workspace settings → General → Tool Center**, or start it with `--show-tool-center`. Choose a local executable and enter one argument per field without shell quoting. For a process plugin select its manifest and its [Tools catalog](tools-layer.md). Registration does not install packages or scan the project.
+In `neverd-harness-gui` open **Workspace settings → General → Tool Center**, or start it with `--show-tool-center`. Choose a local executable and enter one argument per field without shell quoting. For a process plugin select its manifest and its [Tools catalog](tools-layer.md). Registration does not install packages or scan the project.
 
 By default the source is enabled but neither consumer can use it. Select **NeverD Harness** (`agent`), **External clients** (`external`), or both. These changes are saved immediately. For example, after replacing the paths below, both consumers can use the documentation server, but only Harness can call the math plugin:
 
@@ -74,6 +74,28 @@ Select clients or **Select all**. **Set limit…** applies a limit of 1–50, ev
 
 **Restore several clients.** Select clients and choose a version for each (newest by default). **Preview restore…** shows their `neverd` changes together. Clients without backups are omitted. Cancel to revise your choices. **Restore** rechecks each client and skips conflicts, matches and files or backups changed since preview. Other clients can still be restored. Each write saves a **Before restore** version and preserves later changes to other settings. Check the results and restart only the restored clients.
 
+**Undo a batch.** Open **Restore history**, choose a batch by time and client, then choose **Preview undo…**. Review the reverse `neverd` diffs together. **Undo batch** only targets successful changes not already undone. Conflicts, missing backups, later gateway operations and changes since preview are skipped independently. Other servers and later preferences stay intact. After resolving a conflict, preview the same batch again to retry the remaining clients. Restart only the clients changed by the undo.
+
+History lists the last 50 batches that changed a client, newest first. It records outcomes, not configuration contents. Deleting a backup can make an operation impossible to undo. For restores made before history was available, use the individual client’s **Backup history**.
+
+**Selective undo and recovery.** Before previewing, uncheck any clients you want to leave alone. Only successful changes that have not been undone are selectable. If a restore or undo stops midway, restart Harness and check **Restore history**. Interrupted attempts can also appear in the last 50 batches. Harness compares the file and backup with the pending operation. It never replays a client edit. Check unconfirmed entries manually; unstarted entries are skipped.
+
+**Encrypt backups…** is optional. Confirm to encrypt existing backups for the current profiles and all future backups in this Harness data directory. Old backups remain readable without conversion until you opt in. Live settings, operation history and other profiles are not encrypted. Keep the system credential and the `client-backups/protection` file: losing either can make backups unreadable. If locked, unlock the system credential store and refresh. If conversion stops, some files may still be plaintext. Use **Verify encryption…** to finish. A missing key blocks edits rather than saving a plaintext backup.
+
+**Keys and transfer** is in Backup overview after encryption is enabled.
+
+- **Create recovery key** before losing access. Save a new `.ndkey` outside the Harness data directory and keep it private, separate from the backups. Anyone with both can read them. If you lose the system credential, use **Recover access** with this file and the intact protection marker. Without prior setup, a lost credential cannot be replaced to unlock the data. On Windows you can type a local path such as `D:\Offline keys\recovery.ndkey` directly. Use a new filename and omit `..`.
+- **Rotate encryption key** re-encrypts protected histories and creates a new recovery file. If interrupted, keep the new file and choose **Resume rotation**. Older exports still require the key that matched them when exported.
+- **Export encrypted backups** creates a new `client-backups` folder for the current profiles. Transfer the complete folder and the key separately. Enable encryption on the new device, choose **Import from another device** and preview the import. Existing histories are skipped. Import re-encrypts versions locally without editing settings. To restore, preview and confirm separately: only the managed `neverd` entry changes, using local paths. Conflicts are skipped.
+
+**Moving between systems.** Harness uses macOS Keychain, Windows DPAPI or Linux Secret Service. On macOS, keep the account’s `HOME` unchanged when redirecting a client profile. On Linux, sign in to a desktop session with a running, unlocked Secret Service. On Windows, copying the `credentials` directory to another account does not move access. In either direction, use the encrypted export and its matching `.ndkey`, not the system credential. After import, create a recovery file for the destination if it does not have one. Keep the source copy until you have verified a restore.
+
+**Checking a restore in the GUI.** The source `.ndkey` opens the export, not the destination’s local history. To test without touching your own profiles, run `gh workflow run harness-native-backups.yml --ref dev`. The workflow drives `neverd-harness-gui` with temporary profiles on all three systems. It creates backups, rotates the key, restarts without the system credential and recovers access. For each of the six transfer directions it checks that import leaves settings alone, then previews and confirms a separate restore.
+
+**Native file pickers.** In **Keys and transfer**, use **Choose key file…** to save a new `.ndkey` or open an existing one. With **Choose folder…**, select the parent directory for export but the `client-backups` directory itself for import. The workflow checks the returned paths and that reopening and cancelling keeps the previous choice. It requires AppKit on macOS, the Windows Common Item Dialog or GTK 3 on Linux; the Qt Quick fallback does not count.
+
+**If the operation is blocked.** Check that the key matches the backup. When saving, choose an unused filename. For export, choose a writable folder that does not already contain `client-backups`. The GUI tests use filenames with Chinese characters, spaces, `#` and literal `%23`, and export paths longer than 300 characters. They check that a wrong key leaves the history locked and that a name collision or a lack of write permission leaves existing files, history and client settings unchanged.
+
 ### Test connection
 
 For a matching registration, click **Test connection**. Harness starts a fresh gateway, performs the MCP handshake and reads `tools/list`. The results show each public name and whether it comes from an MCP server or a process plugin. Only enabled sources with external access participate. No request is sent to a model and no `tools/call` is issued.
@@ -113,7 +135,7 @@ For other formats use the same executable and argument array. Do not use `serve 
 ## How a call reaches a provider
 
 ```text
-neverd-harness-qt ── serve --stdio ── manageTools ─┐
+neverd-harness-gui ── serve --stdio ── manageTools ─┐
 neverd-harness tools ──────────────────────────────┴─ ToolCatalog → tools.json
 
 HarnessLoop                 ── agent    ─┐
@@ -127,7 +149,7 @@ MCP client → gateway --stdio ── external ─┴─ ToolHub ← ToolCatalog
                               MCP server           NPH plugin
 ```
 
-1. The window calls [`manageTools`](../tools/neverd-harness-qt/ui/ToolCenter.qml) over its existing connection. [`ToolCommands`](../tools/neverd-harness/ToolCommands.cpp) and [`ToolCatalog`](../tools/neverd-harness/runtime/ToolCatalog.cpp) validate and atomically save the same settings as the CLI. Listing sources does not start them or display their arguments.
+1. The window calls [`manageTools`](../tools/neverd-harness-gui/ui/ToolCenter.qml) over its existing connection. [`ToolCommands`](../tools/neverd-harness/ToolCommands.cpp) and [`ToolCatalog`](../tools/neverd-harness/runtime/ToolCatalog.cpp) validate and atomically save the same settings as the CLI. Listing sources does not start them or display their arguments.
 
 2. [`ToolHub`](../tools/neverd-harness/runtime/ToolHub.cpp) selects enabled sources with the consumer's grant and registers them in that consumer's [`NphTools`](../tools/neverd-harness/runtime/NphTools.cpp). A model step or gateway connection freezes the exact registrations through [`ToolRegistry`](../lib/tools/ToolRegistry.cpp). A server named `docs` offering `search` appears as `docs__search`. Long or nonportable names receive a digest suffix; use the advertised name.
 

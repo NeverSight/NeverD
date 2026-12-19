@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.63"
+  version: "1.75"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Show the effective tool policy in both composers and copy a completed reply, block or quote without moving the conversation."
+  changelog: "Keep eligible reply tools visible at rest. Distinguish log counts from errors and test empty, failed and populated panels across themes."
 ---
 # Qt UI Design
 
@@ -26,18 +26,36 @@ user's current instructions.
 For the standalone Harness, use [the conversation and composer rules](references/neverd-desktop.md#the-harness-window)
 rather than the workbench's dense command colors. Check both chat inputs,
 their keyboard paths, and a rendered answer, not just the welcome page.
+Compare the same conversation before and after the change. Include a code
+fence, a parked draft and a finished tool call. Check Copy, Edit and More
+before moving the pointer. Include one failed tool in an otherwise successful
+reply. Check a project with no objects before using a populated one. Hover, resize to side-pane
+width, then expand the log. The controls should wrap, not the reading
+column. Open a project with a saved draft at startup, not just after
+interacting. Check the last sidebar icon below the scroll boundary.
 Compare primary, secondary, hover, press, focus and disabled faces on each
 actual surface. Inspect the whole edit bubble, not just its buttons. Match
 the visible right and bottom gutters. Test a long translation and a draft
 that scrolls without moving Save and Cancel. Test keyboard
 focus after editing and when reopening a side draft. Keep finding text and
-recalling a prompt separate. Select real text with the pointer in both
-transcripts. Compare quoting it, asking in a side chat and copying it with
-finding the same words. Preview two references with the same title and
+recalling a prompt separate. In both chats restore the last question,
+undo once, then search for a word near the end of a long question. Cycle
+in both directions without disturbing a selected draft. Check the jump
+arrow in the rendered popup, not just the item tree.
+
+Select real text with the pointer in both transcripts. Compare quoting it,
+asking in a side chat and copying it with finding the same words.
+Preview two references with the same title and
 confirm which one will be removed before clicking. Follow a sent quote back
 to the second of two identical phrases. Verify the saved text after an edit.
 Jump through repeated questions, then return to the same line in a long
 reply. Check headings, wrapped tables and code at two reading sizes.
+Open a long reply's outline, filter by language and jump to a fence.
+Return to the same line. Quote that block with a different phrase selected:
+the phrase, clipboard and draft must survive. In a tool-heavy reply, check
+the folded counts without loading the trace. Expand once to find an early
+failure and expand again for the full list. Scroll its glyphs off both edges
+in the software renderer, including at 2×.
 Select the third occurrence of a word in code and open **Find**. Check the
 highlight as well as the count. With both searches open, step from each
 draft without moving the other pane or taking focus from the composer.
@@ -45,7 +63,10 @@ Drag to select part of a draft in each composer and copy it. Clear the
 draft and click the padding to type again. During a reply, type **/** and
 hold Down past the first page. Interrupt repeats with progress notifications
 and a menu borrowing focus. Check the selected command, visible rows, input
-focus and draft, not only whether the menu opens.
+focus and draft, not only whether the menu opens. Dismiss with Escape and
+an outside click. Type **/** again, both over a selected slash and after
+it. The menu must reopen without duplicating the slash. Check a literal
+network path and an IME preedit separately.
 End the reply while Stop is highlighted: neither Enter nor Tab may choose
 a replacement. Shrink the window and repeat the check in a contrast theme.
 Queue two follow-ups, move the second up and edit it as the reply ends.
@@ -59,7 +80,31 @@ ordinary and large text sizes. Open the goal dialog by keyboard. Cycle
 project conversations with the sidebar hidden and verify each draft.
 Switch across two projects with identically named chats and a hidden sidebar.
 Check the project qualifier, the checkmark, the moving highlight and Escape.
-Reopen model settings with a saved ID but no fetched list. Check the
+Rename the highlighted chat without switching and check it after restart.
+Pin a background result and check the active draft and selection. Test the
+first conversation in two projects, archive and restore a pin, and remove
+the highlighted match from Pinned. Enter must not open its neighbor.
+Cycle activity filters with the search intact and inspect narrow RTL rows.
+Rewind the second of two identical questions. Verify the previous chat,
+the new draft and the actual next model input. Save an advisor without
+sending anything. Check one explicit consultation and one requested by
+the main model; inspect the tool trace and the chat-only setting.
+Keep workspace permissions in General, separate from the per-request
+scope. Try changing them, cancelling, then saving with a paused queue.
+Switch effort in each composer, check the other one and the model form,
+then cancel an edit in that form. Use the workbench's short **Default**
+label in every language. Keep a known level in the tooltip. Compare
+an advertised subset with a profile that has no level list. Check
+**Ctrl+Shift+M** with a draft selection and the pointer parked over a
+different level. Try arrows, Escape, reopen, Enter, then switch to the
+mouse. Use `/effort xhigh`, a full translated label, an unknown level and
+`/effort auto`. Verify a restart and the request field.
+Scroll a nested editor to its limit, then scroll the surrounding form.
+Test a burst, reversal and thumb drag, then Page Up in an empty draft.
+Open model settings at minimum height, collapse advanced settings, then
+reopen with /effort. Check the focused row, the footer and the scrollbar
+hit area in both layout directions. Check protocol changes with unfinished
+edits. Reopen model settings with a saved ID but no fetched list. Check the
 arrow, Down, type-ahead and Escape during loading. In a long list, compare
 one mouse detent with four partial steps and a precision gesture. Reverse
 mid-scroll, then filter and page by keyboard without changing the saved ID.
@@ -450,6 +495,19 @@ A panel that floats over a workbench (a chat, a quick input, a palette) is place
 - Where the reference orders its surfaces differently from the product (its content lighter than its side list, the product's darker), keep the product's order. Do not add a color to copy the lift.
 - Every entry of a list the application keeps (projects, recent folders) can leave it from its own menu. When removing only forgets the entry, call it "remove", and let the confirmation say what stays on disk and how the entry comes back; keep "delete" for what destroys data. An entry whose target is gone stays as a quieter row with its reason in a tool tip, a click that tries it again and the same way off the list. An error dialog at every start with no way to drop the entry is a dead end. Where the same confirmation can also destroy data, offer that as a check box that starts clear every time, and let the sentence and the button's label change with it to say what is deleted, what is kept and that it cannot be undone.
 - Show text the application did not write (a name from a file, a symbol from a binary, a model's words) as plain text. A Qt Quick `Text` or `Label` left to its default, and a `QLabel` or tool tip in widgets, lays text out as markup when it looks like markup; Qt Quick then fetches an image the text names. State the plain format on every such label, check it in CI, and give a window that needs no network an engine without one.
+**Give color a job in chat.** A quiet transcript still needs distinctions:
+use the theme's navigation ink for live work, a warm file glyph for unsent
+writing and a result color for confirmation. Keep the label or glyph distinct
+without color. A live update must not move the reader. A draft action must
+not submit anything. Put infrequent, consequential actions behind a named,
+keyboard-accessible menu and preview the affected message before branching.
+
+**Let people find a command without replacing their draft.** Keep inline
+completion in the editor. Give explicit search its own field and reuse the
+same commands, selection and shortcuts. After Escape, test both pressing
+the trigger and committing it via an input method. Test cancellation too:
+restoring focus or cancelling composition is not another keystroke.
+
 ### 1.10 Modes that change how a view is made (desktop/web)
 
 A mode that makes the same view another way, such as a quick rough version of a slow exact one, is a property of the view, not another view. Put it where the view is chosen and let it say what it is doing.

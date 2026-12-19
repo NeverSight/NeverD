@@ -1,0 +1,577 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import NeverD.Harness
+
+// Settings replace the workspace while it stays alive behind the page.
+// Conversation actions take effect immediately. Preferences are staged until Save.
+Popup {
+    id: settings
+    required property var backend
+    required property var appWindow
+    required property var frame
+    signal chooseWorkbench()
+    signal openModel()
+    signal openToolCenter()
+    signal exportRequested(string projectId, string sessionId)
+    signal deleteRequested(string projectId, string sessionId, string title)
+
+    anchors.centerIn: parent
+    modal: true
+    focus: true
+    padding: 0
+    closePolicy: Popup.CloseOnEscape
+    background: Rectangle { color: Theme.content }
+    Overlay.modal: Item {}
+
+    property int page: 0
+    property string pendingAccess: ""
+    property string saveError: ""
+    property string originalAppearance: ""
+    readonly property bool edited: visible && (guiField.text !== backend.guiPath
+        || (pendingAccess && pendingAccess !== backend.toolAccess)
+        || sharingCheck.checked !== backend.sharing
+        || useMemoryCheck.checked !== backend.useMemory
+        || generateMemoryCheck.checked !== backend.generateMemory
+        || (objectApprovalMode.currentIndex === 1) !== backend.autoAddAnalysisObjects
+        || JSON.stringify(appearancePage.values()) !== originalAppearance)
+    readonly property string query: search.text.trim().toLowerCase()
+    readonly property bool narrow: width < 960
+    // Keep the footer on the form's edges as the scroll view settles.
+    readonly property int formInset: Math.max(narrow ? 24 : 48, Math.round((content.availableWidth - 720) / 2))
+    readonly property var names: [qsTr("General"), qsTr("Appearance"), qsTr("Memory"), qsTr("Archived conversations")]
+    readonly property var descriptions: [
+        qsTr("Manage the model, permissions and local paths."),
+        qsTr("Choose a language, theme and font sizes."),
+        qsTr("Choose what Harness remembers and shares across projects."),
+        qsTr("Export, restore or permanently delete a conversation.")
+    ]
+    readonly property var archives: {
+        const result = []
+        for (const project of backend.projects) {
+            for (const item of project.archived || []) {
+                result.push({projectId: project.id, project: project.name, directory: project.directory,
+                             id: item.id, title: item.title || qsTranslate("ProjectSidebar", "New conversation")})
+            }
+        }
+        return result
+    }
+    function matches(index, keywords) {
+        return !query || (names[index] + " " + descriptions[index] + " " + keywords).toLowerCase().includes(query)
+    }
+    function setWorkbenchPath(path) { guiField.text = path }
+    onAboutToShow: {
+        pendingAccess = ""
+        search.clear()
+        archiveFilter.clear()
+        page = 0
+        saveError = ""
+        appearancePage.load()
+        originalAppearance = JSON.stringify(appearancePage.values())
+        sharingCheck.checked = backend.sharing
+        useMemoryCheck.checked = backend.useMemory
+        generateMemoryCheck.checked = backend.generateMemory
+        objectApprovalMode.currentIndex = backend.autoAddAnalysisObjects ? 1 : 0
+        guiField.text = backend.guiPath
+        content.scrollToStart()
+    }
+    onPageChanged: content.scrollToStart()
+    function save() {
+        if (pendingAccess && pendingAccess !== backend.toolAccess && !backend.updateToolAccess(pendingAccess))
+            return
+        const autoAdd = objectApprovalMode.currentIndex === 1
+        if ((sharingCheck.checked !== backend.sharing || guiField.text !== backend.guiPath ||
+             autoAdd !== backend.autoAddAnalysisObjects) &&
+            !backend.updateWorkspaceSettings(sharingCheck.checked, backend.lightTheme, guiField.text, autoAdd))
+            return
+        if ((useMemoryCheck.checked !== backend.useMemory || generateMemoryCheck.checked !== backend.generateMemory) &&
+            !backend.updateMemorySettings(useMemoryCheck.checked, generateMemoryCheck.checked))
+            return
+        saveError = appearance.save(appearancePage.values())
+        if (!saveError) close()
+    }
+
+    component Caption: Label {
+        textFormat: Text.PlainText
+        color: Theme.secondary
+        font.pointSize: Theme.smallPointSize
+        wrapMode: Text.Wrap
+        Layout.fillWidth: true
+    }
+    component Heading: Caption {
+        color: Theme.text
+        font.pointSize: Theme.basePointSize
+        font.weight: Font.DemiBold
+    }
+    component Rule: Rectangle {
+        implicitHeight: 1
+        Layout.fillWidth: true
+        color: Theme.softLine
+    }
+    component SearchBox: Field {
+        Layout.fillWidth: true
+        implicitHeight: Theme.navigationHeight + 2
+        font.pointSize: Theme.smallPointSize
+        leftPadding: mirrored ? 12 : 34
+        rightPadding: mirrored ? 34 : 12
+        Accessible.name: placeholderText
+        background: Rectangle {
+            radius: height / 2
+            color: "transparent"
+            border.width: 1
+            border.color: parent.activeFocus ? Theme.focusBorder : Theme.inputBorder
+        }
+        Icon {
+            name: "search"
+            color: Theme.secondary
+            width: 16; height: 16
+            anchors.left: parent.left
+            anchors.leftMargin: 11
+            anchors.verticalCenter: parent.verticalCenter
+        }
+    }
+    component SectionButton: ActionButton {
+        required property int number
+        property string keywords: ""
+        Layout.fillWidth: true
+        text: settings.names[number]
+        implicitHeight: Theme.navigationHeight
+        // The fill marks selection without widening or eliding the label.
+        font.weight: Font.Normal
+        checked: settings.page === number
+        visible: settings.matches(number, keywords)
+        onClicked: settings.page = number
+        Layout.minimumWidth: 0
+    }
+    component Preference: RowLayout {
+        id: option
+        required property string title
+        property string description: ""
+        property alias checked: toggle.checked
+        Layout.fillWidth: true
+        spacing: Theme.spaceLarge
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 6
+            Caption { text: option.title; color: Theme.text; font.pointSize: Theme.basePointSize }
+            Caption { visible: !!text; text: option.description }
+        }
+        Switch {
+            id: toggle
+            padding: 0
+            Layout.alignment: Qt.AlignTop
+            Accessible.name: option.title
+            indicator: Rectangle {
+                implicitWidth: 40; implicitHeight: 23
+                radius: height / 2
+                color: toggle.checked ? Theme.primary : Theme.button
+                border.width: 1
+                border.color: toggle.visualFocus ? Theme.focusBorder : toggle.checked ? Theme.primaryBorder : Theme.inputBorder
+                Rectangle {
+                    width: 17; height: 17
+                    x: 3 + toggle.visualPosition * (parent.width - width - 6)
+                    anchors.verticalCenter: parent.verticalCenter
+                    radius: width / 2
+                    color: toggle.checked ? Theme.primaryText : Theme.secondary
+                    Behavior on x { enabled: !toggle.down; NumberAnimation { duration: 110 } }
+                }
+            }
+        }
+    }
+
+    contentItem: RowLayout {
+        spacing: 0
+        Rectangle {
+            color: Theme.navigationSurface
+            Layout.fillHeight: true
+            Layout.preferredWidth: settings.narrow ? 214 : Theme.sidebarWidth
+            Layout.minimumWidth: Layout.preferredWidth
+            Layout.maximumWidth: Layout.preferredWidth
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.leftMargin: Theme.spaceSmall
+                anchors.rightMargin: Theme.spaceSmall
+                spacing: 6
+                Item {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Theme.topBarHeight
+                    WindowDrag { anchors.fill: parent }
+                    ActionButton {
+                        glyph: "back"
+                        text: qsTr("Workspace settings")
+                        font.weight: Font.Normal
+                        width: Math.min(implicitWidth, parent.width)
+                        anchors.verticalCenter: parent.verticalCenter
+                        onClicked: settings.close()
+                    }
+                }
+                SearchBox {
+                    id: search
+                    objectName: "settingsSearch"
+                    placeholderText: qsTr("Search settings")
+                    onAccepted: {
+                        for (const button of [generalTab, appearanceTab, memoryTab, archiveTab])
+                            if (button.visible) { button.click(); break }
+                    }
+                }
+                ScrollPane {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    contentWidth: availableWidth
+                    clip: true
+                    ColumnLayout {
+                        width: parent.width
+                        spacing: 1
+                        Caption {
+                            visible: generalTab.visible || appearanceTab.visible
+                            text: qsTr("Application")
+                            font.weight: Font.Medium
+                            Layout.topMargin: 16
+                            Layout.leftMargin: 8
+                            Layout.bottomMargin: 4
+                        }
+                        SectionButton {
+                            id: generalTab
+                            objectName: "settingsGeneral"
+                            number: 0
+                            glyph: "options"
+                            keywords: [modelLink.hint, toolLink.text, toolsLabel.text, accessLabel.text, accessChoice.choices.map(c => c.label).join(' '), permissionLabel.text, guiLabel.text, dataLabel.text, "API"].join(" ")
+                        }
+                        SectionButton {
+                            id: appearanceTab
+                            objectName: "settingsAppearance"
+                            number: 1
+                            glyph: "sun"
+                            keywords: [qsTranslate("AppearanceSettings", "Language"), qsTranslate("AppearanceSettings", "Theme"),
+                                       qsTranslate("AppearanceSettings", "Interface font size")].join(" ")
+                        }
+                        Caption {
+                            visible: memoryTab.visible || archiveTab.visible
+                            text: qsTr("Data")
+                            font.weight: Font.Medium
+                            Layout.topMargin: 18
+                            Layout.leftMargin: 8
+                            Layout.bottomMargin: 4
+                        }
+                        SectionButton {
+                            id: memoryTab
+                            objectName: "settingsMemory"
+                            number: 2
+                            glyph: "bookmark"
+                            keywords: [sharingCheck.title, useMemoryCheck.title, generateMemoryCheck.title].join(" ")
+                        }
+                        SectionButton {
+                            id: archiveTab
+                            objectName: "settingsArchive"
+                            number: 3
+                            glyph: "archive"
+                        }
+                        Caption {
+                            Layout.topMargin: 16
+                            Layout.leftMargin: 8
+                            visible: !generalTab.visible && !appearanceTab.visible && !memoryTab.visible && !archiveTab.visible
+                            text: qsTr("No matches")
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: Theme.softLine }
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Layout.fillHeight: true
+            spacing: 0
+            Item {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Theme.topBarHeight
+                WindowDrag { anchors.fill: parent }
+                RowLayout {
+                    anchors.top: parent.top
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    spacing: 0
+                    WindowControl { kind: "minimize"; frame: settings.frame; appWindow: settings.appWindow; Layout.fillHeight: true }
+                    WindowControl { kind: "maximize"; frame: settings.frame; appWindow: settings.appWindow; Layout.fillHeight: true }
+                    WindowControl { kind: "close"; frame: settings.frame; appWindow: settings.appWindow; Layout.fillHeight: true }
+                }
+            }
+            ScrollPane {
+                id: content
+                // The form already leaves a margin for the thumb. Keep its
+                // fields aligned with the fixed footer in both directions.
+                leftPadding: 0
+                rightPadding: 0
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.minimumHeight: 0
+                contentWidth: availableWidth
+                clip: true
+                ColumnLayout {
+                    width: content.availableWidth - 2 * settings.formInset
+                    x: settings.formInset
+                    spacing: Theme.spaceMedium
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: Theme.spaceSmall
+                        Layout.bottomMargin: Theme.spaceLarge
+                        spacing: Theme.spaceSmall
+                        Heading {
+                            text: settings.names[settings.page]
+                            font.pointSize: Theme.basePointSize * 1.43
+                        }
+                        Caption {
+                            text: settings.descriptions[settings.page]
+                            font.pointSize: Theme.basePointSize
+                        }
+                    }
+                    ColumnLayout {
+                        visible: settings.page === 0
+                        Layout.fillWidth: true
+                        spacing: Theme.spaceMedium
+                        Heading { text: qsTranslate("ModelSettings", "Model and analysis settings") }
+                        Rule {}
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Caption {
+                                color: Theme.text
+                                font.pointSize: Theme.basePointSize
+                                text: settings.backend.modelSettings.model || qsTranslate("Conversation", "Not configured")
+                            }
+                            ActionButton {
+                                id: modelLink
+                                glyph: "options"
+                                text: qsTranslate("Conversation", "Configure model…")
+                                hint: qsTr("Model and analysis settings…")
+                                Layout.maximumWidth: content.availableWidth * 0.58
+                                onClicked: settings.openModel()
+                            }
+                        }
+                        Rule {}
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Caption {
+                                id: toolsLabel
+                                color: Theme.text
+                                font.pointSize: Theme.basePointSize
+                                text: qsTranslate("ToolCenter", "MCP server") + " · " + qsTranslate("ToolCenter", "Process plugin")
+                            }
+                            ActionButton {
+                                id: toolLink
+                                objectName: "settingsToolCenter"
+                                glyph: "link"
+                                text: qsTr("Tool Center…")
+                                Layout.maximumWidth: content.availableWidth * 0.58
+                                onClicked: settings.openToolCenter()
+                            }
+                        }
+                        Rule {}
+                        RowLayout {
+                            visible: accessChoice.selected >= 0
+                            Layout.fillWidth: true
+                            spacing: Theme.spaceMedium
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: Theme.spaceTiny
+                                Caption {
+                                    id: accessLabel
+                                    text: qsTranslate("ToolAccessButton", "Tool access · All chats")
+                                    color: Theme.text
+                                    font.pointSize: Theme.basePointSize
+                                }
+                                Caption {
+                                    text: accessChoice.choices[accessChoice.selected]?.detail || ""
+                                }
+                            }
+                            ToolAccessButton {
+                                id: accessChoice
+                                mode: settings.pendingAccess || settings.backend.toolAccess || ""
+                                Layout.preferredWidth: objectApprovalMode.menuWidth
+                                onChosen: value => settings.pendingAccess = value
+                            }
+                        }
+                        Rule { visible: accessChoice.selected >= 0 }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Caption {
+                                id: permissionLabel
+                                text: qsTr("Analysis objects added by AI")
+                                color: Theme.text
+                                font.pointSize: Theme.basePointSize
+                            }
+                            ChoiceField {
+                                id: objectApprovalMode
+                                model: [qsTr("Require approval each time"), qsTr("Allow automatically")]
+                                readonly property real menuWidth: Math.min(Math.max(fittingWidth, accessChoice.implicitWidth),
+                                                                           content.availableWidth * 0.48)
+                                Layout.preferredWidth: menuWidth
+                                Accessible.name: permissionLabel.text
+                            }
+                        }
+                        Heading { text: qsTr("Local paths"); Layout.topMargin: Theme.spaceLarge }
+                        Rule {}
+                        ColumnLayout {
+                            spacing: 8
+                            Layout.fillWidth: true
+                            Caption { id: guiLabel; text: qsTr("NeverD workbench executable"); color: Theme.text; font.pointSize: Theme.basePointSize }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Field { id: guiField; placeholderText: qsTr("Leave empty to search the adjacent directory and PATH"); Layout.fillWidth: true; Layout.minimumWidth: 0 }
+                                ActionButton { glyph: "open"; hint: qsTr("Choose executable…"); onClicked: settings.chooseWorkbench() }
+                            }
+                        }
+                        Rule {}
+                        ColumnLayout {
+                            spacing: 6
+                            Layout.fillWidth: true
+                            Caption { id: dataLabel; text: qsTr("Global data directory"); color: Theme.text; font.pointSize: Theme.basePointSize }
+                            Caption { text: settings.backend.dataDirectory; wrapMode: Text.Wrap }
+                        }
+                    }
+                    AppearanceSettings {
+                        id: appearancePage
+                        visible: settings.page === 1
+                        Layout.fillWidth: true
+                    }
+                    ColumnLayout {
+                        visible: settings.page === 2
+                        Layout.fillWidth: true
+                        spacing: Theme.spaceLarge
+                        Preference {
+                            id: useMemoryCheck
+                            title: qsTr("Recall saved memory during analysis")
+                        }
+                        Rule {}
+                        Preference {
+                            id: generateMemoryCheck
+                            title: qsTr("Organize long-term memory automatically when idle")
+                            description: qsTr("Organizing uses the current model and incurs additional API usage. It processes only completed exchanges and their evidence references, and pauses when a new analysis starts. Turning off recall does not delete saved memory.")
+                        }
+                        Rule {}
+                        Preference {
+                            id: sharingCheck
+                            title: qsTr("Share analysis object memory across projects")
+                            description: qsTr("Reads object memory from other registered projects by file fingerprint. Project conversations stay separate, and memory from other projects is read-only.")
+                        }
+                    }
+                    ColumnLayout {
+                        visible: settings.page === 3
+                        Layout.fillWidth: true
+                        spacing: 14
+                        SearchBox {
+                            id: archiveFilter
+                            visible: settings.archives.length > 0
+                            placeholderText: qsTr("Search by conversation or project")
+                        }
+                        Repeater {
+                            id: results
+                            model: {
+                                const filter = archiveFilter.text.trim().toLowerCase()
+                                return settings.archives.filter(item => (item.project + " " + item.title).toLowerCase().includes(filter))
+                            }
+                            delegate: ColumnLayout {
+                                id: entry
+                                required property var modelData
+                                Layout.fillWidth: true
+                                spacing: 12
+                                Rule {}
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 5
+                                        Heading { text: entry.modelData.title }
+                                        Caption {
+                                            text: entry.modelData.project + "   ·   " + entry.modelData.directory
+                                            wrapMode: Text.NoWrap
+                                            elide: Text.ElideMiddle
+                                            Layout.minimumWidth: 0
+                                        }
+                                    }
+                                    ActionButton {
+                                        objectName: "restoreConversation"
+                                        glyph: "refresh"
+                                        hint: qsTr("Restore conversation")
+                                        text: settings.narrow ? "" : hint
+                                        onClicked: settings.backend.restoreSession(entry.modelData.projectId, entry.modelData.id)
+                                    }
+                                    ActionButton {
+                                        objectName: "exportConversation"
+                                        glyph: "file_produce"
+                                        hint: qsTranslate("Main", "Export conversation…")
+                                        onClicked: settings.exportRequested(entry.modelData.projectId, entry.modelData.id)
+                                    }
+                                    ActionButton {
+                                        objectName: "deleteConversation"
+                                        glyph: "trash"
+                                        hint: qsTranslate("Main", "Delete conversation…")
+                                        onClicked: settings.deleteRequested(entry.modelData.projectId, entry.modelData.id, entry.modelData.title)
+                                    }
+                                }
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.topMargin: 40
+                            visible: results.count === 0
+                            spacing: 12
+                            Icon {
+                                name: "archive"
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.preferredWidth: 32
+                                Layout.preferredHeight: 32
+                                color: Theme.quiet
+                            }
+                            Caption {
+                                horizontalAlignment: Text.AlignHCenter
+                                text: settings.archives.length ? qsTr("No matches") : qsTr("No archived conversations")
+                                font.pointSize: Theme.basePointSize
+                            }
+                        }
+                    }
+                    Item { Layout.preferredHeight: Theme.spaceLarge }
+                }
+            }
+            ColumnLayout {
+                visible: settings.page !== 3 || settings.edited || settings.saveError.length > 0
+                Layout.fillWidth: true
+                Layout.leftMargin: settings.formInset
+                Layout.rightMargin: settings.formInset
+                Layout.bottomMargin: Theme.spaceLarge
+                spacing: Theme.spaceMedium
+                Rule {}
+                Caption {
+                    visible: text.length > 0
+                    text: settings.saveError
+                    color: Theme.error
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.spaceSmall
+                    ActionButton {
+                        visible: settings.page === 1
+                        Layout.maximumWidth: content.availableWidth * 0.35
+                        text: qsTr("Restore defaults")
+                        quiet: true
+                        onClicked: appearancePage.restoreDefaults()
+                    }
+                    Item { Layout.fillWidth: true }
+                    ActionButton {
+                        objectName: "cancelWorkspaceSettings"
+                        compactFace: true
+                        text: qsTr("Cancel")
+                        onClicked: settings.close()
+                    }
+                    ActionButton {
+                        objectName: "saveWorkspaceSettings"
+                        compactFace: true
+                        text: qsTr("Save settings")
+                        primary: true
+                        onClicked: settings.save()
+                    }
+                }
+            }
+        }
+    }
+}

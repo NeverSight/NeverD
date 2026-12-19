@@ -10,7 +10,7 @@ Registra ogni programma una sola volta in Harness. A ogni CLI esterna basta una 
 
 ## Registrare una sorgente
 
-In `neverd-harness-qt` apri **Impostazioni area di lavoro → Generali → Centro strumenti** oppure avvia il programma con `--show-tool-center`. Scegli un eseguibile locale e immetti un argomento per campo, senza virgolette della shell. Per un plugin di processo scegli il manifesto e il [catalogo degli strumenti](tools-layer.md). La registrazione non installa pacchetti né esamina il progetto.
+In `neverd-harness-gui` apri **Impostazioni area di lavoro → Generali → Centro strumenti** oppure avvia il programma con `--show-tool-center`. Scegli un eseguibile locale e immetti un argomento per campo, senza virgolette della shell. Per un plugin di processo scegli il manifesto e il [catalogo degli strumenti](tools-layer.md). La registrazione non installa pacchetti né esamina il progetto.
 
 La nuova sorgente è abilitata ma nessuno ha ancora accesso. Seleziona **NeverD Harness** (`agent`), **Client esterni** (`external`) o entrambi. Le modifiche vengono salvate subito. Sostituisci i percorsi nell’esempio: entrambi potranno usare il server di documentazione, ma solo Harness potrà chiamare il plugin di calcolo.
 
@@ -76,6 +76,28 @@ Scegli i client o **Seleziona tutto**. **Imposta limite…** permette di sceglie
 
 **Ripristinare più client.** Seleziona i client e scegli una versione per ciascuno (per impostazione predefinita, la più recente). **Anteprima ripristino…** mostra insieme le modifiche a `neverd`. I client senza backup sono esclusi. Usa **Annulla** per rivedere le scelte. **Ripristina** ricontrolla ciascun client e salta i conflitti, le voci già corrispondenti e i file o backup modificati dopo l’anteprima, senza bloccare gli altri client. Prima di ogni scrittura viene salvata una versione **Prima del ripristino**. Le modifiche successive alle altre impostazioni restano intatte. Controlla il risultato e riavvia solo i client ripristinati.
 
+**Annullare un lotto.** Apri **Cronologia ripristini**, scegli un lotto per data e client e premi **Anteprima annullamento…**. Esamina insieme le modifiche inverse a `neverd`. **Annulla lotto** riguarda solo i ripristini riusciti e non ancora annullati. Conflitti, backup mancanti, operazioni successive sul gateway o file cambiati dopo l’anteprima fanno saltare solo il client interessato. Gli altri server e le preferenze modificate in seguito restano intatti. Risolto il conflitto, riapri l’anteprima del lotto per riprovare i client rimanenti. Riavvia solo i client modificati.
+
+La cronologia mostra gli ultimi 50 lotti con modifiche, dal più recente. Registra gli esiti, non il contenuto delle configurazioni. Eliminare un backup può impedire l’annullamento. Per ripristini precedenti a questa cronologia usa **Cronologia backup** del singolo client.
+
+**Annullamento selettivo e ripresa.** Prima dell’anteprima deseleziona i client da lasciare invariati. Puoi selezionare solo modifiche riuscite e non ancora annullate. Se un ripristino o un annullamento si interrompe, riavvia Harness e controlla la cronologia. Gli ultimi 50 gruppi possono includere tentativi interrotti. Harness confronta l’operazione in sospeso con il file e il backup senza riscrivere le impostazioni del client. Verifica i risultati non confermati. I passaggi non avviati vengono saltati.
+
+**Cifra i backup…** è facoltativo. Conferma per cifrare i backup esistenti dei profili attuali e tutti i nuovi backup in questa cartella dati di Harness. Fino ad allora i vecchi backup sono leggibili senza conversione. Sono esclusi le impostazioni attive, la cronologia e i vecchi backup di altri profili. Conserva la credenziale di sistema e `client-backups/protection`: perderne uno può rendere illeggibili i backup. Se necessario sblocca l’archivio credenziali e aggiorna. Un’interruzione può lasciare file in chiaro. Completa la conversione con **Verifica cifratura…**. Senza chiave le modifiche sono bloccate, non si salva in chiaro.
+
+Dopo aver attivato la cifratura, apri **Chiavi e trasferimento** nella panoramica dei backup.
+
+- **Crea chiave di recupero**: finché hai accesso, salva un nuovo file `.ndkey` fuori dalla cartella dati di Harness. Tienilo al sicuro e separato dai backup. Chi possiede entrambi può leggerli. Se perdi la credenziale di sistema, scegli **Recupera accesso** con la chiave corrispondente e il file di protezione intatto. Dopo aver perso l’accesso non puoi creare una chiave per decifrare i dati. In Windows puoi digitare direttamente un percorso locale come `D:\Offline keys\recovery.ndkey`. Usa un nuovo nome di file ed evita `..`.
+- **Ruota chiave di cifratura** cifra di nuovo le cronologie protette e crea un nuovo file di recupero. In caso di interruzione conserva il nuovo file e scegli **Riprendi rotazione**. Le esportazioni precedenti richiedono ancora la chiave originale.
+- **Esporta backup cifrati** crea una nuova cartella `client-backups` per i profili attuali. Trasferisci separatamente l’intera cartella e la chiave. Attiva la cifratura sul nuovo dispositivo e controlla l’anteprima in **Importa da un altro dispositivo**. Le cronologie esistenti vengono ignorate. L’importazione cifra di nuovo le versioni con la chiave locale senza cambiare le impostazioni. Esamina e conferma il ripristino separatamente: viene aggiunta o rimossa solo la voce gestita `neverd` con i percorsi locali. I conflitti vengono ignorati.
+
+**Cambio di sistema.** Harness usa il Portachiavi di macOS, DPAPI su Windows o Secret Service su Linux. Su macOS, quando cambi il percorso di un profilo client, non modificare la variabile `HOME` dell’account. Su Linux verifica che il servizio sia attivo e sbloccato nella sessione desktop corrente. Su Windows copiare la cartella `credentials` non concede l’accesso a un altro account. In entrambe le direzioni usa l’esportazione cifrata e il file `.ndkey` corrispondente, non la credenziale di sistema. Dopo l’importazione crea una chiave di recupero per la destinazione se non ne ha già una. Conserva l’originale fino alla verifica del ripristino.
+
+**Verificare il ripristino nell’interfaccia.** Il file `.ndkey` di origine sblocca l’esportazione, non la cronologia locale di destinazione. Per provare la procedura senza modificare i tuoi profili, esegui `gh workflow run harness-native-backups.yml --ref dev`. Sui tre sistemi il test usa `neverd-harness-gui` con profili temporanei, crea copie di backup, ruota la chiave e recupera l’accesso dopo un riavvio senza la credenziale di sistema. Per tutte e sei le direzioni di trasferimento verifica che l’importazione lasci invariate le impostazioni, poi visualizza l’anteprima e conferma separatamente il ripristino.
+
+**Finestre di selezione di sistema.** In «Chiavi e trasferimento» scegli dove salvare un nuovo file `.ndkey` o aprine uno esistente. Per esportare seleziona la cartella superiore, per importare seleziona la cartella `client-backups` stessa. Il test verifica i percorsi restituiti e controlla che riaprendo la finestra e annullando si conservi la scelta precedente. Richiede AppKit su macOS, la finestra di dialogo comune di Windows o GTK 3 su Linux. La finestra alternativa di Qt Quick non basta per superare il test.
+
+**Se l’operazione è bloccata.** Verifica che la chiave corrisponda al backup. Salva la chiave con un nome libero ed esporta in una cartella scrivibile che non contenga già `client-backups`. I test dell’interfaccia usano nomi di file con caratteri cinesi, spazi, `#` e la sequenza letterale `%23`, oltre a percorsi di esportazione di oltre 300 caratteri. Verificano che una chiave errata non sblocchi la cronologia e che un nome già in uso o la mancanza dei permessi di scrittura non modifichino i file esistenti, la cronologia o le impostazioni dei client.
+
 ### Test connessione
 
 Seleziona **Test connessione** nella riga corrispondente al gateway. Harness avvia un nuovo gateway, completa la negoziazione MCP e legge `tools/list` per mostrare i nomi pubblici e l’origine (server MCP o plugin di processo). Si avviano solo fonti attive con accesso esterno. Non vengono inviati prompt al modello né richieste `tools/call`.
@@ -115,7 +137,7 @@ Per altri formati usa lo stesso eseguibile e lo stesso elenco di argomenti. Non 
 ## Percorso di una chiamata
 
 ```text
-neverd-harness-qt ── serve --stdio ── manageTools ─┐
+neverd-harness-gui ── serve --stdio ── manageTools ─┐
 neverd-harness tools ──────────────────────────────┴─ ToolCatalog → tools.json
 
 HarnessLoop                 ── agent    ─┐
@@ -129,7 +151,7 @@ MCP client → gateway --stdio ── external ─┴─ ToolHub ← ToolCatalog
                               MCP server           NPH plugin
 ```
 
-1. La finestra chiama [`manageTools`](../../tools/neverd-harness-qt/ui/ToolCenter.qml) sulla connessione esistente. Come la CLI, usa [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp) e [`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp) per convalidare e salvare le impostazioni in modo atomico. Visualizzare l’elenco non avvia i programmi e non mostra gli argomenti.
+1. La finestra chiama [`manageTools`](../../tools/neverd-harness-gui/ui/ToolCenter.qml) sulla connessione esistente. Come la CLI, usa [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp) e [`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp) per convalidare e salvare le impostazioni in modo atomico. Visualizzare l’elenco non avvia i programmi e non mostra gli argomenti.
 
 2. [`ToolHub`](../../tools/neverd-harness/runtime/ToolHub.cpp) seleziona le sorgenti abilitate e autorizzate per ciascun utilizzatore e le registra nella relativa istanza di [`NphTools`](../../tools/neverd-harness/runtime/NphTools.cpp). [`ToolRegistry`](../../lib/tools/ToolRegistry.cpp) fissa le registrazioni esatte per ogni passo del modello o connessione al gateway. Lo strumento `search` del server `docs` compare come `docs__search`. Ai nomi lunghi o non portabili viene aggiunto un suffisso hash. Usa il nome pubblicato.
 

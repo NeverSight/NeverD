@@ -340,6 +340,14 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
                 ? K == Logger->formatIndex() || PointerTail
                 : libc::isCStringParameter(Callee, static_cast<unsigned>(K))))
         continue;
+      // A kernel can map its per-CPU template at VA zero. An omitted
+      // format is not an address in that template, even if a different
+      // function in this translation unit materializes the mapping.
+      if (Logger && K == Logger->formatIndex() &&
+          x86LinuxNullMessage(Logger, Constant->ConstVal)) {
+        Constant->ConstProvenance = ConstantAddressProvenance::Scalar;
+        continue;
+      }
       const Segment *Seg = Image->getSegmentFor(Constant->ConstVal);
       if (!Seg || Seg->isExecutable())
         continue;

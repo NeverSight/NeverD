@@ -44,8 +44,8 @@ inline constexpr size_t kX64TemplateWays = 4;
 /// Longer sequences still lift normally without occupying a slot.
 inline constexpr size_t kMaxX64TemplateOps = 24;
 
-/// Liveness of a shared scalar lift, indexed locally on each worker.
-inline constexpr size_t kScalarLivenessSlots = 1024;
+/// Amortize the shared liveness table over a batch of functions.
+inline constexpr size_t kMinSharedLivenessFunctions = 256;
 
 /// Keep short sequences of stack stores in a vector. For large frames an
 /// ordered index avoids scanning every earlier slot on each store.

@@ -1,0 +1,107 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import NeverD.Harness
+
+// Three button faces. A command with a glyph is a tool button: flat until
+// hovered, a quiet fill while it is on, and with a label also a row of a list.
+// Text commands have a fine edge unless quiet. Only the primary action
+// reverses ink and paper, independent of its shape or location.
+ToolButton {
+    id: control
+    property string glyph: ""
+    property color glyphColor: Theme.secondary
+    // Software Shapes may paint through an empty viewport clip. In
+    // scrolling rows isolate just the glyph, never the full-width button.
+    property bool clipGlyph: false
+    property string hint: text
+    property bool primary: false
+    property bool quiet: false
+    // A glyph in a disc, for Send and Jump to latest.
+    property bool round: false
+    property bool chip: false
+    property int elideMode: Text.ElideRight
+    readonly property bool push: primary || (!quiet && glyph.length === 0 && text.length > 0)
+    readonly property color foreground: primary ? (enabled ? Theme.primaryText : Theme.primaryDisabledText)
+                                      : !enabled ? Theme.disabledText
+                                      : checked ? Theme.rowSelectedText
+                                      : push ? Theme.buttonText
+                                      : chip && !hovered && !down ? Theme.secondary : Theme.text
+    readonly property bool labelled: text.length > 0
+    // Inset the background, not the hit target. A captioned tool such as
+    // Goal can opt in without cutting into its translated label.
+    property bool compactFace: glyph.length > 0 && !labelled && !primary && !round && !chip
+    // A text pair keeps the full control height for clicks, not for paint.
+    readonly property bool compactPush: compactFace && push && labelled
+    leftInset: compactFace && !labelled ? Math.max(0, (width - Theme.iconFaceSize) / 2) : 0
+    rightInset: leftInset
+    topInset: compactPush ? Theme.spaceTiny
+            : compactFace ? Math.max(0, (height - Math.max(Theme.iconFaceSize,
+                                                           implicitContentHeight + 2)) / 2) : 0
+    bottomInset: topInset
+    implicitHeight: push && !round ? Theme.controlHeight : Theme.rowHeight
+    // A glyph alone sits in a square; a push button is never narrower than
+    // a short word and its padding.
+    implicitWidth: Math.max(compactPush ? 48 : push && labelled ? 76 : implicitHeight,
+                            contentItem.implicitWidth + leftPadding + rightPadding)
+    leftPadding: compactPush ? 9 : push && labelled ? 14 : labelled ? 8 : 7
+    rightPadding: push && labelled ? leftPadding : labelled ? 10 : 7
+    topPadding: 4
+    bottomPadding: 4
+    focusPolicy: Qt.StrongFocus
+    Accessible.name: hint
+    // A click answers the hint: it stays away until the pointer comes back,
+    // so it never covers a menu the button opened.
+    property bool hintAnswered: false
+    onHoveredChanged: if (!hovered) hintAnswered = false
+    onPressed: hintAnswered = true
+    ThemedToolTip { visible: control.hovered && !control.hintAnswered && control.hint.length > 0 && control.hint !== control.text; text: control.hint }
+    contentItem: RowLayout {
+        spacing: 8
+        Icon {
+            visible: control.glyph.length > 0
+            layer.enabled: control.clipGlyph && visible && control.opacity > 0
+                           && GraphicsInfo.api === GraphicsInfo.Software
+            name: control.glyph
+            color: control.primary || control.checked || !control.enabled ? control.foreground
+                 : control.hovered ? Theme.text : control.glyphColor
+            Layout.preferredWidth: Theme.iconSize
+            Layout.preferredHeight: Theme.iconSize
+            Layout.alignment: Qt.AlignCenter
+        }
+        Text {
+            visible: control.text.length > 0
+            text: control.text
+            textFormat: Text.PlainText
+            color: control.foreground
+            font: control.font
+            Layout.fillWidth: true
+            elide: control.elideMode
+            horizontalAlignment: control.glyph.length > 0 ? Text.AlignLeft : Text.AlignHCenter
+        }
+    }
+    background: Rectangle {
+        radius: control.round || control.chip ? height / 2 : control.push ? Theme.controlRadius
+              : control.compactFace ? Theme.iconFaceRadius : Theme.toolRadius
+        color: control.primary ? (!control.enabled ? Theme.primaryDisabled
+                                  : control.down ? Theme.primaryPressed
+                                  : control.hovered ? Theme.primaryHover : Theme.primary)
+             : !control.enabled ? (control.push ? Theme.controlDisabled : "transparent")
+             : control.down ? Theme.pressed
+             : control.push ? (control.hovered ? Theme.buttonHover : Theme.button)
+             : control.checked ? Theme.rowSelected
+             : control.hovered ? (control.compactFace ? Theme.iconHover : Theme.hover) : "transparent"
+        Behavior on color {
+            enabled: !control.primary && !Theme.highContrast
+            ColorAnimation { duration: 90 }
+        }
+        border.width: control.visualFocus || (control.push && !control.primary && control.enabled)
+                      || (Theme.highContrast && (control.push || control.checked || control.hovered || control.down)) ? 1 : 0
+        border.color: control.visualFocus ? Theme.focusBorder
+                    : !control.enabled ? Theme.disabledEdge
+                    : Theme.highContrast && control.hovered ? Theme.toolHoverBorder
+                    : control.primary ? Theme.primaryBorder
+                    : control.compactPush && Theme.graphite ? Theme.inputLine
+                    : control.push ? Theme.buttonEdge : Theme.toolHoverBorder
+    }
+}

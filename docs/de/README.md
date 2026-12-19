@@ -1,6 +1,6 @@
 **Sprachen**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 1d833b4084bbf3f176764efa68387032cfa6bfcd4b4e0ca69b91511a6222c9c4 -->
+<!-- i18n-source: 7c261aebc397b5f7497ab11462ea22965c33e01bca20ed09a2326411413228c9 -->
 
 [← NeverD-Projekt](project.md)
 
@@ -31,6 +31,7 @@ Englische Anleitungen liegen direkt unter `docs/`. Übersetzungen sind in `ar/`,
 | [Desktop-Arbeitsplatz](gui.md) | Klassische Disassembler-Aufteilung, separater Worker, Projektdatenbanken, Lokalisierung und MCP-Verbindungen |
 | [NeverD Harness](../../tools/neverd-harness/README.md) | Projektgespräche, Modellprotokolle, delegierte Analyse, portable Erinnerungen und GUI-Chat-Plugin |
 | [Tool-Center und MCP-Gateway für Harness](harness-tools.md) | Gemeinsamer Katalog lokaler MCP-Server und Prozess-Plugins mit getrennten Freigaben für Harness und externe Clients |
+| [Architektur von Harness und der Arbeitsumgebung](harness-architecture.md) | Vorschlag für objektübergreifende Untersuchungen sowie die Prüfung von Belegen und Änderungen im aktiven Projekt |
 | [Abschnitte des Analyseabbilds](analysis-sections.md) | Materialisierten Code und Daten über C-ABI, Worker, CLI und Arbeitsoberfläche hinzufügen; native Ansichten und Projektspeicherung |
 | [Bibliothekserkennung](library-recognition.md) | Belegte STL-, ATL/MFC-, COM- und libc-Identitäten, Profile und umkehrbares Einklappen von C-Code |
 | [Desktop-Validierung](gui-qualification.md) | Gemessene GUI-Nachweise, Paketierungsgrenzen und offene Plattformvalidierung |

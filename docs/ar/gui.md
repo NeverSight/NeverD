@@ -14,13 +14,13 @@
 
 ```sh
 cmake -S . -B build -DNEVERD_BUILD_GUI=ON -DCMAKE_PREFIX_PATH=/path/to/Qt/6.12.0/platform
-python3 scripts/build.py build --target neverd neverd-qt
+python3 scripts/build.py build --target neverd neverd-gui
 ```
 
 للتطوير السريع لسطح المكتب، ابنِ مقابل محرك مشترك موجود ومطابق للإصدار:
 
 ```sh
-cmake -S tools/neverd-qt -B build-gui -G Ninja \
+cmake -S tools/neverd-gui -B build-gui -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH=/path/to/Qt/6.12.0/platform \
   -DNEVERD_ENGINE_LIBRARY=/path/to/libneverd.so
@@ -28,14 +28,16 @@ python3 scripts/build.py build-gui
 ctest --test-dir build-gui --output-on-failure
 ```
 
-| الاستخدام | سطر الأوامر | تطبيق Qt |
+| الاستخدام | سطر الأوامر (CLI) | GUI |
 | --- | --- | --- |
-| تحليل ملف ثنائي | `neverd` | `neverd-qt` |
-| العمل مع مشاريع Harness | `neverd-harness` | `neverd-harness-qt` |
+| تحليل ملف ثنائي | `neverd` | `neverd-gui` |
+| العمل مع مشاريع Harness | `neverd-harness` | `neverd-harness-gui` |
 
-تضيف Windows الامتداد `.exe` إلى كل اسم. وعلى macOS افتح `bin/neverd-qt.app` أو `bin/neverd-harness-qt.app` في مجلد البناء؛ وفي الحزمتين الجاهزتين `NeverD.app` و`NeverD Harness.app` يكون العامل داخل الحزمة، ويبقى أمرا CLI في `bin/`. وتُوزَّع على Windows حزمة ZIP وعلى Linux أرشيف tar.xz، وتوفّر Debian وUbuntu أيضًا حزمة `.deb` اختيارية، وتوفّر Arch Linux حزمة `.pkg.tar.zst` أصلية. وعلى Linux شغّل `build-gui/bin/neverd-qt FILE` أو استخدم مدخل سطح المكتب المثبّت.
+الأوامر المختصرة في `bin/` هي `nd` و`nd-gui` لتشغيل NeverD، و`ndh` و`ndh-gui` لتشغيل Harness (سطر الأوامر ثم الواجهة الرسومية). يستخدم Windows ملفات تشغيل `.cmd`، ويستخدم macOS برامج نصية لتشغيل الواجهات الرسومية، أما بقية الاختصارات فهي روابط رمزية نسبية. لاستبعادها استخدم `-DNEVERD_COMMAND_ALIASES=OFF` عند ضبط البناء.
 
-يتطلب البناء C++20 وCMake 3.24+ وQt 6.12+ (الوحدات Core وGui وWidgets وNetwork وSvg وSql مع مشغّل SQLite الخاص بها وConcurrent وLinguistTools، إضافة إلى ترويستي GuiPrivate وWidgetsPrivate) وPython 3.10+ للاختبارات ومهايئ MCP. وينزّل أول إعداد nlohmann/json 3.11.3 وKDDockWidgets 2.4.1 مع التحقق من بصمات SHA-256 المثبّتة. وتثبّت CI المكتبية Qt 6.12.0؛ وللاطلاع على تصحيحات الأمان المطلوبة راجع [دليل التحزيم](../../tools/neverd-qt/PACKAGING.md#qt-baseline)، ووزّع إصدار Qt نفسه الذي جُمّعت به الترويسات الخاصة. وعلى Windows اضبط `NEVERD_ENGINE_LIBRARY` على DLL وقت التشغيل و`NEVERD_ENGINE_IMPLIB` على مكتبة الاستيراد `.lib` الخاصة بها. ويمكن بناء العامل وحده دون Qt عبر `NEVERD_BUILD_WORKER=ON` أو بإعداد `tools/neverd-worker` بصورة مستقلة.
+تضيف Windows الامتداد `.exe` إلى كل اسم. وعلى macOS افتح `bin/neverd-gui.app` أو `bin/neverd-harness-gui.app` في مجلد البناء؛ وفي الحزمتين الجاهزتين `NeverD.app` و`NeverD Harness.app` يكون العامل داخل الحزمة، ويبقى أمرا CLI في `bin/`. وتُوزَّع على Windows حزمة ZIP وعلى Linux أرشيف tar.xz، وتوفّر Debian وUbuntu أيضًا حزمة `.deb` اختيارية، وتوفّر Arch Linux حزمة `.pkg.tar.zst` أصلية. وعلى Linux شغّل `build-gui/bin/neverd-gui FILE` أو استخدم مدخل سطح المكتب المثبّت.
+
+يتطلب البناء C++20 وCMake 3.24+ وQt 6.12+ (الوحدات Core وGui وWidgets وNetwork وSvg وSql مع مشغّل SQLite الخاص بها وConcurrent وLinguistTools، إضافة إلى ترويستي GuiPrivate وWidgetsPrivate) وPython 3.10+ للاختبارات ومهايئ MCP. وينزّل أول إعداد nlohmann/json 3.11.3 وKDDockWidgets 2.4.1 مع التحقق من بصمات SHA-256 المثبّتة. وتثبّت CI المكتبية Qt 6.12.0؛ وللاطلاع على تصحيحات الأمان المطلوبة راجع [دليل التحزيم](../../tools/neverd-gui/PACKAGING.md#qt-baseline)، ووزّع إصدار Qt نفسه الذي جُمّعت به الترويسات الخاصة. وعلى Windows اضبط `NEVERD_ENGINE_LIBRARY` على DLL وقت التشغيل و`NEVERD_ENGINE_IMPLIB` على مكتبة الاستيراد `.lib` الخاصة بها. ويمكن بناء العامل وحده دون Qt عبر `NEVERD_BUILD_WORKER=ON` أو بإعداد `tools/neverd-worker` بصورة مستقلة.
 
 ## فتح الملفات
 
@@ -43,9 +45,11 @@ ctest --test-dir build-gui --output-on-failure
 
 خيار **تطبيق التوقيعات المرفقة تلقائيًا عند فتح ملف** معطّل افتراضيًا في الخيارات العامة. عند تفعيله، يختار البرنامج التوقيعات من مجلد `signature/` بجوار الملف التنفيذي فقط. لا يمنع فشل التحميل فتح الملف ولا يُعطّل التحميل اليدوي.
 
+يطبّق **ملف → تحميل ملف → تطبيق التوقيعات المرفقة** مجلد `signature/` نفسه على الملف المفتوح فورًا دون اختيار مجلد. وتوفّره أيضًا قائمة السياق في نافذة الدوال، على صف أو أسفل الصفوف.
+
 تُحمَّل لقطة PE التي تفتقر إلى بيانات TLS أو الشهادة الختامية مع الإبلاغ عن البيانات الوصفية غير المتوفرة، ويُبلَّغ في **المخرجات** عن بيانات الدخول أو الاستيراد الوصفية غير الصالحة، وتُفتح نقطة الدخول المجهولة عند منطقة شيفرة محمّلة للتصفح دون إعادة بناء OEP للبرنامج. وتستخدم المسارات المحلية UTF-8 على كل منصة، فتعمل الأسماء الصينية والمسافات وسائر محارف Unicode دون تغيير صفحة الشيفرة في Windows. وتستخدم القوائم والجداول عائلات Noto المضمّنة بالحجم الافتراضي للمنصة، وتستخدم عروض الشيفرة JetBrains Mono NL المضمّن، ويغيّر Ctrl مع عجلة الفأرة (Command على macOS) خط الشيفرة، ويعيد **إعادة ضبط حجم الخط** الحجم الافتراضي للمنصة.
 
-في Windows يستخدم البرنامج 13 بكسل منطقيًا على الأقل، مع Noto Sans SemiBold للنص اللاتيني وJetBrains Mono NL Bold للشيفرة. جرّب الخط المضمّن لجلسة واحدة باستخدام `neverd-qt --default-code-font` دون تغيير اختيارك المحفوظ.
+في Windows يستخدم البرنامج 13 بكسل منطقيًا على الأقل، مع Noto Sans SemiBold للنص اللاتيني وJetBrains Mono NL Bold للشيفرة. جرّب الخط المضمّن لجلسة واحدة باستخدام `neverd-gui --default-code-font` دون تغيير اختيارك المحفوظ.
 
 يؤدي النقر المزدوج على اسم دالة في عرض شيفرة إلى متابعتها في النافذة نفسها. ويبقى الرجوع والتقدم في نافذة الشيفرة النشطة ويعودان إلى حيث كنت: فكل قفزة تضيف محطة واحدة إلى السجل، ولا تضيف النقرات والمفاتيح التالية للقفزة شيئًا، ويسرد السهم المجاور لزر شريط الأدوات المحطات التي يصل إليها. ويؤدي النقر المزدوج على تسمية goto إلى الانتقال إلى الكتلة التي تسمّيها، ويعيدك الرجوع إلى goto.
 
@@ -80,7 +84,7 @@ ctest --test-dir build-gui --output-on-failure
 
 ## الروابط
 
-ينسخ **تحرير → نسخ الرابط** رابط `neverd://` إلى المكان الذي يعرضه العرض الذي عليه التركيز (عنوان أو سطر دالة أو شيفرة زائفة أو صف قائمة أو نوع محلي). وهو على شكل رابط IDA، `neverd:///<input>/<resource>?rva=0x1240&view=pseudocode`، مع العنوان نسبةً إلى أساس الصورة والأرقام الأولى من SHA-256 للمدخل، ليتمكن NeverD من رفض الروابط إلى بناء آخر. ويتبع **انتقال → الانتقال إلى رابط** رابط `neverd://` أو رابط IDA من النوع `ida://`. ويسرد `neverd-qt --list-instances` بيئات العمل الجارية، ويرسل `neverd-qt neverd://…` (أو `--link URL`) رابطًا إلى بيئة العمل التي يوجد فيها برنامجه، ويجعل `neverd-qt --register-link-handler` هذه الروابط تُفتح بهذه الطريقة من أي مكان. وتقيم الخوادم في مجلد وقت التشغيل الخاص بالمستخدم وترفض اتصالات المستخدمين الآخرين.
+ينسخ **تحرير → نسخ الرابط** رابط `neverd://` إلى المكان الذي يعرضه العرض الذي عليه التركيز (عنوان أو سطر دالة أو شيفرة زائفة أو صف قائمة أو نوع محلي). وهو على شكل رابط IDA، `neverd:///<input>/<resource>?rva=0x1240&view=pseudocode`، مع العنوان نسبةً إلى أساس الصورة والأرقام الأولى من SHA-256 للمدخل، ليتمكن NeverD من رفض الروابط إلى بناء آخر. ويتبع **انتقال → الانتقال إلى رابط** رابط `neverd://` أو رابط IDA من النوع `ida://`. ويسرد `neverd-gui --list-instances` بيئات العمل الجارية، ويرسل `neverd-gui neverd://…` (أو `--link URL`) رابطًا إلى بيئة العمل التي يوجد فيها برنامجه، ويجعل `neverd-gui --register-link-handler` هذه الروابط تُفتح بهذه الطريقة من أي مكان. وتقيم الخوادم في مجلد وقت التشغيل الخاص بالمستخدم وترفض اتصالات المستخدمين الآخرين.
 
 ## لوحة المفاتيح
 
@@ -189,12 +193,12 @@ neverd-mcp --attach /absolute/path/to/credentials.json
 يستدعي `cmake --install build-gui --prefix dist` برنامج النشر الخاص بـ Qt لإضافات Widgets وSvg وSql، ويجب تضمين المحرك المطابق وتبعياته في أي حزمة قابلة للتوزيع. ويمكن على macOS إنشاء حزمة تطوير موقَّعة توقيعًا ad hoc:
 
 ```sh
-python3 tools/neverd-qt/package_macos.py --build-dir build-gui \
+python3 tools/neverd-gui/package_macos.py --build-dir build-gui \
   --engine /absolute/path/to/libneverd.dylib \
   --qt-dir /path/to/Qt/6.12.0/macos --output dist/NeverD.app
 ```
 
-هذا تطبيق تطوير وليس إصدارًا موثَّقًا (notarized). اختبر مربعات الحوار الأصلية وIME وإمكانية الوصول والشاشات ذات الدقة المختلطة وتحزيم المنصة على كل منصة مستهدفة قبل أي إصدار علني، لأن اختبارات offscreen لا تثبتها. ويكتب `--startup-benchmark` معالم بدء التشغيل من دخول main إلى أول قائمة مرسومة (راجع [أداة القياس](../../tools/neverd-qt/benchmarks/README.md)). وراجع [دليل التحزيم](../../tools/neverd-qt/PACKAGING.md) لمدخلات التبعيات والتراخيص، و[سجل التحقق](gui-qualification.md) للأدلة المقاسة ومعايير الإصدار المتبقية.
+هذا تطبيق تطوير وليس إصدارًا موثَّقًا (notarized). اختبر مربعات الحوار الأصلية وIME وإمكانية الوصول والشاشات ذات الدقة المختلطة وتحزيم المنصة على كل منصة مستهدفة قبل أي إصدار علني، لأن اختبارات offscreen لا تثبتها. ويكتب `--startup-benchmark` معالم بدء التشغيل من دخول main إلى أول قائمة مرسومة (راجع [أداة القياس](../../tools/neverd-gui/benchmarks/README.md)). وراجع [دليل التحزيم](../../tools/neverd-gui/PACKAGING.md) لمدخلات التبعيات والتراخيص، و[سجل التحقق](gui-qualification.md) للأدلة المقاسة ومعايير الإصدار المتبقية.
 
 ## تعديلات البايتات التفاعلية
 

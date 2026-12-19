@@ -90,6 +90,8 @@ QJsonObject ChatPhases::toJson() const {
     data["firstTextMs"] = FirstTextMs;
   if (RetryWaitMs)
     data["retryWaitMs"] = RetryWaitMs;
+  if (PreviewJoinMs >= 0)
+    data["previewJoinMs"] = PreviewJoinMs;
   if (Prepared)
     data["prepared"] = true;
   if (!PrefixExperiment.isEmpty())
@@ -109,16 +111,23 @@ qint64 ContextUsage::prepare(const QJsonObject &request,
   if (PrefixInput && local < Baseline)
     PrefixInput = 0;
   if (Measured || PrefixInput) {
-    const auto known = Measured ? Input + Output : PrefixInput;
-    Tokens = std::max<qint64>(respectLocalEstimate ? local : 0,
-                              known + local - Baseline);
+    // A later request may re-enable tools. In that case reasoning is
+    // replayed again and the public-only projection no longer applies.
+    const bool restoreReasoning = OmittedReasoning && request.contains("tools");
+    const auto known =
+        Measured ? Input + Output - (restoreReasoning ? 0 : OmittedReasoning)
+                 : PrefixInput;
+    Tokens =
+        std::max<qint64>(respectLocalEstimate || restoreReasoning ? local : 0,
+                         known + local - Baseline);
   }
-  Estimated = !Measured || local != Baseline;
+  Estimated = !Measured || local != Baseline || OmittedReasoning;
   return local;
 }
 void ContextUsage::observe(ModelProtocol protocol, const QJsonObject &usage,
                            const QJsonObject &continuation,
-                           qint64 estimateInput) {
+                           qint64 estimateInput, bool publicDeepSeekChat) {
+  OmittedReasoning = 0;
   OverlapEnd = 0;
   PrefixInput = 0;
   CacheReported = false;
@@ -143,13 +152,24 @@ void ContextUsage::observe(ModelProtocol protocol, const QJsonObject &usage,
     input += cached + created;
     CacheReported = usage.contains("cache_read_input_tokens");
   } else {
-    const auto details =
-        usage[chat ? "prompt_tokens_details" : "input_tokens_details"]
-            .toObject();
-    // DeepSeek's top-level counter is an alias of the detailed count.
-    CacheReported = chat && !details.contains("cached_tokens")
-                        ? count(usage, "prompt_cache_hit_tokens", cached)
-                        : count(details, "cached_tokens", cached);
+    const auto field =
+        usage[chat ? "prompt_tokens_details" : "input_tokens_details"];
+    const auto details = field.toObject();
+    // DeepSeek can report the same hits twice. Only a missing detail may
+    // fall back to the alias; conflicting counts do not invalidate totals.
+    CacheReported = count(details, "cached_tokens", cached);
+    if (chat && usage.contains("prompt_cache_hit_tokens")) {
+      qint64 hit;
+      if (!count(usage, "prompt_cache_hit_tokens", hit) ||
+          (!field.isUndefined() && !field.isObject())) {
+        CacheReported = false;
+      } else if (details.contains("cached_tokens")) {
+        CacheReported = CacheReported && cached == hit;
+      } else {
+        CacheReported = true;
+        cached = hit;
+      }
+    }
     if (cached > input)
       CacheReported = false;
     if (chat && usage.contains("prompt_cache_miss_tokens")) {
@@ -169,10 +189,21 @@ void ContextUsage::observe(ModelProtocol protocol, const QJsonObject &usage,
   EstimatedInput = estimateInput;
   if (sample && CacheReported)
     AfterCache = {cached, input - cached};
-  Tokens = input + output;
+  // ProviderCodec omits reasoning_content only on this wire contract.
+  // Never change Input or Output: phases, goals and billing use the receipt.
+  if (publicDeepSeekChat && chat && !continuation.contains("tools")) {
+    const auto details = usage["completion_tokens_details"].toObject();
+    qint64 reasoning = 0, total = 0;
+    // A nonempty public reply must account for at least one visible token.
+    if (count(details, "reasoning_tokens", reasoning) && reasoning < output &&
+        (!usage.contains("total_tokens") ||
+         (count(usage, "total_tokens", total) && total == input + output)))
+      OmittedReasoning = reasoning;
+  }
+  Tokens = input + output - OmittedReasoning;
   Baseline = estimate(continuation);
   Measured = true;
-  Estimated = false;
+  Estimated = OmittedReasoning != 0;
 }
 void ContextUsage::beginCacheComparison() {
   BeforeCache = Measured && CacheReported ? CacheSample{Cached, Input - Cached}
@@ -191,7 +222,7 @@ void ContextUsage::reset(const QJsonObject &request, qint64 prefixInput,
                          qint64 prefixEstimate) {
   Measured = false;
   CacheReported = false;
-  Input = Output = Cached = OverlapEnd = 0;
+  Input = Output = Cached = OverlapEnd = OmittedReasoning = 0;
   PrefixInput = prefixInput;
   Baseline = prefixEstimate;
   EstimatedInput = 0;
@@ -219,6 +250,8 @@ QJsonObject ContextUsage::toJson(const ModelProfile &profile) const {
       {"trigger", profile.compactionThreshold()},
       {"remainingToCompaction",
        std::max<qint64>(0, profile.compactionThreshold() - Tokens)}};
+  if (Measured && OmittedReasoning)
+    result["omittedReasoning"] = OmittedReasoning;
   if (PrefixInput)
     result["prefixInput"] = PrefixInput;
   if (TextOnlyHistory)
@@ -260,6 +293,11 @@ bool ContextUsage::restore(const QJsonObject &value) {
     return false;
   candidate.Measured = value["measured"].toBool();
   candidate.Estimated = value["estimated"].toBool();
+  if (candidate.Measured &&
+      (!count(value, "omittedReasoning", candidate.OmittedReasoning, false) ||
+       (candidate.OmittedReasoning &&
+        candidate.OmittedReasoning >= candidate.Output)))
+    return false;
   candidate.TextOnlyHistory = value["textOnlyHistory"].toBool();
   candidate.BeforeTurnId = value["beforeTurnId"].toString();
   candidate.SummaryThroughId = value["summaryThroughId"].toString();

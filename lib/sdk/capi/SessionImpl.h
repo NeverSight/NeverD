@@ -627,8 +627,8 @@ struct Session {
   std::optional<FunctionEntryIndex> EntryIndex;
   /// The first function listed at \p Entry.
   std::optional<size_t> functionIndexAt(va_t Entry);
-  /// Whether Functions was in address order at Revision, as
-  /// synchronizeFunctions() asks after every run.
+  /// Address order for exact lookups without indexing the whole image.
+  bool functionsInAddressOrder();
   struct FunctionOrderCheck {
     uint64_t Revision;
     const FuncInfo *List;
@@ -1021,6 +1021,9 @@ struct Session {
             Recovered != RecoveredSizes.end())
           F.Size = Recovered->second;
     refreshFunctionNames();
+    // getFunctionSymbols returns entry order; both appends preserve it.
+    FunctionOrder = FunctionOrderCheck{FunctionListRevision, Functions.data(),
+                                       Functions.size(), true};
     ListInputs = FunctionListInputs{Img.Symbols.data(),
                                     Img.Symbols.size(),
                                     Img.Exports.data(),

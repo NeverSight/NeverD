@@ -74,6 +74,13 @@ std::optional<BTFIntegerCallback>
 btfRecordCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Record,
                   uint32_t Size, uint32_t Offset, unsigned RegisterCount);
 
+/// As above, but each displacement after the first dereferences the
+/// previous member. An embedded object is not a pointer hop.
+std::optional<BTFIntegerCallback>
+btfRecordCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Record,
+                  uint32_t Size, llvm::ArrayRef<uint32_t> Offsets,
+                  unsigned RegisterCount);
+
 /// The first argument must be a pointer to a record, all arguments must
 /// fit in registers, and there must be no hidden result or varargs.
 bool btfHasRecordReceiver(const BTFIntegerCallIndex &Index,

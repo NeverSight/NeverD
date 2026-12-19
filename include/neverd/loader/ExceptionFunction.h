@@ -34,11 +34,47 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace neverd {
+
+/// Keep the common unwind record small. Allocate language tables and
+/// independent decode history only for frames that carry them. A copied
+/// frame must still own independent, mutable records.
+template <typename T> class ExceptionPayload {
+public:
+  ExceptionPayload() = default;
+  ExceptionPayload(const T &Value) : Data(std::make_unique<T>(Value)) {}
+  ExceptionPayload(T &&Value) : Data(std::make_unique<T>(std::move(Value))) {}
+  ExceptionPayload(const ExceptionPayload &Other)
+      : Data(Other ? std::make_unique<T>(*Other) : nullptr) {}
+  ExceptionPayload &operator=(const ExceptionPayload &Other) {
+    if (this != &Other)
+      *this = ExceptionPayload(Other);
+    return *this;
+  }
+  ExceptionPayload(ExceptionPayload &&) noexcept = default;
+  ExceptionPayload &operator=(ExceptionPayload &&) noexcept = default;
+
+  explicit operator bool() const { return has_value(); }
+  bool has_value() const { return Data != nullptr; }
+  const T *operator->() const { return Data.get(); }
+  T *operator->() { return Data.get(); }
+  const T &operator*() const { return *Data; }
+  T &operator*() { return *Data; }
+  void reset() { Data.reset(); }
+  template <typename... Args> T &emplace(Args &&...Values) {
+    Data = std::make_unique<T>(std::forward<Args>(Values)...);
+    return *Data;
+  }
+
+private:
+  std::unique_ptr<T> Data;
+};
 
 struct ExceptionFunction {
   ExceptionAddressRange CodeRange;
@@ -69,42 +105,42 @@ struct ExceptionFunction {
   va_t HandlerDataVA = 0;
   ExceptionPersonality Personality = ExceptionPersonality::None;
   std::string PersonalityName;
-  std::optional<SEHExceptionInfo> SEH;
-  std::optional<CxxExceptionInfo> Cxx;
-  std::optional<GSCookieInfo> GSCookie;
+  ExceptionPayload<SEHExceptionInfo> SEH;
+  ExceptionPayload<CxxExceptionInfo> Cxx;
+  ExceptionPayload<GSCookieInfo> GSCookie;
 
   /// Itanium model: the DWARF frame description and its LSDA.
-  std::optional<DwarfFDE> Dwarf;
-  std::optional<ItaniumEHInfo> Itanium;
+  ExceptionPayload<DwarfFDE> Dwarf;
+  ExceptionPayload<ItaniumEHInfo> Itanium;
   /// ARM EHABI model: the index entry and the `.ARM.extab` entry it reached.
   /// Present beside \ref Itanium rather than instead of it, because a C++
   /// frame on this target keeps its language data inside the EHABI entry --
   /// the two describe one frame and neither is readable without the other.
-  std::optional<ARMEHABIInfo> ARMEHABI;
+  ExceptionPayload<ARMEHABIInfo> ARMEHABI;
   /// Darwin compact-unwind entry covering this range.
-  std::optional<CompactUnwindEntry> Compact;
+  ExceptionPayload<CompactUnwindEntry> Compact;
   /// x86-32 registration model: the chain the prologue installed.
-  std::optional<RegistrationChainInfo> Registration;
+  ExceptionPayload<RegistrationChainInfo> Registration;
   /// Delphi x86-32 model: the `TExcFrame` the prologue linked, present instead
   /// of \ref Registration because such a frame has no scope table to fill it.
-  std::optional<DelphiFrameInfo> Delphi;
+  ExceptionPayload<DelphiFrameInfo> Delphi;
   /// Delphi x86-64 model: the `TExcData` scope array in the handler data.
   /// Delphi dropped the registration chain on this target, so a frame carries
   /// one of these or a \ref Delphi record but never both.
-  std::optional<DelphiScopeTable> DelphiScopes;
+  ExceptionPayload<DelphiScopeTable> DelphiScopes;
   /// Go model: the runtime's frame metadata for this function.
-  std::optional<GoFunctionEH> Go;
+  ExceptionPayload<GoFunctionEH> Go;
   /// Rust reading of whichever table model this record already carries.  Rust
   /// shares the Itanium LSDA with C++ and the MSVC `FuncInfo` with Windows
   /// C++, so this does not replace either -- it says what the shared structure
   /// means for a Rust frame.
-  std::optional<RustFunctionEH> Rust;
+  ExceptionPayload<RustFunctionEH> Rust;
   /// Objective-C reading of whichever table model this record already carries.
   /// Like \ref Rust this annotates a shared structure rather than replacing
   /// it: Objective-C borrows the Itanium LSDA and, on `*-windows-msvc`, the
   /// MSVC `FuncInfo`, and what differs is how the type table is read and what
   /// a pad's runtime calls say it is for.
-  std::optional<ObjCFunctionEH> ObjC;
+  ExceptionPayload<ObjCFunctionEH> ObjC;
 
   /// Index of the primary record for a chained/fragment record, when known.
   std::optional<size_t> PrimaryFunctionIndex;
@@ -117,7 +153,7 @@ struct ExceptionFunction {
   /// positional aggregate initializers retain their field mapping.  Records
   /// produced by older decoders may leave this empty; their existing status
   /// and diagnostics then remain authoritative.
-  std::optional<ExceptionFunctionDecodeProvenance> DecodeProvenance;
+  ExceptionPayload<ExceptionFunctionDecodeProvenance> DecodeProvenance;
 
   /// Set once language personalities and handler tables have been resolved
   /// for this record, so a later `--func` request can decode another entry

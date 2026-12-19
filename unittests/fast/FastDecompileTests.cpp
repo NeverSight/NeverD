@@ -238,6 +238,53 @@ TEST(FastDecompile, WritesStraightCodeAsAnExpression) {
       << Function;
 }
 
+TEST(FastDecompile, KeepsIntegerWorkAroundOpaqueWin64MMX) {
+  constexpr va_t Text = 0x401000;
+  constexpr uint8_t Code[] = {
+      0x0f, 0xef, 0xc1, 0xc3,                // PXOR MM0, MM1 and RET.
+      0x0f, 0xef, 0x05, 0,    1,    0,    0, // PXOR MM0, [RIP + 256].
+      0xb8, 42,   0,    0,    0,    0xc3,    // An independent integer result.
+      0xd9, 0xe8, 0xd9, 0xe8, 0xc3,          // Two FLD1s use the x87 context.
+  };
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = 0x400000;
+  Image.Entry = Text;
+  fasttest::mapBytes(Image, ".text", Text,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const std::vector<std::pair<va_t, std::string>> Entries{
+      {Text, "nd_fixture_400"},
+      {Text + 4, "nd_fixture_401"},
+      {Text + 17, "nd_fixture_402"}};
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(
+      static_cast<bool>(fast::fastDecompileFunctions(Image, Entries, View)));
+  ASSERT_EQ(View.Functions.size(), 3u);
+  const auto &Reg = View.Functions[0];
+  ASSERT_TRUE(Reg.LeftOut.empty()) << Reg.LeftOut;
+  EXPECT_NE(Reg.Text.find("Partial listing."), std::string::npos);
+  EXPECT_NE(Reg.Text.find("__asm__(\".byte 0xF, 0xEF, 0xC1\")"),
+            std::string::npos)
+      << Reg.Text;
+  const auto &Mem = View.Functions[1];
+  ASSERT_TRUE(Mem.LeftOut.empty()) << Mem.LeftOut;
+  EXPECT_NE(Mem.Text.find("Skipped x87/MMX instruction"), std::string::npos)
+      << Mem.Text;
+  EXPECT_EQ(Mem.Text.find(".byte"), std::string::npos);
+  EXPECT_NE(Mem.Text.find("return 0x2a;"), std::string::npos) << Mem.Text;
+  const auto &Context = View.Functions[2];
+  ASSERT_TRUE(Context.LeftOut.empty()) << Context.LeftOut;
+  EXPECT_NE(Context.Text.find("__neverd_x87_step_context("), std::string::npos);
+  EXPECT_EQ(Context.Text.find("Partial listing."), std::string::npos);
+  std::string Walk;
+  llvm::raw_string_ostream OS(Walk);
+  ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
+  EXPECT_NE(Walk.find("MMX registers"), std::string::npos);
+}
+
 TEST(FastDecompile, DistinguishesImportJumpsFromFallThroughInsideAnEntryGap) {
   constexpr va_t Text = 0x401000;
   constexpr uint8_t Code[] = {
@@ -655,6 +702,24 @@ TEST(FastDecompile, SharedMemoryLiftsBindTheLocalPCAndKeepFixedAddresses) {
   };
   // A real NOP may be followed by different bytes at either occurrence.
   Compare(Arch::X64, false, {0x90, 0x90, 0xc3, 0xcc, 0xcc, 0xcc});
+  // CMOV keeps its condition and third SELECT operand. A memory
+  // source can change its displacement without changing either.
+  Compare(Arch::X64, false, {0x0f, 0x4c, 0xc1, 0x0f, 0x4c, 0xc1, 0xc3});
+  Compare(Arch::X64, false,
+          {0x48, 0x0f, 0x45, 0x44, 0x24, 8, 0x48, 0x0f, 0x45, 0x44, 0x24, 16,
+           0xc3});
+  Compare(Arch::X64, false, {0x0f, 0x4c, 0xc1, 0x0f, 0x4d, 0xc1, 0xc3}, false);
+  // The register stays fixed. Each MOV takes its own unsigned dword,
+  // including a high bit or a zero at the end of the code range.
+  Compare(Arch::X64, false, {0xb8, 1, 0, 0, 0, 0xb8, 2, 0, 0, 0x80, 0xc3});
+  Compare(Arch::X64, false,
+          {0x41, 0xb9, 0xff, 0xff, 0xff, 0xff, 0x41, 0xb9, 0, 0, 0, 0, 0xc3});
+  Compare(Arch::X64, true, {0xb8, 7, 0, 0, 0, 0xb8, 0, 0x10, 0x40, 0, 0xc3},
+          false);
+  Compare(Arch::X86, false, {0xb8, 1, 0, 0, 0, 0xb8, 2, 0, 0, 0, 0xc3}, false);
+  Compare(Arch::X64, false, {0x48, 0xb8, 1, 0, 0, 0, 0, 0, 0, 0,   0x48,
+                             0xb8, 2,    0, 0, 0, 0, 0, 0, 0, 0xc3},
+          false);
   // These stores have identical first eight bytes. The tail contains
   // part or all of the literal and must match as well.
   Compare(Arch::X64, false,
@@ -1287,6 +1352,37 @@ TEST(FastDecompile, AWin64CallOfADeclaredRoutineListsItsStackWords) {
             std::string::npos)
       << Out;
   EXPECT_EQ(Opens.find("local_"), std::string::npos) << Out;
+}
+
+// Repeated calls can use the same argument slots. A read crossing into
+// just one byte of a slot keeps every matching store, but an adjacent
+// read does not. Include reads starting below and above the slots.
+TEST(FastDecompile, ChecksReadBoundariesAcrossRepeatedStackArguments) {
+  const auto Listing = [](uint8_t Offset) {
+    std::vector<uint8_t> Code{0x48, 0x83, 0xec, 0x68};
+    for (unsigned I = 0; I < 4; ++I) {
+      Code.insert(Code.end(), {0x48, 0xc7, 0x44, 0x24, 0x30, 0, 0, 0,    0,
+                               0xc7, 0x44, 0x24, 0x28, 0x80, 0, 0, 0,    0xc7,
+                               0x44, 0x24, 0x20, 3,    0,    0, 0, 0xff, 0x15});
+      const uint32_t Delta = 0x2000 - Code.size() - 4;
+      for (unsigned Byte = 0; Byte < 4; ++Byte)
+        Code.push_back(static_cast<uint8_t>(Delta >> (8 * Byte)));
+    }
+    Code.insert(Code.end(),
+                {0x8b, 0x44, 0x24, Offset, 0x48, 0x83, 0xc4, 0x68, 0xc3});
+    const auto Image = win64Caller(Code, 3, "KERNEL32.dll", "CreateFileW");
+    return fasttest::decompile(Image, {{0x401000, "nd_fixture_367"}});
+  };
+  for (uint8_t Offset : {0x1c, 0x1d, 0x23, 0x24, 0x37, 0x38, 0x60}) {
+    SCOPED_TRACE(unsigned(Offset));
+    const auto Text = Listing(Offset);
+    EXPECT_NE(Text.find("1 functions, 0 left out"), std::string::npos) << Text;
+    const llvm::StringRef View(Text);
+    EXPECT_EQ(View.count(" = 3;"), Offset == 0x1d || Offset == 0x23 ? 4u : 0u)
+        << Text;
+    EXPECT_EQ(View.count(" = 0;"), Offset == 0x37 ? 4u : 0u) << Text;
+    EXPECT_EQ(View.count(" = 0x80;"), 0u) << Text;
+  }
 }
 
 // A Win64 caller stores two separate dwords into the fifth argument's
@@ -3397,6 +3493,7 @@ TEST(FastDecompile, PropagatesWritesAndReadsAroundASelfLoop) {
   fast::FunctionGraph Graph;
   Graph.build(Function, {});
   ASSERT_EQ(Graph.Blocks.size(), 2u);
+  EXPECT_FALSE(Graph.Topological);
 
   fast::RegisterModel Registers;
   Registers.CellCount = 3;
@@ -3446,6 +3543,7 @@ TEST(FastDecompile, ResolvesJumpTargetsWhenNumberingBlocks) {
   fast::FunctionGraph Graph;
   Graph.build(Function, {});
   ASSERT_EQ(Graph.Blocks.size(), 4u);
+  EXPECT_FALSE(Graph.Topological);
   EXPECT_EQ(Graph.Entry, 1u);
   EXPECT_EQ(Graph.Blocks[0].Taken, 2u);
   EXPECT_EQ(Graph.Blocks[0].Next, 1u);
@@ -3453,6 +3551,17 @@ TEST(FastDecompile, ResolvesJumpTargetsWhenNumberingBlocks) {
   EXPECT_EQ(Graph.Blocks[2].Taken, fast::NoBlock);
   EXPECT_EQ(Graph.Blocks[2].Next, 3u);
   EXPECT_EQ(Graph.Blocks[3].Taken, fast::NoBlock);
+
+  // The only back edge now comes from a non-root block to itself.
+  Function.Entry = Code.front().Address;
+  Code[3].Target = 0x1010;
+  Code[4].Target = 0x1010;
+  Graph.build(Function, {});
+  EXPECT_FALSE(Graph.Topological);
+  Code[4].Target = 0x1014;
+  Graph.build(Function, {});
+  EXPECT_TRUE(Graph.Topological);
+  EXPECT_EQ(Graph.Blocks[2].Dominator, Graph.Entry);
 
   // Reuse the same storage for a function without any direct jumps.
   Code.resize(2);
@@ -3462,6 +3571,7 @@ TEST(FastDecompile, ResolvesJumpTargetsWhenNumberingBlocks) {
   Graph.build(Function, {});
   ASSERT_EQ(Graph.Blocks.size(), 1u);
   EXPECT_EQ(Graph.Entry, 0u);
+  EXPECT_TRUE(Graph.Topological);
   EXPECT_EQ(Graph.Blocks.front().Taken, fast::NoBlock);
   EXPECT_TRUE(Graph.Preds.empty());
 }
@@ -5592,12 +5702,13 @@ TEST(FastDecompile, PE64PreservesAContextTransferWithoutInventingACall) {
 }
 
 TEST(FastDecompile, SharedScalarOccurrencesKeepTheirOwnAddressesAndLiveness) {
-  // The last comparison feeds setb. The two previous shared lifts
-  // overwrite each other's flags, so the second backward visit can reuse
-  // the first dead result. Check both against an unshared walk.
-  constexpr uint8_t Code[] = {0x83, 0xf9, 7,    0x83, 0xf9, 7,    0x83,
-                              0xf9, 7,    0x83, 0xf9, 7,    0x0f, 0x92,
-                              0xc0, 0x0f, 0xb6, 0xc0, 0xc3};
+  // CMP feeds SETB (carry) and SETL (sign and overflow) through the
+  // same MOV. Earlier comparisons have no live flags. Compare all
+  // three contexts with a walk that has no shared operations.
+  constexpr uint8_t Code[] = {0x83, 0xf9, 7,    0x83, 0xf9, 7,    0x83, 0xf9,
+                              7,    0x83, 0xf9, 7,    0x89, 0xca, 0x0f, 0x92,
+                              0xc0, 0x83, 0xf9, 7,    0x89, 0xca, 0x0f, 0x9c,
+                              0xc2, 0x08, 0xd0, 0x0f, 0xb6, 0xc0, 0xc3};
   const auto Image = win64Caller(Code, 1, "sample.dll", "no_import_used");
   const ExecutableCodeOwnerIndex Owners(Image);
   const libc::NoReturnTargetIndex NoReturn(Image);
@@ -5617,13 +5728,16 @@ TEST(FastDecompile, SharedScalarOccurrencesKeepTheirOwnAddressesAndLiveness) {
   Plain.explore(Image.Entry, B);
   ASSERT_TRUE(A.Refusal.empty()) << A.Refusal;
   ASSERT_TRUE(B.Refusal.empty()) << B.Refusal;
-  ASSERT_EQ(A.Instructions.size(), 7u);
+  ASSERT_EQ(A.Instructions.size(), 12u);
   ASSERT_EQ(A.Instructions.size(), B.Instructions.size());
   EXPECT_EQ(A.Ops.size(), B.Ops.size());
   const auto &First = A.Instructions[1], &Last = A.Instructions[3];
   ASSERT_NE(First.Template, 0u);
   EXPECT_EQ(Last.Template, First.Template);
   ASSERT_EQ(A.Instructions[2].Template, First.Template);
+  ASSERT_EQ(A.Instructions[6].Template, First.Template);
+  ASSERT_NE(A.Instructions[4].Template, 0u);
+  EXPECT_EQ(A.Instructions[4].Template, A.Instructions[7].Template);
   ASSERT_EQ(First.Count, A.Ops[First].size());
   const auto Registers = fast::registerModel(Image);
   fast::FunctionGraph Graph;
@@ -5636,10 +5750,15 @@ TEST(FastDecompile, SharedScalarOccurrencesKeepTheirOwnAddressesAndLiveness) {
   const uint64_t ExpectedSeen = Evaluator.seenOperations();
   const uint64_t ExpectedWrites = Evaluator.ownWrites();
   Graph.build(A, {});
+  const auto ExpectedValues = Values.size();
+  fast::TemplateLiveness Marks(Registers, A.Ops.templates());
   for (unsigned Round = 0; Round < 2; ++Round) {
-    ASSERT_TRUE(Evaluator.evaluate(A, Graph, nullptr, Body, Why)) << Why;
-    EXPECT_EQ(Evaluator.seenOperations(), ExpectedSeen);
-    EXPECT_EQ(Evaluator.ownWrites(), ExpectedWrites);
+    fast::BlockEvaluator Worker(Registers, Values);
+    Worker.shareLiveness(Marks);
+    ASSERT_TRUE(Worker.evaluate(A, Graph, nullptr, Body, Why)) << Why;
+    EXPECT_EQ(Worker.seenOperations(), ExpectedSeen);
+    EXPECT_EQ(Worker.ownWrites(), ExpectedWrites);
+    EXPECT_EQ(Values.size(), ExpectedValues);
   }
   EXPECT_EQ(A.Ops[First].data(), A.Ops[Last].data());
   EXPECT_NE(A.Ops.offset(First), A.Ops.offset(Last));

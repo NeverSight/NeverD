@@ -292,10 +292,16 @@ public:
     UnwindRecords = std::move(Records);
   }
 
-  ExploredFunction take(FunctionExplorer &Explorer) {
+  ExploredFunction take(FunctionExplorer &Explorer, BlockEvaluator &Evaluator,
+                        const RegisterModel &Registers, size_t Count) {
     std::lock_guard<std::mutex> Hold(Lock);
     Explorer.setUnwindRecords(UnwindRecords);
     Explorer.shareTemplates(Templates);
+    if (Templates && Count >= fast::limits::kMinSharedLivenessFunctions) {
+      if (!Liveness)
+        Liveness.emplace(Registers, Templates);
+      Evaluator.shareLiveness(*Liveness);
+    }
     if (Returns)
       Explorer.shareReturns(*Returns);
     if (Free.empty())
@@ -319,6 +325,7 @@ public:
 private:
   std::mutex Lock;
   X64Templates::Table Templates;
+  std::optional<TemplateLiveness> Liveness;
   std::vector<ExploredFunction> Free;
   std::vector<const ExceptionFunction *> UnwindRecords;
 };
@@ -345,7 +352,7 @@ public:
     Explorer.setAlsoNeverReturn(&NeverReturns);
     Explorer.setReadBudget(InstructionBudget, Names.ImportReads);
     if (Storage)
-      Function = Storage->take(Explorer);
+      Function = Storage->take(Explorer, Evaluator, Registers, Entries.size());
     Explorer.setImportStubs(Names.ImportStubs);
     Explorer.setStubSlots(&Names.StubSlots, &Names.NeverReturningStubs);
     Explorer.setWalk(Registers.ModeByAddress, Registers.GuardsInstructions,
@@ -516,7 +523,7 @@ private:
   bool readIndependentArm(va_t Entry, const CallFacts &Facts,
                           const Refused *Known,
                           const std::string *FloatingFailure = nullptr);
-  bool keepEntryCall();
+  bool keepEntryCall(const CallFacts &Facts);
   bool readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
                               const Refused *Known,
                               const std::string *FloatingFailure,
@@ -584,8 +591,8 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
   const bool Floating = FailedFloating;
   if (readIndependentArm(Entry, Facts, Known))
     return true;
-  if (!Floating || Image.Arch != Arch::X86 ||
-      Image.Format != BinaryFormat::COFF)
+  if (!Floating || Image.Format != BinaryFormat::COFF ||
+      (Image.Arch != Arch::X86 && Image.Arch != Arch::X64))
     return false;
   // No independent exit survived. Retry just this listing with the
   // floating bank opaque, keeping the original reason on either outcome.
@@ -636,40 +643,72 @@ bool Worker::readIndependentArm(va_t Entry, const CallFacts &Facts,
   return true;
 }
 
+static bool canQuoteCall(const ExploredFunction &Function,
+                         const ExploredInstruction &Call) {
+  return Call.Calls && !Call.CallNeverReturns && !Call.FallsIntoEntry &&
+         Call.Leaves == Transfer::None && Function.ExceptionEntries.empty() &&
+         !Function.OverlappingStreams;
+}
+
+// Only indirect calls can be reproduced byte for byte at a different PC.
+static std::optional<std::vector<uint8_t>>
+indirectCallBytes(const BinaryImage &Image, const ExploredFunction &Function,
+                  const ExploredInstruction &Call) {
+  if (Call.Size < 2 || !canQuoteCall(Function, Call))
+    return std::nullopt;
+  const auto Ops = Function.Ops[Call];
+  if (Ops.empty() || Ops.back().Opcode != NdOp::INDIR_CALL)
+    return std::nullopt;
+  auto Bytes = readImmutableCodeBytes(Image, Call.Address, Call.Size);
+  if (!Bytes || (*Bytes)[0] != 0xff || ((*Bytes)[1] & 0x38) != 0x10)
+    return std::nullopt;
+  return Bytes;
+}
+
 // A contradictory cleanup can belong to the first instruction itself.
-// Keep a fully decoded indirect call as machine bytes, never its guessed
-// arguments, a successor or any of the rejected stack equations.
-bool Worker::keepEntryCall() {
+// Keep only the call, never its guessed arguments or a successor.
+bool Worker::keepEntryCall(const CallFacts &Facts) {
   const va_t Entry = Function.Entry;
   const uint32_t I = Function.indexOf(Entry);
-  if (I == UINT32_MAX || !Function.ExceptionEntries.empty() ||
-      Function.OverlappingStreams)
+  if (I == UINT32_MAX)
     return false;
-  const auto &First = Function.Instructions[I];
-  if (!First.Calls || First.Size < 2 || First.CallNeverReturns ||
-      First.FallsIntoEntry || First.Leaves != Transfer::None)
-    return false;
-  const auto Ops = Function.Ops[First];
-  if (Ops.empty() || Ops.back().Opcode != NdOp::INDIR_CALL)
-    return false;
-  // Only an unprefixed near FF /2 has the operand form accepted here.
-  // An instruction-relative call cannot be quoted at a different PC.
-  const auto Bytes = readImmutableCodeBytes(Image, Entry, First.Size);
-  if (!Bytes || (*Bytes)[0] != 0xff || ((*Bytes)[1] & 0x38) != 0x10)
-    return false;
+  const auto &Call = Function.Instructions[I];
+  const uint16_t Size = Call.Size;
+  std::string Note;
+  if (auto Bytes = indirectCallBytes(Image, Function, Call)) {
+    Note = x86AssemblyBytes(*Bytes) + " // Indirect call.";
+  } else {
+    // A displaced callee rules out replaying the continuation. Preserve
+    // the decoded destination only if it agrees with the original rel32.
+    if (Size != 5 || !canQuoteCall(Function, Call) || Call.Target == Entry ||
+        !Facts.UnbalancedStack.contains(Call.Target))
+      return false;
+    const auto Ops = Function.Ops[Call];
+    if (Ops.empty() || Ops.back().Opcode != NdOp::CALL ||
+        Ops.back().NumInputs != 1 ||
+        Function.Ops.expand(Call, Ops.back()).Inputs[0] !=
+            NdVar::cst(Call.Target, 4))
+      return false;
+    auto Code = readImmutableCodeBytes(Image, Entry, Size);
+    if (!Code || Code->front() != 0xe8)
+      return false;
+    const uint32_t Delta = llvm::support::endian::read32le(Code->data() + 1);
+    if (static_cast<uint32_t>(Entry + Size + Delta) != Call.Target)
+      return false;
+    Note = "__asm__(\"call 0x" + llvm::utohexstr(Call.Target) +
+           "\"); // Direct call.";
+  }
 
   auto Why = std::move(Function.Refusal);
   Function.clear();
   Function.Entry = Entry;
   auto &Stop = Function.Instructions.emplace_back();
   Stop.Address = Entry;
-  Stop.Size = static_cast<uint16_t>(Bytes->size());
+  Stop.Size = Size;
   Stop.Gap = true;
   Stop.Leaves = Transfer::Stop;
   Function.Ops.append(Stop, {});
-  Function.RuntimeNotes[Entry] = x86AssemblyBytes(*Bytes) +
-                                 " // Indirect call. Incomplete path, " + Why +
-                                 ".";
+  Function.RuntimeNotes[Entry] = Note + " Incomplete path, " + Why + ".";
   Function.Gaps[Entry].Reason = std::move(Why);
   return true;
 }
@@ -695,6 +734,8 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
   const auto HasIndependentWork = [&] {
     if (IntegerStack && Body.hasIndependentEffect(Values, KeepStackWork))
       return true;
+    if (KeepStackWork && CutReturn && Body.FirstExposedSlot < 0)
+      return true;
     const auto FrameWord = [&](const Statement &S, int64_t Offset) {
       if (S.Kind != StatementKind::Store || S.Space ||
           S.Size != Registers.AddressBytes || !Values.isStack(S.A) ||
@@ -705,21 +746,40 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
              (Word.Kind == ValueKind::Entry && Word.B == S.Block &&
               Word.Size == S.Size && Word.A != Registers.StackPointer);
     };
-    // A lone word or a pair of register saves can be just frame setup.
-    // Keep a literal beside another literal or a full incoming word.
-    // Neither store proves that the callee consumes it.
+    // A lone word or a run of register saves can be just frame setup.
+    // A literal or an incoming argument among contiguous full words
+    // gives a value to show. No store proves the callee consumes it.
     if (IntegerStack && !CutReturn) {
       const int64_t Slot = -int64_t(Registers.AddressBytes);
-      for (size_t I = 2; I < Body.Statements.size(); ++I) {
-        const auto &Stop = Body.Statements[I];
-        const auto &First = Body.Statements[I - 2];
-        const auto &Second = Body.Statements[I - 1];
-        if (Stop.Kind == StatementKind::Gap &&
-            llvm::is_contained(StackCutPoints, Stop.Address) &&
-            First.Block == Stop.Block && Second.Block == Stop.Block &&
-            FrameWord(First, Slot) && FrameWord(Second, 2 * Slot) &&
-            (Values.isConstant(First.B) || Values.isConstant(Second.B)))
+      uint32_t Block = NoBlock;
+      int64_t Next = Slot;
+      bool Literal = false, Argument = false;
+      for (const auto &S : Body.Statements) {
+        if (S.Block == Block && (Literal || Argument) && Next < 2 * Slot &&
+            S.Kind == StatementKind::Gap &&
+            llvm::is_contained(StackCutPoints, S.Address)) {
+          // Keep these writes visible even though the replay stops
+          // before the call. They establish no calling convention.
+          if (Argument)
+            Body.FirstExposedSlot =
+                std::min(Body.FirstExposedSlot, Next - Slot);
           return true;
+        }
+        if (Block != S.Block || !FrameWord(S, Next)) {
+          if (!FrameWord(S, Slot)) {
+            Block = NoBlock;
+            continue;
+          }
+          Block = S.Block;
+          Next = Slot;
+          Literal = Argument = false;
+        }
+        const ValueNode &Word = Values.node(S.B);
+        Literal |= Values.isConstant(S.B);
+        Argument |= Graph.Order.size() == 1 && Word.Kind == ValueKind::Entry &&
+                    !Registers.CallPreserved[Word.A] &&
+                    llvm::is_contained(Registers.IntegerArguments, Word.A);
+        Next += Slot;
       }
     }
     return llvm::any_of(Body.Statements, [&](const Statement &S) {
@@ -765,6 +825,26 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
     KeepStackWork &= Evaluator.hasUnbalancedCallee() ||
                      FailedReturn == ReturnStackFailure::Displaced;
     CutReturn |= FailedReturn != ReturnStackFailure::None;
+    const bool CutCall = Function.Instructions[Index].Calls;
+    // A register-based pointer read is an independent effect even
+    // after a straight prefix of saves. A register call has no load,
+    // and a fixed slot can be an import with its own call evidence.
+    std::optional<std::vector<uint8_t>> MemoryCall;
+    if (IntegerStack && !CutReturn && StackCutPoints.empty() &&
+        !FloatingFailure && !CutShared && Index >= Start.First &&
+        Index - Start.First < Start.Count) {
+      MemoryCall =
+          indirectCallBytes(Image, Function, Function.Instructions[Index]);
+      if (MemoryCall) {
+        const uint8_t ModRM = (*MemoryCall)[1];
+        const unsigned Mode = ModRM >> 6;
+        const unsigned Base = (ModRM & 7) == 4 && MemoryCall->size() > 2
+                                  ? (*MemoryCall)[2] & 7
+                                  : ModRM & 7;
+        if (Mode == 3 || (!Mode && Base == 5))
+          MemoryCall.reset();
+      }
+    }
     StackCutPoints.push_back(Before);
     Reasons.push_back(std::move(Function.Refusal));
     // An interior cut on an x87 failure would preempt the opaque retry
@@ -773,8 +853,45 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
                         /*AllowInteriorStackStops=*/IntegerStack);
     if (!readBody(Entry, Facts, Purpose::Listing, Known, FloatingFailure))
       continue;
-    if (!Function.Gaps.contains(Before) || !HasIndependentWork())
+    const auto Boundary = Function.Gaps.find(Before);
+    if (Boundary == Function.Gaps.end())
       break;
+    // The prefix and the memory read have independent evidence. Keep
+    // the call even when the replay also exposed incoming stack words.
+    const bool Independent = HasIndependentWork();
+    auto &Insns = Function.Instructions;
+    const bool SingleStop =
+        Graph.Order.size() == 1 && !Function.OverlappingStreams &&
+        Function.MissingInstructions == 1 && StackCutPoints.size() == 1 &&
+        Boundary->second.StackBoundary && !Insns.empty() &&
+        Insns.back().Address == Before && !Insns.back().Size &&
+        Insns.back().Gap;
+    if (MemoryCall && SingleStop) {
+      Insns.back().Size = static_cast<uint16_t>(MemoryCall->size());
+      --Function.MissingInstructions;
+      Function.RuntimeNotes[Before] = x86AssemblyBytes(*MemoryCall) +
+                                      " // Indirect call. Incomplete path, " +
+                                      Reasons.front() + ".";
+    } else if (!Independent) {
+      if (!IntegerStack || !SingleStop)
+        break;
+      if (CutCall && !CutReturn)
+        Body.recordIncomingCopy(Function, Values, Registers, KeepStackWork);
+      // Check the actual stack position in the replay, independently
+      // of the instruction at which the original evaluation failed.
+      int64_t Advance = 0;
+      for (const auto &Out : Body.outs(Body.Blocks[Graph.Entry]))
+        if (Out.Cell == Registers.StackPointer && Values.isStack(Out.V))
+          Advance = Values.stackOffset(Out.V);
+      if (Body.BeforeCall.Block == NoBlock &&
+          (!KeepStackWork || Advance <= 0 ||
+           (!CutReturn && Body.Outs.size() != 1)))
+        break;
+      if (Advance > 0)
+        Reasons.front() = "stack pointer advanced by " +
+                          std::to_string(Advance) + " bytes, " +
+                          Reasons.front();
+    }
     for (size_t I = 0; I < StackCutPoints.size(); ++I) {
       const auto Gap = Function.Gaps.find(StackCutPoints[I]);
       if (Gap != Function.Gaps.end() && Gap->second.StackBoundary)
@@ -813,7 +930,7 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
   Evaluator.setAssumptions(nullptr);
   Explorer.setEndingCalls(EndingCalls);
   if (Use == Purpose::EntryCall) {
-    if (!keepEntryCall())
+    if (!keepEntryCall(Facts))
       return false;
     Use = Purpose::Listing;
   } else {
@@ -826,6 +943,7 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
   // Read the function, say what its computed jumps are, read the code its
   // jump tables name, and again until nothing is new.
   CaseTargets.clear();
+  va_t OpenDispatch = InvalidVA;
   for (unsigned Round = 0; Function.Refusal.empty(); ++Round) {
     Graph.build(Function, CaseTargets);
     // A register stack's registers named in the order control reaches
@@ -956,6 +1074,16 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
       if (Use == Purpose::Listing && Image.Arch == Arch::X86 &&
           Image.Format == BinaryFormat::COFF && S.A != NoValue &&
           !Jump.Targets.empty()) {
+        // Adding these edges invalidated the proof for this dispatch.
+        // Keep the machine operand and discard the unverified cases.
+        if (S.Address == OpenDispatch) {
+          Jump.Kind = JumpKind::Runtime;
+          Jump.OpenTarget = true;
+          Jump.Index = NoValue;
+          Jump.Targets.clear();
+          Jump.Why = "jump table no longer verified after following its cases";
+          continue;
+        }
         const size_t Before = Jump.Targets.size();
         llvm::erase_if(Jump.Targets, [&](const JumpCase &C) {
           return Explorer.startsAnotherFunction(C.Target);
@@ -1028,8 +1156,26 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
       Function.Refusal = "its jump tables kept naming new code";
       break;
     }
-    CaseTargets.swap(NewCases);
-    Explorer.extend(Function, NewTargets);
+    // The only table in the graph can add a path that bypasses its
+    // guard or changes its base. Removing the edges alone can bring
+    // the table back, or leave instruction marks from discarded cases.
+    // Replay once from the entry with this dispatch open. Do not carry
+    // over speculative registers, inferred stops or other tables.
+    if (Use == Purpose::Listing && Image.Arch == Arch::X86 &&
+        Image.Format == BinaryFormat::COFF && OpenDispatch == InvalidVA &&
+        CaseTargets.size() == 1 && NewCases.empty() && Jumps.size() == 1 &&
+        Jumps.front().Kind == JumpKind::Runtime && Jumps.front().OpenTarget &&
+        Given.empty() && EndingCalls.empty() &&
+        Body.Statements[Jumps.front().Statement].Address ==
+            CaseTargets.front().first &&
+        Body.Statements[Jumps.front().Statement].A != NoValue) {
+      OpenDispatch = CaseTargets.front().first;
+      CaseTargets.clear();
+      Explorer.explore(Entry, Function);
+    } else {
+      CaseTargets.swap(NewCases);
+      Explorer.extend(Function, NewTargets);
+    }
     WalkFailed = !Function.Refusal.empty();
     if (Function.Refusal.empty() && Function.UsesUnfollowed &&
         !Registers.RebaseStack)
@@ -2589,13 +2735,32 @@ using DefinitionIndex = llvm::DenseMap<llvm::StringRef, va_t>;
 /// names the listing did not claim.
 static DefinitionIndex indexDefinitions(llvm::ArrayRef<va_t> Entries,
                                         const ListedNames &Names,
-                                        llvm::ArrayRef<Export> Exports) {
+                                        llvm::ArrayRef<Export> Exports,
+                                        const ImageNames *Queries = nullptr) {
+  // A whole listing only asks about import spellings. Keep references
+  // into the import map local to this scan. Later walks may add stubs
+  // to it, but each such stub reuses its slot's spelling.
+  llvm::DenseSet<llvm::StringRef> Wanted;
+  if (Queries) {
+    Wanted.reserve(Queries->Imports.size());
+    for (const auto &Import : Queries->Imports)
+      Wanted.insert(Import.second);
+  }
+  const auto Need = [&](llvm::StringRef Name) {
+    return !Queries || Wanted.contains(Name);
+  };
   DefinitionIndex Definitions;
-  Definitions.reserve(Entries.size());
-  for (va_t Entry : Entries)
-    Definitions.try_emplace(*Names.lookup(Entry), Entry);
+  Definitions.reserve(Queries ? std::min<size_t>(Entries.size(), Wanted.size())
+                              : Entries.size());
+  const bool All = Entries.size() == Names.Spellings.size();
+  for (size_t I = 0; I < Entries.size(); ++I) {
+    const llvm::StringRef Name =
+        All ? *Names.Spellings[I] : *Names.lookup(Entries[I]);
+    if (Need(Name))
+      Definitions.try_emplace(Name, Entries[I]);
+  }
   for (const Export &Exported : Exports)
-    if (!Exported.Name.empty() &&
+    if (!Exported.Name.empty() && Need(Exported.Name) &&
         std::binary_search(Entries.begin(), Entries.end(), Exported.Addr))
       Definitions.try_emplace(Exported.Name, Exported.Addr);
   return Definitions;
@@ -2629,9 +2794,11 @@ static void buildFastIndexes(size_t Count,
 enum class NameLifetime { Borrow, Copy };
 
 struct NativeFunctionIndex {
-  NativeFunctionIndex(const BinaryImage &Image,
-                      llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
-                      NameLifetime Lifetime);
+  NativeFunctionIndex(
+      const BinaryImage &Image,
+      llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+      NameLifetime Lifetime,
+      llvm::function_ref<void(llvm::ArrayRef<va_t>)> Ready = nullptr);
 
   void indexListedNames(llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
                         NameLifetime Lifetime);
@@ -2664,7 +2831,7 @@ private:
 NativeFunctionIndex::NativeFunctionIndex(
     const BinaryImage &Image,
     llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
-    NameLifetime Lifetime)
+    NameLifetime Lifetime, llvm::function_ref<void(llvm::ArrayRef<va_t>)> Ready)
     : Exports(Image.Exports) {
   const auto Code = [&] { Owners.emplace(Image); };
   const auto Targets = [&] { NoReturn.emplace(Image); };
@@ -2675,7 +2842,11 @@ NativeFunctionIndex::NativeFunctionIndex(
       RelocatedAt = relocatedAddresses(Image);
     RelativeAt = relativeAddresses(Image);
   };
-  const auto Inventory = [&] { indexListedNames(Functions, Lifetime); };
+  const auto Inventory = [&] {
+    indexListedNames(Functions, Lifetime);
+    if (Ready)
+      Ready(Listed);
+  };
   buildFastIndexes(Functions.size(), {Targets, Code, Inventory, Relocations});
 }
 
@@ -2908,9 +3079,23 @@ llvm::Error run(const BinaryImage &Image,
     return llvm::Error::success();
   }
 
+  WalkStorage Walks;
+  std::vector<Summary> Summaries;
+  // The ordered entries suffice for the unwind scan and summary storage.
+  // Start both as soon as names are ready, alongside the other indexes.
+  // A bounded view learns the actual work set only after following calls.
+  const auto PrepareWalks = [&](llvm::ArrayRef<va_t> Entries) {
+    if (!Only) {
+      Walks.indexUnwind(Image.ExceptionMetadata, Entries);
+      Summaries.resize(Entries.size());
+    }
+  };
   std::optional<NativeFunctionIndex> LocalIndex;
   if (!Prepared)
-    Prepared = &LocalIndex.emplace(Image, Functions, NameLifetime::Borrow);
+    Prepared = &LocalIndex.emplace(Image, Functions, NameLifetime::Borrow,
+                                   PrepareWalks);
+  else
+    PrepareWalks(Prepared->Listed);
   const auto &Listed = Prepared->Listed;
   const auto &Owners = *Prepared->Owners;
   const auto &NoReturn = *Prepared->NoReturn;
@@ -2933,9 +3118,7 @@ llvm::Error run(const BinaryImage &Image,
     return *(Only ? Prepared->Names.lookup(Entries[I])
                   : Prepared->Names.Spellings[I]);
   };
-  WalkStorage Walks;
-  if (!Only)
-    Walks.indexUnwind(Image.ExceptionMetadata, Listed);
+
   // The whole-image index is final here. A bounded view still discovers
   // its callees and records each query through its local explorer.
   if (!Only && Image.decodesImportThunks())
@@ -3185,7 +3368,7 @@ llvm::Error run(const BinaryImage &Image,
       ByName = CalledFunctions
                    ? &Prepared->definitions()
                    : &LocalDefinitions.emplace(indexDefinitions(
-                         NamedEntries, Names.Functions, Image.Exports));
+                         NamedEntries, Names.Functions, Image.Exports, &Names));
     const auto Own = ByName->find(Name);
     return Own == ByName->end() ? std::nullopt
                                 : std::optional<va_t>(Own->second);
@@ -3356,7 +3539,8 @@ llvm::Error run(const BinaryImage &Image,
   // The first pass: what each function takes and whether it returns. A
   // function found never to return ends the paths of its callers, which
   // are read again, until no more are found.
-  std::vector<Summary> Summaries(Count);
+  if (Only)
+    Summaries.resize(Count);
   std::vector<PairSummary> High(Registers.returnsPairs() ? Count : 0);
   // What each function's last reading here assumed for a computed jump and
   // found not to hold: the second pass does not try it again, so it reads
@@ -3724,45 +3908,10 @@ llvm::Error run(const BinaryImage &Image,
   const auto HasArguments = [&](size_t I) {
     return Summaries[I].Read || Declared[I];
   };
-  // Count edges while the workers already have each summary in hand.
-  // Filtering during resolution may leave a shorter list.
-  std::atomic<size_t> WithArguments{0}, ForwardCount{0}, LaterCount{0};
-  eachCallerRange(Count, [&](size_t Begin, size_t End) {
-    size_t Local = 0, Forwards = 0, Later = 0;
-    for (size_t I = Begin; I < End; ++I) {
-      SavesAll[I] = Summaries[I].Variadic;
-      Shape[I] = Summaries[I].Arguments;
-      if (SavesAll[I])
-        Shape[I] = ArgumentShape{Summaries[I].Named, 0,
-                                 Summaries[I].Arguments.ResultAddress, 0,
-                                 Summaries[I].Arguments.Stack};
-      if (const std::optional<ArgumentShape> Prototype =
-              declaredArguments(Image, Registers, SpellingAtIndex(I))) {
-        Shape[I] = *Prototype;
-        SavesAll[I] = 0;
-        Declared[I] = 1;
-      }
-      Local += HasArguments(I);
-      if (!Declared[I]) {
-        Forwards += Summaries[I].Forwards.size();
-        if (!SavesAll[I])
-          Later += Summaries[I].LaterPasses.size();
-      }
-    }
-    ForwardCount.fetch_add(Forwards, std::memory_order_relaxed);
-    LaterCount.fetch_add(Later, std::memory_order_relaxed);
-    WithArguments.fetch_add(Local, std::memory_order_relaxed);
-  });
   // The integer positions counted only because ones after them are taken,
   // whose cells the function neither reads nor passes on itself: a floating
   // argument at such a position takes it.
   std::vector<uint8_t> Implied(Count);
-  if (Registers.SharesArgumentPositions)
-    for (size_t I = 0; I < Count; ++I)
-      if (!SavesAll[I] && !Declared[I])
-        Implied[I] = static_cast<uint8_t>(
-            ((1u << std::min(Shape[I].Integers, 8u)) - 1) &
-            ~unsigned(Shape[I].Skipped) & ~unsigned(Summaries[I].IntegerReads));
   // Where each argument position has one register, a function that takes
   // words on the stack takes every position before them: the floating cell
   // at one where it takes that, and otherwise the integer cell, which it is
@@ -3781,8 +3930,41 @@ llvm::Error run(const BinaryImage &Image,
     }
     Of.Integers = std::max(Of.Integers, Positions);
   };
-  for (size_t I = 0; I < Count; ++I)
-    TakeStackPositions(I);
+  // Count edges while the workers already have each summary in hand.
+  // Filtering during resolution may leave a shorter list.
+  std::atomic<size_t> WithArguments{0}, ForwardCount{0}, LaterCount{0};
+  eachCallerRange(Count, [&](size_t Begin, size_t End) {
+    size_t Local = 0, Forwards = 0, Later = 0;
+    for (size_t I = Begin; I < End; ++I) {
+      SavesAll[I] = Summaries[I].Variadic;
+      Shape[I] = Summaries[I].Arguments;
+      if (SavesAll[I])
+        Shape[I] = ArgumentShape{Summaries[I].Named, 0,
+                                 Summaries[I].Arguments.ResultAddress, 0,
+                                 Summaries[I].Arguments.Stack};
+      if (const std::optional<ArgumentShape> Prototype =
+              declaredArguments(Image, Registers, SpellingAtIndex(I))) {
+        Shape[I] = *Prototype;
+        SavesAll[I] = 0;
+        Declared[I] = 1;
+      }
+      if (Registers.SharesArgumentPositions && !SavesAll[I] && !Declared[I])
+        Implied[I] = static_cast<uint8_t>(
+            ((1u << std::min(Shape[I].Integers, 8u)) - 1) &
+            ~unsigned(Shape[I].Skipped) & ~unsigned(Summaries[I].IntegerReads));
+      TakeStackPositions(I);
+      sharedArgumentPositions(Registers, Shape[I]);
+      Local += HasArguments(I);
+      if (!Declared[I]) {
+        Forwards += Summaries[I].Forwards.size();
+        if (!SavesAll[I])
+          Later += Summaries[I].LaterPasses.size();
+      }
+    }
+    ForwardCount.fetch_add(Forwards, std::memory_order_relaxed);
+    LaterCount.fetch_add(Later, std::memory_order_relaxed);
+    WithArguments.fetch_add(Local, std::memory_order_relaxed);
+  });
   // Raises the words function I takes on the stack to the first \p Words
   // of those \p From takes, where it leaves for that function with them in
   // place: a word it takes itself is as wide as the wider of the two, and
@@ -3846,8 +4028,6 @@ llvm::Error run(const BinaryImage &Image,
     }
     return Grew;
   };
-  for (ArgumentShape &Of : Shape)
-    sharedArgumentPositions(Registers, Of);
   // What each forward's callee takes, found once: the facts and the
   // definitions it is looked up in do not change below, only Shape does.
   // A callee is a definition whose Shape is read as it stands, or one whose

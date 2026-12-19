@@ -1,0 +1,414 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import NeverD.Harness
+
+TextArea {
+    id: composer
+    selectionColor: Theme.passageSelection
+    selectedTextColor: Theme.passageSelectionText
+    property var commands: []
+    property Item commandAnchor: composer
+    readonly property var exportCommand: ({
+        key: "export", icon: "file_produce", acceptsText: true,
+        label: qsTr("Export conversation · clipboard or [file]"),
+        run: fileName => composer.exportRequested(fileName)
+    })
+    readonly property var copyCommand: ({
+        key: "copy", icon: "copy", acceptsText: true,
+        label: qsTr("Copy reply or block · [N]"),
+        run: value => composer.copyReply(value)
+    })
+    readonly property var rewindCommand: ({
+        key: "rewind", aliases: ["undo"], icon: "clock", acceptsText: true,
+        label: qsTr("Rewind to a question"), run: query => composer.rewind(query)
+    })
+    readonly property var advisorCommand: ({
+        key: "advisor", icon: "comment", acceptsText: true,
+        label: qsTr("Ask for a second opinion"), run: question => advisor.openWith(question)
+    })
+    readonly property var renameCommand: ({
+        key: "rename", icon: "edit", acceptsText: true,
+        label: qsTranslate("Main", "Rename conversation"),
+        run: name => composer.renameRequested(name)
+    })
+    // onTextChanged also handles pasted commands. Read the new text here:
+    // the command menu's bindings may still describe the previous draft.
+    function editingCommandArgument() {
+        const match = /^\/([^\s]+)[ \t]+[^\n]*$/.exec(commandMenu.trigger(text))
+        return match && commands.some(command => command.acceptsText && command.key === match[1].toLowerCase())
+    }
+    function copyReply(value, wholeOnly = false) {
+        const index = value.trim() || "1"
+        const parts = transcript && /^[1-9][0-9]*$/.test(index) ? transcript.replyForCopy(Number(index), wholeOnly) : []
+        if (!parts.length) {
+            ToolTip.show(qsTr("No matching completed reply in this chat."), 2400)
+            return
+        }
+        if (wholeOnly) copyText(parts[0].text)
+        else replyPicker.show(parts, index)
+    }
+    function copyText(value) {
+        clipboard.copyText(value)
+        ToolTip.show(qsTranslate("ChatTranscript", "Copied"), 1500)
+    }
+    MarkdownDocument { id: clipboard }
+    readonly property var compactCommand: ({
+        key: "compact", icon: "archive", label: qsTr("Compact conversation"),
+        run: () => {
+            if (chatRunning && !intent) composer.compactionAction(runId, "defer")
+            else composer.showCompaction()
+        }
+    })
+    property var contextUsage: ({})
+    // Commands depend on this value, not on the backend's shared runChanged
+    // notification, which also fires for progress and token usage.
+    property bool chatRunning: false
+    readonly property string intent: contextUsage.compactionIntent || ""
+    readonly property string preview: contextUsage.backgroundSummary || ""
+    readonly property string previewStatus: preview === "preparing" ? qsTr("Preparing a summary…")
+        : preview === "ready" ? qsTr("Summary ready for this history.")
+        : preview === "failed" ? qsTr("No summary prepared. The original history is unchanged.") : ""
+    readonly property string runId: contextUsage.run?.id || ""
+    readonly property string pendingHint: qsTr("We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.")
+    function showCompaction() {
+        compactDialog.run = runId
+        compactDialog.stage = intent
+        compactDialog.open()
+    }
+    onIntentChanged: {
+        if (intent === "waiting" && visible) ToolTip.show(pendingHint, 6000)
+        else ToolTip.hide()
+        if (intent === "confirm") {
+            Qt.callLater(() => {
+                if (visible && intent === "confirm") showCompaction()
+            })
+        } else if (!intent && compactDialog.stage) compactDialog.close()
+    }
+    onPreviewStatusChanged: if (visible && previewStatus && !compactDialog.visible)
+        ToolTip.show(previewStatus, 4000)
+    onRunIdChanged: if (compactDialog.run !== runId) compactDialog.close()
+    property ChatTranscript transcript: null
+    property string conversationKey: ""
+    readonly property bool stashed: transcript?.owner?.stashedCursor >= 0
+    readonly property bool occupied: length > 0 || !!transcript?.owner?.draftContext?.length
+    readonly property string draftAction: !stashed ? qsTr("Stash draft")
+                                          : occupied ? qsTr("Swap drafts") : qsTr("Restore draft")
+    readonly property string draftHint: draftAction + (Qt.platform.os === "osx" ? " · ⌘S" : " · Ctrl+S")
+    function swapDraft() {
+        if (!transcript?.owner || inputMethodComposing || !(occupied || stashed)) return
+        // The CLI commits both halves before publishing the new editor.
+        // Apply its reply before the next keystroke, not on a later timer.
+        const cursor = transcript.owner.stashedCursor
+        if (!transcript.backend.swapDraft(transcript.sideContext, cursorPosition)) return
+        restoreDraft(transcript.owner.draft)
+        if (cursor >= 0) cursorPosition = cursor
+        forceActiveFocus()
+    }
+    property bool insertingPrompt: false
+    readonly property bool localCommand: commandMenu.local
+    readonly property bool canSubmit: enabled && !inputMethodComposing && !history.visible && !replyPicker.visible
+                                      && !localCommand && text.trim().length > 0
+    textFormat: TextEdit.PlainText
+    CommandMenu { id: commandMenu; editor: composer }
+    onTextEdited: commandMenu.edited()
+    PromptHistory { id: history; editor: composer }
+    Loader {
+        id: advisor
+        active: false
+        function openWith(question) {
+            active = true
+            item.openWith(question)
+        }
+        function close() { if (item) item.close() }
+        sourceComponent: AdvisorDialog {
+            editor: composer
+            onClosed: Qt.callLater(() => { if (!visible) advisor.active = false })
+        }
+    }
+    Timer { id: escapePair; interval: 800 }
+    onActiveFocusChanged: if (!activeFocus) escapePair.stop()
+    onLengthChanged: escapePair.stop()
+    ReplyPicker { id: replyPicker; editor: composer }
+    ContextMenu.menu: EditMenu {
+        editor: composer
+        ThemedSeparator { visible: !!composer.transcript }
+        ThemedMenuItem {
+            objectName: "searchCommands"
+            visible: composer.commands.length > 0
+            text: qsTr("Search commands") + (Qt.platform.os === "osx" ? " · ⇧⌘P" : " · Ctrl+Shift+P")
+            onTriggered: commandMenu.browse()
+        }
+        ThemedMenuItem {
+            visible: !!composer.transcript
+            enabled: composer.occupied || composer.stashed
+            text: composer.draftHint
+            onTriggered: composer.swapDraft()
+        }
+        ThemedMenuItem {
+            visible: !!composer.transcript
+            text: qsTr("Copy latest reply") + (Qt.platform.os === "osx" ? " · ⇧⌘C" : " · Ctrl+Shift+C")
+            onTriggered: composer.copyReply("", true)
+        }
+        ThemedMenuItem {
+            visible: !!composer.transcript && composer.transcript.count > 0 && !composer.length
+            text: qsTr("Restore last prompt") + (Qt.platform.os === "osx" ? " · ⌘↑" : " · Ctrl+↑")
+            onTriggered: composer.restoreLastPrompt()
+        }
+        ThemedMenuItem {
+            visible: !!composer.transcript
+            text: qsTranslate("PromptHistory", "Search prompts in this chat")
+                  + (Qt.platform.os === "osx" ? " · ⌘R" : " · Ctrl+R")
+            onTriggered: composer.searchPrompts()
+        }
+    }
+    signal submitRequested()
+    signal exportRequested(string fileName)
+    signal renameRequested(string suggestion)
+    signal compactRequested()
+    signal branchBeforeRequested()
+    signal compactionAction(string run, string action)
+    onConversationKeyChanged: { commandMenu.searching = false; history.close(); replyPicker.close(); compactDialog.close(); advisor.close(); escapePair.stop() }
+    onVisibleChanged: {
+        if (!visible) { history.close(); replyPicker.close(); compactDialog.close(); advisor.close(); escapePair.stop() }
+        else if (intent === "confirm") showCompaction()
+    }
+
+    Dialog {
+        id: compactDialog
+        property string run: ""
+        property string stage: ""
+        objectName: "compactConversationDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(460, parent ? parent.width - 48 : 460)
+        modal: true
+        focus: true
+        padding: Theme.dialogPadding
+        Overlay.modal: ModalDim {}
+        background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
+        onAccepted: {
+            if (stage === "confirm") composer.compactionAction(run, "confirm")
+            else composer.compactRequested()
+        }
+        onRejected: if (stage === "confirm") composer.compactionAction(run, "cancel")
+        contentItem: ColumnLayout {
+            spacing: Theme.spaceMedium
+            Label {
+                textFormat: Text.PlainText
+                text: compactDialog.stage === "waiting" ? composer.pendingHint
+                    : qsTr("Summarize earlier messages with the model? This uses tokens. The original conversation stays intact.")
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+                color: Theme.text
+            }
+            Label {
+                textFormat: Text.PlainText
+                visible: composer.contextUsage.tokens !== undefined
+                text: qsTranslate("ContextMeter", "%1 / %2 tokens").arg(composer.contextUsage.tokens || 0).arg(composer.contextUsage.trigger || 0)
+                color: Theme.secondary
+            }
+            Label {
+                textFormat: Text.PlainText
+                visible: !!composer.preview
+                text: composer.previewStatus
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+                color: Theme.secondary
+            }
+            ActionButton {
+                objectName: "branchBeforeCompaction"
+                visible: !!composer.contextUsage.beforeTurnId && !composer.intent
+                text: qsTranslate("ChatTranscript", "Branch before last compaction")
+                glyph: "graph"
+                onClicked: {
+                    compactDialog.close()
+                    composer.branchBeforeRequested()
+                }
+            }
+            ActionButton {
+                visible: !!composer.contextUsage.canPrepare && !composer.intent
+                    && (!composer.preview || composer.preview === "failed")
+                text: qsTr("Prepare in background (experimental)")
+                onClicked: {
+                    compactDialog.close()
+                    composer.compactionAction(compactDialog.run, "prepare")
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    visible: composer.preview !== "ready"
+                    text: compactDialog.stage === "waiting" || composer.preview === "preparing"
+                        ? qsTranslate("WindowControl", "Close") : qsTranslate("Main", "Cancel")
+                    onClicked: compactDialog.reject()
+                }
+                ActionButton {
+                    visible: compactDialog.stage === "waiting" || composer.preview === "preparing" || composer.preview === "ready"
+                    text: qsTr("Cancel request")
+                    onClicked: {
+                        compactDialog.close()
+                        composer.compactionAction(compactDialog.run, "cancel")
+                    }
+                }
+                ActionButton {
+                    visible: compactDialog.stage !== "waiting" && composer.preview !== "preparing"
+                    text: composer.compactCommand.label; primary: true; onClicked: compactDialog.accept()
+                }
+            }
+        }
+    }
+
+    function rewind(query = "") {
+        if (!transcript || inputMethodComposing) return
+        if (!transcript.canEdit || transcript.editingId) {
+            ToolTip.show(qsTranslate("neverd::harness::HarnessController", "Rewind requires an idle, standalone conversation."), 2800)
+            return
+        }
+        history.showPrompts(transcript.promptHistory(true, true), query, true, true)
+    }
+    function browseQuestions() {
+        if (!transcript || !enabled || inputMethodComposing || transcript.editingId) return
+        history.showPrompts(transcript.promptHistory(true), "", true)
+    }
+    function searchPrompts(query = "") {
+        if (!transcript || !enabled || inputMethodComposing) return
+        history.showPrompts(transcript.promptHistory(), query)
+    }
+    function restoreLastPrompt() {
+        if (!transcript || !enabled || inputMethodComposing || length) return
+        const prompt = transcript.latestPrompt()
+        if (prompt) insertPrompt(prompt)
+        else ToolTip.show(qsTranslate("PromptHistory", "No previous prompts"), 2400)
+    }
+    function restoreDraft(value) {
+        // Progress can repeat the current draft. Keep its selection intact.
+        if (value === text) return
+        // Like a recalled prompt, a saved draft may end with a literal @.
+        insertingPrompt = true
+        text = value
+        cursorPosition = length
+        insertingPrompt = false
+        // Reopening a saved chat is not another slash keystroke. Leave
+        // the lone trigger ready for an explicit retry, not a second "/".
+        if (commandMenu.trigger(value) === "/") commandMenu.dismiss()
+    }
+    function insertPrompt(prompt) {
+        // Insert once for Undo. Never replace a draft or replay a previous
+        // turn's context, even when the old question ends with an @.
+        forceActiveFocus()
+        insertingPrompt = true
+        insert(length, (length && !text.endsWith("\n") ? "\n" : "") + prompt)
+        cursorPosition = length
+        insertingPrompt = false
+        if (commandMenu.local) commandMenu.dismiss()
+    }
+
+    // Leave a steady mark in the padding beside an empty prompt. Once there
+    // is text, Qt positions the delegate and the desktop sets its blink rate.
+    cursorDelegate: Rectangle {
+        id: caret
+        objectName: "composerCaret"
+        width: 2
+        color: composer.color
+        readonly property bool empty: !composer.length && !composer.inputMethodComposing
+        visible: composer.activeFocus && composer.cursorVisible && !composer.readOnly
+                 && composer.selectionStart === composer.selectionEnd
+        transform: Translate {
+            x: !caret.empty ? 0 : composer.effectiveHorizontalAlignment === TextEdit.AlignRight ? 4 : -4
+        }
+        Timer {
+            id: flash
+            interval: Math.max(0, Qt.styleHints.cursorFlashTime / 2)
+            running: caret.visible && !caret.empty && interval > 0
+            repeat: true
+            onTriggered: caret.opacity = 1 - caret.opacity
+            onRunningChanged: caret.opacity = 1
+        }
+        Connections {
+            target: composer
+            function onCursorPositionChanged() {
+                if (flash.running) flash.restart()
+            }
+        }
+    }
+
+    Keys.onPressed: event => {
+        if (event.key !== Qt.Key_Escape || inputMethodComposing) escapePair.stop()
+        if (inputMethodComposing) return
+        if (commands.length && event.key === Qt.Key_P && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
+            event.accepted = true
+            if (!event.isAutoRepeat) commandMenu.browse()
+            return
+        }
+        if (transcript && event.matches(StandardKey.Save)) {
+            event.accepted = true
+            if (!event.isAutoRepeat) swapDraft()
+            return
+        }
+        if (transcript && event.key === Qt.Key_C && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
+            event.accepted = true
+            if (!event.isAutoRepeat) copyReply("", true)
+            return
+        }
+        if (transcript?.longReply && event.key === Qt.Key_J && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
+            event.accepted = true
+            if (!event.isAutoRepeat) transcript.openOutline()
+            return
+        }
+        if (transcript && event.key === Qt.Key_O && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
+            event.accepted = true
+            if (!event.isAutoRepeat) browseQuestions()
+            return
+        }
+        if (transcript && event.key === Qt.Key_R && event.modifiers === (Qt.ControlModifier | Qt.AltModifier)) {
+            if (!event.isAutoRepeat) renameRequested("")
+            event.accepted = true
+            return
+        }
+        if (transcript && event.key === Qt.Key_R && event.modifiers === Qt.ControlModifier) {
+            searchPrompts()
+            event.accepted = true
+            return
+        }
+        if (transcript && !length && event.key === Qt.Key_Up
+                && (event.modifiers & ~Qt.KeypadModifier) === Qt.ControlModifier) {
+            event.accepted = true
+            if (!event.isAutoRepeat) restoreLastPrompt()
+            return
+        }
+        // Some keyboard layouts type "/" with Shift and a number key.
+        if ((event.modifiers & ~Qt.KeypadModifier) !== Qt.NoModifier &&
+            !(event.modifiers === Qt.ShiftModifier && event.text === "/")) return
+        if (event.key === Qt.Key_Escape && !length && transcript && transcript.count && !chatRunning) {
+            event.accepted = true
+            if (!event.isAutoRepeat) {
+                if (escapePair.running) {
+                    escapePair.stop()
+                    rewind()
+                } else escapePair.start()
+            }
+            return
+        }
+        if (event.key === Qt.Key_Up && length === 0 && transcript && transcript.count) {
+            searchPrompts()
+            event.accepted = true
+            return
+        }
+        if (commandMenu.handleKey(event)) {
+            event.accepted = true
+            return
+        }
+        // Preserve selection, IME and cursor navigation in a non-empty draft.
+        if (!length && transcript?.count && transcript.readPage(event.key)) {
+            event.accepted = true
+            return
+        }
+        if (event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter)
+            return
+        event.accepted = true
+        if (!event.isAutoRepeat && canSubmit)
+            submitRequested()
+    }
+}

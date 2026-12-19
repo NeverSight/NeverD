@@ -4,6 +4,7 @@ if(NOT NEVERD_BUNDLE_DESKTOP_RUNTIME OR (APPLE AND NOT CMAKE_SYSTEM_NAME STREQUA
   return()
 endif()
 include(GNUInstallDirs)
+include("${CMAKE_CURRENT_LIST_DIR}/NeverDCommandAliases.cmake")
 if(APPLE)
   install(CODE "
     set(signature_bundle \"\${CMAKE_INSTALL_PREFIX}/NeverD.app\")
@@ -16,7 +17,7 @@ install(SCRIPT "${CMAKE_CURRENT_LIST_DIR}/NeverDStageSignatures.cmake")
 if(MSVC)
   set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION bin)
   include(InstallRequiredSystemLibraries)
-  foreach(program neverd neverd-qt neverd-harness neverd-harness-qt neverd-worker neverd-mcp
+  foreach(program neverd neverd-gui neverd-harness neverd-harness-gui neverd-worker neverd-mcp
                   neverd-plugin-host neverd-harness-ui neverd_shared)
     if(TARGET ${program})
       get_target_property(imported ${program} IMPORTED)
@@ -42,6 +43,11 @@ if(APPLE)
         "-Ddestination=$<TARGET_FILE_DIR:neverd-worker>"
         -P "${CMAKE_CURRENT_LIST_DIR}/NeverDStageMacEngine.cmake"
       VERBATIM)
+    if(NEVERD_DESKTOP_CLI AND NEVERD_COMMAND_ALIASES)
+      add_custom_command(TARGET neverd-desktop-build-engine POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E create_symlink neverd "$<TARGET_FILE_DIR:neverd-worker>/nd"
+        VERBATIM)
+    endif()
     add_dependencies(neverd-worker neverd-desktop-build-engine)
     add_dependencies(neverd-mcp neverd-desktop-build-engine)
   endif()
@@ -71,6 +77,9 @@ else()
     install(PROGRAMS "${NEVERD_DESKTOP_CLI}" DESTINATION bin RENAME "neverd${CMAKE_EXECUTABLE_SUFFIX}")
   endif()
 endif()
+if(TARGET neverd OR NEVERD_DESKTOP_CLI)
+  neverd_install_alias(neverd nd)
+endif()
 set(NEVERD_DESKTOP_PYTHON_RUNTIME "" CACHE PATH
   "Matching Windows CPython embeddable runtime for a Python-enabled engine")
 if(NEVERD_DESKTOP_PYTHON_RUNTIME)
@@ -89,7 +98,7 @@ if(NEVERD_DESKTOP_PYTHON_RUNTIME)
     DESTINATION share/neverd/licenses/CPython)
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  set_property(TARGET neverd-qt PROPERTY INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")
+  set_property(TARGET neverd-gui PROPERTY INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")
 endif()
 get_filename_component(_neverd_root "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 install(FILES "${_neverd_root}/LICENSE" "${_neverd_root}/NOTICE"
@@ -102,7 +111,7 @@ install(DIRECTORY "${neverd_docking_SOURCE_DIR}/LICENSES/"
 install(FILES "${neverd_docking_SOURCE_DIR}/LICENSE.txt"
   "${neverd_docking_SOURCE_DIR}/3RDPARTY.md"
   DESTINATION share/neverd/licenses/KDDockWidgets)
-set(_qt_notices "${_neverd_root}/tools/neverd-qt/licenses/Qt-${Qt6_VERSION}")
+set(_qt_notices "${_neverd_root}/tools/neverd-gui/licenses/Qt-${Qt6_VERSION}")
 if(NOT IS_DIRECTORY "${_qt_notices}")
   set(_qt_notices "")
 endif()
@@ -122,7 +131,7 @@ endforeach()
 if(APPLE)
   find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
   install(CODE "
-    execute_process(COMMAND \"${Python3_EXECUTABLE}\" \"${_neverd_root}/tools/neverd-qt/deploy_macos_prefix.py\"
+    execute_process(COMMAND \"${Python3_EXECUTABLE}\" \"${_neverd_root}/tools/neverd-gui/deploy_macos_prefix.py\"
       \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}\" \"${QT6_INSTALL_PREFIX}\" \"${_neverd_root}\" \"${CMAKE_BINARY_DIR}\"
       COMMAND_ERROR_IS_FATAL ANY)
   ")
@@ -143,11 +152,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 set(NEVERD_DESKTOP_RUNTIME_LIBRARIES "${_runtime_libraries}" CACHE STRING
   "Additional libraries opened at runtime, including their dependencies")
-set(_source_files "$<TARGET_FILE:neverd-qt>;$<TARGET_FILE:neverd-worker>;$<TARGET_FILE:neverd-mcp>;$<TARGET_FILE:neverd_shared>")
+set(_source_files "$<TARGET_FILE:neverd-gui>;$<TARGET_FILE:neverd-worker>;$<TARGET_FILE:neverd-mcp>;$<TARGET_FILE:neverd_shared>")
 set(_neverd_deploy_agent OFF)
-if(TARGET neverd-harness-qt)
+if(TARGET neverd-harness-gui)
   set(_neverd_deploy_agent ON)
-  list(APPEND _source_files "$<TARGET_FILE:neverd-harness-qt>" "$<TARGET_FILE:neverd-harness>"
+  list(APPEND _source_files "$<TARGET_FILE:neverd-harness-gui>" "$<TARGET_FILE:neverd-harness>"
     "$<TARGET_FILE_DIR:neverd-harness>/neverd-harness-python${CMAKE_EXECUTABLE_SUFFIX}")
 endif()
 set(_neverd_deploy_harness_ui "")
@@ -161,7 +170,7 @@ if(TARGET neverd)
 elseif(NEVERD_DESKTOP_CLI)
   list(APPEND _source_files "${NEVERD_DESKTOP_CLI}")
 endif()
-qt6_generate_deploy_script(TARGET neverd-qt OUTPUT_SCRIPT _neverd_runtime_script
+qt6_generate_deploy_script(TARGET neverd-gui OUTPUT_SCRIPT _neverd_runtime_script
   CONTENT "
 set(NEVERD_DEPLOY_SYSTEM \"${CMAKE_SYSTEM_NAME}\")
 set(NEVERD_DEPLOY_CONFIG \"$<CONFIG>\")

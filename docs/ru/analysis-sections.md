@@ -107,7 +107,7 @@ CLI получает блокировку записи проекта **до** �
 `NeverDWorkerAnalysisSections` проверяет настоящую общую библиотеку напрямую и через IPC, `NeverDGuiAnalysisSections` управляет боевым диалогом добавления секции на настоящем worker, а `NeverDAnalysisSectionsCLI` запускает настоящие подпроцессы добавления, вывода списка и удаления на PE32, PE64 и ELF для x64 и AArch64.
 
 ```sh
-python scripts/build.py build --target neverd-worker neverd-qt-analysis-section-tests
+python scripts/build.py build --target neverd-worker neverd-gui-analysis-section-tests
 ctest --test-dir build -R 'NeverD(WorkerAnalysisSections|GuiAnalysisSections|GuiUnits|GuiQueries)$' --output-on-failure
 
 python scripts/build.py build --target neverd neverd-worker

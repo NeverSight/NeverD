@@ -1,0 +1,298 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import NeverD.Harness
+
+ColumnLayout {
+    id: trace
+    required property var backend
+    required property string runId
+    property Flickable viewport: null
+    property bool active: false
+    property bool hasReply: false
+    property string elapsed: ""
+    property bool expanded: false
+    property var summary: ({})
+    property var records: []
+    property int loadedCount: 0
+    property int loadedFailures: 0
+    readonly property int recordCount: expanded ? records.length : summary.executionRows ?? loadedCount
+    readonly property int failures: summary.failedTools ?? loadedFailures
+    property string detailId: ""
+    property bool showAll: false
+    // Retain exceptions, work in progress and the inspected call alongside
+    // the latest four. A new result must not move details to a different call.
+    readonly property var recent: records.filter((entry, index) =>
+        index >= records.length - 4 || entry.state !== "succeeded" || (!showAll && entry.id === detailId))
+    readonly property var shownRows: showAll ? records : recent
+    property var usage: ({})
+    readonly property var run: active && runId && usage.run && usage.run.id === runId ? usage.run : null
+    readonly property int revision: run ? run.revision : -1
+    readonly property var analysts: trace.active && trace.backend
+        ? trace.backend.progress.filter(entry => entry.runId === trace.runId && entry.depth > 0) : []
+    spacing: 6
+    // Opened, the record asks to be shown whole, once it has its rows.
+    signal opened()
+    property bool revealPending: false
+    function refresh() {
+        if (!expanded || !runId || !backend) return
+        records = backend.execution(runId)
+        loadedCount = records.length
+        loadedFailures = records.filter(entry => entry.state === "failed").length
+        if (revealPending) { revealPending = false; Qt.callLater(trace.opened) }
+    }
+    onRunIdChanged: {
+        expanded = false
+        loadedCount = loadedFailures = 0
+    }
+    onExpandedChanged: {
+        revealPending = expanded
+        if (expanded) {
+            refresh()
+        } else {
+            refreshTimer.stop()
+            records = []
+            detailId = ""
+            showAll = false
+        }
+    }
+    onActiveChanged: if (!active) refresh()
+    // An unchanged trace must not block the UI on a synchronous CLI read.
+    onRevisionChanged: if (expanded && active && !refreshTimer.running) refreshTimer.start()
+    Timer { id: refreshTimer; interval: 200; onTriggered: if (trace.active) trace.refresh() }
+    Repeater {
+        model: trace.analysts
+        RowLayout {
+            required property var modelData
+            Layout.fillWidth: true
+            spacing: 10
+            Icon {
+                id: analystGlyph
+                name: "file"
+                layer.enabled: Theme.clipsGlyph(analystGlyph, trace.viewport)
+                Layout.preferredWidth: 14; Layout.preferredHeight: 14
+                color: Theme.quiet
+            }
+            Label {
+                textFormat: Text.PlainText
+                text: modelData.label
+                color: Theme.text; font.pointSize: Theme.smallPointSize
+            }
+            Label {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                text: modelData.state === "queued" ? qsTr("Queued")
+                    : modelData.state === "succeeded" ? qsTr("Concluded")
+                    : modelData.state === "failed" ? qsTr("Not completed; see details")
+                    : modelData.state === "cancelled" ? qsTr("Stopped")
+                    : modelData.activity === "nd_query" ? qsTr("Querying NeverD")
+                    : modelData.activity || qsTr("Preparing analysis")
+                color: modelData.state === "failed" ? Theme.error : Theme.secondary
+                elide: Text.ElideRight; font.pointSize: Theme.smallPointSize
+            }
+            Label {
+                textFormat: Text.PlainText
+                text: modelData.steps ? qsTr("Steps: %1").arg(modelData.steps) : ""
+                color: Theme.quiet; font.pointSize: Theme.smallPointSize
+            }
+        }
+    }
+    // The folded row uses the lightweight live snapshot, never a synchronous
+    // trace read. A fast call may finish between snapshots: keep its name.
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: Theme.spaceSmall
+        Rectangle {
+            id: liveDot
+            visible: trace.active
+            implicitWidth: 6
+            implicitHeight: 6
+            radius: 3
+            color: Theme.highContrast ? Theme.text
+                 : trace.run?.activeTools || !trace.run?.finishedTools ? Theme.activityInk : Theme.resultInk
+            SequentialAnimation on opacity {
+                running: trace.visible && trace.active && !Theme.highContrast
+                loops: Animation.Infinite
+                NumberAnimation { from: 1; to: 0.5; duration: 680; easing.type: Easing.InOutSine }
+                NumberAnimation { from: 0.5; to: 1; duration: 680; easing.type: Easing.InOutSine }
+                onRunningChanged: if (!running) liveDot.opacity = 1
+            }
+        }
+        Label {
+            objectName: "runElapsed"
+            visible: trace.active && !!text
+            textFormat: Text.PlainText
+            text: trace.elapsed
+            font.pointSize: Theme.smallPointSize
+            color: Theme.highContrast ? Theme.text : Theme.activityInk
+            Layout.maximumWidth: trace.width / 3
+            elide: Text.ElideLeft
+        }
+        Rectangle {
+            visible: trace.active && !!trace.elapsed
+            implicitWidth: 1
+            implicitHeight: Theme.iconSize - Theme.spaceTiny
+            color: Theme.highContrast ? Theme.border : Theme.inputLine
+        }
+        Label {
+            objectName: "publicRunProgress"
+            // Round out at fractional advances so the final glyph stays
+            // on the line when space is plentiful.
+            Layout.maximumWidth: Math.ceil(implicitWidth) + 2
+            Layout.preferredWidth: Layout.maximumWidth
+            visible: trace.active
+            Layout.fillWidth: true
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            font.pointSize: Theme.smallPointSize
+            color: Theme.secondary
+            text: {
+                const r = trace.run
+                if (!trace.active) return ""
+                if (trace.usage.preflighting) return qsTr("Summarizing earlier messages before requesting an answer.")
+                if (trace.usage.compacting) return qsTr("Compacting context…")
+                const name = r?.tool || ""
+                const tool = name === "read_project_file" ? qsTr("Read project file")
+                    : name === "ask_advisor" ? qsTranslate("AdvisorDialog", "Advisor")
+                    : name === "list_objects" ? qsTranslate("ProjectSidebar", "Analysis objects")
+                    : name === "list_project_files" ? qsTranslate("Conversation", "Project files")
+                    : name === "submit_result" ? "" : name
+                if (r?.activeTools) {
+                    if (name === "submit_result") return qsTr("Checking answer…")
+                    const step = r.steps > 0 ? qsTr("Steps: %1").arg(r.steps) + " · " : ""
+                    let status = step + qsTr("Running") + (r.activeTools > 1 ? " × " + r.activeTools : "")
+                    if (tool) status += " · " + tool
+                    if (r.failedTools) status += " · " + qsTr("Failed") + ": " + r.failedTools
+                    return status
+                }
+                if (!r?.finishedTools)
+                    return trace.hasReply ? qsTr("Writing reply…") : qsTr("Waiting for the model…")
+                let status = qsTr("Step %1 · Results: %2").arg(r.steps).arg(r.finishedTools)
+                if (tool) status += " · " + tool
+                if (r.failedTools) status += " · " + qsTr("Failed") + ": " + r.failedTools
+                if (r.evidenceCount) status += " · " + qsTr("Evidence") + ": " + r.evidenceCount
+                return status
+            }
+        }
+        ActionButton {
+            objectName: "executionToggle"
+            clipGlyph: Theme.clipsGlyph(this, trace.viewport)
+            visible: !trace.active || trace.revision > 0
+            implicitHeight: Theme.navigationHeight
+            chip: !trace.active
+            Layout.fillWidth: !trace.active
+            Layout.maximumWidth: implicitWidth
+            Layout.minimumWidth: trace.active ? implicitHeight : 0
+            // The chevron opens the log. A failed tool is not necessarily a failed answer.
+            glyphColor: trace.active ? Theme.activityInk : trace.failures ? Theme.secondary : Theme.resultInk
+            glyph: trace.expanded ? "chevron_down" : "chevron_right"
+            text: trace.active ? "" : executionRange.visible && !trace.showAll ? qsTr("Execution")
+                : trace.recordCount ? qsTr("Execution · %1").arg(trace.recordCount) : qsTr("Execution")
+            hint: !trace.active ? text : trace.recordCount
+                ? qsTr("Running · Show tool and object progress · %1").arg(trace.recordCount)
+                : qsTr("Running · Show tool and object progress")
+            font.pointSize: Theme.smallPointSize
+            onClicked: trace.expanded = !trace.expanded
+        }
+        Label {
+            visible: !trace.active && !trace.expanded && trace.failures > 0
+            textFormat: Text.PlainText
+            text: qsTr("Failed") + ": " + trace.failures
+            color: Theme.secondary
+            font.pointSize: Theme.smallPointSize
+        }
+        ActionButton {
+            id: executionRange
+            objectName: "executionRange"
+            visible: trace.expanded && trace.recent.length < trace.records.length
+            text: trace.showAll ? qsTr("Show less") : qsTr("Show all · %1").arg(trace.records.length)
+            quiet: true
+            implicitHeight: Theme.navigationHeight
+            Layout.maximumWidth: trace.width / 2
+            font.pointSize: Theme.smallPointSize
+            onClicked: trace.showAll = !trace.showAll
+        }
+        // A disclosure belongs to the status, not the far edge of the window.
+        Item { Layout.fillWidth: true }
+    }
+    ColumnLayout {
+        visible: trace.expanded
+        Layout.leftMargin: appearance.rightToLeft ? 0 : Theme.spaceMedium
+        Layout.rightMargin: appearance.rightToLeft ? Theme.spaceMedium : 0
+        Layout.fillWidth: true; spacing: Theme.spaceTiny
+        Repeater {
+            model: trace.shownRows.length
+            ColumnLayout {
+                id: row
+                required property int index
+                readonly property var modelData: trace.shownRows[index] || ({})
+                readonly property bool detail: !!trace.detailId && trace.detailId === modelData.id
+                readonly property bool advisor: modelData.name === "ask_advisor"
+                Layout.fillWidth: true; spacing: Theme.spaceTiny
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.spaceTiny
+                    ActionButton {
+                        objectName: "executionRow:" + row.modelData.id
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        implicitHeight: Theme.navigationHeight
+                        clipGlyph: Theme.clipsGlyph(this, trace.viewport)
+                        glyph: row.detail ? "chevron_down" : "chevron_right"
+                        text: [row.modelData.label, row.advisor ? qsTranslate("AdvisorDialog", "Advisor")
+                                           : row.modelData.name || row.modelData.tool, row.modelData.address].filter(Boolean).join(" · ")
+                        hint: (row.detail ? qsTr("Hide details") : qsTr("Details")) + " · " + text
+                        font.pointSize: Theme.smallPointSize
+                        onClicked: trace.detailId = row.detail ? "" : row.modelData.id
+                    }
+                    ActionButton {
+                        visible: !!row.modelData.evidenceId
+                        clipGlyph: Theme.clipsGlyph(this, trace.viewport)
+                        glyph: "link"
+                        hint: qsTr("Evidence")
+                        implicitHeight: Theme.navigationHeight
+                        onClicked: trace.backend.openEvidence(row.modelData.evidenceId)
+                    }
+                    Label {
+                        textFormat: Text.PlainText
+                        Layout.maximumWidth: trace.width * 0.45
+                        elide: Text.ElideRight
+                        text: ({running: qsTr("Running"), succeeded: qsTr("Done"), failed: qsTr("Failed"), cancelled: qsTr("Stopped"), skipped: qsTr("Skipped")}[row.modelData.state] || "") + (row.modelData.elapsedMs ? " · " + qsTr("%1 s").arg(Number(row.modelData.elapsedMs / 1000).toLocaleString(Qt.locale(), "f", 1)) : "")
+                        color: row.modelData.state === "failed" ? Theme.error : Theme.quiet; font.pointSize: Theme.smallPointSize
+                    }
+                }
+                Loader {
+                    objectName: "executionDetail:" + row.modelData.id
+                    visible: active
+                    Layout.fillWidth: true; Layout.preferredHeight: active ? 180 : 0
+                    active: row.detail
+                    sourceComponent: ScrollPane {
+                        clip: true
+                        TextArea {
+                            id: callText
+                            ContextMenu.menu: EditMenu { editor: callText }
+                            textFormat: TextEdit.PlainText
+                            text: {
+                                const request = row.modelData.arguments || {}
+                                const result = row.modelData.result || {}
+                                if (row.advisor && request.question && result.advice)
+                                    return request.question + "\n\n" + result.model + "\n" + result.advice
+                                return JSON.stringify({arguments: request, result: result}, null, 2)
+                            }
+                            readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap
+                            color: row.advisor ? Theme.text : Theme.secondary
+                            font.family: row.advisor ? appearance.interfaceFont.family : "JetBrains Mono NL"
+                            font.pointSize: Theme.codePointSize
+                            background: Rectangle { color: Theme.code; radius: Theme.controlRadius; border.width: 1; border.color: Theme.border }
+                        }
+                    }
+                }
+            }
+        }
+        Label { textFormat: Text.PlainText; visible: trace.records.length === 0; text: qsTr("No tool calls in this round yet."); color: Theme.quiet; font.pointSize: Theme.smallPointSize }
+    }
+    RunBudgetLabel {
+        run: trace.expanded || trace.run?.goal ? trace.run : null
+        Layout.fillWidth: true
+    }
+}

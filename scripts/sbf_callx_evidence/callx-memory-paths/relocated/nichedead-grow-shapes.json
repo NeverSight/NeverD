@@ -1,0 +1,104 @@
+{
+ "8c4582869a2615ca9134252f307b7200f1bdeb4a8c36f7ebbba3462de3d49968": {
+  "cap": 0,
+  "ptr": 8,
+  "read": [
+   {
+    "program": "guacswap",
+    "function": 81811,
+    "size": 48,
+    "what": "RawVec<u8>::reserve::do_reserve_and_handle (older std): new_cap = max(2*cap, len+additional, 8); finish_grow f81719 gets the layout-valid flag; on Ok stores [r1+0]=new_cap, [r1+8]=ptr; otherwise returns without a store or calls capacity_overflow/handle_alloc_error (never return)"
+   },
+   {
+    "program": "metadao-futarchy",
+    "function": 12298,
+    "size": 48,
+    "what": "as sanctum-lst-swap f26073; finish_grow f12005; on Ok stores [r1+0]=new_cap, [r1+8]=ptr; otherwise returns without a store or never-returning f159012/f159029"
+   }
+  ]
+ },
+ "07b3bb636e9e6339f07db373d1bdf4a2efb350f0278c9a9b57bd231b748b41b1": {
+  "cap": 0,
+  "ptr": 8,
+  "read": [
+   {
+    "program": "bonkswap",
+    "function": 95427,
+    "size": 77,
+    "what": "RawVecInner::grow_amortized(self, len, additional, align, elem_size) (newer std): new_cap*elem_size checked (f101953) <= isize::MAX-align+1; finish_grow f95383; on Ok stores [r1+0]=new_cap, [r1+8]=ptr; Err -> handle_error f97152 (never returns)"
+   }
+  ]
+ },
+ "26f9ef36aa3363809b1009f6d348bb6dad8c99f7df2cb5179c3d4a84021d0995": {
+  "cap": 0,
+  "ptr": 8,
+  "read": [
+   {
+    "program": "alphaq",
+    "function": 19961,
+    "size": 83,
+    "what": "RawVecInner::grow_amortized (newer std), as bonkswap f95427: new_cap*elem_size checked (f30499); finish_grow f19922; on Ok stores [r1+0]=new_cap, [r1+8]=ptr; Err -> handle_error f20952 (never returns)"
+   }
+  ]
+ },
+ "5995661c6a57b056c9e18407fcdf1b8a282a5b8782fb75e5a50ade6b8e67df91": {
+  "cap": 0,
+  "ptr": 8,
+  "read": [
+   {
+    "program": "boop-fun",
+    "function": 145610,
+    "size": 41,
+    "what": "RawVec<u8>::reserve::do_reserve_and_handle (newer std): new_cap = max(2*cap, len+additional, 8), layout-valid flag (!new_cap)>>63 to finish_grow f145570; on Ok stores [r1+0]=new_cap, [r1+8]=ptr; Err -> handle_error f147681 (never returns)"
+   }
+  ]
+ },
+ "375a477b226b58bdfd5b77ba38f8b8c817c54ab139846943f8b51f044cf4ff74": {
+  "cap": 0,
+  "ptr": 8,
+  "read": [
+   {
+    "program": "orca-whirlpool",
+    "function": 165922,
+    "size": 41,
+    "what": "as boop-fun f145610 (jlt instead of jgt for the overflow test); finish_grow f165883; Err -> f168803 (never returns)"
+   }
+  ]
+ },
+ "3db2205e9edd6b7014e58b43e08e479ec693b14ce0c6558cf3befecc811b3dea": {
+  "cap": 8,
+  "ptr": 0,
+  "read": [
+   {
+    "program": "moonit",
+    "function": 3565,
+    "size": 48,
+    "what": "RawVec<u8>::reserve::do_reserve_and_handle (older std, RawVec = {ptr@0, cap@8}): new_cap = max(2*cap, len+additional, 8), layout-valid flag to finish_grow f3417; on Ok stores [r1+8]=new_cap, [r1+0]=ptr; otherwise returns without a store (0x8000000000000001) or never-returning f71270/f71287"
+   }
+  ]
+ },
+ "af066b4cc4524d9b302bc54a387a93a79b84ebc3388c1a4ca4cfd824e60e328a": {
+  "cap": 0,
+  "ptr": 8,
+  "read": [
+   {
+    "program": "sanctum-lst-swap",
+    "function": 26073,
+    "size": 48,
+    "what": "RawVec<u8>::reserve::do_reserve_and_handle (older std, {cap@0, ptr@8}): as moonit f3565 with cap first; finish_grow f26028; on Ok stores [r1+0]=new_cap, [r1+8]=ptr; otherwise returns without a store or never-returning f37528/f37545"
+   }
+  ]
+ },
+ "7b51bbb26adfb64b73e9315c435155354433425fec2f3d090ba7d06932a14a16": {
+  "cap": 0,
+  "ptr": 8,
+  "read": [
+   {
+    "program": "meteora-damm-v2",
+    "function": 151401,
+    "size": 54,
+    "what": "RawVec<u8>::reserve (newest std): new_cap = max(len+additional, 2*cap, 8), jslt new_cap,0 -> handle_error f159543 (never returns); finish_grow f151360; tag 1 -> handle_error; else stores [r1+0]=new_cap, [r1+8]=ptr"
+   }
+  ]
+ }
+}

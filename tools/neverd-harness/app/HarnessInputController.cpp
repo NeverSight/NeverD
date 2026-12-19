@@ -89,9 +89,10 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
         user ? reply["text"].toString() : change["text"].toString();
     group["prompt"] = prompt;
     group["runId"] = run;
-    if (requestOnly)
+    if (requestOnly) {
       group["edited"] = true;
-    else
+      group.remove("excerpt");
+    } else
       group["answer"] = answer;
     // The old tool calls and provider reasoning belong to the original
     // exchange. Replay only the edited, public pair, as on a model switch.
@@ -116,6 +117,7 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
       auto usage = context["usage"].toObject();
       usage["measured"] = false;
       usage["estimated"] = true;
+      usage.remove("omittedReasoning");
       usage.remove("prefixInput");
       usage.remove("prefixDigest");
       usage.remove("checkpointBackoff");
@@ -202,7 +204,9 @@ QVariantMap HarnessController::previewNextContext(bool side) {
   }
   // Join on saved identities, never by searching for repeated text. Only
   // return transcript excerpts, not provider items or attachment contents.
-  QHash<QString, bool> retained;
+  enum class Kept { Pair, Request, Excerpt };
+  QHash<QString, Kept> retained;
+  bool unlinked = false;
   const auto groups = context["groups"].toArray();
   qsizetype requests = 0;
   for (const auto &value : groups) {
@@ -212,15 +216,32 @@ QVariantMap HarnessController::previewNextContext(bool side) {
     if (requestOnly)
       ++requests;
     if (!id.isEmpty())
-      retained.insert(id, requestOnly);
+      retained.insert(id, !requestOnly                ? Kept::Pair
+                          : group["excerpt"].toBool() ? Kept::Excerpt
+                                                      : Kept::Request);
+    else
+      unlinked = true;
   }
   const auto through =
       context["usage"].toObject()["summaryThroughId"].toString();
   const auto messages =
       chat ? chat->transcript() : activeConversation()["messages"].toArray();
-  QVariantList entries;
-  QString branch, latest, reason;
+  // An end marker describes a range, not proof that any specific fact
+  // survived summarization. Do not infer replacements from similar prose.
+  const bool summary = !context["checkpoint"].toString().isEmpty();
   qsizetype boundary = 0;
+  if (summary && !through.isEmpty()) {
+    for (qsizetype i = 0; i < messages.size(); ++i) {
+      const auto entry = messages[i].toObject();
+      if (entry["id"] == through ||
+          (entry["role"] == "assistant" && entry["runId"] == through)) {
+        boundary = i + 1;
+        break;
+      }
+    }
+  }
+  QVariantList entries, sources;
+  QString branch, latest, reason;
   bool retry = false;
   for (qsizetype i = 0; i < messages.size(); ++i) {
     const auto entry = messages[i].toObject();
@@ -230,8 +251,6 @@ QVariantMap HarnessController::previewNextContext(bool side) {
     if (!user && entry["role"] != "assistant")
       continue;
     const auto run = user ? QString{} : entry["runId"].toString();
-    if (!through.isEmpty() && (id == through || run == through))
-      boundary = i + 1;
     if (!user && (status == "failed" || status == "interrupted" ||
                   status == "cancelled" || status == "partial")) {
       reason = entry["turnUsage"].toObject()["stopReason"].toString();
@@ -252,24 +271,44 @@ QVariantMap HarnessController::previewNextContext(bool side) {
         user ? status == "saved" : status == "succeeded" || status == "partial";
     if (selectable)
       latest = id;
+    const auto kept = retained.constFind(key);
     const bool active =
-        retained.contains(key) && (user || !retained.value(key));
+        kept != retained.cend() && (user || *kept == Kept::Pair);
     const bool edited = entry["edited"].toBool();
+    const auto excerpt = entry["text"].toString().left(160);
+    if (!id.isEmpty() && !excerpt.isEmpty()) {
+      QString kind = "record";
+      if (active)
+        kind = *kept == Kept::Pair      ? "full"
+               : *kept == Kept::Request ? "request"
+                                        : "excerpt";
+      else if (kept == retained.cend() && unlinked)
+        kind = "unknown";
+      else if (!edited && selectable && summary)
+        kind = !boundary ? "unknown" : i < boundary ? "range" : "record";
+      sources.append(QVariantMap{{"id", id},
+                                 {"number", i + 1},
+                                 {"kind", kind},
+                                 {"role", entry["role"].toString()},
+                                 {"branchable", selectable},
+                                 {"edited", edited},
+                                 {"excerpt", excerpt}});
+    }
     if (!edited && !(user && active))
       continue;
-    entries.append(
-        QVariantMap{{"number", i + 1},
-                    {"kind", !active  ? "record"
-                             : edited ? "edit"
-                                      : "request"},
-                    {"excerpt", entry["text"].toString().left(160)}});
+    entries.append(QVariantMap{{"number", i + 1},
+                               {"kind", !active  ? "record"
+                                        : edited ? "edit"
+                                                 : "request"},
+                               {"excerpt", excerpt}});
     if (!active && selectable)
       branch = id;
   }
   return {{"entries", entries},
+          {"sources", sources},
           {"turns", groups.size() - requests},
           {"requests", requests},
-          {"summary", !context["checkpoint"].toString().isEmpty()},
+          {"summary", summary},
           {"through", boundary},
           {"stopReason", reason},
           {"manualRetry", retry},
@@ -366,7 +405,9 @@ bool HarnessController::submitRequest(const QString &objectId,
   auto value = activeConversation();
   value["draft"] = "";
   value["context"] = QJsonArray{};
-  if (mode == "steer" && running()) {
+  // A restored recovery draft must not inherit a running turn's tools.
+  // Queue it as its own text-only turn instead.
+  if (mode == "steer" && running() && !value.value("recoveryDraft").toBool()) {
     if (Runtimes[activeSession()]->compactOnly())
       return false;
     if (Runtimes[activeSession()]->selectedObjectId() != objectId) {

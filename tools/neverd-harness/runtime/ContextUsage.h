@@ -19,6 +19,8 @@ namespace neverd::harness {
 struct ModelTurn;
 struct ContextUsage {
   qint64 Input = 0, Output = 0, Cached = 0, Tokens = 0, Baseline = 0;
+  // Billed completion tokens omitted from a tool-free DeepSeek Chat replay.
+  qint64 OmittedReasoning = 0;
   qint64 Before = 0, After = 0;
   qint64 RetainedTurns = 0, RetainedExchanges = 0, PreservedRequests = 0,
          SummaryRequests = 0;
@@ -44,7 +46,8 @@ struct ContextUsage {
   // Return the local estimate as well as updating the calibrated Tokens.
   qint64 prepare(const QJsonObject &request, bool respectLocalEstimate = false);
   void observe(ModelProtocol protocol, const QJsonObject &usage,
-               const QJsonObject &continuation, qint64 estimateInput = 0);
+               const QJsonObject &continuation, qint64 estimateInput = 0,
+               bool publicDeepSeekChat = false);
   void beginCacheComparison();
   qint64 uncachedReplay(qint64 firstInput) const;
   void reset(const QJsonObject &request, qint64 prefixInput = 0,
@@ -69,7 +72,7 @@ struct ChatPhases {
                 qint64 input, qint64 output);
     QJsonObject toJson() const;
   } Answer, Summary, Retry;
-  qint64 FirstTextMs = -1, RetryWaitMs = 0;
+  qint64 FirstTextMs = -1, RetryWaitMs = 0, PreviewJoinMs = -1;
   QJsonObject PrefixExperiment;
   bool Prepared = false;
   QJsonObject toJson() const;

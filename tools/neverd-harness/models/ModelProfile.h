@@ -24,6 +24,9 @@ struct ModelProfile {
   QString BaseUrl = "https://api.openai.com/v1";
   QString Model;
   QString CredentialId;
+  // An opt-in tool on the main conversation, not part of the router identity.
+  QString AdvisorModel;
+  bool AutomaticAdvisor = false;
   QString AnthropicVersion = "2026-10-21";
   QString CompletionTokenField = "auto";
   QString ReasoningEffort;
@@ -35,6 +38,7 @@ struct ModelProfile {
   // deepSeekChat() selects DeepSeek-specific Chat request fields.
   bool deepSeekFamily() const;
   bool officialDeepSeek() const;
+  QString deepSeekEffort() const;
   bool deepSeekChat() const;
   QString chatTokenField() const;
   int chatOutputLimit() const;
@@ -88,6 +92,9 @@ inline constexpr int kDeepSeekQueueMs = 10 * 60 * 1000;
 // Automatic preflight is optional. It gets at most one configured idle
 // interval (capped at 30 s) across all segments, corrections and waits.
 inline constexpr int kPreflightLimitMs = 30 * 1000;
+// Opt-in experiment. Only spend part of an already due preflight waiting
+// for an identical summary. This is not another request or idle timeout.
+inline constexpr int kPreviewJoinMs = 250;
 // Bound the entire plain reply, including preflight, backoff and continuation.
 // Leave room for a 256k answer at about 20 tokens/s plus the initial wait.
 inline constexpr int kMaxChatTurnMs = 4 * 60 * 60 * 1000;
@@ -113,6 +120,9 @@ inline constexpr int kReplayHistoryPercent = 25;
 inline constexpr int kCompactTargetPercent = 50;
 // Reserve part of retained history for exact earlier user requests.
 inline constexpr int kCompactUserPercent = 25;
+// For an oversized public request, bound each edge and the intervening
+// source span separately. The serialized retention budget still wins.
+inline constexpr int kChatExcerptCharacters = 256;
 inline constexpr int kTrialUserPercent = 40;
 inline constexpr int kTrialAutoCompactPercent = 70;
 inline constexpr int kCompactOutputTokens = 4096;

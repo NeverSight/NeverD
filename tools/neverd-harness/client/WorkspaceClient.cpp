@@ -98,6 +98,8 @@ QVariantMap WorkspaceClient::modelDefaults(const QString &model,
           {"outputTokens", limits.OutputTokens}};
 }
 
+int WorkspaceClient::chatNameLimit() const { return kManualTitleCharacters; }
+
 WorkspaceClient::WorkspaceClient(const QString &directory, QObject *parent)
     : QObject(parent), Directory(directory) {
   NotifyTimer.setSingleShot(true);
@@ -250,7 +252,8 @@ QJsonValue WorkspaceClient::request(const QString &name, const QJsonArray &args,
        QUrl(args.at(0).toString()).scheme() == "nd-evidence"))
     ShowEvidence = true;
   if (name == "createSideChat" || name == "createSideChatFromSelection" ||
-      name == "selectSideChat" || name == "branchFromMessage")
+      name == "selectSideChat" || name == "branchFromMessage" ||
+      (name == "prepareReplyRecovery" && args.at(2).toBool()))
     ShowChat = true;
   // Main drafts are optimistic; side chats use an ordered round trip.
   if (name == "setDraft" && sideId.isEmpty()) {
@@ -382,10 +385,17 @@ void WorkspaceClient::notify() {
     else if (type == "gateway_tested")
       emit gatewayTested(event.value("requestId").toInt(),
                          event.value("result").toObject().toVariantMap());
+    else if (type == "backup_encryption_finished")
+      emit backupEncryptionFinished(
+          event.value("requestId").toInt(),
+          event.value("result").toObject().toVariantMap());
     else if (type == "model_context_resolved")
       emit modelContextResolved(
           event.value("requestId").toInt(), event.value("tokens").toInt(), text,
           event.value("capabilities").toObject().toVariantMap());
+    else if (type == "advisor_resolved")
+      emit advisorResolved(event.value("requestId").toString(),
+                           event.value("answer").toString(), text);
     else if (type == "model_list_resolved")
       emit modelListResolved(event.value("requestId").toInt(),
                              event.value("models").toArray().toVariantList(),

@@ -669,6 +669,65 @@ private slots:
     QVERIFY(reopened.prepareClose());
   }
 
+  void restoreUnsentDrafts() {
+    QTemporaryDir directory;
+    const auto home = directory.filePath("home");
+    const auto project = directory.filePath("notes");
+    const QString first = "  继续 👋\n@";
+    QString error;
+    {
+      WorkspaceClient workspace(home);
+      QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+      QVERIFY(workspace.createProject("Notes", project));
+      QVERIFY(!workspace.swapDraft(false, 0));
+      workspace.setDraft(first);
+      workspace.attachSelection("Private excerpt", "Note", false);
+      QVERIFY(!workspace.swapDraft(false, first.size() + 1));
+      QCOMPARE(workspace.draft(), first);
+      QVERIFY(workspace.swapDraft(false, 4));
+      QCOMPARE(workspace.stashedCursor(), 4);
+      QVERIFY(workspace.draft().isEmpty());
+      QVERIFY(workspace.draftContext().isEmpty());
+      QVERIFY(workspace.createSideChat());
+      auto *chat = workspace.sideChat();
+      QVERIFY(chat);
+      QCOMPARE(chat->stashedCursor(), -1);
+      chat->setDraft("Side only");
+      QVERIFY(workspace.swapDraft(true, 0));
+      QVERIFY(chat->draft().isEmpty());
+      QCOMPARE(chat->stashedCursor(), 0);
+      QVERIFY(workspace.prepareClose());
+    }
+    WorkspaceClient reopened(home);
+    QVERIFY2(reopened.initialize(project, error), qPrintable(error));
+    const auto sessions =
+        reopened.projects().first().toMap()["sessions"].toList();
+    QVERIFY(sessions.first().toMap()["hasDraft"].toBool());
+    QCOMPARE(reopened.stashedCursor(), 4);
+    reopened.setDraft("Next");
+    QVERIFY(reopened.swapDraft(false, 2));
+    QCOMPARE(reopened.draft(), first);
+    QCOMPARE(reopened.draftContext().size(), 1);
+    QCOMPARE(reopened.stashedCursor(), 2);
+    auto *chat = reopened.sideChat();
+    QVERIFY(chat);
+    QVERIFY(reopened.swapDraft(true, 0));
+    QCOMPARE(chat->draft(), "Side only");
+    QCOMPARE(chat->stashedCursor(), -1);
+    QVERIFY(chat->draftContext().isEmpty());
+    QVERIFY(reopened.swapDraft(false, 4));
+    QCOMPARE(reopened.draft(), "Next");
+    QVERIFY(reopened.draftContext().isEmpty());
+    reopened.setDraft("");
+    QVERIFY(reopened.swapDraft(false, 0));
+    QCOMPARE(reopened.draft(), first);
+    QCOMPARE(reopened.stashedCursor(), -1);
+    QVERIFY(reopened.pendingInputs().isEmpty());
+    QVERIFY(reopened.messages().isEmpty());
+    QVERIFY(chat->messages().isEmpty());
+    QVERIFY(reopened.prepareClose());
+  }
+
   void exportSnapshotsTheRequestedSessionWithoutSwitching() {
     QTemporaryDir directory;
     ModelServer server;
@@ -1238,9 +1297,13 @@ private slots:
         server.respond(1, protocol, {}, {"unexpected"});
       else if (outcome == "echo")
         server.respond(1, protocol, "First line");
-      else if (outcome == "busy")
+      else if (outcome == "busy") {
         server.sendJson(1, {{"error", QJsonObject{{"message", "busy"}}}}, 503);
-      else {
+        QTRY_COMPARE(server.Requests.size(), 3);
+        QCOMPARE(server.Requests[2], retry);
+        server.sendJson(2, {{"error", QJsonObject{{"message", "denied"}}}},
+                        401);
+      } else {
         const QString draft = "First line\nSecond";
         server.cutOff(1, protocol, outcome == "suffix" ? "\nSecond" : draft);
         QTRY_COMPARE(server.Requests.size(), 3);
@@ -1257,7 +1320,8 @@ private slots:
       if (outcome == "cut" || outcome == "suffix")
         QVERIFY(reply["text"].toString().startsWith("First line\nSecond"));
     }
-    const int attempts = outcome == "cut" || outcome == "suffix" ? 3 : 2;
+    const int attempts =
+        outcome == "cut" || outcome == "suffix" || outcome == "busy" ? 3 : 2;
     QCOMPARE(server.Requests.size(), attempts);
     if (outcome == "cut" || outcome == "suffix" || outcome == "busy" ||
         outcome == "echo") {
@@ -1456,6 +1520,288 @@ private slots:
     QVERIFY(reopened.prepareClose());
   }
 
+  void automaticAdvisorIsOptInAndToolFree() {
+    QTemporaryDir directory;
+    ModelServer server;
+    const auto home = directory.filePath("home");
+    const auto profile = server.profile();
+    QString error;
+    {
+      WorkspaceClient workspace(home);
+      QVERIFY(workspace.initialize({}, error));
+      QVERIFY(workspace.createProject("Notes", directory.filePath("notes")));
+      QVERIFY(workspace.updateModelSettings(profile.toJson().toVariantMap(), "",
+                                            false, ""));
+      QVERIFY(!workspace.modelSettings().value("automaticAdvisor").toBool());
+      QVERIFY(!workspace.configureAdvisor("stale", "reviewer", true));
+      QVERIFY(!workspace.configureAdvisor(profile.BaseUrl, " ", true));
+      QVERIFY(workspace.configureAdvisor(profile.BaseUrl, "reviewer", true));
+      QVERIFY(workspace.updateToolAccess("read-only"));
+      QVERIFY(workspace.prepareClose());
+    }
+    WorkspaceClient workspace(home);
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    QCOMPARE(workspace.modelSettings().value("advisorModel").toString(),
+             "reviewer");
+    QVERIFY(workspace.modelSettings().value("automaticAdvisor").toBool());
+    workspace.setDraft("A private example");
+    QVERIFY(workspace.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto advertised = [&server](int i) {
+      return QJsonDocument(server.Requests[i]["tools"].toArray())
+          .toJson()
+          .contains("ask_advisor");
+    };
+    QVERIFY(advertised(0));
+    server.respond(0, profile.Protocol, {}, {"ask_advisor"},
+                   {{"question", "Which tradeoff should I check?"}});
+    QTRY_COMPARE(server.Requests.size(), 2);
+    const auto consult = server.Requests[1];
+    QCOMPARE(consult["model"].toString(), "reviewer");
+    QVERIFY(consult["tools"].toArray().isEmpty());
+    QVERIFY(!consult.contains("previous_response_id"));
+    QVERIFY(QJsonDocument(consult).toJson().contains("Which tradeoff"));
+    QVERIFY(!QJsonDocument(consult).toJson().contains("A private example"));
+    server.respond(1, profile.Protocol, "Check the maintenance cost.");
+    QTRY_COMPARE(server.Requests.size(), 3);
+    QCOMPARE(server.Requests[2]["model"].toString(), "mock");
+    QVERIFY(!advertised(2));
+    QVERIFY(QJsonDocument(server.Requests[2])
+                .toJson()
+                .contains("maintenance cost"));
+    server.respond(2, profile.Protocol, "Complete answer.");
+    QTRY_VERIFY(!workspace.running());
+    QCOMPARE(workspace.messages().size(), 2);
+    QVERIFY(workspace.createSideChat());
+    workspace.sideChat()->setDraft("Question without consulting");
+    QVERIFY(workspace.sendSideRequest());
+    QTRY_COMPARE(server.Requests.size(), 4);
+    QVERIFY(advertised(3));
+    server.respond(3, profile.Protocol, "Direct answer.");
+    QTRY_VERIFY(!workspace.sideChat()->running());
+    QVERIFY(workspace.updateToolAccess("chat-only"));
+    workspace.setDraft("No tools");
+    QVERIFY(workspace.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 5);
+    QVERIFY(!advertised(4));
+    server.respond(4, profile.Protocol, "No tools used.");
+    QTRY_VERIFY(!workspace.running());
+    QVERIFY(workspace.updateToolAccess("full"));
+    QVERIFY(workspace.configureAdvisor(profile.BaseUrl, "reviewer", false));
+    workspace.setDraft("No advisor");
+    QVERIFY(workspace.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 6);
+    QVERIFY(!advertised(5));
+    server.respond(5, profile.Protocol, "No advisor used.");
+    QTRY_VERIFY(!workspace.running());
+    QCOMPARE(server.Requests.size(), 6);
+  }
+
+  void advisorOnlySendsThePreview() {
+    QTemporaryDir directory;
+    ModelServer server;
+    WorkspaceClient workspace(directory.filePath("home"));
+    QString error;
+    QVERIFY(workspace.initialize({}, error, false));
+    QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
+    const auto profile = server.profile();
+    QVERIFY(workspace.updateModelSettings(profile.toJson().toVariantMap(), "",
+                                          false, ""));
+    workspace.setDraft("Private draft");
+    QSignalSpy replies(&workspace, &WorkspaceClient::advisorResolved);
+    workspace.askAdvisor("a", "https://stale.invalid", "other", "review");
+    QTRY_COMPARE(replies.size(), 1);
+    QVERIFY(!replies.takeFirst()[2].toString().isEmpty());
+    QCOMPARE(server.Requests.size(), 0);
+    workspace.askAdvisor("b", profile.BaseUrl, "other",
+                         "Check this conclusion");
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto request = server.Requests.first();
+    QCOMPARE(request["model"].toString(), "other");
+    QVERIFY(request["tools"].toArray().isEmpty());
+    QVERIFY(!request.contains("previous_response_id"));
+    const auto json = QJsonDocument(request).toJson();
+    QVERIFY(json.contains("Check this conclusion"));
+    QVERIFY(!json.contains("Private draft"));
+    workspace.cancelAdvisor("stale");
+    server.respond(0, ModelProtocol::Responses, "Review result");
+    QTRY_COMPARE(replies.size(), 1);
+    const auto reply = replies.takeFirst();
+    QCOMPARE(reply[0].toString(), "b");
+    QCOMPARE(reply[1].toString(), "Review result");
+    QVERIFY(reply[2].toString().isEmpty());
+    workspace.askAdvisor("c", profile.BaseUrl, "other", "Cancel this");
+    QTRY_COMPARE(server.Requests.size(), 2);
+    workspace.cancelAdvisor("c");
+    workspace.askAdvisor("d", profile.BaseUrl, "other", "Try again");
+    QTRY_COMPARE(server.Requests.size(), 3);
+    server.respond(2, ModelProtocol::Responses, "Fresh result");
+    QTRY_COMPARE(replies.size(), 1);
+    QCOMPARE(replies.first()[0].toString(), "d");
+    QCOMPARE(workspace.modelSettings()["model"].toString(), "mock");
+    QCOMPARE(workspace.draft(), "Private draft");
+    QVERIFY(workspace.messages().isEmpty());
+  }
+
+  void rewindRestoresDraftWithoutChangingSource() {
+    QTemporaryDir directory;
+    ModelServer server;
+    const auto home = directory.filePath("home");
+    const auto folder = directory.filePath("project");
+    QString error, project, original, newId;
+    {
+      WorkspaceClient workspace(home);
+      QVERIFY(workspace.initialize({}, error, false));
+      QVERIFY(workspace.createProject("Notes", folder));
+      project = workspace.activeId();
+      original = workspace.activeProject()["sessionId"].toString();
+      QVERIFY(workspace.updateModelSettings(
+          server.profile().toJson().toVariantMap(), "", false, ""));
+      workspace.setDraft("First question");
+      QVERIFY(workspace.sendRequest(""));
+      QTRY_COMPARE(server.Requests.size(), 1);
+      server.respond(0, ModelProtocol::Responses, "First answer");
+      QTRY_VERIFY(!workspace.running());
+      const auto first = workspace.messages()[0].toMap()["id"].toString();
+      const auto stale = workspace.previewBranch(first, false);
+      workspace.setDraft("Second question");
+      QVERIFY(workspace.sendRequest(""));
+      QTRY_COMPARE(server.Requests.size(), 2);
+      server.respond(1, ModelProtocol::Responses, "Future answer");
+      QTRY_VERIFY(!workspace.running());
+      workspace.setDraft("Separate draft");
+      const auto source = workspace.messages();
+      QCOMPARE(source.size(), 4);
+      QVERIFY(
+          !workspace.rewindSession(first, false, stale["revision"].toString()));
+      const auto answer = source[1].toMap()["id"].toString();
+      QVERIFY(!workspace.rewindSession(
+          answer, false,
+          workspace.previewBranch(answer, false)["revision"].toString()));
+      const auto second = source[2].toMap()["id"].toString();
+      const auto rev =
+          workspace.previewBranch(second, false)["revision"].toString();
+      QVERIFY(workspace.rewindSession(second, false, rev));
+      QCOMPARE(workspace.messages().size(), 2);
+      QCOMPARE(workspace.draft(), "Second question");
+      newId = workspace.activeProject()["sessionId"].toString();
+      QVERIFY(newId != original);
+      QCOMPARE(server.Requests.size(), 2);
+      QVERIFY(workspace.prepareClose());
+    }
+    WorkspaceClient workspace(home);
+    QVERIFY(workspace.initialize({}, error, false));
+    QVERIFY(workspace.selectSession(project, newId));
+    QCOMPARE(workspace.draft(), "Second question");
+    workspace.setDraft("New question");
+    QVERIFY(workspace.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 3);
+    const auto request = QJsonDocument(server.Requests.last()).toJson();
+    QVERIFY(request.contains("First answer"));
+    QVERIFY(!request.contains("Future answer"));
+    QVERIFY(!request.contains("Second question"));
+    server.respond(2, ModelProtocol::Responses, "New answer");
+    QTRY_VERIFY(!workspace.running());
+    QVERIFY(workspace.selectSession(project, original));
+    QCOMPARE(workspace.messages().size(), 4);
+    QCOMPARE(workspace.draft(), "Separate draft");
+    QVERIFY(workspace.createSideChat());
+    const auto side = workspace.sideChat()->id();
+    workspace.sideChat()->setDraft("Side question");
+    QVERIFY(workspace.sendSideRequest());
+    QTRY_COMPARE(server.Requests.size(), 4);
+    server.respond(3, ModelProtocol::Responses, "Side answer");
+    QTRY_VERIFY(!workspace.sideChat()->running());
+    const auto question =
+        workspace.sideChat()->messages()[0].toMap()["id"].toString();
+    QVERIFY(workspace.rewindSession(
+        question, true,
+        workspace.previewBranch(question, true)["revision"].toString()));
+    QVERIFY(workspace.sideChat()->id() != side);
+    QCOMPARE(workspace.sideChat()->draft(), "Side question");
+    QVERIFY(workspace.sideChat()->messages().isEmpty());
+    QVERIFY(workspace.selectSideChat(side));
+    QCOMPARE(workspace.sideChat()->messages().size(), 2);
+    QCOMPARE(server.Requests.size(), 4);
+  }
+
+  void manualTitlesSurviveLateNamingAndRestart() {
+    QTemporaryDir directory;
+    ModelServer server;
+    const auto home = directory.filePath("home");
+    const auto folder = directory.filePath("project");
+    const QString title = "目录 · Performance review for December";
+    const QString sideTitle = "Appendix – independent notes";
+    QString error;
+    {
+      WorkspaceClient workspace(home);
+      QVERIFY2(workspace.initialize({}, error, true), qPrintable(error));
+      QVERIFY(workspace.createProject("Notes", folder));
+      const auto project = workspace.activeId();
+      QVERIFY(workspace.updateModelSettings(
+          server.profile().toJson().toVariantMap(), "", false, ""));
+      workspace.setDraft("First question");
+      QVERIFY(workspace.sendRequest(""));
+      QTRY_COMPARE(server.Requests.size(), 2);
+      const int naming = server.Requests.first().contains("tools") ? 1 : 0;
+      workspace.setDraft("Unsent main");
+      QVERIFY(workspace.renameSession(project, "", "", "  " + title + "  "));
+      QCOMPARE(workspace.activeProject()["sessionTitle"].toString(), title);
+      server.respond(naming, ModelProtocol::Responses, "Late title");
+      server.respond(1 - naming, ModelProtocol::Responses, "First answer");
+      QTRY_VERIFY(!workspace.running());
+      QCOMPARE(workspace.draft(), "Unsent main");
+      QCOMPARE(workspace.messages().last().toMap()["text"].toString(),
+               "First answer");
+      QCOMPARE(workspace.activeProject()["sessionTitle"].toString(), title);
+
+      QVERIFY(workspace.createSideChat());
+      const auto side = workspace.sideChat()->id();
+      workspace.sideChat()->setDraft("Related question");
+      QVERIFY(workspace.sendSideRequest());
+      QTRY_COMPARE(server.Requests.size(), 4);
+      const int sideNaming = server.Requests[2].contains("tools") ? 3 : 2;
+      QVERIFY(workspace.renameSession(project, "", side, sideTitle));
+      workspace.sideChat()->setDraft("Unsent side");
+      server.respond(sideNaming, ModelProtocol::Responses, "Late side title");
+      server.respond(5 - sideNaming, ModelProtocol::Responses, "Side answer");
+      QTRY_VERIFY(!workspace.sideChat()->running());
+      QCOMPARE(workspace.sideChat()->title(), sideTitle);
+      QCOMPARE(workspace.sideChat()->draft(), "Unsent side");
+
+      QVERIFY(workspace.createSession(project));
+      const auto other = workspace.activeProject()["sessionId"].toString();
+      QVERIFY(!workspace.renameSession(project, other, side, "Wrong parent"));
+      QVERIFY(!workspace.renameSession(project, "", "", "   "));
+      QVERIFY(!workspace.renameSession(
+          project, "", "", QString(kManualTitleCharacters + 1, 'x')));
+      QVERIFY(!workspace.renameSession(project, "unknown", "", title));
+      QVERIFY(workspace.renameSession(project, other, "", "Before sending"));
+      workspace.setDraft("Next question");
+      QVERIFY(workspace.sendRequest(""));
+      QTRY_COMPARE(server.Requests.size(), 5);
+      QVERIFY(server.Requests.last().contains("tools"));
+      server.respond(4, ModelProtocol::Responses, "Next answer");
+      QTRY_VERIFY(!workspace.running());
+      QCOMPARE(workspace.activeProject()["sessionTitle"].toString(),
+               "Before sending");
+      QVERIFY(workspace.renameSession(project, "", "", title + " #2"));
+      QCOMPARE(workspace.activeProject()["sessionId"].toString(), other);
+      QVERIFY(workspace.selectSession(project, ""));
+      QVERIFY(workspace.prepareClose());
+    }
+    WorkspaceClient reopened(home);
+    QVERIFY2(reopened.initialize(folder, error, true), qPrintable(error));
+    QCOMPARE(reopened.activeProject()["sessionTitle"].toString(),
+             title + " #2");
+    QCOMPARE(reopened.draft(), "Unsent main");
+    QVERIFY(reopened.sideChat());
+    QCOMPARE(reopened.sideChat()->title(), sideTitle);
+    QCOMPARE(reopened.sideChat()->draft(), "Unsent side");
+    QCOMPARE(server.Requests.size(), 5);
+    QVERIFY(reopened.prepareClose());
+  }
+
   void invalidTitleKeepsTheFirstQuestion() {
     QTemporaryDir directory;
     ModelServer server;
@@ -1478,6 +1824,78 @@ private slots:
     QCOMPARE(workspace.messages().last().toMap()["text"].toString(),
              "Reviewed");
     QVERIFY(workspace.prepareClose());
+  }
+
+  void pinsKeepConversationIdentityAndDrafts() {
+    QTemporaryDir directory;
+    const auto home = directory.filePath("home");
+    const auto folder = directory.filePath("notebook");
+    QString error, project, newer;
+    {
+      WorkspaceClient workspace(home);
+      QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+      QVERIFY(workspace.createProject("Notebook", folder));
+      project = workspace.activeId();
+      workspace.setDraft("Original draft");
+      QVERIFY(workspace.createSession(project));
+      newer = workspace.activeProject()["sessionId"].toString();
+      workspace.setDraft("Newer draft");
+      QVERIFY(workspace.setSessionPinned(project, "", true));
+      QVERIFY(workspace.setSessionPinned(project, "", true));
+      const auto rows =
+          workspace.projects().first().toMap()["sessions"].toList();
+      QCOMPARE(rows.size(), 2);
+      QCOMPARE(rows.first().toMap()["id"].toString(), QString{});
+      QCOMPARE(rows.first().toMap()["number"].toInt(), 1);
+      QVERIFY(rows.first().toMap()["pinned"].toBool());
+      QCOMPARE(workspace.activeProject()["sessionId"].toString(), newer);
+      QCOMPARE(workspace.draft(), "Newer draft");
+      QVERIFY(workspace.createProject("Other", directory.filePath("other")));
+      QVERIFY(!workspace.activeProject()["sessionPinned"].toBool());
+      QVERIFY(workspace.setSessionPinned(project, newer, true));
+      QVERIFY(workspace.activeId() != project);
+      QVERIFY(workspace.prepareClose());
+    }
+    {
+      WorkspaceClient workspace(home);
+      QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+      QVERIFY(workspace.selectProject(project));
+      QVERIFY(workspace.activeProject()["sessionPinned"].toBool());
+      QVERIFY(workspace.setSessionPinned(project, newer, false));
+      QVERIFY(workspace.archiveSession(project, ""));
+      QVERIFY(!workspace.setSessionPinned(project, "", false));
+      QVERIFY(workspace.restoreSession(project, ""));
+      QVERIFY(workspace.selectSession(project, ""));
+      QVERIFY(workspace.activeProject()["sessionPinned"].toBool());
+      QCOMPARE(workspace.draft(), "Original draft");
+      QVERIFY(workspace.deleteSession(project, ""));
+      QCOMPARE(workspace.draft(), "Newer draft");
+      QVERIFY(!workspace.activeProject()["sessionPinned"].toBool());
+      QVERIFY(!workspace.setSessionPinned(project, "", true));
+      QJsonObject index;
+      QVERIFY(ProjectStore::readJson(folder + "/.nd-harness/sessions.json",
+                                     index, error));
+      QVERIFY(!index.contains("pinned"));
+    }
+  }
+
+  void invalidPinListsAreRejected() {
+    QTemporaryDir directory;
+    const Project project{"test", "Notebook", directory.path(), {}};
+    const auto state = ProjectStore::stateDirectory(project);
+    QVERIFY(QDir().mkpath(state));
+    QString error;
+    SessionIndex index;
+    for (const auto &invalid : QList<QJsonValue>{
+             true, QJsonArray{1}, QJsonArray{"", ""}, QJsonArray{"missing"}}) {
+      QVERIFY(ProjectStore::writeJson(state + "/sessions.json",
+                                      {{"version", 1},
+                                       {"active", ""},
+                                       {"sessions", QJsonArray{""}},
+                                       {"pinned", invalid}},
+                                      error));
+      QVERIFY(!SessionIndex::load(project, index, error));
+    }
   }
 
   void archivedConversationsStayWithTheirProject() {
@@ -1569,6 +1987,8 @@ private slots:
     // A directory in the index file's place forces QSaveFile to fail.
     const auto state = QDir(folder).filePath(".nd-harness");
     QVERIFY(QDir().mkdir(state + "/sessions.json"));
+    QVERIFY(!controller.setSessionPinned(project, "", true));
+    QVERIFY(!controller.activeProject()["sessionPinned"].toBool());
     QVERIFY(!controller.deleteSession(project, ""));
     QCOMPARE(controller.messages().size(), 1);
     QVERIFY(controller.sideChat());

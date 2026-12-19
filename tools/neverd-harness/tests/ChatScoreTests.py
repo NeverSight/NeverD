@@ -6,6 +6,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ChatArena as arena  # noqa: E402
 import ChatLive as quality  # noqa: E402
 import ChatScore as score  # noqa: E402
 
@@ -46,7 +47,104 @@ def cell(*samples):
     return score.scoreboard(samples)["overall"][0]["rows"][0]
 
 
+def campaign(spec):
+    """Synthetic proof records only; no credentials, adapter or network."""
+    rows = []
+    for name in quality.CASES:
+        cap, last = quality.budget(name)
+        _, _, wanted, digest = quality.task(name)
+        posts, turns = [], {}
+        stages = {"compaction": ("primary", "verification"), "reopen": ("setup", "primary")}
+        for stage in stages.get(name, ("primary",)):
+            compact = int(name == "compaction" and stage == "primary")
+            answer = quality.answer_digest("OK" if stage == "setup" else wanted)
+            turns[stage] = dict(
+                status="succeeded",
+                elapsedMs=50,
+                firstTextMs=40,
+                summaryWaitMs=10,
+                answerDigest=answer,
+                capacityStarts=compact,
+                compacted=compact,
+            )
+            if last:
+                turns[stage]["persistedDigest"] = answer
+            kinds = ["summary"] * compact + ["answer"] + (["continuation"] if last else [])
+            for kind in kinds:
+                off = kind == "continuation"
+                responses = spec["protocol"] == "responses"
+                posts.append(
+                    dict(
+                        stage=stage,
+                        kind=kind,
+                        receipt=True,
+                        cap=cap,
+                        input=22,
+                        output=13,
+                        fingerprint="d" * 64,
+                        cost=None,
+                        limited=bool(last and not off),
+                        toolCount=0,
+                        providerStop=quality.replay.CHAT_STOPS[spec["protocol"]][
+                            bool(last and not off)
+                        ],
+                        reportedModelHash="a" * 64,
+                        reportedModelChanged=False,
+                        requestedEffort="none" if off and responses else None,
+                        requestedThinking=None if responses else "disabled" if off else "enabled",
+                        thinkingOff=off,
+                        reasoningEvidence="unknown",
+                    )
+                )
+        n = len(posts)
+        rows.append(
+            trial(
+                source="live",
+                product="NeverD",
+                suite=quality.SUITE,
+                contract=quality.CONTRACT,
+                version="c" * 64,
+                repeat=1,
+                taskDigest=digest,
+                fault="cutoff" if last else name,
+                case=name,
+                posts=posts,
+                turns=turns,
+                context=quality.WINDOW,
+                timeoutSeconds=quality.TIMEOUT,
+                model=spec["model"],
+                protocol=spec["protocol"],
+                route=spec["endpoint"],
+                output=cap,
+                status="succeeded",
+                draftRestored=False,
+                summaryWaitMs=10,
+                primaryElapsedMs=50,
+                verificationMs=50 if name == "compaction" else None,
+                elapsedMs=100,
+                sessionReceipt=dict(requests=n, input=22 * n, output=13 * n, unknown=0),
+            )
+        )
+    return rows
+
+
 class Scores(unittest.TestCase):
+    def test_incomplete_or_failed_receipts_are_not_savings(self):
+        good = dict(input=100, cached=30, output=7, fingerprint="a", cost=0.2)
+        row = trial(posts=[good, dict(good, kind="failed-summary", fingerprint="b")])
+        stats = cell(row)
+        self.assertEqual(stats["observedCacheHitRate"], 0.3)
+        self.assertEqual(stats["wastedTokens"], 107)
+        missing = trial(case="lost", passed=False, posts=[dict(fingerprint="c", cost=None)])
+        stats = cell(row, missing)
+        self.assertIsNone(stats["wastedTokens"])
+        self.assertEqual(stats["knownWastedTokens"], 107)
+        self.assertIsNone(stats["observedCacheHitRate"])
+        self.assertIsNone(stats["costPerQualified"])
+        self.assertEqual(cell(row, dict(missing, posts=[]))["costPerQualified"], "0.4")
+        self.assertEqual(cell(dict(row, manual=True))["wastedTokens"], 214)
+        self.assertIsNone(cell(trial(posts=[dict(good, receipt=False)]))["observedCacheHitRate"])
+
     def test_pinned_messages_profile(self):
         base = "https://api.deepseek.com/anthropic"
         model = dict(model="deepseek-v4-flash", protocol="messages", url=base)
@@ -60,47 +158,15 @@ class Scores(unittest.TestCase):
         model = dict(
             model=quality.replay.MORPH_FLASH, protocol="responses", url="https://api.morphllm.com"
         )
-        endpoint = quality.route(model, "morph")
-
-        def make(name):
-            cap, last = quality.budget(name)
-            post = dict(
-                kind="answer",
-                receipt=True,
-                input=22,
-                output=13,
-                cap=cap,
-                cost=None,
-                reportedModelHash=None,
-                thinkingOff=False,
-                reasoningEvidence="unknown",
-            )
-            attempts = [post]
-            if last:
-                attempts.append(dict(post, kind="continuation", thinkingOff=True))
-            return trial(
-                case=name,
-                posts=attempts,
-                context=quality.WINDOW,
-                timeoutSeconds=quality.TIMEOUT,
-                source="live",
-                model=model["model"],
-                protocol="responses",
-                route=endpoint,
-                output=cap,
-                status="succeeded",
-                summaryWaitMs=10,
-                verificationMs=15,
-            )
 
         def gate(rows):
             return quality.release_gate(rows, model, "morph")
 
-        rows = [make(name) for name in quality.CASES]
+        rows = campaign(next(quality.capabilities()))
         report = gate(rows)
         self.assertTrue(report["passed"])
         self.assertIsNone(report["cacheHitRate"])
-        self.assertEqual(report["missingReportedModel"], report["posts"])
+        self.assertEqual(report["missingReportedModel"], 0)
         self.assertEqual(report["thinkingOffEvidence"], dict(positive=0, zero=0, unknown=3))
         self.assertFalse(gate(rows[:-1])["passed"])
         for bad in (
@@ -122,13 +188,124 @@ class Scores(unittest.TestCase):
             dict(output=129),
             dict(thinkingOff=False),
             dict(reasoningEvidence="positive"),
+            dict(toolCount=1),
+            dict(toolCount=False),
+            dict(providerStop=None),
+            dict(providerStop="stop"),
         ):
-            replacement = make(quality.JOINT)
+            replacement = campaign(next(quality.capabilities()))[-1]
             replacement["posts"][-1].update(bad)
             self.assertFalse(gate([*rows[:-1], replacement])["passed"], bad)
         rows[0]["posts"][0]["reportedModelHash"] = "a" * 64
         rows[-1]["posts"][0]["reportedModelHash"] = "b" * 64
         self.assertFalse(gate(rows)["checks"]["stableReportedModel"])
+
+    def test_capability_evidence_is_scoped_and_fail_closed(self):
+        specs = list(quality.capabilities())
+        self.assertTrue(all(s["evidence"] == "unknown" and not s["campaign"] for s in specs))
+        for spec in specs:
+            rows = campaign(spec)
+            (measured,) = [s for s in quality.capabilities(rows) if s["evidence"] == "verified"]
+            self.assertEqual(measured["scope"], "text-only")
+            self.assertEqual(measured["workspaceEvidence"], "unknown")
+            for key in ("service", "protocol", "model", "endpoint"):
+                self.assertEqual(measured[key], spec[key])
+            observations = measured["campaign"]["observations"]
+            self.assertEqual(
+                {p["kind"] for p in observations}, {"summary", "answer", "continuation"}
+            )
+            self.assertTrue(
+                all(
+                    p["cached"] is p["reasoning"] is p["absoluteInputError"] is None
+                    for p in observations
+                )
+            )
+            for key, value in (("source", "mock"), ("contract", "older"), ("route", "elsewhere")):
+                changed = [dict(r, **{key: value}) for r in rows]
+                self.assertFalse(
+                    any(s["evidence"] == "verified" for s in quality.capabilities(changed))
+                )
+
+    def test_removed_or_reordered_evidence_never_passes(self):
+        spec = next(quality.capabilities())
+
+        def accepted(rows):
+            return next(quality.capabilities(rows))["campaign"]["passed"]
+
+        for label in (
+            "summary",
+            "verification",
+            "no-cut",
+            "cut-last",
+            "order",
+            "unknown-stage",
+            "task",
+            "delivery",
+            "persistence",
+            "counter",
+            "extra-summary",
+            "missing-commit",
+            "model-change",
+            "no-model",
+            "failed",
+            "effort",
+            "reasoning",
+            "lost-setup",
+        ):
+            rows = campaign(spec)
+            cut, reopen, compact = rows[1], rows[3], rows[4]
+            if label == "summary":
+                compact["posts"].pop(0)
+            if label == "verification":
+                compact["posts"].pop()
+            if label == "order":
+                compact["posts"].reverse()
+            if label == "extra-summary":
+                compact["posts"].append(compact["posts"][0])
+            if label == "no-cut":
+                cut["posts"][0]["limited"] = False
+            if label == "cut-last":
+                cut["posts"][-1]["limited"] = True
+            if label == "unknown-stage":
+                cut["posts"][-1]["stage"] = "unplanned"
+            if label == "task":
+                cut["taskDigest"] = compact["taskDigest"]
+            if label == "delivery":
+                compact["turns"]["verification"]["answerDigest"] = "e" * 64
+            if label == "persistence":
+                del cut["turns"]["primary"]["persistedDigest"]
+            if label == "counter":
+                cut["sessionReceipt"]["output"] += 1
+            if label == "missing-commit":
+                compact["turns"]["primary"]["compacted"] = 0
+            if label == "lost-setup":
+                del reopen["turns"]["setup"]
+            if label == "model-change":
+                cut["posts"][0]["reportedModelChanged"] = True
+            if label == "no-model":
+                cut["posts"][0]["reportedModelHash"] = None
+            if label == "failed":
+                cut["posts"][-1]["failed"] = True
+            if label == "effort":
+                cut["posts"][-1]["requestedEffort"] = "high"
+            if label == "reasoning":
+                cut["posts"][-1]["reasoning"] = 1
+            # Even coherent totals cannot replace a missing phase.
+            compact["sessionReceipt"] = dict(
+                requests=len(compact["posts"]),
+                input=22 * len(compact["posts"]),
+                output=13 * len(compact["posts"]),
+                unknown=0,
+            )
+            self.assertTrue(all(row["passed"] for row in rows))
+            self.assertFalse(accepted(rows), label)
+
+    def test_usage_must_belong_to_the_current_request(self):
+        req = dict(kind="model_request", request=dict(model="fixture"))
+        res = dict(kind="model_response", usage=dict(input_tokens=11, output_tokens=2))
+        for events in ([res], [req, res, res], [req, dict(res, kind="context_summary_response")]):
+            with self.assertRaises(ValueError):
+                quality.posts(events, "fixture", None)
 
     def test_summary_spans_stop_on_terminal_event(self):
         def event(kind, ms):
@@ -264,6 +441,18 @@ class Scores(unittest.TestCase):
         with self.assertRaises(ValueError):
             quality.route(model, "deepseek")
 
+    def test_chat_cache_aliases_match_the_workspace(self):
+        request = dict(kind="model_request", request=dict(model="fixture", messages=[]))
+        for name, usage, expected in quality.replay.cache_receipts():
+            with self.subTest(name=name):
+                response = dict(kind="model_response", usage=usage)
+                (post,) = quality.posts(
+                    [request, response], "fixture", (1, 10, 20), "chat-completions"
+                )
+                self.assertTrue(post["receipt"])
+                self.assertEqual(post.get("cached"), expected)
+                self.assertEqual(post["cost"] is None, expected is None)
+
     def test_live_accounting_omits_unverified_costs_and_content(self):
         request = dict(kind="model_request", request=dict(model="fixture", input="PRIVATE"))
         usage = dict(
@@ -364,6 +553,41 @@ class Scores(unittest.TestCase):
         self.assertAlmostEqual(got["qualified"]["ci95"][0], 0.838875, places=5)
         self.assertEqual(got["correction"]["rate"], 0.05)
         self.assertIsNone(got["consistency"]["ci95"])
+
+    def test_clustered_delta_does_not_treat_copies_as_tasks(self):
+        def difference(a, b):
+            rows = [
+                trial(case=case, publicPrompt=case, repeat=i + 1, product=p, passed=(p == case))
+                for case, n in (("one", a), ("two", b))
+                for i in range(n)
+                for p in ("one", "two")
+            ]
+            return score.scoreboard(rows[::-1])["overall"][0]["pairs"][0]["taskDelta"]
+
+        self.assertEqual(difference(1, 0), dict(tasks=1, mean=1, ci95=None))
+        two = difference(1, 1)
+        self.assertEqual(two, dict(tasks=2, mean=0, ci95=[-1, 1]))
+        self.assertEqual(difference(50, 50), two)
+        self.assertEqual(difference(50, 1), two)
+
+    def test_clustered_preferences_include_manual_work_and_ties(self):
+        rows = [
+            trial(
+                product=p,
+                repeat=i,
+                manual=(p == "one" and i == 1),
+                publicPrompt="q",
+                publicAnswer="37",
+            )
+            for p in ("one", "two")
+            for i in (1, 2)
+        ]
+        sheet, key = score.blind_sheet(rows)
+        votes = [dict(id=x["id"], winner="tie") for x in sheet]
+        ratings = score.blind_ratings(rows, key, votes)
+        pair = score.scoreboard(rows, ratings)["overall"][0]["pairs"][0]
+        self.assertEqual(pair["taskDelta"]["mean"], -0.5)
+        self.assertEqual(pair["preferenceByTask"], dict(tasks=1, mean=0, ci95=None))
 
     def test_equal_panels_rank_by_unassisted_acceptance(self):
         b = score.scoreboard([trial(manual=True), trial(product="two", elapsedMs=900)])["boards"][0]
@@ -489,6 +713,159 @@ class Scores(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 score.scoreboard(rows)
+
+
+class Arena(unittest.TestCase):
+    def setUp(self):
+        reference = {k: trial()[k] for k in arena.SETTINGS}
+        self.pins = {
+            p: dict(version="fixed-1", matched=reference, defaults="not measured")
+            for p in arena.PRODUCTS
+        }
+        self.pins["opencode"]["matched"] = dict(reference, output=128)
+        self.pins["grok-build"]["matched"] = "other gateway"
+        self.pins["codex"]["matched"] = "not connected"
+        self.pins["codex"]["defaults"] = dict(reference, route="separate")
+        self.plan = arena.freeze(self.pins, "live")
+        answers = {t["case"]: t["expected"] for t in self.plan["tasks"]}
+        self.rows = [
+            dict(
+                row,
+                publicAnswer=answers[row["case"]],
+                status="succeeded",
+                manual=False,
+                firstTextMs=2,
+                elapsedMs=5,
+                posts=[
+                    dict(
+                        fingerprint="a",
+                        cost=None,
+                        cap=row["output"],
+                        input=99,
+                        cached=30,
+                        receipt=True,
+                        output=10,
+                        reportedModelHash="a" * 64,
+                    )
+                ],
+            )
+            for row in arena.roster(self.plan)
+        ]
+
+    def test_unavailable_and_defaults_are_not_losses(self):
+        report, matched = arena.evaluate(self.plan, self.rows)
+        self.assertEqual({r["product"] for r in matched}, {"deepseek-harness", "neverd"})
+        self.assertEqual({r["track"] for r in matched}, {"matched"})
+        self.assertEqual(len(report["comparison"]["overall"][0]["pairs"]), 1)
+        arms = {(r["product"], r["track"]): r for r in report["coverage"]}
+        self.assertNotIn("metrics", arms["grok-build", "matched"])
+        self.assertNotIn("metrics", arms["opencode", "matched"])
+        self.assertEqual(arms["codex", "defaults"]["metrics"]["qualified"]["n"], 12)
+        self.assertEqual(set(report["offlineOnly"]), {"rain", "snow"})
+        self.assertFalse(any(r["fault"] != "none" for r in matched))
+
+    def test_failure_wrong_success_and_assistance_are_not_dropped(self):
+        self.rows[0].update(publicAnswer="bad", passed=True)
+        self.rows[1].update(status="timeout", posts=[], publicAnswer="", firstTextMs=None)
+        self.rows[2].update(manual=True)
+        report, matched = arena.evaluate(self.plan, self.rows)
+        arm = report["coverage"][0]
+        self.assertEqual(arm["metrics"]["qualified"]["n"], 12)
+        self.assertEqual(arm["metrics"]["qualified"]["passed"], 9)
+        self.assertEqual(arm["metrics"]["falseSuccess"]["passed"], 1)
+        self.assertEqual(arm["manual"], 1)
+        self.assertEqual(len(matched), 24)
+        self.assertEqual(report["comparison"]["overall"][0]["pairs"][0]["taskDelta"]["mean"], 0.25)
+
+    def test_incomplete_product_never_contests_a_smaller_panel(self):
+        for drop in (0, 13):
+            report, matched = arena.evaluate(self.plan, self.rows[:drop] + self.rows[drop + 1 :])
+            self.assertFalse(matched or report["comparison"])
+            self.assertTrue(any(r["state"] == "incomplete" for r in report["coverage"]))
+
+    def test_trial_cannot_change_pins_or_repeat_identity(self):
+        for option in (
+            dict(version="unpinned"),
+            dict(route="another"),
+            dict(output=123),
+            dict(planDigest="unused"),
+            dict(taskDigest="a" * 64),
+            dict(repeat=True),
+            dict(publicPrompt="other"),
+            dict(track="defaults"),
+        ):
+            with self.assertRaises(ValueError):
+                arena.evaluate(self.plan, [dict(self.rows[0], **option)])
+        with self.assertRaises(ValueError):
+            arena.evaluate(self.plan, [*self.rows, self.rows[1]])
+        del self.pins["opencode"]
+        with self.assertRaises(ValueError):
+            arena.freeze(self.pins, "mock")
+
+    def test_live_revision_conflicts_and_unverified_success_block_review(self):
+        for key in (None, "f" * 64):
+            self.rows[0]["posts"][0].update(reportedModelHash=key, receipt=False)
+            report, matched = arena.evaluate(self.plan, self.rows)
+            self.assertFalse(matched or report["comparison"])
+
+    def test_budget_evidence_is_not_imputed_from_pins(self):
+        for missing in (
+            ("cap",),
+            ("output",),
+            ("cap", "output"),
+            ("receipt",),
+            ("reportedModelHash",),
+        ):
+            post = self.rows[0]["posts"][0].copy()
+            for key in missing:
+                del post[key]
+            report, matched = arena.evaluate(
+                self.plan, [dict(self.rows[0], posts=[post]), *self.rows[1:]]
+            )
+            self.assertFalse(matched or report["comparison"])
+            arm = report["coverage"][0]
+            self.assertEqual(arm["metrics"]["qualified"]["n"], 12)
+            self.assertTrue(arm["evidenceGaps"])
+            self.assertEqual(
+                arm["evidence"],
+                "budget-verified" if "reportedModelHash" in missing else "descriptive",
+            )
+
+    def test_missing_failure_receipt_does_not_shrink_the_denominator(self):
+        self.rows[0].update(
+            status="timeout",
+            publicAnswer="",
+            firstTextMs=None,
+            posts=[dict(fingerprint="x", cost=None, receipt=False, failed=True)],
+        )
+        report, matched = arena.evaluate(self.plan, self.rows)
+        self.assertFalse(matched or report["comparison"])
+        metrics = report["coverage"][0]["metrics"]
+        self.assertEqual(metrics["qualified"]["n"], 12)
+        self.assertEqual(metrics["qualified"]["passed"], 11)
+        self.assertEqual(metrics["missingUsage"], 1)
+        self.assertIsNone(metrics["wastedTokens"])
+
+    def test_live_scoreboard_and_blind_review_share_the_import_guard(self):
+        _, rows = arena.evaluate(self.plan, self.rows)
+        self.assertTrue(score.scoreboard(rows)["overall"][0]["comparable"])
+        for bad in (dict(failed=True), dict(reportedModelChanged=True), dict(receipt=False)):
+            trial = dict(rows[0], posts=[dict(rows[0]["posts"][0], **bad)])
+            trials = [trial, *rows[1:]]
+            self.assertFalse(score.scoreboard(trials)["overall"][0]["comparable"])
+            with self.assertRaises(ValueError):
+                score.blind_sheet(trials)
+
+    def test_cache_strata_come_from_receipts_not_run_order(self):
+        self.rows[0]["posts"][0]["cached"] = 0
+        self.rows[1]["posts"][0].pop("cached")
+        self.rows[2]["posts"][0].update(receipt=False)
+        report, _ = arena.evaluate(self.plan, self.rows)
+        observed = report["coverage"][0]["observedCache"]
+        self.assertEqual(
+            {k: v["qualified"]["n"] for k, v in observed.items()},
+            {"cold": 1, "hit": 9, "unknown": 2},
+        )
 
 
 if __name__ == "__main__":

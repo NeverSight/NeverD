@@ -8,6 +8,7 @@
 /// Side conversations branch from a single project conversation and have their
 /// own runtime/history.
 //===----------------------------------------------------------------------===//
+#include "ConversationTitle.h"
 #include "HarnessController.h"
 
 #include <QCryptographicHash>
@@ -155,6 +156,20 @@ bool HarnessController::saveSideIndex(const Project &project, QString &error) {
        {"active", ActiveSideIds.value(activeSession())}},
       error);
 }
+namespace {
+QJsonObject branchMessage(const QJsonObject &m) {
+  // Do not inherit attachments, evidence links as capabilities, charges,
+  // pending inputs, tool items or a handle to the original run.
+  return QJsonObject{{"id", m["id"]},
+                     {"role", m["role"]},
+                     {"text", m["text"]},
+                     {"status", m["status"]},
+                     {"edited", m["edited"].toBool()},
+                     {"createdAt", m["createdAt"]},
+                     {"objectId", ""}};
+}
+} // namespace
+
 QVariantMap HarnessController::branchHistory(const QString &id, bool side,
                                              QJsonArray &kept) const {
   const auto *chat = side ? sideChat() : nullptr;
@@ -173,6 +188,8 @@ QVariantMap HarnessController::branchHistory(const QString &id, bool side,
       return {};
   }
   QString through;
+  bool canRewind = false;
+  bool inheritedQuestion = false;
   qsizetype end = 0;
   for (const auto &entry : source) {
     const auto m = entry.toObject();
@@ -187,26 +204,32 @@ QVariantMap HarnessController::branchHistory(const QString &id, bool side,
     }
     ++end;
     const bool user = m["role"] == "user";
+    // A repair copy stores just the committed public prefix, with no run
+    // handle. A live fork's snapshot still belongs to its running turn.
+    // Keep the former with its adjacent question, never as a cut itself.
+    const bool repairPrefix = inheritedQuestion && !selected &&
+                              m["status"] == "snapshot" &&
+                              m["inherited"].toBool() && !m.contains("runId") &&
+                              !m["edited"].toBool() && m["objectId"] == "";
     const bool publicText =
         user ? m["status"] == "saved"
              : m["role"] == "assistant" &&
-                   (m["status"] == "succeeded" || m["status"] == "partial") &&
+                   (m["status"] == "succeeded" || m["status"] == "partial" ||
+                    repairPrefix) &&
                    !kept.isEmpty() && kept.last().toObject()["role"] == "user";
+    inheritedQuestion = false;
     if (!publicText || m["text"].toString().trimmed().isEmpty()) {
       if (selected)
         return {};
       continue;
     }
-    // Do not inherit attachments, evidence links as capabilities, charges,
-    // pending inputs, tool items or a handle to the original run.
-    kept.append(QJsonObject{{"id", m["id"]},
-                            {"role", m["role"]},
-                            {"text", m["text"]},
-                            {"status", m["status"]},
-                            {"createdAt", m["createdAt"]},
-                            {"objectId", ""}});
-    if (selected)
+    kept.append(branchMessage(m));
+    inheritedQuestion = side && user && m["inherited"].toBool();
+    if (selected) {
       through = m["id"].toString();
+      canRewind = user && !id.isEmpty() && !m["inherited"].toBool() &&
+                  m["goalId"].toString().isEmpty();
+    }
   }
   if (through.isEmpty())
     return {};
@@ -218,6 +241,7 @@ QVariantMap HarnessController::branchHistory(const QString &id, bool side,
            QString::fromLatin1(
                QCryptographicHash::hash(stamp, QCryptographicHash::Sha256)
                    .toHex())},
+          {"canRewind", canRewind},
           {"through", through},
           {"kept", kept.size()},
           {"summarized", 0},
@@ -230,6 +254,126 @@ QVariantMap HarnessController::previewBranch(const QString &id, bool side) {
   QJsonArray kept;
   return branchHistory(id, side, kept);
 }
+
+bool HarnessController::prepareReplyRecovery(const QString &id, bool side,
+                                             bool repair) {
+  const auto *project = findProject(ActiveId);
+  auto *chat = side ? sideChat() : nullptr;
+  if (!project || (side && !chat) || sessionBusy(activeSession(), true) ||
+      (!side && !WorkbenchAttachment.isEmpty()) ||
+      !(chat ? chat->draft() : draft()).isEmpty() ||
+      !(chat ? chat->draftContext() : draftContext()).isEmpty())
+    return false;
+
+  // The transcript may include a diagnostic, an uncommitted stream or a
+  // local edit. Recover only the latest matching pair from the saved router.
+  const auto source =
+      chat ? chat->transcript() : activeConversation()["messages"].toArray();
+  if (source.size() < 2 || id.isEmpty())
+    return false;
+  const auto reply = source.last().toObject();
+  const auto user = source.at(source.size() - 2).toObject();
+  const auto kind = reply["turnUsage"].toObject()["recovery"].toString();
+  if (reply["id"] != id || reply["role"] != "assistant" ||
+      (reply["status"] != "interrupted" && reply["status"] != "failed") ||
+      (kind != "prefix" && !(repair && kind == "format")) ||
+      reply["runId"].toString().isEmpty() || reply["inherited"].toBool() ||
+      reply["edited"].toBool() || user["role"] != "user" ||
+      user["inherited"].toBool() || user["edited"].toBool() ||
+      user["status"] != "saved")
+    return false;
+  const auto session = chat ? chat->id() : activeSession().Id;
+  const auto path = QDir(ProjectStore::sessionDirectory(*project, session))
+                        .filePath("router/context.json");
+  QJsonObject context;
+  QString error;
+  if (!ProjectStore::readJson(path, context, error)) {
+    emit operationError(error);
+    return false;
+  }
+  const auto groups = context["groups"].toArray();
+  const auto tail = groups.isEmpty() ? QJsonObject{} : groups.last().toObject();
+  const auto answer = tail["answer"].toString();
+  const auto prefix = answer.mid(HarnessLoop::UnfinishedReply.size());
+  if (!tail["plainChat"].toBool() || tail["runId"] != reply["runId"] ||
+      tail["prompt"] != user["text"] || tail["requestOnly"].toBool() ||
+      !answer.startsWith(HarnessLoop::UnfinishedReply) || prefix.isEmpty() ||
+      !reply["text"].toString().startsWith(prefix)) {
+    emit operationError(
+        tr("The conversation changed. Preview the branch again."));
+    return false;
+  }
+  if (!repair) {
+    const auto instruction = tr(
+        "Continue from the end of the unfinished reply without repeating it.");
+    if (chat) {
+      chat->setRecoveryDraft(instruction);
+      if (!chat->flush(error)) {
+        emit operationError(error);
+        return false;
+      }
+      return true;
+    }
+    auto value = activeConversation();
+    value["draft"] = instruction;
+    value["recoveryDraft"] = true;
+    return commitConversation(activeSession(), value);
+  }
+  // A repair is a new text-only branch. Never copy provider items or make
+  // a new request until the user has reviewed and sent the editable draft.
+  QJsonArray kept;
+  if (branchHistory(user["id"].toString(), side, kept).isEmpty())
+    return false;
+  auto snapshot = branchMessage(reply);
+  snapshot["text"] = prefix;
+  snapshot["status"] = "snapshot";
+  kept.append(snapshot);
+  const QJsonObject seed{
+      {"messages", kept},
+      {"recoveryDraft", true},
+      {"draft", tr("Repair the unfinished reply and return the complete result "
+                   "in the requested format.")}};
+  if (!createBranch(*project, seed, HarnessLoop::publicHistory(Profile, kept),
+                    true))
+    return false;
+  emit sideChatOpened();
+  return true;
+}
+
+bool HarnessController::rewindSession(const QString &id, bool side,
+                                      const QString &revision) {
+  QJsonArray kept;
+  const auto preview = branchHistory(id, side, kept);
+  if (!preview.value("canRewind").toBool() ||
+      preview.value("revision").toString() != revision) {
+    emit operationError(
+        tr("The conversation changed. Preview the branch again."));
+    return false;
+  }
+  if (sessionBusy(activeSession()) ||
+      (!side && !WorkbenchAttachment.isEmpty())) {
+    emit operationError(
+        tr("Rewind requires an idle, standalone conversation."));
+    return false;
+  }
+  // Build from the public prefix, not the live router checkpoint: the
+  // latter may already summarize turns *after* this question.
+  const auto question = kept.takeAt(kept.size() - 1).toObject();
+  const QJsonObject seed{
+      {"messages", kept},
+      {"draft", question["text"]},
+      {"customTitle",
+       tr("Rewind · %1")
+           .arg(conversationTitle({{"messages", QJsonArray{question}}}))}};
+  const auto context = HarnessLoop::publicHistory(Profile, kept);
+  if (!side)
+    return createSessionWithHistory(ActiveId, seed, context);
+  if (!createBranch(*findProject(ActiveId), seed, context, true))
+    return false;
+  emit sideChatOpened();
+  return true;
+}
+
 bool HarnessController::branchFromMessage(const QString &id, bool side,
                                           const QString &revision) {
   QJsonArray kept;
@@ -323,11 +467,12 @@ bool HarnessController::createSideChat() {
 }
 bool HarnessController::createBranch(const Project &project,
                                      const QJsonObject &conversation,
-                                     const QJsonObject &context) {
+                                     const QJsonObject &context, bool rewind) {
   const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
   auto chat = std::make_unique<SideChat>(project, id);
   QString error;
-  if (!chat->load(error) || !chat->inherit(conversation, context, error)) {
+  if (!chat->load(error) ||
+      !chat->inherit(conversation, context, error, rewind)) {
     emit operationError(error);
     return false;
   }

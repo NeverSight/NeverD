@@ -133,7 +133,14 @@ bool SideChat::load(QString &error) {
   return flush(error);
 }
 bool SideChat::inherit(const QJsonObject &conversation,
-                       const QJsonObject &context, QString &error) {
+                       const QJsonObject &context, QString &error,
+                       bool rewind) {
+  if (rewind) {
+    Conversation["draft"] = conversation["draft"];
+    Conversation["recoveryDraft"] = conversation.value("recoveryDraft");
+    Conversation["customTitle"] = conversation["customTitle"];
+    Title = conversationTitle(Conversation);
+  }
   QJsonArray messages;
   for (const auto &entry : conversation["messages"].toArray()) {
     auto message = entry.toObject();
@@ -181,22 +188,52 @@ bool SideChat::flush(QString &error) {
   Dirty = false;
   return true;
 }
+void SideChat::setRecoveryDraft(const QString &text) {
+  Conversation["recoveryDraft"] = true;
+  setDraft(text);
+}
 void SideChat::setDraft(const QString &text) {
   if (draft() == text)
     return;
   Conversation["draft"] = text;
+  if (text.isEmpty())
+    Conversation.remove("recoveryDraft");
   Dirty = true;
   SaveTimer.start();
   emit draftChanged();
 }
-bool SideChat::setContext(const QJsonArray &context, QString &error) {
-  const auto previous = Conversation;
-  Conversation["context"] = context;
-  Dirty = true;
-  if (!flush(error)) {
-    Conversation = previous;
+bool SideChat::rename(const QString &title) {
+  auto updated = Conversation;
+  updated["customTitle"] = title;
+  QString error;
+  if (!ProjectStore::saveConversation(
+          ProjectValue, ResearchRuntime::autosave(updated, &Runtime), error,
+          Id)) {
+    emit operationError(error);
     return false;
   }
+  Conversation = updated;
+  Title = title;
+  emit titleChanged();
+  return true;
+}
+bool SideChat::setContext(const QJsonArray &context, QString &error) {
+  auto updated = Conversation;
+  updated["context"] = context;
+  return commitDraft(updated, error);
+}
+bool SideChat::swapDraft(int cursor, QString &error) {
+  auto updated = Conversation;
+  return exchangeDraft(updated, cursor) && commitDraft(updated, error);
+}
+bool SideChat::commitDraft(const QJsonObject &updated, QString &error) {
+  if (!ProjectStore::saveConversation(
+          ProjectValue, ResearchRuntime::autosave(updated, &Runtime), error,
+          Id))
+    return false;
+  Conversation = updated;
+  Dirty = false;
+  SaveTimer.stop();
   emit draftChanged();
   return true;
 }
@@ -236,18 +273,31 @@ bool SideChat::send(const ModelProfile &profile, QString key, QString mcp,
   if (draft().trimmed().isEmpty() || (mode != "queue" && mode != "steer") ||
       (mode == "steer" && running() && Runtime.compactOnly()))
     return false;
-  const auto input = ConversationInput::capture(
-      draft(), {}, Conversation["context"].toArray());
+  auto input = ConversationInput::capture(draft(), {},
+                                          Conversation["context"].toArray());
   const auto previous = Conversation;
   Conversation["draft"] = "";
   Conversation["context"] = QJsonArray{};
-  if (mode == "steer" && running()) {
+  const bool steer = mode == "steer" && running() &&
+                     !Conversation.value("recoveryDraft").toBool();
+  if (steer) {
     auto messages = Conversation["messages"].toArray();
     auto message = input.message("pending");
     message["inputKind"] = "steer";
     messages.append(message);
     Conversation["messages"] = messages;
   } else {
+    // The first input of a repair copy follows its saved prefix. This
+    // also covers copies created before the input flag existed. A fork
+    // of a running reply still has a runId and is not a repair.
+    const auto messages = Conversation["messages"].toArray();
+    if (!messages.isEmpty() &&
+        Conversation["pendingInputs"].toArray().isEmpty()) {
+      const auto last = messages.last().toObject();
+      input.TextRecovery =
+          last["inherited"].toBool() && last["role"] == "assistant" &&
+          last["status"] == "snapshot" && !last.contains("runId");
+    }
     input.enqueue(Conversation);
   }
   Dirty = true;
@@ -258,8 +308,7 @@ bool SideChat::send(const ModelProfile &profile, QString key, QString mcp,
   emit draftChanged();
   emit messagesChanged();
   if (running())
-    return mode != "steer" ||
-           Runtime.steer(input.Id, input.prompt(), error, input.Text);
+    return !steer || Runtime.steer(input.Id, input.prompt(), error, input.Text);
   return queuePaused() || startNext(profile, std::move(key), std::move(mcp),
                                     std::move(sharedMemory), error);
 }
@@ -302,7 +351,7 @@ bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
   emit draftChanged();
   emit messagesChanged();
   ResearchRunOptions options;
-  options.Access = Access;
+  options.Access = input->TextRecovery ? ToolAccess::ChatOnly : Access;
   options.UserPrompt = input->Text;
   options.UseMemory = UseMemory;
   options.GenerateMemory = GenerateMemory;
@@ -329,9 +378,12 @@ bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
     Runtime.cancel();
     return false;
   }
-  if (AutomaticTitles && firstQuestion) {
+  if (AutomaticTitles && firstQuestion && !input->TextRecovery &&
+      !Conversation.contains("customTitle")) {
     requestConversationTitle(
         Runtime, profile, key, input->Text, [this](const QString &title) {
+          if (Conversation.contains("customTitle"))
+            return;
           auto updated = Conversation;
           updated["generatedTitle"] = title;
           QString error;

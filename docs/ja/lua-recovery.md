@@ -55,10 +55,10 @@ neverd lua game.luauc --profile=luau-0.659
 
 - `unittests/lua/fixtures` の独自ソースとコンパイラーのマニフェストは、デバッグ情報あり/なしの成果物、制御フロー、可変長引数、整数サブタイプ、メタメソッドの順序、ファイナライズを網羅します。挙動の検証スクリプトは、これらの独自入力をコンパイルし、記録されたバイトのハッシュを確認したうえで、元のソースと復元した**ソーステキスト**を、それぞれ対応するインタープリターで実行します。入力されたバイトコード自体は実行しません。
 - リリースのマニフェストには、コンパイラー、フラグ、入力のハッシュ、独立した命令の観測結果が記録されています。エントリーを 1 件再現するには `python3 unittests/lua/qualify_releases.py ID --cli PATH --compiler PATH --runtime PATH` を実行します。
-- `unittests/lua/LuaRecoveryTests.cpp` は、壊れたオペランド、欠けた補助ワード、代表的なチャンクの切り詰めた先頭部分のすべて、キャンセルを検証します。`tools/neverd-qt/tests/LuaRecoveryDialogTests.cpp` は、実際の CLI とデスクトップの書き出し結果を比較します。
+- `unittests/lua/LuaRecoveryTests.cpp` は、壊れたオペランド、欠けた補助ワード、代表的なチャンクの切り詰めた先頭部分のすべて、キャンセルを検証します。`tools/neverd-gui/tests/LuaRecoveryDialogTests.cpp` は、実際の CLI とデスクトップの書き出し結果を比較します。
 
 ```sh
-python3 scripts/build.py build-release --target NeverDLuaRecoveryTests neverd-qt-lua-tests --parallel 4
+python3 scripts/build.py build-release --target NeverDLuaRecoveryTests neverd-gui-lua-tests --parallel 4
 ctest --test-dir build-release -R 'LuaRecovery' --output-on-failure
 python3 unittests/lua/qualify.py --tools /path/to/fixture-toolchains --neverd build-release/bin/neverd
 ```

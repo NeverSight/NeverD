@@ -70,8 +70,8 @@ Release 검증은 실제 Qt 워커에서 좌표, 트랜잭션 내보내기, 로�
 
 ```sh
 python3 scripts/build.py build-release --config Release --parallel 4 \
-  --target NeverDObjectInspectorTests neverd-qt-object-inspector-tests \
-  neverd-qt-model-scan-tests NeverDBytePatchTests NeverDNativeBufferTests \
+  --target NeverDObjectInspectorTests neverd-gui-object-inspector-tests \
+  neverd-gui-model-scan-tests NeverDBytePatchTests NeverDNativeBufferTests \
   NeverDPEHeaderMappingTests NeverDSBFLoaderTests
 ctest --test-dir build-release -C Release --no-tests=error --output-on-failure \
   -L '^(NeverDObjectInspectorTests|ObjectInspector|NeverDBytePatchTests|NeverDNativeBufferTests|NeverDPEHeaderMappingTests|NeverDSBFLoaderTests|Model)$'
@@ -82,14 +82,14 @@ ctest --test-dir build-release -C Release --no-tests=error --output-on-failure \
 고정 코퍼스는 각각 24,000개 심볼이 들어 있는 PE, ELF, Mach-O로 구성됩니다. 오프스크린 Qt가 실제 워커를 거쳐 첫 표, 정상 상태 필터링 지연, 최대 RSS를 측정합니다. 아래 명령으로 재현할 수 있습니다. 입력 해시와 기존 측정값은 영어 기준 자료에 있습니다. [응답 시간 기준](../object-inspector.md#responsiveness-baseline).
 
 ```sh
-python3 tools/neverd-qt/benchmarks/object_inspector_bench.py \
+python3 tools/neverd-gui/benchmarks/object_inspector_bench.py \
   --neverd build-release/bin/neverd \
-  --qt-test build-release/bin/neverd-qt-object-inspector-tests \
+  --qt-test build-release/bin/neverd-gui-object-inspector-tests \
   --linker-directory /path/to/lld/bin \
   --corpus build-release/object-inspector-corpus \
   --output build-release/object-inspector-benchmark.json --revision "$(git rev-parse HEAD)"
 python3 tools/neverd/tests/object_inspector_reference_test.py \
   --neverd build-release/bin/neverd \
-  --qt-test build-release/bin/neverd-qt-object-inspector-tests \
+  --qt-test build-release/bin/neverd-gui-object-inspector-tests \
   --llvm-directory /path/to/llvm/bin --corpus build-release/object-inspector-corpus
 ```

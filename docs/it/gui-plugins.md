@@ -69,7 +69,7 @@ Helper del provider e sorgente eseguibile: [SDK GUI](../../pluginsdk/gui/README.
 
 ```sh
 python -m unittest discover -s pluginsdk/gui/tests -v
-python scripts/build.py build-gui --target neverd-qt-plugin-tests --parallel 4
+python scripts/build.py build-gui --target neverd-gui-plugin-tests --parallel 4
 ctest --test-dir build-gui -R '^NeverDGuiPlugins$' --output-on-failure
 ```
 

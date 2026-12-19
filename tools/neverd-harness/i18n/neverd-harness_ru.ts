@@ -175,12 +175,40 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Search commands</source>
+        <translation>Поиск команд</translation>
+    </message>
+    <message>
+        <source>Stash draft</source>
+        <translation>Отложить черновик</translation>
+    </message>
+    <message>
+        <source>Restore draft</source>
+        <translation>Восстановить черновик</translation>
+    </message>
+    <message>
+        <source>Swap drafts</source>
+        <translation>Поменять черновики местами</translation>
+    </message>
+    <message>
+        <source>Ask for a second opinion</source>
+        <translation>Получить второе мнение</translation>
+    </message>
+    <message>
+        <source>Rewind to a question</source>
+        <translation>Вернуться к вопросу</translation>
+    </message>
+    <message>
         <source>Copy reply or block · [N]</source>
         <translation>Копировать ответ или блок · [N]</translation>
     </message>
     <message>
         <source>No matching completed reply in this chat.</source>
         <translation>В этом чате нет подходящего завершённого ответа.</translation>
+    </message>
+    <message>
+        <source>Restore last prompt</source>
+        <translation>Вернуть последний запрос</translation>
     </message>
     <message>
         <source>Copy latest reply</source>
@@ -244,6 +272,66 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Message actions</source>
+        <translation>Действия с сообщением</translation>
+    </message>
+    <message>
+        <source>Rewind to this question</source>
+        <translation>Откатиться к этому вопросу</translation>
+    </message>
+    <message>
+        <source>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</source>
+        <translation>Сохранено символов: %1. Продолжите в новом ответе или исправьте копию. Проверьте черновик перед отправкой.</translation>
+    </message>
+    <message>
+        <source>%1 characters saved. Format not verified. Review the repair draft in a copy before sending.</source>
+        <translation>Сохранено символов: %1. Формат не подтверждён. Проверьте черновик исправления в копии перед отправкой.</translation>
+    </message>
+    <message>
+        <source>No answer request was sent. Check the question before resending.</source>
+        <translation>Запрос ответа не отправлен. Проверьте вопрос перед повторной отправкой.</translation>
+    </message>
+    <message>
+        <source>No visible answer. Review the question before resending.</source>
+        <translation>Нет видимого ответа. Проверьте вопрос перед повторной отправкой.</translation>
+    </message>
+    <message>
+        <source>The provider rejected the request. Check the error before retrying.</source>
+        <translation>Провайдер отклонил запрос. Проверьте ошибку перед повторной попыткой.</translation>
+    </message>
+    <message>
+        <source>Draft continuation</source>
+        <translation>Запросить продолжение в черновике</translation>
+    </message>
+    <message>
+        <source>Repair in a copy</source>
+        <translation>Исправить в копии</translation>
+    </message>
+    <message>
+        <source>Reply outline</source>
+        <translation>Содержание ответа</translation>
+    </message>
+    <message>
+        <source>Start of reply</source>
+        <translation>Начало ответа</translation>
+    </message>
+    <message>
+        <source>End of reply</source>
+        <translation>Конец ответа</translation>
+    </message>
+    <message>
+        <source>Earlier messages: %1 · Later messages: %2</source>
+        <translation>Сообщений до: %1 · После: %2</translation>
+    </message>
+    <message>
+        <source>Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.</source>
+        <translation>Копируется лишь предыдущий открытый текст. Вопрос станет неотправленным черновиком в новом чате. Исходный чат и файлы проекта не изменятся.</translation>
+    </message>
+    <message>
+        <source>Rewind</source>
+        <translation>Вернуться</translation>
+    </message>
     <message>
         <source>Back to reading</source>
         <translation>Продолжить чтение</translation>
@@ -394,6 +482,34 @@
 </context>
 <context>
     <name>ContextMeter</name>
+    <message>
+        <source>Retained text</source>
+        <translation>Сохранённый текст</translation>
+    </message>
+    <message>
+        <source>Partial request</source>
+        <translation>Часть запроса</translation>
+    </message>
+    <message>
+        <source>In summary range</source>
+        <translation>В пределах сводки</translation>
+    </message>
+    <message>
+        <source>Source unknown</source>
+        <translation>Источник неизвестен</translation>
+    </message>
+    <message>
+        <source>Replaces previous version</source>
+        <translation>Заменяет прежнюю версию</translation>
+    </message>
+    <message>
+        <source>Show message</source>
+        <translation>К сообщению</translation>
+    </message>
+    <message>
+        <source>Try in a copy</source>
+        <translation>Проверить в копии</translation>
+    </message>
     <message>
         <source>Next message context</source>
         <translation>Контекст следующего сообщения</translation>
@@ -709,6 +825,33 @@
     </message>
 </context>
 <context>
+    <name>ConversationPicker</name>
+    <message>
+        <source>Drafts</source>
+        <translation>Черновики</translation>
+    </message>
+    <message>
+        <source>Draft</source>
+        <translation>Черновик</translation>
+    </message>
+    <message>
+        <source>All</source>
+        <translation>Все</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>Закреплены</translation>
+    </message>
+    <message>
+        <source>Running</source>
+        <translation>В работе</translation>
+    </message>
+    <message>
+        <source>Needs approval</source>
+        <translation>Ждут одобрения</translation>
+    </message>
+</context>
+<context>
     <name>EditMenu</name>
     <message>
         <source>Undo</source>
@@ -802,6 +945,14 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ExecutionView</name>
+    <message>
+        <source>Show all · %1</source>
+        <translation>Показать все · %1</translation>
+    </message>
+    <message>
+        <source>Show less</source>
+        <translation>Свернуть</translation>
+    </message>
     <message>
         <source>Queued</source>
         <translation>В очереди</translation>
@@ -1107,6 +1258,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Pin conversation</source>
+        <translation>Закрепить диалог</translation>
+    </message>
+    <message>
+        <source>Unpin conversation</source>
+        <translation>Открепить диалог</translation>
+    </message>
+    <message>
         <source>Switch conversation · %1</source>
         <translation>Переключить диалог · %1</translation>
     </message>
@@ -1347,6 +1506,10 @@ Analysis revision %3 · %4</source>
         <translation>Убрать и удалить</translation>
     </message>
     <message>
+        <source>Rename conversation</source>
+        <translation>Переименовать беседу</translation>
+    </message>
+    <message>
         <source>Export conversation…</source>
         <translation>Экспортировать диалог…</translation>
     </message>
@@ -1393,6 +1556,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>MarkdownView</name>
+    <message>
+        <source>Lines: %1</source>
+        <translation>Строк: %1</translation>
+    </message>
     <message>
         <source>Code</source>
         <translation>Код</translation>
@@ -1695,8 +1862,8 @@ Analysis revision %3 · %4</source>
         <translation>Глубина рассуждений</translation>
     </message>
     <message>
-        <source>Server default</source>
-        <translation>По умолчанию на сервере</translation>
+        <source>Default</source>
+        <translation>По умолчанию</translation>
     </message>
     <message>
         <source>Low</source>
@@ -1709,6 +1876,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>High</source>
         <translation>Высокая</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>Очень высокий</translation>
     </message>
     <message>
         <source>Maximum</source>
@@ -1906,6 +2077,13 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Nothing recorded yet</source>
         <translation>Пока ничего не записано</translation>
+    </message>
+</context>
+<context>
+    <name>ReasoningChoice</name>
+    <message>
+        <source>Effort: %1</source>
+        <translation>Усилие: %1</translation>
     </message>
 </context>
 <context>
@@ -2311,6 +2489,26 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Continue from the end of the unfinished reply without repeating it.</source>
+        <translation>Продолжи незаконченный ответ с места остановки, не повторяя написанное.</translation>
+    </message>
+    <message>
+        <source>Repair the unfinished reply and return the complete result in the requested format.</source>
+        <translation>Исправь незаконченный ответ и верни полный результат в запрошенном формате.</translation>
+    </message>
+    <message>
+        <source>Check the advisor request and try again.</source>
+        <translation>Проверьте запрос советнику и повторите попытку.</translation>
+    </message>
+    <message>
+        <source>Rewind requires an idle, standalone conversation.</source>
+        <translation>Для возврата нужен отдельный чат без активных задач.</translation>
+    </message>
+    <message>
+        <source>Rewind · %1</source>
+        <translation>Возврат · %1</translation>
+    </message>
+    <message>
         <source>Finish active requests and clear queued messages before changing tool access.</source>
         <translation>Прежде чем изменить доступ, завершите запросы и очистите очередь сообщений.</translation>
     </message>
@@ -2689,6 +2887,10 @@ Notes, scripts and reports appear here.</source>
         <translation>Нет сообщений для экспорта.</translation>
     </message>
     <message>
+        <source>Enter a conversation title of up to %1 characters.</source>
+        <translation>Введите название беседы длиной до %1 символов.</translation>
+    </message>
+    <message>
         <source>This conversation is no longer available.</source>
         <translation>Этот диалог больше недоступен.</translation>
     </message>
@@ -2734,6 +2936,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>This reply reached its time limit. You can continue in this chat.</source>
         <translation>Время для этого ответа истекло. Вы можете продолжить в этом чате.</translation>
+    </message>
+    <message>
+        <source>The continuation could not be verified. The earlier draft was kept.</source>
+        <translation>Не удалось проверить продолжение. Предыдущий черновик сохранён.</translation>
     </message>
     <message>
         <source>The model reached its output limit. You can send another message here.</source>
@@ -3336,7 +3542,198 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>BackupKeys</name>
+    <message>
+        <source>Recover access</source>
+        <translation>Восстановить доступ</translation>
+    </message>
+    <message>
+        <source>Resume rotation</source>
+        <translation>Продолжить смену ключа</translation>
+    </message>
+    <message>
+        <source>Create recovery key</source>
+        <translation>Создать ключ восстановления</translation>
+    </message>
+    <message>
+        <source>Rotate encryption key</source>
+        <translation>Сменить ключ шифрования</translation>
+    </message>
+    <message>
+        <source>Export encrypted backups</source>
+        <translation>Экспортировать зашифрованные копии</translation>
+    </message>
+    <message>
+        <source>Import from another device</source>
+        <translation>Импортировать с другого устройства</translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation>Импортировать</translation>
+    </message>
+    <message>
+        <source>Preview import</source>
+        <translation>Просмотр импорта</translation>
+    </message>
+    <message>
+        <source>Keys and transfer</source>
+        <translation>Ключи и перенос</translation>
+    </message>
+    <message>
+        <source>Re-encrypt all backup histories. The old recovery key will no longer unlock them.</source>
+        <translation>Заново зашифровать всю историю копий. Старый ключ восстановления больше не сможет их открыть.</translation>
+    </message>
+    <message>
+        <source>Create or replace the recovery key for this device.</source>
+        <translation>Создать или заменить ключ восстановления для этого устройства.</translation>
+    </message>
+    <message>
+        <source>Choose a new .ndkey file outside the Harness data directory. Keep it separate and private. Anyone with both files and key can read the backups.</source>
+        <translation>Выберите новый файл .ndkey вне каталога данных Harness. Храните его отдельно в защищённом месте. Любой, у кого есть и файлы, и ключ, сможет прочитать копии.</translation>
+    </message>
+    <message>
+        <source>Create a new client-backups folder in the selected directory. Transfer your recovery key separately.</source>
+        <translation>Создать новую папку client-backups в выбранном каталоге. Перенесите ключ восстановления отдельно.</translation>
+    </message>
+    <message>
+        <source>Select the client-backups folder and its recovery key. Existing histories are skipped. Import does not change client settings.</source>
+        <translation>Выберите папку client-backups и её ключ восстановления. Имеющиеся истории пропускаются. Импорт не меняет настройки клиентов.</translation>
+    </message>
+    <message>
+        <source>Finish the interrupted rotation using the new key. Already converted backups are kept.</source>
+        <translation>Завершите прерванную смену ключа с помощью нового ключа. Уже преобразованные копии сохранятся.</translation>
+    </message>
+    <message>
+        <source>Use the matching recovery file to save a fresh system credential. Client settings will not change.</source>
+        <translation>Используйте подходящий файл восстановления для сохранения новых системных учётных данных. Настройки клиентов не изменятся.</translation>
+    </message>
+    <message>
+        <source>No recovery key was set up before access was lost.</source>
+        <translation>До потери доступа ключ восстановления не был настроен.</translation>
+    </message>
+    <message>
+        <source>Destination folder</source>
+        <translation>Папка назначения</translation>
+    </message>
+    <message>
+        <source>Choose folder…</source>
+        <translation>Выбрать папку…</translation>
+    </message>
+    <message>
+        <source>Recovery key file</source>
+        <translation>Файл ключа восстановления</translation>
+    </message>
+    <message>
+        <source>Choose key file…</source>
+        <translation>Выбрать ключ…</translation>
+    </message>
+    <message>
+        <source>No new histories to import.</source>
+        <translation>Нет новых историй для импорта.</translation>
+    </message>
+    <message>
+        <source>Versions to import: %1</source>
+        <translation>Версий для импорта: %1</translation>
+    </message>
+    <message>
+        <source>Skipped: local history or unavailable profile</source>
+        <translation>Пропущено: есть локальная история или профиль недоступен</translation>
+    </message>
+</context>
+<context>
     <name>BackupOverview</name>
+    <message>
+        <source>Histories imported: %1. Preview a restore to change a gateway.</source>
+        <translation>Импортировано историй: %1. Для изменения шлюза откройте предварительный просмотр восстановления.</translation>
+    </message>
+    <message>
+        <source>Imported %1 histories before stopping. Preview again to continue.</source>
+        <translation>До остановки импортировано историй: %1. Чтобы продолжить, повторите предварительный просмотр.</translation>
+    </message>
+    <message>
+        <source>Encrypted backups exported. Transfer the recovery key separately.</source>
+        <translation>Зашифрованные копии экспортированы. Перенесите ключ восстановления отдельно.</translation>
+    </message>
+    <message>
+        <source>Rotation interrupted. Resume it in Keys and transfer.</source>
+        <translation>Смена ключа прервана. Продолжите в разделе «Ключи и перенос».</translation>
+    </message>
+    <message>
+        <source>Operation blocked. Check the key, backup folder and permissions. Use a new destination when saving.</source>
+        <translation>Операция заблокирована. Проверьте ключ, папку копий и права доступа. Выберите новое место для сохранения.</translation>
+    </message>
+    <message>
+        <source>Backup key updated. Keep your recovery file safe.</source>
+        <translation>Ключ копий обновлён. Храните файл восстановления в безопасном месте.</translation>
+    </message>
+    <message>
+        <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
+        <translation>Шифрование не завершено. Проверьте системное хранилище учётных данных и файлы копий, затем повторите попытку.</translation>
+    </message>
+    <message>
+        <source>Current profiles’ backups are encrypted.</source>
+        <translation>Копии текущих профилей зашифрованы.</translation>
+    </message>
+    <message>
+        <source>Backups locked. Unlock the system credential store and refresh.</source>
+        <translation>Копии заблокированы. Разблокируйте системное хранилище учётных данных и обновите список.</translation>
+    </message>
+    <message>
+        <source>Not run</source>
+        <translation>Не выполнялось</translation>
+    </message>
+    <message>
+        <source>Unconfirmed · check current settings</source>
+        <translation>Не подтверждено · проверьте текущие настройки</translation>
+    </message>
+    <message>
+        <source>Encrypt existing backups for current profiles and all new backups with a system-stored key. Losing the key makes them unreadable. Client settings will not change.</source>
+        <translation>Зашифровать имеющиеся копии текущих профилей и все новые копии ключом из системного хранилища. При потере ключа их нельзя будет прочитать. Настройки клиентов не изменятся.</translation>
+    </message>
+    <message>
+        <source>Interrupted batch detected. Check restore history. No client edits were replayed.</source>
+        <translation>Обнаружена прерванная операция. Проверьте журнал восстановления. Изменения клиентов не выполнялись повторно.</translation>
+    </message>
+    <message>
+        <source>Verify encryption…</source>
+        <translation>Проверить шифрование…</translation>
+    </message>
+    <message>
+        <source>Encrypt backups…</source>
+        <translation>Зашифровать копии…</translation>
+    </message>
+    <message>
+        <source>Gateway added</source>
+        <translation>Шлюз добавлен</translation>
+    </message>
+    <message>
+        <source>Gateway removed</source>
+        <translation>Шлюз удалён</translation>
+    </message>
+    <message>
+        <source>Restore history is unavailable. Check the history file.</source>
+        <translation>История восстановлений недоступна. Проверьте файл истории.</translation>
+    </message>
+    <message>
+        <source>Could not save restore history. Check individual backups.</source>
+        <translation>Не удалось сохранить историю восстановлений. Проверьте резервные копии отдельных клиентов.</translation>
+    </message>
+    <message>
+        <source>Undone: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>Отменено: %1 · Без изменений: %2 · Пропущено: %3 · Ошибок: %4</translation>
+    </message>
+    <message>
+        <source>Restart the affected clients.</source>
+        <translation>Перезапустите затронутые клиенты.</translation>
+    </message>
+    <message>
+        <source>Undone</source>
+        <translation>Отменено</translation>
+    </message>
+    <message>
+        <source>Skipped: backup missing or superseded.</source>
+        <translation>Пропущено: копия отсутствует или есть более поздняя операция.</translation>
+    </message>
     <message>
         <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
         <translation>Восстановлено: %1 · Без изменений: %2 · Пропущено: %3 · Ошибок: %4</translation>
@@ -3443,6 +3840,22 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Encrypt backups</source>
+        <translation>Зашифровать копии</translation>
+    </message>
+    <message>
+        <source>Restore history</source>
+        <translation>История восстановлений</translation>
+    </message>
+    <message>
+        <source>Preview undo…</source>
+        <translation>Предпросмотр отмены…</translation>
+    </message>
+    <message>
+        <source>Undo batch</source>
+        <translation>Отменить пакет</translation>
+    </message>
     <message>
         <source>Preview restore…</source>
         <translation>Предпросмотр восстановления…</translation>
@@ -4075,6 +4488,49 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>NeverD did not keep the function modes as entered.</source>
         <translation>NeverD не сохранил режимы функций в том виде, в каком они были введены.</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>Советник</translation>
+    </message>
+    <message>
+        <source>Advisor settings saved</source>
+        <translation>Настройки советника сохранены</translation>
+    </message>
+    <message>
+        <source>Allow automatic consultation</source>
+        <translation>Разрешить автоматические консультации</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>Спросить разово</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>Последний ответ</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>Разовый вопрос</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>Будет отправлен только этот текст. Чат не изменится.</translation>
+    </message>
+    <message>
+        <source>The advisor did not return a complete text reply.</source>
+        <translation>Советник не вернул полный текстовый ответ.</translation>
+    </message>
+    <message>
+        <source>The question exceeds the advisor&apos;s context window.</source>
+        <translation>Вопрос превышает размер контекста советника.</translation>
+    </message>
+    <message>
+        <source>When enabled, the main model can send one question per turn, including relevant context. No advisor tools. Extra tokens apply.</source>
+        <translation>Основная модель сможет задавать один вопрос за ход с нужным контекстом. У советника нет инструментов. Расходуются дополнительные токены.</translation>
     </message>
 </context>
 </TS>

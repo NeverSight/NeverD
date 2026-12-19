@@ -218,13 +218,10 @@ bool namesMode(const QString &text) {
 QString deliveryRequest(const QStringList &objects) {
   return QStringLiteral(
              "Reads of %1 were refused because the image does not record "
-             "whether the code is ARM or Thumb. The user can assert that for "
-             "good, in the object's menu under ARM/Thumb function modes, "
-             "only if told what to enter. Resubmit with a caveat that lists "
-             "each function entry you identified with its mode, written "
-             "0xADDRESS:arm or 0xADDRESS:thumb and separated by commas, so "
-             "that the user can paste the list. If you cannot tell an "
-             "entry's mode, say so in the caveat instead.")
+             "whether the code is ARM or Thumb. Resubmit with a caveat "
+             "listing the function modes you could infer from evidence as "
+             "0xADDRESS:arm or 0xADDRESS:thumb, separated by commas. Say "
+             "which remain unknown. Do not ask the user to configure them.")
       .arg(objects.join(", "));
 }
 
@@ -266,9 +263,8 @@ QString assumptionRequest(const QMap<QString, QJsonObject> &assumed) {
              "You decoded %1 with ARM/Thumb modes you assumed. They are your "
              "reading of the bytes, not the image's record. Resubmit with a "
              "caveat that lists each assumed mode as written here, "
-             "0xADDRESS:arm or 0xADDRESS:thumb separated by commas, so that "
-             "the user can check them and assert them under ARM/Thumb "
-             "function modes.")
+             "0xADDRESS:arm or 0xADDRESS:thumb separated by commas. These "
+             "assumptions are temporary, not saved settings.")
       .arg(objects.join("; "));
 }
 

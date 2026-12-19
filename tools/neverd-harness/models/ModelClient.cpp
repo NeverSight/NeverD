@@ -263,6 +263,7 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
     } else if (status < 200 || status >= 300) {
       const auto error =
           QJsonDocument::fromJson(Body).object()["error"].toObject();
+      turn.Rejected = status == 401 || status == 402 || status == 403;
       turn.ContextExceeded =
           (status == 400 || status == 413 || status == 422) &&
           ProviderCodec::contextExceeded(error);
@@ -280,7 +281,8 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
     } else if (Reply->error() != QNetworkReply::NoError) {
       interrupted = true;
       turn.Error = Reply->errorString();
-      turn.Transient = transientFailure(Reply->error());
+      // A truncated JSON success body may already contain an answer.
+      turn.Transient = Body.isEmpty() && transientFailure(Reply->error());
     } else
       turn = Codec->finish(Streaming, Body);
     // Transport errors and cancellation can skip finish() after a usage

@@ -32,6 +32,7 @@ struct PreparedChat {
   QJsonObject Source;
   QJsonArray Retained;
   qsizetype Summarized = 0;
+  bool ExactSource = false;
   bool matches(const QJsonObject &context);
   QString Summary;
 };
@@ -78,7 +79,8 @@ public:
   bool running() const { return Running; }
   double liveTps() const { return Client.liveTps(); }
   QJsonObject forkContext(const QString &visibleAnswer) const;
-  static QString historicalRequest(const QString &prompt, bool edited = false);
+  static QString historicalRequest(const QString &prompt, bool edited = false,
+                                   bool excerpt = false);
   static QJsonObject publicHistory(const ModelProfile &profile,
                                    const QJsonArray &messages);
   std::optional<QByteArray> streamingChatBase() const;
@@ -102,7 +104,13 @@ public:
   bool CompactOnly = false;
   bool PrepareOnly = false;
   PreparedChat Prepared;
+  bool PreviewPending = false;
+  bool joiningPreview() const { return PreviewWait.isValid(); }
+  void resolvePreview(const QString &summary);
   QString RejectedPrompt, StopReason;
+  static constexpr QLatin1StringView UnfinishedReply{"Unfinished reply:\n"};
+  QString ReplyRecovery;
+  qsizetype SavedCharacters = 0;
   bool HandoffBlocked = false;
   // Link a retained turn to its transcript without sending IDs to the model.
   QString TranscriptRunId;
@@ -144,6 +152,7 @@ public:
   QList<std::pair<QString, QString>> records() const { return Notes.records(); }
 signals:
   void preparedUsed();
+  void previewUnused();
   void changed();
   void textDelta(const QString &text);
   void steeringApplied(const QString &inputId);
@@ -218,7 +227,14 @@ private:
   qint64 FullChatInput = 0;
   int TextFollowups = 0;
   qsizetype MatchingLength = 0, RequestedOverlap = 0;
+  QString JoinMarker;
+  enum class TextFormat { Plain, Json, Csv };
+  TextFormat Format = TextFormat::Plain;
+  bool RetryingStructure = false;
+  bool structured() const { return Format != TextFormat::Plain; }
+  bool ambiguousJoin(QStringView reply, qsizetype skip) const;
   bool PlainChat = false, PublicReply = false, RecoveringOverflow = false;
+  bool AnswerRequested = false, ProviderRejected = false, FormatCut = false;
   bool TextOnlyTrial = false;
   bool RebuiltThinkingReply = false;
   NphTools Tools;
@@ -273,6 +289,7 @@ private:
   QMap<QString, QString> SavedScripts;
   bool Running = false, Cancelling = false, Completing = false;
   bool ChatExpired = false;
+  QElapsedTimer PreviewWait;
   QTimer PreflightTimer;
   bool PreflightExpired = false;
   bool RequestSent = false;

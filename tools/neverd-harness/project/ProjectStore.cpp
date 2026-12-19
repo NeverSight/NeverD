@@ -490,6 +490,13 @@ bool SessionIndex::save(const Project &project, QString &error) const {
         archived.append(id);
     document["archived"] = archived;
   }
+  if (!Pinned.isEmpty()) {
+    QJsonArray pinned;
+    for (const auto &id : Ids)
+      if (Pinned.contains(id))
+        pinned.append(id);
+    document["pinned"] = pinned;
+  }
   return ProjectStore::writeJson(
       QDir(ProjectStore::stateDirectory(project)).filePath("sessions.json"),
       document, error);
@@ -592,6 +599,7 @@ bool SessionIndex::load(const Project &project, SessionIndex &index,
   const auto version = data["version"].toInt();
   if ((version != 1 && version != 2) || !data["sessions"].isArray() ||
       !data["active"].isString() ||
+      (data.contains("pinned") && !data["pinned"].isArray()) ||
       (version == 2 ? !data["archived"].isArray() : data.contains("archived")))
     return invalid();
   QStringList ids;
@@ -615,7 +623,14 @@ bool SessionIndex::load(const Project &project, SessionIndex &index,
       return invalid();
     archived.insert(id);
   }
-  index = {ids, active, archived};
+  QSet<QString> pinned;
+  for (const auto &item : data["pinned"].toArray()) {
+    const auto id = item.toString();
+    if (!item.isString() || !seen.contains(id) || pinned.contains(id))
+      return invalid();
+    pinned.insert(id);
+  }
+  index = {ids, active, archived, pinned};
   return true;
 }
 
@@ -668,6 +683,23 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
   for (const auto &reference : value["context"].toArray())
     if (!EvidenceStore::validateReference(reference.toObject(), error))
       return false;
+  if (value.contains("recoveryDraft") && !value["recoveryDraft"].isBool()) {
+    error = Text::tr("Invalid project conversation format: %1").arg(path);
+    return false;
+  }
+  if (value.contains("stashedDraft")) {
+    const auto saved = value.value("stashedDraft").toObject();
+    const auto cursor = savedDraftCursor(value);
+    if (!saved.value("text").isString() || !saved.value("context").isArray() ||
+        (saved.contains("recoveryDraft") && !saved["recoveryDraft"].isBool()) ||
+        cursor < 0 || cursor > saved.value("text").toString().size()) {
+      error = Text::tr("Invalid project conversation format: %1").arg(path);
+      return false;
+    }
+    for (const auto &reference : saved.value("context").toArray())
+      if (!EvidenceStore::validateReference(reference.toObject(), error))
+        return false;
+  }
   if ((value.contains("pendingInputs") && !value["pendingInputs"].isArray()) ||
       (value.contains("queuePaused") && !value["queuePaused"].isBool())) {
     error = "Invalid pending conversation input state: " + path;
@@ -762,8 +794,11 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
       const auto prompt = messages[i - 2].toObject();
       if (prompt["role"] == "user" && prompt["status"] == "saved" &&
           prompt["objectId"].toString().isEmpty() &&
-          prompt["context"].toArray().isEmpty())
+          prompt["context"].toArray().isEmpty()) {
         value["draft"] = prompt["text"];
+        if (prompt["textRecovery"].toBool())
+          value["recoveryDraft"] = true;
+      }
     }
     break;
   }

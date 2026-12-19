@@ -33,6 +33,7 @@ and `roadmap.md`. Shared images remain in `assets/`.
 | [Desktop workbench](gui.md) | Classic disassembler layout, worker separation, project databases, localization and MCP connections |
 | [NeverD Harness](../tools/neverd-harness/README.md) | Project conversations, model protocols, delegated analysis, portable memory and the GUI chat plugin |
 | [Harness Tool Center and MCP gateway](harness-tools.md) | One catalog for local MCP servers and process plugins, with separate grants for Harness and external clients |
+| [Harness and Workbench architecture](harness-architecture.md) | Proposal for investigating across objects, checking evidence and reviewing edits in the active project |
 | [Analysis image sections](analysis-sections.md) | Add materialized code/data through the C ABI, worker, CLI and workbench; native views and project persistence |
 | [Library recognition](library-recognition.md) | Evidence-backed STL, ATL/MFC, COM and libc identities, profiles and reversible C folds |
 | [Desktop qualification](gui-qualification.md) | Supported workflows, verification evidence and platform release requirements |

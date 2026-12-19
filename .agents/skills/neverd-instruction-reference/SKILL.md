@@ -46,7 +46,7 @@ this skill is how to change it without breaking what keeps it honest.
    not only the entry key.
 6. **The languages move together.** The engine's list
    (`lib/sdk/capi/InstructionHelpLanguages.def`) must equal the workbench's
-   (`tools/neverd-qt/app/Languages.def`); `check` fails when they differ.
+   (`tools/neverd-gui/app/Languages.def`); `check` fails when they differ.
 
 ## Where things live
 
@@ -58,7 +58,7 @@ this skill is how to change it without breaking what keeps it honest.
 | C API | [NeverDCAPIInstructionHelp.h](../../../include/neverd/sdk/NeverDCAPIInstructionHelp.h), [NeverDCAPIInstructionHelp.cpp](../../../lib/sdk/capi/NeverDCAPIInstructionHelp.cpp) |
 | CLI | [NeverDCmdIsa.cpp](../../../tools/neverd/cmd/NeverDCmdIsa.cpp) |
 | Worker operation | `instruction_help` in [tools/neverd-worker](../../../tools/neverd-worker/PROTOCOL.md); the workbench side routes it in `QueryService.cpp` |
-| Workbench | the Explanation page of `InstructionInspectorDialog.*` (which also shows the instruction's LowIR and MedIR) and `InstructionHelpText.*` (reply to text) in [tools/neverd-qt/app](../../../tools/neverd-qt/app); actions `ViewInstructionIR` ("Inspect instruction…", Shift+V, the context menu) and `HelpInstruction` ("Explain instruction…", Help menu, opens the Explanation page) in `Actions.def` and `Menus.def`; `currentInstruction()` of the listing, graph and disassembly views |
+| Workbench | the Explanation page of `InstructionInspectorDialog.*` (which also shows the instruction's LowIR and MedIR) and `InstructionHelpText.*` (reply to text) in [tools/neverd-gui/app](../../../tools/neverd-gui/app); actions `ViewInstructionIR` ("Inspect instruction…", Shift+V, the context menu) and `HelpInstruction` ("Explain instruction…", Help menu, opens the Explanation page) in `Actions.def` and `Menus.def`; `currentInstruction()` of the listing, graph and disassembly views |
 | Validator and example runners | [scripts/isa_help.py](../../../scripts/isa_help.py), tested by [test_isa_help.py](../../../scripts/tests/test_isa_help.py) |
 | Capability ledger | entry `analysis.instruction-reference` in [docs/capabilities.json](../../../docs/capabilities.json), mirrored by the expected statuses and surfaces in [test_check_capabilities.py](../../../scripts/tests/test_check_capabilities.py) |
 | Python SDK | the two `_declare` entries in [abi.py](../../../pluginsdk/python/neverd_plugin/abi.py); `session.raw` reaches them, there is no wrapper method yet |
@@ -111,7 +111,7 @@ this skill is how to change it without breaking what keeps it honest.
 ## Add a language or a family
 
 - A language is a workbench language first. Add it to
-  `tools/neverd-qt/app/Languages.def` and the locale matrix that
+  `tools/neverd-gui/app/Languages.def` and the locale matrix that
   `scripts/check_gui_i18n.py` enforces, then to `InstructionHelpLanguages.def`
   (its position sets the order of the keys in every text). Extend
   `canonicalLanguage` if the locale code needs a mapping, and translate every
@@ -129,7 +129,7 @@ The reply has `schema_version` 1. A change of its shape touches the engine, the
 C API header comments, `PROTOCOL.md`, the CLI's text output, the inspector's
 `InstructionHelpText.cpp` and the tests of each; keep old fields unless every
 reader changes in the same commit. A new workbench string needs its translation
-in each of the 11 `tools/neverd-qt/i18n/neverd_*.ts` files, checked by
+in each of the 11 `tools/neverd-gui/i18n/neverd_*.ts` files, checked by
 `python3 scripts/check_gui_i18n.py --check-sources`.
 
 A new or re-typed exported function (`NEVERD_API`) is also declared in three
@@ -152,7 +152,7 @@ PYTHONPATH=pluginsdk/python python3 -m unittest discover -s pluginsdk/python/tes
 git diff --check
 ```
 
-For the workbench also build `neverd-qt` and `neverd-qt-instruction-help-tests`
+For the workbench also build `neverd-gui` and `neverd-gui-instruction-help-tests`
 and run `check_gui_i18n.py --check-sources`. `check` needs nothing installed.
 `run` needs `pip install keystone-engine unicorn`, and for AArch64, ARM, MIPS,
 RISC-V and PowerPC an LLVM `llvm-mc` (on `PATH`, in a Homebrew or distribution

@@ -175,12 +175,40 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Search commands</source>
+        <translation>搜尋命令</translation>
+    </message>
+    <message>
+        <source>Stash draft</source>
+        <translation>暫存草稿</translation>
+    </message>
+    <message>
+        <source>Restore draft</source>
+        <translation>還原草稿</translation>
+    </message>
+    <message>
+        <source>Swap drafts</source>
+        <translation>交換草稿</translation>
+    </message>
+    <message>
+        <source>Ask for a second opinion</source>
+        <translation>諮詢顧問模型</translation>
+    </message>
+    <message>
+        <source>Rewind to a question</source>
+        <translation>回到某次提問之前</translation>
+    </message>
+    <message>
         <source>Copy reply or block · [N]</source>
         <translation>複製回覆、程式碼或引用 · [N]</translation>
     </message>
     <message>
         <source>No matching completed reply in this chat.</source>
         <translation>目前交談中沒有對應的已完成回覆。</translation>
+    </message>
+    <message>
+        <source>Restore last prompt</source>
+        <translation>取回上次提問</translation>
     </message>
     <message>
         <source>Copy latest reply</source>
@@ -244,6 +272,66 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Message actions</source>
+        <translation>訊息操作</translation>
+    </message>
+    <message>
+        <source>Rewind to this question</source>
+        <translation>回到此提問</translation>
+    </message>
+    <message>
+        <source>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</source>
+        <translation>已儲存 %1 個字元。可另起一則回覆續寫，或在副本中修復。請確認草稿後再傳送。</translation>
+    </message>
+    <message>
+        <source>%1 characters saved. Format not verified. Review the repair draft in a copy before sending.</source>
+        <translation>已儲存 %1 個字元，格式未通過驗證。請在副本中確認修復草稿後再傳送。</translation>
+    </message>
+    <message>
+        <source>No answer request was sent. Check the question before resending.</source>
+        <translation>尚未傳送正文請求。請檢查問題後再傳送。</translation>
+    </message>
+    <message>
+        <source>No visible answer. Review the question before resending.</source>
+        <translation>未收到可見正文。請檢查問題後再傳送。</translation>
+    </message>
+    <message>
+        <source>The provider rejected the request. Check the error before retrying.</source>
+        <translation>上游服務拒絕了請求。請先檢查錯誤，再決定是否重試。</translation>
+    </message>
+    <message>
+        <source>Draft continuation</source>
+        <translation>起草續寫請求</translation>
+    </message>
+    <message>
+        <source>Repair in a copy</source>
+        <translation>在副本中修復</translation>
+    </message>
+    <message>
+        <source>Reply outline</source>
+        <translation>回覆目錄</translation>
+    </message>
+    <message>
+        <source>Start of reply</source>
+        <translation>回覆開頭</translation>
+    </message>
+    <message>
+        <source>End of reply</source>
+        <translation>回覆結尾</translation>
+    </message>
+    <message>
+        <source>Earlier messages: %1 · Later messages: %2</source>
+        <translation>保留 %1 則較早訊息 · 此後還有 %2 則</translation>
+    </message>
+    <message>
+        <source>Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.</source>
+        <translation>新對話只帶入先前的公開文字，這個問題會放回草稿，不會自動送出。原對話和專案檔案不變。</translation>
+    </message>
+    <message>
+        <source>Rewind</source>
+        <translation>回溯</translation>
+    </message>
     <message>
         <source>Back to reading</source>
         <translation>返回原處</translation>
@@ -394,6 +482,34 @@
 </context>
 <context>
     <name>ContextMeter</name>
+    <message>
+        <source>Retained text</source>
+        <translation>保留原文</translation>
+    </message>
+    <message>
+        <source>Partial request</source>
+        <translation>請求摘錄</translation>
+    </message>
+    <message>
+        <source>In summary range</source>
+        <translation>在摘要範圍內</translation>
+    </message>
+    <message>
+        <source>Source unknown</source>
+        <translation>來源不明</translation>
+    </message>
+    <message>
+        <source>Replaces previous version</source>
+        <translation>已取代舊版本</translation>
+    </message>
+    <message>
+        <source>Show message</source>
+        <translation>顯示訊息</translation>
+    </message>
+    <message>
+        <source>Try in a copy</source>
+        <translation>在副本中試問</translation>
+    </message>
     <message>
         <source>Next message context</source>
         <translation>下一則訊息的上下文</translation>
@@ -709,6 +825,33 @@
     </message>
 </context>
 <context>
+    <name>ConversationPicker</name>
+    <message>
+        <source>Drafts</source>
+        <translation>草稿</translation>
+    </message>
+    <message>
+        <source>Draft</source>
+        <translation>草稿</translation>
+    </message>
+    <message>
+        <source>All</source>
+        <translation>全部</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>已置頂</translation>
+    </message>
+    <message>
+        <source>Running</source>
+        <translation>執行中</translation>
+    </message>
+    <message>
+        <source>Needs approval</source>
+        <translation>待核准</translation>
+    </message>
+</context>
+<context>
     <name>EditMenu</name>
     <message>
         <source>Undo</source>
@@ -802,6 +945,14 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ExecutionView</name>
+    <message>
+        <source>Show all · %1</source>
+        <translation>全部展開 · %1</translation>
+    </message>
+    <message>
+        <source>Show less</source>
+        <translation>收合部分</translation>
+    </message>
     <message>
         <source>Queued</source>
         <translation>佇列中</translation>
@@ -1107,6 +1258,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Pin conversation</source>
+        <translation>置頂對話</translation>
+    </message>
+    <message>
+        <source>Unpin conversation</source>
+        <translation>取消置頂</translation>
+    </message>
+    <message>
         <source>Switch conversation · %1</source>
         <translation>切換對話 · %1</translation>
     </message>
@@ -1347,6 +1506,10 @@ Analysis revision %3 · %4</source>
         <translation>移除並刪除</translation>
     </message>
     <message>
+        <source>Rename conversation</source>
+        <translation>重新命名對話</translation>
+    </message>
+    <message>
         <source>Export conversation…</source>
         <translation>匯出對話…</translation>
     </message>
@@ -1393,6 +1556,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>MarkdownView</name>
+    <message>
+        <source>Lines: %1</source>
+        <translation>%1 行</translation>
+    </message>
     <message>
         <source>Code</source>
         <translation>程式碼</translation>
@@ -1695,8 +1862,8 @@ Analysis revision %3 · %4</source>
         <translation>推理強度</translation>
     </message>
     <message>
-        <source>Server default</source>
-        <translation>伺服器預設值</translation>
+        <source>Default</source>
+        <translation>預設</translation>
     </message>
     <message>
         <source>Low</source>
@@ -1709,6 +1876,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>High</source>
         <translation>高</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>極高</translation>
     </message>
     <message>
         <source>Maximum</source>
@@ -1906,6 +2077,13 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Nothing recorded yet</source>
         <translation>尚無記錄</translation>
+    </message>
+</context>
+<context>
+    <name>ReasoningChoice</name>
+    <message>
+        <source>Effort: %1</source>
+        <translation>推理：%1</translation>
     </message>
 </context>
 <context>
@@ -2311,6 +2489,26 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Continue from the end of the unfinished reply without repeating it.</source>
+        <translation>請從上則未完成回覆的結尾繼續，不要重複已有內容。</translation>
+    </message>
+    <message>
+        <source>Repair the unfinished reply and return the complete result in the requested format.</source>
+        <translation>請修復未完成的回覆，並按原要求的格式傳回完整結果。</translation>
+    </message>
+    <message>
+        <source>Check the advisor request and try again.</source>
+        <translation>請檢查顧問請求後再試。</translation>
+    </message>
+    <message>
+        <source>Rewind requires an idle, standalone conversation.</source>
+        <translation>請在獨立對話的工作結束後再回溯。</translation>
+    </message>
+    <message>
+        <source>Rewind · %1</source>
+        <translation>回溯 · %1</translation>
+    </message>
+    <message>
         <source>Finish active requests and clear queued messages before changing tool access.</source>
         <translation>請先結束執行中的要求並清空訊息佇列，再切換工具權限。</translation>
     </message>
@@ -2689,6 +2887,10 @@ Notes, scripts and reports appear here.</source>
         <translation>此對話中沒有可匯出的訊息。</translation>
     </message>
     <message>
+        <source>Enter a conversation title of up to %1 characters.</source>
+        <translation>請輸入對話標題，最多 %1 個字元。</translation>
+    </message>
+    <message>
         <source>This conversation is no longer available.</source>
         <translation>此對話已無法使用。</translation>
     </message>
@@ -2734,6 +2936,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>This reply reached its time limit. You can continue in this chat.</source>
         <translation>本次回覆已達時間上限。你可以在此對話中繼續。</translation>
+    </message>
+    <message>
+        <source>The continuation could not be verified. The earlier draft was kept.</source>
+        <translation>無法驗證續寫結果，已保留先前的草稿。</translation>
     </message>
     <message>
         <source>The model reached its output limit. You can send another message here.</source>
@@ -3336,7 +3542,198 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>BackupKeys</name>
+    <message>
+        <source>Recover access</source>
+        <translation>恢復存取</translation>
+    </message>
+    <message>
+        <source>Resume rotation</source>
+        <translation>繼續輪替</translation>
+    </message>
+    <message>
+        <source>Create recovery key</source>
+        <translation>建立復原金鑰</translation>
+    </message>
+    <message>
+        <source>Rotate encryption key</source>
+        <translation>輪替加密金鑰</translation>
+    </message>
+    <message>
+        <source>Export encrypted backups</source>
+        <translation>匯出加密備份</translation>
+    </message>
+    <message>
+        <source>Import from another device</source>
+        <translation>從其他裝置匯入</translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation>匯入</translation>
+    </message>
+    <message>
+        <source>Preview import</source>
+        <translation>預覽匯入</translation>
+    </message>
+    <message>
+        <source>Keys and transfer</source>
+        <translation>金鑰與移轉</translation>
+    </message>
+    <message>
+        <source>Re-encrypt all backup histories. The old recovery key will no longer unlock them.</source>
+        <translation>重新加密所有備份歷史。舊復原金鑰將無法再解鎖這些備份。</translation>
+    </message>
+    <message>
+        <source>Create or replace the recovery key for this device.</source>
+        <translation>為此裝置建立或更換復原金鑰。</translation>
+    </message>
+    <message>
+        <source>Choose a new .ndkey file outside the Harness data directory. Keep it separate and private. Anyone with both files and key can read the backups.</source>
+        <translation>請選擇 Harness 資料目錄以外的新 .ndkey 檔案。請分開保管並嚴格保密。任何同時持有備份和金鑰的人都能讀取備份。</translation>
+    </message>
+    <message>
+        <source>Create a new client-backups folder in the selected directory. Transfer your recovery key separately.</source>
+        <translation>在選取的目錄建立 client-backups 資料夾。請另行傳輸復原金鑰。</translation>
+    </message>
+    <message>
+        <source>Select the client-backups folder and its recovery key. Existing histories are skipped. Import does not change client settings.</source>
+        <translation>選擇 client-backups 資料夾與對應的復原金鑰。會略過本機已有歷史的用戶端。匯入不會改變用戶端設定。</translation>
+    </message>
+    <message>
+        <source>Finish the interrupted rotation using the new key. Already converted backups are kept.</source>
+        <translation>使用新金鑰完成中斷的輪替。已轉換的備份會保留。</translation>
+    </message>
+    <message>
+        <source>Use the matching recovery file to save a fresh system credential. Client settings will not change.</source>
+        <translation>使用相符的復原檔案重新儲存系統認證。用戶端設定不會變更。</translation>
+    </message>
+    <message>
+        <source>No recovery key was set up before access was lost.</source>
+        <translation>失去存取權前未設定復原金鑰。</translation>
+    </message>
+    <message>
+        <source>Destination folder</source>
+        <translation>目的地資料夾</translation>
+    </message>
+    <message>
+        <source>Choose folder…</source>
+        <translation>選擇資料夾…</translation>
+    </message>
+    <message>
+        <source>Recovery key file</source>
+        <translation>復原金鑰檔案</translation>
+    </message>
+    <message>
+        <source>Choose key file…</source>
+        <translation>選擇金鑰檔案…</translation>
+    </message>
+    <message>
+        <source>No new histories to import.</source>
+        <translation>沒有可匯入的新歷史。</translation>
+    </message>
+    <message>
+        <source>Versions to import: %1</source>
+        <translation>待匯入版本：%1</translation>
+    </message>
+    <message>
+        <source>Skipped: local history or unavailable profile</source>
+        <translation>略過：本機已有歷史或設定檔無法使用</translation>
+    </message>
+</context>
+<context>
     <name>BackupOverview</name>
+    <message>
+        <source>Histories imported: %1. Preview a restore to change a gateway.</source>
+        <translation>已匯入 %1 份歷史。若要變更閘道，請先預覽還原。</translation>
+    </message>
+    <message>
+        <source>Imported %1 histories before stopping. Preview again to continue.</source>
+        <translation>停止前已匯入 %1 份歷史。請再次預覽後繼續。</translation>
+    </message>
+    <message>
+        <source>Encrypted backups exported. Transfer the recovery key separately.</source>
+        <translation>已匯出加密備份。請另行傳輸復原金鑰。</translation>
+    </message>
+    <message>
+        <source>Rotation interrupted. Resume it in Keys and transfer.</source>
+        <translation>金鑰輪替中斷。請在「金鑰與移轉」中繼續。</translation>
+    </message>
+    <message>
+        <source>Operation blocked. Check the key, backup folder and permissions. Use a new destination when saving.</source>
+        <translation>作業已封鎖。請檢查金鑰、備份資料夾與權限。儲存時請使用新位置。</translation>
+    </message>
+    <message>
+        <source>Backup key updated. Keep your recovery file safe.</source>
+        <translation>備份金鑰已更新。請妥善保管復原檔案。</translation>
+    </message>
+    <message>
+        <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
+        <translation>加密未完成。請檢查系統認證存放區和備份檔案後重試。</translation>
+    </message>
+    <message>
+        <source>Current profiles’ backups are encrypted.</source>
+        <translation>目前設定檔的備份已加密。</translation>
+    </message>
+    <message>
+        <source>Backups locked. Unlock the system credential store and refresh.</source>
+        <translation>備份已鎖定。請解鎖系統認證存放區後重新整理。</translation>
+    </message>
+    <message>
+        <source>Not run</source>
+        <translation>未執行</translation>
+    </message>
+    <message>
+        <source>Unconfirmed · check current settings</source>
+        <translation>結果未確認 · 請核對目前設定</translation>
+    </message>
+    <message>
+        <source>Encrypt existing backups for current profiles and all new backups with a system-stored key. Losing the key makes them unreadable. Client settings will not change.</source>
+        <translation>使用系統保管的金鑰，加密目前設定檔的既有備份及日後所有新備份。金鑰遺失後將無法讀取備份。用戶端設定不會變更。</translation>
+    </message>
+    <message>
+        <source>Interrupted batch detected. Check restore history. No client edits were replayed.</source>
+        <translation>偵測到中斷的批次，請查看還原記錄。未重新執行任何用戶端設定變更。</translation>
+    </message>
+    <message>
+        <source>Verify encryption…</source>
+        <translation>驗證加密…</translation>
+    </message>
+    <message>
+        <source>Encrypt backups…</source>
+        <translation>加密備份…</translation>
+    </message>
+    <message>
+        <source>Gateway added</source>
+        <translation>已新增閘道</translation>
+    </message>
+    <message>
+        <source>Gateway removed</source>
+        <translation>已移除閘道</translation>
+    </message>
+    <message>
+        <source>Restore history is unavailable. Check the history file.</source>
+        <translation>還原紀錄無法使用。請檢查紀錄檔。</translation>
+    </message>
+    <message>
+        <source>Could not save restore history. Check individual backups.</source>
+        <translation>無法儲存還原紀錄。請查看各用戶端的備份。</translation>
+    </message>
+    <message>
+        <source>Undone: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>已復原 %1 · 無需變更 %2 · 已略過 %3 · 失敗 %4</translation>
+    </message>
+    <message>
+        <source>Restart the affected clients.</source>
+        <translation>請重新啟動受影響的用戶端。</translation>
+    </message>
+    <message>
+        <source>Undone</source>
+        <translation>已復原</translation>
+    </message>
+    <message>
+        <source>Skipped: backup missing or superseded.</source>
+        <translation>已略過：備份遺失或已有更新的操作。</translation>
+    </message>
     <message>
         <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
         <translation>已還原 %1 · 無需變更 %2 · 已略過 %3 · 失敗 %4</translation>
@@ -3443,6 +3840,22 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Encrypt backups</source>
+        <translation>加密備份</translation>
+    </message>
+    <message>
+        <source>Restore history</source>
+        <translation>還原紀錄</translation>
+    </message>
+    <message>
+        <source>Preview undo…</source>
+        <translation>預覽復原…</translation>
+    </message>
+    <message>
+        <source>Undo batch</source>
+        <translation>復原此批次</translation>
+    </message>
     <message>
         <source>Preview restore…</source>
         <translation>預覽還原…</translation>
@@ -4075,6 +4488,49 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>NeverD did not keep the function modes as entered.</source>
         <translation>NeverD 沒有依填寫的內容保留函式模式。</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>顧問模型</translation>
+    </message>
+    <message>
+        <source>Advisor settings saved</source>
+        <translation>已儲存顧問設定</translation>
+    </message>
+    <message>
+        <source>Allow automatic consultation</source>
+        <translation>允許主模型視需要諮詢</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>單次諮詢</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>最近回覆</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>單次提問</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>只傳送這裡的文字，不會修改對話。</translation>
+    </message>
+    <message>
+        <source>The advisor did not return a complete text reply.</source>
+        <translation>顧問未傳回完整的文字回覆。</translation>
+    </message>
+    <message>
+        <source>The question exceeds the advisor&apos;s context window.</source>
+        <translation>問題超出顧問模型的上下文視窗。</translation>
+    </message>
+    <message>
+        <source>When enabled, the main model can send one question per turn, including relevant context. No advisor tools. Extra tokens apply.</source>
+        <translation>啟用後，主模型每回合最多諮詢一次，可附上相關內容。顧問無法使用工具，諮詢會額外消耗 token。</translation>
     </message>
 </context>
 </TS>

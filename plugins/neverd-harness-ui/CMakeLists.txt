@@ -16,7 +16,7 @@ target_include_directories(neverd-harness-ui PRIVATE
 target_link_libraries(neverd-harness-ui PRIVATE Qt6::Widgets Qt6::Svg)
 # Reuse the same Microsoft Codicon as the Harness chat command, including
 # in a plugin built without the workbench's main resource bundle.
-set(harness_icons "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/neverd-qt/resources/icons")
+set(harness_icons "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/neverd-gui/resources/icons")
 qt_add_resources(neverd-harness-ui harness_launcher
   PREFIX "/neverd-harness-ui/icons" BASE "${harness_icons}"
   FILES "${harness_icons}/comment.svg")
@@ -37,10 +37,10 @@ if(MSVC)
   target_compile_options(neverd-harness-ui PRIVATE /utf-8 /W4)
 endif()
 set(harness_ui_package_dir plugins/neverd-harness-ui)
-if(APPLE AND TARGET neverd-qt)
+if(APPLE AND TARGET neverd-gui)
   set(harness_ui_package_dir PlugIns/neverd-harness-ui)
   set(harness_ui_install_dir
-    "$<TARGET_BUNDLE_DIR_NAME:neverd-qt>/Contents/${harness_ui_package_dir}")
+    "$<TARGET_BUNDLE_DIR_NAME:neverd-gui>/Contents/${harness_ui_package_dir}")
   if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     set(harness_ui_install_dir "NeverD.app/Contents/${harness_ui_package_dir}")
   endif()
@@ -48,9 +48,9 @@ if(APPLE AND TARGET neverd-qt)
 else()
   set(harness_ui_install_dir "bin/${harness_ui_package_dir}")
 endif()
-if(TARGET neverd-qt)
+if(TARGET neverd-gui)
   # Use the same executable-relative plugin layout in the build and installation.
-  set(harness_ui_output "$<TARGET_FILE_DIR:neverd-qt>/${harness_ui_package_dir}")
+  set(harness_ui_output "$<TARGET_FILE_DIR:neverd-gui>/${harness_ui_package_dir}")
   set_target_properties(neverd-harness-ui PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${harness_ui_output}" RUNTIME_OUTPUT_DIRECTORY "${harness_ui_output}")
 endif()

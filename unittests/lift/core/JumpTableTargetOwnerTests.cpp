@@ -127,13 +127,17 @@ TEST(JumpTableTargetOwners, FragmentsKeepExactPrimaryRelationships) {
         Add(RuntimeFunctionKind::Primary, 0x1001, 0x1040);
         Add(RuntimeFunctionKind::Primary, 0x2000, 0x2080);
         Add(RuntimeFunctionKind::Fragment, 0x3000, 0x3010, 0);
-        Add(RuntimeFunctionKind::Chained, 0x3008, 0x3020, 1);
+        Add(RuntimeFunctionKind::Chained, 0x3008, 0x3020, 1, 0x1001);
         Add(RuntimeFunctionKind::Fragment, 0x3010, 0x3030, 2);
         Add(RuntimeFunctionKind::Fragment, 0x4000, 0x4010, 999, 0x1001);
         Add(RuntimeFunctionKind::Fragment, 0x5000, 0x5010, 3, 0x9000);
         Add(RuntimeFunctionKind::Primary, 0x6000, 0x6010, 0);
         Add(RuntimeFunctionKind::Fragment, 0x7010, 0x7000, 0);
         Add(RuntimeFunctionKind::Fragment, 0x8000, 0x8010, 2, 0x1001);
+        // A duplicate link must not hide a range present only on the
+        // resolved primary. Other fragments can still name two owners.
+        Image.ExceptionMetadata.Functions[1].FragmentRanges = {
+            {0x3008, 0x3020}, {0x3020, 0x3028}};
         if (Reverse) {
           auto &Functions = Image.ExceptionMetadata.Functions;
           for (auto &Function : Functions)
@@ -148,11 +152,12 @@ TEST(JumpTableTargetOwners, FragmentsKeepExactPrimaryRelationships) {
         const ExecutableCodeOwnerIndex Foreign(Other);
         for (va_t Entry : {0x1000U, 0x1001U, 0x2000U, 0x6000U, 0x9000U})
           for (va_t Target :
-               {0x1001U, 0x2fffU, 0x3000U, 0x3008U, 0x3010U, 0x301fU, 0x3020U,
-                0x302fU, 0x3030U, 0x4000U, 0x400fU, 0x4010U, 0x5000U, 0x6000U,
-                0x7000U, 0x7010U, 0x8000U, 0x800fU, 0x8010U}) {
+               {0x1001U, 0x2fffU, 0x3000U, 0x3008U, 0x3010U, 0x301fU,
+                0x3020U, 0x3027U, 0x3028U, 0x302fU, 0x3030U, 0x4000U,
+                0x400fU, 0x4010U, 0x5000U, 0x6000U, 0x7000U, 0x7010U,
+                0x8000U, 0x800fU, 0x8010U}) {
             const bool Expected =
-                (Entry == 0x1001 && ((Target >= 0x3000 && Target < 0x3020) ||
+                (Entry == 0x1001 && ((Target >= 0x3000 && Target < 0x3028) ||
                                      (Target >= 0x4000 && Target < 0x4010) ||
                                      (Target >= 0x8000 && Target < 0x8010))) ||
                 (Entry == 0x2000 && ((Target >= 0x3010 && Target < 0x3030) ||
