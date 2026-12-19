@@ -50,6 +50,26 @@ bool anyOperandIsPC(const cs_arm &ARM, unsigned First) {
   return false;
 }
 
+/// `ldmdb fp, {r4-r10, fp, sp, pc}`: an APCS epilogue, which restores the
+/// caller's frame pointer, stack pointer and program counter together from
+/// the frame its own frame pointer addresses (`mov ip, sp; push {fp, ip, lr,
+/// pc}; sub fp, ip, #4`).  The PC it loads is the return address the prologue
+/// saved, and the SP the one the function was entered with: it returns.  A
+/// table dispatch loads no SP.
+bool restoresAPCSFrame(const cs_arm &ARM) {
+  if (ARM.op_count < 4 || ARM.operands[0].type != ARM_OP_REG ||
+      ARM.operands[0].reg != ARM_REG_R11)
+    return false;
+  bool FramePointer = false, StackPointer = false;
+  for (unsigned I = 1; I < ARM.op_count; ++I) {
+    if (ARM.operands[I].type != ARM_OP_REG)
+      return false;
+    FramePointer |= ARM.operands[I].reg == ARM_REG_R11;
+    StackPointer |= ARM.operands[I].reg == ARM_REG_SP;
+  }
+  return FramePointer && StackPointer && anyOperandIsPC(ARM, 1);
+}
+
 /// `ldr pc, [sp], #N`: `pop {pc}` that also releases the N - 4 bytes above
 /// the saved return address, where MSVC homes a function's register
 /// arguments. A load of PC from anywhere else branches.
@@ -465,8 +485,9 @@ ARMLifter::ControlInfo ARMLifter::classifyControl(const cs_insn *I,
     const bool UsesSP = !IsPop && ARM.op_count >= 1 &&
                         ARM.operands[0].type == ARM_OP_REG &&
                         ARM.operands[0].reg == ARM_REG_SP;
-    Result.Kind =
-        IsPop || UsesSP ? ControlKind::Return : ControlKind::IndirectBranch;
+    Result.Kind = IsPop || UsesSP || restoresAPCSFrame(ARM)
+                      ? ControlKind::Return
+                      : ControlKind::IndirectBranch;
     Result.TargetMode = LowInstructionTargetMode::FromTargetBit0;
     return Result;
   }

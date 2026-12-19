@@ -511,6 +511,7 @@ add_neverd_unittest(NeverDLiftTests
   arm32/ARM32_CoprocessorTests.cpp
   arm32/ARM32_StatusRegisterTests.cpp
   arm32/ARM32_ThreadPointerTests.cpp
+  arm32/ARM32_APCSFrameTests.cpp
   arm32/ARM32_ExtendTests.cpp
   arm32/ARM32_IntrinsicsTests.cpp
   arm32/ARM32_LiteralPoolTests.cpp
@@ -3892,6 +3893,7 @@ set(ARM32_TEST_SOURCES
   arm32/test_register_pair_callback_arm.s
   arm32/test_thread_pointer_import_arm.s
   arm32/test_thread_pointer_defined_arm.s
+  arm32/test_apcs_frame_arm.s
   arm32/test_thumb_pc_reads.s
   arm32/test_module_predicated_escape_arm.s
   format/test_elf_pointer_reloc_arm32.s
