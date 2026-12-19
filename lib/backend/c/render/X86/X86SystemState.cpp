@@ -47,11 +47,13 @@ std::string renderX86LinuxEntry(Arch A, uint64_t Register, uint16_t Bytes) {
     return std::string(Bytes == 8 ? "(uint64_t)" : "(uint32_t)") +
            "(uintptr_t)__builtin_frame_address(1)";
   // A memory destination cannot overwrite another input still to be saved.
+  // Also reserve the source across the capture. A literal register in the
+  // template alone lets the allocator park a live C argument there first.
   const auto Name = x64GuestEntryName(Register, Bytes);
   const std::string Prefix = Bytes == 8 ? "({ uint64_t" : "({ uint32_t";
   return Prefix + " __entry; __asm__ volatile(\"mov{" +
          (Bytes == 8 ? "q" : "l") + " %%" + Name + ", %0| %0, " + Name +
-         "}\" : \"=m\"(__entry) : : \"memory\"); __entry; })";
+         "}\" : \"=m\"(__entry) : : \"" + Name + "\", \"memory\"); __entry; })";
 }
 
 namespace {

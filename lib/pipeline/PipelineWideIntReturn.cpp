@@ -594,7 +594,11 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
     // appears as a constant operand somewhere other than a direct call's
     // target slot; a bare 0 is a literal, never a code address, and would
     // otherwise collide with the entry function at VA 0.
-    if (HasIndirectWideRet) {
+    // In a linked kernel the selection is not a closed set of callbacks.
+    // As for threaded calls below, require a resolved target (above) or
+    // independent evidence for each definition. A comparison routine can
+    // leave an unrelated operand in EDX on every exit.
+    if (HasIndirectWideRet && !LinuxCalls) {
       std::set<va_t> Entries;
       for (const auto &MF : Result.MedFuncs)
         Entries.insert(MF.Entry);
