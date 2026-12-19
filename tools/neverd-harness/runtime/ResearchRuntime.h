@@ -42,6 +42,7 @@ struct ResearchRunOptions {
   RequestObjectImport ImportObject;
   std::shared_ptr<const AnswerSchema> OutputSchema;
   bool UseAnalysisRole = true;
+  ToolAccess Access = ToolAccess::Full;
   bool EagerTools = false;
   bool ReviewAllGaps = false;
   bool UseMemory = true;
@@ -166,6 +167,7 @@ private:
   QJsonArray MemoryEvidence;
   bool UseMemory = true, GenerateMemory = false;
   bool UseAnalysisRole = true;
+  ToolAccess Access = ToolAccess::Full;
   bool EagerTools = false;
   bool ReviewAllGaps = false;
   std::shared_ptr<RunBudget> Budget;

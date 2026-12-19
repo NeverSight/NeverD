@@ -193,6 +193,25 @@ ListView {
     // Compare the rendered range, not a substring search of raw Markdown.
     // Old snapshots and edits must never redirect to a similar sentence.
     Component { id: reader; MarkdownView { visible: false } }
+    // Count only completed replies in this conversation. Reuse a rendered
+    // body when possible; older rows need not be scrolled into view.
+    function replyForCopy(number, wholeOnly) {
+        const entries = messages
+        for (let i = entries.length - 1; i >= 0; --i) {
+            const item = entries[i]
+            if (item.role !== "assistant" || item.inherited || item.status !== "succeeded" || !item.text.trim()) continue
+            if (--number) continue
+            const whole = {kind: "copy", text: item.text}
+            if (wholeOnly) return [whole]
+            const cached = itemAtIndex(i)?.messageBody
+            if (cached && cached.source === item.text) return [whole, ...cached.copyParts()]
+            const probe = reader.createObject(messageList, {source: item.text})
+            const parts = probe.copyParts()
+            probe.destroy()
+            return [whole, ...parts]
+        }
+        return []
+    }
     function matchesPassage(body, start, text) {
         const end = start + text.length
         return start >= 0 && end <= body.length && body.getText(start, end).replace(/\u2029/g, "\n") === text

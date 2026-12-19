@@ -16,6 +16,7 @@
 #include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QHash>
+#include <QMap>
 #include <QRegularExpression>
 #include <QSet>
 #include <QTextBlock>
@@ -575,9 +576,31 @@ QVariantList MarkdownDocument::quoteBars() const {
   return bars;
 }
 
-void MarkdownDocument::copySource() const {
-  QGuiApplication::clipboard()->setText(Source);
+// Use the same block boundaries as the inline copy buttons. Never parse
+// fences a second way in QML or include syntax highlighting in the copy.
+QVariantList MarkdownDocument::copyParts() const {
+  QMap<int, QVariant> parts;
+  for (const auto &block : CodeBlocks) {
+    const QTextCursor cursor(Document.findBlock(block.Begin));
+    const auto language = cursor.currentFrame()->frameFormat().stringProperty(
+        kCodeLanguageProperty);
+    if (!block.Text.isEmpty())
+      parts.insert(block.Begin, QVariantMap{{"kind", "code"},
+                                            {"language", language},
+                                            {"text", block.Text}});
+  }
+  for (const int position : QuotePositions) {
+    const auto text =
+        Document.findBlock(position).text().replace(QChar::LineSeparator, '\n');
+    if (!text.trimmed().isEmpty())
+      parts.insert(position, QVariantMap{{"kind", "quote"}, {"text", text}});
+  }
+  return parts.values();
 }
+void MarkdownDocument::copyText(const QString &text) const {
+  QGuiApplication::clipboard()->setText(text);
+}
+void MarkdownDocument::copySource() const { copyText(Source); }
 bool MarkdownDocument::hasCodeAt(int position) const {
   return std::any_of(CodeBlocks.cbegin(), CodeBlocks.cend(),
                      [position](const auto &block) {
@@ -587,7 +610,7 @@ bool MarkdownDocument::hasCodeAt(int position) const {
 void MarkdownDocument::copyCodeAt(int position) const {
   for (const auto &block : CodeBlocks)
     if (position >= block.Begin && position < block.End) {
-      QGuiApplication::clipboard()->setText(block.Text);
+      copyText(block.Text);
       return;
     }
 }

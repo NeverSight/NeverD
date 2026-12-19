@@ -80,6 +80,25 @@
     </message>
 </context>
 <context>
+    <name>ReplyPicker</name>
+    <message>
+        <source>Copy reply · %1 back</source>
+        <translation>复制倒数第 %1 条回复</translation>
+    </message>
+    <message>
+        <source>Full reply</source>
+        <translation>完整回复</translation>
+    </message>
+    <message>
+        <source>Quote</source>
+        <translation>引用</translation>
+    </message>
+    <message>
+        <source>Code</source>
+        <translation>代码</translation>
+    </message>
+</context>
+<context>
     <name>PromptHistory</name>
     <message>
         <source>Jump to question</source>
@@ -155,6 +174,18 @@
 </context>
 <context>
     <name>ChatComposer</name>
+    <message>
+        <source>Copy reply or block · [N]</source>
+        <translation>复制回复、代码或引用 · [N]</translation>
+    </message>
+    <message>
+        <source>No matching completed reply in this chat.</source>
+        <translation>当前对话中没有对应的已完成回复。</translation>
+    </message>
+    <message>
+        <source>Copy latest reply</source>
+        <translation>复制最新回复</translation>
+    </message>
     <message>
         <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
         <translation>本轮回复结束后会请你确认。再次输入 /compact 可取消预约。切换会话或关闭应用将清除预约。</translation>
@@ -2280,6 +2311,14 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Finish active requests and clear queued messages before changing tool access.</source>
+        <translation>请先结束正在进行的请求并清空消息队列，再切换工具权限。</translation>
+    </message>
+    <message>
+        <source>Goals require tools. Choose Read only or Full access first.</source>
+        <translation>持续目标需要调用工具。请先切换到“只读”或“完整权限”。</translation>
+    </message>
+    <message>
         <source>Unable to start a goal round. Check the model settings.</source>
         <translation>无法开始这一轮。请检查模型设置。</translation>
     </message>
@@ -3369,6 +3408,37 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Latest: %1</source>
         <translation>最近备份：%1</translation>
+    </message>
+</context>
+<context>
+    <name>ToolAccessButton</name>
+    <message>
+        <source>Full access</source>
+        <translation>完整权限</translation>
+    </message>
+    <message>
+        <source>Use granted tools. Existing approvals still apply.</source>
+        <translation>可使用已授权的工具，仍按原设置审批。</translation>
+    </message>
+    <message>
+        <source>Read only</source>
+        <translation>只读</translation>
+    </message>
+    <message>
+        <source>Use built-in project reads only. No edits or external tools.</source>
+        <translation>仅限内置读取工具，不修改项目或调用外部工具。</translation>
+    </message>
+    <message>
+        <source>Chat only</source>
+        <translation>仅对话</translation>
+    </message>
+    <message>
+        <source>Use the conversation and attached context without tools.</source>
+        <translation>使用对话记录和附加的上下文，不调用工具。</translation>
+    </message>
+    <message>
+        <source>Tool access · All chats</source>
+        <translation>工具权限 · 所有对话</translation>
     </message>
 </context>
 <context>

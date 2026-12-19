@@ -18,6 +18,21 @@
 
 namespace neverd::harness {
 namespace {
+// A Read effect alone is not enough: it also describes delegation, scripts
+// and provider calls. New tools stay out until their scope is reviewed.
+bool projectRead(const tools::ToolInfo &tool) {
+  if (tool.Action.Effect != plugin::ActionEffect::Read)
+    return false;
+  const auto &id = tool.Tool.Id;
+  return id == "tool_search" || id == "list_objects" ||
+         id == "search_project_files" || id == "read_project_file" ||
+         id == "read_evidence" || id == "read_research_plan" ||
+         id == "read_file_bytes" || id == "inspect_binary" ||
+         id == "list_functions" || id == "inspect_function" ||
+         id == "list_xrefs" || id == "read_decompilation" ||
+         id == "submit_result" || id == "report_goal_progress";
+}
+
 QString searchText(QString text) {
   static const QRegularExpression separators(R"([^\p{L}\p{N}]+)");
   return text.toCaseFolded().replace(separators, " ").simplified();
@@ -67,6 +82,13 @@ NphTools::NphTools(QString project, QString session, QObject *parent)
       Registry(
           Host, Actions, [this] { return Environment; },
           [this](const auto &tool, const auto &) {
+            // ToolRegistry checks this both at resolution (including
+            // deferred discovery) and again before invoking the action.
+            if (Access != ToolAccess::Full &&
+                (Access != ToolAccess::ReadOnly ||
+                 Host.ownerOf(tool.Token) != Component || !projectRead(tool)))
+              return plugin::Diagnostic{"permission_denied",
+                                        "Not permitted by chat tool access."};
             return Hub ? Hub->policy(tool) : plugin::Diagnostic{};
           },
           [this](const tools::Operation &operation) {
@@ -127,7 +149,7 @@ NphTools::~NphTools() {
 
 void NphTools::prepareHub(const QString &home, bool external,
                           std::function<void(QString)> done) {
-  if (home.isEmpty() || !SetupError.isEmpty())
+  if (Access != ToolAccess::Full || home.isEmpty() || !SetupError.isEmpty())
     return done(SetupError);
   Hub = std::make_unique<ToolHub>(*this, home, external);
   Hub->prepare(std::move(done));

@@ -33,6 +33,8 @@ public:
   Q_INVOKABLE bool extendStream(const QString &source, QColor codeText,
                                 const QVariantMap &syntax);
   Q_INVOKABLE void copySource() const;
+  Q_INVOKABLE void copyText(const QString &text) const;
+  Q_INVOKABLE QVariantList copyParts() const;
   Q_INVOKABLE QVariantList codePanels() const;
   Q_INVOKABLE QVariantList quoteBars() const;
   Q_INVOKABLE QVariantList inlineCodeRects() const;

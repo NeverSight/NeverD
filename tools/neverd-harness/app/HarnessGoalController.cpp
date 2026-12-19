@@ -41,6 +41,11 @@ bool HarnessController::startGoal(const QString &objective, qint64 tokenBudget,
   const auto *project = findProject(ActiveId);
   if (!project || running())
     return false;
+  if (Access == ToolAccess::ChatOnly) {
+    emit operationError(
+        tr("Goals require tools. Choose Read only or Full access first."));
+    return false;
+  }
   if (!validGoal(objective, tokenBudget, roundLimit)) {
     emit operationError(
         tr("The goal, token budget or round limit is invalid."));
@@ -115,6 +120,11 @@ bool HarnessController::resumeGoal() {
   if (!project || goal.Id.isEmpty() || running() || goal.Status == "active" ||
       goal.Status == "completed")
     return false;
+  if (Access == ToolAccess::ChatOnly) {
+    emit operationError(
+        tr("Goals require tools. Choose Read only or Full access first."));
+    return false;
+  }
   if (goal.ReviewCount >= kGoalReviewLimit) {
     emit operationError(
         tr("Review limit reached. Start a new goal to continue."));

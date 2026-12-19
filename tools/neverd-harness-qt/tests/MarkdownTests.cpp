@@ -196,6 +196,20 @@ private slots:
     QVERIFY(text.find("Done").charFormat().fontWeight() >= QFont::Bold);
   }
 
+  void copyChoicesPreserveMarkdownOrder() {
+    MarkdownDocument document;
+    const QString source =
+        "> A **note**\n\n~~~cpp\n  line 1\n\n  line 2\n~~~\n\n> End";
+    document.render(source, true, Qt::white, Qt::black, Qt::cyan, Qt::gray);
+    const auto parts = document.copyParts();
+    QCOMPARE(parts.size(), 3);
+    QCOMPARE(parts[0].toMap()["text"].toString(), "A note");
+    QCOMPARE(parts[1].toMap()["language"].toString(), "cpp");
+    QCOMPARE(parts[1].toMap()["text"].toString(), "  line 1\n\n  line 2");
+    QCOMPARE(parts[2].toMap()["text"].toString(), "End");
+    document.render("plain", true, Qt::white, Qt::black, Qt::cyan, Qt::gray);
+    QVERIFY(document.copyParts().isEmpty());
+  }
   void richStructureAndCopy() {
     MarkdownDocument document;
     const QString source =

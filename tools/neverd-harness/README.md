@@ -492,6 +492,13 @@ are desktop actions, not shell commands or requests to the model.
 - **Side chat:** `/new` creates a side conversation, `/context` opens its
   context picker, `/history` opens the side conversation list and `/prompts`
   searches just this side chat's questions.
+- **Either chat:** `/copy` opens a local picker for the last completed
+  assistant reply. `/copy 2` chooses the second most recent one. Copy the
+  original Markdown, a code block without fences, or a quotation as text.
+  Use the arrows, Page Up/Down, Enter and Esc. With the composer focused,
+  **Ctrl+Shift+C** (**⇧⌘C** on macOS) copies the latest full reply without
+  touching the draft. These actions skip inherited and incomplete replies
+  and never send a request.
 - **Either chat:** [`/export [filename]`](#export-a-conversation) copies the
   conversation as Markdown or saves it to a file. **`/compact`** asks for
   confirmation before spending model tokens on a summary of earlier messages.
@@ -1359,6 +1366,31 @@ read version 1 cannot open projects using that index.
 Projects created before this feature keep their original conversation and side
 chats in place. The standalone workspace and headless project runs use the
 project's selected conversation. The workbench keeps its own separate chat.
+
+### Tool access in the desktop app
+
+Use the text button next to **+** in either composer. The selection is saved
+for all projects and chats in this workspace, independently of the request's
+object selector. Finish running requests, pause active goals and send or
+discard pending messages (including paused queues) before switching.
+
+| Mode | Tools the model can use |
+| --- | --- |
+| **Full access** (default) | Normal Harness tools. Existing Tool Center grants, object approvals, change review and operating-system restrictions still apply. |
+| **Read only** | Selected built-in project and analysis reads, evidence lookup, answer submission and goal progress. No project edits, report writing, object imports, scripts, delegation or external providers. |
+| **Chat only** | No tools. The model can still see the conversation and context you attach. Switch modes to start or resume a goal. |
+
+This controls model tool calls, not OS process isolation or offline operation.
+Model requests, history, audit records, evidence storage and manual user actions
+are not disabled. Changing modes does not erase earlier content. Restricted
+turns skip automatic memory recall and generation and do not start Tool Center
+providers or use a custom analysis MCP. Existing external client grants are
+separate.
+
+For workspace clients, `toolAccess` is `full`, `read-only` or `chat-only`.
+Call `updateToolAccess(mode)` and display the value returned in workspace
+state, not an optimistic change. An absent setting retains the default; an
+unknown value is a configuration error.
 
 ### Export a conversation
 

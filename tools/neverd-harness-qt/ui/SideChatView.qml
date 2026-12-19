@@ -149,7 +149,7 @@ ColumnLayout {
                          run: () => view.backend.createSideChat()},
                         {key: "context", aliases: ["attach"], icon: "link", label: qsTr("Add context…"),
                          run: () => view.contextRequested()},
-                        composer.exportCommand, composer.compactCommand,
+                        composer.exportCommand, composer.compactCommand, composer.copyCommand,
                         {key: "prompts", icon: "search", label: qsTranslate("PromptHistory", "Search prompts in this chat"),
                          acceptsText: true, run: query => composer.searchPrompts(query)},
                         {key: "history", icon: "clock", label: qsTr("Side chat history"),
@@ -164,7 +164,7 @@ ColumnLayout {
                     selectByMouse: true; wrapMode: TextEdit.Wrap; background: null
                     onTextChanged: {
                         if (view.chat) view.chat.setDraft(text)
-                        if (activeFocus && !editingExportPath && !insertingPrompt && text.endsWith("@")) { text = text.slice(0, -1); view.contextRequested() }
+                        if (activeFocus && !editingCommandArgument && !insertingPrompt && text.endsWith("@")) { text = text.slice(0, -1); view.contextRequested() }
                     }
                     onExportRequested: fileName => view.backend.exportCurrentSession(fileName, true)
                     contextUsage: view.chat ? view.chat.contextUsage : ({})
@@ -187,6 +187,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     spacing: composerActions.columnSpacing
                     ActionButton { glyph: "plus"; hint: qsTr("Add context…"); onClicked: view.contextRequested() }
+                    ToolAccessButton { backend: view.backend }
                     ActionButton {
                         visible: messageList.count > 2
                         objectName: "browseQuestions"

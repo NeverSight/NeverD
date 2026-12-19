@@ -80,6 +80,25 @@
     </message>
 </context>
 <context>
+    <name>ReplyPicker</name>
+    <message>
+        <source>Copy reply · %1 back</source>
+        <translation>Копировать ответ · %1-й с конца</translation>
+    </message>
+    <message>
+        <source>Full reply</source>
+        <translation>Весь ответ</translation>
+    </message>
+    <message>
+        <source>Quote</source>
+        <translation>Цитата</translation>
+    </message>
+    <message>
+        <source>Code</source>
+        <translation>Код</translation>
+    </message>
+</context>
+<context>
     <name>PromptHistory</name>
     <message>
         <source>Jump to question</source>
@@ -155,6 +174,18 @@
 </context>
 <context>
     <name>ChatComposer</name>
+    <message>
+        <source>Copy reply or block · [N]</source>
+        <translation>Копировать ответ или блок · [N]</translation>
+    </message>
+    <message>
+        <source>No matching completed reply in this chat.</source>
+        <translation>В этом чате нет подходящего завершённого ответа.</translation>
+    </message>
+    <message>
+        <source>Copy latest reply</source>
+        <translation>Копировать последний ответ</translation>
+    </message>
     <message>
         <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
         <translation>После ответа потребуется подтверждение. Повторите /compact для отмены. При смене чата или закрытии приложения запрос отменяется.</translation>
@@ -2280,6 +2311,14 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Finish active requests and clear queued messages before changing tool access.</source>
+        <translation>Прежде чем изменить доступ, завершите запросы и очистите очередь сообщений.</translation>
+    </message>
+    <message>
+        <source>Goals require tools. Choose Read only or Full access first.</source>
+        <translation>Для целей нужны инструменты. Выберите «Только чтение» или «Полный доступ».</translation>
+    </message>
+    <message>
         <source>Unable to start a goal round. Check the model settings.</source>
         <translation>Не удалось начать раунд. Проверьте настройки модели.</translation>
     </message>
@@ -3369,6 +3408,37 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Latest: %1</source>
         <translation>Последняя копия: %1</translation>
+    </message>
+</context>
+<context>
+    <name>ToolAccessButton</name>
+    <message>
+        <source>Full access</source>
+        <translation>Полный доступ</translation>
+    </message>
+    <message>
+        <source>Use granted tools. Existing approvals still apply.</source>
+        <translation>Использовать разрешённые инструменты. Правила подтверждения сохраняются.</translation>
+    </message>
+    <message>
+        <source>Read only</source>
+        <translation>Только чтение</translation>
+    </message>
+    <message>
+        <source>Use built-in project reads only. No edits or external tools.</source>
+        <translation>Только чтение проекта встроенными средствами. Без изменений и внешних инструментов.</translation>
+    </message>
+    <message>
+        <source>Chat only</source>
+        <translation>Только чат</translation>
+    </message>
+    <message>
+        <source>Use the conversation and attached context without tools.</source>
+        <translation>Использовать чат и вложенный контекст без инструментов.</translation>
+    </message>
+    <message>
+        <source>Tool access · All chats</source>
+        <translation>Инструменты · Все чаты</translation>
     </message>
 </context>
 <context>

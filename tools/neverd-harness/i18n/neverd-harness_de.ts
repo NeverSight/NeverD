@@ -80,6 +80,25 @@
     </message>
 </context>
 <context>
+    <name>ReplyPicker</name>
+    <message>
+        <source>Copy reply · %1 back</source>
+        <translation>Antwort kopieren · %1. von hinten</translation>
+    </message>
+    <message>
+        <source>Full reply</source>
+        <translation>Ganze Antwort</translation>
+    </message>
+    <message>
+        <source>Quote</source>
+        <translation>Zitat</translation>
+    </message>
+    <message>
+        <source>Code</source>
+        <translation>Code</translation>
+    </message>
+</context>
+<context>
     <name>PromptHistory</name>
     <message>
         <source>Jump to question</source>
@@ -155,6 +174,18 @@
 </context>
 <context>
     <name>ChatComposer</name>
+    <message>
+        <source>Copy reply or block · [N]</source>
+        <translation>Antwort oder Block kopieren · [N]</translation>
+    </message>
+    <message>
+        <source>No matching completed reply in this chat.</source>
+        <translation>Keine passende abgeschlossene Antwort in diesem Chat.</translation>
+    </message>
+    <message>
+        <source>Copy latest reply</source>
+        <translation>Letzte Antwort kopieren</translation>
+    </message>
     <message>
         <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
         <translation>Nach dieser Antwort bitten wir um Bestätigung. Erneut /compact eingeben zum Abbrechen. Beim Chatwechsel oder Schließen der App verfällt die Anfrage.</translation>
@@ -2280,6 +2311,14 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Finish active requests and clear queued messages before changing tool access.</source>
+        <translation>Vor dem Wechsel alle Anfragen beenden und die Warteschlange leeren.</translation>
+    </message>
+    <message>
+        <source>Goals require tools. Choose Read only or Full access first.</source>
+        <translation>Ziele erfordern Tools. Zuerst „Nur lesen“ oder „Vollzugriff“ wählen.</translation>
+    </message>
+    <message>
         <source>Unable to start a goal round. Check the model settings.</source>
         <translation>Die Zielrunde kann nicht gestartet werden. Prüfen Sie die Modelleinstellungen.</translation>
     </message>
@@ -3369,6 +3408,37 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Latest: %1</source>
         <translation>Zuletzt gesichert: %1</translation>
+    </message>
+</context>
+<context>
+    <name>ToolAccessButton</name>
+    <message>
+        <source>Full access</source>
+        <translation>Vollzugriff</translation>
+    </message>
+    <message>
+        <source>Use granted tools. Existing approvals still apply.</source>
+        <translation>Zugelassene Tools nutzen. Freigaben gelten weiterhin.</translation>
+    </message>
+    <message>
+        <source>Read only</source>
+        <translation>Nur lesen</translation>
+    </message>
+    <message>
+        <source>Use built-in project reads only. No edits or external tools.</source>
+        <translation>Nur integrierte Lesezugriffe auf das Projekt. Keine Änderungen oder externen Tools.</translation>
+    </message>
+    <message>
+        <source>Chat only</source>
+        <translation>Nur Chat</translation>
+    </message>
+    <message>
+        <source>Use the conversation and attached context without tools.</source>
+        <translation>Chatverlauf und angehängten Kontext ohne Tools nutzen.</translation>
+    </message>
+    <message>
+        <source>Tool access · All chats</source>
+        <translation>Toolzugriff · Alle Chats</translation>
     </message>
 </context>
 <context>

@@ -26,6 +26,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLockFile>
+#include <QMap>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QStringDecoder>
@@ -37,6 +38,14 @@
 
 namespace neverd::harness {
 namespace {
+const QMap<QString, ToolAccess> &accessModes() {
+  static const QMap<QString, ToolAccess> Modes{
+      {"full", ToolAccess::Full},
+      {"read-only", ToolAccess::ReadOnly},
+      {"chat-only", ToolAccess::ChatOnly}};
+  return Modes;
+}
+
 QVariantMap objectView(const AnalysisObject &object) {
   return {{"id", object.Id},
           {"name", object.Name},
@@ -210,6 +219,8 @@ bool HarnessController::loadConfiguration(QJsonObject &config, QString &error) {
     };
     if (config.value("version").toInt(-1) != kStorageVersion ||
         !config.value("projects").isArray() ||
+        (config.contains("toolAccess") &&
+         !accessModes().contains(config.value("toolAccess").toString())) ||
         !optional("sharing", &QJsonValue::isBool) ||
         !optional("lightTheme", &QJsonValue::isBool) ||
         !optional("guiPath", &QJsonValue::isString) ||
@@ -217,6 +228,8 @@ bool HarnessController::loadConfiguration(QJsonObject &config, QString &error) {
       error = tr("The global configuration is invalid. Check %1.").arg(path);
       return false;
     }
+    Access = accessModes().value(config.value("toolAccess").toString(),
+                                 ToolAccess::Full);
     Sharing = config.value("sharing").toBool();
     for (const auto *field : {"useMemory", "generateMemory"})
       if (config.contains(field) && !config[field].isBool()) {
@@ -524,6 +537,7 @@ bool HarnessController::saveSettings(QString &error) {
        {"useMemory", UseMemory},
        {"generateMemory", GenerateMemory},
        {"lightTheme", LightTheme},
+       {"toolAccess", toolAccess()},
        {"autoAddAnalysisObjects", AutoAddAnalysisObjects},
        {"guiPath", GuiPath},
        {"mcpPath", McpPath},
@@ -814,18 +828,20 @@ bool HarnessController::deleteSession(const QString &projectId,
   return changeSession({projectId, id}, SessionAction::Delete);
 }
 
-bool HarnessController::sessionBusy(const SessionKey &session) const {
+bool HarnessController::sessionBusy(const SessionKey &session,
+                                    bool includePaused) const {
   const auto *runtime = Runtimes.value(session);
   const auto conversation = Conversations.value(session);
   if ((runtime && (runtime->running() || runtime->reviewPending())) ||
       Goals.value(session).Status == "active" ||
-      (!conversation["queuePaused"].toBool() &&
+      ((includePaused || !conversation["queuePaused"].toBool()) &&
        !conversation["pendingInputs"].toArray().isEmpty()))
     return true;
   for (const auto &id : SideChatIds.value(session)) {
     const auto *chat = SideChats.value(session.ProjectId + '/' + id);
     if (chat->running() || chat->reviewPending() ||
-        (!chat->queuePaused() && !chat->pendingInputs().isEmpty()))
+        ((includePaused || !chat->queuePaused()) &&
+         !chat->pendingInputs().isEmpty()))
       return true;
   }
   return false;
@@ -1473,6 +1489,36 @@ void HarnessController::showProjectFolder() {
   if (project)
     emit desktopUrlRequested(QUrl::fromLocalFile(project->Directory).toString(),
                              tr("Could not open the project folder."));
+}
+
+QString HarnessController::toolAccess() const {
+  return accessModes().key(Access);
+}
+
+bool HarnessController::updateToolAccess(const QString &mode) {
+  const auto next = accessModes().constFind(mode);
+  if (next == accessModes().cend() || !WorkbenchAttachment.isEmpty())
+    return false;
+  if (*next == Access)
+    return true;
+  // A request queued under a lower ceiling must not inherit a later grant.
+  // Check every project, not just the conversation visible in this client.
+  for (auto it = Conversations.keyBegin(); it != Conversations.keyEnd(); ++it) {
+    if (sessionBusy(*it, true)) {
+      emit operationError(tr("Finish active requests and clear queued messages "
+                             "before changing tool access."));
+      return false;
+    }
+  }
+  const auto previous = std::exchange(Access, *next);
+  QString error;
+  if (!saveSettings(error)) {
+    Access = previous;
+    emit operationError(error);
+    return false;
+  }
+  emit settingsChanged();
+  return true;
 }
 
 bool HarnessController::updateSettings(bool sharing, bool lightTheme,

@@ -452,7 +452,7 @@ QString HarnessController::resolveMcp() const {
 QJsonArray HarnessController::sharedMemoryFor(const Project &project) {
   QJsonArray shared;
   QString error;
-  if (Sharing)
+  if (Sharing && Access == ToolAccess::Full)
     for (const auto &other : Projects)
       if (other.Id != project.Id)
         for (const auto &object : other.Objects) {
@@ -767,6 +767,7 @@ bool HarnessController::beginRequest(const SessionKey &session,
   options.SessionId = session.Id;
   options.OutputSchema = HeadlessOutputSchema;
   options.UseAnalysisRole = UseAnalysisRole;
+  options.Access = Access;
   options.EagerTools = EagerTools;
   options.ReviewAllGaps = ReviewAllGaps;
   options.UserPrompt = goalRound ? Goals.value(session).Objective

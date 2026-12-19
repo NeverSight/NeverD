@@ -14,7 +14,27 @@ TextArea {
         label: qsTr("Export conversation · clipboard or [file]"),
         run: fileName => composer.exportRequested(fileName)
     })
-    readonly property bool editingExportPath: commandMenu.query === exportCommand.key
+    readonly property var copyCommand: ({
+        key: "copy", icon: "copy", acceptsText: true,
+        label: qsTr("Copy reply or block · [N]"),
+        run: value => composer.copyReply(value)
+    })
+    readonly property bool editingCommandArgument: commandMenu.query === exportCommand.key || commandMenu.query === copyCommand.key
+    function copyReply(value, wholeOnly = false) {
+        const index = value.trim() || "1"
+        const parts = transcript && /^[1-9][0-9]*$/.test(index) ? transcript.replyForCopy(Number(index), wholeOnly) : []
+        if (!parts.length) {
+            ToolTip.show(qsTr("No matching completed reply in this chat."), 2400)
+            return
+        }
+        if (wholeOnly) copyText(parts[0].text)
+        else replyPicker.show(parts, index)
+    }
+    function copyText(value) {
+        clipboard.copyText(value)
+        ToolTip.show(qsTranslate("ChatTranscript", "Copied"), 1500)
+    }
+    MarkdownDocument { id: clipboard }
     readonly property var compactCommand: ({
         key: "compact", icon: "archive", label: qsTr("Compact conversation"),
         run: () => {
@@ -54,14 +74,20 @@ TextArea {
     property string conversationKey: ""
     property bool insertingPrompt: false
     readonly property bool localCommand: commandMenu.local
-    readonly property bool canSubmit: enabled && !inputMethodComposing && !history.visible
+    readonly property bool canSubmit: enabled && !inputMethodComposing && !history.visible && !replyPicker.visible
                                       && !localCommand && text.trim().length > 0
     textFormat: TextEdit.PlainText
     CommandMenu { id: commandMenu; editor: composer }
     PromptHistory { id: history; editor: composer }
+    ReplyPicker { id: replyPicker; editor: composer }
     ContextMenu.menu: EditMenu {
         editor: composer
         ThemedSeparator { visible: !!composer.transcript }
+        ThemedMenuItem {
+            visible: !!composer.transcript
+            text: qsTr("Copy latest reply") + (Qt.platform.os === "osx" ? " · ⇧⌘C" : " · Ctrl+Shift+C")
+            onTriggered: composer.copyReply("", true)
+        }
         ThemedMenuItem {
             visible: !!composer.transcript
             text: qsTranslate("PromptHistory", "Search prompts in this chat")
@@ -73,9 +99,9 @@ TextArea {
     signal compactRequested()
     signal branchBeforeRequested()
     signal compactionAction(string run, string action)
-    onConversationKeyChanged: { history.close(); compactDialog.close() }
+    onConversationKeyChanged: { history.close(); replyPicker.close(); compactDialog.close() }
     onVisibleChanged: {
-        if (!visible) { history.close(); compactDialog.close() }
+        if (!visible) { history.close(); replyPicker.close(); compactDialog.close() }
         else if (intent === "confirm") showCompaction()
     }
 
@@ -224,6 +250,11 @@ TextArea {
 
     Keys.onPressed: event => {
         if (inputMethodComposing) return
+        if (transcript && event.key === Qt.Key_C && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
+            event.accepted = true
+            if (!event.isAutoRepeat) copyReply("", true)
+            return
+        }
         if (transcript && event.key === Qt.Key_O && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
             event.accepted = true
             if (!event.isAutoRepeat) browseQuestions()

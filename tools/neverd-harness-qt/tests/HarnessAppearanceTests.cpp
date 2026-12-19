@@ -1838,6 +1838,11 @@ private:
       QVERIFY(actions);
       QTRY_COMPARE(actions->width(), actions->parentItem()->width());
       QTRY_VERIFY(actions->width() < 360);
+      auto *permissions = find("toolAccessButton");
+      QVERIFY(permissions);
+      QVERIFY(permissions->width() >= permissions->height());
+      QVERIFY(permissions->mapToItem(actions, {permissions->width(), 0}).x() <=
+              actions->width());
       QVERIFY(send->mapToItem(actions, {send->width(), 0}).x() <=
               actions->width());
       return;
@@ -2948,6 +2953,107 @@ ChatTranscript {
       QCOMPARE(root->property("saved").toString(), "a:# New\n你好");
       root->setProperty("saved", "");
     }
+  }
+
+  void composerToolAccessAndReplyPicker() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/ChatComposer.qml");
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+Item {
+    property string toolAccess: "full"
+    property bool accept: true
+    function updateToolAccess(mode) {
+        if (accept) toolAccess = mode
+        return accept
+    }
+    ChatTranscript {
+        id: thread
+        width: 360; height: 300
+        messages: [
+            {id:"1", role:"assistant", status:"succeeded", text:"Older\n\n~~~cpp\n  keep indent\n~~~"},
+            {id:"2", role:"user", status:"succeeded", text:"Next"},
+            {id:"3", role:"assistant", status:"succeeded", text:"**Latest**"},
+            {id:"4", role:"assistant", status:"succeeded", inherited:true, text:"Parent"},
+            {id:"5", role:"assistant", status:"failed", text:"Failed"},
+            {id:"6", role:"assistant", status:"running", text:"Partial"}
+        ]
+    }
+    ChatComposer {
+        objectName: "draft"
+        width: 360; height: 70; y: 300
+        transcript: thread
+        conversationKey: "one"
+        commands: [copyCommand]
+    }
+    ToolAccessButton { x: 28; y: 372; backend: parent }
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("ComposerTools.qml")));
+    QQuickWindow window;
+    window.resize(360, 420);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    qobject_cast<QQuickItem *>(root.get())->setParentItem(window.contentItem());
+    auto *editor = root->findChild<QQuickItem *>("draft");
+    auto *button = root->findChild<QQuickItem *>("toolAccessButton");
+    auto *access = root->findChild<QObject *>("toolAccessMenu");
+    auto *picker = root->findChild<QObject *>("replyPicker");
+    QVERIFY(editor && button && access && picker);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    const auto key = [&](Qt::Key k) { QTest::keyClick(&window, k); };
+    const auto showMenu = [&] {
+      QTest::mouseClick(
+          &window, Qt::LeftButton, Qt::NoModifier,
+          button->mapToScene(button->boundingRect().center()).toPoint());
+    };
+    showMenu();
+    QTRY_VERIFY(access->property("visible").toBool());
+    key(Qt::Key_Down);
+    key(Qt::Key_Return);
+    QTRY_COMPARE(button->property("mode").toString(), "read-only");
+    root->setProperty("accept", false);
+    showMenu();
+    QTRY_VERIFY(access->property("visible").toBool());
+    key(Qt::Key_Down);
+    key(Qt::Key_Return);
+    QTRY_VERIFY(!access->property("visible").toBool());
+    QCOMPARE(button->property("mode").toString(), "read-only");
+
+    editor->forceActiveFocus();
+    QSignalSpy sends(editor, SIGNAL(submitRequested()));
+    editor->setProperty("text", "/copy 2");
+    key(Qt::Key_Return);
+    QTRY_VERIFY(picker->property("visible").toBool());
+    if (hasIsolatedClipboard()) {
+      auto *clipboard = QGuiApplication::clipboard();
+      key(Qt::Key_Down);
+      key(Qt::Key_Return);
+      QTRY_COMPARE(clipboard->text(), "  keep indent");
+      QTRY_VERIFY(editor->hasActiveFocus());
+      editor->setProperty("text", "/copy 0");
+      key(Qt::Key_Return);
+      QCOMPARE(clipboard->text(), "  keep indent");
+      QVERIFY(!picker->property("visible").toBool());
+      editor->setProperty("text", "unsent draft");
+      QTest::keyClick(&window, Qt::Key_C,
+                      Qt::ControlModifier | Qt::ShiftModifier);
+      QCOMPARE(clipboard->text(), "**Latest**");
+      QCOMPARE(editor->property("text").toString(), "unsent draft");
+      editor->setProperty("text", "/copy");
+      key(Qt::Key_Return);
+      QTRY_VERIFY(picker->property("visible").toBool());
+    }
+    editor->setProperty("conversationKey", "two");
+    QTRY_VERIFY(!picker->property("visible").toBool());
+    QCOMPARE(sends.count(), 0);
   }
 
   void promptHistoryAddsTextOnlyAndKeepsTheDraft() {

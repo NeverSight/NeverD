@@ -580,11 +580,12 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   UserPrompt = options.UserPrompt.isNull() ? prompt : options.UserPrompt;
   Goal = options.Goal;
   GoalReport = {};
-  UseMemory = options.UseMemory;
+  Access = options.Access;
+  UseMemory = options.UseMemory && Access == ToolAccess::Full;
   UseAnalysisRole = options.UseAnalysisRole;
   EagerTools = options.EagerTools;
   ReviewAllGaps = options.ReviewAllGaps;
-  GenerateMemory = options.GenerateMemory;
+  GenerateMemory = options.GenerateMemory && Access == ToolAccess::Full;
   MemoryEvidence = {};
   for (auto *loop : Nodes)
     loop->deleteLater();
@@ -593,6 +594,10 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   DependencyObjects.clear();
   Subtasks.clear();
   Cancelling = false;
+  // A custom analysis MCP is separate from the Tool Center. Restricted
+  // reads must use the built-in worker, never reuse an external session.
+  if (Access != ToolAccess::Full)
+    mcp.clear();
   if (McpPath != mcp || WorkerPath != options.WorkerPath ||
       GuiAttachment != options.GuiAttachment) {
     for (auto *engine : std::as_const(Engines))
@@ -745,6 +750,7 @@ HarnessLoop *ResearchRuntime::node(const AnalysisObject *object, int depth,
   ++StartingNodes;
   auto *loop = new HarnessLoop(ProjectValue.Id, id, Profile, Key, Budget, this);
   SessionTotals.track(loop->modelClient());
+  loop->tools().setAccess(Access);
   loop->tools().setEager(EagerTools);
   loop->ReviewAllGaps = ReviewAllGaps;
   Nodes.append(loop);
@@ -760,7 +766,13 @@ HarnessLoop *ResearchRuntime::node(const AnalysisObject *object, int depth,
     QTimer::singleShot(0, this, &ResearchRuntime::drainSubtasks);
   });
   QString error;
-  configure(loop, object, depth, error);
+  // Check a saved plan on recovery regardless of the next turn's tools.
+  if (depth == 0)
+    loop->ReadPlan = [this](QJsonObject &plan, QString &issue) {
+      return ResearchPlan::read(ProjectValue, SessionId, plan, issue);
+    };
+  if (Access != ToolAccess::ChatOnly)
+    configure(loop, object, depth, error);
   if (GenerateMemory && (depth == 0 || (depth == 1 && object)))
     connect(
         loop, &HarnessLoop::finished, this,
@@ -805,21 +817,30 @@ HarnessLoop *ResearchRuntime::node(const AnalysisObject *object, int depth,
           .arg(ProjectValue.Name, language);
   // A standing "propose changes" reads as a task: models then file review
   // items for questions that asked for none.
-  system += GuiAttachment.isEmpty()
+  system += Access == ToolAccess::Full && GuiAttachment.isEmpty()
                 ? "Use propose_change only when asked to rename, comment or "
                   "retype. Only the user can apply a proposal.\n"
                 : "Read-only workbench. Suggest changes only.\n";
-  if (ImportObject)
+  if (Access == ToolAccess::Full && ImportObject)
     system += "Respect object approvals. On denial, use available material "
               "and report the gap.\n";
 
   QString session;
-  if (depth == 0) {
+  if (depth == 0)
+    session = QDir(ContextDirectory).filePath("router/context.json");
+  if (Access == ToolAccess::ChatOnly) {
+    system =
+        QStringLiteral(
+            "Answer from the conversation and supplied context only. "
+            "No tools are available. Unless requested otherwise, reply in %1.")
+            .arg(language);
+  } else if (depth == 0) {
     if (SideConversation)
       system += "Independent side chat with history through the fork.\n";
     system += "Handle the request directly, including work across objects. "
               "Omit internal routing and object IDs from the answer.\n";
-    if (Profile.MaxAgents > 1 && Profile.MaxDepth > 0)
+    if (Access == ToolAccess::Full && Profile.MaxAgents > 1 &&
+        Profile.MaxDepth > 0)
       system += "Use spawn_subagent only for a distinct, independent task "
                 "when helpful. Do not assign a separate task per object.\n";
     if (!SelectedId.isEmpty())
@@ -839,7 +860,6 @@ HarnessLoop *ResearchRuntime::node(const AnalysisObject *object, int depth,
                       QJsonDocument(roster).toJson(QJsonDocument::Compact)) +
                   "\n";
     }
-    session = QDir(ContextDirectory).filePath("router/context.json");
     if (!Goal.isEmpty())
       system +=
           QStringLiteral("Goal round %1. Objective %2\nPrevious progress "
@@ -907,7 +927,8 @@ HarnessLoop *ResearchRuntime::node(const AnalysisObject *object, int depth,
   // fails.
   QTimer::singleShot(0, loop, [this, loop, system, prompt, session]() mutable {
     --StartingNodes;
-    if (loop == Root && !loop->OutputSchema && !system.isEmpty())
+    if (Access != ToolAccess::ChatOnly && loop == Root && !loop->OutputSchema &&
+        !system.isEmpty())
       system +=
           "During longer tasks, include brief user-facing progress updates "
           "alongside tool calls when you have a concrete result or "
@@ -1200,9 +1221,6 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
       plugin::ActionEffect::Artifact);
   configureSubtasks(loop, bound, depth, error);
   if (depth == 0) {
-    loop->ReadPlan = [this](QJsonObject &plan, QString &issue) {
-      return ResearchPlan::read(ProjectValue, SessionId, plan, issue);
-    };
     add("read_research_plan",
         "Read this conversation's persisted research steps and open questions.",
         {}, [loop](Call call) {

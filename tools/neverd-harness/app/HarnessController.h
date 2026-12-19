@@ -71,6 +71,8 @@ public:
   bool memoryWorking() const { return Learner.running(); }
   QVariantList projectMemory() const { return ProjectMemory; }
   bool lightTheme() const { return LightTheme; }
+  QString toolAccess() const;
+  bool updateToolAccess(const QString &mode);
   bool autoAddAnalysisObjects() const { return AutoAddAnalysisObjects; }
   QVariantList analysisObjectApprovals() const;
   bool busy() const { return PendingImports != 0; }
@@ -271,7 +273,7 @@ private:
   bool activateSession(const Project &project, SessionIndex index);
   enum class SessionAction { Archive, Restore, Delete };
   bool changeSession(const SessionKey &session, SessionAction action);
-  bool sessionBusy(const SessionKey &session) const;
+  bool sessionBusy(const SessionKey &session, bool includePaused = false) const;
   void showSession(const Project &project);
   void releaseSession(const SessionKey &session);
   void releaseSessions(const QString &projectId);
@@ -373,6 +375,7 @@ private:
   QString MemoryStatus;
   QVariantList ProjectMemory;
   bool LightTheme = false;
+  ToolAccess Access = ToolAccess::Full;
   bool AutoAddAnalysisObjects = false;
   bool InteractiveObjectApprovals = false;
   bool AutomaticTitles = false;

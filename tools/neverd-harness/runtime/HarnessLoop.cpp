@@ -566,8 +566,9 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
                  true);
       return;
     }
-    // Never dispatch or repair a call from a text-only history request.
-    if (firstChatReply && VisibleTools.isEmpty() &&
+    // A chat-only request can have attachments or a project. Reject
+    // unsolicited calls before dispatch or argument repair in those too.
+    if ((firstChatReply || Tools.chatOnly()) && VisibleTools.isEmpty() &&
         (!turn.Calls.isEmpty() || turn.InvalidToolArguments ||
          (turn.OutputLimited && !turn.TextOnly))) {
       complete({}, tr("The model did not return a text reply."), true);

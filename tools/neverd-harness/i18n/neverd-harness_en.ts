@@ -80,6 +80,25 @@
     </message>
 </context>
 <context>
+    <name>ReplyPicker</name>
+    <message>
+        <source>Copy reply · %1 back</source>
+        <translation>Copy reply · %1 back</translation>
+    </message>
+    <message>
+        <source>Full reply</source>
+        <translation>Full reply</translation>
+    </message>
+    <message>
+        <source>Quote</source>
+        <translation>Quote</translation>
+    </message>
+    <message>
+        <source>Code</source>
+        <translation>Code</translation>
+    </message>
+</context>
+<context>
     <name>PromptHistory</name>
     <message>
         <source>Jump to question</source>
@@ -155,6 +174,18 @@
 </context>
 <context>
     <name>ChatComposer</name>
+    <message>
+        <source>Copy reply or block · [N]</source>
+        <translation>Copy reply or block · [N]</translation>
+    </message>
+    <message>
+        <source>No matching completed reply in this chat.</source>
+        <translation>No matching completed reply in this chat.</translation>
+    </message>
+    <message>
+        <source>Copy latest reply</source>
+        <translation>Copy latest reply</translation>
+    </message>
     <message>
         <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
         <translation>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</translation>
@@ -2280,6 +2311,14 @@ Notes, scripts and reports appear here.</translation>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Finish active requests and clear queued messages before changing tool access.</source>
+        <translation>Finish active requests and clear queued messages before changing tool access.</translation>
+    </message>
+    <message>
+        <source>Goals require tools. Choose Read only or Full access first.</source>
+        <translation>Goals require tools. Choose Read only or Full access first.</translation>
+    </message>
+    <message>
         <source>Unable to start a goal round. Check the model settings.</source>
         <translation>Unable to start a goal round. Check the model settings.</translation>
     </message>
@@ -3369,6 +3408,37 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Latest: %1</source>
         <translation>Latest: %1</translation>
+    </message>
+</context>
+<context>
+    <name>ToolAccessButton</name>
+    <message>
+        <source>Full access</source>
+        <translation>Full access</translation>
+    </message>
+    <message>
+        <source>Use granted tools. Existing approvals still apply.</source>
+        <translation>Use granted tools. Existing approvals still apply.</translation>
+    </message>
+    <message>
+        <source>Read only</source>
+        <translation>Read only</translation>
+    </message>
+    <message>
+        <source>Use built-in project reads only. No edits or external tools.</source>
+        <translation>Use built-in project reads only. No edits or external tools.</translation>
+    </message>
+    <message>
+        <source>Chat only</source>
+        <translation>Chat only</translation>
+    </message>
+    <message>
+        <source>Use the conversation and attached context without tools.</source>
+        <translation>Use the conversation and attached context without tools.</translation>
+    </message>
+    <message>
+        <source>Tool access · All chats</source>
+        <translation>Tool access · All chats</translation>
     </message>
 </context>
 <context>

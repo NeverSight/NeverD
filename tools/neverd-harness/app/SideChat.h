@@ -51,6 +51,7 @@ public:
   QString runId() const { return Runtime.runId(); }
   QVariantList execution() const { return Runtime.execution(); }
   QVariantMap contextUsage() const;
+  ToolAccess Access = ToolAccess::Full;
   QString ToolHome, WorkerPath;
   RequestObjectImport ImportObject;
   bool UseMemory = true, GenerateMemory = false;

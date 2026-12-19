@@ -93,6 +93,7 @@ class WorkspaceClient final : public QObject {
   Q_PROPERTY(bool memoryWorking READ memoryWorking NOTIFY memoryChanged)
   Q_PROPERTY(QVariantList projectMemory READ projectMemory NOTIFY objectChanged)
   Q_PROPERTY(bool lightTheme READ lightTheme NOTIFY settingsChanged)
+  Q_PROPERTY(QString toolAccess READ toolAccess NOTIFY settingsChanged)
   Q_PROPERTY(bool autoAddAnalysisObjects READ autoAddAnalysisObjects NOTIFY
                  settingsChanged)
   Q_PROPERTY(QVariantList analysisObjectApprovals READ analysisObjectApprovals
@@ -191,6 +192,7 @@ public:
   Q_INVOKABLE bool updateSettings(bool sharing, bool lightTheme,
                                   const QString &guiPath);
   Q_INVOKABLE QVariantMap manageTools(const QStringList &args);
+  Q_INVOKABLE bool updateToolAccess(const QString &mode);
   Q_INVOKABLE bool updateWorkspaceSettings(bool sharing, bool lightTheme,
                                            const QString &guiPath,
                                            bool autoAddObjects);

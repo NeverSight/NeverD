@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.62"
+  version: "1.63"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Explain why a goal stopped, keep multiline objectives compact and make the original review selectable."
+  changelog: "Show the effective tool policy in both composers and copy a completed reply, block or quote without moving the conversation."
 ---
 # Qt UI Design
 

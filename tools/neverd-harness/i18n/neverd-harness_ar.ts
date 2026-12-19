@@ -80,6 +80,25 @@
     </message>
 </context>
 <context>
+    <name>ReplyPicker</name>
+    <message>
+        <source>Copy reply · %1 back</source>
+        <translation>نسخ الرد رقم %1 من النهاية</translation>
+    </message>
+    <message>
+        <source>Full reply</source>
+        <translation>الرد الكامل</translation>
+    </message>
+    <message>
+        <source>Quote</source>
+        <translation>اقتباس</translation>
+    </message>
+    <message>
+        <source>Code</source>
+        <translation>شفرة</translation>
+    </message>
+</context>
+<context>
     <name>PromptHistory</name>
     <message>
         <source>Jump to question</source>
@@ -155,6 +174,18 @@
 </context>
 <context>
     <name>ChatComposer</name>
+    <message>
+        <source>Copy reply or block · [N]</source>
+        <translation>نسخ رد أو مقطع · [N]</translation>
+    </message>
+    <message>
+        <source>No matching completed reply in this chat.</source>
+        <translation>لا يوجد رد مكتمل مطابق في هذه المحادثة.</translation>
+    </message>
+    <message>
+        <source>Copy latest reply</source>
+        <translation>نسخ أحدث رد</translation>
+    </message>
     <message>
         <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
         <translation>سنطلب تأكيدك بعد هذا الرد. استخدم ‎/compact مجددًا للإلغاء. يُلغى الطلب عند تبديل المحادثة أو إغلاق التطبيق.</translation>
@@ -2280,6 +2311,14 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Finish active requests and clear queued messages before changing tool access.</source>
+        <translation>أنهِ الطلبات النشطة وأفرغ قائمة الانتظار قبل تغيير صلاحيات الأدوات.</translation>
+    </message>
+    <message>
+        <source>Goals require tools. Choose Read only or Full access first.</source>
+        <translation>تتطلب الأهداف أدوات. اختر وضع القراءة فقط أو الوصول الكامل.</translation>
+    </message>
+    <message>
         <source>Unable to start a goal round. Check the model settings.</source>
         <translation>تعذر بدء جولة للهدف. تحقق من إعدادات النموذج.</translation>
     </message>
@@ -3369,6 +3408,37 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Latest: %1</source>
         <translation>آخر نسخة: %1</translation>
+    </message>
+</context>
+<context>
+    <name>ToolAccessButton</name>
+    <message>
+        <source>Full access</source>
+        <translation>وصول كامل</translation>
+    </message>
+    <message>
+        <source>Use granted tools. Existing approvals still apply.</source>
+        <translation>استخدام الأدوات المصرح بها مع الإبقاء على متطلبات الموافقة.</translation>
+    </message>
+    <message>
+        <source>Read only</source>
+        <translation>للقراءة فقط</translation>
+    </message>
+    <message>
+        <source>Use built-in project reads only. No edits or external tools.</source>
+        <translation>قراءة المشروع بالأدوات المضمنة فقط، دون تعديل أو أدوات خارجية.</translation>
+    </message>
+    <message>
+        <source>Chat only</source>
+        <translation>محادثة فقط</translation>
+    </message>
+    <message>
+        <source>Use the conversation and attached context without tools.</source>
+        <translation>استخدام المحادثة والسياق المرفق دون أدوات.</translation>
+    </message>
+    <message>
+        <source>Tool access · All chats</source>
+        <translation>صلاحيات الأدوات · كل المحادثات</translation>
     </message>
 </context>
 <context>
