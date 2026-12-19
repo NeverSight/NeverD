@@ -1,6 +1,7 @@
 # Calls through PLT entries whose callees return a register pair.  Linked
 # into a shared object, pair_of is preemptible, so sum_pair reaches this
-# image's own routine through its PLT entry; __udivti3 is another module's.
+# image's own routine through its PLT entry; __udivti3 and str_of are another
+# module's, which no C library declares str_of for.
 #   struct pair { long a, b; };
 #   struct pair pair_of(long x) { return (struct pair){x * 3, x + 7}; }
 #   long sum_pair(long x) { struct pair p = pair_of(x); return p.a + p.b; }
@@ -12,6 +13,8 @@
 #     struct pair p = pair_of7(x, 2, 3, 4, 5, 6, x * 7);
 #     return p.a + p.b;
 #   }
+#   struct pair str_of(long n);  /* another module's: no C declaration */
+#   long str_length(long n) { struct pair s = str_of(n); return s.b - s.a; }
 #   unsigned long high_quotient(unsigned __int128 n, unsigned long d) {
 #     return (unsigned long)((n / d) >> 64);
 #   }
@@ -81,4 +84,15 @@ high_quotient:
 	movq	%rdx, %rax
 	ret
 	.size	high_quotient, .-high_quotient
+	.p2align 4
+	.globl	str_length
+	.type	str_length, @function
+str_length:
+	subq	$8, %rsp
+	call	str_of@PLT
+	addq	$8, %rsp
+	subq	%rax, %rdx
+	movq	%rdx, %rax
+	ret
+	.size	str_length, .-str_length
 	.section	.note.GNU-stack,"",@progbits
