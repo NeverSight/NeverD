@@ -5206,21 +5206,41 @@ llvm::Error collectKernelRegisterArguments(
   return llvm::Error::success();
 }
 
-// Register steps already distinguish direct calls and tail transfers.
-// Reuse them instead of scanning every lifted operation a second time.
+// A use in the first run of straight-line steps after a call can
+// also need a write proof. A read here selects a candidate only: it
+// says nothing about whether the callee actually preserves that input.
+bool readsI386ScratchAfter(const LocalRegisterEffect &Effect,
+                           const RegisterBlock &Block, size_t I) {
+  const auto Reads = [](const RegisterStep &S) {
+    return S.Reads[x86reg::RCX / 8] || S.Reads[x86reg::RDX / 8];
+  };
+  if (I + 1 < Block.Steps.size())
+    return Reads(Block.Steps[I + 1]);
+  if (Block.Succs.size() != 1)
+    return false;
+  const auto &Next = Effect.Blocks[Block.Succs.front()].Steps;
+  return !Next.empty() && Reads(Next.front());
+}
+
+// Use the existing step summaries. Bound work per caller, not per
+// selection: unrelated callers must not exhaust another's allowance.
+// Deduplicate the actual decodes across the whole selection.
 llvm::SmallVector<const Symbol *, 8>
-repeatedI386Leaves(const BinaryImage &Image,
-                   const LocalRegisterEffectRefs &Effects,
-                   std::set<va_t> &Discovered) {
+omittedI386Leaves(const BinaryImage &Image,
+                  const LocalRegisterEffectRefs &Effects,
+                  std::set<va_t> &Discovered) {
   llvm::SmallVector<const Symbol *, 8> Candidates;
   llvm::SmallDenseSet<va_t, 8> Seen;
-  for (const auto &[_, Effect] : Effects) {
+  const auto Collect = [&](const LocalRegisterEffect &Effect) {
     Seen.clear();
-    for (const auto &Block : Effect->Blocks)
-      for (const auto &Step : Block.Steps) {
+    size_t Remaining = limits::pipeline::kI386RepeatedLeafTargets;
+    for (const auto &Block : Effect.Blocks)
+      for (auto [I, Step] : llvm::enumerate(Block.Steps)) {
         const auto Entry = Step.Callee;
-        if (Entry == InvalidVA || Step.TailCallee ||
-            Seen.insert(Entry).second || !Discovered.insert(Entry).second)
+        if (Entry == InvalidVA || Step.TailCallee || Step.Exits ||
+            (Seen.insert(Entry).second &&
+             !readsI386ScratchAfter(Effect, Block, I)) ||
+            !Discovered.insert(Entry).second)
           continue;
         const auto *S = Image.findSymbolAt(Entry);
         if (!S || !S->IsFunc || S->Origin != NameOrigin::Stated ||
@@ -5230,10 +5250,12 @@ repeatedI386Leaves(const BinaryImage &Image,
             Image.functionHasBytePatch(Entry))
           continue;
         Candidates.push_back(S);
-        if (Candidates.size() == limits::pipeline::kI386RepeatedLeafTargets)
-          return Candidates;
+        if (!--Remaining)
+          return;
       }
-  }
+  };
+  for (const auto &[_, Effect] : Effects)
+    Collect(*Effect);
   return Candidates;
 }
 
@@ -5523,13 +5545,13 @@ bool computeCallRegisterEffects(
   // An i386 callee's graph proves the stack pops of its own callees through
   // their graphs in turn (getCheckedX86IndependentCalleeStackPop), which a
   // closure over a large image multiplies past any budget. Never expand
-  // the i386 frontier recursively. A repeated call can, however, reuse
-  // the same untouched regparm input (e.g. an IP across two hash lookups).
+  // the i386 frontier recursively. Untouched regparm inputs can still
+  // feed a second call or a push after the first call.
   // Prove that from the callee's actual writes, not its source signature.
   if (Img.Arch == Arch::X86) {
     Work.clear();
     if (Img.isELF() && isLinuxKernelTypeImage(Img)) {
-      const auto Leaves = repeatedI386Leaves(Img, Effects, Discovered);
+      const auto Leaves = omittedI386Leaves(Img, Effects, Discovered);
       Decoder Dec;
       if (!Leaves.empty() && !Dec.init(Img))
         return false;

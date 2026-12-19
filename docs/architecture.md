@@ -18424,6 +18424,12 @@ and check every range for conflicts, without granting the same signature
 to separate cold entries.
 
 For amd64, a typed BTF member can be a callback taking no arguments.
+For a complete fixed scalar prototype, place the first six integer
+arguments in registers and the rest in consecutive eight-byte stack
+slots. The parameter supplying the function pointer must itself be in a
+known register. An indirect tail transfer through a proven void member
+does not return its dispatch pointer. Recheck the original call site
+before publishing the void signature, as for an ordinary call.
 One machine displacement can cross embedded structures. Each pointer
 indirection still requires its own load. The containing field must be
 unique, and the argument registers through the starting pointer must
@@ -18672,8 +18678,21 @@ paravirt site or a typed, RIP-relative BTF callback slot can preserve
 stack depth without fixing the mutable call target.
 
 When tracing a callback through a join, track each register separately
-at a predecessor exit. Different copies must still lead to the same
-entry register and sequence of field offsets. In a private i386 entry,
+at a predecessor exit. To infer one receiver, different copies must lead
+to the same entry register and sequence of field offsets. A supplied
+method and a fallback member may instead have independent BTF proofs:
+their fixed argument widths and result must agree on every path. This
+establishes the call ABI, not a shared receiver type.
+
+In linked x86 Linux, `raw_pci_read` and `raw_pci_write` forward domain,
+bus, devfn, register, length and an output pointer or a 32-bit value.
+Bind the six positions before SSA at the direct call, definition and
+operations-table dispatch. On i386 only the first three are registers.
+The indirect target must come from the corresponding member of
+`raw_pci_ops` or `raw_pci_ext_ops` on every arm, even for a retpoline.
+Keep both mutable table loads and the fallback control flow.
+
+In a private i386 entry,
 merge proved forwarded regparm inputs before the nonstandard register
 suffix even when EBP is not an input. Never insert an unused register
 to close a gap in that sparse layout.
@@ -18864,11 +18883,22 @@ slot remains indirect; only the predicate has a result.
 
 Two consecutive calls to the same i386 helper can share an untouched
 regparm input. In a linked Linux kernel, the register-effect pass can
-inspect a bounded set of small omitted callees reached repeatedly from
-one caller. Decoding the stated byte range only screens out calls; the
-complete in-range CFG and the normal register-write solver establish
-preservation. A write to DL invalidates a whole-word EDX proof. These
+inspect small omitted callees reached repeatedly or followed by an
+immediate read of ECX or EDX. Budget probes per caller and share each
+target's decode across the selection. Neither a read nor the callee's
+prototype proves preservation. Decoding the stated byte range only
+screens out calls; the complete in-range CFG and the normal
+register-write solver establish preservation. A write to DL
+invalidates a whole-word EDX proof. These
 extra bodies never become selected functions or seed a recursive walk.
+
+An indirect call consuming EDX:EAX does not widen an unrelated
+address-taken function in the same linked kernel selection. Require a
+resolved target or independent result evidence. The bounded long-long
+parsers take their base on the stack, and the timer reference reader
+takes two register words. Both return a pair. For `dma_map_page_attrs`
+the six inputs are independent of the result width: a proven 64-bit
+physical address configuration establishes a wide DMA address on x86.
 
 When widening a 32-bit call result to a pair after SSA, keep the low
 word's original identity on the extraction. An explicit operand of the next
