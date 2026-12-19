@@ -111,7 +111,12 @@ architecture.
   [__guard_check_icall_fptr]` with the target in ECX, R0 or X15, then the
   plain call. The check routine has its own convention (LLVM's
   `CFGuard_Check`): read the exact preserved set there before modeling the
-  check as anything but a call.
+  check as anything but a call. The ARM32 check takes the saved target
+  in R0, returns void and can clobber R0-R3. For the recognized R3
+  sequence require fresh R0-R2 arguments before calling the same
+  nonvolatile register. Bind the checked target before SSA. Reloading
+  it from its original address after the check can call a different
+  target.
 - A lifted module of a CF-instrumented image carries `cfguard=2`, so LLVM
   instruments its indirect calls again and the patch must bind the slot
   symbols to the image's load-configuration slots.
