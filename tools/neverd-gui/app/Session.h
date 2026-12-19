@@ -421,9 +421,12 @@ public:
   void prepareCodeName(const QJsonObject &edit, quint64 epoch);
   void setComment(Address address, const QString &text,
                   std::optional<quint64> epoch = {});
+  using Failure =
+      std::function<void(const QString &code, const QString &message)>;
   /// A pre-approved rename or its exact undo. Never commits staged notes.
   void publishReview(const QJsonObject &review, bool undo, quint64 epoch,
-                     const QString &revision, std::function<void(bool)> done);
+                     const QString &revision, std::function<void()> done,
+                     Failure failed);
   void undo();
   void redo();
   void loadSignatures(const QString &path, bool tree);
@@ -450,8 +453,6 @@ public:
 
   // Reads.
   using Reply = std::function<void(const QJsonObject &payload)>;
-  using Failure =
-      std::function<void(const QString &code, const QString &message)>;
   /// Issue a read owned by \p owner.  Failures are reported to \p failed when
   /// given, otherwise logged.  Cancellation and session changes are silent.
   QueryService::SubscriptionId read(const QString &operation,

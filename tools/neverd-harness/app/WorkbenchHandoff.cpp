@@ -100,14 +100,6 @@ QLocalSocket *send(QObject *owner, const QJsonObject &peer, QJsonObject request,
     socket->deleteLater();
     done(reply);
   };
-  QObject::connect(
-      socket, &QLocalSocket::connected, socket, [socket, bytes, finish] {
-        if (bytes.size() + 1 > limits::gui::kInstanceServerMaxRequestBytes)
-          return finish(
-              {{"status", "rejected"},
-               {"message", "Desktop request exceeds the instance limit."}});
-        socket->write(bytes + '\n');
-      });
   QObject::connect(socket, &QLocalSocket::readyRead, socket,
                    [socket, done, finish, timer] {
                      while (socket->canReadLine()) {
@@ -130,8 +122,24 @@ QLocalSocket *send(QObject *owner, const QJsonObject &peer, QJsonObject request,
     else
       socket->deleteLater();
   };
-  QObject::connect(socket, &QLocalSocket::errorOccurred, socket, lost);
-  QObject::connect(socket, &QLocalSocket::disconnected, socket, lost);
+  // The writer may have exited after discovery. Until connected no request
+  // could have reached it; only a later disconnect needs receipt recovery.
+  const auto unavailable = QObject::connect(
+      socket, &QLocalSocket::errorOccurred, socket, [socket, finish] {
+        finish({{"status", "rejected"}, {"message", socket->errorString()}});
+      });
+  QObject::connect(
+      socket, &QLocalSocket::connected, socket,
+      [socket, bytes, finish, unavailable, lost] {
+        QObject::disconnect(unavailable);
+        QObject::connect(socket, &QLocalSocket::errorOccurred, socket, lost);
+        QObject::connect(socket, &QLocalSocket::disconnected, socket, lost);
+        if (bytes.size() + 1 > limits::gui::kInstanceServerMaxRequestBytes)
+          return finish(
+              {{"status", "rejected"},
+               {"message", "Desktop request exceeds the instance limit."}});
+        socket->write(bytes + '\n');
+      });
   QObject::connect(timer, &QTimer::timeout, socket, [finish] { finish({}); });
   timer->start(timeoutSeconds * 1000);
   socket->connectToServer(peer["server"].toString());
@@ -161,25 +169,40 @@ void HarnessController::openEvidenceInGui(const QString &id, int choice) {
        location["view"] != "disasm") ||
       record["analysisProject"].toString().isEmpty())
     return emit operationError(historical);
-  if (choice >= 0) {
-    if (choice < Workbenches.size()) {
-      const auto peer = Workbenches.at(choice).toObject();
-      Workbenches = {};
-      Evidence.remove("workbenches");
-      emit evidenceChanged();
-      linkWorkbench(peer, record, session);
-    }
-    return;
+  // The picker can outlive both a file replacement and an open session.
+  // Recheck the input on the same background path as the first lookup;
+  // never redirect a confirmed choice to a different or relaunched peer.
+  if (choice >= Workbenches.size())
+    return emit operationError(historical);
+  const auto selected =
+      choice >= 0 ? Workbenches.at(choice).toObject() : QJsonObject{};
+  if (!Workbenches.isEmpty()) {
+    Workbenches = {};
+    Evidence.remove("workbenches");
+    emit evidenceChanged();
   }
   workbench::find(
-      this, *object, findDesktopExecutable(GuiPath), Profile.TimeoutSeconds,
-      [this, record, session, historical](const QJsonArray &matches,
-                                          const QString &issue) {
+      this, *object,
+      selected.isEmpty() ? findDesktopExecutable(GuiPath) : QString{},
+      Profile.TimeoutSeconds,
+      [this, record, session, historical, selected](const QJsonArray &matches,
+                                                    const QString &issue) {
         if (session != activeSession() || Evidence["id"] != record["id"])
           return;
         if (issue == "mismatch")
           return emit operationError(tr("The input is a different build. The "
                                         "saved evidence was not opened."));
+        if (!selected.isEmpty()) {
+          for (const auto &value : matches) {
+            const auto peer = value.toObject();
+            if (peer["server"] == selected["server"] &&
+                peer["generation"] == selected["generation"] &&
+                peer["project"] == selected["project"] &&
+                peer["revision"] == selected["revision"])
+              return linkWorkbench(peer, record, session);
+          }
+          return emit operationError(historical);
+        }
         if (matches.isEmpty())
           return emit operationError(historical);
         const auto first = matches.first().toObject();

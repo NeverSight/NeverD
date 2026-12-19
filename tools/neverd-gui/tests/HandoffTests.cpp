@@ -165,10 +165,20 @@ private slots:
         id, options.first().toString().startsWith(moved) ? 0 : 1);
     QTRY_COMPARE(opened, moved);
     opened.clear();
+    // Replacing the original path while the picker is open must not
+    // authorize a previously discovered destination.
+    client.openEvidenceInGui(id);
+    QTRY_COMPARE_WITH_TIMEOUT(client.evidence()["workbenches"].toList().size(),
+                              2, 10000);
     QFile replacement(file);
     QVERIFY(replacement.open(QIODevice::WriteOnly));
     replacement.write("different build");
     replacement.close();
+    client.openEvidenceInGui(id, 0);
+    QTRY_VERIFY_WITH_TIMEOUT(!error.isEmpty() || !opened.isEmpty(), 10000);
+    QVERIFY(opened.isEmpty());
+    QVERIFY(!error.isEmpty());
+    error.clear();
     client.openEvidenceInGui(id);
     QTRY_VERIFY_WITH_TIMEOUT(!error.isEmpty(), 10000);
     QVERIFY(!client.evidence().contains("workbenches"));
@@ -340,8 +350,14 @@ private slots:
     QVERIFY(name->setProperty("text", "CheckPacketLength"));
     QVERIFY(click(panel, "proposeRename"));
     QTRY_VERIFY_WITH_TIMEOUT(!workspace->changes().isEmpty(), 30000);
-    auto change = [&] { return workspace->changes().value(0).toMap(); };
-    const auto proposal = change()["id"].toString();
+    const auto proposal = workspace->changes().first().toMap()["id"].toString();
+    auto findChange = [&](const QString &id) {
+      for (const auto &item : workspace->changes())
+        if (item.toMap()["id"] == id)
+          return item.toMap();
+      return QVariantMap{};
+    };
+    auto change = [&] { return findChange(proposal); };
     QVERIFY(!change()["reviewDigest"].toString().isEmpty());
     const auto approval = [&] { return dialog(window, "InvestigationRename"); };
     QVERIFY(showPanel("ReviewView.qml"));
@@ -355,6 +371,47 @@ private slots:
     QTRY_VERIFY(!workspace->reviewBusy());
     QCOMPARE(change()["status"].toString(), "pending");
     QVERIFY(!session.canUndo());
+
+    // A citation from a different revision must not reach the writer even
+    // when its excerpt, build and persisted state still match.
+    QFile descriptor(project + "/.nd-harness/evidence/" + id +
+                     "/evidence.json");
+    const auto savedRecord = bytes(descriptor.fileName());
+    auto staleRecord = QJsonDocument::fromJson(savedRecord).object();
+    staleRecord["revision"] = "different";
+    QVERIFY(descriptor.open(QIODevice::WriteOnly));
+    QVERIFY(descriptor.write(QJsonDocument(staleRecord).toJson()) > 0);
+    descriptor.close();
+    error.clear();
+    QVERIFY(workspace->reviewInGui(proposal));
+    QTRY_VERIFY(!error.isEmpty() || approval());
+    QVERIFY(!approval());
+    QCOMPARE(change()["status"].toString(), "pending");
+    QVERIFY(descriptor.open(QIODevice::WriteOnly));
+    QCOMPARE(descriptor.write(savedRecord), savedRecord.size());
+    descriptor.close();
+
+    // A duplicate name is a definitive worker refusal, not a missing
+    // receipt. The analyst must be able to dismiss it without a write.
+    workspace->proposeRename(id, "PacketChecksum");
+    QTRY_COMPARE_WITH_TIMEOUT(workspace->changes().size(), 2, 30000);
+    QString duplicate;
+    for (const auto &item : workspace->changes())
+      if (item.toMap()["id"] != proposal)
+        duplicate = item.toMap()["id"].toString();
+    QVERIFY(!duplicate.isEmpty());
+    error.clear();
+    QVERIFY(workspace->reviewInGui(duplicate));
+    QTRY_VERIFY_WITH_TIMEOUT(approval(), 20000);
+    approval()->button(QMessageBox::Yes)->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!workspace->reviewBusy() && !error.isEmpty(),
+                             10000);
+    QCOMPARE(findChange(duplicate)["status"].toString(), "pending");
+    QVERIFY(!findChange(duplicate).contains("receipt"));
+    QVERIFY(!session.canUndo());
+    workspace->dismissChange(duplicate);
+    QCOMPARE(findChange(duplicate)["status"].toString(), "dismissed");
+    error.clear();
 
     // Drop the real desktop channel after the worker's journal commit, before
     // readback. Recover after restarting both the client and the worker.

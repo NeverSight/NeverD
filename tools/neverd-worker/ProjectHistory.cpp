@@ -1258,7 +1258,11 @@ std::uint64_t ProjectHistory::displayAddress(const Json &command) {
 }
 
 std::string ProjectHistory::reviewDocument() const {
-  requireUsable();
+  // A receipt attests to the durable command, not just to equal user tables.
+  // As in persist(), accept equivalent formatting but not a replaced history.
+  if (recoveryPending(binary_) || !current() ||
+      !historyMatches(historyPath_, *snapshot_->document, snapshot_->contents))
+    throw Error("stale_project", "The project files or history changed");
   return document(snapshot_->stateText.empty()
                       ? StateEncoding(snapshot_->state, 0).Text
                       : snapshot_->stateText);

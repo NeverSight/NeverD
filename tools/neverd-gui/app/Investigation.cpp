@@ -20,6 +20,17 @@ void answer(Peer peer, const QString &status, const QString &message = {}) {
     InstanceServer::reply(peer, {{"status", status}, {"message", message}});
 }
 
+// Only explicit pre-publication refusals leave the proposal actionable.
+// A transport loss, journal failure or failed reload may follow a commit.
+void publicationFailed(Peer peer, const QString &code, const QString &message,
+                       const QString &stale) {
+  if (code == "invalid_request" || code == "stale_project" ||
+      code == "stale_revision" || code == "unsaved_changes" ||
+      code == "input_changed" || code == "read_only")
+    return answer(peer, "rejected", message.isEmpty() ? stale : message);
+  answer(peer, "uncertain");
+}
+
 QMessageBox *preview(QWidget *parent, const QString &title,
                      const QString &text) {
   auto *box = new QMessageBox(QMessageBox::Question, title, {},
@@ -224,13 +235,12 @@ void MainWindow::handleHandoff(QLocalSocket *socket,
                           return answer(peer, "cancelled");
                         if (!current())
                           return answer(peer, "rejected", stale);
-                        session_.publishReview(review, undo, epoch, revision,
-                                               [peer, verify](bool ok) {
-                                                 if (ok)
-                                                   verify();
-                                                 else
-                                                   answer(peer, "uncertain");
-                                               });
+                        session_.publishReview(
+                            review, undo, epoch, revision, verify,
+                            [peer, stale](const QString &code,
+                                          const QString &reason) {
+                              publicationFailed(peer, code, reason, stale);
+                            });
                       });
               raise();
               activateWindow();

@@ -3,6 +3,7 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+#include "app/WorkbenchHandoff.h"
 #include "runtime/ChangeReview.h"
 
 #include <QDir>
@@ -121,6 +122,16 @@ private slots:
     QCOMPARE(restored["proposal"].toObject()["before"], proposal["before"]);
     QCOMPARE(apply(proposal, true)["error"].isString(), true);
   }
+  void unavailableWriterNeverReceivesTheRequest() {
+    const auto reply = awaitReply([&](auto done) {
+      workbench::send(
+          this,
+          {{"server", QUuid::createUuid().toString(QUuid::WithoutBraces)}},
+          {{"kind", "rename"}}, 5, done);
+    });
+    QCOMPARE(reply["status"].toString(), "rejected");
+    QVERIFY(!reply["message"].toString().isEmpty());
+  }
   void markedRenameRejectsReuseAndInterveningHistory() {
     WorkerSession writer;
     const auto opened = awaitReply([&](auto done) {
@@ -154,6 +165,16 @@ private slots:
     const auto committed = history();
     QCOMPARE(committed["last_review"].toObject()["id"], change["review_id"]);
     QVERIFY(committed["state_revision"] != base["state_revision"]);
+    // The name and in-memory command still match, but only the durable
+    // history may prove the outcome of a lost acknowledgement.
+    const auto log = Owner.Objects.first().Path + ".neverd/local/history.json";
+    const auto held = log + ".previous";
+    QVERIFY(QFile::rename(log, held));
+    const auto missing = request("history", {{"limit", 1}, {"review", true}});
+    QCOMPARE(missing["status"].toString(), "error");
+    QCOMPARE(missing["error"].toObject()["code"].toString(), "stale_project");
+    QVERIFY(QFile::rename(held, log));
+    QCOMPARE(history(), committed);
     change["name"] = "ChangedWithoutReview";
     change["state_revision"] = committed["state_revision"];
     // Even a fresh transport revision must not allow an old id with new

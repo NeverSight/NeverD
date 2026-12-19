@@ -1794,12 +1794,12 @@ void Session::setComment(Address address, const QString &text,
 }
 
 void Session::publishReview(const QJsonObject &review, bool undo, quint64 epoch,
-                            const QString &expected,
-                            std::function<void(bool)> done) {
+                            const QString &expected, std::function<void()> done,
+                            Failure failed) {
   if (!acceptsEdit(epoch) || expected.isEmpty() || expected != revision() ||
       dirty() || commentsStaged() || queries_.hasCommands() ||
       openedFromDatabase())
-    return done(false);
+    return failed("stale_revision", {});
   QJsonObject payload{{"review_id", review["id"]},
                       {"state_revision", review["state"]}};
   if (undo)
@@ -1816,9 +1816,9 @@ void Session::publishReview(const QJsonObject &review, bool undo, quint64 epoch,
         if (!undo)
           emit renamed(*addressValue(review["address"]),
                        review["after"].toString());
-        done(true);
+        done();
       },
-      [done](const QString &, const QString &) { done(false); }, expected);
+      std::move(failed), expected);
 }
 
 void Session::undo() {

@@ -3507,8 +3507,6 @@ std::string Engine::reviewRevision() {
     throw Error("unsaved_changes", "Review requires clean annotations");
   auto &store = history();
   store.finishWrites();
-  if (!store.current())
-    throw Error("stale_project", "The project files changed");
   using Hash = const char *(*)(const unsigned char *, size_t);
   static const auto digest = engineSymbol<Hash>("neverd_sha256_hex");
   if (!digest)

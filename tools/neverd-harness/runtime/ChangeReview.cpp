@@ -79,6 +79,7 @@ QJsonObject report(const Project &project, const QJsonObject &proposal,
         evidence["sha256"] != proposal["sha256"] ||
         !evidence["successful"].toBool() || !evidence["complete"].toBool() ||
         evidence["revision"].toString().isEmpty() ||
+        evidence["revision"] != evidence["location"].toObject()["revision"] ||
         evidence["location"].toObject()["state"] != proposal["baseState"] ||
         evidence["analysisProject"] != proposal["analysisProject"])
       return {};
