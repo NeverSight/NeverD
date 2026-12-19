@@ -511,6 +511,10 @@ class BytePatchIntegrationTests(unittest.TestCase):
                                 preexec_fn=refuse_regular_file_writes)
         self.assertGreater(failed.returncode, 0, failed.stderr)
         self.assertIn(b"cannot write byte patches", failed.stderr)
+        # Without a symbolizer the crash handler can print a backtrace
+        # and still return control to the regular write error path.
+        self.assertNotIn(b"Stack dump:", failed.stderr)
+        self.assertNotIn(b"LLVM ERROR:", failed.stderr)
         self.assertEqual(sidecar.read_bytes(), saved)
         self.assertEqual(list(sidecar.parent.glob("patches.json.tmp-*")), [])
         subprocess.run(command + ["43"], capture_output=True, check=True, timeout=60)
