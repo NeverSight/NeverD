@@ -49946,6 +49946,84 @@ TEST(HighCPointerAddresses, TransfersThroughTheGuardDispatchSlotGoToRax) {
   }
 }
 
+TEST(HighCPointerAddresses, ARMGuardCheckReceivesTheSavedTargetBeforeItsCall) {
+  constexpr va_t Entry = 0x401000;
+  constexpr va_t Slot = 0x402000;
+  BinaryImage Img =
+      makeCodeFixture(Entry, {0x10, 0xb5, // push {r4, lr}
+                              0x04, 0x68, // ldr r4, [r0]
+                              0x20, 0x46, // mov r0, r4
+                              0x04, 0x4b, // ldr r3, [pc, #16]
+                              0x1b, 0x68, // ldr r3, [r3]
+                              0x98, 0x47, // blx r3
+                              0x00, 0x20, // movs r0, #0
+                              0x02, 0x21, // movs r1, #2
+                              0x00, 0x22, // movs r2, #0
+                              0xa0, 0x47, // blx r4
+                              0x10, 0xbd, // pop {r4, pc}
+                              0x00, 0x00, 0x00, 0x20, 0x40, 0x00});
+  Img.Arch = Arch::ARM;
+  Img.Bits = Bitness::Bits32;
+  Img.Base = 0x400000;
+  Img.Mode = InstructionMode::Thumb;
+  Segment Data;
+  Data.Name = ".rdata";
+  Data.VA = Slot;
+  Data.Size = Data.FileSz = 4;
+  Data.Flags = SegmentFlags::Readable;
+  Data.Data.resize(4);
+  Img.Segments.push_back(std::move(Data));
+  Img.Segments.front().FileSz = Img.Segments.front().Size;
+  for (const auto &Seg : Img.Segments) {
+    auto &Sec = Img.Sections.emplace_back();
+    Sec.Name = Seg.Name;
+    Sec.VA = Seg.VA;
+    Sec.Size = Sec.FileSz = Seg.Size;
+    Sec.Flags = Seg.Flags;
+  }
+  // The literal in .text has the PE loader's absolute HIGHLOW fixup.
+  Img.DataAddressRelocOperands[Entry + 24] = {Slot, Slot, 4, Slot};
+  Img.BaseRelocations.push_back(
+      {Entry + 24, llvm::COFF::IMAGE_REL_BASED_HIGHLOW});
+  ASSERT_TRUE(Img.recordRuntimeCallablePointerSlot(
+      Slot, RuntimeCallablePointerSlotKind::GuardCFCheck));
+  auto Check = [&](bool Expected) {
+    for (const auto &Source :
+         {highcOnlyFunction(Img, Entry), llvmcOnlyFunction(Img, Entry),
+          llvmcOnlyFunction(Img, Entry, false)}) {
+      ASSERT_NE(Source.find("sub_401000("), std::string::npos) << Source;
+      const auto Guard = Source.find("void (*)(uint32_t)");
+      ASSERT_EQ(Guard != std::string::npos, Expected) << Source;
+      if (!Expected)
+        continue;
+      const auto Target = Source.find(")(0, 2, 0);", Guard);
+      ASSERT_NE(Target, std::string::npos) << Source;
+      const size_t End = Source.find(';', Guard);
+      ASSERT_LT(End, Target);
+      const auto Argument = Source.substr(Guard, End - Guard);
+      std::smatch Match;
+      ASSERT_TRUE(std::regex_search(Argument, Match, std::regex(R"((\w+)\)$)")))
+          << Source;
+      const auto Use = Source.find("(" + Match.str(1) + ")", End);
+      EXPECT_LT(Use, Target) << Source;
+    }
+  };
+  Check(true);
+  auto &Bytes = Img.Segments.front().Data;
+  Bytes[4] = 0x28; // mov r0, r5 checks a different target
+  Check(false);
+  Bytes[4] = 0x20;
+  Bytes[17] = 0x21; // r2 was never prepared after the check
+  Check(false);
+  Bytes[17] = 0x22;
+  // The same instructions with an ordinary mutable callback have no
+  // CFGuard_Check contract.
+  Img.Segments.back().Flags = Img.Sections.back().Flags =
+      SegmentFlags::Readable | SegmentFlags::Writable;
+  Img.RuntimeCallablePointerSlots.clear();
+  Check(false);
+}
+
 TEST(HighCPointerAddresses, GuardCheckCallsLeaveTheTargetToTheCall) {
   // Control Flow Guard's check form: the target goes to the check routine the
   // load configuration's slot holds, in ECX on x86 and RCX on x64, which

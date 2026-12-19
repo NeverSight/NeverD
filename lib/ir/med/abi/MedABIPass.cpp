@@ -12,6 +12,7 @@
 #include "neverd/ir/med/MedABIPass.h"
 
 #include "../../../safety/StackSlotFlow.h"
+#include "../ARM/WindowsGuardCheck.h"
 #include "../X86/I386RegisterSetup.h"
 #include "MedABIPassDetail.h"
 #include "MedStackDeltaCache.h"
@@ -2209,6 +2210,11 @@ void recoverCallAbi(
             CI.StackArgumentOffsets.push_back(Parameter.StackOffset -
                                               Layout.EntryStackBase);
         }
+        if (CallSlot && Img && !Op.Output.Size &&
+            arm_guard::isCheckSlot(*Img, *CallSlot) &&
+            *Op.IntegerCallSignature == arm_guard::arguments())
+          CI.SourceCalleeType =
+              NdType::makeFunc(NdType::makeVoid(), {NdType::makeInt(4, false)});
         // An unprototyped indirect call cannot express the kernel's
         // regparm convention. A direct binding of all the input words
         // in that order carries enough information for a fixed pointer.

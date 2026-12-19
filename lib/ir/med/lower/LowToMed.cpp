@@ -13,6 +13,7 @@
 
 #include "neverd/ir/med/LowToMed.h"
 
+#include "../ARM/WindowsGuardCheck.h"
 #include "../X86/RegistrationEpilogue.h"
 #include "../X86/RegistrationPhysicalFrame.h"
 #include "../X86/RegistrationPrologue.h"
@@ -2127,13 +2128,12 @@ MedFunc LowToMedConverter::convertFunction(
           libc::stackProbeEffect(*Image, LOp.Inputs[0].Offset, StackProbes) ==
               libc::StackProbeEffect::Probe)
         continue;
-      // A Control Flow Guard check, a call through the load configuration's
-      // check slot (`call [__guard_check_icall_fptr]`, or of what an earlier
-      // load read from it), takes the target in ECX, RCX, R0 or X15 and
-      // returns only when the target is valid, with every register the call
-      // that follows passes intact (LLVM's CFGuard_Check convention), or ends
-      // the process. On the path that returns it changes nothing the program
-      // observes either.
+      // A check through the loader's check slot normally leaves the
+      // following call's arguments in place. On ARM32 the target is in R0
+      // and R0-R3 may be clobbered. Where the guarded call sets them up
+      // independently, bind the check before SSA so both calls see the
+      // same target and the check address does not become an argument.
+      bool ARMGuardCheck = false;
       if (Image && LOp.Opcode == NdOp::INDIR_CALL && LOp.NumInputs >= 1 &&
           !TailCall) {
         const std::optional<va_t> Slot =
@@ -2141,10 +2141,15 @@ MedFunc LowToMedConverter::convertFunction(
             : CachedTarget && CachedTarget->ThroughSlot
                 ? std::optional<va_t>(CachedTarget->Address)
                 : std::nullopt;
-        if (Slot && (Image->hasRuntimeCallablePointerSlotAt(
-                         *Slot, RuntimeCallablePointerSlotKind::GuardCFCheck) ||
-                     Image->hasRuntimeCallablePointerSlotAt(
-                         *Slot, RuntimeCallablePointerSlotKind::GuardXFGCheck)))
+        if (Slot && Image->hasRuntimeCallablePointerSlotAt(
+                        *Slot, RuntimeCallablePointerSlotKind::GuardCFCheck)) {
+          if (TheArch != Arch::ARM || Fmt != BinaryFormat::COFF ||
+              !arm_guard::hasCheckedCall(LB, LowOpIndex))
+            continue;
+          ARMGuardCheck = true;
+        } else if (Slot &&
+                   Image->hasRuntimeCallablePointerSlotAt(
+                       *Slot, RuntimeCallablePointerSlotKind::GuardXFGCheck))
           continue;
       }
 
@@ -2538,7 +2543,11 @@ MedFunc LowToMedConverter::convertFunction(
                                         : unsigned(LOp.ConsumesX87Argument);
       if (X87Arguments && LOp.NumInputs == X87Arguments + 1)
         MOp.NumInputs = 1;
-      if (LOp.X87ImportArguments) {
+      if (ARMGuardCheck) {
+        bindIntegerCall(MB, MOp, LOp, arm_guard::arguments(), false);
+        MOp.Output = MedVar{};
+        MOp.Output.Id = -1;
+      } else if (LOp.X87ImportArguments) {
         MOp.CalleeRegisterArgs = 0;
         MOp.CalleeStackArgs = 0;
         MOp.CalleeVectorArgs = 0;
