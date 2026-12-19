@@ -3176,9 +3176,18 @@ LLVMCWriter::libraryCallee(const llvm::CallBase &Call) const {
       !userDeclaresRoutine(Name))
     return {std::move(Name), nullptr};
   std::string Name = boundImportCallee(Call);
-  if (Name.empty() || FunctionIdentifierNames.count(Name) ||
-      userDeclaresRoutine(Name))
+  if (Name.empty() || userDeclaresRoutine(Name))
     return {};
+  // A resolved thunk and a call through its slot can coexist. The direct
+  // declaration already owns the name, so writeImportCalleeDecls skips it.
+  // Its parameter conversions still apply to the slot. A definition or a
+  // different symbol that acquired this spelling has no such contract.
+  if (FunctionIdentifierNames.count(Name)) {
+    const auto *Declaration = Call.getModule()->getFunction(Name);
+    if (!Declaration || !Declaration->isDeclaration() ||
+        Declaration->isIntrinsic() || functionIdentifier(*Declaration) != Name)
+      return {};
+  }
   if (const libc::LibCPrototype *Prototype =
           libc::libcPrototype(Name, Opts.Format))
     return {std::move(Name), Prototype};

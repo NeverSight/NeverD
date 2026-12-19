@@ -5842,6 +5842,74 @@ TEST(LLVMCValues, N32ImportNameRequiresTheCapturedWordToReachTheCall) {
       }
 }
 
+// An import can be called both through its IAT slot and directly after thunk
+// resolution. Both calls must use the parameter types of the one declaration.
+TEST(LLVMCValues, RuntimeSlotAndDirectCallShareTheDeclaredPointee) {
+  using namespace neverd;
+  for (bool Direct : {false, true}) {
+    SCOPED_TRACE(Direct);
+    llvm::LLVMContext Context;
+    llvm::Module Module("mixed_runtime_calls", Context);
+    Module.setDataLayout("e-p:32:32");
+    llvm::IRBuilder<> B(Context);
+    auto *Storage = new llvm::GlobalVariable(Module, B.getInt8Ty(), false,
+                                             llvm::GlobalValue::ExternalLinkage,
+                                             nullptr, "__nd_data_0");
+    auto *Signature = llvm::FunctionType::get(
+        B.getInt32Ty(), {B.getInt32Ty(), B.getInt32Ty(), B.getInt32Ty()},
+        false);
+    auto *Caller = llvm::Function::Create(
+        llvm::FunctionType::get(B.getInt32Ty(), false),
+        llvm::GlobalValue::ExternalLinkage, "read_control", Module);
+    B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Caller));
+    auto *Frame = B.CreateAlloca(llvm::ArrayType::get(B.getInt8Ty(), 32),
+                                 nullptr, "frame");
+    auto *Buffer = B.CreateGEP(B.getInt8Ty(), Frame, B.getInt32(12));
+    auto *Zero = B.getInt32(0);
+    B.CreateStore(Zero, Buffer);
+    const va_t Iat = 0x402040;
+    auto *Slot = B.CreateGEP(B.getInt8Ty(), Storage, B.getInt32(Iat));
+    auto *Target = B.CreateLoad(B.getPtrTy(), Slot);
+    B.CreateCall(Signature, Target,
+                 {B.CreatePtrToInt(Buffer, B.getInt32Ty()), Zero, Zero});
+    if (Direct)
+      B.CreateCall(Module.getOrInsertFunction("_controlfp_s", Signature),
+                   {Zero, Zero, Zero});
+    B.CreateRet(B.CreateLoad(B.getInt32Ty(), Buffer));
+    ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+    BinaryImage Image;
+    Image.Arch = Arch::X86;
+    Image.Bits = Bitness::Bits32;
+    Image.Format = BinaryFormat::COFF;
+    Segment Idata;
+    Idata.Name = ".idata";
+    Idata.VA = Iat;
+    Idata.Size = Idata.FileSz = 4;
+    Idata.Data.resize(Idata.Size);
+    Idata.Flags = SegmentFlags::Readable;
+    Image.Segments.push_back(std::move(Idata));
+    Import Entry;
+    Entry.Name = "_controlfp_s";
+    Entry.IATAddr = Iat;
+    Image.Imports.push_back(Entry);
+    ASSERT_TRUE(Image.recordImportStorageSlot(
+        Iat, Entry.Name, 0, ImportStorageEvidence::ImportDirectory));
+    CEmitterOptions Options;
+    Options.TheArch = Image.Arch;
+    Options.Format = Image.Format;
+    Options.EmitIncludes = false;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(Module, Out, Options, nullptr, &Image));
+    EXPECT_NE(Source.find("_controlfp_s((uint32_t *)(uintptr_t)("),
+              std::string::npos)
+        << Source;
+    source_call_execution_test::checkSyntax(
+        "#include <stdint.h>\n" + Source,
+        {"--target=i686-pc-windows-msvc", "-ffreestanding", "-Werror"});
+  }
+}
+
 TEST(LLVMCValues, RuntimeVariadicFramePointersTakeTheirDeclaredPointee) {
   using namespace neverd;
   for (unsigned Offset : {0u, 4u}) {
