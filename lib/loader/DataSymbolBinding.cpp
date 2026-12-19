@@ -127,27 +127,51 @@ collectDataSymbolBindings(const BinaryImage &Image) {
   // function the code or the unwind information takes the address of, as the
   // personality routine, and an imported symbol carries no type: only objects
   // known as data bind, the C++ ABI's type_info, its name, vtables and VTTs,
-  // and the objects a C library header declares.
+  // the Objective-C ABI's class, metaclass, exception type and ivar offset
+  // objects (`_OBJC_CLASS_$_NSString`, which a message to the class loads),
+  // CoreFoundation's constant string class, the block runtime's isa objects,
+  // the stack protector's guard, and the objects a C library header declares.
   if (Image.isMachO()) {
     const auto KnownData = [](llvm::StringRef Symbol) {
       llvm::StringRef Name = Symbol;
       Name.consume_front("_");
       return Name.starts_with("_ZTI") || Name.starts_with("_ZTS") ||
              Name.starts_with("_ZTV") || Name.starts_with("_ZTT") ||
+             Name.starts_with("OBJC_CLASS_$_") ||
+             Name.starts_with("OBJC_METACLASS_$_") ||
+             Name.starts_with("OBJC_EHTYPE_$_") ||
+             Name.starts_with("OBJC_IVAR_$_") ||
+             Name == "__CFConstantStringClassReference" ||
+             Name == "_NSConcreteStackBlock" ||
+             Name == "_NSConcreteGlobalBlock" || Name == "__stack_chk_guard" ||
              libc::headerOfDataObject(std::string_view(Name)) != nullptr;
     };
-    for (const Import &Imp : Image.Imports) {
-      const auto Slot = Image.ImportPtrSlots.find(Imp.IATAddr);
-      if (Imp.IATAddr == 0 || Imp.Name.empty() || !KnownData(Imp.Name) ||
-          Slot == Image.ImportPtrSlots.end() || Slot->second != Imp.Name ||
-          Image.isCodeAddress(Imp.IATAddr) ||
-          !Image.readVA(Imp.IATAddr, Image.getPointerSize()))
-        continue;
+    const auto BindData = [&](va_t Address, llvm::StringRef Name) {
+      if (!Address || !KnownData(Name) || Image.isCodeAddress(Address))
+        return;
+      // A dyld addend can refine the pointer table, but conflicting symbol
+      // identities invalidate the slot.
+      const auto Storage = Image.collectImportStorageSlot(Address);
+      const auto Slot = Storage.Slots.find(Address);
+      if (Slot == Storage.Slots.end() || Slot->second.Name != Name)
+        return;
       DataSymbolBinding Binding;
-      Binding.Name = Imp.Name;
-      Binding.Immutable = immutableSlot(Image, Imp.IATAddr);
-      Bindings.emplace(Imp.IATAddr, std::move(Binding));
-    }
+      Binding.Name = Slot->second.Name;
+      Binding.Addend = Slot->second.Addend;
+      if (const auto Bind = Image.DyldBindSlots.find(Address);
+          Bind != Image.DyldBindSlots.end())
+        Binding.Weak = Bind->second.WeakImport;
+      Binding.Immutable = immutableSlot(Image, Address);
+      Bindings.emplace(Address, std::move(Binding));
+    };
+    for (const Import &Imp : Image.Imports)
+      if (Image.ImportPtrSlots.count(Imp.IATAddr))
+        BindData(Imp.IATAddr, Imp.Name);
+    // dyld also binds fields inside objects, such as a constant string's
+    // isa. These have no entry in the indirect symbol table.
+    for (const auto &[Address, Bind] : Image.DyldBindSlots)
+      if (!Image.ImportPtrSlots.count(Address))
+        BindData(Address, Bind.Name);
     return Bindings;
   }
   if (!Image.isELF())

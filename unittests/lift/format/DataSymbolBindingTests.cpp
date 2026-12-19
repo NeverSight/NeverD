@@ -1292,6 +1292,69 @@ TEST(DataSymbolBindings, AMachODataImportBindsItsNonLazyPointerSlot) {
   EXPECT_EQ(collectDataSymbolBindings(Image).at(Got.VA).Name, "_stderr");
 }
 
+TEST(DataSymbolBindings, AMachORuntimeObjectImportBindsItsExactSlot) {
+  // A message to NSString loads `_OBJC_CLASS_$_NSString` from its __got
+  // slot, as `fprintf(stderr, ...)` loads Darwin's `___stderrp` and a stack
+  // protector `___stack_chk_guard`: objects of the Objective-C ABI, of
+  // CoreFoundation, of the block runtime or a C library, which bind.
+  BinaryImage Image;
+  Image.Format = BinaryFormat::MachO;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Segment Got;
+  Got.VA = 0x10000C000;
+  Got.Size = 16;
+  Got.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Got.Data.assign(Got.Size, 0x5a);
+  Image.Segments.push_back(Got);
+  Image.Imports.push_back({"Foundation", "", 0, Got.VA});
+  const auto Bind = [&](const std::string &Name) {
+    Image.Imports[0].Name = Name;
+    Image.ImportPtrSlots[Got.VA] = Name;
+    Image.DyldBindSlots[Got.VA] = {Name};
+    return collectDataSymbolBindings(Image);
+  };
+  for (const char *Name :
+       {"_OBJC_CLASS_$_NSString", "_OBJC_METACLASS_$_NSObject",
+        "_OBJC_EHTYPE_$_NSException", "_OBJC_IVAR_$_Probe._count",
+        "___CFConstantStringClassReference", "__NSConcreteStackBlock",
+        "__NSConcreteGlobalBlock", "___stack_chk_guard", "___stderrp",
+        "___stdoutp", "___stdinp"}) {
+    SCOPED_TRACE(Name);
+    const auto Bindings = Bind(Name);
+    ASSERT_EQ(Bindings.size(), 1u);
+    EXPECT_EQ(Bindings.at(Got.VA).Name, Name);
+    EXPECT_EQ(Bindings.at(Got.VA).Addend, 0);
+    EXPECT_FALSE(Bindings.at(Got.VA).Weak);
+  }
+  Image.DyldBindSlots[Got.VA + 8] = {"___CFConstantStringClassReference"};
+  const auto Embedded = collectDataSymbolBindings(Image);
+  ASSERT_EQ(Embedded.count(Got.VA + 8), 1u);
+  EXPECT_EQ(Embedded.at(Got.VA + 8).Name, "___CFConstantStringClassReference");
+  Image.DyldBindSlots.erase(Got.VA + 8);
+  // A function the code takes the address of has no type to bind it by.
+  EXPECT_TRUE(Bind("_objc_msgSend").empty());
+  // dyld writes the address plus the bind's addend, and null for a weak
+  // import no loaded image defines.
+  Bind("_OBJC_CLASS_$_NSString");
+  Image.DyldBindSlots[Got.VA].Addend = 8;
+  Image.DyldBindSlots[Got.VA].WeakImport = true;
+  auto Bindings = collectDataSymbolBindings(Image);
+  ASSERT_EQ(Bindings.size(), 1u);
+  EXPECT_EQ(Bindings.at(Got.VA).Addend, 8);
+  EXPECT_TRUE(Bindings.at(Got.VA).Weak);
+  // A slot whose bind names another symbol, or that another import claims,
+  // holds no one symbol's address.
+  Image.DyldBindSlots[Got.VA] = {"_OBJC_CLASS_$_NSArray"};
+  EXPECT_TRUE(collectDataSymbolBindings(Image).empty());
+  Bind("_OBJC_CLASS_$_NSString");
+  Image.ImportStorageSlots[Got.VA] = {"_OBJC_CLASS_$_NSArray"};
+  EXPECT_TRUE(collectDataSymbolBindings(Image).empty());
+  Image.ImportStorageSlots.clear();
+  Image.ConflictingImportStorageSlots.insert(Got.VA);
+  EXPECT_TRUE(collectDataSymbolBindings(Image).empty());
+}
+
 TEST(DataSymbolBindings, ExternalFunctionPointersNeedAnExactAbsoluteSymbol) {
   struct Target {
     Arch TheArch;

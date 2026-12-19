@@ -21,6 +21,10 @@
 NEVERD_LIBC_DATA_OBJECT("stdin", "stdio.h", "FILE *")
 NEVERD_LIBC_DATA_OBJECT("stdout", "stdio.h", "FILE *")
 NEVERD_LIBC_DATA_OBJECT("stderr", "stdio.h", "FILE *")
+// Darwin's <stdio.h> defines stdin, stdout and stderr as these objects.
+NEVERD_LIBC_DATA_OBJECT("__stdinp", "stdio.h", "FILE *")
+NEVERD_LIBC_DATA_OBJECT("__stdoutp", "stdio.h", "FILE *")
+NEVERD_LIBC_DATA_OBJECT("__stderrp", "stdio.h", "FILE *")
 // POSIX getopt state.
 NEVERD_LIBC_DATA_OBJECT("optarg", "unistd.h", "char *")
 NEVERD_LIBC_DATA_OBJECT("optind", "unistd.h", "int")
