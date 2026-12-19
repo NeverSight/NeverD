@@ -3338,6 +3338,38 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Gateway added</source>
+        <translation>Puerta de enlace añadida</translation>
+    </message>
+    <message>
+        <source>Gateway removed</source>
+        <translation>Puerta de enlace eliminada</translation>
+    </message>
+    <message>
+        <source>Restore history is unavailable. Check the history file.</source>
+        <translation>El historial de restauraciones no está disponible. Comprueba el archivo de historial.</translation>
+    </message>
+    <message>
+        <source>Could not save restore history. Check individual backups.</source>
+        <translation>No se pudo guardar el historial de restauraciones. Revisa las copias de cada cliente.</translation>
+    </message>
+    <message>
+        <source>Undone: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>Deshechos: %1 · Sin cambios: %2 · Omitidos: %3 · Fallidos: %4</translation>
+    </message>
+    <message>
+        <source>Restart the affected clients.</source>
+        <translation>Reinicia los clientes afectados.</translation>
+    </message>
+    <message>
+        <source>Undone</source>
+        <translation>Deshecho</translation>
+    </message>
+    <message>
+        <source>Skipped: backup missing or superseded.</source>
+        <translation>Omitido: falta la copia o hay una operación posterior.</translation>
+    </message>
+    <message>
         <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
         <translation>Restaurados: %1 · Sin cambios: %2 · Omitidos: %3 · Fallidos: %4</translation>
     </message>
@@ -3443,6 +3475,18 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Restore history</source>
+        <translation>Historial de restauraciones</translation>
+    </message>
+    <message>
+        <source>Preview undo…</source>
+        <translation>Vista previa al deshacer…</translation>
+    </message>
+    <message>
+        <source>Undo batch</source>
+        <translation>Deshacer lote</translation>
+    </message>
     <message>
         <source>Preview restore…</source>
         <translation>Vista previa de restauración…</translation>

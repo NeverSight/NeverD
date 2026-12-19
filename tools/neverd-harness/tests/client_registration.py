@@ -1023,6 +1023,123 @@ def check_batch_restore(cli, root):
             assert paths[name].read_bytes() == original[name]
 
 
+def check_batch_undo(cli, root):
+    root.mkdir()
+    home = root / "Harness 数据"
+    log = home / "client-restore-history.json"
+    env = client_env(root)
+
+    def batches():
+        return manage("backup-overview")["batches"]
+
+    def restore(names):
+        rows = {row["id"]: row for row in manage("backup-overview")["clients"]}
+        args = [arg for name in names for arg in
+                (name, rows[name]["path"], rows[name]["versions"][0]["id"])]
+        plan = manage("preview-backups", "restore", *args)
+        return ["apply-backups", "restore", plan["revision"], *plan["decisions"]]
+
+    def preview(batch):
+        plan = manage("preview-backups", "undo", batch)
+        assert plan["registration"] == "batch-preview" and plan["undo"]
+        return plan, ["apply-backups", "undo", batch, plan["revision"], *plan["decisions"]]
+
+    def snapshot():
+        return {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in root.rglob("*")
+                if p.is_file() and (p in paths.values() or p == log or "client-backups" in p.parts)}
+
+    names = ("codex", "claude-code", "cursor", "opencode", "gemini", "omp", "grok", "kiro")
+    with workspace(cli, home, env) as manage:
+        paths = {r["id"]: Path(r["path"]) for r in manage("clients")["clients"] if r["id"] in names}
+        assert batches() == [] and not log.exists()
+        for name, path in paths.items():
+            assert path.is_relative_to(root)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'# private-setting\r\n' if path.suffix == ".toml" else
+                             b'{"pref":"private-setting","n":1.100}\r\n')
+            assert manage("connect", name)["registration"] == "added"
+        assert manage("disconnect", "claude-code")["registration"] == "removed"
+        # Conflict and unchanged before review; locked after review.
+        cursor = paths["cursor"].read_bytes()
+        paths["cursor"].write_bytes(b'{"mcpServers":{"neverd":{"command":"other"}}}')
+        connected = paths["omp"].read_bytes()
+        paths["omp"].write_bytes(b'{}')
+        first = restore(names[:-1])
+        lock = Path(str(paths["grok"]) + ".neverd.lock")
+        lock.mkdir()
+        result = manage(*first)
+        lock.rmdir()
+        assert (result["updated"], result["skipped"], result["unchanged"], result["failed"]) == (4, 1, 1, 1)
+        batch = result["batchId"]
+        paths["cursor"].write_bytes(cursor)
+        paths["omp"].write_bytes(connected)
+        second = manage(*restore(["kiro"]))["batchId"]
+        assert [b["id"] for b in batches()] == [second, batch]
+        assert not any(s in log.read_bytes() for s in
+                       (b"private-setting", b"content", b"command", b"NEVERD_HARNESS", str(root).encode()))
+        if os.name != "nt":
+            assert log.stat().st_mode & 0o077 == 0
+
+    with workspace(cli, home, env) as manage:
+        assert [b["id"] for b in batches()] == [second, batch]
+        assert batches()[1]["updated"] == 4 and batches()[1]["undone"] == 0
+        actions = {row["id"]: row["action"] for row in batches()[1]["clients"]}
+        assert actions["codex"] == "disconnect" and actions["claude-code"] == "connect"
+        assert not any(actions[name] for name in ("cursor", "omp", "grok"))
+        # Later manual preferences and servers must survive both inverse edits.
+        paths["codex"].write_bytes(b'# later\r\n[mcp_servers.personal]\r\ncommand="keep"\r\n')
+        paths["claude-code"].write_bytes(paths["claude-code"].read_bytes().replace(
+            b'"mcpServers":{', b'"mcpServers":{"personal":{"command":"keep"},'))
+        # Even an identical later gateway state must not be undone by an older batch.
+        for action in ("connect", "disconnect"):
+            manage(action, "gemini")
+        before = snapshot()
+        plan, apply = preview(batch)
+        rows = {r["id"]: r for r in plan["clients"]}
+        assert set(rows) == {"codex", "claude-code", "opencode", "gemini"}
+        assert plan["changes"] == 3 and plan["skipped"] == 1
+        assert rows["codex"]["diff"].startswith("+ ") and rows["claude-code"]["diff"].startswith("- ")
+        assert "diff" not in rows["gemini"] and "personal" not in json.dumps(plan)
+        for invalid in (["preview-backups", "undo", "missing"], apply[:-1],
+                        [*apply[:2], second, *apply[3:]], [*apply[:4], "cursor", *apply[5:]]):
+            assert manage(*invalid)["registration"] == "batch-blocked"
+        assert snapshot() == before
+        paths["opencode"].write_bytes(b'{"late":true}')
+        before = snapshot()
+        result = manage(*apply)
+        assert result["updated"] == 2 and result["skipped"] == 2
+        assert paths["codex"].read_bytes().startswith(b'# later\r\n[mcp_servers.personal]\r\ncommand="keep"\r\n')
+        assert manage("status", "codex")["registration"] == "connected"
+        assert paths["claude-code"].read_bytes() == (
+            b'{"mcpServers":{"personal":{"command":"keep"}},"pref":"private-setting","n":1.100}\r\n')
+        after = snapshot()
+        for name in names[2:]:
+            assert before[paths[name]] == after[paths[name]]
+        assert batches()[1]["undone"] == 2
+        assert not manage(*apply).get("updated") and snapshot() == after
+        plan, retry = preview(batch)
+        assert {r["id"] for r in plan["clients"]} == {"gemini", "opencode"}
+        assert manage(*retry)["updated"] == 1
+        assert b'"late":true' in paths["opencode"].read_bytes()
+        assert batches()[1]["undone"] == 3
+        # Deleted preimage: never fall back to a remaining older version.
+        args = ("kiro", str(paths["kiro"]))
+        history = manage("history", *args)
+        assert manage("delete-backup", *args, history["versions"][0]["id"],
+                      history["revision"])["registration"] == "history-updated"
+        plan, apply = preview(second)
+        assert not plan["changes"] and plan["skipped"] == 1
+        before = snapshot()
+        assert not manage(*apply).get("updated") and snapshot() == before
+        pending = restore(["grok"])
+        log.write_bytes(b'{"invalid":true}')
+        before = snapshot()
+        assert manage("backup-overview")["historyUnavailable"]
+        assert manage(*pending)["registration"] == "batch-blocked"
+        assert manage("preview-backups", "undo", batch)["registration"] == "batch-blocked"
+        assert snapshot() == before
+
+
 def check_clients(cli, root):
     # Keep all client profiles and optional native executables isolated.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1239,6 +1356,7 @@ if __name__ == "__main__":
         check_retention(sys.argv[1], Path(directory).resolve() / "retention")
         check_overview(sys.argv[1], Path(directory).resolve() / "overview")
         check_batch_restore(sys.argv[1], Path(directory).resolve() / "batch-restore")
+        check_batch_undo(sys.argv[1], Path(directory).resolve() / "batch-undo")
         check_clients(sys.argv[1], Path(directory).resolve() / "agents")
         check_disconnect(sys.argv[1], Path(directory).resolve())
         check(sys.argv[1], Path(directory).resolve())

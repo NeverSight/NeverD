@@ -3338,6 +3338,38 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Gateway added</source>
+        <translation>Шлюз добавлен</translation>
+    </message>
+    <message>
+        <source>Gateway removed</source>
+        <translation>Шлюз удалён</translation>
+    </message>
+    <message>
+        <source>Restore history is unavailable. Check the history file.</source>
+        <translation>История восстановлений недоступна. Проверьте файл истории.</translation>
+    </message>
+    <message>
+        <source>Could not save restore history. Check individual backups.</source>
+        <translation>Не удалось сохранить историю восстановлений. Проверьте резервные копии отдельных клиентов.</translation>
+    </message>
+    <message>
+        <source>Undone: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>Отменено: %1 · Без изменений: %2 · Пропущено: %3 · Ошибок: %4</translation>
+    </message>
+    <message>
+        <source>Restart the affected clients.</source>
+        <translation>Перезапустите затронутые клиенты.</translation>
+    </message>
+    <message>
+        <source>Undone</source>
+        <translation>Отменено</translation>
+    </message>
+    <message>
+        <source>Skipped: backup missing or superseded.</source>
+        <translation>Пропущено: копия отсутствует или есть более поздняя операция.</translation>
+    </message>
+    <message>
         <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
         <translation>Восстановлено: %1 · Без изменений: %2 · Пропущено: %3 · Ошибок: %4</translation>
     </message>
@@ -3443,6 +3475,18 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Restore history</source>
+        <translation>История восстановлений</translation>
+    </message>
+    <message>
+        <source>Preview undo…</source>
+        <translation>Предпросмотр отмены…</translation>
+    </message>
+    <message>
+        <source>Undo batch</source>
+        <translation>Отменить пакет</translation>
+    </message>
     <message>
         <source>Preview restore…</source>
         <translation>Предпросмотр восстановления…</translation>

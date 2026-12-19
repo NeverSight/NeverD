@@ -3338,6 +3338,38 @@ Notes, scripts and reports appear here.</translation>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Gateway added</source>
+        <translation>Gateway added</translation>
+    </message>
+    <message>
+        <source>Gateway removed</source>
+        <translation>Gateway removed</translation>
+    </message>
+    <message>
+        <source>Restore history is unavailable. Check the history file.</source>
+        <translation>Restore history is unavailable. Check the history file.</translation>
+    </message>
+    <message>
+        <source>Could not save restore history. Check individual backups.</source>
+        <translation>Could not save restore history. Check individual backups.</translation>
+    </message>
+    <message>
+        <source>Undone: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>Undone: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</translation>
+    </message>
+    <message>
+        <source>Restart the affected clients.</source>
+        <translation>Restart the affected clients.</translation>
+    </message>
+    <message>
+        <source>Undone</source>
+        <translation>Undone</translation>
+    </message>
+    <message>
+        <source>Skipped: backup missing or superseded.</source>
+        <translation>Skipped: backup missing or superseded.</translation>
+    </message>
+    <message>
         <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
         <translation>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</translation>
     </message>
@@ -3443,6 +3475,18 @@ Notes, scripts and reports appear here.</translation>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Restore history</source>
+        <translation>Restore history</translation>
+    </message>
+    <message>
+        <source>Preview undo…</source>
+        <translation>Preview undo…</translation>
+    </message>
+    <message>
+        <source>Undo batch</source>
+        <translation>Undo batch</translation>
+    </message>
     <message>
         <source>Preview restore…</source>
         <translation>Preview restore…</translation>

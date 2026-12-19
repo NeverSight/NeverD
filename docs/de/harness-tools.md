@@ -76,6 +76,10 @@ Wählen Sie Clients oder **Alle auswählen**. Mit **Grenze setzen…** legen Sie
 
 **Mehrere Clients wiederherstellen.** Markieren Sie die Clients und wählen Sie je eine Version (standardmäßig die neueste). **Vorschau der Wiederherstellung…** zeigt alle Änderungen an `neverd` zusammen. Clients ohne Sicherung entfallen. Mit **Abbrechen** ändern Sie die Auswahl. **Wiederherstellen** prüft jeden Client erneut und überspringt Konflikte, bereits passende Einträge und seit der Vorschau geänderte Dateien oder Sicherungen. Die übrigen Clients werden unabhängig davon bearbeitet. Vor jedem Schreiben wird eine Version **Vor Wiederherstellung** gesichert. Spätere Änderungen an anderen Einstellungen bleiben erhalten. Prüfen Sie das Ergebnis und starten Sie nur die wiederhergestellten Clients neu.
 
+**Einen Stapel rückgängig machen.** Öffnen Sie **Wiederherstellungsverlauf**, wählen Sie anhand der Uhrzeit und der Clients einen Stapel und klicken Sie auf **Rückgängig-Vorschau…**. Prüfen Sie die umgekehrten Änderungen an `neverd`. **Stapel rückgängig machen** betrifft nur erfolgreiche, noch nicht rückgängig gemachte Änderungen. Konflikte, fehlende Sicherungen, spätere Gateway-Aktionen und seit der Vorschau geänderte Dateien werden einzeln übersprungen. Andere Server und später geänderte Einstellungen bleiben erhalten. Prüfen Sie nach der Konfliktlösung denselben Stapel erneut, um die übrigen Clients zu bearbeiten. Starten Sie nur die geänderten Clients neu.
+
+Der Verlauf zeigt die letzten 50 Stapel mit Änderungen, den neuesten zuerst. Er enthält Ergebnisse, aber keine Konfigurationsinhalte. Gelöschte Sicherungen können das Rückgängigmachen verhindern. Für ältere Vorgänge ohne Stapelaufzeichnung nutzen Sie den **Sicherungsverlauf** des jeweiligen Clients.
+
 ### Verbindung testen
 
 Wählen Sie bei einem passenden Eintrag **Verbindung testen**. Harness startet ein neues Gateway, führt den MCP-Handshake aus und liest `tools/list`. Sie sehen den öffentlichen Namen und die Quelle (MCP-Server oder Prozess-Plugin). Nur aktive Quellen mit externem Zugriff werden gestartet. Es werden weder Modellanfragen noch `tools/call` gesendet.

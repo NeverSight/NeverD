@@ -33,6 +33,7 @@
 #include <cstddef>
 #include <exception>
 #include <filesystem>
+#include <iterator>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -418,6 +419,13 @@ std::optional<ConfigFile> readConfig(const QString &path,
   return ConfigFile{bytes.toStdString(), true};
 }
 
+QString newId() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
+
+bool validId(const QString &id) {
+  const QUuid uuid(id);
+  return !uuid.isNull() && uuid.toString(QUuid::WithoutBraces) == id;
+}
+
 // The v1 file holds the checksummed index and, unless explicitly deleted,
 // the latest snapshot. Earlier snapshots stay immutable. Never construct a
 // path from a request id or promote an old snapshot to the latest edit.
@@ -433,9 +441,8 @@ struct BackupVersion {
     Created = record.value("created", legacyDate);
     Restore = record.value("restore", false);
     Digest = record.at("sha256").get<std::string>();
-    const QUuid uuid(Id);
-    return !uuid.isNull() && uuid.toString(QUuid::WithoutBraces) == Id &&
-           Created > 0 && (Action == "connect" || Action == "disconnect");
+    return validId(Id) && Created > 0 &&
+           (Action == "connect" || Action == "disconnect");
   }
 
   QVariantMap summary() const {
@@ -594,17 +601,20 @@ struct ClientBackup {
     return std::nullopt;
   }
 
+  static bool openPrivate(QSaveFile &file) {
+    const auto permissions = QFile::ReadOwner | QFile::WriteOwner;
+    return QDir().mkpath(QFileInfo(file.fileName()).absolutePath(),
+                         permissions | QFile::ExeOwner) &&
+           file.open(QIODevice::WriteOnly) && file.setPermissions(permissions);
+  }
+
   static bool write(const QString &path, const ConfigFile &record) {
     if (!record.Exists)
       return QFile::remove(path);
-    const auto permissions = QFile::ReadOwner | QFile::WriteOwner;
     QSaveFile file(path);
     const auto size = static_cast<qint64>(record.Text.size());
-    return QDir().mkpath(QFileInfo(path).absolutePath(),
-                         permissions | QFile::ExeOwner) &&
-           file.open(QIODevice::WriteOnly) &&
-           file.setPermissions(permissions) &&
-           file.write(record.Text.data(), size) == size && file.commit();
+    return openPrivate(file) && file.write(record.Text.data(), size) == size &&
+           file.commit();
   }
 
   static ConfigFile encode(Json record, int retention,
@@ -624,13 +634,12 @@ struct ClientBackup {
            readConfig(Path, kMaxClientBackupBytes) == Previous;
   }
 
-  bool save(const ConfigFile &original, const Registration &entry,
-            bool restoring, bool removing) const {
+  bool save(const QString &id, const ConfigFile &original,
+            const Registration &entry, bool restoring, bool removing) const {
     Json record{
         {"version", kStorageVersion},
         {"registration", Label},
-        {"id",
-         QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString()},
+        {"id", id.toStdString()},
         {"action", entry.Action.toStdString()},
         {"created", QDateTime::currentMSecsSinceEpoch()},
         {"restore", restoring},
@@ -848,85 +857,289 @@ QString gatewayDiff(const Registration &entry, const Client &client) {
   return sign + text.trimmed().replace("\n", "\n" + sign);
 }
 
-// Bind the exact list of reviewed decisions, including skips. The individual
-// restore revisions, not this batch checksum, validate the live files.
-QString restoreRevision(const QStringList &decisions) {
-  const QJsonDocument document(QJsonArray::fromStringList(decisions));
+// A batch is a receipt, not another copy of client settings. Only committed
+// writes have a preimage id, and it belongs to that client's existing index.
+// Resolve paths from the active environment, never from a saved operation.
+struct BatchClient {
+  QString Id, Status, BackupId;
+  qint64 Undone = 0;
+};
+
+struct RestoreBatch {
+  QString Id;
+  qint64 Created = 0;
+  QList<BatchClient> Rows;
+
+  QVariantMap summary() const {
+    QVariantList clients;
+    int updated = 0, undone = 0, skipped = 0, failed = 0, unchanged = 0;
+    for (const auto &row : Rows) {
+      if (!row.BackupId.isEmpty())
+        ++updated;
+      else if (row.Status == "unchanged")
+        ++unchanged;
+      else if (row.Status == "failed")
+        ++failed;
+      else
+        ++skipped;
+      if (row.Undone)
+        ++undone;
+      clients.append(QVariantMap{
+          {"id", row.Id},
+          {"title", clientNamed(row.Id)->Title},
+          {"registration",
+           row.BackupId.isEmpty() ? row.Status : QString("restored")},
+          {"action", row.BackupId.isEmpty() ? QString{} : row.Status},
+          {"undone", row.Undone}});
+    }
+    return {{"id", Id},           {"created", Created},    {"clients", clients},
+            {"updated", updated}, {"undone", undone},      {"skipped", skipped},
+            {"failed", failed},   {"unchanged", unchanged}};
+  }
+};
+
+// The workspace holds agent.lock. A damaged or redirected receipt file
+// disables batch writes, not individual recovery or backup management.
+struct RestoreHistory {
+  QString Path;
+  ConfigFile Previous;
+  QList<RestoreBatch> Batches;
+
+  explicit RestoreHistory(const QString &home)
+      : Path(QDir(home).filePath("client-restore-history.json")) {}
+
+  bool load() {
+    if (linkedDirectory(Path))
+      return false;
+    auto raw = readConfig(Path);
+    if (!raw)
+      return false;
+    if (!raw->Exists)
+      return true;
+    try {
+      auto record = transport::parseJson(raw->Text, kMaxStateBytes);
+      const auto digest = record.at("sha256").get<std::string>();
+      record.erase("sha256");
+      const auto &batches = record.at("batches");
+      if (record.at("version") != kStorageVersion || !batches.is_array() ||
+          batches.size() > kMaxClientRestoreBatches ||
+          digest != ClientBackup::checksum(record))
+        return false;
+      QSet<QString> ids;
+      for (const auto &item : batches) {
+        RestoreBatch batch;
+        batch.Id = QString::fromStdString(item.at("id").get<std::string>());
+        batch.Created = item.at("created").get<qint64>();
+        const auto &rows = item.at("clients");
+        if (!validId(batch.Id) || ids.contains(batch.Id) ||
+            batch.Created <= 0 || !rows.is_array() || rows.empty() ||
+            rows.size() > std::size(Clients))
+          return false;
+        ids.insert(batch.Id);
+        QSet<QString> seen;
+        for (const auto &saved : rows) {
+          BatchClient row;
+          row.Id = QString::fromStdString(saved.at("id").get<std::string>());
+          row.Status =
+              QString::fromStdString(saved.at("status").get<std::string>());
+          if (!clientNamed(row.Id) || seen.contains(row.Id))
+            return false;
+          seen.insert(row.Id);
+          if (row.Status == "connect" || row.Status == "disconnect") {
+            row.BackupId =
+                QString::fromStdString(saved.at("backupId").get<std::string>());
+            row.Undone = saved.value("undone", qint64{0});
+            if (!validId(row.BackupId) || row.Undone < 0)
+              return false;
+          } else if (row.Status != "skip" && row.Status != "unchanged" &&
+                     row.Status != "failed") {
+            return false;
+          }
+          batch.Rows.append(row);
+        }
+        Batches.append(std::move(batch));
+      }
+      Previous = std::move(*raw);
+      return true;
+    } catch (const std::exception &) {
+      return false;
+    }
+  }
+
+  bool save(QSaveFile &file) const {
+    Json batches = Json::array();
+    for (const auto &batch : Batches) {
+      Json rows = Json::array();
+      for (const auto &row : batch.Rows) {
+        Json item{{"id", row.Id.toStdString()},
+                  {"status", row.Status.toStdString()}};
+        if (!row.BackupId.isEmpty())
+          item["backupId"] = row.BackupId.toStdString();
+        if (row.Undone)
+          item["undone"] = row.Undone;
+        rows.push_back(std::move(item));
+      }
+      batches.push_back({{"id", batch.Id.toStdString()},
+                         {"created", batch.Created},
+                         {"clients", std::move(rows)}});
+    }
+    Json record{{"version", kStorageVersion}, {"batches", std::move(batches)}};
+    record["sha256"] = ClientBackup::checksum(record);
+    const auto bytes = QByteArray::fromStdString(record.dump());
+    return file.write(bytes) == bytes.size() && !linkedDirectory(Path) &&
+           readConfig(Path) == Previous && file.commit();
+  }
+};
+
+// Bind the reviewed decisions to the operation as well as to each other.
+// The single-client revisions still validate the actual files under lock.
+QString restoreRevision(const QStringList &decisions, const QString &undoId) {
+  auto list = QJsonArray::fromStringList(decisions);
+  if (!undoId.isEmpty())
+    list.prepend(undoId);
   return QString::fromLatin1(
-      QCryptographicHash::hash(document.toJson(QJsonDocument::Compact),
-                               QCryptographicHash::Sha256)
+      QCryptographicHash::hash(
+          QJsonDocument(list).toJson(QJsonDocument::Compact),
+          QCryptographicHash::Sha256)
           .toHex());
 }
 
 QVariantMap restoreBackups(const QStringList &request, const QString &command,
                            const QStringList &arguments, bool apply) {
   const QVariantMap blocked{{"registration", "batch-blocked"}};
-  const int start = apply ? 3 : 2;
+  const bool undo = request[1] == "undo";
+  const auto undoId = undo ? request.value(2) : QString{};
+  const int start = (apply ? 3 : 2) + (undo ? 1 : 0);
   const int stride = apply ? 4 : 3;
-  if (request.size() <= start || (request.size() - start) % stride ||
-      (apply && request[2] != restoreRevision(request.mid(start))))
+  auto selection = request.mid(start);
+  if (apply && (selection.isEmpty() ||
+                request[start - 1] != restoreRevision(selection, undoId)))
     return blocked;
-  // Reject a malformed selection before writing any client. A conflict
-  // with a real profile, in contrast, affects only that row.
-  QSet<QString> seen;
-  for (qsizetype i = start; i < request.size(); i += stride) {
-    if (!clientNamed(request[i]) || seen.contains(request[i]) ||
-        !QDir::isAbsolutePath(request[i + 1]) || request[i + 2].isEmpty())
+
+  RestoreHistory history(arguments.last());
+  if ((apply || undo) && !history.load())
+    return blocked;
+  // Build undo from the persisted successes, not caller-supplied versions
+  // or positions in a history that may have been pruned since the restore.
+  QMap<QString, BatchClient *> eligible;
+  if (undo) {
+    if (!apply && request.size() != start)
       return blocked;
-    seen.insert(request[i]);
+    auto batch = std::find_if(history.Batches.begin(), history.Batches.end(),
+                              [&](const auto &b) { return b.Id == undoId; });
+    if (batch == history.Batches.end())
+      return blocked;
+    for (auto &row : batch->Rows) {
+      if (row.BackupId.isEmpty() || row.Undone)
+        continue;
+      eligible.insert(row.Id, &row);
+      if (!apply)
+        selection << row.Id << userConfig(*clientNamed(row.Id)) << row.BackupId;
+    }
+    if (selection.size() != eligible.size() * stride)
+      return blocked;
   }
 
+  // Reject malformed requests before any write. A conflict with an actual
+  // profile, including a path that no longer resolves, affects only its row.
+  if (selection.isEmpty() || selection.size() % stride)
+    return blocked;
+  QSet<QString> seen;
+  for (qsizetype i = 0; i < selection.size(); i += stride) {
+    const auto &id = selection[i];
+    if (!clientNamed(id) || seen.contains(id) || selection[i + 2].isEmpty() ||
+        (!undo && !QDir::isAbsolutePath(selection[i + 1])) ||
+        (undo && (!eligible.contains(id) ||
+                  eligible[id]->BackupId != selection[i + 2])))
+      return blocked;
+    seen.insert(id);
+  }
+
+  // Reserve an owner-only atomic replacement before touching any profile.
+  QSaveFile receipt(history.Path);
+  if (apply && !ClientBackup::openPrivate(receipt))
+    return blocked;
+  RestoreBatch completed;
+  if (apply && !undo) {
+    completed.Id = newId();
+    completed.Created = QDateTime::currentMSecsSinceEpoch();
+  }
   QStringList decisions;
   QVariantList rows;
   int changes = 0, skipped = 0, unchanged = 0, failed = 0;
-  for (qsizetype i = start; i < request.size(); i += stride) {
-    const auto &id = request[i];
-    const auto &path = request[i + 1];
-    const auto &version = request[i + 2];
-    const QString decision = apply ? request[i + 3] : QString{};
+  const QString action = undo ? (apply ? "undo" : "preview-undo")
+                              : (apply ? "restore" : "preview");
+  for (qsizetype i = 0; i < selection.size(); i += stride) {
+    const auto &id = selection[i];
+    const auto &path = selection[i + 1];
+    const auto &version = selection[i + 2];
+    const QString decision = apply ? selection[i + 3] : QString{};
     QVariantMap row;
-    if (apply && (decision == "skip" || decision == "unchanged")) {
+    if (apply && (decision == "skip" || decision == "unchanged" ||
+                  decision == "superseded")) {
       // Never act on an entry that became eligible after the preview.
       row.insert("registration", decision);
     } else {
-      row = manageGatewayClient(apply ? "restore" : "preview", id, command,
-                                arguments, nullptr, path, version, decision);
+      row = manageGatewayClient(action, id, command, arguments, nullptr, path,
+                                version, decision);
     }
     const auto status = row.value("registration").toString();
     if (!apply) {
-      decisions << id << path << version
-                << (status == "preview"     ? row.take("revision").toString()
-                    : status == "unchanged" ? "unchanged"
-                                            : "skip");
+      const auto pin = status == "preview" ? row.take("revision").toString()
+                       : status == "unchanged" || status == "superseded"
+                           ? status
+                           : QString("skip");
+      decisions << id << path << version << pin;
     }
-    if (status == "preview" || status == "restored" ||
-        status == "history-retained")
+    const auto backupId = row.take("backupId").toString();
+    QString outcome;
+    if (status == "preview" || !backupId.isEmpty()) {
       ++changes;
-    else if (status == "unchanged")
+      outcome = row.value("action").toString();
+      if (undo && apply)
+        eligible[id]->Undone = QDateTime::currentMSecsSinceEpoch();
+    } else if (status == "unchanged") {
       ++unchanged;
-    else if (status == "unavailable" || status == "backup-failed")
+      outcome = "unchanged";
+    } else if (status == "unavailable" || status == "backup-failed") {
       ++failed;
-    else
+      outcome = "failed";
+    } else {
       ++skipped;
+      outcome = "skip";
+    }
+    if (apply && !undo)
+      completed.Rows.append(BatchClient{id, outcome, backupId});
     row.insert("id", id);
     row.insert("versionId", version);
     row.insert("path", path);
     row.insert("title", clientNamed(id)->Title);
     rows.append(row);
   }
-  QVariantMap result{{"clients", rows},
-                     {"restore", true},
-                     {"unchanged", unchanged},
-                     {"skipped", skipped},
-                     {"failed", failed}};
+  QVariantMap result{{"clients", rows},    {"restore", true},
+                     {"undo", undo},       {"unchanged", unchanged},
+                     {"skipped", skipped}, {"failed", failed}};
   if (apply) {
     result.insert("registration", "batch-applied");
     result.insert("updated", changes);
+    if (changes) {
+      if (!undo) {
+        history.Batches.prepend(std::move(completed));
+        if (history.Batches.size() > kMaxClientRestoreBatches)
+          history.Batches.removeLast();
+      }
+      // Client commits are independent. Never claim they failed, or try
+      // to replace the live files, if publishing the receipt fails.
+      if (history.save(receipt))
+        result.insert("batchId", undo ? undoId : history.Batches.first().Id);
+      else
+        result.insert("historyUnavailable", true);
+    }
   } else {
     result.insert("registration", "batch-preview");
     result.insert("changes", changes);
     result.insert("decisions", decisions);
-    result.insert("revision", restoreRevision(decisions));
+    result.insert("revision", restoreRevision(decisions, undoId));
   }
   return result;
 }
@@ -970,8 +1183,9 @@ QVariantMap manageGatewayClient(const QString &action, const QString &client,
     if (!validClientPath(path) ||
         (!expectedPath.isEmpty() && path != expectedPath))
       return result("invalid");
-    const bool preview = action == "preview";
-    const bool restoring = preview || action == "restore";
+    const bool undo = action == "preview-undo" || action == "undo";
+    const bool preview = action == "preview" || action == "preview-undo";
+    const bool restoring = preview || action == "restore" || undo;
     Registration entry;
     entry.Action = action;
     entry.Command = command.toStdString();
@@ -1019,6 +1233,12 @@ QVariantMap manageGatewayClient(const QString &action, const QString &client,
     if (restoring) {
       if (!backup.load())
         return result("restore-blocked");
+      // Only the exact preimage of the last successful gateway edit is
+      // eligible for Undo. A later disconnect/reconnect can look identical.
+      // History-only changes and unrelated client preferences are fine.
+      if (undo && (!backup.HasSnapshot || !backup.Versions.first().Restore ||
+                   backup.Versions.first().Id != selection))
+        return result("superseded");
       const auto plan =
           planRestore(backup, selection, *original, *target, entry);
       if (plan.Status != "preview")
@@ -1060,8 +1280,9 @@ QVariantMap manageGatewayClient(const QString &action, const QString &client,
           file.write(updated.data(), size) != size)
         return result("unavailable");
     }
+    const auto backupId = newId();
     if ((!restoring && !backup.load()) ||
-        !backup.save(*original, entry, restoring, removing))
+        !backup.save(backupId, *original, entry, restoring, removing))
       return result("backup-failed");
 
     // Other applications don't take our lock. Recheck immediately before
@@ -1070,10 +1291,15 @@ QVariantMap manageGatewayClient(const QString &action, const QString &client,
         readConfig(path) != original ||
         !(removing ? QFile::remove(path) : file.commit()))
       return result(backup.rollback() ? "unavailable" : "backup-failed");
-    if (!backup.prune())
+    const bool pruned = backup.prune();
+    if (restoring) {
+      auto saved = result(pruned ? "restored" : "history-retained");
+      saved.insert("backupId", backupId);
+      saved.insert("action", entry.Action);
+      return saved;
+    }
+    if (!pruned)
       return result("history-retained");
-    if (restoring)
-      return result("restored");
     return result(action == "disconnect" ? "removed" : "added");
   } catch (const std::exception &) {
     // Neither parser diagnostics nor client settings belong on the wire.
@@ -1086,7 +1312,7 @@ QVariantMap gatewayBackups(const QStringList &request, const QString &command,
   const bool overview = request.first() == "backup-overview";
   const bool apply = request.first() == "apply-backups";
   const auto choice = request.value(1);
-  if (!overview && choice == "restore")
+  if (!overview && (choice == "restore" || choice == "undo"))
     return restoreBackups(request, command, arguments, apply);
   const bool clear = choice == "clear-old";
   const QVariantMap blocked{{"registration", "batch-blocked"}};
@@ -1187,12 +1413,21 @@ QVariantMap gatewayBackups(const QStringList &request, const QString &command,
 
   if (!selected.isEmpty())
     return blocked;
-  if (overview)
+  if (overview) {
+    RestoreHistory history(arguments.last());
+    const bool available = history.load();
+    QVariantList batches;
+    if (available)
+      for (const auto &batch : history.Batches)
+        batches.append(batch.summary());
     return {{"clients", rows},
+            {"batches", batches},
+            {"historyUnavailable", !available},
             {"count", count},
             {"bytes", bytes},
             {"maxRetention", kMaxClientBackupVersions},
             {"defaultRetention", kDefaultClientBackupVersions}};
+  }
   const auto token = QString::fromLatin1(revision.result().toHex());
   if (!apply)
     return {{"registration", "batch-preview"},

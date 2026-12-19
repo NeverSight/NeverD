@@ -3338,6 +3338,38 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Gateway added</source>
+        <translation>Gateway hinzugefügt</translation>
+    </message>
+    <message>
+        <source>Gateway removed</source>
+        <translation>Gateway entfernt</translation>
+    </message>
+    <message>
+        <source>Restore history is unavailable. Check the history file.</source>
+        <translation>Der Wiederherstellungsverlauf ist nicht verfügbar. Prüfen Sie die Verlaufsdatei.</translation>
+    </message>
+    <message>
+        <source>Could not save restore history. Check individual backups.</source>
+        <translation>Der Wiederherstellungsverlauf konnte nicht gespeichert werden. Prüfen Sie die einzelnen Sicherungen.</translation>
+    </message>
+    <message>
+        <source>Undone: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>Rückgängig gemacht: %1 · Unverändert: %2 · Übersprungen: %3 · Fehlgeschlagen: %4</translation>
+    </message>
+    <message>
+        <source>Restart the affected clients.</source>
+        <translation>Starten Sie die betroffenen Clients neu.</translation>
+    </message>
+    <message>
+        <source>Undone</source>
+        <translation>Rückgängig gemacht</translation>
+    </message>
+    <message>
+        <source>Skipped: backup missing or superseded.</source>
+        <translation>Übersprungen: Sicherung fehlt oder wurde abgelöst.</translation>
+    </message>
+    <message>
         <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
         <translation>Wiederhergestellt: %1 · Unverändert: %2 · Übersprungen: %3 · Fehlgeschlagen: %4</translation>
     </message>
@@ -3443,6 +3475,18 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Restore history</source>
+        <translation>Wiederherstellungsverlauf</translation>
+    </message>
+    <message>
+        <source>Preview undo…</source>
+        <translation>Rückgängig-Vorschau…</translation>
+    </message>
+    <message>
+        <source>Undo batch</source>
+        <translation>Stapel rückgängig machen</translation>
+    </message>
     <message>
         <source>Preview restore…</source>
         <translation>Vorschau der Wiederherstellung…</translation>

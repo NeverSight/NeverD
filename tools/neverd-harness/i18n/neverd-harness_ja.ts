@@ -3338,6 +3338,38 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Gateway added</source>
+        <translation>ゲートウェイを追加</translation>
+    </message>
+    <message>
+        <source>Gateway removed</source>
+        <translation>ゲートウェイを削除</translation>
+    </message>
+    <message>
+        <source>Restore history is unavailable. Check the history file.</source>
+        <translation>復元履歴を利用できません。履歴ファイルを確認してください。</translation>
+    </message>
+    <message>
+        <source>Could not save restore history. Check individual backups.</source>
+        <translation>復元履歴を保存できませんでした。各クライアントのバックアップを確認してください。</translation>
+    </message>
+    <message>
+        <source>Undone: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>取り消し済み: %1 · 変更不要: %2 · スキップ: %3 · 失敗: %4</translation>
+    </message>
+    <message>
+        <source>Restart the affected clients.</source>
+        <translation>変更されたクライアントを再起動してください。</translation>
+    </message>
+    <message>
+        <source>Undone</source>
+        <translation>取り消し済み</translation>
+    </message>
+    <message>
+        <source>Skipped: backup missing or superseded.</source>
+        <translation>バックアップがないか、後続の操作があるためスキップしました。</translation>
+    </message>
+    <message>
         <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
         <translation>復元済み: %1 · 変更不要: %2 · スキップ: %3 · 失敗: %4</translation>
     </message>
@@ -3443,6 +3475,18 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Restore history</source>
+        <translation>復元履歴</translation>
+    </message>
+    <message>
+        <source>Preview undo…</source>
+        <translation>取り消しをプレビュー…</translation>
+    </message>
+    <message>
+        <source>Undo batch</source>
+        <translation>一括復元を取り消す</translation>
+    </message>
     <message>
         <source>Preview restore…</source>
         <translation>復元をプレビュー…</translation>

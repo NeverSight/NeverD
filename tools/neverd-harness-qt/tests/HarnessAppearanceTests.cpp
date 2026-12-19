@@ -3683,6 +3683,48 @@ ApplicationWindow {
     QVERIFY(visibleItem(window->contentItem(), "restoreStatus-claude-code"));
     QVERIFY(visibleItem(window->contentItem(), "backupBatchNotice"));
     QVERIFY(!previewRestore->isEnabled());
+    // A later, independent batch must not turn Undo into "restore latest".
+    const auto openPath = directory.filePath("opencode/opencode.json");
+    const auto version = history("opencode", openPath)
+                             .value("versions")
+                             .toList()
+                             .first()
+                             .toMap()
+                             .value("id")
+                             .toString();
+    const auto plan = workspace.manageTools(
+        {"preview-backups", "restore", "opencode", openPath, version});
+    const auto another =
+        workspace.manageTools(QStringList{"apply-backups", "restore",
+                                          plan.value("revision").toString()} +
+                              plan.value("decisions").toStringList());
+    QCOMPARE(another.value("updated").toInt(), 1);
+    click("refreshBackupOverview");
+    click("restoreHistory");
+    auto *batches = visibleItem(window->contentItem(), "restoreBatchPicker");
+    QVERIFY(batches);
+    QCOMPARE(batches->property("count").toInt(), 2);
+    batches->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_Down);
+    QCOMPARE(batches->property("currentIndex").toInt(), 1);
+    click("previewUndo");
+    QVERIFY(!visibleItem(window->contentItem(), "restoreStatus-codex"));
+    auto *removal = visibleItem(window->contentItem(), "batchDiff-claude-code");
+    QVERIFY(removal && removal->property("text").toString().startsWith("- "));
+    click("toolCenterBack");
+    QCOMPARE(batches->property("currentIndex").toInt(), 1);
+    QCOMPARE(status("claude-code"), "connected");
+    click("previewUndo");
+    click("confirmBackupBatch");
+    QCOMPARE(status("claude-code"), "missing");
+    QCOMPARE(status("opencode"), "connected");
+    QCOMPARE(history("codex", config), initial);
+    click("restoreHistory");
+    batches->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_Down);
+    auto *undo = visibleItem(window->contentItem(), "previewUndo");
+    QVERIFY(undo && !undo->isEnabled());
+    click("toolCenterBack");
     click("selectAllBackups");
     QVERIFY(clear->isEnabled());
     click("previewCleanup");

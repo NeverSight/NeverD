@@ -3338,6 +3338,38 @@ Les notes, scripts et rapports s’affichent ici.</translation>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Gateway added</source>
+        <translation>Passerelle ajoutée</translation>
+    </message>
+    <message>
+        <source>Gateway removed</source>
+        <translation>Passerelle supprimée</translation>
+    </message>
+    <message>
+        <source>Restore history is unavailable. Check the history file.</source>
+        <translation>Historique des restaurations indisponible. Vérifiez le fichier d’historique.</translation>
+    </message>
+    <message>
+        <source>Could not save restore history. Check individual backups.</source>
+        <translation>Impossible d’enregistrer l’historique des restaurations. Vérifiez les sauvegardes de chaque client.</translation>
+    </message>
+    <message>
+        <source>Undone: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>Annulés : %1 · Inchangés : %2 · Ignorés : %3 · Échecs : %4</translation>
+    </message>
+    <message>
+        <source>Restart the affected clients.</source>
+        <translation>Redémarrez les clients concernés.</translation>
+    </message>
+    <message>
+        <source>Undone</source>
+        <translation>Annulé</translation>
+    </message>
+    <message>
+        <source>Skipped: backup missing or superseded.</source>
+        <translation>Ignoré : sauvegarde absente ou remplacée.</translation>
+    </message>
+    <message>
         <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
         <translation>Restaurés : %1 · Inchangés : %2 · Ignorés : %3 · Échecs : %4</translation>
     </message>
@@ -3443,6 +3475,18 @@ Les notes, scripts et rapports s’affichent ici.</translation>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Restore history</source>
+        <translation>Historique des restaurations</translation>
+    </message>
+    <message>
+        <source>Preview undo…</source>
+        <translation>Aperçu de l’annulation…</translation>
+    </message>
+    <message>
+        <source>Undo batch</source>
+        <translation>Annuler le lot</translation>
+    </message>
     <message>
         <source>Preview restore…</source>
         <translation>Aperçu de la restauration…</translation>

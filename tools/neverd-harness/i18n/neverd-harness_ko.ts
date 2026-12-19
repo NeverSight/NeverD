@@ -3338,6 +3338,38 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Gateway added</source>
+        <translation>게이트웨이 추가됨</translation>
+    </message>
+    <message>
+        <source>Gateway removed</source>
+        <translation>게이트웨이 삭제됨</translation>
+    </message>
+    <message>
+        <source>Restore history is unavailable. Check the history file.</source>
+        <translation>복원 기록을 사용할 수 없습니다. 기록 파일을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Could not save restore history. Check individual backups.</source>
+        <translation>복원 기록을 저장할 수 없습니다. 각 클라이언트의 백업을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Undone: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>실행 취소: %1 · 변경 불필요: %2 · 건너뜀: %3 · 실패: %4</translation>
+    </message>
+    <message>
+        <source>Restart the affected clients.</source>
+        <translation>변경된 클라이언트를 다시 시작하세요.</translation>
+    </message>
+    <message>
+        <source>Undone</source>
+        <translation>실행 취소됨</translation>
+    </message>
+    <message>
+        <source>Skipped: backup missing or superseded.</source>
+        <translation>백업이 없거나 이후 작업이 있어 건너뛰었습니다.</translation>
+    </message>
+    <message>
         <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
         <translation>복원 완료: %1 · 변경 불필요: %2 · 건너뜀: %3 · 실패: %4</translation>
     </message>
@@ -3443,6 +3475,18 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Restore history</source>
+        <translation>복원 기록</translation>
+    </message>
+    <message>
+        <source>Preview undo…</source>
+        <translation>실행 취소 미리 보기…</translation>
+    </message>
+    <message>
+        <source>Undo batch</source>
+        <translation>일괄 복원 취소</translation>
+    </message>
     <message>
         <source>Preview restore…</source>
         <translation>복원 미리 보기…</translation>

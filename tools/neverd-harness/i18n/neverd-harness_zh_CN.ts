@@ -3338,6 +3338,38 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Gateway added</source>
+        <translation>已添加网关</translation>
+    </message>
+    <message>
+        <source>Gateway removed</source>
+        <translation>已移除网关</translation>
+    </message>
+    <message>
+        <source>Restore history is unavailable. Check the history file.</source>
+        <translation>恢复记录不可用。请检查历史记录文件。</translation>
+    </message>
+    <message>
+        <source>Could not save restore history. Check individual backups.</source>
+        <translation>无法保存恢复记录。请查看各客户端的备份。</translation>
+    </message>
+    <message>
+        <source>Undone: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>已撤销 %1 · 无需更改 %2 · 已跳过 %3 · 失败 %4</translation>
+    </message>
+    <message>
+        <source>Restart the affected clients.</source>
+        <translation>请重启受影响的客户端。</translation>
+    </message>
+    <message>
+        <source>Undone</source>
+        <translation>已撤销</translation>
+    </message>
+    <message>
+        <source>Skipped: backup missing or superseded.</source>
+        <translation>已跳过：备份已丢失或有更新的操作。</translation>
+    </message>
+    <message>
         <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
         <translation>已恢复 %1 · 无需更改 %2 · 已跳过 %3 · 失败 %4</translation>
     </message>
@@ -3443,6 +3475,18 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Restore history</source>
+        <translation>恢复记录</translation>
+    </message>
+    <message>
+        <source>Preview undo…</source>
+        <translation>预览撤销…</translation>
+    </message>
+    <message>
+        <source>Undo batch</source>
+        <translation>撤销此批次</translation>
+    </message>
     <message>
         <source>Preview restore…</source>
         <translation>预览恢复…</translation>

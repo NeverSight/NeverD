@@ -3338,6 +3338,38 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Gateway added</source>
+        <translation>تمت إضافة البوابة</translation>
+    </message>
+    <message>
+        <source>Gateway removed</source>
+        <translation>تمت إزالة البوابة</translation>
+    </message>
+    <message>
+        <source>Restore history is unavailable. Check the history file.</source>
+        <translation>سجل الاستعادة غير متاح. تحقق من ملف السجل.</translation>
+    </message>
+    <message>
+        <source>Could not save restore history. Check individual backups.</source>
+        <translation>تعذر حفظ سجل الاستعادة. تحقق من النسخ الاحتياطية لكل عميل.</translation>
+    </message>
+    <message>
+        <source>Undone: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>تم التراجع: %1 · بلا تغيير: %2 · تم التخطي: %3 · فشل: %4</translation>
+    </message>
+    <message>
+        <source>Restart the affected clients.</source>
+        <translation>أعد تشغيل العملاء المتأثرين.</translation>
+    </message>
+    <message>
+        <source>Undone</source>
+        <translation>تم التراجع</translation>
+    </message>
+    <message>
+        <source>Skipped: backup missing or superseded.</source>
+        <translation>تم التخطي لأن النسخة الاحتياطية مفقودة أو تلتها عملية أحدث.</translation>
+    </message>
+    <message>
         <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
         <translation>تمت الاستعادة: %1 · بلا تغيير: %2 · تم التخطي: %3 · فشل: %4</translation>
     </message>
@@ -3443,6 +3475,18 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Restore history</source>
+        <translation>سجل الاستعادة</translation>
+    </message>
+    <message>
+        <source>Preview undo…</source>
+        <translation>معاينة التراجع…</translation>
+    </message>
+    <message>
+        <source>Undo batch</source>
+        <translation>التراجع عن الدفعة</translation>
+    </message>
     <message>
         <source>Preview restore…</source>
         <translation>معاينة الاستعادة…</translation>

@@ -76,6 +76,10 @@ Scegli i client o **Seleziona tutto**. **Imposta limite…** permette di sceglie
 
 **Ripristinare più client.** Seleziona i client e scegli una versione per ciascuno (per impostazione predefinita, la più recente). **Anteprima ripristino…** mostra insieme le modifiche a `neverd`. I client senza backup sono esclusi. Usa **Annulla** per rivedere le scelte. **Ripristina** ricontrolla ciascun client e salta i conflitti, le voci già corrispondenti e i file o backup modificati dopo l’anteprima, senza bloccare gli altri client. Prima di ogni scrittura viene salvata una versione **Prima del ripristino**. Le modifiche successive alle altre impostazioni restano intatte. Controlla il risultato e riavvia solo i client ripristinati.
 
+**Annullare un lotto.** Apri **Cronologia ripristini**, scegli un lotto per data e client e premi **Anteprima annullamento…**. Esamina insieme le modifiche inverse a `neverd`. **Annulla lotto** riguarda solo i ripristini riusciti e non ancora annullati. Conflitti, backup mancanti, operazioni successive sul gateway o file cambiati dopo l’anteprima fanno saltare solo il client interessato. Gli altri server e le preferenze modificate in seguito restano intatti. Risolto il conflitto, riapri l’anteprima del lotto per riprovare i client rimanenti. Riavvia solo i client modificati.
+
+La cronologia mostra gli ultimi 50 lotti con modifiche, dal più recente. Registra gli esiti, non il contenuto delle configurazioni. Eliminare un backup può impedire l’annullamento. Per ripristini precedenti a questa cronologia usa **Cronologia backup** del singolo client.
+
 ### Test connessione
 
 Seleziona **Test connessione** nella riga corrispondente al gateway. Harness avvia un nuovo gateway, completa la negoziazione MCP e legge `tools/list` per mostrare i nomi pubblici e l’origine (server MCP o plugin di processo). Si avviano solo fonti attive con accesso esterno. Non vengono inviati prompt al modello né richieste `tools/call`.

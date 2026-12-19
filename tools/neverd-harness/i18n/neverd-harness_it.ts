@@ -3338,6 +3338,38 @@ Qui compaiono note, script e rapporti.</translation>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Gateway added</source>
+        <translation>Gateway aggiunto</translation>
+    </message>
+    <message>
+        <source>Gateway removed</source>
+        <translation>Gateway rimosso</translation>
+    </message>
+    <message>
+        <source>Restore history is unavailable. Check the history file.</source>
+        <translation>Cronologia dei ripristini non disponibile. Controlla il file della cronologia.</translation>
+    </message>
+    <message>
+        <source>Could not save restore history. Check individual backups.</source>
+        <translation>Impossibile salvare la cronologia dei ripristini. Controlla i backup dei singoli client.</translation>
+    </message>
+    <message>
+        <source>Undone: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>Annullati: %1 · Invariati: %2 · Ignorati: %3 · Errori: %4</translation>
+    </message>
+    <message>
+        <source>Restart the affected clients.</source>
+        <translation>Riavvia i client interessati.</translation>
+    </message>
+    <message>
+        <source>Undone</source>
+        <translation>Annullato</translation>
+    </message>
+    <message>
+        <source>Skipped: backup missing or superseded.</source>
+        <translation>Ignorato: backup mancante o superato da un’operazione successiva.</translation>
+    </message>
+    <message>
         <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
         <translation>Ripristinati: %1 · Invariati: %2 · Ignorati: %3 · Errori: %4</translation>
     </message>
@@ -3443,6 +3475,18 @@ Qui compaiono note, script e rapporti.</translation>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Restore history</source>
+        <translation>Cronologia ripristini</translation>
+    </message>
+    <message>
+        <source>Preview undo…</source>
+        <translation>Anteprima annullamento…</translation>
+    </message>
+    <message>
+        <source>Undo batch</source>
+        <translation>Annulla lotto</translation>
+    </message>
     <message>
         <source>Preview restore…</source>
         <translation>Anteprima ripristino…</translation>

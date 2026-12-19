@@ -1187,6 +1187,36 @@ client's retention policy. It does not replace unrelated settings.
   never promoted to writes. The reply reports each outcome and counts
   restored, unchanged, skipped and failed clients.
 
+**Undo a batch.** Open **Restore history** in **Backup overview**, choose
+a batch, and select **Preview undo…**. The list shows which gateways the
+batch added or removed, which clients it skipped, and when individual
+changes were undone. Review the reverse gateway diffs, then choose **Undo
+batch**. Restart only the clients changed by the undo.
+
+- `["backup-overview"]` also returns `batches`, newest first. The Harness
+  data directory's owner-only `client-restore-history.json` keeps the last
+  50 batches that changed at least one client. It stores times, IDs and
+  outcomes, not client settings, paths, commands or credentials. This
+  metadata is separate from the snapshot counts and byte totals.
+- `["preview-backups", "undo", batchId]` resolves only the batch's
+  successful, not-yet-undone edits. Each is pinned to its exact **Before
+  restore** snapshot, not whichever backup is newest now. A missing or
+  superseded snapshot is skipped even if the gateway looks identical.
+- `["apply-backups", "undo", batchId, revision, ...decisions]` verifies
+  the selected batch and repeats the existing single-client checks under
+  lock. Later edits to unrelated settings survive. Conflicts and changes
+  after preview skip just that client. Each successful undo saves a fresh
+  snapshot under the usual retention policy. Preview the batch again to
+  retry unresolved clients without repeating successful undos.
+
+There is no retroactive grouping. For older restores, use **Backup
+history** per client. A missing history file starts an empty list; an
+invalid file blocks batch writes without blocking individual recovery.
+The checksummed history is replaced atomically, but the batch is not a
+transaction across files. If interrupted, or if the history cannot be
+saved after client writes, inspect the individual client backups. A
+history entry cannot recover a deleted snapshot.
+
 **Test connection** sends `manageTools(["test", id, path])`. The asynchronous
 `gateway_tested` reply matches the request ID. Leaving the page sends
 `cancel-test`. The CLI rechecks the endpoint before and after discovery.

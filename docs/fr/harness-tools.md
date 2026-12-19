@@ -76,6 +76,10 @@ Choisissez les clients ou **Tout sélectionner**. **Fixer la limite…** permet 
 
 **Restaurer plusieurs clients.** Cochez les clients et choisissez une version pour chacun (la plus récente par défaut). **Aperçu de la restauration…** regroupe les modifications de `neverd`. Les clients sans sauvegarde sont exclus. Cliquez sur **Annuler** pour modifier votre sélection. **Restaurer** vérifie à nouveau chaque client et ignore les conflits, les entrées déjà conformes et les fichiers ou sauvegardes modifiés depuis l’aperçu, sans bloquer les autres clients. Une version **Avant restauration** est enregistrée avant chaque écriture. Les modifications ultérieures des autres réglages sont conservées. Vérifiez le résultat et redémarrez uniquement les clients restaurés.
 
+**Annuler un lot.** Ouvrez **Historique des restaurations**, choisissez un lot selon la date et les clients, puis cliquez sur **Aperçu de l’annulation…**. Examinez ensemble les modifications inverses de `neverd`. **Annuler le lot** ne concerne que les restaurations réussies et non encore annulées. Un conflit, une sauvegarde absente, une opération ultérieure sur la passerelle ou un fichier modifié depuis l’aperçu ne bloque que le client concerné. Les autres serveurs et les réglages modifiés depuis sont conservés. Après résolution d’un conflit, prévisualisez à nouveau le lot pour réessayer les clients restants. Redémarrez uniquement les clients modifiés.
+
+L’historique affiche les 50 derniers lots ayant apporté des modifications, du plus récent au plus ancien. Il conserve les résultats, pas le contenu des configurations. Supprimer une sauvegarde peut empêcher l’annulation. Pour les restaurations antérieures à cet historique, utilisez **Historique des sauvegardes** pour chaque client.
+
 ### Tester la connexion
 
 Cliquez sur **Tester la connexion** sur la ligne correspondant à la passerelle. Harness démarre une nouvelle passerelle, effectue la négociation MCP et lit `tools/list` pour afficher les noms publics et leur origine (serveur MCP ou plugin de processus). Seules les sources actives autorisées à l’accès externe sont utilisées. Aucun message au modèle ni `tools/call` n’est envoyé.
