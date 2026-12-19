@@ -11,6 +11,8 @@
 
 #include "neverd/ir/med/MedSourceParameterUses.h"
 
+#include "MedFrameBorrowSpills.h"
+
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/SourceCallABI.h"
@@ -357,8 +359,84 @@ TypeRef pointerCandidate(const TypeRef &Type) {
 }
 } // namespace
 
+// A register-only wrapper may first spill an incoming argument, then reload
+// it for a declared call. Follow those loads as copies only when every call
+// operand comes from an entry value or a constant and the call ends all
+// frame accesses. No address of the wrapper's own frame can reach the call.
+static std::map<const MedOp *, std::vector<MedVar>> sourceArgumentSpills(
+    const MedFunc &Function, Arch Architecture,
+    const std::map<va_t, std::vector<TypeRef>> *CalleeParameters,
+    const std::map<uint64_t, const MedVar *> &EntryRegisters,
+    const std::set<PointerValueKey> &Clobbered) {
+  if (Architecture != Arch::X64 || !CalleeParameters ||
+      CalleeParameters->empty() || Function.FrameSize <= 0 ||
+      Function.Blocks.size() != 1 || Function.EntryKind != StackEntryKind::Call)
+    return {};
+  const auto &Ops = Function.Blocks.front().Ops;
+  size_t Budget = limits::ir::kSourceFrameBorrowWork;
+  if (Ops.size() > Budget)
+    return {};
+  Budget -= Ops.size();
+  const MedOp *Consumer = nullptr;
+  std::set<PointerValueKey> LocalRegisters;
+  bool SawStore = false;
+  for (const auto &Op : Ops) {
+    if (Op.Dead)
+      return {};
+    if (Op.Output.Kind == MedVar::Reg && !Op.Output.SSAVer && Op.Output.Size &&
+        EntryRegisters.count(Op.Output.RegOff) &&
+        !(Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+          Op.Output == Op.Inputs[0] && Op.Output.Size == Op.Inputs[0].Size &&
+          Op.Output.RegOff == Op.Inputs[0].RegOff))
+      LocalRegisters.insert(pointerKey(Op.Output));
+    if (Op.Opcode == NdOp::STORE)
+      SawStore = true;
+    if (Op.Opcode != NdOp::CALL)
+      continue;
+    if (Consumer || !SawStore || Op.NumInputs < 2 || !Op.Inputs[0].isConst() ||
+        Op.SourceCallHint)
+      return {};
+    const auto It = CalleeParameters->find(Op.Inputs[0].ConstVal);
+    if (It == CalleeParameters->end() || It->second.size() != Op.NumInputs - 1)
+      return {};
+    Consumer = &Op;
+  }
+  if (!Consumer)
+    return {};
+  // With no image format, no ABI-specific alignment may be assumed.
+  detail::FrameBorrowSpills Frame(Function, BinaryFormat::Unknown, Budget,
+                                  Consumer);
+  if (!Frame.nonStackAddresses().empty())
+    return {};
+  const auto Word = getTargetRegInfo(Architecture).PointerSize;
+  std::map<const MedOp *, std::vector<MedVar>> Spills;
+  std::set<PointerValueKey> Reloads;
+  for (const auto &Op : Ops) {
+    if (Op.Opcode != NdOp::STORE || Op.NumInputs != 2 || Op.PrologueSave)
+      continue;
+    const auto &Input = Op.Inputs[1];
+    if (Input.Kind != MedVar::Reg || Input.SSAVer || Input.Size != Word ||
+        !EntryRegisters.count(Input.RegOff) ||
+        Clobbered.count(pointerKey(Input)) ||
+        LocalRegisters.count(pointerKey(Input)))
+      continue;
+    const auto *Loads = Frame.loads(Op);
+    if (!Loads || Loads->empty())
+      continue;
+    for (const auto &Load : *Loads)
+      Reloads.insert(pointerKey(Load));
+    Spills.emplace(&Op, *Loads);
+  }
+  for (unsigned I = 1; I < Consumer->NumInputs; ++I) {
+    const auto &Arg = Consumer->Inputs[I];
+    if (!Arg.isConst() && (Arg.Size != Word || !Reloads.count(pointerKey(Arg))))
+      return {};
+  }
+  return Spills;
+}
+
 static std::vector<TypeRef> inferPointerParameters(
-    const MedFunc &Function, unsigned PointerBytes,
+    const MedFunc &Function, Arch Architecture, unsigned PointerBytes,
     const std::map<va_t, std::vector<TypeRef>> *CalleeParameters,
     const std::map<va_t, std::vector<TypeRef>> *CalleeRegisterParameters =
         nullptr) {
@@ -382,6 +460,8 @@ static std::vector<TypeRef> inferPointerParameters(
   std::set<PointerValueKey> Clobbered;
   for (const auto &Clobber : Function.CallClobbers)
     Clobbered.insert(pointerKey(Clobber.Value));
+  const auto Spills = sourceArgumentSpills(
+      Function, Architecture, CalleeParameters, EntryRegisters, Clobbered);
   std::map<std::pair<int, int>, const MedCallInfo *> Calls;
   for (const auto &Call : Function.CallInfos)
     Calls.emplace(std::pair(Call.BlockId, Call.OpIdx), &Call);
@@ -465,6 +545,13 @@ static std::vector<TypeRef> inferPointerParameters(
           Op.Output == Op.Inputs[0] && Op.Output.Size == Op.Inputs[0].Size)
         continue;
       Define(Op.Output);
+      if (Op.Opcode == NdOp::STORE && !Spills.empty())
+        if (const auto Spill = Spills.find(&Op); Spill != Spills.end()) {
+          Seed(Op.Inputs[0], Scalar);
+          for (const auto &Load : Spill->second)
+            Connect(Load, Op.Inputs[1]);
+          continue;
+        }
       if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1) {
         Connect(Op.Output, Op.Inputs[0]);
         // A narrowed view is a scalar use even if its result is dead.
@@ -625,13 +712,14 @@ std::vector<TypeRef> inferMedSourcePointerParameterTypes(
     const MedFunc &Function, Arch Architecture,
     const std::map<va_t, std::vector<TypeRef>> &CalleeParameters,
     const std::map<va_t, std::vector<TypeRef>> &CalleeRegisterParameters) {
-  return inferPointerParameters(Function,
+  return inferPointerParameters(Function, Architecture,
                                 getTargetRegInfo(Architecture).PointerSize,
                                 &CalleeParameters, &CalleeRegisterParameters);
 }
 
 std::vector<bool> inferMedSourcePointerParameters(const MedFunc &Function) {
-  const auto Types = inferPointerParameters(Function, 8, nullptr);
+  const auto Types =
+      inferPointerParameters(Function, Arch::Unknown, 8, nullptr);
   std::vector<bool> Result;
   Result.reserve(Types.size());
   for (const auto &Type : Types)

@@ -27,7 +27,11 @@ namespace neverd::detail {
 
 class FrameBorrowSpills {
 public:
-  FrameBorrowSpills(const MedFunc &Func, BinaryFormat Format, size_t &Budget) {
+  /// A source projection may supply a call that consumes the reloads. The
+  /// caller proves its arguments cannot expose the frame. No memory access
+  /// may follow it and the native borrow analysis still accepts no calls.
+  FrameBorrowSpills(const MedFunc &Func, BinaryFormat Format, size_t &Budget,
+                    const MedOp *Consumer = nullptr) {
     if (Func.Blocks.size() != 1 || !Func.Blocks.front().Phis.empty() ||
         Func.FrameSize <= 0)
       return;
@@ -37,22 +41,29 @@ public:
       return;
     std::vector<MedVar> Values;
     Values.reserve(Ops.size());
+    bool AfterCall = false;
     for (const MedOp &Op : Ops) {
       if (!Budget)
         return;
       --Budget;
       if (Op.Dead)
         continue;
+      const bool Consumes = &Op == Consumer && Op.Opcode == NdOp::CALL;
+      if (Consumes && Op.Output.Kind == MedVar::Reg &&
+          Op.Output.RegOff == TRI.StackPointer)
+        return;
+      AfterCall |= Consumes;
       // Calls, intrinsics and ordered/segmented memory need their own
       // lifetime and alias proof. An opcode's unused result is insufficient.
       if (Op.MemoryOrdering != NdMemoryOrdering::None ||
           Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
           (Op.Opcode == NdOp::RETURN && &Op != &Ops.back()) ||
-          (!isSourceFrameScalarTransfer(Op.Opcode) && Op.Opcode != NdOp::LOAD &&
-           Op.Opcode != NdOp::STORE && Op.Opcode != NdOp::RETURN))
+          (!Consumes && !isSourceFrameScalarTransfer(Op.Opcode) &&
+           Op.Opcode != NdOp::LOAD && Op.Opcode != NdOp::STORE &&
+           Op.Opcode != NdOp::RETURN))
         return;
       if (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) {
-        if (Op.NumInputs != (Op.Opcode == NdOp::LOAD ? 1 : 2))
+        if (AfterCall || Op.NumInputs != (Op.Opcode == NdOp::LOAD ? 1 : 2))
           return;
         Values.push_back(Op.Inputs[0]);
       }

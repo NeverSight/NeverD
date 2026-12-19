@@ -17,6 +17,7 @@
 #include "neverd/ir/med/MedTypePass.h"
 
 #include <algorithm>
+#include <initializer_list>
 #include <vector>
 
 using namespace neverd;
@@ -227,4 +228,108 @@ TEST(MedParameterEntry, UnmaterializedForwardersKeepDistinctSlots) {
                     Bytes == 8 ? Types[I]->Pointee->SourceName : "");
         }
     }
+}
+
+TEST(MedParameterEntry, OnlyWholePrivateSpillsCarrySourcePointerEvidence) {
+  enum class Case {
+    Exact,
+    Overwrite,
+    Partial,
+    Escape,
+    AfterCall,
+    UnknownWrite,
+    NarrowLoad,
+    ScalarUse,
+    Released,
+    Clobbered,
+    NoFrame,
+    ExtraCall,
+    CallDefinesStack,
+    Ordered,
+    Local
+  };
+  const auto &TRI = getTargetRegInfo(Arch::X64);
+  const auto Word = TRI.PointerSize;
+  const auto Pointer = NdType::makePtr(NdType::makeNamedRecord("Payload", 0));
+  Pointer->Size = Word;
+  for (auto Shape :
+       {Case::Exact, Case::Overwrite, Case::Partial, Case::Escape,
+        Case::AfterCall, Case::UnknownWrite, Case::NarrowLoad, Case::ScalarUse,
+        Case::Released, Case::Clobbered, Case::NoFrame, Case::ExtraCall,
+        Case::CallDefinesStack, Case::Ordered, Case::Local}) {
+    SCOPED_TRACE(unsigned(Shape));
+    MedFunc Function;
+    Function.FrameSize = Shape == Case::NoFrame ? 0 : Word;
+    Function.Blocks.resize(1);
+    auto &Block = Function.Blocks.front();
+    Block.Id = 0;
+    const auto Reg = [&](int Id, int Version, uint64_t Offset) {
+      MedVar V;
+      V.Kind = MedVar::Reg;
+      V.Id = Id;
+      V.SSAVer = Version;
+      V.Size = Word;
+      V.RegOff = Offset;
+      V.TheArch = Arch::X64;
+      return V;
+    };
+    const auto Arg = Reg(1, 0, TRI.IntParamRegs[0]);
+    auto &Param = Function.Params.emplace_back(Arg);
+    Param.Kind = MedVar::Param;
+    Param.Id = 0;
+    if (Shape == Case::Clobbered)
+      Function.CallClobbers.emplace_back().Value = Arg;
+    const auto SP = Reg(2, 0, TRI.StackPointer);
+    const auto Slot = Reg(2, 1, TRI.StackPointer);
+    const auto Released = Reg(2, 2, TRI.StackPointer);
+    auto Load = Reg(3, 1, Arg.RegOff);
+    if (Shape == Case::NarrowLoad)
+      Load.Size = Word / 2;
+    const auto Append = [&](NdOp Code, MedVar Output,
+                            std::initializer_list<MedVar> Inputs) {
+      auto &Op = Block.Ops.emplace_back();
+      Op.Opcode = Code;
+      Op.Output = Output;
+      for (const auto &Input : Inputs)
+        Op.addInput(Input);
+    };
+    const auto Amount = MedVar::makeConst(Word, Word);
+    Append(NdOp::INT_SUB, Slot, {SP, Amount});
+    if (Shape == Case::Local)
+      Append(NdOp::COPY, Arg, {Slot});
+    Append(NdOp::STORE, {}, {Slot, Arg});
+    if (Shape == Case::Ordered)
+      Block.Ops.back().MemoryOrdering = NdMemoryOrdering::Release;
+    if (Shape == Case::Overwrite || Shape == Case::Partial)
+      Append(NdOp::STORE, {},
+             {Slot, MedVar::makeConst(1, Shape == Case::Partial ? 1 : Word)});
+    if (Shape == Case::UnknownWrite)
+      Append(NdOp::STORE, {}, {Reg(4, 0, TRI.IntParamRegs[1]), Amount});
+    if (Shape == Case::Released)
+      Append(NdOp::INT_ADD, Released, {Slot, Amount});
+    if (Shape == Case::ExtraCall)
+      Append(NdOp::CALL, {}, {MedVar::makeConst(0x5000, Word), Slot});
+    Append(NdOp::LOAD, Load, {Slot});
+    const auto Target = MedVar::makeConst(0x4000, Word);
+    if (Shape == Case::Escape)
+      Append(NdOp::CALL, {}, {Target, Load, Slot});
+    else
+      Append(NdOp::CALL, {}, {Target, Load});
+    if (Shape == Case::CallDefinesStack)
+      Block.Ops.back().Output = Reg(2, 3, TRI.StackPointer);
+    if (Shape == Case::AfterCall)
+      Append(NdOp::LOAD, Reg(5, 1, Arg.RegOff), {Slot});
+    if (Shape != Case::Released)
+      Append(NdOp::INT_ADD, Released, {Slot, Amount});
+    Append(NdOp::RETURN, {}, {Shape == Case::ScalarUse ? Load : Amount});
+    std::vector<TypeRef> Types = {Pointer};
+    if (Shape == Case::Escape)
+      Types.push_back(Pointer);
+    const auto Result = inferMedSourcePointerParameterTypes(
+        Function, Arch::X64, {{Target.ConstVal, Types}});
+    ASSERT_EQ(Result.size(), 1u);
+    EXPECT_EQ(bool(Result.front()), Shape == Case::Exact);
+    if (Result.front())
+      EXPECT_EQ(Result.front()->Pointee->SourceName, "Payload");
+  }
 }
