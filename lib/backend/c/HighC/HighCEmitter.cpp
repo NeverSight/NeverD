@@ -388,6 +388,7 @@ void HighCWriter::prepareFunctionIdentifiers(
   for (const std::string &Name : RecordDefinitions.Enumerations)
     GlobalIdentifierAllocator.allocateVerbatim(Name);
   FunctionIdentifiers.clear();
+  InlineTables.clear();
   FunctionSymbolNames.clear();
   FunctionIdentifiersBySourceName.clear();
   ExternalFunctionIdentifiers.clear();
@@ -460,6 +461,11 @@ void HighCWriter::prepareFunctionIdentifiers(
     GlobalIdentifierAllocator.allocate(Name, "nd_external");
 
   for (const HighFunc &Func : Funcs) {
+    // A switch on a relative displacement still reads the table. The CFG
+    // proved these exact bases to be data, even without a data symbol.
+    for (const auto &[Jump, Labels] : Func.SwitchLabelsByJump)
+      if (Labels.SlotTableInCode != InvalidVA)
+        InlineTables.insert(Labels.SlotTableInCode);
     std::string SourceName = Func.Name;
     if (Func.Entry &&
         (SourceName.empty() || isSynthesizedFuncName(SourceName))) {

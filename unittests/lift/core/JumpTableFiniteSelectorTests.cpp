@@ -146,6 +146,74 @@ TEST_F(JumpTableFiniteSelector, ExactSingletonReplayPreservesAProvedSibling) {
   }
 }
 
+TEST_F(JumpTableFiniteSelector, FullGuardsSurviveAnOpenMaskSubset) {
+  for (unsigned Case : {13u, 14u, 15u}) {
+    SCOPED_TRACE(Case);
+    auto Image = neverd::loadBinary(compileFixture("x86_64", Case));
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    const auto Low = build(*Image, "finite_guarded");
+    if (Case != 13) {
+      // An unknown jump or a direct call into the function still defeats
+      // the final re-entry check.
+      EXPECT_TRUE(Low.JumpTables.empty());
+      EXPECT_FALSE(Low.UnsafeIndirectBranchAddresses.empty());
+      continue;
+    }
+    ASSERT_EQ(Low.JumpTables.size(), 2u);
+    EXPECT_TRUE(Low.UnsafeIndirectBranchAddresses.empty());
+    for (const auto &Table : Low.JumpTables) {
+      EXPECT_FALSE(Table.ValueDispatch);
+      ASSERT_EQ(Table.Targets.size(), 3u);
+      EXPECT_EQ(Table.SlotIndices, (std::vector<uint32_t>{0, 1, 2}));
+    }
+    EXPECT_EQ(Low.JumpTables.front().Targets.back(),
+              Low.JumpTables.back().Targets.front());
+    const auto Exhausted = build(*Image, "finite_guarded", 1);
+    EXPECT_TRUE(Exhausted.JumpTables.empty());
+  }
+}
+
+TEST_F(JumpTableFiniteSelector, GuardedCaseKeepsTheLoadedDisplacement) {
+  const std::string Arch = "x86_64";
+  const auto Emulator = executor(Arch);
+  if (!Emulator)
+    GTEST_SKIP() << "Execution requires qemu-x86_64";
+  const fs::path Object = compileFixture(Arch, 13);
+  const std::string Main = R"C(
+int main(void) {
+    for (unsigned i = 0; i < 256; ++i) {
+        uint8_t input = i;
+        unsigned first = (i >> 4) & 3, second = i & 3;
+        const int nested[] = {22, 33, 44, 66};
+        const int expected[] = {11, nested[second], 22, 66};
+        if (finite_guarded(&input) != expected[first]) return 1;
+    }
+    return 0;
+}
+)C";
+  const auto Original = tmpFile("original-guarded.c");
+  std::ofstream(Original)
+      << "#include <stdint.h>\nint32_t finite_guarded(void *);\n"
+      << Main;
+  ASSERT_NO_FATAL_FAILURE(
+      expectSourceRuns(Original, Arch, *Emulator, {Object.string()}));
+  for (bool LLVM : {false, true})
+    for (bool NoOpt : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << LLVM << ':' << NoOpt);
+      const auto File = tmpFile("guarded.c");
+      std::vector<std::string> Args = {"decompile", Object.string(), "-o",
+                                       File.string()};
+      if (LLVM)
+        Args.push_back("--llvm");
+      if (NoOpt)
+        Args.push_back("--no-opt");
+      const auto Recovered = exec(ndBin(), Args);
+      ASSERT_TRUE(Recovered.ok()) << Recovered.err;
+      std::ofstream(File, std::ios::app) << Main;
+      ASSERT_NO_FATAL_FAILURE(expectSourceRuns(File, Arch, *Emulator));
+    }
+}
+
 TEST_F(JumpTableFiniteSelector, SparseSelectionPublishesOnlyFeasibleSlots) {
   for (const std::string Arch : {"aarch64", "x86_64"})
     for (unsigned Case : {0u, 1u}) {

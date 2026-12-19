@@ -27,11 +27,14 @@
 #include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
 
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <algorithm>
 #include <cstring>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -591,7 +594,7 @@ public:
 /// with \p Entry in the registers as the first block starts.  Each block of
 /// \p Chain is the only way into the next.
 std::optional<TableReadValue>
-tableReadTarget(const LowFunc &Func, const std::vector<size_t> &Chain,
+tableReadTarget(const LowFunc &Func, llvm::ArrayRef<size_t> Chain,
                 const std::map<uint64_t, uint64_t> &Entry,
                 llvm::function_ref<bool(uint64_t)> Preserved, uint16_t Width) {
   TableReadState State(Preserved, Width);
@@ -755,6 +758,85 @@ bool CFGBuilder::codeRefDecodesAsCode(const BinaryImage &Img,
     Cur += static_cast<va_t>(Size);
   }
   return true;
+}
+
+void CFGBuilder::OwnLabelTableRead::bind(JumpTable &Dispatch,
+                                         bool InCode) const {
+  Dispatch.OriginalAddressSelector = false;
+  Dispatch.ValueDispatch = Dispatch.MutatedUnsafe = true;
+  Dispatch.SelectorUseRefs.assign(1, Slot);
+  if (InCode)
+    Dispatch.SlotTableInCode = Base;
+  Dispatch.CaseLabels.clear();
+  for (va_t Target : Dispatch.Targets)
+    Dispatch.CaseLabels.push_back(
+        static_cast<int32_t>(static_cast<uint32_t>(Target - Base) / Scale));
+}
+
+void CFGBuilder::bindScalarTableReads(const BinaryImage &Img,
+                                      LowFunc &Func) const {
+  if (Img.Arch != Arch::X64 || OwnTableBaseCodeRefs.empty() ||
+      IncompleteBranchMarkerEvidenceIncomplete)
+    return;
+
+  // A join can prove each path's load separately before table recovery
+  // sees the jump. Keep exactly that cover, including holes. Running the
+  // table scanner instead could add arms no path selects.
+  llvm::DenseMap<va_t, JumpTable *> Candidates;
+  for (auto &Table : Func.JumpTables)
+    if (Table.OriginalAddressSelector && !Table.AnalysisOnly &&
+        !StackTableEvidenceIncompleteBranches.contains(Table.InsnAddr) &&
+        !LostValidatedJumpTableBranches.contains(Table.InsnAddr))
+      Candidates.try_emplace(Table.InsnAddr, &Table);
+  if (Candidates.empty())
+    return;
+
+  // Start with unknown inputs. Only a read and matching add in this
+  // dispatch block prove the selector independent of every incoming edge.
+  bool Bound = false;
+  for (size_t B = 0; B < Func.Blocks.size(); ++B) {
+    const LowBlock &Block = Func.Blocks[B];
+    if (Block.Ops.empty())
+      continue;
+    const LowOp &Jump = Block.Ops.back();
+    if (Jump.Opcode != NdOp::INDIR_BR || Jump.NumInputs != 1)
+      continue;
+    const auto At = Candidates.find(Jump.Addr);
+    if (At == Candidates.end())
+      continue;
+    const auto Read = tableReadTarget(
+        Func, {B}, {}, [](uint64_t) { return false; }, sizeof(uint64_t));
+    if (!Read || Read->K != TableReadValue::RelativeTarget ||
+        !OwnTableBaseCodeRefs.contains(Read->Value))
+      continue;
+    const Section *Section = Img.getSectionFor(Read->Value);
+    if (!Section || !Section->isExecutable() || Section->isWritable())
+      continue;
+    JumpTable &Table = *At->second;
+    if (!std::all_of(Table.Targets.begin(), Table.Targets.end(),
+                     [&](va_t Target) {
+                       const auto Offset = static_cast<int32_t>(
+                           static_cast<uint32_t>(Target - Read->Value));
+                       return Read->Value + static_cast<va_t>(Offset) == Target;
+                     }))
+      continue;
+    const OwnLabelTableRead Slot{
+        Read->Value,
+        {Read->SlotReadAddr, Read->SlotReadSeq, NdOp::LOAD,
+         JumpTableSelectorUseRef::ValueRole::Output, 0, Read->Bytes}};
+    Slot.bind(Table, true);
+    Bound = true;
+  }
+  if (!Bound)
+    return;
+  auto &Tables = Func.JumpTables;
+  auto First = std::stable_partition(
+      Tables.begin(), Tables.end(),
+      [](const JumpTable &Table) { return !Table.ValueDispatch; });
+  Func.ValueDispatches.insert(Func.ValueDispatches.end(),
+                              std::make_move_iterator(First),
+                              std::make_move_iterator(Tables.end()));
+  Tables.erase(First, Tables.end());
 }
 
 bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,

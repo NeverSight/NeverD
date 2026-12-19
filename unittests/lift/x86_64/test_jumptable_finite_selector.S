@@ -124,6 +124,66 @@ finish finite_foreign_prefix
 begin finite_foreign_selected
 choose
 finish finite_foreign_selected
+#elif TEST_CASE >= 13 && TEST_CASE <= 15
+// Each mask alone admits slot 3, which belongs to the next table or
+// lies past the function. Both unsigned guards exclude that slot.
+.text
+.p2align 4
+.global finite_guarded
+.type finite_guarded, @function
+finite_guarded:
+    movzbl (%rdi), %r8d
+    movl %r8d, %eax
+    shrl $4, %eax
+    andl $3, %eax
+    cmpl $2, %eax
+    ja .Ldefault
+    leaq .Lfirst(%rip), %rcx
+    movslq (%rcx,%rax,4), %rax
+    addq %rcx, %rax
+    jmp *%rax
+.Linvoke:
+    // Preserve the sign of the loaded displacement across a call.
+    subq %rcx, %rax
+    shrq $63, %rax
+    pushq %rax
+#if TEST_CASE == 13
+    call finite_callback
+#elif TEST_CASE == 14
+    jmp *%rsi
+#else
+    call .Linner
+#endif
+    popq %rax
+    addl $10, %eax
+    ret
+.Linner:
+    movl %r8d, %eax
+    andl $3, %eax
+    cmpl $2, %eax
+    ja .Ldefault
+    leaq .Lsecond(%rip), %rcx
+    movslq (%rcx,%rax,4), %rax
+    addq %rcx, %rax
+    jmp *%rax
+.Lshared:
+    movl $22, %eax
+    ret
+.Lone:
+    movl $33, %eax
+    ret
+.Ltwo:
+    movl $44, %eax
+    ret
+.Ldefault:
+    movl $66, %eax
+    ret
+.p2align 2
+.Lfirst:
+    .long .Linvoke-.Lfirst, .Linner-.Lfirst, .Lshared-.Lfirst
+.Lsecond:
+    .long .Lshared-.Lsecond, .Lone-.Lsecond, .Ltwo-.Lsecond
+.size finite_guarded, .-finite_guarded
 #endif
 
 #if TEST_CASE >= 11

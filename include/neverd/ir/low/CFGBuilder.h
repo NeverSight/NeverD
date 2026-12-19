@@ -3487,8 +3487,7 @@ private:
   /// They remain opaque INDIR_BR terminators: treating the now-unprovable
   /// guest dispatch as a function-pointer tail call would change semantics.
   std::set<va_t> LostValidatedJumpTableBranches;
-  /// The table each jump recoverOwnLabelTableBranches dispatched by value
-  /// reads: its address, the read of the slot the dispatch compares, and
+  /// The relative table a dispatch reads, the slot it compares, and
   /// how many bytes each unit of displacement represents. The
   /// table's address is no address of the lifted program, so neither is the
   /// jump's value; the slot is the same number in both.
@@ -3496,7 +3495,13 @@ private:
     va_t Base = 0;
     JumpTableSelectorUseRef Slot;
     uint32_t Scale = 1;
+
+    /// Compare the loaded displacement without changing the target set.
+    void bind(JumpTable &Dispatch, bool InCode) const;
   };
+  /// On the completed graph, bind finite jumps through an inline table
+  /// to their actual slot read. This never authorizes another edge.
+  void bindScalarTableReads(const BinaryImage &Img, LowFunc &Func) const;
   std::map<va_t, OwnLabelTableRead> OwnLabelTableReads;
   /// Code references codeRefOnlyBasesOwnTables proved to be tables of this
   /// function's own code: never roots.

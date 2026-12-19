@@ -4751,7 +4751,15 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
     CandidateStrongProposalRecorded = true;
     return true;
   };
-  if (ExactFiniteRelativeClosureUnknownValue) {
+  // A case call can leave the auxiliary finite subset open even when a
+  // controlling guard proves the whole relative table. Keep that independent
+  // bound and discard the subset. The x64 closure audit still withdraws the
+  // table on an unknown re-entry or an unstable graph.
+  const bool CompleteGuardedTable =
+      Img.Arch == Arch::X64 && Info.IsRelative &&
+      IsolateAuthenticatedGuardMask &&
+      Info.AuthenticatedGuardBound >= limits::kMinJumpTableEntries;
+  if (ExactFiniteRelativeClosureUnknownValue && !CompleteGuardedTable) {
     // The exact edge is authenticated and has already been copied into the
     // next immutable provisional universe, but an unmodeled reachable exit
     // makes singleton publication unsound.  Preserve strong occurrence state

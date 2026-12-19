@@ -10755,7 +10755,7 @@ static const ARMCodeRegion *armLiteralPoolAt(const BinaryImage &Img,
   return Region && Region->Kind == ARMCodeRegionKind::Data ? Region : nullptr;
 }
 
-bool isImageDataAt(const BinaryImage &Img, va_t Addr) {
+bool isImageDataAt(const BinaryImage &Img, va_t Addr, bool InlineTable) {
   // The image's own headers are `__ImageBase`, never a copied object, and
   // another module's storage an undefined data symbol names is no object of
   // the image's.
@@ -10771,7 +10771,7 @@ bool isImageDataAt(const BinaryImage &Img, va_t Addr) {
   // mapping interval does (a literal pool).
   if (Seg->isExecutable() && !Seg->isWritable() &&
       !Img.hasObjectDataProvenance(Addr) && !isCodeSectionData(&Img, Addr) &&
-      !armLiteralPoolAt(Img, Addr))
+      !InlineTable && !armLiteralPoolAt(Img, Addr))
     return false;
   // A slot or veneer can only name an existing import. On a linked
   // kernel, probing every read-only symbol for an import thunk would scan
@@ -10787,7 +10787,7 @@ bool isImageDataAt(const BinaryImage &Img, va_t Addr) {
 bool HighCWriter::isImageDataAddress(va_t Addr) const {
   // An object the unit names by its symbol is no object it defines.
   return Opts.Image && !linkedObjectAt(Addr) &&
-         isImageDataAt(*Opts.Image, Addr);
+         isImageDataAt(*Opts.Image, Addr, InlineTables.contains(Addr));
 }
 
 std::optional<uint64_t> HighCWriter::foldReadonlyScalar(va_t Addr,
@@ -10919,7 +10919,8 @@ HighCWriter::indexedObjectAt(va_t Addr) const {
   // where the image says it does, as a kernel keeps constants in its paged
   // code.
   const ARMCodeRegion *Pool = armLiteralPoolAt(*Opts.Image, Addr);
-  const bool AmongCode = isCodeSectionData(Opts.Image, Addr) || Pool;
+  const bool AmongCode = isCodeSectionData(Opts.Image, Addr) || Pool ||
+                         InlineTables.contains(Addr);
   // A Mach-O section holds code only where it says it holds instructions:
   // the __cstring and __const of an executable __TEXT are its data, as
   // hasObjectDataProvenance takes them.  Data among instructions stays

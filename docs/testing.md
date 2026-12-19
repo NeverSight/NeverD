@@ -4491,7 +4491,11 @@ complete-cover contract. Logical dispatches acquire no storage authority.
 authored x64/ARM64 arithmetic and joined-constant controls through both C
 routes, with pipeline optimization on/off, O0/O2 and UBSan. It also checks
 that a simultaneous pointer store keeps its code-address identity and that
-skipped SSA cannot publish a numeric selector. Broader regressions include
+skipped SSA cannot publish a numeric selector. For a finite x64 dispatch
+through a read-only table in code, the comparison uses the actual loaded
+displacement. Both routes run the selected cases without adding a switch
+arm for an unselected slot or reading the original image address.
+Broader regressions include
 `NeverDJumpTableTests`, `NeverDLowInstructionBoundaryTests`,
 `NeverDHighControlFlowTests`, `NeverDMachOPointerRelocationBoundaryTests` and
 `NeverDNativePointerRelocationBoundaryTests`.
@@ -13774,6 +13778,15 @@ uses i386 and x64 consumers sharing one relocated table. The exact singleton
 keeps its finite replay without poisoning the independently bounded sibling's
 graph. An unmodelled case call still prevents singleton publication, and
 exhausted evidence publishes neither branch.
+`JumpTableFiniteSelector.FullGuardsSurviveAnOpenMaskSubset` checks two
+adjacent x64 relative tables. Each unsigned guard excludes the fourth
+slot admitted by its mask. A call in a case keeps both guard proofs,
+while a jump to an unknown target, a call into the function or exhausted
+evidence publishes neither table.
+`GuardedCaseKeepsTheLoadedDisplacement` compares the original object and
+both C routes at O0 and O2 over all 256 input bytes. One case keeps the
+sign of its slot across the call, so the table must exist in generated C
+even after the jump has become a switch on its index.
 `JumpTableJoinedGuard.AStricterFilterKeepsAnIndependentDenseGuard`
 checks equality, exclusion and reversed guard order with both strict and
 inclusive unsigned bounds. Native i386/x64 ELF and COFF decoding, plus x64

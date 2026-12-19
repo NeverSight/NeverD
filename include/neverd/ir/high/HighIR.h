@@ -804,6 +804,8 @@ struct HighFunc {
     int DefaultPosition = -1;
     /// The selector's width in bits.
     unsigned SelectorBits = 0;
+    /// Image storage read by this switch in the function's own code.
+    va_t SlotTableInCode = InvalidVA;
   };
   /// Switch labels by the address of the jump that dispatches through the
   /// table.

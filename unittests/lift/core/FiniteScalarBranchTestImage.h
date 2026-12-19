@@ -4,13 +4,15 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Independently authored instruction streams with no address-table loads.
+/// Independently authored instruction streams for finite dispatches.
 
 #ifndef NEVERD_UNITTESTS_LIFT_CORE_FINITESCALARBRANCHTESTIMAGE_H
 #define NEVERD_UNITTESTS_LIFT_CORE_FINITESCALARBRANCHTESTIMAGE_H
 
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/support/BinaryEncoding.h"
+
+#include "llvm/BinaryFormat/MachO.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -93,6 +95,47 @@ inline neverd::BinaryImage joinedImage(neverd::Arch Architecture,
     Put(0x10, {0x4c, 0x8d, 0x1d, 0x71, 0, 0, 0, 0xeb, 7});
     Put(0x20, {0x41, 0xff, 0xe3});
   }
+  return Image;
+}
+
+/// Each path to the join supplies one constant index. The inline table
+/// also contains a valid label at index 1 that neither path selects.
+inline neverd::BinaryImage inlineTableImage() {
+  using namespace neverd;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::MachO;
+  Image.Base = Image.Entry = 0x100001000;
+  Segment Text;
+  Text.VA = Image.Entry;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data = {0x85, 0xff, 0x74, 7,                  // test edi,edi; je zero
+               0xba, 2,    0,    0,    0,   0xeb, 2, // mov edx,2; jmp join
+               0x31, 0xd2,                           // zero: xor edx,edx
+               0x90,                                 // join: nop
+               0x48, 0x8d, 0x35, 27,   0,   0,    0, // lea table(%rip),rsi
+               0x48, 0x63, 0x0c, 0x96,               // movslq (rsi,rdx,4),rcx
+               0x48, 0x01, 0xf1, 0xff, 0xe1};        // add rsi,rcx; jmp *rcx
+  for (uint8_t Value : {17, 29, 43})
+    Text.Data.insert(Text.Data.end(), {0xb8, Value, 0, 0, 0, 0xc3});
+  for (int32_t Offset : {-18, -12, -6}) {
+    const size_t At = Text.Data.size();
+    Text.Data.resize(At + 4);
+    writeLE<int32_t>(Text.Data.data() + At, Offset);
+  }
+  Text.Size = Text.FileSz = Text.Data.size();
+  Section Code;
+  Code.VA = Text.VA;
+  Code.Size = Code.FileSz = Text.Size;
+  Code.Flags = Text.Flags;
+  Code.Type = llvm::MachO::S_ATTR_PURE_INSTRUCTIONS;
+  auto Function = Symbol::makeFunc(Image.Entry);
+  Function.Name = "_finite_inline";
+  Function.Size = Text.Size;
+  Image.Segments.push_back(std::move(Text));
+  Image.Sections.push_back(std::move(Code));
+  Image.Symbols.push_back(std::move(Function));
   return Image;
 }
 

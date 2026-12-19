@@ -494,6 +494,13 @@ bool MedToHighConverter::lowerSwitchFromJumpTable(HighFunc &Func,
   }
   Func.Body.push_back(std::move(SW));
   HighFunc::SwitchLabels &Published = Func.SwitchLabelsByJump[CurOp.Addr];
+  Published.SlotTableInCode = JT.SlotTableInCode;
+  // An indexed switch can still use the loaded displacement as an
+  // argument in a case. Its proven x86 storage remains data in that use.
+  if (Image && (TargetArch == Arch::X64 || TargetArch == Arch::X86) &&
+      !JT.AnalysisOnly && !JT.ValueDispatch && JT.HasBaseAddr &&
+      JT.ownsStorageAddress(JT.BaseAddr) && Image->isCodeAddress(JT.BaseAddr))
+    Published.SlotTableInCode = JT.BaseAddr;
   Published.Values = *CaseBits;
   Published.DefaultPosition = DefaultCaseIdx;
   Published.SelectorBits = static_cast<unsigned>(SelectorSize) * 8u;

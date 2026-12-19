@@ -2155,6 +2155,7 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   // numerically equal occurrence look like a function/label identity.
   // Apply the same arbitration to exact code-address relocation occurrences
   // before publishing the function-local inventory.
+  bindScalarTableReads(Img, Func);
   std::set<va_t> SlotTablesInCode;
   for (const JumpTable &Dispatch : Func.ValueDispatches)
     if (Dispatch.SlotTableInCode != InvalidVA)

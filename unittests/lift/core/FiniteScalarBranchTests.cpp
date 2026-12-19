@@ -69,6 +69,45 @@ TEST(FiniteScalarBranch, LogicalDispatchHasNoPhysicalTableAuthority) {
     }
 }
 
+TEST(FiniteScalarBranch, InlineRelativeTableKeepsOnlyItsProvedLabels) {
+  auto Image = finite_scalar_branch_test::inlineTableImage();
+  const auto F = build(Image);
+  const va_t Base = Image.Entry + 48;
+  EXPECT_TRUE(F.JumpTables.empty());
+  ASSERT_EQ(F.ValueDispatches.size(), 1u);
+  const auto &Table = F.ValueDispatches.front();
+  EXPECT_TRUE(Table.ValueDispatch);
+  EXPECT_FALSE(Table.OriginalAddressSelector);
+  EXPECT_EQ(Table.SlotTableInCode, Base);
+  EXPECT_EQ(Table.Targets, (std::vector<va_t>{Base - 18, Base - 6}));
+  EXPECT_EQ(Table.CaseLabels, (std::vector<int64_t>{-18, -6}));
+  ASSERT_EQ(Table.SelectorUseRefs.size(), 1u);
+  const auto &Ref = Table.SelectorUseRefs.front();
+  EXPECT_EQ(Ref.Addr, Image.Entry + 21);
+  EXPECT_EQ(Ref.ExpectedOpcode, NdOp::LOAD);
+  EXPECT_EQ(Ref.Role, JumpTableSelectorUseRef::ValueRole::Output);
+  EXPECT_EQ(Ref.ExpectedSize, 4u);
+  EXPECT_TRUE(llvm::any_of(F.Blocks, [&](const LowBlock &B) {
+    return llvm::any_of(B.Ops, [&](const LowOp &Op) {
+      return Op.Addr == Ref.Addr && Op.Seq == Ref.Seq &&
+             Op.Opcode == Ref.ExpectedOpcode &&
+             Op.Output.Size == Ref.ExpectedSize;
+    });
+  }));
+  EXPECT_FALSE(Table.HasBaseAddr);
+  EXPECT_TRUE(Table.StorageRanges.empty());
+  EXPECT_TRUE(Table.SuppressibleRelocationSlots.empty());
+  EXPECT_TRUE(Table.AuthenticatedTableLoads.empty());
+  EXPECT_FALSE(llvm::is_contained(F.CodeRefTargets, Base));
+
+  // Writable bytes cannot prove this cover or supply immutable inline data.
+  Image.Sections.front().Flags =
+      Image.Sections.front().Flags | SegmentFlags::Writable;
+  Image.Segments.front().Flags = Image.Sections.front().Flags;
+  const auto Writable = build(Image);
+  EXPECT_TRUE(Writable.ValueDispatches.empty());
+}
+
 TEST(FiniteScalarBranch, UnknownWiderAndForeignTargetsAreNotPartialCovers) {
   for (unsigned Change = 0; Change != 4; ++Change) {
     SCOPED_TRACE(Change);

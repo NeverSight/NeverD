@@ -770,13 +770,7 @@ void CFGBuilder::extractJumpTables(LowFunc &Func) {
       // holds each label as its offset from the table: compare the slot.
       if (const auto Read = OwnLabelTableReads.find(Addr);
           Rec.ValueDispatch && Read != OwnLabelTableReads.end()) {
-        JT.SelectorUseRefs.push_back(Read->second.Slot);
-        if (OwnTableBaseCodeRefs.count(Read->second.Base))
-          JT.SlotTableInCode = Read->second.Base;
-        for (va_t Target : JT.Targets)
-          JT.CaseLabels.push_back(static_cast<int32_t>(
-              static_cast<uint32_t>(Target - Read->second.Base) /
-              Read->second.Scale));
+        Read->second.bind(JT, OwnTableBaseCodeRefs.contains(Read->second.Base));
         Func.ValueDispatches.push_back(std::move(JT));
         continue;
       }

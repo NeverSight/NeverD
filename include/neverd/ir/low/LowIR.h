@@ -1381,21 +1381,17 @@ struct JumpTable {
   /// keeps its successors (the trap path needs them).
   bool MutatedUnsafe = false;
 
-  /// Set for the dispatch of an indirect jump that kept its branch identity
-  /// with no proved target (CFGBuilder::dispatchUnprovedBranchesByValue).
-  /// Targets are labels of the function whose addresses the image's
-  /// relocated pointers hold, CaseLabels those addresses, and the one selector
-  /// occurrence the value the jump takes: the jump goes to the label its
-  /// value names and traps on any other.  There is no table and no index, so
-  /// MutatedUnsafe is set as well and every consumer of an index mapping
-  /// leaves the dispatch alone.  The image's slots of these labels keep the
-  /// original addresses as plain numbers, which the comparison reads.
+  /// Compare the jump's value with local labels and trap on any other
+  /// value. The selector is the branch operand for absolute labels or the
+  /// actual slot LOAD for table-relative labels. The latter also represents
+  /// a finite scalar proof through an inline table. No index mapping is
+  /// claimed, so MutatedUnsafe keeps its consumers away.
   bool ValueDispatch = false;
 
   /// For a value dispatch on the slot of a relative table of its function's
-  /// own code (CFGBuilder::recoverOwnLabelTableBranches), the table's address
-  /// when the table lies in the function's own bytes, as Mach-O keeps switch
-  /// tables in __text. The dispatch reads that slot at run time, so the
+  /// own code, the table's address when it lies in the function's own
+  /// bytes, as Mach-O keeps switch tables in __text. The dispatch reads
+  /// that slot at run time, so the
   /// emitter rebuilds this one address as data. InvalidVA otherwise.
   va_t SlotTableInCode = InvalidVA;
 

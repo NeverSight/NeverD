@@ -26,6 +26,32 @@
 namespace {
 using namespace neverd;
 
+void emitDispatch(const BinaryImage &Image, bool LLVM, bool NoOpt,
+                  std::string &Source) {
+  llvm::LLVMContext Context;
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  Options.SourceProjection = true;
+  Options.LiftMode = LLVM;
+  Options.NoOpt = NoOpt;
+  Options.OnlyFunctionEntries = {Image.Entry};
+  auto Result = Pipeline().run(Image, Context, Options);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  Source = "#include <stdint.h>\n";
+  llvm::raw_string_ostream Output(Source);
+  CEmitterOptions COptions;
+  COptions.EmitIncludes = false;
+  COptions.TheArch = Image.Arch;
+  COptions.Format = Image.Format;
+  COptions.Image = &Image;
+  if (LLVM) {
+    ASSERT_TRUE(Result.LlvmModule);
+    ASSERT_FALSE(llvm::verifyModule(*Result.LlvmModule, &llvm::errs()));
+    ASSERT_TRUE(LLVMCEmitter().emit(*Result.LlvmModule, Output, COptions));
+  } else
+    ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Output, COptions));
+}
+
 TEST(FiniteScalarBranchSource, AllCasesExecuteInBothRoutesAndFormats) {
   for (auto Architecture : {Arch::X64, Arch::AArch64})
     for (unsigned Form = 0; Form != 3; ++Form) {
@@ -43,31 +69,8 @@ TEST(FiniteScalarBranchSource, AllCasesExecuteInBothRoutesAndFormats) {
                                       Architecture, Format)
                                 : finite_scalar_branch_test::image(
                                       Architecture, Format, Reverse);
-            llvm::LLVMContext Context;
-            PipelineOptions Options;
-            Options.EmitDumpOutput = false;
-            Options.SourceProjection = true;
-            Options.LiftMode = LLVM;
-            Options.NoOpt = NoOpt;
-            Options.OnlyFunctionEntries = {Image.Entry};
-            auto Result = Pipeline().run(Image, Context, Options);
-            ASSERT_TRUE(Result.Success) << Result.Error;
-            std::string Source = "#include <stdint.h>\n";
-            llvm::raw_string_ostream Output(Source);
-            CEmitterOptions COptions;
-            COptions.EmitIncludes = false;
-            COptions.TheArch = Architecture;
-            COptions.Format = Format;
-            COptions.Image = &Image;
-            if (LLVM) {
-              ASSERT_TRUE(Result.LlvmModule);
-              ASSERT_FALSE(
-                  llvm::verifyModule(*Result.LlvmModule, &llvm::errs()));
-              ASSERT_TRUE(
-                  LLVMCEmitter().emit(*Result.LlvmModule, Output, COptions));
-            } else
-              ASSERT_TRUE(
-                  HighCEmitter().emit(Result.HighFuncs, Output, COptions));
+            std::string Source;
+            ASSERT_NO_FATAL_FAILURE(emitDispatch(Image, LLVM, NoOpt, Source));
             ASSERT_NE(Source.find("finite_dispatch_probe("), std::string::npos)
                 << Source;
             // Unknown switch values may trap, but no raw address is executed.
@@ -97,6 +100,27 @@ int main(void) {
     }
 }
 
+TEST(FiniteScalarBranchSource, InlineDisplacementsReadTheRebuiltTable) {
+  for (bool LLVM : {false, true})
+    for (bool NoOpt : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << LLVM << ':' << NoOpt);
+      auto Image = finite_scalar_branch_test::inlineTableImage();
+      std::string Source;
+      ASSERT_NO_FATAL_FAILURE(emitDispatch(Image, LLVM, NoOpt, Source));
+      ASSERT_NE(Source.find("finite_inline("), std::string::npos) << Source;
+      Source += R"C(
+int main(void) {
+    return finite_inline(0) != 17 || finite_inline(1) != 43 ||
+           finite_inline(-1) != 43 || finite_inline(0x80000000u) != 43;
+}
+)C";
+      for (const char *Optimization : {"-O0", "-O2"})
+        source_call_execution_test::compileAndRun(
+            Source, {Optimization, "-fsanitize=undefined",
+                     "-fno-sanitize-recover=all"});
+    }
+}
+
 TEST(FiniteScalarBranchSource, ChainsOfSelectedBitsKeepTheBranchTheyFeed) {
   // Each OR of a selected bit doubles the accumulator's cover. Past the
   // bound it is any runtime value: both ways out of the compare stay, and
@@ -104,25 +128,8 @@ TEST(FiniteScalarBranchSource, ChainsOfSelectedBitsKeepTheBranchTheyFeed) {
   const auto Image = finite_scalar_branch_test::selectedBitsImage(28, 0x2a5);
   for (bool NoOpt : {false, true}) {
     SCOPED_TRACE(NoOpt);
-    llvm::LLVMContext Context;
-    PipelineOptions Options;
-    Options.EmitDumpOutput = false;
-    Options.SourceProjection = true;
-    Options.LiftMode = true;
-    Options.NoOpt = NoOpt;
-    Options.OnlyFunctionEntries = {Image.Entry};
-    auto Result = Pipeline().run(Image, Context, Options);
-    ASSERT_TRUE(Result.Success) << Result.Error;
-    ASSERT_TRUE(Result.LlvmModule);
-    ASSERT_FALSE(llvm::verifyModule(*Result.LlvmModule, &llvm::errs()));
-    std::string Source = "#include <stdint.h>\n";
-    llvm::raw_string_ostream Output(Source);
-    CEmitterOptions COptions;
-    COptions.EmitIncludes = false;
-    COptions.TheArch = Arch::X64;
-    COptions.Format = BinaryFormat::ELF;
-    COptions.Image = &Image;
-    ASSERT_TRUE(LLVMCEmitter().emit(*Result.LlvmModule, Output, COptions));
+    std::string Source;
+    ASSERT_NO_FATAL_FAILURE(emitDispatch(Image, true, NoOpt, Source));
     ASSERT_NE(Source.find("selected_bits_probe("), std::string::npos) << Source;
     source_call_execution_test::compileAndRun(
         Source + R"C(

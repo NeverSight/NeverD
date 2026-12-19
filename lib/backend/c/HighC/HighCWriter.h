@@ -142,7 +142,7 @@ bool printsTruthValue(const HighExpr &E);
 
 /// Whether \p Addr in \p Img is data an object can hold, not code or an
 /// import (HighCWriter::isImageDataAddress).
-bool isImageDataAt(const BinaryImage &Img, va_t Addr);
+bool isImageDataAt(const BinaryImage &Img, va_t Addr, bool InlineTable = false);
 
 /// The undefined data symbol of a relocatable object whose storage holds
 /// \p Addr (BinaryImage::objectExternDataAt), and the offset of \p Addr into
@@ -2386,6 +2386,8 @@ public:
   /// writer's own.  Until then none, as before they were shared.
   const HighCImageDataObjects *SharedDataObjects;
   HighCImageDataObjects OwnDataObjects;
+  /// Exact data bases that switches in this output read among instructions.
+  std::set<va_t> InlineTables;
   bool ReadsSharedDataObjects = false;
   const HighCImageDataObjects &dataObjects() const {
     return ReadsSharedDataObjects ? *SharedDataObjects : OwnDataObjects;
