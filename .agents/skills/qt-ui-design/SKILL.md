@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.63"
+  version: "1.64"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Show the effective tool policy in both composers and copy a completed reply, block or quote without moving the conversation."
+  changelog: "Keep form scrollbars out of fields, reveal focused settings, and jump directly to reasoning effort."
 ---
 # Qt UI Design
 
@@ -59,7 +59,10 @@ ordinary and large text sizes. Open the goal dialog by keyboard. Cycle
 project conversations with the sidebar hidden and verify each draft.
 Switch across two projects with identically named chats and a hidden sidebar.
 Check the project qualifier, the checkmark, the moving highlight and Escape.
-Reopen model settings with a saved ID but no fetched list. Check the
+Open model settings at minimum height, collapse advanced settings, then
+reopen with /effort. Check the focused row, the footer and the scrollbar
+hit area in both layout directions. Check protocol changes with unfinished
+edits. Reopen model settings with a saved ID but no fetched list. Check the
 arrow, Down, type-ahead and Escape during loading. In a long list, compare
 one mouse detent with four partial steps and a precision gesture. Reverse
 mid-scroll, then filter and page by keyboard without changing the saved ID.

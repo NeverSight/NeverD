@@ -28,11 +28,13 @@ Dialog {
     width: Math.min(640, parent.width - 48)
     Overlay.modal: ModalDim {}
     height: Math.min(implicitHeight, parent.height - 48)
-    padding: Theme.dialogPadding
+    horizontalPadding: 0
+    bottomPadding: Theme.dialogPadding
     topPadding: Theme.spaceSmall
     background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
     header: Label { textFormat: Text.PlainText; text: qsTr("Persistent goal"); color: Theme.text; font.pointSize: Theme.titlePointSize; font.weight: Font.Medium; padding: Theme.dialogPadding; bottomPadding: Theme.spaceSmall }
     onOpened: {
+        form.scrollToStart()
         editing = !!goal.id && goal.status !== "completed" && !goal.reviewLimitReached
         objective.text = initialObjective || goal.objective || ""
         initialObjective = ""
@@ -41,10 +43,8 @@ Dialog {
         rounds.text = String(editing ? goal.roundLimit : goal.defaultRoundLimit)
         if (objective.enabled) objective.forceActiveFocus()
     }
-    contentItem: ScrollView {
-        clip: true
-        implicitHeight: contentHeight
-        contentWidth: availableWidth
+    contentItem: FormScrollView {
+        id: form
         ColumnLayout {
             width: parent.width; spacing: 12
             Label {

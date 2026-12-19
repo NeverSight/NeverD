@@ -485,7 +485,9 @@ Enter and Tab will not switch to a different command on their own. These
 are desktop actions, not shell commands or requests to the model.
 
 - **Main chat:** `/history` searches previous questions (optionally followed by
-  search words). Other commands: `/new`, `/model`, `/goal`, `/context`, `/side`, `/files`,
+  search words). `/effort` opens model settings at **Reasoning effort**.
+  Choose a level and save, or cancel without changing the profile.
+  Other commands: `/new`, `/model`, `/goal`, `/context`, `/side`, `/files`,
   `/progress`, `/research`, `/evidence`, `/review`, `/memory`, `/settings`.
   When idle, `/goal Organize the notes` prefills the goal editor for review;
   it does not start work.
@@ -1670,7 +1672,14 @@ server's key instead of sending the saved one. A key travels only over HTTPS,
 or over plain HTTP to this computer (`localhost` or a loopback address); a
 self-hosted service elsewhere without a key may still use HTTP.
 
-In **Model and analysis settings**, enter the API URL and any required key,
+**Model and analysis settings** opens with **Advanced run settings**
+expanded. Collapse it for the current visit if you only need to switch
+models. The Anthropic API version appears for Messages and the Chat output
+field for Chat Completions. Switching protocols preserves the saved values
+of inactive fields. On short screens the form scrolls separately from
+**Test connection**, **Cancel** and **Save**.
+
+Enter the API URL and any required key,
 then open the arrow in **Model name** or press **Down** or **Alt+Down** in
 the field. The arrow is present even when a saved ID is the only known
 value. Opening an empty list fetches candidates; reopening reuses them

@@ -1183,6 +1183,7 @@ ChatComposer {
     QCOMPARE(sends.count(), 4);
   }
 
+  void modelFormKeepsToolsVisible() { checkMainWindow(WindowCheck::ModelForm); }
   void projectSidebarCanBeResized() { checkMainWindow(WindowCheck::Resize); }
   void compactCaptionAndProjectToggle() {
     checkMainWindow(WindowCheck::Caption);
@@ -1215,6 +1216,7 @@ ChatComposer {
 
 private:
   enum class WindowCheck {
+    ModelForm,
     Resize,
     Caption,
     CycleChats,
@@ -1513,6 +1515,81 @@ private:
       return checkComposerMouseSelection(window, workspace);
     if (check == WindowCheck::Repeat)
       return checkCommandRepeat(window, workspace);
+    if (check == WindowCheck::ModelForm) {
+      window->resize(800, 560);
+      const auto find = [&](const char *name) {
+        return visibleItem(window->contentItem(), name);
+      };
+      auto *editor = find("requestComposer");
+      QVERIFY(editor);
+      QSignalSpy sends(editor, SIGNAL(submitRequested()));
+      const auto open = [&](const char *command) {
+        editor->forceActiveFocus();
+        editor->setProperty("text", command);
+        QTest::keyClick(window, Qt::Key_Return);
+      };
+      open("/model");
+      QTRY_VERIFY(find("saveModelSettings"));
+      auto *form = find("modelForm");
+      auto *advanced = find("advancedSettings");
+      auto *effort = find("modelReasoningEffort");
+      auto *bar = find("formScrollBar");
+      QVERIFY(form && advanced && effort && bar);
+      const auto rect = [form](QQuickItem *item) {
+        return item->mapRectToItem(form, item->boundingRect());
+      };
+      QTRY_VERIFY(bar->width() > 0 && bar->property("size").toReal() < 1);
+      QVERIFY(rect(effort).right() < rect(bar).left());
+      QVERIFY(rect(bar).right() <= form->width());
+      const auto save = rect(find("saveModelSettings"));
+      QVERIFY(save.top() >= form->height());
+
+      const auto start = rect(advanced).top();
+      const auto grip =
+          bar->mapToScene(
+                 QPointF(bar->width() / 2,
+                         bar->height() * bar->property("size").toReal() / 2))
+              .toPoint();
+      const auto target = grip + QPoint(0, int(bar->height() / 4));
+      QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, grip);
+      QTest::mouseMove(window, target);
+      QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, target);
+      QTRY_VERIFY(rect(advanced).top() < start);
+      QCOMPARE(rect(find("saveModelSettings")), save);
+
+      // Keyboard navigation must bring the entire control into view, not
+      // just move the focus outline below the fixed actions.
+      effort->forceActiveFocus(Qt::TabFocusReason);
+      QTRY_VERIFY(form->boundingRect().contains(rect(effort)));
+      QCOMPARE(rect(find("saveModelSettings")), save);
+      QVERIFY(QMetaObject::invokeMethod(advanced, "click"));
+      QVERIFY(!effort->isVisible());
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("saveModelSettings"));
+
+      const auto profile = workspace.modelSettings();
+      open("/effort");
+      QTRY_VERIFY(effort->hasActiveFocus());
+      QTRY_VERIFY(form->boundingRect().contains(rect(effort)));
+      QTest::keyClick(window, Qt::Key_Down);
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("saveModelSettings"));
+      QCOMPARE(workspace.modelSettings(), profile);
+      open("/effort");
+      QTRY_VERIFY(effort->hasActiveFocus());
+      QTRY_VERIFY(form->boundingRect().contains(rect(effort)));
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("saveModelSettings"));
+      open("/model");
+      QTRY_VERIFY(effort->isVisible());
+      auto *protocol = find("modelProtocol");
+      QVERIFY(protocol);
+      QTRY_VERIFY(form->boundingRect().contains(rect(protocol)));
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("saveModelSettings"));
+      QCOMPARE(sends.count(), 0);
+      return;
+    }
     if (check == WindowCheck::Commands)
       return checkCommandSelection(window, workspace);
     if (check == WindowCheck::Zoom) {
@@ -4094,7 +4171,7 @@ ApplicationWindow {
         "property var modelSettings: ({protocol: \"responses\", url: "
         "\"https://example.invalid/v1\",\n"
         "model: \"sample\", contextTokens: 128000, outputTokens: 8192, "
-        "followModelContext: true})\n"
+        "followModelContext: true, anthropicVersion: \"2026-10-21\"})\n"
         "property bool credentialBusy: false\n"
         "property bool testingConnection: false\n"
         "property string credentialStatus: \"\"\n"
@@ -4146,6 +4223,21 @@ ApplicationWindow {
     QVERIFY(deliver(first, 1048576));
     QCOMPARE(value("values().contextTokens").toInt(), 1048576);
     QCOMPARE(value("values().outputTokens").toInt(), 8192);
+    QCOMPARE(value("values().completionTokenField").toString(), "auto");
+    auto *tokenField = page->findChild<QQuickItem *>("modelChatOutputField");
+    auto *version = page->findChild<QQuickItem *>("modelApiVersion");
+    auto *protocol = page->findChild<QQuickItem *>("modelProtocol");
+    QVERIFY(tokenField && version && protocol);
+    QVERIFY(!tokenField->isVisible() && !version->isVisible());
+    protocol->setProperty("currentIndex", 1);
+    QVERIFY(!tokenField->isVisible() && version->isVisible());
+    version->setProperty("text", "incomplete");
+    protocol->setProperty("currentIndex", 2);
+    QVERIFY(tokenField->isVisible() && !version->isVisible());
+    QCOMPARE(value("values().anthropicVersion").toString(), "2026-10-21");
+    tokenField->setProperty("currentIndex", 2);
+    QCOMPARE(value("values().completionTokenField").toString(), "max_tokens");
+    protocol->setProperty("currentIndex", 0);
     QCOMPARE(value("values().completionTokenField").toString(), "auto");
     QVERIFY(value("values().followModelContext").toBool());
     auto *fetch = page->findChild<QQuickItem *>("fetchModels");

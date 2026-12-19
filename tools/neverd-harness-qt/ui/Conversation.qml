@@ -19,6 +19,7 @@ Surface {
     signal addObjectRequested()
     signal filesRequested()
     signal modelSettingsRequested()
+    signal effortRequested()
     signal goalRequested(string objective)
     signal settingsRequested()
     signal panelRequested(string kind)
@@ -261,6 +262,8 @@ Surface {
                              run: () => conversation.backend.createSession(conversation.backend.activeId)},
                             {key: "model", icon: "options", label: qsTranslate("ModelSettings", "Model and analysis settings"),
                              run: () => conversation.modelSettingsRequested()},
+                            {key: "effort", icon: "options", label: qsTranslate("ModelSettings", "Reasoning effort"),
+                             run: () => conversation.effortRequested()},
                             {key: "history", icon: "search", label: qsTranslate("PromptHistory", "Search prompts in this chat"),
                              acceptsText: true, run: query => composer.searchPrompts(query)},
                             {key: "goal", icon: "bookmark", label: qsTranslate("GoalEditor", "Persistent goal"),

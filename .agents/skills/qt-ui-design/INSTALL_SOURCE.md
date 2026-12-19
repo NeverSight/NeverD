@@ -221,3 +221,10 @@ composer reference and NeverD's own capability and approval rules. See
 and [Claude Code sandboxing](https://code.claude.com/docs/en/sandboxing)
 for the distinction between a tool policy and process isolation. No external
 code or assets were imported.
+
+The 1.64 model-form review compares [Codex model selection](https://learn.chatgpt.com/docs/developer-commands?surface=cli)
+and [Claude Code effort controls](https://code.claude.com/docs/en/model-config).
+NeverD keeps effort changes in its existing save/cancel form. See also
+[Qt Quick ScrollBar](https://doc.qt.io/qt-6/qml-qtquick-controls-scrollbar.html)
+for positioning an attached bar independently of the scrolling content.
+No external code or assets were imported.

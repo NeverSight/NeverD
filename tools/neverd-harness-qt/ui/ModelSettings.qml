@@ -8,6 +8,11 @@ Dialog {
     required property var backend
     property var protocols: ["responses", "messages", "chat-completions"]
     readonly property var tokenFields: ["auto", "max_completion_tokens", "max_tokens"]
+    readonly property string selectedProtocol: protocols[protocol.currentIndex]
+    // Hidden fields keep their saved values. In particular, a partially
+    // edited Messages version must not block a switch to Responses.
+    readonly property string apiVersion: selectedProtocol === "messages"
+                                         ? version.text : (baseline.anthropicVersion || "")
     property var capabilities: ({})
     readonly property bool nativeDeepSeek: !!defaults.deepSeekServer
     property string selectedEffort: ""
@@ -44,22 +49,24 @@ Dialog {
     Overlay.modal: ModalDim {}
     width: Math.min(Math.max(640, Theme.baseMetrics.height * 28), parent.width - 48)
     height: Math.min(implicitHeight, parent.height - 48)
-    padding: Theme.dialogPadding
+    horizontalPadding: 0
+    bottomPadding: Theme.dialogPadding
     topPadding: Theme.spaceSmall
     background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
     header: Label { textFormat: Text.PlainText; text: qsTr("Model and analysis settings"); color: Theme.text; font.pointSize: Theme.titlePointSize; font.weight: Font.Medium; padding: Theme.dialogPadding; bottomPadding: Theme.spaceSmall }
     function values() {
-        return {protocol: protocols[protocol.currentIndex], url: endpoint.text.trim(), model: modelName.text.trim(),
+        return {protocol: selectedProtocol, url: endpoint.text.trim(), model: modelName.text.trim(),
             contextTokens: Number(contextSize.text), followModelContext: followLimit.checked,
             outputTokens: Number(outputSize.text), useModelDefaults: usingDefaults,
             timeoutSeconds: Number(timeout.text), maxAgents: Number(agents.text),
-            maxDepth: Number(depth.text), anthropicVersion: version.text,
-            completionTokenField: tokenFields[tokenField.currentIndex] || "auto",
+            maxDepth: Number(depth.text), anthropicVersion: apiVersion,
+            completionTokenField: selectedProtocol === "chat-completions"
+                                  ? tokenFields[tokenField.currentIndex] : (baseline.completionTokenField || "auto"),
             capabilities: capabilities, reasoningEffort: efforts[effort.currentIndex] || ""}
     }
     function serverSettings() {
-        return {protocol: protocols[protocol.currentIndex], url: endpoint.text.trim(),
-                anthropicVersion: version.text}
+        return {protocol: selectedProtocol, url: endpoint.text.trim(),
+                anthropicVersion: apiVersion}
     }
     function invalidateModels() {
         ++listId
@@ -160,8 +167,26 @@ Dialog {
         checkLimit()
     }
     readonly property bool hasSavedKey: !!(baseline && baseline.hasKey)
-    onOpened: load()
+    property bool focusEffort: false
+    function openEffort() {
+        focusEffort = true
+        open()
+    }
+    onAboutToShow: advanced.expanded = true
+    onOpened: {
+        load()
+        form.scrollToStart()
+        if (focusEffort) {
+            focusEffort = false
+            // A just-expanded grid still has the collapsed height until polish.
+            fields.ensurePolished()
+            effort.forceActiveFocus(Qt.ShortcutFocusReason)
+        }
+    }
     onClosed: {
+        // The next /effort must focus and reveal the row again, even if
+        // this dialog was dismissed with focus still on the same control.
+        form.focus = false
         serverChanged()
         secret.clear()
         backend.cancelConnectionTest()
@@ -202,20 +227,17 @@ Dialog {
             }
         }
     }
-    contentItem: ScrollView {
-        clip: true
-        // Software-rendered vector glyphs can escape the viewport clip.
-        // Bound the scrolling surface, not the dialog's fixed actions.
-        layer.enabled: contentHeight > availableHeight && GraphicsInfo.api === GraphicsInfo.Software
-        implicitHeight: contentHeight
-        contentWidth: availableWidth
+    contentItem: FormScrollView {
+        id: form
+        objectName: "modelForm"
         ColumnLayout {
-            width: parent.width
-            spacing: 8
+            id: fields
+            width: form.availableWidth
+            spacing: Theme.spaceSmall
             GridLayout {
                 Layout.fillWidth: true
                 // Keep the protocol picker legible when the window narrows.
-                columns: dialog.availableWidth >= Math.max(520, Theme.baseMetrics.height * 24) ? 2 : 1
+                columns: form.availableWidth >= Math.max(520, Theme.baseMetrics.height * 24) ? 2 : 1
                 columnSpacing: Theme.spaceMedium
                 rowSpacing: Theme.spaceSmall
                 ColumnLayout {
@@ -225,6 +247,7 @@ Dialog {
                     Label { textFormat: Text.PlainText; text: qsTr("API protocol"); color: Theme.secondary; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
                     ChoiceField {
                         id: protocol
+                        objectName: "modelProtocol"
                         model: ["OpenAI Responses", "Anthropic Messages", "OpenAI Chat Completions"]
                         Layout.fillWidth: true
                         onActivated: { dialog.serverChanged(); dialog.checkLimit() }
@@ -258,11 +281,21 @@ Dialog {
                 placeholderText: dialog.hasSavedKey ? qsTr("Saved · Leave empty to keep the current key") : qsTr("Enter an API key, or leave empty for a local service without authentication")
                 inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
             }
-            RowLayout {
-                spacing: 16
-                CheckField { id: reveal; text: qsTr("Show new key") }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: removeKey.visible && reveal.implicitWidth + columnSpacing + removeKey.implicitWidth > form.availableWidth ? 1 : 2
+                columnSpacing: Theme.spaceMedium
+                rowSpacing: Theme.spaceTiny
                 CheckField {
-                    id: removeKey; visible: dialog.hasSavedKey; text: qsTr("Remove saved key")
+                    id: reveal
+                    text: qsTr("Show new key")
+                    Layout.maximumWidth: form.availableWidth
+                }
+                CheckField {
+                    id: removeKey
+                    visible: dialog.hasSavedKey
+                    text: qsTr("Remove saved key")
+                    Layout.maximumWidth: form.availableWidth
                     onToggled: { dialog.serverChanged(); dialog.checkLimit() }
                 }
             }
@@ -430,13 +463,13 @@ Dialog {
                     checkable: true
                     font.pointSize: Theme.smallPointSize
                     implicitHeight: Theme.navigationHeight
-                    Layout.maximumWidth: dialog.availableWidth / 2
+                    Layout.maximumWidth: form.availableWidth / 2
                 }
                 Item { visible: dialog.defaults.known; Layout.fillWidth: true }
                 CheckField {
                     objectName: "useModelDefaults"
                     visible: dialog.defaults.known
-                    Layout.maximumWidth: dialog.availableWidth / 2
+                    Layout.maximumWidth: form.availableWidth / 2
                     text: qsTr("Use model defaults")
                     checked: dialog.usingDefaults
                     onToggled: {
@@ -465,24 +498,65 @@ Dialog {
             Label { textFormat: Text.PlainText; text: qsTr("External MCP server executable"); color: Theme.secondary; font.pointSize: Theme.smallPointSize; Layout.topMargin: 8 }
             Field { id: mcp; Layout.fillWidth: true; placeholderText: qsTr("Leave empty to use built-in NeverD tools") }
             Label { textFormat: Text.PlainText; text: qsTr("Analysis uses NeverD tools. Each object runs in its own process, and files are opened read-only."); color: Theme.secondary; wrapMode: Text.Wrap; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
-            ActionButton {
-                id: advanced
-                text: qsTr("Advanced run settings")
-                checkable: true
-                glyph: checked ? "chevron_down" : "chevron_right"
+            RowLayout {
+                Layout.fillWidth: true
                 Layout.topMargin: Theme.spaceSmall
+                spacing: Theme.spaceSmall
+                ActionButton {
+                    id: advanced
+                    objectName: "advancedSettings"
+                    property bool expanded: true
+                    Accessible.expandable: true
+                    Accessible.expanded: expanded
+                    text: qsTr("Advanced run settings")
+                    font.weight: Font.Medium
+                    glyph: expanded ? "chevron_down" : "chevron_right"
+                    onClicked: expanded = !expanded
+                    Layout.maximumWidth: form.availableWidth
+                }
+                Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
             }
             GridLayout {
-                visible: advanced.checked; columns: 2; Layout.fillWidth: true; columnSpacing: 16; rowSpacing: 8
-                Label { textFormat: Text.PlainText; text: qsTr("Request timeout · seconds"); color: Theme.secondary; font.pointSize: Theme.smallPointSize }
-                Label { textFormat: Text.PlainText; text: qsTr("Concurrent analysis tasks"); color: Theme.secondary; font.pointSize: Theme.smallPointSize }
-                Field { id: timeout; validator: IntValidator { bottom: 1 } Layout.fillWidth: true }
-                Field { id: agents; validator: IntValidator { bottom: 1 } Layout.fillWidth: true }
-                Label { textFormat: Text.PlainText; text: qsTr("Maximum subtask depth"); color: Theme.secondary; font.pointSize: Theme.smallPointSize }
-                Label { textFormat: Text.PlainText; text: qsTr("Reasoning effort"); color: Theme.secondary; font.pointSize: Theme.smallPointSize }
-                Field { id: depth; validator: IntValidator { bottom: 0 } Layout.fillWidth: true }
+                visible: advanced.expanded
+                columns: 2
+                uniformCellWidths: true
+                Layout.fillWidth: true
+                columnSpacing: Theme.spaceMedium
+                rowSpacing: Theme.spaceSmall
+                component Caption: Label {
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignBottom
+                    textFormat: Text.PlainText
+                    color: Theme.secondary
+                    font.pointSize: Theme.smallPointSize
+                    wrapMode: Text.Wrap
+                }
+                Caption { id: timeoutLabel; text: qsTr("Request timeout · seconds") }
+                Caption { id: agentsLabel; text: qsTr("Concurrent analysis tasks") }
+                Field {
+                    id: timeout
+                    Accessible.name: timeoutLabel.text
+                    validator: IntValidator { bottom: 1 }
+                    Layout.fillWidth: true
+                }
+                Field {
+                    id: agents
+                    Accessible.name: agentsLabel.text
+                    validator: IntValidator { bottom: 1 }
+                    Layout.fillWidth: true
+                }
+                Caption { id: depthLabel; text: qsTr("Maximum subtask depth") }
+                Caption { id: effortLabel; text: qsTr("Reasoning effort") }
+                Field {
+                    id: depth
+                    Accessible.name: depthLabel.text
+                    validator: IntValidator { bottom: 0 }
+                    Layout.fillWidth: true
+                }
                 ChoiceField {
                     id: effort
+                    objectName: "modelReasoningEffort"
+                    Accessible.name: effortLabel.text
                     readonly property string defaultKey: dialog.nativeDeepSeek ? "high" : (dialog.capabilities.effort?.default_level || "")
                     model: dialog.efforts.map(key => key === "" && defaultKey
                         ? dialog.effortLabels[""] + " · " + dialog.effortLabels[defaultKey]
@@ -491,28 +565,53 @@ Dialog {
                     onActivated: index => dialog.selectedEffort = dialog.efforts[index]
                     Layout.fillWidth: true
                 }
-                Label { textFormat: Text.PlainText; text: qsTr("Anthropic API version"); color: Theme.secondary; font.pointSize: Theme.smallPointSize }
-                Label { textFormat: Text.PlainText; text: qsTr("Chat output field"); color: Theme.secondary; font.pointSize: Theme.smallPointSize }
+                Caption {
+                    id: versionLabel
+                    visible: dialog.selectedProtocol === "messages"
+                    Layout.columnSpan: 2
+                    text: qsTr("Anthropic API version")
+                }
                 Field {
-                    id: version; Layout.fillWidth: true
+                    id: version
+                    objectName: "modelApiVersion"
+                    Accessible.name: versionLabel.text
+                    visible: dialog.selectedProtocol === "messages"
+                    Layout.columnSpan: 2
+                    Layout.fillWidth: true
                     onTextEdited: dialog.serverChanged()
                     onEditingFinished: dialog.checkLimit()
                 }
+                Caption {
+                    id: tokenFieldLabel
+                    visible: dialog.selectedProtocol === "chat-completions"
+                    Layout.columnSpan: 2
+                    text: qsTr("Chat output field")
+                }
                 ChoiceField {
                     id: tokenField
+                    objectName: "modelChatOutputField"
+                    Accessible.name: tokenFieldLabel.text
+                    visible: dialog.selectedProtocol === "chat-completions"
+                    Layout.columnSpan: 2
                     model: [qsTr("Automatic")].concat(dialog.tokenFields.slice(1))
                     Layout.fillWidth: true
                 }
             }
             Label {
                 textFormat: Text.PlainText
-                visible: advanced.checked
+                visible: advanced.expanded
                 text: qsTr("The main conversation works directly. It can start optional subtasks when useful. Set concurrency to 1 or subtask depth to 0 to disable them. Ordinary questions have no cumulative token limit. Goals keep their configured budgets.")
                 color: Theme.secondary; wrapMode: Text.Wrap; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true
             }
             Label { textFormat: Text.PlainText; text: backend.connectionStatus; visible: text.length > 0; color: Theme.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
             Label { textFormat: Text.PlainText; text: backend.credentialStatus; visible: text.length > 0; color: Theme.secondary; wrapMode: Text.Wrap; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
-            ActionButton { text: qsTr("Reload key from system keychain"); visible: dialog.hasSavedKey; enabled: !backend.credentialBusy; onClicked: backend.reloadCredential() }
+            ActionButton {
+                text: qsTr("Reload key from system keychain")
+                visible: dialog.hasSavedKey
+                enabled: !backend.credentialBusy
+                Layout.maximumWidth: form.availableWidth
+                onClicked: backend.reloadCredential()
+            }
             Label { textFormat: Text.PlainText; text: qsTr("After saving, new tasks use the new settings; running tasks keep their original settings."); color: Theme.secondary; wrapMode: Text.Wrap; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
         }
     }
