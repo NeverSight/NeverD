@@ -1395,6 +1395,22 @@ QString HarnessLoop::resolveEvidence(const QString &reference,
 
 QString HarnessLoop::requestInstructions() const {
   QString instructions = System;
+  // A bare number can be a subtotal, but also an identifier or a mistaken
+  // answer. Don't promote it to a fact, or pay for this check on every chat.
+  if (!System.isEmpty() && !canSubmitResult() && !PastGroups.isEmpty() &&
+      Profile.deepSeekFamily()) {
+    const auto previous = PastGroups.last().toObject();
+    const auto answer = previous["answer"].toString();
+    const auto digits = QStringView(answer).trimmed();
+    if (previous["plainChat"].toBool() && !previous["requestOnly"].toBool() &&
+        !digits.isEmpty() &&
+        std::all_of(digits.begin(), digits.end(),
+                    [](QChar c) { return c.isDigit(); }))
+      instructions +=
+          "\nFor running totals, recompute from the user's changes in order, "
+          "applying each once. Undo only the amount reversed. Check the last "
+          "difference against the signed change before replying.";
+  }
   if (ReadResultEvidence && !System.isEmpty()) {
     if (!canSubmitResult() || RecoveringOverflow ||
         !ContinuationPrefix.isEmpty())

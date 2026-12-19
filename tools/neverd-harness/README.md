@@ -2635,6 +2635,12 @@ The model's context window, output limit per response, request timeout
 and automatic compaction still apply. A persistent goal keeps its own
 explicit token and round limits, shared by all of its subtasks.
 
+In ordinary DeepSeek chat, when the last public reply was just digits,
+Harness asks the model to recheck running totals from the user's changes,
+including partial reversals. This is a reminder within the next request,
+not a calculator or another model call. Harness does not treat a previous
+number as authoritative, rewrite the model's answer or raise the output cap.
+
 An explicit provider context error (`context_length_exceeded` or
 `context_window_exceeded`) differs from an output limit. If the first
 plain chat request is rejected before producing a reply, Harness can
@@ -3423,6 +3429,12 @@ and `posts` (count of consecutive POSTs for that step in the trial ledger).
 Count the summary and answer separately. A cancellation must be observed
 as cancelled, followed by a working fresh question. Report unsuccessful
 steps too; a correct last line cannot erase an earlier wrong answer.
+For a plain dialogue before any scripted compaction, cancellation or split,
+the NeverD runner also records `trace[].history` on the first answer request:
+the count and SHA-256 of ordered public role/text pairs and whether they
+match the questions and **actual** earlier replies. This diagnostic excludes
+reasoning, instructions and provider item IDs. It is not an answer check:
+an intact history with an incorrect number still fails exact scoring.
 Missing matched trials block comparisons. Counts of completed, planned
 and distinct tasks and per-task paired estimates are separate. The offline
 peer slots are **scoring fixtures**, not measurements of those products.

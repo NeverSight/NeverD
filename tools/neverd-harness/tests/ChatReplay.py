@@ -4609,6 +4609,66 @@ def combined_preflight():
                         assert c.export(side).count(row["text"]) == 1
 
 
+def public_turns(messages):
+    """Only ordered public text, never reasoning, item IDs or instructions."""
+    turns = []
+    for item in messages:
+        if item.get("role") not in ("user", "assistant"):
+            continue
+        content = item["content"]
+        if isinstance(content, list):
+            content = "".join(
+                part["text"]
+                for part in content
+                if part["type"] in ("text", "input_text", "output_text")
+            )
+        turns.append((item["role"], content))
+    return turns
+
+
+def running_totals():
+    # The arithmetic belongs to the model. Check the instructions and the
+    # public turns it actually receives, not just the last visible number.
+    for protocol in PROTOCOLS:
+        for side in (False, True):
+            for deepseek in (True, False):
+                prompts = (
+                    ["现有五十三张票，只回复好。", "退掉十八张，只写余量。", "补回四张，只写总数。"]
+                    if side
+                    else [
+                        "Start with 53 tickets. Say OK.",
+                        "Sell 18. Total only.",
+                        "Get 4 back. Total only.",
+                    ]
+                )
+                answers = ["好" if side else "OK", "35", "39"]
+                model = chat_model(protocol) if deepseek else "text-fixture"
+                replies = [protocol_reply(protocol, a) for a in answers]
+                with case(
+                    f"totals_{protocol}_{side}_{deepseek}",
+                    replies,
+                    protocol=protocol,
+                    model=model,
+                    policy_test="control" if side else "",
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    history = []
+                    for i, (question, answer) in enumerate(zip(prompts, answers)):
+                        if i == 2:
+                            c.reopen()
+                        assert c.ask(question, side)["text"] == answer
+                        wire = c.requests[i]
+                        messages = list(wire.get("input", wire.get("messages")))
+                        system = wire.get("instructions") or wire.get("system")
+                        if protocol == "chat-completions":
+                            system = messages.pop(0)["content"]
+                        assert ("running totals" in system) == (deepseek and i == 2)
+                        history.append(("user", question))
+                        assert public_turns(messages) == history
+                        history.append(("assistant", answer))
+
+
 def stream_identity():
     prefix, suffix = "Safe prefix: ", "island"
     for p in ("responses", "chat-completions"):
@@ -4760,7 +4820,12 @@ if __name__ == "__main__":
     }
     suites = dict(
         resumption={reply_recovery: 48, recovery_boundaries: 8},
-        evidence={middle_revisions: 36, stream_identity: 34, combined_preflight: 40},
+        evidence={
+            middle_revisions: 36,
+            stream_identity: 34,
+            combined_preflight: 40,
+            running_totals: 12,
+        },
         integrity={
             cold_preflight: 30,
             structured_joins: 48,

@@ -214,6 +214,7 @@ def play(c, task, server):
         live.check(not task["intervention"])
     start = time.monotonic()
     trace, attempts = [], []
+    history = []
     first = None
     for step in task["script"]:
         action, question = step["action"], step["prompt"]
@@ -263,6 +264,23 @@ def play(c, task, server):
                 answer=answer,
             )
         )
+        # Check the initial request against the actual dialogue, not the
+        # answer key. Compaction and fault injection can rewrite the prefix.
+        if action not in ("ask", "reopen"):
+            history = None
+        if history is not None:
+            history.append(("user", question))
+            request = next((e["request"] for e in events if e["kind"] == "model_request"), None)
+            if request is not None:
+                sent = live.replay.public_turns(request["input"])
+                trace[-1]["history"] = dict(
+                    messages=len(sent),
+                    digest=hashlib.sha256(
+                        json.dumps(sent, separators=(",", ":")).encode()
+                    ).hexdigest(),
+                    matches=sent == history,
+                )
+            history.append(("assistant", answer))
         if status != ("cancelled" if action == "cancel" else "succeeded") or not observed:
             break
     if server:

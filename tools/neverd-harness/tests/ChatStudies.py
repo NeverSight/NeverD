@@ -234,6 +234,12 @@ def check_holdout(cli, model, server):
     actual = list(arena.record(plan, cli, model, server))
     assert len(actual) == 28
     index = {(r["case"], r["repeat"]): r for r in actual}
+    for language in ("en", "zh"):
+        for repeat in arena.REPEATS:
+            trace = index[f"ledger-{language}", repeat]["trace"]
+            assert [step["history"]["messages"] for step in trace] == [1, 3, 5]
+            assert all(step["history"]["matches"] for step in trace)
+            assert len({step["history"]["digest"] for step in trace}) == 3
     samples = [dict(index[r["case"], r["repeat"]], **r) for r in arena.roster(plan)]
     results, _ = arena.evaluate(plan, samples)
     assert all(
@@ -244,6 +250,10 @@ def check_holdout(cli, model, server):
     victim = next(r for r in samples if r["case"] == "ledger-en" and r["track"] == "matched")
     broken = dict(victim, trace=[dict(t) for t in victim["trace"]])
     broken["trace"][1]["answer"] = "wrong"
+    assert not arena.qualify(plan, [broken])[1][arena.identifier(victim)]["passed"]
+    # A delivered, plausible number still fails despite intact history.
+    broken = dict(victim, trace=[dict(t) for t in victim["trace"]], publicAnswer="19")
+    broken["trace"][-1]["answer"] = broken["publicAnswer"]
     assert not arena.qualify(plan, [broken])[1][arena.identifier(victim)]["passed"]
     assert not arena.evaluate(plan, [r for r in samples if r is not victim])[1]
     print("Holdout: 14 distinct tasks, 28 NeverD trials, ten mock pairs.")
