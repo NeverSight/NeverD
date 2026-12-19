@@ -239,7 +239,12 @@ ListView {
         if (!target || messages[target.row]?.id !== target.point.id) return
         forceLayout()
         const body = itemAtIndex(target.row)?.messageBody
-        if (!body) return
+        if (!body) {
+            // Growing neighbors can evict the last reply before this frame.
+            // Keep the character and offset until its body is available.
+            if (target.row === count - 1 && advanceToEnd()) destination = target
+            return
+        }
         const start = Math.min(body.length, target.point.start)
         followTail = false
         alignLine(body, start, target.point.y)
@@ -283,6 +288,7 @@ ListView {
             if (readingPoint && !items.some(item => item.id === readingPoint.id)) readingPoint = null
             if (editingId && !items.some(item => item.id === editingId)) closeEditor()
             tailMotion.stop()
+            followTimer.positionedCount = -1
             messageList.followTail = true
             messageModel.clear()
         }
@@ -310,14 +316,19 @@ ListView {
     Component.onCompleted: refreshMessages()
     onMessagesChanged: refreshMessages()
     onHeightChanged: { selection.dismiss(); scheduleFollow() }
-    // A conversation of several turns is laid out from its first message, so
-    // the end is found by going there again as the content is measured.
-    // The messages near the end have to outlive those moves: one created
-    // anew starts short, the estimated content height collapses with it, and
-    // the view chases an end that keeps moving.
     cacheBuffer: 20000
     onContentHeightChanged: scheduleFollow()
 
+    // Another jump to an unmeasured last row can recreate the same short
+    // delegates every frame. Keep half a viewport of measured rows until
+    // the last one is present, then use the updated list extent.
+    function advanceToEnd() {
+        if (height <= 0 || atYEnd) return false
+        const end = originY + Math.max(0, contentHeight - height)
+        if (contentY >= end) return false
+        contentY = itemAtIndex(count - 1) ? end : Math.min(end, contentY + height / 2)
+        return true
+    }
     property bool followTail: true
     property bool newReply: false
     function scheduleFollow() {
@@ -328,6 +339,7 @@ ListView {
             newReply = false
             destination = null
         } else {
+            followTimer.positionedCount = -1
             followTimer.stop()
             tailMotion.stop()
         }
@@ -344,6 +356,7 @@ ListView {
     }
     Timer {
         id: followTimer
+        property int positionedCount: -1
         interval: 0
         onTriggered: {
             if (!messageList.followTail || messageList.atYEnd) return
@@ -356,7 +369,12 @@ ListView {
                 tailMotion.restart()
             } else {
                 tailMotion.stop()
-                messageList.positionViewAtEnd()
+                if (positionedCount !== messageList.count) {
+                    positionedCount = messageList.count
+                    messageList.positionViewAtEnd()
+                } else if (messageList.advanceToEnd()) {
+                    messageList.scheduleFollow()
+                }
             }
         }
     }
@@ -446,6 +464,7 @@ ListView {
             messageList.readingPoint = null
             messageList.cancelFlick()
             messageList.followTail = true
+            followTimer.positionedCount = messageList.count
             messageList.positionViewAtEnd()
             messageList.scheduleFollow()
         }

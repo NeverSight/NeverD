@@ -2570,7 +2570,13 @@ ChatTranscript {
     QTRY_VERIFY(!bar->isVisible());
   }
 
+  void quotedPassageAndReadingReturn_data() {
+    QTest::addColumn<int>("cacheBuffer");
+    QTest::newRow("cached-neighbors") << 1200;
+    QTest::newRow("no-cache") << 0;
+  }
   void quotedPassageAndReadingReturn() {
+    QFETCH(int, cacheBuffer);
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
     QVERIFY(useEnglish(appearance).isEmpty());
@@ -2586,7 +2592,7 @@ ChatTranscript {
     QQuickWindow window;
     window.resize(440, 240);
     list->setSize(window.size());
-    list->setProperty("cacheBuffer", 1200);
+    list->setProperty("cacheBuffer", cacheBuffer);
     list->setParentItem(window.contentItem());
     QVariantList messages;
     for (int i = 0; i < 32; ++i)
