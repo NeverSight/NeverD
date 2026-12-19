@@ -87,7 +87,7 @@ public:
                                   "undo a later or unrelated command.");
                 return;
               }
-              if (!persistIntent())
+              if (!recordWrite("uncertain"))
                 return;
               Session.request("undo", {}, true, [this](const auto &reply) {
                 if (!accept(reply))
@@ -303,13 +303,14 @@ public:
       finish("failed", "The configured ND worker lacks " + operation + ".");
       return;
     }
-    if (!persistIntent())
+    if (!recordWrite("uncertain"))
       return;
     Session.request(operation, payload, true, [this](const auto &result) {
       if (!accept(result))
         return;
       const auto payload = result["payload"].toObject();
-      Committed = payload["saved"].toBool();
+      if (payload["saved"].toBool() && !recordCommit())
+        return;
       if (!payload["problems"].toArray().isEmpty()) {
         finish("failed", "ND rejected the declaration:\n" + display(payload));
         return;
@@ -317,19 +318,26 @@ public:
       saveAndFinish();
     });
   }
-  bool persistIntent() {
+  bool recordWrite(const QString &status) {
     Proposal["writeAttempted"] = true;
     QString error;
-    // Persist the intent before submitting a write. A crash cannot make the
-    // next application run treat this as a fresh, never-submitted proposal.
     auto intent = Proposal;
-    intent["status"] = "uncertain";
+    intent["status"] = status;
+    intent.remove("error");
     if (!ProjectStore::writeJson(path(ProjectValue, Proposal["id"].toString()),
                                  intent, error)) {
       finish("failed", error);
       return false;
     }
     return true;
+  }
+  bool recordCommit() {
+    // A durable acknowledgement rules out a fresh apply, even if the
+    // subsequent history lookup never returns or has an invalid payload.
+    if (Committed)
+      return true;
+    Committed = true;
+    return recordWrite("applied_unverified");
   }
   void saveAndFinish() {
     // Comments and their undo are staged; all commands need a durable receipt.
@@ -340,11 +348,13 @@ public:
         finish("uncertain", "ND did not acknowledge a durable save.");
         return;
       }
-      Committed = true;
       if (Undo) {
+        Committed = true;
         finish("undone");
         return;
       }
+      if (!recordCommit())
+        return;
       history([this](QJsonObject head) {
         if (head == BeforeHead) {
           finish("no_change");
@@ -355,32 +365,41 @@ public:
       });
     });
   }
-  void finish(const QString &status, const QString &issue = {}) {
+  void finish(QString status, const QString &issue = {}) {
     if (Finished)
       return;
     Finished = true;
+    // "failed" is retryable. A failed verification must not reopen an
+    // acknowledged write, nor turn a rejected undo into a fresh apply.
+    if (status == "failed" && Undo)
+      status = Committed ? "uncertain" : "applied";
+    else if (!Undo && Committed &&
+             (status == "failed" || status == "uncertain"))
+      status = "applied_unverified";
     Proposal["status"] = status;
     Proposal["error"] = issue;
     Proposal["updatedAt"] =
         QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
-    Session.stop([this, issue] {
-      QString storageError;
-      QJsonObject result;
-      if (!Proposal.contains("before")) {
+    // Seal the receipt before asynchronous worker teardown. The UI still
+    // waits for the writer to release its lock before reporting completion.
+    QString storageError;
+    QJsonObject result;
+    if (!Proposal.contains("before")) {
+      result["error"] = issue;
+    } else if (!ProjectStore::writeJson(
+                   path(ProjectValue, Proposal["id"].toString()), Proposal,
+                   storageError)) {
+      result = {{"error", "Cannot persist the change receipt: " + storageError},
+                {"status", Committed ? QJsonValue(Undo ? "uncertain"
+                                                       : "applied_unverified")
+                                     : Proposal["status"]},
+                {"proposal", Proposal}};
+    } else {
+      result = {{"proposal", Proposal}, {"status", Proposal["status"]}};
+      if (!issue.isEmpty())
         result["error"] = issue;
-      } else if (!ProjectStore::writeJson(
-                     path(ProjectValue, Proposal["id"].toString()), Proposal,
-                     storageError)) {
-        result = {
-            {"error", "Cannot persist the change receipt: " + storageError},
-            {"status",
-             Committed ? QJsonValue("applied_unverified") : Proposal["status"]},
-            {"proposal", Proposal}};
-      } else {
-        result = {{"proposal", Proposal}, {"status", Proposal["status"]}};
-        if (!issue.isEmpty())
-          result["error"] = issue;
-      }
+    }
+    Session.stop([this, result] {
       auto done = std::exchange(Done, nullptr);
       done(result);
       deleteLater();

@@ -1692,6 +1692,7 @@ sharing: anything already written in a message stays in the export.
   tools.json                  # optional user tool sources, arguments and grants
   credentials/<uuid>.key      # Windows DPAPI data; legacy Unix files migrate
   catalog.json                # rebuildable object fingerprint index
+  object-approvals/<uuid>.json # outstanding workspace registration decisions
   harness.log
 
 <project>/.nd-harness/           # project-local authoritative state
@@ -1895,6 +1896,15 @@ the task with the existing objects. **Allow automatically** is an explicit appli
 setting that approves Harness-requested additions automatically. Files stay in their
 original locations and are opened for read-only analysis. Registration records
 the file hash and the execution record shows the tool outcome.
+
+After a crash, continue the saved conversation with **Full access** in the same
+workspace, model profile and analysis scope. An unanswered prompt returns with
+its original ID, even if automatic approval is now on. Harness does not repeat
+an **Allow once** or decline already saved by this workspace. No model request is sent
+while the decision or its result is being recovered. The project checkpoint
+identifies the call; only the workspace record, bound to the checkpoint,
+project, conversation, source and resolved file, can authorize registration.
+Copying a conversation or editing its tool arguments cannot grant permission.
 
 The project workspace provides this action to the main and side chats. It applies
 to the standalone Harness's projects, including analyses started from its CLI.
@@ -2141,6 +2151,9 @@ recent complete exchanges remain in the next input. This can retain several
 recent turns or in-progress tool batches, rather than only the final exchange.
 The retention budget reserves space for the summary output. A separate portion
 keeps recent earlier user requests verbatim, marked as historical requests.
+If registering an object expands the tool catalogue on restart, the normal
+automatic checkpoint still budgets for those requests when the summary and
+input limit leave room.
 In DeepSeek chats (including catalogued Morph aliases on Chat Completions,
 Responses and Messages), a public request too large to keep whole can
 contribute bounded, clearly marked excerpts instead: the beginning, the end,
@@ -2361,12 +2374,24 @@ Two other writes use the same batch checkpoint:
   to read a record before citing it.
 
 When a saved update is verified, the new run records `update_recovered`
-and restores `saved: true` to the matching call. Earlier results stay
-paired. Remaining report, plan, note and project-file or plan read calls
+and restores `saved: true` to the matching call.
+
+For `add_analysis_object`, a saved approval can finish a registration that
+has not started. Before issuing the write, Harness records the allocated
+object ID and SHA-256. After that boundary it will only verify, never reissue,
+the write. The registered ID, path, hash and file contents must agree.
+Missing approval records, changed inputs and uncertain writes stop the turn
+for inspection. A verified result or refusal is paired with its original call
+and logged as `object_import_recovered` in the new run. Successful registration
+receipts share the bounded checkpoint evidence space with report paths and
+file observations. They are historical data, not grants for future requests.
+
+Earlier results stay paired. Remaining report, plan, note, registration and
+project-file or plan read calls
 are marked `not_started` **at the checkpoint**. On continuation the model
 can request the unfinished work in order. Harness never executes a tool
-from saved arguments on its own. Other interrupted calls, including
-approval requests, have no inferred outcome. A confirmed write allows
+from saved arguments on its own. Other interrupted calls have no inferred
+outcome. A confirmed write allows
 `submit_result` on the first resumed tool-enabled request. Active plan
 and note state does not carry over to a new task after completion or
 to a forked side conversation.
@@ -2940,8 +2965,10 @@ undo keeps the item's applied status and records the reason. Use ND's own
 history UI for more complex histories.
 
 Write intent is persisted before submitting a mutation. Lost acknowledgements
-remain `uncertain`; a confirmed save without a history receipt remains
-`applied_unverified`. Neither is automatically retried or reported as unchanged.
+remain `uncertain`. A confirmed apply is recorded as `applied_unverified`
+**before** requesting the history receipt. A crash or invalid history reply
+at that point cannot turn the saved change back into a retryable failure.
+Neither state is automatically retried or reported as unchanged.
 Applying and undoing comments both include a durable save. Worker exit releases
 the writer before the UI reports completion. The original input binary is not
 patched; these commands modify ND project metadata and type declarations.
@@ -3252,6 +3279,19 @@ rejection, key loss, rotation and cross-device restore with different
 commands and profiles. The keyring double also injects a rotation failure
 to test resumption. No personal credentials are required.
 
+For object approval recovery, five offline replays kill the CLI while it is
+waiting for approval. Both DeepSeek prefix modes must restore the same
+request ID before another model call and register the file only after approval.
+Read-only and chat-only modes must leave the approval untouched until full
+access is restored. The last replay grants access to a local MCP provider
+during the interruption.
+The provider must stay stopped while approval is pending and handle a tool
+call once the decision and registration have been saved.
+
+```sh
+python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group approval_recovery
+```
+
 **Tool Center GUI test.** With a shared Qt kit and `BUILD_TESTING=ON`, run
 the following from the repository root (replace `build-gui` with an existing
 Release build of `tools/neverd-harness-gui`):
@@ -3329,7 +3369,7 @@ drivers. The GUI always uses the production CLI.
 
 `NeverDHarness.ChatReplay` and `NeverDHarness.ChatContinuity` start the built
 CLI and a loopback fixture with Python 3.10+ (standard library only).
-They cover 413 prior fault and control scenarios and 120 checks for retained
+They cover 418 fault and control scenarios and 120 checks for retained
 corrections, downshifts, continuation joins, 128-token cutoffs and session totals.
 Continuity also checks 30 recovered inputs, 8 budget boundaries, 36 profile
 changes and legacy repairs, and 10 interrupted transcript commits.

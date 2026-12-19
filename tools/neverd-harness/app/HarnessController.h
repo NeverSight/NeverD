@@ -298,21 +298,31 @@ private:
   void releaseSessions(const QString &projectId);
   QStringList projectSideChatIds(const QString &projectId) const;
   using ObjectImportCall = std::shared_ptr<plugin::ActionCall>;
-  using ObjectImported = std::function<void(const AnalysisObject &)>;
   struct ObjectImport {
     QString Id, ProjectId, SessionId, SideChatId, SourceName, Path, Reason;
     ObjectImportCall Call;
-    ObjectImported Imported;
+    ObjectImportHost Host;
+    QString RecordPath;
+    QJsonObject Record;
+    bool active() const;
+    bool save(const QString &phase, QString &error);
+    void retireOnCheckpoint() const;
+    void fail(const QString &error, const char *code = "object_import") const;
+    void decline() const;
   };
   RequestObjectImport objectImportFor(const SessionKey &session,
                                       const QString &sideChatId = {});
   void requestObjectImport(const SessionKey &session, const QString &sideChatId,
-                           const QString &sourceId, const QString &path,
-                           const QString &reason, ObjectImportCall call,
-                           ObjectImported imported);
+                           ObjectImportHost host, const QString &sourceId,
+                           const QString &path, const QString &reason,
+                           ObjectImportCall call);
+  void resumeObjectImport(const SessionKey &session, const QString &sideChatId,
+                          ObjectImportHost host, const QString &id,
+                          const QString &digest);
+  void queueObjectApproval(ObjectImport request);
   void fingerprintObject(const QString &path,
                          std::function<void(FingerprintResult)> ready);
-  void importRequestedObject(ObjectImport request, bool automatic);
+  void importRequestedObject(ObjectImport request);
   static void finishObjectImport(const ObjectImport &request,
                                  const AnalysisObject &object,
                                  const char *decision);

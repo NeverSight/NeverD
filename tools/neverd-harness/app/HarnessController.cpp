@@ -1205,24 +1205,108 @@ void HarnessController::objectAdded(const Project &project) {
   emit workspaceChanged();
 }
 
+namespace {
+// Only the application data directory owns grants. A project can carry a copy
+// of an interrupted conversation but cannot supply an approval decision.
+QString approvalPath(const QString &dataDirectory, const QString &id) {
+  return QDir(dataDirectory).filePath("object-approvals/" + id + ".json");
+}
+
+QJsonObject fileIdentity(const QString &path) {
+  const QFileInfo file(path);
+  if (!file.isFile() || file.canonicalFilePath() != path)
+    return {};
+  // Do not read file contents while waiting for permission.
+  return {{"path", path},
+          {"size", file.size()},
+          {"modified", file.lastModified().toMSecsSinceEpoch()},
+          {"changed", file.metadataChangeTime().toMSecsSinceEpoch()}};
+}
+
+QJsonObject sourceIdentity(const AnalysisObject *source) {
+  if (!source)
+    return {};
+  return {{"id", source->Id},
+          {"path", source->Path},
+          {"name", source->Name},
+          {"sha256", source->Sha256}};
+}
+} // namespace
+
+bool HarnessController::ObjectImport::active() const {
+  return Host.Loop && (Call ? !plugin::terminal(Call->snapshot().Phase)
+                            : Host.Loop->resumingImport());
+}
+
+bool HarnessController::ObjectImport::save(const QString &phase,
+                                           QString &error) {
+  Record["phase"] = phase;
+  return RecordPath.isEmpty() ||
+         ProjectStore::writeJson(RecordPath, Record, error);
+}
+
+void HarnessController::ObjectImport::retireOnCheckpoint() const {
+  if (RecordPath.isEmpty())
+    return;
+  Host.Loop->CloseImport = [path = RecordPath](bool cancelled) {
+    if (!cancelled) {
+      QFile::remove(path);
+      return;
+    }
+    // A resumed prompt has no live plugin call to cancel. Revoke the grant
+    // before acknowledging cancellation, but keep an issued write verifiable.
+    QJsonObject record;
+    QString error;
+    if (ProjectStore::readJson(path, record, error) &&
+        (record["phase"] == "waiting" || record["phase"] == "approved")) {
+      record["phase"] = "cancelled";
+      if (!ProjectStore::writeJson(path, record, error))
+        QFile::remove(path);
+    }
+  };
+}
+
+void HarnessController::ObjectImport::fail(const QString &error,
+                                           const char *code) const {
+  if (Call)
+    Call->fail({code, error.toStdString()});
+  else
+    Host.Loop->finishImportRecovery({}, error);
+}
+
+void HarnessController::ObjectImport::decline() const {
+  const auto message =
+      QStringLiteral("The user declined to add this analysis "
+                     "object. Continue with existing objects.");
+  if (Call)
+    fail(message, "denied");
+  else
+    Host.Loop->finishImportRecovery(
+        {{"error_code", "denied"}, {"error", message}, {"cancelled", false}});
+}
+
 RequestObjectImport
 HarnessController::objectImportFor(const SessionKey &session,
                                    const QString &sideChatId) {
   if (!WorkbenchAttachment.isEmpty())
     return {};
-  return
-      [this, session, sideChatId](const QString &sourceId, const QString &path,
-                                  const QString &reason, ObjectImportCall call,
-                                  ObjectImported imported) {
-        requestObjectImport(session, sideChatId, sourceId, path, reason,
-                            std::move(call), std::move(imported));
-      };
+  return {
+      [this, session, sideChatId](
+          ObjectImportHost host, const QString &sourceId, const QString &path,
+          const QString &reason, ObjectImportCall call) {
+        requestObjectImport(session, sideChatId, std::move(host), sourceId,
+                            path, reason, std::move(call));
+      },
+      [this, session, sideChatId](ObjectImportHost host, const QString &id,
+                                  const QString &digest) {
+        resumeObjectImport(session, sideChatId, std::move(host), id, digest);
+      }};
 }
 
 void HarnessController::requestObjectImport(
-    const SessionKey &session, const QString &sideChatId,
+    const SessionKey &session, const QString &sideChatId, ObjectImportHost host,
     const QString &sourceId, const QString &path, const QString &reason,
-    ObjectImportCall call, ObjectImported imported) {
+    ObjectImportCall call) {
   const auto &projectId = session.ProjectId;
   const auto *project = findProject(projectId);
   const auto *source = project ? findObject(*project, sourceId) : nullptr;
@@ -1290,30 +1374,143 @@ void HarnessController::requestObjectImport(
                        canonical,
                        reason.trimmed(),
                        call,
-                       std::move(imported)};
+                       std::move(host),
+                       {},
+                       {}};
   for (const auto &entry : project->Objects)
     if (QFileInfo(entry.Path) == QFileInfo(canonical)) {
       finishObjectImport(request, entry, "already_registered");
       return;
     }
-  if (AutoAddAnalysisObjects) {
-    importRequestedObject(std::move(request), true);
-    return;
-  }
-  if (!InteractiveObjectApprovals) {
+  if (!AutoAddAnalysisObjects && !InteractiveObjectApprovals) {
     fail(QStringLiteral("This session cannot show approval requests. Submit "
                         "the request in the desktop Harness, or register the "
                         "object manually first."));
     return;
   }
+  const auto fileInfo = fileIdentity(canonical);
+  if (fileInfo.isEmpty()) {
+    fail(tr("The requested file changed."));
+    return;
+  }
+  request.Record = {
+      {"version", 1},
+      {"id", request.Id},
+      {"project", projectId},
+      {"directory", QFileInfo(project->Directory).canonicalFilePath()},
+      {"session", session.Id},
+      {"sideChat", sideChatId},
+      {"scope", request.Host.Scope},
+      {"source", sourceIdentity(source)},
+      {"file", fileInfo},
+      {"reason", request.Reason},
+      {"automatic", AutoAddAnalysisObjects}};
+  QString error;
+  const auto save = [&](const QString &digest, QString &issue) {
+    request.RecordPath = approvalPath(DataDirectory, request.Id);
+    request.Record["checkpoint"] = digest;
+    return request.save(AutoAddAnalysisObjects ? "approved" : "waiting", issue);
+  };
+  if (!request.Host.Loop->prepareImport(request.Id, save, error)) {
+    if (!request.RecordPath.isEmpty())
+      QFile::remove(request.RecordPath);
+    fail(error);
+    return;
+  }
+  request.retireOnCheckpoint();
+  if (AutoAddAnalysisObjects)
+    importRequestedObject(std::move(request));
+  else
+    queueObjectApproval(std::move(request));
+}
+
+void HarnessController::resumeObjectImport(const SessionKey &session,
+                                           const QString &sideChatId,
+                                           ObjectImportHost host,
+                                           const QString &id,
+                                           const QString &digest) {
+  const auto path = approvalPath(DataDirectory, id);
+  QJsonObject record;
+  QString error;
+  const auto *project = findProject(session.ProjectId);
+  if (!project || !ProjectStore::readJson(path, record, error) ||
+      record["version"].toInt() != 1 || record["id"] != id ||
+      record["checkpoint"] != digest ||
+      record["project"] != session.ProjectId ||
+      record["directory"] !=
+          QFileInfo(project->Directory).canonicalFilePath() ||
+      record["session"] != session.Id || record["sideChat"] != sideChatId ||
+      record["scope"] != host.Scope || !record["automatic"].isBool()) {
+    host.Loop->finishImportRecovery(
+        {}, tr("Missing or mismatched workspace object approval. "
+               "Check the original conversation, project and scope."));
+    return;
+  }
+  const auto phase = record["phase"].toString();
+  const auto sourceInfo = record["source"].toObject();
+  const auto *source = findObject(*project, sourceInfo["id"].toString());
+  const auto file = record["file"].toObject();
+  ObjectImport request{id,
+                       session.ProjectId,
+                       session.Id,
+                       sideChatId,
+                       sourceInfo["name"].toString(),
+                       file["path"].toString(),
+                       record["reason"].toString(),
+                       {},
+                       std::move(host),
+                       path,
+                       record};
+  request.retireOnCheckpoint();
+  if (phase == "denied") {
+    request.decline();
+    return;
+  }
+  if (phase == "cancelled") {
+    request.Host.Loop->finishImportRecovery(
+        {{"error_code", "cancelled"},
+         {"error", "Analysis object request cancelled."},
+         {"cancelled", true}});
+    return;
+  }
+  if (sourceInfo != sourceIdentity(source) || file.isEmpty() ||
+      file != fileIdentity(request.Path) || request.Reason.isEmpty()) {
+    request.fail(
+        tr("The object or its source changed since the approval request."));
+    return;
+  }
+  if (phase == "waiting") {
+    // Never upgrade a pending prompt when the global default has changed.
+    if (!InteractiveObjectApprovals || record["automatic"].toBool()) {
+      request.fail(
+          tr("Continue in a workspace that can show the pending approval."));
+      return;
+    }
+    queueObjectApproval(std::move(request));
+  } else if (phase == "approved" || phase == "executing") {
+    importRequestedObject(std::move(request));
+  } else {
+    request.fail(tr("Unknown object approval state."));
+  }
+}
+
+void HarnessController::queueObjectApproval(ObjectImport request) {
   const auto id = request.Id;
-  ObjectApprovals.append(std::move(request));
-  call->onCancel([guard = QPointer<HarnessController>(this), id, call] {
+  const auto remove = [guard = QPointer<HarnessController>(this), id] {
     if (guard && guard->ObjectApprovals.removeIf(
                      [&](const auto &request) { return request.Id == id; }))
       emit guard->analysisObjectApprovalsChanged();
-    call->fail({"cancelled", "Analysis object request cancelled."}, true);
-  });
+  };
+  const auto call = request.Call;
+  auto *loop = request.Host.Loop.data();
+  ObjectApprovals.append(std::move(request));
+  if (call)
+    call->onCancel([remove, call] {
+      remove();
+      call->fail({"cancelled", "Analysis object request cancelled."}, true);
+    });
+  else
+    connect(loop, &HarnessLoop::finished, this, remove);
   emit analysisObjectApprovalsChanged();
 }
 
@@ -1341,45 +1538,77 @@ bool HarnessController::resolveAnalysisObjectApproval(const QString &id,
   for (qsizetype i = 0; i < ObjectApprovals.size(); ++i) {
     if (ObjectApprovals[i].Id != id)
       continue;
-    auto request = ObjectApprovals.takeAt(i);
+    auto request = ObjectApprovals[i];
+    if (!request.active())
+      return false;
+    QString issue;
+    if (!request.save(allow ? "approved" : "denied", issue)) {
+      emit operationError(issue);
+      return false;
+    }
+    ObjectApprovals.removeAt(i);
     emit analysisObjectApprovalsChanged();
+    if (!request.active())
+      return true;
     if (allow)
-      importRequestedObject(std::move(request), false);
+      importRequestedObject(std::move(request));
     else
-      request.Call->fail({"denied", "The user declined to add this analysis "
-                                    "object. Continue with existing objects."});
+      request.decline();
     return true;
   }
   return false;
 }
 
-void HarnessController::importRequestedObject(ObjectImport request,
-                                              bool automatic) {
+void HarnessController::importRequestedObject(ObjectImport request) {
   const auto path = request.Path;
-  request.Call->onCancel([call = request.Call] {
-    call->fail({"cancelled", "Analysis object request cancelled."}, true);
-  });
-  if (plugin::terminal(request.Call->snapshot().Phase))
+  if (request.Call)
+    request.Call->onCancel([call = request.Call] {
+      call->fail({"cancelled", "Analysis object request cancelled."}, true);
+    });
+  if (!request.active())
+    return;
+  const auto valid = [this](const ObjectImport &request) {
+    if (request.Record["automatic"].toBool() && !AutoAddAnalysisObjects) {
+      request.fail(
+          tr("Automatic object addition was disabled. Request approval "
+             "before trying again."),
+          "approval_required");
+      return false;
+    }
+    if (fileIdentity(request.Path) != request.Record["file"].toObject()) {
+      request.fail(
+          tr("The approved file changed. Request the current path again."));
+      return false;
+    }
+    return true;
+  };
+  if (!valid(request))
     return;
   fingerprintObject(path, [this, request = std::move(request),
-                           automatic](const FingerprintResult &result) {
-    if (plugin::terminal(request.Call->snapshot().Phase))
+                           valid](const FingerprintResult &result) mutable {
+    if (!request.active() || !valid(request))
       return;
-    if (automatic && !AutoAddAnalysisObjects) {
-      request.Call->fail({"approval_required", "Automatic object addition "
-                                               "was disabled. Request approval "
-                                               "before trying again."});
-      return;
-    }
-    if (QFileInfo(request.Path).canonicalFilePath() != request.Path) {
-      request.Call->fail({"object_import", "The approved file path changed. "
-                                           "Request the current path again."});
-      return;
-    }
     auto *target = findProject(request.ProjectId);
-    if (!target) {
-      request.Call->fail(
-          {"object_import", "Target project is no longer open."});
+    if (!target || !result.Error.isEmpty()) {
+      request.fail(target ? result.Error
+                          : tr("Target project is no longer open."));
+      return;
+    }
+    const auto decision =
+        request.Record["automatic"].toBool() ? "automatic" : "approved";
+    if (request.Record["phase"] == "executing") {
+      // An issued write is never replayed. Only the exact object allocated
+      // for this call, still backed by the same bytes, proves success.
+      const auto *object =
+          findObject(*target, request.Record["objectId"].toString());
+      if (!object || object->Path != request.Path ||
+          object->Sha256 != request.Record["sha256"] ||
+          object->Sha256 != result.Sha256) {
+        request.fail(tr("Cannot confirm the interrupted registration. Inspect "
+                        "the project before continuing."));
+        return;
+      }
+      finishObjectImport(request, *object, decision);
       return;
     }
     for (const auto &entry : target->Objects)
@@ -1387,26 +1616,35 @@ void HarnessController::importRequestedObject(ObjectImport request,
         finishObjectImport(request, entry, "already_registered");
         return;
       }
+    const auto beforeWrite = [&](const AnalysisObject &object, QString &error) {
+      request.Record["objectId"] = object.Id;
+      request.Record["sha256"] = object.Sha256;
+      return request.save("executing", error);
+    };
     QString error;
-    if (!ProjectStore::addObject(*target, result, error)) {
-      request.Call->fail({"object_import", error.toStdString()});
+    if (!ProjectStore::addObject(*target, result, error, beforeWrite)) {
+      request.fail(error);
       return;
     }
     const auto added = target->Objects.back();
     objectAdded(*target);
     emit notice(tr("Harness added the analysis object %1.").arg(added.Name));
-    finishObjectImport(request, added, automatic ? "automatic" : "approved");
+    finishObjectImport(request, added, decision);
   });
 }
 
 void HarnessController::finishObjectImport(const ObjectImport &request,
                                            const AnalysisObject &object,
                                            const char *decision) {
-  request.Imported(object);
-  NphTools::succeed(request.Call, {{"objectId", object.Id},
-                                   {"name", object.Name},
-                                   {"sha256", object.Sha256},
-                                   {"decision", decision}});
+  request.Host.Imported(object);
+  const QJsonObject result{{"objectId", object.Id},
+                           {"name", object.Name},
+                           {"sha256", object.Sha256},
+                           {"decision", decision}};
+  if (request.Call)
+    NphTools::succeed(request.Call, result);
+  else
+    request.Host.Loop->finishImportRecovery(result);
 }
 
 void HarnessController::relocateObject(const QString &projectId,
