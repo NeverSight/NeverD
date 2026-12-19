@@ -646,6 +646,24 @@ set_tests_properties(NeverDPythonSDKUnitTests PROPERTIES
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 
+if(TARGET neverd_shared AND TARGET neverd)
+  add_test(
+    NAME NeverDBytePatchPythonIntegration
+    COMMAND "${CMAKE_COMMAND}" -E env
+            "PYTHONPATH=${CMAKE_SOURCE_DIR}/pluginsdk/python"
+            "NEVERD_TEST_LIBNEVERD=$<TARGET_FILE:neverd_shared>"
+            "NEVERD_TEST_CLI=$<TARGET_FILE:neverd>"
+            "${Python3_EXECUTABLE}" -m unittest discover
+            -s "${CMAKE_SOURCE_DIR}/pluginsdk/python/tests"
+            -p "test_byte_patch_integration.py" -v
+  )
+  set_tests_properties(NeverDBytePatchPythonIntegration PROPERTIES
+    LABELS NeverDBytePatchPythonIntegration
+    TIMEOUT 120
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+  )
+endif()
+
 add_test(
   NAME NeverDSimplifySurfaceAgreement
   COMMAND "${CMAKE_COMMAND}" -E env

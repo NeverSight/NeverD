@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 #include "gtest/gtest.h"
+#include "runtime/HostEnvironment.h"
 
 #include "neverd/emulation/AddressSpace.h"
 #include "neverd/emulation/CPU.h"
@@ -290,13 +291,17 @@ TEST(ExecutionConfiguration, AutoRunsOnUnicornWithoutTheHostHypervisor) {
   auto Restore = llvm::scope_exit(
       [] { setNativeBackendUnavailabilityForTesting(std::nullopt); });
   ExecutionConfiguration Config;
-  Config.Contract = ExecutionContract::CheckedUserX64;
-  Config.Architecture = GuestArchitecture::X64;
+  // A cross-ISA request selects Unicorn before the native probe runs.
+  const bool Arm = runtime::matchesHost(GuestArchitecture::AArch64);
+  Config.Architecture =
+      Arm ? GuestArchitecture::AArch64 : GuestArchitecture::X64;
+  Config.Contract = Arm ? ExecutionContract::CheckedUserAArch64
+                        : ExecutionContract::CheckedUserX64;
   const auto Native = llvm::cantFail(resolveExecutionConfiguration(Config));
   if (Native.Configuration.Backend == ExecutionBackendKind::Unicorn)
     GTEST_SKIP() << "no native backend for this host";
   const auto Portable = llvm::cantFail(queryExecutionBackendBuild(
-      ExecutionBackendKind::Unicorn, GuestArchitecture::X64));
+      ExecutionBackendKind::Unicorn, Config.Architecture));
   if (Portable.Availability != BackendAvailability::Available)
     GTEST_SKIP() << "Unicorn is not in this build";
   setNativeBackendUnavailabilityForTesting(BackendAvailability::DeviceAccess);
@@ -311,7 +316,9 @@ TEST(ExecutionConfiguration, AutoRunsOnUnicornWithoutTheHostHypervisor) {
       << CPU->Reason;
   const auto Fallback = llvm::cantFail(portableFallback(Config, Native));
   EXPECT_EQ(Fallback.Configuration.Backend, ExecutionBackendKind::Unicorn);
+  EXPECT_EQ(Fallback.Configuration.Architecture, Config.Architecture);
   EXPECT_EQ(Fallback.Configuration.Privilege, Native.Configuration.Privilege);
+  EXPECT_EQ(Fallback.Configuration.PageSize, Native.Configuration.PageSize);
   EXPECT_EQ(Fallback.Configuration.VirtualAddressBits,
             Native.Configuration.VirtualAddressBits);
 

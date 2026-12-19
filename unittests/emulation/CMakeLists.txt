@@ -531,6 +531,8 @@ add_neverd_unittest(NeverDExecutionConfigurationTests
   ExecutionConfigurationTests.cpp
   ExecutionReportTests.cpp
   LINK_COMPONENTS EmulationCPU)
+target_include_directories(NeverDExecutionConfigurationTests PRIVATE
+  ${CMAKE_SOURCE_DIR}/lib/emulation)
 
 if(TARGET neverd_shared AND TARGET neverd)
   add_neverd_unittest(NeverDExecutionCapabilitiesPublicTests
