@@ -101,6 +101,7 @@ ColumnLayout {
                 if (trace.usage.compacting) return qsTr("Compacting context…")
                 const name = r?.tool || ""
                 const tool = name === "read_project_file" ? qsTr("Read project file")
+                    : name === "ask_advisor" ? qsTranslate("AdvisorDialog", "Advisor")
                     : name === "list_objects" ? qsTranslate("ProjectSidebar", "Analysis objects")
                     : name === "list_project_files" ? qsTranslate("Conversation", "Project files")
                     : name === "submit_result" ? "" : name
@@ -143,13 +144,14 @@ ColumnLayout {
                 id: row
                 required property var modelData
                 property bool detail: false
+                readonly property bool advisor: modelData.name === "ask_advisor"
                 Layout.fillWidth: true; spacing: 4
                 RowLayout {
                     Layout.fillWidth: true
                     Label {
                         textFormat: Text.PlainText
                         Layout.fillWidth: true; wrapMode: Text.Wrap
-                        text: (row.modelData.label || "") + " · " + (row.modelData.name || "") + (row.modelData.address ? " · " + row.modelData.address : "")
+                        text: (row.modelData.label || "") + " · " + (row.advisor ? qsTranslate("AdvisorDialog", "Advisor") : row.modelData.name || "") + (row.modelData.address ? " · " + row.modelData.address : "")
                         color: Theme.text; font.pointSize: Theme.smallPointSize
                     }
                     Label {
@@ -168,9 +170,18 @@ ColumnLayout {
                         TextArea {
                             id: callText
                             ContextMenu.menu: EditMenu { editor: callText }
-                            text: JSON.stringify({arguments: row.modelData.arguments || {}, result: row.modelData.result || {}}, null, 2)
+                            textFormat: TextEdit.PlainText
+                            text: {
+                                const request = row.modelData.arguments || {}
+                                const result = row.modelData.result || {}
+                                if (row.advisor && request.question && result.advice)
+                                    return request.question + "\n\n" + result.model + "\n" + result.advice
+                                return JSON.stringify({arguments: request, result: result}, null, 2)
+                            }
                             readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap
-                            color: Theme.secondary; font.family: "JetBrains Mono NL"; font.pointSize: Theme.codePointSize
+                            color: row.advisor ? Theme.text : Theme.secondary
+                            font.family: row.advisor ? appearance.interfaceFont.family : "JetBrains Mono NL"
+                            font.pointSize: Theme.codePointSize
                             background: Rectangle { color: Theme.code; radius: Theme.controlRadius; border.width: 1; border.color: Theme.border }
                         }
                     }

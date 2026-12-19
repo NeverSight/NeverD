@@ -39,7 +39,10 @@ Popup {
     readonly property string commandText: editor.commands.length && editor.text.startsWith("/") ? editor.text : ""
     onCommandTextChanged: dismissed = false
     readonly property var parts: commandText ? /^\/([^\s/.\\:]*)(?:[ \t]+(.*))?$/.exec(commandText) : null
-    readonly property string query: parts ? parts[1].toLowerCase() : ""
+    readonly property string query: {
+        const key = parts ? parts[1].toLowerCase() : ""
+        return key === "undo" && editor.commands.some(c => c.key === "rewind") ? "rewind" : key
+    }
     readonly property string argument: parts && parts[2] ? parts[2] : ""
     // Leave paths, pasted multi-line text, and ordinary prose to the editor.
     // A complete local command stays local even after Escape or focus loss.

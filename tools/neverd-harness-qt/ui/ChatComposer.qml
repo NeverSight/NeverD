@@ -19,7 +19,25 @@ TextArea {
         label: qsTr("Copy reply or block · [N]"),
         run: value => composer.copyReply(value)
     })
-    readonly property bool editingCommandArgument: commandMenu.query === exportCommand.key || commandMenu.query === copyCommand.key
+    readonly property var rewindCommand: ({
+        key: "rewind", aliases: ["undo"], icon: "clock", acceptsText: true,
+        label: qsTr("Rewind to a question"), run: query => composer.rewind(query)
+    })
+    readonly property var advisorCommand: ({
+        key: "advisor", icon: "comment", acceptsText: true,
+        label: qsTr("Ask for a second opinion"), run: question => advisor.openWith(question)
+    })
+    readonly property var renameCommand: ({
+        key: "rename", icon: "edit", acceptsText: true,
+        label: qsTranslate("Main", "Rename conversation"),
+        run: name => composer.renameRequested(name)
+    })
+    // onTextChanged also handles pasted commands. Read the new text here:
+    // the command menu's bindings may still describe the previous draft.
+    function editingCommandArgument() {
+        const match = /^\/([^\s]+)[ \t]+[^\n]*$/.exec(text)
+        return match && commands.some(command => command.acceptsText && command.key === match[1].toLowerCase())
+    }
     function copyReply(value, wholeOnly = false) {
         const index = value.trim() || "1"
         const parts = transcript && /^[1-9][0-9]*$/.test(index) ? transcript.replyForCopy(Number(index), wholeOnly) : []
@@ -79,6 +97,22 @@ TextArea {
     textFormat: TextEdit.PlainText
     CommandMenu { id: commandMenu; editor: composer }
     PromptHistory { id: history; editor: composer }
+    Loader {
+        id: advisor
+        active: false
+        function openWith(question) {
+            active = true
+            item.openWith(question)
+        }
+        function close() { if (item) item.close() }
+        sourceComponent: AdvisorDialog {
+            editor: composer
+            onClosed: Qt.callLater(() => { if (!visible) advisor.active = false })
+        }
+    }
+    Timer { id: escapePair; interval: 800 }
+    onActiveFocusChanged: if (!activeFocus) escapePair.stop()
+    onLengthChanged: escapePair.stop()
     ReplyPicker { id: replyPicker; editor: composer }
     ContextMenu.menu: EditMenu {
         editor: composer
@@ -96,12 +130,13 @@ TextArea {
     }
     signal submitRequested()
     signal exportRequested(string fileName)
+    signal renameRequested(string suggestion)
     signal compactRequested()
     signal branchBeforeRequested()
     signal compactionAction(string run, string action)
-    onConversationKeyChanged: { history.close(); replyPicker.close(); compactDialog.close() }
+    onConversationKeyChanged: { history.close(); replyPicker.close(); compactDialog.close(); advisor.close(); escapePair.stop() }
     onVisibleChanged: {
-        if (!visible) { history.close(); replyPicker.close(); compactDialog.close() }
+        if (!visible) { history.close(); replyPicker.close(); compactDialog.close(); advisor.close(); escapePair.stop() }
         else if (intent === "confirm") showCompaction()
     }
 
@@ -191,6 +226,14 @@ TextArea {
         }
     }
 
+    function rewind(query = "") {
+        if (!transcript || inputMethodComposing) return
+        if (!transcript.canEdit || transcript.editingId) {
+            ToolTip.show(qsTranslate("neverd::harness::HarnessController", "Rewind requires an idle, standalone conversation."), 2800)
+            return
+        }
+        history.showPrompts(transcript.promptHistory(true, true), query, true, true)
+    }
     function browseQuestions() {
         if (!transcript || !enabled || inputMethodComposing || transcript.editingId) return
         history.showPrompts(transcript.promptHistory(true), "", true)
@@ -249,6 +292,7 @@ TextArea {
     }
 
     Keys.onPressed: event => {
+        if (event.key !== Qt.Key_Escape || inputMethodComposing) escapePair.stop()
         if (inputMethodComposing) return
         if (transcript && event.key === Qt.Key_C && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
             event.accepted = true
@@ -266,6 +310,16 @@ TextArea {
             return
         }
         if ((event.modifiers & ~Qt.KeypadModifier) !== Qt.NoModifier) return
+        if (event.key === Qt.Key_Escape && !length && transcript && transcript.count && !chatRunning) {
+            event.accepted = true
+            if (!event.isAutoRepeat) {
+                if (escapePair.running) {
+                    escapePair.stop()
+                    rewind()
+                } else escapePair.start()
+            }
+            return
+        }
         if (event.key === Qt.Key_Up && length === 0 && transcript && transcript.count) {
             searchPrompts()
             event.accepted = true

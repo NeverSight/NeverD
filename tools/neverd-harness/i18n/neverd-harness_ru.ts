@@ -175,6 +175,14 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Ask for a second opinion</source>
+        <translation>Получить второе мнение</translation>
+    </message>
+    <message>
+        <source>Rewind to a question</source>
+        <translation>Вернуться к вопросу</translation>
+    </message>
+    <message>
         <source>Copy reply or block · [N]</source>
         <translation>Копировать ответ или блок · [N]</translation>
     </message>
@@ -244,6 +252,18 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Earlier messages: %1 · Later messages: %2</source>
+        <translation>Сообщений до: %1 · После: %2</translation>
+    </message>
+    <message>
+        <source>Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.</source>
+        <translation>Копируется лишь предыдущий открытый текст. Вопрос станет неотправленным черновиком в новом чате. Исходный чат и файлы проекта не изменятся.</translation>
+    </message>
+    <message>
+        <source>Rewind</source>
+        <translation>Вернуться</translation>
+    </message>
     <message>
         <source>Back to reading</source>
         <translation>Продолжить чтение</translation>
@@ -1347,6 +1367,10 @@ Analysis revision %3 · %4</source>
         <translation>Убрать и удалить</translation>
     </message>
     <message>
+        <source>Rename conversation</source>
+        <translation>Переименовать беседу</translation>
+    </message>
+    <message>
         <source>Export conversation…</source>
         <translation>Экспортировать диалог…</translation>
     </message>
@@ -2311,6 +2335,18 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Check the advisor request and try again.</source>
+        <translation>Проверьте запрос советнику и повторите попытку.</translation>
+    </message>
+    <message>
+        <source>Rewind requires an idle, standalone conversation.</source>
+        <translation>Для возврата нужен отдельный чат без активных задач.</translation>
+    </message>
+    <message>
+        <source>Rewind · %1</source>
+        <translation>Возврат · %1</translation>
+    </message>
+    <message>
         <source>Finish active requests and clear queued messages before changing tool access.</source>
         <translation>Прежде чем изменить доступ, завершите запросы и очистите очередь сообщений.</translation>
     </message>
@@ -2687,6 +2723,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>There are no messages to export.</source>
         <translation>Нет сообщений для экспорта.</translation>
+    </message>
+    <message>
+        <source>Enter a conversation title of up to %1 characters.</source>
+        <translation>Введите название беседы длиной до %1 символов.</translation>
     </message>
     <message>
         <source>This conversation is no longer available.</source>
@@ -4159,6 +4199,49 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>NeverD did not keep the function modes as entered.</source>
         <translation>NeverD не сохранил режимы функций в том виде, в каком они были введены.</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>Советник</translation>
+    </message>
+    <message>
+        <source>Advisor settings saved</source>
+        <translation>Настройки советника сохранены</translation>
+    </message>
+    <message>
+        <source>Allow automatic consultation</source>
+        <translation>Разрешить автоматические консультации</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>Спросить разово</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>Последний ответ</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>Разовый вопрос</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>Будет отправлен только этот текст. Чат не изменится.</translation>
+    </message>
+    <message>
+        <source>The advisor did not return a complete text reply.</source>
+        <translation>Советник не вернул полный текстовый ответ.</translation>
+    </message>
+    <message>
+        <source>The question exceeds the advisor&apos;s context window.</source>
+        <translation>Вопрос превышает размер контекста советника.</translation>
+    </message>
+    <message>
+        <source>When enabled, the main model can send one question per turn, including relevant context. No advisor tools. Extra tokens apply.</source>
+        <translation>Основная модель сможет задавать один вопрос за ход с нужным контекстом. У советника нет инструментов. Расходуются дополнительные токены.</translation>
     </message>
 </context>
 </TS>

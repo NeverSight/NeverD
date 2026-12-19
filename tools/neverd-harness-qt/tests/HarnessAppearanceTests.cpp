@@ -1191,6 +1191,10 @@ ChatComposer {
   void cycleProjectChatsWithTheSidebarHidden() {
     checkMainWindow(WindowCheck::CycleChats);
   }
+  void advisorAndRewindStayLocalUntilConfirmed() {
+    checkMainWindow(WindowCheck::AdvisorAndRewind);
+  }
+  void nameChatsAndResumeByTitle() { checkMainWindow(WindowCheck::Names); }
   void switchChatsAcrossProjects() {
     checkMainWindow(WindowCheck::SwitchChats);
   }
@@ -1221,6 +1225,8 @@ private:
     Caption,
     CycleChats,
     SwitchChats,
+    Names,
+    AdvisorAndRewind,
     Commands,
     Export,
     Find,
@@ -1545,6 +1551,25 @@ private:
       QVERIFY(save.top() >= form->height());
 
       const auto start = rect(advanced).top();
+      const auto wheel = [&](int angle, int pixels,
+                             Qt::ScrollPhase phase = Qt::NoScrollPhase) {
+        const auto point =
+            form->mapToScene(form->boundingRect().center()).toPoint();
+        QWheelEvent event(point, window->mapToGlobal(point), {0, pixels},
+                          {0, angle}, Qt::NoButton, Qt::NoModifier, phase,
+                          false);
+        QCoreApplication::sendEvent(window, &event);
+      };
+      wheel(-120, -3);
+      QTRY_VERIFY(start - rect(advanced).top() >= 96);
+      QTest::qWait(120);
+      const auto moved = rect(advanced).top();
+      wheel(120, 17, Qt::ScrollUpdate);
+      QCOMPARE(rect(advanced).top(), moved + 17);
+      wheel(0, -8, Qt::ScrollMomentum);
+      QCOMPARE(rect(advanced).top(), moved + 9);
+      wheel(120, 0);
+      QTRY_COMPARE(rect(advanced).top(), start);
       const auto grip =
           bar->mapToScene(
                  QPointF(bar->width() / 2,
@@ -1709,6 +1734,142 @@ private:
       QCOMPARE(mainBar->property("current").toInt(), 1);
       QVERIFY(sideEditor->hasActiveFocus());
       QCOMPARE(sideEditor->property("text").toString(), "Keep this draft");
+      return;
+    }
+    if (check == WindowCheck::AdvisorAndRewind) {
+      const auto find = [&](const char *name) {
+        return visibleItem(window->contentItem(), name);
+      };
+      auto *main = find("requestComposer");
+      auto *side = find("sideChatComposer");
+      QVERIFY(main && side);
+      QSignalSpy sends(main, SIGNAL(submitRequested()));
+      const auto command = [&](QQuickItem *editor, const QString &text) {
+        editor->forceActiveFocus();
+        editor->setProperty("text", text);
+        QTest::keyClick(window, Qt::Key_Return);
+      };
+      command(side, "/advisor Review this draft");
+      QTRY_VERIFY(find("advisorText"));
+      QCOMPARE(find("advisorText")->property("text").toString(),
+               "Review this draft");
+      QVERIFY(!find("askAdvisor")->isEnabled());
+      auto *thread = side->property("transcript").value<QQuickItem *>();
+      QVERIFY(thread);
+      thread->setProperty("messages",
+                          QVariantList{QVariantMap{{"id", "reply"},
+                                                   {"role", "assistant"},
+                                                   {"status", "succeeded"},
+                                                   {"text", "Last reply."}}});
+      auto *append = find("advisorReplyAction");
+      QVERIFY(append && QMetaObject::invokeMethod(append, "click"));
+      QCOMPARE(find("advisorText")->property("text").toString(),
+               "Review this draft\n\nLast reply.");
+      find("advisorModel")->setProperty("text", "Reviewer");
+      QVERIFY(find("askAdvisor")->isEnabled());
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("advisorText"));
+      QVERIFY(!workspace.modelSettings()["automaticAdvisor"].toBool());
+      command(main, "/advisor");
+      QTRY_VERIFY(find("advisorModel"));
+      QVERIFY(!find("askAdvisor")->isEnabled());
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("advisorModel"));
+      main->forceActiveFocus();
+      QTest::keyClick(window, Qt::Key_Escape);
+      QVERIFY(!find("promptQuery"));
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(find("promptQuery"));
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(find("confirmBranch"));
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("confirmBranch"));
+      QCOMPARE(workspace.messages().size(), 2);
+      const auto project = workspace.activeId();
+      const auto oldId = workspace.activeProject()["sessionId"].toString();
+      command(main, "/rewind only");
+      QTRY_VERIFY(find("promptQuery"));
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(find("confirmBranch"));
+      QVERIFY(QMetaObject::invokeMethod(find("confirmBranch"), "click"));
+      QTRY_VERIFY(workspace.activeProject()["sessionId"].toString() != oldId);
+      QTRY_COMPARE(main->property("text").toString(), "Only in main");
+      QCOMPARE(workspace.messages().size(), 1);
+      QCOMPARE(sends.count(), 0);
+      QVERIFY(workspace.selectSession(project, oldId));
+      QTRY_COMPARE(workspace.messages().size(), 2);
+      return;
+    }
+    if (check == WindowCheck::Names) {
+      const auto find = [&](const char *name) {
+        return visibleItem(window->contentItem(), name);
+      };
+      auto *main = find("requestComposer");
+      auto *side = find("sideChatComposer");
+      QVERIFY(main && side);
+      QSignalSpy mainSends(main, SIGNAL(submitRequested()));
+      QSignalSpy sideSends(side, SIGNAL(submitRequested()));
+      const auto command = [&](QQuickItem *editor, const QString &text) {
+        editor->forceActiveFocus();
+        editor->setProperty("text", text);
+        QTest::keyClick(window, Qt::Key_Return);
+      };
+      command(main, "/rename Reading @");
+      QTRY_VERIFY(find("chatNameField"));
+      auto *name = find("chatNameField");
+      QTRY_VERIFY(name->hasActiveFocus());
+      QCOMPARE(name->property("text").toString(), "Reading @");
+      name->setProperty("text", "   ");
+      QVERIFY(!find("saveChatName")->isEnabled());
+      QTest::keyClick(window, Qt::Key_Escape);
+      QCOMPARE(workspace.activeProject()["sessionTitle"].toString(),
+               "Before the fork");
+      QTRY_VERIFY(main->hasActiveFocus());
+      command(main, "/rename");
+      QTRY_VERIFY(name->hasActiveFocus());
+      QCOMPARE(name->property("selectedText").toString(), "Before the fork");
+      name->setProperty("text", "Reading <notes>");
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_COMPARE(workspace.activeProject()["sessionTitle"].toString(),
+                   "Reading <notes>");
+      main->setProperty("text", "Keep this draft");
+      command(side, "/rename Glossary");
+      QTRY_VERIFY(name->hasActiveFocus());
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_COMPARE(workspace.sideChat()->title(), "Glossary");
+      QTRY_VERIFY(side->hasActiveFocus());
+      QCOMPARE(workspace.draft(), "Keep this draft");
+      QVERIFY(workspace.createProject("Journal", directory.filePath("book")));
+      const auto journal = workspace.activeId();
+      QTRY_COMPARE(window->property("lastProject").toString(), journal);
+      command(main, "/resume reaD Notes");
+      QTRY_VERIFY(find("chatSwitchQuery"));
+      auto *filter = find("chatSwitchQuery");
+      auto *rows = find("chatSwitchRows");
+      QVERIFY(rows && filter->hasActiveFocus());
+      QCOMPARE(filter->property("text").toString(), "reaD Notes");
+      QCOMPARE(rows->property("count").toInt(), 1);
+      QTRY_VERIFY(rows->property("currentItem").value<QQuickItem *>());
+      auto *row = rows->property("currentItem").value<QQuickItem *>();
+      QTRY_VERIFY(row->property("implicitContentHeight").toReal() > 0);
+      QVERIFY(row->property("availableHeight").toReal() >=
+              row->property("implicitContentHeight").toReal());
+      QTest::keyClick(window, Qt::Key_F2);
+      QTRY_VERIFY(name->hasActiveFocus());
+      QCOMPARE(name->property("selectedText").toString(), "Reading <notes>");
+      name->setProperty("text", "Reading list");
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(!name->isVisible());
+      QCOMPARE(workspace.activeId(), journal);
+      command(main, "/resume LIST notes");
+      QTRY_VERIFY(filter->hasActiveFocus());
+      QCOMPARE(rows->property("count").toInt(), 1);
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_COMPARE(workspace.activeProject()["sessionTitle"].toString(),
+                   "Reading list");
+      QTRY_COMPARE(main->property("text").toString(), "Keep this draft");
+      QCOMPARE(mainSends.count(), 0);
+      QCOMPARE(sideSends.count(), 0);
       return;
     }
     if (check == WindowCheck::SwitchChats) {
@@ -4160,7 +4321,7 @@ ApplicationWindow {
     scroll(-120, -3);
     QTRY_VERIFY(offset() >= 3 * row && !list->property("scrolling").toBool());
     const qreal notch = offset();
-    QVERIFY(notch >= 3 * row && notch < list->height());
+    QVERIFY(notch >= 5 * row && notch < list->height());
     for (int i = 0; i < 4; ++i)
       scroll(-30, 0);
     QTRY_VERIFY(qAbs(offset() - 2 * notch) < 1);

@@ -434,10 +434,16 @@ QVariantList HarnessController::projects() const {
       const SessionKey key{project.Id, id};
       const bool hidden = index.Archived.contains(id);
       auto &list = hidden ? archived : sessions;
-      list.prepend(
-          QVariantMap{{"id", id},
-                      {"title", conversationTitle(Conversations.value(key))},
-                      {"running", !hidden && sessionBusy(key)}});
+      const auto conversation = Conversations.value(key);
+      const auto messages = conversation["messages"].toArray();
+      list.prepend(QVariantMap{
+          {"id", id},
+          {"title", conversationTitle(conversation)},
+          {"lastMessageAt",
+           messages.isEmpty()
+               ? QString{}
+               : messages.last().toObject()["createdAt"].toString()},
+          {"running", !hidden && sessionBusy(key)}});
     }
     view["sessions"] = sessions;
     view["archived"] = archived;
@@ -501,6 +507,7 @@ bool HarnessController::flush(QString &error) {
 }
 
 ShutdownStatus HarnessController::prepareShutdown() {
+  cancelAdvisor(AdvisorId);
   discardInactiveCompactions(true);
   cancelModelContext();
   cancelModelList();
@@ -846,6 +853,40 @@ QString HarnessController::sessionMarkdown(const QString &projectId,
   return markdown;
 }
 
+bool HarnessController::renameSession(const QString &projectId,
+                                      const QString &sessionId,
+                                      const QString &sideChatId,
+                                      const QString &name) {
+  // The picker can name a background session. Never infer the target from
+  // the current project, a row number or a possibly duplicated title.
+  const SessionKey session{projectId, sessionId};
+  if (!WorkbenchAttachment.isEmpty() || !Conversations.contains(session) ||
+      !SessionIndexes.value(projectId).visible(sessionId) ||
+      (!sideChatId.isEmpty() &&
+       !SideChatIds.value(session).contains(sideChatId))) {
+    emit operationError(tr("This conversation is no longer available."));
+    return false;
+  }
+  const auto title = name.simplified();
+  if (title.isEmpty() || title.size() > kManualTitleCharacters ||
+      std::any_of(title.cbegin(), title.cend(), [](QChar c) {
+        return c.category() == QChar::Other_Control;
+      })) {
+    emit operationError(tr("Enter a conversation title of up to %1 characters.")
+                            .arg(kManualTitleCharacters));
+    return false;
+  }
+  if (!sideChatId.isEmpty())
+    return SideChats.value(projectId + '/' + sideChatId)->rename(title);
+
+  auto value = Conversations.value(session);
+  value["customTitle"] = title;
+  if (!commitConversation(session, value))
+    return false;
+  emit workspaceChanged();
+  return true;
+}
+
 bool HarnessController::archiveSession(const QString &projectId,
                                        const QString &id) {
   return changeSession({projectId, id}, SessionAction::Archive);
@@ -958,6 +999,12 @@ bool HarnessController::changeSession(const SessionKey &session,
 }
 
 bool HarnessController::createSession(const QString &projectId) {
+  return createSessionWithHistory(projectId, {}, {});
+}
+
+bool HarnessController::createSessionWithHistory(const QString &projectId,
+                                                 const QJsonObject &seed,
+                                                 const QJsonObject &context) {
   const auto *project = findProject(projectId);
   if (!project || !WorkbenchAttachment.isEmpty())
     return false;
@@ -970,6 +1017,20 @@ bool HarnessController::createSession(const QString &projectId) {
   if (!ProjectStore::readConversation(*project, empty, error, session.Id)) {
     emit operationError(error);
     return false;
+  }
+  // Publish the new index only after the visible draft and its matching
+  // model history are durable. The original conversation is never truncated.
+  if (!seed.isEmpty()) {
+    for (auto it = seed.begin(); it != seed.end(); ++it)
+      empty.insert(it.key(), it.value());
+    if (!ProjectStore::writeJson(
+            QDir(ProjectStore::sessionDirectory(*project, session.Id))
+                .filePath("router/context.json"),
+            context, error) ||
+        !ProjectStore::saveConversation(*project, empty, error, session.Id)) {
+      emit operationError(error);
+      return false;
+    }
   }
   Conversations.insert(session, empty);
   Goals.insert(session, {});

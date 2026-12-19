@@ -112,6 +112,8 @@ private:
                     const QString &prompt, Call parent = {});
   void configure(HarnessLoop *loop, const AnalysisObject *object, int depth,
                  QString &error);
+  bool AdvisorUsed = false;
+  void consultAdvisor(Call call, const QString &question);
   void configureSubtasks(HarnessLoop *loop, const QString &bound, int depth,
                          QString &error);
   void drainSubtasks();

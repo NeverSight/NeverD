@@ -175,6 +175,14 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Ask for a second opinion</source>
+        <translation>別の意見を求める</translation>
+    </message>
+    <message>
+        <source>Rewind to a question</source>
+        <translation>質問の直前に戻る</translation>
+    </message>
+    <message>
         <source>Copy reply or block · [N]</source>
         <translation>返信またはブロックをコピー · [N]</translation>
     </message>
@@ -244,6 +252,18 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Earlier messages: %1 · Later messages: %2</source>
+        <translation>前のメッセージ：%1 件 · 後のメッセージ：%2 件</translation>
+    </message>
+    <message>
+        <source>Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.</source>
+        <translation>以前の公開テキストだけをコピーし、質問を新しいチャットの未送信の下書きに戻します。元の会話とファイルは変更しません。</translation>
+    </message>
+    <message>
+        <source>Rewind</source>
+        <translation>巻き戻す</translation>
+    </message>
     <message>
         <source>Back to reading</source>
         <translation>元の位置に戻る</translation>
@@ -1347,6 +1367,10 @@ Analysis revision %3 · %4</source>
         <translation>記録ごと削除</translation>
     </message>
     <message>
+        <source>Rename conversation</source>
+        <translation>会話の名前を変更</translation>
+    </message>
+    <message>
         <source>Export conversation…</source>
         <translation>会話をエクスポート…</translation>
     </message>
@@ -2311,6 +2335,18 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Check the advisor request and try again.</source>
+        <translation>相談内容を確認して、もう一度お試しください。</translation>
+    </message>
+    <message>
+        <source>Rewind requires an idle, standalone conversation.</source>
+        <translation>実行中のタスクがない独立した会話でのみ巻き戻せます。</translation>
+    </message>
+    <message>
+        <source>Rewind · %1</source>
+        <translation>巻き戻し · %1</translation>
+    </message>
+    <message>
         <source>Finish active requests and clear queued messages before changing tool access.</source>
         <translation>実行中のリクエストを終了し、キューを空にしてからツール権限を変更してください。</translation>
     </message>
@@ -2687,6 +2723,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>There are no messages to export.</source>
         <translation>エクスポートするメッセージがありません。</translation>
+    </message>
+    <message>
+        <source>Enter a conversation title of up to %1 characters.</source>
+        <translation>会話のタイトルを %1 文字以内で入力してください。</translation>
     </message>
     <message>
         <source>This conversation is no longer available.</source>
@@ -4159,6 +4199,49 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>NeverD did not keep the function modes as entered.</source>
         <translation>NeverD は入力どおりの関数モードを保持しませんでした。</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>アドバイザー</translation>
+    </message>
+    <message>
+        <source>Advisor settings saved</source>
+        <translation>アドバイザーの設定を保存しました</translation>
+    </message>
+    <message>
+        <source>Allow automatic consultation</source>
+        <translation>必要に応じて自動で相談</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>今回だけ相談</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>直近の回答</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>今回の質問</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>このテキストのみを送信します。会話は変更されません。</translation>
+    </message>
+    <message>
+        <source>The advisor did not return a complete text reply.</source>
+        <translation>アドバイザーの回答が不完全です。</translation>
+    </message>
+    <message>
+        <source>The question exceeds the advisor&apos;s context window.</source>
+        <translation>質問がアドバイザーのコンテキスト上限を超えています。</translation>
+    </message>
+    <message>
+        <source>When enabled, the main model can send one question per turn, including relevant context. No advisor tools. Extra tokens apply.</source>
+        <translation>有効にすると、メインモデルは各ターンで 1 回、関連情報を含めて相談できます。アドバイザーはツールを使用しません。追加のトークンを消費します。</translation>
     </message>
 </context>
 </TS>

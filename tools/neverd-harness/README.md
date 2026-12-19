@@ -397,6 +397,11 @@ from the project and conversation titles in either order. This searches
 titles, not messages or archived chats. The check marks the open chat;
 arrows and **Page Up/Down** move the highlight. **Enter** opens that chat
 and **Esc** returns without switching. The sidebar can stay hidden.
+Use `/resume` with optional search words to open the same picker.
+**F2** or the pencil renames the highlighted chat without switching.
+In the main or side input, `/rename` or `/rename Reading notes` lets you
+edit a title before saving it. A manual name takes precedence over a
+generated one, including a suggestion still in flight.
 
 Choose the magnifier or press **Ctrl+F** (**⌘F** on macOS) in the main or
 side chat to find text in the displayed questions, replies and code. Select
@@ -494,6 +499,32 @@ are desktop actions, not shell commands or requests to the model.
 - **Side chat:** `/new` creates a side conversation, `/context` opens its
   context picker, `/history` opens the side conversation list and `/prompts`
   searches just this side chat's questions.
+- **Either chat:** `/rewind` (also `/undo`) searches saved questions by
+  occurrence. You can add search words, or press **Esc** twice within
+  800 ms in an idle, empty composer. Choose a question, check the preview,
+  then confirm. A new chat in the same pane gets the earlier public text
+  and the selected question as an editable, unsent draft. Switch back to
+  the original to see the later turns. This sends no model request and
+  does not undo file changes or replay attachments, tool calls or goals.
+  An active task or stale preview prevents confirmation.
+- **Either chat:** `/advisor` opens the advisor for the configured server.
+  Pick or type a model ID. **Save** remembers the choice without changing
+  the chat model. Changing the API endpoint or protocol clears it.
+  - **Ask once** sends just the editable question to this model, not
+    conversation history. `/advisor Check my reasoning` prefills it.
+    **Latest reply** appends the last completed answer for you to inspect
+    or redact first. The result is selectable and is not added to the chat.
+  - To let the main model consult the advisor when useful, enable
+    **Allow automatic consultation** and **Save**. This is off by default.
+    Starting with the next run, Full and Read-only allow the top-level
+    model in each chat to ask one self-contained question per turn through
+    `ask_advisor`. Chat-only and subagents do not get this tool. The model
+    chooses what context to include; check the question and response
+    under the turn's execution details. Advice is not verified evidence.
+    Clear the option and save to disable it for subsequent runs.
+  - Both modes cost additional model tokens. The advisor has no tools
+    or project access. Automatic consultation uses the same run budget
+    as the requesting turn. Manual consultation is a separate request.
 - **Either chat:** `/copy` opens a local picker for the last completed
   assistant reply. `/copy 2` chooses the second most recent one. Copy the
   original Markdown, a code block without fences, or a quotation as text.

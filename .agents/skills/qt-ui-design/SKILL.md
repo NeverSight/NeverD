@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.64"
+  version: "1.65"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep form scrollbars out of fields, reveal focused settings, and jump directly to reasoning effort."
+  changelog: "Separate rewind from navigation and manual consultation from automatic advice. Test saved chat names and model scrolling."
 ---
 # Qt UI Design
 
@@ -59,6 +59,11 @@ ordinary and large text sizes. Open the goal dialog by keyboard. Cycle
 project conversations with the sidebar hidden and verify each draft.
 Switch across two projects with identically named chats and a hidden sidebar.
 Check the project qualifier, the checkmark, the moving highlight and Escape.
+Rename the highlighted chat without switching and check it after restart.
+Rewind the second of two identical questions. Verify the previous chat,
+the new draft and the actual next model input. Save an advisor without
+sending anything. Check one explicit consultation and one requested by
+the main model; inspect the tool trace and the chat-only setting.
 Open model settings at minimum height, collapse advanced settings, then
 reopen with /effort. Check the focused row, the footer and the scrollbar
 hit area in both layout directions. Check protocol changes with unfinished

@@ -11,6 +11,7 @@ ColumnLayout {
     required property var backend
     signal contextRequested()
     signal exportRequested(string sideChatId)
+    signal renameRequested(string sideChatId, string title, string suggestion)
     readonly property var chat: backend.sideChat
     readonly property var objectApproval: chat ? backend.analysisObjectApprovals.find(
         request => request.projectId === backend.activeId && request.sessionId === backend.activeProject.sessionId && request.sideChatId === chat.id) || null : null
@@ -44,6 +45,12 @@ ColumnLayout {
             visible: findBar.available
             focusPolicy: Qt.TabFocus
             onClicked: findBar.open()
+        }
+        ActionButton {
+            glyph: "edit"
+            hint: qsTranslate("Main", "Rename conversation")
+            enabled: !!view.chat
+            onClicked: view.renameRequested(view.chat.id, view.chat.title, "")
         }
         ActionButton {
             glyph: "file_produce"
@@ -149,7 +156,7 @@ ColumnLayout {
                          run: () => view.backend.createSideChat()},
                         {key: "context", aliases: ["attach"], icon: "link", label: qsTr("Add context…"),
                          run: () => view.contextRequested()},
-                        composer.exportCommand, composer.compactCommand, composer.copyCommand,
+                        composer.renameCommand, composer.rewindCommand, composer.advisorCommand, composer.exportCommand, composer.compactCommand, composer.copyCommand,
                         {key: "prompts", icon: "search", label: qsTranslate("PromptHistory", "Search prompts in this chat"),
                          acceptsText: true, run: query => composer.searchPrompts(query)},
                         {key: "history", icon: "clock", label: qsTr("Side chat history"),
@@ -164,8 +171,9 @@ ColumnLayout {
                     selectByMouse: true; wrapMode: TextEdit.Wrap; background: null
                     onTextChanged: {
                         if (view.chat) view.chat.setDraft(text)
-                        if (activeFocus && !editingCommandArgument && !insertingPrompt && text.endsWith("@")) { text = text.slice(0, -1); view.contextRequested() }
+                        if (activeFocus && text.endsWith("@") && !insertingPrompt && !editingCommandArgument()) { text = text.slice(0, -1); view.contextRequested() }
                     }
+                    onRenameRequested: suggestion => view.renameRequested(view.chat.id, view.chat.title, suggestion)
                     onExportRequested: fileName => view.backend.exportCurrentSession(fileName, true)
                     contextUsage: view.chat ? view.chat.contextUsage : ({})
                     chatRunning: !!view.chat && view.chat.running

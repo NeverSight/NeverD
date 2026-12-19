@@ -24,6 +24,7 @@ Popup {
     // Recall is deduplicated and inserts. The index lists occurrences and
     // treats the whole row, including Enter, as a jump.
     property bool navigating: false
+    property bool rewinding: false
     property var prompts: []
     readonly property var matches: {
         const query = search.text.trim().toLowerCase()
@@ -33,7 +34,8 @@ Popup {
     }
     readonly property int matchCount: matches.length
 
-    function showPrompts(items, query, navigate = false) {
+    function showPrompts(items, query, navigate = false, rewind = false) {
+        rewinding = rewind
         navigating = navigate
         prompts = items
         search.text = query
@@ -51,7 +53,8 @@ Popup {
     function jump(prompt) {
         close()
         editor.forceActiveFocus()
-        editor.transcript.jumpToPrompt(prompt.id)
+        if (rewinding) editor.transcript.previewBranch(prompt.id, true)
+        else editor.transcript.jumpToPrompt(prompt.id)
     }
     function choose(prompt) {
         if (navigating) {
@@ -73,7 +76,7 @@ Popup {
             spacing: Theme.spaceSmall
             Layout.leftMargin: Theme.spaceSmall
             Layout.rightMargin: Theme.spaceTiny
-            Icon { name: "search" }
+            Icon { name: history.rewinding ? "clock" : "search" }
             Field {
                 id: search
                 objectName: "promptQuery"
@@ -81,7 +84,8 @@ Popup {
                 Layout.minimumWidth: 0
                 leftPadding: 0; rightPadding: 0
                 background: null
-                placeholderText: history.navigating ? qsTr("Jump to question") : qsTr("Search prompts in this chat")
+                placeholderText: history.rewinding ? qsTranslate("ChatComposer", "Rewind to a question")
+                               : history.navigating ? qsTr("Jump to question") : qsTr("Search prompts in this chat")
                 Accessible.name: placeholderText
                 Keys.onPressed: event => {
                     if (inputMethodComposing) return

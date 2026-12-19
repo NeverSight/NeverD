@@ -175,6 +175,14 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Ask for a second opinion</source>
+        <translation>Ask for a second opinion</translation>
+    </message>
+    <message>
+        <source>Rewind to a question</source>
+        <translation>Rewind to a question</translation>
+    </message>
+    <message>
         <source>Copy reply or block · [N]</source>
         <translation>Copy reply or block · [N]</translation>
     </message>
@@ -244,6 +252,18 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Earlier messages: %1 · Later messages: %2</source>
+        <translation>Earlier messages: %1 · Later messages: %2</translation>
+    </message>
+    <message>
+        <source>Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.</source>
+        <translation>Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.</translation>
+    </message>
+    <message>
+        <source>Rewind</source>
+        <translation>Rewind</translation>
+    </message>
     <message>
         <source>Back to reading</source>
         <translation>Back to reading</translation>
@@ -1347,6 +1367,10 @@ Analysis revision %3 · %4</translation>
         <translation>Remove and delete</translation>
     </message>
     <message>
+        <source>Rename conversation</source>
+        <translation>Rename conversation</translation>
+    </message>
+    <message>
         <source>Export conversation…</source>
         <translation>Export conversation…</translation>
     </message>
@@ -2311,6 +2335,18 @@ Notes, scripts and reports appear here.</translation>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Check the advisor request and try again.</source>
+        <translation>Check the advisor request and try again.</translation>
+    </message>
+    <message>
+        <source>Rewind requires an idle, standalone conversation.</source>
+        <translation>Rewind requires an idle, standalone conversation.</translation>
+    </message>
+    <message>
+        <source>Rewind · %1</source>
+        <translation>Rewind · %1</translation>
+    </message>
+    <message>
         <source>Finish active requests and clear queued messages before changing tool access.</source>
         <translation>Finish active requests and clear queued messages before changing tool access.</translation>
     </message>
@@ -2687,6 +2723,10 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>There are no messages to export.</source>
         <translation>There are no messages to export.</translation>
+    </message>
+    <message>
+        <source>Enter a conversation title of up to %1 characters.</source>
+        <translation>Enter a conversation title of up to %1 characters.</translation>
     </message>
     <message>
         <source>This conversation is no longer available.</source>
@@ -4159,6 +4199,49 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>NeverD did not keep the function modes as entered.</source>
         <translation>NeverD did not keep the function modes as entered.</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>Advisor</translation>
+    </message>
+    <message>
+        <source>Advisor settings saved</source>
+        <translation>Advisor settings saved</translation>
+    </message>
+    <message>
+        <source>Allow automatic consultation</source>
+        <translation>Allow automatic consultation</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>Ask once</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>Latest reply</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>One-time question</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>Only this text will be sent. Your chat stays unchanged.</translation>
+    </message>
+    <message>
+        <source>The advisor did not return a complete text reply.</source>
+        <translation>The advisor did not return a complete text reply.</translation>
+    </message>
+    <message>
+        <source>The question exceeds the advisor&apos;s context window.</source>
+        <translation>The question exceeds the advisor&apos;s context window.</translation>
+    </message>
+    <message>
+        <source>When enabled, the main model can send one question per turn, including relevant context. No advisor tools. Extra tokens apply.</source>
+        <translation>When enabled, the main model can send one question per turn, including relevant context. No advisor tools. Extra tokens apply.</translation>
     </message>
 </context>
 </TS>

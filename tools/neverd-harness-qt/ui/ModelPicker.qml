@@ -7,6 +7,7 @@ SearchPicker {
     property var models: []
     signal selected(string modelId, int contextTokens, var capabilities)
 
+    results.wheelRows: 5
     filterName: "modelFilter"
     listName: "modelChoices"
     placeholder: qsTr("Search models")

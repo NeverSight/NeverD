@@ -21,7 +21,7 @@ public:
   SideChat(Project project, QString id, QObject *parent = nullptr);
   bool load(QString &error);
   bool inherit(const QJsonObject &conversation, const QJsonObject &context,
-               QString &error);
+               QString &error, bool rewind = false);
   bool flush(QString &error);
   void updateProject(const Project &project) { ProjectValue = project; }
   bool send(const ModelProfile &profile, QString key, QString mcp,
@@ -61,6 +61,7 @@ public:
   void setDraft(const QString &text);
   void cancel();
   void resumeQueue();
+  bool rename(const QString &title);
   bool editMessage(const QString &id, const QString &text);
   void discardQueuedInput(const QString &id);
   bool updateQueuedInput(const QString &id, const QString &action,

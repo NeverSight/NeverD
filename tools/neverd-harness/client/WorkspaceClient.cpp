@@ -98,6 +98,8 @@ QVariantMap WorkspaceClient::modelDefaults(const QString &model,
           {"outputTokens", limits.OutputTokens}};
 }
 
+int WorkspaceClient::chatNameLimit() const { return kManualTitleCharacters; }
+
 WorkspaceClient::WorkspaceClient(const QString &directory, QObject *parent)
     : QObject(parent), Directory(directory) {
   NotifyTimer.setSingleShot(true);
@@ -390,6 +392,9 @@ void WorkspaceClient::notify() {
       emit modelContextResolved(
           event.value("requestId").toInt(), event.value("tokens").toInt(), text,
           event.value("capabilities").toObject().toVariantMap());
+    else if (type == "advisor_resolved")
+      emit advisorResolved(event.value("requestId").toString(),
+                           event.value("answer").toString(), text);
     else if (type == "model_list_resolved")
       emit modelListResolved(event.value("requestId").toInt(),
                              event.value("models").toArray().toVariantList(),

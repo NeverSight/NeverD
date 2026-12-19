@@ -175,6 +175,14 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Ask for a second opinion</source>
+        <translation>諮詢顧問模型</translation>
+    </message>
+    <message>
+        <source>Rewind to a question</source>
+        <translation>回到某次提問之前</translation>
+    </message>
+    <message>
         <source>Copy reply or block · [N]</source>
         <translation>複製回覆、程式碼或引用 · [N]</translation>
     </message>
@@ -244,6 +252,18 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Earlier messages: %1 · Later messages: %2</source>
+        <translation>保留 %1 則較早訊息 · 此後還有 %2 則</translation>
+    </message>
+    <message>
+        <source>Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.</source>
+        <translation>新對話只帶入先前的公開文字，這個問題會放回草稿，不會自動送出。原對話和專案檔案不變。</translation>
+    </message>
+    <message>
+        <source>Rewind</source>
+        <translation>回溯</translation>
+    </message>
     <message>
         <source>Back to reading</source>
         <translation>返回原處</translation>
@@ -1347,6 +1367,10 @@ Analysis revision %3 · %4</source>
         <translation>移除並刪除</translation>
     </message>
     <message>
+        <source>Rename conversation</source>
+        <translation>重新命名對話</translation>
+    </message>
+    <message>
         <source>Export conversation…</source>
         <translation>匯出對話…</translation>
     </message>
@@ -2311,6 +2335,18 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Check the advisor request and try again.</source>
+        <translation>請檢查顧問請求後再試。</translation>
+    </message>
+    <message>
+        <source>Rewind requires an idle, standalone conversation.</source>
+        <translation>請在獨立對話的工作結束後再回溯。</translation>
+    </message>
+    <message>
+        <source>Rewind · %1</source>
+        <translation>回溯 · %1</translation>
+    </message>
+    <message>
         <source>Finish active requests and clear queued messages before changing tool access.</source>
         <translation>請先結束執行中的要求並清空訊息佇列，再切換工具權限。</translation>
     </message>
@@ -2687,6 +2723,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>There are no messages to export.</source>
         <translation>此對話中沒有可匯出的訊息。</translation>
+    </message>
+    <message>
+        <source>Enter a conversation title of up to %1 characters.</source>
+        <translation>請輸入對話標題，最多 %1 個字元。</translation>
     </message>
     <message>
         <source>This conversation is no longer available.</source>
@@ -4159,6 +4199,49 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>NeverD did not keep the function modes as entered.</source>
         <translation>NeverD 沒有依填寫的內容保留函式模式。</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>顧問模型</translation>
+    </message>
+    <message>
+        <source>Advisor settings saved</source>
+        <translation>已儲存顧問設定</translation>
+    </message>
+    <message>
+        <source>Allow automatic consultation</source>
+        <translation>允許主模型視需要諮詢</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>單次諮詢</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>最近回覆</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>單次提問</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>只傳送這裡的文字，不會修改對話。</translation>
+    </message>
+    <message>
+        <source>The advisor did not return a complete text reply.</source>
+        <translation>顧問未傳回完整的文字回覆。</translation>
+    </message>
+    <message>
+        <source>The question exceeds the advisor&apos;s context window.</source>
+        <translation>問題超出顧問模型的上下文視窗。</translation>
+    </message>
+    <message>
+        <source>When enabled, the main model can send one question per turn, including relevant context. No advisor tools. Extra tokens apply.</source>
+        <translation>啟用後，主模型每回合最多諮詢一次，可附上相關內容。顧問無法使用工具，諮詢會額外消耗 token。</translation>
     </message>
 </context>
 </TS>

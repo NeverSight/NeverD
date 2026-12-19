@@ -256,7 +256,8 @@ bool ModelProfile::validate(QString &error, bool requireModel) const {
     error = Text::tr("Enter a model name that the server supports.");
     return false;
   }
-  if (Model.contains('\n') || Model.contains('\r')) {
+  if (Model.contains('\n') || Model.contains('\r') ||
+      AdvisorModel.contains('\n') || AdvisorModel.contains('\r')) {
     error = Text::tr("The model name cannot contain line breaks.");
     return false;
   }
@@ -315,6 +316,10 @@ QJsonObject ModelProfile::toJson() const {
                      {"anthropicVersion", AnthropicVersion},
                      {"completionTokenField", CompletionTokenField},
                      {"reasoningEffort", ReasoningEffort}};
+  if (!AdvisorModel.isEmpty()) {
+    result["advisorModel"] = AdvisorModel;
+    result["automaticAdvisor"] = AutomaticAdvisor;
+  }
   if (!Capabilities.isEmpty())
     result["capabilities"] = Capabilities;
   return result;
@@ -348,6 +353,9 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
       return std::nullopt;
     }
   result.FollowModelContext = value["followModelContext"].toBool();
+  result.AdvisorModel = value.value("advisorModel").toString().trimmed();
+  result.AutomaticAdvisor = !result.AdvisorModel.isEmpty() &&
+                            value.value("automaticAdvisor").toBool();
   result.BaseUrl = value.value("url").toString(result.BaseUrl).trimmed();
   result.Model = value.value("model").toString().trimmed();
   result.CredentialId = value.value("credentialId").toString();

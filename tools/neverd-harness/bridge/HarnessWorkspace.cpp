@@ -151,6 +151,14 @@ HarnessWorkspace::HarnessWorkspace(
                    {"models", models},
                    {"text", error}});
       });
+  connect(&Controller, &HarnessController::advisorResolved, this,
+          [this](const QString &request, const QString &answer,
+                 const QString &error) {
+            postEvent({{"type", "advisor_resolved"},
+                       {"requestId", request},
+                       {"answer", answer},
+                       {"text", error}});
+          });
   connect(&Controller, &HarnessController::gatewayTested, this,
           [this](int requestId, const QJsonObject &result) {
             postEvent({{"type", "gateway_tested"},

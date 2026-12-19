@@ -175,6 +175,14 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Ask for a second opinion</source>
+        <translation>다른 의견 요청</translation>
+    </message>
+    <message>
+        <source>Rewind to a question</source>
+        <translation>질문 직전으로 돌아가기</translation>
+    </message>
+    <message>
         <source>Copy reply or block · [N]</source>
         <translation>답변 또는 블록 복사 · [N]</translation>
     </message>
@@ -244,6 +252,18 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Earlier messages: %1 · Later messages: %2</source>
+        <translation>이전 메시지 %1개 · 이후 메시지 %2개</translation>
+    </message>
+    <message>
+        <source>Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.</source>
+        <translation>이전 공개 텍스트만 복사합니다. 질문은 새 대화의 미전송 초안으로 남습니다. 원래 대화와 프로젝트 파일은 바뀌지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Rewind</source>
+        <translation>되감기</translation>
+    </message>
     <message>
         <source>Back to reading</source>
         <translation>읽던 곳으로</translation>
@@ -1347,6 +1367,10 @@ Analysis revision %3 · %4</source>
         <translation>제거 및 삭제</translation>
     </message>
     <message>
+        <source>Rename conversation</source>
+        <translation>대화 이름 변경</translation>
+    </message>
+    <message>
         <source>Export conversation…</source>
         <translation>대화 내보내기…</translation>
     </message>
@@ -2311,6 +2335,18 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Check the advisor request and try again.</source>
+        <translation>자문 요청을 확인하고 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <source>Rewind requires an idle, standalone conversation.</source>
+        <translation>실행 중인 작업이 없는 독립 대화에서만 되감을 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Rewind · %1</source>
+        <translation>되감기 · %1</translation>
+    </message>
+    <message>
         <source>Finish active requests and clear queued messages before changing tool access.</source>
         <translation>실행 중인 요청을 종료하고 메시지 대기열을 비운 후 도구 권한을 변경하세요.</translation>
     </message>
@@ -2687,6 +2723,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>There are no messages to export.</source>
         <translation>내보낼 메시지가 없습니다.</translation>
+    </message>
+    <message>
+        <source>Enter a conversation title of up to %1 characters.</source>
+        <translation>대화 제목을 %1자 이내로 입력하세요.</translation>
     </message>
     <message>
         <source>This conversation is no longer available.</source>
@@ -4159,6 +4199,49 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>NeverD did not keep the function modes as entered.</source>
         <translation>NeverD가 함수 모드를 입력한 대로 유지하지 않았습니다.</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>자문 모델</translation>
+    </message>
+    <message>
+        <source>Advisor settings saved</source>
+        <translation>자문 설정을 저장했습니다</translation>
+    </message>
+    <message>
+        <source>Allow automatic consultation</source>
+        <translation>필요할 때 자동으로 자문 요청</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>한 번만 요청</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>최근 답변</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>일회성 질문</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>이 텍스트만 보냅니다. 대화는 바뀌지 않습니다.</translation>
+    </message>
+    <message>
+        <source>The advisor did not return a complete text reply.</source>
+        <translation>자문 모델이 완전한 텍스트 답변을 반환하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>The question exceeds the advisor&apos;s context window.</source>
+        <translation>질문이 자문 모델의 컨텍스트 창을 초과합니다.</translation>
+    </message>
+    <message>
+        <source>When enabled, the main model can send one question per turn, including relevant context. No advisor tools. Extra tokens apply.</source>
+        <translation>사용하면 기본 모델이 턴당 한 번 관련 맥락과 함께 질문할 수 있습니다. 자문 모델은 도구를 사용할 수 없으며 추가 토큰이 소모됩니다.</translation>
     </message>
 </context>
 </TS>

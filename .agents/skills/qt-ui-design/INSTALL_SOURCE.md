@@ -228,3 +228,13 @@ NeverD keeps effort changes in its existing save/cancel form. See also
 [Qt Quick ScrollBar](https://doc.qt.io/qt-6/qml-qtquick-controls-scrollbar.html)
 for positioning an attached bar independently of the scrolling content.
 No external code or assets were imported.
+
+The 1.65 conversation review compares [Codex commands](https://learn.chatgpt.com/docs/developer-commands?surface=cli)
+and [Claude Code commands](https://code.claude.com/docs/en/commands).
+[Grok Build rewind](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/src/app/dispatch/rewind.rs)
+informed the question picker and confirmation; NeverD keeps the source
+as a separate chat. Compare the opt-in advisor in the
+[Claude Code changelog](https://code.claude.com/docs/en/changelog) and
+[Pi advisor extension](https://github.com/philipbrembeck/pi-advisor).
+The isolated one-shot request, tool limits and scrolling distances are
+NeverD choices. No external code or assets were imported.

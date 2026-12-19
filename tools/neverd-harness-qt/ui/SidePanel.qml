@@ -22,6 +22,7 @@ Surface {
     signal editMemoryRequested(string objectId, string id, string text)
     signal transferRequested(string objectId, bool importing)
     signal exportRequested(string sideChatId)
+    signal renameRequested(string sideChatId, string title, string suggestion)
     signal contextRequested()
     signal viewSelected(int index)
     signal viewDismissed(int index)
@@ -250,6 +251,7 @@ Surface {
             backend: panel.backend
             onContextRequested: panel.contextRequested()
             onExportRequested: sideChatId => panel.exportRequested(sideChatId)
+            onRenameRequested: (id, title, suggestion) => panel.renameRequested(id, title, suggestion)
         }
     }
     function focusChat() { sideConversation.focusComposer() }

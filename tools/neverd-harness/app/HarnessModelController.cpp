@@ -14,6 +14,7 @@
 #include "models/ModelMetadataLookup.h"
 #include "platform/AppPaths.h"
 #include "project/MemoryStore.h"
+#include "runtime/Advisor.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -148,6 +149,16 @@ bool HarnessController::commitModelSettings(const ModelProfile &profile,
   Learner.cancel();
   const auto oldMcp = McpPath;
   Profile = profile;
+  // Only /advisor opts in. Saving the general form preserves that choice
+  // for the same endpoint but must not carry it to a different server.
+  if (old.endpoint() == Profile.endpoint() &&
+      old.Protocol == Profile.Protocol) {
+    Profile.AdvisorModel = old.AdvisorModel;
+    Profile.AutomaticAdvisor = old.AutomaticAdvisor;
+  } else {
+    Profile.AdvisorModel.clear();
+    Profile.AutomaticAdvisor = false;
+  }
   McpPath =
       mcpPath.trimmed().isEmpty() ? QString{} : localPath(mcpPath.trimmed());
   QString error;
@@ -412,6 +423,69 @@ void HarnessController::cancelModelContext() {
   ContextLookup->cancel();
   ContextLookup->deleteLater();
   ContextLookup = nullptr;
+}
+
+bool HarnessController::configureAdvisor(const QString &server,
+                                         const QString &model, bool automatic) {
+  if (server != Profile.BaseUrl || (automatic && model.trimmed().isEmpty()) ||
+      !WorkbenchAttachment.isEmpty()) {
+    emit operationError(tr("Check the advisor request and try again."));
+    return false;
+  }
+  const auto previous = Profile;
+  Profile.AdvisorModel = model.trimmed();
+  Profile.AutomaticAdvisor = automatic;
+  QString error;
+  if (!Profile.validate(error, automatic) || !saveSettings(error)) {
+    Profile = previous;
+    emit operationError(error);
+    return false;
+  }
+  emit settingsChanged();
+  return true;
+}
+
+// A single explicit second opinion. Never route this through the worker:
+// no tools, attachments, memory, previous_response_id or saved chat state.
+void HarnessController::askAdvisor(const QString &requestId,
+                                   const QString &server, const QString &model,
+                                   const QString &text) {
+  if (requestId.isEmpty() || AdvisorClient || server != Profile.BaseUrl ||
+      text.trimmed().isEmpty()) {
+    emit advisorResolved(requestId, {},
+                         tr("Check the advisor request and try again."));
+    return;
+  }
+  AdvisorRequest request;
+  QString secret, error;
+  if (!request.prepare(Profile, model, text, error) ||
+      !readModelKey(secret, error)) {
+    emit advisorResolved(requestId, {}, error);
+    return;
+  }
+  AdvisorId = requestId;
+  auto *client = new ModelClient(this);
+  AdvisorClient = client;
+  connect(client, &ModelClient::finished, this,
+          [this, client, requestId](const ModelTurn &turn) {
+            client->deleteLater();
+            if (AdvisorClient != client)
+              return;
+            AdvisorClient.clear();
+            AdvisorId.clear();
+            emit advisorResolved(requestId, turn.Text, advisorError(turn));
+          });
+  client->start(request.Profile, secret, request.Instructions, request.Input,
+                {});
+}
+void HarnessController::cancelAdvisor(const QString &requestId) {
+  if (!AdvisorClient || requestId != AdvisorId)
+    return;
+  auto *client = AdvisorClient.data();
+  AdvisorClient.clear();
+  AdvisorId.clear();
+  client->cancel();
+  client->deleteLater();
 }
 
 void HarnessController::testConnection(const QVariantMap &settings,
@@ -817,7 +891,8 @@ bool HarnessController::beginRequest(const SessionKey &session,
     runtime->cancel();
     return false;
   }
-  if (AutomaticTitles && firstQuestion) {
+  if (AutomaticTitles && firstQuestion &&
+      !conversation.contains("customTitle")) {
     requestConversationTitle(
         *runtime, Profile, key, options.UserPrompt,
         [this, session](const QString &title) {
@@ -825,7 +900,8 @@ bool HarnessController::beginRequest(const SessionKey &session,
           // all have changed.
           const auto *target = findProject(session.ProjectId);
           auto current = Conversations.find(session);
-          if (!target || current == Conversations.end())
+          if (!target || current == Conversations.end() ||
+              current.value().contains("customTitle"))
             return;
           auto updated = current.value();
           updated["generatedTitle"] = title;

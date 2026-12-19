@@ -32,10 +32,20 @@ Surface {
         const choices = []
         for (const project of backend.projects) {
             const sessions = project.sessions
+            const byTitle = new Map()
             for (let i = 0; i < sessions.length; ++i) {
                 const session = sessions[i]
-                choices.push({projectId: project.id, sessionId: session.id, project: project.name,
-                              title: sessionTitle(session, sessions.length, i)})
+                const title = sessionTitle(session, sessions.length, i)
+                const entry = {projectId: project.id, sessionId: session.id, project: project.name,
+                               title: title, lastMessageAt: session.lastMessageAt, number: sessions.length - i}
+                // Only qualify collisions. Never bake a display number into
+                // the stored title, query or session identity.
+                const first = byTitle.get(title)
+                if (first) {
+                    first.qualifier = "  ·  #" + first.number
+                    entry.qualifier = "  ·  #" + entry.number
+                } else byTitle.set(title, entry)
+                choices.push(entry)
             }
         }
         return choices

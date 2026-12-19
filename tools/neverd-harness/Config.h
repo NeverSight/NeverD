@@ -93,6 +93,9 @@ inline constexpr int kCaptureSettleMs = 200;
 // How long a second start waits to reach the window already running.
 inline constexpr int kInstanceProbeMs = 500;
 inline constexpr int kChatTitleCharacters = 24;
+// Automatic titles are short excerpts. Allow the full technical name in a
+// manual title, with the same 200-character budget as Claude Code /rename.
+inline constexpr int kManualTitleCharacters = 200;
 // A single optional request labels each new desktop conversation. Its output
 // allowance covers a reasoning model's thought as well as the title: such a
 // model spent several hundred tokens before writing 24 characters.
@@ -106,6 +109,8 @@ inline constexpr int kDefaultGoalRounds = 256;
 // A review is a separate, tool-free request, not a new work round.
 inline constexpr int kGoalReviewLimit = 3;
 inline constexpr int kGoalReviewOutputTokens = 2048;
+// One opt-in second opinion; enough space for reasoning and a short review.
+inline constexpr int kAdvisorOutputTokens = 4096;
 inline constexpr int kGoalStallRounds = 3;
 // Goal counters must round-trip through the JSON state and QML numbers.
 inline constexpr qint64 kMaxGoalCounter = (qint64{1} << 53) - 1;
