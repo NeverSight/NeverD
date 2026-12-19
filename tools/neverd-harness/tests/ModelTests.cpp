@@ -1017,6 +1017,9 @@ private slots:
     QVERIFY(advertises(server.Requests[1], "solve_constraints"));
     const auto sent = QJsonDocument(server.Requests[1]).toJson();
     QVERIFY2(!sent.contains("host folder"), sent.constData());
+    runtime.cancel();
+    QTRY_COMPARE(done.size(), 1);
+    QVERIFY(done[0][2].toBool());
   }
 
   // NeverD's own worker on the Python bytecode NEVERD_HARNESS_TEST_PYTHON
@@ -1076,6 +1079,7 @@ private slots:
                  said.contains("constants:") && !said.contains("\"error\""),
              qPrintable(said.left(1500)));
     runtime.cancel();
+    QTRY_VERIFY(!runtime.running());
   }
 
   // NeverD's own worker on a WebAssembly module, which it loads as no image:
@@ -1156,6 +1160,7 @@ private slots:
                  !said.contains("\"error\""),
              qPrintable(said.left(800)));
     runtime.cancel();
+    QTRY_VERIFY(!runtime.running());
   }
 
   // A system of 20 byte equations, the size a key check copied from C has,
