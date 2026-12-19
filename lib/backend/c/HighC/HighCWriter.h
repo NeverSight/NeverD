@@ -2038,7 +2038,7 @@ public:
   /// debug object of another type keeps its bytes raw, as in LLVM C.
   struct FrameRecordMember {
     std::string Name;
-    /// The scalar type, or null for a byte array.
+    /// The scalar or complete record type, or null for a byte array.
     TypeRef Type;
     uint64_t Size = 0;
   };
@@ -2047,9 +2047,9 @@ public:
   /// stores (collectFrameRecordMembers), read whole or at its address.
   const FrameRecordMember *statedFrameRecordMember(const HighExpr &Addr,
                                                    uint16_t AccessSize) const;
-  /// The pointer to a named record that a call's `T **` parameter \p Index
-  /// stores where it points; null for another parameter.
-  TypeRef outParameterRecordPointer(const HighExpr &Call, size_t Index) const;
+  /// A named record or record pointer the call's parameter \p Index points
+  /// to. This is evidence for displaying a slot, not a memory effect.
+  TypeRef frameCallPointee(const HighExpr &Call, size_t Index) const;
   /// What each slot was named before frame storage replaced it.
   std::map<int64_t, std::string> FrameSlotNamesBeforeStorage;
   void collectFrameRecordMembers(const HighFunc &Func, uint64_t FrameBaseOffset,
@@ -2063,9 +2063,13 @@ public:
   /// displacement.
   const std::pair<const int64_t, FrameRecordMember> *
   frameRecordMemberHolding(int64_t Disp, uint64_t Size) const;
-  /// The lvalue an access of type \p Ty at \p Disp writes or reads: the
-  /// member itself or a view of its bytes.
-  std::optional<std::string> frameRecordLvalue(int64_t Disp,
+  struct FrameLvalue {
+    std::string Text;
+    /// The declared scalar or field type. A byte view has no declaration.
+    TypeRef Type;
+  };
+  /// The member, field or byte view an access of type \p Ty names.
+  std::optional<FrameLvalue> frameRecordLvalue(int64_t Disp,
                                                const TypeRef &Ty) const;
   /// The value a load of type \p Ty at \p Disp reads, converted when it
   /// reads a whole member that differs only in signedness.
