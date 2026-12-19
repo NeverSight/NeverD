@@ -44,6 +44,7 @@ private:
   const BinaryImage *Image;
   std::map<va_t, StackProbeEffect> Probes;
   std::map<va_t, uint8_t> ProfilingHooks;
+  bool MayDecodeProfilingHook = false;
 };
 
 /// stackProbeEffect() answered through \p Index when one is available.

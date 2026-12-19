@@ -457,14 +457,16 @@ std::optional<StackProbeEffect> stackProbeEffect(const BinaryImage &Img,
 }
 
 std::optional<uint8_t> profilingHookPops(const BinaryImage &Img, va_t Target) {
-  if (!hasProfilingHookRoutines(Img))
+  if (!Target || Target == InvalidVA || !hasProfilingHookRoutines(Img) ||
+      Img.functionHasBytePatch(Target))
     return std::nullopt;
   const Import *Imported = Img.findImportStubAt(Target);
-  if (!Imported && Img.IsRelocatable)
+  if (Img.IsRelocatable)
     for (const Import &Candidate : Img.Imports)
       if (Candidate.IATAddr == Target) {
+        if (Imported && Imported->Name != Candidate.Name)
+          return std::nullopt;
         Imported = &Candidate;
-        break;
       }
   if (!Imported || Imported->Name.empty())
     return std::nullopt;
@@ -480,10 +482,12 @@ StackProbeIndex::StackProbeIndex(const BinaryImage &Img) : Image(&Img) {
       if (Index < Img.Imports.size() &&
           profilingHookNamed(Img, Img.Imports[Index].Name))
         Named.insert(Stub);
-    if (Img.IsRelocatable)
-      for (const Import &Imported : Img.Imports)
-        if (Imported.IATAddr && profilingHookNamed(Img, Imported.Name))
+    for (const Import &Imported : Img.Imports)
+      if (Imported.IATAddr && profilingHookNamed(Img, Imported.Name)) {
+        if (Img.IsRelocatable)
           Named.insert(Imported.IATAddr);
+        MayDecodeProfilingHook = Img.decodesImportThunks();
+      }
     for (va_t Addr : Named)
       if (const auto Pops = neverd::libc::profilingHookPops(Img, Addr))
         ProfilingHooks.emplace(Addr, *Pops);
@@ -524,9 +528,14 @@ std::optional<uint8_t>
 StackProbeIndex::profilingHookPops(const BinaryImage &Img, va_t Target) const {
   if (Image != &Img)
     return neverd::libc::profilingHookPops(Img, Target);
-  const auto It = ProfilingHooks.find(Target);
-  return It == ProfilingHooks.end() ? std::nullopt
-                                    : std::optional<uint8_t>(It->second);
+  if (const auto It = ProfilingHooks.find(Target); It != ProfilingHooks.end())
+    return It->second;
+  // A single-function x86 load can decode a veneer it never registered.
+  // A Thumb caller can spell a registered ARM entry with its mode bit.
+  if ((MayDecodeProfilingHook && !Img.ImportStubIndices.count(Target)) ||
+      normalizeCodeAddress(Target, Img.Arch, Img.Mode) != Target)
+    return neverd::libc::profilingHookPops(Img, Target);
+  return std::nullopt;
 }
 
 std::optional<uint8_t> profilingHookPops(const BinaryImage &Img, va_t Target,

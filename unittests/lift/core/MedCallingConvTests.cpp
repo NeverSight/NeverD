@@ -12212,6 +12212,41 @@ TEST(CallRegisterEffects, StackProbeIsNoCall) {
   }
 }
 
+TEST(CallRegisterEffects, ProfilingHookIndexRespectsImportIdentity) {
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Format = BinaryFormat::ELF;
+  Img.Bits = Bitness::Bits64;
+  Segment Text;
+  Text.VA = 0x1000;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  // jmp [rip + 0xffa] reaches the import at 0x2000. A single-function
+  // load need not have registered the stub before asking about the call.
+  Text.Data = {0xff, 0x25, 0xfa, 0x0f, 0, 0, 0xc3};
+  Text.Size = Text.FileSz = Text.Data.size();
+  Img.Segments.push_back(Text);
+  Img.Imports.push_back({"", "mcount", 0, 0x2000});
+  Img.Exports.push_back({"mcount", 0, 0x1006});
+  auto Check = [&](va_t Target, std::optional<uint8_t> Expected) {
+    SCOPED_TRACE(Target);
+    const libc::StackProbeIndex Index(Img);
+    EXPECT_EQ(libc::profilingHookPops(Img, Target), Expected);
+    EXPECT_EQ(Index.profilingHookPops(Img, Target), Expected);
+  };
+  Check(0x1000, 0);
+  Check(0x1006, std::nullopt); // local definition
+  Check(0x2000, std::nullopt); // data slot in a linked image
+  Img.IsRelocatable = true;
+  Check(0x2000, 0);
+  Img.Imports.push_back({"", "other", 0, 0x2000});
+  Check(0x2000, std::nullopt);
+  Img.Imports = {{"", "__fentry__", 0, 0}};
+  Check(0, std::nullopt);
+  Img.Arch = Arch::AArch64;
+  Img.Imports = {{"", "_mcount", 0, 0x2000}};
+  Check(0x2000, std::nullopt);
+}
+
 TEST(CallRegisterEffects, StackProbeIndexAnswersAsTheLiveLookup) {
   // The index decides once each address an export or symbol names as a
   // helper; every other address is none.  The first export with a name, or

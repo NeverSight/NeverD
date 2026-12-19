@@ -599,24 +599,50 @@ void bindPerCpuOffsets(MedFunc &Func, const BinaryImage &Image) {
     }
 }
 
-/// Whether the instruction just before the call at \p Call of \p Ops, past
-/// the call's own writes of the link register and the PC, is `push {lr}`:
-/// it ends by storing \p LinkRegister and moves the stack pointer.
-bool pushesLinkRegister(llvm::ArrayRef<LowOp> Ops, size_t Call,
-                        uint64_t LinkRegister, uint64_t StackPointer) {
-  size_t I = Call;
-  while (I > 0 && Ops[I - 1].Addr == Ops[Call].Addr)
-    --I;
-  if (I == 0)
+/// ARM's __gnu_mcount_nc takes LR from the new top of the stack. Prove
+/// that the preceding instruction pushed exactly that word. In particular,
+/// a function prologue saving {r4, lr} leaves r4 at SP, not LR.
+bool pushesLinkRegister(llvm::ArrayRef<LowOp> Ops, size_t Call) {
+  size_t End = Call;
+  while (End && Ops[End - 1].Addr == Ops[Call].Addr)
+    --End; // BL writes PC and LR before CALL.
+  if (!End)
     return false;
-  const LowOp &Store = Ops[I - 1];
-  if (Store.Opcode != NdOp::STORE || Store.NumInputs < 2 ||
-      !Store.Inputs[1].isReg() || Store.Inputs[1].Offset != LinkRegister)
+  size_t Begin = End - 1;
+  while (Begin && Ops[Begin - 1].Addr == Ops[End - 1].Addr)
+    --Begin;
+  auto Push = Ops.slice(Begin, End - Begin);
+  constexpr uint16_t Word = sizeof(uint32_t);
+  const NdVar SP = NdVar::reg(armreg::SP, Word);
+  const NdVar LR = NdVar::reg(armreg::LR, Word);
+  if (Push.front().Opcode == NdOp::COPY && Push.front().NumInputs == 1 &&
+      Push.front().Output == NdVar::reg(armreg::PC, Word))
+    Push = Push.drop_front();
+  if (Push.empty() || Push.back().Opcode != NdOp::STORE ||
+      Push.back().NumInputs != 2 || Push.back().Inputs[1] != LR)
     return false;
-  for (size_t J = I - 1; J > 0 && Ops[J - 1].Addr == Store.Addr; --J)
-    if (Ops[J - 1].Output.isReg() && Ops[J - 1].Output.Offset == StackPointer)
-      return true;
-  return false;
+  const NdVar &Slot = Push.back().Inputs[0];
+  if (!Slot.isTemp() || Slot.Size != SP.Size)
+    return false;
+  // PUSH / STMDB sp!, {lr}.
+  if (Push.size() == 3)
+    return Push[0].Opcode == NdOp::INT_SUB && Push[0].NumInputs == 2 &&
+           Push[0].Output == SP && Push[0].Inputs[0] == SP &&
+           Push[0].Inputs[1] == NdVar::cst(Word, Word) &&
+           Push[1].Opcode == NdOp::INT_ADD && Push[1].NumInputs == 2 &&
+           Push[1].Output == Slot && Push[1].Inputs[0] == SP &&
+           Push[1].Inputs[1] == NdVar::cst(0, Word);
+  // STR lr, [sp, #-4]! uses the same temporary for the address and
+  // writeback. A post-indexed store, or a different adjustment, is distinct.
+  return Push.size() == 4 && Push[0].Opcode == NdOp::COPY &&
+         Push[0].NumInputs == 1 && Push[0].Output == Slot &&
+         Push[0].Inputs[0] == SP && Push[1].Opcode == NdOp::INT_ADD &&
+         Push[1].NumInputs == 2 && Push[1].Output == Slot &&
+         Push[1].Inputs[0] == Slot && Push[1].Inputs[1].isConst() &&
+         Push[1].Inputs[1].Size == Word &&
+         uint32_t(Push[1].Inputs[1].Offset) == uint32_t(-Word) &&
+         Push[2].Opcode == NdOp::COPY && Push[2].NumInputs == 1 &&
+         Push[2].Output == SP && Push[2].Inputs[0] == Slot;
 }
 
 /// Linux x86 entry profiling can call a bare RET or a JMP to a RET. Prove
@@ -2161,8 +2187,7 @@ MedFunc LowToMedConverter::convertFunction(
             continue;
           const auto &TRI = getTargetRegInfo(TheArch);
           if (TheArch == Arch::ARM && *Pops == TRI.PointerSize &&
-              pushesLinkRegister(LB.Ops, LowOpIndex, armreg::LR,
-                                 TRI.StackPointer)) {
+              pushesLinkRegister(LB.Ops, LowOpIndex)) {
             const NdVar SP = NdVar::reg(TRI.StackPointer, TRI.PointerSize);
             MedOp Load;
             Load.Opcode = NdOp::LOAD;

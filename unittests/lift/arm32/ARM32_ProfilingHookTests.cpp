@@ -68,7 +68,11 @@ TEST_F(ARM32_ProfilingHook, TheHookKeepsArgumentsAndPopsTheLinkRegister) {
     // The pop keeps the stack balanced: the epilogue's pop returns.
     EXPECT_NE(Plus.find("add_scaled(arg0, arg1)"), std::string::npos) << C;
     EXPECT_NE(Plus.find("return"), std::string::npos) << C;
-    EXPECT_EQ(C.find("__gnu_mcount_nc("), std::string::npos) << C;
+    EXPECT_EQ(Scaled.find("__gnu_mcount_nc("), std::string::npos) << C;
+    EXPECT_EQ(Plus.find("__gnu_mcount_nc("), std::string::npos) << C;
+    EXPECT_NE(definition(C, "ordinary_call").find("__gnu_mcount_nc("),
+              std::string::npos)
+        << C;
     EXPECT_EQ(C.find("__builtin_trap"), std::string::npos) << C;
     if (hasCrossTargetClang()) {
       const auto File = tmpFile(LLVM ? "mcount_llvm.c" : "mcount_high.c");

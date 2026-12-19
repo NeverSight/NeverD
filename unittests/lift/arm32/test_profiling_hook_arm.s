@@ -30,3 +30,13 @@ scaled_plus:
         add r0, r0, r4
         pop {r4, pc}
         .size scaled_plus, .-scaled_plus
+
+// A multiple push puts r4 at the top. The pop contract has no proof here.
+        .globl ordinary_call
+        .type ordinary_call, %function
+ordinary_call:
+        push {r4, lr}
+        bl __gnu_mcount_nc
+        add r0, r0, #1
+        pop {r4, pc}
+        .size ordinary_call, .-ordinary_call
