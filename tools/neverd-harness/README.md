@@ -3333,14 +3333,26 @@ drivers. The GUI always uses the production CLI.
   paths before connecting any client.
 - Look for `Picker case:` in each job. A separate temporary profile
   tests a save target claimed between selection and **Apply changes**.
-  The driver cancels on the existing filename; it never approves an OS
-  overwrite. The workspace must still refuse the collision on Apply.
+  Cancelling the reopened picker must retain the selected name. The
+  workspace must still refuse the collision on Apply.
   A separate Save loses write access to its temporary directory before
   Apply. The test verifies that a real temporary key file cannot be
   created, checks for leftovers and restores permissions before retrying.
   The folder picker also targets a pre-existing export.
   Blocked operations must show the error notice and preserve the protection
   record, encrypted snapshots and client files.
+- For both **Create recovery key** and **Rotate encryption key**, the
+  driver submits the active temporary `.ndkey` in Save. It declines the
+  native overwrite question and verifies that Save remains open and
+  Apply is disabled. It then closes and reopens Save and approves the
+  actual **Replace** (Windows: **Yes**) button. Only the path may be
+  returned. Apply must report a blocked operation. At each step the
+  test compares the key, protection record, histories and client files
+  byte for byte. The same key must recover access after restart.
+  These checks require the English hosted desktop controls and the
+  runner's existing macOS accessibility permission. A missing prompt
+  fails the test; the driver never requests or changes permissions for
+  accessibility.
 - Each runner creates six versions, encrypts them, saves a recovery file,
   checks that rotation refuses an existing filename and rotates to a new
   file. Save and Open must preserve Chinese characters, spaces and
