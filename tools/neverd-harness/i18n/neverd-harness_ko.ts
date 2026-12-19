@@ -415,6 +415,34 @@
 <context>
     <name>ContextMeter</name>
     <message>
+        <source>Retained text</source>
+        <translation>유지된 원문</translation>
+    </message>
+    <message>
+        <source>Partial request</source>
+        <translation>요청 발췌</translation>
+    </message>
+    <message>
+        <source>In summary range</source>
+        <translation>요약 범위 내</translation>
+    </message>
+    <message>
+        <source>Source unknown</source>
+        <translation>출처 알 수 없음</translation>
+    </message>
+    <message>
+        <source>Replaces previous version</source>
+        <translation>이전 버전 대체</translation>
+    </message>
+    <message>
+        <source>Show message</source>
+        <translation>메시지 보기</translation>
+    </message>
+    <message>
+        <source>Try in a copy</source>
+        <translation>사본에서 질문</translation>
+    </message>
+    <message>
         <source>Next message context</source>
         <translation>다음 메시지의 컨텍스트</translation>
     </message>

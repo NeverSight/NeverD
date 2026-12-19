@@ -415,6 +415,34 @@
 <context>
     <name>ContextMeter</name>
     <message>
+        <source>Retained text</source>
+        <translation>保留原文</translation>
+    </message>
+    <message>
+        <source>Partial request</source>
+        <translation>請求摘錄</translation>
+    </message>
+    <message>
+        <source>In summary range</source>
+        <translation>在摘要範圍內</translation>
+    </message>
+    <message>
+        <source>Source unknown</source>
+        <translation>來源不明</translation>
+    </message>
+    <message>
+        <source>Replaces previous version</source>
+        <translation>已取代舊版本</translation>
+    </message>
+    <message>
+        <source>Show message</source>
+        <translation>顯示訊息</translation>
+    </message>
+    <message>
+        <source>Try in a copy</source>
+        <translation>在副本中試問</translation>
+    </message>
+    <message>
         <source>Next message context</source>
         <translation>下一則訊息的上下文</translation>
     </message>

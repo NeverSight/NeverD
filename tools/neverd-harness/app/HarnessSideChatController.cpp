@@ -205,6 +205,7 @@ QVariantMap HarnessController::branchHistory(const QString &id, bool side,
                             {"role", m["role"]},
                             {"text", m["text"]},
                             {"status", m["status"]},
+                            {"edited", m["edited"].toBool()},
                             {"createdAt", m["createdAt"]},
                             {"objectId", ""}});
     if (selected) {

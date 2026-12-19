@@ -9,6 +9,7 @@ ToolButton {
     property var sessionBackend: null
     property bool sideContext: false
     signal branchRequested(string id)
+    signal sourceRequested(string id)
     property bool compact: false
     property bool pinned: false
     readonly property bool known: usage.tokens !== undefined
@@ -207,6 +208,8 @@ ToolButton {
     Dialog {
         id: review
         property var snapshot: ({})
+        property var selected: null
+        readonly property string branchId: selected ? (selected.branchable ? selected.id : "") : (snapshot.branchId || "")
         parent: Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(490, parent ? parent.width - 32 : 490)
@@ -215,7 +218,8 @@ ToolButton {
         padding: Theme.dialogPadding
         Overlay.modal: ModalDim {}
         background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
-        onClosed: snapshot = ({})
+        height: Math.min(implicitHeight, parent ? parent.height - 24 : implicitHeight)
+        onClosed: { selected = null; snapshot = ({}) }
         contentItem: ColumnLayout {
             spacing: Theme.spaceMedium
             component Info: Label {
@@ -245,19 +249,41 @@ ToolButton {
                 visible: count > 0
                 clip: true
                 spacing: Theme.spaceMedium
-                model: review.snapshot.entries || []
+                model: review.snapshot.sources || review.snapshot.entries || []
                 ScrollBar.vertical: ScrollBar {}
-                delegate: Label {
+                delegate: ItemDelegate {
+                    id: source
                     required property var modelData
+                    objectName: "contextSource" + modelData.number
                     width: edits.width - 12
-                    textFormat: Text.PlainText
-                    color: Theme.text
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 4
-                    elide: Text.ElideRight
-                    readonly property string kind: modelData.kind === "edit" ? qsTr("Active edit")
-                        : modelData.kind === "request" ? qsTr("Earlier request") : qsTr("Transcript only")
-                    text: "#" + modelData.number + " · " + kind + "\n" + modelData.excerpt
+                    padding: Theme.spaceSmall
+                    enabled: !!modelData.id
+                    highlighted: enabled && review.selected?.id === modelData.id
+                    readonly property string kind: ({
+                        edit: qsTr("Active edit"), request: qsTr("Earlier request"),
+                        full: qsTr("Retained text"), excerpt: qsTr("Partial request"),
+                        range: qsTr("In summary range"), unknown: qsTr("Source unknown")
+                    })[modelData.kind] || qsTr("Transcript only")
+                    readonly property string author: !modelData.role ? "" : modelData.role === "user"
+                        ? qsTranslate("ChatTranscript", "You") : qsTranslate("TurnUsageLabel", "Answer")
+                    text: ["#" + modelData.number, author, kind,
+                           modelData.edited ? qsTr("Replaces previous version") : ""].filter(Boolean).join(" · ")
+                        + "\n" + modelData.excerpt
+                    contentItem: Label {
+                        text: source.text
+                        textFormat: Text.PlainText
+                        color: source.highlighted ? Theme.rowSelectedText : Theme.text
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 4
+                        elide: Text.ElideRight
+                    }
+                    background: Rectangle {
+                        radius: Theme.toolRadius
+                        color: source.highlighted ? Theme.rowSelected : source.hovered ? Theme.toolHover : "transparent"
+                        border.width: source.visualFocus ? 1 : 0
+                        border.color: Theme.text
+                    }
+                    onClicked: review.selected = modelData
                 }
             }
             Info {
@@ -277,7 +303,9 @@ ToolButton {
             }
             GridLayout {
                 Layout.alignment: Qt.AlignRight
-                columns: closeReview.implicitWidth + branch.implicitWidth + columnSpacing <= review.availableWidth ? 2 : 1
+                columns: closeReview.implicitWidth + branch.implicitWidth
+                    + (locate.visible ? locate.implicitWidth + columnSpacing : 0)
+                    + columnSpacing <= review.availableWidth ? 3 : 1
                 ActionButton {
                     id: closeReview
                     Layout.alignment: Qt.AlignRight
@@ -285,12 +313,24 @@ ToolButton {
                     onClicked: review.close()
                 }
                 ActionButton {
+                    id: locate
+                    objectName: "locateContextSource"
+                    Layout.alignment: Qt.AlignRight
+                    visible: !!review.selected
+                    text: qsTr("Show message")
+                    onClicked: {
+                        const messageId = review.selected.id
+                        review.close()
+                        meter.sourceRequested(messageId)
+                    }
+                }
+                ActionButton {
                     id: branch
                     objectName: "previewContextBranch"
-                    visible: !!review.snapshot.branchId
-                    text: qsTr("Preview branch")
+                    visible: !!review.branchId
+                    text: review.snapshot.sources ? qsTr("Try in a copy") : qsTr("Preview branch")
                     onClicked: {
-                        const messageId = review.snapshot.branchId
+                        const messageId = review.branchId
                         review.close()
                         meter.branchRequested(messageId)
                     }

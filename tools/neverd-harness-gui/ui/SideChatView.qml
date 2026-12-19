@@ -231,6 +231,11 @@ ColumnLayout {
                         sessionBackend: view.backend
                         sideContext: true
                         onBranchRequested: id => messageList.previewBranch(id)
+                        onSourceRequested: id => {
+                            if (view.chat.inheritedMessages.some(m => m.id === id))
+                                view.showInherited = true
+                            Qt.callLater(() => messageList.jumpToPrompt(id))
+                        }
                     }
                     ActionButton { visible: view.chat && view.chat.running; glyph: "stop"; hint: qsTr("Stop and pause the queue"); onClicked: view.chat.cancel() }
                     ActionButton {

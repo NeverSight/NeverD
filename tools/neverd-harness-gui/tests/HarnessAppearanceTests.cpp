@@ -725,6 +725,8 @@ ContextMeter {
     id: meter
     property int reads: 0
     property string selected: ""
+    property string located: ""
+    onSourceRequested: id => located = id
     sideContext: true
     sessionBackend: QtObject {
         property var sideChat: ({running: false})
@@ -732,6 +734,8 @@ ContextMeter {
             ++meter.reads
             return {through:4, summary:true, stopReason:"stream", manualRetry:true,
                     entries:[{kind:"record",number:2,excerpt:"<b>hello</b>"}],
+                    sources:meter.reads > 1 ? [{id:"first", number:1, role:"user", edited:true,
+                        branchable:true, kind:"excerpt", excerpt:"<b>MAPLE</b>"}] : null,
                     branchId:side ? "side" : "main"}
         }
     }
@@ -765,6 +769,25 @@ ContextMeter {
     QVERIFY(QMetaObject::invokeMethod(
         visibleItem(window.contentItem(), "previewContextBranch"), "click"));
     QCOMPARE(root->property("selected").toString(), "side");
+    for (const auto *action : {"locateContextSource", "previewContextBranch"}) {
+      QTRY_VERIFY(!visibleItem(window.contentItem(), "previewContextBranch"));
+      QVERIFY(QMetaObject::invokeMethod(meter, "click"));
+      QTRY_VERIFY(visibleItem(window.contentItem(), "reviewNextContext"));
+      QVERIFY(QMetaObject::invokeMethod(
+          visibleItem(window.contentItem(), "reviewNextContext"), "click"));
+      QTRY_VERIFY(visibleItem(window.contentItem(), "contextSource1"));
+      auto *source = visibleItem(window.contentItem(), "contextSource1");
+      const auto label = source->property("text").toString();
+      QVERIFY(label.contains("Partial request") && label.contains("<b>MAPLE"));
+      QVERIFY(label.contains("Replaces previous version"));
+      QVERIFY(QMetaObject::invokeMethod(source, "click"));
+      QTRY_VERIFY(visibleItem(window.contentItem(), action));
+      QCOMPARE(root->property("selected").toString(), "side");
+      QVERIFY(QMetaObject::invokeMethod(
+          visibleItem(window.contentItem(), action), "click"));
+      QCOMPARE(root->property("located").toString(), "first");
+    }
+    QCOMPARE(root->property("selected").toString(), "first");
   }
 
   void sessionTotalsDoNotInventUsage() {

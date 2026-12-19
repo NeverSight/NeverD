@@ -412,6 +412,7 @@ Surface {
                             sessionBackend: conversation.backend
                             compact: conversation.width < 660
                             onBranchRequested: id => messageList.previewBranch(id)
+                            onSourceRequested: id => messageList.jumpToPrompt(id)
                         }
                         ActionButton {
                             visible: conversation.backend.running

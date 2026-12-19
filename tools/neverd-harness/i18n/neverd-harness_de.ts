@@ -415,6 +415,34 @@
 <context>
     <name>ContextMeter</name>
     <message>
+        <source>Retained text</source>
+        <translation>Beibehaltener Text</translation>
+    </message>
+    <message>
+        <source>Partial request</source>
+        <translation>Anfrageauszug</translation>
+    </message>
+    <message>
+        <source>In summary range</source>
+        <translation>Im Zusammenfassungsbereich</translation>
+    </message>
+    <message>
+        <source>Source unknown</source>
+        <translation>Quelle unbekannt</translation>
+    </message>
+    <message>
+        <source>Replaces previous version</source>
+        <translation>Ersetzt frühere Fassung</translation>
+    </message>
+    <message>
+        <source>Show message</source>
+        <translation>Nachricht zeigen</translation>
+    </message>
+    <message>
+        <source>Try in a copy</source>
+        <translation>In Kopie testen</translation>
+    </message>
+    <message>
         <source>Next message context</source>
         <translation>Kontext der nächsten Nachricht</translation>
     </message>

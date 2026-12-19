@@ -2272,6 +2272,22 @@ panel never resends a request or exposes provider items. **Preview branch**
 uses the most recent branchable transcript-only edit, otherwise the latest
 eligible message. Nothing is copied until you confirm in the branch dialog.
 
+Select a row for **Show message** (then edit in the transcript) or
+**Try in a copy**. The latter opens the same revision-checked branch
+preview at that message, not a model request. Confirm to start a separate
+side conversation with the chosen public text. Ask there only if you
+want to send a question. A copy has no live link back to the original.
+
+The workspace response from `previewNextContext(side)` retains `entries`
+and adds `sources` with a public message ID, number, role, excerpt, edit
+flag and branch eligibility. `full` marks a retained pair, `request` an
+earlier question without its reply, `excerpt` a partial request.
+`range` means within the summary boundary, not a promise that any fact
+survived. `record` means transcript only. `unknown` means a source could
+not be linked reliably. The edit indicator marks a version replaced in
+the transcript; a transcript-only edit does not rewrite a summary.
+Harness never infers that two similar requests supersede each other.
+
 ### Cross-turn prefix experiment (off by default)
 
 For a DeepSeek Chat Completions text conversation, set `NEVERD_HARNESS_CHAT_PREFIX` to

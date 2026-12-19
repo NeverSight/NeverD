@@ -415,6 +415,34 @@
 <context>
     <name>ContextMeter</name>
     <message>
+        <source>Retained text</source>
+        <translation>النص المحفوظ</translation>
+    </message>
+    <message>
+        <source>Partial request</source>
+        <translation>جزء من الطلب</translation>
+    </message>
+    <message>
+        <source>In summary range</source>
+        <translation>ضمن نطاق الملخص</translation>
+    </message>
+    <message>
+        <source>Source unknown</source>
+        <translation>مصدر غير معروف</translation>
+    </message>
+    <message>
+        <source>Replaces previous version</source>
+        <translation>يحل محل النسخة السابقة</translation>
+    </message>
+    <message>
+        <source>Show message</source>
+        <translation>عرض الرسالة</translation>
+    </message>
+    <message>
+        <source>Try in a copy</source>
+        <translation>جرّب في نسخة</translation>
+    </message>
+    <message>
         <source>Next message context</source>
         <translation>سياق الرسالة التالية</translation>
     </message>

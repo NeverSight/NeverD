@@ -415,6 +415,34 @@
 <context>
     <name>ContextMeter</name>
     <message>
+        <source>Retained text</source>
+        <translation>保持された原文</translation>
+    </message>
+    <message>
+        <source>Partial request</source>
+        <translation>リクエストの抜粋</translation>
+    </message>
+    <message>
+        <source>In summary range</source>
+        <translation>要約の対象範囲</translation>
+    </message>
+    <message>
+        <source>Source unknown</source>
+        <translation>出典不明</translation>
+    </message>
+    <message>
+        <source>Replaces previous version</source>
+        <translation>旧版を置換</translation>
+    </message>
+    <message>
+        <source>Show message</source>
+        <translation>メッセージを表示</translation>
+    </message>
+    <message>
+        <source>Try in a copy</source>
+        <translation>コピーで試す</translation>
+    </message>
+    <message>
         <source>Next message context</source>
         <translation>次のメッセージのコンテキスト</translation>
     </message>

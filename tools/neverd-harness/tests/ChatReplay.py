@@ -2264,6 +2264,91 @@ def context_review():
                 assert not latest["manualRetry"] and latest["stopReason"] == "no_answer"
 
 
+def memory_sources():
+    # Retain IDs across repeated text, edits, compaction and public-only forks.
+    for p in PROTOCOLS:
+        for side in (False, True):
+            for mode in ("pair", "request", "edit", "record", "legacy", "fork", "twice", "excerpt"):
+                compact = mode != "pair"
+                prompt = "Code MAPLE." if mode != "excerpt" else "HEAD " + "rain " * 12500 + " TAIL"
+                plan = [protocol_reply(p, "Sky. " * 1600), protocol_reply(p, "OK")]
+                if compact:
+                    plan.append(protocol_reply(p, SUMMARY))
+                if mode == "twice":
+                    plan.extend([protocol_reply(p, "Lake. " * 1600), protocol_reply(p, SUMMARY)])
+                if mode == "fork":
+                    plan.append(protocol_reply(p, "Copy only"))
+                with case(f"source_{p}_{side}_{mode}", plan, protocol=p, model=chat_model(p)) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    c.ask(prompt, side)
+                    c.ask("Code MAPLE.", side)
+                    rows = list(c.side_rows if side else c.rows)
+                    path = next(c.book.rglob("context.json"))
+                    if compact:
+                        assert c.invoke("compactSession", side)
+                        c.idle(side)
+                    if mode == "legacy":
+                        data = json.loads(path.read_bytes())
+                        data["usage"].pop("summaryThroughId")
+                        data["groups"][0].pop("runId")
+                        path.write_text(json.dumps(data), encoding="utf-8")
+                    if mode in ("edit", "record", "fork"):
+                        mid = rows[int(mode == "record")]["id"]
+                        assert c.invoke("editMessage", mid, "Revised ORCHID.", side)
+                    if mode == "twice":
+                        c.ask("Another day.", side)
+                        assert c.invoke("compactSession", side)
+                        c.idle(side)
+                    c.reopen()
+                    before = path.read_bytes()
+                    used = len(c.requests)
+                    view = c.invoke("previewNextContext", side)
+                    assert "sources" in view and "fixture-private" not in str(view)
+                    items = view["sources"]
+                    assert [m["id"] for m in items[:4]] == [m["id"] for m in rows]
+                    assert [m["number"] for m in items] == list(range(1, len(items) + 1))
+                    assert all(m["branchable"] and len(m["excerpt"]) <= 160 for m in items)
+                    assert before == path.read_bytes() and used == len(c.requests)
+                    kinds = [m["kind"] for m in items]
+                    if mode == "pair":
+                        assert kinds == ["full"] * 4
+                    elif mode == "legacy":
+                        assert view["through"] == 0 and kinds[0] == "unknown"
+                    elif mode == "twice":
+                        assert view["summary"] and view["through"] >= 2
+                        assert len(items) == 6 and view["through"] == 6, kinds
+                        assert items[-1]["kind"] == "range" and items[-2]["kind"] == "request", (
+                            kinds
+                        )
+                    elif mode == "record":
+                        assert items[1]["edited"] and kinds[1] == "record"
+                    elif mode == "excerpt":
+                        assert kinds[0] == "excerpt" and "rain" in items[0]["excerpt"]
+                    elif mode == "request":
+                        assert view["through"] == 2
+                        assert kinds == ["request", "range", "full", "full"]
+                    else:
+                        assert items[0]["edited"] and not view["summary"]
+                        assert items[0]["excerpt"] == "Revised ORCHID."
+                        assert kinds == ["request", "record", "full", "full"]
+                    if mode == "fork":
+                        end = items[1]["id"]
+                        preview = c.invoke("previewBranch", end, side)
+                        assert not c.side_opened
+                        assert c.invoke("branchFromMessage", end, side, preview["revision"])
+                        c.export(True)
+                        assert c.side_opened == 1 and len(c.requests) == used
+                        c.reopen()
+                        copy = c.invoke("previewNextContext", True)["sources"]
+                        assert len(copy) == 2 and all(x["kind"] == "full" for x in copy)
+                        assert copy[0]["edited"] and copy[0]["id"] == rows[0]["id"]
+                        assert c.ask("Check", True)["text"] == "Copy only"
+                        wire = str(c.requests[-1])
+                        assert "ORCHID" in wire and "Code MAPLE" not in wire
+                        assert path.read_bytes() == before
+
+
 def prepared_tail():
     for p in PROTOCOLS:
         for side in (False, True):
@@ -3876,7 +3961,11 @@ if __name__ == "__main__":
         checkpoint_backoff: 72,
     }
     suites = dict(
-        replay=groups, continuity=continuity, reliability=reliability, recovery=recovery_groups
+        memory={memory_sources: 48},
+        replay=groups,
+        continuity=continuity,
+        reliability=reliability,
+        recovery=recovery_groups,
     )
     select = parser.add_mutually_exclusive_group()
     select.add_argument(
