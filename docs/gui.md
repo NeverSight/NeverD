@@ -46,8 +46,8 @@ ctest --test-dir build-gui --output-on-failure
 | Work with Harness projects | `neverd-harness` | `neverd-harness-gui` |
 
 Short commands in `bin/`: `nd` and `nd-gui` for NeverD, `ndh` and `ndh-gui` for
-Harness (CLI and GUI, respectively). They are relative symlinks on macOS and
-Linux and `.cmd` launchers on Windows. Configure with
+Harness (CLI and GUI, respectively). Windows uses `.cmd` launchers, macOS
+uses scripts for GUI shortcuts, and other shortcuts are relative symlinks. Configure with
 `-DNEVERD_COMMAND_ALIASES=OFF` to omit them.
 
 Windows adds `.exe` to the full names in the table. You can run the CLI programs

@@ -33,7 +33,7 @@ ctest --test-dir build-gui --output-on-failure
 | バイナリを解析する | `neverd` | `neverd-gui` |
 | Harness プロジェクトを扱う | `neverd-harness` | `neverd-harness-gui` |
 
-`bin/` の短縮コマンドは、NeverD が `nd` と `nd-gui`、Harness が `ndh` と `ndh-gui` です（それぞれ CLI、GUI の順）。macOS と Linux では相対シンボリックリンク、Windows では `.cmd` スクリプトを使います。不要な場合は構成時に `-DNEVERD_COMMAND_ALIASES=OFF` を指定してください。
+`bin/` の短縮コマンドは、NeverD が `nd` と `nd-gui`、Harness が `ndh` と `ndh-gui` です（それぞれ CLI、GUI の順）。Windows では `.cmd` スクリプト、macOS の GUI では起動スクリプトを使い、それ以外は相対シンボリックリンクを使います。不要な場合は構成時に `-DNEVERD_COMMAND_ALIASES=OFF` を指定してください。
 
 Windows では各名前に `.exe` が付きます。macOS ではビルドディレクトリの `bin/neverd-gui.app` または `bin/neverd-harness-gui.app` を開きます。パッケージ化された `NeverD.app` と `NeverD Harness.app` はワーカーをバンドル内に持ち、2 つの CLI コマンドは `bin/` に置かれます。Windows には ZIP、Linux には tar.xz アーカイブを提供し、Debian と Ubuntu にはオプションの `.deb`、Arch Linux にはネイティブの `.pkg.tar.zst` もあります。Linux では `build-gui/bin/neverd-gui FILE` を実行するか、インストールされたデスクトップエントリを使います。
 

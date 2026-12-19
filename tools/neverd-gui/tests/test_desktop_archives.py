@@ -227,7 +227,7 @@ class MacBundleDistribution(unittest.TestCase):
             source = Path(directory)
             (source / "main.c").write_text(
                 '#include <string.h>\nint main(int argc, char **argv) {\n'
-                '  return argc == 2 && !strcmp(argv[1], "two words") ? 23 : 1;\n}\n')
+                '  return argc == 2 && strstr(argv[0], ".app/Contents/MacOS/") && !strcmp(argv[1], "two words") ? 23 : 1;\n}\n')
             helper = MODULE.with_name("NeverDMacProduct.cmake")
             (source / "CMakeLists.txt").write_text(f'''cmake_minimum_required(VERSION 3.24)
 project(MacBundle LANGUAGES C)
@@ -256,9 +256,7 @@ neverd_install_mac_product(neverd-harness-gui "NeverD Harness" ndh-gui)
             entry, = (app / "Contents/MacOS").iterdir()
             self.assertEqual(entry.name, info["CFBundleExecutable"])
             for alias in (build / "ndh-gui", stage / "bin/ndh-gui"):
-                self.assertTrue(alias.is_symlink())
-                self.assertFalse(os.path.isabs(os.readlink(alias)))
-                self.assertEqual(subprocess.call([alias, "two words"]), 23)
+                self.assertEqual(subprocess.call([alias, "two words"], cwd=source), 23)
             config = (app / "Contents/Resources/qt.conf").read_text()
             self.assertIn("QmlImports = Resources/qml", config)
             self.assertNotIn(str(build), config)

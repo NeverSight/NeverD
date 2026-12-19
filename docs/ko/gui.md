@@ -33,7 +33,7 @@ ctest --test-dir build-gui --output-on-failure
 | 바이너리 분석 | `neverd` | `neverd-gui` |
 | Harness 프로젝트 작업 | `neverd-harness` | `neverd-harness-gui` |
 
-`bin/`에서 NeverD는 `nd`와 `nd-gui`, Harness는 `ndh`와 `ndh-gui`로 실행할 수 있습니다(각각 CLI와 GUI 순서). macOS와 Linux에서는 상대 경로 심볼릭 링크를, Windows에서는 `.cmd` 스크립트를 사용합니다. 제외하려면 구성 시 `-DNEVERD_COMMAND_ALIASES=OFF`를 지정하세요.
+`bin/`에서 NeverD는 `nd`와 `nd-gui`, Harness는 `ndh`와 `ndh-gui`로 실행할 수 있습니다(각각 CLI와 GUI 순서). Windows에서는 `.cmd` 스크립트를, macOS의 GUI에서는 실행 스크립트를 사용합니다. 나머지는 상대 경로 심볼릭 링크입니다. 제외하려면 구성 시 `-DNEVERD_COMMAND_ALIASES=OFF`를 지정하세요.
 
 Windows에서는 각 이름에 `.exe`가 붙습니다. macOS에서는 빌드 디렉터리의 `bin/neverd-gui.app` 또는 `bin/neverd-harness-gui.app`을 엽니다. 패키징된 `NeverD.app`과 `NeverD Harness.app`은 워커를 번들 안에 담고 CLI 명령 두 개는 `bin/`에 둡니다. Windows용으로는 ZIP, Linux용으로는 tar.xz 아카이브를 제공하며, Debian과 Ubuntu용 선택 사항인 `.deb`, Arch Linux용 네이티브 `.pkg.tar.zst`도 있습니다. Linux에서는 `build-gui/bin/neverd-gui FILE`을 실행하거나 설치된 데스크톱 항목을 사용합니다.
 

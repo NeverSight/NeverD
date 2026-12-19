@@ -9,6 +9,16 @@ function(_neverd_windows_alias program shortcut)
     CONTENT "@\"%~dp0@program@.exe\" %*\n" @ONLY NEWLINE_STYLE CRLF)
 endfunction()
 
+# Launch by the real executable path so Cocoa and Qt can find Info.plist,
+# qt.conf and the private platform plugin. A symlink can hide the bundle.
+function(neverd_mac_launcher output entry)
+  string(CONFIGURE [=[#!/bin/sh
+exec "$(/usr/bin/dirname "$0")/@entry@" "$@"
+]=] launcher @ONLY)
+  file(GENERATE OUTPUT "${output}" CONTENT "${launcher}"
+    FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+endfunction()
+
 function(neverd_build_alias program shortcut)
   if(NOT NEVERD_COMMAND_ALIASES)
     return()
@@ -22,15 +32,18 @@ function(neverd_build_alias program shortcut)
   elseif(UNIX)
     get_target_property(bundle ${program} MACOSX_BUNDLE)
     if(APPLE AND bundle)
-      set(bin "$<TARGET_BUNDLE_DIR:${program}>/..")
-      set(entry "$<TARGET_BUNDLE_DIR_NAME:${program}>/Contents/MacOS/$<TARGET_FILE_NAME:${program}>")
+      set(script "${CMAKE_CURRENT_BINARY_DIR}/aliases/build/$<CONFIG>/${shortcut}")
+      neverd_mac_launcher("${script}"
+        "$<TARGET_BUNDLE_DIR_NAME:${program}>/Contents/MacOS/$<TARGET_FILE_NAME:${program}>")
+      add_custom_command(TARGET ${program} POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${script}" "$<TARGET_BUNDLE_DIR:${program}>/.."
+        VERBATIM)
     else()
-      set(bin "$<TARGET_FILE_DIR:${program}>")
-      set(entry "$<TARGET_FILE_NAME:${program}>")
+      add_custom_command(TARGET ${program} POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E create_symlink "$<TARGET_FILE_NAME:${program}>"
+          "$<TARGET_FILE_DIR:${program}>/${shortcut}"
+        VERBATIM)
     endif()
-    add_custom_command(TARGET ${program} POST_BUILD
-      COMMAND "${CMAKE_COMMAND}" -E create_symlink "${entry}" "${bin}/${shortcut}"
-      VERBATIM)
   endif()
 endfunction()
 

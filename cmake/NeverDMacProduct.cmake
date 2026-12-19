@@ -7,7 +7,11 @@ function(neverd_install_mac_product target product shortcut)
     USE_SOURCE_PERMISSIONS REGEX "/MacOS/${target}$" EXCLUDE
     REGEX "/Resources/qt[.]conf$" EXCLUDE REGEX "/MacOS/(neverd-worker|licenses|signature)$" EXCLUDE)
   install(PROGRAMS "$<TARGET_FILE:${target}>" DESTINATION "${contents}/MacOS" RENAME "${product}")
-  neverd_install_alias("../${contents}/MacOS/${product}" "${shortcut}")
+  if(NEVERD_COMMAND_ALIASES)
+    set(script "${CMAKE_CURRENT_BINARY_DIR}/aliases/install/${shortcut}")
+    neverd_mac_launcher("${script}" "../${contents}/MacOS/${product}")
+    install(PROGRAMS "${script}" DESTINATION bin)
+  endif()
   # Use the installed bundle's private Qt runtime, independently of the build kit.
   install(FILES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../tools/neverd-gui/resources/macos-qt.conf"
     DESTINATION "${contents}/Resources" RENAME qt.conf)

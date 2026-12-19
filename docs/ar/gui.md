@@ -33,7 +33,7 @@ ctest --test-dir build-gui --output-on-failure
 | تحليل ملف ثنائي | `neverd` | `neverd-gui` |
 | العمل مع مشاريع Harness | `neverd-harness` | `neverd-harness-gui` |
 
-الأوامر المختصرة في `bin/` هي `nd` و`nd-gui` لتشغيل NeverD، و`ndh` و`ndh-gui` لتشغيل Harness (سطر الأوامر ثم الواجهة الرسومية). وهي روابط رمزية نسبية في macOS وLinux وملفات تشغيل `.cmd` في Windows. لاستبعادها استخدم `-DNEVERD_COMMAND_ALIASES=OFF` عند ضبط البناء.
+الأوامر المختصرة في `bin/` هي `nd` و`nd-gui` لتشغيل NeverD، و`ndh` و`ndh-gui` لتشغيل Harness (سطر الأوامر ثم الواجهة الرسومية). يستخدم Windows ملفات تشغيل `.cmd`، ويستخدم macOS برامج نصية لتشغيل الواجهات الرسومية، أما بقية الاختصارات فهي روابط رمزية نسبية. لاستبعادها استخدم `-DNEVERD_COMMAND_ALIASES=OFF` عند ضبط البناء.
 
 تضيف Windows الامتداد `.exe` إلى كل اسم. وعلى macOS افتح `bin/neverd-gui.app` أو `bin/neverd-harness-gui.app` في مجلد البناء؛ وفي الحزمتين الجاهزتين `NeverD.app` و`NeverD Harness.app` يكون العامل داخل الحزمة، ويبقى أمرا CLI في `bin/`. وتُوزَّع على Windows حزمة ZIP وعلى Linux أرشيف tar.xz، وتوفّر Debian وUbuntu أيضًا حزمة `.deb` اختيارية، وتوفّر Arch Linux حزمة `.pkg.tar.zst` أصلية. وعلى Linux شغّل `build-gui/bin/neverd-gui FILE` أو استخدم مدخل سطح المكتب المثبّت.
 

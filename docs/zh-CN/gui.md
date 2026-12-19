@@ -33,7 +33,7 @@ ctest --test-dir build-gui --output-on-failure
 | 分析二进制文件 | `neverd` | `neverd-gui` |
 | 处理 Harness 项目 | `neverd-harness` | `neverd-harness-gui` |
 
-`bin/` 中提供四个快捷命令：`nd` 和 `nd-gui` 分别启动 NeverD 的命令行和图形界面，`ndh` 和 `ndh-gui` 对应 Harness 的两个入口。macOS 和 Linux 使用相对符号链接，Windows 使用 `.cmd` 启动脚本。配置时添加 `-DNEVERD_COMMAND_ALIASES=OFF` 可禁用这些快捷命令。
+`bin/` 中提供四个快捷命令：`nd` 和 `nd-gui` 分别启动 NeverD 的命令行和图形界面，`ndh` 和 `ndh-gui` 对应 Harness 的两个入口。Windows 使用 `.cmd` 启动脚本，macOS 的图形界面使用 shell 启动脚本，其余快捷命令使用相对符号链接。配置时添加 `-DNEVERD_COMMAND_ALIASES=OFF` 可禁用这些快捷命令。
 
 在 Windows 上，每个名称都带 `.exe`。在 macOS 上，请打开构建目录中的 `bin/neverd-gui.app` 或 `bin/neverd-harness-gui.app`；打包后的 `NeverD.app` 和 `NeverD Harness.app` 把工作进程放在应用包内，两个 CLI 命令位于 `bin/`。Windows 提供 ZIP，Linux 提供 tar.xz 压缩包，Debian 和 Ubuntu 另有可选的 `.deb`，Arch Linux 另有原生的 `.pkg.tar.zst`。在 Linux 上，运行 `build-gui/bin/neverd-gui FILE`，或使用已安装的桌面入口。
 

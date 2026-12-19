@@ -33,7 +33,7 @@ ctest --test-dir build-gui --output-on-failure
 | Analyser un binaire | `neverd` | `neverd-gui` |
 | Travailler avec des projets Harness | `neverd-harness` | `neverd-harness-gui` |
 
-Commandes courtes dans `bin/` : `nd` et `nd-gui` pour NeverD, `ndh` et `ndh-gui` pour Harness (CLI et GUI, respectivement). Ce sont des liens symboliques relatifs sous macOS et Linux, et des scripts `.cmd` sous Windows. Pour les omettre, configurez avec `-DNEVERD_COMMAND_ALIASES=OFF`.
+Commandes courtes dans `bin/` : `nd` et `nd-gui` pour NeverD, `ndh` et `ndh-gui` pour Harness (CLI et GUI, respectivement). Windows utilise des scripts `.cmd` et macOS des scripts pour les interfaces graphiques. Les autres raccourcis sont des liens symboliques relatifs. Pour les omettre, configurez avec `-DNEVERD_COMMAND_ALIASES=OFF`.
 
 Sous Windows, chaque nom prend l’extension `.exe`. Sous macOS, ouvrez `bin/neverd-gui.app` ou `bin/neverd-harness-gui.app` dans le répertoire de compilation ; les `NeverD.app` et `NeverD Harness.app` empaquetés embarquent leur worker dans le bundle et gardent les deux commandes CLI dans `bin/`. Windows est livré avec une archive ZIP et Linux avec une archive tar.xz ; Debian et Ubuntu disposent aussi d’un `.deb` facultatif, et Arch Linux d’un `.pkg.tar.zst` natif. Sous Linux, exécutez `build-gui/bin/neverd-gui FILE` ou utilisez l’entrée de bureau installée.
 

@@ -59,8 +59,9 @@ By default each program also has a shortcut in `bin/`:
 | `ndh` → `neverd-harness` | `ndh-gui` → `neverd-harness-gui` | NeverD Harness |
 
 Only supplied programs get shortcuts. Use the full names for CMake targets
-and application settings. On Linux and macOS the shortcuts are relative
-symlinks; on Windows they are `.cmd` launchers. Add the product's `bin/` to
+and application settings. Windows uses `.cmd` launchers. On macOS, GUI shortcuts
+run the actual bundle executable so Qt finds its private plugins. Linux shortcuts
+and macOS CLI shortcuts are relative symlinks. Add the product's `bin/` to
 `PATH` to use them from other directories. No shell profile is modified.
 For a prefix where a short name is already in use, configure a fresh build
 with `-DNEVERD_COMMAND_ALIASES=OFF`. The single-app macOS packaging helper
