@@ -191,6 +191,10 @@
         <translation>В этом чате нет подходящего завершённого ответа.</translation>
     </message>
     <message>
+        <source>Restore last prompt</source>
+        <translation>Вернуть последний запрос</translation>
+    </message>
+    <message>
         <source>Copy latest reply</source>
         <translation>Копировать последний ответ</translation>
     </message>

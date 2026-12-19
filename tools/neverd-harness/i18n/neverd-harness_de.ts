@@ -191,6 +191,10 @@
         <translation>Keine passende abgeschlossene Antwort in diesem Chat.</translation>
     </message>
     <message>
+        <source>Restore last prompt</source>
+        <translation>Letzte Frage wiederherstellen</translation>
+    </message>
+    <message>
         <source>Copy latest reply</source>
         <translation>Letzte Antwort kopieren</translation>
     </message>

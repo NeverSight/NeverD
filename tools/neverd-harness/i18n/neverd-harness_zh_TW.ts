@@ -191,6 +191,10 @@
         <translation>目前交談中沒有對應的已完成回覆。</translation>
     </message>
     <message>
+        <source>Restore last prompt</source>
+        <translation>取回上次提問</translation>
+    </message>
+    <message>
         <source>Copy latest reply</source>
         <translation>複製最新回覆</translation>
     </message>

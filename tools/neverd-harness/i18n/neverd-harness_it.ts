@@ -191,6 +191,10 @@
         <translation>Nessuna risposta completata corrispondente nella chat.</translation>
     </message>
     <message>
+        <source>Restore last prompt</source>
+        <translation>Riprendi l’ultima domanda</translation>
+    </message>
+    <message>
         <source>Copy latest reply</source>
         <translation>Copia l’ultima risposta</translation>
     </message>

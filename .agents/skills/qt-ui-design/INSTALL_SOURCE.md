@@ -260,3 +260,8 @@ and [Claude Code effort controls](https://code.claude.com/docs/en/model-config#a
 The single-column menu, translated command arguments and pointer handoff
 are NeverD choices. See Qt's [HoverHandler](https://doc.qt.io/qt-6/qml-qtquick-hoverhandler.html).
 No external code or assets were imported.
+
+The 1.69 review compared [Codex prompt recall](https://learn.chatgpt.com/docs/reference/commands)
+and [Claude Code's classic reverse search](https://code.claude.com/docs/en/interactive-mode#reverse-search-with-ctrl-r).
+NeverD keeps ↑ for its picker, limits recall to the active chat and never
+sends a result on selection. No external code or assets were imported.

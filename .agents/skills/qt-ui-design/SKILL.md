@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.68"
+  version: "1.69"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Center compact picker rows, separate saved effort from hover, and accept localized level names in both chats."
+  changelog: "Keep recall local to each chat, show the search hit in long prompts and restore the full text in one undoable edit."
 ---
 # Qt UI Design
 
@@ -31,9 +31,14 @@ actual surface. Inspect the whole edit bubble, not just its buttons. Match
 the visible right and bottom gutters. Test a long translation and a draft
 that scrolls without moving Save and Cancel. Test keyboard
 focus after editing and when reopening a side draft. Keep finding text and
-recalling a prompt separate. Select real text with the pointer in both
-transcripts. Compare quoting it, asking in a side chat and copying it with
-finding the same words. Preview two references with the same title and
+recalling a prompt separate. In both chats restore the last question,
+undo once, then search for a word near the end of a long question. Cycle
+in both directions without disturbing a selected draft. Check the jump
+arrow in the rendered popup, not just the item tree.
+
+Select real text with the pointer in both transcripts. Compare quoting it,
+asking in a side chat and copying it with finding the same words.
+Preview two references with the same title and
 confirm which one will be removed before clicking. Follow a sent quote back
 to the second of two identical phrases. Verify the saved text after an edit.
 Jump through repeated questions, then return to the same line in a long

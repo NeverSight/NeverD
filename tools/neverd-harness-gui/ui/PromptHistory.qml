@@ -18,21 +18,40 @@ Popup {
     x: editor.LayoutMirroring.enabled ? parent.width - width : 0
     y: -height - Theme.spaceSmall
     readonly property int chromeHeight: 2 * padding + header.implicitHeight + 1
-                                        + 2 * Theme.spaceTiny + (hint.visible ? hint.implicitHeight + Theme.spaceTiny : 0)
-    height: chromeHeight + Math.min(Math.max(1, Math.min(5, matchCount)) * Theme.rowHeight,
-                                    Math.max(Theme.rowHeight, parent.mapToItem(null, 0, 0).y - chromeHeight - 16))
+                                        + 2 * Theme.spaceTiny
+                                        + (hint.visible ? hint.implicitHeight + 1 + 3 * Theme.spaceTiny : 0)
+    readonly property int visibleRows: {
+        const top = parent.parent?.mapToItem(null, parent.x, parent.y).y ?? parent.y
+        const room = top - chromeHeight - 2 * margins
+        return Math.max(1, Math.min(5, matchCount, Math.floor(room / rows.rowHeight)))
+    }
+    height: chromeHeight + visibleRows * rows.rowHeight
     // Recall is deduplicated and inserts. The index lists occurrences and
     // treats the whole row, including Enter, as a jump.
     property bool navigating: false
     property bool rewinding: false
     property var prompts: []
-    readonly property var matches: {
-        const query = search.text.trim().toLowerCase()
-        if (!query) return prompts
-        const words = query.split(/\s+/)
-        return prompts.filter(p => words.every(word => p.folded.includes(word)))
-    }
+    readonly property var words: search.text.trim().toLowerCase().split(/\s+/)
+    readonly property var matches: !words[0] ? prompts
+        : prompts.filter(p => words.every(word => p.folded.includes(word)))
     readonly property int matchCount: matches.length
+
+    // Only shorten a visible preview if its leading text would hide the
+    // term being typed. Keep the ending when it fits, or show some lead-in.
+    function excerpt(line, width) {
+        const term = words[words.length - 1]
+        if (!term || width <= 0) return line
+        const at = line.toLowerCase().indexOf(term)
+        if (at <= 0) return line
+        const metrics = Theme.baseMetrics
+        const room = width - metrics.advanceWidth("…")
+        if (metrics.advanceWidth(line.slice(0, at + term.length)) <= room
+                || metrics.advanceWidth(line) <= width) return line
+        const tail = line.slice(at)
+        const before = Math.max(width / 3, width - metrics.advanceWidth(tail))
+        const budget = Math.min(before, room - metrics.advanceWidth(term))
+        return metrics.elidedText(line.slice(0, at), Qt.ElideLeft, Math.max(0, Math.floor(budget))) + tail
+    }
 
     function showPrompts(items, query, navigate = false, rewind = false) {
         rewinding = rewind
@@ -65,11 +84,13 @@ Popup {
         editor.insertPrompt(prompt.text)
     }
     background: Rectangle {
-        radius: Theme.radius
+        radius: Theme.controlRadius
         color: Theme.menu
         border.color: Theme.pickerEdge
     }
     contentItem: ColumnLayout {
+        LayoutMirroring.enabled: appearance.rightToLeft
+        LayoutMirroring.childrenInherit: true
         spacing: Theme.spaceTiny
         RowLayout {
             id: header
@@ -84,12 +105,17 @@ Popup {
                 Layout.minimumWidth: 0
                 leftPadding: 0; rightPadding: 0
                 background: null
+                horizontalAlignment: TextInput.AlignLeft
                 placeholderText: history.rewinding ? qsTranslate("ChatComposer", "Rewind to a question")
                                : history.navigating ? qsTr("Jump to question") : qsTr("Search prompts in this chat")
                 Accessible.name: placeholderText
                 Keys.onPressed: event => {
                     if (inputMethodComposing) return
                     const modifiers = event.modifiers & ~Qt.KeypadModifier
+                    if (event.key === Qt.Key_R && (modifiers & ~Qt.ShiftModifier) === Qt.ControlModifier) {
+                        event.accepted = rows.navigate((modifiers & Qt.ShiftModifier) ? Qt.Key_Up : Qt.Key_Down)
+                        return
+                    }
                     if (modifiers === Qt.ControlModifier && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
                         event.accepted = true
                         if (rows.currentIndex >= 0 && !event.isAutoRepeat)
@@ -109,7 +135,8 @@ Popup {
                 }
             }
             Label {
-                visible: history.matchCount > 0 && history.availableWidth >= 400
+                visible: history.matchCount > 1 && history.availableWidth >= Math.max(320,
+                    Theme.baseMetrics.advanceWidth(search.placeholderText) + implicitWidth + 2 * Theme.controlHeight + 4 * Theme.spaceSmall)
                 textFormat: Text.PlainText
                 text: (rows.currentIndex + 1) + " / " + history.matchCount
                 color: Theme.quiet
@@ -125,7 +152,10 @@ Popup {
         PickerList {
             id: rows
             Layout.fillWidth: true; Layout.fillHeight: true
+            rowHeight: Theme.navigationHeight
             model: history.matches
+            onHeightChanged: if (currentIndex >= 0)
+                positionViewAtIndex(currentIndex, ListView.Contain)
             onModelChanged: {
                 currentIndex = count ? 0 : -1
                 positionViewAtBeginning()
@@ -144,7 +174,7 @@ Popup {
                 id: row
                 required property var modelData
                 width: rows.width - (rows.contentHeight > rows.height ? Theme.spaceSmall : 0)
-                height: Theme.rowHeight
+                height: rows.rowHeight
                 padding: 0; horizontalPadding: Theme.spaceSmall
                 focusPolicy: Qt.NoFocus
                 hoverEnabled: true
@@ -153,7 +183,7 @@ Popup {
                 Accessible.name: history.navigating ? modelData.number + ". " + modelData.text : modelData.text
                 onClicked: history.choose(modelData)
                 background: Rectangle {
-                    radius: Theme.toolRadius
+                    radius: Theme.controlRadius - Theme.spaceTiny
                     color: row.highlighted ? Theme.rowSelected : row.down ? Theme.pressed
                          : row.hovered ? Theme.chip : "transparent"
                     border.width: Theme.highContrast && (row.highlighted || row.hovered) ? 1 : 0
@@ -173,16 +203,24 @@ Popup {
                         TextMetrics { id: questionWidth; font: ordinal.font; text: String(history.prompts.length) }
                     }
                     Label {
+                        id: title
+                        objectName: "promptLine:" + row.modelData.id
                         Layout.fillWidth: true
-                        Layout.minimumWidth: 0
+                        Layout.preferredWidth: 0
+                        horizontalAlignment: Text.AlignLeft
                         textFormat: Text.PlainText
-                        text: row.modelData.text.trim().replace(/\s+/g, " ")
+                        readonly property string line: row.modelData.text.trim().replace(/\s+/g, " ")
+                        text: history.excerpt(line, width)
                         elide: Text.ElideRight
                         color: row.highlighted ? Theme.pickerTitle : Theme.menuText
-                        ThemedToolTip { visible: row.hovered && !jumpButton.hovered && parent.truncated; text: row.modelData.text }
+                        ThemedToolTip {
+                            visible: row.hovered && !jumpButton.hovered && (title.truncated || title.text !== title.line)
+                            text: row.modelData.text
+                        }
                     }
                     Label {
                         visible: text.length > 0 && implicitWidth * 3 <= row.width
+                                 && row.availableWidth >= Theme.baseMetrics.height * 18
                         font.pointSize: Theme.smallPointSize
                         textFormat: Text.PlainText
                         text: {
@@ -197,7 +235,8 @@ Popup {
                     ActionButton {
                         id: jumpButton
                         visible: !history.navigating
-                        clipGlyph: true
+                        // Only edge rows need a software clipping layer.
+                        clipGlyph: row.y < rows.contentY || row.y + row.height > rows.contentY + rows.height
                         objectName: "jumpToPrompt:" + row.modelData.id
                         glyph: "forward"
                         hint: qsTr("Go to question") + " · " + history.jumpShortcut
@@ -209,8 +248,10 @@ Popup {
                 }
             }
         }
+        Rectangle { visible: hint.visible; Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
         Label {
             id: hint
+            Layout.topMargin: Theme.spaceTiny
             visible: !history.navigating && history.matchCount > 0 && implicitWidth + Theme.spaceMedium <= history.availableWidth
             Layout.leftMargin: Theme.spaceSmall
             textFormat: Text.PlainText

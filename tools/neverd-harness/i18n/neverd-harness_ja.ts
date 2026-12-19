@@ -191,6 +191,10 @@
         <translation>この会話に該当する完了済みの返信はありません。</translation>
     </message>
     <message>
+        <source>Restore last prompt</source>
+        <translation>直前の質問を呼び戻す</translation>
+    </message>
+    <message>
         <source>Copy latest reply</source>
         <translation>最新の返信をコピー</translation>
     </message>

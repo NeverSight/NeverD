@@ -2248,9 +2248,18 @@ the workbench.
   another row, a two-digit count, a narrow side chat and large RTL text.
 - Prompt recall searches **this chat** only. Take a snapshot on opening,
   newest first, without duplicates, goals, inherited or pending turns.
-  Keep lookup separate from navigation between side conversations. Insert
-  plain text in one edit, without resending, replaying attachments or
-  replacing a draft. Check Escape, IME and a change of conversation.
+  Keep lookup separate from navigation between side conversations. With
+  an empty draft, **↑** opens search and **Ctrl/⌘+↑** restores just the
+  latest eligible question. With text, preserve native cursor movement.
+  Repeat **Ctrl/⌘+R** for older matches; add Shift for newer ones. Check
+  Escape, IME, one-step Undo, and switching chats while searching.
+- Show the last search term in the preview, even near the end of a long
+  question. Fold whitespace only for display. Clicking or pressing Enter
+  in recall appends the original plain text without resending, replaying
+  attachments or replacing a draft. Fit whole navigation rows as the
+  composer moves. Give up timestamps before the jump target in a narrow
+  pane. Test the arrow in software rendering at 2×: a clipping layer can
+  hide an otherwise visible glyph. Isolate only rows crossing the clip.
   Reserve the trailing arrow and Ctrl/⌘Enter for **Go to question**.
   Resolve the newest matching message by ID, not a stale row number. Click
   the arrow itself and verify that it never triggers the row's insertion.

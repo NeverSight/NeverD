@@ -3494,7 +3494,9 @@ Item {
             {id:"4", role:"user", text:"Parent", inherited:true},
             {id:"5", role:"user", text:"Objective", goalId:"g"},
             {id:"6", role:"user", text:"Pending", status:"pending"},
-            {id:"7", role:"user", text:"Alpha\nbeta @"}
+            {id:"7", role:"user", text:"Alpha\nbeta @"},
+            {id:"8", role:"user", text:"Saving", status:"save_pending"},
+            {id:"9", role:"assistant", text:"Latest reply"}
         ]
     }
     ChatComposer {
@@ -3525,6 +3527,32 @@ Item {
     const auto draft = [&] { return editor->property("text").toString(); };
     const auto key = [&](Qt::Key k) { QTest::keyClick(&window, k); };
     QSignalSpy sends(editor, SIGNAL(submitRequested()));
+    // Direct recall skips unsaved turns and replies, and is one undo step.
+    QTest::keyClick(&window, Qt::Key_Up, Qt::ControlModifier);
+    QTRY_COMPARE(draft(), QStringLiteral("Alpha\nbeta @"));
+    QVERIFY(!visible());
+    QTest::keyClick(&window, Qt::Key_Z, Qt::ControlModifier);
+    QTRY_VERIFY(draft().isEmpty());
+
+    // Repeating search visits older matches without committing a selection.
+    const auto recall = [&] {
+      QTest::keyClick(&window, Qt::Key_R, Qt::ControlModifier);
+    };
+    recall();
+    QTRY_VERIFY(visible());
+    QTRY_VERIFY(window.activeFocusItem() && window.activeFocusItem() != editor);
+    recall();
+    QVERIFY(draft().isEmpty());
+    editor->setY(124);
+    QTRY_COMPARE(history->property("visibleRows").toInt(), 1);
+    editor->setY(330);
+    QTRY_COMPARE(history->property("visibleRows").toInt(), 2);
+    key(Qt::Key_Return);
+    QTRY_COMPARE(draft(), QStringLiteral("旅行 Notes"));
+    QTest::keyClick(&window, Qt::Key_Up, Qt::ControlModifier);
+    QCOMPARE(draft(), QStringLiteral("旅行 Notes"));
+    editor->setProperty("text", "");
+
     key(Qt::Key_Up);
     QTRY_VERIFY(visible());
     QTRY_COMPARE(history->property("matchCount").toInt(), 2);
@@ -3539,13 +3567,14 @@ Item {
     QTRY_VERIFY(editor->hasActiveFocus());
     key(Qt::Key_Up);
     QVERIFY(!visible()); // Non-empty: the normal cursor navigation still works.
-    QTest::keyClick(&window, Qt::Key_R, Qt::ControlModifier);
+    recall();
     QTRY_VERIFY(visible());
     QTRY_VERIFY(window.activeFocusItem() != editor);
     auto *search = window.activeFocusItem();
     QVERIFY(search);
     search->setProperty("text", "missing");
     QTRY_COMPARE(history->property("matchCount").toInt(), 0);
+    recall();
     key(Qt::Key_Return);
     QVERIFY(visible());
     key(Qt::Key_Escape);
@@ -3555,7 +3584,7 @@ Item {
     auto *thread = root->findChild<QQuickItem *>("thread");
     QVERIFY(thread);
     QTRY_VERIFY(thread->property("atYEnd").toBool());
-    QTest::keyClick(&window, Qt::Key_R, Qt::ControlModifier);
+    recall();
     QTRY_VERIFY(visible());
     key(Qt::Key_Down);
     QTest::keyClick(&window, Qt::Key_Return, Qt::ControlModifier);
@@ -3579,8 +3608,9 @@ Item {
                     Qt::ControlModifier | Qt::ShiftModifier);
     QTRY_VERIFY(visible());
     QTRY_COMPARE(history->property("matchCount").toInt(), 3);
-    key(Qt::Key_Down);
-    key(Qt::Key_Down);
+    // Reverse search wraps from the newest occurrence to the oldest.
+    QTest::keyClick(&window, Qt::Key_R,
+                    Qt::ControlModifier | Qt::ShiftModifier);
     key(Qt::Key_Return);
     QTRY_VERIFY(!visible());
     QTRY_COMPARE(first.evaluate().toInt(), 0);
@@ -3589,7 +3619,7 @@ Item {
 
     // A repeated question points to its newest occurrence. Clicking the
     // arrow must not trigger the result's normal Add to draft action.
-    QTest::keyClick(&window, Qt::Key_R, Qt::ControlModifier);
+    recall();
     QTRY_VERIFY(visible());
     QTRY_VERIFY(visibleItem(window.contentItem(), "jumpToPrompt:7"));
     auto *jump = visibleItem(window.contentItem(), "jumpToPrompt:7");
@@ -3602,7 +3632,7 @@ Item {
     QVERIFY(editor->hasActiveFocus());
     QCOMPARE(draft(), "Alpha\nbeta @");
 
-    QTest::keyClick(&window, Qt::Key_R, Qt::ControlModifier);
+    recall();
     QTRY_VERIFY(visible());
     key(Qt::Key_Down);
     key(Qt::Key_Tab);
@@ -3618,6 +3648,27 @@ Item {
     QTRY_VERIFY(visible());
     editor->setProperty("conversationKey", "two");
     QTRY_VERIFY(!visible());
+
+    // Filter terms can be far apart. The preview must show the last hit
+    // even in a narrow pane. Insertion still uses the unabridged source.
+    const QString question = QStringLiteral("First ") +
+                             QStringLiteral("long text ").repeated(30) +
+                             QStringLiteral("\n<X> & tail");
+    thread->setProperty(
+        "messages", QVariantList{QVariantMap{
+                        {"id", "long"}, {"role", "user"}, {"text", question}}});
+    editor->setProperty("text", "/history first <x>");
+    key(Qt::Key_Return);
+    QTRY_VERIFY(visible());
+    QTRY_COMPARE(history->property("matchCount").toInt(), 1);
+    const auto line = [&] {
+      return visibleItem(window.contentItem(), "promptLine:long");
+    };
+    QTRY_VERIFY(line() && line()->width() > 0);
+    QTRY_VERIFY(line()->property("text").toString().contains("<X>"));
+    QVERIFY(!line()->property("text").toString().startsWith("First"));
+    key(Qt::Key_Return);
+    QTRY_COMPARE(draft(), question);
     QCOMPARE(sends.count(), 0);
   }
 

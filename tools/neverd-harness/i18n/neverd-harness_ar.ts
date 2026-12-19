@@ -191,6 +191,10 @@
         <translation>لا يوجد رد مكتمل مطابق في هذه المحادثة.</translation>
     </message>
     <message>
+        <source>Restore last prompt</source>
+        <translation>استرجاع السؤال الأخير</translation>
+    </message>
+    <message>
         <source>Copy latest reply</source>
         <translation>نسخ أحدث رد</translation>
     </message>

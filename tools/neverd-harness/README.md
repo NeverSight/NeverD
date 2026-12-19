@@ -442,10 +442,17 @@ jump. Nothing is inserted or sent. **Back to reading** returns to the same
 line you left, even after several jumps. **Jump to latest** goes to the live
 end instead. In a narrow pane the back arrow appears without its label.
 
-To **reuse a prompt**, press **↑** with an empty draft or **Ctrl+R** (**⌘R** on macOS) to search
-questions in this conversation. Type words in any order. Use **↑/↓** or
-**Page Up/Down** to move between matches. **Enter**, **Tab** or a click appends the original text
-to the draft for editing. To read the answer instead, click the arrow at the
+To **restore the last prompt**, press **Ctrl+↑** (**⌘↑** on macOS) in an
+empty composer, or choose **Restore last prompt** from its right-click
+menu. Undo removes the insertion in one step. Main and side chats each
+use only their own questions.
+
+To **search earlier prompts**, press **↑** with an empty draft or **Ctrl+R**
+(**⌘R** on macOS) with any draft. Type words in any order. A long preview
+shows the area around the last word you typed. Repeat **Ctrl+R** to move
+to older matches; add **Shift** to go back toward newer ones. **↑/↓** and
+**Page Up/Down** also work. **Enter**, **Tab** or a click appends the full
+original text for editing. To read the answer instead, click the arrow at the
 end of a result or press **Ctrl+Enter** (**⌘Enter**) to jump to the question
 without changing the draft. Identical questions lead to the most recent
 occurrence. **Esc** cancels. **Add to draft** under a question inserts the

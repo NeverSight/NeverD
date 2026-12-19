@@ -123,8 +123,14 @@ TextArea {
             onTriggered: composer.copyReply("", true)
         }
         ThemedMenuItem {
+            visible: !!composer.transcript && composer.transcript.count > 0 && !composer.length
+            text: qsTr("Restore last prompt") + (Qt.platform.os === "osx" ? " · ⌘↑" : " · Ctrl+↑")
+            onTriggered: composer.restoreLastPrompt()
+        }
+        ThemedMenuItem {
             visible: !!composer.transcript
             text: qsTranslate("PromptHistory", "Search prompts in this chat")
+                  + (Qt.platform.os === "osx" ? " · ⌘R" : " · Ctrl+R")
             onTriggered: composer.searchPrompts()
         }
     }
@@ -242,6 +248,12 @@ TextArea {
         if (!transcript || !enabled || inputMethodComposing) return
         history.showPrompts(transcript.promptHistory(), query)
     }
+    function restoreLastPrompt() {
+        if (!transcript || !enabled || inputMethodComposing || length) return
+        const prompt = transcript.latestPrompt()
+        if (prompt) insertPrompt(prompt)
+        else ToolTip.show(qsTranslate("PromptHistory", "No previous prompts"), 2400)
+    }
     function restoreDraft(value) {
         // Progress can repeat the current draft. Keep its selection intact.
         if (value === text) return
@@ -315,6 +327,12 @@ TextArea {
         if (transcript && event.key === Qt.Key_R && event.modifiers === Qt.ControlModifier) {
             searchPrompts()
             event.accepted = true
+            return
+        }
+        if (transcript && !length && event.key === Qt.Key_Up
+                && (event.modifiers & ~Qt.KeypadModifier) === Qt.ControlModifier) {
+            event.accepted = true
+            if (!event.isAutoRepeat) restoreLastPrompt()
             return
         }
         // Some keyboard layouts type "/" with Shift and a number key.

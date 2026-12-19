@@ -191,6 +191,10 @@
         <translation>이 대화에 해당하는 완료된 답변이 없습니다.</translation>
     </message>
     <message>
+        <source>Restore last prompt</source>
+        <translation>마지막 질문 불러오기</translation>
+    </message>
+    <message>
         <source>Copy latest reply</source>
         <translation>최근 답변 복사</translation>
     </message>

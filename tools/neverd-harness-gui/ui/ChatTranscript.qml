@@ -113,6 +113,13 @@ ListView {
         return entry.role === "user" && !entry.inherited && !entry.goalId
                && entry.status !== "pending" && entry.status !== "save_pending" && entry.text.trim().length > 0
     }
+    function latestPrompt() {
+        const items = messages
+        for (let i = items.length - 1; i >= 0; --i) {
+            if (isPrompt(items[i])) return items[i].text
+        }
+        return ""
+    }
     // Take a snapshot only on opening the picker, not on every stream update.
     function promptHistory(navigating = false, savedOnly = false) {
         const result = [], seen = new Set()

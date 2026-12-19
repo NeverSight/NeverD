@@ -191,6 +191,10 @@
         <translation>No matching completed reply in this chat.</translation>
     </message>
     <message>
+        <source>Restore last prompt</source>
+        <translation>Restore last prompt</translation>
+    </message>
+    <message>
         <source>Copy latest reply</source>
         <translation>Copy latest reply</translation>
     </message>

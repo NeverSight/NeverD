@@ -191,6 +191,10 @@
         <translation>Aucune réponse terminée ne correspond dans ce chat.</translation>
     </message>
     <message>
+        <source>Restore last prompt</source>
+        <translation>Reprendre la dernière question</translation>
+    </message>
+    <message>
         <source>Copy latest reply</source>
         <translation>Copier la dernière réponse</translation>
     </message>

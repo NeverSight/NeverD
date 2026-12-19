@@ -191,6 +191,10 @@
         <translation>当前对话中没有对应的已完成回复。</translation>
     </message>
     <message>
+        <source>Restore last prompt</source>
+        <translation>取回上次提问</translation>
+    </message>
+    <message>
         <source>Copy latest reply</source>
         <translation>复制最新回复</translation>
     </message>
