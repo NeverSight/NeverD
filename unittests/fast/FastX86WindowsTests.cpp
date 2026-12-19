@@ -985,6 +985,42 @@ TEST(FastX86Windows, RejectsAnUnmappedTableWithoutInventingCases) {
   EXPECT_NE(Walk.find("computed jump"), std::string::npos) << Walk;
 }
 
+TEST(FastX86Windows, DropsACaseThatInvalidatesItsOwnIndexGuard) {
+  // The first visit is guarded. Case zero replaces EAX and jumps
+  // straight back to the dispatch, bypassing CMP on the second visit.
+  auto Image = stackFixture({0x83, 0xf8, 1, 0x77, 12, 0xff, 0x24, 0x85, 0, 0x20,
+                             0x40, 0, 0x89, 0xc8, 0xeb, 0xf5, 0xc3, 0xc3});
+  Image.LoadsAtLinkAddress = true;
+  const uint8_t Table[] = {0x0c, 0x10, 0x40, 0, 0x10, 0x10, 0x40, 0};
+  fasttest::mapBytes(Image, ".data", 0x402000, SegmentFlags::Readable,
+                     std::begin(Table), std::end(Table));
+  const std::vector<std::pair<va_t, std::string>> Entries{
+      {Text, "nd_fixture_374"}};
+  fast::FastDecompileOutput View;
+  ASSERT_FALSE(
+      static_cast<bool>(fast::fastDecompileFunctions(Image, Entries, View)));
+  ASSERT_EQ(View.Functions.size(), 1u);
+  const auto &Page = View.Functions.front();
+  ASSERT_TRUE(Page.LeftOut.empty()) << Page.LeftOut;
+  EXPECT_NE(Page.Text.find("Partial listing."), std::string::npos) << Page.Text;
+  EXPECT_NE(Page.Text.find("goto *"), std::string::npos) << Page.Text;
+  EXPECT_NE(Page.Text.find("jump table"), std::string::npos) << Page.Text;
+  EXPECT_EQ(Page.Text.find("case "), std::string::npos);
+  ASSERT_EQ(Page.Instructions.size(), 4u);
+  EXPECT_EQ(Page.Instructions[2].first, Text + 5);
+  EXPECT_EQ(Page.Instructions.back().first, Text + 17);
+  std::string Walk;
+  llvm::raw_string_ostream OS(Walk);
+  ASSERT_FALSE(static_cast<bool>(fast::fastWalk(Image, Entries, OS)));
+  EXPECT_NE(Walk.find("computed jump"), std::string::npos) << Walk;
+
+  // Returning from the case leaves the guard intact.
+  Image.Segments.front().Data[12] = 0xc3;
+  const auto Fixed = fasttest::decompile(Image, Entries);
+  EXPECT_NE(Fixed.find("case 0:"), std::string::npos) << Fixed;
+  EXPECT_NE(Fixed.find("case 1:"), std::string::npos) << Fixed;
+}
+
 TEST(FastX86Windows, KeepsAMappedDispatchWithoutAssumingTableContents) {
   // A guard can bound a writable table without proving either destination.
   auto Image = stackFixture({0x83, 0xf8, 1, 0x77, 7, 0xff, 0x24, 0x85, 0, 0x20,

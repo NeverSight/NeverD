@@ -877,6 +877,7 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
   // Read the function, say what its computed jumps are, read the code its
   // jump tables name, and again until nothing is new.
   CaseTargets.clear();
+  va_t OpenDispatch = InvalidVA;
   for (unsigned Round = 0; Function.Refusal.empty(); ++Round) {
     Graph.build(Function, CaseTargets);
     // A register stack's registers named in the order control reaches
@@ -1007,6 +1008,16 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
       if (Use == Purpose::Listing && Image.Arch == Arch::X86 &&
           Image.Format == BinaryFormat::COFF && S.A != NoValue &&
           !Jump.Targets.empty()) {
+        // Adding these edges invalidated the proof for this dispatch.
+        // Keep the machine operand and discard the unverified cases.
+        if (S.Address == OpenDispatch) {
+          Jump.Kind = JumpKind::Runtime;
+          Jump.OpenTarget = true;
+          Jump.Index = NoValue;
+          Jump.Targets.clear();
+          Jump.Why = "jump table no longer verified after following its cases";
+          continue;
+        }
         const size_t Before = Jump.Targets.size();
         llvm::erase_if(Jump.Targets, [&](const JumpCase &C) {
           return Explorer.startsAnotherFunction(C.Target);
@@ -1079,8 +1090,26 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
       Function.Refusal = "its jump tables kept naming new code";
       break;
     }
-    CaseTargets.swap(NewCases);
-    Explorer.extend(Function, NewTargets);
+    // The only table in the graph can add a path that bypasses its
+    // guard or changes its base. Removing the edges alone can bring
+    // the table back, or leave instruction marks from discarded cases.
+    // Replay once from the entry with this dispatch open. Do not carry
+    // over speculative registers, inferred stops or other tables.
+    if (Use == Purpose::Listing && Image.Arch == Arch::X86 &&
+        Image.Format == BinaryFormat::COFF && OpenDispatch == InvalidVA &&
+        CaseTargets.size() == 1 && NewCases.empty() && Jumps.size() == 1 &&
+        Jumps.front().Kind == JumpKind::Runtime && Jumps.front().OpenTarget &&
+        Given.empty() && EndingCalls.empty() &&
+        Body.Statements[Jumps.front().Statement].Address ==
+            CaseTargets.front().first &&
+        Body.Statements[Jumps.front().Statement].A != NoValue) {
+      OpenDispatch = CaseTargets.front().first;
+      CaseTargets.clear();
+      Explorer.explore(Entry, Function);
+    } else {
+      CaseTargets.swap(NewCases);
+      Explorer.extend(Function, NewTargets);
+    }
     WalkFailed = !Function.Refusal.empty();
     if (Function.Refusal.empty() && Function.UsesUnfollowed &&
         !Registers.RebaseStack)
