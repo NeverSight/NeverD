@@ -2489,6 +2489,12 @@ Double-cliquez pour aller à la déclaration.</translation>
         <source>Fast pseudocode, for reading</source>
         <translation>Pseudo-code rapide, pour la lecture</translation>
     </message>
+    <message>
+        <source>Original source:
+%1</source>
+        <translation>Source d’origine :
+%1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::CodeView</name>
@@ -4083,6 +4089,18 @@ Après :
     <message>
         <source>%1 or %2</source>
         <translation>%1 ou %2</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>Automatique</translation>
+    </message>
+    <message>
+        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
+        <translation>Uniquement pour le pseudo-code F5. Le mode automatique utilise Intel pour PE/COFF et les images brutes, et AT&amp;T pour ELF et Mach-O. Le désassemblage et l’assemblage des correctifs ne changent pas.</translation>
+    </message>
+    <message>
+        <source>x86/x64 inline assembly:</source>
+        <translation>Assembleur en ligne x86/x64 :</translation>
     </message>
 </context>
 <context>

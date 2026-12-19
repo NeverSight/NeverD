@@ -2484,6 +2484,12 @@ Double-click to go to the declaration.</source>
         <source>Fast pseudocode, for reading</source>
         <translation>快速伪代码，供阅读</translation>
     </message>
+    <message>
+        <source>Original source:
+%1</source>
+        <translation>原始源码：
+%1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::CodeView</name>
@@ -4077,6 +4083,18 @@ After:
     <message>
         <source>%1 or %2</source>
         <translation>%1 或 %2</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>自动</translation>
+    </message>
+    <message>
+        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
+        <translation>仅用于 F5 伪代码。自动模式对 PE/COFF 和裸映像使用 Intel 语法，对 ELF 和 Mach-O 使用 AT&amp;T 语法。不影响反汇编和补丁汇编。</translation>
+    </message>
+    <message>
+        <source>x86/x64 inline assembly:</source>
+        <translation>x86/x64 内联汇编：</translation>
     </message>
 </context>
 <context>
