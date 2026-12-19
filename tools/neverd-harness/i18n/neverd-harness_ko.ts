@@ -2815,6 +2815,10 @@ Notes, scripts and reports appear here.</source>
         <translation>이 답변의 제한 시간에 도달했습니다. 이 채팅에서 계속할 수 있습니다.</translation>
     </message>
     <message>
+        <source>The continuation could not be verified. The earlier draft was kept.</source>
+        <translation>이어 쓴 결과를 확인할 수 없어 이전 초안을 유지했습니다.</translation>
+    </message>
+    <message>
         <source>The model reached its output limit. You can send another message here.</source>
         <translation>모델의 출력 한도에 도달했습니다. 이 대화에서 계속 메시지를 보낼 수 있습니다.</translation>
     </message>

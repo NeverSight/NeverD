@@ -2815,6 +2815,10 @@ Notes, scripts and reports appear here.</source>
         <translation>この返信は制限時間に達しました。このチャットで続行できます。</translation>
     </message>
     <message>
+        <source>The continuation could not be verified. The earlier draft was kept.</source>
+        <translation>続きを検証できなかったため、以前の下書きを保持しました。</translation>
+    </message>
+    <message>
         <source>The model reached its output limit. You can send another message here.</source>
         <translation>モデルの出力上限に達しました。この会話で引き続きメッセージを送信できます。</translation>
     </message>

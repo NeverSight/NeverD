@@ -2815,6 +2815,10 @@ Notes, scripts and reports appear here.</translation>
         <translation>This reply reached its time limit. You can continue in this chat.</translation>
     </message>
     <message>
+        <source>The continuation could not be verified. The earlier draft was kept.</source>
+        <translation>The continuation could not be verified. The earlier draft was kept.</translation>
+    </message>
+    <message>
         <source>The model reached its output limit. You can send another message here.</source>
         <translation>The model reached its output limit. You can send another message here.</translation>
     </message>

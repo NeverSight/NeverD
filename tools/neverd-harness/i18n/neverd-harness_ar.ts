@@ -2815,6 +2815,10 @@ Notes, scripts and reports appear here.</source>
         <translation>بلغ هذا الرد الحد الزمني. يمكنك المتابعة في هذه المحادثة.</translation>
     </message>
     <message>
+        <source>The continuation could not be verified. The earlier draft was kept.</source>
+        <translation>تعذّر التحقق من المتابعة. تم الاحتفاظ بالمسودة السابقة.</translation>
+    </message>
+    <message>
         <source>The model reached its output limit. You can send another message here.</source>
         <translation>بلغ النموذج حد الإخراج. يمكنك إرسال رسالة أخرى هنا.</translation>
     </message>

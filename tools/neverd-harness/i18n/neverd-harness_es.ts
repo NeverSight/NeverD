@@ -2815,6 +2815,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <translation>Se agotó el tiempo de esta respuesta. Puedes continuar en este chat.</translation>
     </message>
     <message>
+        <source>The continuation could not be verified. The earlier draft was kept.</source>
+        <translation>No se pudo verificar la continuación. Se conservó el borrador anterior.</translation>
+    </message>
+    <message>
         <source>The model reached its output limit. You can send another message here.</source>
         <translation>El modelo ha alcanzado su límite de salida. Puedes enviar otro mensaje aquí.</translation>
     </message>

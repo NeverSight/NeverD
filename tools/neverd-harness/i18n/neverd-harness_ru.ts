@@ -2815,6 +2815,10 @@ Notes, scripts and reports appear here.</source>
         <translation>Время для этого ответа истекло. Вы можете продолжить в этом чате.</translation>
     </message>
     <message>
+        <source>The continuation could not be verified. The earlier draft was kept.</source>
+        <translation>Не удалось проверить продолжение. Предыдущий черновик сохранён.</translation>
+    </message>
+    <message>
         <source>The model reached its output limit. You can send another message here.</source>
         <translation>Достигнут лимит вывода модели. Вы можете отправить ещё одно сообщение в этом чате.</translation>
     </message>

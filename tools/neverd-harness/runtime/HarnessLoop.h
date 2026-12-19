@@ -225,6 +225,11 @@ private:
   int TextFollowups = 0;
   qsizetype MatchingLength = 0, RequestedOverlap = 0;
   QString JoinMarker;
+  enum class TextFormat { Plain, Json, Csv };
+  TextFormat Format = TextFormat::Plain;
+  bool RetryingStructure = false;
+  bool structured() const { return Format != TextFormat::Plain; }
+  bool ambiguousJoin(QStringView reply, qsizetype skip) const;
   bool PlainChat = false, PublicReply = false, RecoveringOverflow = false;
   bool TextOnlyTrial = false;
   bool RebuiltThinkingReply = false;

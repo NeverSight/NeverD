@@ -9979,6 +9979,31 @@ private slots:
                                {QJsonObject{{"ok", true}}});
     QCOMPARE(history.last().toObject()["call_id"].toString(), "call-identity");
   }
+  void eventLinesIndependentOfReadBoundaries() {
+    const QString expected = QStringLiteral("春\ufeff天");
+    const auto first =
+        sseEvent({{"type", "response.output_text.delta"}, {"delta", expected}});
+    const auto last = sseEvent({{"type", "response.completed"},
+                                {"response", response(answer(expected))}});
+    const QByteArray bom = "\xef\xbb\xbf";
+    for (const auto &ending :
+         {QByteArray("\r"), QByteArray("\n"), QByteArray("\r\n")}) {
+      auto wire = bom + first;
+      wire.replace("\r\n", ending);
+      wire += ": keep-alive\r\n\r" + last;
+      for (qsizetype split = 0; split <= wire.size(); ++split) {
+        ProviderCodec codec(ModelProtocol::Responses);
+        QString text;
+        const auto append = [&](const QString &value) { text += value; };
+        QVERIFY(codec.feed(wire.first(split), append));
+        QVERIFY(codec.feed(wire.sliced(split), append));
+        QVERIFY(codec.completed());
+        QCOMPARE(text, expected);
+        QCOMPARE(codec.keepAlives(), 1);
+        QCOMPARE(codec.finish(true, {}).Text, expected);
+      }
+    }
+  }
   void responsesStillRequireACompletionEvent() {
     ProviderCodec codec(ModelProtocol::Responses);
     QVERIFY(!codec.feed("data: [DONE]\n\n", [](auto) {}));

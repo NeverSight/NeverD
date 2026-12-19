@@ -104,6 +104,7 @@ private:
   ModelTurn decode(const QJsonObject &object);
   ModelProtocol Protocol;
   QByteArray Buffer, EventData;
+  bool FirstLine = true, SkipLF = false;
   QString Error, StopReason, StreamModel;
   QJsonObject Final, Usage;
   QString Text, Reasoning;

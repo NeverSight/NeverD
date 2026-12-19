@@ -1914,7 +1914,10 @@ compression, backoff and continuation. It does not govern tool execution.
 You can stop while waiting; stopping never schedules a retry.
 
 JSON bodies are limited to 16 MiB. SSE lines and individual events are
-limited to 8 MiB each. Chat Completions and Responses streams have a
+limited to 8 MiB each. The SSE reader ignores one leading UTF-8 BOM and
+accepts LF, CRLF and CR, including when the BOM, line ending or a UTF-8
+character spans reads. A BOM inside the text is part of the answer.
+Chat Completions and Responses streams have a
 separate 256 MiB wire budget for repeated frame metadata and a 16 MiB
 decoded budget. Responses counts UTF-8 deltas, including reasoning and
 arguments, and new public text in snapshots, not repeated copies. It also
@@ -2188,12 +2191,21 @@ to correct. This includes `server_error` in Chat and Responses (including
 `response.failed`) and `overloaded_error` in Messages. On an optional
 preflight Harness checks whether it can send the original question directly,
 without another summary request.
-Fallback requires a measured baseline, space for the full output and safety
-margin, and a local estimate that fits. Harness does not retry compaction on
-that question. If there is not enough room or the provider then rejects the
-input, the normal draft recovery rules apply. Explicit overflow recovery and
-manual compression never use this fallback. Cancelling, a refused credential,
-an explicit content rejection or a storage failure never starts another answer.
+A truncated optional summary can spend its existing correction without
+thinking on native DeepSeek and the supported Morph Responses route. This
+does not raise the configured output cap or change the saved effort.
+
+Fallback normally requires a measured input or prefix baseline. For a
+DeepSeek-family plain chat without either, Harness can instead estimate the
+complete tool-free request, including the original history. This exception
+requires plain chat groups, no unclassified checkpoint, no model-window
+downshift or pending steering, and enough room for the full output plus
+256 tokens of headroom. The local estimate is not a provider guarantee.
+Harness does not retry compaction on that question. If there is not enough
+room or the provider then rejects the input, the normal draft recovery rules
+apply. Explicit overflow recovery and manual compression never use this
+fallback. Cancelling, a refused credential, an explicit content rejection
+or a storage failure never starts another answer.
 
 After an unsuccessful optional preflight and a successful answer, Harness
 can skip the next two optional summaries for format, budget or insufficient
@@ -2624,12 +2636,26 @@ Harness can ask the model to repeat a short tail of the current line so the
 join is internal to the reply. This also works when reasoning leaves only
 a few characters: a single line of up to 24 characters can serve as its own
 anchor. Only the exact prefix is removed; Harness does not synthesize
-whitespace. Fenced code never uses answer text as the anchor.
-All requests count toward usage. Stop
-cancels the continuation.
+whitespace. Fenced code never uses answer text as the anchor. A lone
+opening sign or a repeated short row may also use an independent marker.
+
+For DeepSeek chats asking for JSON where the draft begins with an array
+or object, Harness buffers the final suffix and checks the joined JSON
+before reporting success. For both JSON and multiline CSV, adjacent
+digits at the join may indicate a lost separator. An invalid document or
+ambiguous join can use one correction within the same three-follow-up
+limit. For a long tail without a repetition request, Harness moves the
+cursor back by at most 24 characters in the temporary request and checks
+that the regenerated value matches the known text exactly. It never
+invents punctuation. On failure, the earlier draft remains unfinished;
+the rejected suffix is not exported or sent as history. These checks
+do not validate an arbitrary schema, CSV dialect or data values.
+All requests count toward usage. Stop cancels the continuation.
 
 If thinking consumes the output allowance before any answer is visible,
-the first follow-up asks for a shorter text answer instead. It uses
+the first follow-up normally asks for a shorter text answer. For DeepSeek
+questions mentioning JSON or CSV, an empty-answer or reasoning-only retry
+instead preserves the original format and all required entries. It uses
 the same public history, without a partial assistant message. Neither
 the short-answer instruction nor the continuation instruction becomes a
 user turn in the conversation. On supported DeepSeek routes, this attempt

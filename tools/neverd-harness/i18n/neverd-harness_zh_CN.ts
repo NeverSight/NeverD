@@ -2815,6 +2815,10 @@ Notes, scripts and reports appear here.</source>
         <translation>本次回复已达到时间上限。你可以在此对话中继续。</translation>
     </message>
     <message>
+        <source>The continuation could not be verified. The earlier draft was kept.</source>
+        <translation>无法验证续写结果，已保留之前的草稿。</translation>
+    </message>
+    <message>
         <source>The model reached its output limit. You can send another message here.</source>
         <translation>本条回复已达到模型输出上限。你可以在本会话中继续发消息。</translation>
     </message>

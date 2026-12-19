@@ -2815,6 +2815,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <translation>Le temps imparti pour cette réponse est écoulé. Vous pouvez continuer dans cette conversation.</translation>
     </message>
     <message>
+        <source>The continuation could not be verified. The earlier draft was kept.</source>
+        <translation>Impossible de vérifier la suite. Le brouillon précédent a été conservé.</translation>
+    </message>
+    <message>
         <source>The model reached its output limit. You can send another message here.</source>
         <translation>Le modèle a atteint sa limite de sortie. Vous pouvez envoyer un autre message ici.</translation>
     </message>
