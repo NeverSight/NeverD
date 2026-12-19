@@ -1425,6 +1425,30 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
   // the first parameter, even after constant propagation proved an error.
   if (Func.ExactRegisterParameters && isX86LinuxBoundUserStore(Func, TheArch))
     return NdType::makeInt(4, true);
+  // An exact i386 entry can explicitly return the joined incoming
+  // EDX:EAX (a null static-call trampoline). No instruction has to
+  // write EAX. Inferring a word from that register alone truncates the
+  // result when the caller and the trampoline are selected together.
+  if (TheArch == Arch::X86 && Func.ExactRegisterParameters &&
+      Func.Blocks.size() == 1 && !Func.SourceTypeHint) {
+    const auto &Ops = Func.Blocks.front().Ops;
+    if (Ops.size() >= 2) {
+      const auto &Ret = Ops.back();
+      const auto &Join = Ops[Ops.size() - 2];
+      auto Word = [](const MedVar &V, uint64_t Reg) {
+        return V.Kind == MedVar::Reg && V.RegOff == Reg && V.Size == 4 &&
+               V.SSAVer == 0;
+      };
+      if (Ret.Opcode == NdOp::RETURN && Ret.NumInputs == 1 &&
+          Ret.Addr == Func.Entry && Join.Opcode == NdOp::CONCAT &&
+          Join.NumInputs == 2 && Ret.Inputs[0] == Join.Output &&
+          Join.Output.Size == 8 && Word(Join.Inputs[0], TRI.IntReturnReg2) &&
+          Word(Join.Inputs[1], TRI.IntReturnReg)) {
+        DefinedReturnBytes = 8;
+        return NdType::makeInt(8, false);
+      }
+    }
+  }
   uint16_t DefaultSize = TRI.PointerSize > 0 ? TRI.PointerSize : 4;
 
   // The epilogue register-restore filter below applies to x86/x86-64: a `pop`

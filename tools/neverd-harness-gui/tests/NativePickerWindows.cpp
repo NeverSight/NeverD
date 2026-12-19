@@ -68,6 +68,39 @@ HWND nameField(HWND dialog, PickerMode kind) {
       reinterpret_cast<LPARAM>(&field));
   return field;
 }
+
+// The hosted English Common Item Dialog uses nested DirectUI buttons
+// with ID 0, not IDYES/IDNO children of the file dialog.
+HWND overwriteButton(HWND dialog, bool replace) {
+  const auto prompt = ownedDialog(dialog);
+  wchar_t title[64];
+  if (!prompt || IsWindowEnabled(dialog) ||
+      !GetWindowTextW(prompt, title, 64) ||
+      std::wcscmp(title, L"Confirm Save As"))
+    return nullptr;
+  struct Buttons {
+    HWND Yes = nullptr;
+    HWND No = nullptr;
+  } buttons;
+  EnumChildWindows(
+      prompt,
+      [](HWND child, LPARAM data) -> BOOL {
+        wchar_t label[32];
+        if (IsWindowVisible(child) && IsWindowEnabled(child) &&
+            hasClass(child, L"Button") && GetWindowTextW(child, label, 32)) {
+          auto &found = *reinterpret_cast<Buttons *>(data);
+          if (!std::wcscmp(label, L"&Yes"))
+            found.Yes = child;
+          if (!std::wcscmp(label, L"&No"))
+            found.No = child;
+        }
+        return TRUE;
+      },
+      reinterpret_cast<LPARAM>(&buttons));
+  if (!buttons.Yes || !buttons.No)
+    return nullptr;
+  return replace ? buttons.Yes : buttons.No;
+}
 } // namespace
 
 void driveNativePicker(QWindow *owner, PickerMode kind, PickerResponse response,
@@ -88,17 +121,30 @@ void driveNativePicker(QWindow *owner, PickerMode kind, PickerResponse response,
   const auto button =
       GetDlgItem(dialog, response == PickerResponse::Cancel ? IDCANCEL : IDOK);
   QVERIFY(button);
+  const bool overwrite = response == PickerResponse::CancelOverwrite ||
+                         response == PickerResponse::ConfirmOverwrite;
   if (!path.isEmpty()) {
     // Let the initial directory load finish before editing the name.
     QTest::qWait(500);
     const auto field = nameField(dialog, kind);
     QVERIFY(field);
     const auto text = QDir::toNativeSeparators(path).toStdWString();
-    DWORD_PTR accepted = 0;
-    QVERIFY(SendMessageTimeoutW(field, WM_SETTEXT, 0,
-                                reinterpret_cast<LPARAM>(text.c_str()),
-                                SMTO_ABORTIFHUNG, 3000, &accepted));
-    QVERIFY(accepted);
+    if (overwrite) {
+      // WM_SETTEXT can leave the shell's previous Save selection active.
+      // Edit the selected name to trigger the question for the new file.
+      QVERIFY(SendMessageTimeoutW(field, EM_SETSEL, 0, -1, SMTO_ABORTIFHUNG,
+                                  3000, nullptr));
+      QVERIFY(SendMessageTimeoutW(field, EM_REPLACESEL, TRUE,
+                                  reinterpret_cast<LPARAM>(text.c_str()),
+                                  SMTO_ABORTIFHUNG, 3000, nullptr));
+    } else {
+      // The folder edit's input limit truncates long paths with EM_REPLACESEL.
+      DWORD_PTR accepted = 0;
+      QVERIFY(SendMessageTimeoutW(field, WM_SETTEXT, 0,
+                                  reinterpret_cast<LPARAM>(text.c_str()),
+                                  SMTO_ABORTIFHUNG, 3000, &accepted));
+      QVERIFY(accepted);
+    }
     std::wstring current(text.size() + 1, 0);
     const auto count =
         GetWindowTextW(field, current.data(), int(current.size()));
@@ -107,4 +153,14 @@ void driveNativePicker(QWindow *owner, PickerMode kind, PickerResponse response,
   }
   QTRY_VERIFY(active() && IsWindowEnabled(button));
   QVERIFY(PostMessageW(button, BM_CLICK, 0, 0));
+  if (overwrite) {
+    const bool replace = response == PickerResponse::ConfirmOverwrite;
+    QTRY_VERIFY2(overwriteButton(dialog, replace),
+                 "No owned Confirm Save As question");
+    const auto answer = overwriteButton(dialog, replace);
+    QVERIFY(answer && PostMessageW(answer, BM_CLICK, 0, 0));
+    QTRY_VERIFY(!IsWindowVisible(answer));
+    if (!replace)
+      QTRY_VERIFY(IsWindowEnabled(dialog) && active());
+  }
 }
