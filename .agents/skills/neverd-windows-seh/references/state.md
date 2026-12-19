@@ -3,6 +3,24 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Runtime slots in read-only PE backings (2026-12-18)
+
+After `746fa182e9`, the HighC backing fold turned 576 reads in 96 images
+into zero, counting both modes. The PE load configuration identifies each
+word as CastGuardOsDeterminedFailureMode. A zero initializer need not have
+a relocation. `6841920f88` checks the full byte range before folding a
+backing or treating mapped bytes as text. Test the mapped value after a
+write as well as the initial value and an adjacent ordinary constant.
+
+There are separate call-boundary issues. In 156 x64 images a six-byte
+jump reads GuardCFCheckDispatch. In an isolated Clang 23 Windows build
+at -O0 a C call through that slot overwrote the incoming RAX and added
+a return address. Compare the target register and stack across the
+transfer as well as the slot contents. In 48 ARM32 startup routines the
+original Thumb sequence calls the check in R3 before calling the target.
+Materializing the pointer as a temporary cannot establish that call.
+These counts are independent of the 48 conditional guards below.
+
 ## LLVM C single-function views of Win32 xcpt4 (2026-12-18)
 
 In the six no-GS x86 xcpt4 views of the nested cleanup, the source
