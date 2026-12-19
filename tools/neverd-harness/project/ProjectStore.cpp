@@ -369,8 +369,9 @@ FingerprintResult ProjectStore::fingerprint(const QString &path) {
   return {absolute, QString::fromLatin1(hash.result().toHex()), {}};
 }
 
-bool ProjectStore::addObject(Project &project, const FingerprintResult &input,
-                             QString &error) {
+bool ProjectStore::addObject(
+    Project &project, const FingerprintResult &input, QString &error,
+    const std::function<bool(const AnalysisObject &, QString &)> &beforeWrite) {
   if (!input.Error.isEmpty()) {
     error = input.Error;
     return false;
@@ -384,6 +385,8 @@ bool ProjectStore::addObject(Project &project, const FingerprintResult &input,
   Project next = project;
   const AnalysisObject object{newId(), QFileInfo(input.Path).fileName(),
                               input.Path, input.Sha256};
+  if (beforeWrite && !beforeWrite(object, error))
+    return false;
   next.Objects.append(object);
   if (!writeJson(QDir(objectDirectory(next, object)).filePath("memory.json"),
                  memoryDocument(object, {}), error) ||

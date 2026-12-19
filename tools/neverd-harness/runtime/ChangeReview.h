@@ -16,6 +16,9 @@ public:
   static void apply(const Project &project, const QString &id, bool undo,
                     const QString &worker, int timeoutSeconds, QObject *owner,
                     WorkerSession::Done done);
+  static void reviewLive(const Project &project, const QString &id,
+                         int timeoutSeconds, QObject *owner,
+                         WorkerSession::Done done);
   static QVariantList list(const Project &project, QString &error);
   static bool dismiss(const Project &project, const QString &id,
                       QString &error);

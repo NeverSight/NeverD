@@ -75,6 +75,7 @@ QRect adjacentSpace(QRect area, const QRect &anchor, Qt::Edge edge, int gap) {
 class GuiPluginUiHost::Binding final : public QObject,
                                        public pluginui::Context,
                                        public pluginui::MenuContext,
+                                       public pluginui::InvestigationContext,
                                        public pluginui::AppearanceContext {
   Q_DECLARE_TR_FUNCTIONS(neverd::gui::GuiPluginUiHost::Binding)
 
@@ -224,6 +225,11 @@ public:
       action->setEnabled(false);
     if (Broker)
       Broker->stop();
+  }
+
+  void previewObservation(const QString &question) override {
+    if (Active && !Retiring && Host.previewObservation)
+      Host.previewObservation(question);
   }
 
   QJsonObject captureContext() const override {

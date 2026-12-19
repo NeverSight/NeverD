@@ -450,6 +450,7 @@ bool HarnessController::createSideChat() {
   // A fork inherits the conversation, not the parent's in-flight updates
   // or the obligation to reconcile its separate research-plan.json.
   context.remove("activePlan");
+  context.remove("importFacts");
   context.remove("investigationNotes");
   auto groups = context.value("groups").toArray();
   for (qsizetype i = 0; i < groups.size(); ++i) {

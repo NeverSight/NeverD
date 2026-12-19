@@ -942,6 +942,18 @@ Revisione dell’analisi %3 · %4</translation>
         <source>Next page</source>
         <translation>Pagina successiva</translation>
     </message>
+    <message>
+        <source>Choose the workbench project for this build. The saved evidence stays in its original project.</source>
+        <translation>Scegli il progetto dell’area di lavoro per questa build. Le prove restano nel progetto originale.</translation>
+    </message>
+    <message>
+        <source>New function name</source>
+        <translation>Nuovo nome della funzione</translation>
+    </message>
+    <message>
+        <source>Propose rename</source>
+        <translation>Proponi rinomina</translation>
+    </message>
 </context>
 <context>
     <name>ExecutionView</name>
@@ -2194,6 +2206,18 @@ Durante l’analisi puoi chiedere ridenominazioni, commenti o tipi più precisi.
         <source>Refresh</source>
         <translation>Aggiorna</translation>
     </message>
+    <message>
+        <source>Check receipt</source>
+        <translation>Verifica ricevuta</translation>
+    </message>
+    <message>
+        <source>Review in workbench</source>
+        <translation>Esamina nell’area di lavoro</translation>
+    </message>
+    <message>
+        <source>Undo in workbench</source>
+        <translation>Annulla nell’area di lavoro</translation>
+    </message>
 </context>
 <context>
     <name>RunBudgetLabel</name>
@@ -2906,6 +2930,66 @@ Qui compaiono note, script e rapporti.</translation>
         <source>The conversation changed. Preview the branch again.</source>
         <translation>La conversazione è cambiata. Ricontrolla l’anteprima del ramo.</translation>
     </message>
+    <message>
+        <source>Historical evidence only: no verified location in a matching workbench project.</source>
+        <translation>Solo prove storiche: nessuna posizione verificata in un progetto corrispondente.</translation>
+    </message>
+    <message>
+        <source>Proposed from saved evidence.</source>
+        <translation>Proposta basata su prove salvate.</translation>
+    </message>
+    <message>
+        <source>Rename proposed. Open Changes to review it.</source>
+        <translation>Rinomina proposta. Apri Modifiche per esaminarla.</translation>
+    </message>
+    <message>
+        <source>Selection added to the investigation draft. Nothing was sent to a model.</source>
+        <translation>Selezione aggiunta alla bozza dell’indagine. Nulla è stato inviato al modello.</translation>
+    </message>
+    <message>
+        <source>The input is a different build. The saved evidence was not opened.</source>
+        <translation>Il file appartiene a una build diversa. La prova salvata non è stata aperta.</translation>
+    </message>
+    <message>
+        <source>Workbench linked. Use the chat panel to send a selection back.</source>
+        <translation>Area di lavoro collegata. Restituisci la selezione dal pannello della chat.</translation>
+    </message>
+    <message>
+        <source>Automatic object addition was disabled. Request approval before trying again.</source>
+        <translation>L’aggiunta automatica degli oggetti è stata disattivata. Richiedi l’approvazione prima di riprovare.</translation>
+    </message>
+    <message>
+        <source>Cannot confirm the interrupted registration. Inspect the project before continuing.</source>
+        <translation>Impossibile confermare il completamento della registrazione interrotta. Controlla il progetto prima di continuare.</translation>
+    </message>
+    <message>
+        <source>Continue in a workspace that can show the pending approval.</source>
+        <translation>Continua in un’area di lavoro che possa mostrare la richiesta di approvazione in sospeso.</translation>
+    </message>
+    <message>
+        <source>Missing or mismatched workspace object approval. Check the original conversation, project and scope.</source>
+        <translation>L’approvazione dell’oggetto nell’area di lavoro manca o non corrisponde. Controlla la conversazione, il progetto e l’ambito originali.</translation>
+    </message>
+    <message>
+        <source>Target project is no longer open.</source>
+        <translation>Il progetto di destinazione non è più aperto.</translation>
+    </message>
+    <message>
+        <source>The approved file changed. Request the current path again.</source>
+        <translation>Il file approvato è cambiato. Invia una nuova richiesta con il percorso attuale.</translation>
+    </message>
+    <message>
+        <source>The object or its source changed since the approval request.</source>
+        <translation>L’oggetto o la sua origine è cambiato dopo la richiesta di approvazione.</translation>
+    </message>
+    <message>
+        <source>The requested file changed.</source>
+        <translation>Il file richiesto è cambiato.</translation>
+    </message>
+    <message>
+        <source>Unknown object approval state.</source>
+        <translation>Stato di approvazione dell’oggetto sconosciuto.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3080,6 +3164,10 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>The model did not return a text reply.</source>
         <translation>Il modello non ha restituito una risposta testuale.</translation>
+    </message>
+    <message>
+        <source>Cannot resume this object approval. Continue in the original workspace and model profile.</source>
+        <translation>Impossibile riprendere l’approvazione di questo oggetto. Continua con l’area di lavoro e il profilo del modello originali.</translation>
     </message>
 </context>
 <context>

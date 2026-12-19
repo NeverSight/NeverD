@@ -15,10 +15,10 @@
 class QWindow;
 
 enum class PickerMode { Save, Open, Folder };
-enum class PickerResponse { Accept, Cancel };
+enum class PickerResponse { Accept, Cancel, CancelOverwrite, ConfirmOverwrite };
 
-/// Enter a nonempty path before responding, including when cancelling
-/// on an existing filename without authorizing replacement.
+/// Cancel closes the picker. The overwrite responses press Save, then
+/// answer the native confirmation for an existing fixture key.
 void driveNativePicker(QWindow *owner, PickerMode kind, PickerResponse response,
                        const QString &path = {});
 

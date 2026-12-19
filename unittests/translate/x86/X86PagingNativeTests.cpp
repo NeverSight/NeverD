@@ -478,6 +478,15 @@ protected:
              << " rflags=0x" << Stopped.rflags;
     }
     const bool Shutdown = DeliveryFailure == 2 || DeliveryFailure == 6;
+    if (Run->exit_reason == KVM_EXIT_MMIO) {
+      kvm_regs Stopped{};
+      ASSERT_EQ(ioctl(CPU, KVM_GET_REGS, &Stopped), 0);
+      FAIL() << "unexpected MMIO at GPA 0x" << std::hex << Run->mmio.phys_addr
+             << " rip=0x" << Stopped.rip << " size=" << Run->mmio.len
+             << " write=" << unsigned(Run->mmio.is_write)
+             << " physical address bits=" << std::dec
+             << unsigned(Features.PhysicalAddressBits);
+    }
     ASSERT_EQ(Run->exit_reason,
               unsigned(Shutdown ? KVM_EXIT_SHUTDOWN : KVM_EXIT_DEBUG));
     ASSERT_EQ(ioctl(CPU, KVM_GET_REGS, &Registers), 0);

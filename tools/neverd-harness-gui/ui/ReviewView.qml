@@ -53,7 +53,14 @@ ColumnLayout {
                             Layout.fillWidth: true; spacing: 6
                             ActionButton { visible: card.modelData.status === "pending" || card.modelData.status === "failed"; text: qsTr("Apply change"); enabled: !view.backend.reviewBusy && !view.backend.running; onClicked: view.backend.applyChange(card.modelData.id) }
                             ActionButton { visible: ["pending","failed","conflict"].includes(card.modelData.status); quiet: true; text: qsTr("Dismiss"); enabled: !view.backend.reviewBusy; onClicked: view.backend.dismissChange(card.modelData.id) }
-                            ActionButton { visible: card.modelData.status === "applied"; text: qsTr("Undo this change"); enabled: !view.backend.reviewBusy && !view.backend.running; onClicked: view.backend.applyChange(card.modelData.id, true) }
+                            ActionButton {
+                                objectName: "reviewInGui"
+                                visible: !!card.modelData.reviewDigest && (card.modelData.status === "pending" || (card.modelData.liveWriter === true && ["applied", "uncertain"].includes(card.modelData.status)))
+                                text: card.modelData.status === "uncertain" ? qsTr("Check receipt") : card.modelData.status === "applied" ? qsTr("Undo in workbench") : qsTr("Review in workbench")
+                                enabled: !view.backend.reviewBusy && !view.backend.running
+                                onClicked: view.backend.reviewInGui(card.modelData.id)
+                            }
+                            ActionButton { visible: card.modelData.status === "applied" && !card.modelData.liveWriter; text: qsTr("Undo this change"); enabled: !view.backend.reviewBusy && !view.backend.running; onClicked: view.backend.applyChange(card.modelData.id, true) }
                         }
                     }
                 }

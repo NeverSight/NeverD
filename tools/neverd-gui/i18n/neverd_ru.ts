@@ -2494,6 +2494,12 @@ Double-click to go to the declaration.</source>
         <source>Fast pseudocode, for reading</source>
         <translation>Быстрый псевдокод, для чтения</translation>
     </message>
+    <message>
+        <source>Original source:
+%1</source>
+        <translation>Исходный код:
+%1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::CodeView</name>
@@ -4089,6 +4095,38 @@ After:
     <message>
         <source>%1 or %2</source>
         <translation>%1 или %2</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>Авто</translation>
+    </message>
+    <message>
+        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
+        <translation>Только для псевдокода F5. Автоматический режим использует Intel для PE/COFF и необработанных образов и AT&amp;T для ELF и Mach-O. Дизассемблирование и сборка исправлений не меняются.</translation>
+    </message>
+    <message>
+        <source>x86/x64 inline assembly:</source>
+        <translation>Встроенный ассемблер x86/x64:</translation>
+    </message>
+    <message>
+        <source>Approve this rename?</source>
+        <translation>Одобрить переименование?</translation>
+    </message>
+    <message>
+        <source>Open saved evidence from Harness, finish pending edits, then enter a question at the selected address.</source>
+        <translation>Откройте сохранённые данные из Harness, завершите правки и введите вопрос по выбранному адресу.</translation>
+    </message>
+    <message>
+        <source>Send selection to investigation?</source>
+        <translation>Отправить выделение в исследование?</translation>
+    </message>
+    <message>
+        <source>The project, build or revision changed, or there are unsaved edits. Refresh the evidence.</source>
+        <translation>Изменился проект, сборка или ревизия либо есть несохранённые правки. Обновите данные.</translation>
+    </message>
+    <message>
+        <source>Undo reviewed rename?</source>
+        <translation>Отменить проверенное переименование?</translation>
     </message>
 </context>
 <context>

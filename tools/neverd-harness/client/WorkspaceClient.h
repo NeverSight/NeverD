@@ -207,6 +207,9 @@ public:
   Q_INVOKABLE bool updateWorkspaceSettings(bool sharing, bool lightTheme,
                                            const QString &guiPath,
                                            bool autoAddObjects);
+  Q_INVOKABLE void openEvidenceInGui(const QString &id, int choice = -1);
+  Q_INVOKABLE void proposeRename(const QString &id, const QString &name);
+  Q_INVOKABLE bool reviewInGui(const QString &id);
   Q_INVOKABLE void openInGui(const QString &objectId);
   Q_INVOKABLE bool addMemory(const QString &objectId, const QString &text);
   Q_INVOKABLE bool transferMemory(const QString &projectId,

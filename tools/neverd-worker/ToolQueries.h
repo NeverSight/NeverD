@@ -26,7 +26,7 @@ class ToolQueries {
   /// The session as an agent's tools read it: files by name.
   std::unique_ptr<binary_tools::NamedFilesBackend> Files;
   std::unique_ptr<binary_tools::Queries> Queries;
-  std::string ProjectId;
+  std::string ProjectId, Base;
 
 public:
   static bool handles(std::string_view Operation);

@@ -101,6 +101,7 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
     group.remove("pendingEffect");
     if (i + 1 == groups.size()) {
       context.remove("activePlan");
+      context.remove("importFacts");
       context.remove("investigationNotes");
     }
     QJsonArray items{ProviderCodec::message(

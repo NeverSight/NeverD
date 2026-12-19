@@ -2395,6 +2395,10 @@ private slots:
         << QString("lost_write") << QString("uncertain");
     QTest::newRow("saved-without-history-receipt")
         << QString("history_error") << QString("applied_unverified");
+    QTest::newRow("invalid-history-after-save")
+        << QString("history_invalid") << QString("applied_unverified");
+    QTest::newRow("interrupted-before-history-receipt")
+        << QString("history_wait") << QString("applied_unverified");
   }
   void uncertainWritesAreNotAutomaticallyRetried() {
     QFETCH(QString, mode);
@@ -2436,13 +2440,26 @@ private slots:
              QJsonDocument(result).toJson().constData());
     const auto id = result["proposal"].toObject()["id"].toString();
     done = false;
-    ChangeReview::apply(*project, id, false, executable, 5, this,
+    auto owner = std::make_unique<QObject>();
+    ChangeReview::apply(*project, id, false, executable, 5, owner.get(),
                         [&](auto value) {
                           result = value;
                           done = true;
                         });
-    QTRY_VERIFY_WITH_TIMEOUT(done, 10000);
-    QCOMPARE(result["status"].toString(), state);
+    if (mode == "history_wait") {
+      QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(fixture.fileName() + ".verifying"),
+                               10000);
+      QVERIFY(!done);
+      owner.reset();
+    } else {
+      QTRY_VERIFY_WITH_TIMEOUT(done, 10000);
+      QCOMPARE(result["status"].toString(), state);
+    }
+    project = ProjectStore::open(directory.filePath("project"), error);
+    QVERIFY(project.has_value());
+    const auto saved = ChangeReview::list(*project, error);
+    QCOMPARE(saved.size(), 1);
+    QCOMPARE(saved.first().toMap()["status"].toString(), state);
     QFile marker(fixture.fileName() + ".accepted");
     QVERIFY(marker.open(QIODevice::ReadOnly));
     QCOMPARE(marker.readAll(), QByteArray("accepted\n"));

@@ -2489,6 +2489,12 @@ Doppelklicken, um zur Deklaration zu springen.</translation>
         <source>Fast pseudocode, for reading</source>
         <translation>Schneller Pseudocode, zum Lesen</translation>
     </message>
+    <message>
+        <source>Original source:
+%1</source>
+        <translation>Ursprünglicher Quelltext:
+%1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::CodeView</name>
@@ -4083,6 +4089,38 @@ Nachher:
     <message>
         <source>%1 or %2</source>
         <translation>%1 oder %2</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>Automatisch</translation>
+    </message>
+    <message>
+        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
+        <translation>Nur für F5-Pseudocode. Automatisch verwendet Intel für PE/COFF und Rohabbilder sowie AT&amp;T für ELF und Mach-O. Disassemblierung und Patch-Assemblierung bleiben unverändert.</translation>
+    </message>
+    <message>
+        <source>x86/x64 inline assembly:</source>
+        <translation>x86/x64-Inline-Assembler:</translation>
+    </message>
+    <message>
+        <source>Approve this rename?</source>
+        <translation>Diese Umbenennung genehmigen?</translation>
+    </message>
+    <message>
+        <source>Open saved evidence from Harness, finish pending edits, then enter a question at the selected address.</source>
+        <translation>Öffnen Sie einen gespeicherten Beleg in Harness, schließen Sie ausstehende Änderungen ab und stellen Sie eine Frage zur gewählten Adresse.</translation>
+    </message>
+    <message>
+        <source>Send selection to investigation?</source>
+        <translation>Auswahl an Untersuchung senden?</translation>
+    </message>
+    <message>
+        <source>The project, build or revision changed, or there are unsaved edits. Refresh the evidence.</source>
+        <translation>Projekt, Build oder Revision geändert oder Änderungen nicht gespeichert. Aktualisieren Sie den Beleg.</translation>
+    </message>
+    <message>
+        <source>Undo reviewed rename?</source>
+        <translation>Geprüfte Umbenennung rückgängig machen?</translation>
     </message>
 </context>
 <context>

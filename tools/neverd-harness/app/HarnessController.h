@@ -155,6 +155,9 @@ public:
                                const QString &guiPath, bool autoAddObjects);
   void enableInteractiveObjectApprovals() { InteractiveObjectApprovals = true; }
   void enableAutomaticTitles() { AutomaticTitles = true; }
+  void openEvidenceInGui(const QString &id, int choice = -1);
+  void proposeRename(const QString &id, const QString &name);
+  bool reviewInGui(const QString &id);
   void openInGui(const QString &objectId);
   bool addMemory(const QString &objectId, const QString &text);
   bool transferMemory(const QString &projectId, const QString &objectId,
@@ -298,21 +301,31 @@ private:
   void releaseSessions(const QString &projectId);
   QStringList projectSideChatIds(const QString &projectId) const;
   using ObjectImportCall = std::shared_ptr<plugin::ActionCall>;
-  using ObjectImported = std::function<void(const AnalysisObject &)>;
   struct ObjectImport {
     QString Id, ProjectId, SessionId, SideChatId, SourceName, Path, Reason;
     ObjectImportCall Call;
-    ObjectImported Imported;
+    ObjectImportHost Host;
+    QString RecordPath;
+    QJsonObject Record;
+    bool active() const;
+    bool save(const QString &phase, QString &error);
+    void retireOnCheckpoint() const;
+    void fail(const QString &error, const char *code = "object_import") const;
+    void decline() const;
   };
   RequestObjectImport objectImportFor(const SessionKey &session,
                                       const QString &sideChatId = {});
   void requestObjectImport(const SessionKey &session, const QString &sideChatId,
-                           const QString &sourceId, const QString &path,
-                           const QString &reason, ObjectImportCall call,
-                           ObjectImported imported);
+                           ObjectImportHost host, const QString &sourceId,
+                           const QString &path, const QString &reason,
+                           ObjectImportCall call);
+  void resumeObjectImport(const SessionKey &session, const QString &sideChatId,
+                          ObjectImportHost host, const QString &id,
+                          const QString &digest);
+  void queueObjectApproval(ObjectImport request);
   void fingerprintObject(const QString &path,
                          std::function<void(FingerprintResult)> ready);
-  void importRequestedObject(ObjectImport request, bool automatic);
+  void importRequestedObject(ObjectImport request);
   static void finishObjectImport(const ObjectImport &request,
                                  const AnalysisObject &object,
                                  const char *decision);
@@ -438,6 +451,12 @@ private:
   QHash<SessionKey, QString> ActiveSideIds;
   QHash<SessionKey, GoalState> Goals;
   QHash<SessionKey, std::shared_ptr<RunBudget>> GoalBudgets;
+  bool startChange(const QString &id, bool undo, bool live);
+  void linkWorkbench(const QJsonObject &peer, const QJsonObject &record,
+                     const SessionKey &session);
+  void receiveObservation(const QJsonObject &message, const QJsonObject &record,
+                          const SessionKey &session);
+  QJsonArray Workbenches;
   QJsonObject Evidence;
   QHash<QString, AnalysisSession *> Inspectors;
   QSet<QString> InspectionJobs;

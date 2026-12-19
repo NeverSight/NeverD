@@ -280,6 +280,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
       foreach(index IN ITEMS 0 1)
         neverd_measure_paged_oracle("${group}.Legacy${index}" NeverDX86PagingTests
           "LegacyDebugRegister/X86LegacyDebugRegisterNativeTest.OriginalGeneralDetectAndPriority/${index}")
+        neverd_measure_paged_oracle("${group}.Width${index}" NeverDX86PagingTests
+          "LegacyDebugRegister/X86LegacyDebugRegisterNativeTest.OriginalRegisterWidthsAndAliases/${index}")
+      endforeach()
+      foreach(index IN ITEMS 0 1 2 3)
+        neverd_measure_paged_oracle("${group}.Pages${index}" NeverDX86PagingTests
+          "PagingModes/X86PagingNativeTest.OriginalInstructionsMatchPagingFaultsAndCommit/${index}")
       endforeach()
     endforeach()
   endforeach()

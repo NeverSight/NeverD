@@ -149,6 +149,49 @@ TEST_F(FunctionDisasmCAPI, RawRowsKeepCanonicalFieldsAcrossOptions) {
   EXPECT_TRUE(Tail.getAsArray()->empty());
 }
 
+TEST_F(FunctionDisasmCAPI, RawAndRecoveredRowsKeepWidthsAndSignedStackMoves) {
+  // sub rsp, 40; movzx eax, byte ptr [rsp + 1]; add rsp, 40; ret.
+  load(62, {0x48, 0x83, 0xec, 0x28, 0x0f, 0xb6, 0x44, 0x24, 0x01, 0x48, 0x83,
+            0xc4, 0x28, 0xc3});
+  const auto Canonical = [&](const char *Raw) {
+    const std::string Text = Raw ? Raw : "";
+    auto Value = take(Raw);
+    std::string Printed;
+    llvm::raw_string_ostream(Printed) << Value;
+    EXPECT_EQ(Text, Printed);
+    return Value;
+  };
+  for (unsigned Options = 0; Options < 8; ++Options) {
+    SCOPED_TRACE(Options);
+    const auto Listing = Canonical(neverd_disasm_json_ex(
+        Session, Entry, std::numeric_limits<int>::max(), Options));
+    const auto Page =
+        Canonical(neverd_function_disasm_json(Session, Entry, 0, 4, Options));
+    const auto *Rows = Listing.getAsArray();
+    ASSERT_TRUE(Rows && Page.getAsObject());
+    ASSERT_EQ(Rows->size(), 4u);
+    const auto *Recovered = Page.getAsObject()->getArray("instructions");
+    ASSERT_NE(Recovered, nullptr);
+    EXPECT_EQ(*Recovered, *Rows);
+    const auto *Load = (*Rows)[1].getAsObject();
+    ASSERT_NE(Load, nullptr);
+    EXPECT_EQ(Load->getString("addr"), "0x40007C");
+    EXPECT_EQ(Load->getString("bytes"), "0fb6442401");
+    if (Options & NEVERD_DISASM_OPERANDS) {
+      const auto *Widths = Load->getArray("operand_bits");
+      ASSERT_NE(Widths, nullptr);
+      EXPECT_EQ(*Widths, (llvm::json::Array{32, 8}));
+      const auto *Ret = Rows->back().getAsObject();
+      ASSERT_TRUE(Ret && Ret->getArray("operand_bits"));
+      EXPECT_TRUE(Ret->getArray("operand_bits")->empty());
+    }
+    if (Options & NEVERD_DISASM_STACK) {
+      EXPECT_EQ(Rows->front().getAsObject()->getInteger("sp"), -40);
+      EXPECT_EQ((*Rows)[2].getAsObject()->getInteger("sp"), 40);
+    }
+  }
+}
+
 TEST_F(FunctionDisasmCAPI, PagesFollowTheCFGAndRawDecodeStaysLinear) {
   auto First = take(
       neverd_function_disasm_json(Session, Entry, 0, 3, NEVERD_DISASM_FLOW));

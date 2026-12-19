@@ -8,6 +8,7 @@
 #include "models/ModelProfile.h"
 #include "project/EvidenceStore.h"
 
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QUrlQuery>
 
@@ -18,8 +19,16 @@ EvidenceCapture *EvidenceCapture::captureAndSave(
     AnalysisSession *engine, Project project, AnalysisObject object,
     QString runId, QString tool, QJsonObject arguments, QJsonObject result,
     AnalysisSession::Done done) {
+  const auto location = result.take("desktopLocation").toObject();
   auto evidence = EvidenceStore::descriptor(project, object, runId, tool,
                                             arguments, result);
+  if (!location.isEmpty() && engine->native() &&
+      !location["revision"].toString().isEmpty() &&
+      location["revision"] == evidence["revision"]) {
+    evidence["location"] = location;
+    evidence["address"] = location["address"];
+    evidence["analysisProject"] = QFileInfo(object.Path).canonicalFilePath();
+  }
   evidence["analysisSession"] = engine->identity();
   if (engine->attached())
     evidence["attachedSession"] = true;

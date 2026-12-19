@@ -330,6 +330,13 @@ class BatchedDiscoveryTests(unittest.TestCase):
         expr = command[command.index("--tests-regex") + 1]
         self.assertEqual(expr, r"^(Suite\.Named\.Verify/first|Suite\.Named\.Verify/second)$")
 
+    def test_standalone_build_keeps_its_root_selection(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "unittests" / "semantic").mkdir(parents=True)
+            command = collector.ctest_selection(root, ["first"], OWNER)
+            self.assertEqual(command[command.index("--test-dir") + 1], str(root))
+
     def test_missing_extra_duplicate_changed_command_and_timeout_fail_closed(self):
         a, b = self.rows()
         alternatives = ([a], [a, b, {**b, "name": "extra"}], [a, a],
@@ -351,11 +358,16 @@ class BatchedDiscoveryTests(unittest.TestCase):
             with self.subTest(mismatch=mismatch), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
                 inventory, output = root / "inventory.json", root / "capture"
+                semantic = root / "unittests" / "semantic"
+                semantic.mkdir(parents=True)
+                (semantic / "CTestTestfile.cmake").touch()
                 collector.write_json(inventory, {"tests": rows})
                 calls = []
 
                 def run(command, stdout, stderr, *, timeout, env=None):
                     calls.append((command, timeout, env))
+                    self.assertEqual(Path(command[command.index("--test-dir") + 1]),
+                                     semantic.resolve())
                     if "--show-only=json-v1" in command:
                         expr = command[command.index("--tests-regex") + 1]
                         eligible = rows[:1] if mismatch else rows
