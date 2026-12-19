@@ -1537,7 +1537,19 @@ TypeRef DWARFDebugContext::Impl::convertDwarfType(llvm::DWARFDie Die, int Depth,
       }
       bool IsSigned = (Enc == llvm::dwarf::DW_ATE_signed ||
                        Enc == llvm::dwarf::DW_ATE_signed_char);
-      return NdType::makeInt(Sz, IsSigned);
+      auto Int = NdType::makeInt(Sz, IsSigned);
+      // LP64 has two eight-byte integers, long and long long, and int64_t
+      // names long there.  What the source declares long long keeps that
+      // spelling, eight bytes on every data model; otherwise a vector of it,
+      // or a callback that takes it, is another type than the source's.
+      // long keeps the fixed-width spelling, since long is four bytes on
+      // LLP64.
+      if (Sz == 8 && (Enc == llvm::dwarf::DW_ATE_signed ||
+                      Enc == llvm::dwarf::DW_ATE_unsigned))
+        if (const char *Name = Die.getShortName();
+            Name && llvm::StringRef(Name).contains("long long"))
+          Int->SourceName = IsSigned ? "long long" : "unsigned long long";
+      return Int;
     }
     return NdType::makeInt(Sz);
   }

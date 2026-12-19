@@ -550,11 +550,22 @@ forwardingCallBefore(const MedFunc &MF, size_t ReturnBlock, size_t ReturnOp,
   const MedOp &Return = MF.Blocks[ReturnBlock].Ops[ReturnOp];
   if (Return.Opcode != NdOp::RETURN)
     return std::nullopt;
+  // The register the RETURN reads holds what it read from the call however
+  // often it is written between them, since a call that is not the operation
+  // just before the RETURN must have written the very value the RETURN reads
+  // (below): `r = g(); h(); return r;` keeps g's result in another register
+  // across a thread-local access that writes RAX.  Only a write of another
+  // field leaves something else there.
+  const std::optional<uint64_t> Returned =
+      Return.NumInputs && Return.Inputs[0].Kind == MedVar::Reg
+          ? std::optional<uint64_t>(Return.Inputs[0].RegOff)
+          : std::nullopt;
   const auto WritesField = [&](const MedVar &Out) {
     return Out.Kind == MedVar::Reg && Out.Size &&
            llvm::any_of(Fields, [&](const MedReturnReg &Field) {
              const uint64_t Bytes = Field.Size ? Field.Size : 8;
-             return Out.RegOff < Field.RegOff + Bytes &&
+             return Field.RegOff != Returned &&
+                    Out.RegOff < Field.RegOff + Bytes &&
                     Field.RegOff < Out.RegOff + Out.Size;
            });
   };

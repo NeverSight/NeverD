@@ -53,7 +53,8 @@ bool forwardsRegisterResults(const MedOp &Call, const MedOp &Return);
 /// The call whose physical results the RETURN at op \p ReturnOp of block
 /// \p ReturnBlock of \p MF forwards (forwardsRegisterResults): the operation
 /// just before it, or a call an only-predecessor chain reaches with no other
-/// call and no write of a register of \p Fields between them, as the stack
+/// call between them and no write of a register of \p Fields but the one
+/// the RETURN reads, which it then reads from the call itself, as the stack
 /// protector's check between the call and the return of `return g(x);`.  Its
 /// block and operation indices, or none.
 std::optional<std::pair<size_t, size_t>>
