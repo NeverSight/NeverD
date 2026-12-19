@@ -39,6 +39,8 @@ public:
     return Conversation["context"].toArray().toVariantList();
   }
   bool setContext(const QJsonArray &context, QString &error);
+  int stashedCursor() const { return savedDraftCursor(Conversation); }
+  bool swapDraft(int cursor, QString &error);
   QString id() const { return Id; }
   QString title() const { return Title; }
   QString draft() const { return Conversation["draft"].toString(); }
@@ -80,6 +82,7 @@ signals:
   void memorySource(const QJsonObject &source);
 
 private:
+  bool commitDraft(const QJsonObject &updated, QString &error);
   void updateAnswer(const QString &text, const QString &status, bool append,
                     const QJsonObject &turnUsage = {});
   Project ProjectValue;

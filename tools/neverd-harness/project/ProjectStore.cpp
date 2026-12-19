@@ -683,6 +683,18 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
   for (const auto &reference : value["context"].toArray())
     if (!EvidenceStore::validateReference(reference.toObject(), error))
       return false;
+  if (value.contains("stashedDraft")) {
+    const auto saved = value.value("stashedDraft").toObject();
+    const auto cursor = savedDraftCursor(value);
+    if (!saved.value("text").isString() || !saved.value("context").isArray() ||
+        cursor < 0 || cursor > saved.value("text").toString().size()) {
+      error = Text::tr("Invalid project conversation format: %1").arg(path);
+      return false;
+    }
+    for (const auto &reference : saved.value("context").toArray())
+      if (!EvidenceStore::validateReference(reference.toObject(), error))
+        return false;
+  }
   if ((value.contains("pendingInputs") && !value["pendingInputs"].isArray()) ||
       (value.contains("queuePaused") && !value["queuePaused"].isBool())) {
     error = "Invalid pending conversation input state: " + path;

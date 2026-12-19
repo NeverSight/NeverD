@@ -10,6 +10,7 @@ ColumnLayout {
     property Flickable viewport: null
     property bool active: false
     property bool hasReply: false
+    property string elapsed: ""
     property bool expanded: false
     property var summary: ({})
     property var records: []
@@ -107,7 +108,8 @@ ColumnLayout {
             implicitWidth: 6
             implicitHeight: 6
             radius: 3
-            color: Theme.highContrast ? Theme.text : Theme.proseLink
+            color: Theme.highContrast ? Theme.text
+                 : trace.run?.activeTools || !trace.run?.finishedTools ? Theme.activityInk : Theme.resultInk
             SequentialAnimation on opacity {
                 running: trace.visible && trace.active && !Theme.highContrast
                 loops: Animation.Infinite
@@ -117,7 +119,27 @@ ColumnLayout {
             }
         }
         Label {
+            objectName: "runElapsed"
+            visible: trace.active && !!text
+            textFormat: Text.PlainText
+            text: trace.elapsed
+            font.pointSize: Theme.smallPointSize
+            color: Theme.highContrast ? Theme.text : Theme.activityInk
+            Layout.maximumWidth: trace.width / 3
+            elide: Text.ElideLeft
+        }
+        Rectangle {
+            visible: trace.active && !!trace.elapsed
+            implicitWidth: 1
+            implicitHeight: Theme.iconSize - Theme.spaceTiny
+            color: Theme.highContrast ? Theme.border : Theme.inputLine
+        }
+        Label {
             objectName: "publicRunProgress"
+            // Round out at fractional advances so the final glyph stays
+            // on the line when space is plentiful.
+            Layout.maximumWidth: Math.ceil(implicitWidth) + 2
+            Layout.preferredWidth: Layout.maximumWidth
             visible: trace.active
             Layout.fillWidth: true
             textFormat: Text.PlainText
@@ -137,8 +159,11 @@ ColumnLayout {
                     : name === "submit_result" ? "" : name
                 if (r?.activeTools) {
                     if (name === "submit_result") return qsTr("Checking answer…")
-                    return qsTr("Running") + (r.activeTools > 1 ? " × " + r.activeTools : "")
-                           + " · " + tool
+                    const step = r.steps > 0 ? qsTr("Steps: %1").arg(r.steps) + " · " : ""
+                    let status = step + qsTr("Running") + (r.activeTools > 1 ? " × " + r.activeTools : "")
+                    if (tool) status += " · " + tool
+                    if (r.failedTools) status += " · " + qsTr("Failed") + ": " + r.failedTools
+                    return status
                 }
                 if (!r?.finishedTools)
                     return trace.hasReply ? qsTr("Writing reply…") : qsTr("Waiting for the model…")
@@ -153,8 +178,12 @@ ColumnLayout {
             objectName: "executionToggle"
             clipGlyph: Theme.clipsGlyph(this, trace.viewport)
             visible: !trace.active || trace.revision > 0
+            implicitHeight: Theme.navigationHeight
+            chip: !trace.active
             Layout.fillWidth: !trace.active
+            Layout.maximumWidth: implicitWidth
             Layout.minimumWidth: trace.active ? implicitHeight : 0
+            glyphColor: trace.failures ? Theme.error : trace.active ? Theme.activityInk : Theme.resultInk
             glyph: trace.expanded ? "chevron_down" : "chevron_right"
             text: trace.active ? "" : executionRange.visible && !trace.showAll ? qsTr("Execution")
                 : trace.recordCount ? qsTr("Execution · %1").arg(trace.recordCount) : qsTr("Execution")
@@ -182,6 +211,8 @@ ColumnLayout {
             font.pointSize: Theme.smallPointSize
             onClicked: trace.showAll = !trace.showAll
         }
+        // A disclosure belongs to the status, not the far edge of the window.
+        Item { Layout.fillWidth: true }
     }
     ColumnLayout {
         visible: trace.expanded

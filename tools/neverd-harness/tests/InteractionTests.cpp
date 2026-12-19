@@ -669,6 +669,65 @@ private slots:
     QVERIFY(reopened.prepareClose());
   }
 
+  void restoreUnsentDrafts() {
+    QTemporaryDir directory;
+    const auto home = directory.filePath("home");
+    const auto project = directory.filePath("notes");
+    const QString first = "  继续 👋\n@";
+    QString error;
+    {
+      WorkspaceClient workspace(home);
+      QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+      QVERIFY(workspace.createProject("Notes", project));
+      QVERIFY(!workspace.swapDraft(false, 0));
+      workspace.setDraft(first);
+      workspace.attachSelection("Private excerpt", "Note", false);
+      QVERIFY(!workspace.swapDraft(false, first.size() + 1));
+      QCOMPARE(workspace.draft(), first);
+      QVERIFY(workspace.swapDraft(false, 4));
+      QCOMPARE(workspace.stashedCursor(), 4);
+      QVERIFY(workspace.draft().isEmpty());
+      QVERIFY(workspace.draftContext().isEmpty());
+      QVERIFY(workspace.createSideChat());
+      auto *chat = workspace.sideChat();
+      QVERIFY(chat);
+      QCOMPARE(chat->stashedCursor(), -1);
+      chat->setDraft("Side only");
+      QVERIFY(workspace.swapDraft(true, 0));
+      QVERIFY(chat->draft().isEmpty());
+      QCOMPARE(chat->stashedCursor(), 0);
+      QVERIFY(workspace.prepareClose());
+    }
+    WorkspaceClient reopened(home);
+    QVERIFY2(reopened.initialize(project, error), qPrintable(error));
+    const auto sessions =
+        reopened.projects().first().toMap()["sessions"].toList();
+    QVERIFY(sessions.first().toMap()["hasDraft"].toBool());
+    QCOMPARE(reopened.stashedCursor(), 4);
+    reopened.setDraft("Next");
+    QVERIFY(reopened.swapDraft(false, 2));
+    QCOMPARE(reopened.draft(), first);
+    QCOMPARE(reopened.draftContext().size(), 1);
+    QCOMPARE(reopened.stashedCursor(), 2);
+    auto *chat = reopened.sideChat();
+    QVERIFY(chat);
+    QVERIFY(reopened.swapDraft(true, 0));
+    QCOMPARE(chat->draft(), "Side only");
+    QCOMPARE(chat->stashedCursor(), -1);
+    QVERIFY(chat->draftContext().isEmpty());
+    QVERIFY(reopened.swapDraft(false, 4));
+    QCOMPARE(reopened.draft(), "Next");
+    QVERIFY(reopened.draftContext().isEmpty());
+    reopened.setDraft("");
+    QVERIFY(reopened.swapDraft(false, 0));
+    QCOMPARE(reopened.draft(), first);
+    QCOMPARE(reopened.stashedCursor(), -1);
+    QVERIFY(reopened.pendingInputs().isEmpty());
+    QVERIFY(reopened.messages().isEmpty());
+    QVERIFY(chat->messages().isEmpty());
+    QVERIFY(reopened.prepareClose());
+  }
+
   void exportSnapshotsTheRequestedSessionWithoutSwitching() {
     QTemporaryDir directory;
     ModelServer server;

@@ -434,6 +434,19 @@ If unpinning removes the highlighted result, use the arrows before Enter.
 The switcher snapshots titles, activity and order when opened, so a
 background change cannot redirect a click. Reopen it to refresh.
 
+**Drafts** finds main conversations with unsent text, attached context or a
+stashed draft. It can overlap with pinned, running and waiting conversations.
+The switcher searches titles and project names, not private draft text.
+Opening a result restores its current input. An amber pencil marks an
+inactive, unpinned conversation with a draft.
+
+In the main or side input, press **Ctrl+S** (**⌘S** on macOS) or choose
+**Stash draft** from the input's context menu. This sets aside the text,
+caret and attached references together in that chat, even across restarts.
+Use the same shortcut or **Restore draft** below the input to return to it.
+If you have started another draft, **Swap drafts** exchanges the two rather
+than discarding either. This does not submit a question or touch the queue.
+
 In the main or side input, `/rename` or `/rename Reading notes` lets you
 edit a title before saving it. A manual name takes precedence over a
 generated one, including a suggestion still in flight.
@@ -1562,7 +1575,8 @@ Expand a project to see **Analysis objects** and **Conversations**. Fold either
 group independently. Click **+** beside **Conversations** to start with an empty
 history. The first question supplies a temporary title. Pinned conversations
 come first within each project, then other conversations. Each group is
-newest first. Click a title to resume that discussion. The project remembers
+newest first. Click a title or its icon to resume that discussion.
+The project remembers
 pins and the last selection across restarts. Archiving hides a pin until the
 conversation is restored. Deleting the conversation removes its pin.
 
@@ -2503,7 +2517,14 @@ A status line distinguishes waiting for the model, writing and tool activity.
 It shows the current or latest tool, concurrent calls, step, results, failures
 and saved evidence when available. Expand the arrow for the execution log and
 token usage. The folded status uses live counters without loading log details.
-Finished replies show the saved record count and any failures. Expand once
+While reading earlier messages, **Jump to latest** shows the current
+reply's elapsed time and steps. Click it to follow the run, then choose
+**Back to reading** to return. This timer measures the current reply,
+not the duration of a multi-round goal.
+
+Finished replies group the execution record, elapsed time and message
+actions below the answer. The controls wrap in narrow panes. The record
+shows the saved count and any failures. Expand once
 to see the last four records plus earlier failed, stopped, skipped or
 unfinished calls. Choose **Show all** for the complete sequence. Click a
 row to inspect its request and result; the link icon opens saved evidence.
@@ -2897,7 +2918,10 @@ native calls are not replayed. Creating a side conversation sends no model reque
 Expand **Inherited messages** to inspect what was copied.
 
 For an earlier cut, hover or focus a saved question or a completed or partial
-answer in either chat and choose **Branch from this message**. Alternatively
+answer in either chat and choose **… → Branch from this message**. The
+same menu on a saved question offers **Rewind to this question** with a
+preview. On a reply, choose **Jump to question** to visit the prompt or
+**Add to draft** to append its answer without sending. Alternatively
 choose **/compact → Branch before last compaction** at the last committed text
 checkpoint. This shortcut needs a recorded turn boundary; older sessions can
 still branch from individual messages. Review the excerpt and counts before

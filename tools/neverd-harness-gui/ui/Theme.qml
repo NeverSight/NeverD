@@ -27,6 +27,7 @@ QtObject {
     readonly property int toolRadius: 9
     readonly property int checkRadius: 4
     readonly property real radius: 14
+    readonly property int chatRadius: 16
     readonly property int largeRadius: 20
     readonly property int iconSize: 16
     readonly property int spaceTiny: 4
@@ -46,7 +47,14 @@ QtObject {
     readonly property int sidebarMinimumWidth: 200
     readonly property int sidebarMaximumWidth: 520
     readonly property int conversationMinimumWidth: 360
-    readonly property int readingWidth: 800
+    readonly property int readingWidth: 736
+    function duration(ms) {
+        if (ms < 1000) return "<1s"
+        const seconds = Math.floor(ms / 1000)
+        const hours = Math.floor(seconds / 3600)
+        const minutes = Math.floor(seconds / 60) % 60
+        return (hours ? hours + "h " : "") + (hours || minutes ? minutes + "m " : "") + seconds % 60 + "s"
+    }
     readonly property int dialogPadding: 24
     // The side list and the panel take the window's fill and the
     // conversation the fill of views and lists, a step apart. Only the high
@@ -68,12 +76,17 @@ QtObject {
     readonly property color navigationSurface: graphite ? chrome("Base") : surface
     readonly property color content: graphite ? Qt.darker(chrome("Base"), 1.25) : chrome("Base")
     readonly property color emphasis: chrome("TabActiveText")
+    // Give state to the workbench's icon inks, not to full-width fills.
+    readonly property color activityInk: chrome("IconNavigation")
+    readonly property color draftInk: chrome("IconFile")
+    readonly property color resultInk: chrome("IconList")
     // Mix paper and ink rather than stacking tinted workbench selection
     // colors. The same steps recede on white and come forward on graphite.
     function ink(amount) { return Qt.tint(content, tint(emphasis, amount)) }
     readonly property color raised: highContrast ? chrome("Input") : light ? content : ink(0.055)
     readonly property color composer: raised
-    readonly property color userBubble: highContrast ? chrome("Window") : ink(light ? 0.06 : 0.09)
+    readonly property color userBubble: highContrast ? chrome("Window")
+                                      : Qt.tint(ink(light ? 0.04 : 0.065), tint(activityInk, light ? 0.055 : 0.085))
     readonly property color assistantBubble: "transparent"
     readonly property color bubbleBorder: highContrast ? chrome("Border") : "transparent"
     readonly property color code: highContrast ? chrome("Window") : ink(0.04)
@@ -98,11 +111,15 @@ QtObject {
     readonly property color softLine: highContrast ? border : tint(text, light ? 0.13 : 0.085)
     readonly property color inputLine: highContrast ? chrome("InputBorder") : tint(emphasis, light ? 0.20 : 0.14)
     readonly property color composerFocus: highContrast ? focusBorder : tint(emphasis, light ? 0.56 : 0.43)
+    readonly property color draftFocus: highContrast ? focusBorder
+                                      : Qt.tint(Qt.tint(composer, composerFocus), tint(activityInk, 0.54))
     readonly property color chip: highContrast ? surface : tint(emphasis, 0.055)
     readonly property color hover: highContrast ? chrome("Hover") : tint(emphasis, 0.085)
     readonly property color pressed: highContrast ? chrome("ButtonPressed") : tint(emphasis, 0.155)
     // A persistent selection is distinct from a momentary press.
     readonly property color rowSelected: highContrast ? chrome("ToolButtonChecked") : tint(text, 0.105)
+    readonly property color currentChat: highContrast ? rowSelected : selected
+    readonly property color currentChatText: highContrast ? rowSelectedText : selectedText
     readonly property color rowSelectedText: highContrast ? chrome("ToolButtonCheckedText") : text
     readonly property color pickerTitle: highContrast ? rowSelectedText : emphasis
     readonly property color pickerEdge: highContrast ? focusBorder : Qt.tint(menu, inputLine)
@@ -136,9 +153,11 @@ QtObject {
     readonly property color focus: chrome("Focus")
     // Send, Save and other primary actions share one inverse face. Reserve
     // chromatic emphasis for links, focus, selection and meaningful status.
-    readonly property color primary: highContrast ? chrome("ButtonPrimary") : ink(0.96)
-    readonly property color primaryHover: highContrast ? chrome("ButtonPrimaryHover") : ink(0.86)
-    readonly property color primaryPressed: highContrast ? chrome("ButtonPrimaryPressed") : ink(0.77)
+    // Keep Send and Save on the same scale, including hover and press.
+    function primaryInk(amount) { return Qt.tint(ink(amount), tint(activityInk, 0.20)) }
+    readonly property color primary: highContrast ? chrome("ButtonPrimary") : primaryInk(0.96)
+    readonly property color primaryHover: highContrast ? chrome("ButtonPrimaryHover") : primaryInk(0.86)
+    readonly property color primaryPressed: highContrast ? chrome("ButtonPrimaryPressed") : primaryInk(0.77)
     readonly property color primaryText: highContrast ? chrome("ButtonPrimaryText") : content
     readonly property color primaryDisabled: highContrast ? chrome("ButtonPrimaryDisabled") : tint(emphasis, 0.08)
     readonly property color primaryDisabledText: highContrast ? chrome("ButtonPrimaryDisabledText") : disabledText

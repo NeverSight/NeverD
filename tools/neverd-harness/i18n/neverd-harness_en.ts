@@ -175,6 +175,18 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Stash draft</source>
+        <translation>Stash draft</translation>
+    </message>
+    <message>
+        <source>Restore draft</source>
+        <translation>Restore draft</translation>
+    </message>
+    <message>
+        <source>Swap drafts</source>
+        <translation>Swap drafts</translation>
+    </message>
+    <message>
         <source>Ask for a second opinion</source>
         <translation>Ask for a second opinion</translation>
     </message>
@@ -256,6 +268,14 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Message actions</source>
+        <translation>Message actions</translation>
+    </message>
+    <message>
+        <source>Rewind to this question</source>
+        <translation>Rewind to this question</translation>
+    </message>
     <message>
         <source>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</source>
         <translation>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</translation>
@@ -802,6 +822,14 @@
 </context>
 <context>
     <name>ConversationPicker</name>
+    <message>
+        <source>Drafts</source>
+        <translation>Drafts</translation>
+    </message>
+    <message>
+        <source>Draft</source>
+        <translation>Draft</translation>
+    </message>
     <message>
         <source>All</source>
         <translation>All</translation>

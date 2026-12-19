@@ -280,3 +280,18 @@ The project-scoped pin state and snapshot filters belong to NeverD. The pin
 and activity paths reuse pin.svg and sync.svg in tools/neverd-gui/resources/icons
 from the same Microsoft Codicons set already credited in the Harness
 notices. No external implementation was imported.
+
+The 1.72 review compared [Codex chat navigation](https://learn.chatgpt.com/docs/reference/commands),
+[Claude Code prompt stashing](https://code.claude.com/docs/en/interactive-mode)
+and [background tasks](https://code.claude.com/docs/en/desktop#watch-background-tasks).
+The [VS Code color reference](https://code.visualstudio.com/api/references/theme-color)
+informed the use of distinct state roles. NeverD uses its own ChromeColors
+and existing Codicons. Persistent draft exchange and the return marker
+are local designs; no new assets or implementation were imported.
+
+The 1.73 review used [Fluent 2 proximity and spacing](https://fluent2.microsoft.design/layout)
+and [type hierarchy](https://fluent2.microsoft.design/typography),
+[VS Code view actions](https://code.visualstudio.com/api/ux-guidelines/views)
+and [Linear's sidebar and border review](https://linear.app/now/behind-the-latest-design-refresh).
+These are design references only. The measured column, tool wrapping and
+draft footer came from local Qt captures. No outside code or assets were added.

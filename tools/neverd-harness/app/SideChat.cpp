@@ -211,13 +211,22 @@ bool SideChat::rename(const QString &title) {
   return true;
 }
 bool SideChat::setContext(const QJsonArray &context, QString &error) {
-  const auto previous = Conversation;
-  Conversation["context"] = context;
-  Dirty = true;
-  if (!flush(error)) {
-    Conversation = previous;
+  auto updated = Conversation;
+  updated["context"] = context;
+  return commitDraft(updated, error);
+}
+bool SideChat::swapDraft(int cursor, QString &error) {
+  auto updated = Conversation;
+  return exchangeDraft(updated, cursor) && commitDraft(updated, error);
+}
+bool SideChat::commitDraft(const QJsonObject &updated, QString &error) {
+  if (!ProjectStore::saveConversation(
+          ProjectValue, ResearchRuntime::autosave(updated, &Runtime), error,
+          Id))
     return false;
-  }
+  Conversation = updated;
+  Dirty = false;
+  SaveTimer.stop();
   emit draftChanged();
   return true;
 }

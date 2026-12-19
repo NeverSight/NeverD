@@ -175,6 +175,18 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Stash draft</source>
+        <translation>Mettre le brouillon de côté</translation>
+    </message>
+    <message>
+        <source>Restore draft</source>
+        <translation>Restaurer le brouillon</translation>
+    </message>
+    <message>
+        <source>Swap drafts</source>
+        <translation>Échanger les brouillons</translation>
+    </message>
+    <message>
         <source>Ask for a second opinion</source>
         <translation>Demander un second avis</translation>
     </message>
@@ -256,6 +268,14 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Message actions</source>
+        <translation>Actions du message</translation>
+    </message>
+    <message>
+        <source>Rewind to this question</source>
+        <translation>Revenir à cette question</translation>
+    </message>
     <message>
         <source>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</source>
         <translation>%1 caractères enregistrés. Poursuivez dans une nouvelle réponse ou corrigez une copie. Vérifiez le brouillon avant l’envoi.</translation>
@@ -802,6 +822,14 @@
 </context>
 <context>
     <name>ConversationPicker</name>
+    <message>
+        <source>Drafts</source>
+        <translation>Brouillons</translation>
+    </message>
+    <message>
+        <source>Draft</source>
+        <translation>Brouillon</translation>
+    </message>
     <message>
         <source>All</source>
         <translation>Toutes</translation>

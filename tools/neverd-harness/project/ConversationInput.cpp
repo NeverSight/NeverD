@@ -12,6 +12,30 @@
 #include <QUuid>
 
 namespace neverd::harness {
+int savedDraftCursor(const QJsonObject &conversation) {
+  return conversation.value("stashedDraft")
+      .toObject()
+      .value("cursor")
+      .toInt(-1);
+}
+
+bool exchangeDraft(QJsonObject &conversation, int cursor) {
+  const auto text = conversation.value("draft").toString();
+  const auto context = conversation.value("context").toArray();
+  const auto saved = conversation.value("stashedDraft").toObject();
+  const bool occupied = !text.isEmpty() || !context.isEmpty();
+  if (cursor < 0 || cursor > text.size() || (!occupied && saved.isEmpty()))
+    return false;
+  if (occupied)
+    conversation["stashedDraft"] =
+        QJsonObject{{"text", text}, {"cursor", cursor}, {"context", context}};
+  else
+    conversation.remove("stashedDraft");
+  conversation["draft"] = saved.value("text").toString();
+  conversation["context"] = saved.value("context").toArray();
+  return true;
+}
+
 ConversationInput ConversationInput::capture(QString text, QString objectId,
                                              QJsonArray context,
                                              bool verbatim) {

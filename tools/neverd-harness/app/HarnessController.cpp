@@ -446,6 +446,9 @@ QVariantList HarnessController::projects() const {
       list.prepend(QVariantMap{
           {"id", id},
           {"pinned", pin},
+          {"hasDraft", !conversation["draft"].toString().isEmpty() ||
+                           !conversation["context"].toArray().isEmpty() ||
+                           conversation.contains("stashedDraft")},
           {"number", hidden ? 0 : number},
           {"title", conversationTitle(conversation)},
           {"lastMessageAt",
@@ -1469,6 +1472,23 @@ void HarnessController::relocateObject(const QString &projectId,
       });
   watcher->setFuture(
       QtConcurrent::run([path] { return ProjectStore::fingerprint(path); }));
+}
+
+bool HarnessController::swapDraft(bool side, int cursor) {
+  if (side) {
+    auto *chat = sideChat();
+    QString error;
+    if (chat && chat->swapDraft(cursor, error))
+      return true;
+    if (!error.isEmpty())
+      emit operationError(error);
+    return false;
+  }
+  if (ActiveId.isEmpty())
+    return false;
+  auto value = activeConversation();
+  return exchangeDraft(value, cursor) &&
+         commitConversation(activeSession(), value);
 }
 
 void HarnessController::setDraft(const QString &text) {

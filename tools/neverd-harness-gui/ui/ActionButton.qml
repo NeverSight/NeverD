@@ -10,6 +10,7 @@ import NeverD.Harness
 ToolButton {
     id: control
     property string glyph: ""
+    property color glyphColor: Theme.secondary
     // Software Shapes may paint through an empty viewport clip. In
     // scrolling rows isolate just the glyph, never the full-width button.
     property bool clipGlyph: false
@@ -63,7 +64,7 @@ ToolButton {
                            && GraphicsInfo.api === GraphicsInfo.Software
             name: control.glyph
             color: control.primary || control.checked || !control.enabled ? control.foreground
-                 : control.hovered ? Theme.text : Theme.secondary
+                 : control.hovered ? Theme.text : control.glyphColor
             Layout.preferredWidth: Theme.iconSize
             Layout.preferredHeight: Theme.iconSize
             Layout.alignment: Qt.AlignCenter

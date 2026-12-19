@@ -175,6 +175,18 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Stash draft</source>
+        <translation>Apartar borrador</translation>
+    </message>
+    <message>
+        <source>Restore draft</source>
+        <translation>Recuperar borrador</translation>
+    </message>
+    <message>
+        <source>Swap drafts</source>
+        <translation>Intercambiar borradores</translation>
+    </message>
+    <message>
         <source>Ask for a second opinion</source>
         <translation>Pedir una segunda opinión</translation>
     </message>
@@ -256,6 +268,14 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Message actions</source>
+        <translation>Acciones del mensaje</translation>
+    </message>
+    <message>
+        <source>Rewind to this question</source>
+        <translation>Retroceder hasta esta pregunta</translation>
+    </message>
     <message>
         <source>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</source>
         <translation>Se guardaron %1 caracteres. Continúa en otra respuesta o corrige una copia. Revisa el borrador antes de enviarlo.</translation>
@@ -802,6 +822,14 @@
 </context>
 <context>
     <name>ConversationPicker</name>
+    <message>
+        <source>Drafts</source>
+        <translation>Borradores</translation>
+    </message>
+    <message>
+        <source>Draft</source>
+        <translation>Borrador</translation>
+    </message>
     <message>
         <source>All</source>
         <translation>Todas</translation>

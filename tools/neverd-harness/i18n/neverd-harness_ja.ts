@@ -175,6 +175,18 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Stash draft</source>
+        <translation>下書きを退避</translation>
+    </message>
+    <message>
+        <source>Restore draft</source>
+        <translation>下書きを復元</translation>
+    </message>
+    <message>
+        <source>Swap drafts</source>
+        <translation>下書きを入れ替え</translation>
+    </message>
+    <message>
         <source>Ask for a second opinion</source>
         <translation>別の意見を求める</translation>
     </message>
@@ -256,6 +268,14 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Message actions</source>
+        <translation>メッセージの操作</translation>
+    </message>
+    <message>
+        <source>Rewind to this question</source>
+        <translation>この質問まで巻き戻す</translation>
+    </message>
     <message>
         <source>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</source>
         <translation>%1 文字を保存しました。新しい返信で続けるか、コピーで修正できます。送信前に下書きを確認してください。</translation>
@@ -802,6 +822,14 @@
 </context>
 <context>
     <name>ConversationPicker</name>
+    <message>
+        <source>Drafts</source>
+        <translation>下書き</translation>
+    </message>
+    <message>
+        <source>Draft</source>
+        <translation>下書き</translation>
+    </message>
     <message>
         <source>All</source>
         <translation>すべて</translation>

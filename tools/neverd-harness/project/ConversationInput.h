@@ -12,6 +12,11 @@
 #include <optional>
 
 namespace neverd::harness {
+/// Exchange the editor and its one saved slot, including captured references.
+/// Positions are UTF-16 offsets as in the editor. -1 means no saved draft.
+int savedDraftCursor(const QJsonObject &conversation);
+bool exchangeDraft(QJsonObject &conversation, int cursor);
+
 struct ConversationInput {
   QString Id, Text, ObjectId, CreatedAt;
   QJsonArray Context;

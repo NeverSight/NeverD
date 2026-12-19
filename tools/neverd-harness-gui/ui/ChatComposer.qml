@@ -90,6 +90,21 @@ TextArea {
     onRunIdChanged: if (compactDialog.run !== runId) compactDialog.close()
     property ChatTranscript transcript: null
     property string conversationKey: ""
+    readonly property bool stashed: transcript?.owner?.stashedCursor >= 0
+    readonly property bool occupied: length > 0 || !!transcript?.owner?.draftContext?.length
+    readonly property string draftAction: !stashed ? qsTr("Stash draft")
+                                          : occupied ? qsTr("Swap drafts") : qsTr("Restore draft")
+    readonly property string draftHint: draftAction + (Qt.platform.os === "osx" ? " · ⌘S" : " · Ctrl+S")
+    function swapDraft() {
+        if (!transcript?.owner || inputMethodComposing || !(occupied || stashed)) return
+        // The CLI commits both halves before publishing the new editor.
+        // Apply its reply before the next keystroke, not on a later timer.
+        const cursor = transcript.owner.stashedCursor
+        if (!transcript.backend.swapDraft(transcript.sideContext, cursorPosition)) return
+        restoreDraft(transcript.owner.draft)
+        if (cursor >= 0) cursorPosition = cursor
+        forceActiveFocus()
+    }
     property bool insertingPrompt: false
     readonly property bool localCommand: commandMenu.local
     readonly property bool canSubmit: enabled && !inputMethodComposing && !history.visible && !replyPicker.visible
@@ -117,6 +132,12 @@ TextArea {
     ContextMenu.menu: EditMenu {
         editor: composer
         ThemedSeparator { visible: !!composer.transcript }
+        ThemedMenuItem {
+            visible: !!composer.transcript
+            enabled: composer.occupied || composer.stashed
+            text: composer.draftHint
+            onTriggered: composer.swapDraft()
+        }
         ThemedMenuItem {
             visible: !!composer.transcript
             text: qsTr("Copy latest reply") + (Qt.platform.os === "osx" ? " · ⇧⌘C" : " · Ctrl+Shift+C")
@@ -309,6 +330,11 @@ TextArea {
     Keys.onPressed: event => {
         if (event.key !== Qt.Key_Escape || inputMethodComposing) escapePair.stop()
         if (inputMethodComposing) return
+        if (transcript && event.matches(StandardKey.Save)) {
+            event.accepted = true
+            if (!event.isAutoRepeat) swapDraft()
+            return
+        }
         if (transcript && event.key === Qt.Key_C && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
             event.accepted = true
             if (!event.isAutoRepeat) copyReply("", true)

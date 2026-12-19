@@ -175,6 +175,18 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Stash draft</source>
+        <translation>Отложить черновик</translation>
+    </message>
+    <message>
+        <source>Restore draft</source>
+        <translation>Восстановить черновик</translation>
+    </message>
+    <message>
+        <source>Swap drafts</source>
+        <translation>Поменять черновики местами</translation>
+    </message>
+    <message>
         <source>Ask for a second opinion</source>
         <translation>Получить второе мнение</translation>
     </message>
@@ -256,6 +268,14 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Message actions</source>
+        <translation>Действия с сообщением</translation>
+    </message>
+    <message>
+        <source>Rewind to this question</source>
+        <translation>Откатиться к этому вопросу</translation>
+    </message>
     <message>
         <source>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</source>
         <translation>Сохранено символов: %1. Продолжите в новом ответе или исправьте копию. Проверьте черновик перед отправкой.</translation>
@@ -802,6 +822,14 @@
 </context>
 <context>
     <name>ConversationPicker</name>
+    <message>
+        <source>Drafts</source>
+        <translation>Черновики</translation>
+    </message>
+    <message>
+        <source>Draft</source>
+        <translation>Черновик</translation>
+    </message>
     <message>
         <source>All</source>
         <translation>Все</translation>
