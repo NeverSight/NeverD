@@ -66,7 +66,7 @@ public:
   /// share of the run budget.
   ~HarnessLoop() override;
   void start(QString system, QString prompt, QString sessionPath,
-             const QString &toolHome = {});
+             QString toolHome = {});
   void cancel();
   bool steer(const QString &inputId, const QString &text);
   NphTools &tools() { return Tools; }
@@ -90,12 +90,22 @@ public:
   QString ProjectDirectory;
   bool prepareReport(const QString &reportId, const QByteArray &bytes,
                      QString &error);
+  // The workspace owns approval decisions. Session files contain only a
+  // reference, never an authorization to execute a saved tool call.
+  using SaveImport = std::function<bool(const QString &digest, QString &error)>;
+  bool prepareImport(const QString &id, const SaveImport &save, QString &error);
+  std::function<void(const QString &id, const QString &digest)> ResumeImport;
+  std::function<void(bool cancelled)> CloseImport;
+  bool resumingImport() const {
+    return WaitingImport && Running && !Completing && !Cancelling;
+  }
+  void finishImportRecovery(const QJsonObject &result, QString error = {});
   // A confirmed write in an unfinished session is already a tool turn.
   bool canSubmitResult() const {
     return !AllowTextContinuation ||
            (!Usage.TextOnlyHistory &&
-            (!ReportPaths.isEmpty() || !ActivePlan.isEmpty() ||
-             Notes.hasNotes()));
+            (!ReportPaths.isEmpty() || !ImportFacts.isEmpty() ||
+             !ActivePlan.isEmpty() || Notes.hasNotes()));
   }
   // A failed audit write stops before the next model request/tool effect.
   std::function<bool(const QJsonObject &, QString &)> Audit;
@@ -159,6 +169,7 @@ signals:
   void finished(const QString &text, const QString &error, bool cancelled);
 
 private:
+  void startTurn();
   void next();
   void appendText(const QString &text);
   QString visibleDraft() const;
@@ -192,10 +203,19 @@ private:
                       const QJsonArray &input, const QJsonArray &tools);
   void acceptCompaction(const ModelTurn &turn);
   QList<QJsonObject> interruptedResults() const;
-  bool prepareEffect(QJsonObject pending, QString &error);
+  bool prepareEffect(QJsonObject pending, QString &error,
+                     const SaveImport &save = {});
+  bool saveSnapshot(const QJsonObject &snapshot, QString &error);
   void rememberReport(const QString &path);
+  void rememberImport(const QJsonObject &result);
+  qsizetype observationBytes() const {
+    return FileReadFacts.size() + ReportPaths.size() + ImportFacts.size();
+  }
   bool restoreResearch(const QJsonObject &context, QString &error);
   bool recoverEffect(QJsonObject &group, bool native, QString &error);
+  bool sealEffect(QJsonObject &group, const QJsonObject &pending, bool native,
+                  const QJsonObject &result, QString summary,
+                  const QString &kind, QString &error);
   bool saveToolProgress();
   bool persist(const QString &answer, const QJsonArray &items, QString &error,
                bool commitReply = false);
@@ -216,7 +236,8 @@ private:
   void complete(QString text, QString error = {}, bool interrupted = false,
                 const QString &draft = {});
   bool audit(QJsonObject event);
-  QString Id, Key, System, Prompt, SessionPath, Status, Activity, Answer;
+  QString Id, Key, System, Prompt, SessionPath, ToolHome;
+  QString Status, Activity, Answer;
   ModelProfile Profile;
   std::shared_ptr<RunBudget> Budget;
   ModelClient Client;
@@ -237,6 +258,7 @@ private:
   bool AnswerRequested = false, ProviderRejected = false, FormatCut = false;
   bool TextOnlyTrial = false;
   bool RebuiltThinkingReply = false;
+  bool WaitingImport = false;
   NphTools Tools;
   QJsonArray PastGroups, History, Current, VisibleTools;
   QList<ModelToolCall> Calls;
@@ -258,7 +280,7 @@ private:
   QString Checkpoint, CompactSource, CompactSummary, CheckpointPreview;
   // The active task can carry small exact observations independently of
   // the model's prose. Never ask the next summarizer to transcribe them.
-  QByteArray FileReadFacts, ReportPaths;
+  QByteArray FileReadFacts, ReportPaths, ImportFacts;
   QString ModelCheckpoint;
   QString CompactRetryReason;
   QJsonArray RetainedGroups, RetainedCurrent;

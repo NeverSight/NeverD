@@ -136,6 +136,10 @@ struct X86LinuxCalls {
     uint32_t Offset;
   };
   std::optional<Member> WideMember;
+  // The linked initializer proves the ABI at each offset, not the
+  // identity of the method selected at runtime.
+  va_t ApicPointer = InvalidVA;
+  llvm::DenseMap<uint32_t, X86LinuxCall> ApicMethods;
 
   /// The target stays indirect. A proven path from a typed parameter or
   /// a linked operations table supplies the register signature.

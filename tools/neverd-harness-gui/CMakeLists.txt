@@ -19,6 +19,7 @@ set(harness_client_sources
 qt_add_executable(neverd-harness-gui WIN32 MACOSX_BUNDLE
   main.cpp app/MarkdownDocument.cpp platform/HarnessAppearance.cpp
   platform/HarnessWindowFrame.cpp ${harness_client_sources})
+set_property(TARGET neverd-harness-gui PROPERTY NEVERD_CLIENT_SOURCES "${harness_client_sources}")
 target_compile_features(neverd-harness-gui PRIVATE cxx_std_20)
 target_include_directories(neverd-harness-gui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${harness_dir}")
 target_include_directories(neverd-harness-gui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app")
@@ -139,7 +140,8 @@ if(BUILD_TESTING)
       target_compile_definitions(NeverDHarnessBackupGuiTests PRIVATE NEVERD_HARNESS_NATIVE_BACKUP_TESTS)
       if(APPLE)
         target_sources(NeverDHarnessBackupGuiTests PRIVATE tests/NativePickerMac.mm)
-        target_link_libraries(NeverDHarnessBackupGuiTests PRIVATE "-framework AppKit" "-framework CoreGraphics")
+        target_link_libraries(NeverDHarnessBackupGuiTests PRIVATE "-framework AppKit"
+          "-framework CoreGraphics" "-framework ApplicationServices")
       elseif(WIN32)
         target_sources(NeverDHarnessBackupGuiTests PRIVATE tests/NativePickerWindows.cpp)
         target_link_libraries(NeverDHarnessBackupGuiTests PRIVATE user32)

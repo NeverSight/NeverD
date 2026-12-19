@@ -860,7 +860,7 @@ HarnessLoop *ResearchRuntime::node(const AnalysisObject *object, int depth,
                 ? "Use propose_change only when asked to rename, comment or "
                   "retype. Only the user can apply a proposal.\n"
                 : "Read-only workbench. Suggest changes only.\n";
-  if (Access == ToolAccess::Full && ImportObject)
+  if (Access == ToolAccess::Full && ImportObject.Request)
     system += "Respect object approvals. On denial, use available material "
               "and report the gap.\n";
 
@@ -1041,7 +1041,21 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
       plugin::ActionEffect::Read, false,
       [loop] { return loop->canSubmitResult(); });
   configureBuiltins(loop, bound, error);
-  if (ImportObject)
+  if (Access == ToolAccess::Full && ImportObject.Request) {
+    const ObjectImportHost host{
+        loop, SelectedId, [this](const AnalysisObject &added) {
+          if (std::none_of(
+                  ProjectValue.Objects.begin(), ProjectValue.Objects.end(),
+                  [&](const auto &entry) { return entry.Id == added.Id; }))
+            ProjectValue.Objects.append(added);
+          if (!SelectedId.isEmpty())
+            DependencyObjects.insert(added.Id);
+        }};
+    if (depth == 0 && ImportObject.Resume)
+      loop->ResumeImport = [this, host](const QString &id,
+                                        const QString &digest) {
+        ImportObject.Resume(host, id, digest);
+      };
     add(
         "add_analysis_object",
         "Request approval for a dependency relative to the source object or "
@@ -1049,7 +1063,7 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
         {param("path", "Local file or dependency name"),
          param("source_object_id", "Omit for current or unknown source"),
          param("reason", "Why needed and how found")},
-        [this, sourceId = object ? object->Id : QString{}](Call call) {
+        [this, host, sourceId = object ? object->Id : QString{}](Call call) {
           auto source = sourceId;
           if (source.isEmpty()) {
             source = argument(this, call, "source_object_id");
@@ -1062,20 +1076,11 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
                                    "analysis scope."}});
             return;
           }
-          ImportObject(source, argument(this, call, "path"),
-                       argument(this, call, "reason"), call,
-                       [this](const AnalysisObject &added) {
-                         if (std::none_of(ProjectValue.Objects.begin(),
-                                          ProjectValue.Objects.end(),
-                                          [&](const auto &entry) {
-                                            return entry.Id == added.Id;
-                                          }))
-                           ProjectValue.Objects.append(added);
-                         if (!SelectedId.isEmpty())
-                           DependencyObjects.insert(added.Id);
-                       });
+          ImportObject.Request(host, source, argument(this, call, "path"),
+                               argument(this, call, "reason"), call);
         },
         plugin::ActionEffect::ProjectWrite);
+  }
   if (UseMemory) {
     const QString scope = object ? object->Id : SelectedId;
     add("search_memory",
@@ -1175,13 +1180,20 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
             return;
           }
           ++PendingReviews;
-          ChangeReview::propose(ProjectValue, parameters, WorkerPath,
-                                Profile.TimeoutSeconds, this,
-                                [this, call](const auto &result) {
-                                  --PendingReviews;
-                                  emit artifactsChanged();
-                                  reply(call, result);
-                                });
+          ChangeReview::propose(
+              ProjectValue, parameters, WorkerPath, Profile.TimeoutSeconds,
+              this, [this, call](QJsonObject result) {
+                --PendingReviews;
+                emit artifactsChanged();
+                if (result["proposal"].isObject()) {
+                  auto proposal = result["proposal"].toObject();
+                  proposal.remove("analysisProject");
+                  proposal.remove("reviewDigest");
+                  proposal.remove("baseState");
+                  result["proposal"] = proposal;
+                }
+                reply(call, result);
+              });
         },
         plugin::ActionEffect::Artifact);
   add("read_evidence", "Read saved evidence. Continue with nextOffset.",
@@ -1202,6 +1214,9 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
           return;
         }
         value.remove("result");
+        // Routing metadata is local to the desktop, not model context.
+        value.remove("analysisProject");
+        value.remove("location");
         reply(call, value);
       });
   add("read_project_file",

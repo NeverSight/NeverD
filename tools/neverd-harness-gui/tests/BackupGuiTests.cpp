@@ -315,6 +315,70 @@ private:
     QVERIFY(liveSettings() == settings);
   }
 
+  void checkOverwrite(int index, const QByteArray &original) {
+#ifdef NEVERD_HARNESS_NATIVE_BACKUP_TESTS
+    // Only approve a native prompt for the key just issued by this run.
+    const auto path = Root + "/fixture.ndkey";
+    const QFileInfo file(path);
+    QVERIFY(file.isFile() && !file.isSymLink() && readFile(path) == original);
+    const auto marker = readFile(Store + "/protection");
+    const auto before = snapshots(Store);
+    const auto settings = liveSettings();
+    const auto unchanged = [&] {
+      QVERIFY(readFile(path) == original);
+      QVERIFY(readFile(Store + "/protection") == marker);
+      QVERIFY(snapshots(Store) == before);
+      QVERIFY(liveSettings() == settings);
+    };
+
+    action(index);
+    auto *field = control("backupKeyPath");
+    auto *picker = Dialog->findChild<QObject *>("backupKeyDialog");
+    QVERIFY(picker &&
+            picker->setProperty("currentFolder", QUrl::fromLocalFile(Root)));
+    QSignalSpy accepted(picker, SIGNAL(accepted()));
+    QSignalSpy rejected(picker, SIGNAL(rejected()));
+    QVERIFY(accepted.isValid() && rejected.isValid());
+    click("chooseBackupKey");
+    QTRY_VERIFY(picker->property("visible").toBool());
+    driveNativePicker(Window, PickerMode::Save, PickerResponse::CancelOverwrite,
+                      path);
+    // Declining the question returns to Save; it doesn't cancel Save itself.
+    QVERIFY(picker->property("visible").toBool());
+    QCOMPARE(accepted.size(), 0);
+    QCOMPARE(rejected.size(), 0);
+    QVERIFY(field->property("text").toString().isEmpty());
+    QVERIFY(!control("confirmEncryption")->isEnabled());
+    unchanged();
+    driveNativePicker(Window, PickerMode::Save, PickerResponse::Cancel);
+    QTRY_COMPARE(rejected.size(), 1);
+    QTRY_VERIFY(!picker->property("visible").toBool());
+    QCOMPARE(accepted.size(), 0);
+    QVERIFY(!control("confirmEncryption")->isEnabled());
+    unchanged();
+    const auto operation = index == 0 ? "create" : "rotate";
+    qInfo() << "Picker case:" << operation << "cancelled native overwrite";
+
+    click("chooseBackupKey");
+    QTRY_VERIFY(picker->property("visible").toBool());
+    driveNativePicker(Window, PickerMode::Save,
+                      PickerResponse::ConfirmOverwrite, path);
+    QTRY_COMPARE_WITH_TIMEOUT(accepted.size(), 1, 10000);
+    QTRY_VERIFY(!picker->property("visible").toBool());
+    QCOMPARE(rejected.size(), 1);
+    QCOMPARE(QDir::fromNativeSeparators(field->property("text").toString()),
+             path);
+    QVERIFY(control("confirmEncryption")->isEnabled());
+    unchanged();
+    confirm("key-blocked");
+    unchanged();
+    qInfo() << "Picker case:" << operation
+            << "confirmed native overwrite, Apply blocked";
+#else
+    QFAIL("Native overwrite tests require a hosted native backup build");
+#endif
+  }
+
   void denyKeyWrite(const QString &folder) {
     // Revoke permission after Save so the OS can't reject the choice
     // before the workspace sees it. Only touch this new, empty fixture.
@@ -483,6 +547,9 @@ private slots:
     }
     const auto next = readFile(Root + "/fixture.ndkey");
     QVERIFY(next.startsWith("NDK1:") && next != original);
+    // This same key must still recover the store after the credential is lost.
+    checkOverwrite(0, next);
+    checkOverwrite(1, next);
     QCOMPARE(readFile(Codex), "# original-secret\n");
   }
 

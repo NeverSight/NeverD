@@ -257,6 +257,10 @@
         <source>Suggest names and types for its variables</source>
         <translation>変数の名前と型を提案してください</translation>
     </message>
+    <message>
+        <source>Send selection to linked investigation…</source>
+        <translation>連携中の調査に選択範囲を送信…</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::Launcher</name>

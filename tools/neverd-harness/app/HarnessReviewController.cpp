@@ -1,4 +1,5 @@
-//===- HarnessReviewController.cpp - Explicit reviewed ND writes ------------===//
+//===- HarnessReviewController.cpp - Explicit reviewed ND writes
+//------------===//
 //
 // NeverD Decompiler
 //
@@ -54,7 +55,52 @@ QVariantMap HarnessController::researchPlan(bool side) {
   return plan.toVariantMap();
 }
 void HarnessController::refreshResearch() { emit reviewChanged(); }
+void HarnessController::proposeRename(const QString &id, const QString &name) {
+  const auto *project = findProject(ActiveId);
+  QJsonObject record;
+  QString error;
+  if (!project || reviewBusy() || evidenceBusy() || name.trimmed().isEmpty() ||
+      Evidence["id"] != id ||
+      !EvidenceStore::read(*project, id, record, error) ||
+      record["location"].toObject()["state"].toString().isEmpty())
+    return;
+  const auto worker = resolveWorker();
+  if (worker.isEmpty())
+    return emit operationError(
+        tr("Could not find the matching neverd-worker. In "
+           "settings, give the full path of the NeverD MCP "
+           "server or workbench installation."));
+  InspectionJobs.insert(project->Id);
+  emit evidenceChanged();
+  ChangeReview::propose(
+      *project,
+      {{"object_id", record["objectId"]},
+       {"kind", "rename"},
+       {"after", name.trimmed()},
+       {"address", record["address"]},
+       {"rationale", tr("Proposed from saved evidence.")},
+       {"evidence_ids", QJsonArray{id}}},
+      worker, Profile.TimeoutSeconds, this,
+      [this, projectId = project->Id](const QJsonObject &result) {
+        InspectionJobs.remove(projectId);
+        if (ActiveId != projectId)
+          return;
+        emit evidenceChanged();
+        emit reviewChanged();
+        if (result.contains("error"))
+          emit operationError(result["error"].toString());
+        else
+          emit notice(tr("Rename proposed. Open Changes to review it."));
+      });
+}
+
 bool HarnessController::applyChange(const QString &id, bool undo) {
+  return startChange(id, undo, false);
+}
+bool HarnessController::reviewInGui(const QString &id) {
+  return startChange(id, false, true);
+}
+bool HarnessController::startChange(const QString &id, bool undo, bool live) {
   const auto *project = findProject(ActiveId);
   if (!project)
     return false;
@@ -79,7 +125,7 @@ bool HarnessController::applyChange(const QString &id, bool undo) {
       return false;
     }
   const auto worker = resolveWorker();
-  if (worker.isEmpty()) {
+  if (!live && worker.isEmpty()) {
     emit operationError(tr("Could not find the matching neverd-worker. In "
                            "settings, give the full path of the NeverD MCP "
                            "server or workbench installation."));
@@ -101,24 +147,26 @@ bool HarnessController::applyChange(const QString &id, bool undo) {
         delete Inspectors.take(key);
   }
   emit reviewChanged();
-  ChangeReview::apply(
-      owner, id, undo, worker, Profile.TimeoutSeconds, this,
-      [this, affected](const auto &result) {
-        WritingProjects.subtract(affected);
-        emit reviewChanged();
-        if (result.contains("error"))
-          emit operationError(result["error"].toString());
-        else
-          emit notice(result["status"] == "undone"
-                          ? tr("Change undone and saved.")
-                      : result["status"] == "no_change"
-                          ? tr("NeverD already matches the proposal; nothing "
-                               "was changed.")
-                          : tr("Change applied and saved."));
-        for (const auto &projectId : affected)
-          for (const auto &sessionId : SessionIndexes.value(projectId).Ids)
-            dispatchQueuedInput({projectId, sessionId});
-      });
+  const auto finished = [this, affected](const QJsonObject &result) {
+    WritingProjects.subtract(affected);
+    emit reviewChanged();
+    if (result.contains("error"))
+      emit operationError(result["error"].toString());
+    else if (result["status"] != "cancelled")
+      emit notice(result["status"] == "undone" ? tr("Change undone and saved.")
+                  : result["status"] == "no_change"
+                      ? tr("NeverD already matches the proposal; nothing "
+                           "was changed.")
+                      : tr("Change applied and saved."));
+    for (const auto &projectId : affected)
+      for (const auto &sessionId : SessionIndexes.value(projectId).Ids)
+        dispatchQueuedInput({projectId, sessionId});
+  };
+  if (live)
+    ChangeReview::reviewLive(owner, id, Profile.TimeoutSeconds, this, finished);
+  else
+    ChangeReview::apply(owner, id, undo, worker, Profile.TimeoutSeconds, this,
+                        finished);
   return true;
 }
 void HarnessController::dismissChange(const QString &id) {

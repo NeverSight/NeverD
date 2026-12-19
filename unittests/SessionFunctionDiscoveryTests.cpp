@@ -97,6 +97,35 @@ protected:
   }
 };
 
+TEST_F(SessionFunctionDiscovery, LinearListingUsesFirstExactExtentAfterEdits) {
+  const auto Path =
+      write("aliases.elf", makeNativeELF(false, 0x400000, {},
+                                         std::string("\x90\x90\x90\xc3", 4)));
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+  const auto Entry = neverd_session_entry_addr(Session);
+  auto &State = *reinterpret_cast<neverd::sdk::Session *>(Session);
+  const auto Check = [&](uint64_t Address, size_t Count) {
+    auto Rows =
+        llvm::json::parse(takeString(neverd_disasm_json(Session, Address, 4)));
+    ASSERT_TRUE(bool(Rows));
+    ASSERT_NE(Rows->getAsArray(), nullptr);
+    EXPECT_EQ(Rows->getAsArray()->size(), Count);
+  };
+
+  State.Functions = {
+      {Entry, 1, "first"}, {Entry, 3, "alias"}, {Entry + 2, 1, "next"}};
+  State.functionListChanged();
+  Check(Entry, 1);
+  Check(Entry + 1, 3);
+  Check(Entry + 2, 1);
+  std::swap(State.Functions.front(), State.Functions.back());
+  State.functionListChanged();
+  Check(Entry, 3);
+  State.Functions[1].Size = 0;
+  State.functionListChanged();
+  Check(Entry, 4);
+}
+
 TEST_F(SessionFunctionDiscovery,
        NativeDiscoveryBeforeAnalysisPublishesRecoveredExtents) {
   for (bool AArch64 : {false, true}) {

@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -253,6 +254,7 @@ class Workspace:
         self.policy_test = ""
         self.join_test = False
         self.automatic_titles = False
+        self.interactive_approvals = False
         self.book = root / "book"
         self.proc = None
 
@@ -292,6 +294,7 @@ class Workspace:
             protocol=1,
             mode="workspace",
             automaticTitles=self.automatic_titles,
+            interactiveObjectApprovals=self.interactive_approvals,
         )
 
     def create(self, settings):
@@ -450,6 +453,7 @@ def case(name, plan, **settings):
     with tempfile.TemporaryDirectory() as root:
         c = Workspace(args.cli, server, Path(root), settings.pop("prefix_test", ""))
         c.automatic_titles = settings.pop("automatic_titles", False)
+        c.interactive_approvals = settings.pop("interactive_approvals", False)
         c.policy_test = settings.pop("policy_test", "")
         c.join_test = settings.pop("join_test", False)
         if settings.get("protocol") in ("messages", "responses"):
@@ -820,6 +824,88 @@ def transport():
         ) as c:
             assert c.ask()["text"] == "Stream completed."
             assert c.requests[0]["max_tokens"] == 256000 and not c.state["queuePaused"]
+
+
+def approval_recovery():
+    def tool(name, **args):
+        reply = chat(None, "tool_calls")
+        function = dict(name=name, arguments=json.dumps(args))
+        reply["choices"][0]["message"]["tool_calls"] = [
+            dict(id=name, type="function", function=function)
+        ]
+        return reply
+
+    def pending(c, prompt):
+        c.submit(prompt)
+        while not c.state["analysisObjectApprovals"]:
+            assert c.state["running"], (c.rows[-1]["text"], c.notices)
+            c.read()
+        assert not c.state["activeProject"]["objects"]
+        assert len(c.requests) == 1
+        (request,) = c.state["analysisObjectApprovals"]
+        return request["id"]
+
+    def interrupt(c):
+        (c.book / "manifest.txt").write_text("original", encoding="utf-8")
+        original = pending(c, "Register the manifest")
+        c.reopen(crash=True)
+        return original
+
+    def approve(c, original):
+        assert c.invoke("resolveAnalysisObjectApproval", original, True)
+        c.idle()
+        assert c.rows[-1]["status"] == "succeeded"
+        assert len(c.state["activeProject"]["objects"]) == 1
+
+    register = tool("add_analysis_object", path="manifest.txt", reason="Review manifest")
+    done = tool("submit_result", result=dict(answer="Done", findings=[], unresolved=[]))
+    for mode in ("control", "reuse"):
+        with case(
+            "approval_" + mode, [register, done], prefix_test=mode, interactive_approvals=True
+        ) as c:
+            original = interrupt(c)
+            assert pending(c, "Continue") == original
+            approve(c, original)
+
+    for access in ("read-only", "chat-only"):
+        with case(
+            "approval_" + access, [register, done], interactive_approvals=True
+        ) as c:
+            original = interrupt(c)
+            assert c.invoke("updateToolAccess", access)
+            c.submit("Continue with restricted access")
+            while c.state["running"]:
+                assert not c.state["analysisObjectApprovals"]
+                c.read()
+            assert c.rows[-1]["status"] == "failed"
+            assert not c.state["analysisObjectApprovals"]
+            assert not c.state["activeProject"]["objects"] and len(c.requests) == 1
+            assert c.invoke("updateToolAccess", "full")
+            assert pending(c, "Continue after restoring full access") == original
+            approve(c, original)
+
+    search = tool("docs__search", query={"terms": ["manifest"]})
+    with case(
+        "approval_tool_center",
+        [register, search, done],
+        model="morph-dsv41flash-1214",
+        interactive_approvals=True,
+    ) as c:
+        original = interrupt(c)
+        # A provider granted during the interruption must not start while
+        # awaiting the original decision, but must be usable on the next turn.
+        marker = c.root / "provider-started"
+        fixture = Path(__file__).resolve().with_name("tool_hub.py")
+        cmd = [sys.executable, "-I", "-B", str(fixture), "--mcp", "resumed-docs", str(marker)]
+        assert "error" not in c.invoke("manageTools", ["add-mcp", "docs", "--", *cmd])
+        assert "error" not in c.invoke("manageTools", ["grant", "docs", "agent"])
+        assert pending(c, "Continue") == original
+        assert not marker.exists()
+        approve(c, original)
+        assert marker.is_file()
+        assert "docs__search" in {t["function"]["name"] for t in c.requests[1]["tools"]}
+        (reply,) = [m for m in c.last if m.get("tool_call_id") == "docs__search"]
+        assert "resumed-docs" in reply["content"]
 
 
 def recovery():
@@ -5269,6 +5355,7 @@ if __name__ == "__main__":
         sections: 16,
         transport: 18,
         quality: 8,
+        approval_recovery: 5,
         recovery: 4,
         timing: 5,
         deferred: 8,

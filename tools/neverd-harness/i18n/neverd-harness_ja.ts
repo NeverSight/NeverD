@@ -942,6 +942,18 @@ Analysis revision %3 · %4</source>
         <source>Next page</source>
         <translation>次のページ</translation>
     </message>
+    <message>
+        <source>Choose the workbench project for this build. The saved evidence stays in its original project.</source>
+        <translation>このビルドのワークベンチプロジェクトを選んでください。証拠は元のプロジェクトに残ります。</translation>
+    </message>
+    <message>
+        <source>New function name</source>
+        <translation>新しい関数名</translation>
+    </message>
+    <message>
+        <source>Propose rename</source>
+        <translation>名前の変更を提案</translation>
+    </message>
 </context>
 <context>
     <name>ExecutionView</name>
@@ -2194,6 +2206,18 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <source>Refresh</source>
         <translation>更新</translation>
     </message>
+    <message>
+        <source>Check receipt</source>
+        <translation>記録を確認</translation>
+    </message>
+    <message>
+        <source>Review in workbench</source>
+        <translation>ワークベンチでレビュー</translation>
+    </message>
+    <message>
+        <source>Undo in workbench</source>
+        <translation>ワークベンチで元に戻す</translation>
+    </message>
 </context>
 <context>
     <name>RunBudgetLabel</name>
@@ -2906,6 +2930,66 @@ Notes, scripts and reports appear here.</source>
         <source>The conversation changed. Preview the branch again.</source>
         <translation>会話が変更されました。分岐を再確認してください。</translation>
     </message>
+    <message>
+        <source>Historical evidence only: no verified location in a matching workbench project.</source>
+        <translation>履歴のみ表示します。一致するプロジェクトで位置を確認できませんでした。</translation>
+    </message>
+    <message>
+        <source>Proposed from saved evidence.</source>
+        <translation>保存済みの証拠に基づく提案です。</translation>
+    </message>
+    <message>
+        <source>Rename proposed. Open Changes to review it.</source>
+        <translation>名前の変更を提案しました。「変更」で確認してください。</translation>
+    </message>
+    <message>
+        <source>Selection added to the investigation draft. Nothing was sent to a model.</source>
+        <translation>選択範囲を調査の下書きに追加しました。モデルには送信していません。</translation>
+    </message>
+    <message>
+        <source>The input is a different build. The saved evidence was not opened.</source>
+        <translation>入力が別のビルドのため、保存済みの証拠を開きませんでした。</translation>
+    </message>
+    <message>
+        <source>Workbench linked. Use the chat panel to send a selection back.</source>
+        <translation>ワークベンチと連携しました。チャットパネルから選択範囲を送り返せます。</translation>
+    </message>
+    <message>
+        <source>Automatic object addition was disabled. Request approval before trying again.</source>
+        <translation>オブジェクトの自動追加が無効になりました。承認をリクエストしてから再試行してください。</translation>
+    </message>
+    <message>
+        <source>Cannot confirm the interrupted registration. Inspect the project before continuing.</source>
+        <translation>中断された登録が完了したか確認できません。続行する前にプロジェクトを確認してください。</translation>
+    </message>
+    <message>
+        <source>Continue in a workspace that can show the pending approval.</source>
+        <translation>保留中の承認リクエストを表示できるワークスペースで続行してください。</translation>
+    </message>
+    <message>
+        <source>Missing or mismatched workspace object approval. Check the original conversation, project and scope.</source>
+        <translation>ワークスペースのオブジェクト承認記録が見つからないか、一致しません。元の会話、プロジェクト、対象範囲を確認してください。</translation>
+    </message>
+    <message>
+        <source>Target project is no longer open.</source>
+        <translation>対象のプロジェクトはすでに閉じられています。</translation>
+    </message>
+    <message>
+        <source>The approved file changed. Request the current path again.</source>
+        <translation>承認済みのファイルが変更されました。現在のパスで再度申請してください。</translation>
+    </message>
+    <message>
+        <source>The object or its source changed since the approval request.</source>
+        <translation>承認リクエストの送信後にオブジェクトまたはそのソースが変更されました。</translation>
+    </message>
+    <message>
+        <source>The requested file changed.</source>
+        <translation>リクエストしたファイルが変更されました。</translation>
+    </message>
+    <message>
+        <source>Unknown object approval state.</source>
+        <translation>不明なオブジェクト承認状態です。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3080,6 +3164,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The model did not return a text reply.</source>
         <translation>モデルからテキストの応答がありませんでした。</translation>
+    </message>
+    <message>
+        <source>Cannot resume this object approval. Continue in the original workspace and model profile.</source>
+        <translation>このオブジェクトの承認を再開できません。元のワークスペースとモデルプロファイルで続行してください。</translation>
     </message>
 </context>
 <context>

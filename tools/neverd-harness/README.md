@@ -1692,6 +1692,7 @@ sharing: anything already written in a message stays in the export.
   tools.json                  # optional user tool sources, arguments and grants
   credentials/<uuid>.key      # Windows DPAPI data; legacy Unix files migrate
   catalog.json                # rebuildable object fingerprint index
+  object-approvals/<uuid>.json # outstanding workspace registration decisions
   harness.log
 
 <project>/.nd-harness/           # project-local authoritative state
@@ -1895,6 +1896,15 @@ the task with the existing objects. **Allow automatically** is an explicit appli
 setting that approves Harness-requested additions automatically. Files stay in their
 original locations and are opened for read-only analysis. Registration records
 the file hash and the execution record shows the tool outcome.
+
+After a crash, continue the saved conversation with **Full access** in the same
+workspace, model profile and analysis scope. An unanswered prompt returns with
+its original ID, even if automatic approval is now on. Harness does not repeat
+an **Allow once** or decline already saved by this workspace. No model request is sent
+while the decision or its result is being recovered. The project checkpoint
+identifies the call; only the workspace record, bound to the checkpoint,
+project, conversation, source and resolved file, can authorize registration.
+Copying a conversation or editing its tool arguments cannot grant permission.
 
 The project workspace provides this action to the main and side chats. It applies
 to the standalone Harness's projects, including analyses started from its CLI.
@@ -2141,6 +2151,9 @@ recent complete exchanges remain in the next input. This can retain several
 recent turns or in-progress tool batches, rather than only the final exchange.
 The retention budget reserves space for the summary output. A separate portion
 keeps recent earlier user requests verbatim, marked as historical requests.
+If registering an object expands the tool catalogue on restart, the normal
+automatic checkpoint still budgets for those requests when the summary and
+input limit leave room.
 In DeepSeek chats (including catalogued Morph aliases on Chat Completions,
 Responses and Messages), a public request too large to keep whole can
 contribute bounded, clearly marked excerpts instead: the beginning, the end,
@@ -2361,12 +2374,24 @@ Two other writes use the same batch checkpoint:
   to read a record before citing it.
 
 When a saved update is verified, the new run records `update_recovered`
-and restores `saved: true` to the matching call. Earlier results stay
-paired. Remaining report, plan, note and project-file or plan read calls
+and restores `saved: true` to the matching call.
+
+For `add_analysis_object`, a saved approval can finish a registration that
+has not started. Before issuing the write, Harness records the allocated
+object ID and SHA-256. After that boundary it will only verify, never reissue,
+the write. The registered ID, path, hash and file contents must agree.
+Missing approval records, changed inputs and uncertain writes stop the turn
+for inspection. A verified result or refusal is paired with its original call
+and logged as `object_import_recovered` in the new run. Successful registration
+receipts share the bounded checkpoint evidence space with report paths and
+file observations. They are historical data, not grants for future requests.
+
+Earlier results stay paired. Remaining report, plan, note, registration and
+project-file or plan read calls
 are marked `not_started` **at the checkpoint**. On continuation the model
 can request the unfinished work in order. Harness never executes a tool
-from saved arguments on its own. Other interrupted calls, including
-approval requests, have no inferred outcome. A confirmed write allows
+from saved arguments on its own. Other interrupted calls have no inferred
+outcome. A confirmed write allows
 `submit_result` on the first resumed tool-enabled request. Active plan
 and note state does not carry over to a new task after completion or
 to a forked side conversation.
@@ -2894,10 +2919,22 @@ and **Change review**, in addition to files, object progress, memory and side ch
   resource serial against a replacement process. Open evidence links in answers
   or execution records; the inspector can request C, disassembly, xrefs or CFG
   directly. These are ND's results, not model-generated source. CFG currently
-  uses the native textual result. **Open in the NeverD workbench** currently
-  passes only the file path. The workbench supports [location links](../../docs/gui.md#links),
-  but the standalone evidence button does not send one. See the
-  [proposed handoff](../../docs/harness-architecture.md#proposed-handoff).
+  uses the native textual result. **Open in the NeverD workbench** reopens
+  the saved evidence ID, not whatever happens to be in the query field.
+  Native reads preserve the resolved RVA and view, project path, input hash,
+  source revision and a fingerprint of the committed worker history. A worker's
+  revision counter alone is not portable between processes. Existing
+  [instance routing](../../docs/gui.md#links) prefers a live project. Choose
+  among identical builds or confirm a moved project. Missing provenance,
+  legacy captures, external MCP results, partial snapshots and stale state
+  stay available as historical text. Register a new build separately.
+- **Return a selection:** Keep the destination conversation open. After the
+  verified jump, select code and type a question in the plugin. Choose **↗**
+  instead of Send. Review the destination, address, source evidence ID and
+  selection. Confirmation adds a saved observation and reference to that
+  draft, without invoking a model. Cancellation or a project change does not
+  transfer the observation. The link does not merge chats, settings or grants.
+  See the [multilingual workflow](../../docs/harness-architecture.md).
 - **Research steps:** `read_research_plan` / `update_research_plan` maintain
   per-conversation steps, outcomes, evidence links and unresolved questions.
   The main goal is displayed separately. Completed steps without ND evidence
@@ -2908,6 +2945,57 @@ and **Change review**, in addition to files, object progress, memory and side ch
   a longer investigation needs them. An accepted `submit_result` ends the task
   once prior tool calls have finished. A reply without research reads can use
   the ordinary response path.
+
+### Qualifying the desktop handoff
+
+Run [Desktop GUI](../../.github/workflows/gui.yml) with `handoff_only=true`
+on the branch being qualified. This selects Windows and Linux with a real
+engine and worker, not the default fixture SDK matrix. No model, key or
+paid request is required.
+
+For a local Release desktop build with Harness and
+`NEVERD_WORKER_REAL_ENGINE_TESTS=ON`, build `NeverDHarnessHandoffTests` and
+`NeverDHarnessChangeReviewTests`. Set `NEVERD_HARNESS_ND_WORKER` to the
+matching worker executable and `NEVERD_HARNESS_FIXTURE` to the non-executed
+PE built from [message_codec.c](tests/fixtures/message_codec.c) as in the
+workflow. Run from the repository root:
+
+```sh
+ctest --test-dir build-release -C Release --no-tests=error -V \
+  -R '^NeverDHarness[.](Handoff|HandoffStudy|ChangeReview|gateway_protocol)$'
+```
+
+Require all four tests and no skipped cases. The linked test drives the
+standalone Evidence and Changes QML panels, workspace client, CLI subprocess,
+workbench window, plugin and worker. When run alone it can also build its
+own fixture with Clang and lld-link; ChangeReview needs both variables.
+
+Desktop correctness is not evidence of a better default. Compare all four
+routes with the same engine and inputs: direct workbench, embedded assistant,
+external agent with NeverD MCP, and linked Harness. Use one anonymous block
+per participant. Rotate route order and use equivalent unseen variants.
+For a single function, ask which return value identifies a checksum mismatch;
+for a cross-object task, compare two builds and locate the first difference
+in accepted input. Keep ground truth separate. Have a second person blind to
+the route verify the answer, citations and proposed changes.
+
+Copy the [blank CSV worksheet](tests/fixtures/handoff-study-template.csv)
+outside version control, or generate the identical sheet with the first
+command below. Use a different anonymous block number per participant.
+Run the second command on completed rows from the repository root:
+
+```sh
+python3 -IB tools/neverd-harness/tests/HandoffStudy.py --template > build-release/handoff.csv
+python3 -IB tools/neverd-harness/tests/HandoffStudy.py --report build-release/handoff.csv
+```
+
+Use ISO dates. Record correctness (0/1), analyst and independent review
+seconds, incorrect changes accepted, and measured model spend in USD (zero
+for no model). On the next calendar day, time recovery of the question,
+cited location and last decision. Leave missing cost or next-day fields
+blank. The report separates both task classes, sums human time per trial,
+shows medians and counts, and does not turn missing measurements into zero.
+Keep raw ledgers out of the repository. No human observations are bundled.
 
 ### Reviewed ND changes
 
@@ -2928,8 +3016,26 @@ client rechecks the binary fingerprint and before-value, uses the existing ND
 worker revision/writer lock, saves staged changes, and records the engine's
 history receipt. `neverd-worker` is resolved beside the configured MCP or GUI,
 beside Harness, then through `PATH`; it must have its matching engine library.
-If a GUI holds the writable project lock, close that analysis session first.
-This version does not attach to a live writable GUI session.
+If a workbench owns the writer lock, use **Review in workbench** for a
+supported rename instead. Other standalone changes still require closing
+the writable session first.
+
+**Review in workbench** is available for a pending rename backed by current
+native evidence for the same sidecar project. No provider is required: query
+a named function in Evidence, enter a new name, choose **Propose rename**,
+then open Changes. The live workbench displays the current and proposed
+names and cited excerpts. Cancel leaves the proposal pending. Approval does
+not save staged notes. Save or discard them separately and refresh evidence
+if the project changed. An unpacked database, another project with the same
+bytes, a changed name, or a replaced session cannot authorize this write.
+
+The workspace records an uncertain intent before submission. The active
+writer journals the proposal ID and report digest with the rename. Success
+requires fresh name and history readback. **Check receipt** after an interrupted
+reply only checks that marked history entry and the expected name; an unknown
+result never triggers a second write. **Undo in workbench** requires the
+matching current history and a second explicit confirmation. Neither the
+tools-only gateway nor the attached model receives an edit method.
 
 **Undo this change** requires the current history head, cursor, total and source hash
 to match the recorded receipt exactly. It never searches backwards for a similar
@@ -2940,8 +3046,10 @@ undo keeps the item's applied status and records the reason. Use ND's own
 history UI for more complex histories.
 
 Write intent is persisted before submitting a mutation. Lost acknowledgements
-remain `uncertain`; a confirmed save without a history receipt remains
-`applied_unverified`. Neither is automatically retried or reported as unchanged.
+remain `uncertain`. A confirmed apply is recorded as `applied_unverified`
+**before** requesting the history receipt. A crash or invalid history reply
+at that point cannot turn the saved change back into a retryable failure.
+Neither state is automatically retried or reported as unchanged.
 Applying and undoing comments both include a durable save. Worker exit releases
 the writer before the UI reports completion. The original input binary is not
 patched; these commands modify ND project metadata and type declarations.
@@ -3252,6 +3360,19 @@ rejection, key loss, rotation and cross-device restore with different
 commands and profiles. The keyring double also injects a rotation failure
 to test resumption. No personal credentials are required.
 
+For object approval recovery, five offline replays kill the CLI while it is
+waiting for approval. Both DeepSeek prefix modes must restore the same
+request ID before another model call and register the file only after approval.
+Read-only and chat-only modes must leave the approval untouched until full
+access is restored. The last replay grants access to a local MCP provider
+during the interruption.
+The provider must stay stopped while approval is pending and handle a tool
+call once the decision and registration have been saved.
+
+```sh
+python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group approval_recovery
+```
+
 **Tool Center GUI test.** With a shared Qt kit and `BUILD_TESTING=ON`, run
 the following from the repository root (replace `build-gui` with an existing
 Release build of `tools/neverd-harness-gui`):
@@ -3293,14 +3414,26 @@ drivers. The GUI always uses the production CLI.
   paths before connecting any client.
 - Look for `Picker case:` in each job. A separate temporary profile
   tests a save target claimed between selection and **Apply changes**.
-  The driver cancels on the existing filename; it never approves an OS
-  overwrite. The workspace must still refuse the collision on Apply.
+  Cancelling the reopened picker must retain the selected name. The
+  workspace must still refuse the collision on Apply.
   A separate Save loses write access to its temporary directory before
   Apply. The test verifies that a real temporary key file cannot be
   created, checks for leftovers and restores permissions before retrying.
   The folder picker also targets a pre-existing export.
   Blocked operations must show the error notice and preserve the protection
   record, encrypted snapshots and client files.
+- For both **Create recovery key** and **Rotate encryption key**, the
+  driver submits the active temporary `.ndkey` in Save. It declines the
+  native overwrite question and verifies that Save remains open and
+  Apply is disabled. It then closes and reopens Save and approves the
+  actual **Replace** (Windows: **Yes**) button. Only the path may be
+  returned. Apply must report a blocked operation. At each step the
+  test compares the key, protection record, histories and client files
+  byte for byte. The same key must recover access after restart.
+  These checks require the English hosted desktop controls and the
+  runner's existing macOS accessibility permission. A missing prompt
+  fails the test; the driver never requests or changes permissions for
+  accessibility.
 - Each runner creates six versions, encrypts them, saves a recovery file,
   checks that rotation refuses an existing filename and rotates to a new
   file. Save and Open must preserve Chinese characters, spaces and
@@ -3329,7 +3462,7 @@ drivers. The GUI always uses the production CLI.
 
 `NeverDHarness.ChatReplay` and `NeverDHarness.ChatContinuity` start the built
 CLI and a loopback fixture with Python 3.10+ (standard library only).
-They cover 413 prior fault and control scenarios and 120 checks for retained
+They cover 418 fault and control scenarios and 120 checks for retained
 corrections, downshifts, continuation joins, 128-token cutoffs and session totals.
 Continuity also checks 30 recovered inputs, 8 budget boundaries, 36 profile
 changes and legacy repairs, and 10 interrupted transcript commits.

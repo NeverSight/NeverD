@@ -1914,6 +1914,53 @@ void recoverCallAbi(
     if (Block.StartAddr == Func.Entry && Block.Preds.empty() &&
         Block.ExceptionalPreds.empty())
       EntryBlock = &Block;
+  const bool MayForwardRegparm = KernelRegparm && EntryBlock &&
+                                 !Func.ExactRegisterParameters &&
+                                 !Func.SourceParametersBound &&
+                                 !Func.StackArgumentsOnly && !Func.SkippedSSA;
+  const auto RegparmInput = [&](const MedVar &V) {
+    if (V.Kind != MedVar::Reg || V.SSAVer != 0 ||
+        !llvm::is_contained(Convention->AlternateRegisterOrder, V.RegOff))
+      return false;
+    const auto Site = DefSites.find(V);
+    return Site.Op && !Site.Ambiguous && Site.Block == EntryBlock &&
+           med_calling_conv_detail::isEntryLiveInCopy(*Site.Op, V.RegOff);
+  };
+  const auto ForwardRegparm = [&](MedVar V) {
+    if (V.Size != TRI.PointerSize)
+      return;
+    // MOVZX/MOVSX consume the low byte or half of the original
+    // parameter. Keep the conversion on the outgoing argument.
+    if (V.Kind == MedVar::Temp) {
+      const auto Ext = DefSites.find(V);
+      if (!Ext.Op || Ext.Ambiguous || Ext.Op->NumInputs != 1 ||
+          (Ext.Op->Opcode != NdOp::INT_ZEXT &&
+           Ext.Op->Opcode != NdOp::INT_SEXT))
+        return;
+      V = Ext.Op->Inputs[0];
+      if (V.Size != 1 && V.Size != 2)
+        return;
+    }
+    if (!RegparmInput(V))
+      return;
+    // A subsequent slot may already have required a positional
+    // placeholder. Fill that hole instead of adding a second
+    // parameter or leaving the entry SSA identity unbound.
+    for (MedVar &P : Func.Params) {
+      if (P.RegOff == kNoParamReg)
+        break;
+      if (P.RegOff != V.RegOff)
+        continue;
+      if (P.Id < 0)
+        P.Id = V.Id;
+      return;
+    }
+    V.Kind = MedVar::Param;
+    PromoteParams.insert_or_assign(V.RegOff, V);
+    if (PromoteOrder.empty())
+      PromoteOrder.assign(Convention->AlternateRegisterOrder.begin(),
+                          Convention->AlternateRegisterOrder.end());
+  };
   // Whether every way into a call brings in \p V either what an earlier call
   // left in register \p Reg or the value that register entered the function
   // with where it carries no parameter, and some way the former: what neither
@@ -2215,6 +2262,16 @@ void recoverCallAbi(
             *Op.IntegerCallSignature == arm_guard::arguments())
           CI.SourceCalleeType =
               NdType::makeFunc(NdType::makeVoid(), {NdType::makeInt(4, false)});
+        // Fixed signatures bypass the setup scan below. A live-in can
+        // still have its only use in a push, before its register is
+        // repurposed for a different outgoing operand. Only the consumed
+        // stack words have this evidence, never a nearby padding push.
+        if (MayForwardRegparm && !CI.StackArgumentOffsets.empty())
+          for (auto [I, P] :
+               llvm::enumerate(Op.IntegerCallSignature->Parameters))
+            if (P.Kind == SourceABICarrierKind::Stack &&
+                P.Bytes == TRI.PointerSize)
+              ForwardRegparm(CI.Args[I]);
         // An unprototyped indirect call cannot express the kernel's
         // regparm convention. A direct binding of all the input words
         // in that order carries enough information for a fixed pointer.
@@ -4100,18 +4157,6 @@ void recoverCallAbi(
       if (MaterializedJoin)
         StackDeltas.invalidate();
 
-      const bool MayForwardRegparm =
-          KernelRegparm && EntryBlock && !Func.ExactRegisterParameters &&
-          !Func.SourceParametersBound && !Func.StackArgumentsOnly &&
-          !Func.SkippedSSA;
-      const auto RegparmInput = [&](const MedVar &V) {
-        if (V.Kind != MedVar::Reg || V.SSAVer != 0 ||
-            !llvm::is_contained(Convention->AlternateRegisterOrder, V.RegOff))
-          return false;
-        const auto Site = DefSites.find(V);
-        return Site.Op && !Site.Ambiguous && Site.Block == EntryBlock &&
-               med_calling_conv_detail::isEntryLiveInCopy(*Site.Op, V.RegOff);
-      };
       // A call that takes every argument from the stack is passed nothing by
       // what a scratch register held at entry where this function takes no
       // parameter in it: the alignment `push eax` above a call's arguments
@@ -5726,59 +5771,24 @@ void recoverCallAbi(
       // for a call without a summary.
       if (MayForwardRegparm && FoundFP.empty() &&
           (LocalRegparm || CompleteLogger)) {
-        auto Forward = [&](MedVar V) {
-          if (V.Size != TRI.PointerSize)
-            return;
-          // MOVZX/MOVSX consume the low byte or half of the original
-          // parameter. Keep the conversion on the outgoing argument.
-          if (V.Kind == MedVar::Temp) {
-            const auto Ext = DefSites.find(V);
-            if (!Ext.Op || Ext.Ambiguous || Ext.Op->NumInputs != 1 ||
-                (Ext.Op->Opcode != NdOp::INT_ZEXT &&
-                 Ext.Op->Opcode != NdOp::INT_SEXT))
-              return;
-            V = Ext.Op->Inputs[0];
-            if (V.Size != 1 && V.Size != 2)
-              return;
-          }
-          if (!RegparmInput(V))
-            return;
-          // A subsequent slot may already have required a positional
-          // placeholder. Fill that hole instead of adding a second
-          // parameter or leaving the entry SSA identity unbound.
-          for (MedVar &P : Func.Params) {
-            if (P.RegOff == kNoParamReg)
-              break;
-            if (P.RegOff != V.RegOff)
-              continue;
-            if (P.Id < 0)
-              P.Id = V.Id;
-            return;
-          }
-          V.Kind = MedVar::Param;
-          PromoteParams.insert_or_assign(V.RegOff, V);
-          if (PromoteOrder.empty())
-            PromoteOrder.assign(Convention->AlternateRegisterOrder.begin(),
-                                Convention->AlternateRegisterOrder.end());
-        };
         for (size_t I = 0; I < IntPart.size(); ++I) {
           const int Slot = IntPartSlots[I];
           if (Slot < CalleeRegArgs ||
               (static_cast<size_t>(Slot) < RegparmSetup.size() &&
                RegparmSetup[Slot] >= 0))
-            Forward(IntPart[I]);
+            ForwardRegparm(IntPart[I]);
         }
         // The variadic callee takes no registers, but the caller may
         // have pushed its own regparm inputs into these proved slots.
         if (CompleteLogger) {
           for (const auto &Word : StackPart)
-            Forward(Word);
+            ForwardRegparm(Word);
         } else if (CalleeRegArgs >= 0 && CalleeArgs > CalleeRegArgs &&
                    IntPart.size() == static_cast<size_t>(CalleeRegArgs))
           for (size_t I = 0;
                I < StackPart.size() && I < size_t(CalleeArgs - CalleeRegArgs);
                ++I)
-            Forward(StackPart[I]);
+            ForwardRegparm(StackPart[I]);
         // A saved register pushed before setup may simply be popped
         // back after the call. Require all three register assignments
         // and an outgoing store after this word's register was reused.
@@ -5790,7 +5800,7 @@ void recoverCallAbi(
             const int Slot = regToIntArgIdx(V.RegOff);
             if (Slot >= 0 && RegparmSetup[Slot] < FirstStackStore &&
                 Blk.Ops[FirstStackStore].Inputs[1] == V && IntPart[Slot] != V)
-              Forward(V);
+              ForwardRegparm(V);
           }
         }
       }

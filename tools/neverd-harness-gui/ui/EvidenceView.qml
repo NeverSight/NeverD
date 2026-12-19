@@ -26,7 +26,7 @@ ColumnLayout {
         model: view.backend.activeProject.objects || []
         Accessible.name: qsTr("Analysis object for evidence")
     }
-    Field { id: query; Layout.fillWidth: true; placeholderText: qsTr("Function name or address, e.g. 0x140001000") }
+    Field { id: query; objectName: "evidenceQuery"; Layout.fillWidth: true; placeholderText: qsTr("Function name or address, e.g. 0x140001000") }
     Flow {
         Layout.fillWidth: true; spacing: 6
         Repeater {
@@ -34,6 +34,7 @@ ColumnLayout {
             // A view switch: quiet tool buttons, the shown view checked.
             ActionButton {
                 required property var modelData
+                objectName: "inspect_" + modelData.id
                 quiet: true
                 text: modelData.title
                 checked: view.record.representation === modelData.id || (!view.record.representation && view.record.tool === ({c: "read_decompilation", disasm: "read_disassembly", xrefs: "list_xrefs", cfg: "read_cfg"})[modelData.id])
@@ -50,10 +51,35 @@ ColumnLayout {
               : qsTr("Read a function, or click an evidence link in an answer.")
     }
     Label { textFormat: Text.PlainText; visible: !!view.record.issue; text: view.record.issue || ""; color: Theme.error; wrapMode: Text.Wrap; Layout.fillWidth: true }
-    RowLayout {
+    Flow {
+        spacing: 6
         visible: !!view.record.id; Layout.fillWidth: true
         ActionButton { quiet: true; glyph: "plus"; text: qsTr("Attach as reference"); onClicked: view.backend.attachEvidence(view.record.id) }
-        ActionButton { quiet: true; glyph: "float"; text: qsTr("Open in the NeverD workbench"); onClicked: view.backend.openInGui(view.record.objectId) }
+        ActionButton { objectName: "openEvidenceInGui"; quiet: true; glyph: "float"; text: qsTr("Open in the NeverD workbench"); onClicked: view.backend.openEvidenceInGui(view.record.id) }
+    }
+    Label {
+        visible: !!view.record.workbenches; Layout.fillWidth: true
+        text: qsTr("Choose the workbench project for this build. The saved evidence stays in its original project.")
+        textFormat: Text.PlainText; color: Theme.secondary; wrapMode: Text.Wrap
+    }
+    Repeater {
+        model: view.record.workbenches || []
+        ActionButton {
+            required property int index
+            required property string modelData
+            text: modelData; Layout.fillWidth: true
+            onClicked: view.backend.openEvidenceInGui(view.record.id, index)
+        }
+    }
+    RowLayout {
+        visible: !!view.record.location; Layout.fillWidth: true
+        Field { id: rename; objectName: "proposedName"; property string evidenceId: ""; Layout.fillWidth: true; placeholderText: qsTr("New function name") }
+        ActionButton {
+            objectName: "proposeRename"
+            text: qsTr("Propose rename")
+            enabled: !view.backend.reviewBusy && !view.backend.evidenceBusy && rename.text.trim().length > 0
+            onClicked: view.backend.proposeRename(view.record.id, rename.text)
+        }
     }
     ScrollPane {
         Layout.fillWidth: true; Layout.fillHeight: true; clip: true; contentWidth: availableWidth
@@ -74,6 +100,7 @@ ColumnLayout {
         ActionButton { visible: view.record.nextOffset >= 0; text: qsTr("Next page"); onClicked: view.backend.openEvidence(view.record.id, view.record.nextOffset) }
     }
     function syncRecord() {
+        if (rename.evidenceId !== record.id) { rename.text = ""; rename.evidenceId = record.id || "" }
         if (!record.id) return
         objects.currentIndex = (backend.activeProject.objects || []).findIndex(o => o.id === record.objectId)
         query.text = record.address || ""

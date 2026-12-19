@@ -1793,6 +1793,34 @@ void Session::setComment(Address address, const QString &text,
       [this](const QString &, const QString &) { --pendingComments_; });
 }
 
+void Session::publishReview(const QJsonObject &review, bool undo, quint64 epoch,
+                            const QString &expected, std::function<void()> done,
+                            Failure failed) {
+  if (!acceptsEdit(epoch) || expected.isEmpty() || expected != revision() ||
+      dirty() || commentsStaged() || queries_.hasCommands() ||
+      openedFromDatabase())
+    return failed("stale_revision", {});
+  QJsonObject payload{{"review_id", review["id"]},
+                      {"state_revision", review["state"]}};
+  if (undo)
+    payload["limit"] = 1;
+  else {
+    payload["address"] = review["address"];
+    payload["name"] = review["after"];
+    payload["review_hash"] = review["digest"];
+  }
+  command(
+      undo ? "undo" : "rename", payload,
+      [this, done, undo, review](const QJsonObject &) {
+        refreshHistory();
+        if (!undo)
+          emit renamed(*addressValue(review["address"]),
+                       review["after"].toString());
+        done();
+      },
+      std::move(failed), expected);
+}
+
 void Session::undo() {
   if (!canUndo()) {
     // The history of an edit just made is still being read.

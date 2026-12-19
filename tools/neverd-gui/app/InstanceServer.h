@@ -75,6 +75,11 @@ public:
   using RaiseHandler = std::function<void(const QString &token)>;
   void setRaiseHandler(RaiseHandler handler) { raiser_ = std::move(handler); }
 
+  /// Explicit desktop handoffs have a dedicated, non-MCP channel.
+  using Handoff = std::function<void(QLocalSocket *, const QJsonObject &)>;
+  void setHandoffHandler(Handoff handler) { handoff_ = std::move(handler); }
+  static void reply(QLocalSocket *socket, const QJsonObject &reply);
+
   /// The directory the servers live in, owner-only; empty when none can be
   /// made.
   static QString directory();
@@ -99,7 +104,6 @@ private:
   void accept();
   void read(QLocalSocket *socket, RequestBuffer &request);
   void answer(QLocalSocket *socket, const QByteArray &text);
-  static void reply(QLocalSocket *socket, const QJsonObject &reply);
 
   QLocalServer server_;
   /// Windows: the file that names this server's pipe.
@@ -108,6 +112,7 @@ private:
   Info info_;
   LinkHandler handler_;
   RaiseHandler raiser_;
+  Handoff handoff_;
 };
 
 } // namespace neverd::gui

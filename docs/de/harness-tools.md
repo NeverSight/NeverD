@@ -96,6 +96,8 @@ Nach dem Aktivieren der Verschlüsselung finden Sie **Schlüssel und Übertragun
 
 **Systemeigene Auswahldialoge.** Unter „Schlüssel und Übertragung“ können Sie eine neue `.ndkey` speichern oder eine vorhandene öffnen. Wählen Sie für den Export den übergeordneten Ordner, für den Import den Ordner `client-backups` selbst. Der Test prüft die übernommenen Pfade und ob die Auswahl beim erneuten Öffnen und Abbrechen erhalten bleibt. Er erfordert AppKit unter macOS, den Windows Common Item Dialog oder GTK 3 unter Linux. Ein Qt-Quick-Ersatzdialog gilt nicht als Erfolg.
 
+**Wenn das System fragt, ob die Schlüsseldatei ersetzt werden soll**, kehren Sie mit „Abbrechen“ zum Speicherdialog zurück und wählen Sie einen freien Namen. Auch wenn Sie das Ersetzen bestätigen, gibt der Dialog nur den Pfad zurück. Beim Erstellen eines Wiederherstellungsschlüssels und beim Wechsel des Verschlüsselungsschlüssels verhindert Harness beim Anwenden der Änderungen das Überschreiben. Der vorhandene Schlüssel bleibt unverändert.
+
 **Wenn der Vorgang blockiert wird.** Prüfen Sie, ob der Schlüssel zur Sicherung passt. Speichern Sie den Schlüssel unter einem freien Dateinamen. Wählen Sie für den Export einen beschreibbaren Ordner, der noch kein `client-backups` enthält. Die GUI-Tests verwenden Dateinamen mit chinesischen Schriftzeichen, Leerzeichen, `#` und der Zeichenfolge `%23` sowie Exportpfade mit mehr als 300 Zeichen. Sie prüfen, dass der Verlauf mit einem falschen Schlüssel gesperrt bleibt und dass ein belegter Name oder fehlende Schreibrechte weder vorhandene Dateien noch den Verlauf oder die Client-Einstellungen verändern.
 
 ### Verbindung testen

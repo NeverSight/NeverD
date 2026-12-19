@@ -257,6 +257,10 @@
         <source>Suggest names and types for its variables</source>
         <translation>为它的变量建议名称和类型</translation>
     </message>
+    <message>
+        <source>Send selection to linked investigation…</source>
+        <translation>将选区发送到已连接的调查…</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::Launcher</name>

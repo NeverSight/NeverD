@@ -942,6 +942,18 @@ Analysis revision %3 · %4</source>
         <source>Next page</source>
         <translation>다음 페이지</translation>
     </message>
+    <message>
+        <source>Choose the workbench project for this build. The saved evidence stays in its original project.</source>
+        <translation>이 빌드의 워크벤치 프로젝트를 선택하세요. 저장한 증거는 원래 프로젝트에 남습니다.</translation>
+    </message>
+    <message>
+        <source>New function name</source>
+        <translation>새 함수 이름</translation>
+    </message>
+    <message>
+        <source>Propose rename</source>
+        <translation>이름 변경 제안</translation>
+    </message>
 </context>
 <context>
     <name>ExecutionView</name>
@@ -2194,6 +2206,18 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <source>Refresh</source>
         <translation>새로 고침</translation>
     </message>
+    <message>
+        <source>Check receipt</source>
+        <translation>처리 기록 확인</translation>
+    </message>
+    <message>
+        <source>Review in workbench</source>
+        <translation>워크벤치에서 검토</translation>
+    </message>
+    <message>
+        <source>Undo in workbench</source>
+        <translation>워크벤치에서 실행 취소</translation>
+    </message>
 </context>
 <context>
     <name>RunBudgetLabel</name>
@@ -2906,6 +2930,66 @@ Notes, scripts and reports appear here.</source>
         <source>The conversation changed. Preview the branch again.</source>
         <translation>대화가 변경되었습니다. 분기를 다시 확인하세요.</translation>
     </message>
+    <message>
+        <source>Historical evidence only: no verified location in a matching workbench project.</source>
+        <translation>일치하는 워크벤치 프로젝트에서 위치를 확인하지 못해 과거 증거만 표시합니다.</translation>
+    </message>
+    <message>
+        <source>Proposed from saved evidence.</source>
+        <translation>저장된 증거를 바탕으로 제안했습니다.</translation>
+    </message>
+    <message>
+        <source>Rename proposed. Open Changes to review it.</source>
+        <translation>이름 변경을 제안했습니다. 변경 사항에서 검토하세요.</translation>
+    </message>
+    <message>
+        <source>Selection added to the investigation draft. Nothing was sent to a model.</source>
+        <translation>선택 내용을 조사 초안에 추가했습니다. 모델에 전송하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>The input is a different build. The saved evidence was not opened.</source>
+        <translation>입력이 다른 빌드여서 저장된 증거를 열지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Workbench linked. Use the chat panel to send a selection back.</source>
+        <translation>워크벤치가 연결되었습니다. 채팅 패널에서 선택 내용을 돌려보낼 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Automatic object addition was disabled. Request approval before trying again.</source>
+        <translation>자동 객체 추가가 비활성화되었습니다. 승인을 요청한 후 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <source>Cannot confirm the interrupted registration. Inspect the project before continuing.</source>
+        <translation>중단된 등록이 완료되었는지 확인할 수 없습니다. 계속하기 전에 프로젝트를 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Continue in a workspace that can show the pending approval.</source>
+        <translation>대기 중인 승인 요청을 표시할 수 있는 작업 공간에서 계속하세요.</translation>
+    </message>
+    <message>
+        <source>Missing or mismatched workspace object approval. Check the original conversation, project and scope.</source>
+        <translation>작업 공간에 객체 승인 기록이 없거나 일치하지 않습니다. 원래 대화, 프로젝트 및 범위를 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Target project is no longer open.</source>
+        <translation>대상 프로젝트가 닫혔습니다.</translation>
+    </message>
+    <message>
+        <source>The approved file changed. Request the current path again.</source>
+        <translation>승인된 파일이 변경되었습니다. 현재 경로로 다시 요청하세요.</translation>
+    </message>
+    <message>
+        <source>The object or its source changed since the approval request.</source>
+        <translation>승인을 요청한 후 객체 또는 해당 소스가 변경되었습니다.</translation>
+    </message>
+    <message>
+        <source>The requested file changed.</source>
+        <translation>요청한 파일이 변경되었습니다.</translation>
+    </message>
+    <message>
+        <source>Unknown object approval state.</source>
+        <translation>알 수 없는 객체 승인 상태입니다.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3080,6 +3164,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The model did not return a text reply.</source>
         <translation>모델이 텍스트 응답을 반환하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot resume this object approval. Continue in the original workspace and model profile.</source>
+        <translation>이 객체의 승인 절차를 재개할 수 없습니다. 원래 작업 공간과 모델 프로필에서 계속하세요.</translation>
     </message>
 </context>
 <context>
