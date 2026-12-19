@@ -11,6 +11,10 @@ namespace neverd {
 struct BinaryImage;
 struct LowFunc;
 
+/// A read of this immutable import yields libobjc's dispatcher address.
+/// A writable slot, a weak bind or a conflicting identity is not enough.
+bool isImmutableObjCMessageImport(const BinaryImage &Image, va_t Slot);
+
 /// Prove that a linked ARM64 Objective-C selector stub overwrites incoming x1
 /// before dispatch. This machine fact does not establish a method signature.
 bool objcSelectorStubOverwritesCommand(const BinaryImage &Image, va_t Address);

@@ -24,6 +24,7 @@ bool uniqueMapping(const BinaryImage &Image, va_t Address, uint64_t Size) {
 
 std::optional<ObjCConstantString>
 readObjCConstantString(const BinaryImage &Image, va_t Address) {
+  constexpr uint64_t RecordBytes = ObjCConstantString::kRecordBytes;
   const objc::RuntimeData Data(Image);
   if (!Data.supportsPlainObjectPointers())
     return std::nullopt;
@@ -31,9 +32,10 @@ readObjCConstantString(const BinaryImage &Image, va_t Address) {
   if (!Section || Section->Name != "__cfstring" ||
       (Section->SegmentName != "__DATA" &&
        Section->SegmentName != "__DATA_CONST") ||
-      Section->isExecutable() || Section->Size % 32 || Address % 8 ||
-      (Address - Section->VA) % 32 || !Data.bytes(Address, 32) ||
-      !uniqueMapping(Image, Address, 32))
+      Section->isExecutable() || Section->Size % RecordBytes || Address % 8 ||
+      (Address - Section->VA) % RecordBytes ||
+      !Data.bytes(Address, RecordBytes) ||
+      !uniqueMapping(Image, Address, RecordBytes))
     return std::nullopt;
 
   // Clang's Darwin constant-string ABI uses an imported class object followed
@@ -54,10 +56,11 @@ readObjCConstantString(const BinaryImage &Image, va_t Address) {
       I != Image.ImportPtrSlots.end() && I->second != ClassName)
     return std::nullopt;
 
-  const auto *Record = Data.bytes(Address, 32);
+  const auto *Record = Data.bytes(Address, RecordBytes);
   const uint64_t Flags = llvm::support::endian::read64le(Record + 8);
   const uint64_t Length = llvm::support::endian::read64le(Record + 24);
-  const auto Contents = Data.pointer(Address + 16);
+  const auto Contents =
+      Data.pointer(Address + ObjCConstantString::kContentsOffset);
   if ((Flags != 0x7c8 && Flags != 0x7d0) ||
       Length > ::neverd::limits::loader::
                    kObjCConstantStringsReadObjCConstantStringLengthLimit ||
@@ -85,12 +88,12 @@ readObjCConstantString(const BinaryImage &Image, va_t Address) {
   // pointer fields of the proven record can contain pointer relocations.
   auto InvalidSlot = [&](va_t Slot) {
     return overlaps(Slot, 8, *Contents, Bytes) ||
-           (overlaps(Slot, 8, Address, 32) && Slot != Address &&
-            Slot != Address + 16);
+           (overlaps(Slot, 8, Address, RecordBytes) && Slot != Address &&
+            Slot != Address + ObjCConstantString::kContentsOffset);
   };
   auto Touching = [&](const auto &Slots, auto Key, auto Invalid) {
     for (const auto &[Base, Size] :
-         {std::pair{Address, uint64_t(32)}, std::pair{*Contents, Bytes}}) {
+         {std::pair{Address, RecordBytes}, std::pair{*Contents, Bytes}}) {
       auto It = Slots.lower_bound(Base >= 7 ? Base - 7 : 0);
       for (; It != Slots.end() && (Key(*It) < Base || Key(*It) - Base < Size);
            ++It)
@@ -119,7 +122,7 @@ readObjCConstantString(const BinaryImage &Image, va_t Address) {
         Slots, [](const auto &Slot) { return Slot.first; },
         [&](va_t Slot) {
           return InvalidSlot(Slot) ||
-                 (Slot != Address && overlaps(Slot, 8, Address, 32));
+                 (Slot != Address && overlaps(Slot, 8, Address, RecordBytes));
         });
   };
   if (BadImports(Image.DyldBindSlots) || BadImports(Image.ImportStorageSlots) ||

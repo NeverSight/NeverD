@@ -2300,6 +2300,8 @@ public:
     bool UsesOriginalAddress = false;
     /// The image relocates pointer slots inside it: each holds an address.
     bool HoldsPointers = false;
+    /// libobjc registers this slot's original name as a SEL before use.
+    bool Selector = false;
     /// A string referenced by its address alone: declared as its array, with
     /// \ref ArrayBytes elements' bytes, initialized by the string.
     std::optional<ImageCString> String;

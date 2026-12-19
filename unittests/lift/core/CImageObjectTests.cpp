@@ -636,6 +636,121 @@ int main(void) {
   }
 }
 
+TEST(CImageObjects, MachOSelectorsAndConstantStringsHaveRuntimeIdentity) {
+  constexpr va_t Record = DataVA + 0x1000;
+  BinaryImage Img;
+  Img.Arch = Arch::AArch64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::MachO;
+  const auto Add = [&](const char *Name, Segment Seg, uint32_t Type) {
+    Section S;
+    S.Name = Name;
+    S.SegmentName = Seg.Name;
+    S.VA = Seg.VA;
+    S.Flags = Seg.Flags;
+    S.Type = Type;
+    S.FileOff = Seg.FileOff = Seg.VA;
+    S.Size = S.FileSz = Seg.FileSz = Seg.Size;
+    Img.Sections.push_back(S);
+    Img.Segments.push_back(std::move(Seg));
+  };
+  std::vector<uint8_t> Names(32), Slots(16), String(64);
+  putText(Names, 0, "length");
+  putText(Names, 16, "%ld");
+  putPointer(Slots, 0, RodataVA);
+  putPointer(Slots, 8, RodataVA);
+  putPointer(String, 0, 0x8020000000000017ull);
+  putPointer(String, 8, 0x7c8);
+  putPointer(String, 16, RodataVA + 16);
+  putPointer(String, 24, 3);
+  // A UTF-16 payload with an interior zero in a non-chained image.
+  // The object ABI proves its content pointer even without a rebase.
+  constexpr va_t WideText = RodataVA + 0x100;
+  putPointer(String, 40, 0x7d0);
+  putPointer(String, 48, WideText);
+  putPointer(String, 56, 3);
+  Add("__ustring",
+      segment("__TEXT", WideText, {0x41, 0, 0, 0, 0x34, 0x12, 0, 0},
+              SegmentFlags::Readable),
+      llvm::MachO::S_REGULAR);
+  Add("__cstring",
+      segment("__TEXT", RodataVA, std::move(Names), SegmentFlags::Readable),
+      llvm::MachO::S_CSTRING_LITERALS);
+  Add("__objc_selrefs",
+      segment("__DATA", DataVA, std::move(Slots),
+              SegmentFlags::Readable | SegmentFlags::Writable),
+      llvm::MachO::S_REGULAR);
+  Add("__cfstring",
+      segment("__DATA_CONST", Record, std::move(String),
+              SegmentFlags::Readable),
+      llvm::MachO::S_REGULAR);
+  for (va_t Addr : {DataVA, DataVA + 8, Record + 16}) {
+    Img.DataPtrRelocSlots.insert(Addr);
+    Img.DataPtrRelocTargetOwners[Addr] = RodataVA;
+  }
+  ASSERT_TRUE(Img.recordDyldBindSlot(
+      Record, "___CFConstantStringClassReference", 0, "CoreFoundation", false));
+  ASSERT_TRUE(Img.recordDyldBindSlot(Record + 32,
+                                     "___CFConstantStringClassReference", 0,
+                                     "CoreFoundation", false));
+  Img.ObjCSourceReferences[DataVA] = {ObjCSourceReference::Kind::Selector,
+                                      DataVA, 8, "length"};
+  const auto U64 = NdType::makeInt(8, false);
+  HighFunc Read = function("read_selector", U64, TextVA);
+  Read.Body = {returnStatement(load(DataVA, U64))};
+  HighFunc Raw = function("read_text", U64, TextVA + 4);
+  Raw.Body = {returnStatement(load(DataVA + 8, U64))};
+  HighFunc FormatString = function("format_string", U64, TextVA + 8);
+  FormatString.Body = {returnStatement(
+      HighExpr::makeConst(Record, 8, ConstantAddressProvenance::DataAddress))};
+  HighFunc Unicode = function("wide_string", U64, TextVA + 12);
+  Unicode.Body = {returnStatement(HighExpr::makeConst(
+      Record + 32, 8, ConstantAddressProvenance::DataAddress))};
+  CEmitterOptions Options;
+  Options.TheArch = Img.Arch;
+  Options.Format = Img.Format;
+  Options.Image = &Img;
+  Options.EmitIncludes = false;
+  auto Emit = [&] {
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    EXPECT_TRUE(
+        HighCEmitter().emit({Read, Raw, FormatString, Unicode}, OS, Options));
+    OS.flush();
+    return Source;
+  };
+  const std::string Source = Emit();
+  EXPECT_NE(Source.find("sel_registerName(\"length\")"), NotFound) << Source;
+  EXPECT_NE(Source.find("___CFConstantStringClassReference"), NotFound);
+  EXPECT_EQ(Source.find("8020000000000017"), NotFound);
+  EXPECT_NE(Source.find("\"%ld\""), NotFound);
+  Img.ObjCSourceReferences[DataVA].Name = "hash";
+  EXPECT_EQ(Emit().find("sel_registerName"), NotFound);
+  source_call_execution_test::compileAndRun(R"(
+#include <stdint.h>
+#include <string.h>
+typedef void *SEL;
+static int token;
+static SEL sel_registerName(const char *s) {
+  return strcmp(s, "length") ? 0 : &token;
+}
+unsigned char isa[1] __asm__("___CFConstantStringClassReference");
+)" + Source + R"(
+int main(void) {
+  if (read_selector() != (uintptr_t)&token) return 1;
+  if (strcmp((const char *)read_text(), "length")) return 2;
+  const uintptr_t *s = (const uintptr_t *)format_string();
+  if (s[0] != (uintptr_t)isa || s[1] != 0x7c8 || s[3] != 3) return 3;
+  if (strcmp((const char *)s[2], "%ld")) return 4;
+  const uintptr_t *u = (const uintptr_t *)wide_string();
+  if (u[0] != (uintptr_t)isa || u[1] != 0x7d0 || u[3] != 3) return 5;
+  if (u[2] == 0x2100) return 6;
+  const uint16_t units[] = {0x41, 0, 0x1234, 0};
+  return memcmp((const void *)u[2], units, sizeof units) != 0;
+}
+)");
+}
+
 TEST(CImageObjects, MachOTextDataIsTheDataOfItsSection) {
   // Go and Rust on macOS keep constants in __TEXT's __rodata and __const,
   // whose segment is executable but whose sections hold no instructions.

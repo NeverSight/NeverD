@@ -581,6 +581,10 @@ llvm::Expected<BinaryImage> MachOLoader::loadBufferImpl(
       Export Exp;
       Exp.Name = Sym.Name;
       Exp.Addr = SymAddr;
+      // Local and private nlist entries bound functions for discovery, but
+      // other images cannot bind to them. The export trie may add an alias.
+      Exp.StaticOnly =
+          !Img.IsRelocatable && macho_loader::isStrippedSymbol(NType);
       Img.Exports.push_back(std::move(Exp));
     }
   }

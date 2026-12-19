@@ -90,6 +90,8 @@
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ELF/LinkedGlobalPointer.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
+#include "neverd/loader/ObjC/ObjCCallHints.h"
+#include "neverd/loader/ObjC/ObjCConstantStrings.h"
 #include "neverd/loader/RelocationProvenance.h"
 #include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/loader/SymbolDecoration.h"
@@ -2103,6 +2105,8 @@ std::string HighCWriter::importSlotIdentifier(const HighExpr &E) const {
 std::string HighCWriter::importDataSlotIdentifier(va_t Addr) const {
   if (!Opts.Image)
     return {};
+  if (isImmutableObjCMessageImport(*Opts.Image, Addr))
+    return "objc_msgSend";
   const Import *Imp = Opts.Image->findImportAt(Addr);
   if (!Imp || Imp->IATAddr != Addr)
     return {};
@@ -10741,7 +10745,12 @@ bool isImageDataAt(const BinaryImage &Img, va_t Addr) {
   // A slot or veneer can only name an existing import. On a linked
   // kernel, probing every read-only symbol for an import thunk would scan
   // the entire function table once per symbol in a mixed RX load.
-  return Img.Imports.empty() || !Img.findImportAt(Addr);
+  if (Img.Imports.empty() || !Img.findImportAt(Addr))
+    return true;
+  // The import at the first byte of a Darwin constant string initializes
+  // its isa field. The object itself belongs to this image.
+  return Img.isMachO() && Img.DyldBindSlots.contains(Addr) &&
+         readObjCConstantString(Img, Addr).has_value();
 }
 
 bool HighCWriter::isImageDataAddress(va_t Addr) const {
@@ -10754,6 +10763,7 @@ std::optional<uint64_t> HighCWriter::foldReadonlyScalar(va_t Addr,
                                                         uint16_t Size) const {
   if (!isImageDataAddress(Addr) || !Opts.Image ||
       DataSymbolBindings->count(Addr) ||
+      Opts.Image->ObjCSourceReferences.contains(Addr) ||
       Opts.Image->hasMachOAuthenticatedPointerIn(Addr, Size))
     return std::nullopt;
   const Segment *Seg = Opts.Image->getSegmentFor(Addr);

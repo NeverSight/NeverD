@@ -1323,7 +1323,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
                   sameDeclaredLocal(*Stmt.Val, ValueText, DeclaredType)))
           OS << ValueText;
         else if (PointerFromCallResult &&
-                 ((Printed && typeToC(Printed) == typeToC(DeclaredType)) ||
+                 ((Printed && typeToC(Printed) == typeToC(DeclaredType) &&
+                   !printsAsInteger(*Stmt.Val, ValueText)) ||
                   (Stmt.Val->Kind == ExprKind::Const &&
                    Stmt.Val->ConstVal == 0)))
           OS << ValueText;

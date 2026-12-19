@@ -142,6 +142,10 @@ struct Registry {
     registerFunctions(All, ToHeader, kLinkFunctions, kLinkHeader);
     registerFunctions(All, ToHeader, kNlTypesFunctions, kNlTypesHeader);
     registerFunctions(All, ToHeader, kObjCFunctions, kObjCHeader);
+    // An import veneer must leave libobjc its link name even though no
+    // public header declares these compiler entry points.
+    for (const auto &Prototype : kObjCRuntimePrototypes)
+      All.emplace(Prototype.Name);
     registerFunctions(All, ToHeader, kPollFunctions, kPollHeader);
     registerFunctions(All, ToHeader, kPthreadFunctions, kPthreadHeader);
     registerFunctions(All, ToHeader, kPwdFunctions, kPwdHeader);

@@ -6666,6 +6666,127 @@ TEST(ObjCCallHints, SelectorStubCommandProofDoesNotRequireMethodSignature) {
   }
 }
 
+TEST(ObjCCallHints, WholeUnitKeepsTheVariadicMessageAtItsCaller) {
+  auto Image = selectorStubImage();
+  Image.ObjCMethods.clear();
+  Image.DynInfo.NeededLibs.push_back(
+      "/System/Library/Frameworks/Foundation.framework/Foundation");
+  Image.ObjCSourceReferences.at(0x2100).Name = "stringWithFormat:";
+  const auto Hint = objcSelectorStubDynamicFormatSourceCallHint(Image, 0x1100);
+  ASSERT_TRUE(Hint);
+  auto Arg = [] { return HighExpr::makeConst(0, 8); };
+  auto Call = HighExpr::makeCall("format_stub", 0x1100, {Arg(), Arg(), Arg()});
+  Call->Type = NdType::makeInt(8, false);
+  Call->SourceCallHint = std::make_shared<SourceCallTypeHint>(*Hint);
+  HighStmt Return;
+  Return.Kind = StmtKind::Return;
+  Return.RetVal = Call;
+  HighFunc Caller;
+  Caller.Name = "send_message";
+  Caller.Entry = 0x1200;
+  Caller.ReturnType = Call->Type;
+  Caller.Body = {Return};
+  HighFunc Stub = Caller;
+  Stub.Name = "format_stub";
+  Stub.Entry = 0x1100;
+  Stub.Body.front().RetVal = Arg();
+  Image.Exports.push_back({Stub.Name, 0, Stub.Entry, true});
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  Options.WholeProgram = true;
+  auto Emit = [&](std::vector<HighFunc> Functions) {
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    EXPECT_TRUE(HighCEmitter().emit(Functions, OS, Options));
+    OS.flush();
+    return Source;
+  };
+  const auto Unit = Emit({Caller, Stub});
+  EXPECT_NE(Unit.find("objc_msgSend"), std::string::npos) << Unit;
+  EXPECT_EQ(Unit.find("format_stub("), std::string::npos) << Unit;
+  EXPECT_NE(Emit({Stub}).find("format_stub("), std::string::npos);
+  Image.Exports.front().StaticOnly = false;
+  EXPECT_NE(Emit({Caller, Stub}).find("format_stub("), std::string::npos);
+  Image.Exports.front().StaticOnly = true;
+  HighFunc Raw = Caller;
+  Raw.Entry = 0x1300;
+  Raw.Name = "another_caller";
+  Raw.Body.front().RetVal = HighExpr::makeCall("format_stub", 0x1100, {});
+  Raw.Body.front().RetVal->Type = Call->Type;
+  EXPECT_NE(Emit({Caller, Raw, Stub}).find("format_stub("), std::string::npos);
+}
+
+TEST(ObjCCallHints, AWholeUnitCallsTheLinkedARCEntryPoint) {
+  auto Image = image();
+  Image.Sections.front().Name = "__stubs";
+  Image.Sections.front().Type |= llvm::MachO::S_SYMBOL_STUBS;
+  Image.Imports.push_back(
+      {"/usr/lib/libobjc.A.dylib", "_objc_release", 0, 0x2188});
+  Image.ImportStubIndices[0x1100] = 0;
+  auto Function = [](const char *Name, va_t Entry, va_t Target) {
+    HighFunc Func;
+    Func.Name = Name;
+    Func.Entry = Entry;
+    Func.ReturnType = NdType::makeVoid();
+    HighStmt Stmt;
+    Stmt.Kind = StmtKind::Call;
+    Stmt.CallExpr = HighExpr::makeCall("_objc_release", Target,
+                                       {HighExpr::makeConst(0, 8)});
+    Func.Body = {Stmt};
+    return Func;
+  };
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  Options.WholeProgram = true;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit({Function("release_object", 0x1200, 0x1100),
+                                   Function("_objc_release", 0x1100, 0x2188)},
+                                  OS, Options));
+  OS.flush();
+  EXPECT_NE(Source.find("extern void objc_release(void *);"), std::string::npos)
+      << Source;
+  EXPECT_EQ(Source.find("objc_release_"), std::string::npos) << Source;
+}
+
+TEST(ObjCCallHints, DispatcherAddressRequiresAStrongImmutableImport) {
+  auto Image = image(Arch::X64);
+  Image.Segments.front().Flags = SegmentFlags::Readable;
+  const auto *Lib = "/usr/lib/libobjc.A.dylib";
+  Image.DynInfo.NeededLibs.push_back(Lib);
+  ASSERT_TRUE(Image.recordDyldBindSlot(0x2180, "_objc_msgSend", 0, Lib, false));
+  EXPECT_TRUE(isImmutableObjCMessageImport(Image, 0x2180));
+  HighFunc Read;
+  Read.Name = "read_dispatcher";
+  Read.Entry = 0x1200;
+  Read.ReturnType = NdType::makeInt(8, false);
+  HighStmt Return;
+  Return.Kind = StmtKind::Return;
+  Return.RetVal =
+      HighExpr::makeLoad(HighExpr::makeConst(0x2180, 8), Read.ReturnType);
+  Read.Body = {Return};
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit({Read}, OS, Options));
+  OS.flush();
+  EXPECT_NE(Source.find("#include <objc/message.h>"), std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find(")objc_msgSend;"), std::string::npos) << Source;
+  Image.DyldBindSlots.at(0x2180).WeakImport = true;
+  EXPECT_FALSE(isImmutableObjCMessageImport(Image, 0x2180));
+  Image.DyldBindSlots.at(0x2180).WeakImport = false;
+  Image.ImportPtrSlots.at(0x2180) = "_other";
+  EXPECT_FALSE(isImmutableObjCMessageImport(Image, 0x2180));
+}
+
 TEST(ObjCCallHints, DynamicFormatStubBindsEmptyAndProvenPointerTails) {
   auto Image = selectorStubImage();
   Image.ObjCMethods.clear();

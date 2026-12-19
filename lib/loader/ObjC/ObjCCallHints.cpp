@@ -1027,6 +1027,11 @@ bool objcSelectorStubPreservesNonvolatileRegisters(const BinaryImage &Image,
   return Target && strongObjCMessageImport(Image, Target->ImportSlot);
 }
 
+bool isImmutableObjCMessageImport(const BinaryImage &Image, va_t Slot) {
+  return Image.isMachO() && strongObjCMessageImport(Image, Slot) &&
+         isImmutableImageImportSlot(Image, Slot);
+}
+
 bool objcSelectorStubMatches(const BinaryImage &Image, va_t Address,
                              va_t SelectorReferenceAddress,
                              llvm::StringRef Selector) {

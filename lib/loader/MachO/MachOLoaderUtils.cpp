@@ -460,7 +460,8 @@ void parseExportTrie(const uint8_t *BasePtr, size_t FileSize,
 
   std::set<va_t> ExistingExports;
   for (const auto &E : Img.Exports)
-    ExistingExports.insert(E.Addr);
+    if (!E.StaticOnly)
+      ExistingExports.insert(E.Addr);
 
   struct TrieEntry {
     size_t Offset;

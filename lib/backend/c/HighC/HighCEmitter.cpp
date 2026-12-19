@@ -84,10 +84,14 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/MachO/DarwinRuntimeCalls.h"
+#include "neverd/loader/ObjC/ObjCCallHints.h"
+#include "neverd/loader/ObjC/ObjCConstantStrings.h"
+#include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/loader/RelocationProvenance.h"
 #include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/loader/X86/X64DispatchFrame.h"
+#include "neverd/object/SectionNames.h"
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/APFloat.h"
@@ -3171,6 +3175,11 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     const std::string Symbol = importDataSlotIdentifier(Slot);
     if (Symbol.empty())
       continue;
+    if (Opts.Format == BinaryFormat::MachO && Symbol == "objc_msgSend") {
+      // The header declares the function itself, not a pointer variable.
+      ImportDataSlotNames.emplace(Slot, Symbol);
+      continue;
+    }
     if (ImportSlotIdentifiers.count(Symbol))
       if (const auto Declared = ExternalFunctionIdentifiers.find(Symbol);
           Declared != ExternalFunctionIdentifiers.end()) {
@@ -4335,6 +4344,9 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       if (const auto Slot =
               importDataSlotRead(*E.Operands[0], E.Type ? E.Type->Size : 0)) {
         ImportDataSlotReads.insert(*Slot);
+        if (Opts.Image->isMachO() &&
+            isImmutableObjCMessageImport(*Opts.Image, *Slot))
+          NeedsObjCRuntime = true;
         return;
       }
     if (E.Kind == ExprKind::Load &&
@@ -4693,6 +4705,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       });
     });
   }
+  std::set<va_t> BoundSlots;
   for (const HighExpr *Constant : ImageConstants) {
     const HighExpr &E = *Constant;
     const HighFunc *Exposer = ImageConstantFunctions.lookup(Constant);
@@ -4726,6 +4739,39 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       if (const auto Object = sizedObjectAt(E.ConstVal);
           Object && Object->first != E.ConstVal)
         NoteWhole(E.ConstVal, nullptr, false);
+    // A constant NSString is an object. Its ABI proves both the extent
+    // and the contents pointer even when no symbol or rebase covers it.
+    if (Opts.Image->isMachO() && ValueExpressions.count(&E) &&
+        (E.ConstProvenance == ConstantAddressProvenance::Address ||
+         E.ConstProvenance == ConstantAddressProvenance::DataAddress) &&
+        DataSymbolBindings->contains(E.ConstVal) &&
+        isImageDataAddress(E.ConstVal))
+      if (const auto String = readObjCConstantString(*Opts.Image, E.ConstVal)) {
+        noteImageAddress(E.ConstVal);
+        ImageObject &Object = ImageObjects.at(E.ConstVal);
+        Object.AddressTaken = true;
+        Object.IndexedBytes =
+            std::max(Object.IndexedBytes, ObjCConstantString::kRecordBytes);
+        BoundSlots.insert(E.ConstVal + ObjCConstantString::kContentsOffset);
+
+        // Only a complete ASCII literal can use the ordinary C string pool.
+        // Keep every unit of a length-delimited payload, including interior
+        // zeros and the terminator, in the original target byte order.
+        const va_t Payload = String->ContentsAddress;
+        const uint64_t Bytes =
+            (String->Units.size() + 1) * (String->UTF16 ? 2 : 1);
+        const auto Text = imageCString(Opts.Image, Payload, SharedRelocations);
+        if ((String->UTF16 || !Text || Text->UnitBytes != 1 ||
+             Text->Bytes != Bytes || !stringLiteral(Payload)) &&
+            isImageDataAddress(Payload)) {
+          noteImageAddress(Payload);
+          ImageObject &Data = ImageObjects.at(Payload);
+          Data.IndexedBytes = std::max(Data.IndexedBytes, Bytes);
+          if (String->UTF16)
+            Data.AlignedBytes = std::max<uint16_t>(Data.AlignedBytes, 2);
+        }
+        continue;
+      }
     if (isImageDataAddress(E.ConstVal) && !stringLiteral(E.ConstVal)) {
       bool Named = Opts.userName(E.ConstVal) != nullptr;
       if (!Named && Dbg) {
@@ -4842,7 +4888,6 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   const unsigned PointerBytes = pointerBytes(Opts.TheArch);
   // Those slots and the ones a data symbol binds, in address order.  The
   // image's sets are read where they are: it relocates tens of thousands.
-  std::set<va_t> BoundSlots;
   for (const auto &[Slot, Binding] : *DataSymbolBindings) {
     (void)Binding;
     BoundSlots.insert(Slot);
@@ -4977,8 +5022,28 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       if (!Seg || Seg->isWritable())
         continue;
       if (auto String = imageCString(Opts.Image, Target, SharedRelocations);
-          Declarable(String))
+          Declarable(String)) {
+        if (Opts.Image->isMachO() &&
+            Opts.Image->ObjCSourceReferences.contains(Addr) &&
+            readInitialImageSelectorPointer(*Opts.Image, Addr) == Target) {
+          // The file contains a name pointer. At load time libobjc replaces
+          // it with the registered SEL, which may be a different pointer.
+          const auto &Ref = Opts.Image->ObjCSourceReferences.at(Addr);
+          const auto Bytes =
+              readImmutableImageBytes(*Opts.Image, Target, Ref.Name.size() + 1);
+          if (String->UnitBytes == 1 && String->Bytes == Ref.Name.size() + 1 &&
+              Bytes && !Bytes->back() &&
+              llvm::StringRef(reinterpret_cast<const char *>(Bytes->data()),
+                              Ref.Name.size()) == Ref.Name) {
+            Obj.Selector = true;
+            NeedsObjCRuntime = true;
+            if (Obj.Name.empty())
+              Obj.Name =
+                  GlobalIdentifierAllocator.allocate("sel_" + Ref.Name, "sel");
+          }
+        }
         Obj.PointsTo = std::move(String);
+      }
     }
   }
 
@@ -5311,6 +5376,7 @@ void HighCWriter::writeImageObjects() {
   // A pointer slot that names another object comes after the declarations
   // of everything it can name.
   std::vector<va_t> Deferred;
+  std::vector<const ImageObject *> Selectors;
   const auto CopiedObjects = collectCopiedDataObjects(*Opts.Image);
   for (auto &[Addr, Obj] : ImageObjects) {
     // An object a C library header declares is the header's.
@@ -5373,6 +5439,9 @@ void HighCWriter::writeImageObjects() {
         OS << Obj.ArrayBytes / Obj.String->UnitBytes;
       OS << "] = " << Obj.String->Literal;
       Note = Obj.String->Note;
+    } else if (Obj.Selector) {
+      OS << "SEL " << Obj.Name;
+      Selectors.push_back(&Obj);
     } else if (Obj.PointsTo) {
       OS << "const " << Obj.PointsTo->Element << " *" << Obj.Name << " = "
          << Obj.PointsTo->Literal;
@@ -5392,6 +5461,15 @@ void HighCWriter::writeImageObjects() {
     if (Opts.EmitComments && !Note.empty())
       OS << " /* " << Note << " */";
     OS << "\n";
+  }
+  if (!Selectors.empty()) {
+    const auto Name =
+        GlobalIdentifierAllocator.allocate("neverd_register_selectors");
+    OS << "__attribute__((constructor)) static void " << Name << "(void) {\n";
+    for (const auto *Selector : Selectors)
+      OS << "    " << Selector->Name << " = sel_registerName("
+         << Selector->PointsTo->Literal << ");\n";
+    OS << "}\n";
   }
   writePointerBackings(Deferred);
   OS << "\n";
@@ -5652,8 +5730,13 @@ std::optional<std::string> HighCWriter::relocatedSlotTarget(va_t Slot) const {
                (Entry != Target ? " + 1" : "");
     return std::nullopt;
   }
-  if (!Opts.Image->DataPtrRelocSlots.count(Slot))
-    return std::nullopt;
+  if (!Opts.Image->DataPtrRelocSlots.count(Slot)) {
+    constexpr auto Offset = ObjCConstantString::kContentsOffset;
+    if (!Opts.Image->isMachO() || Slot < Offset ||
+        !DataSymbolBindings->contains(Slot - Offset) ||
+        !readObjCConstantString(*Opts.Image, Slot - Offset))
+      return std::nullopt;
+  }
   if (auto Backed = imageBackingAddress(Target))
     return "(uintptr_t)" + *Backed;
   if (auto Name = imageObjectName(Target)) {
@@ -6346,11 +6429,37 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
       PortableInterface && Funcs.size() == 1 && &Funcs.front() == PortableBody;
   HighExprSet Seen;
   std::optional<AArch64ImmediateHighBases> MemoryBases;
+  // The linker supplies a selector stub. Only a typed message at its
+  // call site knows the variadic arguments the stub forwards.
+  const bool DarwinUnit =
+      Opts.WholeProgram && Funcs.size() > 1 && Opts.Image &&
+      Opts.Image->isMachO() && !Opts.Image->IsRelocatable &&
+      (Opts.TheArch == Arch::AArch64 || Opts.TheArch == Arch::X64) &&
+      (Opts.Image->getSectionByName(section_names::macho::ObjCStubs) ||
+       llvm::any_of(Opts.Image->Imports, [](const Import &I) {
+         return llvm::StringRef(I.Name).starts_with("_objc_");
+       }));
+  std::set<va_t> Dispatched, DirectCalls, Taken;
   const HighStmt *RequirementStatement = nullptr;
   std::function<void(const ExprPtr &)> CheckRequirement;
   CheckRequirement = [&](const ExprPtr &Expr) {
     if (!Expr || !Seen.insert(Expr.get()).second)
       return;
+    if (DarwinUnit) {
+      if (Expr->Kind == ExprKind::Call && Expr->CallAddr) {
+        const auto &Hint = Expr->SourceCallHint;
+        if (Hint && Hint->CallKind == SourceCallTypeHint::Kind::ObjCMessage &&
+            Hint->Format && Hint->TargetAddress == Expr->CallAddr &&
+            objcSelectorStubMatches(*Opts.Image, Expr->CallAddr,
+                                    Hint->SelectorReferenceAddress,
+                                    Hint->Selector))
+          Dispatched.insert(Expr->CallAddr);
+        else
+          DirectCalls.insert(Expr->CallAddr);
+      } else if (Expr->Kind == ExprKind::Const &&
+                 isAddressProvenance(Expr->ConstProvenance))
+        Taken.insert(Expr->ConstVal);
+    }
     if (isAArch64AddressMemoryIntrinsic(Expr->IntrinsicId)) {
       if (Opts.TheArch != Arch::AArch64 ||
           !aarch64AddressMemoryHighShapeIsValid(*Expr))
@@ -6482,6 +6591,38 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
           throw std::invalid_argument("Indirect record or error-register "
                                       "source entries need a projection proof");
       });
+  if (DarwinUnit) {
+    for (const Export &E : Opts.Image->Exports)
+      if (!E.StaticOnly)
+        Taken.insert(E.Addr);
+    for (va_t Slot : Opts.Image->CodePtrRelocSlots)
+      if (const auto *Bytes = Opts.Image->readVA(Slot, sizeof(va_t)))
+        Taken.insert(readPtr(Bytes, true, true));
+    for (size_t I = 0; I < Funcs.size(); ++I) {
+      const HighFunc &F = Funcs[I];
+      if (Taken.count(F.Entry) || Opts.userName(F.Entry))
+        continue;
+      const Section *S = Opts.Image->getSectionFor(F.Entry);
+      if (!S)
+        continue;
+      // A fixed-arity wrapper would discard the variadic arguments. Omit
+      // it only when all its users already dispatch their typed messages.
+      if (S->Name == section_names::macho::ObjCStubs &&
+          Dispatched.count(F.Entry) && !DirectCalls.count(F.Entry))
+        LeftOut[I] = true;
+      // libobjc supplies the routine, including the compiler's ARC entry
+      // points. Defining its linker stub as C would interpose on the API
+      // and introduce a second, nonexistent symbol for its indirect slot.
+      if ((S->Type & llvm::MachO::SECTION_TYPE) !=
+              llvm::MachO::S_SYMBOL_STUBS ||
+          !Opts.Image->ImportStubIndices.contains(F.Entry))
+        continue;
+      const Import *Imp = Opts.Image->findImportStubAt(F.Entry);
+      if (Imp && llvm::StringRef(Imp->Name).starts_with("_objc_") &&
+          (F.Name == Imp->Name || isSynthesizedFuncName(F.Name)))
+        LeftOut[I] = true;
+    }
+  }
   // A PE import library supplies the definition of its named linker veneer.
   // Keep it inspectable on its own. In a whole translation unit it is an
   // external declaration, so linking the original import library supplies
