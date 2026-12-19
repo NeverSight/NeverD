@@ -9822,11 +9822,7 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
           const uint16_t Size = E.Type ? E.Type->Size : 0;
           const uint32_t PointerBytes = Opts.Image->getPointerSize();
           const va_t Reach = PointerBytes ? PointerBytes - 1 : 7;
-          // A loader-installed callback can also start out as a null word
-          // with no relocation. Its backing must keep the live value.
           if (E.MemoryOrdering == NdMemoryOrdering::None &&
-              !overlapsRuntimeCallablePointerSlot(*Opts.Image, *VA, Size,
-                                                  SharedRelocations) &&
               !hasRelocationProvenanceIn(*Opts.Image,
                                          *VA >= Reach ? *VA - Reach : 0,
                                          *VA + Size, SharedRelocations))
@@ -10766,6 +10762,8 @@ std::optional<uint64_t> HighCWriter::foldReadonlyScalar(va_t Addr,
                                                         uint16_t Size) const {
   if (!isImageDataAddress(Addr) || !Opts.Image ||
       DataSymbolBindings->count(Addr) ||
+      overlapsRuntimeCallablePointerSlot(*Opts.Image, Addr, Size,
+                                         SharedRelocations) ||
       Opts.Image->hasMachOAuthenticatedPointerIn(Addr, Size))
     return std::nullopt;
   const Segment *Seg = Opts.Image->getSegmentFor(Addr);

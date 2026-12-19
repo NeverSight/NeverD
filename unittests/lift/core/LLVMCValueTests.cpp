@@ -5955,6 +5955,81 @@ int main(void) {
   compileAndRun(withRuntimeMocks(Source), "-O0");
 }
 
+TEST(LLVMCValues, COFFGuardDispatchTailRequiresTheSameSlotAndLoad) {
+  using namespace neverd;
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+target datalayout = "e-p:64:64-i64:64-n8:16:32:64-S128"
+@__nd_data_2000 = external global i64
+@__nd_data_2008 = external global i64
+declare void @effect()
+define i64 @dispatch_word() !neverd.rewrite.source-identity !0 {
+  %v = load i64, ptr @__nd_data_2000, align 8
+  %p = inttoptr i64 %v to ptr
+  %r = call i64 %p()
+  ret i64 %r
+}
+!0 = !{i32 1, i64 12288}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Segment Data;
+  Data.VA = 0x2000;
+  Data.Flags = SegmentFlags::Readable;
+  Data.Size = Data.FileSz = 16;
+  Data.Data.resize(Data.Size);
+  Image.Segments.push_back(Data);
+  Segment Code;
+  Code.VA = 0x3000;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Code.Data = {0xff, 0x25, 0xfa, 0xef, 0xff, 0xff};
+  Code.Size = Code.FileSz = Code.Data.size();
+  Image.Segments.push_back(Code);
+  ASSERT_TRUE(Image.recordRuntimeCallablePointerSlot(
+      Data.VA, RuntimeCallablePointerSlotKind::GuardCFDispatch));
+  auto &Frame = Image.ExceptionMetadata.Functions.emplace_back();
+  Frame.CodeRange = {0x3000, 0x3006};
+  Frame.Encoding = ExceptionEncoding::X64UnwindV1;
+  Image.ExceptionMetadata.rebuildIndex();
+  CEmitterOptions Options;
+  Options.Format = Image.Format;
+  Options.TheArch = Image.Arch;
+  auto Check = [&](bool Expected) {
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, nullptr, &Image));
+    EXPECT_EQ(llvm::StringRef(Source).contains("jmpq *%c0(%%rip)"), Expected)
+        << Source;
+    if (Expected) {
+      EXPECT_NE(Source.find("extern uint64_t off_2000;"), std::string::npos)
+          << Source;
+      EXPECT_NE(Source.find("uint64_t dispatch_word(void);"), std::string::npos)
+          << Source;
+      EXPECT_NE(Source.find("\"i\"(&off_2000)"), std::string::npos) << Source;
+    }
+  };
+  Check(true);
+  auto &Block = Module->getFunction("dispatch_word")->front();
+  auto &Load = llvm::cast<llvm::LoadInst>(Block.front());
+  Load.setOperand(0, Module->getGlobalVariable("__nd_data_2008"));
+  Check(false);
+  Load.setOperand(0, Module->getGlobalVariable("__nd_data_2000"));
+  Load.setAtomic(llvm::AtomicOrdering::Acquire);
+  Check(false);
+  Load.setAtomic(llvm::AtomicOrdering::NotAtomic);
+  Frame.PrologueSize = 1;
+  Check(false);
+  Frame.PrologueSize = 0;
+  llvm::IRBuilder<> B(Block.getTerminator());
+  B.CreateCall(Module->getFunction("effect"));
+  Check(false);
+}
+
 TEST(LLVMCValues, COFFRegisterThunkRequiresEntrySeedAndNoOtherEffects) {
   using namespace neverd;
   llvm::LLVMContext Context;

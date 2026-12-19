@@ -634,6 +634,54 @@ TEST(CSourcePresentation, RuntimeCallableRangesStayDistinctFromRelocations) {
   }
 }
 
+TEST(CSourcePresentation, LLVMReadsTheRuntimeCallableSlotAfterMapping) {
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Segment Data;
+  Data.VA = 0x2000;
+  Data.Flags = SegmentFlags::Readable;
+  Data.Size = Data.FileSz = 24;
+  Data.Data.resize(Data.Size);
+  Image.Segments.push_back(std::move(Data));
+  ASSERT_TRUE(Image.recordRuntimeCallablePointerSlot(
+      0x2008,
+      RuntimeCallablePointerSlotKind::CastGuardOsDeterminedFailureMode));
+  ASSERT_FALSE(Image.hasRelocationProvenanceAt(0x2008));
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64-i64:64-n8:16:32:64-S128"
+    @__nd_data_2008 = external global i64
+    define i64 @slot_address() {
+      %address = ptrtoint ptr @__nd_data_2008 to i64
+      ret i64 %address
+    }
+    define i64 @read_callback() {
+      %value = load i64, ptr @__nd_data_2008, align 8
+      ret i64 %value
+    }
+  )",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  std::string Text;
+  llvm::raw_string_ostream Out(Text);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image));
+  source_call_execution_test::compileAndRun(Text + R"(
+uint64_t qword_2008;
+int main(void) {
+  if (read_callback() || slot_address() != (uintptr_t)&qword_2008) return 1;
+  uint64_t *slot = (uint64_t *)(uintptr_t)slot_address();
+  *slot = 0x12345678;
+  return read_callback() != *slot;
+}
+)");
+}
+
 TEST(CSourcePresentation, GlobalTypesFollowLoadsFromSharedImageStorage) {
   for (const auto Format :
        {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO})

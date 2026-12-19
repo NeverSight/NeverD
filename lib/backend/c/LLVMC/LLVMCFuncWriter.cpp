@@ -10483,10 +10483,12 @@ dropUnreferencedFallthroughEHLabels(std::string Text,
 } // namespace
 
 // The unoptimized IR has no tail marker. Require the entire def-use chain
-// from an opaque entry seed to an immediately returned indirect call. Only
+// from an opaque entry seed or live slot load to a returned indirect call. Only
 // the original instruction and its unwind extent establish the tail transfer.
-static bool isRegisterTailTransfer(const llvm::Function &Fn,
-                                   Arch Architecture) {
+static bool isRegisterTailTransfer(
+    const llvm::Function &Fn, Arch Architecture,
+    const c_stub::COFFRegisterThunk &Thunk,
+    llvm::function_ref<bool(const llvm::Value *)> BindDispatchSlot) {
   if (Fn.size() != 1 || !Fn.arg_empty() || Fn.isVarArg() ||
       !Fn.getReturnType()->isIntegerTy(64) || Fn.doesNotReturn() ||
       Fn.hasPersonalityFn() || Fn.getCallingConv() != llvm::CallingConv::C)
@@ -10496,13 +10498,25 @@ static bool isRegisterTailTransfer(const llvm::Function &Fn,
   const auto Next = [&]() -> const llvm::Instruction * {
     return I == End ? nullptr : &*I++;
   };
-  const auto *Seed = llvm::dyn_cast_or_null<llvm::CallInst>(Next());
+  const auto *Seed = Next();
+  if (!Seed || Seed->getType() != Fn.getReturnType())
+    return false;
+  if (Thunk.DispatchSlot) {
+    const auto *Load = llvm::dyn_cast<llvm::LoadInst>(Seed);
+    if (!Load || Load->isAtomic() || Load->getPointerAddressSpace() ||
+        !BindDispatchSlot(Load->getPointerOperand()))
+      return false;
+  } else {
+    const auto *Unknown = llvm::dyn_cast<llvm::CallInst>(Seed);
+    if (!Unknown || !llvm_source_unknown::isValue(Unknown) ||
+        !Unknown->arg_empty() ||
+        !Unknown->getCalledFunction()->doesNotAccessMemory())
+      return false;
+  }
   auto *Address = llvm::dyn_cast_or_null<llvm::IntToPtrInst>(Next());
   auto *Call = llvm::dyn_cast_or_null<llvm::CallInst>(Next());
-  if (!Seed || !llvm_source_unknown::isValue(Seed) || !Seed->arg_empty() ||
-      !Seed->getCalledFunction()->doesNotAccessMemory() ||
-      Seed->getType() != Fn.getReturnType() || !Address ||
-      Address->getOperand(0) != Seed || Address->getAddressSpace() || !Call ||
+  if (!Address || Address->getOperand(0) != Seed ||
+      Address->getAddressSpace() || !Call ||
       Call->getCalledOperand() != Address ||
       Call->getFunctionType() != Fn.getFunctionType() ||
       Call->hasOperandBundles() ||
@@ -10810,10 +10824,21 @@ void LLVMCWriter::writeFunction(llvm::Function &Fn) {
         return;
       }
     if (Entry && EmitFunctionWrapper && Opts.Format == BinaryFormat::COFF &&
-        Opts.PrecallMemory == Win64PrecallMemory::None &&
-        isRegisterTailTransfer(Fn, Opts.TheArch))
-      if (auto Thunk = c_stub::coffRegisterThunk(*Img, *Entry, Opts.TheArch);
-          Thunk && !isLocalSourceDefinition(Fn) && !debugFunction(Fn) &&
+        Opts.PrecallMemory == Win64PrecallMemory::None && Fn.size() == 1 &&
+        Fn.arg_empty()) {
+      const auto Thunk = c_stub::coffRegisterThunk(*Img, *Entry, Opts.TheArch);
+      std::string SlotAddress;
+      auto BindSlot = [&](const llvm::Value *Pointer) {
+        if (imageDataVA(Pointer) != Thunk->DispatchSlot)
+          return false;
+        if (auto Backing = imageByteArrayPointer(Pointer, sizeof(uint64_t)))
+          SlotAddress = *Backing;
+        else if (auto Name = imageDataCName(Pointer); !Name.empty())
+          SlotAddress = "&" + Name;
+        return !SlotAddress.empty();
+      };
+      if (Thunk && isRegisterTailTransfer(Fn, Opts.TheArch, *Thunk, BindSlot) &&
+          !isLocalSourceDefinition(Fn) && !debugFunction(Fn) &&
           !getLLVMAArch64ReturnProtection(Fn) &&
           !definitionSourceTypes(Fn).Result.Type &&
           !Fn.hasFnAttribute(llvm_analysis_dispatch::FunctionAttribute) &&
@@ -10826,10 +10851,12 @@ void LLVMCWriter::writeFunction(llvm::Function &Fn) {
             Opts.EmitComments && It != FunctionSymbolNames.end())
           Symbol = symbolComment(It->second, Identifier);
         writeExceptionAnnotation(Fn);
-        DefinitionDeclarations[&Fn] = Thunk->write(
-            OS.stream(), Identifier, typeToCLLVM(Fn.getReturnType()), Symbol);
+        DefinitionDeclarations[&Fn] =
+            Thunk->write(OS.stream(), Identifier,
+                         typeToCLLVM(Fn.getReturnType()), Symbol, SlotAddress);
         return;
       }
+    }
     if (const std::string Import =
             Entry ? c_stub::variadicImportOfStub(*Img, *Entry) : std::string();
         !Import.empty()) {
