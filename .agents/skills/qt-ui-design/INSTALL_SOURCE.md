@@ -212,3 +212,12 @@ The 1.62 review uses isolated NeverD goal runs with the configured Morph
 model and reproducible local fixtures. Compact stop reasons, selectable
 review text and the checks for renumbered evidence are NeverD additions.
 No external code or assets were imported.
+
+The 1.63 review compares [Codex commands](https://learn.chatgpt.com/docs/developer-commands?surface=cli)
+and [Claude Code commands](https://code.claude.com/docs/en/commands) with
+NeverD's existing Markdown view. The tool-mode control uses the user's
+composer reference and NeverD's own capability and approval rules. See
+[Codex permissions](https://learn.chatgpt.com/docs/agent-approvals-security)
+and [Claude Code sandboxing](https://code.claude.com/docs/en/sandboxing)
+for the distinction between a tool policy and process isolation. No external
+code or assets were imported.

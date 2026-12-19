@@ -43,7 +43,8 @@ Dialog {
             : dialog.page === "plugin" ? qsTr("Add process plugin")
             : dialog.page === "probe" ? qsTr("Test connection") + " · " + (dialog.testing.title || "")
             : dialog.page === "history" ? qsTr("Backup history") + " · " + (dialog.historyClient.title || "")
-            : dialog.page === "backups" ? (overview.previewing ? qsTr("Review backup changes") : qsTr("Backup overview"))
+            : dialog.page === "backups" ? (overview.previewing ? qsTr("Review backup changes")
+                : overview.history ? qsTr("Restore history") : qsTr("Backup overview"))
             : dialog.page === "gateway" ? qsTr("Connect external clients")
             : qsTr("Tool Center")
         color: Theme.text
@@ -814,7 +815,7 @@ Dialog {
             }
             GridLayout {
                 id: batchActions
-                visible: dialog.page === "backups" && !overview.previewing
+                visible: dialog.page === "backups" && !overview.previewing && !overview.history
                 Layout.fillWidth: true
                 columns: width >= restorePreview.implicitWidth + cleanup.implicitWidth + columnSpacing ? 2 : 1
                 columnSpacing: Theme.spaceSmall; rowSpacing: Theme.spaceTiny
@@ -833,6 +834,13 @@ Dialog {
                     onClicked: overview.review("clear-old")
                 }
             }
+            ActionButton {
+                objectName: "previewUndo"
+                visible: dialog.page === "backups" && overview.history && !overview.previewing
+                enabled: overview.batch.updated > overview.batch.undone
+                text: qsTr("Preview undo…")
+                onClicked: overview.review("undo")
+            }
             Item { visible: !batchActions.visible; Layout.fillWidth: true }
             ActionButton {
                 objectName: "toolCenterBack"
@@ -841,6 +849,7 @@ Dialog {
                 onClicked: {
                     if (dialog.historyAction) dialog.historyAction = ""
                     else if (dialog.page === "backups" && overview.previewing) overview.cancel()
+                    else if (dialog.page === "backups" && overview.history) overview.showHistory(false)
                     else if (dialog.page === "list") dialog.close()
                     else dialog.changePage(["probe", "history", "backups"].includes(dialog.page) ? "gateway" : "list")
                 }
@@ -850,7 +859,7 @@ Dialog {
                 visible: dialog.page === "backups" && overview.previewing
                 primary: true
                 enabled: !!overview.plan.changes
-                text: overview.restoring ? qsTr("Restore") : qsTr("Apply changes")
+                text: overview.plan.undo ? qsTr("Undo batch") : overview.restoring ? qsTr("Restore") : qsTr("Apply changes")
                 onClicked: overview.apply()
             }
             ActionButton {

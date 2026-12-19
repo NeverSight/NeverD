@@ -270,7 +270,7 @@ Surface {
                             {key: "side", aliases: ["chat"], icon: "comment", label: qsTranslate("Main", "Side chat"),
                              run: () => conversation.panelRequested("chat")},
                             {key: "files", icon: "folder", label: qsTr("Project files"), run: () => conversation.filesRequested()},
-                            composer.exportCommand, composer.compactCommand,
+                            composer.exportCommand, composer.compactCommand, composer.copyCommand,
                             {key: "progress", icon: "graph", label: qsTranslate("Main", "Analysis progress"),
                              run: () => conversation.panelRequested("progress")},
                             {key: "research", aliases: ["log"], icon: "file", label: qsTranslate("Main", "Research log"),
@@ -301,7 +301,7 @@ Surface {
                         background: null
                         onTextChanged: {
                             conversation.backend.setDraft(text)
-                            if (activeFocus && !editingExportPath && !insertingPrompt && text.endsWith("@")) {
+                            if (activeFocus && !editingCommandArgument && !insertingPrompt && text.endsWith("@")) {
                                 text = text.slice(0, -1)
                                 conversation.contextRequested()
                             }
@@ -320,15 +320,18 @@ Surface {
                     id: composerActions
                     objectName: "requestActions"
                     Layout.fillWidth: true
-                    // Keep the send group together when the two groups no longer fit.
-                    columns: inputTools.implicitWidth + columnSpacing + sendTools.implicitWidth <= composerColumn.width ? 2 : 1
+                    // Wrap whole groups, not individual actions. At maximum
+                    // text size even the two left groups may need separate rows.
+                    readonly property real leftWidth: inputTools.implicitWidth + columnSpacing + analysisTools.implicitWidth
+                    columns: leftWidth > composerColumn.width ? 1
+                           : leftWidth + columnSpacing + sendTools.implicitWidth > composerColumn.width ? 2 : 3
                     columnSpacing: 7
                     rowSpacing: Theme.spaceTiny
                     RowLayout {
                         id: inputTools
-                        Layout.fillWidth: true
                         spacing: composerActions.columnSpacing
                         ActionButton { glyph: "plus"; hint: qsTr("Add context… · @"); onClicked: conversation.contextRequested() }
+                        ToolAccessButton { backend: conversation.backend }
                         ActionButton {
                             visible: messageList.count > 2
                             objectName: "browseQuestions"
@@ -337,6 +340,11 @@ Surface {
                             enabled: !messageList.editingId && composer.enabled
                             onClicked: composer.browseQuestions()
                         }
+                    }
+                    RowLayout {
+                        id: analysisTools
+                        Layout.fillWidth: true
+                        spacing: composerActions.columnSpacing
                         ChoiceField {
                             id: scope
                             quiet: true
@@ -380,6 +388,7 @@ Surface {
                     }
                     RowLayout {
                         id: sendTools
+                        Layout.columnSpan: composerActions.columns === 2 ? 2 : 1
                         Layout.alignment: Qt.AlignRight
                         Layout.fillWidth: false
                         Layout.maximumWidth: composerColumn.width

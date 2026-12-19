@@ -1,0 +1,60 @@
+{
+ "a32e8193d5ea985177cd208567bcb3a3a02b8965566e3f300383076d651c52c1": {
+  "kind": "str-debug",
+  "escape_call": 99,
+  "dead_edge": [
+   152,
+   153
+  ],
+  "read": [
+   {
+    "program": "alphaq",
+    "function": 26840,
+    "size": 260,
+    "what": "<str as Debug>::fmt: write_char('\"') at +8; per char: escape_debug_ext(out=fp-16, c, flags 65537) at +99; start=[fp-4] (out+12), end=[fp-3] (out+13); jne ((end-start)&255),1 at +104 enters the escape path only for lengths other than 1; on that path: write_str(prefix) CALLX at +149, then jlt end,129 at +152: taken -> write_str(escape bytes) CALLX at +165, fallthrough -> write_char(char at fp-16) CALLX at +156; no write to fp-16..fp-1 between the call and +152 (only loads and the Formatter's write_str CALLX, which gets no frame pointer)"
+   }
+  ]
+ },
+ "eaf51c168834e1adc3a4214c42db44747260487dd0e1db4548b338dcd5ce8738": {
+  "kind": "escape",
+  "store_block": 288,
+  "read": [
+   {
+    "program": "alphaq",
+    "function": 24478,
+    "size": 291,
+    "what": "char::escape_debug_ext(out=r1, c=r2, flags=r3): every exit goes through +288: stxb [r1+13],r3 (alive.end); stxb [r1+12],r2 (alive.start); exit, with r1 the out pointer (restored from r6 on the Char path). Char variant (printable, not grapheme-extended): stores the char at [r1+0], r3=129, r2=128 (+162..+165); two-byte escapes: r3=2, r2=0; \\u{..}: r3=10, r2 = first used digit index"
+   }
+  ]
+ },
+ "d71599bfac8757cc996c1e40114d752b5a9a7f071bed4f0da3a7ddf1c009a2b4": {
+  "kind": "escape-display",
+  "char_edge": [
+   2,
+   13
+  ],
+  "read": [
+   {
+    "program": "bonkswap",
+    "function": 97513,
+    "size": 20,
+    "what": "<EscapeDebug as Display>::fmt (older std): r4 = struct; ldxb r1,[r4+0]; jeq r1,128 (+2) taken -> +13: Char variant, write_char([r4+4]) CALLX at +18; else write_str(bytes [start..end]) CALLX at +11"
+   }
+  ]
+ },
+ "9b16e0306ab467c240c3291ba19b3fa8361e447d85420eb17b50e169199db052": {
+  "kind": "str-debug-b",
+  "call": 192,
+  "guard_load": 151,
+  "guard": 152,
+  "struct_fp": -24,
+  "read": [
+   {
+    "program": "bonkswap",
+    "function": 98918,
+    "size": 299,
+    "what": "<str as Debug>::fmt (older std, escape_debug_ext inlined): builds the EscapeDebug at fp-24 (Char variant: byte 128 at fp-24 and the char at fp-20; byte forms: escape bytes, start fp-14, end fp-13); ldxb r3,[fp-24] (+151); jeq r3,128 (+152) skips the display for the Char variant; length check; write_str(prefix) CALLX; call <EscapeDebug as Display>(fp-24, f) at +192"
+   }
+  ]
+ }
+}

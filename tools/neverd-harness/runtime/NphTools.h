@@ -23,6 +23,9 @@
 #include <memory>
 
 namespace neverd::harness {
+// Per-run ceiling for agent tools. Full still requires the usual grants.
+enum class ToolAccess { Full, ReadOnly, ChatOnly };
+
 class ToolHub;
 class NphTools final : public QObject {
 public:
@@ -42,6 +45,8 @@ public:
                 const QJsonObject &schema, Handler handler, QString &error,
                 Availability available = {});
   void defer(const QString &name, QStringList aliases);
+  void setAccess(ToolAccess access) { Access = access; }
+  bool chatOnly() const { return Access == ToolAccess::ChatOnly; }
   void setEager(bool value) { Eager = value; }
   bool concurrent(const QString &name) const {
     return Concurrent.contains(name);
@@ -86,6 +91,7 @@ private:
   friend class ToolHub;
   std::unique_ptr<ToolHub> Hub;
   QSet<QString> Concurrent;
+  ToolAccess Access = ToolAccess::Full;
   bool Eager = false;
 
   QJsonObject search(const QString &query);

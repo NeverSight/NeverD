@@ -78,7 +78,8 @@ public:
   bool running() const { return Running; }
   double liveTps() const { return Client.liveTps(); }
   QJsonObject forkContext(const QString &visibleAnswer) const;
-  static QString historicalRequest(const QString &prompt, bool edited = false);
+  static QString historicalRequest(const QString &prompt, bool edited = false,
+                                   bool excerpt = false);
   static QJsonObject publicHistory(const ModelProfile &profile,
                                    const QJsonArray &messages);
   std::optional<QByteArray> streamingChatBase() const;
@@ -218,6 +219,7 @@ private:
   qint64 FullChatInput = 0;
   int TextFollowups = 0;
   qsizetype MatchingLength = 0, RequestedOverlap = 0;
+  QString JoinMarker;
   bool PlainChat = false, PublicReply = false, RecoveringOverflow = false;
   bool TextOnlyTrial = false;
   bool RebuiltThinkingReply = false;

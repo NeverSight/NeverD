@@ -302,6 +302,7 @@ bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
   emit draftChanged();
   emit messagesChanged();
   ResearchRunOptions options;
+  options.Access = Access;
   options.UserPrompt = input->Text;
   options.UseMemory = UseMemory;
   options.GenerateMemory = GenerateMemory;

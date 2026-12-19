@@ -7374,6 +7374,48 @@ private slots:
     usage.reset(request);
     QCOMPARE(usage.uncachedReplay(50), 0);
   }
+  void deepSeekProjectionIsNotBilling() {
+    ModelProfile profile;
+    profile.Protocol = ModelProtocol::ChatCompletions;
+    profile.Model = "deepseek-v4-flash";
+    const QJsonObject request{{"messages", QJsonArray{}}};
+    QJsonObject receipt{{"prompt_tokens", 4200},
+                        {"completion_tokens", 4404},
+                        {"total_tokens", 8604}};
+    auto observe = [&](QJsonValue reasoning, bool eligible = true) {
+      auto data = receipt;
+      data["completion_tokens_details"] =
+          QJsonObject{{"reasoning_tokens", reasoning}};
+      ContextUsage usage;
+      usage.observe(profile.Protocol, data, request, 0, eligible);
+      return usage;
+    };
+    const auto initial = observe(4400);
+    QCOMPARE(initial.Tokens, 4204);
+    QCOMPARE(initial.Output, 4404);
+    QVERIFY(initial.Estimated);
+    ContextUsage resumed;
+    auto saved = initial.toJson(profile);
+    QVERIFY(resumed.restore(saved));
+    resumed.prepare(request);
+    QCOMPARE(resumed.Tokens, 4204);
+    auto tools = request;
+    tools["tools"] = QJsonArray{QJsonObject{}};
+    resumed.prepare(tools);
+    QVERIFY(resumed.Tokens >= 8604);
+    resumed.prepare(request);
+    QCOMPARE(resumed.Tokens, 4204);
+    resumed.reset(request);
+    QVERIFY(!resumed.toJson(profile).contains("omittedReasoning"));
+    saved["omittedReasoning"] = 4405;
+    QVERIFY(!resumed.restore(saved));
+    QCOMPARE(observe(4400, false).Tokens, 8604);
+    for (const QJsonValue &invalid :
+         QJsonArray{QJsonValue{}, "4400", -1, 1.5, 4404, 4405})
+      QCOMPARE(observe(invalid).Tokens, 8604);
+    receipt["total_tokens"] = 4204;
+    QCOMPARE(observe(4400).Tokens, 8604);
+  }
   void checkpointTargetsStateWithoutEchoingPrivateFacts() {
     ModelProfile profile;
     profile.ReasoningEffort = "high";

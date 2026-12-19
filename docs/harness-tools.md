@@ -74,6 +74,10 @@ Select clients or **Select all**. **Set limit…** applies a limit of 1–50, ev
 
 **Restore several clients.** Select clients and choose a version for each (newest by default). **Preview restore…** shows their `neverd` changes together. Clients without backups are omitted. Cancel to revise your choices. **Restore** rechecks each client and skips conflicts, matches and files or backups changed since preview. Other clients can still be restored. Each write saves a **Before restore** version and preserves later changes to other settings. Check the results and restart only the restored clients.
 
+**Undo a batch.** Open **Restore history**, choose a batch by time and client, then choose **Preview undo…**. Review the reverse `neverd` diffs together. **Undo batch** only targets successful changes not already undone. Conflicts, missing backups, later gateway operations and changes since preview are skipped independently. Other servers and later preferences stay intact. After resolving a conflict, preview the same batch again to retry the remaining clients. Restart only the clients changed by the undo.
+
+History lists the last 50 batches that changed a client, newest first. It records outcomes, not configuration contents. Deleting a backup can make an operation impossible to undo. For restores made before history was available, use the individual client’s **Backup history**.
+
 ### Test connection
 
 For a matching registration, click **Test connection**. Harness starts a fresh gateway, performs the MCP handshake and reads `tools/list`. The results show each public name and whether it comes from an MCP server or a process plugin. Only enabled sources with external access participate. No request is sent to a model and no `tools/call` is issued.

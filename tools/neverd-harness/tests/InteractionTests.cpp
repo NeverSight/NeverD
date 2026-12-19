@@ -238,6 +238,14 @@ private slots:
                 .contains("revoked"));
     server.respond(3, ModelProtocol::Responses, "Done");
     QTRY_VERIFY(!workspace.running());
+    QVERIFY(grant("grant", "agent"));
+    QVERIFY(workspace.updateToolAccess("read-only"));
+    workspace.setDraft("Check the tool list again");
+    QVERIFY(workspace.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 5);
+    QVERIFY(!visible(4));
+    server.respond(4, ModelProtocol::Responses, "No external tools");
+    QTRY_VERIFY(!workspace.running());
     QVERIFY(workspace.manageTools({"remove", "docs"})
                 .value("providers")
                 .toList()
@@ -277,6 +285,87 @@ private slots:
     QVERIFY(done[0][2].toString().isEmpty());
     QCOMPARE(workspace.modelSettings(), saved);
     QVERIFY(workspace.prepareClose());
+  }
+
+  void toolAccessAppliesToMainAndSideRequests() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    ModelServer server;
+    QVERIFY(server.Listener.isListening());
+    const auto home = directory.filePath("home");
+    QString error;
+    {
+      WorkspaceClient workspace(home);
+      QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+      QCOMPARE(workspace.toolAccess(), "full");
+      QVERIFY(!workspace.updateToolAccess("anything"));
+      QCOMPARE(workspace.toolAccess(), "full");
+      QVERIFY(workspace.createProject("Notes", directory.filePath("notes")));
+      QVERIFY(workspace.updateModelSettings(
+          server.profile().toJson().toVariantMap(), "", false, ""));
+      QVERIFY(workspace.updateToolAccess("read-only"));
+      QCOMPARE(workspace.toolAccess(), "read-only");
+      workspace.setDraft("Read the project index");
+      QVERIFY(workspace.sendRequest(""));
+      QTRY_COMPARE(server.Requests.size(), 1);
+      const auto tools =
+          QJsonDocument(server.Requests[0]["tools"].toArray()).toJson();
+      QVERIFY(tools.contains("list_objects"));
+      QVERIFY(!tools.contains("write_report"));
+      QVERIFY(!tools.contains("add_analysis_object"));
+      QVERIFY(!tools.contains("run_python"));
+      QVERIFY(!tools.contains("spawn_subagent"));
+      QVERIFY(!workspace.updateToolAccess("full"));
+      QCOMPARE(workspace.toolAccess(), "read-only");
+      // The model can return a name it saw on a previous turn.
+      server.respond(0, ModelProtocol::Responses, {}, {"write_report"});
+      QTRY_COMPARE(server.Requests.size(), 2);
+      QVERIFY(QJsonDocument(server.Requests[1]["input"].toArray())
+                  .toJson()
+                  .contains("tool_absent_from_step"));
+      server.respond(1, ModelProtocol::Responses, "No changes made.");
+      QTRY_VERIFY(!workspace.running());
+
+      QVERIFY(workspace.createSideChat());
+      QVERIFY(workspace.updateToolAccess("chat-only"));
+      QVERIFY(!workspace.startGoal("Review", 0, 3));
+      workspace.sideChat()->setDraft("Summarize this chat");
+      QVERIFY(workspace.sendSideRequest());
+      QTRY_COMPARE(server.Requests.size(), 3);
+      QVERIFY(server.Requests[2]["tools"].toArray().isEmpty());
+      QVERIFY(!workspace.updateToolAccess("full"));
+      server.respond(2, ModelProtocol::Responses, "Summary");
+      QTRY_VERIFY(!workspace.sideChat()->running());
+      QVERIFY(workspace.prepareClose());
+    }
+    WorkspaceClient reopened(home);
+    QVERIFY2(reopened.initialize({}, error), qPrintable(error));
+    QCOMPARE(reopened.toolAccess(), "chat-only");
+    reopened.setDraft("Only use this chat");
+    QVERIFY(reopened.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 4);
+    QVERIFY(server.Requests[3]["tools"].toArray().isEmpty());
+    reopened.setDraft("Waiting");
+    QVERIFY(reopened.submitRequest("", "queue"));
+    reopened.cancelRun();
+    QTRY_VERIFY(!reopened.running());
+    QVERIFY(reopened.queuePaused());
+    QVERIFY(!reopened.updateToolAccess("full"));
+    QCOMPARE(reopened.toolAccess(), "chat-only");
+    const auto queued = reopened.pendingInputs();
+    QCOMPARE(queued.size(), 1);
+    reopened.discardQueuedInput(queued.first().toMap()["id"].toString());
+    reopened.attachSelection("Excerpt", "Context", false);
+    reopened.setDraft("Summarize this excerpt.");
+    QVERIFY(reopened.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 5);
+    QVERIFY(server.Requests[4]["tools"].toArray().isEmpty());
+    server.respond(4, ModelProtocol::Responses, {}, {"write_report"});
+    QTRY_VERIFY(!reopened.running());
+    QCOMPARE(server.Requests.size(), 5);
+    QVERIFY(reopened.updateToolAccess("full"));
+    QVERIFY(!reopened.autoAddAnalysisObjects());
+    QVERIFY(reopened.prepareClose());
   }
 
   void dependencyImportsRespectWorkspaceApprovals() {

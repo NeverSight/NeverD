@@ -109,16 +109,23 @@ qint64 ContextUsage::prepare(const QJsonObject &request,
   if (PrefixInput && local < Baseline)
     PrefixInput = 0;
   if (Measured || PrefixInput) {
-    const auto known = Measured ? Input + Output : PrefixInput;
-    Tokens = std::max<qint64>(respectLocalEstimate ? local : 0,
-                              known + local - Baseline);
+    // A later request may re-enable tools. In that case reasoning is
+    // replayed again and the public-only projection no longer applies.
+    const bool restoreReasoning = OmittedReasoning && request.contains("tools");
+    const auto known =
+        Measured ? Input + Output - (restoreReasoning ? 0 : OmittedReasoning)
+                 : PrefixInput;
+    Tokens =
+        std::max<qint64>(respectLocalEstimate || restoreReasoning ? local : 0,
+                         known + local - Baseline);
   }
-  Estimated = !Measured || local != Baseline;
+  Estimated = !Measured || local != Baseline || OmittedReasoning;
   return local;
 }
 void ContextUsage::observe(ModelProtocol protocol, const QJsonObject &usage,
                            const QJsonObject &continuation,
-                           qint64 estimateInput) {
+                           qint64 estimateInput, bool publicDeepSeekChat) {
+  OmittedReasoning = 0;
   OverlapEnd = 0;
   PrefixInput = 0;
   CacheReported = false;
@@ -169,10 +176,21 @@ void ContextUsage::observe(ModelProtocol protocol, const QJsonObject &usage,
   EstimatedInput = estimateInput;
   if (sample && CacheReported)
     AfterCache = {cached, input - cached};
-  Tokens = input + output;
+  // ProviderCodec omits reasoning_content only on this wire contract.
+  // Never change Input or Output: phases, goals and billing use the receipt.
+  if (publicDeepSeekChat && chat && !continuation.contains("tools")) {
+    const auto details = usage["completion_tokens_details"].toObject();
+    qint64 reasoning = 0, total = 0;
+    // A nonempty public reply must account for at least one visible token.
+    if (count(details, "reasoning_tokens", reasoning) && reasoning < output &&
+        (!usage.contains("total_tokens") ||
+         (count(usage, "total_tokens", total) && total == input + output)))
+      OmittedReasoning = reasoning;
+  }
+  Tokens = input + output - OmittedReasoning;
   Baseline = estimate(continuation);
   Measured = true;
-  Estimated = false;
+  Estimated = OmittedReasoning != 0;
 }
 void ContextUsage::beginCacheComparison() {
   BeforeCache = Measured && CacheReported ? CacheSample{Cached, Input - Cached}
@@ -191,7 +209,7 @@ void ContextUsage::reset(const QJsonObject &request, qint64 prefixInput,
                          qint64 prefixEstimate) {
   Measured = false;
   CacheReported = false;
-  Input = Output = Cached = OverlapEnd = 0;
+  Input = Output = Cached = OverlapEnd = OmittedReasoning = 0;
   PrefixInput = prefixInput;
   Baseline = prefixEstimate;
   EstimatedInput = 0;
@@ -219,6 +237,8 @@ QJsonObject ContextUsage::toJson(const ModelProfile &profile) const {
       {"trigger", profile.compactionThreshold()},
       {"remainingToCompaction",
        std::max<qint64>(0, profile.compactionThreshold() - Tokens)}};
+  if (Measured && OmittedReasoning)
+    result["omittedReasoning"] = OmittedReasoning;
   if (PrefixInput)
     result["prefixInput"] = PrefixInput;
   if (TextOnlyHistory)
@@ -260,6 +280,11 @@ bool ContextUsage::restore(const QJsonObject &value) {
     return false;
   candidate.Measured = value["measured"].toBool();
   candidate.Estimated = value["estimated"].toBool();
+  if (candidate.Measured &&
+      (!count(value, "omittedReasoning", candidate.OmittedReasoning, false) ||
+       (candidate.OmittedReasoning &&
+        candidate.OmittedReasoning >= candidate.Output)))
+    return false;
   candidate.TextOnlyHistory = value["textOnlyHistory"].toBool();
   candidate.BeforeTurnId = value["beforeTurnId"].toString();
   candidate.SummaryThroughId = value["summaryThroughId"].toString();

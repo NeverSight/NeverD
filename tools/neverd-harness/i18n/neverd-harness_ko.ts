@@ -80,6 +80,25 @@
     </message>
 </context>
 <context>
+    <name>ReplyPicker</name>
+    <message>
+        <source>Copy reply · %1 back</source>
+        <translation>최근 %1번째 답변 복사</translation>
+    </message>
+    <message>
+        <source>Full reply</source>
+        <translation>답변 전체</translation>
+    </message>
+    <message>
+        <source>Quote</source>
+        <translation>인용</translation>
+    </message>
+    <message>
+        <source>Code</source>
+        <translation>코드</translation>
+    </message>
+</context>
+<context>
     <name>PromptHistory</name>
     <message>
         <source>Jump to question</source>
@@ -155,6 +174,18 @@
 </context>
 <context>
     <name>ChatComposer</name>
+    <message>
+        <source>Copy reply or block · [N]</source>
+        <translation>답변 또는 블록 복사 · [N]</translation>
+    </message>
+    <message>
+        <source>No matching completed reply in this chat.</source>
+        <translation>이 대화에 해당하는 완료된 답변이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Copy latest reply</source>
+        <translation>최근 답변 복사</translation>
+    </message>
     <message>
         <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
         <translation>답변이 끝난 후 확인합니다. /compact 를 다시 입력하면 취소할 수 있습니다. 채팅을 바꾸거나 앱을 닫으면 요청이 취소됩니다.</translation>
@@ -2280,6 +2311,14 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Finish active requests and clear queued messages before changing tool access.</source>
+        <translation>실행 중인 요청을 종료하고 메시지 대기열을 비운 후 도구 권한을 변경하세요.</translation>
+    </message>
+    <message>
+        <source>Goals require tools. Choose Read only or Full access first.</source>
+        <translation>목표에는 도구가 필요합니다. 읽기 전용 또는 전체 권한을 선택하세요.</translation>
+    </message>
+    <message>
         <source>Unable to start a goal round. Check the model settings.</source>
         <translation>목표 라운드를 시작할 수 없습니다. 모델 설정을 확인하세요.</translation>
     </message>
@@ -3299,6 +3338,38 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Gateway added</source>
+        <translation>게이트웨이 추가됨</translation>
+    </message>
+    <message>
+        <source>Gateway removed</source>
+        <translation>게이트웨이 삭제됨</translation>
+    </message>
+    <message>
+        <source>Restore history is unavailable. Check the history file.</source>
+        <translation>복원 기록을 사용할 수 없습니다. 기록 파일을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Could not save restore history. Check individual backups.</source>
+        <translation>복원 기록을 저장할 수 없습니다. 각 클라이언트의 백업을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Undone: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>실행 취소: %1 · 변경 불필요: %2 · 건너뜀: %3 · 실패: %4</translation>
+    </message>
+    <message>
+        <source>Restart the affected clients.</source>
+        <translation>변경된 클라이언트를 다시 시작하세요.</translation>
+    </message>
+    <message>
+        <source>Undone</source>
+        <translation>실행 취소됨</translation>
+    </message>
+    <message>
+        <source>Skipped: backup missing or superseded.</source>
+        <translation>백업이 없거나 이후 작업이 있어 건너뛰었습니다.</translation>
+    </message>
+    <message>
         <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
         <translation>복원 완료: %1 · 변경 불필요: %2 · 건너뜀: %3 · 실패: %4</translation>
     </message>
@@ -3372,7 +3443,50 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>ToolAccessButton</name>
+    <message>
+        <source>Full access</source>
+        <translation>전체 권한</translation>
+    </message>
+    <message>
+        <source>Use granted tools. Existing approvals still apply.</source>
+        <translation>허용된 도구를 사용합니다. 기존 승인 절차는 유지됩니다.</translation>
+    </message>
+    <message>
+        <source>Read only</source>
+        <translation>읽기 전용</translation>
+    </message>
+    <message>
+        <source>Use built-in project reads only. No edits or external tools.</source>
+        <translation>내장 도구로 프로젝트를 읽기만 합니다. 변경 또는 외부 도구 사용은 금지됩니다.</translation>
+    </message>
+    <message>
+        <source>Chat only</source>
+        <translation>대화만</translation>
+    </message>
+    <message>
+        <source>Use the conversation and attached context without tools.</source>
+        <translation>도구 없이 대화 기록과 첨부된 컨텍스트를 사용합니다.</translation>
+    </message>
+    <message>
+        <source>Tool access · All chats</source>
+        <translation>도구 권한 · 모든 대화</translation>
+    </message>
+</context>
+<context>
     <name>ToolCenter</name>
+    <message>
+        <source>Restore history</source>
+        <translation>복원 기록</translation>
+    </message>
+    <message>
+        <source>Preview undo…</source>
+        <translation>실행 취소 미리 보기…</translation>
+    </message>
+    <message>
+        <source>Undo batch</source>
+        <translation>일괄 복원 취소</translation>
+    </message>
     <message>
         <source>Preview restore…</source>
         <translation>복원 미리 보기…</translation>

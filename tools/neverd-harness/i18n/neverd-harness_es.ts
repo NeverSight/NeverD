@@ -80,6 +80,25 @@
     </message>
 </context>
 <context>
+    <name>ReplyPicker</name>
+    <message>
+        <source>Copy reply · %1 back</source>
+        <translation>Copiar respuesta · %1 desde el final</translation>
+    </message>
+    <message>
+        <source>Full reply</source>
+        <translation>Respuesta completa</translation>
+    </message>
+    <message>
+        <source>Quote</source>
+        <translation>Cita</translation>
+    </message>
+    <message>
+        <source>Code</source>
+        <translation>Código</translation>
+    </message>
+</context>
+<context>
     <name>PromptHistory</name>
     <message>
         <source>Jump to question</source>
@@ -155,6 +174,18 @@
 </context>
 <context>
     <name>ChatComposer</name>
+    <message>
+        <source>Copy reply or block · [N]</source>
+        <translation>Copiar respuesta o bloque · [N]</translation>
+    </message>
+    <message>
+        <source>No matching completed reply in this chat.</source>
+        <translation>No hay una respuesta finalizada que coincida en este chat.</translation>
+    </message>
+    <message>
+        <source>Copy latest reply</source>
+        <translation>Copiar la última respuesta</translation>
+    </message>
     <message>
         <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
         <translation>Se pedirá confirmación tras esta respuesta. Usa /compact otra vez para cancelar. Cambiar de chat o cerrar la aplicación cancela la solicitud.</translation>
@@ -2280,6 +2311,14 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Finish active requests and clear queued messages before changing tool access.</source>
+        <translation>Finaliza las solicitudes activas y vacía la cola antes de cambiar el acceso.</translation>
+    </message>
+    <message>
+        <source>Goals require tools. Choose Read only or Full access first.</source>
+        <translation>Los objetivos requieren herramientas. Elige Solo lectura o Acceso total.</translation>
+    </message>
+    <message>
         <source>Unable to start a goal round. Check the model settings.</source>
         <translation>No se puede iniciar la ronda. Revisa la configuración del modelo.</translation>
     </message>
@@ -3299,6 +3338,38 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Gateway added</source>
+        <translation>Puerta de enlace añadida</translation>
+    </message>
+    <message>
+        <source>Gateway removed</source>
+        <translation>Puerta de enlace eliminada</translation>
+    </message>
+    <message>
+        <source>Restore history is unavailable. Check the history file.</source>
+        <translation>El historial de restauraciones no está disponible. Comprueba el archivo de historial.</translation>
+    </message>
+    <message>
+        <source>Could not save restore history. Check individual backups.</source>
+        <translation>No se pudo guardar el historial de restauraciones. Revisa las copias de cada cliente.</translation>
+    </message>
+    <message>
+        <source>Undone: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>Deshechos: %1 · Sin cambios: %2 · Omitidos: %3 · Fallidos: %4</translation>
+    </message>
+    <message>
+        <source>Restart the affected clients.</source>
+        <translation>Reinicia los clientes afectados.</translation>
+    </message>
+    <message>
+        <source>Undone</source>
+        <translation>Deshecho</translation>
+    </message>
+    <message>
+        <source>Skipped: backup missing or superseded.</source>
+        <translation>Omitido: falta la copia o hay una operación posterior.</translation>
+    </message>
+    <message>
         <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
         <translation>Restaurados: %1 · Sin cambios: %2 · Omitidos: %3 · Fallidos: %4</translation>
     </message>
@@ -3372,7 +3443,50 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     </message>
 </context>
 <context>
+    <name>ToolAccessButton</name>
+    <message>
+        <source>Full access</source>
+        <translation>Acceso total</translation>
+    </message>
+    <message>
+        <source>Use granted tools. Existing approvals still apply.</source>
+        <translation>Usar las herramientas autorizadas. Se mantienen las aprobaciones.</translation>
+    </message>
+    <message>
+        <source>Read only</source>
+        <translation>Solo lectura</translation>
+    </message>
+    <message>
+        <source>Use built-in project reads only. No edits or external tools.</source>
+        <translation>Solo lectura del proyecto con herramientas integradas. Sin cambios ni herramientas externas.</translation>
+    </message>
+    <message>
+        <source>Chat only</source>
+        <translation>Solo chat</translation>
+    </message>
+    <message>
+        <source>Use the conversation and attached context without tools.</source>
+        <translation>Usar la conversación y el contexto adjunto sin herramientas.</translation>
+    </message>
+    <message>
+        <source>Tool access · All chats</source>
+        <translation>Herramientas · Todos los chats</translation>
+    </message>
+</context>
+<context>
     <name>ToolCenter</name>
+    <message>
+        <source>Restore history</source>
+        <translation>Historial de restauraciones</translation>
+    </message>
+    <message>
+        <source>Preview undo…</source>
+        <translation>Vista previa al deshacer…</translation>
+    </message>
+    <message>
+        <source>Undo batch</source>
+        <translation>Deshacer lote</translation>
+    </message>
     <message>
         <source>Preview restore…</source>
         <translation>Vista previa de restauración…</translation>

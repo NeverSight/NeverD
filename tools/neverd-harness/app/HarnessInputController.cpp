@@ -89,9 +89,10 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
         user ? reply["text"].toString() : change["text"].toString();
     group["prompt"] = prompt;
     group["runId"] = run;
-    if (requestOnly)
+    if (requestOnly) {
       group["edited"] = true;
-    else
+      group.remove("excerpt");
+    } else
       group["answer"] = answer;
     // The old tool calls and provider reasoning belong to the original
     // exchange. Replay only the edited, public pair, as on a model switch.
@@ -116,6 +117,7 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
       auto usage = context["usage"].toObject();
       usage["measured"] = false;
       usage["estimated"] = true;
+      usage.remove("omittedReasoning");
       usage.remove("prefixInput");
       usage.remove("prefixDigest");
       usage.remove("checkpointBackoff");

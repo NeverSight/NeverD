@@ -76,6 +76,10 @@ Elige clientes o **Seleccionar todo**. **Fijar límite…** permite elegir de 1 
 
 **Restaurar varios clientes.** Selecciona los clientes y elige una versión para cada uno (por defecto, la más reciente). **Vista previa de restauración…** reúne los cambios de `neverd`. Se excluyen los clientes sin copias. Pulsa **Cancelar** para ajustar la selección. **Restaurar** vuelve a comprobar cada cliente y omite los conflictos, las coincidencias y los archivos o copias modificados desde la vista previa, sin detener a los demás. Antes de cada escritura se guarda una versión **Antes de restaurar**. Se conservan los cambios posteriores en otros ajustes. Revisa el resultado y reinicia solo los clientes restaurados.
 
+**Deshacer un lote.** Abre **Historial de restauraciones**, elige un lote por fecha y cliente y pulsa **Vista previa al deshacer…**. Revisa juntos los cambios inversos de `neverd`. **Deshacer lote** solo afecta a las restauraciones correctas que aún no se han deshecho. Si hay conflictos, faltan copias, hubo operaciones posteriores en la puerta de enlace o cambió el archivo desde la vista previa, se omite ese cliente. Se conservan los demás servidores y los ajustes posteriores. Tras resolver un conflicto, vuelve a previsualizar el lote para reintentar los pendientes. Reinicia solo los clientes modificados.
+
+El historial conserva los últimos 50 lotes con cambios, del más reciente al más antiguo. Guarda resultados, no el contenido de la configuración. Eliminar copias puede impedir deshacer una operación. Para restauraciones anteriores a este registro usa el **Historial de copias** de cada cliente.
+
 ### Probar conexión
 
 Pulsa **Probar conexión** en la fila que coincide con la pasarela. Harness inicia una nueva pasarela, completa el intercambio inicial de MCP y lee `tools/list`. Se muestran los nombres públicos y su origen (servidor MCP o complemento de proceso). Solo se inician fuentes activas con acceso externo. No se envían instrucciones al modelo ni `tools/call`.

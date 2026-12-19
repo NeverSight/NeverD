@@ -2035,8 +2035,26 @@ the workbench.
   interface font. Search must stay on the conversation side of the grip.
   Keep the rate, context meter and send controls together. If the input tools
   and send group no longer fit side by side, move the whole send group to
-  the next line, not just its last button. Check both composers and keep
-  their text and keyboard actions available.
+  the next line, not just its last button. If that still overflows, wrap
+  the scope and model together below Add, permissions and history. Test
+  an 800 × 560 window, a wide sidebar and 28 px type. Check both composers
+  and keep their text and keyboard actions available.
+- Put the **effective** agent tool mode next to Add context in both
+  composers. Use a short text action, not a warning badge. Reserve a muted
+  warning ink for Full access; in high contrast use normal text. Label the
+  menu's scope, explain each choice and mark the saved mode with a check,
+  independent of hover and the current keyboard row. Keep the project/object
+  selector separate. Do not show a new permission until the workspace
+  accepts it. Test a failed save, a running side chat and a paused queue.
+  A restricted UI must have a matching tool policy, including discovery,
+  dispatch and startup of external providers. Do not call this OS isolation.
+- For local reply copying, number completed replies backwards in the focused
+  conversation. Never copy a partial stream, an inherited message or the
+  draft by accident. Freeze picker choices while it is open and dismiss on
+  chat changes. Use the Markdown renderer's blocks, preserving original
+  text and indentation; only shorten the displayed preview. Check plain
+  copy, the quick-copy chord, invalid ordinals and offscreen code/quotes
+  without changing the clipboard outside the isolated test platform.
 - In model settings, put the API protocol beside the URL when there is
   room. Keep the context and per-response fields aligned and labelled.
   Selecting or typing a known ID must fill **both** from the CLI's table,

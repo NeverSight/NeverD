@@ -27,6 +27,8 @@ inline constexpr qint64 kMaxClientBackupBytes = 2 * kMaxStateBytes;
 // entire client file, so bound disk usage per registration.
 inline constexpr int kDefaultClientBackupVersions = 10;
 inline constexpr int kMaxClientBackupVersions = 50;
+// Metadata only. Removing an operation never removes a client snapshot.
+inline constexpr int kMaxClientRestoreBatches = 50;
 // A session is still materialized for editing and export. Bound the total
 // independently of the size of each atomic state file.
 inline constexpr qint64 kMaxTranscriptBytes = 128 * 1024 * 1024;

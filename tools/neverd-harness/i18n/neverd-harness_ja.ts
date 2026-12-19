@@ -80,6 +80,25 @@
     </message>
 </context>
 <context>
+    <name>ReplyPicker</name>
+    <message>
+        <source>Copy reply · %1 back</source>
+        <translation>新しい順に %1 件目の返信をコピー</translation>
+    </message>
+    <message>
+        <source>Full reply</source>
+        <translation>返信全体</translation>
+    </message>
+    <message>
+        <source>Quote</source>
+        <translation>引用</translation>
+    </message>
+    <message>
+        <source>Code</source>
+        <translation>コード</translation>
+    </message>
+</context>
+<context>
     <name>PromptHistory</name>
     <message>
         <source>Jump to question</source>
@@ -155,6 +174,18 @@
 </context>
 <context>
     <name>ChatComposer</name>
+    <message>
+        <source>Copy reply or block · [N]</source>
+        <translation>返信またはブロックをコピー · [N]</translation>
+    </message>
+    <message>
+        <source>No matching completed reply in this chat.</source>
+        <translation>この会話に該当する完了済みの返信はありません。</translation>
+    </message>
+    <message>
+        <source>Copy latest reply</source>
+        <translation>最新の返信をコピー</translation>
+    </message>
     <message>
         <source>We’ll ask after this reply. Use /compact again to cancel. Switching chats or closing the app clears the request.</source>
         <translation>この返信の後に確認します。/compact を再度入力すると予約を取り消せます。チャットを切り替えるかアプリを閉じると予約が解除されます。</translation>
@@ -2280,6 +2311,14 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessController</name>
     <message>
+        <source>Finish active requests and clear queued messages before changing tool access.</source>
+        <translation>実行中のリクエストを終了し、キューを空にしてからツール権限を変更してください。</translation>
+    </message>
+    <message>
+        <source>Goals require tools. Choose Read only or Full access first.</source>
+        <translation>目標の実行にはツールが必要です。「読み取り専用」か「フルアクセス」を選択してください。</translation>
+    </message>
+    <message>
         <source>Unable to start a goal round. Check the model settings.</source>
         <translation>ラウンドを開始できません。モデル設定を確認してください。</translation>
     </message>
@@ -3299,6 +3338,38 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Gateway added</source>
+        <translation>ゲートウェイを追加</translation>
+    </message>
+    <message>
+        <source>Gateway removed</source>
+        <translation>ゲートウェイを削除</translation>
+    </message>
+    <message>
+        <source>Restore history is unavailable. Check the history file.</source>
+        <translation>復元履歴を利用できません。履歴ファイルを確認してください。</translation>
+    </message>
+    <message>
+        <source>Could not save restore history. Check individual backups.</source>
+        <translation>復元履歴を保存できませんでした。各クライアントのバックアップを確認してください。</translation>
+    </message>
+    <message>
+        <source>Undone: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
+        <translation>取り消し済み: %1 · 変更不要: %2 · スキップ: %3 · 失敗: %4</translation>
+    </message>
+    <message>
+        <source>Restart the affected clients.</source>
+        <translation>変更されたクライアントを再起動してください。</translation>
+    </message>
+    <message>
+        <source>Undone</source>
+        <translation>取り消し済み</translation>
+    </message>
+    <message>
+        <source>Skipped: backup missing or superseded.</source>
+        <translation>バックアップがないか、後続の操作があるためスキップしました。</translation>
+    </message>
+    <message>
         <source>Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4</source>
         <translation>復元済み: %1 · 変更不要: %2 · スキップ: %3 · 失敗: %4</translation>
     </message>
@@ -3372,7 +3443,50 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>ToolAccessButton</name>
+    <message>
+        <source>Full access</source>
+        <translation>フルアクセス</translation>
+    </message>
+    <message>
+        <source>Use granted tools. Existing approvals still apply.</source>
+        <translation>許可済みのツールを使用します。承認設定は変わりません。</translation>
+    </message>
+    <message>
+        <source>Read only</source>
+        <translation>読み取り専用</translation>
+    </message>
+    <message>
+        <source>Use built-in project reads only. No edits or external tools.</source>
+        <translation>内蔵ツールでプロジェクトを読み取ります。変更や外部ツールの使用はできません。</translation>
+    </message>
+    <message>
+        <source>Chat only</source>
+        <translation>会話のみ</translation>
+    </message>
+    <message>
+        <source>Use the conversation and attached context without tools.</source>
+        <translation>会話履歴と添付した情報を使い、ツールは呼び出しません。</translation>
+    </message>
+    <message>
+        <source>Tool access · All chats</source>
+        <translation>ツール権限 · すべての会話</translation>
+    </message>
+</context>
+<context>
     <name>ToolCenter</name>
+    <message>
+        <source>Restore history</source>
+        <translation>復元履歴</translation>
+    </message>
+    <message>
+        <source>Preview undo…</source>
+        <translation>取り消しをプレビュー…</translation>
+    </message>
+    <message>
+        <source>Undo batch</source>
+        <translation>一括復元を取り消す</translation>
+    </message>
     <message>
         <source>Preview restore…</source>
         <translation>復元をプレビュー…</translation>

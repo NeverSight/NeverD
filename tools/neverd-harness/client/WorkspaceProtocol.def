@@ -27,6 +27,7 @@ HARNESS_PROPERTY(QString, memoryStatus, memoryChanged)
 HARNESS_PROPERTY(bool, memoryWorking, memoryChanged)
 HARNESS_PROPERTY(QVariantList, projectMemory, objectChanged)
 HARNESS_PROPERTY(bool, lightTheme, settingsChanged)
+HARNESS_PROPERTY(QString, toolAccess, settingsChanged)
 HARNESS_PROPERTY(bool, autoAddAnalysisObjects, settingsChanged)
 HARNESS_PROPERTY(QVariantList, analysisObjectApprovals,
                  analysisObjectApprovalsChanged)
@@ -131,6 +132,7 @@ HARNESS_ACTION(void, showProjectFolder, (), ())
 HARNESS_ACTION(bool, updateSettings,
                (bool sharing, bool lightTheme, const QString &guiPath),
                (sharing, lightTheme, guiPath))
+HARNESS_ACTION(bool, updateToolAccess, (const QString &mode), (mode))
 HARNESS_ACTION(bool, updateWorkspaceSettings,
                (bool sharing, bool lightTheme, const QString &guiPath,
                 bool autoAddObjects),

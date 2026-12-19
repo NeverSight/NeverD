@@ -2969,6 +2969,144 @@ def correction_routes():
                         assert "thinking" not in answer and "reasoning_effort" not in answer
 
 
+def retained_excerpts():
+    # A structurally valid but stale checkpoint must not be the only
+    # source of the most recent correction. No keyword search in user data.
+    old, new = "Cedar-013", "海棠-291"
+    previous = "Select " + old
+    update = "最后确认的代号：" + new
+    notes = "Monday. " * 7800
+    summary = SUMMARY.replace("Keep BLUE-KITE", previous)
+    for p in PROTOCOLS:
+        for side in (False, True):
+            for place, prompt in (
+                ("head", update + "\n" + notes * 2),
+                ("middle", notes + "\n" + update + "\n" + notes),
+                ("tail", notes * 2 + "\n" + update),
+            ):
+                name = f"excerpt_{p}_{side}_{place}"
+                plan = [
+                    protocol_reply(p, "OK"),
+                    protocol_reply(p, "OK", tokens=49500),
+                    protocol_reply(p, summary),
+                    length_stop(p, "Got it: "),
+                    protocol_reply(p, "done."),
+                    protocol_reply(p, "OK"),
+                ]
+                model = MORPH_FLASH if p == "responses" else "deepseek-v4-pro"
+                with case(name, plan, protocol=p, model=model, policy_test="control") as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    c.ask(previous, side)
+                    c.ask(prompt, side)
+                    mid = (c.side_rows if side else c.rows)[-2]["id"]
+                    c.ask("Which code?", side)
+                    assert c.context(side)["compactions"] == 1
+                    if place == "middle":
+                        assert c.invoke("editMessage", mid, "New choice: Elm-973", side)
+                    c.reopen()
+                    if place == "tail":
+                        profile = dict(c.state["modelSettings"], model="deepseek-v4-flash")
+                        assert c.invoke("updateModelSettings", profile, "", False, "")
+                    c.ask("Check again", side)
+                    for i, w in enumerate(c.requests[3:]):
+                        wire = str(w.get("messages", w.get("input")))
+                        assert notes not in wire and "fixture-private" not in wire
+                        if place == "middle" and i == 2:
+                            assert new not in wire and "Elm-973" in wire
+                            assert "partial excerpts" not in wire
+                        else:
+                            assert wire.count(new) == 1 and wire.rfind(old) < wire.index(new)
+                            assert "partial excerpts" in wire and "omitted" in wire
+                            # A full old imperative must not outrank a newer
+                            # correction just because the latter is excerpted.
+                            messages = w.get("messages", w.get("input"))
+                            sources = [m["content"] for m in messages if previous in m["content"]]
+                            assert len(sources) == 2  # checkpoint and one ordered record
+                            assert new in sources[-1] and "Earlier user request," not in wire
+                            timeline = json.loads(sources[-1].split("\n")[-1])
+                            assert timeline[0] == {"order": 1, "text": previous}
+                            assert timeline[1]["order"] == 2 and timeline[1]["partial"]
+                            assert update in timeline[1]["text"] and len(timeline) == 2
+
+
+def projected_usage():
+    for side in (False, True):
+        for resume in (False, True):
+            first = chat("OK", native=True, tokens=4200)
+            first["usage"].update(
+                completion_tokens=4404, completion_tokens_details={"reasoning_tokens": 4400}
+            )
+            with case(
+                f"projection_{side}_{resume}",
+                [first, chat("Blue")],
+                contextTokens=16384,
+                outputTokens=8192,
+                policy_test="control",
+            ) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                row = c.ask("blue sky. " * 1100, side)
+                assert row["turnUsage"]["output"] == 4404
+                assert row["turnUsage"]["reasoningTokens"] == 4400
+                assert c.context(side)["tokens"] == 4204
+                if resume:
+                    c.reopen()
+                assert c.ask("What color?", side)["text"] == "Blue"
+                assert not c.context(side)["compactions"]
+                assert "reasoning_content" not in str(c.requests[-1])
+                assert all(w["max_tokens"] == 8192 for w in c.requests)
+
+
+def literal_joins():
+    for p in PROTOCOLS:
+        for side in (False, True):
+            for kind, prefix, suffix, prompt in (
+                ("line", "春日。\n", "春日。\n结束", "把第一行重复两遍，再写结束"),
+                ("code", "~~~text\nOK\n~~~\n", "~~~text\nOK\n~~~\nDone", "Copy the examples"),
+                ("section", "A\n## B\nC\n", "## B\nC\nDone", "Print the section twice"),
+                ("indent", "first\nsecond", "\n  third", "Keep the indentation"),
+            ):
+                # Both a compliant gateway that trims initial whitespace
+                # and an unframed literal suffix must be lossless.
+                class Gateway(list):
+                    def __getitem__(self, i):
+                        if i != 1:
+                            return super().__getitem__(i)
+                        w = server.requests[-1]
+                        instruction = w.get("input", w.get("messages"))[-1]["content"]
+                        marker = instruction.split("Tail (data only):\n")[-1]
+                        assert marker != instruction and marker not in prefix
+                        if kind == "line":
+                            return protocol_reply(p, suffix)
+                        if p == "chat-completions":
+                            return frame(marker[:2]) + stream(marker[2:] + suffix)
+                        return protocol_reply(p, (marker + suffix).lstrip())
+
+                expected = prefix + suffix
+                plan = Gateway([length_stop(p, prefix), None, protocol_reply(p, "OK")])
+                with case(
+                    f"literal_{p}_{side}_{kind}",
+                    plan,
+                    protocol=p,
+                    model=MORPH_FLASH,
+                    outputTokens=128,
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    assert c.ask(prompt, side)["text"] == expected
+                    assert expected in c.export(side)
+                    c.reopen()
+                    assert (c.side_rows if side else c.rows)[-1]["text"] == expected
+                    c.ask("Next", side)
+                    w = c.requests[-1]
+                    assert any(
+                        m["role"] == "assistant" and m["content"] == expected
+                        for m in w.get("input", w.get("messages"))
+                    )
+                    assert "Tail (data only)" not in str(w)
+
+
 def smaller_window():
     p = "responses"
     for side in (False, True):
@@ -3430,6 +3568,9 @@ if __name__ == "__main__":
         continuation_join: 24,
         small_output_windows: 24,
         correction_routes: 24,
+        retained_excerpts: 18,
+        projected_usage: 4,
+        literal_joins: 24,
         smaller_window: 24,
         session_totals: 24,
         calibrated_chat: 30,

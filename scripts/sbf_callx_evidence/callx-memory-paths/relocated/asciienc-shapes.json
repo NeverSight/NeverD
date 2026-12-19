@@ -1,0 +1,118 @@
+{
+ "638de382e3d7e58671058de72ab9bc872252d031ec98516ec4b6633b1eb70525": {
+  "alpha_word": 0,
+  "enc_off": 0,
+  "err_edge": [
+   166,
+   167
+  ],
+  "read": [
+   {
+    "program": "cropper",
+    "function": 103930,
+    "size": 231,
+    "what": "bs58 into_string (older bs58, Alphabet {encode@0}): out String created empty; resize to 56 zero bytes; base-58 digit loops write [0, index); leading-zero loop writes 0s at [index..]; alphabet loop overwrites every byte of [0, index) with encode[d] after d <= 57 check (else panic); reverse within [0, index); from_utf8(buf, index) at +164; Err branch: jeq tag,0 fallthrough (+166 -> +167). Alphabet pointer = builder word 0 (memcpy of the 40-byte builder to fp-120, read back from fp-144)"
+   }
+  ]
+ },
+ "2c2a8e2a6dccb0376d131e93b80885cd203a09040f5d0316c88249a3f01e3dff": {
+  "alpha_word": 0,
+  "enc_off": 0,
+  "err_edge": [
+   167,
+   168
+  ],
+  "read": [
+   {
+    "program": "saber",
+    "function": 17104,
+    "size": 542,
+    "what": "bs58 into_string, same algorithm as the cropper shape with a longer error tail; alphabet loop +127..+140 over [0, index) with the d <= 57 check; reverse; from_utf8(buf, index) at +165; Err branch: jne tag,1 fallthrough (+167 -> +168). Alphabet pointer = builder word 0"
+   }
+  ]
+ },
+ "7d0e5316787b323e78604b254263a26e5c3dd8bd9d9f117e4228ce94c7ba29f2": {
+  "alpha_word": 32,
+  "enc_off": 128,
+  "err_edge": [
+   164,
+   171
+  ],
+  "read": [
+   {
+    "program": "metadao-futarchy",
+    "function": 152524,
+    "size": 239,
+    "what": "bs58 into_string (newer bs58, Alphabet {decode[128]@0, encode[58]@128}): alphabet loop loads [alpha + 128 + d] after d <= 57 check over [0, index); reverse; from_utf8(buf, index) at +162; Err branch: jne tag,0 taken (+164 -> +171). Alphabet pointer = builder word at +32 (after the 32 input bytes)"
+   }
+  ]
+ },
+ "81dd74044e648245b1ee0b1048afa59cb640eaecf86254044f5bf24b0c568fd2": {
+  "alpha_lddw": 119,
+  "enc_off": 128,
+  "err_edge": [
+   158,
+   167
+  ],
+  "read": [
+   {
+    "program": "tessera-v",
+    "function": 854,
+    "size": 209,
+    "what": "bs58 into_string over an input slice (newer bs58): Vec of max_len = len + (len+1)/2 zero bytes (reserve, memset, final 0); digit loops write [0, index); alphabet loop +113..+126 loads [A + 128 + d] after the d <= 57 check (A = inline LDDW at +119) over [0, index); reverse; from_utf8(buf, min(index, len)) at +156 with index <= len; Err branch: jne tag,0 taken (+158 -> +167)"
+   }
+  ]
+ },
+ "f22cc1c0c56a801a54b780f7552c76ddc69391587066940cde8977e8c2a4469c": {
+  "alpha_word": 0,
+  "enc_off": 128,
+  "err_edge": [
+   156,
+   162
+  ],
+  "read": [
+   {
+    "program": "moonit",
+    "function": 66485,
+    "size": 217,
+    "what": "bs58 into_string (newer bs58): Vec(56) zero-filled (reserve f66871, memset 55, store 0 at +55); alphabet pointer = builder word 0 (read at +25), input = builder+8; alphabet loop +118..+131 loads [alpha + 128 + d] after the d <= 57 check over [0, index); reverse; from_utf8(buf, index) at +154; Err branch: jne tag,0 taken (+156 -> +162)"
+   }
+  ]
+ },
+ "425712d7b19645c3ae6639fc02ed92c7465addd6634eac6403d00b7b1a9396f1": {
+  "kind": "b64-encoder",
+  "tables": [
+   7,
+   11,
+   16,
+   19,
+   22,
+   25
+  ],
+  "table_len": 64,
+  "read": [
+   {
+    "program": "aldrin-v1",
+    "function": 51328,
+    "size": 82,
+    "what": "base64 0.13 encode_with_padding: picks the character-set table by config.char_set (six LDDWs at +7..+25), encode_to_slice f51410 writes table[(bits >> k) & 63] into the output, add_padding writes '=' into the rest; nothing else is written to the output"
+   }
+  ]
+ },
+ "114db5ff3725ea181d803527facb1529dcdbb299d48f082854d1a565cd13235d": {
+  "kind": "b64-caller",
+  "encoder_call": 103,
+  "err_edge": [
+   110,
+   111
+  ],
+  "read": [
+   {
+    "program": "aldrin-v1",
+    "function": 10203,
+    "size": 254,
+    "what": "anchor emit! via base64::encode: buf = __rust_alloc_zeroed(n, 1) (f40988 -> f24037: bump allocation, then memset(ptr, 0, n)), null -> handle_alloc_error; encode_with_padding(input, len, config, buf, n) at +103; from_utf8(buf, n) at +108; Err branch: jeq tag,0 fallthrough (+110 -> +111) into expect(\"Invalid UTF8\")"
+   }
+  ]
+ }
+}

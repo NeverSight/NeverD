@@ -13,6 +13,9 @@ ColumnLayout {
     property var selected: []
     property var choices: ({})
     property var outcomes: ({})
+    property bool history: false
+    readonly property var batches: report.batches || []
+    readonly property var batch: batches[batchPicker.currentIndex] || ({})
     property var plan: ({})
     property var request: []
     property string notice: ""
@@ -21,7 +24,7 @@ ColumnLayout {
     readonly property var available: clients.filter(row => row.available)
     readonly property bool previewing: !!plan.revision
     readonly property bool restoring: !!plan.restore
-    readonly property bool canRestore: available.some(row => row.count > 0 && selected.includes(row.id))
+    readonly property bool canRestore: !report.historyUnavailable && available.some(row => row.count > 0 && selected.includes(row.id))
     readonly property bool canClean: available.some(row => row.count > 1 && selected.includes(row.id))
     spacing: Theme.spaceSmall
 
@@ -39,24 +42,38 @@ ColumnLayout {
         request = []
         list.ScrollBar.vertical.position = 0
     }
+    function showHistory(show) {
+        history = show
+        notice = ""
+        outcomes = ({})
+        list.ScrollBar.vertical.position = 0
+        if (show) batchPicker.forceActiveFocus()
+    }
     function refresh() {
         cancel()
+        history = false
         selected = []
         choices = ({})
         outcomes = ({})
         report = backend.manageTools(["backup-overview"])
+        batchPicker.currentIndex = batches.length ? 0 : -1
         limit.text = String(report.defaultRetention || "")
-        failed = !report.clients
-        notice = failed ? qsTranslate("neverd::harness::WorkspaceClient", "NeverD Harness CLI did not answer the request.") : ""
+        failed = !report.clients || !!report.historyUnavailable
+        notice = report.historyUnavailable ? qsTr("Restore history is unavailable. Check the history file.")
+            : failed ? qsTranslate("neverd::harness::WorkspaceClient", "NeverD Harness CLI did not answer the request.") : ""
     }
     function review(choice) {
         const args = []
-        for (const row of available) {
-            if (!selected.includes(row.id)) continue
-            if (choice === "restore") {
-                if (row.count) args.push(row.id, row.path, row.versions[choices[row.id] || 0].id)
-            } else {
-                args.push(row.id, row.revision)
+        if (choice === "undo") {
+            args.push(batch.id)
+        } else {
+            for (const row of available) {
+                if (!selected.includes(row.id)) continue
+                if (choice === "restore") {
+                    if (row.count) args.push(row.id, row.path, row.versions[choices[row.id] || 0].id)
+                } else {
+                    args.push(row.id, row.revision)
+                }
             }
         }
         const result = backend.manageTools(["preview-backups", choice, ...args])
@@ -73,7 +90,8 @@ ColumnLayout {
             return
         }
         notice = ""
-        request = ["apply-backups", choice, result.revision, ...(result.restore ? result.decisions : args)]
+        request = ["apply-backups", choice, ...(result.undo ? args : []), result.revision,
+            ...(result.restore ? result.decisions : args)]
         plan = result
         list.ScrollBar.vertical.position = 0
     }
@@ -84,12 +102,17 @@ ColumnLayout {
         failed = result.registration !== "batch-applied"
         if (!failed && result.restore) {
             const statuses = {}
-            for (const row of result.clients) statuses[row.id] = row.registration
+            for (const row of result.clients)
+                statuses[row.id] = result.undo && row.registration === "restored" ? "undone" : row.registration
             outcomes = statuses
             failed = result.failed > 0
-            notice = qsTr("Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4")
-                .arg(result.updated).arg(result.unchanged).arg(result.skipped).arg(result.failed)
-            if (result.updated) notice += "\n" + qsTr("Restart the restored clients.")
+            notice = summary(result)
+            if (result.updated)
+                notice += "\n" + (result.undo ? qsTr("Restart the affected clients.") : qsTr("Restart the restored clients."))
+            if (result.historyUnavailable) {
+                failed = true
+                notice += "\n" + qsTr("Could not save restore history. Check individual backups.")
+            }
         } else if (!failed)
             notice = qsTr("Clients updated: %1.").arg(result.updated)
         else if (result.registration === "batch-incomplete")
@@ -97,24 +120,48 @@ ColumnLayout {
         else
             notice = qsTranslate("ToolCenter", "Could not update backup history. Review the refreshed list and check the backup files.")
     }
+    function summary(item) {
+        const counts = item.undo ? qsTr("Undone: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4")
+            : qsTr("Restored: %1 · Unchanged: %2 · Skipped: %3 · Failed: %4")
+        return counts.arg(item.updated).arg(item.unchanged).arg(item.skipped).arg(item.failed)
+    }
     function restoreStatus(status, info) {
         switch (status) {
         case "": return ""
         case "preview": return operationLabel(info.operation)
         case "restored": return qsTr("Restored")
+        case "undone": return qsTr("Undone")
+        case "superseded": return qsTr("Skipped: backup missing or superseded.")
         case "unchanged": return qsTr("No changes")
         case "history-retained":
             return qsTranslate("ToolCenter", "%1: settings changed, but the oldest backup could not be deleted. Restart the client.").arg(info.title)
+        case "failed":
         case "unavailable":
         case "backup-failed": return qsTr("Restore failed. Check permissions and backups.")
         default: return qsTr("Skipped: conflict or changed file.")
         }
     }
 
-    RowLayout {
+    ChoiceField {
+        id: batchPicker
+        objectName: "restoreBatchPicker"
         Layout.fillWidth: true
+        visible: page.history
+        enabled: !page.previewing
+        Accessible.name: qsTranslate("ToolCenter", "Restore history")
+        model: page.batches.map((b, i) => (i + 1) + "/" + page.batches.length + " · "
+            + Qt.formatDateTime(new Date(b.created), "yyyy-MM-dd hh:mm:ss.zzz")
+            + " · " + b.clients.filter(c => c.registration === "restored").map(c => c.title).join(", "))
+        onActivated: list.ScrollBar.vertical.position = 0
+    }
+    GridLayout {
+        id: totals
+        Layout.fillWidth: true
+        columns: page.previewing || page.history || width >= historyButton.implicitWidth + refreshButton.implicitWidth + 220 ? 3 : 2
+        columnSpacing: Theme.spaceSmall; rowSpacing: Theme.spaceTiny
         Label {
             objectName: "backupTotals"
+            Layout.columnSpan: page.previewing || page.history ? 3 : totals.columns === 2 ? 2 : 1
             Layout.fillWidth: true
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
@@ -124,18 +171,29 @@ ColumnLayout {
                 ? qsTr("Ready: %1 · Unchanged: %2 · Skipped: %3").arg(page.plan.changes).arg(page.plan.unchanged).arg(page.plan.skipped)
                 : page.plan.revision
                 ? qsTr("Backups to delete: %1 · Estimated space freed: %2").arg(page.plan.deleted).arg(page.sizeText(page.plan.freedBytes))
+                : page.history ? page.summary(page.batch)
                 : qsTr("Backups: %1 · %2 · Selected: %3").arg(page.report.count || 0).arg(page.sizeText(page.report.bytes || 0)).arg(page.selected.length)
         }
         ActionButton {
+            id: historyButton
+            objectName: "restoreHistory"
+            visible: !page.previewing && !page.history
+            enabled: page.batches.length > 0
+            text: qsTranslate("ToolCenter", "Restore history")
+            onClicked: page.showHistory(true)
+        }
+        ActionButton {
+            id: refreshButton
             objectName: "refreshBackupOverview"
-            visible: !page.previewing
+            Layout.alignment: Qt.AlignRight
+            visible: !page.previewing && !page.history
             glyph: "refresh"; text: qsTranslate("ToolCenter", "Refresh")
             onClicked: page.refresh()
         }
     }
     RowLayout {
         Layout.fillWidth: true
-        visible: !page.previewing
+        visible: !page.previewing && !page.history
         CheckField {
             objectName: "selectAllBackups"
             Layout.fillWidth: true
@@ -180,7 +238,25 @@ ColumnLayout {
             width: list.availableWidth - Theme.spaceMedium
             spacing: Theme.spaceMedium
             Repeater {
-                model: page.previewing ? page.plan.clients : page.clients
+                model: page.history && !page.previewing ? page.batch.clients : []
+                delegate: Label {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Theme.text
+                    text: {
+                        const action = modelData.action === "connect" ? qsTr("Gateway added")
+                            : modelData.action === "disconnect" ? qsTr("Gateway removed")
+                            : page.restoreStatus(modelData.registration, modelData)
+                        return modelData.title + " · " + action + (modelData.undone
+                            ? " · " + qsTr("Undone") + " · " + Qt.formatDateTime(new Date(modelData.undone), "yyyy-MM-dd hh:mm:ss")
+                            : "")
+                    }
+                }
+            }
+            Repeater {
+                model: page.previewing ? page.plan.clients : page.history ? [] : page.clients
                 delegate: GridLayout {
                     id: row
                     required property var modelData
@@ -243,9 +319,10 @@ ColumnLayout {
                         font.weight: Font.Medium
                         text: {
                             if (!row.reviewing) return ""
-                            const versions = page.clients.find(item => item.id === row.info.id).versions
+                            const versions = page.clients.find(item => item.id === row.info.id)?.versions || []
                             const index = versions.findIndex(v => v.id === row.info.versionId)
-                            return row.info.title + " · " + page.versionLabel(versions, index) + "\n" + row.info.path
+                            return row.info.title + (index < 0 ? "" : " · " + page.versionLabel(versions, index))
+                                + "\n" + row.info.path
                         }
                     }
                     Label {
@@ -255,7 +332,7 @@ ColumnLayout {
                         visible: !!row.status
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
-                        color: ["preview", "restored", "unchanged"].includes(row.status) ? Theme.secondary : Theme.error
+                        color: ["preview", "restored", "undone", "unchanged"].includes(row.status) ? Theme.secondary : Theme.error
                         text: page.restoreStatus(row.status, row.info)
                     }
                     Label {

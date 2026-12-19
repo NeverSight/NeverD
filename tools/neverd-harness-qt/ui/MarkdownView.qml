@@ -54,6 +54,7 @@ TextEdit {
     function attachSelection() { referenceRequested(selectedText.replace(/\u2029/g, "\n")) }
     function askAboutSelection() { sideQuestionRequested(selectedText.replace(/\u2029/g, "\n")) }
     function copyMessage() { renderer.copySource() }
+    function copyParts() { return renderer.copyParts() }
     // The workspace batches deltas already. Show the first chunk now
     // instead of putting another timer between it and the document.
     onSourceChanged: refresh(streaming)

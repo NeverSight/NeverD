@@ -492,6 +492,13 @@ are desktop actions, not shell commands or requests to the model.
 - **Side chat:** `/new` creates a side conversation, `/context` opens its
   context picker, `/history` opens the side conversation list and `/prompts`
   searches just this side chat's questions.
+- **Either chat:** `/copy` opens a local picker for the last completed
+  assistant reply. `/copy 2` chooses the second most recent one. Copy the
+  original Markdown, a code block without fences, or a quotation as text.
+  Use the arrows, Page Up/Down, Enter and Esc. With the composer focused,
+  **Ctrl+Shift+C** (**⇧⌘C** on macOS) copies the latest full reply without
+  touching the draft. These actions skip inherited and incomplete replies
+  and never send a request.
 - **Either chat:** [`/export [filename]`](#export-a-conversation) copies the
   conversation as Markdown or saves it to a file. **`/compact`** asks for
   confirmation before spending model tokens on a summary of earlier messages.
@@ -1180,6 +1187,36 @@ client's retention policy. It does not replace unrelated settings.
   never promoted to writes. The reply reports each outcome and counts
   restored, unchanged, skipped and failed clients.
 
+**Undo a batch.** Open **Restore history** in **Backup overview**, choose
+a batch, and select **Preview undo…**. The list shows which gateways the
+batch added or removed, which clients it skipped, and when individual
+changes were undone. Review the reverse gateway diffs, then choose **Undo
+batch**. Restart only the clients changed by the undo.
+
+- `["backup-overview"]` also returns `batches`, newest first. The Harness
+  data directory's owner-only `client-restore-history.json` keeps the last
+  50 batches that changed at least one client. It stores times, IDs and
+  outcomes, not client settings, paths, commands or credentials. This
+  metadata is separate from the snapshot counts and byte totals.
+- `["preview-backups", "undo", batchId]` resolves only the batch's
+  successful, not-yet-undone edits. Each is pinned to its exact **Before
+  restore** snapshot, not whichever backup is newest now. A missing or
+  superseded snapshot is skipped even if the gateway looks identical.
+- `["apply-backups", "undo", batchId, revision, ...decisions]` verifies
+  the selected batch and repeats the existing single-client checks under
+  lock. Later edits to unrelated settings survive. Conflicts and changes
+  after preview skip just that client. Each successful undo saves a fresh
+  snapshot under the usual retention policy. Preview the batch again to
+  retry unresolved clients without repeating successful undos.
+
+There is no retroactive grouping. For older restores, use **Backup
+history** per client. A missing history file starts an empty list; an
+invalid file blocks batch writes without blocking individual recovery.
+The checksummed history is replaced atomically, but the batch is not a
+transaction across files. If interrupted, or if the history cannot be
+saved after client writes, inspect the individual client backups. A
+history entry cannot recover a deleted snapshot.
+
 **Test connection** sends `manageTools(["test", id, path])`. The asynchronous
 `gateway_tested` reply matches the request ID. Leaving the page sends
 `cancel-test`. The CLI rechecks the endpoint before and after discovery.
@@ -1359,6 +1396,31 @@ read version 1 cannot open projects using that index.
 Projects created before this feature keep their original conversation and side
 chats in place. The standalone workspace and headless project runs use the
 project's selected conversation. The workbench keeps its own separate chat.
+
+### Tool access in the desktop app
+
+Use the text button next to **+** in either composer. The selection is saved
+for all projects and chats in this workspace, independently of the request's
+object selector. Finish running requests, pause active goals and send or
+discard pending messages (including paused queues) before switching.
+
+| Mode | Tools the model can use |
+| --- | --- |
+| **Full access** (default) | Normal Harness tools. Existing Tool Center grants, object approvals, change review and operating-system restrictions still apply. |
+| **Read only** | Selected built-in project and analysis reads, evidence lookup, answer submission and goal progress. No project edits, report writing, object imports, scripts, delegation or external providers. |
+| **Chat only** | No tools. The model can still see the conversation and context you attach. Switch modes to start or resume a goal. |
+
+This controls model tool calls, not OS process isolation or offline operation.
+Model requests, history, audit records, evidence storage and manual user actions
+are not disabled. Changing modes does not erase earlier content. Restricted
+turns skip automatic memory recall and generation and do not start Tool Center
+providers or use a custom analysis MCP. Existing external client grants are
+separate.
+
+For workspace clients, `toolAccess` is `full`, `read-only` or `chat-only`.
+Call `updateToolAccess(mode)` and display the value returned in workspace
+state, not an optimistic change. An absent setting retains the default; an
+unknown value is a configuration error.
 
 ### Export a conversation
 
@@ -1768,9 +1830,14 @@ data, model message bodies and run logs.
 
 Each run captures its model configuration and key. Changes apply to subsequent
 runs. Each project, object and subtask accounts for its own current context.
-The meter displays the last provider input plus output, including cached input;
-it is not cumulative billing. New messages/tool results use a byte-based delta
-estimate calibrated to that measurement, explicitly labelled approximate.
+The meter starts with the last provider input plus output, including cached
+input; it is not cumulative billing. For [DeepSeek Chat without tools](https://api-docs.deepseek.com/guides/thinking_mode/),
+the public history omits prior reasoning. When a completed text answer has a
+consistent reasoning count, the projected context excludes just those tokens.
+The projection survives reopening. It is not applied to a request with tools,
+other protocols, missing counts, or inconsistent totals. Reply totals and
+goal charges still include the full output. New messages/tool results use a
+byte-based delta estimate calibrated to the measurement, labelled approximate.
 Missing usage and a newly compacted context use an uncalibrated estimate.
 This is not an exact provider tokenizer. Output space is reserved separately.
 For a measured chat request the context meter compares estimated and actual
@@ -1797,12 +1864,19 @@ recent turns or in-progress tool batches, rather than only the final exchange.
 The retention budget reserves space for the summary output. A separate portion
 keeps recent earlier user requests verbatim, marked as historical requests.
 In DeepSeek chats (including catalogued Morph aliases on Chat Completions,
-Responses and Messages) an oversized paste can be skipped in that portion
-so a short earlier correction still fits even when the summary omits it.
-The newest requests get space first, then go back in chronological order,
-with later corrections taking precedence. This local policy neither enables
-DeepSeek-specific request fields on a gateway nor splits the native suffix.
-It cannot guarantee that every old request survives. The current request and its
+Responses and Messages), a public request too large to keep whole can
+contribute bounded, clearly marked excerpts instead: the beginning, the end,
+and recent short standalone lines between them. This keeps a correction
+attached to a paste in its original position relative to an earlier request,
+even when the summary omits it. When that retained public prefix includes
+excerpts, the next request and any continuation send the original questions
+and excerpts together as an ordered historical record, not separate new
+instructions. Excerpts retain their source identity and edit state. Editing
+replaces the excerpt, not the original audit record.
+The newest requests get space first, then go back in chronological order.
+The serialized request still has to fit. A gap is not a complete record:
+details inside it can be lost. Native exchanges are never split, and gateway
+request fields do not change. The current request and its
 accepted corrections remain exact. Only the older
 prefix and prior checkpoint are sent to the summarizer. Retained native tool
 evidence is not summarized again. The checkpoint
@@ -2282,17 +2356,20 @@ If the required text cannot fit, it keeps the draft rather than silently
 dropping a rule. It does not copy native reasoning, tool calls or old
 unclassified turns. A successful
 continuation becomes one assistant message, including in saved history and
-Markdown exports. If the service repeats the entire draft or its final
-Markdown section starting at a complete heading, the repeated opening is
-shown only once. Section matching is exact, including whitespace, and is
-disabled for drafts containing code fences. Ordinary repeated lines and
-partial matches are not trimmed. For a DeepSeek continuation ending on a
+Markdown exports. On ordinary restarts Harness recognizes an exact full
+draft or final Markdown section starting at a complete heading. Section
+matching includes whitespace and is disabled for fenced code. For DeepSeek
+chats with code fences, explicit repetition requests or multiline joins
+sensitive to leading whitespace, Harness can request a separate one-use
+boundary marker instead. In that mode only an exact marker at the beginning
+is removed. A missing marker leaves the text literal, even if it repeats a
+whole draft or section. The marker is not part of saved public history. For a DeepSeek continuation ending on a
 word or digit, a gateway may strip the space at the start of a new message.
 Harness can ask the model to repeat a short tail of the current line so the
 join is internal to the reply. This also works when reasoning leaves only
 a few characters: a single line of up to 24 characters can serve as its own
 anchor. Only the exact prefix is removed; Harness does not synthesize
-whitespace. Fenced code is excluded.
+whitespace. Fenced code never uses answer text as the anchor.
 All requests count toward usage. Stop
 cancels the continuation.
 
@@ -2743,6 +2820,8 @@ They cover 413 prior fault and control scenarios and 120 checks for retained
 corrections, downshifts, continuation joins, 128-token cutoffs and session totals.
 Continuity also checks 30 recovered inputs, 8 budget boundaries, 36 profile
 changes and legacy repairs, and 10 interrupted transcript commits.
+An additional 46 checks cover long-request excerpts, reasoning accounting
+after reopening and literal joins in main and side chats.
 `NeverDHarness.ChatReliability` includes 142 checks: 40 numbered/unnumbered
 streams, 24 context previews, 30 prepared-summary lifetime and tail cases,
 and 48 route-policy comparisons. Another 195 cover 66 Responses consistency
