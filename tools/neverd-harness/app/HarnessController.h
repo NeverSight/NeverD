@@ -226,6 +226,7 @@ signals:
   void credentialChanged();
   void modelSettingsSaved();
   void gatewayTested(int requestId, const QJsonObject &result);
+  void backupEncryptionFinished(int requestId, const QJsonObject &result);
   void modelContextResolved(int requestId, int tokens, const QString &error,
                             const QJsonObject &capabilities = {});
   void modelListResolved(int requestId, const QJsonArray &models,
@@ -397,7 +398,8 @@ private:
   QString McpPath, ConnectionStatus;
   QPointer<ModelClient> TestClient;
   QPointer<GatewayProbe> Probe;
-  int ProbeId = 0;
+  int ToolRequestId = 0;
+  bool EncryptingBackups = false;
   QPointer<ModelMetadataLookup> ContextLookup, ListLookup;
   int ContextRequestId = 0;
   QDeadlineTimer StartupContextExpiry;

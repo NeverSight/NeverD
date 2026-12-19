@@ -80,6 +80,10 @@ Wählen Sie Clients oder **Alle auswählen**. Mit **Grenze setzen…** legen Sie
 
 Der Verlauf zeigt die letzten 50 Stapel mit Änderungen, den neuesten zuerst. Er enthält Ergebnisse, aber keine Konfigurationsinhalte. Gelöschte Sicherungen können das Rückgängigmachen verhindern. Für ältere Vorgänge ohne Stapelaufzeichnung nutzen Sie den **Sicherungsverlauf** des jeweiligen Clients.
 
+**Selektiv rückgängig machen und Unterbrechungen prüfen.** Wählen Sie vor der Vorschau alle Clients ab, die unverändert bleiben sollen. Nur erfolgreiche, noch nicht rückgängig gemachte Änderungen sind wählbar. Starten Sie Harness nach einer Unterbrechung neu und prüfen Sie den Wiederherstellungsverlauf. Die letzten 50 Vorgänge können auch abgebrochene Versuche enthalten. Harness gleicht den offenen Eintrag mit Datei und Sicherung ab, ohne erneut in die Client-Datei zu schreiben. Prüfen Sie unbestätigte Ergebnisse selbst. Nicht gestartete Schritte werden übersprungen.
+
+**Sicherungen verschlüsseln…** ist optional. Nach Bestätigung werden bestehende Sicherungen der aktuellen Profile und alle künftigen Sicherungen in diesem Harness-Datenverzeichnis verschlüsselt. Bis dahin bleiben alte Sicherungen direkt lesbar. Client-Einstellungen, Vorgangsverlauf und alte Sicherungen anderer Profile sind ausgenommen. Bewahren Sie die Systemanmeldedaten und `client-backups/protection` auf. Geht eines davon verloren, sind Sicherungen eventuell nicht mehr lesbar. Entsperren Sie bei Bedarf den Anmeldedatenspeicher und aktualisieren Sie die Ansicht. Nach einer Unterbrechung können noch unverschlüsselte Dateien vorliegen. Schließen Sie die Umstellung mit **Verschlüsselung prüfen…** ab. Ohne Schlüssel wird nicht im Klartext weitergeschrieben.
+
 ### Verbindung testen
 
 Wählen Sie bei einem passenden Eintrag **Verbindung testen**. Harness startet ein neues Gateway, führt den MCP-Handshake aus und liest `tools/list`. Sie sehen den öffentlichen Namen und die Quelle (MCP-Server oder Prozess-Plugin). Nur aktive Quellen mit externem Zugriff werden gestartet. Es werden weder Modellanfragen noch `tools/call` gesendet.

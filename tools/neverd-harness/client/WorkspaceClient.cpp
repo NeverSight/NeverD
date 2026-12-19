@@ -382,6 +382,10 @@ void WorkspaceClient::notify() {
     else if (type == "gateway_tested")
       emit gatewayTested(event.value("requestId").toInt(),
                          event.value("result").toObject().toVariantMap());
+    else if (type == "backup_encryption_finished")
+      emit backupEncryptionFinished(
+          event.value("requestId").toInt(),
+          event.value("result").toObject().toVariantMap());
     else if (type == "model_context_resolved")
       emit modelContextResolved(
           event.value("requestId").toInt(), event.value("tokens").toInt(), text,

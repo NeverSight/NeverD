@@ -80,6 +80,10 @@ Scegli i client o **Seleziona tutto**. **Imposta limite…** permette di sceglie
 
 La cronologia mostra gli ultimi 50 lotti con modifiche, dal più recente. Registra gli esiti, non il contenuto delle configurazioni. Eliminare un backup può impedire l’annullamento. Per ripristini precedenti a questa cronologia usa **Cronologia backup** del singolo client.
 
+**Annullamento selettivo e ripresa.** Prima dell’anteprima deseleziona i client da lasciare invariati. Puoi selezionare solo modifiche riuscite e non ancora annullate. Se un ripristino o un annullamento si interrompe, riavvia Harness e controlla la cronologia. Gli ultimi 50 gruppi possono includere tentativi interrotti. Harness confronta l’operazione in sospeso con il file e il backup senza riscrivere le impostazioni del client. Verifica i risultati non confermati. I passaggi non avviati vengono saltati.
+
+**Cifra i backup…** è facoltativo. Conferma per cifrare i backup esistenti dei profili attuali e tutti i nuovi backup in questa cartella dati di Harness. Fino ad allora i vecchi backup sono leggibili senza conversione. Sono esclusi le impostazioni attive, la cronologia e i vecchi backup di altri profili. Conserva la credenziale di sistema e `client-backups/protection`: perderne uno può rendere illeggibili i backup. Se necessario sblocca l’archivio credenziali e aggiorna. Un’interruzione può lasciare file in chiaro. Completa la conversione con **Verifica cifratura…**. Senza chiave le modifiche sono bloccate, non si salva in chiaro.
+
 ### Test connessione
 
 Seleziona **Test connessione** nella riga corrispondente al gateway. Harness avvia un nuovo gateway, completa la negoziazione MCP e legge `tools/list` per mostrare i nomi pubblici e l’origine (server MCP o plugin di processo). Si avviano solo fonti attive con accesso esterno. Non vengono inviati prompt al modello né richieste `tools/call`.

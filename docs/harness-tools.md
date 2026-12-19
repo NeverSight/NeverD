@@ -78,6 +78,10 @@ Select clients or **Select all**. **Set limit…** applies a limit of 1–50, ev
 
 History lists the last 50 batches that changed a client, newest first. It records outcomes, not configuration contents. Deleting a backup can make an operation impossible to undo. For restores made before history was available, use the individual client’s **Backup history**.
 
+**Selective undo and recovery.** Before previewing, uncheck any clients you want to leave alone. Only successful changes that have not been undone are selectable. If a restore or undo stops midway, restart Harness and check **Restore history**. Interrupted attempts can also appear in the last 50 batches. Harness compares the file and backup with the pending operation. It never replays a client edit. Check unconfirmed entries manually; unstarted entries are skipped.
+
+**Encrypt backups…** is optional. Confirm to encrypt existing backups for the current profiles and all future backups in this Harness data directory. Old backups remain readable without conversion until you opt in. Live settings, operation history and other profiles are not encrypted. Keep the system credential and the `client-backups/protection` file: losing either can make backups unreadable. If locked, unlock the system credential store and refresh. If conversion stops, some files may still be plaintext. Use **Verify encryption…** to finish. A missing key blocks edits rather than saving a plaintext backup.
+
 ### Test connection
 
 For a matching registration, click **Test connection**. Harness starts a fresh gateway, performs the MCP handshake and reads `tools/list`. The results show each public name and whether it comes from an MCP server or a process plugin. Only enabled sources with external access participate. No request is sent to a model and no `tools/call` is issued.

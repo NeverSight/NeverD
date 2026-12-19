@@ -3338,6 +3338,42 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
+        <translation>لم يكتمل التشفير. تحقق من مخزن بيانات الاعتماد في النظام وملفات النسخ الاحتياطية ثم أعد المحاولة.</translation>
+    </message>
+    <message>
+        <source>Current profiles’ backups are encrypted.</source>
+        <translation>نُسخ ملفات التعريف الحالية مشفّرة.</translation>
+    </message>
+    <message>
+        <source>Backups locked. Unlock the system credential store and refresh.</source>
+        <translation>النسخ الاحتياطية مقفلة. افتح مخزن بيانات الاعتماد في النظام ثم حدّث القائمة.</translation>
+    </message>
+    <message>
+        <source>Not run</source>
+        <translation>لم يُنفّذ</translation>
+    </message>
+    <message>
+        <source>Unconfirmed · check current settings</source>
+        <translation>غير مؤكّد · راجع الإعدادات الحالية</translation>
+    </message>
+    <message>
+        <source>Encrypt existing backups for current profiles and all new backups with a system-stored key. Losing the key makes them unreadable. Client settings will not change.</source>
+        <translation>شفّر النسخ الموجودة لملفات التعريف الحالية وجميع النسخ الجديدة بمفتاح يحتفظ به النظام. إذا فقدت المفتاح فلن تتمكن من قراءتها. لن تتغير إعدادات العملاء.</translation>
+    </message>
+    <message>
+        <source>Interrupted batch detected. Check restore history. No client edits were replayed.</source>
+        <translation>اكتُشفت دفعة توقفت قبل الاكتمال. راجع سجل الاستعادة. لم تُعد أي تغييرات على العملاء.</translation>
+    </message>
+    <message>
+        <source>Verify encryption…</source>
+        <translation>التحقق من التشفير…</translation>
+    </message>
+    <message>
+        <source>Encrypt backups…</source>
+        <translation>تشفير النسخ الاحتياطية…</translation>
+    </message>
+    <message>
         <source>Gateway added</source>
         <translation>تمت إضافة البوابة</translation>
     </message>
@@ -3475,6 +3511,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Encrypt backups</source>
+        <translation>تشفير النسخ الاحتياطية</translation>
+    </message>
     <message>
         <source>Restore history</source>
         <translation>سجل الاستعادة</translation>

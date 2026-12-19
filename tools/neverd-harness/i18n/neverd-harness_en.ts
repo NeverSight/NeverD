@@ -3338,6 +3338,42 @@ Notes, scripts and reports appear here.</translation>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
+        <translation>Encryption incomplete. Check the system credential store and backup files, then retry.</translation>
+    </message>
+    <message>
+        <source>Current profiles’ backups are encrypted.</source>
+        <translation>Current profiles’ backups are encrypted.</translation>
+    </message>
+    <message>
+        <source>Backups locked. Unlock the system credential store and refresh.</source>
+        <translation>Backups locked. Unlock the system credential store and refresh.</translation>
+    </message>
+    <message>
+        <source>Not run</source>
+        <translation>Not run</translation>
+    </message>
+    <message>
+        <source>Unconfirmed · check current settings</source>
+        <translation>Unconfirmed · check current settings</translation>
+    </message>
+    <message>
+        <source>Encrypt existing backups for current profiles and all new backups with a system-stored key. Losing the key makes them unreadable. Client settings will not change.</source>
+        <translation>Encrypt existing backups for current profiles and all new backups with a system-stored key. Losing the key makes them unreadable. Client settings will not change.</translation>
+    </message>
+    <message>
+        <source>Interrupted batch detected. Check restore history. No client edits were replayed.</source>
+        <translation>Interrupted batch detected. Check restore history. No client edits were replayed.</translation>
+    </message>
+    <message>
+        <source>Verify encryption…</source>
+        <translation>Verify encryption…</translation>
+    </message>
+    <message>
+        <source>Encrypt backups…</source>
+        <translation>Encrypt backups…</translation>
+    </message>
+    <message>
         <source>Gateway added</source>
         <translation>Gateway added</translation>
     </message>
@@ -3475,6 +3511,10 @@ Notes, scripts and reports appear here.</translation>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Encrypt backups</source>
+        <translation>Encrypt backups</translation>
+    </message>
     <message>
         <source>Restore history</source>
         <translation>Restore history</translation>

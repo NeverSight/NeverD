@@ -80,6 +80,10 @@ Elige clientes o **Seleccionar todo**. **Fijar límite…** permite elegir de 1 
 
 El historial conserva los últimos 50 lotes con cambios, del más reciente al más antiguo. Guarda resultados, no el contenido de la configuración. Eliminar copias puede impedir deshacer una operación. Para restauraciones anteriores a este registro usa el **Historial de copias** de cada cliente.
 
+**Deshacer de forma selectiva y recuperar tras una interrupción.** Antes de la vista previa, desmarca los clientes que quieras dejar intactos. Solo puedes elegir cambios correctos aún no deshechos. Si se interrumpe una restauración o su reversión, reinicia Harness y revisa el historial. Los 50 lotes más recientes pueden incluir intentos interrumpidos. Harness contrasta la operación pendiente con el archivo y la copia, sin repetir escrituras en el cliente. Revisa los resultados sin confirmar. Se omiten los pasos no iniciados.
+
+**Cifrar copias…** es opcional. Confirma para cifrar las copias existentes de los perfiles actuales y todas las nuevas en este directorio de datos de Harness. Hasta entonces puedes leer las copias antiguas sin convertirlas. Quedan fuera la configuración activa, el historial y las copias antiguas de otros perfiles. Conserva la credencial del sistema y `client-backups/protection`: perder cualquiera de ellos puede impedir la lectura. En caso de bloqueo, desbloquea el almacén de credenciales y actualiza. Si se interrumpe la conversión, pueden quedar archivos sin cifrar. Termina con **Verificar cifrado…**. Sin la clave se bloquean los cambios en vez de guardar copias sin cifrar.
+
 ### Probar conexión
 
 Pulsa **Probar conexión** en la fila que coincide con la pasarela. Harness inicia una nueva pasarela, completa el intercambio inicial de MCP y lee `tools/list`. Se muestran los nombres públicos y su origen (servidor MCP o complemento de proceso). Solo se inician fuentes activas con acceso externo. No se envían instrucciones al modelo ni `tools/call`.

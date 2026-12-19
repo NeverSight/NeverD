@@ -3338,6 +3338,42 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
+        <translation>암호화가 완료되지 않았습니다. 시스템 자격 증명 저장소와 백업 파일을 확인하고 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <source>Current profiles’ backups are encrypted.</source>
+        <translation>현재 프로필의 백업이 암호화되었습니다.</translation>
+    </message>
+    <message>
+        <source>Backups locked. Unlock the system credential store and refresh.</source>
+        <translation>백업이 잠겼습니다. 시스템 자격 증명 저장소를 잠금 해제한 후 새로 고치세요.</translation>
+    </message>
+    <message>
+        <source>Not run</source>
+        <translation>실행 안 됨</translation>
+    </message>
+    <message>
+        <source>Unconfirmed · check current settings</source>
+        <translation>미확인 · 현재 설정을 확인하세요</translation>
+    </message>
+    <message>
+        <source>Encrypt existing backups for current profiles and all new backups with a system-stored key. Losing the key makes them unreadable. Client settings will not change.</source>
+        <translation>시스템에 저장된 키로 현재 프로필의 기존 백업과 앞으로 만들 모든 백업을 암호화합니다. 키를 잃어버리면 읽을 수 없습니다. 클라이언트 설정은 변경되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Interrupted batch detected. Check restore history. No client edits were replayed.</source>
+        <translation>중단된 일괄 작업이 있습니다. 복원 기록을 확인하세요. 클라이언트 변경 사항을 다시 실행하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Verify encryption…</source>
+        <translation>암호화 확인…</translation>
+    </message>
+    <message>
+        <source>Encrypt backups…</source>
+        <translation>백업 암호화…</translation>
+    </message>
+    <message>
         <source>Gateway added</source>
         <translation>게이트웨이 추가됨</translation>
     </message>
@@ -3475,6 +3511,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Encrypt backups</source>
+        <translation>백업 암호화</translation>
+    </message>
     <message>
         <source>Restore history</source>
         <translation>복원 기록</translation>

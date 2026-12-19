@@ -21,7 +21,8 @@ inline constexpr int kToolProcessPollMs = 20;
 inline constexpr int kClientStatusPollMs = 250;
 inline constexpr int kStorageVersion = 1;
 inline constexpr qint64 kMaxStateBytes = 8 * 1024 * 1024;
-// A complete client file in Base64 plus its versioned restore metadata.
+// Base64 client file plus restore metadata, optionally sealed and Base64
+// encoded once more for the text-only private storage boundary.
 inline constexpr qint64 kMaxClientBackupBytes = 2 * kMaxStateBytes;
 // Count the newest snapshot too. Each retained version may contain an
 // entire client file, so bound disk usage per registration.

@@ -277,7 +277,7 @@ Keep `neverd-harness-python` beside `neverd-harness` in the installed product.
 ```sh
 cmake -S tools/neverd-harness-qt -B build-harness -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
-python scripts/build.py build-harness --target neverd-harness-qt NeverDHarnessTests NeverDHarnessModelTests NeverDHarnessMarkdownTests NeverDHarnessOfflineTests NeverDHarnessChangeReviewTests NeverDHarnessInteractionTests NeverDHarnessMemoryTests --parallel 4
+python scripts/build.py build-harness --target neverd-harness-qt NeverDHarnessTests NeverDHarnessModelTests NeverDHarnessMarkdownTests NeverDHarnessOfflineTests NeverDHarnessChangeReviewTests NeverDHarnessInteractionTests NeverDHarnessMemoryTests NeverDHarnessBackupTests --parallel 4
 ctest --test-dir build-harness -R '^NeverDHarness\.' --output-on-failure
 cmake --install build-harness --prefix harness-release
 ```
@@ -1104,6 +1104,34 @@ the window reports it. Keep the directory private: owner-only files may
 contain credentials. Base64 is not encryption and SHA-256 detects corruption,
 not who wrote the file.
 
+**Optional encryption.** In **Backup overview**, choose **Encrypt backups…**
+and confirm the system prompt. This is opt-in per Harness data directory.
+An upgrade alone does not rewrite v1 backups. Enrollment checks each current
+registration and its referenced archives, then seals the records in place,
+preserving IDs, retention and restore history. All future backups use that
+key. Unrelated files and backups for other paths, commands or profiles are
+not scanned or converted; switch back to those profiles and use **Verify
+encryption…** to include them. This does not encrypt the live client files,
+the operation log, or copies you made elsewhere.
+
+- The system stores a random 32-byte key in macOS Keychain or Secret Service
+  on Linux. On Windows, DPAPI protects the key under `client-backups/credentials`.
+  Keep the system credential and the `client-backups/protection` reference:
+  **losing either can make the backups unreadable**. Copying snapshots alone
+  to a different account or downgrading to a v1-only reader will not work.
+- `NDB2:` wraps a complete v1 record using XChaCha20-Poly1305, a fresh
+  24-byte nonce and a 16-byte tag. The key ID and registration label are
+  authenticated. A missing key, bad marker or unreadable backup stops the
+  affected write, never replaces the key or writes a plaintext fallback.
+  If interrupted, some old files may still be plaintext. Unlock the store
+  and run **Verify encryption…** to check and finish conversion.
+- The workspace request `["encrypt-backups"]` returns a request ID.
+  The matching `backup_encryption_finished` event reports `encrypted`
+  with the updated overview or `encryption-blocked`. The overview's
+  `encrypted` flag means protection was enabled, not that every historical
+  file was verified. If `locked`, unlock the credential store and refresh.
+  The workspace never sends credentials or backup contents to the GUI.
+
 Open **Backup history** next to a client and select the version *before*
 the desired change. Review the proposed gateway addition or removal and
 any file creation or deletion, then choose **Restore** and restart the
@@ -1190,18 +1218,20 @@ client's retention policy. It does not replace unrelated settings.
   restored, unchanged, skipped and failed clients.
 
 **Undo a batch.** Open **Restore history** in **Backup overview**, choose
-a batch, and select **Preview undo…**. The list shows which gateways the
+a batch, uncheck any clients to leave alone, and select **Preview undo…**.
+The list shows which gateways the
 batch added or removed, which clients it skipped, and when individual
 changes were undone. Review the reverse gateway diffs, then choose **Undo
 batch**. Restart only the clients changed by the undo.
 
 - `["backup-overview"]` also returns `batches`, newest first. The Harness
   data directory's owner-only `client-restore-history.json` keeps the last
-  50 batches that changed at least one client. It stores times, IDs and
+  50 batches, including interrupted attempts. It stores times, IDs and
   outcomes, not client settings, paths, commands or credentials. This
   metadata is separate from the snapshot counts and byte totals.
-- `["preview-backups", "undo", batchId]` resolves only the batch's
-  successful, not-yet-undone edits. Each is pinned to its exact **Before
+- `["preview-backups", "undo", batchId, ...clientIds]` accepts a unique
+  subset of successful, not-yet-undone edits. Omit the IDs for all eligible
+  clients; the GUI disables preview for an empty selection. Each is pinned to its exact **Before
   restore** snapshot, not whichever backup is newest now. A missing or
   superseded snapshot is skipped even if the gateway looks identical.
 - `["apply-backups", "undo", batchId, revision, ...decisions]` verifies
@@ -1214,10 +1244,16 @@ batch**. Restart only the clients changed by the undo.
 There is no retroactive grouping. For older restores, use **Backup
 history** per client. A missing history file starts an empty list; an
 invalid file blocks batch writes without blocking individual recovery.
-The checksummed history is replaced atomically, but the batch is not a
-transaction across files. If interrupted, or if the history cannot be
-saved after client writes, inspect the individual client backups. A
-history entry cannot recover a deleted snapshot.
+The batch is not an all-or-nothing transaction. Before each actual restore
+or undo write, the workspace atomically saves completed outcomes and a
+`pending` receipt (snapshot IDs and before/after hashes, not file bytes).
+If journaling fails it stops. On restart or overview refresh, Harness
+reconciles the pending row with the private backup and live file. A matching
+commit counts as completed; if the original is intact, a verified prior
+private head can be put back. An interrupted batch is marked `interrupted`;
+`not-run` and `uncertain` entries are not counted as successful restores.
+No client edit is replayed. Check the individual history if the outcome
+cannot be confirmed. A receipt cannot recover a deleted snapshot.
 
 **Test connection** sends `manageTools(["test", id, path])`. The asynchronous
 `gateway_tested` reply matches the request ID. Leaving the page sends
@@ -2741,6 +2777,10 @@ index. Private conversations are not shared between projects.
   `gateway/ClientRegistration.cpp` reuses the MCP setup writer and checks
   existing user settings before committing an addition. It uses toml++ to
   read Codex tables while preserving the original TOML text.
+  `gateway/BackupCipher.*` uses [Monocypher 4.0.3](https://monocypher.org/)
+  (BSD-2-Clause; pinned source archive, notice installed in
+  `share/neverd/licenses/monocypher`) and the existing native credential
+  backends. See the [authenticated encryption API](https://monocypher.org/manual/aead).
   `runtime/ToolCatalog.*` validates user sources. `runtime/ToolHub.*` admits
   providers for one consumer and rechecks grants. `gateway/Gateway.*` exposes
   only its own external registrations over MCP.
@@ -2822,6 +2862,10 @@ protocol. `NeverDHarness.client_registration` checks all 13 profiles, client
 filtering, pending connections, missing modules and malformed replies with
 isolated homes and fixture executables. `NeverDHarness.Appearance` clicks
 through registration and connection tests for Codex, Claude, OpenCode and OMP.
+The client suite also reopens interrupted batch receipts and checks selective
+undo. `NeverDHarness.Backups` uses temporary profiles with a test-only
+in-memory keyring (Windows uses DPAPI) to exercise migration, tamper
+rejection and restoring encrypted versions without personal credentials.
 
 `NeverDHarness.ChatReplay` and `NeverDHarness.ChatContinuity` start the built
 CLI and a loopback fixture with Python 3.10+ (standard library only).

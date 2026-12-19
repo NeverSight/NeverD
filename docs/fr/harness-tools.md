@@ -80,6 +80,10 @@ Choisissez les clients ou **Tout sélectionner**. **Fixer la limite…** permet 
 
 L’historique affiche les 50 derniers lots ayant apporté des modifications, du plus récent au plus ancien. Il conserve les résultats, pas le contenu des configurations. Supprimer une sauvegarde peut empêcher l’annulation. Pour les restaurations antérieures à cet historique, utilisez **Historique des sauvegardes** pour chaque client.
 
+**Annulation sélective et reprise.** Avant l’aperçu, décochez les clients à laisser en l’état. Seules les modifications réussies et non encore annulées sont sélectionnables. Si une restauration ou une annulation est interrompue, redémarrez Harness et consultez l’historique. Les 50 derniers lots peuvent inclure des tentatives interrompues. Harness compare l’opération en attente au fichier et à la sauvegarde sans réécrire les réglages du client. Vérifiez les résultats non confirmés. Les opérations non commencées sont ignorées.
+
+**Chiffrer les sauvegardes…** est facultatif. Confirmez pour chiffrer les sauvegardes existantes des profils actuels et toutes les nouvelles dans ce répertoire de données Harness. D’ici là, les anciennes restent lisibles sans conversion. Les réglages actifs, l’historique et les anciennes sauvegardes des autres profils sont exclus. Conservez l’identifiant système et `client-backups/protection` : la perte de l’un des deux peut rendre les sauvegardes illisibles. Si nécessaire, déverrouillez le gestionnaire d’identifiants et actualisez. Une interruption peut laisser des fichiers en clair. Terminez avec **Vérifier le chiffrement…**. Sans clé, les écritures sont bloquées plutôt que de sauvegarder en clair.
+
 ### Tester la connexion
 
 Cliquez sur **Tester la connexion** sur la ligne correspondant à la passerelle. Harness démarre une nouvelle passerelle, effectue la négociation MCP et lit `tools/list` pour afficher les noms publics et leur origine (serveur MCP ou plugin de processus). Seules les sources actives autorisées à l’accès externe sont utilisées. Aucun message au modèle ni `tools/call` n’est envoyé.

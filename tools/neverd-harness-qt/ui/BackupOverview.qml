@@ -14,8 +14,14 @@ ColumnLayout {
     property var choices: ({})
     property var outcomes: ({})
     property bool history: false
+    property bool protecting: false
+    property int encryptionRequest: 0
+    property var undoSelection: []
     readonly property var batches: report.batches || []
     readonly property var batch: batches[batchPicker.currentIndex] || ({})
+    readonly property var undoCandidates: (batch.clients || [])
+        .filter(row => row.registration === "restored" && !row.undone).map(row => row.id)
+    readonly property bool browsing: !previewing && !history && !protecting
     property var plan: ({})
     property var request: []
     property string notice: ""
@@ -38,6 +44,7 @@ ColumnLayout {
         return bytes.toLocaleString(Qt.locale(), "f", unit ? 1 : 0) + " " + units[unit]
     }
     function cancel() {
+        protecting = false
         plan = ({})
         request = []
         list.ScrollBar.vertical.position = 0
@@ -47,25 +54,55 @@ ColumnLayout {
         notice = ""
         outcomes = ({})
         list.ScrollBar.vertical.position = 0
-        if (show) batchPicker.forceActiveFocus()
+        if (show) {
+            selectBatch()
+            batchPicker.forceActiveFocus()
+        }
     }
-    function refresh() {
+    function selectBatch() {
+        undoSelection = undoCandidates
+        list.ScrollBar.vertical.position = 0
+    }
+    function encrypt() {
+        const result = backend.manageTools(["encrypt-backups"])
+        encryptionRequest = result.requestId || 0
+        if (!encryptionRequest) finishEncryption(result)
+    }
+    Connections {
+        target: page.backend
+        function onBackupEncryptionFinished(requestId, result) {
+            if (page.encryptionRequest === requestId) page.finishEncryption(result)
+        }
+    }
+    function finishEncryption(result) {
+        encryptionRequest = 0
+        cancel()
+        if (result.clients) refresh(result)
+        if (result.historyUnavailable) return
+        failed = result.registration !== "encrypted"
+        notice = failed ? qsTr("Encryption incomplete. Check the system credential store and backup files, then retry.")
+                        : qsTr("Current profiles’ backups are encrypted.")
+    }
+    function refresh(updated) {
         cancel()
         history = false
+        undoSelection = []
         selected = []
         choices = ({})
         outcomes = ({})
-        report = backend.manageTools(["backup-overview"])
+        report = updated || backend.manageTools(["backup-overview"])
         batchPicker.currentIndex = batches.length ? 0 : -1
         limit.text = String(report.defaultRetention || "")
-        failed = !report.clients || !!report.historyUnavailable
-        notice = report.historyUnavailable ? qsTr("Restore history is unavailable. Check the history file.")
+        failed = !report.clients || !!report.historyUnavailable || !!report.locked
+        notice = report.locked ? qsTr("Backups locked. Unlock the system credential store and refresh.")
+            : report.historyUnavailable ? qsTr("Restore history is unavailable. Check the history file.")
             : failed ? qsTranslate("neverd::harness::WorkspaceClient", "NeverD Harness CLI did not answer the request.") : ""
     }
     function review(choice) {
         const args = []
         if (choice === "undo") {
-            args.push(batch.id)
+            if (!undoSelection.length) return
+            args.push(batch.id, ...undoSelection)
         } else {
             for (const row of available) {
                 if (!selected.includes(row.id)) continue
@@ -90,7 +127,7 @@ ColumnLayout {
             return
         }
         notice = ""
-        request = ["apply-backups", choice, ...(result.undo ? args : []), result.revision,
+        request = ["apply-backups", choice, ...(result.undo ? [batch.id] : []), result.revision,
             ...(result.restore ? result.decisions : args)]
         plan = result
         list.ScrollBar.vertical.position = 0
@@ -131,6 +168,8 @@ ColumnLayout {
         case "preview": return operationLabel(info.operation)
         case "restored": return qsTr("Restored")
         case "undone": return qsTr("Undone")
+        case "not-run": return qsTr("Not run")
+        case "uncertain": return qsTr("Unconfirmed · check current settings")
         case "superseded": return qsTr("Skipped: backup missing or superseded.")
         case "unchanged": return qsTr("No changes")
         case "history-retained":
@@ -152,11 +191,12 @@ ColumnLayout {
         model: page.batches.map((b, i) => (i + 1) + "/" + page.batches.length + " · "
             + Qt.formatDateTime(new Date(b.created), "yyyy-MM-dd hh:mm:ss.zzz")
             + " · " + b.clients.filter(c => c.registration === "restored").map(c => c.title).join(", "))
-        onActivated: list.ScrollBar.vertical.position = 0
+        onActivated: page.selectBatch()
     }
     GridLayout {
         id: totals
         Layout.fillWidth: true
+        visible: !page.protecting
         columns: page.previewing || page.history || width >= historyButton.implicitWidth + refreshButton.implicitWidth + 220 ? 3 : 2
         columnSpacing: Theme.spaceSmall; rowSpacing: Theme.spaceTiny
         Label {
@@ -177,8 +217,8 @@ ColumnLayout {
         ActionButton {
             id: historyButton
             objectName: "restoreHistory"
-            visible: !page.previewing && !page.history
-            enabled: page.batches.length > 0
+            visible: page.browsing
+            enabled: page.batches.length > 0 && !page.report.locked
             text: qsTranslate("ToolCenter", "Restore history")
             onClicked: page.showHistory(true)
         }
@@ -186,14 +226,55 @@ ColumnLayout {
             id: refreshButton
             objectName: "refreshBackupOverview"
             Layout.alignment: Qt.AlignRight
-            visible: !page.previewing && !page.history
+            visible: page.browsing
             glyph: "refresh"; text: qsTranslate("ToolCenter", "Refresh")
             onClicked: page.refresh()
         }
     }
+    Label {
+        Layout.fillWidth: true
+        visible: page.protecting
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        color: Theme.text
+        text: qsTr("Encrypt existing backups for current profiles and all new backups with a system-stored key. Losing the key makes them unreadable. Client settings will not change.")
+    }
+    Label {
+        Layout.fillWidth: true
+        visible: !!page.encryptionRequest
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        color: Theme.secondary
+        text: qsTranslate("neverd::harness::HarnessController", "Accessing the system credential store.")
+    }
+    Label {
+        objectName: "interruptedBatch"
+        textFormat: Text.PlainText
+        Layout.fillWidth: true
+        visible: !page.previewing && !page.protecting && (page.history ? !!page.batch.interrupted
+            : page.batches.some(item => item.interrupted))
+        wrapMode: Text.Wrap
+        color: Theme.secondary
+        text: qsTr("Interrupted batch detected. Check restore history. No client edits were replayed.")
+    }
+    ActionButton {
+        objectName: "encryptBackups"
+        visible: page.browsing
+        enabled: !!page.report.clients && !page.report.locked
+        text: page.report.encrypted ? qsTr("Verify encryption…") : qsTr("Encrypt backups…")
+        onClicked: page.protecting = true
+    }
+    CheckField {
+        objectName: "selectAllUndo"
+        visible: page.history && !page.previewing && page.undoCandidates.length > 1
+        Layout.fillWidth: true
+        text: qsTr("Select all") + " · " + page.undoSelection.length + "/" + page.undoCandidates.length
+        checked: page.undoSelection.length === page.undoCandidates.length
+        onToggled: page.undoSelection = checked ? page.undoCandidates : []
+    }
     RowLayout {
         Layout.fillWidth: true
-        visible: !page.previewing && !page.history
+        visible: page.browsing
         CheckField {
             objectName: "selectAllBackups"
             Layout.fillWidth: true
@@ -221,15 +302,17 @@ ColumnLayout {
     Label {
         objectName: "backupBatchNotice"
         Layout.fillWidth: true
-        visible: !!text
+        visible: !!text && !page.protecting
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         color: page.failed ? Theme.error : Theme.secondary
         text: page.previewing && page.plan.deleted
             ? qsTranslate("ToolCenter", "This cannot be undone. Client settings will not change.") : page.notice
     }
+    Item { visible: page.protecting; Layout.fillHeight: true }
     ScrollView {
         id: list
+        visible: !page.protecting
         Layout.fillWidth: true; Layout.fillHeight: true
         contentWidth: availableWidth
         clip: true
@@ -239,12 +322,14 @@ ColumnLayout {
             spacing: Theme.spaceMedium
             Repeater {
                 model: page.history && !page.previewing ? page.batch.clients : []
-                delegate: Label {
+                delegate: CheckField {
                     required property var modelData
+                    objectName: "undoClient-" + modelData.id
                     Layout.fillWidth: true
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    color: Theme.text
+                    enabled: modelData.registration === "restored" && !modelData.undone
+                    checked: page.undoSelection.includes(modelData.id)
+                    onToggled: page.undoSelection = checked ? page.undoSelection.concat([modelData.id])
+                        : page.undoSelection.filter(id => id !== modelData.id)
                     text: {
                         const action = modelData.action === "connect" ? qsTr("Gateway added")
                             : modelData.action === "disconnect" ? qsTr("Gateway removed")

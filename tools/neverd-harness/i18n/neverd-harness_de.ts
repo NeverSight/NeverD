@@ -3338,6 +3338,42 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
+        <translation>Verschlüsselung unvollständig. Prüfen Sie den Anmeldedatenspeicher und die Sicherungsdateien und versuchen Sie es erneut.</translation>
+    </message>
+    <message>
+        <source>Current profiles’ backups are encrypted.</source>
+        <translation>Sicherungen der aktuellen Profile sind verschlüsselt.</translation>
+    </message>
+    <message>
+        <source>Backups locked. Unlock the system credential store and refresh.</source>
+        <translation>Sicherungen gesperrt. Entsperren Sie den Anmeldedatenspeicher und aktualisieren Sie die Ansicht.</translation>
+    </message>
+    <message>
+        <source>Not run</source>
+        <translation>Nicht ausgeführt</translation>
+    </message>
+    <message>
+        <source>Unconfirmed · check current settings</source>
+        <translation>Unbestätigt · aktuelle Einstellungen prüfen</translation>
+    </message>
+    <message>
+        <source>Encrypt existing backups for current profiles and all new backups with a system-stored key. Losing the key makes them unreadable. Client settings will not change.</source>
+        <translation>Vorhandene Sicherungen der aktuellen Profile und alle neuen Sicherungen mit einem im System gespeicherten Schlüssel verschlüsseln. Geht er verloren, sind sie nicht mehr lesbar. Die Client-Einstellungen bleiben unverändert.</translation>
+    </message>
+    <message>
+        <source>Interrupted batch detected. Check restore history. No client edits were replayed.</source>
+        <translation>Unterbrochener Vorgang. Prüfen Sie den Wiederherstellungsverlauf. Keine Client-Änderung wurde erneut ausgeführt.</translation>
+    </message>
+    <message>
+        <source>Verify encryption…</source>
+        <translation>Verschlüsselung prüfen…</translation>
+    </message>
+    <message>
+        <source>Encrypt backups…</source>
+        <translation>Sicherungen verschlüsseln…</translation>
+    </message>
+    <message>
         <source>Gateway added</source>
         <translation>Gateway hinzugefügt</translation>
     </message>
@@ -3475,6 +3511,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Encrypt backups</source>
+        <translation>Sicherungen verschlüsseln</translation>
+    </message>
     <message>
         <source>Restore history</source>
         <translation>Wiederherstellungsverlauf</translation>

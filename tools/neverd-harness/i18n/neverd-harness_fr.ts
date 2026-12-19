@@ -3338,6 +3338,42 @@ Les notes, scripts et rapports s’affichent ici.</translation>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
+        <translation>Chiffrement incomplet. Vérifiez le gestionnaire d’identifiants du système et les fichiers de sauvegarde, puis réessayez.</translation>
+    </message>
+    <message>
+        <source>Current profiles’ backups are encrypted.</source>
+        <translation>Les sauvegardes des profils actuels sont chiffrées.</translation>
+    </message>
+    <message>
+        <source>Backups locked. Unlock the system credential store and refresh.</source>
+        <translation>Sauvegardes verrouillées. Déverrouillez le gestionnaire d’identifiants du système, puis actualisez.</translation>
+    </message>
+    <message>
+        <source>Not run</source>
+        <translation>Non exécuté</translation>
+    </message>
+    <message>
+        <source>Unconfirmed · check current settings</source>
+        <translation>Non confirmé · vérifiez les réglages actuels</translation>
+    </message>
+    <message>
+        <source>Encrypt existing backups for current profiles and all new backups with a system-stored key. Losing the key makes them unreadable. Client settings will not change.</source>
+        <translation>Chiffrer les sauvegardes existantes des profils actuels et toutes les nouvelles avec une clé conservée par le système. Sa perte les rendra illisibles. Les réglages des clients ne changeront pas.</translation>
+    </message>
+    <message>
+        <source>Interrupted batch detected. Check restore history. No client edits were replayed.</source>
+        <translation>Lot interrompu détecté. Consultez l’historique des restaurations. Aucune modification des clients n’a été rejouée.</translation>
+    </message>
+    <message>
+        <source>Verify encryption…</source>
+        <translation>Vérifier le chiffrement…</translation>
+    </message>
+    <message>
+        <source>Encrypt backups…</source>
+        <translation>Chiffrer les sauvegardes…</translation>
+    </message>
+    <message>
         <source>Gateway added</source>
         <translation>Passerelle ajoutée</translation>
     </message>
@@ -3475,6 +3511,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Encrypt backups</source>
+        <translation>Chiffrer les sauvegardes</translation>
+    </message>
     <message>
         <source>Restore history</source>
         <translation>Historique des restaurations</translation>

@@ -42,8 +42,21 @@ FetchContent_MakeAvailable(neverd_harness_toml)
 install(FILES "${neverd_harness_toml_SOURCE_DIR}/LICENSE"
   DESTINATION share/neverd/licenses/tomlplusplus)
 
+# The standalone builds do not all ship OpenSSL. Use the same authenticated
+# backup format on each desktop; no new shared library to deploy.
+enable_language(C)
+FetchContent_Declare(neverd_monocypher
+  URL https://monocypher.org/download/monocypher-4.0.3.tar.gz
+  URL_HASH SHA512=40904ada5c7ee4f7741733e38b69a30a4b0561cbffba5ffe7c2dce16136d540251ec0d9056ff606510d3b5b708fb8a40db7e0870d4a0b2dc17ba2bfb880f8965
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(neverd_monocypher)
+add_library(neverd-harness-crypto STATIC "${neverd_monocypher_SOURCE_DIR}/src/monocypher.c")
+target_include_directories(neverd-harness-crypto PUBLIC "${neverd_monocypher_SOURCE_DIR}/src")
+install(FILES "${neverd_monocypher_SOURCE_DIR}/LICENCE.md"
+  DESTINATION share/neverd/licenses/monocypher)
+
 set(NEVERD_HARNESS_SOURCES
-  gateway/ClientRegistration.cpp gateway/ClientListing.cpp gateway/GatewayProbe.cpp ../neverd-mcp/ClientSetup.cpp
+  gateway/ClientRegistration.cpp gateway/ClientListing.cpp gateway/GatewayProbe.cpp gateway/BackupCipher.cpp ../neverd-mcp/ClientSetup.cpp
   ToolCommands.cpp runtime/ToolCatalog.cpp runtime/ToolHub.cpp runtime/StdioMcpClient.cpp
   project/ProjectStore.cpp project/MemoryStore.cpp project/GoalState.cpp project/ConversationInput.cpp project/EvidenceStore.cpp
   runtime/SessionUsage.cpp runtime/GoalReview.cpp
@@ -65,6 +78,7 @@ qt_add_resources(neverd-harness-model-defaults harness_model_defaults
 add_library(neverd-harness-objects OBJECT ${NEVERD_HARNESS_CONTROLLERS} ${NEVERD_HARNESS_SOURCES})
 target_compile_features(neverd-harness-objects PUBLIC cxx_std_20)
 target_link_libraries(neverd-harness-objects PRIVATE tomlplusplus::tomlplusplus)
+target_link_libraries(neverd-harness-objects PUBLIC neverd-harness-crypto)
 target_include_directories(neverd-harness-objects PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 # Languages.def: the workbench's interface languages are the Harness's too.
 target_include_directories(neverd-harness-objects PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-qt/app")
@@ -124,6 +138,20 @@ target_link_libraries(neverd-harness PRIVATE neverd-harness-translations)
 if(BUILD_TESTING)
   find_package(Qt6 6.12 REQUIRED COMPONENTS Gui Test)
   find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+  # Link the real backup owner against a process-local keyring in this test
+  # only. Do not give the installed CLI a key override or trigger OS prompts.
+  qt_add_executable(NeverDHarnessBackupTests tests/BackupTests.cpp
+    gateway/ClientRegistration.cpp gateway/BackupCipher.cpp
+    ../neverd-mcp/ClientSetup.cpp platform/AppPaths.cpp)
+  target_include_directories(NeverDHarnessBackupTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(NeverDHarnessBackupTests PRIVATE Qt6::Test neverd_tool_json
+    neverd-harness-crypto tomlplusplus::tomlplusplus)
+  if(WIN32)
+    target_sources(NeverDHarnessBackupTests PRIVATE models/Credentials.cpp)
+    target_link_libraries(NeverDHarnessBackupTests PRIVATE crypt32)
+  endif()
+  add_test(NAME NeverDHarness.Backups COMMAND NeverDHarnessBackupTests)
+  set_tests_properties(NeverDHarness.Backups PROPERTIES LABELS "NeverDHarness")
   foreach(test gateway_protocol tool_hub client_registration)
     add_test(NAME NeverDHarness.${test} COMMAND "${Python3_EXECUTABLE}" -I -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/${test}.py" "$<TARGET_FILE:neverd-harness>")

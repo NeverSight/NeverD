@@ -3706,6 +3706,29 @@ ApplicationWindow {
     file.close();
     click("backupOverview");
     QCOMPARE(dialog->property("page").toString(), "backups");
+    click("encryptBackups");
+    QVERIFY(visibleItem(window->contentItem(), "confirmEncryption"));
+    QVERIFY(!visibleItem(window->contentItem(), "previewRestore"));
+    click("toolCenterBack");
+    QVERIFY(visibleItem(window->contentItem(), "encryptBackups"));
+    QVERIFY(!workspace.manageTools({"backup-overview"})
+                 .value("encrypted")
+                 .toBool());
+    // Break the policy between review and confirmation. The async result
+    // must reach the dialog without ever asking for a real credential.
+    click("encryptBackups");
+    QFile marker(QDir(home).filePath("client-backups/protection"));
+    QVERIFY(marker.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+    QCOMPARE(marker.write("broken"), 6);
+    marker.close();
+    click("confirmEncryption");
+    QTRY_VERIFY(visibleItem(window->contentItem(), "backupBatchNotice"));
+    click("refreshBackupOverview");
+    auto *protection = visibleItem(window->contentItem(), "encryptBackups");
+    QVERIFY(protection && !protection->isEnabled());
+    QVERIFY(marker.remove());
+    click("refreshBackupOverview");
+    QVERIFY(protection->isEnabled());
     const auto history = [&](const QString &client, const QString &path) {
       return workspace.manageTools({"history", client, path});
     };
@@ -3762,21 +3785,36 @@ ApplicationWindow {
     QVERIFY(!previewRestore->isEnabled());
     // A later, independent batch must not turn Undo into "restore latest".
     const auto openPath = directory.filePath("opencode/opencode.json");
-    const auto version = history("opencode", openPath)
-                             .value("versions")
-                             .toList()
-                             .first()
-                             .toMap()
-                             .value("id")
-                             .toString();
+    const auto ompPath = directory.filePath("mcp.json");
+    const auto latest = [&](const QString &client, const QString &path) {
+      return history(client, path)
+          .value("versions")
+          .toList()
+          .value(0)
+          .toMap()
+          .value("id")
+          .toString();
+    };
     const auto plan = workspace.manageTools(
-        {"preview-backups", "restore", "opencode", openPath, version});
+        {"preview-backups", "restore", "opencode", openPath,
+         latest("opencode", openPath), "omp", ompPath, latest("omp", ompPath)});
     const auto another =
         workspace.manageTools(QStringList{"apply-backups", "restore",
                                           plan.value("revision").toString()} +
                               plan.value("decisions").toStringList());
-    QCOMPARE(another.value("updated").toInt(), 1);
+    QCOMPARE(another.value("updated").toInt(), 2);
     click("refreshBackupOverview");
+    click("restoreHistory");
+    click("selectAllUndo");
+    click("undoClient-omp");
+    click("previewUndo");
+    QVERIFY(visibleItem(window->contentItem(), "batchDiff-omp"));
+    QVERIFY(!visibleItem(window->contentItem(), "batchDiff-opencode"));
+    click("toolCenterBack");
+    click("previewUndo");
+    click("confirmBackupBatch");
+    QCOMPARE(status("omp"), "missing");
+    QCOMPARE(status("opencode"), "connected");
     click("restoreHistory");
     auto *batches = visibleItem(window->contentItem(), "restoreBatchPicker");
     QVERIFY(batches);
@@ -3784,6 +3822,14 @@ ApplicationWindow {
     batches->forceActiveFocus();
     QTest::keyClick(window, Qt::Key_Down);
     QCOMPARE(batches->property("currentIndex").toInt(), 1);
+    auto *excluded = visibleItem(window->contentItem(), "undoClient-codex");
+    QVERIFY(excluded && !excluded->isEnabled());
+    auto *previewUndo = visibleItem(window->contentItem(), "previewUndo");
+    QVERIFY(previewUndo && previewUndo->isEnabled());
+    click("undoClient-claude-code");
+    QVERIFY(!previewUndo->isEnabled());
+    click("undoClient-claude-code");
+    QVERIFY(previewUndo->isEnabled());
     click("previewUndo");
     QVERIFY(!visibleItem(window->contentItem(), "restoreStatus-codex"));
     auto *removal = visibleItem(window->contentItem(), "batchDiff-claude-code");

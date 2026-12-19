@@ -3338,6 +3338,42 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
+        <translation>Шифрование не завершено. Проверьте системное хранилище учётных данных и файлы копий, затем повторите попытку.</translation>
+    </message>
+    <message>
+        <source>Current profiles’ backups are encrypted.</source>
+        <translation>Копии текущих профилей зашифрованы.</translation>
+    </message>
+    <message>
+        <source>Backups locked. Unlock the system credential store and refresh.</source>
+        <translation>Копии заблокированы. Разблокируйте системное хранилище учётных данных и обновите список.</translation>
+    </message>
+    <message>
+        <source>Not run</source>
+        <translation>Не выполнялось</translation>
+    </message>
+    <message>
+        <source>Unconfirmed · check current settings</source>
+        <translation>Не подтверждено · проверьте текущие настройки</translation>
+    </message>
+    <message>
+        <source>Encrypt existing backups for current profiles and all new backups with a system-stored key. Losing the key makes them unreadable. Client settings will not change.</source>
+        <translation>Зашифровать имеющиеся копии текущих профилей и все новые копии ключом из системного хранилища. При потере ключа их нельзя будет прочитать. Настройки клиентов не изменятся.</translation>
+    </message>
+    <message>
+        <source>Interrupted batch detected. Check restore history. No client edits were replayed.</source>
+        <translation>Обнаружена прерванная операция. Проверьте журнал восстановления. Изменения клиентов не выполнялись повторно.</translation>
+    </message>
+    <message>
+        <source>Verify encryption…</source>
+        <translation>Проверить шифрование…</translation>
+    </message>
+    <message>
+        <source>Encrypt backups…</source>
+        <translation>Зашифровать копии…</translation>
+    </message>
+    <message>
         <source>Gateway added</source>
         <translation>Шлюз добавлен</translation>
     </message>
@@ -3475,6 +3511,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Encrypt backups</source>
+        <translation>Зашифровать копии</translation>
+    </message>
     <message>
         <source>Restore history</source>
         <translation>История восстановлений</translation>

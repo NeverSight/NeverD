@@ -3338,6 +3338,42 @@ Qui compaiono note, script e rapporti.</translation>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
+        <translation>Cifratura incompleta. Controlla l’archivio credenziali del sistema e i file di backup e riprova.</translation>
+    </message>
+    <message>
+        <source>Current profiles’ backups are encrypted.</source>
+        <translation>I backup dei profili attuali sono cifrati.</translation>
+    </message>
+    <message>
+        <source>Backups locked. Unlock the system credential store and refresh.</source>
+        <translation>Backup bloccati. Sblocca l’archivio credenziali del sistema e aggiorna.</translation>
+    </message>
+    <message>
+        <source>Not run</source>
+        <translation>Non eseguito</translation>
+    </message>
+    <message>
+        <source>Unconfirmed · check current settings</source>
+        <translation>Non confermato · verifica le impostazioni attuali</translation>
+    </message>
+    <message>
+        <source>Encrypt existing backups for current profiles and all new backups with a system-stored key. Losing the key makes them unreadable. Client settings will not change.</source>
+        <translation>Cifra i backup esistenti dei profili attuali e tutti i nuovi backup con una chiave conservata dal sistema. Se la perdi, non potrai più leggerli. Le impostazioni dei client non cambieranno.</translation>
+    </message>
+    <message>
+        <source>Interrupted batch detected. Check restore history. No client edits were replayed.</source>
+        <translation>Rilevato un gruppo interrotto. Controlla la cronologia dei ripristini. Nessuna modifica ai client è stata ripetuta.</translation>
+    </message>
+    <message>
+        <source>Verify encryption…</source>
+        <translation>Verifica cifratura…</translation>
+    </message>
+    <message>
+        <source>Encrypt backups…</source>
+        <translation>Cifra i backup…</translation>
+    </message>
+    <message>
         <source>Gateway added</source>
         <translation>Gateway aggiunto</translation>
     </message>
@@ -3475,6 +3511,10 @@ Qui compaiono note, script e rapporti.</translation>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Encrypt backups</source>
+        <translation>Cifra i backup</translation>
+    </message>
     <message>
         <source>Restore history</source>
         <translation>Cronologia ripristini</translation>

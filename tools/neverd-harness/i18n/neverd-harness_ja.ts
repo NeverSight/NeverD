@@ -3338,6 +3338,42 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
+        <translation>暗号化は未完了です。システムの資格情報ストアとバックアップファイルを確認し、再試行してください。</translation>
+    </message>
+    <message>
+        <source>Current profiles’ backups are encrypted.</source>
+        <translation>現在のプロファイルのバックアップは暗号化されています。</translation>
+    </message>
+    <message>
+        <source>Backups locked. Unlock the system credential store and refresh.</source>
+        <translation>バックアップがロックされています。システムの資格情報ストアを解除して更新してください。</translation>
+    </message>
+    <message>
+        <source>Not run</source>
+        <translation>未実行</translation>
+    </message>
+    <message>
+        <source>Unconfirmed · check current settings</source>
+        <translation>未確認 · 現在の設定を確認してください</translation>
+    </message>
+    <message>
+        <source>Encrypt existing backups for current profiles and all new backups with a system-stored key. Losing the key makes them unreadable. Client settings will not change.</source>
+        <translation>システムに保管する鍵で、現在のプロファイルの既存のバックアップと今後のすべてのバックアップを暗号化します。鍵を紛失すると読み取れません。クライアント設定は変わりません。</translation>
+    </message>
+    <message>
+        <source>Interrupted batch detected. Check restore history. No client edits were replayed.</source>
+        <translation>中断された一括処理があります。復元履歴を確認してください。クライアント設定の変更は再実行していません。</translation>
+    </message>
+    <message>
+        <source>Verify encryption…</source>
+        <translation>暗号化を検証…</translation>
+    </message>
+    <message>
+        <source>Encrypt backups…</source>
+        <translation>バックアップを暗号化…</translation>
+    </message>
+    <message>
         <source>Gateway added</source>
         <translation>ゲートウェイを追加</translation>
     </message>
@@ -3475,6 +3511,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Encrypt backups</source>
+        <translation>バックアップを暗号化</translation>
+    </message>
     <message>
         <source>Restore history</source>
         <translation>復元履歴</translation>

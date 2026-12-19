@@ -82,14 +82,47 @@ QVariantMap HarnessController::manageTools(const QStringList &args) {
                               DataDirectory};
   if (args == QStringList{"clients"})
     return {{"clients", gatewayClients(command, arguments)}};
-  if (!args.isEmpty() &&
-      (args.first() == "backup-overview" || args.first() == "preview-backups" ||
-       args.first() == "apply-backups"))
+  // A system authorization prompt and a full archive migration can outlast
+  // the workspace request deadline. Serialize backup access until completion.
+  const auto action = args.value(0);
+  const bool batch = action == "backup-overview" ||
+                     action == "preview-backups" || action == "apply-backups";
+  const bool history = action == "history" || action == "preview" ||
+                       action == "restore" || action == "set-retention" ||
+                       action == "delete-backup" || action == "clear-old";
+  if (EncryptingBackups &&
+      (batch || history || action == "connect" || action == "disconnect" ||
+       action == "encrypt-backups"))
+    return {{"registration", "backup-locked"}};
+  if (action == "encrypt-backups") {
+    if (args.size() != 1)
+      return {{"registration", "encryption-blocked"}};
+    auto *watcher = new QFutureWatcher<QVariantMap>(this);
+    const int request = ++ToolRequestId;
+    EncryptingBackups = true;
+    ++CredentialJobs;
+    emit credentialChanged();
+    // Keep agent.lock until the last private write, even on a stdio EOF.
+    connect(this, &QObject::destroyed, watcher,
+            [watcher] { watcher->waitForFinished(); });
+    connect(watcher, &QFutureWatcher<QVariantMap>::finished, this,
+            [this, watcher, request] {
+              const auto result = watcher->result();
+              watcher->deleteLater();
+              EncryptingBackups = false;
+              --CredentialJobs;
+              emit credentialChanged();
+              emit backupEncryptionFinished(
+                  request, QJsonObject::fromVariantMap(result));
+            });
+    watcher->setFuture(QtConcurrent::run([args, command, arguments] {
+      return gatewayBackups(args, command, arguments);
+    }));
+    return {{"requestId", request}};
+  }
+  if (batch)
     return gatewayBackups(args, command, arguments);
-  if (!args.isEmpty() &&
-      (args.first() == "history" || args.first() == "preview" ||
-       args.first() == "restore" || args.first() == "set-retention" ||
-       args.first() == "delete-backup" || args.first() == "clear-old")) {
+  if (history) {
     const int count = args.first() == "history"   ? 3
                       : args.first() == "preview" ? 4
                                                   : 5;
@@ -120,7 +153,7 @@ QVariantMap HarnessController::manageTools(const QStringList &args) {
       return status;
     delete Probe.data();
     Probe = new GatewayProbe(this);
-    const auto request = ++ProbeId;
+    const auto request = ++ToolRequestId;
     Probe->start(client, command, arguments, profile,
                  [this, request, client, command, arguments, profile,
                   path = status.value("path").toString()](QJsonObject result) {

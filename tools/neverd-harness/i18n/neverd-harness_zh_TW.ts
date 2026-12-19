@@ -3338,6 +3338,42 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
+        <translation>加密未完成。請檢查系統認證存放區和備份檔案後重試。</translation>
+    </message>
+    <message>
+        <source>Current profiles’ backups are encrypted.</source>
+        <translation>目前設定檔的備份已加密。</translation>
+    </message>
+    <message>
+        <source>Backups locked. Unlock the system credential store and refresh.</source>
+        <translation>備份已鎖定。請解鎖系統認證存放區後重新整理。</translation>
+    </message>
+    <message>
+        <source>Not run</source>
+        <translation>未執行</translation>
+    </message>
+    <message>
+        <source>Unconfirmed · check current settings</source>
+        <translation>結果未確認 · 請核對目前設定</translation>
+    </message>
+    <message>
+        <source>Encrypt existing backups for current profiles and all new backups with a system-stored key. Losing the key makes them unreadable. Client settings will not change.</source>
+        <translation>使用系統保管的金鑰，加密目前設定檔的既有備份及日後所有新備份。金鑰遺失後將無法讀取備份。用戶端設定不會變更。</translation>
+    </message>
+    <message>
+        <source>Interrupted batch detected. Check restore history. No client edits were replayed.</source>
+        <translation>偵測到中斷的批次，請查看還原記錄。未重新執行任何用戶端設定變更。</translation>
+    </message>
+    <message>
+        <source>Verify encryption…</source>
+        <translation>驗證加密…</translation>
+    </message>
+    <message>
+        <source>Encrypt backups…</source>
+        <translation>加密備份…</translation>
+    </message>
+    <message>
         <source>Gateway added</source>
         <translation>已新增閘道</translation>
     </message>
@@ -3475,6 +3511,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Encrypt backups</source>
+        <translation>加密備份</translation>
+    </message>
     <message>
         <source>Restore history</source>
         <translation>還原紀錄</translation>

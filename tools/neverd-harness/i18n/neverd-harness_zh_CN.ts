@@ -3338,6 +3338,42 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>BackupOverview</name>
     <message>
+        <source>Encryption incomplete. Check the system credential store and backup files, then retry.</source>
+        <translation>加密未完成。请检查系统凭据存储和备份文件后重试。</translation>
+    </message>
+    <message>
+        <source>Current profiles’ backups are encrypted.</source>
+        <translation>当前配置的备份已加密。</translation>
+    </message>
+    <message>
+        <source>Backups locked. Unlock the system credential store and refresh.</source>
+        <translation>备份已锁定。请解锁系统凭据存储后刷新。</translation>
+    </message>
+    <message>
+        <source>Not run</source>
+        <translation>未执行</translation>
+    </message>
+    <message>
+        <source>Unconfirmed · check current settings</source>
+        <translation>结果未确认 · 请核对当前配置</translation>
+    </message>
+    <message>
+        <source>Encrypt existing backups for current profiles and all new backups with a system-stored key. Losing the key makes them unreadable. Client settings will not change.</source>
+        <translation>使用系统保管的密钥，加密当前配置的已有备份和今后所有新备份。密钥丢失后，备份将无法读取。客户端配置不会改变。</translation>
+    </message>
+    <message>
+        <source>Interrupted batch detected. Check restore history. No client edits were replayed.</source>
+        <translation>检测到中断的批次，请查看恢复记录。未重新执行任何客户端配置更改。</translation>
+    </message>
+    <message>
+        <source>Verify encryption…</source>
+        <translation>验证加密…</translation>
+    </message>
+    <message>
+        <source>Encrypt backups…</source>
+        <translation>加密备份…</translation>
+    </message>
+    <message>
         <source>Gateway added</source>
         <translation>已添加网关</translation>
     </message>
@@ -3475,6 +3511,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ToolCenter</name>
+    <message>
+        <source>Encrypt backups</source>
+        <translation>加密备份</translation>
+    </message>
     <message>
         <source>Restore history</source>
         <translation>恢复记录</translation>
