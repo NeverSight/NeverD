@@ -13,12 +13,16 @@
 #include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/loader/Limits.h"
+#include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/loader/SymbolDecoration.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/Object/ELF.h"
+#include "llvm/Support/DJB.h"
+#include "llvm/Support/Endian.h"
 
 #include <algorithm>
 #include <map>
@@ -244,6 +248,81 @@ bool hasLegacyNilPanic(const BinaryImage &Img, const GoModuleInfo &Module) {
 }
 
 } // namespace
+
+std::optional<VDSOTimeSlots> legacyVDSOTimeSlots(const BinaryImage &Img) {
+  const auto &M = Img.ExceptionMetadata.GoModule;
+  if (!M || Img.Arch != Arch::X64 || Img.Format != BinaryFormat::ELF ||
+      !Img.is64Bit() || M->PclnTabMagic != Go12Magic || M->PtrSize != 8 ||
+      !M->StackArguments || M->RegisterArguments)
+    return {};
+
+  // runtime.vdsoSymbolKeys is a Go slice. In the two-key layout both its
+  // header and its backing array reside in .data. Read only the linked
+  // initializer. A relocated, truncated or ambiguous record proves nothing.
+  constexpr unsigned Word = sizeof(uint64_t);
+  constexpr unsigned SliceBytes = 3 * Word, KeyBytes = 4 * Word;
+  constexpr unsigned Count = 2, KeysBytes = Count * KeyBytes;
+  const Section *Data = Img.getDataSection();
+  if (!Data || !Data->isWritable() || Data->isExecutable() || Data->VA % Word ||
+      Data->Size < SliceBytes + KeysBytes ||
+      Data->Size > limits::loader::kMaxImageReadBytes)
+    return {};
+  const auto *Mapping = Img.getSegmentFor(Data->VA);
+  if (!Mapping || !Mapping->isWritable() || Mapping->isExecutable() ||
+      Mapping->ReadOnlyAfterRelocations)
+    return {};
+  const auto Bytes = readInitialImageBytes(Img, Data->VA, Data->Size);
+  if (!Bytes)
+    return {};
+  using namespace llvm::support::endian;
+  const auto Slot = [&](const uint8_t *Key,
+                        llvm::StringRef Name) -> std::optional<va_t> {
+    // vdsoSymbolKey holds a Go string, its two ELF lookup hashes, and
+    // the address of a word that the runtime fills in during startup.
+    if (read64le(Key + Word) != Name.size() ||
+        read32le(Key + 2 * Word) != llvm::object::hashSysV(Name) ||
+        read32le(Key + 2 * Word + sizeof(uint32_t)) != llvm::djbHash(Name))
+      return {};
+    auto Text = readImmutableImageBytes(Img, read64le(Key), Name.size());
+    if (!Text || !llvm::equal(*Text, Name))
+      return {};
+    const va_t Address = read64le(Key + 3 * Word);
+    const auto *S = Img.getSectionFor(Address);
+    const auto *Seg = Img.getSegmentFor(Address);
+    if (!S || !S->isWritable() || S->isExecutable() || Address % Word || !Seg ||
+        !Seg->isWritable() || Seg->isExecutable() ||
+        Seg->ReadOnlyAfterRelocations || Address > InvalidVA - Word ||
+        !S->contains(Address + Word - 1) || !Seg->contains(Address + Word - 1))
+      return {};
+    return Address;
+  };
+  std::optional<VDSOTimeSlots> Found;
+  for (size_t I = 0; I <= Bytes->size() - SliceBytes; I += Word) {
+    const uint8_t *Header = Bytes->data() + I;
+    if (read64le(Header + Word) != Count ||
+        read64le(Header + 2 * Word) != Count)
+      continue;
+    const va_t Keys = read64le(Header);
+    if (Keys < Data->VA || Keys % Word ||
+        Keys - Data->VA > Bytes->size() - KeysBytes)
+      continue;
+    const size_t Offset = Keys - Data->VA;
+    if (Offset < I + SliceBytes && I < Offset + KeysBytes)
+      continue;
+    const auto *First = Bytes->data() + Offset;
+    const auto Wall = Slot(First, "__vdso_gettimeofday");
+    if (!Wall)
+      continue;
+    const auto Clock = Slot(First + KeyBytes, "__vdso_clock_gettime");
+    if (!Clock)
+      continue;
+    if (Found || *Wall == *Clock || Data->contains(*Wall) ||
+        Data->contains(*Clock))
+      return {};
+    Found = VDSOTimeSlots{*Wall, *Clock};
+  }
+  return Found;
+}
 
 bool hasGoRuntimeMetadata(const BinaryImage &Img) {
   const ImageReader R(Img);

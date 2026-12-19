@@ -14,6 +14,7 @@
 #include "../../../safety/StackSlotFlow.h"
 #include "../X86/RegistrationCallStacks.h"
 #include "../X86/SEHCallStackRanges.h"
+#include "../X86/X64GoClockStack.h"
 #include "../X86/X64StackProbeAllocations.h"
 #include "../abi/MedABIPassDetail.h"
 
@@ -340,6 +341,35 @@ RegistrationCalls registrationCalls(
 }
 } // namespace
 
+// For a variable SP, revalidate the exact adjacent subtraction and store.
+// A numeric offset cannot describe the address on the alternate stack.
+// The caller still decodes the current instruction and checks the PC.
+static const MedOp *dynamicReturnStore(const MedBlock &Block, size_t Position,
+                                       const MedVar &SP, unsigned Width,
+                                       MedDefSiteIndex &Defs) {
+  if (Position < 2 || SP.Kind != MedVar::Reg || SP.Size != Width)
+    return nullptr;
+  const auto &Call = Block.Ops[Position];
+  const auto &Sub = Block.Ops[Position - 2];
+  const auto &Store = Block.Ops[Position - 1];
+  if (Sub.Dead || Sub.Opcode != NdOp::INT_SUB || Sub.NumInputs != 2 ||
+      Sub.Addr != Call.Addr || Sub.Output.Kind != MedVar::Temp ||
+      Sub.Output.Size != Width || Sub.Inputs[0] != SP ||
+      Sub.Inputs[0].Size != Width || Sub.Inputs[0].RegOff != SP.RegOff ||
+      !Sub.Inputs[1].isConst() || Sub.Inputs[1].Size != Width ||
+      Sub.Inputs[1].ConstVal != Width || Store.Dead ||
+      Store.Addr != Call.Addr || Store.Opcode != NdOp::STORE ||
+      Store.NumInputs != 2 ||
+      Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Store.MemoryOrdering != NdMemoryOrdering::None ||
+      Store.Inputs[0] != Sub.Output || Store.Inputs[0].Size != Width ||
+      !Store.Inputs[1].isConst() || Store.Inputs[1].Size != Width ||
+      Store.Inputs[1].Provenance != ConstantAddressProvenance::Scalar ||
+      Defs.find(Store.Inputs[0]).Op != &Sub)
+    return nullptr;
+  return &Store;
+}
+
 static bool checkSourceCallReturnReads(
     const MedFunc &Func, const BinaryImage &Image, std::string &Diagnostic,
     size_t &Remaining, const LowFunc *FreshSource,
@@ -370,6 +400,7 @@ static bool checkSourceCallReturnReads(
   };
   std::vector<const MedOp *> Calls;
   std::vector<const MedOp *> Memory;
+  std::map<const MedOp *, const MedBlock *> CallBlocks;
   std::map<const MedOp *, std::pair<int, size_t>> Positions;
   for (const MedBlock &Block : Func.Blocks) {
     if (!charge(Remaining, 1) || !charge(Remaining, Block.Ops.size()))
@@ -385,6 +416,8 @@ static bool checkSourceCallReturnReads(
         // original encodings remain possible writes, not zero-byte writes.
         if (!Bias || *Bias != 0) {
           Calls.push_back(&Op);
+          if (Image.Arch == Arch::X64 && Image.ExceptionMetadata.GoModule)
+            CallBlocks.emplace(&Op, &Block);
           Positions.emplace(&Op, std::pair{Block.Id, I});
         }
       }
@@ -458,6 +491,7 @@ static bool checkSourceCallReturnReads(
   std::map<std::pair<int, size_t>, const Access *> StoresByPosition;
   for (const auto &[Op, A] : Stores)
     StoresByPosition.emplace(std::pair{A.Block, A.Position}, &A);
+  MedDefSiteIndex Definitions(Func);
   for (auto It = CallEnds.begin(); It != CallEnds.end();) {
     const MedOp *Call = It->first;
     const auto [BlockId, Position] = Positions.at(Call);
@@ -470,6 +504,20 @@ static bool checkSourceCallReturnReads(
             A.Begin == It->second->Min - Width && A.End == It->second->Max &&
             A.Op->Inputs[1].isConst())
           Store = A.Op;
+      }
+    }
+    if (!It->second && Position >= 2 && CallBlocks.count(Call) &&
+        StackPointers.count(Call)) {
+      const auto &SP = StackPointers.at(Call);
+      const auto &Block = *CallBlocks.at(Call);
+      Store = dynamicReturnStore(Block, Position, SP, Width, Definitions);
+      if (Store) {
+        const auto Frame = x64_go_clock::frameBytes(Func, FreshSource, Image,
+                                                    *Call, SP, Remaining);
+        if (!Remaining)
+          return Exhausted();
+        if (!Frame || Func.FrameSize < *Frame)
+          Store = nullptr;
       }
     }
     if (Store) {
@@ -1646,14 +1694,22 @@ bool preserveSourceCallReturnWrites(MedFunc &Func, const BinaryImage &Image,
   size_t Index = 0;
   for (const MedOp *Call : Observed) {
     const auto Offset = Offsets[Index++];
-    if (!Offset || *Offset > 0 ||
-        *Offset < -limits::ir::kSourceStackFrameMaxFrame + Width)
-      return Refuse();
+    if (!Offset) {
+      const auto Frame = x64_go_clock::frameBytes(
+          Func, FreshSource, Image, *Call, Stacks.at(Call), Remaining);
+      if (!Frame)
+        return Refuse();
+      FrameSize = std::max(FrameSize, *Frame);
+    } else {
+      if (*Offset > 0 ||
+          *Offset < -limits::ir::kSourceStackFrameMaxFrame + Width)
+        return Refuse();
+      FrameSize = std::max(FrameSize, Width - *Offset);
+    }
     const auto PC = callFallthrough(Image, Call->Addr, Decode);
     if (!PC)
       return Refuse();
     Writes.emplace(Call, Write{Stacks.at(Call), *PC});
-    FrameSize = std::max(FrameSize, Width - *Offset);
   }
   int MaximumId = 0;
   const auto Visit = [&](const MedVar &V) {

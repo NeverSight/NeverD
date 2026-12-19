@@ -74,12 +74,13 @@ bool goWriteBarrierKeeps(Arch A, GoWriteBarrierKind Kind, uint64_t Register);
 std::optional<FixedIntegerCallArguments>
 goWriteBarrierArguments(const BinaryImage &Img, va_t Entry);
 
-/// Whether the indirect call at \p Call of \p Blocks[\p Block], in arm64
-/// assembly at \p Caller of a register-ABI image, reaches code the Go
-/// toolchain did not build.  Assembly calls Go code by name or through a
-/// func value, whose
-/// code pointer is the word the closure context register points at when the
-/// call is made (`MOVD R3, R26; MOVD 0(R3), R3; BL (R3)`).  A call through
+/// Whether an indirect call from Go assembly reaches platform code. Legacy
+/// x86-64 clock wrappers must read a registered vDSO slot and pass the current
+/// stack pointer in the corresponding buffer register.
+///
+/// On arm64 with the register ABI, assembly calls Go code by name or through
+/// a func value, whose code pointer the closure context register points at when
+/// the call is made (`MOVD R3, R26; MOVD 0(R3), R3; BL (R3)`).  A call through
 /// any other pointer it loads is a call into the platform's code: a vDSO
 /// routine whose address a variable holds (`runtime.nanotime1`), a C
 /// function a cgo call passes (`runtime.asmcgocall`).  The values of the

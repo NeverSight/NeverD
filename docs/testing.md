@@ -23336,6 +23336,13 @@ RBX and RBP. Read as C, both are prologue saves. In Go code only RBP's is.
 closure call in Go assembly, where the call takes no argument, and the same
 bytes in C, where it takes RDI, RSI and RDX.
 
+`X64GoClockTest.*` in `NeverDLiftTests` links a Linux/amd64 clock wrapper
+and its vDSO registration data with Clang and LLD. It checks both argument
+layouts, the choice of the caller stack or g0, and the exact return word
+pushed on the selected stack. Swapped dispatch slots, damaged keys, a changed
+branch predecessor, an extra entry, a different TLS segment or alignment,
+and stale return words must all invalidate the corresponding proof.
+
 `GoStackArguments.ThreadLocalProloguesProveTheStackABI` builds Go
 1.16-magic amd64 images. A thread-local g prologue proves the stack ABI.
 Go 1.17's `cmp rsp, [r14+0x10]` beside it disproves it, and with no prologue

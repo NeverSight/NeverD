@@ -17,6 +17,7 @@
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/CodePointerSources.h"
 #include "neverd/loader/Go/GoCode.h"
+#include "neverd/loader/Go/GoRuntimeEH.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -135,6 +136,45 @@ bool isStackCheckStep(const LowOp &Op) {
   }
 }
 
+/// A full-width RIP-relative load of a vDSO dispatch slot. Require the
+/// whole address calculation from this instruction, including its base.
+std::optional<va_t> ripLoadSlot(const LowBlock &Block, size_t I) {
+  const auto &Ops = Block.Ops;
+  const auto &Load = Ops[I];
+  constexpr unsigned Word = x86reg::GeneralRegStride;
+  if (I < 2 || Load.Opcode != NdOp::LOAD || Load.NumInputs != 1 ||
+      !Load.Inputs[0].isTemp() || Load.Inputs[0].Size != Word ||
+      Load.MemoryOrdering != NdMemoryOrdering::None)
+    return {};
+  const auto &Base = Ops[I - 2];
+  const auto &Add = Ops[I - 1];
+  if (Base.Addr != Load.Addr || Add.Addr != Load.Addr ||
+      Base.Opcode != NdOp::COPY || Base.NumInputs != 1 ||
+      Base.Output != Load.Inputs[0] || Base.Output.Size != Word ||
+      Add.Output != Base.Output || Add.Output.Size != Word ||
+      Add.Inputs[0].Size != Word || Add.Opcode != NdOp::INT_ADD ||
+      Add.NumInputs != 2 || Add.Inputs[0] != Base.Output)
+    return {};
+  const auto &PC = Base.Inputs[0];
+  const auto &Disp = Add.Inputs[1];
+  if (!PC.isConst() || PC.Size != Word ||
+      (PC.Provenance != ConstantAddressProvenance::Address &&
+       !isCodeAddressProvenance(PC.Provenance)) ||
+      !Disp.isConst() || Disp.Size != Word ||
+      Disp.Provenance != ConstantAddressProvenance::Scalar)
+    return {};
+  const auto &Bounds = Block.InstructionBoundaries;
+  auto It = llvm::lower_bound(Bounds, I - 2, [](const auto &B, size_t Start) {
+    return B.FirstOp < Start;
+  });
+  if (It == Bounds.end() || It->FirstOp != I - 2 || It->Address != Load.Addr ||
+      It->OpCount < 3 || !It->Size || It->Address > InvalidVA - It->Size ||
+      PC.Offset != It->Address + It->Size)
+    return {};
+  // Effective addresses wrap at register width on this target.
+  return PC.Offset + Disp.Offset;
+}
+
 } // namespace
 
 bool isGoCode(const BinaryImage &Img, va_t Address) {
@@ -237,24 +277,36 @@ bool goAssemblyCallsPlatformCode(const BinaryImage &Img, va_t Caller,
                                  size_t Call) {
   const auto &Module = Img.ExceptionMetadata.GoModule;
   const std::optional<uint64_t> Context = goClosureContextRegister(Img.Arch);
-  // x86-64's routines of this kind switch to the system stack before the
-  // call (`runtime.nanotime1`, `time.now`).  With the stack pointer they
-  // hold in R12 kept, the frame they return to is known again, and the
-  // source frame check refuses them for the return address the call pushed
-  // on the other stack, which it cannot place.  Until it follows a stack
-  // switch, an x86-64 call of this kind stays Go's, which keeps less.
-  if (Img.Arch != Arch::AArch64)
-    return false;
-  if (!Module || !Module->RegisterArguments || !Context ||
-      !isGoCode(Img, Caller) || !inRanges(Module->GoAssembly, Caller) ||
-      Block >= Blocks.size() || Call >= Blocks[Block].Ops.size() ||
+  if ((Img.Arch != Arch::X64 && Img.Arch != Arch::AArch64) || !Module ||
+      !Context || !isGoCode(Img, Caller) || Block >= Blocks.size() ||
+      Call >= Blocks[Block].Ops.size() ||
       Blocks[Block].Ops[Call].Opcode != NdOp::INDIR_CALL ||
       Blocks[Block].Ops[Call].NumInputs < 1)
+    return false;
+  std::optional<go_loader::VDSOTimeSlots> Slots;
+  if (Img.Arch == Arch::X64) {
+    // Old pclntab records lack FuncFlagAsm. Restrict this case to the two
+    // clock wrappers with their declared stack results and a complete
+    // registration table. A name alone cannot identify a platform call.
+    if (Img.Format != BinaryFormat::ELF || !Module->StackArguments ||
+        Module->RegisterArguments || Blocks[Block].Ops[Call].NumInputs != 1)
+      return false;
+    const auto Bytes = goFrameArgumentBytes(Img, Caller);
+    const auto Name = Img.statedFunctionNameAt(Caller);
+    if (!((Name == "runtime.walltime1" && Bytes == 12) ||
+          (Name == "runtime.nanotime1" && Bytes == 8)))
+      return false;
+    Slots = go_loader::legacyVDSOTimeSlots(Img);
+    if (!Slots)
+      return false;
+  } else if (!Module->RegisterArguments ||
+             !inRanges(Module->GoAssembly, Caller))
     return false;
   // The blocks behind the call, as far back as the limit, by index.
   std::map<int, size_t> IndexOf;
   for (size_t I = 0; I < Blocks.size(); ++I)
-    IndexOf.emplace(Blocks[I].Id, I);
+    if (!IndexOf.emplace(Blocks[I].Id, I).second)
+      return false;
   std::map<size_t, unsigned> Depth{{Block, 0}};
   for (std::vector<size_t> Work{Block}; !Work.empty();) {
     const size_t At = Work.back();
@@ -300,6 +352,7 @@ bool goAssemblyCallsPlatformCode(const BinaryImage &Img, va_t Caller,
   };
   const uint64_t Word = getTargetRegInfo(Img.Arch).PointerSize;
   std::map<unsigned, unsigned> LoadedFrom;
+  std::map<unsigned, uint64_t> TimeBufferRegister;
   const auto Run = [&](State &S, size_t At, size_t End) {
     for (size_t I = 0; I < End; ++I) {
       const LowOp &Op = Blocks[At].Ops[I];
@@ -327,8 +380,16 @@ bool goAssemblyCallsPlatformCode(const BinaryImage &Img, va_t Caller,
       } else {
         const unsigned Value = Number(Result, At, I);
         if (Whole && Op.Opcode == NdOp::LOAD && Op.NumInputs >= 1 &&
-            Op.MemoryAddressSpace == NdMemoryAddressSpace::Default)
+            Op.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
           LoadedFrom[Value] = ValueOf(S, Op.Inputs[0]);
+          if (Slots) {
+            const auto Slot = ripLoadSlot(Blocks[At], I);
+            if (Slot == Slots->ClockGettime)
+              TimeBufferRegister[Value] = x86reg::RSI;
+            else if (Slot == Slots->Gettimeofday)
+              TimeBufferRegister[Value] = x86reg::RDI;
+          }
+        }
         S.Known[Out] = Value;
       }
     }
@@ -406,6 +467,14 @@ bool goAssemblyCallsPlatformCode(const BinaryImage &Img, va_t Caller,
   const auto Loaded = LoadedFrom.find(ValueOf(*S, Target));
   if (Loaded == LoadedFrom.end())
     return false;
+  if (Slots) {
+    // The context register can legitimately disagree across the switch to
+    // g0. The exact variable and the buffer argument identify the call.
+    const auto It = TimeBufferRegister.find(Loaded->first);
+    return Target.Size == Word && It != TimeBufferRegister.end() &&
+           ValueOf(*S, NdVar::reg(It->second, Word)) ==
+               ValueOf(*S, NdVar::reg(x86reg::RSP, Word));
+  }
   const unsigned ContextValue = ValueOf(*S, NdVar::reg(*Context, Word));
   // A fresh number for disagreeing inputs is not evidence that a closure
   // descriptor and the context passed to the call differ on every path.

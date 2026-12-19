@@ -697,7 +697,10 @@ readInitialImageBytes(const BinaryImage &Image, va_t Address, uint32_t Size) {
   const bool LinkedI386 = Image.Arch == Arch::X86 &&
                           Image.Bits == Bitness::Bits32 &&
                           supportedPEImage(Image);
-  if ((!supportedImage(Image) && !LinkedI386) || !Size ||
+  const bool LinkedELF64 = Image.Format == BinaryFormat::ELF &&
+                           Image.Arch == Arch::X64 &&
+                           supportsImmutableImageReads(Image);
+  if ((!supportedImage(Image) && !LinkedI386 && !LinkedELF64) || !Size ||
       Size > ::neverd::limits::loader::kMaxImageReadBytes)
     return std::nullopt;
   const auto *Bytes = mappedBytes(Image, Address, Size, false);

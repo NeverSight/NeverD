@@ -40,7 +40,19 @@
 
 #include "neverd/loader/BinaryImage.h"
 
+#include <optional>
+
 namespace neverd::go_loader {
+
+/// Addresses of writable dispatch slots that the runtime fills in at startup.
+struct VDSOTimeSlots {
+  va_t Gettimeofday;
+  va_t ClockGettime;
+};
+
+/// The pair of vDSO symbol keys in a legacy Linux/amd64 Go executable.
+/// Both the slice and the named keys must agree, including in a stripped file.
+std::optional<VDSOTimeSlots> legacyVDSOTimeSlots(const BinaryImage &Img);
 
 /// Locate the `pclntab`, decode every `_func` record, and attribute the
 /// defer/panic/recover call sites found in each function body.  Records are
