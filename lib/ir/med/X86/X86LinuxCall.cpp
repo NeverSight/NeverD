@@ -140,7 +140,7 @@ std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name,
   // helper takes regs and the extracted u32 vector. Neither returns AX.
   if (Name == "common_interrupt" || Name == "__common_interrupt")
     return 2;
-  if (Name == "efi_call_virt_check_flags")
+  if (Name == "efi_call_virt_check_flags" || Name == "x86_pmu_stop")
     return 2;
   // drivers/cpufreq/cpufreq.c: the out-of-line part after the
   // suspended/absent checks still forwards the policy to ->stop().

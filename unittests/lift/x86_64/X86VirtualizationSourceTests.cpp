@@ -5138,7 +5138,7 @@ TEST(X86LinuxKernelSource, I386StaticCallDoesNotPreserveTheNullStubRegisters) {
         NameOrigin::Stated;
     checkKernelProjection(
         I,
-        [](const MedFunc &F, llvm::StringRef C) {
+        [Selected](const MedFunc &F, llvm::StringRef C) {
           ASSERT_EQ(F.CallInfos.size(), 1u);
           const auto &CI = F.CallInfos.front();
           const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
@@ -5146,6 +5146,9 @@ TEST(X86LinuxKernelSource, I386StaticCallDoesNotPreserveTheNullStubRegisters) {
           EXPECT_EQ(Op.Output.Size, 8u) << C.str();
           EXPECT_FALSE(Op.CallPreservedGPRs & (1u << (x86reg::RDX / 8)));
           EXPECT_FALSE(C.contains("no recovered semantics")) << C.str();
+          EXPECT_TRUE(C.contains("int64_t __SCT__x86_pmu_update(")) << C.str();
+          if (Selected)
+            EXPECT_TRUE(C.contains("%%edx")) << C.str();
         },
         Selected ? Entry + 13 : InvalidVA);
     I.Symbols.back().Name = "__SCT__x86_pmu_set_period";
@@ -5154,6 +5157,20 @@ TEST(X86LinuxKernelSource, I386StaticCallDoesNotPreserveTheNullStubRegisters) {
     I.Symbols.back().Size = 1;
     EXPECT_FALSE(x86LinuxCalls(I)->Pairs.contains(Entry + 13));
   }
+}
+
+TEST(X86LinuxKernelSource, PmuStopConsumesTheEventAndFlagsButReturnsNothing) {
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x31, 0xd2, 0xe8, 1, 0, 0, 0, 0xc3, 0xc3});
+  I.Symbols.front().Size = 8;
+  I.addSymbol("x86_pmu_stop", Entry + 8, 1, true).Origin = NameOrigin::Stated;
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_EQ(F.CallInfos.size(), 1u);
+    const auto &CI = F.CallInfos.front();
+    EXPECT_EQ(CI.Args.size(), 2u) << C.str();
+    EXPECT_EQ(F.Blocks[CI.BlockId].Ops[CI.OpIdx].Output.Size, 0u);
+    EXPECT_TRUE(C.contains("void x86_pmu_stop(")) << C.str();
+  });
 }
 
 TEST(X86LinuxKernelSource, I386SingleOmittedLeafBeforePushedArgument) {
