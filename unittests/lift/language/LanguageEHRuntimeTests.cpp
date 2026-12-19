@@ -8,6 +8,7 @@
 #include "LanguageEHTestsDetail.h"
 #include "gtest/gtest.h"
 
+#include "neverd/loader/ExceptionFunction.h"
 #include "neverd/loader/Limits.h"
 #include "neverd/sigs/SignatureDB.h"
 #include "neverd/sigs/SignatureMatcher.h"
@@ -17,6 +18,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <type_traits>
+#include <utility>
 
 namespace {
 
@@ -26,6 +28,38 @@ using namespace neverd::language_eh_test;
 
 static_assert(std::is_aggregate_v<ExceptionFunction>);
 static_assert(std::is_aggregate_v<ExceptionInfo>);
+
+TEST(ExceptionFunctionStorage, CopiesOverlappingLanguageRecordsIndependently) {
+  ExceptionFunction Frame;
+  EXPECT_LE(sizeof(Frame.Go), sizeof(void *));
+  EXPECT_LE(sizeof(Frame.Itanium), sizeof(void *));
+  EXPECT_FALSE(Frame.Go);
+  Frame.Itanium.emplace().LSDAVA = 0x2000;
+  Frame.Itanium->Actions.emplace_back();
+  Frame.Rust.emplace().LandingPads.emplace_back();
+
+  ExceptionFunction Copy = Frame;
+  ASSERT_TRUE(Copy.Itanium);
+  ASSERT_TRUE(Copy.Rust);
+  Copy.Itanium->Actions.clear();
+  Copy.Rust.reset();
+  EXPECT_EQ(Frame.Itanium->Actions.size(), 1u);
+  ASSERT_TRUE(Frame.Rust);
+  EXPECT_EQ(Frame.Rust->LandingPads.size(), 1u);
+
+  Copy = Frame;
+  Copy.Itanium->LSDAVA = 0x3000;
+  EXPECT_EQ(Frame.Itanium->LSDAVA, 0x2000u);
+  ExceptionFunction Moved = std::move(Copy);
+  ASSERT_TRUE(Moved.Itanium);
+  ASSERT_TRUE(Moved.Rust);
+  EXPECT_EQ(Moved.Itanium->LSDAVA, 0x3000u);
+  EXPECT_EQ(Moved.Itanium->Actions.size(), 1u);
+  Frame = ExceptionFunction{};
+  EXPECT_FALSE(Frame.Itanium);
+  EXPECT_FALSE(Frame.Rust);
+  EXPECT_EQ(Moved.Rust->LandingPads.size(), 1u);
+}
 
 //===----------------------------------------------------------------------===//
 // Language runtime identity
