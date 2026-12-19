@@ -7485,6 +7485,14 @@ checks a synchronous session-state observer during normal page admission: one
 viewport read must produce one pending query without recursive context refresh.
 Run with the chooser cancellation and discovery-selection tests.
 
+`bundledSignaturesApplyWithoutAskingForADirectory` checks that the Functions
+window's context menu offers **Apply bundled signatures** on a row and below
+the rows. The command applies the `signature/` tree beside the executable
+without a dialog. Like `bundledSignaturesAreOptIn`, it follows the build:
+with a staged tree, Output names it and the worker applies it. Without one,
+Output names the missing folder and the worker gets no request. Run it with
+and without a staged `signature/` after changing the bundled tree.
+
 `generationCreatesIndependentWindows` checks the shared desktop controller's
 F5/Tab and IR commands: independent functions, repeated generation of the same
 function, refresh within a code pane, pending assembly jumps, tab placement,

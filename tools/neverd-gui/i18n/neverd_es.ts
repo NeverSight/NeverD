@@ -124,6 +124,14 @@
         <translation>Aplicar todos los paquetes coincidentes de un árbol de firmas</translation>
     </message>
     <message>
+        <source>Apply &amp;bundled signatures</source>
+        <translation>Aplicar las firmas &amp;incluidas</translation>
+    </message>
+    <message>
+        <source>Apply every matching pack of the signature folder beside the executable, without choosing a directory</source>
+        <translation>Aplicar todos los paquetes coincidentes de la carpeta signature junto al ejecutable, sin elegir un directorio</translation>
+    </message>
+    <message>
         <source>Create &amp;LST file...</source>
         <translation>Crear archivo &amp;LST...</translation>
     </message>
@@ -4737,6 +4745,14 @@ Destino %1</translation>
     <message>
         <source>Signature pack applied: %1 byte matches</source>
         <translation>Paquete de firmas aplicado: %1 coincidencias de bytes</translation>
+    </message>
+    <message>
+        <source>Applying bundled signatures from %1</source>
+        <translation>Aplicando las firmas incluidas desde %1</translation>
+    </message>
+    <message>
+        <source>No bundled signature folder at %1</source>
+        <translation>No hay una carpeta de firmas incluidas en %1</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>

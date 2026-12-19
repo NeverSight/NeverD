@@ -15099,6 +15099,82 @@ private slots:
              QStringLiteral("map"));
   }
 
+  void bundledSignaturesApplyWithoutAskingForADirectory() {
+    // Apply bundled signatures, under File, Load file and in the Functions
+    // window's context menu on a row or below the rows, applies the tree
+    // beside the executable that Options, General applies on open, without
+    // asking for a directory.  Output names the tree; a build that staged
+    // none says where it looked, and the worker hears nothing.
+    QTemporaryDir directory;
+    const auto path = writeFixture(directory, QStringLiteral("fixture.bin"));
+    QVERIFY(!path.isEmpty());
+    Workbench bench;
+    bench.window->openFile(path);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *functions = bench.functions();
+    QTRY_COMPARE_WITH_TIMEOUT(functions->model().total(), 600, OpenTimeoutMs);
+    auto *apply = bench.action(ActionId::FileLoadBundledSignatures);
+    QTRY_VERIFY(apply->isEnabled());
+
+    // The context menu the list shows at \p position: its actions, which only
+    // the registry's outlive it, and their texts, read before it closes.
+    struct Offer {
+      QList<QAction *> actions;
+      QStringList texts;
+    };
+    auto *table = functions->table();
+    const auto offered = [&](const QPoint &position) {
+      Offer offer;
+      QTimer probe;
+      connect(&probe, &QTimer::timeout, this, [&] {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu)
+          return;
+        probe.stop();
+        for (auto *action : menu->actions()) {
+          offer.actions << action;
+          offer.texts << action->text();
+        }
+        menu->close();
+      });
+      probe.start(5);
+      emit table->customContextMenuRequested(position);
+      return offer;
+    };
+    const QModelIndex row = functions->model().index(20, 0);
+    table->scrollTo(row);
+    const auto onRow = offered(table->visualRect(row).center());
+    QVERIFY(onRow.actions.contains(apply));
+    QVERIFY(onRow.texts.contains(bench.action(ActionId::EditFunction)->text()));
+    functions->setFilterText(QStringLiteral("no_such_function"));
+    QTRY_COMPARE_WITH_TIMEOUT(functions->model().filter(),
+                              QStringLiteral("no_such_function"),
+                              OpenTimeoutMs);
+    QTRY_COMPARE_WITH_TIMEOUT(functions->model().rowCount(), 0, OpenTimeoutMs);
+    QCOMPARE(offered(QPoint(4, 4)).actions, QList<QAction *>{apply});
+
+    auto *log = bench.window->findChild<OutputWindow *>()
+                    ->findChild<QPlainTextEdit *>();
+    QVERIFY(log);
+    const auto tree = Session::bundledSignatureTree();
+    QCOMPARE(tree, QCoreApplication::applicationDirPath() +
+                       QStringLiteral("/signature"));
+    const auto shown = QDir::toNativeSeparators(tree);
+    const auto applying =
+        QStringLiteral("Applying bundled signatures from %1").arg(shown);
+    apply->trigger();
+    if (QFileInfo(tree).isDir()) {
+      QVERIFY(log->toPlainText().contains(applying));
+      QTRY_VERIFY_WITH_TIMEOUT(log->toPlainText().contains(QStringLiteral(
+                                   "Signature pack applied: 0 byte matches")),
+                               OpenTimeoutMs);
+    } else {
+      QVERIFY(log->toPlainText().contains(
+          QStringLiteral("No bundled signature folder at %1").arg(shown)));
+      QVERIFY(!log->toPlainText().contains(applying));
+    }
+  }
+
   void symbolQuestionAtStartupGreetsAlone_data() {
     QTest::addColumn<bool>("accept");
     QTest::newRow("yes") << true;

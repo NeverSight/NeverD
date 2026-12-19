@@ -122,6 +122,13 @@ the working directory. Output reports byte matches or a warning if the tree
 could not be loaded. This does not change the current image or disable manual
 signature loading.
 
+**File → Load file → Apply bundled signatures** applies that same tree to the
+open image at once, without asking for a directory. The Functions window's
+context menu offers it too, on a row or below the rows. Output names the tree,
+then the byte matches. A build without the `signatures` submodule stages no
+tree; then nothing loads, and Output names the folder it looked for.
+**Signature directory...** still applies any other tree.
+
 When a PE capture omits its trailing TLS or certificate data, the loader
 reports the unavailable metadata. The original header bytes remain available
 in the hex view. TLS uses an image RVA and the certificate uses a file offset.

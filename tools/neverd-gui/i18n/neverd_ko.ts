@@ -124,6 +124,14 @@
         <translation>시그니처 트리에서 일치하는 모든 팩을 적용합니다</translation>
     </message>
     <message>
+        <source>Apply &amp;bundled signatures</source>
+        <translation>기본 제공 시그니처 적용(&amp;B)</translation>
+    </message>
+    <message>
+        <source>Apply every matching pack of the signature folder beside the executable, without choosing a directory</source>
+        <translation>디렉터리를 선택하지 않고 실행 파일 옆의 signature 폴더에서 일치하는 모든 팩을 적용합니다</translation>
+    </message>
+    <message>
         <source>Create &amp;LST file...</source>
         <translation>LST 파일 만들기(&amp;L)...</translation>
     </message>
@@ -4731,6 +4739,14 @@ Target %1</source>
     <message>
         <source>Signature pack applied: %1 byte matches</source>
         <translation>시그니처 팩 적용됨: 바이트 일치 %1건</translation>
+    </message>
+    <message>
+        <source>Applying bundled signatures from %1</source>
+        <translation>%1에서 기본 제공 시그니처를 적용하는 중</translation>
+    </message>
+    <message>
+        <source>No bundled signature folder at %1</source>
+        <translation>%1에 기본 제공 시그니처 폴더가 없습니다</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>

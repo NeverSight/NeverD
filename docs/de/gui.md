@@ -45,6 +45,8 @@ Der Build benötigt C++20, CMake 3.24+, Qt 6.12+ (Core, Gui, Widgets, Network, S
 
 **Mitgelieferte Signaturen beim Öffnen automatisch anwenden** ist unter **Optionen → Allgemein** standardmäßig ausgeschaltet. Nach dem Einschalten wird nur `signature/` neben der Programmdatei durchsucht. Ladefehler verhindern das Öffnen nicht. Manuelles Laden bleibt möglich.
 
+**Datei → Datei laden → Mitgelieferte Signaturen anwenden** wendet denselben Ordner `signature/` sofort auf die geöffnete Datei an, ohne ein Verzeichnis auszuwählen. Das Kontextmenü des Funktionsfensters bietet den Befehl ebenfalls an, auf einer Zeile oder unterhalb der Zeilen.
+
 Eine PE-Aufnahme ohne abschließende TLS- oder Zertifikatsdaten wird geladen, wobei die nicht verfügbaren Metadaten gemeldet werden; unbrauchbare Einstiegs- oder Importmetadaten erscheinen in **Ausgabe**, und ein unbekannter Einstiegspunkt öffnet sich zum Durchsuchen an einer zugeordneten Coderegion, ohne den OEP des Programms zu rekonstruieren. Lokale Pfade verwenden auf jeder Plattform UTF-8, daher funktionieren chinesische Namen, Leerzeichen und andere Unicode-Zeichen, ohne die Windows-Codepage zu ändern. Menüs und Listen verwenden die mitgelieferten Noto-Familien in der Standardgröße der Plattform, Codeansichten das mitgelieferte JetBrains Mono NL; Ctrl plus Mausrad (unter macOS Command) ändert die Codeschrift, und **Schriftgröße zurücksetzen** stellt den Plattformstandard wieder her.
 
 Unter Windows verwendet die Oberfläche mindestens 13 logische Pixel, Noto Sans SemiBold für lateinische Schrift und JetBrains Mono NL Bold für Code. Mit `neverd-gui --default-code-font` testen Sie die mitgelieferte Codeschrift für eine Sitzung. Die gespeicherte Auswahl bleibt erhalten.

@@ -45,6 +45,8 @@ Aprire un binario o un progetto con **File → Apri**, oppure trascinare un file
 
 **Applica automaticamente le firme incluse quando apri un file** è disattivato per impostazione predefinita in **Opzioni → Generale**. Se attivo, usa solo `signature/` accanto all’eseguibile. Un errore di caricamento non impedisce di aprire il file. Il caricamento manuale rimane disponibile.
 
+**File → Carica file → Applica le firme incluse** applica subito la stessa cartella `signature/` al file aperto, senza scegliere una directory. Anche il menu contestuale della finestra delle funzioni lo offre, su una riga o sotto le righe.
+
 Un’acquisizione PE senza i dati TLS o di certificato finali viene caricata segnalando i metadati non disponibili; metadati di ingresso o di importazione inutilizzabili sono segnalati in **Output**, e un punto di ingresso sconosciuto si apre su una regione di codice mappata per la navigazione, senza ricostruire l’OEP del programma. I percorsi locali usano UTF-8 su ogni piattaforma, quindi nomi in cinese, spazi e altri caratteri Unicode funzionano senza cambiare la tabella codici di Windows. Menu ed elenchi usano le famiglie Noto incluse alla dimensione predefinita della piattaforma, le viste di codice usano JetBrains Mono NL incluso, Ctrl più la rotellina (Command su macOS) cambia il carattere del codice e **Ripristina dimensione carattere** ripristina il valore predefinito della piattaforma.
 
 Su Windows la dimensione minima è di 13 pixel logici. Il testo latino dell’interfaccia usa Noto Sans SemiBold e il codice usa JetBrains Mono NL Bold. Prova il carattere incluso per una sessione con `neverd-gui --default-code-font` senza modificare la preferenza salvata.

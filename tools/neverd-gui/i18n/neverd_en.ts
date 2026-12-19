@@ -124,6 +124,14 @@
         <translation>Apply every matching pack from a signature tree</translation>
     </message>
     <message>
+        <source>Apply &amp;bundled signatures</source>
+        <translation>Apply &amp;bundled signatures</translation>
+    </message>
+    <message>
+        <source>Apply every matching pack of the signature folder beside the executable, without choosing a directory</source>
+        <translation>Apply every matching pack of the signature folder beside the executable, without choosing a directory</translation>
+    </message>
+    <message>
         <source>Create &amp;LST file...</source>
         <translation>Create &amp;LST file...</translation>
     </message>
@@ -4737,6 +4745,14 @@ Target %1</translation>
     <message>
         <source>Signature pack applied: %1 byte matches</source>
         <translation>Signature pack applied: %1 byte matches</translation>
+    </message>
+    <message>
+        <source>Applying bundled signatures from %1</source>
+        <translation>Applying bundled signatures from %1</translation>
+    </message>
+    <message>
+        <source>No bundled signature folder at %1</source>
+        <translation>No bundled signature folder at %1</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>

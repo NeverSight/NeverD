@@ -124,6 +124,14 @@
         <translation>Alle passenden Pakete aus einem Signaturbaum anwenden</translation>
     </message>
     <message>
+        <source>Apply &amp;bundled signatures</source>
+        <translation>Mitgelieferte &amp;Signaturen anwenden</translation>
+    </message>
+    <message>
+        <source>Apply every matching pack of the signature folder beside the executable, without choosing a directory</source>
+        <translation>Alle passenden Pakete aus dem Ordner signature neben der ausführbaren Datei anwenden, ohne ein Verzeichnis auszuwählen</translation>
+    </message>
+    <message>
         <source>Create &amp;LST file...</source>
         <translation>&amp;LST-Datei erstellen...</translation>
     </message>
@@ -4737,6 +4745,14 @@ Ziel %1</translation>
     <message>
         <source>Signature pack applied: %1 byte matches</source>
         <translation>Signaturpaket angewendet: %1 Byte-Treffer</translation>
+    </message>
+    <message>
+        <source>Applying bundled signatures from %1</source>
+        <translation>Mitgelieferte Signaturen aus %1 werden angewendet</translation>
+    </message>
+    <message>
+        <source>No bundled signature folder at %1</source>
+        <translation>Kein Ordner mit mitgelieferten Signaturen in %1</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>
