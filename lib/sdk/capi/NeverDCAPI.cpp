@@ -189,6 +189,20 @@ uint64_t listedFunctionSize(const LowFunc &Function,
   return Size ? std::min(Size, Function.OriginalSize) : Function.OriginalSize;
 }
 
+bool Session::functionsInAddressOrder() {
+  if (!FunctionOrder || FunctionOrder->Revision != FunctionListRevision ||
+      FunctionOrder->List != Functions.data() ||
+      FunctionOrder->Count != Functions.size()) {
+    const auto ByEntry = [](const FuncInfo &Left, const FuncInfo &Right) {
+      return Left.Entry < Right.Entry;
+    };
+    FunctionOrder = FunctionOrderCheck{
+        FunctionListRevision, Functions.data(), Functions.size(),
+        std::is_sorted(Functions.begin(), Functions.end(), ByEntry)};
+  }
+  return FunctionOrder->Sorted;
+}
+
 bool Session::synchronizeFunctions() {
   if (Img.Arch != Arch::SBF) {
     // Native function discovery lives in the pipeline, not in the loader.
@@ -197,9 +211,6 @@ bool Session::synchronizeFunctions() {
     if (Img.Arch == Arch::EVM || !PipeRan || !PipeResult.Success ||
         NativeFunctionsSynchronized)
       return true;
-    const auto ByEntry = [](const FuncInfo &Left, const FuncInfo &Right) {
-      return Left.Entry < Right.Entry;
-    };
     // Where a lifted function's size stops: the start of another the list
     // or this run holds.
     std::vector<va_t> Entries;
@@ -240,15 +251,7 @@ bool Session::synchronizeFunctions() {
     // A selected run lifts functions the list, kept in address order,
     // already holds: find those there instead of indexing and sorting a list
     // of tens of thousands after every run.
-    // The order is checked once for each revision of the list; a
-    // recovered extent below keeps it.
-    if (!FunctionOrder || FunctionOrder->Revision != FunctionListRevision ||
-        FunctionOrder->List != Functions.data() ||
-        FunctionOrder->Count != Functions.size())
-      FunctionOrder = FunctionOrderCheck{
-          FunctionListRevision, Functions.data(), Functions.size(),
-          std::is_sorted(Functions.begin(), Functions.end(), ByEntry)};
-    if (FunctionOrder->Sorted &&
+    if (functionsInAddressOrder() &&
         llvm::all_of(PipeResult.LowFuncs, [&](const LowFunc &Function) {
           if (isDeletedFunction(Function.Entry))
             return true;
