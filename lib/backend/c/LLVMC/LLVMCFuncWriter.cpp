@@ -11896,12 +11896,19 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     if (NeedsAArch64ShadowStack &&
         !Fn.hasFnAttribute(llvm::Attribute::ShadowCallStack))
       OS << kReturnProtectionCNoShadowStack;
+    std::string TargetFeatures;
+    if (auto It = AArch64TargetFeatures.find(&Fn);
+        It != AArch64TargetFeatures.end())
+      TargetFeatures = llvm::join(It->second, ",");
     if (const auto Protection = getLLVMAArch64ReturnProtection(Fn)) {
       if (Opts.TheArch != Arch::AArch64)
         throw std::invalid_argument(kReturnProtectionCRequiresAArch64);
-      OS << llvm::formatv(kReturnProtectionCAttribute,
-                          aarch64ReturnProtectionCTarget(*Protection));
+      if (!TargetFeatures.empty())
+        TargetFeatures += ",";
+      TargetFeatures += aarch64ReturnProtectionCTarget(*Protection);
     }
+    if (!TargetFeatures.empty())
+      OS << llvm::formatv(kReturnProtectionCAttribute, TargetFeatures);
     if (RecordEntry) {
       DefinitionDeclarations[&Fn] = RecordEntry->Declaration;
       OS << RecordEntry->Declaration << ";\nstatic ";

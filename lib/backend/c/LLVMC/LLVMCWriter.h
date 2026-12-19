@@ -1090,6 +1090,8 @@ public:
   std::string Win64CallABI;
   std::map<std::pair<Intrinsic, unsigned>, std::string> FPStateHelperNames;
   std::map<uint32_t, std::string> AArch64MemoryHelpers;
+  /// Features required by the ACLE and assembly operations of each body.
+  std::map<const llvm::Function *, std::set<std::string>> AArch64TargetFeatures;
   /// The helper each modeled supervisor call in the unit prints through.
   std::map<Intrinsic, std::string> SyscallHelperNames;
   std::map<const llvm::Function *, std::string> FunctionIdentifiers;

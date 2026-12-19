@@ -10,6 +10,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "AArch64SystemRegisterC.h"
+
 #include "neverd/backend/c/render/AArch64/AArch64AddressMemoryC.h"
 #include "neverd/backend/c/render/AArch64/AArch64BreakC.h"
 #include "neverd/backend/c/render/AArch64/AArch64CPAC.h"
@@ -137,9 +139,8 @@ std::string renderA64SystemInstruction(Intrinsic Id,
   }
   if (Id == Intrinsic::Msr && HasRegister) {
     HasCIntrinsics = true;
-    return "__arm_wsr64(\"" +
-           aarch64SystemRegisterName(*Field, /*Write=*/true) + "\", " + Ops[1] +
-           ")";
+    return aarch64SystemRegisterWriteC(
+        aarch64SystemRegisterName(*Field, /*Write=*/true), Ops[1]);
   }
   // The `$0` of the assembly is GNU C's `%0`.
   std::string Template = Asm;

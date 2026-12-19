@@ -26,9 +26,17 @@ protected:
         NEVERD_TEST_CLANG, {"-target", "aarch64-none-elf", "-march=" + March,
                             "-c", Source.string(), "-o", Object.string()});
     EXPECT_EQ(Assembled.exitCode, 0) << Assembled.err;
-    const auto Decompiled = decompileToHighC(Object);
+    return emittedC(/*LLVMRoute=*/false);
+  }
+
+  /// Read either projection of the same assembled object.
+  std::string emittedC(bool LLVMRoute) {
+    const auto Object = tmpFile("spelling.o");
+    const auto Decompiled =
+        LLVMRoute ? decompileToC(Object) : decompileToHighC(Object);
     EXPECT_EQ(Decompiled.exitCode, 0) << Decompiled.err;
-    std::ifstream Input(tmpFile("decompiled_high.c"));
+    std::ifstream Input(
+        tmpFile(LLVMRoute ? "decompiled.c" : "decompiled_high.c"));
     return std::string((std::istreambuf_iterator<char>(Input)),
                        std::istreambuf_iterator<char>());
   }
@@ -164,10 +172,68 @@ TEST_F(AArch64_HighCIntrinsicSpelling, AesIntrinsicsDeclareTheirTargetFeature) {
             Entry.Instruction +
             "\n  str q0, [x1]\n  ret\n.size neon_feature,.-neon_feature\n",
         "armv8-a+aes");
-    EXPECT_NE(C.find(Entry.Spelling), std::string::npos) << C;
-    EXPECT_NE(C.find("__attribute__((target(\"+aes\")))"), std::string::npos)
-        << C;
-    expectCompiles(C);
+    for (const auto &Source : {C, emittedC(/*LLVMRoute=*/true)}) {
+      EXPECT_NE(Source.find(Entry.Spelling), std::string::npos) << Source;
+      EXPECT_NE(Source.find("__attribute__((target(\"+aes\")))"),
+                std::string::npos)
+          << Source;
+      expectCompiles(Source);
+    }
+  }
+}
+
+TEST_F(AArch64_HighCIntrinsicSpelling, SystemRegisterFeatureFollowsTheOperand) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "assembling AArch64 requires Clang";
+  const struct {
+    const char *Instruction;
+    const char *Spelling;
+    bool NeedsDIT;
+  } Cases[] = {{"mrs x0, dit", "__arm_rsr64(\"dit\")", true},
+               {"msr dit, x0", "msr dit, %x0", true},
+               {"msr dit, #1", "msr dit, #0x1", true},
+               {"mrs x0, tpidr_el0", "__arm_rsr64(\"tpidr_el0\")", false}};
+  for (const auto &Entry : Cases) {
+    SCOPED_TRACE(Entry.Instruction);
+    const auto C = highCOf(
+        std::string(
+            ".text\n.global system_feature\n.type system_feature,%function\n"
+            "system_feature:\n  ") +
+            Entry.Instruction +
+            "\n  ret\n.size system_feature,.-system_feature\n",
+        "armv8-a+dit");
+    for (const auto &Source : {C, emittedC(/*LLVMRoute=*/true)}) {
+      EXPECT_NE(Source.find(Entry.Spelling), std::string::npos) << Source;
+      EXPECT_EQ(Source.find("__attribute__((target(\"+dit\")))") !=
+                    std::string::npos,
+                Entry.NeedsDIT)
+          << Source;
+      expectCompiles(Source);
+    }
+  }
+}
+
+// One definition must retain all required target features, once each.
+TEST_F(AArch64_HighCIntrinsicSpelling, TargetFeaturesCombineAcrossOperations) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "assembling AArch64 requires Clang";
+  const auto C = highCOf(R"S(
+.text
+.global mixed_features
+.type mixed_features,%function
+mixed_features:
+  mrs x1, dit
+  crc32x w0, w0, x1
+  crc32cw w0, w0, w1
+  ret
+.size mixed_features,.-mixed_features
+)S",
+                         "armv8-a+crc+dit");
+  for (const auto &Source : {C, emittedC(/*LLVMRoute=*/true)}) {
+    EXPECT_NE(Source.find("__attribute__((target(\"+crc,+dit\")))"),
+              std::string::npos)
+        << Source;
+    expectCompiles(Source);
   }
 }
 

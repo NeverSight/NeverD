@@ -33,6 +33,7 @@
 #include "../pass/LLVMC/LLVMCLoopPhases.h"
 #include "../pass/LLVMC/LLVMCPadValueSlots.h"
 #include "../pass/LLVMC/LLVMCScalarLoopRecovery.h"
+#include "../render/ARM/AArch64SystemRegisterC.h"
 #include "../render/X86/I386SegmentPair.h"
 #include "../render/X86/I386WideStackArguments.h"
 #include "../render/X86/Win64CallStackInput.h"
@@ -1360,6 +1361,7 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
   std::map<std::string, ScalarUnary> ScalarUnaries;
   FPStateHelperNames.clear();
   AArch64MemoryHelpers.clear();
+  AArch64TargetFeatures.clear();
   SyscallHelperNames.clear();
   // The image's copy of an object a C library header declares (optarg, by
   // its copy relocation) is the header's, as HighC's is (ImageObject::
@@ -1434,10 +1436,24 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
                   llvmX87PrecisionConversion(*Call, Opts.TheArch))
             X87PrecisionHelpers.insert(*Helper);
           if (const auto *Assembly =
-                  llvm::dyn_cast<llvm::InlineAsm>(Call->getCalledOperand()))
+                  llvm::dyn_cast<llvm::InlineAsm>(Call->getCalledOperand())) {
+            const llvm::StringRef Text = Assembly->getAsmString();
             NeedsAArch64ResultStorageCall |=
-                llvm::StringRef(Assembly->getAsmString())
-                    .starts_with(kResultCallMarker);
+                Text.starts_with(kResultCallMarker);
+            if (Opts.TheArch == Arch::AArch64)
+              if (const char *Feature = aarch64SystemTargetFeature(Text))
+                AArch64TargetFeatures[&Fn].insert(Feature);
+          } else if (Opts.TheArch == Arch::AArch64) {
+            switch (Call->getIntrinsicID()) {
+#define NEVERD_A64_TARGET_FEATURE(Name, LLVMId, Feature)                       \
+  case llvm::Intrinsic::LLVMId:                                                \
+    AArch64TargetFeatures[&Fn].insert(Feature);                                \
+    break;
+#include "neverd/backend/c/render/ARM/ARMIntrinsicTargetFeatures.def"
+            default:
+              break;
+            }
+          }
           NeedsAArch64RawCall |=
               Call->isIndirectCall() && !Call->isInlineAsm() &&
               !Call->getOperandBundle(kAArch64PAuthCallBundle);

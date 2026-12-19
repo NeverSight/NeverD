@@ -10,6 +10,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "AArch64SystemRegisterC.h"
+
 #include "neverd/backend/c/render/AArch64/AArch64AddressMemoryC.h"
 #include "neverd/backend/c/render/AArch64/AArch64CPAC.h"
 #include "neverd/backend/c/render/AArch64/AArch64LinuxAlternativeC.h"
@@ -564,8 +566,7 @@ InlineAsmRender renderARMInlineAsm(Arch TheArch, const std::string &AsmStr,
       AArch64 && Register.consume_front("msr ") &&
       Register.consume_back(", $0") && Args.size() == 1 &&
       isSystemRegisterName(Register))
-    return {"__arm_wsr64(\"" + Register.str() + "\", " + Args[0] + ");\n",
-            true};
+    return {aarch64SystemRegisterWriteC(Register, Args[0]) + ";\n", true};
 
   // A coprocessor transfer is ACLE's __arm_mrc or kin, with the numbers its
   // assembly carries.

@@ -25,6 +25,7 @@
 #include "../X86/X64DispatchFrame.h"
 #include "../X86/X86GetPcThunk.h"
 #include "../render/ARM/AArch64SVEContextRestore.h"
+#include "../render/ARM/AArch64SystemRegisterC.h"
 #include "../render/X86/I386WideStackArguments.h"
 #include "../render/X86/Win64CallStackInput.h"
 #include "../render/X86/X86NativeFeatures.h"
@@ -49,6 +50,7 @@
 #include "neverd/ir/high/HighPointerTypeInference.h"
 #include "neverd/ir/high/HighSourceFlow.h"
 #include "neverd/ir/high/ItaniumHandlers.h"
+#include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/libc/LibCFloatingArguments.h"
@@ -183,6 +185,17 @@ std::string armCIntrinsicTargetFeatures(const HighFunc &Func) {
     if (!Seen.insert(&Expr).second)
       return;
     switch (Expr.IntrinsicId) {
+    case Intrinsic::Mrs:
+    case Intrinsic::Msr:
+      if (!Expr.Operands.empty() && Expr.Operands[0] &&
+          Expr.Operands[0]->Kind == ExprKind::Const) {
+        const std::string Assembly = aarch64SystemInstructionAsm(
+            Expr.IntrinsicId, Expr.Operands[0]->ConstVal,
+            Expr.IntrinsicId == Intrinsic::Mrs, Expr.Operands.size() == 2);
+        if (const char *Feature = aarch64SystemTargetFeature(Assembly))
+          Features.insert(Feature);
+      }
+      break;
 #define NEVERD_ARM_TARGET_FEATURE(Name, Feature)                               \
   case Intrinsic::Name:                                                        \
     Features.insert(Feature);                                                  \

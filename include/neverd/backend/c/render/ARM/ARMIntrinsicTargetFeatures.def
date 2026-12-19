@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// The target feature a function needs to call the ACLE intrinsic HighC
+/// The target feature a function needs to call the ACLE intrinsic C
 /// spells an AArch64 operation with: the function takes
 /// `__attribute__((target(...)))` naming it, as arm_acle.h requires.  Each
 /// feature is spelled as the ACLE target attribute takes it (`+crc`), which
@@ -18,24 +18,32 @@
 #define NEVERD_ARM_TARGET_FEATURE(Intrinsic, Feature)
 #endif
 
-NEVERD_ARM_TARGET_FEATURE(A64_Crc32b, "+crc")
-NEVERD_ARM_TARGET_FEATURE(A64_Crc32h, "+crc")
-NEVERD_ARM_TARGET_FEATURE(A64_Crc32w, "+crc")
-NEVERD_ARM_TARGET_FEATURE(A64_Crc32x, "+crc")
-NEVERD_ARM_TARGET_FEATURE(A64_Crc32cb, "+crc")
-NEVERD_ARM_TARGET_FEATURE(A64_Crc32ch, "+crc")
-NEVERD_ARM_TARGET_FEATURE(A64_Crc32cw, "+crc")
-NEVERD_ARM_TARGET_FEATURE(A64_Crc32cx, "+crc")
-NEVERD_ARM_TARGET_FEATURE(A64_Aese, "+aes")
-NEVERD_ARM_TARGET_FEATURE(A64_Aesd, "+aes")
-NEVERD_ARM_TARGET_FEATURE(A64_Aesmc, "+aes")
-NEVERD_ARM_TARGET_FEATURE(A64_Aesimc, "+aes")
+// The corresponding LLVM intrinsic when both projections use the same
+// target feature. Consumers of the NeverD intrinsic alone need no LLVM IDs.
+#ifndef NEVERD_A64_TARGET_FEATURE
+#define NEVERD_A64_TARGET_FEATURE(Intrinsic, LLVMId, Feature)                  \
+  NEVERD_ARM_TARGET_FEATURE(Intrinsic, Feature)
+#endif
+
+NEVERD_A64_TARGET_FEATURE(A64_Crc32b, aarch64_crc32b, "+crc")
+NEVERD_A64_TARGET_FEATURE(A64_Crc32h, aarch64_crc32h, "+crc")
+NEVERD_A64_TARGET_FEATURE(A64_Crc32w, aarch64_crc32w, "+crc")
+NEVERD_A64_TARGET_FEATURE(A64_Crc32x, aarch64_crc32x, "+crc")
+NEVERD_A64_TARGET_FEATURE(A64_Crc32cb, aarch64_crc32cb, "+crc")
+NEVERD_A64_TARGET_FEATURE(A64_Crc32ch, aarch64_crc32ch, "+crc")
+NEVERD_A64_TARGET_FEATURE(A64_Crc32cw, aarch64_crc32cw, "+crc")
+NEVERD_A64_TARGET_FEATURE(A64_Crc32cx, aarch64_crc32cx, "+crc")
+NEVERD_A64_TARGET_FEATURE(A64_Aese, aarch64_crypto_aese, "+aes")
+NEVERD_A64_TARGET_FEATURE(A64_Aesd, aarch64_crypto_aesd, "+aes")
+NEVERD_A64_TARGET_FEATURE(A64_Aesmc, aarch64_crypto_aesmc, "+aes")
+NEVERD_A64_TARGET_FEATURE(A64_Aesimc, aarch64_crypto_aesimc, "+aes")
 // vmull_p64, which PMULL of 64-bit lanes prints as.
-NEVERD_ARM_TARGET_FEATURE(A64_Pmull, "+aes")
+NEVERD_A64_TARGET_FEATURE(A64_Pmull, aarch64_neon_pmull64, "+aes")
 // The binary16 fixed-point conversions, run as their instructions.
 NEVERD_ARM_TARGET_FEATURE(A64_ScvtfFixed, "+fp16")
 NEVERD_ARM_TARGET_FEATURE(A64_UcvtfFixed, "+fp16")
 NEVERD_ARM_TARGET_FEATURE(A64_FcvtzsFixed, "+fp16")
 NEVERD_ARM_TARGET_FEATURE(A64_FcvtzuFixed, "+fp16")
 
+#undef NEVERD_A64_TARGET_FEATURE
 #undef NEVERD_ARM_TARGET_FEATURE
