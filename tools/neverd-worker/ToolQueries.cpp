@@ -64,6 +64,8 @@ Json ToolQueries::execute(Engine &Session, std::string_view Operation,
     // The client located the input itself.  What its tools answer goes to a
     // reader without the host's file system, so they name files.
     Files = std::make_unique<binary_tools::NamedFilesBackend>(*Backend);
+    if (!Backend->attached())
+      Base = Metadata.value("base_address", std::string());
     Queries = std::make_unique<binary_tools::Queries>(*Files);
     auto Catalog = Queries->listTools();
     // A model can already have requested an image tool in the batch that
@@ -83,13 +85,34 @@ Json ToolQueries::execute(Engine &Session, std::string_view Operation,
   try {
     if (Operation == "analysis_tool_call") {
       const auto &Name = binary_tools::member(Arguments, "name");
-      auto Result =
-          Queries->invoke(Name, Arguments.value("arguments", Json::object()));
+      Json Location;
+      auto Result = Queries->invoke(
+          Name, Arguments.value("arguments", Json::object()),
+          Arguments.value("location", false) && !Base.empty() ? &Location
+                                                              : nullptr);
+      if (Location.is_object() && !Result.value("isError", false)) {
+        // Use the resolved tool arguments, never the user's expression or
+        // a temporary result URI. A blocked journal leaves evidence readable.
+        try {
+          const auto Address = parseAddress(stringField(Location, "address"));
+          const auto ImageBase = parseAddress(Base);
+          if (Address >= ImageBase) {
+            Location["rva"] = hexAddress(Address - ImageBase);
+            Location["state"] = Session.reviewRevision();
+            Result["desktopLocation"] = std::move(Location);
+          }
+        } catch (const Error &) {
+          // No verified location: keep the historical result.
+        }
+      }
       // Assumed modes decode the image again, as a project of this
       // session's own making.
       if (Name == binary_tools::arm_modes::AssumeOperation &&
-          !Backend->attached())
+          !Backend->attached()) {
         ProjectId = Session.projectId();
+        // A temporary decoding choice has no saved workbench counterpart.
+        Base.clear();
+      }
       return Result;
     }
     return Queries->readResource(binary_tools::member(Arguments, "uri"));

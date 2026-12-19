@@ -3502,6 +3502,22 @@ ProjectHistory &Engine::history() {
   }
   return *history_;
 }
+std::string Engine::reviewRevision() {
+  if (dirty_)
+    throw Error("unsaved_changes", "Review requires clean annotations");
+  auto &store = history();
+  store.finishWrites();
+  if (!store.current())
+    throw Error("stale_project", "The project files changed");
+  using Hash = const char *(*)(const unsigned char *, size_t);
+  static const auto digest = engineSymbol<Hash>("neverd_sha256_hex");
+  if (!digest)
+    throw Error("unsupported", "This engine cannot identify saved history");
+  const auto text = store.reviewDocument();
+  return ownedString(digest(
+      reinterpret_cast<const unsigned char *>(text.data()), text.size()));
+}
+
 Json Engine::metadata() const {
   requireLoaded();
   const auto arch = ownedString(neverd_session_arch_name(session_));
@@ -6199,9 +6215,21 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
         ::neverd::limits::worker::kEngineExecuteImplHistoryLimitSizeFieldMax);
     if (!limit)
       throw Error("invalid_request", "limit must be at least 1");
-    return history().listing(
+    auto page = history().listing(
         sizeField(p, "offset", 0, std::numeric_limits<std::size_t>::max()),
         limit);
+    if (p.value("review", false)) {
+      page["state_revision"] = reviewRevision();
+      for (bool redo : {false, true})
+        if (page.at(redo ? "can_redo" : "can_undo") == true) {
+          const auto row = history().next(redo);
+          if (row.contains("review_id"))
+            page[redo ? "next_review" : "last_review"] = {
+                {"id", row.at("review_id")},
+                {"digest", row.value("review_hash", "")}};
+        }
+    }
+    return page;
   }
   if (operation == "history_reset") {
     requireWriter();
@@ -6322,6 +6350,14 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     if (!limit)
       throw Error("invalid_request", "limit must be at least 1");
     const auto command = store.next(redo);
+    if (p.contains("review_id")) {
+      if (redo || commitStaged || command.at("kind") != "rename" ||
+          !command.contains("review_id") ||
+          command.at("review_id") != stringField(p, "review_id") ||
+          reviewRevision() != stringField(p, "state_revision"))
+        throw Error("stale_project",
+                    "The reviewed rename is not the latest edit");
+    }
     const auto value = command.at(redo ? "after" : "before");
     const auto address = parseAddress(command.at("address").get<std::string>());
     const std::string kind = command.at("kind").get<std::string>();
@@ -6438,7 +6474,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       try {
         if (patch)
           store.persistPatches(std::move(patches));
-        else if (byRow && inPlace && writeBehind_)
+        else if (byRow && inPlace && writeBehind_ && !p.contains("review_id"))
           store.persistRowsLater(table, std::move(patches));
         else if (byRow)
           store.persistRows(table, std::move(patches));
@@ -6734,6 +6770,11 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       index = functionIndex(address);
     } else if (const auto named = resolvedName(query)) {
       std::tie(index, address) = *named;
+      // A listing symbol can precede discovery of its function. Use the
+      // same ownership lookup as the numeric query before reporting the
+      // reviewed name; a later reread must not discover a different owner.
+      if (index < 0)
+        index = functionIndex(address);
     } else {
       // Digits alone are a name here. Say so, because a caller who meant an
       // address would otherwise look for the fault in the address.
@@ -8147,6 +8188,14 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
                   "The name " + name + " is used at " + hexAddress(*other));
     const int index = neverd_func_find_by_addr(session_, address);
     auto &store = history();
+    const bool reviewed = p.contains("review_id");
+    if (reviewed) {
+      const auto id = stringField(p, "review_id", {}, 64);
+      if (id.empty() || store.containsReview(id) || index < 0 ||
+          reviewRevision() != stringField(p, "state_revision"))
+        throw Error("stale_project",
+                    "The proposal was already used or its base changed");
+    }
     // The committed rows lie in address order: the row of this address, or
     // the place a new one takes, each row shared with the committed state.
     auto renames = store.committedRows("renames");
@@ -8176,12 +8225,17 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     using RenameTake = int (*)(neverd_session_t, neverd_va_t, const char *);
     static const auto take = engineSymbol<RenameTake>("neverd_rename_take");
     const auto checkpoint = store;
-    store.stage({{"kind", "rename"},
-                 {"address", hexAddress(address)},
-                 {"before", before},
-                 {"after", after}});
+    Json edit{{"kind", "rename"},
+              {"address", hexAddress(address)},
+              {"before", before},
+              {"after", after}};
+    if (reviewed) {
+      edit["review_id"] = p.at("review_id");
+      edit["review_hash"] = stringField(p, "review_hash", {}, 64);
+    }
+    store.stage(std::move(edit));
     try {
-      if (take && writeBehind_)
+      if (take && writeBehind_ && !reviewed)
         store.persistRowsLater("renames", std::move(renames));
       else
         store.persistRows("renames", std::move(renames));

@@ -33,7 +33,9 @@ class Queries {
 public:
   explicit Queries(Backend &Session, bool IncludeNavigation = false);
   Json listTools() const;
-  Json invoke(const Json &Name, const Json &Arguments);
+  /// Optional private desktop metadata, not part of the tool response.
+  Json invoke(const Json &Name, const Json &Arguments,
+              Json *Location = nullptr);
   Json listResources() const;
   Json readResource(const Json &URI);
 
@@ -71,7 +73,7 @@ private:
   std::size_t CachedBytes = 0;
   std::uint64_t SnapshotSerial = 0;
 
-  Json callTool(const Tool &Selected, Json Arguments);
+  Json callTool(const Tool &Selected, Json Arguments, Json *Location);
   /// A 32-bit ARM image NeverD loads by its own format, in a session of its
   /// own rather than a workbench's.
   bool offersModeAssumption() const;

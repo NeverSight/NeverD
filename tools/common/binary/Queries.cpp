@@ -253,12 +253,12 @@ Json Queries::assumeModes(const Json &Arguments) {
   return Respond(Response);
 }
 
-Json Queries::invoke(const Json &Name, const Json &Arguments) {
+Json Queries::invoke(const Json &Name, const Json &Arguments, Json *Location) {
   const auto *Selected = named(Tools, Name);
   if (!Selected)
     throw QueryError{-32602, "Unknown tool"};
   validate(Arguments, Selected->schema());
-  return callTool(*Selected, Arguments);
+  return callTool(*Selected, Arguments, Location);
 }
 
 Json Queries::listResources() const {
@@ -305,7 +305,7 @@ Queries::resolveAddress(const std::string &Operation, Json &Arguments,
   return std::nullopt;
 }
 
-Json Queries::callTool(const Tool &Selected, Json Arguments) {
+Json Queries::callTool(const Tool &Selected, Json Arguments, Json *Location) {
   std::optional<std::string> Revision;
   if (const auto It = Arguments.find("expected_revision");
       It != Arguments.end()) {
@@ -459,6 +459,14 @@ Json Queries::callTool(const Tool &Selected, Json Arguments) {
       Arguments["format"] = "json";
     auto [Text, IsError] =
         compactResult(Operation, Arguments, Response, Numbers);
+    if (Location && !IsError && Arguments.contains("address") &&
+        (Operation == "decompile" || Operation == "disasm" ||
+         Operation == "cfg" || Operation == "xrefs"))
+      *Location = {{"address", Arguments.at("address")},
+                   {"revision", member(Response, "revision")},
+                   {"view", Operation == "decompile" ? "pseudocode"
+                            : Operation == "cfg"     ? "graph"
+                                                     : "disasm"}};
     return textResult(std::move(Text), IsError, Response);
   } catch (const std::exception &Failure) {
     return {{"content", Json::array({textContent(Failure.what())})},
