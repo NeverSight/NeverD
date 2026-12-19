@@ -176,6 +176,8 @@ public:
   /// Bind only the operand validated at publication.
   static NdVar boundInput(const ExploredInstruction &Insn, const WalkOp &Op) {
     assert(Insn.Template && Op.Bind != WalkOp::Binding::None);
+    if (Op.Bind == WalkOp::Binding::Immediate32)
+      return NdVar::cst(static_cast<uint32_t>(Insn.Displacement), 4);
     if (Op.Bind == WalkOp::Binding::Target)
       return NdVar::cst(Insn.Target, Op.Inputs[0].Size);
     const bool PC = Op.Bind == WalkOp::Binding::NextPC;

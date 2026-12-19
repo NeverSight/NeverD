@@ -221,7 +221,8 @@ bool neverd::fast::listUnplacedX87(ExploredFunction &Function,
                                    const CallFacts &Facts) {
   bool HasIntegerWork = false, HasCall = false, ReadsFloating = false;
   bool HasFloatingStore = false, PushesFloating = false;
-  bool ChangesStack = false;
+  bool ChangesStack = false, UsesPhysicalMMX = false;
+  const bool Wide = Image.Arch == Arch::X64;
   for (ExploredInstruction &Insn : Function.Instructions) {
     HasCall |= Insn.Calls;
     // A conditional external arm has no argument snapshot. Other
@@ -259,12 +260,24 @@ bool neverd::fast::listUnplacedX87(ExploredFunction &Function,
     // The decoder supplies the extent and clobbers even when a fixup
     // or a writable mapping prevents quoting the original bytes. A
     // fallthrough into another entry still snapshots the opaque bank.
+    const StackUse Use = stackUse(Function, Insn);
+    // On Win64 admit only physical MMX accesses. A true x87 stack
+    // imbalance still prevents establishing the result convention.
+    if (Wide && !Use.Partial)
+      return false;
+    UsesPhysicalMMX |= Use.Partial;
     auto &Gap = Function.Gaps[Insn.Address];
     Gap.OpaqueFloating = true;
-    if (const auto Bytes =
-            readImmutableCodeBytes(Image, Insn.Address, Insn.Size))
-      Gap.Reason = x86AssemblyBytes(*Bytes);
-    const StackUse Use = stackUse(Function, Insn);
+    // A memory operand can be RIP-relative on x64. Replaying the same
+    // bytes elsewhere could access a different object.
+    const bool MayUsePC =
+        Wide && llvm::any_of(Ops, [](const WalkOp &Op) {
+          return Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE;
+        });
+    if (!MayUsePC)
+      if (const auto Bytes =
+              readImmutableCodeBytes(Image, Insn.Address, Insn.Size))
+        Gap.Reason = x86AssemblyBytes(*Bytes);
     ReadsFloating |= Use.Deepest >= 0;
     PushesFloating |= Use.Pops < 0;
     if (!Gap.Reason.empty()) {
@@ -309,6 +322,8 @@ bool neverd::fast::listUnplacedX87(ExploredFunction &Function,
   // A store or a local computation is worth showing even without integer
   // work. Neither a lone read nor a push followed only by a transfer
   // establishes an incoming or outgoing floating argument.
+  if (Wide && !UsesPhysicalMMX)
+    return false;
   return HasIntegerWork || HasFloatingStore || ChangesStack ||
          ((HasCall || PushesFloating) && ReadsFloating);
 }

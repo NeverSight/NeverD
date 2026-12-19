@@ -116,7 +116,11 @@ public:
   /// \p Opcode applied to the operands, simplified. NoValue operands are
   /// absent inputs.
   Value operation(NdOp Opcode, unsigned Size, Value A, Value B = NoValue,
-                  Value C = NoValue);
+                  Value C = NoValue) {
+    if (Opcode == NdOp::COPY && A != NoValue && Nodes[A].Size == Size)
+      return A;
+    return simplify(Opcode, Size, A, B, C);
+  }
 
   /// The low \p Size bytes of \p V from byte \p Offset on.
   Value bytes(Value V, unsigned Offset, unsigned Size);
@@ -191,6 +195,7 @@ private:
   /// the operand. A scalar bitwise operation can then use that value directly.
   Value bytes(Value V, unsigned Offset, unsigned Size, bool &Exposed,
               unsigned &Budget);
+  Value simplify(NdOp Opcode, unsigned Size, Value A, Value B, Value C);
   Value intern(ValueNode Node);
   Value make(ValueKind Kind, NdOp Opcode, unsigned Size, uint8_t Aux,
              uint32_t A, uint32_t B, uint32_t C);
