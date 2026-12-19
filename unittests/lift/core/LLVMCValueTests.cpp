@@ -5009,6 +5009,67 @@ int main(void) { return caller(41) == 42 ? 0 : 1; }
   }
 }
 
+// ELF local symbols from separate object files may have identical names.
+// The callable, its already occupied suffix and the data object must keep
+// separate identities in the translation unit, including at each use.
+TEST(LLVMCValues, ImageObjectsDoNotShadowFunctionsOrTheirSuffixes) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+@__nd_data_6000 = external global i64
+define i64 @worker(i64 %x) {
+entry:
+  %sum = add i64 %x, 3
+  ret i64 %sum
+}
+define i64 @worker_2(i64 %x) {
+entry:
+  ret i64 %x
+}
+define i64 @roundtrip(i64 %next) {
+entry:
+  store volatile i64 %next, ptr @__nd_data_6000, align 8
+  %value = load volatile i64, ptr @__nd_data_6000, align 8
+  %result = call i64 @worker(i64 %value)
+  ret i64 %result
+}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  neverd::BinaryImage Img;
+  Img.Arch = neverd::Arch::X64;
+  Img.Bits = neverd::Bitness::Bits64;
+  Img.Format = neverd::BinaryFormat::ELF;
+  neverd::Segment Data;
+  Data.Name = ".bss";
+  Data.VA = 0x6000;
+  Data.Size = 8;
+  Data.Flags = neverd::SegmentFlags::Readable | neverd::SegmentFlags::Writable;
+  Data.Data.assign(8, 0);
+  Img.Segments.push_back(std::move(Data));
+  neverd::Symbol Object;
+  Object.Name = "worker";
+  Object.Addr = 0x6000;
+  Object.Size = 8;
+  Img.Symbols.push_back(Object);
+  neverd::CEmitterOptions Options;
+  Options.Format = Img.Format;
+  Options.TheArch = Img.Arch;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, Options, nullptr, &Img));
+  ASSERT_NE(Source.find("extern uint64_t worker_3;"), std::string::npos)
+      << Source;
+  Source += R"c(
+uint64_t worker_3;
+int main(void) {
+  return roundtrip(39) != 42 || worker_3 != 39 || worker_2(1) != 1;
+}
+)c";
+  compileAndRun(Source, "-O0");
+  compileAndRun(Source, "-O2");
+}
+
 TEST(LLVMCValues, CLibraryObjectsTheImageCopiesAreTheHeaders) {
   // The image's copies of optarg and optind, which its copy relocations
   // give the program, are <unistd.h>'s, as HighC takes them: the unit

@@ -438,7 +438,7 @@ std::string LLVMCWriter::namedImageObject(va_t Addr) const {
   // The original loaded image storage is the symbol its provider defines,
   // `unk_<base>` in both views, whatever object starts at its base.
   if (isOriginalImageStorageBase(Addr)) {
-    std::string Name = ImageIdentifierAllocator.allocate(
+    std::string Name = GlobalIdentifierAllocator.allocate(
         originalImageStorageSymbol(Addr), "g");
     ImageObjectNames[Addr] = Name;
     return Name;
@@ -476,7 +476,7 @@ std::string LLVMCWriter::namedImageObject(va_t Addr) const {
     Raw = makeDataName(Addr, PointerSlot, AccessBytes);
     SynthesizedImageObjects.insert(Addr);
   }
-  std::string Name = ImageIdentifierAllocator.allocate(Raw, "g");
+  std::string Name = GlobalIdentifierAllocator.allocate(Raw, "g");
   ImageObjectNames[Addr] = Name;
   if (!Spelling.empty())
     if (std::string Comment = symbolComment(Spelling, Name); !Comment.empty())

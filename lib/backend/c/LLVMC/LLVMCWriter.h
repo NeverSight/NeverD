@@ -1084,7 +1084,9 @@ public:
   /// When false, emit recovered statements without a C wrapper so analysis-only
   /// functions can nest the listing inside `#if 0` of the trap stub.
   bool EmitFunctionWrapper = true;
-  CProjectionIdentifierAllocator GlobalIdentifierAllocator;
+  /// Functions and objects share C's ordinary identifier namespace. Image
+  /// objects claim their names lazily on the first lookup of each address.
+  mutable CProjectionIdentifierAllocator GlobalIdentifierAllocator;
   std::string Win64CallABI;
   std::map<std::pair<Intrinsic, unsigned>, std::string> FPStateHelperNames;
   std::map<uint32_t, std::string> AArch64MemoryHelpers;
@@ -1267,7 +1269,6 @@ public:
     const char *Header = libc::headerOfDataObject(Name);
     return Header && IncludedHeaders.count(Header);
   }
-  mutable CProjectionIdentifierAllocator ImageIdentifierAllocator;
   mutable std::map<va_t, std::string> ImageObjectNames;
   /// The name the image's data symbol at \p Addr gives the object there, and
   /// the symbol as C spells it, which namedImageObject spells an identifier
