@@ -56,18 +56,17 @@ bool anyOperandIsPC(const cs_arm &ARM, unsigned First) {
 /// pc}; sub fp, ip, #4`).  The PC it loads is the return address the prologue
 /// saved, and the SP the one the function was entered with: it returns.  A
 /// table dispatch loads no SP.
-bool restoresAPCSFrame(const cs_arm &ARM) {
-  if (ARM.op_count < 4 || ARM.operands[0].type != ARM_OP_REG ||
-      ARM.operands[0].reg != ARM_REG_R11)
+bool restoresAPCSFrame(const cs_insn &Insn, const cs_arm &ARM) {
+  // The three saved words immediately below fp are at fp - 12, -8 and
+  // -4. Other addressing modes or intervening ip/lr slots move them.
+  if (Insn.id != ARM_INS_LDMDB || Insn.detail->writeback || ARM.op_count < 4)
     return false;
-  bool FramePointer = false, StackPointer = false;
-  for (unsigned I = 1; I < ARM.op_count; ++I) {
-    if (ARM.operands[I].type != ARM_OP_REG)
-      return false;
-    FramePointer |= ARM.operands[I].reg == ARM_REG_R11;
-    StackPointer |= ARM.operands[I].reg == ARM_REG_SP;
-  }
-  return FramePointer && StackPointer && anyOperandIsPC(ARM, 1);
+  const auto IsReg = [&](unsigned I, arm_reg Reg) {
+    return ARM.operands[I].type == ARM_OP_REG && ARM.operands[I].reg == Reg;
+  };
+  return IsReg(0, ARM_REG_R11) && IsReg(ARM.op_count - 3, ARM_REG_R11) &&
+         IsReg(ARM.op_count - 2, ARM_REG_SP) &&
+         IsReg(ARM.op_count - 1, ARM_REG_PC);
 }
 
 /// `ldr pc, [sp], #N`: `pop {pc}` that also releases the N - 4 bytes above
@@ -485,7 +484,7 @@ ARMLifter::ControlInfo ARMLifter::classifyControl(const cs_insn *I,
     const bool UsesSP = !IsPop && ARM.op_count >= 1 &&
                         ARM.operands[0].type == ARM_OP_REG &&
                         ARM.operands[0].reg == ARM_REG_SP;
-    Result.Kind = IsPop || UsesSP || restoresAPCSFrame(ARM)
+    Result.Kind = IsPop || UsesSP || restoresAPCSFrame(*I, ARM)
                       ? ControlKind::Return
                       : ControlKind::IndirectBranch;
     Result.TargetMode = LowInstructionTargetMode::FromTargetBit0;
