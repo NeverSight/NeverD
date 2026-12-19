@@ -47,6 +47,7 @@ public:
 private:
   const QString Test;
   QQuickWindow *Window = nullptr;
+  QObject *Dialog = nullptr;
 
   bool eventFilter(QObject *object, QEvent *event) override {
     if (event->type() == QEvent::Expose &&
@@ -90,9 +91,13 @@ private:
   }
 
   void click(const QString &name) {
+    // A page switch can populate the repeater before the outer layouts
+    // have positioned its rows on Cocoa. Hit the rendered frame.
+    QSignalSpy frames(Window, &QQuickWindow::frameSwapped);
+    Window->update();
+    QTRY_VERIFY2(!frames.isEmpty(), qPrintable(name));
     auto *item = control(name);
     QVERIFY2(item->isEnabled(), qPrintable(name));
-    item->parentItem()->ensurePolished();
     const auto center = [&] {
       return item->mapToScene(item->boundingRect().center());
     };
@@ -113,8 +118,14 @@ private:
     }
     QVERIFY2(QRectF(QPointF(), Window->size()).contains(center()),
              qPrintable(name));
-    QTest::mouseClick(Window, Qt::LeftButton, {}, center().toPoint());
+    const auto point = center().toPoint();
+    QTest::mousePress(Window, Qt::LeftButton, {}, point);
+    const auto pressed = item->property("pressed");
+    QTest::mouseRelease(Window, Qt::LeftButton, {}, point);
+    QVERIFY2(!pressed.isValid() || pressed.toBool(), qPrintable(name));
     QCoreApplication::processEvents();
+    const auto problem = Dialog->property("problem").toString();
+    QVERIFY2(problem.isEmpty(), qPrintable(name + ": " + problem));
   }
 
   void enter(const QString &name, const QString &path) {
@@ -232,10 +243,10 @@ private slots:
     Window->requestActivate();
     QVERIFY(QTest::qWaitForWindowActive(Window));
     QVERIFY(!Window->grabWindow().isNull());
+    Dialog = Window->findChild<QObject *>("toolCenter");
+    QVERIFY(Dialog);
     click("externalClients");
-    auto *dialog = Window->findChild<QObject *>("toolCenter");
-    QVERIFY(dialog);
-    const auto rows = dialog->property("clients");
+    const auto rows = Dialog->property("clients");
     const auto clients = rows.metaType() == QMetaType::fromType<QJSValue>()
                              ? rows.value<QJSValue>().toVariant().toList()
                              : rows.toList();

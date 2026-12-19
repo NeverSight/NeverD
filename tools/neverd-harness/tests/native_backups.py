@@ -32,8 +32,13 @@ def wait_for_peers(kind):
         missing = names.difference(found)
         if not missing:
             return
-        if time.monotonic() >= deadline:
-            raise RuntimeError(f"Missing peer artifacts: {sorted(missing)}")
+        jobs = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run}/attempts/{attempt}/jobs"
+        failed = subprocess.check_output(
+            ["gh", "api", jobs, "--jq",
+             '.jobs[] | select(.status == "completed" and .conclusion != "success") | .name'],
+            text=True)
+        if failed or time.monotonic() >= deadline:
+            raise RuntimeError(f"Missing peer artifacts: {sorted(missing)}; failed: {failed.strip()}")
         time.sleep(12)
 
 

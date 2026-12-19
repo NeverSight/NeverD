@@ -17,9 +17,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
-      # Keep the three recipients alive together. An exchange cannot
-      # complete if one recipient exits before publishing its fixtures.
-      fail-fast: true
+      # Diagnose all three desktops even if one fails before exporting.
+      # The exchange stops waiting when a required peer fails.
+      fail-fast: false
       matrix:
         include:
           - {runner: ubuntu-24.04, store: Secret Service, host: linux, arch: linux_gcc_64, qt_dir: gcc_64}
