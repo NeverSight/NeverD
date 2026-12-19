@@ -34,6 +34,12 @@
 #include <thread>
 #include <vector>
 
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
+
 using neverd::worker::hexAddress;
 using neverd::worker::Json;
 using neverd::worker::parseAddress;
@@ -3084,8 +3090,17 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
   }
   if (session(s)->sourceCacheFixture()) {
     auto &state = *session(s);
+    // Two workers can render their first pages on the same clock tick.
+    // Keep the timestamp to distinguish a later reuse of the process ID.
+#ifdef _WIN32
+    static const auto Process = ::_getpid();
+#else
+    static const auto Process = ::getpid();
+#endif
     static const auto Instance =
-        std::chrono::steady_clock::now().time_since_epoch().count();
+        std::to_string(Process) + "-" +
+        std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count());
     if (!state.wholeProgramPrepared && state.preparedEntry != address) {
       state.error = "fixture source read used another function's pipeline";
       return nullptr;
@@ -3177,7 +3192,7 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
               {"code_names", names},
               {"references", references},
               {"fixture_prepares", state.sourcePrepares},
-              {"fixture_instance", std::to_string(Instance)},
+              {"fixture_instance", Instance},
               {"fixture_prepared_view", state.preparedView},
               {"fixture_pages", state.sourcePages},
               {"fixture_renders", state.sourceRenders}};

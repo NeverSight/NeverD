@@ -3481,12 +3481,12 @@ if __name__ == "__main__":
         history_branches: 22,
         preview_charges: 20,
         preview_routes: 10,
+    }
+    continuity = {
         preflight_recovery: 24,
         interrupted_drafts: 24,
         continued_limits: 30,
         recovery_edges: 18,
-    }
-    continuity = {
         continuation_join: 24,
         small_output_windows: 24,
         correction_routes: 24,
