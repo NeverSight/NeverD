@@ -4108,6 +4108,26 @@ After:
         <source>x86/x64 inline assembly:</source>
         <translation>Встроенный ассемблер x86/x64:</translation>
     </message>
+    <message>
+        <source>Approve this rename?</source>
+        <translation>Одобрить переименование?</translation>
+    </message>
+    <message>
+        <source>Open saved evidence from Harness, finish pending edits, then enter a question at the selected address.</source>
+        <translation>Откройте сохранённые данные из Harness, завершите правки и введите вопрос по выбранному адресу.</translation>
+    </message>
+    <message>
+        <source>Send selection to investigation?</source>
+        <translation>Отправить выделение в исследование?</translation>
+    </message>
+    <message>
+        <source>The project, build or revision changed, or there are unsaved edits. Refresh the evidence.</source>
+        <translation>Изменился проект, сборка или ревизия либо есть несохранённые правки. Обновите данные.</translation>
+    </message>
+    <message>
+        <source>Undo reviewed rename?</source>
+        <translation>Отменить проверенное переименование?</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::ObjectInspectorView</name>

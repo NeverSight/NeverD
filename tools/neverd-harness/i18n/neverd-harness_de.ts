@@ -942,6 +942,18 @@ Analyserevision %3 · %4</translation>
         <source>Next page</source>
         <translation>Nächste Seite</translation>
     </message>
+    <message>
+        <source>Choose the workbench project for this build. The saved evidence stays in its original project.</source>
+        <translation>Wählen Sie das Arbeitsbereichsprojekt für diesen Build. Gespeicherte Belege bleiben im ursprünglichen Projekt.</translation>
+    </message>
+    <message>
+        <source>New function name</source>
+        <translation>Neuer Funktionsname</translation>
+    </message>
+    <message>
+        <source>Propose rename</source>
+        <translation>Umbenennung vorschlagen</translation>
+    </message>
 </context>
 <context>
     <name>ExecutionView</name>
@@ -2194,6 +2206,18 @@ Während der Analyse können Sie Umbenennungen, Kommentare oder präzisere Typen
         <source>Refresh</source>
         <translation>Aktualisieren</translation>
     </message>
+    <message>
+        <source>Check receipt</source>
+        <translation>Beleg prüfen</translation>
+    </message>
+    <message>
+        <source>Review in workbench</source>
+        <translation>Im Arbeitsbereich prüfen</translation>
+    </message>
+    <message>
+        <source>Undo in workbench</source>
+        <translation>Im Arbeitsbereich rückgängig machen</translation>
+    </message>
 </context>
 <context>
     <name>RunBudgetLabel</name>
@@ -2905,6 +2929,30 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>The conversation changed. Preview the branch again.</source>
         <translation>Die Unterhaltung wurde geändert. Bitte prüfen Sie die Vorschau erneut.</translation>
+    </message>
+    <message>
+        <source>Historical evidence only: no verified location in a matching workbench project.</source>
+        <translation>Nur frühere Belege: Keine bestätigte Position im passenden Projekt.</translation>
+    </message>
+    <message>
+        <source>Proposed from saved evidence.</source>
+        <translation>Auf Grundlage gespeicherter Belege vorgeschlagen.</translation>
+    </message>
+    <message>
+        <source>Rename proposed. Open Changes to review it.</source>
+        <translation>Umbenennung vorgeschlagen. Öffnen Sie „Änderungen“ zur Prüfung.</translation>
+    </message>
+    <message>
+        <source>Selection added to the investigation draft. Nothing was sent to a model.</source>
+        <translation>Auswahl zum Untersuchungsentwurf hinzugefügt. Nichts wurde an ein Modell gesendet.</translation>
+    </message>
+    <message>
+        <source>The input is a different build. The saved evidence was not opened.</source>
+        <translation>Die Eingabe ist ein anderer Build. Der gespeicherte Beleg wurde nicht geöffnet.</translation>
+    </message>
+    <message>
+        <source>Workbench linked. Use the chat panel to send a selection back.</source>
+        <translation>Arbeitsbereich verknüpft. Senden Sie die Auswahl im Chat zurück.</translation>
     </message>
 </context>
 <context>

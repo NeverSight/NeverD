@@ -421,6 +421,9 @@ public:
   void prepareCodeName(const QJsonObject &edit, quint64 epoch);
   void setComment(Address address, const QString &text,
                   std::optional<quint64> epoch = {});
+  /// A pre-approved rename or its exact undo. Never commits staged notes.
+  void publishReview(const QJsonObject &review, bool undo, quint64 epoch,
+                     const QString &revision, std::function<void(bool)> done);
   void undo();
   void redo();
   void loadSignatures(const QString &path, bool tree);

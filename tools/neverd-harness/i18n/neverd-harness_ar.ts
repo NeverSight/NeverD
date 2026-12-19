@@ -942,6 +942,18 @@ Analysis revision %3 · %4</source>
         <source>Next page</source>
         <translation>الصفحة التالية</translation>
     </message>
+    <message>
+        <source>Choose the workbench project for this build. The saved evidence stays in its original project.</source>
+        <translation>اختر مشروع بيئة العمل لهذا الإصدار. تبقى الأدلة في مشروعها الأصلي.</translation>
+    </message>
+    <message>
+        <source>New function name</source>
+        <translation>اسم الدالة الجديد</translation>
+    </message>
+    <message>
+        <source>Propose rename</source>
+        <translation>اقتراح إعادة تسمية</translation>
+    </message>
 </context>
 <context>
     <name>ExecutionView</name>
@@ -2194,6 +2206,18 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <source>Refresh</source>
         <translation>تحديث</translation>
     </message>
+    <message>
+        <source>Check receipt</source>
+        <translation>التحقق من الإيصال</translation>
+    </message>
+    <message>
+        <source>Review in workbench</source>
+        <translation>مراجعة في بيئة العمل</translation>
+    </message>
+    <message>
+        <source>Undo in workbench</source>
+        <translation>تراجع في بيئة العمل</translation>
+    </message>
 </context>
 <context>
     <name>RunBudgetLabel</name>
@@ -2905,6 +2929,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The conversation changed. Preview the branch again.</source>
         <translation>تغيّرت المحادثة. عاين الفرع مجددًا.</translation>
+    </message>
+    <message>
+        <source>Historical evidence only: no verified location in a matching workbench project.</source>
+        <translation>تظهر الأدلة السابقة فقط لعدم التحقق من الموقع في مشروع مطابق.</translation>
+    </message>
+    <message>
+        <source>Proposed from saved evidence.</source>
+        <translation>اقتراح يستند إلى دليل محفوظ.</translation>
+    </message>
+    <message>
+        <source>Rename proposed. Open Changes to review it.</source>
+        <translation>اقتُرحت إعادة التسمية. افتح التغييرات لمراجعتها.</translation>
+    </message>
+    <message>
+        <source>Selection added to the investigation draft. Nothing was sent to a model.</source>
+        <translation>أضيف التحديد إلى مسودة التحقيق. لم يُرسل شيء إلى النموذج.</translation>
+    </message>
+    <message>
+        <source>The input is a different build. The saved evidence was not opened.</source>
+        <translation>المدخل لإصدار آخر. لم يُفتح الدليل المحفوظ.</translation>
+    </message>
+    <message>
+        <source>Workbench linked. Use the chat panel to send a selection back.</source>
+        <translation>رُبطت بيئة العمل. أعد إرسال التحديد من لوحة المحادثة.</translation>
     </message>
 </context>
 <context>

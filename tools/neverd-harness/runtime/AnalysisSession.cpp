@@ -379,8 +379,10 @@ qint64 AnalysisSession::call(const QString &tool, const QJsonObject &arguments,
   }
   if (Mcp)
     return Mcp->call(tool, arguments, namingFiles(std::move(done)));
-  return request("analysis_tool_call",
-                 {{"name", tool}, {"arguments", arguments}}, std::move(done));
+  return request(
+      "analysis_tool_call",
+      {{"name", tool}, {"arguments", arguments}, {"location", !Attached}},
+      std::move(done));
 }
 AnalysisSession::Done AnalysisSession::namingFiles(Done done) const {
   // A provider that did not say it names files may locate the input it was

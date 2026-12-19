@@ -72,6 +72,10 @@ target_link_libraries(neverd_gui_web PUBLIC neverd_gui_core)
 # The workbench: views, windows and the command set.
 file(GLOB NEVERD_GUI_APP_SOURCES CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/app/*.cpp")
+include(app/DesktopIpc.cmake)
+list(REMOVE_ITEM NEVERD_GUI_APP_SOURCES
+  "${CMAKE_CURRENT_SOURCE_DIR}/app/InstanceServer.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/app/DeepLink.cpp")
 add_library(neverd_gui_app STATIC ${NEVERD_GUI_APP_SOURCES} web/PackageReviewDialog.cpp)
 target_include_directories(neverd_gui_app PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/app"
@@ -82,7 +86,7 @@ target_include_directories(neverd_gui_app PUBLIC
   "${neverd_docking_SOURCE_DIR}/src")
 target_include_directories(neverd_gui_app PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/../../pluginsdk/gui")
-target_link_libraries(neverd_gui_app PUBLIC neverd_gui_core neverd_gui_web Qt6::Widgets Qt6::Svg
+target_link_libraries(neverd_gui_app PUBLIC neverd_desktop_ipc neverd_gui_core neverd_gui_web Qt6::Widgets Qt6::Svg
   Qt6::Sql Qt6::Concurrent KDAB::kddockwidgets NeverDProjectDatabase)
 # A window that draws its own frame tells the Wayland compositor where its
 # shadow ends through Qt's private native window interface.
@@ -517,6 +521,27 @@ if(BUILD_TESTING)
   set_tests_properties(NeverDGuiDocking PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 
+  if(TARGET neverd-harness-gui AND TARGET neverd-harness-ui AND TARGET neverd-worker)
+    find_package(Qt6 6.12 REQUIRED COMPONENTS Quick)
+    set(harness_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness")
+    set(harness_gui_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness-gui")
+    get_target_property(harness_client_sources neverd-harness-gui NEVERD_CLIENT_SOURCES)
+    qt_add_executable(NeverDHarnessHandoffTests tests/HandoffTests.cpp ${harness_client_sources}
+      "${harness_gui_dir}/platform/HarnessAppearance.cpp" "${harness_gui_dir}/app/MarkdownDocument.cpp")
+    target_include_directories(NeverDHarnessHandoffTests PRIVATE "${harness_dir}" "${harness_gui_dir}")
+    target_compile_definitions(NeverDHarnessHandoffTests PRIVATE
+      TEST_HARNESS_UI="$<TARGET_FILE_DIR:neverd-harness-ui>/plugin.json"
+      TEST_WORKER="$<TARGET_FILE:neverd-worker>"
+      TEST_QML="${harness_gui_dir}/ui/"
+      TEST_CODEC="${harness_dir}/tests/fixtures/message_codec.c")
+    target_link_libraries(NeverDHarnessHandoffTests PRIVATE neverd_gui_app
+      neverd-harness-model-defaults neverd-harness-translations Qt6::Quick Qt6::Test)
+    add_dependencies(NeverDHarnessHandoffTests neverd-harness-ui neverd-harness neverd-worker)
+    add_test(NAME NeverDHarness.Handoff COMMAND NeverDHarnessHandoffTests)
+    set_tests_properties(NeverDHarness.Handoff PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software"
+      LABELS "NeverDHarness;NeverDGui" TIMEOUT 240)
+  endif()
   if(TARGET neverd-worker-test-server)
     qt_add_executable(neverd-gui-plugin-tests tests/PluginTests.cpp)
     target_link_libraries(neverd-gui-plugin-tests PRIVATE neverd_gui_app Qt6::Test)
@@ -666,7 +691,7 @@ if(BUILD_TESTING)
       neverd-gui-patch-tests
       neverd-gui-plugin-tests
       neverd-gui-library-view-tests neverd-gui-query-tests neverd-mcp-qt-tests
-      neverd-gui-language-tests)
+      neverd-gui-language-tests NeverDHarnessHandoffTests)
     if(TARGET ${_neverd_gui_test})
       set_target_properties(${_neverd_gui_test} PROPERTIES WIN32_EXECUTABLE FALSE)
     endif()

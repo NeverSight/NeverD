@@ -4096,6 +4096,26 @@ After:
         <source>x86/x64 inline assembly:</source>
         <translation>x86/x64 인라인 어셈블리:</translation>
     </message>
+    <message>
+        <source>Approve this rename?</source>
+        <translation>이름 변경을 승인할까요?</translation>
+    </message>
+    <message>
+        <source>Open saved evidence from Harness, finish pending edits, then enter a question at the selected address.</source>
+        <translation>Harness에서 저장된 증거를 열고 보류 중인 편집을 마친 뒤 선택한 주소에서 질문을 입력하세요.</translation>
+    </message>
+    <message>
+        <source>Send selection to investigation?</source>
+        <translation>선택 내용을 조사로 보낼까요?</translation>
+    </message>
+    <message>
+        <source>The project, build or revision changed, or there are unsaved edits. Refresh the evidence.</source>
+        <translation>프로젝트, 빌드 또는 리비전이 변경되었거나 저장하지 않은 편집이 있습니다. 증거를 다시 가져오세요.</translation>
+    </message>
+    <message>
+        <source>Undo reviewed rename?</source>
+        <translation>검토한 이름 변경을 취소할까요?</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::ObjectInspectorView</name>

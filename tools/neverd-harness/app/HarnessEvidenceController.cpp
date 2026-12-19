@@ -1,4 +1,5 @@
-//===- HarnessEvidenceController.cpp - Object-bound evidence inspection -----===//
+//===- HarnessEvidenceController.cpp - Object-bound evidence inspection
+//-----===//
 //
 // NeverD Decompiler
 //
@@ -19,6 +20,7 @@ bool HarnessController::openEvidence(const QString &id, qint64 offset) {
     emit operationError(error);
     return false;
   }
+  Workbenches = {};
   Evidence = value;
   emit evidenceChanged();
   emit evidenceOpened(id, value["objectName"].toString() + " · " +
@@ -26,8 +28,8 @@ bool HarnessController::openEvidence(const QString &id, qint64 offset) {
   return true;
 }
 void HarnessController::inspectObject(const QString &objectId,
-                                    const QString &query,
-                                    const QString &representation) {
+                                      const QString &query,
+                                      const QString &representation) {
   const auto *project = findProject(ActiveId);
   const auto *object = project ? findObject(*project, objectId) : nullptr;
   if (!object || WritingProjects.contains(ActiveId) ||
@@ -45,7 +47,8 @@ void HarnessController::inspectObject(const QString &objectId,
   const auto mcp = resolveMcp();
   const auto executable = mcp.isEmpty() ? resolveWorker() : mcp;
   if (executable.isEmpty()) {
-    emit operationError(tr("Cannot find the NeverD worker or the configured external MCP server."));
+    emit operationError(tr("Cannot find the NeverD worker or the configured "
+                           "external MCP server."));
     return;
   }
   const Project owner = *project;

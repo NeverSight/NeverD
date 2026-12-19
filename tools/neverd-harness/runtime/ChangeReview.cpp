@@ -5,12 +5,15 @@
 //===----------------------------------------------------------------------===//
 #include "ChangeReview.h"
 
+#include "Config.h"
+#include "app/WorkbenchHandoff.h"
 #include "project/EvidenceStore.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QUuid>
 #include <algorithm>
@@ -64,6 +67,40 @@ bool read(const Project &project, const QString &id, QJsonObject &proposal,
   }
   return true;
 }
+// Bind the exact displayed report and immutable proposal, not a model's
+// temporary tool URI or a worker's process-local revision counter.
+QJsonObject report(const Project &project, const QJsonObject &proposal,
+                   QString &error) {
+  QStringList citations;
+  for (const auto &id : proposal["evidenceIds"].toArray()) {
+    QJsonObject evidence;
+    if (!EvidenceStore::read(project, id.toString(), evidence, error) ||
+        evidence["objectId"] != proposal["objectId"] ||
+        evidence["sha256"] != proposal["sha256"] ||
+        !evidence["successful"].toBool() || !evidence["complete"].toBool() ||
+        evidence["revision"].toString().isEmpty() ||
+        evidence["location"].toObject()["state"] != proposal["baseState"] ||
+        evidence["analysisProject"] != proposal["analysisProject"])
+      return {};
+    citations.append(
+        evidence["tool"].toString() + " · " + evidence["address"].toString() +
+        " · " + id.toString() + "\n" +
+        evidence["text"].toString().left(kFunctionContextPreviewCharacters));
+  }
+  if (citations.isEmpty())
+    return {};
+  QJsonObject result{{"project", proposal["analysisProject"]},
+                     {"evidence", citations.join("\n\n")}};
+  for (auto key : {"id", "projectId", "objectId", "sha256", "baseState",
+                   "address", "before", "after", "rationale"})
+    result[key] = proposal[key];
+  result["digest"] =
+      QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(result).toJson(
+                                                       QJsonDocument::Compact),
+                                                   QCryptographicHash::Sha256)
+                              .toHex());
+  return result;
+}
 class ReviewJob final : public QObject {
 public:
   Project ProjectValue;
@@ -72,6 +109,7 @@ public:
   WorkerSession Session;
   WorkerSession::Done Done;
   QJsonObject BeforeHead;
+  bool NativeEvidence = false;
   bool Proposing = false, Undo = false, Committed = false, Finished = false;
 
   explicit ReviewJob(QObject *owner) : QObject(owner), Session(this) {}
@@ -112,6 +150,32 @@ public:
                 Proposal["before"] = value;
                 if (!Proposal.contains("beforeDisplay"))
                   Proposal["beforeDisplay"] = display(value);
+                if (Proposal["kind"] == "rename" && NativeEvidence) {
+                  Session.request(
+                      "history", {{"limit", 1}, {"review", true}}, false,
+                      [this](const QJsonObject &response) {
+                        const auto state = response["payload"]
+                                               .toObject()["state_revision"]
+                                               .toString();
+                        if (response["status"] == "ok" && state.size() == 64) {
+                          Proposal["baseState"] = state;
+                          Proposal["analysisProject"] =
+                              QFileInfo(Object.Path).canonicalFilePath();
+                          QString error;
+                          const auto review =
+                              report(ProjectValue, Proposal, error);
+                          if (!review.isEmpty())
+                            Proposal["reviewDigest"] = review["digest"];
+                          else {
+                            finish("conflict", "The cited evidence is not from "
+                                               "this saved project revision.");
+                            return;
+                          }
+                        }
+                        finish("pending");
+                      });
+                  return;
+                }
                 finish("pending");
               } else if (value != Proposal["before"]) {
                 Proposal["current"] = value;
@@ -421,6 +485,7 @@ void ChangeReview::propose(const Project &project,
     return;
   }
   QString error;
+  bool native = !parameters["evidence_ids"].toArray().isEmpty();
   for (const auto &id : parameters["evidence_ids"].toArray()) {
     QJsonObject evidence;
     if (!EvidenceStore::read(project, id.toString(), evidence, error) ||
@@ -430,8 +495,10 @@ void ChangeReview::propose(const Project &project,
                           : error}});
       return;
     }
+    native &= evidence["location"].isObject();
   }
   auto *job = new ReviewJob(owner);
+  job->NativeEvidence = native;
   job->ProjectValue = project;
   job->Object = *object;
   job->Done = std::move(done);
@@ -461,9 +528,10 @@ void ChangeReview::apply(const Project &project, const QString &id, bool undo,
     done({{"error", error}});
     return;
   }
-  if (undo
-          ? proposal["status"] != "applied" || !proposal["receipt"].isObject()
-          : proposal["status"] != "pending" && proposal["status"] != "failed") {
+  if (proposal.value("liveWriter").toBool() ||
+      (undo ? proposal["status"] != "applied" || !proposal["receipt"].isObject()
+            : proposal["status"] != "pending" &&
+                  proposal["status"] != "failed")) {
     done({{"error", "This change is not in an applicable review state."}});
     return;
   }
@@ -475,6 +543,104 @@ void ChangeReview::apply(const Project &project, const QString &id, bool undo,
   job->Done = std::move(done);
   job->start(worker, timeoutSeconds);
 }
+void ChangeReview::reviewLive(const Project &project, const QString &id,
+                              int timeoutSeconds, QObject *owner,
+                              WorkerSession::Done done) {
+  QJsonObject proposal;
+  QString error;
+  if (!read(project, id, proposal, error) || proposal["kind"] != "rename" ||
+      proposal["reviewDigest"].toString().size() != 64)
+    return done(
+        {{"error", "A verified rename with current evidence is required."}});
+  const auto object = *target(project, proposal);
+  auto review = report(project, proposal, error);
+  const auto status = proposal["status"].toString();
+  const bool check =
+      status == "uncertain" && proposal.value("liveWriter").toBool();
+  const bool undo =
+      check ? proposal["checkingUndo"].toBool() : status == "applied";
+  if ((!check && status != "pending" &&
+       !(undo && proposal.value("liveWriter").toBool())) ||
+      review["digest"] != proposal["reviewDigest"] ||
+      review["project"] != QFileInfo(object.Path).canonicalFilePath())
+    return done(
+        {{"error",
+          "The project, proposal or evidence changed. Refresh the review."}});
+  review["state"] =
+      undo ? proposal["receipt"].toObject()["state"] : proposal["baseState"];
+  review["undo"] = undo;
+  workbench::find(
+      owner, object, {}, timeoutSeconds,
+      [project, proposal, review, id, check, undo, timeoutSeconds, owner,
+       done](const QJsonArray &peers, const QString &) {
+        QJsonObject writer;
+        for (const auto &value : peers) {
+          const auto peer = value.toObject();
+          if (QFileInfo(peer["project"].toString()).canonicalFilePath() ==
+              review["project"]) {
+            if (!writer.isEmpty())
+              return done(
+                  {{"error", "More than one writer matches this project."}});
+            writer = peer;
+          }
+        }
+        if (writer.isEmpty())
+          return done(
+              {{"error",
+                "Open this analysis project in a matching workbench."}});
+        QString error;
+        const auto file = path(project, id);
+        auto intent = proposal;
+        intent["status"] = "uncertain";
+        intent["liveWriter"] = true;
+        intent["checkingUndo"] = undo;
+        intent["writeAttempted"] = true;
+        if (!check && !ProjectStore::writeJson(file, intent, error))
+          return done({{"error", error}});
+        const QString kind = check ? "receipt" : undo ? "undo" : "rename";
+        workbench::send(
+            owner, writer,
+            {{"kind", kind}, {"review", review}, {"state", review["state"]}},
+            timeoutSeconds,
+            [file, proposal, intent, review, undo, check,
+             done](const QJsonObject &response) {
+              auto outcome = intent;
+              auto issue = response["message"].toString();
+              const auto receipt = response["receipt"].toObject();
+              const auto status = response["status"].toString();
+              if (status == (undo ? "undone" : "applied") &&
+                  receipt["id"] == review["id"] &&
+                  receipt["digest"] == review["digest"] &&
+                  receipt["source_sha256"] == proposal["sha256"] &&
+                  receipt["address"] == proposal["address"] &&
+                  receipt["name"] == review[undo ? "before" : "after"] &&
+                  receipt["state"].toString().size() == 64) {
+                outcome["status"] = status;
+                outcome[undo ? "undoReceipt" : "receipt"] = receipt;
+                outcome.remove("checkingUndo");
+              } else if (!check &&
+                         (status == "cancelled" || status == "rejected")) {
+                outcome = proposal;
+              } else if (issue.isEmpty())
+                issue = "No confirmed receipt. Check the workbench history; do "
+                        "not retry the write.";
+              outcome["updatedAt"] =
+                  QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+              outcome["error"] = issue;
+              QString error;
+              if (!ProjectStore::writeJson(file, outcome, error))
+                return done({{"status", "uncertain"}, {"error", error}});
+              QJsonObject result{{"proposal", outcome},
+                                 {"status", outcome["status"]}};
+              if (!issue.isEmpty())
+                result["error"] = issue;
+              else if (status == "cancelled")
+                result["status"] = "cancelled";
+              done(result);
+            });
+      });
+}
+
 QVariantList ChangeReview::list(const Project &project, QString &error) {
   QVariantList result;
   QDir root(QDir(ProjectStore::stateDirectory(project)).filePath("changes"));

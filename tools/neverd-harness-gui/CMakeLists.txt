@@ -19,6 +19,7 @@ set(harness_client_sources
 qt_add_executable(neverd-harness-gui WIN32 MACOSX_BUNDLE
   main.cpp app/MarkdownDocument.cpp platform/HarnessAppearance.cpp
   platform/HarnessWindowFrame.cpp ${harness_client_sources})
+set_property(TARGET neverd-harness-gui PROPERTY NEVERD_CLIENT_SOURCES "${harness_client_sources}")
 target_compile_features(neverd-harness-gui PRIVATE cxx_std_20)
 target_include_directories(neverd-harness-gui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${harness_dir}")
 target_include_directories(neverd-harness-gui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app")

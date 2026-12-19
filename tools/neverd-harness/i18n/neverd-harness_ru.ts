@@ -942,6 +942,18 @@ Analysis revision %3 · %4</source>
         <source>Next page</source>
         <translation>Следующая страница</translation>
     </message>
+    <message>
+        <source>Choose the workbench project for this build. The saved evidence stays in its original project.</source>
+        <translation>Выберите проект рабочей среды для этой сборки. Данные останутся в исходном проекте.</translation>
+    </message>
+    <message>
+        <source>New function name</source>
+        <translation>Новое имя функции</translation>
+    </message>
+    <message>
+        <source>Propose rename</source>
+        <translation>Предложить переименование</translation>
+    </message>
 </context>
 <context>
     <name>ExecutionView</name>
@@ -2194,6 +2206,18 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <source>Refresh</source>
         <translation>Обновить</translation>
     </message>
+    <message>
+        <source>Check receipt</source>
+        <translation>Проверить квитанцию</translation>
+    </message>
+    <message>
+        <source>Review in workbench</source>
+        <translation>Проверить в рабочей среде</translation>
+    </message>
+    <message>
+        <source>Undo in workbench</source>
+        <translation>Отменить в рабочей среде</translation>
+    </message>
 </context>
 <context>
     <name>RunBudgetLabel</name>
@@ -2905,6 +2929,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The conversation changed. Preview the branch again.</source>
         <translation>Разговор изменился. Проверьте ветку ещё раз.</translation>
+    </message>
+    <message>
+        <source>Historical evidence only: no verified location in a matching workbench project.</source>
+        <translation>Показаны только сохранённые данные: не удалось подтвердить расположение в подходящем проекте.</translation>
+    </message>
+    <message>
+        <source>Proposed from saved evidence.</source>
+        <translation>Предложено на основе сохранённых данных.</translation>
+    </message>
+    <message>
+        <source>Rename proposed. Open Changes to review it.</source>
+        <translation>Предложено переименование. Откройте «Изменения» для проверки.</translation>
+    </message>
+    <message>
+        <source>Selection added to the investigation draft. Nothing was sent to a model.</source>
+        <translation>Выделение добавлено в черновик исследования. Модели ничего не отправлено.</translation>
+    </message>
+    <message>
+        <source>The input is a different build. The saved evidence was not opened.</source>
+        <translation>Это другая сборка. Сохранённые данные не открыты.</translation>
+    </message>
+    <message>
+        <source>Workbench linked. Use the chat panel to send a selection back.</source>
+        <translation>Рабочая среда подключена. Отправьте выделение обратно через панель чата.</translation>
     </message>
 </context>
 <context>

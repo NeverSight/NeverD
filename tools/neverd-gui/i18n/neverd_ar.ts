@@ -4126,6 +4126,26 @@ After:
         <source>x86/x64 inline assembly:</source>
         <translation>التجميع المضمّن x86/x64:</translation>
     </message>
+    <message>
+        <source>Approve this rename?</source>
+        <translation>هل توافق على إعادة التسمية؟</translation>
+    </message>
+    <message>
+        <source>Open saved evidence from Harness, finish pending edits, then enter a question at the selected address.</source>
+        <translation>افتح الدليل المحفوظ من Harness وأكمل التعديلات المعلقة ثم أدخل سؤالًا عن العنوان المحدد.</translation>
+    </message>
+    <message>
+        <source>Send selection to investigation?</source>
+        <translation>هل تريد إرسال التحديد إلى التحقيق؟</translation>
+    </message>
+    <message>
+        <source>The project, build or revision changed, or there are unsaved edits. Refresh the evidence.</source>
+        <translation>تغير المشروع أو الإصدار أو المراجعة، أو توجد تعديلات غير محفوظة. حدّث الدليل.</translation>
+    </message>
+    <message>
+        <source>Undo reviewed rename?</source>
+        <translation>هل تريد التراجع عن إعادة التسمية التي تمت مراجعتها؟</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::ObjectInspectorView</name>

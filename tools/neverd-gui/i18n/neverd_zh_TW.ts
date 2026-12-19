@@ -4096,6 +4096,26 @@ After:
         <source>x86/x64 inline assembly:</source>
         <translation>x86/x64 行內組合語言：</translation>
     </message>
+    <message>
+        <source>Approve this rename?</source>
+        <translation>核准此次重新命名？</translation>
+    </message>
+    <message>
+        <source>Open saved evidence from Harness, finish pending edits, then enter a question at the selected address.</source>
+        <translation>請從 Harness 開啟已儲存的證據，處理待定編輯，再於選取的位址輸入問題。</translation>
+    </message>
+    <message>
+        <source>Send selection to investigation?</source>
+        <translation>將選取內容傳送至調查？</translation>
+    </message>
+    <message>
+        <source>The project, build or revision changed, or there are unsaved edits. Refresh the evidence.</source>
+        <translation>專案、組建或修訂已變更，或有未儲存的編輯。請重新取得證據。</translation>
+    </message>
+    <message>
+        <source>Undo reviewed rename?</source>
+        <translation>復原已審閱的重新命名？</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::ObjectInspectorView</name>

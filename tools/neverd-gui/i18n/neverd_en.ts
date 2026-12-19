@@ -4102,6 +4102,26 @@ After:
         <source>x86/x64 inline assembly:</source>
         <translation>x86/x64 inline assembly:</translation>
     </message>
+    <message>
+        <source>Approve this rename?</source>
+        <translation>Approve this rename?</translation>
+    </message>
+    <message>
+        <source>Open saved evidence from Harness, finish pending edits, then enter a question at the selected address.</source>
+        <translation>Open saved evidence from Harness, finish pending edits, then enter a question at the selected address.</translation>
+    </message>
+    <message>
+        <source>Send selection to investigation?</source>
+        <translation>Send selection to investigation?</translation>
+    </message>
+    <message>
+        <source>The project, build or revision changed, or there are unsaved edits. Refresh the evidence.</source>
+        <translation>The project, build or revision changed, or there are unsaved edits. Refresh the evidence.</translation>
+    </message>
+    <message>
+        <source>Undo reviewed rename?</source>
+        <translation>Undo reviewed rename?</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::ObjectInspectorView</name>

@@ -942,6 +942,18 @@ Analysis revision %3 · %4</source>
         <source>Next page</source>
         <translation>다음 페이지</translation>
     </message>
+    <message>
+        <source>Choose the workbench project for this build. The saved evidence stays in its original project.</source>
+        <translation>이 빌드의 워크벤치 프로젝트를 선택하세요. 저장한 증거는 원래 프로젝트에 남습니다.</translation>
+    </message>
+    <message>
+        <source>New function name</source>
+        <translation>새 함수 이름</translation>
+    </message>
+    <message>
+        <source>Propose rename</source>
+        <translation>이름 변경 제안</translation>
+    </message>
 </context>
 <context>
     <name>ExecutionView</name>
@@ -2194,6 +2206,18 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <source>Refresh</source>
         <translation>새로 고침</translation>
     </message>
+    <message>
+        <source>Check receipt</source>
+        <translation>처리 기록 확인</translation>
+    </message>
+    <message>
+        <source>Review in workbench</source>
+        <translation>워크벤치에서 검토</translation>
+    </message>
+    <message>
+        <source>Undo in workbench</source>
+        <translation>워크벤치에서 실행 취소</translation>
+    </message>
 </context>
 <context>
     <name>RunBudgetLabel</name>
@@ -2905,6 +2929,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The conversation changed. Preview the branch again.</source>
         <translation>대화가 변경되었습니다. 분기를 다시 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Historical evidence only: no verified location in a matching workbench project.</source>
+        <translation>일치하는 워크벤치 프로젝트에서 위치를 확인하지 못해 과거 증거만 표시합니다.</translation>
+    </message>
+    <message>
+        <source>Proposed from saved evidence.</source>
+        <translation>저장된 증거를 바탕으로 제안했습니다.</translation>
+    </message>
+    <message>
+        <source>Rename proposed. Open Changes to review it.</source>
+        <translation>이름 변경을 제안했습니다. 변경 사항에서 검토하세요.</translation>
+    </message>
+    <message>
+        <source>Selection added to the investigation draft. Nothing was sent to a model.</source>
+        <translation>선택 내용을 조사 초안에 추가했습니다. 모델에 전송하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>The input is a different build. The saved evidence was not opened.</source>
+        <translation>입력이 다른 빌드여서 저장된 증거를 열지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Workbench linked. Use the chat panel to send a selection back.</source>
+        <translation>워크벤치가 연결되었습니다. 채팅 패널에서 선택 내용을 돌려보낼 수 있습니다.</translation>
     </message>
 </context>
 <context>

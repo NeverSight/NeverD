@@ -942,6 +942,18 @@ Analysis revision %3 · %4</source>
         <source>Next page</source>
         <translation>下一页</translation>
     </message>
+    <message>
+        <source>Choose the workbench project for this build. The saved evidence stays in its original project.</source>
+        <translation>请选择此构建对应的工作台项目。已保存的证据仍属于原项目。</translation>
+    </message>
+    <message>
+        <source>New function name</source>
+        <translation>新函数名</translation>
+    </message>
+    <message>
+        <source>Propose rename</source>
+        <translation>提议重命名</translation>
+    </message>
 </context>
 <context>
     <name>ExecutionView</name>
@@ -2194,6 +2206,18 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <source>Refresh</source>
         <translation>刷新</translation>
     </message>
+    <message>
+        <source>Check receipt</source>
+        <translation>核对回执</translation>
+    </message>
+    <message>
+        <source>Review in workbench</source>
+        <translation>在工作台审阅</translation>
+    </message>
+    <message>
+        <source>Undo in workbench</source>
+        <translation>在工作台撤销</translation>
+    </message>
 </context>
 <context>
     <name>RunBudgetLabel</name>
@@ -2905,6 +2929,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The conversation changed. Preview the branch again.</source>
         <translation>会话已变更，请重新预览分支。</translation>
+    </message>
+    <message>
+        <source>Historical evidence only: no verified location in a matching workbench project.</source>
+        <translation>仅显示历史证据：未在匹配的工作台项目中核实位置。</translation>
+    </message>
+    <message>
+        <source>Proposed from saved evidence.</source>
+        <translation>根据已保存的证据提出。</translation>
+    </message>
+    <message>
+        <source>Rename proposed. Open Changes to review it.</source>
+        <translation>已提议重命名。请打开“更改”审阅。</translation>
+    </message>
+    <message>
+        <source>Selection added to the investigation draft. Nothing was sent to a model.</source>
+        <translation>选区已加入调查草稿，未发送给模型。</translation>
+    </message>
+    <message>
+        <source>The input is a different build. The saved evidence was not opened.</source>
+        <translation>输入属于不同构建，未打开已保存的证据。</translation>
+    </message>
+    <message>
+        <source>Workbench linked. Use the chat panel to send a selection back.</source>
+        <translation>已连接工作台，可从聊天面板发回选区。</translation>
     </message>
 </context>
 <context>

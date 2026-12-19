@@ -942,6 +942,18 @@ Analysis revision %3 · %4</source>
         <source>Next page</source>
         <translation>下一頁</translation>
     </message>
+    <message>
+        <source>Choose the workbench project for this build. The saved evidence stays in its original project.</source>
+        <translation>請選擇此組建對應的工作台專案。已儲存的證據仍屬於原專案。</translation>
+    </message>
+    <message>
+        <source>New function name</source>
+        <translation>新函式名稱</translation>
+    </message>
+    <message>
+        <source>Propose rename</source>
+        <translation>提議重新命名</translation>
+    </message>
 </context>
 <context>
     <name>ExecutionView</name>
@@ -2194,6 +2206,18 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <source>Refresh</source>
         <translation>重新整理</translation>
     </message>
+    <message>
+        <source>Check receipt</source>
+        <translation>核對回執</translation>
+    </message>
+    <message>
+        <source>Review in workbench</source>
+        <translation>在工作台審閱</translation>
+    </message>
+    <message>
+        <source>Undo in workbench</source>
+        <translation>在工作台復原</translation>
+    </message>
 </context>
 <context>
     <name>RunBudgetLabel</name>
@@ -2905,6 +2929,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The conversation changed. Preview the branch again.</source>
         <translation>對話已變更，請重新預覽分支。</translation>
+    </message>
+    <message>
+        <source>Historical evidence only: no verified location in a matching workbench project.</source>
+        <translation>僅顯示歷史證據：無法在相符的工作台專案中核實位置。</translation>
+    </message>
+    <message>
+        <source>Proposed from saved evidence.</source>
+        <translation>根據已儲存的證據提出。</translation>
+    </message>
+    <message>
+        <source>Rename proposed. Open Changes to review it.</source>
+        <translation>已提議重新命名。請開啟「變更」審閱。</translation>
+    </message>
+    <message>
+        <source>Selection added to the investigation draft. Nothing was sent to a model.</source>
+        <translation>選取內容已加入調查草稿，未傳送給模型。</translation>
+    </message>
+    <message>
+        <source>The input is a different build. The saved evidence was not opened.</source>
+        <translation>輸入屬於不同組建，未開啟已儲存的證據。</translation>
+    </message>
+    <message>
+        <source>Workbench linked. Use the chat panel to send a selection back.</source>
+        <translation>已連結工作台，可從聊天面板傳回選取內容。</translation>
     </message>
 </context>
 <context>

@@ -4102,6 +4102,26 @@ Dopo:
         <source>x86/x64 inline assembly:</source>
         <translation>Assembly in linea x86/x64:</translation>
     </message>
+    <message>
+        <source>Approve this rename?</source>
+        <translation>Approvare questa rinomina?</translation>
+    </message>
+    <message>
+        <source>Open saved evidence from Harness, finish pending edits, then enter a question at the selected address.</source>
+        <translation>Apri una prova salvata da Harness, completa le modifiche in sospeso e inserisci una domanda sull’indirizzo selezionato.</translation>
+    </message>
+    <message>
+        <source>Send selection to investigation?</source>
+        <translation>Inviare la selezione all’indagine?</translation>
+    </message>
+    <message>
+        <source>The project, build or revision changed, or there are unsaved edits. Refresh the evidence.</source>
+        <translation>Progetto, build o revisione cambiati oppure modifiche non salvate. Aggiorna la prova.</translation>
+    </message>
+    <message>
+        <source>Undo reviewed rename?</source>
+        <translation>Annullare la rinomina esaminata?</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::ObjectInspectorView</name>
