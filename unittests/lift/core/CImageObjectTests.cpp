@@ -766,6 +766,57 @@ TEST(CImageObjects, AReadOnlyWordABackingHoldsReadsAsItsValue) {
   EXPECT_EQ(RelocatedBody.find("0x9796959493929190"), NotFound) << Source;
 }
 
+TEST(CImageObjects, RuntimeCallableSlotsKeepTheirLoadsInAReadOnlyBacking) {
+  // The loader supplies the callback after mapping the read-only bytes.
+  // A null file initializer has no relocation to identify that write.
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::COFF;
+  constexpr va_t Slot = RodataVA + 16;
+  std::vector<uint8_t> Bytes(32);
+  Bytes[24] = 63;
+  Img.Segments.push_back(
+      segment(".rdata", RodataVA, std::move(Bytes), SegmentFlags::Readable));
+  ASSERT_TRUE(Img.recordRuntimeCallablePointerSlot(
+      Slot, RuntimeCallablePointerSlotKind::CastGuardOsDeterminedFailureMode));
+  ASSERT_FALSE(Img.hasRelocationProvenanceAt(Slot));
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc Keep = function("keep", Word, TextVA);
+  Keep.Body = {returnStatement(HighExpr::makeConst(
+      RodataVA + 6, 8, ConstantAddressProvenance::DataAddress))};
+  auto Read = [&](const char *Name, va_t Address, unsigned Width) {
+    const auto Type = NdType::makeInt(Width, false);
+    auto F = function(Name, Type, TextVA + Address - RodataVA);
+    F.Body = {returnStatement(load(Address, Type))};
+    return F;
+  };
+  CEmitterOptions Options;
+  Options.TheArch = Img.Arch;
+  Options.Format = Img.Format;
+  Options.Image = &Img;
+  DataAccessWidths Widths;
+  Options.AccessWidths = &Widths;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit(
+      {Keep, Read("read_slot", Slot, 8), Read("read_tail", Slot + 4, 4),
+       Read("read_across", Slot - 1, 2), Read("read_next", Slot + 8, 4)},
+      OS, Options));
+  OS.flush();
+  EXPECT_NE(Source.find("return 0x3F;"), NotFound) << Source;
+  source_call_execution_test::compileAndRun(Source + R"(
+int main(void) {
+  if (read_slot() || read_tail() || read_across()) return 1;
+  unsigned char *slot = (unsigned char *)(uintptr_t)keep() + 10;
+  slot[0] = 0x12;
+  slot[7] = 0x34;
+  return read_slot() != 0x3400000000000012ull || read_tail() != 0x34000000 ||
+         read_across() != 0x1200 || read_next() != 63;
+}
+)");
+}
+
 TEST(CImageObjects, EscapingUnsizedAddressesKeepTheirImageStorage) {
   for (BinaryFormat Format :
        {BinaryFormat::COFF, BinaryFormat::ELF, BinaryFormat::MachO}) {

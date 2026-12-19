@@ -9822,7 +9822,11 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
           const uint16_t Size = E.Type ? E.Type->Size : 0;
           const uint32_t PointerBytes = Opts.Image->getPointerSize();
           const va_t Reach = PointerBytes ? PointerBytes - 1 : 7;
+          // A loader-installed callback can also start out as a null word
+          // with no relocation. Its backing must keep the live value.
           if (E.MemoryOrdering == NdMemoryOrdering::None &&
+              !overlapsRuntimeCallablePointerSlot(*Opts.Image, *VA, Size,
+                                                  SharedRelocations) &&
               !hasRelocationProvenanceIn(*Opts.Image,
                                          *VA >= Reach ? *VA - Reach : 0,
                                          *VA + Size, SharedRelocations))

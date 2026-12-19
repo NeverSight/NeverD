@@ -594,6 +594,46 @@ TEST(CSourcePresentation, AggregateStorageIsNotAnIntegerVariable) {
   }
 }
 
+TEST(CSourcePresentation, RuntimeCallableRangesStayDistinctFromRelocations) {
+  for (const auto Bits : {Bitness::Bits32, Bitness::Bits64}) {
+    BinaryImage Image;
+    Image.Format = BinaryFormat::COFF;
+    Image.Arch = Bits == Bitness::Bits64 ? Arch::X64 : Arch::X86;
+    Image.Bits = Bits;
+    Segment Data;
+    Data.VA = 0x2000;
+    Data.Flags = SegmentFlags::Readable;
+    Data.Size = Data.FileSz = 64;
+    Data.Data.resize(Data.Size);
+    const std::string Text = "runtime slot";
+    std::copy(Text.begin(), Text.end(), Data.Data.begin() + 12);
+    Image.Segments.push_back(std::move(Data));
+    ASSERT_TRUE(imageStringLiteral(&Image, 0x200c));
+    ASSERT_TRUE(imageCString(&Image, 0x200c));
+    for (const va_t Slot : {0x2020, 0x2010})
+      ASSERT_TRUE(Image.recordRuntimeCallablePointerSlot(
+          Slot, RuntimeCallablePointerSlotKind::GuardCFCheck));
+    const RelocationProvenanceIndex Index(Image);
+    EXPECT_FALSE(imageStringLiteral(&Image, 0x200c));
+    EXPECT_FALSE(imageCString(&Image, 0x200c, &Index));
+    EXPECT_FALSE(imageStringLiteral(&Image, 0x2020, true, false, &Index));
+    ASSERT_FALSE(hasRelocationProvenanceIn(Image, 0x2000, 0x2040, &Index));
+    for (va_t Address = 0x2000; Address < 0x2040; ++Address)
+      for (unsigned Size : {0, 1, 2, 4, 8}) {
+        bool Overlap = false;
+        for (const auto &Slot : Image.RuntimeCallablePointerSlots)
+          for (va_t Byte = Address; Byte < Address + Size; ++Byte)
+            Overlap |= Byte >= Slot.SlotVA &&
+                       Byte < Slot.SlotVA + Image.getPointerSize();
+        EXPECT_EQ(overlapsRuntimeCallablePointerSlot(Image, Address, Size),
+                  Overlap);
+        EXPECT_EQ(
+            overlapsRuntimeCallablePointerSlot(Image, Address, Size, &Index),
+            Overlap);
+      }
+  }
+}
+
 TEST(CSourcePresentation, GlobalTypesFollowLoadsFromSharedImageStorage) {
   for (const auto Format :
        {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO})

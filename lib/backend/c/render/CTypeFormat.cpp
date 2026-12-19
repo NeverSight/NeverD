@@ -267,7 +267,8 @@ imageStringLiteral(const BinaryImage *Img, va_t Addr, bool AllowEmpty,
     return true;
   };
   auto HasStableBytes = [&](size_t Extent) {
-    if (Extent > InvalidVA - Addr || !IsOwnObject(Extent))
+    if (Extent > InvalidVA - Addr || !IsOwnObject(Extent) ||
+        overlapsRuntimeCallablePointerSlot(*Img, Addr, Extent, Relocations))
       return false;
     // Pointer tables can look like short ASCII/UTF-16 strings at one load
     // address. A fixup, including one beginning before this candidate, makes
@@ -665,8 +666,10 @@ imageCString(const BinaryImage *Img, va_t Addr,
   if (!UnitBytes || Result.Bytes > Bytes->size() ||
       Result.Bytes > InvalidVA - Addr)
     return std::nullopt;
-  // Bytes a relocation writes are an address, not text.
-  if (hasRelocationProvenanceIn(*Img, Addr >= 7 ? Addr - 7 : 0,
+  // Neither a relocation nor runtime pointer setup preserves the text.
+  if (overlapsRuntimeCallablePointerSlot(*Img, Addr, Result.Bytes,
+                                         Relocations) ||
+      hasRelocationProvenanceIn(*Img, Addr >= 7 ? Addr - 7 : 0,
                                 Addr + Result.Bytes, Relocations))
     return std::nullopt;
   const llvm::ArrayRef<uint8_t> Text = Bytes->take_front(First->Bytes);
