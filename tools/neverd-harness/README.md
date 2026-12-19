@@ -544,8 +544,18 @@ restores omitted answers or rewrites run history or existing side-chat
 snapshots. If the original turn was removed entirely, or a preserved request
 predates stable turn IDs, the change is transcript-only.
 
-In a project's empty composer, type **/** to see local commands. Filter by
-command name or translated label. Use **↑/↓** to wrap through the list,
+In the main or side chat, type **/** or **／** (full width) to see local
+commands. Leading spaces or blank lines are fine. A slash inside a question
+does not open the list.
+
+Already writing a question? In the composer press **Ctrl+Shift+P**
+(**⇧⌘P** on macOS) or right-click and choose **Search commands**. Search
+and complete commands in a separate field without replacing the question.
+You can also type several words from a translated command label there.
+**Esc** returns to the draft and its selection. If you're already typing a
+slash command, the shortcut reopens its suggestions instead.
+
+Filter by command name or translated label. Use **↑/↓** to wrap through the list,
 **Page Up/Down** to move a page without wrapping, **Tab** to complete,
 **Enter** or a click to choose, and **Esc** to dismiss without losing the draft.
 Progress updates keep your selection and scroll position. When the edit menu

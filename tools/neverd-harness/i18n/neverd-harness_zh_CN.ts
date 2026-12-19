@@ -175,6 +175,10 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Search commands</source>
+        <translation>搜索命令</translation>
+    </message>
+    <message>
         <source>Stash draft</source>
         <translation>暂存草稿</translation>
     </message>

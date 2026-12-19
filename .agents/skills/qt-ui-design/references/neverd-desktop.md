@@ -2250,7 +2250,10 @@ the workbench.
   action. In a German side chat, shorten the action to its verb before
   the header can push the row tools out of view. Keep its full hint.
 - A slash menu floats **above** the composer, outside its scroll clip. The
-  editor keeps focus. Show only actions that belong to that conversation and
+  editor keeps focus during inline completion. A leading blank line or
+  whitespace does not count as prose. Recognize both / and ／ in the filter,
+  without rewriting the underlying draft or matching a slash inside prose.
+  Show only actions that belong to that conversation and
   reuse their existing owners. Match stable keys first and translated labels
   too. Test arrows, completion, click, Escape, input-method composition, paths,
   the queue and side chat. Never dispatch a local action as a model request.
@@ -2259,9 +2262,20 @@ the workbench.
   at the same command. After Escape or an outside press, a focus round trip
   or a preedit with unchanged text must **not** reopen it. A new slash
   keystroke on a dismissed single slash is different: reopen at the top,
-  even if replacing a selection leaves the same text. Reopen a saved
-  chat containing just the slash and retry. Without dismissal keep `//server`, `/tmp/file` and pasted paths literal. Check dragging
-  the scrollbar past the last row separately from keyboard navigation.
+  even if replacing a selection leaves the same text. Test a commit with
+  QInputMethodEvent, without a KeyPress, both appending and replacing the
+  old slash. Reopen a saved chat containing just the slash and retry.
+  Without dismissal keep `//server`, `/tmp/file` and pasted paths literal.
+  Check dragging the scrollbar past the last row separately from keys.
+- A composer with a draft has a second route: **Search commands** from
+  its edit menu or **Ctrl/⌘+Shift+P**. Borrow focus for a separate filter;
+  do not swap, clear or submit the draft. Check Tab and arguments, press
+  Escape and verify the original selection and focused pane. Reopening
+  starts with an empty filter. Put the field against the composer edge:
+  six results, one result and no matches must keep the same caret position
+  vertically. Skip repeated settings glyphs for effort options. The check
+  marks the saved level, not the current keyboard row. Use the same commands
+  as the pane's inline picker. Keep **Ctrl/⌘+K** for conversations.
 - Separate **typing a filter** from **refreshing results**. A new search
   starts at the first match. A stream tick must not rebuild the list:
   the Harness clients notify running, progress and token usage together.
@@ -2618,6 +2632,9 @@ dense tool window; a window that holds a conversation takes these instead
   Index the rendered document on demand. Headings and fences use text
   positions, not a second Markdown parser or first-match string lookup.
   An entry for plain text still needs a way back to the beginning or end.
+  When testing a jump after folding a log, measure the departure just
+  before choosing the heading. Hidden children can precede the frame
+  that updates the list's extent; atYEnd alone does not prove reflow.
   Try duplicate headings, a heading-like code comment, a resize, and a chat
   switch. Returning should recover the original reading line, not a pixel
   offset from the old layout.

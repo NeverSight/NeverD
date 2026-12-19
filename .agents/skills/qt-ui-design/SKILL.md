@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.73"
+  version: "1.74"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Group reply tools at the reading edge. Keep drafts with their input, project icons clickable and long hints out of pane sizing."
+  changelog: "Separate command search from the draft. Test slash retries via keys and input methods, focus return and preedit cancellation in both chats."
 ---
 # Qt UI Design
 
@@ -499,6 +499,12 @@ writing and a result color for confirmation. Keep the label or glyph distinct
 without color. A live update must not move the reader. A draft action must
 not submit anything. Put infrequent, consequential actions behind a named,
 keyboard-accessible menu and preview the affected message before branching.
+
+**Let people find a command without replacing their draft.** Keep inline
+completion in the editor. Give explicit search its own field and reuse the
+same commands, selection and shortcuts. After Escape, test both pressing
+the trigger and committing it via an input method. Test cancellation too:
+restoring focus or cancelling composition is not another keystroke.
 
 ### 1.10 Modes that change how a view is made (desktop/web)
 

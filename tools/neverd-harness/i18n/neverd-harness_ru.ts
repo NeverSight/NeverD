@@ -175,6 +175,10 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Search commands</source>
+        <translation>Поиск команд</translation>
+    </message>
+    <message>
         <source>Stash draft</source>
         <translation>Отложить черновик</translation>
     </message>

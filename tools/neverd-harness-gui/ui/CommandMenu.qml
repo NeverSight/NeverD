@@ -3,20 +3,20 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import NeverD.Harness
 
-// Keep the editor as the input-method and key target. Only the list moves
-// into the overlay, above the composer rather than inside its scroll clip.
+// Inline completion leaves all editing with the composer. Explicit search
+// uses the same actions and navigation but never writes to the draft.
 Popup {
     id: menu
     objectName: "commandMenu"
     required property var editor
     parent: editor.commandAnchor
-    focus: false
+    focus: searching
     modal: false
-    closePolicy: Popup.CloseOnPressOutsideParent
+    closePolicy: searching ? Popup.CloseOnPressOutside : Popup.CloseOnPressOutsideParent
     padding: Theme.spaceSmall
     bottomPadding: padding + (keyHints.visible ? keyHints.implicitHeight + 2 * Theme.spaceSmall + 1 : 0)
     margins: Theme.spaceSmall
-    width: Math.min(parent.width, 520)
+    width: Math.min(parent.width, Math.max(448, 24 * Math.ceil(Theme.baseMetrics.height)))
     readonly property int visibleRows: {
         // Read the anchor's y explicitly: mapToItem alone does not notify
         // when resizing moves the composer. Leave room for whole rows.
@@ -27,29 +27,80 @@ Popup {
     height: visibleRows * Theme.navigationHeight + topPadding + bottomPadding
     y: -height - Theme.spaceSmall
     x: editor.LayoutMirroring.enabled ? parent.width - width : 0
-    property bool dismissed: false
-    // Losing focus or composing temporarily hides the picker. Only latch a
-    // close while it could still be shown (e.g. a click outside the popup).
-    readonly property bool canShow: editor.visible && editor.activeFocus && !editor.inputMethodComposing && local
-    visible: canShow && !dismissed
-    onClosed: if (canShow) dismissed = true
+    property bool searching: false
+    property string dismissedText: ""
+    readonly property bool canShow: !searching && editor.visible && editor.activeFocus && !editor.inputMethodComposing && local
+    visible: searching ? editor.visible : canShow && dismissedText !== commandText
+    onClosed: {
+        if (searching) searching = false
+        else if (canShow) dismiss()
+    }
 
-    // Preedit can emit textChanged without changing the committed command.
-    // Only a real edit should reopen a picker dismissed with Escape.
-    readonly property string commandText: editor.commands.length && editor.text.startsWith("/") ? editor.text : ""
-    onCommandTextChanged: dismissed = false
-    readonly property var parts: commandText ? /^\/([^\s/.\\:]*)(?:[ \t]+(.*))?$/.exec(commandText) : null
+    // A blank prefix (including a spare newline) is not a question. Match
+    // full-width punctuation without changing the original text of paths.
+    function trigger(value) {
+        const start = /^\s*[/／]/.exec(value)
+        return start ? "/" + value.slice(start[0].length) : ""
+    }
+    readonly property string inlineText: editor.commands.length ? trigger(editor.text) : ""
+    readonly property string commandText: searching ? "/" + search.text.replace(/^\s*[/／]?/, "") : inlineText
+    readonly property var parts: commandText ? /^\/([^\s/／.\\:]*)(?:[ \t]+(.*))?$/.exec(commandText) : null
+
+    function dismiss() { dismissedText = inlineText }
+    function restart() {
+        choice = null
+        rows.stopWheel()
+        rows.currentIndex = rows.count ? 0 : -1
+        rows.positionViewAtBeginning()
+        dismissedText = ""
+    }
+    function browse() {
+        if (editor.inputMethodComposing) return
+        if (local) {
+            editor.forceActiveFocus()
+        } else {
+            search.clear()
+            searching = true
+            search.forceActiveFocus()
+        }
+        restart()
+    }
+    function finishSearch() {
+        searching = false
+        editor.forceActiveFocus()
+    }
+
+    // Input methods may commit a slash without a KeyPress, even when
+    // replacing a selected "/" with the same character. Qt also reports
+    // preedit start/cancel as edits; neither should undo an explicit Esc.
+    function repeated() { return dismissedText === "/" && /^\/[/／]$/.test(inlineText) }
+    onInlineTextChanged: if (!repeated()) dismissedText = ""
+    property bool preediting: false
+    function edited() {
+        const cancelled = preediting && inlineText === dismissedText
+        preediting = editor.inputMethodComposing
+        if (preediting || cancelled || !editor.activeFocus || dismissedText !== "/") return
+        if (repeated()) editor.remove(editor.length - 1, editor.length)
+        restart()
+    }
     readonly property string query: {
         const key = parts ? parts[1].toLowerCase() : ""
         return key === "undo" && editor.commands.some(c => c.key === "rewind") ? "rewind" : key
     }
-    readonly property string argument: parts && parts[2] ? parts[2] : ""
+    // A multi-word label in explicit search is not a command argument.
+    readonly property bool byLabel: searching && !!parts?.[2]
+        && !editor.commands.some(c => c.key === query && c.acceptsText)
+    readonly property string argument: !byLabel && parts && parts[2] ? parts[2] : ""
     // Leave paths, pasted multi-line text, and ordinary prose to the editor.
     // A complete local command stays local even after Escape or focus loss.
-    readonly property bool local: !!parts && (!argument ||
-        editor.commands.some(c => c.key === query))
+    readonly property bool local: searching || (!!parts && (!argument ||
+        editor.commands.some(c => c.key === query)))
     readonly property var results: {
-        if (!local) return []
+        if (!local || !parts) return []
+        if (byLabel) {
+            const label = commandText.slice(1).trim().toLowerCase()
+            return editor.commands.filter(c => c.label.toLowerCase().includes(label))
+        }
         if (parts[2] !== undefined) {
             const command = editor.commands.find(c => c.key === query && c.acceptsText)
             if (command?.options) {
@@ -79,27 +130,24 @@ Popup {
     property var choice: null
 
     function choose(command) {
-        if (command.token) {
-            if (command.run()) editor.clear()
-            return
-        }
+        // Closing search switches the filter back to the editor.
         const value = argument
-        editor.clear()
-        command.run(value)
+        if (searching) {
+            finishSearch()
+            command.run(value)
+        } else if (command.token) {
+            if (command.run()) editor.clear()
+        } else {
+            editor.clear()
+            command.run(value)
+        }
     }
     function handleKey(event) {
-        // Dismissing the menu leaves "/" in the draft. Replacing it with
-        // "/" is not a text change, and appending it would start a path.
-        // Only a fresh key after dismissal is a request to reopen.
-        if (dismissed && canShow && commandText === "/" &&
-            (event.key === Qt.Key_Slash || event.text === "/")) {
+        if (!searching && dismissedText === "/" && canShow &&
+            (event.key === Qt.Key_Slash || event.text === "/" || event.text === "／")) {
             editor.deselect()
             editor.cursorPosition = editor.length
-            choice = null
-            rows.stopWheel()
-            rows.currentIndex = 0
-            rows.positionViewAtBeginning()
-            dismissed = false
+            restart()
             return true
         }
         if (!visible) return false
@@ -110,14 +158,16 @@ Popup {
         }
         switch (event.key) {
         case Qt.Key_Escape:
-            dismissed = true
+            if (searching) finishSearch()
+            else dismiss()
             break
         case Qt.Key_Tab:
-            if (!rows.count) return false
+            if (!rows.count) return searching
             if (rows.currentIndex >= 0 && (!argument || results[rows.currentIndex].token)) {
                 const command = results[rows.currentIndex]
-                editor.text = "/" + command.key + (command.acceptsText ? " " : "")
-                editor.cursorPosition = editor.length
+                const input = searching ? search : editor
+                input.text = "/" + command.key + (command.acceptsText ? " " : "")
+                input.cursorPosition = input.length
             }
             break
         case Qt.Key_Return:
@@ -153,17 +203,36 @@ Popup {
             anchors.bottom: parent.bottom
             anchors.bottomMargin: Theme.spaceSmall
             spacing: Theme.spaceSmall
-            visible: rows.count > 0
+            visible: menu.searching || rows.count > 0
+            // Keep the search cursor at the composer edge as results
+            // shrink to one row, disappear or grow back to six.
+            Icon { visible: menu.searching; name: "search"; color: Theme.activityInk }
+            Field {
+                id: search
+                visible: menu.searching
+                objectName: "commandQuery"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                background: null
+                leftPadding: 0
+                rightPadding: 0
+                placeholderText: qsTranslate("ChatComposer", "Search commands")
+                Accessible.name: placeholderText
+                Keys.onPressed: event => {
+                    if (!inputMethodComposing && (event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier)
+                        event.accepted = menu.handleKey(event)
+                }
+            }
             Label {
                 id: keys
-                visible: implicitWidth + (counter.visible ? counterWidth.advanceWidth + keyHints.spacing : 0) <= keyHints.width
+                visible: !menu.searching && implicitWidth + (counter.visible ? counterWidth.advanceWidth + keyHints.spacing : 0) <= keyHints.width
                 textFormat: Text.PlainText
                 text: qsTr("↑↓ Select   Tab Complete   Enter Run   Esc Close")
                 font.pointSize: Theme.smallPointSize
                 color: Theme.quiet
             }
             Label {
-                visible: !keys.visible
+                visible: !menu.searching && !keys.visible
                 Layout.minimumWidth: 0
                 elide: Text.ElideRight
                 textFormat: Text.PlainText
@@ -172,7 +241,7 @@ Popup {
                 font.pointSize: Theme.smallPointSize
                 color: Theme.quiet
             }
-            Item { Layout.fillWidth: true }
+            Item { visible: !menu.searching; Layout.fillWidth: true }
             Label {
                 id: counter
                 visible: rows.count > 1
@@ -225,7 +294,7 @@ Popup {
             onClicked: menu.choose(modelData)
             background: Rectangle {
                 radius: Theme.toolRadius
-                color: row.highlighted ? Theme.rowSelected : row.down ? Theme.pressed
+                color: row.highlighted ? Theme.currentChat : row.down ? Theme.pressed
                      : row.hovered ? Theme.chip : "transparent"
                 border.width: Theme.highContrast && (row.highlighted || row.hovered) ? 1 : 0
                 border.color: row.highlighted ? Theme.focusBorder : Theme.toolHoverBorder
@@ -237,7 +306,11 @@ Popup {
                 spacing: Theme.spaceSmall
                 Icon {
                     name: row.modelData.icon
-                    color: row.highlighted ? Theme.rowSelectedText : Theme.quiet
+                    opacity: row.modelData.token && name !== "check" ? 0 : 1
+                    color: Theme.highContrast ? (row.highlighted ? Theme.currentChatText : Theme.menuText)
+                         : name === "check" ? Theme.resultInk
+                         : row.modelData.key === "stop" ? Theme.error
+                         : row.highlighted ? Theme.activityInk : Theme.secondary
                     Layout.preferredWidth: 16; Layout.preferredHeight: 16
                 }
                 Label {
@@ -245,9 +318,9 @@ Popup {
                     text: row.modelData.token || "/" + row.modelData.key
                     horizontalAlignment: Text.AlignLeft
                     elide: Text.ElideRight
-                    color: row.highlighted ? Theme.pickerTitle : Theme.menuText
+                    color: row.highlighted ? Theme.currentChatText : Theme.menuText
                     font.weight: Font.Medium
-                    Layout.preferredWidth: Math.min(96, row.width * 0.32)
+                    Layout.preferredWidth: Math.min(Math.ceil(Theme.baseMetrics.advanceWidth("/progress")) + Theme.spaceMedium, row.width * 0.34)
                 }
                 Label {
                     textFormat: Text.PlainText
@@ -255,7 +328,7 @@ Popup {
                     font.pointSize: Theme.smallPointSize
                     verticalAlignment: Text.AlignVCenter
                     elide: Text.ElideRight
-                    color: row.highlighted ? Theme.rowSelectedText : Theme.secondary
+                    color: row.highlighted ? Theme.currentChatText : Theme.secondary
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     Layout.fillHeight: true
@@ -266,7 +339,7 @@ Popup {
                     // Reserve the marker column so moving never re-elides a label.
                     visible: row.width >= 320
                     opacity: row.highlighted ? 1 : 0
-                    name: "enter"; color: Theme.rowSelectedText
+                    name: "enter"; color: Theme.highContrast ? Theme.currentChatText : Theme.activityInk
                     Layout.preferredWidth: 16; Layout.preferredHeight: 16
                 }
             }

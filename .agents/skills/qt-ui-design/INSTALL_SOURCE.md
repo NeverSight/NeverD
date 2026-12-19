@@ -295,3 +295,10 @@ and [type hierarchy](https://fluent2.microsoft.design/typography),
 and [Linear's sidebar and border review](https://linear.app/now/behind-the-latest-design-refresh).
 These are design references only. The measured column, tool wrapping and
 draft footer came from local Qt captures. No outside code or assets were added.
+
+The 1.74 review compared the [Codex command menu](https://learn.chatgpt.com/docs/reference/commands)
+and [Claude Code slash filtering](https://code.claude.com/docs/en/commands).
+Qt's [input method events](https://doc.qt.io/qt-6/qinputmethodevent.html)
+and [TextEdit editing signal](https://doc.qt.io/qt-6/qml-qtquick-textedit.html#textEdited-signal)
+informed the separate commit and preedit checks. The Harness keeps its
+existing conversation shortcut and local actions. No code or assets copied.

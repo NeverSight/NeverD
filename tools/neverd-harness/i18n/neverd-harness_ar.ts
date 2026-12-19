@@ -175,6 +175,10 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Search commands</source>
+        <translation>البحث عن الأوامر</translation>
+    </message>
+    <message>
         <source>Stash draft</source>
         <translation>حفظ المسودة جانبًا</translation>
     </message>

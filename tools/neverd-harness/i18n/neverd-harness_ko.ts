@@ -175,6 +175,10 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Search commands</source>
+        <translation>명령 검색</translation>
+    </message>
+    <message>
         <source>Stash draft</source>
         <translation>초안 따로 보관</translation>
     </message>

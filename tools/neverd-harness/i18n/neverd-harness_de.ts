@@ -175,6 +175,10 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Search commands</source>
+        <translation>Befehle suchen</translation>
+    </message>
+    <message>
         <source>Stash draft</source>
         <translation>Entwurf zurücklegen</translation>
     </message>
