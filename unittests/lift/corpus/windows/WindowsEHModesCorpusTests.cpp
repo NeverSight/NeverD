@@ -1876,7 +1876,12 @@ TEST(WindowsEHModesCorpus,
                           .rsplit("test62...")
                           .second.split("test63...")
                           .first;
-      EXPECT_EQ(FP.count("= (int32_t)_imp___controlfp_s;"), 3u);
+      // The untyped i386 import uses its decorated link name explicitly
+      // so a CRT declaration cannot change the type of these three reads.
+      EXPECT_EQ(StringRef(*Source).count("extern void *__imp___controlfp_s "
+                                         "__asm__(\"__imp___controlfp_s\");"),
+                1u);
+      EXPECT_EQ(FP.count("= (int32_t)__imp___controlfp_s;"), 3u);
       EXPECT_FALSE(FP.contains("__builtin_trap"));
     }
     const auto Sequence =
