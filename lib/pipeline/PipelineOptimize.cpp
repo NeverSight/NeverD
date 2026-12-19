@@ -415,19 +415,41 @@ runCheckedOptimization(llvm::Module &Mod,
   return Result;
 }
 
-// The source observations own their remapped tracking handles. Drop the
-// clone's per-value handles and bucket storage before running the passes.
-static std::unique_ptr<llvm::Module>
-cloneForOptimization(const llvm::Module &Mod, const LLVMSourceMap *Sources,
-                     std::optional<LLVMSourceMap> &CandidateSources) {
-  llvm::ValueToValueMapTy Values;
-  auto Candidate = llvm::CloneModule(Mod, Values);
-  if (Sources) {
-    CandidateSources = *Sources;
-    CandidateSources->remap([&](llvm::Value *V) { return Values.lookup(V); });
+namespace {
+/// The input stays intact until a verified candidate replaces it. Count
+/// instructions once to size the clone map and rule out an unchanged result.
+class OptimizationInput {
+  const llvm::Module &Mod;
+  const unsigned Instructions;
+
+public:
+  explicit OptimizationInput(const llvm::Module &M)
+      : Mod(M), Instructions(M.getInstructionCount()) {}
+
+  std::unique_ptr<llvm::Module>
+  clone(const LLVMSourceMap *Sources,
+        std::optional<LLVMSourceMap> &CandidateSources) const {
+    // The observations own their remapped handles. Drop the map and its
+    // per-value handles before running any passes.
+    llvm::ValueToValueMapTy Values;
+    Values.reserve(Instructions);
+    auto Candidate = llvm::CloneModule(Mod, Values);
+    if (Sources) {
+      CandidateSources = *Sources;
+      CandidateSources->remap([&](llvm::Value *V) { return Values.lookup(V); });
+    }
+    return Candidate;
   }
-  return Candidate;
-}
+
+  bool matches(const llvm::Module &Candidate) const {
+    // Equal counts and hashes can miss changes such as new attributes.
+    return Instructions == Candidate.getInstructionCount() &&
+           llvm::StructuralHash(Mod, /*DetailedHash=*/true) ==
+               llvm::StructuralHash(Candidate, /*DetailedHash=*/true) &&
+           snapshotModule(Candidate) == snapshotModule(Mod);
+  }
+};
+} // namespace
 
 OptimizationResult
 Pipeline::optimizeModule(llvm::Module &Mod,
@@ -457,10 +479,9 @@ Pipeline::optimizeModule(llvm::Module &Mod,
     return Result;
   }
 
-  const auto InputHash = llvm::StructuralHash(Mod, /*DetailedHash=*/true);
+  const OptimizationInput Input(Mod);
   std::optional<LLVMSourceMap> CandidateSources;
-  auto Candidate =
-      cloneForOptimization(Mod, Options.SourceMap, CandidateSources);
+  auto Candidate = Input.clone(Options.SourceMap, CandidateSources);
   auto CandidateOptions = Options;
   CandidateOptions.SourceMap = CandidateSources ? &*CandidateSources : nullptr;
   Result = runCheckedOptimization(*Candidate, CandidateOptions);
@@ -471,8 +492,7 @@ Pipeline::optimizeModule(llvm::Module &Mod,
   // exact change report.  Confirm the final candidate itself before replacing
   // Mod: this both catches metadata-only edits that StructuralHash omits and
   // preserves every caller-held IR handle when the transaction is a no-op.
-  if (llvm::StructuralHash(*Candidate, /*DetailedHash=*/true) == InputHash &&
-      snapshotModule(*Candidate) == snapshotModule(Mod)) {
+  if (Input.matches(*Candidate)) {
     Result.Changed = false;
     return Result;
   }
@@ -632,9 +652,9 @@ Pipeline::optimizeOrPromoteModule(llvm::Module &Mod, LLVMSourceMap *Sources,
       llvm::verifyModule(Mod))
     return Result;
 
-  const auto InputHash = llvm::StructuralHash(Mod, /*DetailedHash=*/true);
+  const OptimizationInput Input(Mod);
   std::optional<LLVMSourceMap> CandidateSources;
-  auto Candidate = cloneForOptimization(Mod, Sources, CandidateSources);
+  auto Candidate = Input.clone(Sources, CandidateSources);
   promoteScaffoldingAllocas(*Candidate);
   if (CandidateSources)
     CandidateSources->refreshExpressionOrigins();
@@ -647,8 +667,7 @@ Pipeline::optimizeOrPromoteModule(llvm::Module &Mod, LLVMSourceMap *Sources,
       return Result;
     }
   }
-  if (llvm::StructuralHash(*Candidate, /*DetailedHash=*/true) == InputHash &&
-      snapshotModule(*Candidate) == snapshotModule(Mod))
+  if (Input.matches(*Candidate))
     return Result;
 
   if (CandidateSources)

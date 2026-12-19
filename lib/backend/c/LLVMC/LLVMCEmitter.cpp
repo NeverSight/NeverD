@@ -4425,6 +4425,8 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
   // optimization is disabled; they can otherwise reference unneeded image
   // tables. LLVM DCE retains volatile/atomic accesses and side-effecting calls.
   std::optional<llvm::ValueToValueMapTy> ValueMap(std::in_place);
+  // The projection clones the whole module even for a single selected body.
+  ValueMap->reserve(Mod.getInstructionCount());
   auto Projection = llvm::CloneModule(Mod, *ValueMap);
   // Normalization can remove an otherwise unused frame_end/rsp_init marker.
   // Capture its display context on the private allocation before DCE so
