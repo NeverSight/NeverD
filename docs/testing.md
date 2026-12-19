@@ -25686,9 +25686,12 @@ callers check every retirement, untouched neighboring bytes and another
 context's idle timestamps, the exact elapsed virtual time, duplicate ownership
 after close/reopen, and timestamp reset when a context ID is reused. Android
 O0/O2 relocation variants exercise direct, syscall and dynamic imports; the
-process-public GPU case compares complete C API and CLI reports. These bounded
-workloads use a 30-second execution deadline for the repeated hardware-backend
-exits at O0. They test the synchronous model, not hardware scheduling or shaders.
+process-public GPU case compares complete C API and CLI reports. Each guest
+has a 30-second execution deadline. In the Linux process test on WHP x64,
+O0 and O2 share their 60 seconds because the repeated O0 exits can take most
+of that time. CTest runs that pair in isolation with a 75-second timeout.
+Both guests retain their instruction limits. These checks cover the synchronous
+model and exclude hardware scheduling and shaders.
 Each Android test runs four dispatch routes. CTest gives the batch 150 seconds,
 including host setup and teardown.
 

@@ -12,6 +12,9 @@
 #include "neverd/emulation/ProcessSession.h"
 #include "neverd/loader/ELF/ELFLoader.h"
 
+#include <chrono>
+#include <iterator>
+
 namespace neverd::emulation {
 namespace {
 #define NEVERD_LINUX_FIXTURE_VALUE(Name, Value) constexpr uint64_t Name = Value;
@@ -635,7 +638,7 @@ TEST_P(LinuxProcess, StatefulDescriptorsPagesAndContextsShareOneKernelOwner) {
   }
 }
 TEST_P(LinuxProcess, SustainedGPUCommandsPreserveTimeAndContextOwnership) {
-  Options.Limits.TimeoutMicroseconds = 30000000;
+  Options.Limits.TimeoutMicroseconds = SustainedGPUTimeoutUs;
   auto D = contextDeviceTestInput();
   D.ReadOnlyMappings[0].Updates.clear();
   D.KGSL->SynchronousA3xx = true;
@@ -649,10 +652,25 @@ TEST_P(LinuxProcess, SustainedGPUCommandsPreserveTimeAndContextOwnership) {
   Trace.EventLimit = 4;
   Trace.ByteLimit = 96;
   Trace.Requests[0xc00c0916] = {{0, 12, {}}};
-  for (const char *Optimization : {"O0", "O2"}) {
+  // WHP exits cost much more at O0. Share the original pair's wall budget
+  // without resetting it for O2 or changing either guest's instruction cap.
+  constexpr const char *Optimizations[] = {"O0", "O2"};
+  const bool ShareDeadline = GetParam().Backend == ExecutionBackendKind::WHP &&
+                             GetParam().ISA == GuestArchitecture::X64;
+  const auto Deadline = std::chrono::steady_clock::now() +
+                        std::chrono::microseconds(SustainedGPUTimeoutUs *
+                                                  std::size(Optimizations));
+  for (const char *Optimization : Optimizations) {
     SCOPED_TRACE(Optimization);
     auto File = Path.parent_path() /
                 (Path.stem().string() + "-devices-" + Optimization + ".elf");
+    if (ShareDeadline) {
+      const auto Remaining =
+          std::chrono::duration_cast<std::chrono::microseconds>(
+              Deadline - std::chrono::steady_clock::now());
+      ASSERT_GT(Remaining.count(), 0);
+      Options.Limits.TimeoutMicroseconds = Remaining.count();
+    }
     auto R = emulateProcess(File, ProcessProfile::LinuxELF64, Options);
     ASSERT_TRUE(bool(R)) << llvm::toString(R.takeError());
     ASSERT_EQ(R->Stop, ProcessStopReason::Exited) << R->Diagnostic;
