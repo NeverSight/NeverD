@@ -4609,6 +4609,252 @@ def combined_preflight():
                         assert c.export(side).count(row["text"]) == 1
 
 
+def public_turns(messages):
+    """Only ordered public text, never reasoning, item IDs or instructions."""
+    turns = []
+    for item in messages:
+        if item.get("role") not in ("user", "assistant"):
+            continue
+        content = item["content"]
+        if isinstance(content, list):
+            content = "".join(
+                part["text"]
+                for part in content
+                if part["type"] in ("text", "input_text", "output_text")
+            )
+        turns.append((item["role"], content))
+    return turns
+
+
+def chat_choice_envelopes():
+    # Identical contents must not become a user message just because a
+    # gateway returns application/json instead of text/event-stream.
+    marker = "Red-Maple-890"
+    for side in (False, True):
+        for stream_body in (False, True):
+            for mode in (
+                "user",
+                "system",
+                "null_role",
+                "missing_role",
+                "fraction",
+                "negative",
+                "null_index",
+                "string_index",
+                "extra",
+                "cut_role",
+                "call_role",
+                "normal",
+                "alias",
+                "omitted",
+            ):
+                body = dict(role="assistant", content=marker)
+                if mode in ("user", "system", "null_role", "cut_role"):
+                    body["role"] = dict(null_role=None, cut_role="user").get(mode, mode)
+                if mode == "missing_role":
+                    del body["role"]
+                index = dict(fraction=0.5, negative=-1, null_index=None, string_index="0", alias=1)
+                choice = dict(
+                    index=index.get(mode, 0),
+                    finish_reason="length" if mode == "cut_role" else "stop",
+                )
+                if mode == "call_role":
+                    call = dict(
+                        id="bad-role",
+                        type="function",
+                        function=dict(name="fixture", arguments="{}"),
+                    )
+                    if stream_body:
+                        call["index"] = 0
+                    body.update(role="user", tool_calls=[call])
+                    choice["finish_reason"] = "tool_calls"
+                choice["delta" if stream_body else "message"] = body
+                if mode == "omitted":
+                    del choice["index"]
+                choices = [choice]
+                if mode == "extra":
+                    choices.append(dict(choice, index=1))
+                envelope = dict(choices=choices, usage=USAGE)
+                wire = packet(**envelope) + b"data: [DONE]\n\n" if stream_body else envelope
+                valid = mode in ("normal", "alias", "omitted") or (
+                    stream_body and mode == "missing_role"
+                )
+                with case(
+                    f"envelope_{side}_{stream_body}_{mode}",
+                    [wire, chat("Ready")],
+                    model="deepseek-v4-pro" if side else "deepseek-flash",
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    row = c.ask("Name a tree.", side, "succeeded" if valid else "failed")
+                    assert (marker in row["text"]) == valid and len(c.requests) == 1
+                    (event,) = [e for e in c.events() if e["kind"] == "model_response"]
+                    if not valid:
+                        assert not event["output"] and not event["outputLimited"]
+                    if not stream_body:
+                        assert event["usage"] == USAGE
+                    c.reopen()
+                    assert (marker in c.export(side)) == valid
+                    assert c.ask("Say Ready.", side)["text"] == "Ready"
+                    assert [m["role"] for m in c.last if marker in str(m)] == (
+                        ["assistant"] if valid else []
+                    )
+
+
+def repair_chains():
+    for protocol in PROTOCOLS:
+        for side in (False, True):
+            for mode in ("repair", "json", "branch", "compact", "rewind"):
+                pieces = [
+                    ["Aster, ", "Birch, ", "Elm, ", "Pine."],
+                    ["春🌱，", "夏，", "秋，", "冬。"],
+                ]
+                if mode == "repair":
+                    pieces.append(["North; ", "West; ", "East; ", "South."])
+                if mode == "json":
+                    pieces[0] = ['{"rows":[1,2,']
+                final = "Complete."
+                plan = []
+                if mode == "compact":
+                    plan.append(protocol_reply(protocol, "Old notes. " * 850))
+                for i, parts in enumerate(pieces):
+                    plan.extend(length_stop(protocol, part) for part in parts)
+                    if mode == "json" and i == 0:
+                        plan.extend([protocol_reply(protocol, "BAD-TAIL")] * 2)
+                plan.append(protocol_reply(protocol, final))
+                if mode == "compact":
+                    plan.append(protocol_reply(protocol, SUMMARY))
+                if mode in ("branch", "compact", "rewind"):
+                    plan.append(protocol_reply(protocol, "Next"))
+                with case(
+                    f"repair_chain_{protocol}_{side}_{mode}",
+                    plan,
+                    protocol=protocol,
+                    model=chat_model(protocol),
+                    outputTokens=128,
+                    policy_test="control" if mode == "json" else "",
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    if mode == "compact":
+                        c.ask("Earlier notes.", side)
+                    expected = []
+                    question = (
+                        "Output one compact JSON object." if mode == "json" else "List trees."
+                    )
+                    for i, parts in enumerate(pieces):
+                        source = side or i > 0
+                        row = c.ask(question, source, "interrupted")
+                        expected += [("user", question), ("assistant", "".join(parts))]
+                        before = len(c.requests)
+                        assert c.invoke("prepareReplyRecovery", row["id"], source, True)
+                        c.reopen()
+                        assert len(c.requests) == before
+                        inherited = c.side["inheritedMessages"]
+                        assert [
+                            (m["role"], m["text"]) for m in inherited[-len(expected) :]
+                        ] == expected
+                        assert all("runId" not in m and "turnUsage" not in m for m in inherited)
+                        snapshots = [m for m in inherited if m["status"] == "snapshot"]
+                        assert len(snapshots) == i + 1
+                        assert not c.invoke("previewBranch", snapshots[0]["id"], True)
+                        question = c.side["draft"]
+                    row = c.ask(question, True)
+                    assert row["text"] == final
+                    body = c.requests[-1]
+                    sent = public_turns(body.get("input", body.get("messages")))
+                    assert sent[-len(expected) - 1 :] == expected + [("user", question)]
+                    assert "BAD-TAIL" not in str(body) and "fixture-private" not in str(body)
+                    if mode not in ("branch", "rewind", "compact"):
+                        continue
+                    cut = row["id"]
+                    action = "branchFromMessage"
+                    if mode == "compact":
+                        assert c.invoke("compactSession", True)
+                        c.idle(True)
+                        assert c.context(True)["compactions"] == 1
+                        cut = ""
+                    if mode == "rewind":
+                        cut = c.side_rows[-2]["id"]
+                        action = "rewindSession"
+                    c.reopen()
+                    view = c.invoke("previewBranch", cut, True)
+                    assert c.invoke(action, cut, True, view["revision"])
+                    c.reopen()
+                    assert c.ask("Continue.", True)["text"] == "Next"
+                    body = c.requests[-1]
+                    sent = public_turns(body.get("input", body.get("messages")))
+                    for _, prefix in expected[1::2]:
+                        assert sent.count(("assistant", prefix)) == 1
+                    assert (("assistant", final) in sent) == (mode != "rewind")
+                    assert "BLUE-KITE" not in str(body)
+
+    # A fork taken during generation also says "snapshot". Unlike a repair
+    # prefix it still points at a live run and must not enter a later branch.
+    with case("repair_excludes_running", ["hold_text", chat("Later reply"), chat("OK")]) as c:
+        c.submit(QUESTION)
+        while not c.rows or TAIL not in c.rows[-1]["text"]:
+            c.read()
+        assert c.invoke("createSideChat")
+        c.invoke("cancelRun")
+        c.idle()
+        c.reopen()
+        assert any(
+            m["status"] == "snapshot" and m.get("runId") and TAIL in m["text"]
+            for m in c.side["inheritedMessages"]
+        )
+        row = c.ask("Next turn.", True)
+        view = c.invoke("previewBranch", row["id"], True)
+        assert c.invoke("branchFromMessage", row["id"], True, view["revision"])
+        c.reopen()
+        assert all(TAIL not in m["text"] for m in c.side["inheritedMessages"])
+        assert c.ask("Say OK.", True)["text"] == "OK"
+        assert TAIL not in str(c.requests[-1])
+
+
+def running_totals():
+    # The arithmetic belongs to the model. Check the instructions and the
+    # public turns it actually receives, not just the last visible number.
+    for protocol in PROTOCOLS:
+        for side in (False, True):
+            for deepseek in (True, False):
+                prompts = (
+                    ["现有五十三张票，只回复好。", "退掉十八张，只写余量。", "补回四张，只写总数。"]
+                    if side
+                    else [
+                        "Start with 53 tickets. Say OK.",
+                        "Sell 18. Total only.",
+                        "Get 4 back. Total only.",
+                    ]
+                )
+                answers = ["好" if side else "OK", "35", "39"]
+                model = chat_model(protocol) if deepseek else "text-fixture"
+                replies = [protocol_reply(protocol, a) for a in answers]
+                with case(
+                    f"totals_{protocol}_{side}_{deepseek}",
+                    replies,
+                    protocol=protocol,
+                    model=model,
+                    policy_test="control" if side else "",
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    history = []
+                    for i, (question, answer) in enumerate(zip(prompts, answers)):
+                        if i == 2:
+                            c.reopen()
+                        assert c.ask(question, side)["text"] == answer
+                        wire = c.requests[i]
+                        messages = list(wire.get("input", wire.get("messages")))
+                        system = wire.get("instructions") or wire.get("system")
+                        if protocol == "chat-completions":
+                            system = messages.pop(0)["content"]
+                        assert ("running totals" in system) == (deepseek and i == 2)
+                        history.append(("user", question))
+                        assert public_turns(messages) == history
+                        history.append(("assistant", answer))
+
+
 def stream_identity():
     prefix, suffix = "Safe prefix: ", "island"
     for p in ("responses", "chat-completions"):
@@ -4759,8 +5005,18 @@ if __name__ == "__main__":
         checkpoint_backoff: 72,
     }
     suites = dict(
-        resumption={reply_recovery: 48, recovery_boundaries: 8},
-        evidence={middle_revisions: 36, stream_identity: 34, combined_preflight: 40},
+        resumption={
+            reply_recovery: 48,
+            recovery_boundaries: 8,
+            chat_choice_envelopes: 56,
+            repair_chains: 31,
+        },
+        evidence={
+            middle_revisions: 36,
+            stream_identity: 34,
+            combined_preflight: 40,
+            running_totals: 12,
+        },
         integrity={
             cold_preflight: 30,
             structured_joins: 48,
