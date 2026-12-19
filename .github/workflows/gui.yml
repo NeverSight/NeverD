@@ -425,7 +425,9 @@ jobs:
     name: Harness handoff (${{ matrix.runner }})
     if: ${{ inputs.handoff_only }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    # A cold MSVC build reaches the SDK after two hours. Keep the
+    # individual CTest timeouts independent of this build allowance.
+    timeout-minutes: ${{ matrix.host == 'windows' && 210 || 120 }}
     strategy:
       fail-fast: false
       matrix:
@@ -477,7 +479,7 @@ jobs:
             -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF \
             -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF -DBUILD_TESTING=ON \
             -DNEVERD_BUILD_GUI=ON -DNEVERD_BUILD_HARNESS=ON -DNEVERD_WORKER_REAL_ENGINE_TESTS=ON
-          python scripts/build.py build-handoff --parallel 3 --target \
+          python scripts/build.py build-handoff --parallel 4 --target \
             NeverDHarnessHandoffTests NeverDHarnessChangeReviewTests neverd-gui neverd-harness-gui
       - name: Verify real handoff, review history and gateway isolation (no skips)
         run: |
@@ -488,8 +490,10 @@ jobs:
           export NEVERD_HARNESS_FIXTURE="$GITHUB_WORKSPACE/codec.dll"
           ctest --test-dir build-handoff -C Release --no-tests=error -V \
             -R '^NeverDHarness[.](Handoff|HandoffStudy|ChangeReview|gateway_protocol)$' | tee handoff.log
-          grep -F 'HandoffTests::evidenceRouting()' handoff.log
-          grep -F 'HandoffTests::roundTrip()' handoff.log
-          grep -F 'ChangeReviewTests::markedRenameRejectsReuseAndInterveningHistory()' handoff.log
+          # A warning printed from a case is not proof that it passed.
+          grep -E 'PASS +: HandoffTests::evidenceRouting\(\)' handoff.log
+          grep -E 'PASS +: HandoffTests::roundTrip\(\)' handoff.log
+          grep -E 'PASS +: ChangeReviewTests::unavailableWriterNeverReceivesTheRequest\(\)' handoff.log
+          grep -E 'PASS +: ChangeReviewTests::markedRenameRejectsReuseAndInterveningHistory\(\)' handoff.log
           grep -F '0 tests failed out of 4' handoff.log
           if grep -E 'SKIP +:|\*\*\*Skipped|Not Run' handoff.log; then exit 1; fi

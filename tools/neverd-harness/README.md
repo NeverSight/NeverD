@@ -2923,13 +2923,27 @@ and **Change review**, in addition to files, object progress, memory and side ch
 
 ### Qualifying the desktop handoff
 
-In a desktop test build with Harness enabled, run
-`ctest --test-dir build-release -R '^NeverDHarness[.](Handoff|HandoffStudy|gateway_protocol)$' --output-on-failure`.
-The linked test drives the standalone Evidence and Changes QML panels,
-workspace client, CLI subprocess, workbench window, plugin and worker.
-It builds the non-executed PE fixture with Clang
-and lld-link or takes `NEVERD_HARNESS_FIXTURE` pointing at that fixture.
-A skip is not qualification. No model, key or paid request is required.
+Run [Desktop GUI](../../.github/workflows/gui.yml) with `handoff_only=true`
+on the branch being qualified. This selects Windows and Linux with a real
+engine and worker, not the default fixture SDK matrix. No model, key or
+paid request is required.
+
+For a local Release desktop build with Harness and
+`NEVERD_WORKER_REAL_ENGINE_TESTS=ON`, build `NeverDHarnessHandoffTests` and
+`NeverDHarnessChangeReviewTests`. Set `NEVERD_HARNESS_ND_WORKER` to the
+matching worker executable and `NEVERD_HARNESS_FIXTURE` to the non-executed
+PE built from [message_codec.c](tests/fixtures/message_codec.c) as in the
+workflow. Run from the repository root:
+
+```sh
+ctest --test-dir build-release -C Release --no-tests=error -V \
+  -R '^NeverDHarness[.](Handoff|HandoffStudy|ChangeReview|gateway_protocol)$'
+```
+
+Require all four tests and no skipped cases. The linked test drives the
+standalone Evidence and Changes QML panels, workspace client, CLI subprocess,
+workbench window, plugin and worker. When run alone it can also build its
+own fixture with Clang and lld-link; ChangeReview needs both variables.
 
 Desktop correctness is not evidence of a better default. Compare all four
 routes with the same engine and inputs: direct workbench, embedded assistant,
