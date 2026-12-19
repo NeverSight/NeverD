@@ -41,6 +41,7 @@ class StackProbeIndex;
 } // namespace libc
 class LowSEHRuntimeMemory;
 class ELFIndexedData;
+class X64ArgumentPushes;
 
 struct BinaryImage;
 struct X86LinuxCalls;
@@ -349,7 +350,7 @@ private:
   };
   using RegWriteMap = std::map<std::pair<uint64_t, uint16_t>, RegWriteInfo>;
 
-  void analyzeStack(const LowFunc &Low);
+  void analyzeStack(const LowFunc &Low, const X64ArgumentPushes &Pushes);
   const SourceFunctionTypeHint *bindSourceCalls(MedFunc &Func,
                                                 const LowFunc &Low,
                                                 BinaryFormat Fmt,
@@ -514,6 +515,7 @@ private:
                                    uint16_t PointerSize);
   void detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
                 const FixedIntegerCallArguments *BoundEntry);
+  bool codeAddressTaken(va_t Address);
   void simplifyCfg(MedFunc &Func);
   /// Split an ARM instruction-local predicate guard from the effects it
   /// controls before SSA construction.  The skip and effect edges then receive
@@ -645,7 +647,7 @@ private:
 
   /// The code addresses the image's relocated code pointers hold: those the
   /// run gave (setCodePointerTargets), else built from Image on first use.
-  /// See simplifyCfg.
+  /// See codeAddressTaken.
   const std::vector<va_t> *SharedCodePointerTargets = nullptr;
   std::optional<std::vector<va_t>> CodePointerTargets;
 

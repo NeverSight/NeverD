@@ -9,6 +9,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../X86/X64ArgumentPushes.h"
+
 #include "neverd/Limits.h"
 #include "neverd/ir/SourceStackFrame.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -26,6 +28,7 @@
 #include <set>
 #include <string>
 #include <tuple>
+#include <vector>
 
 namespace neverd {
 
@@ -62,7 +65,8 @@ bool stackAlignMaskSlop(const NdVar &C, int64_t &Slop) {
 
 } // namespace
 
-void LowToMedConverter::analyzeStack(const LowFunc &Low) {
+void LowToMedConverter::analyzeStack(const LowFunc &Low,
+                                     const X64ArgumentPushes &Pushes) {
   std::set<std::pair<int64_t, uint16_t>> SeenSlots;
 
   const auto &TRI = getTargetRegInfo(TargetArch);
@@ -229,9 +233,10 @@ void LowToMedConverter::analyzeStack(const LowFunc &Low) {
       }
     }
 
+  std::vector<LowOp> Pushed;
   for (const auto &Blk : Low.Blocks) {
     FrameDefsInBlock.clear();
-    for (const auto &Op : Blk.Ops) {
+    for (const auto &Op : Pushes.frameOps(Blk, Pushed)) {
       // Refine a frame-derived address at its actual use site.  Address
       // operands are scratch storage and may be redefined later in the same
       // function, so a post-pass lookup in the final AddrMap state loses the

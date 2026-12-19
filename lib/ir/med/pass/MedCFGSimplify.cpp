@@ -39,31 +39,31 @@ std::vector<va_t> codePointerTargetsOf(const BinaryImage &Img) {
   return Targets;
 }
 
-void LowToMedConverter::simplifyCfg(MedFunc &Func) {
-  // Whether code the image takes the address of starts at \p Address: a
-  // published code reference, or the value of a relocated code pointer.  An
-  // image holds tens of thousands of each, and most functions have no
-  // jump-only block to ask about, so the pointers are read only once one
-  // asks, once for the converter or once for the run that shares them.
-  auto AddressTaken = [&](va_t Address) {
-    if (!Image)
-      return false;
-    // normalizeCodeAddress clears at most the Thumb bit, so only these two
-    // references can normalize to Address.
-    for (auto Target = Image->CodeRefTargets.lower_bound(Address);
-         Target != Image->CodeRefTargets.end() && *Target - Address <= 1;
-         ++Target)
-      if (normalizeCodeAddress(*Target, Image->Arch, Image->Mode) == Address)
-        return true;
-    if (!SharedCodePointerTargets && !CodePointerTargets)
-      CodePointerTargets = codePointerTargetsOf(*Image);
-    const std::vector<va_t> &PointerTargets = SharedCodePointerTargets
-                                                  ? *SharedCodePointerTargets
-                                                  : *CodePointerTargets;
-    return std::binary_search(PointerTargets.begin(), PointerTargets.end(),
-                              Address);
-  };
+// Whether code the image takes the address of starts at \p Address: a
+// published code reference, or the value of a relocated code pointer.  An
+// image holds tens of thousands of each, and most functions have no
+// jump-only block to ask about, so the pointers are read only once one
+// asks, once for the converter or once for the run that shares them.
+bool LowToMedConverter::codeAddressTaken(va_t Address) {
+  if (!Image)
+    return false;
+  // normalizeCodeAddress clears at most the Thumb bit, so only these two
+  // references can normalize to Address.
+  for (auto Target = Image->CodeRefTargets.lower_bound(Address);
+       Target != Image->CodeRefTargets.end() && *Target - Address <= 1;
+       ++Target)
+    if (normalizeCodeAddress(*Target, Image->Arch, Image->Mode) == Address)
+      return true;
+  if (!SharedCodePointerTargets && !CodePointerTargets)
+    CodePointerTargets = codePointerTargetsOf(*Image);
+  const std::vector<va_t> &PointerTargets = SharedCodePointerTargets
+                                                ? *SharedCodePointerTargets
+                                                : *CodePointerTargets;
+  return std::binary_search(PointerTargets.begin(), PointerTargets.end(),
+                            Address);
+}
 
+void LowToMedConverter::simplifyCfg(MedFunc &Func) {
   // Native registration reconstruction replays exact source intervals and
   // their ordinary edges. Retain every reached interval until that replay;
   // jump threading cannot silently discard its source occurrence receipt.
@@ -123,9 +123,9 @@ void LowToMedConverter::simplifyCfg(MedFunc &Func) {
       // an externally stored code identity cannot, so retain its block.
       const va_t BlockAddress = medBlockCodeAddress(Blk);
       if (CatchContinuations.count(BlockAddress) ||
-          AddressTaken(normalizeCodeAddress(BlockAddress, TargetArch,
-                                            Image ? Image->Mode
-                                                  : InstructionMode::Default)))
+          codeAddressTaken(normalizeCodeAddress(
+              BlockAddress, TargetArch,
+              Image ? Image->Mode : InstructionMode::Default)))
         continue;
 
       int Target = Blk.Succs[0];

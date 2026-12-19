@@ -18,6 +18,7 @@
 #include "../X86/RegistrationPrologue.h"
 #include "../X86/RegistrationRoots.h"
 #include "../X86/RegistrationSEH4PhysicalFrame.h"
+#include "../X86/X64ArgumentPushes.h"
 #include "AArch64ShadowCallStack.h"
 #include "ComputedBranchScalars.h"
 #include "GoCurrentGoroutine.h"
@@ -1741,7 +1742,10 @@ MedFunc LowToMedConverter::convertFunction(
   RegVarMap.clear();
   TempVarMap.clear();
 
-  analyzeStack(Low);
+  X64ArgumentPushes Pushes;
+  if (TheArch == Arch::X64 && Fmt == BinaryFormat::ELF)
+    Pushes.find(Low, [&](va_t Address) { return codeAddressTaken(Address); });
+  analyzeStack(Low, Pushes);
 
   // ARM ELF literal relocations proved at their ADD outputs
   // (LowToMedARM.cpp).
@@ -3168,6 +3172,8 @@ MedFunc LowToMedConverter::convertFunction(
       recoverAArch64SVERegisterClears(Func, MB, Low, *Image);
     Func.Blocks.push_back(std::move(MB));
   }
+
+  Pushes.expand(Func);
 
   // Probe the original instructions only for a physical register candidate
   // already identified in LowIR or by the Linux continuation contract.

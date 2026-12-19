@@ -1564,6 +1564,13 @@ clang-cl range that ends one byte past a call's return address, with a range
 covering the epilogue as its negative control. `MedStackAlignment.ExceptionalStackRangesAreQueryLocalAndKeepAllEntries`
 checks that a range seed cannot become an exact executable value or survive
 query removal, detached definitions or conflicting bounds.
+
+Run `X64ArgumentPushesTest.*` in `NeverDLiftTests` for an x86-64 ELF
+caller that pushes a five-word record in a loop inside another loop.
+The two C routes, with and without optimization, must match the original
+at `-O0` and `-O2`. A second entry, an unproved counter, a changed step,
+a missing instruction boundary or a different test must retain the loop.
+
 `MedStackAlignment.AGuardedCounterBoundsRepeatedStackAllocations` checks x86,
 x64, ARM and AArch64 against independently enumerated finite stack updates.
 Both branch polarities and low-byte/extension copies retain the range;
