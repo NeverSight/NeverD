@@ -1322,11 +1322,19 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
                    printsPointer(*Stmt.Val, ValueText)) ||
                   sameDeclaredLocal(*Stmt.Val, ValueText, DeclaredType)))
           OS << ValueText;
-        else if (PointerFromCallResult &&
-                 ((Printed && typeToC(Printed) == typeToC(DeclaredType) &&
-                   !printsAsInteger(*Stmt.Val, ValueText)) ||
-                  (Stmt.Val->Kind == ExprKind::Const &&
-                   Stmt.Val->ConstVal == 0)))
+        else if (PointerFromCallResult && Printed &&
+                 typeToC(Printed) == typeToC(DeclaredType)) {
+          // A register carrying a pointer often has an integer IR type.
+          // Convert only an integer view the expression actually emitted.
+          // On a 32-bit target uintptr_t has no recorded host width.
+          std::string Storage;
+          if (printedIntegerType(*Stmt.Val) ||
+              plainText(ValueText, Storage).starts_with("(uintptr_t)"))
+            OS << throughAddressInteger(DeclaredType, ValueText);
+          else
+            OS << ValueText;
+        } else if (PointerFromCallResult && Stmt.Val->Kind == ExprKind::Const &&
+                   Stmt.Val->ConstVal == 0)
           OS << ValueText;
         else
           OS << "(" << typeToC(DeclaredType) << ")(uintptr_t)(" << ValueText

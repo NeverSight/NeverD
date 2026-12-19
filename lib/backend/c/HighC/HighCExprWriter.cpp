@@ -9967,7 +9967,8 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
           Prototype && libc::isPointerType(Prototype->Return))
         return E.Type && (E.Type->Size != pointerBytes(Opts.TheArch) ||
                           E.Type->IsSigned)
-                   ? "(" + typeToC(E.Type) + ")(uintptr_t)" + Text
+                   ? typedText(E, "(" + typeToC(E.Type) + ")(uintptr_t)" + Text,
+                               E.Type->Size, E.Type->IsSigned)
                    : PointerInteger("(uintptr_t)" + Text);
     // A struct returned across several registers arrives whole in the
     // integer the HighIR unpacks its fields from, one register's scalar
