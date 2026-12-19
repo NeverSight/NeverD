@@ -18,6 +18,7 @@ Surface {
     readonly property var activeView: views[currentView] || {kind: "files", objectId: ""}
     signal closeRequested()
     signal newViewRequested(var origin)
+    signal addObjectRequested()
     signal addMemoryRequested(string objectId)
     signal editMemoryRequested(string objectId, string id, string text)
     signal transferRequested(string objectId, bool importing)
@@ -49,8 +50,8 @@ Surface {
         case "evidence": return view.title || qsTr("Function evidence")
         case "chat": return qsTr("Side chat")
         case "files": return qsTr("Project files")
-        case "progress": return qsTr("%1 · Progress").arg(view.objectName || "")
-        default: return qsTr("%1 · Memory").arg(view.objectName || "")
+        case "progress": return view.objectName ? qsTr("%1 · Progress").arg(view.objectName) : qsTr("Progress")
+        default: return view.objectName ? qsTr("%1 · Memory").arg(view.objectName) : qsTr("Memory")
         }
     }
 
@@ -78,8 +79,35 @@ Surface {
             Layout.fillWidth: true
             elide: Text.ElideRight
         }
+        ColumnLayout {
+            id: needsObject
+            visible: objectPicker.count === 0 && (panel.activeView.kind === "progress"
+                     || (panel.activeView.kind === "evidence" && !panel.backend.evidence.id
+                         && !panel.backend.evidence.issue && !panel.backend.evidenceBusy))
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: Theme.spaceSmall
+            Item { Layout.fillHeight: true }
+            Label {
+                textFormat: Text.PlainText
+                text: qsTr("Add an analysis object to the project first.")
+                color: Theme.secondary
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+            }
+            ActionButton {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.maximumWidth: panel.width - 2 * Theme.spaceMedium
+                text: qsTranslate("Main", "Add analysis object…")
+                glyph: "file_load"
+                glyphColor: Theme.activityInk
+                onClicked: panel.addObjectRequested()
+            }
+            Item { Layout.fillHeight: true }
+        }
         EvidenceView {
-            visible: panel.activeView.kind === "evidence"
+            visible: panel.activeView.kind === "evidence" && !needsObject.visible
             Layout.fillWidth: true; Layout.fillHeight: true
             backend: panel.backend
         }
@@ -129,8 +157,9 @@ Surface {
                 Label {
                     textFormat: Text.PlainText
                     visible: fileList.count === 0
-                    width: parent.width
-                    y: 24
+                    anchors.centerIn: parent
+                    width: parent.width - 2 * Theme.spaceMedium
+                    horizontalAlignment: Text.AlignHCenter
                     text: qsTr("The project folder has no files yet.\nNotes, scripts and reports appear here.")
                     color: Theme.secondary
                     wrapMode: Text.Wrap
@@ -143,12 +172,13 @@ Surface {
             }
         }
         ColumnLayout {
-            visible: panel.activeView.kind === "progress" || panel.activeView.kind === "memory"
+            visible: (panel.activeView.kind === "progress" && !needsObject.visible) || panel.activeView.kind === "memory"
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: 12
             ChoiceField {
                 id: objectPicker
+                visible: count > 0
                 Layout.fillWidth: true
                 textRole: "name"
                 valueRole: "id"
@@ -159,14 +189,6 @@ Surface {
                 palette.base: Theme.raised
                 onActivated: panel.backend.selectObject(currentValue)
                 Accessible.name: qsTr("Analysis objects in the current project")
-            }
-            Label {
-                textFormat: Text.PlainText
-                visible: objectPicker.count === 0
-                text: qsTr("Add an analysis object to the project first.")
-                color: Theme.secondary
-                wrapMode: Text.Wrap
-                Layout.fillWidth: true
             }
             ScrollPane {
                 visible: panel.activeView.kind === "progress" && objectPicker.count > 0
@@ -233,7 +255,6 @@ Surface {
                 onAddRequested: objectId => panel.addMemoryRequested(objectId)
                 onEditRequested: (objectId, id, text) => panel.editMemoryRequested(objectId, id, text)
             }
-            Item { visible: panel.activeView.kind === "progress" && objectPicker.count === 0; Layout.fillHeight: true }
             Flow {
                 visible: panel.activeView.kind === "memory" && objectPicker.count > 0
                 Layout.fillWidth: true

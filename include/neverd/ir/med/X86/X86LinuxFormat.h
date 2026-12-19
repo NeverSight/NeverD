@@ -29,7 +29,8 @@ x86LinuxLogger(const BinaryImage *Image, va_t Target) {
              : nullptr;
 }
 
-/// Clock lookup permits an absent device name. BTF detail loggers still
+/// Clock lookup permits an absent device name; kobject_set_name_vargs
+/// can retain the existing name with a null format. BTF detail loggers still
 /// log the type, member or section without a message. Only an explicit
 /// null in these interfaces proves there are no format operands.
 inline bool x86LinuxNullMessage(const X86LinuxPatchSites::Logger *Logger,
@@ -38,7 +39,7 @@ inline bool x86LinuxNullMessage(const X86LinuxPatchSites::Logger *Logger,
   return !Format && Logger &&
          (Logger->Form == Prefix::TypeDetail ||
           Logger->Form == Prefix::MemberDetail ||
-          Logger->Form == Prefix::Clock);
+          Logger->Form == Prefix::Clock || Logger->Form == Prefix::Kobject);
 }
 
 /// The carrier planner and both C routes use the same fixed parameter
@@ -108,6 +109,7 @@ inline TypeRef x86LinuxLoggerParameter(const X86LinuxPatchSites::Logger &Logger,
     break;
   case Prefix::Clock:
   case Prefix::Factory:
+  case Prefix::Kobject:
   case Prefix::MemberDetail:
   case Prefix::Context:
     break;

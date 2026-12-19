@@ -2631,6 +2631,8 @@ void MainWindow::connectActions() {
     if (!path.isEmpty())
       session_.loadSignatures(path, true);
   });
+  on(ActionId::FileLoadBundledSignatures,
+     [this] { session_.loadBundledSignatures(); });
   on(ActionId::FileExportListing, [this] { exportCurrent(false); });
   on(ActionId::FileExportPseudocode, [this] { exportCurrent(true); });
   on(ActionId::FileSave, [this] { session_.save(); });
@@ -3310,6 +3312,9 @@ void MainWindow::updateActions() {
          loadsDebugFile && !selfDescribed && session_.loadsMapFiles());
   enable(ActionId::FileLoadHeader,
          loaded && !session_.readOnly() && session_.declaresLocalTypes());
+  // Signatures change analysis evidence only, which a read-only image takes
+  // too.
+  enable(ActionId::FileLoadBundledSignatures, loaded);
   const bool patching =
       loaded && !session_.readOnly() && session_.keepsBytePatches();
 #define NEVERD_PATCH_ITEM(Id, Key, Kind) enable(ActionId::Id, patching);
@@ -6020,13 +6025,15 @@ void MainWindow::addDisassemblyEdits(QMenu &menu) {
 
 void MainWindow::functionsMenu(ChooserView *view, const QPoint &position) {
   auto *table = view->table();
-  const QModelIndex row = table->indexAt(position);
-  if (!row.isValid())
-    return;
-  table->setCurrentIndex(row);
-  const auto entry = view->currentAddress();
-  if (!entry)
-    return;
+  // A row's commands run on its function; below the rows, the menu has only
+  // the list's own.
+  std::optional<Address> entry;
+  if (const QModelIndex row = table->indexAt(position); row.isValid()) {
+    table->setCurrentIndex(row);
+    entry = view->currentAddress();
+    if (!entry)
+      return;
+  }
   const QPointer<MainWindow> window = this;
   const QPointer<QWidget> previous = contextMenuFocus_;
   const auto restore = qScopeGuard([window, previous] {
@@ -6038,38 +6045,44 @@ void MainWindow::functionsMenu(ChooserView *view, const QPoint &position) {
   contextMenuFocus_ = table;
   QMenu menu(table->window());
   menu.setObjectName(QStringLiteral("functionsContextMenu"));
-  plugins_->populateContextMenu(menu);
-  // The commands of the disassembly's, run on the row's function.
-  auto *edit = actions_.action(ActionId::EditFunction);
-  auto *rowEdit = menu.addAction(edit->icon(), edit->text());
-  rowEdit->setShortcut(ChooserView::commandKey(ChooserCommand::Edit));
-  rowEdit->setShortcutContext(Qt::WidgetShortcut);
-  rowEdit->setShortcutVisibleInContextMenu(true);
-  rowEdit->setEnabled(!session_.readOnly() && session_.keepsFunctionEdits() &&
-                      session_.statesFunctionAttributes());
-  connect(rowEdit, &QAction::triggered, this,
-          [this, entry = *entry] { editFunction(entry); });
-  auto *remove = actions_.action(ActionId::EditDeleteFunction);
-  auto *rowRemove = menu.addAction(remove->icon(), remove->text());
-  rowRemove->setEnabled(!session_.readOnly() && session_.keepsFunctionEdits());
-  connect(rowRemove, &QAction::triggered, this,
-          [this, entry = *entry] { session_.deleteFunction(entry); });
-  // The row's function joins the call path, or starts a new one.
-  if (session_.findsCallPaths()) {
-    menu.addSeparator();
-    for (const auto id :
-         {ActionId::PathfinderAddWaypoint, ActionId::PathfinderNewPath}) {
-      auto *command = actions_.action(id);
-      auto *row = menu.addAction(command->icon(), command->text());
-      connect(row, &QAction::triggered, this, [this, id, entry = *entry] {
-        PathfinderView *pathfinder = showPathfinder();
-        if (id == ActionId::PathfinderNewPath)
-          pathfinder->startPath(entry);
-        else
-          pathfinder->addWaypoint(entry);
-      });
+  if (entry) {
+    plugins_->populateContextMenu(menu);
+    // The commands of the disassembly's, run on the row's function.
+    auto *edit = actions_.action(ActionId::EditFunction);
+    auto *rowEdit = menu.addAction(edit->icon(), edit->text());
+    rowEdit->setShortcut(ChooserView::commandKey(ChooserCommand::Edit));
+    rowEdit->setShortcutContext(Qt::WidgetShortcut);
+    rowEdit->setShortcutVisibleInContextMenu(true);
+    rowEdit->setEnabled(!session_.readOnly() && session_.keepsFunctionEdits() &&
+                        session_.statesFunctionAttributes());
+    connect(rowEdit, &QAction::triggered, this,
+            [this, entry = *entry] { editFunction(entry); });
+    auto *remove = actions_.action(ActionId::EditDeleteFunction);
+    auto *rowRemove = menu.addAction(remove->icon(), remove->text());
+    rowRemove->setEnabled(!session_.readOnly() &&
+                          session_.keepsFunctionEdits());
+    connect(rowRemove, &QAction::triggered, this,
+            [this, entry = *entry] { session_.deleteFunction(entry); });
+    // The row's function joins the call path, or starts a new one.
+    if (session_.findsCallPaths()) {
+      menu.addSeparator();
+      for (const auto id :
+           {ActionId::PathfinderAddWaypoint, ActionId::PathfinderNewPath}) {
+        auto *command = actions_.action(id);
+        auto *row = menu.addAction(command->icon(), command->text());
+        connect(row, &QAction::triggered, this, [this, id, entry = *entry] {
+          PathfinderView *pathfinder = showPathfinder();
+          if (id == ActionId::PathfinderNewPath)
+            pathfinder->startPath(entry);
+          else
+            pathfinder->addWaypoint(entry);
+        });
+      }
     }
+    menu.addSeparator();
   }
+  // Signatures name the listed functions, from the bundled tree.
+  menu.addAction(actions_.action(ActionId::FileLoadBundledSignatures));
   menu.exec(table->viewport()->mapToGlobal(position));
 }
 

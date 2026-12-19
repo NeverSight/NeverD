@@ -136,7 +136,7 @@ Dialog {
                     width: parent.width; visible: !capped.visible
                     textFormat: Text.PlainText; wrapMode: Text.Wrap
                     font.pointSize: Theme.smallPointSize
-                    color: editor.validLimits && !editor.atLimit ? Theme.secondary : Theme.error
+                    color: !editor.validLimits ? Theme.error : editor.atLimit ? Theme.attention : Theme.secondary
                     text: !editor.validLimits
                           ? qsTranslate("neverd::harness::HarnessController", "The goal, token budget or round limit is invalid.")
                           : editor.atLimit

@@ -268,6 +268,8 @@ def evaluate(plan, samples):
                 },
                 metrics=score.measure(rows),
             )
+            if plan["suite"] == holdout.SUITE:
+                info["dialogue"] = holdout.dialogue_metrics(rows)
             if track == "matched":
                 gaps = score.evidence_gaps(rows)
                 info["evidenceGaps"] = gaps

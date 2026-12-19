@@ -2024,6 +2024,15 @@ the workbench.
   as a newly typed context request. Put the caret after a restored draft;
   a repeat notification with the same text must not move it or clear a
   selection.
+- Stash and restore are not recall, resend or recovery of a broken reply.
+  Give each main and side chat one durable slot. Exchange text verbatim,
+  UTF-16 caret and explicit context references as a unit. Verify that a
+  second draft trades places with the first, even when only an attachment
+  occupies one side. Never overwrite on failure. Test Ctrl/⌘+S in the editor,
+  the context menu, the visible Restore/Swap button, restart, emoji and a
+  literal trailing @. Keep IME input, queue, model requests and other chats
+  out of it. The switcher takes a flag for a main draft, never its contents;
+  read the active editor's optimistic state when opening the switcher.
 - Keep switching chats distinct from Find in chat and Jump to question.
   Use the small chevron beside the existing title and Ctrl+K (⌘K in
   the main input on macOS); leave bare caption space draggable. Snapshot
@@ -2241,7 +2250,10 @@ the workbench.
   action. In a German side chat, shorten the action to its verb before
   the header can push the row tools out of view. Keep its full hint.
 - A slash menu floats **above** the composer, outside its scroll clip. The
-  editor keeps focus. Show only actions that belong to that conversation and
+  editor keeps focus during inline completion. A leading blank line or
+  whitespace does not count as prose. Recognize both / and ／ in the filter,
+  without rewriting the underlying draft or matching a slash inside prose.
+  Show only actions that belong to that conversation and
   reuse their existing owners. Match stable keys first and translated labels
   too. Test arrows, completion, click, Escape, input-method composition, paths,
   the queue and side chat. Never dispatch a local action as a model request.
@@ -2250,9 +2262,20 @@ the workbench.
   at the same command. After Escape or an outside press, a focus round trip
   or a preedit with unchanged text must **not** reopen it. A new slash
   keystroke on a dismissed single slash is different: reopen at the top,
-  even if replacing a selection leaves the same text. Reopen a saved
-  chat containing just the slash and retry. Without dismissal keep `//server`, `/tmp/file` and pasted paths literal. Check dragging
-  the scrollbar past the last row separately from keyboard navigation.
+  even if replacing a selection leaves the same text. Test a commit with
+  QInputMethodEvent, without a KeyPress, both appending and replacing the
+  old slash. Reopen a saved chat containing just the slash and retry.
+  Without dismissal keep `//server`, `/tmp/file` and pasted paths literal.
+  Check dragging the scrollbar past the last row separately from keys.
+- A composer with a draft has a second route: **Search commands** from
+  its edit menu or **Ctrl/⌘+Shift+P**. Borrow focus for a separate filter;
+  do not swap, clear or submit the draft. Check Tab and arguments, press
+  Escape and verify the original selection and focused pane. Reopening
+  starts with an empty filter. Put the field against the composer edge:
+  six results, one result and no matches must keep the same caret position
+  vertically. Skip repeated settings glyphs for effort options. The check
+  marks the saved level, not the current keyboard row. Use the same commands
+  as the pane's inline picker. Keep **Ctrl/⌘+K** for conversations.
 - Separate **typing a filter** from **refreshing results**. A new search
   starts at the first match. A stream tick must not rebuild the list:
   the Harness clients notify running, progress and token usage together.
@@ -2323,6 +2346,12 @@ the workbench.
 - Use the paired passage-selection roles for conversation text, its editors
   and the reference preview. Test them over code and bubbles. Preserve the
   high-contrast highlight pair and the independent find marker.
+- Keep Copy and the pencil directly reachable; use a single themed **Message
+  actions** menu per transcript for branching, rewinding a question, reusing
+  a reply or visiting its question. Resolve a stable message ID, not a list
+  index. Invalidate the target on scroll, reset and chat switch. Test Tab,
+  Enter, Escape, a narrow RTL menu and that dismissing either the menu or
+  the preview cannot create a branch. Never take over the text selection menu.
 - Distinguish **Edit message** from **Add to draft**. Keep the pencil on the
   same compact action row for both speakers. Load the raw Markdown editor
   only for the active message, separate from the composer. Check focus, IME,
@@ -2368,6 +2397,38 @@ the workbench.
   Check the same paragraph after reflow,
   not the same pixel offset: the document can change before the rows
   above it have their new heights. Test a thread longer than the row cache.
+- Reopen a history longer than the delegate cache. Check the final
+  rendered line, not just atYEnd: a newly created Markdown body can
+  already be taller than its layout. Try a distant quote, return to the
+  exact line, then find a match in the first message. Do not change
+  the view's current index to keep a reply alive during measurement.
+- Show the eligible reply actions in both chats at rest. Keep the time and
+  question actions contextual. Hover may increase contrast, never move the
+  buttons. Check actual opacity with the pointer **outside** the answer;
+  a visible item can still paint nothing. Copying partial text does not
+  grant permission to edit a live, inherited or otherwise locked message.
+- Treat a reply's folded log, timing and actions as one group at
+  the reading edge. Decide from the available column and the controls'
+  natural widths, including hidden-by-opacity actions, never the grid's
+  own allocated width. Test 760 → 260 → 760 and keep the expanded log
+  full width. Keep the live disclosure next to the status. For code headers,
+  measure the actual language and translated count; omit the count before
+  it reaches Quote or Copy. Use a quiet count and a navigation accent
+  only for an explicit language, not every panel.
+- Give a failure one place to speak. Use secondary ink for the folded
+  failure count and chevron, attention for an incomplete answer, and error
+  ink for an actionable failure or a failed row inside the log. Derive the
+  two status inks from the workbench warning and error **icon** roles, not
+  a disassembly marker. Keep the unblended contrast roles and the literal
+  status. Check ink on paper, dialog, raised field and sidebar in all themes.
+- In forms, distinguish **no object**, **read failed** and **save refused**.
+  Offer an import instead of an empty chooser. Preserve independent actions
+  such as project memory. Never offer Save for data that was not loaded;
+  preserve editable input on a rejected save. Gate exceptional overrides on
+  a report about this object, not its suffix. Keep optional corrections
+  separate from temporary inferences. Use the same compact painted face
+  for both footer buttons without shrinking their targets. Test translated
+  labels, large fonts, RTL and the smallest floating sidebar.
 - Keep elapsed time quiet and operable. Show token and cache details on
   request with click or Space. Preserve the existing counts and estimate
   markers. At 260 pixels wide, try an edited, interrupted reply with
@@ -2408,16 +2469,29 @@ dense tool window; a window that holds a conversation takes these instead
   text at 12, 13 and 14 pixels with a 28-pixel line on the start page, and
   weights of 400, 500 and 600. None of its colors, glyphs, fonts or text is in
   NeverD.
-- Set those on NeverD's own grid of 4: corners of 8 for rows, buttons, fields
-  and menu items, 12 for cards, menus and sheets, 20 for the composer and a
-  message; rows at least 30 high, push buttons and fields 2 more; a side list
-  of 268 (232 when narrow); a strip of at least 54; a reading column
-  of 800. Codex scales its corners by 1.25 where the browser draws them as
-  superellipses; Qt draws arcs of a circle, where 8 at 30 high reads as its
-  10 does.
+- Use the actual Harness measurements in Theme.qml: a 268 px sidebar
+  (232 when narrow), 30 px minimum navigation rows, a 36 px minimum title
+  strip and one centered reading column up to 736 logical pixels. Align
+  prose, code and both edges of the main input. Use 16 px corners for the
+  composer and sent questions, 20 for the larger inline editor. The two
+  inputs are flat, not cards with a second dark edge below the border.
+- Keep the project name quieter than the conversation in the title. The
+  slash sits between independent plain-text labels so mixed scripts don't
+  move it to the far end. Drop the prefix before shortening the chat.
+  Inset leaf highlights, not the project row. Treat a row's icon and title
+  as one hit target; the chevron still folds. Scroll the last draft or
+  running glyph out past Settings at 1× and 2× in software rendering.
 - Keep the side list and panel a step lighter than the conversation in
   graphite. Use `Theme.navigationSurface` and `Theme.content`, not hard-coded
   colors from a screenshot. Keep the light and high-contrast theme roles.
+- Use the workbench icon roles, not hand-picked RGBs. Navigation blue
+  marks activity, amber file ink identifies a draft and teal list ink
+  marks a result or copy confirmation. Repeat a restrained navigation tint
+  in the user's bubble, focused composer edge and primary actions. Keep
+  Save and Send on the same scale, including hover and press. Preserve
+  both high-contrast surface/ink pairs and edges. Mirror the menu content
+  explicitly: its overlay is not a child of the mirrored transcript.
+  Avoid coloring the entire toolbar or making a status depend on hue.
 - Part surfaces by their fills, and by lines only where the fills are one.
   The hairlines between the side list, the conversation and the panel are
   gone in the dark and light themes and drawn in the high contrast ones
@@ -2469,9 +2543,12 @@ dense tool window; a window that holds a conversation takes these instead
   code panel, composer, question and navigation selection **side by side**.
   Keep the answer the first thing to read: quiet metadata and inline code,
   distinct syntax in fences. Don't tint every action or turn a span into a link.
-- Give the composer 20-pixel corners and room for two to eight lines. Share
-  its surface and focus outline with the side input. The inline editor
-  uses the message bubble instead.
+- Keep the composer at two to eight lines. Restore or swap a parked
+  draft below its own input. In the main chat, replace the generic save
+  hint, not a pending approval. The shortcut reminder gives way first.
+  Fit the label to the available pane; never size the pane from this
+  reminder. Start at 800 × 560 with a stored draft and German 28 px UI.
+  Confirm Send is inside the window and check the QML layout log.
   Scope and model pickers sit flat until hovered. Send (both panes) and
   Save reverse ink and paper. Ordinary buttons, including Cancel paired
   with Save, have a fine edge. Standalone row tools stay flat until hovered.
@@ -2558,6 +2635,12 @@ dense tool window; a window that holds a conversation takes these instead
   disclosure. Never fetch full records for a folded row. Use themed text
   and a small signal, steady in both high contrast modes. Do not add empty
   execution sections to new text-only replies.
+- Date live work from the current matching reply, not from the time its
+  delegate was created. Use one clock per visible transcript, no log reads
+  and no speculative percentage. When reading above the tail, put elapsed
+  time and steps in Jump to latest, not a second sticky bar. A deliberate
+  visit to a running reply should leave a way back to the line being read.
+  Test the run changing IDs, completion, both panes and a scrolled reader.
 - For finished work, show the saved row count and any failure count before
   opening the trace. An old record with no counts must remain usable. First
   expansion keeps the last four rows plus exceptional, ongoing and inspected
@@ -2568,6 +2651,9 @@ dense tool window; a window that holds a conversation takes these instead
   Index the rendered document on demand. Headings and fences use text
   positions, not a second Markdown parser or first-match string lookup.
   An entry for plain text still needs a way back to the beginning or end.
+  When testing a jump after folding a log, measure the departure just
+  before choosing the heading. Hidden children can precede the frame
+  that updates the list's extent; atYEnd alone does not prove reflow.
   Try duplicate headings, a heading-like code comment, a resize, and a chat
   switch. Returning should recover the original reading line, not a pixel
   offset from the old layout.

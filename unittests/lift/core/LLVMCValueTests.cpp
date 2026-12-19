@@ -8007,6 +8007,11 @@ TEST(LLVMCValues, KernelStringArgumentsRequireAnExclusiveStringConsumer) {
   constexpr auto IR = R"ir(
 declare i32 @_printk(ptr, ...)
 declare i64 @acpi_evaluate_integer(i64, i64, i64, i64)
+declare void @efi_call_virt_check_flags(i64, i64)
+define void @check_flags() {
+  call void @efi_call_virt_check_flags(i64 8214, i64 8219)
+  ret void
+}
 define i64 @path(i64 %handle, i64 %out) {
   %value = call i64 @acpi_evaluate_integer(i64 %handle, i64 8201, i64 0, i64 %out)
   ret i64 %value
@@ -8060,16 +8065,22 @@ join:
                  'o', 0,
                  'b', 'i',
                  't', 's',
-                 0};
+                 0,   's',
+                 'e', 't',
+                 '_', 't',
+                 'i', 'm',
+                 'e', 0};
     Data.Size = Data.FileSz = Data.Data.size();
     Segment Code;
     Code.VA = 0x1000;
     Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
-    Code.Data = {0xc3, 0xc3};
+    Code.Data = {0xc3, 0xc3, 0xc3};
     Code.Size = Code.FileSz = Code.Data.size();
     Image.Segments.push_back(std::move(Code));
     Image.Segments.push_back(std::move(Data));
     Image.addSymbol("acpi_evaluate_integer", 0x1001, 1, true).Origin =
+        Conversion == 's' ? NameOrigin::Stated : NameOrigin::Analysis;
+    Image.addSymbol("efi_call_virt_check_flags", 0x1002, 1, true).Origin =
         Conversion == 's' ? NameOrigin::Stated : NameOrigin::Analysis;
     auto Sites = std::make_shared<X86LinuxPatchSites>();
     Sites->Loggers.try_emplace(0x1000, X86LinuxPatchSites::Logger{1, true});
@@ -8081,6 +8092,8 @@ join:
     rewrite_source::setOriginalVA(*M->getFunction("_printk"), 0x1000);
     rewrite_source::setOriginalVA(*M->getFunction("acpi_evaluate_integer"),
                                   0x1001);
+    rewrite_source::setOriginalVA(*M->getFunction("efi_call_virt_check_flags"),
+                                  0x1002);
     ASSERT_FALSE(llvm::verifyModule(*M));
     CEmitterOptions Options;
     Options.TheArch = Image.Arch;
@@ -8091,7 +8104,7 @@ join:
     ASSERT_TRUE(LLVMCEmitter().emit(*M, Out, Options, nullptr, &Image));
     EXPECT_EQ(Source.find("\"<n/a>\"") != std::string::npos, Conversion == 's')
         << Source;
-    for (const auto *Text : {"\"one\"", "\"two\"", "\"_DCK\""})
+    for (const auto *Text : {"\"one\"", "\"two\"", "\"_DCK\"", "\"set_time\""})
       EXPECT_EQ(Source.find(Text) != std::string::npos, Conversion == 's')
           << Text << Source;
     EXPECT_EQ(Source.find("\"bits\""), std::string::npos) << Source;

@@ -20,7 +20,9 @@
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/support/GraphCycles.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
 #include <map>
@@ -431,6 +433,9 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
           break;
         const auto &Nx = *Next;
         if (Nx.Opcode == NdOp::CALL || Nx.Opcode == NdOp::INDIR_CALL) {
+          // A later call owns the outgoing register state. Its loop
+          // phis cannot be evidence for this call's return width.
+          RedefLo = RedefHi = true;
           SavedLow = nullptr;
           break;
         }
@@ -493,21 +498,12 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
       // Remodel: make the call produce a 64-bit temp and SUBBYTES it into the
       // low/high return registers (i386/ARM32 use two disjoint registers, so a
       // temp is needed where x86-64 would sub-piece a single wide RAX).
-      MedVar OrigLo = Op.Output;
-      int LoVer = NextVer++, HiVer = NextVer++;
-      va_t OpAddr = Op.Addr;
-
-      // The low return register is also a copy target (a callee-saved register
-      // holding an argument can be folded onto r0/eax by copy propagation, e.g.
-      // `mov r4,r0; ...; op rX,r4` => `op rX,r0`).  After propagation such a
-      // read is an unrelated value at the *entry* version, not this call's
-      // result, so the low-half rewiring matches only the call's own output
-      // version to avoid capturing it (matters for the forced post-propagation
-      // run).  The high return register is always a freshly computed value
-      // (never a copy target), so it keeps the by-id match that also catches a
-      // chained result consumed at the original pre-call version (the final
-      // `xor eax,edx` return).
-      const int LoOrigVer = OrigLo.SSAVer;
+      // The low word already has an SSA identity. Move its definition
+      // to the split, preserving all uses, including an explicit argument
+      // of the next call and a value carried across multiple joins.
+      const MedVar OrigLo = Op.Output;
+      const int HiVer = NextVer++;
+      const va_t OpAddr = Op.Addr;
 
       // A post-call read of the high-return register, before that register's
       // next definition, is always this call's high result: the register is
@@ -544,7 +540,7 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
       MedOp LoOp;
       LoOp.Opcode = NdOp::SUBBYTES;
       LoOp.Addr = OpAddr;
-      LoOp.Output = makeReg(LoReg, OrigLo.Id, LoVer);
+      LoOp.Output = OrigLo;
       LoOp.addInput(Tv);
       LoOp.addInput(MedVar::makeConst(TRI.integerReturnWordOffset(0), Half));
       MedOp HiOp;
@@ -583,162 +579,70 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
                O.Inputs[0].Size == Half && O.Output.Size > Half;
       };
 
-      // Rewire straight-line reads of either half to the split versions until
-      // that half is redefined or the next call takes over.
-      bool LoDone = false, HiDone = false;
-      for (size_t J = OI + 3; J < Blk.Ops.size() && !(LoDone && HiDone); ++J) {
-        auto &Nx = Blk.Ops[J];
-        if (Nx.Opcode == NdOp::CALL || Nx.Opcode == NdOp::INDIR_CALL)
-          break;
-        for (uint8_t I = 0; I < Nx.NumInputs; ++I) {
-          auto &In = Nx.Inputs[I];
-          if (In.Kind != MedVar::Reg)
-            continue;
-          if (!LoDone && In.RegOff == LoReg && In.Id == OrigLo.Id &&
-              In.SSAVer == LoOrigVer)
-            In.SSAVer = LoVer;
-          else if (!HiDone && matchHiLive(In)) {
-            In.Id = HiId;
-            In.SSAVer = HiVer;
+      // Only the high word lacked a definition. Rewire its physical
+      // reads up to a real write or a subsequent call. A saved source
+      // folded back onto EDX/R1 is not a physical read of that register.
+      const auto Rewire = [&](llvm::MutableArrayRef<MedOp> Ops) {
+        for (auto &Next : Ops) {
+          if (Next.Opcode == NdOp::CALL || Next.Opcode == NdOp::INDIR_CALL)
+            return false;
+          for (uint8_t I = 0; I < Next.NumInputs; ++I) {
+            auto &In = Next.Inputs[I];
+            if (In.Kind == MedVar::Reg && matchHiLive(In) &&
+                readsHigh(Next.Addr)) {
+              In.Id = HiId;
+              In.SSAVer = HiVer;
+            }
           }
+          if (Next.Output.Kind == MedVar::Reg && Next.Output.RegOff == HiReg &&
+              !isAliasView(Next, HiReg))
+            return false;
         }
-        if (Nx.Output.Kind == MedVar::Reg && Nx.Output.RegOff == LoReg &&
-            !isAliasView(Nx, LoReg))
-          LoDone = true;
-        if (Nx.Output.Kind == MedVar::Reg && Nx.Output.RegOff == HiReg &&
-            !isAliasView(Nx, HiReg))
-          HiDone = true;
-      }
-
-      // Loop-carried / cross-edge result: update successor PHI arguments, but
-      // only for a half still LIVE at the block's exit edge — i.e. this call's
-      // split half is the last definition of the return register before the
-      // edge.  A half dies when it is explicitly redefined later in the block,
-      // or when a SUBSEQUENT call clobbers the return registers; in either case
-      // the value crossing the edge is that later definition (already wired by
-      // SSA), not the call's split half.  The straight-line scan above only saw
-      // redefinitions before the NEXT call, so rescan the whole remainder of
-      // the block here — otherwise a half consumed only as a later call's
-      // argument
-      // (`acc = f(f(acc))`) would have its back-edge PHI hijacked by an earlier
-      // call's split half (#521 ②/#523).
-      bool LoLive = !LoDone, HiLive = !HiDone;
-      for (size_t J = OI + 3; (LoLive || HiLive) && J < Blk.Ops.size(); ++J) {
-        auto &Nx = Blk.Ops[J];
-        if (Nx.Opcode == NdOp::CALL || Nx.Opcode == NdOp::INDIR_CALL) {
-          LoLive = HiLive = false;
-          break;
-        }
-        // A wider-alias / narrower-view write of the same return register (e.g.
-        // `RAX = ZEXT EAX`) is not a redefinition, so it leaves the call's
-        // split half live across the loop back-edge for the successor-PHI
-        // rewrite below.
-        if (Nx.Output.Kind == MedVar::Reg) {
-          if (Nx.Output.RegOff == LoReg && !isAliasView(Nx, LoReg))
-            LoLive = false;
-          if (Nx.Output.RegOff == HiReg && !isAliasView(Nx, HiReg))
-            HiLive = false;
-        }
-      }
-
-      // A split return can be consumed directly in a successor that has only
-      // this call path as a predecessor (an exit block after a loop is the
-      // common shape).  No PHI is needed there, so SSA still names the stale
-      // call-clobber version unless the direct reads are rewired explicitly.
-      // Walk only single-predecessor blocks, where the call result provably
-      // dominates, and stop each register half at its first real definition.
-      // The joins on the edges out of \p From take the halves still live
-      // where it ends.
-      const auto UpdateEdgePhis = [&](const MedBlock &From, bool Lo, bool Hi) {
+        return true;
+      };
+      const auto UpdateEdgePhis = [&](const MedBlock &From) {
         for (int Succ : From.Succs) {
           const auto Blocks = BlocksById.find(Succ);
           if (Blocks == BlocksById.end())
             continue;
           for (MedBlock *B : Blocks->second)
             for (auto &Phi : B->Phis)
-              for (auto &A : Phi.Args) {
-                if (A.first != From.Id || A.second.Kind != MedVar::Reg)
-                  continue;
-                if (Lo && A.second.RegOff == LoReg &&
-                    A.second.Id == OrigLo.Id && A.second.SSAVer == LoOrigVer)
-                  A.second.SSAVer = LoVer;
-                else if (Hi && matchHiLive(A.second)) {
+              for (auto &A : Phi.Args)
+                if (A.first == From.Id && A.second.Kind == MedVar::Reg &&
+                    matchHiLive(A.second)) {
                   A.second.Id = HiId;
                   A.second.SSAVer = HiVer;
                 }
-              }
         }
       };
-      struct SuccState {
-        int BlockId;
-        bool Lo;
-        bool Hi;
-      };
-      std::vector<SuccState> Work;
-      for (int Succ : Blk.Succs)
-        Work.push_back({Succ, LoLive, HiLive});
-      std::set<int> Seen;
-      while (!Work.empty()) {
-        SuccState State = Work.back();
-        Work.pop_back();
-        if (!Seen.insert(State.BlockId).second)
-          continue;
-        const auto Found = FirstById.find(State.BlockId);
-        MedBlock *SB = Found == FirstById.end() ? nullptr : Found->second;
-        if (!SB || SB->Preds.size() != 1)
-          continue;
-
-        // A PHI is itself the reaching definition for reads in this block; its
-        // incoming edge is updated by the existing PHI rewrite below.
-        for (const auto &Phi : SB->Phis) {
-          if (Phi.Output.Kind != MedVar::Reg)
+      // A single-predecessor block can consume the result directly.
+      // Only the original edge and its direct continuation have a
+      // proved register identity for a high-word phi at a later join.
+      if (Rewire(llvm::MutableArrayRef(Blk.Ops).drop_front(OI + 3))) {
+        UpdateEdgePhis(Blk);
+        llvm::SmallVector<int, 4> Work(Blk.Succs.begin(), Blk.Succs.end());
+        std::set<int> Seen;
+        while (!Work.empty()) {
+          const int Id = Work.pop_back_val();
+          if (!Seen.insert(Id).second)
             continue;
-          if (Phi.Output.RegOff == LoReg)
-            State.Lo = false;
-          if (Phi.Output.RegOff == HiReg)
-            State.Hi = false;
+          const auto Found = FirstById.find(Id);
+          if (Found == FirstById.end())
+            continue;
+          MedBlock &SB = *Found->second;
+          if (SB.Preds.size() != 1 ||
+              llvm::any_of(SB.Phis,
+                           [&](const auto &Phi) {
+                             return Phi.Output.Kind == MedVar::Reg &&
+                                    Phi.Output.RegOff == HiReg;
+                           }) ||
+              !Rewire(SB.Ops))
+            continue;
+          if (&SB == Continuation)
+            UpdateEdgePhis(SB);
+          Work.append(SB.Succs.begin(), SB.Succs.end());
         }
-
-        for (auto &Nx : SB->Ops) {
-          if (Nx.Opcode == NdOp::CALL || Nx.Opcode == NdOp::INDIR_CALL) {
-            State.Lo = State.Hi = false;
-            break;
-          }
-          for (uint8_t I = 0; I < Nx.NumInputs; ++I) {
-            auto &In = Nx.Inputs[I];
-            if (In.Kind != MedVar::Reg)
-              continue;
-            if (State.Lo && In.RegOff == LoReg && In.Id == OrigLo.Id &&
-                In.SSAVer == LoOrigVer)
-              In.SSAVer = LoVer;
-            else if (State.Hi && matchHiLive(In)) {
-              In.Id = HiId;
-              In.SSAVer = HiVer;
-            }
-          }
-          if (Nx.Output.Kind == MedVar::Reg) {
-            if (State.Lo && Nx.Output.RegOff == LoReg &&
-                !isAliasView(Nx, LoReg))
-              State.Lo = false;
-            if (State.Hi && Nx.Output.RegOff == HiReg &&
-                !isAliasView(Nx, HiReg))
-              State.Hi = false;
-          }
-          if (!State.Lo && !State.Hi)
-            break;
-        }
-        // Edge splitting may put an empty single-predecessor block
-        // between this result and its join. The original low word has
-        // an exact SSA identity on every such edge. The high word has
-        // only a register match, restricted to the direct continuation.
-        if (State.Lo || (SB == Continuation && State.Hi))
-          UpdateEdgePhis(*SB, State.Lo, SB == Continuation && State.Hi);
-        if (State.Lo || State.Hi)
-          for (int Succ : SB->Succs)
-            Work.push_back({Succ, State.Lo, State.Hi});
       }
-
-      UpdateEdgePhis(Blk, LoLive, HiLive);
       OI += 2;
     }
   }

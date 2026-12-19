@@ -73,6 +73,7 @@
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/iterator_range.h"
 #include "llvm/Support/MathExtras.h"
 
@@ -5205,6 +5206,54 @@ llvm::Error collectKernelRegisterArguments(
   return llvm::Error::success();
 }
 
+// Register steps already distinguish direct calls and tail transfers.
+// Reuse them instead of scanning every lifted operation a second time.
+llvm::SmallVector<const Symbol *, 8>
+repeatedI386Leaves(const BinaryImage &Image,
+                   const LocalRegisterEffectRefs &Effects,
+                   std::set<va_t> &Discovered) {
+  llvm::SmallVector<const Symbol *, 8> Candidates;
+  llvm::SmallDenseSet<va_t, 8> Seen;
+  for (const auto &[_, Effect] : Effects) {
+    Seen.clear();
+    for (const auto &Block : Effect->Blocks)
+      for (const auto &Step : Block.Steps) {
+        const auto Entry = Step.Callee;
+        if (Entry == InvalidVA || Step.TailCallee ||
+            Seen.insert(Entry).second || !Discovered.insert(Entry).second)
+          continue;
+        const auto *S = Image.findSymbolAt(Entry);
+        if (!S || !S->IsFunc || S->Origin != NameOrigin::Stated ||
+            S->IsBoundaryGuess || !S->Size ||
+            S->Size > limits::pipeline::kI386RepeatedLeafBytes ||
+            !Image.isCodeRange(Entry, S->Size) ||
+            Image.functionHasBytePatch(Entry))
+          continue;
+        Candidates.push_back(S);
+        if (Candidates.size() == limits::pipeline::kI386RepeatedLeafTargets)
+          return Candidates;
+      }
+  }
+  return Candidates;
+}
+
+// Reject calls before building a graph: the normal i386 builder can
+// recursively prove stack pops. This cheap screen never grants a fact;
+// only the complete graph and the existing write solver do that.
+bool mayBeI386Leaf(const BinaryImage &Image, const Symbol &S, Decoder &Dec) {
+  const auto *Bytes = Image.readVA(S.Addr, S.Size);
+  if (!Bytes)
+    return false;
+  for (size_t At = 0; At < S.Size;) {
+    DecodedInsn I;
+    if (!Dec.decodeOneLight(Bytes + At, S.Size - At, S.Addr + At, I) ||
+        I.Id == X86_INS_CALL || I.Id == X86_INS_LCALL)
+      return false;
+    At += I.Size;
+  }
+  return true;
+}
+
 /// With \p ImageSummaries, a run takes those, solved over the whole image,
 /// and only collects its own functions' formatted calls.  With \p WholeImage,
 /// the solve reads every function of FuncEntries (Result.LowFuncs is empty)
@@ -5473,11 +5522,37 @@ bool computeCallRegisterEffects(
   }
   // An i386 callee's graph proves the stack pops of its own callees through
   // their graphs in turn (getCheckedX86IndependentCalleeStackPop), which a
-  // closure over a large image multiplies past any budget: i386 summarizes
-  // the run's own bodies alone, and a call into other code keeps no register
-  // (solveCallRegisterEffects marks its caller unknown).
-  if (Img.Arch == Arch::X86)
+  // closure over a large image multiplies past any budget. Never expand
+  // the i386 frontier recursively. A repeated call can, however, reuse
+  // the same untouched regparm input (e.g. an IP across two hash lookups).
+  // Prove that from the callee's actual writes, not its source signature.
+  if (Img.Arch == Arch::X86) {
     Work.clear();
+    if (Img.isELF() && isLinuxKernelTypeImage(Img)) {
+      const auto Leaves = repeatedI386Leaves(Img, Effects, Discovered);
+      Decoder Dec;
+      if (!Leaves.empty() && !Dec.init(Img))
+        return false;
+      for (const Symbol *S : Leaves) {
+        if (!mayBeI386Leaf(Img, *S, Dec))
+          continue;
+        const auto Body = BuildCallee(Dec, S->Addr);
+        const CallRegisterBodyView View(Body);
+        if (!lowBlocksShowEveryEntry(View) ||
+            llvm::any_of(Body.Blocks, [&](const LowBlock &B) {
+              return B.StartAddr < S->Addr || B.EndAddr - S->Addr > S->Size ||
+                     !B.ExceptionalSuccs.empty();
+            }))
+          continue;
+        auto Effect = std::make_shared<LocalRegisterEffect>(Summarize(View));
+        if (Effect->Unknown || !Effect->Callees.empty() ||
+            !Effect->NoReturnCallees.empty())
+          continue;
+        Effects[S->Addr] = Effect.get();
+        Kept.push_back(std::move(Effect));
+      }
+    }
+  }
   // The whole image's first frontier is every function, in address order.
   bool SeedImage = WholeImage && Img.Arch != Arch::X86;
   // Reserve callees one breadth-first frontier at a time in the original

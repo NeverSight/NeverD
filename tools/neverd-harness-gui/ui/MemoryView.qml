@@ -46,7 +46,7 @@ ColumnLayout {
             text: (entry.record.state === "needs_review" ? qsTr("%1 · Conflict needs confirmation") :
                  entry.record.state === "superseded" ? qsTr("%1 · Superseded") :
                  "%1").arg(entry.record.title || qsTr("Manual memory"))
-            color: entry.record.state === "needs_review" ? Theme.error : Theme.text
+            color: entry.record.state === "needs_review" ? Theme.attention : Theme.text
             font.weight: Font.Medium
             wrapMode: Text.Wrap
         }

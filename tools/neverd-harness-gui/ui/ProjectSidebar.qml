@@ -39,6 +39,9 @@ Surface {
                 const title = sessionTitle(session, sessions.length)
                 const entry = {projectId: project.id, sessionId: session.id, project: project.name,
                                title: title, lastMessageAt: session.lastMessageAt, number: session.number,
+                               hasDraft: project.id === backend.activeId && session.id === backend.activeProject.sessionId
+                                   ? !!backend.draft || !!backend.draftContext?.length || backend.stashedCursor >= 0
+                                   : !!session.hasDraft,
                                pinned: session.pinned, status: pending.has(project.id + "/" + session.id)
                                    ? "waiting" : session.running ? "running" : ""}
                 // Only qualify collisions. Never bake a display number into
@@ -70,26 +73,39 @@ Surface {
         signal toggled()
         signal addRequested()
         Layout.fillWidth: true
-        Layout.leftMargin: 18
+        // Group labels share the project name's starting edge. Keep the
+        // count out of long translations and out of the button hit area.
+        Layout.leftMargin: 24
         Layout.rightMargin: 3
-        spacing: 2
+        spacing: Theme.spaceTiny
         ActionButton {
             objectName: group.groupKey
             implicitHeight: Theme.navigationHeight
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             glyph: group.expanded ? "chevron_down" : "chevron_right"
-            text: group.label + "  (" + group.count + ")"
+            clipGlyph: Theme.clipsGlyph(this, tree.contentItem)
+            text: group.label
+            hint: group.label + " (" + group.count + ")"
             font.pointSize: Theme.smallPointSize
             font.weight: Font.Medium
-            leftPadding: 5
+            leftPadding: 8
             rightPadding: 2
             onClicked: group.toggled()
             Keys.onLeftPressed: if (group.expanded) group.toggled()
             Keys.onRightPressed: if (!group.expanded) group.toggled()
         }
+        Label {
+            visible: group.count > 0 && implicitWidth < group.width / 4
+            textFormat: Text.PlainText
+            text: group.count
+            font.pointSize: Theme.smallPointSize
+            color: Theme.quiet
+        }
         ActionButton {
             objectName: group.addName
+            clipGlyph: Theme.clipsGlyph(this, tree.contentItem)
+            glyphColor: Theme.quiet
             glyph: "plus"
             hint: group.addHint
             implicitWidth: 28
@@ -156,11 +172,12 @@ Surface {
             Layout.fillWidth: true
             Layout.leftMargin: Theme.spaceMedium
             Layout.rightMargin: Theme.spaceMedium
-            Layout.topMargin: Theme.spaceLarge
-            Layout.bottomMargin: 8
+            Layout.topMargin: Theme.spaceMedium
+            Layout.bottomMargin: Theme.spaceTiny
             elide: Text.ElideRight
         }
         ScrollPane {
+            id: tree
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.leftMargin: Theme.spaceSmall
@@ -184,9 +201,11 @@ Surface {
                         Layout.fillWidth: true
                         spacing: 1
                         SidebarRow {
+                            viewport: tree.contentItem
                             Layout.fillWidth: true
                             text: projectNode.modelData.name
                             glyph: "folder"
+                            glyphColor: projectNode.open ? Theme.activityInk : Theme.secondary
                             hint: projectNode.modelData.name + "\n" + projectNode.modelData.directory
                                   + (projectNode.waiting ? "\n" + qsTr("Approval request pending") : "")
                             foldable: true
@@ -222,7 +241,8 @@ Surface {
                                 required property var modelData
                                 Layout.fillWidth: true
                                 objectName: "object:" + modelData.id
-                                indent: 42
+                                viewport: tree.contentItem
+                                indent: 28
                                 glyph: "file"
                                 text: modelData.name
                                 elideMode: Text.ElideMiddle
@@ -244,7 +264,7 @@ Surface {
                             color: Theme.quiet
                             font.pointSize: Theme.smallPointSize
                             Layout.fillWidth: true
-                            Layout.leftMargin: 48
+                            Layout.leftMargin: 56
                             Layout.topMargin: 4
                             Layout.bottomMargin: 6
                             elide: Text.ElideRight
@@ -271,8 +291,11 @@ Surface {
                                 readonly property bool awaitingApproval: sidebar.pending.has(projectNode.projectId + "/" + modelData.id)
                                 objectName: "session:" + modelData.id
                                 Layout.fillWidth: true
-                                indent: 42
-                                glyph: modelData.pinned ? "pin" : "comment"
+                                viewport: tree.contentItem
+                                indent: 28
+                                readonly property bool unsent: !selected && !!modelData.hasDraft
+                                glyph: modelData.pinned ? "pin" : unsent ? "edit" : "comment"
+                                glyphColor: unsent && !modelData.pinned ? Theme.draftInk : Theme.quiet
                                 text: sidebar.sessionTitle(modelData, sessionsHeader.count)
                                 selected: projectNode.open && sidebar.backend.activeProject.sessionId === modelData.id
                                 marked: awaitingApproval
@@ -281,6 +304,7 @@ Surface {
                                 onMenuRequested: origin => sidebar.sessionMenuRequested(
                                     projectNode.projectId, modelData.id, text, running || marked, modelData.pinned, origin)
                                 hint: text + (modelData.pinned ? "\n" + qsTranslate("ConversationPicker", "Pinned") : "")
+                                           + (unsent ? "\n" + qsTranslate("ConversationPicker", "Draft") : "")
                                            + (awaitingApproval ? "\n" + qsTr("Approval request pending")
                                              : modelData.running ? "\n" + qsTr("Analyzing…") : "")
                                 onClicked: sidebar.backend.selectSession(projectNode.projectId, modelData.id)
@@ -296,6 +320,7 @@ Surface {
                         required property var modelData
                         Layout.fillWidth: true
                         text: modelData.name
+                        viewport: tree.contentItem
                         glyph: "folder_alert"
                         dimmed: true
                         hint: modelData.directory + "\n" + modelData.issue

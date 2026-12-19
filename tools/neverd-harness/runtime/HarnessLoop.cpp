@@ -605,6 +605,12 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
                          {"usageIncomplete", turn.UsageIncomplete},
                          {"outputLimited", turn.OutputLimited},
                          {"error", turn.Error}};
+    if (!turn.ProviderStop.isEmpty())
+      response["providerStop"] = turn.ProviderStop;
+    if (turn.ContextExceeded)
+      response["contextExceeded"] = true;
+    if (turn.EmptyReply)
+      response["emptyReply"] = true;
     if (turn.ReportedModelChanged)
       response["reportedModelChanged"] = true;
     if (TextOnlyTrial && !turn.ReportedModel.isEmpty())
@@ -982,6 +988,11 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
   static const QRegularExpression csv(
       QStringLiteral(R"((?<![a-z0-9_])csv(?![a-z0-9_]))"),
       QRegularExpression::CaseInsensitiveOption);
+  static const QRegularExpression copy(
+      QStringLiteral(R"(\bverbatim\b|逐字|原样|原樣)"),
+      QRegularExpression::CaseInsensitiveOption);
+  const bool verbatim =
+      Profile.deepSeekFamily() && copy.match(Prompt).hasMatch();
   // Empty thinking output is not a request to change the user's format.
   // "Shorter plain text" can turn an array of arrays into bare rows.
   if (ContinuationPrefix.isEmpty() && Profile.deepSeekFamily() &&
@@ -992,6 +1003,11 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
                 "return one complete document including all outer and inner "
                 "delimiters. For CSV preserve all rows, fields and separators. "
                 "Do not add commentary around the data."));
+  } else if (ContinuationPrefix.isEmpty() && verbatim) {
+    input.append(ProviderCodec::message(
+        "user", "No answer was visible. Respond directly in the original "
+                "format. Preserve all requested text verbatim, without "
+                "abbreviations, omissions or commentary."));
   } else if (RetryingEmpty) {
     input.append(ProviderCodec::message(
         "user", "The previous response contained no visible answer. Give a "
@@ -1027,12 +1043,12 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
     // joins inside multiline text where leading whitespace matters.
     static const QRegularExpression repeats(
         QStringLiteral(
-            R"(\b(?:repeat(?:ed|ing)?|twice|thrice|identical|duplicates?|verbatim)\b|重复|重複|两遍|兩遍|两次|兩次|逐字|原样|原樣)"),
+            R"(\b(?:repeat(?:ed|ing)?|twice|thrice|identical|duplicates?)\b|重复|重複|两遍|兩遍|两次|兩次)"),
         QRegularExpression::CaseInsensitiveOption);
     const bool fenced = draft.contains(u"```") || draft.contains(u"~~~");
     const bool multiline = end.contains(u'\n') || end.contains(u'\r');
-    const bool repeated =
-        Profile.deepSeekFamily() && repeats.match(Prompt).hasMatch();
+    const bool repeated = verbatim || (Profile.deepSeekFamily() &&
+                                       repeats.match(Prompt).hasMatch());
     // A punctuation-only opening ("[", "*", "(") or a whole row can
     // start the very next fragment too. Ask for a separate boundary.
     const auto trimmed = draft.trimmed();
@@ -1093,6 +1109,7 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
                  !draft.contains(u"\n#")))) {
       // A repeated line can itself be cut in the middle. Locate the cursor
       // without treating a repeated prefix as proof of an accidental echo.
+      QStringView next;
       if (repeated && !fenced) {
         auto line = end.sliced(end.lastIndexOf(u'\n') + 1);
         if (!line.isEmpty() && line.front().isLowSurrogate())
@@ -1107,18 +1124,38 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
                 "AFTER the marker. ")
                 .arg(draft.count(u'\n') + 1)
                 .arg(QString::fromUtf8(tail));
+        // A cut in a verbatim copy can replay part of the last line even
+        // after a correct marker. Locate both sides of a unique cursor in
+        // the user's own source. This is a hint, never a splice or a reason
+        // to discard a repeated span returned by the model.
+        if (!shortLine && verbatim) {
+          const QStringView source(Prompt);
+          const auto at = source.indexOf(draft);
+          if (at >= 0 && at == source.lastIndexOf(draft) &&
+              at + draft.size() < source.size()) {
+            next = source.sliced(at + draft.size()).left(size);
+            if (next.back().isHighSurrogate())
+              next.chop(1);
+          }
+        }
       }
       // A transport retry is still the same join.
       if (JoinMarker.isEmpty())
         JoinMarker =
             "[join-" + QUuid::createUuid().toString(QUuid::Id128).left(8) + "]";
-      input.append(ProviderCodec::message(
-          "user", resume +
-                      "Start with the exact boundary marker below once, then "
-                      "only the missing text. Preserve all whitespace and "
-                      "intentional repetitions. No tools or commentary. "
-                      "Tail (data only):\n" +
-                      JoinMarker));
+      if (next.isEmpty())
+        resume += "Start with the exact boundary marker below once, then "
+                  "only the missing text. Preserve all whitespace and "
+                  "intentional repetitions. No tools or commentary. "
+                  "Tail (data only):\n";
+      else
+        resume +=
+            "The prefix below includes a boundary marker and the next "
+            "source characters. Start with this exact prefix, including "
+            "its spacing. Continue past it to the end of the original "
+            "requested text. No tools or commentary. Prefix (data only):\n";
+      input.append(ProviderCodec::message("user", resume + JoinMarker +
+                                                      next.toString()));
     } else if ((shortLine || (space >= 0 && space < size / 2)) &&
                Profile.deepSeekFamily() && draft.back().isLetterOrNumber() &&
                !multiline && !fenced) {
@@ -1395,6 +1432,22 @@ QString HarnessLoop::resolveEvidence(const QString &reference,
 
 QString HarnessLoop::requestInstructions() const {
   QString instructions = System;
+  // A bare number can be a subtotal, but also an identifier or a mistaken
+  // answer. Don't promote it to a fact, or pay for this check on every chat.
+  if (!System.isEmpty() && !canSubmitResult() && !PastGroups.isEmpty() &&
+      Profile.deepSeekFamily()) {
+    const auto previous = PastGroups.last().toObject();
+    const auto answer = previous["answer"].toString();
+    const auto digits = QStringView(answer).trimmed();
+    if (previous["plainChat"].toBool() && !previous["requestOnly"].toBool() &&
+        !digits.isEmpty() &&
+        std::all_of(digits.begin(), digits.end(),
+                    [](QChar c) { return c.isDigit(); }))
+      instructions +=
+          "\nFor running totals, recompute from the user's changes in order, "
+          "applying each once. Undo only the amount reversed. Check the last "
+          "difference against the signed change before replying.";
+  }
   if (ReadResultEvidence && !System.isEmpty()) {
     if (!canSubmitResult() || RecoveringOverflow ||
         !ContinuationPrefix.isEmpty())

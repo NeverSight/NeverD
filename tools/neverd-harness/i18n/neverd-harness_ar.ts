@@ -175,6 +175,22 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Search commands</source>
+        <translation>البحث عن الأوامر</translation>
+    </message>
+    <message>
+        <source>Stash draft</source>
+        <translation>حفظ المسودة جانبًا</translation>
+    </message>
+    <message>
+        <source>Restore draft</source>
+        <translation>استعادة المسودة</translation>
+    </message>
+    <message>
+        <source>Swap drafts</source>
+        <translation>تبديل المسودتين</translation>
+    </message>
+    <message>
         <source>Ask for a second opinion</source>
         <translation>طلب رأي ثانٍ</translation>
     </message>
@@ -256,6 +272,14 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Message actions</source>
+        <translation>إجراءات الرسالة</translation>
+    </message>
+    <message>
+        <source>Rewind to this question</source>
+        <translation>الرجوع إلى هذا السؤال</translation>
+    </message>
     <message>
         <source>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</source>
         <translation>تم حفظ %1 حرفًا. تابع في رد جديد أو أصلح نسخة. راجع المسودة قبل الإرسال.</translation>
@@ -802,6 +826,14 @@
 </context>
 <context>
     <name>ConversationPicker</name>
+    <message>
+        <source>Drafts</source>
+        <translation>المسودات</translation>
+    </message>
+    <message>
+        <source>Draft</source>
+        <translation>مسودة</translation>
+    </message>
     <message>
         <source>All</source>
         <translation>الكل</translation>

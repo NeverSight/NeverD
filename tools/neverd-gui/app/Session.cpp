@@ -823,8 +823,7 @@ void Session::sendOpen(const QString &requested, const QString &path,
                       {"write_behind", true}};
   if (QSettings().value(settings::AutoSignatures).toBool())
     payload.insert(QStringLiteral("signature_directory"),
-                   QDir(QCoreApplication::applicationDirPath())
-                       .filePath(QStringLiteral("signature")));
+                   bundledSignatureTree());
   const auto inputSize = QFileInfo(path).size();
   if (options.analysis &&
       inputSize >= ::neverd::limits::gui::kSessionIdleRenderMinimumImageBytes &&
@@ -1840,6 +1839,28 @@ void Session::loadSignatures(const QString &path, bool tree) {
                              .arg(payload.value("byte_matches").toInt()),
                          0);
           });
+}
+
+void Session::loadBundledSignatures() {
+  if (!loaded_)
+    return;
+  const auto tree = bundledSignatureTree();
+  // A build without the signatures submodule stages no tree, which would
+  // load nothing and report no matches.
+  if (!QFileInfo(tree).isDir()) {
+    setError(tr("No bundled signature folder at %1")
+                 .arg(QDir::toNativeSeparators(tree)));
+    return;
+  }
+  emit message(tr("Applying bundled signatures from %1")
+                   .arg(QDir::toNativeSeparators(tree)),
+               0);
+  loadSignatures(tree, true);
+}
+
+QString Session::bundledSignatureTree() {
+  return QDir(QCoreApplication::applicationDirPath())
+      .filePath(QStringLiteral("signature"));
 }
 
 void Session::declinePdb() {

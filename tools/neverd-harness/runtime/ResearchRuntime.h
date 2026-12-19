@@ -81,6 +81,10 @@ public:
   bool steer(const QString &inputId, const QString &text, QString &error,
              const QString &userText = {});
   bool running() const { return Running; }
+  // Only a named function refused in this run, not an arbitrary address.
+  bool reportedUnknownMode(const QString &objectId) const {
+    return UnknownModeObjects.contains(objectId);
+  }
   QString resultStatus() const { return Root ? Root->status() : QString{}; }
   QString reviewError() const {
     return resultStatus() == "partial" ? Root->reviewError() : QString{};

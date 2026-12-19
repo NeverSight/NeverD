@@ -54,13 +54,17 @@ SearchPicker {
     readonly property var scopes: [
         {id: "all", label: qsTr("All"), icon: "comment"},
         {id: "pinned", label: qsTr("Pinned"), icon: "pin"},
+        {id: "drafts", label: qsTr("Drafts"), icon: "edit"},
         {id: "running", label: qsTr("Running"), icon: "sync"},
         {id: "waiting", label: qsTr("Needs approval"), icon: "clock"}
     ].filter(item => item.id === "all" || (item.id === "pinned" ? chats.length > 1
-                                    : chats.some(chat => chat.status === item.id)))
+                                    : chats.some(chat => belongs(chat, item.id))))
+    function belongs(chat, id) {
+        return id === "pinned" ? chat.pinned : id === "drafts" ? chat.hasDraft : chat.status === id
+    }
     function inScope(id) {
         if (id === "all") return found
-        return found.filter(chat => id === "pinned" ? chat.pinned : chat.status === id)
+        return found.filter(chat => belongs(chat, id))
     }
     function stepScope(delta) {
         const i = scopes.findIndex(item => item.id === scope)
@@ -172,8 +176,9 @@ SearchPicker {
             spacing: Theme.spaceSmall
             Icon {
                 opacity: row.showIcons ? 1 : 0
-                name: row.current ? "check" : "comment"
-                color: row.current ? label.color : detail.color
+                name: row.current ? "check" : row.modelData.hasDraft ? "edit" : "comment"
+                color: row.highlighted && Theme.highContrast ? Theme.menuSelectionText
+                     : row.current ? Theme.activityInk : row.modelData.hasDraft ? Theme.draftInk : detail.color
             }
             ColumnLayout {
                 Layout.fillWidth: true
@@ -193,7 +198,8 @@ SearchPicker {
                     id: detail
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
-                    text: row.modelData.project + (row.modelData.qualifier || "") + (row.status ? "  ·  " + row.status : "")
+                    text: row.modelData.project + (row.modelData.qualifier || "")
+                          + (row.modelData.hasDraft ? "  ·  " + qsTr("Draft") : "") + (row.status ? "  ·  " + row.status : "")
                     elide: Text.ElideMiddle
                     horizontalAlignment: Text.AlignLeft
                     font.pointSize: Theme.smallPointSize

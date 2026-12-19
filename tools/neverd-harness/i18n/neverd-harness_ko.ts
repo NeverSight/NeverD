@@ -175,6 +175,22 @@
 <context>
     <name>ChatComposer</name>
     <message>
+        <source>Search commands</source>
+        <translation>명령 검색</translation>
+    </message>
+    <message>
+        <source>Stash draft</source>
+        <translation>초안 따로 보관</translation>
+    </message>
+    <message>
+        <source>Restore draft</source>
+        <translation>초안 복원</translation>
+    </message>
+    <message>
+        <source>Swap drafts</source>
+        <translation>초안 맞바꾸기</translation>
+    </message>
+    <message>
         <source>Ask for a second opinion</source>
         <translation>다른 의견 요청</translation>
     </message>
@@ -256,6 +272,14 @@
 </context>
 <context>
     <name>ChatTranscript</name>
+    <message>
+        <source>Message actions</source>
+        <translation>메시지 작업</translation>
+    </message>
+    <message>
+        <source>Rewind to this question</source>
+        <translation>이 질문으로 되돌리기</translation>
+    </message>
     <message>
         <source>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</source>
         <translation>%1자를 저장했습니다. 새 답변에서 이어 쓰거나 사본에서 수정하세요. 전송 전에 초안을 확인하세요.</translation>
@@ -802,6 +826,14 @@
 </context>
 <context>
     <name>ConversationPicker</name>
+    <message>
+        <source>Drafts</source>
+        <translation>초안</translation>
+    </message>
+    <message>
+        <source>Draft</source>
+        <translation>초안</translation>
+    </message>
     <message>
         <source>All</source>
         <translation>전체</translation>

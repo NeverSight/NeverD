@@ -8,16 +8,24 @@
 /// surrounding fixture changes devices or takes away a native credential.
 //===----------------------------------------------------------------------===//
 
+#include "NativePicker.h"
+
+#include <QDir>
 #include <QDirListing>
 #include <QFile>
+#include <QFileInfo>
 #include <QGenericPlugin>
 #include <QGuiApplication>
 #include <QInputMethodEvent>
 #include <QJSValue>
+#include <QProcess>
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopeGuard>
+#include <QTemporaryFile>
 #include <QTimer>
+#include <QUrl>
 #include <QWheelEvent>
 #include <QtTest>
 
@@ -71,6 +79,9 @@ private:
   const QString Claude = Root + "/.claude.json";
   const QString Omp = Root + "/omp/mcp.json";
   const QString Peer = qEnvironmentVariable("NEVERD_TEST_PEER");
+  // Both '#' and a literal percent escape must survive the URL round trip.
+  const QString OriginalKey =
+      Root + QString::fromUtf16(u"/vault-\u4e2d\u6587 #1 %23 + & [A].ndkey");
 
   QQuickItem *visible(const QString &name) const {
     QList<QQuickItem *> items{Window->contentItem()};
@@ -169,13 +180,20 @@ private:
       }
       QVERIFY(control("confirmEncryption")->isEnabled());
     } else {
-      QVERIFY(
-          !control("backupBatchNotice")->property("text").toString().isEmpty());
+      const auto notice =
+          control("backupBatchNotice")->property("text").toString();
+      QVERIFY(!notice.isEmpty());
+      if (expected == "key-blocked")
+        QCOMPARE(notice,
+                 QCoreApplication::translate(
+                     "BackupOverview",
+                     "Operation blocked. Check the key, backup folder "
+                     "and permissions. Use a new destination when saving."));
       QVERIFY(!visible("confirmEncryption"));
     }
   }
 
-  void choose(int index, const QString &key, const QString &folder = {}) {
+  void action(int index) {
     click("manageBackupKeys");
     auto *picker = control("backupKeyAction");
     QTRY_VERIFY(picker->hasActiveFocus());
@@ -184,11 +202,78 @@ private:
       QTest::keyClick(Window, Qt::Key_Down);
     QCOMPARE(picker->property("currentIndex").toInt(), index);
     QVERIFY(!control("confirmEncryption")->isEnabled());
+  }
+
+  void choose(int index, const QString &key, const QString &folder = {}) {
+    action(index);
     if (!folder.isEmpty())
       enter("backupFolderPath", folder);
     if (!key.isEmpty())
       enter("backupKeyPath", key);
     QVERIFY(control("confirmEncryption")->isEnabled());
+  }
+
+  void browse(PickerMode kind, const QString &path,
+              const QByteArray &collision = {}) {
+#ifdef NEVERD_HARNESS_NATIVE_BACKUP_TESTS
+    const bool folder = kind == PickerMode::Folder;
+    const auto button = folder ? "chooseBackupFolder" : "chooseBackupKey";
+    auto *field = control(folder ? "backupFolderPath" : "backupKeyPath");
+    auto *picker = Dialog->findChild<QObject *>(folder ? "backupFolderDialog"
+                                                       : "backupKeyDialog");
+    QVERIFY(picker);
+    QVERIFY(field->property("text").toString().isEmpty());
+    QVERIFY(!control("confirmEncryption")->isEnabled());
+
+    // Start inside the disposable fixture. Never assign the selection,
+    // call a QML handler or put the desired path in the form.
+    QVERIFY(picker->setProperty(
+        "currentFolder", QUrl::fromLocalFile(QFileInfo(path).absolutePath())));
+    QSignalSpy accepted(picker, SIGNAL(accepted()));
+    QSignalSpy rejected(picker, SIGNAL(rejected()));
+    QVERIFY(accepted.isValid() && rejected.isValid());
+    click(button);
+    QTRY_VERIFY(picker->property("visible").toBool());
+    driveNativePicker(Window, kind, PickerResponse::Accept, path);
+    QTRY_COMPARE_WITH_TIMEOUT(accepted.size(), 1, 10000);
+    QCOMPARE(rejected.size(), 0);
+    QTRY_VERIFY(!picker->property("visible").toBool());
+    QCOMPARE(QDir::fromNativeSeparators(field->property("text").toString()),
+             path);
+    if (kind == PickerMode::Save)
+      QVERIFY(!QFileInfo::exists(path));
+
+    // Another writer can claim the selected name before Apply. Reopen
+    // Save on that existing file, but never agree to replace it.
+    if (!collision.isEmpty()) {
+      QVERIFY(kind == PickerMode::Save);
+      QFile existing(path);
+      QVERIFY(existing.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+      QCOMPARE(existing.write(collision), collision.size());
+      existing.close();
+    }
+
+    // Cancelling a reopened native dialog must retain the earlier
+    // choice and must not issue a second acceptance.
+    const bool ready = control("confirmEncryption")->isEnabled();
+    click(button);
+    QTRY_VERIFY(picker->property("visible").toBool());
+    driveNativePicker(Window, kind, PickerResponse::Cancel,
+                      collision.isEmpty() ? QString{} : path);
+    QTRY_COMPARE_WITH_TIMEOUT(rejected.size(), 1, 10000);
+    QCOMPARE(accepted.size(), 1);
+    QTRY_VERIFY(!picker->property("visible").toBool());
+    QCOMPARE(QDir::fromNativeSeparators(field->property("text").toString()),
+             path);
+    QCOMPARE(control("confirmEncryption")->isEnabled(), ready);
+    const auto mode = folder                     ? "folder"
+                      : kind == PickerMode::Open ? "open"
+                                                 : "save";
+    qInfo().noquote() << "Native picker:" << QGuiApplication::platformName()
+                      << mode << "accept + cancel";
+#else
+    QFAIL("Native picker tests require a hosted native backup build");
+#endif
   }
 
   void createHistories() {
@@ -212,16 +297,64 @@ private:
     QVERIFY(control("manageBackupKeys")->isEnabled());
   }
 
+  QMap<QString, QByteArray> liveSettings() const {
+    QMap<QString, QByteArray> files;
+    for (const auto &path : {Codex, Claude, Omp})
+      if (QFileInfo::exists(path))
+        files.insert(path, readFile(path));
+    return files;
+  }
+
+  void expectBlocked() {
+    const auto marker = readFile(Store + "/protection");
+    const auto before = snapshots(Store);
+    const auto settings = liveSettings();
+    confirm("key-blocked");
+    QVERIFY(readFile(Store + "/protection") == marker);
+    QVERIFY(snapshots(Store) == before);
+    QVERIFY(liveSettings() == settings);
+  }
+
+  void denyKeyWrite(const QString &folder) {
+    // Revoke permission after Save so the OS can't reject the choice
+    // before the workspace sees it. Only touch this new, empty fixture.
+#ifdef Q_OS_WIN
+    // Windows' read-only attribute on a directory doesn't prevent writes.
+    const auto acl = [&](const QString &action, const QString &rights) {
+      return QProcess::execute(
+          qEnvironmentVariable("SystemRoot") + "/System32/icacls.exe",
+          {QDir::toNativeSeparators(folder), action, "*S-1-1-0" + rights});
+    };
+    QCOMPARE(acl("/deny", ":(WD,AD)"), 0);
+    const auto restore = qScopeGuard([&] { acl("/remove:d", {}); });
+#else
+    const auto original = QFile::permissions(folder);
+    QVERIFY(QFile::setPermissions(folder, QFile::ReadOwner | QFile::ExeOwner));
+    const auto restore =
+        qScopeGuard([&] { QFile::setPermissions(folder, original); });
+#endif
+    // Probe the same operation as BackupCipher, not mkdir or an attribute.
+    QTemporaryFile probe(folder + "/probe-XXXXXX");
+    QVERIFY(!probe.open());
+    expectBlocked();
+    QVERIFY(QDir(folder).exists());
+    QVERIFY(QDir(folder).isEmpty(QDir::AllEntries | QDir::Hidden |
+                                 QDir::NoDotAndDotDot));
+  }
+
   void recover(const QString &wrong, const QString &right) {
     click("backupOverview");
     QVERIFY(!control("encryptBackups")->isEnabled());
-    const auto marker = readFile(Store + "/protection");
     const auto before = snapshots(Store);
-    choose(0, wrong);
-    confirm("key-blocked");
-    QVERIFY(readFile(Store + "/protection") == marker);
+    const auto key = readFile(wrong);
+    action(0);
+    browse(PickerMode::Open, wrong);
+    expectBlocked();
+    QVERIFY(readFile(wrong) == key);
     QVERIFY(!control("encryptBackups")->isEnabled());
-    choose(0, right);
+    qInfo() << "Picker case: wrong key refused, still locked";
+    action(0);
+    browse(PickerMode::Open, right);
     confirm("key-recovered");
     QVERIFY(control("encryptBackups")->isEnabled());
     QVERIFY(snapshots(Store) == before);
@@ -277,18 +410,66 @@ private slots:
     QCOMPARE(snapshots(Store).size(), 7);
   }
 
+  void pickerEdgeCases() {
+    createHistories();
+    encrypt();
+    const auto settings = liveSettings();
+    const auto before = snapshots(Store);
+
+    const auto folder = Root + "/key destination";
+    QVERIFY(QDir().mkdir(folder));
+    const auto collision = folder + "/collision.ndkey";
+    action(0);
+    browse(PickerMode::Save, collision);
+    denyKeyWrite(folder);
+    qInfo() << "Picker case: unwritable folder, no partial key";
+
+    // The exclusive create in browse also verifies write access was restored.
+    const QByteArray sentinel("existing file\n");
+    action(0);
+    browse(PickerMode::Save, collision, sentinel);
+    QVERIFY(readFile(collision) == sentinel);
+    expectBlocked();
+    QVERIFY(readFile(collision) == sentinel);
+    qInfo() << "Picker case: file appeared before Apply, not overwritten";
+
+    const auto key = Root + "/spare.ndkey";
+    choose(0, key);
+    confirm("key-created");
+    const auto original = readFile(key);
+    const auto entries = QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot;
+    const auto occupied = Root + "/occupied";
+    const auto destination = occupied + "/client-backups";
+    QVERIFY(QDir().mkpath(destination));
+    const auto saved = destination + "/keep.ndkey";
+    QVERIFY(QFile::copy(collision, saved));
+    action(2);
+    browse(PickerMode::Folder, occupied);
+    expectBlocked();
+    QCOMPARE(QDir(occupied).entryList(entries), QStringList{"client-backups"});
+    QCOMPARE(QDir(destination).entryList(entries), QStringList{"keep.ndkey"});
+    QVERIFY(readFile(saved) == sentinel);
+    qInfo() << "Picker case: existing export left intact";
+
+    QVERIFY(readFile(key) == original);
+    QVERIFY(snapshots(Store) == before);
+    QVERIFY(liveSettings() == settings);
+  }
+
   void enrollAndRotate() {
     createHistories();
     encrypt();
     const auto before = snapshots(Store);
     QCOMPARE(before.size(), 6);
-    const auto old = Root + "/first key.ndkey";
-    choose(0, old);
+    const auto &old = OriginalKey;
+    action(0);
+    browse(PickerMode::Save, old);
     confirm("key-created");
     const auto original = readFile(old);
     QVERIFY(original.startsWith("NDK1:"));
+    qInfo() << "Picker case: Chinese, spaces and literal URL punctuation";
     choose(1, old);
-    confirm("key-blocked");
+    expectBlocked();
     QVERIFY(readFile(old) == original);
     QVERIFY(snapshots(Store) == before);
     choose(1, Root + "/fixture.ndkey");
@@ -306,10 +487,15 @@ private slots:
   }
 
   void recoverAndExport() {
-    recover(Root + "/first key.ndkey", Root + "/fixture.ndkey");
-    choose(2, {}, Root);
+    recover(OriginalKey, Root + "/fixture.ndkey");
+    const auto parent = Root + "/" + QString(75, 'a') + "/" + QString(76, 'b') +
+                        "/transfer-" + QString(112, 'w');
+    QVERIFY(parent.size() > 300);
+    QVERIFY(QDir().mkpath(parent));
+    action(2);
+    browse(PickerMode::Folder, parent);
     confirm("exported");
-    const auto exported = Root + "/client-backups";
+    const auto exported = parent + "/client-backups";
     QCOMPARE(snapshots(exported).size(), 6);
     QVERIFY(snapshots(exported) == snapshots(Store));
     QVERIFY(QFileInfo::exists(exported + "/protection"));
@@ -317,6 +503,9 @@ private slots:
     for (const auto &file :
          QDirListing(exported, QDirListing::IteratorFlag::Recursive))
       QVERIFY(!file.fileName().endsWith(".ndkey"));
+    qInfo() << "Picker case: long export path, characters:" << parent.size();
+    // Stage only this verified export for the existing peer exchange.
+    QVERIFY(QDir().rename(exported, Root + "/client-backups"));
   }
 
   void importPeer() {
@@ -337,7 +526,9 @@ private slots:
     QVERIFY(snapshots(Store) == before);
     click("toolCenterBack");
     QVERIFY(snapshots(Store) == before);
-    choose(3, Peer + "/fixture.ndkey", source);
+    action(3);
+    browse(PickerMode::Folder, source);
+    browse(PickerMode::Open, Peer + "/fixture.ndkey");
     confirm("import-preview");
     confirm("imported");
     const auto after = snapshots(Store);

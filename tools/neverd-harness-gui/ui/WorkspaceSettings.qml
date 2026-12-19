@@ -559,11 +559,13 @@ Popup {
                     Item { Layout.fillWidth: true }
                     ActionButton {
                         objectName: "cancelWorkspaceSettings"
+                        compactFace: true
                         text: qsTr("Cancel")
                         onClicked: settings.close()
                     }
                     ActionButton {
                         objectName: "saveWorkspaceSettings"
+                        compactFace: true
                         text: qsTr("Save settings")
                         primary: true
                         onClicked: settings.save()

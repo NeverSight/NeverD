@@ -405,7 +405,9 @@ bool HarnessController::submitRequest(const QString &objectId,
   auto value = activeConversation();
   value["draft"] = "";
   value["context"] = QJsonArray{};
-  if (mode == "steer" && running()) {
+  // A restored recovery draft must not inherit a running turn's tools.
+  // Queue it as its own text-only turn instead.
+  if (mode == "steer" && running() && !value.value("recoveryDraft").toBool()) {
     if (Runtimes[activeSession()]->compactOnly())
       return false;
     if (Runtimes[activeSession()]->selectedObjectId() != objectId) {

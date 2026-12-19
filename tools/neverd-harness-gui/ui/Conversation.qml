@@ -57,7 +57,7 @@ Surface {
     ColumnLayout {
         anchors.fill: parent
         anchors.topMargin: Theme.spaceMedium
-        anchors.bottomMargin: Theme.spaceMedium
+        anchors.bottomMargin: Theme.spaceSmall
         // One reading column, in the middle of the pane.
         anchors.leftMargin: Math.max(Theme.spaceLarge, (parent.width - Theme.readingWidth) / 2)
         anchors.rightMargin: Math.max(Theme.spaceLarge, (parent.width - Theme.readingWidth) / 2)
@@ -225,28 +225,17 @@ Surface {
             visible: conversation.backend.activeId.length > 0 && conversation.backend.previewTitle.length === 0
             Layout.fillWidth: true
             implicitHeight: composerColumn.implicitHeight + 2 * composerColumn.anchors.margins
-            // The window's main object: a floating surface's fill and
-            // outline, the focus color's outline while it is typed in.
             color: Theme.composer
-            radius: Theme.largeRadius
+            radius: Theme.chatRadius
             border.width: 1
-            border.color: composer.activeFocus ? Theme.composerFocus : Theme.inputLine
+            border.color: composer.activeFocus ? Theme.draftFocus : Theme.inputLine
             antialiasing: true
             Behavior on border.color { ColorAnimation { duration: 140 } }
-            Rectangle {
-                anchors.fill: parent
-                anchors.topMargin: 4
-                anchors.bottomMargin: -4
-                visible: !Theme.highContrast
-                z: -1
-                radius: parent.radius
-                color: Theme.tint(Theme.shadow, 0.14)
-            }
             ColumnLayout {
                 id: composerColumn
                 anchors.fill: parent
-                anchors.margins: 14
-                spacing: 10
+                anchors.margins: Theme.spaceMedium - Theme.spaceTiny
+                spacing: Theme.spaceSmall
                 ScrollPane {
                     Layout.fillWidth: true
                     // Two lines to begin with, eight before it scrolls, by
@@ -341,7 +330,7 @@ Surface {
                     readonly property real leftWidth: inputTools.implicitWidth + columnSpacing + analysisTools.implicitWidth
                     columns: leftWidth > composerColumn.width ? 1
                            : leftWidth + columnSpacing + sendTools.implicitWidth > composerColumn.width ? 2 : 3
-                    columnSpacing: 7
+                    columnSpacing: Theme.spaceTiny
                     rowSpacing: Theme.spaceTiny
                     RowLayout {
                         id: inputTools
@@ -469,29 +458,48 @@ Surface {
                 height: composerColumn.y + composerActions.y
             }
         }
-        RowLayout {
-            // Hints for the composer, which a project shows.
-            visible: conversation.backend.activeId.length > 0 && conversation.backend.previewTitle.length === 0
+        // Never let a long hint widen the composer. Allocate from the
+        // pane inward: drop the key reminder first, then elide the status.
+        Item {
+            id: composerFooter
+            visible: composerBox.visible
+            readonly property bool busy: conversation.approvalVisible
+                || (conversation.backend.running && conversation.backend.contextUsage.run?.revision > 0)
             Layout.fillWidth: true
-            Layout.leftMargin: Theme.spaceMedium - Theme.spaceTiny
-            Layout.rightMargin: Theme.spaceMedium - Theme.spaceTiny
-            Layout.topMargin: -Theme.spaceTiny
+            Layout.preferredHeight: Theme.navigationHeight
+            Layout.leftMargin: Theme.spaceSmall
+            Layout.rightMargin: Theme.spaceMedium
+            Layout.topMargin: Theme.spaceTiny - Theme.spaceMedium
+            DraftButton {
+                id: parked
+                editor: composer
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, composerFooter.busy ? parent.width / 2 : parent.width)
+            }
             Label {
-                textFormat: Text.PlainText
                 id: composerStatus
+                visible: !parked.visible || composerFooter.busy
+                anchors.left: parked.visible ? parked.right : parent.left
+                anchors.leftMargin: Theme.spaceSmall
+                anchors.right: keys.visible ? keys.left : parent.right
+                anchors.rightMargin: keys.visible ? Theme.spaceSmall : 0
+                anchors.verticalCenter: parent.verticalCenter
+                textFormat: Text.PlainText
                 text: conversation.approvalVisible ? qsTr("Waiting for approval")
-                      : conversation.backend.running && conversation.backend.contextUsage.run?.revision > 0
-                        ? qsTr("Analyzing · Object progress is in the sidebar.")
+                      : composerFooter.busy ? qsTr("Analyzing · Object progress is in the sidebar.")
                       : qsTr("Conversations and evidence are saved in the current project.")
                 color: Theme.quiet
                 font.pointSize: Theme.smallPointSize
-                Layout.fillWidth: true
                 elide: Text.ElideRight
             }
-            // The key hint gives way first when both do not fit.
             Label {
+                id: keys
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
-                visible: !composer.localCommand && composerStatus.implicitWidth + implicitWidth + parent.spacing <= parent.width
+                visible: !composer.localCommand && (composerStatus.visible ? composerStatus.implicitWidth : 0)
+                         + (parked.visible ? parked.implicitWidth : 0) + implicitWidth + 2 * Theme.spaceSmall <= parent.width
                 text: inputQueue.queueing ? qsTranslate("SideChatView", "Enter to queue for the next round · Shift+Enter for a new line")
                                           : qsTr("Enter to send · Shift+Enter for a new line")
                 color: Theme.quiet; font.pointSize: Theme.smallPointSize

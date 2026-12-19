@@ -424,6 +424,12 @@ public:
   void undo();
   void redo();
   void loadSignatures(const QString &path, bool tree);
+  /// The signature tree beside the workbench executable, which builds and
+  /// packages stage and Options > General can apply on every open.
+  static QString bundledSignatureTree();
+  /// Applies bundledSignatureTree() now. Without it, says where it looked and
+  /// sends nothing.
+  void loadBundledSignatures();
   void analyzeWholeProgram();
   /// Search strings in \p encodings (engine names), C strings that are not
   /// UTF-8 in the code page \p preferred first (none when empty), and of at

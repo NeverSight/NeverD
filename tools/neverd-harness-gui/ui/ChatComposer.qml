@@ -35,7 +35,7 @@ TextArea {
     // onTextChanged also handles pasted commands. Read the new text here:
     // the command menu's bindings may still describe the previous draft.
     function editingCommandArgument() {
-        const match = /^\/([^\s]+)[ \t]+[^\n]*$/.exec(text)
+        const match = /^\/([^\s]+)[ \t]+[^\n]*$/.exec(commandMenu.trigger(text))
         return match && commands.some(command => command.acceptsText && command.key === match[1].toLowerCase())
     }
     function copyReply(value, wholeOnly = false) {
@@ -90,12 +90,28 @@ TextArea {
     onRunIdChanged: if (compactDialog.run !== runId) compactDialog.close()
     property ChatTranscript transcript: null
     property string conversationKey: ""
+    readonly property bool stashed: transcript?.owner?.stashedCursor >= 0
+    readonly property bool occupied: length > 0 || !!transcript?.owner?.draftContext?.length
+    readonly property string draftAction: !stashed ? qsTr("Stash draft")
+                                          : occupied ? qsTr("Swap drafts") : qsTr("Restore draft")
+    readonly property string draftHint: draftAction + (Qt.platform.os === "osx" ? " · ⌘S" : " · Ctrl+S")
+    function swapDraft() {
+        if (!transcript?.owner || inputMethodComposing || !(occupied || stashed)) return
+        // The CLI commits both halves before publishing the new editor.
+        // Apply its reply before the next keystroke, not on a later timer.
+        const cursor = transcript.owner.stashedCursor
+        if (!transcript.backend.swapDraft(transcript.sideContext, cursorPosition)) return
+        restoreDraft(transcript.owner.draft)
+        if (cursor >= 0) cursorPosition = cursor
+        forceActiveFocus()
+    }
     property bool insertingPrompt: false
     readonly property bool localCommand: commandMenu.local
     readonly property bool canSubmit: enabled && !inputMethodComposing && !history.visible && !replyPicker.visible
                                       && !localCommand && text.trim().length > 0
     textFormat: TextEdit.PlainText
     CommandMenu { id: commandMenu; editor: composer }
+    onTextEdited: commandMenu.edited()
     PromptHistory { id: history; editor: composer }
     Loader {
         id: advisor
@@ -117,6 +133,18 @@ TextArea {
     ContextMenu.menu: EditMenu {
         editor: composer
         ThemedSeparator { visible: !!composer.transcript }
+        ThemedMenuItem {
+            objectName: "searchCommands"
+            visible: composer.commands.length > 0
+            text: qsTr("Search commands") + (Qt.platform.os === "osx" ? " · ⇧⌘P" : " · Ctrl+Shift+P")
+            onTriggered: commandMenu.browse()
+        }
+        ThemedMenuItem {
+            visible: !!composer.transcript
+            enabled: composer.occupied || composer.stashed
+            text: composer.draftHint
+            onTriggered: composer.swapDraft()
+        }
         ThemedMenuItem {
             visible: !!composer.transcript
             text: qsTr("Copy latest reply") + (Qt.platform.os === "osx" ? " · ⇧⌘C" : " · Ctrl+Shift+C")
@@ -140,7 +168,7 @@ TextArea {
     signal compactRequested()
     signal branchBeforeRequested()
     signal compactionAction(string run, string action)
-    onConversationKeyChanged: { history.close(); replyPicker.close(); compactDialog.close(); advisor.close(); escapePair.stop() }
+    onConversationKeyChanged: { commandMenu.searching = false; history.close(); replyPicker.close(); compactDialog.close(); advisor.close(); escapePair.stop() }
     onVisibleChanged: {
         if (!visible) { history.close(); replyPicker.close(); compactDialog.close(); advisor.close(); escapePair.stop() }
         else if (intent === "confirm") showCompaction()
@@ -264,7 +292,7 @@ TextArea {
         insertingPrompt = false
         // Reopening a saved chat is not another slash keystroke. Leave
         // the lone trigger ready for an explicit retry, not a second "/".
-        if (value === "/") commandMenu.dismissed = true
+        if (commandMenu.trigger(value) === "/") commandMenu.dismiss()
     }
     function insertPrompt(prompt) {
         // Insert once for Undo. Never replace a draft or replay a previous
@@ -274,7 +302,7 @@ TextArea {
         insert(length, (length && !text.endsWith("\n") ? "\n" : "") + prompt)
         cursorPosition = length
         insertingPrompt = false
-        if (commandMenu.local) commandMenu.dismissed = true
+        if (commandMenu.local) commandMenu.dismiss()
     }
 
     // Leave a steady mark in the padding beside an empty prompt. Once there
@@ -309,6 +337,16 @@ TextArea {
     Keys.onPressed: event => {
         if (event.key !== Qt.Key_Escape || inputMethodComposing) escapePair.stop()
         if (inputMethodComposing) return
+        if (commands.length && event.key === Qt.Key_P && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
+            event.accepted = true
+            if (!event.isAutoRepeat) commandMenu.browse()
+            return
+        }
+        if (transcript && event.matches(StandardKey.Save)) {
+            event.accepted = true
+            if (!event.isAutoRepeat) swapDraft()
+            return
+        }
         if (transcript && event.key === Qt.Key_C && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
             event.accepted = true
             if (!event.isAutoRepeat) copyReply("", true)

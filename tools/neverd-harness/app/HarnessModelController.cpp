@@ -841,7 +841,8 @@ bool HarnessController::beginRequest(const SessionKey &session,
   options.SessionId = session.Id;
   options.OutputSchema = HeadlessOutputSchema;
   options.UseAnalysisRole = UseAnalysisRole;
-  options.Access = Access;
+  options.Access =
+      input["textRecovery"].toBool() ? ToolAccess::ChatOnly : Access;
   options.EagerTools = EagerTools;
   options.ReviewAllGaps = ReviewAllGaps;
   options.UserPrompt = goalRound ? Goals.value(session).Objective

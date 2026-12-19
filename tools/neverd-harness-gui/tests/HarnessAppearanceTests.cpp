@@ -14,6 +14,7 @@
 #include "platform/WorkbenchSettings.h"
 
 #include <QClipboard>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
@@ -406,6 +407,13 @@ private slots:
     QVERIFY(!field->isEnabled() && !save->isEnabled());
     QVERIFY(status->isVisible() &&
             !status->property("text").toString().isEmpty());
+    QVERIFY(QMetaObject::invokeMethod(editor.get(), "save"));
+    QCOMPARE(saved.size(), 0);
+
+    // A failed read cannot be repaired by saving a blank or stale field.
+    hold({{"name", "validate"}, {"state", "failed"}, {"error", "No worker."}});
+    QVERIFY(status->isVisible());
+    QVERIFY(!field->isVisible() && !save->isVisible());
     QVERIFY(QMetaObject::invokeMethod(editor.get(), "save"));
     QCOMPARE(saved.size(), 0);
 
@@ -1040,6 +1048,71 @@ ContextMeter {
     QCOMPARE(field->property("text").toString(), "32768");
   }
 
+  void commandTrigger_data() {
+    QTest::addColumn<QString>("draft");
+    QTest::addColumn<QString>("commit");
+    QTest::addColumn<bool>("select");
+    QTest::newRow("blank lines") << QString(" \n\t") << QString("/") << false;
+    QTest::newRow("wide punctuation") << QString() << QString("／") << false;
+    QTest::newRow("retry") << QString("/") << QString("/") << false;
+    QTest::newRow("replace") << QString("/") << QString("/") << true;
+    QTest::newRow("retry wide") << QString("/") << QString("／") << false;
+  }
+
+  void commandTrigger() {
+    QFETCH(QString, draft);
+    QFETCH(QString, commit);
+    QFETCH(bool, select);
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    appearance.refresh();
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(&engine);
+    const auto path = QFINDTESTDATA("../ui/ChatComposer.qml");
+    component.setData(
+        R"(
+import QtQuick
+ChatComposer {
+    width: 340; height: 80; y: 340
+    commands: [renameCommand, copyCommand]
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("CommandTrigger.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *editor = qobject_cast<QQuickItem *>(root.get());
+    QQuickWindow window;
+    window.resize(340, 440);
+    editor->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    editor->forceActiveFocus();
+    QTRY_VERIFY(editor->hasActiveFocus());
+    QSignalSpy sends(editor, SIGNAL(submitRequested()));
+    auto *menu = editor->findChild<QObject *>("commandMenu");
+    QVERIFY(menu);
+    editor->setProperty("text", draft);
+    editor->setProperty("cursorPosition", draft.size());
+    if (draft == "/") {
+      QTRY_VERIFY(menu->property("opened").toBool());
+      QTest::keyClick(&window, Qt::Key_Down);
+      QTest::keyClick(&window, Qt::Key_Escape);
+      if (select)
+        QTest::keyClick(&window, Qt::Key_A, Qt::ControlModifier);
+    }
+    // An input method can commit punctuation without a slash key press.
+    QInputMethodEvent input;
+    input.setCommitString(commit);
+    QCoreApplication::sendEvent(editor, &input);
+    QVERIFY2(menu->property("visible").toBool(),
+             qPrintable(editor->property("text").toString()));
+    QVERIFY(!editor->property("canSubmit").toBool());
+    QTest::keyClick(&window, Qt::Key_Tab);
+    QCOMPARE(editor->property("text").toString(), "/rename ");
+    QCOMPARE(sends.count(), 0);
+  }
+
   void slashCommandsKeepFocusAndStayOutOfTheSendQueue() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
@@ -1053,11 +1126,12 @@ ContextMeter {
     component.setData(
         R"(
 import QtQuick
+import QtQuick.Controls.Basic
 ChatComposer {
     width: 340; height: 80; y: 340
     property string action: ""
     commands: [
-        {key: "model", label: "Configure", icon: "options", run: () => action = "model"},
+        {key: "model", label: "Configure model", icon: "options", run: () => action = "model"},
         {key: "memory", label: "Notes", icon: "file", run: () => action = "memory"},
         {key: "goal", label: "Objective", icon: "bookmark", acceptsText: true,
          run: value => action = "goal:" + value}
@@ -1168,6 +1242,55 @@ ChatComposer {
     }
     QCOMPARE(sends.count(), 4);
 
+    // The command search is independent of the draft, even for arguments.
+    set("Keep this draft");
+    QVERIFY(QMetaObject::invokeMethod(editor, "select", Q_ARG(int, 5),
+                                      Q_ARG(int, 9)));
+    const auto palette = [&] {
+      QTest::keyClick(&window, Qt::Key_P,
+                      Qt::ControlModifier | Qt::ShiftModifier);
+      return visibleItem(window.contentItem(), "commandQuery");
+    };
+    auto *query = palette();
+    QVERIFY(query);
+    QTRY_VERIFY(query->hasActiveFocus());
+    query->setProperty("text", "unmatched");
+    key(Qt::Key_Return);
+    QVERIFY(query->hasActiveFocus());
+    query->setProperty("text", "configure mo");
+    key(Qt::Key_Tab);
+    QCOMPARE(query->property("text").toString(), "/model");
+    key(Qt::Key_Escape);
+    QTRY_VERIFY(editor->hasActiveFocus());
+    QCOMPARE(editor->property("selectedText").toString(), "this");
+    query = palette();
+    QVERIFY(query);
+    QVERIFY(query->property("text").toString().isEmpty());
+    query->setProperty("text", "goal Read the notes");
+    key(Qt::Key_Return);
+    QCOMPARE(editor->property("action").toString(), "goal:Read the notes");
+    QVERIFY(!menu->property("visible").toBool());
+    QCOMPARE(text(), "Keep this draft");
+    auto *edit = QQmlExpression(qmlContext(editor), editor, "ContextMenu.menu")
+                     .evaluate()
+                     .value<QObject *>();
+    QVERIFY(edit);
+    QVERIFY(QMetaObject::invokeMethod(edit, "open"));
+    auto *searchAction = visibleItem(window.contentItem(), "searchCommands");
+    QVERIFY(searchAction);
+    // The view positions its delegates on polish, not when open() returns.
+    QTRY_VERIFY(searchAction->y() > 0 && searchAction->height() > 0 &&
+                edit->property("height").toReal() >=
+                    searchAction->y() + searchAction->height());
+    QTest::mouseClick(
+        &window, Qt::LeftButton, {},
+        searchAction->mapToScene(searchAction->boundingRect().center())
+            .toPoint());
+    QTRY_VERIFY(query->hasActiveFocus());
+    key(Qt::Key_Escape);
+    QCOMPARE(text(), "Keep this draft");
+    QCOMPARE(sends.count(), 4);
+
     auto *dialog = editor->findChild<QObject *>("compactConversationDialog");
     QVERIFY(dialog);
     QSignalSpy actions(editor, SIGNAL(compactionAction(QString, QString)));
@@ -1231,6 +1354,7 @@ ChatComposer {
   void commandSelectionSurvivesProgress() {
     checkMainWindow(WindowCheck::Commands);
   }
+  void addContextWithNoObjects() { checkMainWindow(WindowCheck::Context); }
   void composerMouseSelection() { checkMainWindow(WindowCheck::Selection); }
   void commandKeyRepeat() { checkMainWindow(WindowCheck::Repeat); }
   void exportCommandsUseTheFocusedConversation() {
@@ -1262,6 +1386,7 @@ private:
     Find,
     Zoom,
     SideChat,
+    Context,
     Selection,
     Repeat
   };
@@ -1489,6 +1614,28 @@ private:
       key(Qt::Key_Backspace);
       QTRY_VERIFY(menu->property("opened").toBool());
       key(Qt::Key_Escape);
+      QInputMethodEvent input;
+      input.setCommitString("／");
+      QCoreApplication::sendEvent(editor, &input);
+      QTRY_VERIFY(menu->property("opened").toBool());
+      QCOMPARE(index(), 0);
+      QCOMPARE(editor->property("text").toString(), "/");
+      key(Qt::Key_Escape);
+
+      editor->setProperty("text", "draft");
+      QTest::keyClick(window, Qt::Key_P,
+                      Qt::ControlModifier | Qt::ShiftModifier);
+      auto *query = visibleItem(window->contentItem(), "commandQuery");
+      QVERIFY(query);
+      QTRY_VERIFY(query->hasActiveFocus());
+      query->setProperty("text", target.mid(1));
+      progress();
+      key(Qt::Key_Tab);
+      QCOMPARE(query->property("text").toString(),
+               side ? "/prompts " : "/progress");
+      key(Qt::Key_Escape);
+      QTRY_VERIFY(editor->hasActiveFocus());
+      QCOMPARE(editor->property("text").toString(), "draft");
       QCOMPARE(sends.count(), 0);
     }
   }
@@ -1539,6 +1686,30 @@ private:
     QVERIFY(QTest::qWaitForWindowExposed(window));
     // Cocoa can expose a window before it starts routing input to it.
     QVERIFY(QTest::qWaitForWindowActive(window));
+    if (check == WindowCheck::Context) {
+      // Keep the picker open across import, including in a side chat.
+      const auto find = [&](const char *id) {
+        return visibleItem(window->contentItem(), id);
+      };
+      QVERIFY(QMetaObject::invokeMethod(window, "showContextPicker",
+                                        Q_ARG(QVariant, true)));
+      QTRY_VERIFY(find("addContextObject"));
+      QVERIFY(!find("attachContextObject"));
+      QFile file(directory.filePath("test.sys"));
+      QVERIFY(file.open(QIODevice::WriteOnly));
+      file.write("Sample document");
+      file.close();
+      workspace.addObject(file.fileName());
+      QTRY_VERIFY(find("attachContextObject"));
+      QVERIFY(!find("addContextObject"));
+      QVERIFY(find("attachContextObject")->isEnabled());
+      QVERIFY(
+          !workspace.selectedObject().value("canSetFunctionModes").toBool());
+      QVERIFY(QMetaObject::invokeMethod(find("attachContextObject"), "click"));
+      QTRY_COMPARE(workspace.sideChat()->draftContext().size(), 1);
+      QVERIFY(workspace.draftContext().isEmpty());
+      return;
+    }
     if (check == WindowCheck::SideChat) {
       auto *main = visibleItem(window->contentItem(), "requestComposer");
       QVERIFY(main);
@@ -1555,6 +1726,15 @@ private:
       QTRY_VERIFY(side->hasActiveFocus());
       const auto id = workspace.sideChat()->id();
       side->setProperty("text", "Side draft");
+      side->setProperty("cursorPosition", 3);
+      QTest::keyClick(window, Qt::Key_S, Qt::ControlModifier);
+      QTRY_VERIFY(side->property("text").toString().isEmpty());
+      QCOMPARE(workspace.draft(), "Main draft");
+      QTRY_VERIFY(visibleItem(window->contentItem(), "restoreDraft"));
+      QVERIFY(QMetaObject::invokeMethod(
+          visibleItem(window->contentItem(), "restoreDraft"), "click"));
+      QTRY_COMPARE(side->property("text").toString(), "Side draft");
+      QCOMPARE(side->property("cursorPosition").toInt(), 3);
       QTest::keyClick(window, Qt::Key_B, Qt::ControlModifier);
       QTRY_VERIFY(!side->isVisible());
       window->resize(960, 720); // Reopen in a floating pane.
@@ -2035,6 +2215,22 @@ private:
       editor->forceActiveFocus();
       editor->setProperty("text", "Journal draft");
       QSignalSpy sends(editor, SIGNAL(submitRequested()));
+      editor->setProperty("cursorPosition", 5);
+      QTest::keyClick(window, Qt::Key_S, Qt::ControlModifier);
+      QTRY_VERIFY(find("restoreDraft"));
+      // A parked draft belongs to the input footer, not the transcript.
+      const auto *actions = find("requestActions");
+      QVERIFY(actions);
+      QTRY_VERIFY(find("restoreDraft")->mapToItem(actions, QPointF{}).y() >=
+                  actions->height());
+      QCOMPARE(workspace.stashedCursor(), 5);
+      QVERIFY(editor->property("text").toString().isEmpty());
+      editor->setProperty("text", "Interrupt");
+      QTRY_COMPARE(find("restoreDraft")->property("text").toString(),
+                   "Swap drafts");
+      QTest::keyClick(window, Qt::Key_S, Qt::ControlModifier);
+      QTRY_COMPARE(editor->property("text").toString(), "Journal draft");
+      QCOMPARE(editor->property("cursorPosition").toInt(), 5);
       QTest::keyClick(window, Qt::Key_B,
                       Qt::ControlModifier | Qt::ShiftModifier);
       QTRY_VERIFY(!window->property("projectsVisible").toBool());
@@ -2044,6 +2240,8 @@ private:
       auto *rows = find("chatSwitchRows");
       QVERIFY(rows && query->hasActiveFocus());
       QCOMPARE(rows->property("count").toInt(), 2);
+      QTRY_VERIFY(find("chatFilter:drafts") &&
+                  find("chatFilter:drafts")->property("count").toInt() == 2);
       const int active = rows->property("currentIndex").toInt();
       QTest::keyClick(window, Qt::Key_Up);
       workspace.workspaceChanged();
@@ -2502,6 +2700,8 @@ private slots:
     entry["text"] = "Hello";
     publish();
     QTRY_COMPARE(progress(), "Writing reply…");
+    entry["createdAt"] = QDateTime::currentDateTimeUtc().addSecs(-125).toString(
+        Qt::ISODateWithMs);
     run["revision"] = 1;
     run["activeTools"] = 2;
     run["tool"] = "read_project_file";
@@ -2512,8 +2712,23 @@ private slots:
       list->setProperty("sideContext", appearance.light());
       publish();
       QTRY_VERIFY(progress().contains("× 2"));
+      QVERIFY(progress().contains("Steps: 1"));
+      QTRY_VERIFY(visibleItem(list, "runElapsed") &&
+                  visibleItem(list, "runElapsed")
+                      ->property("text")
+                      .toString()
+                      .startsWith("2m "));
       QVERIFY(visibleItem(list, "executionToggle"));
     }
+    list->setWidth(760);
+    const auto *status = visibleItem(list, "publicRunProgress");
+    const auto *details = visibleItem(list, "executionToggle");
+    QVERIFY(status && details);
+    QTRY_COMPARE(status->property("lineCount").toInt(), 1);
+    QTRY_VERIFY(details->mapToItem(status, QPointF{}).x() -
+                    status->property("contentWidth").toReal() <
+                24);
+    list->setWidth(330);
     run["activeTools"] = 0;
     run["finishedTools"] = 2;
     run["failedTools"] = 1;
@@ -2523,10 +2738,33 @@ private slots:
     run["id"] = "other";
     publish();
     QTRY_COMPARE(progress(), "Writing reply…");
+    QVERIFY(!visibleItem(list, "runElapsed"));
     entry["status"] = "succeeded";
-    entry["turnUsage"] = QVariantMap{{"hasExecution", false}};
+    // A finished reply has one compact line of tools when there is room.
+    // At side-pane width the timing must wrap rather than cover the log.
+    list->setWidth(760);
+    entry["turnUsage"] = QVariantMap{{"hasExecution", true},
+                                     {"executionRows", 9},
+                                     {"input", 120},
+                                     {"output", 32},
+                                     {"elapsedMs", 65000}};
     publish();
     QTRY_VERIFY(progress().isEmpty());
+    QTRY_VERIFY(visibleItem(list, "usageToggle"));
+    auto *usage = visibleItem(list, "usageToggle");
+    auto *log = visibleItem(list, "executionToggle");
+    QVERIFY(log);
+    const auto center = [](QQuickItem *item) {
+      return item->mapToScene(item->boundingRect().center());
+    };
+    QTRY_VERIFY(qAbs(center(log).y() - center(usage).y()) < 1);
+    QVERIFY(usage->mapToItem(log, QPointF{}).x() >= log->width());
+    list->setWidth(260);
+    QTRY_VERIFY(usage->mapToItem(log, QPointF{}).y() >= log->height());
+    list->setWidth(760);
+    QTRY_VERIFY(qAbs(center(log).y() - center(usage).y()) < 1);
+    entry["turnUsage"] = QVariantMap{{"hasExecution", false}};
+    publish();
     QVERIFY(!visibleItem(list, "executionToggle"));
   }
 
@@ -2889,7 +3127,7 @@ Item {
     function browse() {
         picker.browse([
             {projectId:"a", sessionId:"", project:"Book", title:"Chapter", status:"running"},
-            {projectId:"b", sessionId:"", project:"Notes", title:"Chapter", status:"waiting", pinned:true},
+            {projectId:"b", sessionId:"", project:"Notes", title:"Chapter", status:"waiting", pinned:true, hasDraft:true},
             {projectId:"c", sessionId:"", project:"Book", title:"Index", status:"running"}
         ], "chapt")
     }
@@ -2914,6 +3152,13 @@ Item {
     auto *rows = find("chatSwitchRows");
     QVERIFY(rows);
     QTRY_COMPARE(rows->property("count").toInt(), 2);
+    auto *drafts = find("chatFilter:drafts");
+    QVERIFY(drafts);
+    QTest::mouseClick(
+        &window, Qt::LeftButton, {},
+        drafts->mapToScene(drafts->boundingRect().center()).toPoint());
+    QTRY_COMPARE(rows->property("count").toInt(), 1);
+    QVERIFY(input->hasActiveFocus());
     auto *running = find("chatFilter:running");
     QVERIFY(running);
     QTest::mouseClick(
@@ -2940,9 +3185,11 @@ Item {
     component.setData(
         R"(
 import QtQuick
+import NeverD.Harness
 ChatTranscript {
     id: list
     width: 480; height: 420
+    property color neutral: Theme.secondary
     property string attached: ""
     property int reads: 0
     backend: QtObject {
@@ -2990,6 +3237,9 @@ ChatTranscript {
     };
     QTRY_VERIFY(eval("count === 1 && atYEnd").toBool() && find("replyOutline"));
     QTRY_VERIFY(find("executionToggle"));
+    // A recovered tool failure does not turn the disclosure into an alarm.
+    QCOMPARE(find("executionToggle")->property("glyphColor"),
+             list->property("neutral"));
     QCOMPARE(find("executionToggle")->property("text").toString(),
              "Execution · 9");
     QCOMPARE(list->property("reads").toInt(), 0);
@@ -3005,13 +3255,15 @@ ChatTranscript {
     QTRY_VERIFY(!find("executionRow:r1"));
     QCOMPARE(list->property("reads").toInt(), 1);
 
-    QTRY_VERIFY(eval("atYEnd").toBool());
-    const auto departure = list->property("contentY").toReal();
     click("replyOutline");
     QTRY_VERIFY(window.activeFocusItem() &&
                 window.activeFocusItem()->objectName() == "replyOutlineSearch");
     QTest::keyClick(&window, Qt::Key_J);
     QTest::keyClick(&window, Qt::Key_S);
+    // Collapsing the execution log hides its rows before the next layout
+    // updates the scroll extent. Measure the departure at the actual jump.
+    QTRY_VERIFY(eval("atYEnd").toBool());
+    const auto departure = list->property("contentY").toReal();
     QTest::keyClick(&window, Qt::Key_Return);
     QTRY_VERIFY(find("returnToReading") && !eval("atYEnd").toBool());
     QTRY_VERIFY(find("quoteCodeButton"));
@@ -3328,6 +3580,8 @@ ChatTranscript {
     id: list
     width: 358; height: 470
     property string selected: ""
+    property string draft: ""
+    onReuseRequested: text => draft = text
     backend: QtObject {
         property bool running: false
         property bool reviewBusy: false
@@ -3335,7 +3589,7 @@ ChatTranscript {
         property var contextUsage: ({})
         property var sideChat: ({running:false, progress:[], contextUsage:{}})
         function previewBranch(id, side) {
-            return {revision:"stamp", kept:2, omitted:1, summarized:0, excerpt:"Hello 你好"}
+            return {revision:"stamp", kept:2, omitted:1, summarized:0, excerpt:"Hello 你好", canRewind:id === "q"}
         }
         function branchFromMessage(id, side, revision) {
             list.selected = id + ":" + side + ":" + revision
@@ -3360,19 +3614,52 @@ ChatTranscript {
     const auto confirm = [&] {
       return visibleItem(window.contentItem(), "confirmBranch");
     };
-    QTRY_VERIFY(visibleItem(list, "branchMessage:q"));
-    QVERIFY(!visibleItem(list, "branchMessage:r"));
-    QVERIFY(QMetaObject::invokeMethod(visibleItem(list, "branchMessage:q"),
-                                      "click"));
+    const auto action = [&](const char *id) {
+      return visibleItem(window.contentItem(), id);
+    };
+    const auto click = [&](const char *id) {
+      auto *item = action(id);
+      return item && QMetaObject::invokeMethod(item, "click");
+    };
+    QTRY_VERIFY(action("messageActions:q"));
+    // No pointer in the reply. The toolbar belongs to the answer, not
+    // to a hover state; streaming still disallows changes.
+    QTest::mouseMove(&window, {1, 1});
+    QTRY_VERIFY(action("messageActions:a"));
+    QCOMPARE(action("messageActions:a")->opacity(), 1.0);
+    QVERIFY(!action("editMessage:r"));
+    QVERIFY(!action("messageActions:r"));
+    QVERIFY(click("messageActions:q"));
+    QTRY_VERIFY(action("rewindMessage"));
+    QVERIFY(!action("reuseReply"));
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QTRY_VERIFY(!action("rewindMessage"));
+    QVERIFY(!confirm());
+    QVERIFY(click("messageActions:q"));
+    QTRY_VERIFY(action("rewindMessage"));
+    QVERIFY(click("rewindMessage"));
+    QTRY_VERIFY(confirm());
+    QCOMPARE(confirm()->property("text").toString(), "Rewind");
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QTRY_VERIFY(!confirm());
+    QVERIFY(click("messageActions:q"));
+    QTRY_VERIFY(action("branchMessage:q"));
+    QVERIFY(click("branchMessage:q"));
     QTRY_VERIFY(confirm());
     QTest::keyClick(&window, Qt::Key_Escape);
     QTRY_VERIFY(!confirm());
     QVERIFY(root->property("selected").toString().isEmpty());
     for (bool side : {false, true}) {
       root->setProperty("sideContext", side);
-      QTRY_VERIFY(visibleItem(list, "branchMessage:a"));
-      QVERIFY(QMetaObject::invokeMethod(visibleItem(list, "branchMessage:a"),
-                                        "click"));
+      QVERIFY(click("messageActions:a"));
+      QTRY_VERIFY(action("sourceQuestion"));
+      QVERIFY(!action("rewindMessage"));
+      QVERIFY(click("reuseReply"));
+      QTRY_COMPARE(root->property("draft").toString(), "Hello 你好");
+      QTRY_VERIFY(!action("reuseReply"));
+      QVERIFY(click("messageActions:a"));
+      QTRY_VERIFY(action("branchMessage:a"));
+      QVERIFY(click("branchMessage:a"));
       QTRY_VERIFY(confirm());
       QVERIFY(confirm()->mapToScene({0, 0}).x() + confirm()->width() <=
               window.width());
@@ -3489,6 +3776,11 @@ ChatTranscript {
     for (const auto *theme : {"dark", "light", "hc-dark", "hc-light"}) {
       prefs["theme"] = theme;
       QVERIFY(appearance.save(prefs).isEmpty());
+      QTest::mouseMove(&window, {1, 1});
+      for (const auto *name : {"editMessage:a", "copyMessage:a"}) {
+        QTRY_VERIFY(visibleItem(list, name));
+        QCOMPARE(visibleItem(list, name)->opacity(), 1.0);
+      }
       QTRY_VERIFY(visibleItem(list, "editMessage:u"));
       QVERIFY(QMetaObject::invokeMethod(visibleItem(list, "editMessage:u"),
                                         "click"));
@@ -4673,6 +4965,14 @@ ProjectSidebar {
         &window, Qt::RightButton, {},
         chat->mapToScene(chat->boundingRect().center()).toPoint());
     QTRY_COMPARE(tree->property("action").toString(), "p//Original/false");
+    // The leading glyph is inside the same target as the title.
+    const QPointF glyph(chat->property("indent").toReal() + 16,
+                        chat->height() / 2);
+    QTest::mouseClick(&window, Qt::LeftButton, {},
+                      chat->mapToScene(glyph).toPoint());
+    QCOMPARE(tree->property("action").toString(), "p:");
+    click("session:second");
+    QCOMPARE(tree->property("action").toString(), "p:second");
     click("session:");
     QCOMPARE(tree->property("action").toString(), "p:");
     click("sessions:p");

@@ -67,7 +67,7 @@ CONDENSED_GUIDE_STEMS = (
     "mips", "riscv-powerpc", "jvm-recovery", "prebuilt-llvm", "signature-selection",
     "process-plugin-sdk", "lua-recovery", "python-recovery", "model-scan", "memory-safety-scan",
     "gui-qualification", "gui-plugins", "plugin-host", "tools-layer", "harness-tools",
-    "analysis-sections",
+    "harness-architecture", "analysis-sections",
     "library-recognition", "web-source-rewrite-profile", "web-asar-profile",
     "web-electron-profile", "web-html-profile", "web-bun-profile", "web-analysis",
     "runtime-modules", "gui", "object-inspector",
@@ -752,6 +752,7 @@ CONDENSED_GUIDE_INDEX_FILES = {
     "plugin-host": ("README.md",),
     "tools-layer": ("README.md",),
     "harness-tools": ("README.md",),
+    "harness-architecture": ("README.md",),
     "analysis-sections": ("README.md",),
     "library-recognition": ("README.md",),
     "web-source-rewrite-profile": ("README.md",),
@@ -930,6 +931,11 @@ CONDENSED_GUIDE_CODE_TOKENS = {
         "neverd-harness-gui", "--show-tool-center", "neverd-harness tools grant docs agent",
         "neverd-harness tools grant docs external", "gateway --stdio", "ToolHub",
         "ToolRegistry", "StdioMcpClient", "ProcessActions", "docs__search",
+    ),
+    "harness-architecture": (
+        "neverd-harness-gui", "neverd-harness run", "neverd-gui", "neverd-harness-ui",
+        "neverd-worker", "libneverd", "neverd-harness serve --stdio", "ToolHub",
+        "neverd-harness gateway --stdio", "--file", "--attach", "--name", "propose_change",
     ),
     "analysis-sections": (
         "include/neverd/sdk/NeverDCAPISession.h", "neverd_analysis_sections_import_json()",

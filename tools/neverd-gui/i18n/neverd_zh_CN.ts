@@ -124,6 +124,14 @@
         <translation>应用签名目录树中所有匹配的签名包</translation>
     </message>
     <message>
+        <source>Apply &amp;bundled signatures</source>
+        <translation>加载内置签名库(&amp;B)</translation>
+    </message>
+    <message>
+        <source>Apply every matching pack of the signature folder beside the executable, without choosing a directory</source>
+        <translation>无需选择目录，直接应用可执行文件旁 signature 文件夹中所有匹配的签名包</translation>
+    </message>
+    <message>
         <source>Create &amp;LST file...</source>
         <translation>创建 LST 文件(&amp;L)...</translation>
     </message>
@@ -4731,6 +4739,14 @@ Target %1</source>
     <message>
         <source>Signature pack applied: %1 byte matches</source>
         <translation>已应用签名包：%1 个字节签名匹配项</translation>
+    </message>
+    <message>
+        <source>Applying bundled signatures from %1</source>
+        <translation>正在从 %1 加载内置签名库</translation>
+    </message>
+    <message>
+        <source>No bundled signature folder at %1</source>
+        <translation>%1 中没有内置签名库</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>
