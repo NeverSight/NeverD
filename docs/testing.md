@@ -29081,6 +29081,13 @@ pointer and a UTF-16 constant containing an interior zero. When checking
 whole programs against a Darwin SDK, also inspect undefined symbols in each
 compiled object for spurious address suffixes on runtime imports.
 
+Run `CImageObjects.ELFHeaderStub*`, `CImageObjects.ELFStubUses*` and
+`CImageObjects.LinkedMachOCall*` in `NeverDLiftTests` for imported calls.
+The ELF stub stays callable and uses its header's routine only for the
+corresponding GOT slot and matching arguments. The Mach-O whole unit calls
+the imported link name directly. Check the stub separately, as an export,
+and without an import registration to verify that its body remains available.
+
 `LegacyBound/*` covers signed word/dword BOUND in both protected code widths,
 legacy paging/PAE, all CPLs, segment choices, conditional upper-field access,
 16/32-bit offset wrap and original #BR/#PF repair/IRET/retry. Repeat on each

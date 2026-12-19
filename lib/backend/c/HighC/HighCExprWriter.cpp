@@ -1816,11 +1816,12 @@ std::string HighCWriter::computeCallIdentifier(const HighExpr &E) const {
   if (It == DefinedFunctionsByIdentifier.end() || !It->second ||
       !It->second->Entry)
     return Name;
-  if (It->second->Entry == E.CallAddr) {
+  const bool AtEntry = It->second->Entry == E.CallAddr;
+  if (AtEntry || Opts.Format == BinaryFormat::ELF) {
     // A variadic import's stub (`fprintf: jmp [__imp_fprintf]`) has no C
     // signature that passes `...` on, so its definition takes none of the
     // call's arguments; the call goes through the slot it jumps through.
-    if (isVariadicImportStub(*It->second))
+    if (AtEntry && isVariadicImportStub(*It->second))
       if (std::string Slot = importSlotIdentifier(E); !Slot.empty()) {
         auto Declared = ExternalFunctionIdentifiers.find(Slot);
         return Declared == ExternalFunctionIdentifiers.end() ? Slot
@@ -1828,24 +1829,39 @@ std::string HighCWriter::computeCallIdentifier(const HighExpr &E) const {
       }
     // The routine takes the call's arguments as its header declares them;
     // a call the stub's recovered signature gave fewer stays the stub's.
-    if (std::string Routine = headerRoutineOfStub(*It->second);
-        !Routine.empty()) {
+    const auto TakesArguments = [&](const std::string &Routine) {
       const size_t Arguments = E.Operands.size();
       const libc::LibCVariant Variant = Opts.libcVariant();
       if (Dbg)
-        if (const auto Prototype = Dbg->resolvePrototype(Routine))
+        if (const auto Prototype = Dbg->resolvePrototype(Routine)) {
           if (const auto Layout = libc::recordCallArguments(
                   *Prototype, Opts.TheArch, Opts.Format, Variant))
-            return Arguments == Layout->Positions ? Routine : Name;
+            return Arguments == Layout->Positions;
+          // The library's headers also declare imports outside the arity
+          // tables. A pointer or a word-sized integer takes one position.
+          if (!AtEntry && Prototype->PrototypeFromCLibrary &&
+              Prototype->PlatformConvention && !Prototype->IsVariadic &&
+              llvm::all_of(Prototype->Params, [&](const auto &Param) {
+                const auto &Type = Param.second;
+                return Type && (Type->Kind == NdTypeKind::Ptr ||
+                                (Type->Kind == NdTypeKind::Int && Type->Size &&
+                                 Type->Size <= pointerBytes(Opts.TheArch)));
+              }))
+            return Arguments == Prototype->Params.size();
+        }
       if (const unsigned Fixed = libc::varArgFixedCount(Routine, Variant))
-        return Arguments >= Fixed ? Routine : Name;
-      if (const auto Arity = libc::libcArity(
-              Routine, Variant, getTargetRegInfo(Opts.TheArch).PointerSize);
-          Arity &&
-          Arguments == static_cast<size_t>(Arity->IntArgs + Arity->FpArgs))
-        return Routine;
-    }
-    return Name;
+        return Arguments >= Fixed;
+      const auto Arity = libc::libcArity(
+          Routine, Variant, getTargetRegInfo(Opts.TheArch).PointerSize);
+      return Arity &&
+             Arguments == static_cast<size_t>(Arity->IntArgs + Arity->FpArgs);
+    };
+    if (std::string Routine =
+            headerRoutineOfStub(*It->second, AtEntry ? nullptr : &E);
+        !Routine.empty() && TakesArguments(Routine))
+      return Routine;
+    if (AtEntry)
+      return Name;
   }
   // A thunk named like the import it jumps to (`calloc: jmp [__imp_calloc]`)
   // calls through the import's slot, as IDA prints it, by the identifier its
@@ -1864,7 +1880,8 @@ std::string HighCWriter::computeCallIdentifier(const HighExpr &E) const {
   return Name + "_" + llvm::utohexstr(E.CallAddr);
 }
 
-std::string HighCWriter::headerRoutineOfStub(const HighFunc &Func) const {
+std::string HighCWriter::headerRoutineOfStub(const HighFunc &Func,
+                                             const HighExpr *SlotCall) const {
   // A stub of a name of its own, as a MinGW `fputs_thunk: jmp [__imp_fputs]`
   // is, is called by that name.
   if (!Opts.Image || !Func.Entry || !HeaderRoutineCopies.count(&Func))
@@ -1872,6 +1889,19 @@ std::string HighCWriter::headerRoutineOfStub(const HighFunc &Func) const {
   const Import *Imp = Opts.Image->findImportStubAt(Func.Entry);
   if (!Imp || Imp->Name.empty())
     return {};
+  if (SlotCall) {
+    // An ELF PLT entry and the GOT cell it jumps through name one
+    // routine. Do not attribute another slot or an offset to that entry.
+    if (SlotCall->CallAddr != Imp->IATAddr ||
+        resolvedCallTarget(*SlotCall) != Imp->Name)
+      return {};
+    const auto Storage = Opts.Image->collectImportStorageSlot(Imp->IATAddr);
+    if (!Storage.Conflicts.empty() ||
+        (!Storage.Slots.empty() &&
+         (Storage.Slots.begin()->second.Name != Imp->Name ||
+          Storage.Slots.begin()->second.Addend)))
+      return {};
+  }
   const std::string Routine =
       cNameOfSymbol(symbolOfImportName(Imp->Name, Opts.Format, Opts.TheArch),
                     Opts.Format, Opts.TheArch)

@@ -11,13 +11,16 @@
 #include "neverd/Limits.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
+#include "neverd/debug/DebugContext.h"
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/BinaryFormat/MachO.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -634,6 +637,142 @@ int main(void) {
 }
 )"));
   }
+}
+
+TEST(CImageObjects, ELFHeaderStubCallsItsOwnImportedRoutine) {
+  auto Image = objectImage();
+  Image.Imports.push_back({"libc.so.6", "abs", 0, CallSlot});
+  ASSERT_TRUE(Image.recordImportStub(TextVA, 0));
+  auto Stub = function("abs", NdType::makeInt(4, true), TextVA);
+  auto Call = HighExpr::makeCall("abs", CallSlot, {HighExpr::makeConst(7, 4)});
+  Call->Type = Stub.ReturnType;
+  Stub.Body = {returnStatement(Call)};
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  const auto Emit = [&] {
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    EXPECT_TRUE(HighCEmitter().emit({Stub}, OS, Options));
+    return Source;
+  };
+  const auto Source = Emit();
+  EXPECT_NE(Source.find("abs_1000("), NotFound) << Source;
+  EXPECT_NE(Source.find("abs("), NotFound) << Source;
+  EXPECT_EQ(Source.find("abs_1000_4020"), NotFound) << Source;
+  source_call_execution_test::compileAndRun(
+      Source + "\nint main(void) { return abs_1000() != 7; }\n");
+
+  // An unrelated target with the same spelling cannot use the stub proof.
+  Call->CallAddr = CallSlot + 8;
+  EXPECT_EQ(Emit().find("abs("), NotFound);
+  Call->CallAddr = CallSlot;
+  Image.ConflictingImportStorageSlots.insert(CallSlot);
+  EXPECT_EQ(Emit().find("abs("), NotFound);
+  Image.ConflictingImportStorageSlots.clear();
+  Image.ImportStorageSlots[CallSlot] = {"abs", 4};
+  EXPECT_EQ(Emit().find("abs("), NotFound);
+  Image.ImportStorageSlots.clear();
+  Call->Operands.clear();
+  EXPECT_EQ(Emit().find("abs("), NotFound);
+}
+
+TEST(CImageObjects, ELFStubUsesTheImportedHeadersFixedSignature) {
+  class Headers final : public NullDebugContext {
+  public:
+    std::optional<FunctionSym>
+    resolvePrototype(llvm::StringRef Name) const override {
+      if (Name != "library_word")
+        return std::nullopt;
+      FunctionSym F;
+      F.Name = Name.str();
+      F.CallConv = DebugCallConv::Cdecl;
+      F.PrototypeFromCLibrary = true;
+      F.PrototypeFromHeader = true;
+      F.ReturnType = NdType::makeInt(4, true);
+      F.Params = {{"value", F.ReturnType}};
+      return F;
+    }
+    std::optional<FunctionSym> resolveFunction(va_t Address) const override {
+      if (Address != TextVA && Address != CallSlot)
+        return std::nullopt;
+      auto F = resolvePrototype("library_word");
+      F->Addr = Address;
+      return F;
+    }
+  } Debug;
+  auto Image = objectImage();
+  Image.Imports.push_back({"libtest.so", "library_word", 0, CallSlot});
+  ASSERT_TRUE(Image.recordImportStub(TextVA, 0));
+  auto Stub = function("library_word", NdType::makeInt(4, true), TextVA);
+  auto Call =
+      HighExpr::makeCall(Stub.Name, CallSlot, {HighExpr::makeConst(7, 4)});
+  Call->Type = Stub.ReturnType;
+  Stub.Body = {returnStatement(Call)};
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit({Stub}, OS, Options, &Debug));
+  EXPECT_EQ(Source.find("library_word_1000_4020"), NotFound) << Source;
+  EXPECT_NE(Source.find("library_word("), NotFound) << Source;
+  source_call_execution_test::compileAndRun(Source + R"C(
+int32_t library_word(int32_t value) { return value + 1; }
+int main(void) { return library_word_1000(0) != 8; }
+)C");
+}
+
+TEST(CImageObjects, LinkedMachOCallPreservesTheImportedSymbol) {
+  auto Image = objectImage();
+  Image.Format = BinaryFormat::MachO;
+  Section Stubs;
+  Stubs.Name = "__stubs";
+  Stubs.VA = TextVA;
+  Stubs.Size = Stubs.FileSz = 6;
+  Stubs.Flags = Image.Segments.front().Flags;
+  Stubs.Type = static_cast<uint32_t>(llvm::MachO::S_SYMBOL_STUBS) |
+               llvm::MachO::S_ATTR_PURE_INSTRUCTIONS;
+  Image.Sections.push_back(Stubs);
+  Image.Imports.push_back(
+      {"libexample.dylib", "__Z11linked_wordm", 0, CallSlot});
+  ASSERT_TRUE(Image.recordImportStub(TextVA, 0));
+  const auto Body = [&](const char *Name, va_t Entry, va_t Target) {
+    auto Func = function(Name, NdType::makeInt(8, true), Entry);
+    auto Call = HighExpr::makeCall("__Z11linked_wordm", Target,
+                                   {HighExpr::makeConst(37, 8)});
+    Call->Type = Func.ReturnType;
+    Func.Body = {returnStatement(Call)};
+    return Func;
+  };
+  auto Caller = Body("_use_word", TextVA + 8, TextVA);
+  auto Stub = Body("__Z11linked_wordm", TextVA, CallSlot);
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  Options.WholeProgram = true;
+  const auto Emit = [&](std::vector<HighFunc> Functions) {
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    EXPECT_TRUE(HighCEmitter().emit(Functions, OS, Options));
+    return Source;
+  };
+  const auto Source = Emit({Caller, Stub});
+  EXPECT_NE(Source.find("__asm__(\"__Z11linked_wordm\")"), NotFound) << Source;
+  EXPECT_EQ(Source.find("linked_word_4020"), NotFound) << Source;
+  const auto HasStub = [&](const std::string &Text) {
+    return Text.find("neverd.entry: 0x1000") != NotFound;
+  };
+  EXPECT_FALSE(HasStub(Source)) << Source;
+  EXPECT_TRUE(HasStub(Emit({Stub})));
+  Image.Exports.push_back({Stub.Name, 0, Stub.Entry});
+  EXPECT_TRUE(HasStub(Emit({Caller, Stub})));
+  Image.Exports.clear();
+  Image.ImportStubIndices.clear();
+  EXPECT_TRUE(HasStub(Emit({Caller, Stub})));
 }
 
 TEST(CImageObjects, MachOSelectorsAndConstantStringsHaveRuntimeIdentity) {

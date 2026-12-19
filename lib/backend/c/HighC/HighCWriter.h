@@ -795,7 +795,10 @@ public:
   /// forwards to (`strlen: jmp *strlen@GOT`): a call to the stub reaches the
   /// routine the header declares, by its name, while the stub's definition
   /// takes its address (copiesHeaderRoutine).  Empty for another function.
-  std::string headerRoutineOfStub(const HighFunc &Func) const;
+  /// For an ELF call through the GOT, require \p SlotCall to use the
+  /// corresponding entry's own import slot.
+  std::string headerRoutineOfStub(const HighFunc &Func,
+                                  const HighExpr *SlotCall = nullptr) const;
   /// Whether a C library's headers declare the routine \p Func defines,
   /// whose prototype the debug context takes from them
   /// (FunctionSym::PrototypeFromCLibrary): its definition steps aside from

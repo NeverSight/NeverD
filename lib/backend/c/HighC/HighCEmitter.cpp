@@ -6436,9 +6436,7 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
       Opts.Image->isMachO() && !Opts.Image->IsRelocatable &&
       (Opts.TheArch == Arch::AArch64 || Opts.TheArch == Arch::X64) &&
       (Opts.Image->getSectionByName(section_names::macho::ObjCStubs) ||
-       llvm::any_of(Opts.Image->Imports, [](const Import &I) {
-         return llvm::StringRef(I.Name).starts_with("_objc_");
-       }));
+       !Opts.Image->ImportStubIndices.empty());
   std::set<va_t> Dispatched, DirectCalls, Taken;
   const HighStmt *RequirementStatement = nullptr;
   std::function<void(const ExprPtr &)> CheckRequirement;
@@ -6610,15 +6608,16 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
       if (S->Name == section_names::macho::ObjCStubs &&
           Dispatched.count(F.Entry) && !DirectCalls.count(F.Entry))
         LeftOut[I] = true;
-      // libobjc supplies the routine, including the compiler's ARC entry
-      // points. Defining its linker stub as C would interpose on the API
-      // and introduce a second, nonexistent symbol for its indirect slot.
+      // A linked Mach-O supplies a symbol stub for a direct call to an
+      // import. A C definition would interpose on that import and force
+      // its slot to call a second, nonexistent symbol. Keep separately
+      // named routines, exports, address uses and individual inspections.
       if ((S->Type & llvm::MachO::SECTION_TYPE) !=
               llvm::MachO::S_SYMBOL_STUBS ||
           !Opts.Image->ImportStubIndices.contains(F.Entry))
         continue;
       const Import *Imp = Opts.Image->findImportStubAt(F.Entry);
-      if (Imp && llvm::StringRef(Imp->Name).starts_with("_objc_") &&
+      if (Imp && !Imp->Name.empty() &&
           (F.Name == Imp->Name || isSynthesizedFuncName(F.Name)))
         LeftOut[I] = true;
     }
