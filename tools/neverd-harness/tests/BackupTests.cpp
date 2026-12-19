@@ -11,8 +11,12 @@
 #include <QDirListing>
 #include <QFile>
 #include <QTemporaryDir>
+#include <QUuid>
 #include <QtTest>
 #include <functional>
+#if defined(Q_OS_MACOS) && defined(NEVERD_HARNESS_NATIVE_BACKUP_TESTS)
+#include <Security/Security.h>
+#endif
 
 using namespace neverd::harness;
 
@@ -66,6 +70,24 @@ private slots:
     // Never use a developer's login keychain in the ordinary test build.
     QVERIFY(qgetenv("RUNNER_ENVIRONMENT") == "github-hosted");
     QVERIFY(qgetenv("GITHUB_ACTIONS") == "true");
+#ifdef Q_OS_MACOS
+    // Fail on a permission prompt instead of blocking a headless runner.
+    // This applies to the test process only, never to Harness itself.
+    QCOMPARE(SecKeychainSetUserInteractionAllowed(false), errSecSuccess);
+#endif
+#ifndef Q_OS_WIN
+    // Open the disposable credential service before redirecting the agent
+    // profiles. Report its own error, not a generic migration failure.
+    const auto id =
+        "backup:" + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QString error;
+    QByteArray value;
+    QVERIFY2(keyring::store(id, "fixture", error), qPrintable(error));
+    const bool found = keyring::read(id, value, error);
+    QVERIFY(keyring::remove(id));
+    QVERIFY2(found, qPrintable(error));
+    QCOMPARE(value, "fixture");
+#endif
   }
 #endif
   void protectExistingAndFutureBackups() {
@@ -258,14 +280,22 @@ private:
 
   void device(const QString &dir, const QString &executable) {
     QVERIFY(QDir().mkpath(dir));
-    for (const auto *name :
-         {"HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME", "CODEX_HOME",
-          "CLAUDE_CONFIG_DIR", "COPILOT_HOME"})
+    // macOS resolves the user's Keychain preferences through HOME. Keep
+    // the disposable runner's selected keychain and isolate the three
+    // clients via their explicit profile directories instead.
+#if !defined(Q_OS_MACOS) || !defined(NEVERD_HARNESS_NATIVE_BACKUP_TESTS)
+    QVERIFY(qputenv("HOME", QFile::encodeName(dir)));
+#endif
+    for (const auto *name : {"USERPROFILE", "APPDATA", "XDG_CONFIG_HOME",
+                             "CODEX_HOME", "CLAUDE_CONFIG_DIR", "COPILOT_HOME"})
       QVERIFY(qputenv(name, QFile::encodeName(dir)));
     QVERIFY(qputenv("PI_CODING_AGENT_DIR", QFile::encodeName(dir + "/omp")));
     qunsetenv("OPENCODE_CONFIG");
     command = dir + "/" + executable;
     arguments = {"gateway", "--stdio", "--data-dir", dir + "/Harness"};
+    for (const auto &id : QStringList{"codex", "claude-code", "omp"})
+      QVERIFY(
+          edit("status", id).value("path").toString().startsWith(dir + "/"));
   }
 
   QVariantMap manage(const QStringList &args) const {
@@ -321,8 +351,15 @@ private slots:
     QCOMPARE(run({"encrypt-backups"}), "encrypted");
     const auto encrypted = records(folder);
     const auto history = edit("history", "codex");
-    QCOMPARE(run({"create-backup-key", folder + "/bad.ndkey"}), "key-blocked");
-    QCOMPARE(run({"create-backup-key", key}), "key-created");
+    QCOMPARE(run({"create-backup-key",
+                  QDir::toNativeSeparators(folder + "/bad.ndkey")}),
+             "key-blocked");
+    QCOMPARE(run({"create-backup-key",
+                  QDir::toNativeSeparators(first + "/../outside.ndkey")}),
+             "key-blocked");
+    QVERIFY(!QFileInfo::exists(root + "/outside.ndkey"));
+    QCOMPARE(run({"create-backup-key", QDir::toNativeSeparators(key)}),
+             "key-created");
     const auto offline = readFile(key);
     QVERIFY(offline.startsWith("NDK1:"));
     QVERIFY(!readFile(policy).contains(offline.right(44)));
@@ -336,7 +373,7 @@ private slots:
     QVERIFY(!keyring::Keys.values().contains(offline.right(44)));
 #endif
     QCOMPARE(run({"rotate-backups", key}), "key-blocked");
-    QCOMPARE(readFile(key), offline);
+    QVERIFY(readFile(key) == offline);
     const auto originalPolicy = readFile(policy);
     loseKey();
     auto wrong = offline;
@@ -356,7 +393,8 @@ private slots:
     QCOMPARE(records(folder), encrypted);
     BackupCipher previousKey;
     QVERIFY(openCurrent(previousKey));
-    QCOMPARE(run({"rotate-backups", next}), "rotated");
+    QCOMPARE(run({"rotate-backups", QDir::toNativeSeparators(next)}),
+             "rotated");
     BackupCipher retired;
     QVERIFY(!retired.unlock(arguments.last(), previousKey.id(),
                             previousKey.account()));
@@ -394,12 +432,7 @@ private slots:
     QCOMPARE(edit("history", "codex"), history);
 #endif
     QCOMPARE(readFile(path), untouched);
-    auto parent = root + "/transfer";
-#ifdef NEVERD_HARNESS_NATIVE_BACKUP_TESTS
-    if (!qEnvironmentVariableIsEmpty("NEVERD_TEST_EXPORT"))
-      parent = QDir::fromNativeSeparators(
-          qEnvironmentVariable("NEVERD_TEST_EXPORT"));
-#endif
+    const auto parent = root + "/transfer";
     const auto source = parent + "/client-backups";
     QVERIFY(QDir().mkpath(parent));
     QCOMPARE(run({"export-backups", parent}), "exported");
@@ -413,11 +446,6 @@ private slots:
     loseKey();
     if (QTest::currentTestFailed())
       return;
-#ifdef NEVERD_HARNESS_NATIVE_BACKUP_TESTS
-    // The CI transport wraps this test-only key for each peer. It is
-    // never placed in the exported client-backups directory.
-    QVERIFY(QFile::copy(active, parent + "/fixture.ndkey"));
-#endif
     restoreTransfer(root + "/B", source, active, key);
     QCOMPARE(readFile(path), untouched);
   }

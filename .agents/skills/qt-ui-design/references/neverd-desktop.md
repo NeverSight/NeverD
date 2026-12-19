@@ -2051,16 +2051,15 @@ the workbench.
   Keep the rate, context meter and send controls together. If the input tools
   and send group no longer fit side by side, move the whole send group to
   the next line, not just its last button. If that still overflows, wrap
-  the scope and model together below Add, permissions and history. Test
+  the model and effort together below Add, history and request scope. Test
   an 800 × 560 window, a wide sidebar and 28 px type. Check both composers
   and keep their text and keyboard actions available.
-- Put the **effective** agent tool mode next to Add context in both
-  composers. Use a short text action, not a warning badge. Reserve a muted
-  warning ink for Full access; in high contrast use normal text. Label the
-  menu's scope, explain each choice and mark the saved mode with a check,
-  independent of hover and the current keyboard row. Keep the project/object
-  selector separate. Do not show a new permission until the workspace
-  accepts it. Test a failed save, a running side chat and a paused queue.
+- Put workspace-wide tool access in **Settings → General**, alongside
+  object approval, with matching fields and a short description of the
+  selected policy. The check marks the pending choice; only Save changes
+  the effective grant. Test Cancel, a failed save, a running side chat and
+  a paused queue. Keep the request's scope in the composer, with no
+  permanent warning color or duplicate permission controls.
   A restricted UI must have a matching tool policy, including discovery,
   dispatch and startup of external providers. Do not call this OS isolation.
 - For local reply copying, number completed replies backwards in the focused
@@ -2083,7 +2082,31 @@ the workbench.
   the inputs. Show the version only for Messages and the output field
   only for Chat Completions. Switch away from a half-entered version:
   the hidden edit must not change the other protocol's saved profile.
-  From main chat, `/effort` focuses the supported reasoning choices.
+  Show effort beside the model as a quiet choice, not a second model
+  form. Use the same levels, translated labels, native server mapping
+  and advertised default in both pickers. Keep the first row and the
+  composer value to **Default**, using the workbench translation for each
+  locale. Put a known server level in the tooltip and accessible description,
+  not the label. Default means no explicit effort, not a guessed level.
+  A direct choice updates the saved profile for future requests; the
+  form stages changes until Save. Verify failed
+  writes, unrelated fields, credentials, side chat and large text.
+  Use a single column of localized names. Reserve a trailing check for
+  the selected value, mirrored in RTL. Separate **Default** from explicit
+  levels with an inset rule. Fit the longest translation, not a second
+  column of protocol names. Put those tokens in `/effort ` completions;
+  also accept the full localized name without duplicating the choice.
+  Set compact delegate padding explicitly. Verify that the available
+  height fits both the label and the check. Inset the trigger's painted
+  face, not its hit area. Use one highlight for keyboard or pointer
+  preview. Open with the pointer parked over a different level, move
+  with the keyboard, then move the mouse. Never change the setting on
+  hover or show two highlights.
+  Never fold `xhigh` into `max`. Normalize aliases by documented endpoint,
+  not by model name. Respect the advertised subset in the form, quick
+  menus and local completions. In both composers, **Ctrl+Shift+M** opens
+  the quick menu without losing the selected draft text. An invalid level
+  stays local. A bare `/effort` focuses the supported reasoning choices.
   Exercise this straight after collapsing the section; settle its grid
   before scrolling to it. Escape must leave the saved value alone.
 - In model settings, put the API protocol beside the URL when there is
@@ -2121,9 +2144,19 @@ the workbench.
 - In model, conversation, command and history results, share the wheel
   input rule with the transcript, not its prose distance. Move several
   rows per detent with overlap. Aim for five rows in the seven-row model
-  picker; give the long model form four control heights capped at three
-  quarters of its viewport. Stop animation on thumb drag, focus reveal
-  or content resize. Accumulate fractional steps toward the
+  picker. Share ScrollPane and ScrollList across settings, the project
+  tree, details, queues, popups and editors. Start moving on the input
+  frame. Use four control or row heights, capped at three quarters of the
+  view, except for row-based pickers and short queues. Only pass a new
+  outward detent to the outer form when the inner editor is already at
+  its limit. Reserve a trailing gutter or use the form margin. Do not
+  let the thumb cover text or shrink the hit area when the ink fades.
+  In a software-rendered model, goal or advisor form, check that a
+  scrolled viewport stays opaque between controls and matches the dialog
+  on both contrast themes. Check alpha as well as color: a transparent
+  hole can pass for a black background in an image viewer.
+  Stop animation on thumb drag, focus reveal or content resize.
+  Accumulate fractional steps toward the
   pending destination, reverse from the visible position and clamp to
   the list. Follow trackpad pixels and momentum directly, with no second
   easing pass. Cancel wheel travel on filtering, key navigation, thumb
@@ -2192,7 +2225,10 @@ the workbench.
 - A popup closing is not always a dismissal. Hold Down through several
   wraps, let the edit menu borrow focus, and cancel an IME preedit. Resume
   at the same command. After Escape or an outside press, a focus round trip
-  or a preedit with unchanged text must **not** reopen it. Check dragging
+  or a preedit with unchanged text must **not** reopen it. A new slash
+  keystroke on a dismissed single slash is different: reopen at the top,
+  even if replacing a selection leaves the same text. Reopen a saved
+  chat containing just the slash and retry. Without dismissal keep `//server`, `/tmp/file` and pasted paths literal. Check dragging
   the scrollbar past the last row separately from keyboard navigation.
 - Separate **typing a filter** from **refreshing results**. A new search
   starts at the first match. A stream tick must not rebuild the list:
@@ -2212,9 +2248,18 @@ the workbench.
   another row, a two-digit count, a narrow side chat and large RTL text.
 - Prompt recall searches **this chat** only. Take a snapshot on opening,
   newest first, without duplicates, goals, inherited or pending turns.
-  Keep lookup separate from navigation between side conversations. Insert
-  plain text in one edit, without resending, replaying attachments or
-  replacing a draft. Check Escape, IME and a change of conversation.
+  Keep lookup separate from navigation between side conversations. With
+  an empty draft, **↑** opens search and **Ctrl/⌘+↑** restores just the
+  latest eligible question. With text, preserve native cursor movement.
+  Repeat **Ctrl/⌘+R** for older matches; add Shift for newer ones. Check
+  Escape, IME, one-step Undo, and switching chats while searching.
+- Show the last search term in the preview, even near the end of a long
+  question. Fold whitespace only for display. Clicking or pressing Enter
+  in recall appends the original plain text without resending, replaying
+  attachments or replacing a draft. Fit whole navigation rows as the
+  composer moves. Give up timestamps before the jump target in a narrow
+  pane. Test the arrow in software rendering at 2×: a clipping layer can
+  hide an otherwise visible glyph. Isolate only rows crossing the clip.
   Reserve the trailing arrow and Ctrl/⌘Enter for **Go to question**.
   Resolve the newest matching message by ID, not a stale row number. Click
   the arrow itself and verify that it never triggers the row's insertion.
@@ -2288,7 +2333,9 @@ the workbench.
   carry a tiny pixel hint. Scale its angle once by desktop lines and body
   metrics. Preserve fractional steps, trackpad pixels and momentum. A reader
   scrolling up owns the position until reaching the end or choosing the
-  return arrow. Test this while the next chunk arrives. Give the arrow
+  return arrow. Test this while the next chunk arrives. Let Page Up/Down
+  move by half a view and Home/End reach the edges only in an empty
+  draft. Do not steal keys from the IME, picker or a text selection. Give the arrow
   a **New reply** label only for new public reply text, not a status
   change, an edit or an updated count. Clear it on returning to the end.
 - For Ctrl/⌘ plus, minus and zero, move prose, code and both drafts together
@@ -2325,7 +2372,7 @@ status bar, and an empty state set at the left edge. On 2026-11-15 the user
 found that window not good-looking and asked for the design of OpenAI's Codex
 desktop application, in NeverD's colors. The workbench's shapes belong to a
 dense tool window; a window that holds a conversation takes these instead
-(`tools/neverd-harness-qt/ui/Theme.qml`).
+(`tools/neverd-harness-gui/ui/Theme.qml`).
 
 - Take geometry, type and spacing from the reference and every color from a
   role of `ChromeColors.def` or `ThemeColors.def`. Codex's desktop stylesheet (version 26.928, the
@@ -2465,7 +2512,7 @@ dense tool window; a window that holds a conversation takes these instead
   `ContextMenu.menu`: Undo, Redo, Cut, Copy, Paste and Select all in the
   themed menu and the Agent's catalogs, with Cut and Copy off for a field
   that hides what is typed. The check for the window's text requires it.
-- Check the window with `neverd-harness-qt --capture`, which needs no display, on
+- Check the window with `neverd-harness-gui --capture`, which needs no display, on
   illustrative data in a private home: an empty workspace, a conversation, an
   empty project, a paused goal with queued inputs, each right panel and the
   settings sheet; in the four themes; in Chinese, German and Arabic; and at
@@ -2594,7 +2641,7 @@ diff does not establish the appearance of a Qt widget.
    native desktop checks in the [Windows desktop notes](windows.md).
 7. Review without touching the user's desktop in a private headless GNOME
    Shell (`gnome-shell --headless --unsafe-mode --wayland` on its own D-Bus
-   session, as `tools/neverd-qt/tests/run_wayland_docking.py` starts it),
+   session, as `tools/neverd-gui/tests/run_wayland_docking.py` starts it),
    capturing through `org.gnome.Shell.Screenshot` and sending input through
    Clutter virtual devices from `org.gnome.Shell.Eval`. Measure a suspected
    shift in pixels, such as the first column of a hovered row's text against
@@ -2614,7 +2661,7 @@ diff does not establish the appearance of a Qt widget.
    `QMessageBox` (its width limit is the screen's width less 480 pixels);
    judge message boxes in the real session.
 9. Survey languages with a throwaway replacement for
-   `tests/WidgetsProbe.cpp`, linked into a private copy of `neverd-qt` and
+   `tests/WidgetsProbe.cpp`, linked into a private copy of `neverd-gui` and
    started with `--widgets-test` offscreen on a full-size screen
    (`QT_QPA_PLATFORM=offscreen:configfile=<json>` with a `screens` entry of
    1920 by 1080). For each language, call `applyLanguage`, trigger every
@@ -2658,7 +2705,7 @@ diff does not establish the appearance of a Qt widget.
     An idle selector grabbed alone has transparent edge and fill in ordinary
     themes; grab the whole toolbar to judge it on its actual background.
     Run `dockTabTitleFollowsPaneFocus` and
-    `codeSelectorReadsAsAToolRatherThanAField` in `neverd-qt-appearance-tests`
+    `codeSelectorReadsAsAToolRatherThanAField` in `neverd-gui-appearance-tests`
     at 100%, 125%, 150%, 175% and 200%.
 
 When reporting an audit, connect each finding to its consequence and proposed
@@ -2768,11 +2815,11 @@ then jump wider with each longer status text and never come back.
   `screens` array).
 - [CSS Color 4: OKLab and OKLCH](https://www.w3.org/TR/css-color-4/#ok-lab)
   — a perceptual space for related categorical colors.
-- Local examples: [QuickStartDialog.cpp](../../../../tools/neverd-qt/app/QuickStartDialog.cpp),
-  [ChromeColors.def](../../../../tools/neverd-qt/app/ChromeColors.def),
-  [ThemeColors.def](../../../../tools/neverd-qt/app/ThemeColors.def),
-  [theme.qss](../../../../tools/neverd-qt/resources/theme.qss),
-  [IconSet.def](../../../../tools/neverd-qt/app/IconSet.def),
-  [Docking.cpp](../../../../tools/neverd-qt/app/Docking.cpp),
-  [WorkbenchStyle.cpp](../../../../tools/neverd-qt/app/WorkbenchStyle.cpp), and
+- Local examples: [QuickStartDialog.cpp](../../../../tools/neverd-gui/app/QuickStartDialog.cpp),
+  [ChromeColors.def](../../../../tools/neverd-gui/app/ChromeColors.def),
+  [ThemeColors.def](../../../../tools/neverd-gui/app/ThemeColors.def),
+  [theme.qss](../../../../tools/neverd-gui/resources/theme.qss),
+  [IconSet.def](../../../../tools/neverd-gui/app/IconSet.def),
+  [Docking.cpp](../../../../tools/neverd-gui/app/Docking.cpp),
+  [WorkbenchStyle.cpp](../../../../tools/neverd-gui/app/WorkbenchStyle.cpp), and
   [GUI testing guidance](../../../../docs/testing.md#gui-function-lists-and-navigation).

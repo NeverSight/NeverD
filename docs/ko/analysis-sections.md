@@ -107,7 +107,7 @@ CLI는 저장된 상태를 복원하기 **전에** 프로젝트 쓰기 잠금을
 `NeverDWorkerAnalysisSections`는 실제 공유 라이브러리를 직접 그리고 IPC를 통해 실행하고, `NeverDGuiAnalysisSections`는 실제 워커를 대상으로 운영용 섹션 추가 대화 상자를 조작하며, `NeverDAnalysisSectionsCLI`는 x64와 AArch64의 PE32, PE64, ELF 전반에서 실제 추가, 나열, 제거 하위 프로세스를 실행합니다.
 
 ```sh
-python scripts/build.py build --target neverd-worker neverd-qt-analysis-section-tests
+python scripts/build.py build --target neverd-worker neverd-gui-analysis-section-tests
 ctest --test-dir build -R 'NeverD(WorkerAnalysisSections|GuiAnalysisSections|GuiUnits|GuiQueries)$' --output-on-failure
 
 python scripts/build.py build --target neverd neverd-worker

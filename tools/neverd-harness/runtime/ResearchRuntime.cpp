@@ -471,6 +471,16 @@ bool ResearchRuntime::prepareSummary(const ModelProfile &profile,
               return;
             }
             Preview.clear();
+            if (Running && Root && Root->PreviewPending) {
+              TurnBackground = phases;
+              TurnBackground["id"] = loop->id();
+              if (!ready || !saved)
+                TurnBackground["failed"] = true;
+              Root->resolvePreview(ready && saved ? loop->Prepared.Summary
+                                                  : QString{});
+              emit changed();
+              return;
+            }
             BackgroundUsage = phases;
             BackgroundUsage["id"] = loop->id();
             if (ready && saved)
@@ -505,6 +515,8 @@ bool ResearchRuntime::discardCompaction() {
   BackgroundUsage = {};
   if (auto *worker = Preview.data()) {
     Preview.clear(); // cancel() may synchronously deliver a network result
+    if (Running && Root)
+      Root->resolvePreview({});
     if (!worker->running()) {
       recordPreview(worker->id(), {});
       worker->deleteLater();
@@ -553,14 +565,26 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   if (plainChat)
     effective.OutputTokens = profile.chatOutputLimit();
   PreparedChat ready;
-  QJsonObject background;
-  if (plainChat && options.SessionId == SessionId &&
-      project.Id == ProjectValue.Id && !BackgroundUsage.isEmpty() &&
-      effective.toJson() == Profile.toJson()) {
-    ready = std::move(Prepared);
-    background = BackgroundUsage;
+  TurnBackground = {};
+  const bool sameChat = plainChat && options.SessionId == SessionId &&
+                        project.Id == ProjectValue.Id &&
+                        effective.toJson() == Profile.toJson();
+  const bool join =
+      sameChat && Preview && Preview->Prepared.Summarized > 0 &&
+      effective.deepSeekFamily() &&
+      qEnvironmentVariable("NEVERD_HARNESS_PREVIEW_JOIN") == "bounded";
+  if (join) {
+    ready = Preview->Prepared;
+    // Even if the worker finishes before Root's deferred start, an in-flight
+    // join cannot accept an append like an already prepared summary can.
+    ready.ExactSource = true;
+  } else {
+    if (sameChat && !BackgroundUsage.isEmpty()) {
+      ready = std::move(Prepared);
+      TurnBackground = BackgroundUsage;
+    }
+    discardCompaction();
   }
-  discardCompaction();
   PlainTurn = plainChat;
   const auto sessionDirectory =
       ProjectStore::sessionDirectory(project, options.SessionId);
@@ -651,11 +675,14 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   Root->OutputSchema = std::move(options.OutputSchema);
   Root->CompactOnly = options.CompactOnly;
   Root->Prepared = std::move(ready);
-  if (!Root->Prepared.Summary.isEmpty()) {
+  if (join) {
+    Root->PreviewPending = true;
+    connect(Root, &HarnessLoop::previewUnused, this,
+            &ResearchRuntime::discardCompaction);
+  }
+  if (join || !Root->Prepared.Summary.isEmpty()) {
     connect(Root, &HarnessLoop::preparedUsed, this,
-            [this, id = background["id"].toString()] {
-              recordPreview(id, "used");
-            });
+            [this] { recordPreview(TurnBackground["id"].toString(), "used"); });
   }
   Root->AllowTextContinuation = plainChat && !options.CompactOnly;
   // A model that read undecoded code from its bytes knows which functions
@@ -685,8 +712,10 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   });
   connect(Root, &HarnessLoop::steeringApplied, this,
           &ResearchRuntime::steeringApplied);
-  const auto finish = [this, background](const QString &text,
-                                         const QString &error, bool cancelled) {
+  const auto finish = [this](const QString &text, const QString &error,
+                             bool cancelled) {
+    if (Preview)
+      discardCompaction();
     const auto &totals = Budget->Turn;
     TurnUsage = {{"hasExecution", TraceRevision > 0},
                  {"elapsedMs", Clock.elapsed()},
@@ -714,8 +743,8 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
       if (!compactOnly() && !phases.contains("firstTextMs") &&
           !text.isEmpty() && error.isEmpty() && !cancelled)
         phases["firstTextMs"] = TurnUsage["elapsedMs"];
-      if (!background.isEmpty())
-        phases["background"] = background;
+      if (!TurnBackground.isEmpty())
+        phases["background"] = TurnBackground;
       TurnUsage["phases"] = phases;
     }
     if (cancelled || !error.isEmpty() || resultStatus() != "succeeded")
@@ -1662,6 +1691,8 @@ QVariantMap ResearchRuntime::contextUsage() const {
     usage["compactionIntent"] = Running ? "waiting" : "confirm";
   if (canPrepare())
     usage["canPrepare"] = true;
+  if (Running && Root && Root->joiningPreview())
+    usage["joiningPreview"] = true;
   if (Preview)
     usage["backgroundSummary"] = "preparing";
   else if (!Prepared.Summary.isEmpty())

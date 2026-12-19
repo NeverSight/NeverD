@@ -1236,7 +1236,7 @@ private:
         new GlyphButton(GlyphButton::Glyph::Settings, Appearance, title);
     SettingsButton->setObjectName("NeverDHarnessSettings");
     connect(SettingsButton, &QToolButton::clicked, this, [this] {
-      const auto program = harness::findHarnessQtExecutable();
+      const auto program = harness::findHarnessGuiExecutable();
       if (program.isEmpty() ||
           !QProcess::startDetached(program, {"--show-settings"}))
         setStatus(tr("The standalone NeverD Harness is not available."));

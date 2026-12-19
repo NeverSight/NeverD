@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.65"
+  version: "1.69"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Separate rewind from navigation and manual consultation from automatic advice. Test saved chat names and model scrolling."
+  changelog: "Keep recall local to each chat, show the search hit in long prompts and restore the full text in one undoable edit."
 ---
 # Qt UI Design
 
@@ -31,9 +31,14 @@ actual surface. Inspect the whole edit bubble, not just its buttons. Match
 the visible right and bottom gutters. Test a long translation and a draft
 that scrolls without moving Save and Cancel. Test keyboard
 focus after editing and when reopening a side draft. Keep finding text and
-recalling a prompt separate. Select real text with the pointer in both
-transcripts. Compare quoting it, asking in a side chat and copying it with
-finding the same words. Preview two references with the same title and
+recalling a prompt separate. In both chats restore the last question,
+undo once, then search for a word near the end of a long question. Cycle
+in both directions without disturbing a selected draft. Check the jump
+arrow in the rendered popup, not just the item tree.
+
+Select real text with the pointer in both transcripts. Compare quoting it,
+asking in a side chat and copying it with finding the same words.
+Preview two references with the same title and
 confirm which one will be removed before clicking. Follow a sent quote back
 to the second of two identical phrases. Verify the saved text after an edit.
 Jump through repeated questions, then return to the same line in a long
@@ -45,7 +50,10 @@ Drag to select part of a draft in each composer and copy it. Clear the
 draft and click the padding to type again. During a reply, type **/** and
 hold Down past the first page. Interrupt repeats with progress notifications
 and a menu borrowing focus. Check the selected command, visible rows, input
-focus and draft, not only whether the menu opens.
+focus and draft, not only whether the menu opens. Dismiss with Escape and
+an outside click. Type **/** again, both over a selected slash and after
+it. The menu must reopen without duplicating the slash. Check a literal
+network path and an IME preedit separately.
 End the reply while Stop is highlighted: neither Enter nor Tab may choose
 a replacement. Shrink the window and repeat the check in a contrast theme.
 Queue two follow-ups, move the second up and edit it as the reply ends.
@@ -64,6 +72,18 @@ Rewind the second of two identical questions. Verify the previous chat,
 the new draft and the actual next model input. Save an advisor without
 sending anything. Check one explicit consultation and one requested by
 the main model; inspect the tool trace and the chat-only setting.
+Keep workspace permissions in General, separate from the per-request
+scope. Try changing them, cancelling, then saving with a paused queue.
+Switch effort in each composer, check the other one and the model form,
+then cancel an edit in that form. Use the workbench's short **Default**
+label in every language. Keep a known level in the tooltip. Compare
+an advertised subset with a profile that has no level list. Check
+**Ctrl+Shift+M** with a draft selection and the pointer parked over a
+different level. Try arrows, Escape, reopen, Enter, then switch to the
+mouse. Use `/effort xhigh`, a full translated label, an unknown level and
+`/effort auto`. Verify a restart and the request field.
+Scroll a nested editor to its limit, then scroll the surrounding form.
+Test a burst, reversal and thumb drag, then Page Up in an empty draft.
 Open model settings at minimum height, collapse advanced settings, then
 reopen with /effort. Check the focused row, the footer and the scrollbar
 hit area in both layout directions. Check protocol changes with unfinished

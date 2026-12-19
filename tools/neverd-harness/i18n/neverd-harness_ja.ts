@@ -191,6 +191,10 @@
         <translation>この会話に該当する完了済みの返信はありません。</translation>
     </message>
     <message>
+        <source>Restore last prompt</source>
+        <translation>直前の質問を呼び戻す</translation>
+    </message>
+    <message>
         <source>Copy latest reply</source>
         <translation>最新の返信をコピー</translation>
     </message>
@@ -414,6 +418,34 @@
 </context>
 <context>
     <name>ContextMeter</name>
+    <message>
+        <source>Retained text</source>
+        <translation>保持された原文</translation>
+    </message>
+    <message>
+        <source>Partial request</source>
+        <translation>リクエストの抜粋</translation>
+    </message>
+    <message>
+        <source>In summary range</source>
+        <translation>要約の対象範囲</translation>
+    </message>
+    <message>
+        <source>Source unknown</source>
+        <translation>出典不明</translation>
+    </message>
+    <message>
+        <source>Replaces previous version</source>
+        <translation>旧版を置換</translation>
+    </message>
+    <message>
+        <source>Show message</source>
+        <translation>メッセージを表示</translation>
+    </message>
+    <message>
+        <source>Try in a copy</source>
+        <translation>コピーで試す</translation>
+    </message>
     <message>
         <source>Next message context</source>
         <translation>次のメッセージのコンテキスト</translation>
@@ -1719,8 +1751,8 @@ Analysis revision %3 · %4</source>
         <translation>推論の強度</translation>
     </message>
     <message>
-        <source>Server default</source>
-        <translation>サーバーの既定値</translation>
+        <source>Default</source>
+        <translation>既定</translation>
     </message>
     <message>
         <source>Low</source>
@@ -1733,6 +1765,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>High</source>
         <translation>高</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>非常に高い</translation>
     </message>
     <message>
         <source>Maximum</source>
@@ -1930,6 +1966,13 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Nothing recorded yet</source>
         <translation>まだ記録はありません</translation>
+    </message>
+</context>
+<context>
+    <name>ReasoningChoice</name>
+    <message>
+        <source>Effort: %1</source>
+        <translation>推論: %1</translation>
     </message>
 </context>
 <context>
@@ -2774,6 +2817,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>This reply reached its time limit. You can continue in this chat.</source>
         <translation>この返信は制限時間に達しました。このチャットで続行できます。</translation>
+    </message>
+    <message>
+        <source>The continuation could not be verified. The earlier draft was kept.</source>
+        <translation>続きを検証できなかったため、以前の下書きを保持しました。</translation>
     </message>
     <message>
         <source>The model reached its output limit. You can send another message here.</source>

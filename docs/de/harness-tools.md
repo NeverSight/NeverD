@@ -10,7 +10,7 @@ Registrieren Sie ein Programm einmal in Harness. Jede externe CLI benötigt nur 
 
 ## Quelle hinzufügen
 
-Öffnen Sie in `neverd-harness-qt` den Menüpunkt **Arbeitsbereichseinstellungen → Allgemein → Tool-Center** oder starten Sie das Programm mit `--show-tool-center`. Wählen Sie eine lokale ausführbare Datei und geben Sie jedes Argument ohne Shell-Anführungszeichen in ein eigenes Feld ein. Für ein Prozess-Plugin wählen Sie das Manifest und den [Werkzeugkatalog](tools-layer.md). Die Registrierung installiert keine Pakete und durchsucht das Projekt nicht.
+Öffnen Sie in `neverd-harness-gui` den Menüpunkt **Arbeitsbereichseinstellungen → Allgemein → Tool-Center** oder starten Sie das Programm mit `--show-tool-center`. Wählen Sie eine lokale ausführbare Datei und geben Sie jedes Argument ohne Shell-Anführungszeichen in ein eigenes Feld ein. Für ein Prozess-Plugin wählen Sie das Manifest und den [Werkzeugkatalog](tools-layer.md). Die Registrierung installiert keine Pakete und durchsucht das Projekt nicht.
 
 Eine neue Quelle ist aktiviert, zunächst aber für niemanden freigegeben. Wählen Sie **NeverD Harness** (`agent`), **Externe Clients** (`external`) oder beides. Änderungen werden sofort gespeichert. Ersetzen Sie die Pfade im Beispiel: Beide Seiten dürfen den Dokumentationsserver verwenden, das Rechen-Plugin dagegen nur Harness.
 
@@ -86,9 +86,13 @@ Der Verlauf zeigt die letzten 50 Stapel mit Änderungen, den neuesten zuerst. Er
 
 Nach dem Aktivieren der Verschlüsselung finden Sie **Schlüssel und Übertragung** in der Sicherungsübersicht.
 
-- **Wiederherstellungsschlüssel erstellen**: Speichern Sie vor einem Zugriffsverlust eine neue `.ndkey`-Datei außerhalb des Harness-Datenverzeichnisses. Bewahren Sie sie sicher und getrennt von den Sicherungen auf. Wer beides hat, kann die Daten lesen. Bei Verlust der Systemanmeldedaten wählen Sie **Zugriff wiederherstellen**. Sie benötigen die passende Datei und die intakte Schutzdatei. Nachträglich lässt sich kein Schlüssel zur Entschlüsselung erstellen.
+- **Wiederherstellungsschlüssel erstellen**: Speichern Sie vor einem Zugriffsverlust eine neue `.ndkey`-Datei außerhalb des Harness-Datenverzeichnisses. Bewahren Sie sie sicher und getrennt von den Sicherungen auf. Wer beides hat, kann die Daten lesen. Bei Verlust der Systemanmeldedaten wählen Sie **Zugriff wiederherstellen**. Sie benötigen die passende Datei und die intakte Schutzdatei. Nachträglich lässt sich kein Schlüssel zur Entschlüsselung erstellen. Unter Windows können Sie einen lokalen Pfad wie `D:\Offline keys\recovery.ndkey` direkt eingeben. Verwenden Sie einen neuen Dateinamen und keine `..` im Pfad.
 - **Verschlüsselungsschlüssel wechseln** verschlüsselt geschützte Verläufe neu und erstellt eine neue Wiederherstellungsdatei. Bewahren Sie diese bei einer Unterbrechung auf und wählen Sie **Schlüsselwechsel fortsetzen**. Frühere Exporte benötigen den jeweils damaligen Schlüssel.
 - **Verschlüsselte Sicherungen exportieren** erstellt für aktuelle Profile einen neuen Ordner `client-backups`. Übertragen Sie den gesamten Ordner und den Schlüssel getrennt. Aktivieren Sie auf dem neuen Gerät die Verschlüsselung und prüfen Sie unter **Von anderem Gerät importieren** die Vorschau. Vorhandene Verläufe werden übersprungen. Der Import verschlüsselt die Versionen lokal neu, ohne Einstellungen zu ändern. Prüfen und bestätigen Sie die Wiederherstellung separat. Sie fügt nur den verwalteten Eintrag `neverd` mit lokalen Pfaden hinzu oder entfernt ihn und überspringt Konflikte.
+
+**Systemwechsel.** Harness nutzt den macOS-Schlüsselbund, Windows DPAPI oder den Linux Secret Service. Ändern Sie unter macOS beim Umleiten eines Clientprofils nicht den Wert von `HOME` für das Konto. Unter Linux muss der Dienst in der aktuellen Desktopsitzung laufen und entsperrt sein. Unter Windows gewährt eine Kopie des Verzeichnisses `credentials` einem anderen Konto keinen Zugriff. Verwenden Sie in jeder Richtung den verschlüsselten Export mit der passenden `.ndkey`-Datei statt der Systemanmeldedaten. Erstellen Sie nach dem Import nötigenfalls einen eigenen Wiederherstellungsschlüssel für das Zielgerät. Bewahren Sie das Original bis zur erfolgreichen Wiederherstellung auf.
+
+**Wiederherstellung in der Oberfläche prüfen.** Die `.ndkey` des Quellgeräts entsperrt den Export, nicht den lokalen Verlauf am Ziel. Mit `gh workflow run harness-native-backups.yml --ref dev` testen Sie den Ablauf, ohne Ihre Profile zu ändern. Der Test bedient `neverd-harness-gui` auf allen drei Systemen mit temporären Profilen, legt Sicherungen an, wechselt den Schlüssel und stellt den Zugriff nach einem Neustart ohne gespeicherte Systemanmeldedaten wieder her. In allen sechs Richtungen prüft er zuerst, dass der Import keine Einstellungen ändert. Erst danach folgen Vorschau und Bestätigung der Wiederherstellung.
 
 ### Verbindung testen
 
@@ -129,7 +133,7 @@ Andere Formate verwenden dieselbe ausführbare Datei und Argumentliste. `serve -
 ## Weg eines Aufrufs
 
 ```text
-neverd-harness-qt ── serve --stdio ── manageTools ─┐
+neverd-harness-gui ── serve --stdio ── manageTools ─┐
 neverd-harness tools ──────────────────────────────┴─ ToolCatalog → tools.json
 
 HarnessLoop                 ── agent    ─┐
@@ -143,7 +147,7 @@ MCP client → gateway --stdio ── external ─┴─ ToolHub ← ToolCatalog
                               MCP server           NPH plugin
 ```
 
-1. Das Fenster ruft [`manageTools`](../../tools/neverd-harness-qt/ui/ToolCenter.qml) über die bestehende Verbindung auf. Wie die CLI nutzt es [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp) und [`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp) zur Prüfung und zum atomaren Speichern der Einstellungen. Das Auflisten startet keine Programme und zeigt keine Argumente.
+1. Das Fenster ruft [`manageTools`](../../tools/neverd-harness-gui/ui/ToolCenter.qml) über die bestehende Verbindung auf. Wie die CLI nutzt es [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp) und [`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp) zur Prüfung und zum atomaren Speichern der Einstellungen. Das Auflisten startet keine Programme und zeigt keine Argumente.
 
 2. [`ToolHub`](../../tools/neverd-harness/runtime/ToolHub.cpp) registriert die aktivierten, für den jeweiligen Nutzer freigegebenen Quellen in dessen [`NphTools`](../../tools/neverd-harness/runtime/NphTools.cpp). [`ToolRegistry`](../../lib/tools/ToolRegistry.cpp) hält die genauen Registrierungen für einen Modellschritt oder eine Gateway-Verbindung fest. Das Werkzeug `search` des Servers `docs` heißt `docs__search`. Lange oder nicht portable Namen erhalten ein Hash-Suffix. Verwenden Sie den angezeigten Namen.
 

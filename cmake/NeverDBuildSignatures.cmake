@@ -12,6 +12,6 @@ add_custom_target(copy_sigs ALL
   COMMENT "Staging bundled signatures"
   VERBATIM)
 unset(_signature_host)
-if(TARGET neverd-qt)
-  add_dependencies(neverd-qt copy_sigs)
+if(TARGET neverd-gui)
+  add_dependencies(neverd-gui copy_sigs)
 endif()

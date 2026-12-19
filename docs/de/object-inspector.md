@@ -70,8 +70,8 @@ Die Release-Qualifizierung nutzt den tatsächlichen Qt-Worker und prüft Koordin
 
 ```sh
 python3 scripts/build.py build-release --config Release --parallel 4 \
-  --target NeverDObjectInspectorTests neverd-qt-object-inspector-tests \
-  neverd-qt-model-scan-tests NeverDBytePatchTests NeverDNativeBufferTests \
+  --target NeverDObjectInspectorTests neverd-gui-object-inspector-tests \
+  neverd-gui-model-scan-tests NeverDBytePatchTests NeverDNativeBufferTests \
   NeverDPEHeaderMappingTests NeverDSBFLoaderTests
 ctest --test-dir build-release -C Release --no-tests=error --output-on-failure \
   -L '^(NeverDObjectInspectorTests|ObjectInspector|NeverDBytePatchTests|NeverDNativeBufferTests|NeverDPEHeaderMappingTests|NeverDSBFLoaderTests|Model)$'
@@ -82,14 +82,14 @@ ctest --test-dir build-release -C Release --no-tests=error --output-on-failure \
 Der feste Korpus enthält PE, ELF und Mach-O mit jeweils 24.000 Symbolen. Qt misst offscreen mit dem echten Worker die erste nutzbare Tabelle, die Filterlatenz im laufenden Betrieb und den Spitzenwert des RSS. Die folgenden Befehle reproduzieren die Messung. Eingabehashes und historische Werte stehen in der englischen Baseline. [Baseline der Antwortzeiten](../object-inspector.md#responsiveness-baseline).
 
 ```sh
-python3 tools/neverd-qt/benchmarks/object_inspector_bench.py \
+python3 tools/neverd-gui/benchmarks/object_inspector_bench.py \
   --neverd build-release/bin/neverd \
-  --qt-test build-release/bin/neverd-qt-object-inspector-tests \
+  --qt-test build-release/bin/neverd-gui-object-inspector-tests \
   --linker-directory /path/to/lld/bin \
   --corpus build-release/object-inspector-corpus \
   --output build-release/object-inspector-benchmark.json --revision "$(git rev-parse HEAD)"
 python3 tools/neverd/tests/object_inspector_reference_test.py \
   --neverd build-release/bin/neverd \
-  --qt-test build-release/bin/neverd-qt-object-inspector-tests \
+  --qt-test build-release/bin/neverd-gui-object-inspector-tests \
   --llvm-directory /path/to/llvm/bin --corpus build-release/object-inspector-corpus
 ```

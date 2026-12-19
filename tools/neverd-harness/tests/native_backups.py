@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
@@ -21,18 +22,24 @@ def wait_for_peers(kind):
     # must stay alive, so use only artifacts from this run AND attempt.
     run = os.environ["GITHUB_RUN_ID"]
     attempt = os.environ["GITHUB_RUN_ATTEMPT"]
-    endpoint = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run}/artifacts"
+    endpoint = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run}"
     names = {f"{kind}-{attempt}-{system}" for system in SYSTEMS}
-    deadline = time.monotonic() + 900
+    # Full MSVC desktop builds can trail the first GUI export by over
+    # 15 minutes. Reserve time for both imports within the 45-minute job.
+    deadline = time.monotonic() + 30 * 60
     while True:
         found = subprocess.check_output(
-            ["gh", "api", endpoint + "?per_page=100", "--jq", ".artifacts[].name"],
+            ["gh", "api", endpoint + "/artifacts?per_page=100", "--jq", ".artifacts[].name"],
             text=True).splitlines()
         missing = names.difference(found)
         if not missing:
             return
-        if time.monotonic() >= deadline:
-            raise RuntimeError(f"Missing peer artifacts: {sorted(missing)}")
+        failed = subprocess.check_output(
+            ["gh", "api", f"{endpoint}/attempts/{attempt}/jobs", "--jq",
+             '.jobs[] | select(.status == "completed" and .conclusion != "success") | .name'],
+            text=True)
+        if failed or time.monotonic() >= deadline:
+            raise RuntimeError(f"Missing peer artifacts: {sorted(missing)}; failed: {failed.strip()}")
         time.sleep(12)
 
 
@@ -49,6 +56,8 @@ def native_command(binary):
             chain = str(Path(tmp).resolve() / "fixture.keychain-db")
             saved = subprocess.check_output(
                 ["security", "default-keychain", "-d", "user"], text=True).strip().strip('"')
+            search = shlex.split(subprocess.check_output(
+                ["security", "list-keychains", "-d", "user"], text=True))
             password = secrets.token_hex(24)
 
             def security(*args):
@@ -58,10 +67,14 @@ def native_command(binary):
 
             security("create-keychain", "-p", password, chain)
             try:
+                # Missing-key lookups must not search a locked login
+                # keychain, even when the temporary default is unlocked.
+                security("list-keychains", "-d", "user", "-s", chain)
                 security("default-keychain", "-d", "user", "-s", chain)
                 security("unlock-keychain", "-p", password, chain)
                 yield [binary], os.environ
             finally:
+                security("list-keychains", "-d", "user", "-s", *search)
                 security("default-keychain", "-d", "user", "-s", saved)
                 security("delete-keychain", chain)
         else:
@@ -75,6 +88,73 @@ def native_command(binary):
                 exec "$@"
             """
             yield ["dbus-run-session", "--", "bash", "-c", script, "fixture", binary], env
+
+
+def require_pass(report, status, case):
+    # Windows GUI executables need not write to stdout. Neither a clean
+    # exit with no tests nor a skipped scenario counts as a GUI pass.
+    lines = report.read_text(encoding="utf-8").splitlines() if report.exists() else []
+    passes = [line for line in lines if line.startswith("PASS")]
+    if status or not any(f"{case}()" in line for line in passes):
+        print("\n".join(lines[-24:]), flush=True)
+        raise RuntimeError(f"{case} did not pass (exit {status})")
+    print("\n".join(passes), flush=True)
+
+
+def run_fixture(cmd, test, env, cwd=None):
+    with tempfile.TemporaryDirectory() as logs:
+        report = Path(logs) / "result.txt"
+        result = subprocess.run([*cmd, test, "-v2", "-o", f"{report},txt"],
+                                cwd=cwd, env=env, timeout=90)
+        require_pass(report, result.returncode, f"BackupTests::{test}")
+
+
+def run_gui(cmd, plugins, test, profile, env, peer=None):
+    root = profile.as_posix()
+    home = root + "/Harness home"
+    settings = dict(env, QT_PLUGIN_PATH=str(plugins), QT_QUICK_BACKEND="software",
+                    CODEX_HOME=root, CLAUDE_CONFIG_DIR=root, COPILOT_HOME=root,
+                    PI_CODING_AGENT_DIR=root + "/omp", XDG_CONFIG_HOME=root,
+                    USERPROFILE=root, APPDATA=root, NEVERD_HARNESS_HOME=home,
+                    NEVERD_TEST_PEER=peer.as_posix() if peer else "")
+    settings.pop("OPENCODE_CONFIG", None)
+    if test == "automaticBackup":
+        # Ordinary CTest never requests encryption or uses the login desktop.
+        settings.update(HOME=root, QT_QPA_PLATFORM="offscreen")
+    elif sys.platform == "linux":
+        cmd = ["xvfb-run", "-a", *cmd]
+        settings["QT_QPA_PLATFORM"] = "xcb"
+    # macOS needs the hosted account's HOME for its temporary Keychain.
+    # The three writable client profiles are redirected individually above.
+    report = profile / "result.txt"
+    report.unlink(missing_ok=True)
+    result = subprocess.run([*cmd, "-plugin", f"neverd-backup-tests:{test}",
+                             "--show-tool-center", f"--data-dir={home}"],
+                            cwd=profile, env=settings, timeout=90)
+    require_pass(report, result.returncode, f"BackupGuiTests::{test}")
+
+
+def gui_round_trip(profile, peer=None):
+    gui = Path("build-native/bin/neverd-harness-gui").resolve()
+    if sys.platform == "win32":
+        gui = gui.with_suffix(".exe")
+    elif sys.platform == "darwin":
+        gui = gui.with_suffix(".app") / "Contents/MacOS/neverd-harness-gui"
+    plugins = Path("build-native/backup-tests/Release").resolve()
+    profile.mkdir(mode=0o700)
+    (profile / "config.toml").write_bytes(b"# local-only\n" if peer else b"# original-secret\n")
+    first, second = (("importPeer", "recoverAndRestore") if peer else
+                     ("enrollAndRotate", "recoverAndExport"))
+    with native_command(gui) as (cmd, env):
+        run_gui(cmd, plugins, first, profile, env, peer)
+    # Restart against a new empty Keychain / Secret Service, or drop only
+    # the fixture's one DPAPI blob. Keep the marker and all snapshots.
+    if sys.platform == "win32":
+        credentials = profile / "Harness home/client-backups/credentials"
+        blob, = credentials.glob("*.key")
+        blob.unlink()
+    with native_command(gui) as (cmd, env):
+        run_gui(cmd, plugins, second, profile, env, peer)
 
 
 def exchange(root, system, stage):
@@ -92,41 +172,52 @@ def exchange(root, system, stage):
     if sys.platform == "win32":
         binary = binary.with_suffix(".exe")
     peers = [name for name in SYSTEMS if name != system]
-    with native_command(binary) as (cmd, env):
-        if stage == "export":
-            source = root / "source"
-            subprocess.run([*cmd, "recoverRotateAndTransfer"], check=True,
-                           env=dict(env, NEVERD_TEST_EXPORT=source.as_posix()))
-            # Stage only the encrypted directory, never the profile, DPAPI
-            # blobs, unwrapped recovery file or transport private key.
-            out = root / "outbox"
-            out.mkdir()
-            key = source / "fixture.ndkey"
-            for peer in peers:
-                subprocess.run(["openssl", "pkeyutl", "-encrypt", "-pubin",
-                                "-inkey", root / "peers" / f"{peer}.pub", *OAEP,
-                                "-in", key, "-out", out / f"{peer}.sealed"], check=True)
-            key.unlink()
-            (source / "client-backups").rename(out / "client-backups")
-        elif stage == "restore":
-            for peer in peers:
-                folder = root / "inbox" / f"backup-{os.environ['GITHUB_RUN_ATTEMPT']}-{peer}"
-                key = folder / "fixture.ndkey"
-                print(f"Testing {peer} -> {system}", flush=True)
-                try:
-                    subprocess.run(["openssl", "pkeyutl", "-decrypt", "-inkey", private,
-                                    *OAEP, "-in", folder / f"{system}.sealed",
-                                    "-out", key], check=True)
-                    subprocess.run([*cmd, "importPeer"], check=True, cwd=folder, env=env)
-                finally:
-                    key.unlink(missing_ok=True)
-                print(f"PASS {peer} -> {system}: import, local key loss, recovery, restore",
-                      flush=True)
-        else:
-            raise ValueError("Unknown fixture stage")
+    if stage == "export":
+        source = root / "source"
+        with native_command(binary) as (cmd, env):
+            run_fixture(cmd, "recoverRotateAndTransfer", env)
+        gui_round_trip(source)
+        # Stage only the encrypted directory, never the profile, DPAPI
+        # blobs, unwrapped recovery file or transport private key.
+        out = root / "outbox"
+        out.mkdir()
+        key = source / "fixture.ndkey"
+        for peer in peers:
+            subprocess.run(["openssl", "pkeyutl", "-encrypt", "-pubin",
+                            "-inkey", root / "peers" / f"{peer}.pub", *OAEP,
+                            "-in", key, "-out", out / f"{peer}.sealed"], check=True)
+        key.unlink()
+        (source / "client-backups").rename(out / "client-backups")
+    elif stage == "restore":
+        for peer in peers:
+            folder = root / "inbox" / f"backup-{os.environ['GITHUB_RUN_ATTEMPT']}-{peer}"
+            key = folder / "fixture.ndkey"
+            print(f"Testing {peer} -> {system}", flush=True)
+            try:
+                subprocess.run(["openssl", "pkeyutl", "-decrypt", "-inkey", private,
+                                *OAEP, "-in", folder / f"{system}.sealed",
+                                "-out", key], check=True)
+                # Each dbus-run-session unlocks a fresh Secret Service.
+                # Never reuse an earlier peer's collection with a new password.
+                with native_command(binary) as (cmd, env):
+                    run_fixture(cmd, "importPeer", env, cwd=folder)
+                gui_round_trip(root / f"destination-{peer}", folder)
+            finally:
+                key.unlink(missing_ok=True)
+            print(f"PASS {peer} -> {system}: GUI import, local key loss, recovery, restore",
+                  flush=True)
+    else:
+        raise ValueError("Unknown fixture stage")
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "smoke":
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = Path(tmp).resolve()
+            (profile / "config.toml").write_bytes(b"# original-secret\n")
+            run_gui([sys.argv[2]], Path(sys.argv[3]).resolve(), "automaticBackup",
+                    profile, os.environ)
+        sys.exit(0)
     if (os.environ.get("GITHUB_ACTIONS") != "true" or
             os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"):
         sys.exit("Native backup qualification requires a disposable GitHub-hosted VM.")

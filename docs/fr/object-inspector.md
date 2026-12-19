@@ -70,8 +70,8 @@ La qualification Release utilise le processus Qt réel et vérifie les coordonn�
 
 ```sh
 python3 scripts/build.py build-release --config Release --parallel 4 \
-  --target NeverDObjectInspectorTests neverd-qt-object-inspector-tests \
-  neverd-qt-model-scan-tests NeverDBytePatchTests NeverDNativeBufferTests \
+  --target NeverDObjectInspectorTests neverd-gui-object-inspector-tests \
+  neverd-gui-model-scan-tests NeverDBytePatchTests NeverDNativeBufferTests \
   NeverDPEHeaderMappingTests NeverDSBFLoaderTests
 ctest --test-dir build-release -C Release --no-tests=error --output-on-failure \
   -L '^(NeverDObjectInspectorTests|ObjectInspector|NeverDBytePatchTests|NeverDNativeBufferTests|NeverDPEHeaderMappingTests|NeverDSBFLoaderTests|Model)$'
@@ -82,14 +82,14 @@ ctest --test-dir build-release -C Release --no-tests=error --output-on-failure \
 Le corpus fixe comprend un PE, un ELF et un Mach-O de 24 000 symboles chacun. Qt hors écran utilise le processus réel pour mesurer la première table, la latence stable du filtrage et le pic de RSS. Les commandes suivantes reproduisent la mesure. Les empreintes d’entrée et les valeurs historiques figurent dans la référence anglaise. [Référence de temps de réponse](../object-inspector.md#responsiveness-baseline).
 
 ```sh
-python3 tools/neverd-qt/benchmarks/object_inspector_bench.py \
+python3 tools/neverd-gui/benchmarks/object_inspector_bench.py \
   --neverd build-release/bin/neverd \
-  --qt-test build-release/bin/neverd-qt-object-inspector-tests \
+  --qt-test build-release/bin/neverd-gui-object-inspector-tests \
   --linker-directory /path/to/lld/bin \
   --corpus build-release/object-inspector-corpus \
   --output build-release/object-inspector-benchmark.json --revision "$(git rev-parse HEAD)"
 python3 tools/neverd/tests/object_inspector_reference_test.py \
   --neverd build-release/bin/neverd \
-  --qt-test build-release/bin/neverd-qt-object-inspector-tests \
+  --qt-test build-release/bin/neverd-gui-object-inspector-tests \
   --llvm-directory /path/to/llvm/bin --corpus build-release/object-inspector-corpus
 ```

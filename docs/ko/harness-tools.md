@@ -10,7 +10,7 @@
 
 ## 도구 제공자 등록
 
-`neverd-harness-qt`에서 **작업 공간 설정 → 일반 → 도구 센터**를 열거나 `--show-tool-center` 옵션으로 시작합니다. 로컬 실행 파일을 선택하고 셸 따옴표 없이 한 칸에 인수 하나씩 입력합니다. 프로세스 플러그인은 매니페스트와 [도구 카탈로그](tools-layer.md)를 선택합니다. 등록 시 패키지를 설치하거나 프로젝트를 검색하지 않습니다.
+`neverd-harness-gui`에서 **작업 공간 설정 → 일반 → 도구 센터**를 열거나 `--show-tool-center` 옵션으로 시작합니다. 로컬 실행 파일을 선택하고 셸 따옴표 없이 한 칸에 인수 하나씩 입력합니다. 프로세스 플러그인은 매니페스트와 [도구 카탈로그](tools-layer.md)를 선택합니다. 등록 시 패키지를 설치하거나 프로젝트를 검색하지 않습니다.
 
 새 제공자는 기본적으로 활성화되지만 양쪽 모두 사용 권한이 없습니다. **NeverD Harness**(`agent`)와 **외부 클라이언트**(`external`) 중 하나 또는 둘 다 선택하면 즉시 저장됩니다. 아래 예에서는 문서 서버를 양쪽에 허용하고 계산 플러그인은 Harness에만 허용합니다. 경로는 실제 값으로 바꾸세요.
 
@@ -86,9 +86,13 @@ Qt와 클라이언트에서 같은 환경 변수를 사용하세요. 도구 센�
 
 암호화를 켜면 백업 개요에서 **키 및 이전** 을 열 수 있습니다.
 
-- **복구 키 만들기**: 접근 권한이 있을 때 새 `.ndkey` 파일을 Harness 데이터 디렉터리 밖에 저장하고 백업과 분리해 안전하게 보관하세요. 둘 다 가진 사람은 백업을 읽을 수 있습니다. 시스템 자격 증명을 잃어버렸다면 보호 파일을 그대로 두고 해당 키로 **액세스 복구** 를 선택하세요. 미리 만들어 두지 않았다면 자격 증명을 잃은 뒤에 복호화 키를 발급할 수 없습니다.
+- **복구 키 만들기**: 접근 권한이 있을 때 새 `.ndkey` 파일을 Harness 데이터 디렉터리 밖에 저장하고 백업과 분리해 안전하게 보관하세요. 둘 다 가진 사람은 백업을 읽을 수 있습니다. 시스템 자격 증명을 잃어버렸다면 보호 파일을 그대로 두고 해당 키로 **액세스 복구** 를 선택하세요. 미리 만들어 두지 않았다면 자격 증명을 잃은 뒤에 복호화 키를 발급할 수 없습니다. Windows에서는 `D:\Offline keys\recovery.ndkey` 같은 로컬 경로를 직접 입력할 수 있습니다. 새 파일 이름을 사용하고 경로에 `..`을 넣지 마세요.
 - **암호화 키 교체**: 보호된 기록을 다시 암호화하고 새 복구 파일을 만듭니다. 중단되면 새 파일을 보관하고 **키 교체 재개** 를 선택하세요. 이전에 내보낸 백업에는 당시의 키가 필요합니다.
 - **암호화된 백업 내보내기**: 현재 프로필용 `client-backups` 폴더를 새로 만듭니다. 전체 폴더와 키를 따로 전송하세요. 새 기기에서 암호화를 켜고 **다른 기기에서 가져오기** 를 선택한 다음 미리 보기를 확인하세요. 기존 기록은 건너뜁니다. 가져온 기록만 로컬 키로 다시 암호화하며 설정은 바꾸지 않습니다. 복원은 별도로 미리 보고 확인하세요. 로컬 경로로 관리 대상 `neverd` 항목만 추가하거나 삭제하며 충돌은 건너뜁니다.
+
+**운영체제 간 이전.** Harness는 macOS 키체인, Windows DPAPI 또는 Linux Secret Service를 사용합니다. macOS에서 클라이언트 프로필 경로를 바꿀 때 계정의 `HOME` 값은 그대로 두세요. Linux에서는 현재 데스크톱 세션의 Secret Service를 시작하고 잠금을 해제하세요. Windows에서 `credentials` 디렉터리를 다른 계정으로 복사해도 복호화 권한은 이전되지 않습니다. 어느 방향으로 옮기든 시스템 자격 증명 대신 암호화된 내보내기 폴더와 해당 `.ndkey` 파일을 사용하세요. 대상 기기에 복구 키가 없다면 가져온 후 별도로 만드세요. 복원을 확인할 때까지 원본을 보관하세요.
+
+**GUI 복원 확인.** 원본 기기의 `.ndkey`는 해당 내보내기 파일을 열 때 쓰며, 대상 기기의 로컬 기록은 열 수 없습니다. 개인 설정을 건드리지 않고 확인하려면 `gh workflow run harness-native-backups.yml --ref dev`를 실행하세요. 세 운영체제에서 임시 프로필로 `neverd-harness-gui`를 조작하여 백업을 만들고 키를 교체한 다음 시스템 자격 증명을 잃은 상태에서 다시 시작해 접근 권한을 복구합니다. 여섯 가지 전송 방향 모두에서 가져오기가 기존 설정을 바꾸지 않는지 확인한 뒤 별도로 복원 내용을 미리 보고 확정합니다.
 
 ### 연결 테스트
 
@@ -129,7 +133,7 @@ Qt와 클라이언트에서 같은 환경 변수를 사용하세요. 도구 센�
 ## 도구 호출 경로
 
 ```text
-neverd-harness-qt ── serve --stdio ── manageTools ─┐
+neverd-harness-gui ── serve --stdio ── manageTools ─┐
 neverd-harness tools ──────────────────────────────┴─ ToolCatalog → tools.json
 
 HarnessLoop                 ── agent    ─┐
@@ -143,7 +147,7 @@ MCP client → gateway --stdio ── external ─┴─ ToolHub ← ToolCatalog
                               MCP server           NPH plugin
 ```
 
-1. 창은 기존 연결을 통해 [`manageTools`](../../tools/neverd-harness-qt/ui/ToolCenter.qml)를 호출합니다. CLI와 공통으로 쓰는 [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp)와 [`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp)가 설정을 검증하고 원자적으로 저장합니다. 목록 조회는 프로그램을 시작하지도, 인수를 표시하지도 않습니다.
+1. 창은 기존 연결을 통해 [`manageTools`](../../tools/neverd-harness-gui/ui/ToolCenter.qml)를 호출합니다. CLI와 공통으로 쓰는 [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp)와 [`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp)가 설정을 검증하고 원자적으로 저장합니다. 목록 조회는 프로그램을 시작하지도, 인수를 표시하지도 않습니다.
 
 2. [`ToolHub`](../../tools/neverd-harness/runtime/ToolHub.cpp)는 활성화되고 권한이 있는 제공자를 골라 해당 사용자의 [`NphTools`](../../tools/neverd-harness/runtime/NphTools.cpp)에 등록합니다. [`ToolRegistry`](../../lib/tools/ToolRegistry.cpp)는 모델 단계별로 또는 게이트웨이 연결별로 정확한 등록 항목을 고정합니다. `docs` 서버의 `search`는 `docs__search`로 표시됩니다. 길거나 지원되지 않는 문자가 포함된 이름에는 해시 접미사가 붙으므로 목록에 나온 이름을 사용하세요.
 

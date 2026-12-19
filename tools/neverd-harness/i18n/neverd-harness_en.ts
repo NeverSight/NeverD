@@ -191,6 +191,10 @@
         <translation>No matching completed reply in this chat.</translation>
     </message>
     <message>
+        <source>Restore last prompt</source>
+        <translation>Restore last prompt</translation>
+    </message>
+    <message>
         <source>Copy latest reply</source>
         <translation>Copy latest reply</translation>
     </message>
@@ -414,6 +418,34 @@
 </context>
 <context>
     <name>ContextMeter</name>
+    <message>
+        <source>Retained text</source>
+        <translation>Retained text</translation>
+    </message>
+    <message>
+        <source>Partial request</source>
+        <translation>Partial request</translation>
+    </message>
+    <message>
+        <source>In summary range</source>
+        <translation>In summary range</translation>
+    </message>
+    <message>
+        <source>Source unknown</source>
+        <translation>Source unknown</translation>
+    </message>
+    <message>
+        <source>Replaces previous version</source>
+        <translation>Replaces previous version</translation>
+    </message>
+    <message>
+        <source>Show message</source>
+        <translation>Show message</translation>
+    </message>
+    <message>
+        <source>Try in a copy</source>
+        <translation>Try in a copy</translation>
+    </message>
     <message>
         <source>Next message context</source>
         <translation>Next message context</translation>
@@ -1719,8 +1751,8 @@ Analysis revision %3 · %4</translation>
         <translation>Reasoning effort</translation>
     </message>
     <message>
-        <source>Server default</source>
-        <translation>Server default</translation>
+        <source>Default</source>
+        <translation>Default</translation>
     </message>
     <message>
         <source>Low</source>
@@ -1733,6 +1765,10 @@ Analysis revision %3 · %4</translation>
     <message>
         <source>High</source>
         <translation>High</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>Extra high</translation>
     </message>
     <message>
         <source>Maximum</source>
@@ -1930,6 +1966,13 @@ Analysis revision %3 · %4</translation>
     <message>
         <source>Nothing recorded yet</source>
         <translation>Nothing recorded yet</translation>
+    </message>
+</context>
+<context>
+    <name>ReasoningChoice</name>
+    <message>
+        <source>Effort: %1</source>
+        <translation>Effort: %1</translation>
     </message>
 </context>
 <context>
@@ -2774,6 +2817,10 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>This reply reached its time limit. You can continue in this chat.</source>
         <translation>This reply reached its time limit. You can continue in this chat.</translation>
+    </message>
+    <message>
+        <source>The continuation could not be verified. The earlier draft was kept.</source>
+        <translation>The continuation could not be verified. The earlier draft was kept.</translation>
     </message>
     <message>
         <source>The model reached its output limit. You can send another message here.</source>

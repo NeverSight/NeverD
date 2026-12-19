@@ -15,7 +15,7 @@
 namespace neverd::harness {
 QString harnessHome(const QString &overridePath);
 QString findDesktopExecutable(const QString &configuredPath);
-QString findHarnessQtExecutable();
+QString findHarnessGuiExecutable();
 QString findHarnessCliExecutable();
 QString ndProgramDirectory(const QString &location);
 QString findMcpExecutable(const QString &guiPath, const QString &mcpPath);

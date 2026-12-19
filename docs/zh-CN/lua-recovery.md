@@ -55,10 +55,10 @@ neverd lua game.luauc --profile=luau-0.659
 
 - `unittests/lua/fixtures` 中的自有源码和编译器清单覆盖带调试信息与已剥离的产物、控制流、可变参数、整数子类型、元方法顺序和终结处理。行为验证脚本会编译这些自有输入，核对记录的字节哈希，并用匹配的解释器分别运行原始和恢复出的**源码文本**。提交的字节码绝不会被执行。
 - 发布清单记录编译器、参数、输入哈希和独立的指令观测。用 `python3 unittests/lua/qualify_releases.py ID --cli PATH --compiler PATH --runtime PATH` 可复现其中一项。
-- `unittests/lua/LuaRecoveryTests.cpp` 覆盖损坏的操作数、缺失的辅助字、典型块的每个截断前缀以及取消。`tools/neverd-qt/tests/LuaRecoveryDialogTests.cpp` 对比真实的 CLI 和桌面导出结果。
+- `unittests/lua/LuaRecoveryTests.cpp` 覆盖损坏的操作数、缺失的辅助字、典型块的每个截断前缀以及取消。`tools/neverd-gui/tests/LuaRecoveryDialogTests.cpp` 对比真实的 CLI 和桌面导出结果。
 
 ```sh
-python3 scripts/build.py build-release --target NeverDLuaRecoveryTests neverd-qt-lua-tests --parallel 4
+python3 scripts/build.py build-release --target NeverDLuaRecoveryTests neverd-gui-lua-tests --parallel 4
 ctest --test-dir build-release -R 'LuaRecovery' --output-on-failure
 python3 unittests/lua/qualify.py --tools /path/to/fixture-toolchains --neverd build-release/bin/neverd
 ```

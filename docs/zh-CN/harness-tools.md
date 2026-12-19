@@ -10,7 +10,7 @@
 
 ## 添加工具来源
 
-在 `neverd-harness-qt` 中打开**工作区设置 → 常规 → 工具中心**，或用 `--show-tool-center` 直接进入。选择本地可执行文件，每个参数单独填一项，不加 shell 引号。进程插件需要选择清单和[工具目录](tools-layer.md)。登记时不会安装软件包，也不会扫描项目。
+在 `neverd-harness-gui` 中打开**工作区设置 → 常规 → 工具中心**，或用 `--show-tool-center` 直接进入。选择本地可执行文件，每个参数单独填一项，不加 shell 引号。进程插件需要选择清单和[工具目录](tools-layer.md)。登记时不会安装软件包，也不会扫描项目。
 
 新增来源默认启用，但 Harness 和外部客户端都还没有使用权限。按需勾选 **NeverD Harness**（`agent`）、**外部客户端**（`external`）或两者，修改立即保存。请将下例中的路径换成本机实际路径。这里让双方都能使用文档服务器，但只允许 Harness 使用数学插件：
 
@@ -86,9 +86,13 @@ Harness 数据目录下的 `tools.json` 保存来源与授权，不是插件自�
 
 启用加密后，打开**备份总览 → 密钥与迁移**。
 
-- **创建恢复密钥**：趁还能访问备份时，将新的 `.ndkey` 文件保存在 Harness 数据目录外，妥善保密并与备份分开存放。同时拿到两者就能读取备份。若系统钥匙串丢失，保留完整的保护文件并用对应密钥**恢复访问**。未事先创建恢复密钥，丢失系统凭据后无法补办解密。
+- **创建恢复密钥**：趁还能访问备份时，将新的 `.ndkey` 文件保存在 Harness 数据目录外，妥善保密并与备份分开存放。同时拿到两者就能读取备份。若系统钥匙串丢失，保留完整的保护文件并用对应密钥**恢复访问**。未事先创建恢复密钥，丢失系统凭据后无法补办解密。Windows 支持直接输入 `D:\Offline keys\recovery.ndkey` 这样的本地路径。请使用未占用的文件名，路径中不要含 `..`。
 - **轮换加密密钥**：重新加密受保护的历史版本，生成新的恢复文件。若中断，请保留新密钥并选择**继续轮换**。以前的导出仍需当时的密钥。
 - **导出加密备份**：为当前配置新建 `client-backups` 文件夹。请将整个文件夹与密钥分开传输。新电脑先启用加密，再选择**从其他设备导入**并预览。已有历史的客户端会跳过。导入只用本机密钥重新加密历史版本，不改客户端配置。恢复时另行预览并确认，只按本机路径增删受管的 `neverd` 条目，遇到冲突会跳过。
+
+**跨系统迁移。** Harness 使用 macOS 钥匙串、Windows DPAPI 或 Linux Secret Service。在 macOS 上更换客户端配置目录时，请保留系统账户原有的 `HOME`。在 Linux 上请确认当前桌面会话的 Secret Service 已启动并解锁。在 Windows 上，复制 `credentials` 目录不能把解密权限转给另一个账户。无论迁移方向，都请使用加密导出和对应的 `.ndkey`，不要搬运系统凭据。导入后，若目标端还没有恢复密钥，请单独创建一份。确认能恢复后再处理源备份。
+
+**验证 GUI 恢复流程。** 源设备的 `.ndkey` 只能解锁对应的导出包，不能解锁目标设备的本地历史。想验证流程而不动自己的配置，可运行 `gh workflow run harness-native-backups.yml --ref dev`。工作流在三个系统上用临时配置操作 `neverd-harness-gui`，创建备份、轮换密钥，在系统凭据丢失后重启并恢复访问。六个跨系统方向都会先检查导入未改动现有配置，再单独预览并确认恢复。
 
 ### 测试连接
 
@@ -129,7 +133,7 @@ Harness 数据目录下的 `tools.json` 保存来源与授权，不是插件自�
 ## 一次调用如何到达工具
 
 ```text
-neverd-harness-qt ── serve --stdio ── manageTools ─┐
+neverd-harness-gui ── serve --stdio ── manageTools ─┐
 neverd-harness tools ──────────────────────────────┴─ ToolCatalog → tools.json
 
 HarnessLoop                 ── agent    ─┐
@@ -143,7 +147,7 @@ MCP client → gateway --stdio ── external ─┴─ ToolHub ← ToolCatalog
                               MCP server           NPH plugin
 ```
 
-1. 窗口通过已有连接调用 [`manageTools`](../../tools/neverd-harness-qt/ui/ToolCenter.qml)。桌面端与命令行共用 [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp) 和 [`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp) 校验配置并原子保存。列出来源不会启动程序，也不显示启动参数。
+1. 窗口通过已有连接调用 [`manageTools`](../../tools/neverd-harness-gui/ui/ToolCenter.qml)。桌面端与命令行共用 [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp) 和 [`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp) 校验配置并原子保存。列出来源不会启动程序，也不显示启动参数。
 
 2. [`ToolHub`](../../tools/neverd-harness/runtime/ToolHub.cpp) 选出已启用且对当前使用方授权的来源，注册到该使用方的 [`NphTools`](../../tools/neverd-harness/runtime/NphTools.cpp)。每轮模型请求或每条网关连接都通过 [`ToolRegistry`](../../lib/tools/ToolRegistry.cpp) 固定本次使用的注册项。例如，`docs` 服务器的 `search` 对外名为 `docs__search`。过长或含不兼容字符的名称会加上摘要后缀，请使用实际列出的名称。
 

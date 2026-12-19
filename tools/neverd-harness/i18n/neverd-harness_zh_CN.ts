@@ -191,6 +191,10 @@
         <translation>当前对话中没有对应的已完成回复。</translation>
     </message>
     <message>
+        <source>Restore last prompt</source>
+        <translation>取回上次提问</translation>
+    </message>
+    <message>
         <source>Copy latest reply</source>
         <translation>复制最新回复</translation>
     </message>
@@ -414,6 +418,34 @@
 </context>
 <context>
     <name>ContextMeter</name>
+    <message>
+        <source>Retained text</source>
+        <translation>保留原文</translation>
+    </message>
+    <message>
+        <source>Partial request</source>
+        <translation>请求摘录</translation>
+    </message>
+    <message>
+        <source>In summary range</source>
+        <translation>摘要覆盖范围内</translation>
+    </message>
+    <message>
+        <source>Source unknown</source>
+        <translation>来源未知</translation>
+    </message>
+    <message>
+        <source>Replaces previous version</source>
+        <translation>已替换旧版本</translation>
+    </message>
+    <message>
+        <source>Show message</source>
+        <translation>定位消息</translation>
+    </message>
+    <message>
+        <source>Try in a copy</source>
+        <translation>在副本中试问</translation>
+    </message>
     <message>
         <source>Next message context</source>
         <translation>下条消息的上下文</translation>
@@ -1719,8 +1751,8 @@ Analysis revision %3 · %4</source>
         <translation>思考强度</translation>
     </message>
     <message>
-        <source>Server default</source>
-        <translation>跟随服务端</translation>
+        <source>Default</source>
+        <translation>默认</translation>
     </message>
     <message>
         <source>Low</source>
@@ -1733,6 +1765,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>High</source>
         <translation>高</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>极高</translation>
     </message>
     <message>
         <source>Maximum</source>
@@ -1930,6 +1966,13 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Nothing recorded yet</source>
         <translation>暂无记录</translation>
+    </message>
+</context>
+<context>
+    <name>ReasoningChoice</name>
+    <message>
+        <source>Effort: %1</source>
+        <translation>推理：%1</translation>
     </message>
 </context>
 <context>
@@ -2526,7 +2569,7 @@ Notes, scripts and reports appear here.</source>
     </message>
     <message>
         <source>The NeverD workbench was not found. Choose its executable in application settings.</source>
-        <translation>未找到 NeverD 工作台。请在设置中选择 neverd-qt 可执行文件。</translation>
+        <translation>未找到 NeverD 工作台。请在设置中选择 neverd-gui 可执行文件。</translation>
     </message>
     <message>
         <source>The original file was moved or no longer exists: %1</source>
@@ -2774,6 +2817,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>This reply reached its time limit. You can continue in this chat.</source>
         <translation>本次回复已达到时间上限。你可以在此对话中继续。</translation>
+    </message>
+    <message>
+        <source>The continuation could not be verified. The earlier draft was kept.</source>
+        <translation>无法验证续写结果，已保留之前的草稿。</translation>
     </message>
     <message>
         <source>The model reached its output limit. You can send another message here.</source>

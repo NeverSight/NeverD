@@ -191,6 +191,10 @@
         <translation>目前交談中沒有對應的已完成回覆。</translation>
     </message>
     <message>
+        <source>Restore last prompt</source>
+        <translation>取回上次提問</translation>
+    </message>
+    <message>
         <source>Copy latest reply</source>
         <translation>複製最新回覆</translation>
     </message>
@@ -414,6 +418,34 @@
 </context>
 <context>
     <name>ContextMeter</name>
+    <message>
+        <source>Retained text</source>
+        <translation>保留原文</translation>
+    </message>
+    <message>
+        <source>Partial request</source>
+        <translation>請求摘錄</translation>
+    </message>
+    <message>
+        <source>In summary range</source>
+        <translation>在摘要範圍內</translation>
+    </message>
+    <message>
+        <source>Source unknown</source>
+        <translation>來源不明</translation>
+    </message>
+    <message>
+        <source>Replaces previous version</source>
+        <translation>已取代舊版本</translation>
+    </message>
+    <message>
+        <source>Show message</source>
+        <translation>顯示訊息</translation>
+    </message>
+    <message>
+        <source>Try in a copy</source>
+        <translation>在副本中試問</translation>
+    </message>
     <message>
         <source>Next message context</source>
         <translation>下一則訊息的上下文</translation>
@@ -1719,8 +1751,8 @@ Analysis revision %3 · %4</source>
         <translation>推理強度</translation>
     </message>
     <message>
-        <source>Server default</source>
-        <translation>伺服器預設值</translation>
+        <source>Default</source>
+        <translation>預設</translation>
     </message>
     <message>
         <source>Low</source>
@@ -1733,6 +1765,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>High</source>
         <translation>高</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>極高</translation>
     </message>
     <message>
         <source>Maximum</source>
@@ -1930,6 +1966,13 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Nothing recorded yet</source>
         <translation>尚無記錄</translation>
+    </message>
+</context>
+<context>
+    <name>ReasoningChoice</name>
+    <message>
+        <source>Effort: %1</source>
+        <translation>推理：%1</translation>
     </message>
 </context>
 <context>
@@ -2774,6 +2817,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>This reply reached its time limit. You can continue in this chat.</source>
         <translation>本次回覆已達時間上限。你可以在此對話中繼續。</translation>
+    </message>
+    <message>
+        <source>The continuation could not be verified. The earlier draft was kept.</source>
+        <translation>無法驗證續寫結果，已保留先前的草稿。</translation>
     </message>
     <message>
         <source>The model reached its output limit. You can send another message here.</source>

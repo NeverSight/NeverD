@@ -251,6 +251,7 @@ class Workspace:
         self.cli, self.server, self.root = cli, server, root
         self.prefix_test = prefix_test
         self.policy_test = ""
+        self.join_test = False
         self.automatic_titles = False
         self.book = root / "book"
         self.proc = None
@@ -265,6 +266,9 @@ class Workspace:
                 env.update(
                     NEVERD_HARNESS_CHAT_TEXT_ONLY="1", NEVERD_HARNESS_CHAT_POLICY=self.policy_test
                 )
+        env.pop("NEVERD_HARNESS_PREVIEW_JOIN", None)
+        if self.join_test:
+            env["NEVERD_HARNESS_PREVIEW_JOIN"] = "bounded"
         self.proc = subprocess.Popen(
             [
                 self.cli,
@@ -447,6 +451,7 @@ def case(name, plan, **settings):
         c = Workspace(args.cli, server, Path(root), settings.pop("prefix_test", ""))
         c.automatic_titles = settings.pop("automatic_titles", False)
         c.policy_test = settings.pop("policy_test", "")
+        c.join_test = settings.pop("join_test", False)
         if settings.get("protocol") in ("messages", "responses"):
             settings["url"] = f"http://127.0.0.1:{server.server_port}/{settings['protocol']}"
         try:
@@ -2264,6 +2269,207 @@ def context_review():
                 assert not latest["manualRetry"] and latest["stopReason"] == "no_answer"
 
 
+def memory_sources():
+    # Retain IDs across repeated text, edits, compaction and public-only forks.
+    for p in PROTOCOLS:
+        for side in (False, True):
+            for mode in ("pair", "request", "edit", "record", "legacy", "fork", "twice", "excerpt"):
+                compact = mode != "pair"
+                prompt = "Code MAPLE." if mode != "excerpt" else "HEAD " + "rain " * 12500 + " TAIL"
+                plan = [protocol_reply(p, "Sky. " * 1600), protocol_reply(p, "OK")]
+                if compact:
+                    plan.append(protocol_reply(p, SUMMARY))
+                if mode == "twice":
+                    plan.extend([protocol_reply(p, "Lake. " * 1600), protocol_reply(p, SUMMARY)])
+                if mode == "fork":
+                    plan.append(protocol_reply(p, "Copy only"))
+                with case(f"source_{p}_{side}_{mode}", plan, protocol=p, model=chat_model(p)) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    c.ask(prompt, side)
+                    c.ask("Code MAPLE.", side)
+                    rows = list(c.side_rows if side else c.rows)
+                    path = next(c.book.rglob("context.json"))
+                    if compact:
+                        assert c.invoke("compactSession", side)
+                        c.idle(side)
+                    if mode == "legacy":
+                        data = json.loads(path.read_bytes())
+                        data["usage"].pop("summaryThroughId")
+                        data["groups"][0].pop("runId")
+                        path.write_text(json.dumps(data), encoding="utf-8")
+                    if mode in ("edit", "record", "fork"):
+                        mid = rows[int(mode == "record")]["id"]
+                        assert c.invoke("editMessage", mid, "Revised ORCHID.", side)
+                    if mode == "twice":
+                        c.ask("Another day.", side)
+                        assert c.invoke("compactSession", side)
+                        c.idle(side)
+                    c.reopen()
+                    before = path.read_bytes()
+                    used = len(c.requests)
+                    view = c.invoke("previewNextContext", side)
+                    assert "sources" in view and "fixture-private" not in str(view)
+                    items = view["sources"]
+                    assert [m["id"] for m in items[:4]] == [m["id"] for m in rows]
+                    assert [m["number"] for m in items] == list(range(1, len(items) + 1))
+                    assert all(m["branchable"] and len(m["excerpt"]) <= 160 for m in items)
+                    assert before == path.read_bytes() and used == len(c.requests)
+                    kinds = [m["kind"] for m in items]
+                    if mode == "pair":
+                        assert kinds == ["full"] * 4
+                    elif mode == "legacy":
+                        assert view["through"] == 0 and kinds[0] == "unknown"
+                    elif mode == "twice":
+                        assert view["summary"] and view["through"] >= 2
+                        assert len(items) == 6 and view["through"] == 6, kinds
+                        assert items[-1]["kind"] == "range" and items[-2]["kind"] == "request", (
+                            kinds
+                        )
+                    elif mode == "record":
+                        assert items[1]["edited"] and kinds[1] == "record"
+                    elif mode == "excerpt":
+                        assert kinds[0] == "excerpt" and "rain" in items[0]["excerpt"]
+                    elif mode == "request":
+                        assert view["through"] == 2
+                        assert kinds == ["request", "range", "full", "full"]
+                    else:
+                        assert items[0]["edited"] and not view["summary"]
+                        assert items[0]["excerpt"] == "Revised ORCHID."
+                        assert kinds == ["request", "record", "full", "full"]
+                    if mode == "fork":
+                        end = items[1]["id"]
+                        preview = c.invoke("previewBranch", end, side)
+                        assert not c.side_opened
+                        assert c.invoke("branchFromMessage", end, side, preview["revision"])
+                        c.export(True)
+                        assert c.side_opened == 1 and len(c.requests) == used
+                        c.reopen()
+                        copy = c.invoke("previewNextContext", True)["sources"]
+                        assert len(copy) == 2 and all(x["kind"] == "full" for x in copy)
+                        assert copy[0]["edited"] and copy[0]["id"] == rows[0]["id"]
+                        assert c.ask("Check", True)["text"] == "Copy only"
+                        wire = str(c.requests[-1])
+                        assert "ORCHID" in wire and "Code MAPLE" not in wire
+                        assert path.read_bytes() == before
+
+
+def preview_join():
+    # Gate the actual background HTTP response until the foreground has
+    # decided on its cut. This does not fake the clock or a completed preview.
+    for p in PROTOCOLS:
+        for side in (False, True):
+            for mode in (
+                "hit",
+                "timeout",
+                "failure",
+                "cancel",
+                "control",
+                "below",
+                "cut",
+                "revision",
+                "edit",
+                "model",
+                "manual",
+            ):
+                due = mode not in ("below", "edit", "model")
+                same = mode != "cut"
+                enabled = mode != "control"
+                wait = mode in ("hit", "timeout", "failure", "cancel", "manual")
+                reused = mode in ("hit", "manual")
+                gate = threading.Event()
+                arrived = threading.Event()
+
+                class Pending(list):
+                    def __getitem__(self, i):
+                        if i == 2:
+                            arrived.set()
+                            gate.wait(5)
+                        return super().__getitem__(i)
+
+                plan = Pending(
+                    [
+                        protocol_reply(p, "Spring. " * (13000 if same else 8000), tokens=22000),
+                        protocol_reply(
+                            p, "Autumn. " * (4700 if same else 5400), tokens=49500 if due else 44000
+                        ),
+                        protocol_reply(p, "not a summary" if mode == "failure" else SUMMARY),
+                    ]
+                )
+                if due and not reused and mode != "cancel":
+                    plan.append(protocol_reply(p, SUMMARY.replace("BLUE-KITE", "FRESH")))
+                if mode not in ("cancel", "manual", "edit", "model"):
+                    plan.append(protocol_reply(p, "37"))
+                with case(
+                    f"join_preview_{p}_{side}_{mode}",
+                    plan,
+                    protocol=p,
+                    model=chat_model(p),
+                    join_test=enabled,
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    c.ask("Blue Kite has 37 chairs.", side)
+                    c.ask("Read the autumn story.", side)
+                    path = next(c.book.rglob("context.json"))
+                    before = path.read_bytes()
+                    assert c.manage("prepare", side)
+                    assert arrived.wait(4)
+                    try:
+                        if mode == "edit":
+                            rows = c.side_rows if side else c.rows
+                            assert c.invoke("editMessage", rows[0]["id"], "Now 38.", side)
+                        elif mode == "model":
+                            settings = dict(c.state["modelSettings"], model="other-model")
+                            assert c.invoke("updateModelSettings", settings, "", False, "")
+                        else:
+                            if mode == "revision":
+                                data = json.loads(before)
+                                data["groups"][0]["prompt"] = "Changed source"
+                                path.write_text(json.dumps(data), encoding="utf-8")
+                            if mode == "manual":
+                                assert c.invoke("compactSession", side)
+                            else:
+                                c.submit("How many chairs?", side)
+                            state = c.side if side else c.state
+                            while state["running"] and not c.context(side).get("joiningPreview"):
+                                c.read()
+                            assert bool(c.context(side).get("joiningPreview")) == wait, mode
+                            if mode == "cancel":
+                                c.invoke("side.cancel" if side else "cancelRun")
+                            if mode in ("hit", "manual", "failure"):
+                                gate.set()
+                            c.idle(side)
+                    finally:
+                        gate.set()
+                    context = c.context(side)
+                    assert "backgroundSummary" not in context
+                    if mode in ("edit", "model", "cancel"):
+                        assert context["compactions"] == 0
+                        if mode == "cancel":
+                            assert (c.side_rows if side else c.rows)[-1]["status"] == "cancelled"
+                        continue
+                    if mode == "manual":
+                        phases = context["manualUsage"]
+                    else:
+                        row = (c.side_rows if side else c.rows)[-1]
+                        assert row["status"] == "succeeded" and row["text"] == "37"
+                        phases = row["turnUsage"]["phases"]
+                    assert bool(phases.get("prepared")) == reused, phases
+                    assert ("previewJoinMs" in phases) == wait
+                    if mode == "timeout":
+                        assert phases["previewJoinMs"] >= 250
+                    if reused:
+                        assert "summary" not in phases
+                        assert phases["background"]["summary"]["requests"] == 1
+                    elif due:
+                        assert phases["summary"]["requests"] == 1
+                    assert context["compactions"] == int(due)
+                    c.reopen()
+                    totals = c.context(side)["previewTotals"]
+                    assert totals["count"] == 1 and totals["used"] == int(reused)
+
+
 def prepared_tail():
     for p in PROTOCOLS:
         for side in (False, True):
@@ -3812,6 +4018,328 @@ def session_totals():
                 assert totals["unknown"] == int(kind in ("missing", "retry", "crash"))
 
 
+def cold_preflight():
+    # A previous public turn with no counters is not proof of overflow.
+    notes = "Park code: HAZEL-2859. " + "The boat passed by an island. " * 1000
+    question = "What is the park code?"
+    for p in PROTOCOLS:
+        first = {
+            "responses": dict(status="completed", output=[response_item("OK")]),
+            "messages": dict(stop_reason="end_turn", content=[dict(type="text", text="OK")]),
+            "chat-completions": dict(choices=chat("OK")["choices"]),
+        }[p]
+        for side in (False, True):
+            for mode in ("cut", "format", "auth", "overflow", "other"):
+                failure = length_stop(p, "") if mode == "cut" else protocol_reply(p, "not JSON")
+                plan = [first] + ([(401, "unauthorized")] if mode == "auth" else [failure] * 2)
+                success = mode in ("cut", "format")
+                if success:
+                    plan += [protocol_reply(p, "HAZEL-2859", tokens=10200), protocol_reply(p, "OK")]
+                elif mode == "overflow":
+                    plan.append(OVERFLOW)
+                with case(
+                    f"cold_summary_{p}_{side}_{mode}",
+                    plan,
+                    protocol=p,
+                    model="text-fixture" if mode == "other" else chat_model(p),
+                    policy_test="control",
+                    contextTokens=12288,
+                    outputTokens=128,
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    c.ask(notes, side)
+                    c.reopen()
+                    status = (
+                        "succeeded" if success else "failed" if mode == "auth" else "interrupted"
+                    )
+                    row = c.ask(question, side, status)
+                    assert c.context(side)["compactions"] == 0
+                    c.reopen()
+                    state = c.side if side else c.state
+                    if success:
+                        assert row["text"] == "HAZEL-2859" and not state["draft"]
+                        assert c.ask("Again?", side)["text"] == "OK"
+                        assert any(
+                            e["kind"] == "context_compaction_skipped"
+                            and e["reason"] == "checkpoint_backoff"
+                            for e in c.events()
+                        )
+                    else:
+                        assert state["draft"] == question
+                    if success or mode == "overflow":
+                        target = c.requests[3]
+                        assert not target.get("tools")
+                        assert notes.strip() in str(target) and "not JSON" not in str(target)
+                    assert all(
+                        w.get(
+                            "max_output_tokens", w.get("max_tokens", w.get("max_completion_tokens"))
+                        )
+                        == 128
+                        for w in c.requests
+                    )
+
+
+def structured_joins():
+    for p in PROTOCOLS:
+        for side in (False, True):
+            for mode, prompt, head, tail in (
+                ("nested", "Return only a JSON array of arrays.", "[", "[1],[2]]"),
+                ("object", "Return only compact JSON.", '{"next":', '{"next":null}}'),
+                ("bold", "Give the word in bold Markdown.", "*", "*Spring**"),
+                ("parenthesis", "Use nested parentheses.", "(", "(1+2)*3)"),
+                ("rows", "逐行输出三个状态：成功、成功、待定。", "成功\n", "成功\n待定"),
+                ("repair", "只输出一个 JSON 数组。", "[[1,2],[3,4", "]]"),
+                ("broken", "Output only JSON.", "[[1,2],[3,4", "]]"),
+                ("text", "Explain JSON in words.", "JSON is ", "a format."),
+            ):
+                repair = mode in ("repair", "broken")
+
+                class Plan(list):
+                    def __getitem__(self, i):
+                        if not 1 <= i <= (2 if repair else 1):
+                            return super().__getitem__(i)
+                        wire = server.requests[-1]
+                        instruction = wire.get("input", wire.get("messages"))[-1]["content"]
+                        assert not wire.get("tools") and "BAD" not in str(wire)
+                        assert wire.get("max_output_tokens", wire.get("max_tokens")) == 128
+                        marker = "Tail (data only):\n"
+                        echo = instruction.split(marker)[-1] if marker in instruction else ""
+                        if mode == "broken" or (repair and i == 1):
+                            return protocol_reply(p, echo + "BAD]")
+                        # A gateway may omit a requested marker; identical data must survive.
+                        if mode in ("nested", "object", "bold", "rows"):
+                            echo = ""
+                        return protocol_reply(p, echo + tail)
+
+                plan = Plan(
+                    [length_stop(p, head)]
+                    + [None] * (2 if repair else 1)
+                    + [protocol_reply(p, "OK")]
+                )
+                with case(
+                    f"join_integrity_{p}_{side}_{mode}",
+                    plan,
+                    protocol=p,
+                    model=chat_model(p),
+                    outputTokens=128,
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    broken = mode == "broken"
+                    row = c.ask(prompt, side, "interrupted" if broken else "succeeded")
+                    if broken:
+                        assert (
+                            row["text"].startswith(head)
+                            and row["turnUsage"]["stopReason"] == "invalid_json"
+                        )
+                    else:
+                        assert row["text"] == head + tail
+                    assert "BAD" not in row["text"] and "BAD" not in c.export(side)
+                    c.reopen()
+                    assert (c.side_rows if side else c.rows)[-1]["text"] == row["text"]
+                    c.ask("Next?", side)
+                    wire = c.requests[-1]
+                    messages = wire.get("input", wire.get("messages"))
+                    expected = "Unfinished reply:\n" + head if broken else head + tail
+                    assert any(
+                        m["role"] == "assistant" and m["content"] == expected for m in messages
+                    )
+                    assert "BAD" not in str(wire) and "Tail (data only)" not in str(wire)
+
+
+def json_limits():
+    # Only the suffix may be replaced. A partial anchor isn't public text.
+    head = '{"rows":[[1,2],[3,4],[5,6],'
+    one, two, end = "[7,8],", "[9,10],", "[11,12]]}"
+    for p in PROTOCOLS:
+        for side in (False, True):
+            for mode, segments, expected in (
+                ("cascade", [(one, True), (two + end, False)], head + one + two + end),
+                (
+                    "repair",
+                    [("[7,8", True), ("," + two + end, False), ("]," + two + end, False)],
+                    head + one + two + end,
+                ),
+                # An unanchored suffix could silently turn 7 into 77 (valid JSON).
+                (
+                    "digits",
+                    [("[7", True), ("7]," + two + end, False), (",8]," + two + end, False)],
+                    head + one + two + end,
+                ),
+                ("limit", [(one, True), (two, True), ("[11", True)], head + one + two + "[11"),
+                ("anchor", [("", True)], head),
+            ):
+
+                class Plan(list):
+                    def __getitem__(self, i):
+                        if not 1 <= i <= len(segments):
+                            return super().__getitem__(i)
+                        wire = server.requests[-1]
+                        assert not wire.get("tools") and "BAD" not in str(wire)
+                        assert wire.get("max_output_tokens", wire.get("max_tokens")) == 128
+                        history = wire.get("input", wire.get("messages"))
+                        draft = history[-2]["content"]
+                        instruction = history[-1]["content"]
+                        progress = "".join(part for part, cut in segments[: i - 1] if cut)
+                        if mode in ("digits", "repair") and i == 3:
+                            # The gateway ignored the requested tail. Regenerate
+                            # the unfinished value without seeing it in the prompt.
+                            assert draft == head and "Tail (data only)" not in instruction
+                            text = expected[len(draft) :]
+                            if mode == "repair":
+                                text = "," + text
+                            return protocol_reply(p, text)
+                        anchor = instruction.split("Tail (data only):\n")[-1]
+                        assert draft == head + progress and anchor == draft[-24:]
+                        part, limited = segments[i - 1]
+                        text = anchor + part if part else anchor[:2]
+                        if mode == "digits" and i == 2:
+                            text = part
+                        return protocol_reply(p, text, limited=limited)
+
+                plan = Plan(
+                    [length_stop(p, head)] + [None] * len(segments) + [protocol_reply(p, "OK")]
+                )
+                with case(
+                    f"json_limits_{p}_{side}_{mode}",
+                    plan,
+                    protocol=p,
+                    model=chat_model(p),
+                    outputTokens=128,
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    done = mode in ("cascade", "repair", "digits")
+                    row = c.ask(
+                        "Output one compact JSON object.",
+                        side,
+                        "succeeded" if done else "interrupted",
+                    )
+                    if done:
+                        assert row["text"] == expected
+                    else:
+                        assert (
+                            row["text"].startswith(expected)
+                            and row["turnUsage"]["stopReason"] == "output_limit"
+                        )
+                    assert "BAD" not in c.export(side)
+                    c.reopen()
+                    assert (c.side_rows if side else c.rows)[-1]["text"] == row["text"]
+                    c.ask("Next?", side)
+                    wire = c.requests[-1]
+                    history = wire.get("input", wire.get("messages"))
+                    assert history[-2]["content"] == (
+                        expected if done else "Unfinished reply:\n" + expected
+                    )
+
+
+def structured_recovery():
+    # If reasoning consumed the first answer, don't replace the user's
+    # format with a request for shorter prose before the very first byte.
+    for p in PROTOCOLS:
+        for side in (False, True):
+            for limited in (False, True):
+                for fmt, head, tail in (
+                    ("JSON", "[[1,1],[2,2", "]]"),
+                    ("CSV", "1,2,3\n4,", "5,6"),
+                ):
+                    with case(
+                        f"structured_recovery_{p}_{side}_{limited}_{fmt}",
+                        [
+                            protocol_reply(p, "", limited=limited),
+                            length_stop(p, head),
+                            protocol_reply(p, tail),
+                        ],
+                        protocol=p,
+                        model=chat_model(p),
+                        outputTokens=128,
+                        policy_test="control",
+                    ) as c:
+                        if side:
+                            assert c.invoke("createSideChat")
+                        row = c.ask(f"Use only the requested {fmt} format.", side)
+                        assert row["text"] == head + tail
+                        retry = c.requests[1]
+                        instructions = retry.get("input", retry.get("messages"))[-1]["content"]
+                        assert "plain text" not in instructions and fmt in instructions
+                        for w in c.requests:
+                            assert w.get(
+                                "max_output_tokens", w.get("max_tokens")
+                            ) == 128 and not w.get("tools")
+                        c.reopen()
+                        assert (c.side_rows if side else c.rows)[-1]["text"] == head + tail
+
+
+def csv_limits():
+    # Omitting the separator would silently change two fields into 4142.
+    previous = "31,32,33\n34,35,36\n37,38,39\n"
+    head = previous + "40,41"
+    tail = "42\n43,44,45"
+    for p in PROTOCOLS:
+        for side in (False, True):
+            for valid in (True, False):
+                suffix = ("40,41," if valid else "40,44,") + tail
+                with case(
+                    f"csv_limits_{p}_{side}_{valid}",
+                    [
+                        length_stop(p, head),
+                        protocol_reply(p, tail),
+                        protocol_reply(p, suffix),
+                        protocol_reply(p, "OK"),
+                    ],
+                    protocol=p,
+                    model=chat_model(p),
+                    outputTokens=128,
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    row = c.ask(
+                        "只输出三列数字的 CSV。", side, "succeeded" if valid else "interrupted"
+                    )
+                    correction = c.requests[2]
+                    wire = correction.get("input", correction.get("messages"))
+                    assert wire[-2]["content"] == previous and "40,41" not in wire[-1]["content"]
+                    if valid:
+                        expected = head + "," + tail
+                        assert row["text"] == expected
+                    else:
+                        expected = "Unfinished reply:\n" + head
+                        assert row["turnUsage"]["stopReason"] == "ambiguous_csv"
+                    assert "4142" not in c.export(side) and "40,44" not in c.export(side)
+                    c.reopen()
+                    c.ask("Next?", side)
+                    wire = c.requests[-1]
+                    assert wire.get("input", wire.get("messages"))[-2]["content"] == expected
+
+
+def event_lines():
+    for p in PROTOCOLS:
+        for sep, label in ((b"\r", "cr"), (b"\r\n", "crlf"), (b"\n", "lf")):
+            for side in (False, True):
+                text = "春\ufeff天 -327"
+                body = b"\xef\xbb\xbf" + protocol_reply(p, text).replace(b"\n", sep)
+                with case(
+                    f"event_lines_{p}_{label}_{side}",
+                    [body, protocol_reply(p, "OK")],
+                    protocol=p,
+                    model=chat_model(p),
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    assert c.ask(QUESTION, side)["text"] == text
+                    c.reopen()
+                    assert text in c.export(side)
+                    c.ask("Next?", side)
+                    wire = c.requests[-1]
+                    history = wire.get("input", wire.get("messages"))
+                    content = history[-2]["content"]
+                    if isinstance(content, list):
+                        assert len(content) == 1
+                        content = content[0]["text"]
+                    assert content == text
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Chat replay requires Python assertions")
@@ -3876,7 +4404,20 @@ if __name__ == "__main__":
         checkpoint_backoff: 72,
     }
     suites = dict(
-        replay=groups, continuity=continuity, reliability=reliability, recovery=recovery_groups
+        integrity={
+            cold_preflight: 30,
+            structured_joins: 48,
+            json_limits: 30,
+            csv_limits: 12,
+            structured_recovery: 24,
+            event_lines: 18,
+        },
+        memory={memory_sources: 48},
+        preview={preview_join: 66},
+        replay=groups,
+        continuity=continuity,
+        reliability=reliability,
+        recovery=recovery_groups,
     )
     select = parser.add_mutually_exclusive_group()
     select.add_argument(

@@ -55,10 +55,10 @@ neverd lua game.luauc --profile=luau-0.659
 
 - `unittests/lua/fixtures`의 자체 소스와 컴파일러 매니페스트는 디버그 정보가 있는/제거된 산출물, 제어 흐름, 가변 인자, 정수 하위 타입, 메타메서드 순서, 종료 처리를 다룹니다. 동작 검증 스크립트는 이 자체 입력을 컴파일하고 기록된 바이트 해시를 확인한 뒤, 원본과 복원된 **소스 텍스트**를 각각 맞는 인터프리터로 실행합니다. 제출된 바이트코드는 절대 실행하지 않습니다.
 - 릴리스 매니페스트에는 컴파일러, 플래그, 입력 해시, 독립적인 명령어 관측 결과가 기록되어 있습니다. 항목 하나를 재현하려면 `python3 unittests/lua/qualify_releases.py ID --cli PATH --compiler PATH --runtime PATH`를 실행합니다.
-- `unittests/lua/LuaRecoveryTests.cpp`는 손상된 피연산자, 누락된 보조 워드, 대표 청크의 잘린 모든 접두부, 취소를 검증합니다. `tools/neverd-qt/tests/LuaRecoveryDialogTests.cpp`는 실제 CLI와 데스크톱 내보내기 결과를 비교합니다.
+- `unittests/lua/LuaRecoveryTests.cpp`는 손상된 피연산자, 누락된 보조 워드, 대표 청크의 잘린 모든 접두부, 취소를 검증합니다. `tools/neverd-gui/tests/LuaRecoveryDialogTests.cpp`는 실제 CLI와 데스크톱 내보내기 결과를 비교합니다.
 
 ```sh
-python3 scripts/build.py build-release --target NeverDLuaRecoveryTests neverd-qt-lua-tests --parallel 4
+python3 scripts/build.py build-release --target NeverDLuaRecoveryTests neverd-gui-lua-tests --parallel 4
 ctest --test-dir build-release -R 'LuaRecovery' --output-on-failure
 python3 unittests/lua/qualify.py --tools /path/to/fixture-toolchains --neverd build-release/bin/neverd
 ```

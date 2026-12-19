@@ -191,6 +191,10 @@
         <translation>لا يوجد رد مكتمل مطابق في هذه المحادثة.</translation>
     </message>
     <message>
+        <source>Restore last prompt</source>
+        <translation>استرجاع السؤال الأخير</translation>
+    </message>
+    <message>
         <source>Copy latest reply</source>
         <translation>نسخ أحدث رد</translation>
     </message>
@@ -414,6 +418,34 @@
 </context>
 <context>
     <name>ContextMeter</name>
+    <message>
+        <source>Retained text</source>
+        <translation>النص المحفوظ</translation>
+    </message>
+    <message>
+        <source>Partial request</source>
+        <translation>جزء من الطلب</translation>
+    </message>
+    <message>
+        <source>In summary range</source>
+        <translation>ضمن نطاق الملخص</translation>
+    </message>
+    <message>
+        <source>Source unknown</source>
+        <translation>مصدر غير معروف</translation>
+    </message>
+    <message>
+        <source>Replaces previous version</source>
+        <translation>يحل محل النسخة السابقة</translation>
+    </message>
+    <message>
+        <source>Show message</source>
+        <translation>عرض الرسالة</translation>
+    </message>
+    <message>
+        <source>Try in a copy</source>
+        <translation>جرّب في نسخة</translation>
+    </message>
     <message>
         <source>Next message context</source>
         <translation>سياق الرسالة التالية</translation>
@@ -1719,8 +1751,8 @@ Analysis revision %3 · %4</source>
         <translation>جهد الاستدلال</translation>
     </message>
     <message>
-        <source>Server default</source>
-        <translation>الإعداد الافتراضي للخادم</translation>
+        <source>Default</source>
+        <translation>افتراضي</translation>
     </message>
     <message>
         <source>Low</source>
@@ -1733,6 +1765,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>High</source>
         <translation>مرتفع</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>مرتفع جدًا</translation>
     </message>
     <message>
         <source>Maximum</source>
@@ -1930,6 +1966,13 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Nothing recorded yet</source>
         <translation>لم يُسجَّل شيء بعد</translation>
+    </message>
+</context>
+<context>
+    <name>ReasoningChoice</name>
+    <message>
+        <source>Effort: %1</source>
+        <translation>الجهد: %1</translation>
     </message>
 </context>
 <context>
@@ -2774,6 +2817,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>This reply reached its time limit. You can continue in this chat.</source>
         <translation>بلغ هذا الرد الحد الزمني. يمكنك المتابعة في هذه المحادثة.</translation>
+    </message>
+    <message>
+        <source>The continuation could not be verified. The earlier draft was kept.</source>
+        <translation>تعذّر التحقق من المتابعة. تم الاحتفاظ بالمسودة السابقة.</translation>
     </message>
     <message>
         <source>The model reached its output limit. You can send another message here.</source>

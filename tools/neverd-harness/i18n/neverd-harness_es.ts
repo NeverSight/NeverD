@@ -191,6 +191,10 @@
         <translation>No hay una respuesta finalizada que coincida en este chat.</translation>
     </message>
     <message>
+        <source>Restore last prompt</source>
+        <translation>Recuperar la última pregunta</translation>
+    </message>
+    <message>
         <source>Copy latest reply</source>
         <translation>Copiar la última respuesta</translation>
     </message>
@@ -414,6 +418,34 @@
 </context>
 <context>
     <name>ContextMeter</name>
+    <message>
+        <source>Retained text</source>
+        <translation>Texto conservado</translation>
+    </message>
+    <message>
+        <source>Partial request</source>
+        <translation>Extracto de la solicitud</translation>
+    </message>
+    <message>
+        <source>In summary range</source>
+        <translation>Dentro del resumen</translation>
+    </message>
+    <message>
+        <source>Source unknown</source>
+        <translation>Origen desconocido</translation>
+    </message>
+    <message>
+        <source>Replaces previous version</source>
+        <translation>Reemplaza la versión anterior</translation>
+    </message>
+    <message>
+        <source>Show message</source>
+        <translation>Ver mensaje</translation>
+    </message>
+    <message>
+        <source>Try in a copy</source>
+        <translation>Probar en una copia</translation>
+    </message>
     <message>
         <source>Next message context</source>
         <translation>Contexto del próximo mensaje</translation>
@@ -1719,8 +1751,8 @@ Revisión del análisis %3 · %4</translation>
         <translation>Esfuerzo de razonamiento</translation>
     </message>
     <message>
-        <source>Server default</source>
-        <translation>Predeterminado del servidor</translation>
+        <source>Default</source>
+        <translation>Predeterminado</translation>
     </message>
     <message>
         <source>Low</source>
@@ -1733,6 +1765,10 @@ Revisión del análisis %3 · %4</translation>
     <message>
         <source>High</source>
         <translation>Alto</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>Muy alto</translation>
     </message>
     <message>
         <source>Maximum</source>
@@ -1930,6 +1966,13 @@ Revisión del análisis %3 · %4</translation>
     <message>
         <source>Nothing recorded yet</source>
         <translation>Aún no hay nada registrado</translation>
+    </message>
+</context>
+<context>
+    <name>ReasoningChoice</name>
+    <message>
+        <source>Effort: %1</source>
+        <translation>Esfuerzo: %1</translation>
     </message>
 </context>
 <context>
@@ -2774,6 +2817,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>This reply reached its time limit. You can continue in this chat.</source>
         <translation>Se agotó el tiempo de esta respuesta. Puedes continuar en este chat.</translation>
+    </message>
+    <message>
+        <source>The continuation could not be verified. The earlier draft was kept.</source>
+        <translation>No se pudo verificar la continuación. Se conservó el borrador anterior.</translation>
     </message>
     <message>
         <source>The model reached its output limit. You can send another message here.</source>

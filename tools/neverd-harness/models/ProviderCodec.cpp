@@ -9,8 +9,11 @@
 
 #include "ProviderCodec.h"
 
+#include <QByteArrayView>
 #include <QJsonDocument>
 #include <QSet>
+#include <algorithm>
+#include <utility>
 
 namespace neverd::harness {
 namespace {
@@ -116,8 +119,7 @@ QJsonObject ProviderCodec::request(const ModelProfile &profile,
     result["tools"] = definitions;
   auto effort = profile.ReasoningEffort;
   if (profile.officialDeepSeek()) {
-    if (effort == "medium")
-      effort = "high";
+    effort = profile.deepSeekEffort();
     if (profile.Protocol == ModelProtocol::Responses) {
       if (effort == "off")
         effort = "none";
@@ -243,21 +245,36 @@ bool ProviderCodec::feed(const QByteArray &bytes,
   if (bytes.size() > limit - WireBytes)
     return exceed(limit);
   WireBytes += bytes.size();
-  Buffer += bytes;
-  while (true) {
-    const qsizetype end = Buffer.indexOf('\n');
-    if ((end < 0 ? Buffer.size() : end) > model_limits::kMaxEventBytes)
+  // A CR dispatches immediately (it may be the last byte of the stream).
+  // Swallow just its optional LF, even when the pair straddles two reads.
+  QByteArrayView rest(bytes);
+  while (!rest.isEmpty()) {
+    if (std::exchange(SkipLF, false) && rest.front() == '\n') {
+      rest = rest.sliced(1);
+      if (responses && ++IdleBytes > model_limits::kMaxResponseBytes)
+        return exceed(model_limits::kMaxResponseBytes);
+      continue;
+    }
+    const auto end = std::find_if(rest.begin(), rest.end(), [](char c) {
+      return c == '\r' || c == '\n';
+    });
+    const auto n = end - rest.begin();
+    if (n > model_limits::kMaxEventBytes - Buffer.size())
       return exceed(model_limits::kMaxEventBytes);
-    if (end < 0)
+    Buffer.append(rest.first(n));
+    if (end == rest.end())
       break;
+    SkipLF = *end == '\r';
+    rest = rest.sliced(n + 1);
     // Bound stalls independently of framing around useful deltas. Neither
     // comments nor empty events count as inference progress.
-    if (responses && (IdleBytes += end + 1) > model_limits::kMaxResponseBytes)
+    if (responses &&
+        (IdleBytes += Buffer.size() + 1) > model_limits::kMaxResponseBytes)
       return exceed(model_limits::kMaxResponseBytes);
-    QByteArray line = Buffer.left(end);
-    Buffer.remove(0, end + 1);
-    if (line.endsWith('\r'))
-      line.chop(1);
+    auto line = std::exchange(Buffer, {});
+    // Wait for the entire first line, not just the first TCP packet.
+    if (std::exchange(FirstLine, false) && line.startsWith("\xef\xbb\xbf"))
+      line.remove(0, 3);
     if (line.isEmpty()) {
       if (!EventData.isEmpty()) {
         EventData.chop(1);

@@ -55,10 +55,10 @@ Die Standardansicht wählt den Einstiegsprototyp aus. Der JSON-Bericht listet nu
 
 - Die eigenen Quellen und das Compiler-Manifest in `unittests/lua/fixtures` decken Artefakte mit und ohne Debug-Informationen, Kontrollfluss, Varargs, Ganzzahl-Untertypen, Metamethoden-Reihenfolge und Finalisierung ab. Das Verhaltensqualifizierungs-Skript kompiliert die eigenen Eingaben, prüft die aufgezeichneten Byte-Hashes und führt den ursprünglichen sowie den rekonstruierten **Quelltext** mit dem jeweils passenden Interpreter aus. Übergebener Bytecode wird nie ausgeführt.
 - Das Release-Manifest hält Compiler, Flags, Eingabe-Hash und unabhängige Instruktionsbeobachtungen fest. Einen Eintrag reproduzieren Sie mit `python3 unittests/lua/qualify_releases.py ID --cli PATH --compiler PATH --runtime PATH`.
-- `unittests/lua/LuaRecoveryTests.cpp` deckt beschädigte Operanden, fehlende Hilfswörter, jedes abgeschnittene Präfix repräsentativer Chunks und den Abbruch ab. `tools/neverd-qt/tests/LuaRecoveryDialogTests.cpp` vergleicht echte CLI- und Desktop-Exporte.
+- `unittests/lua/LuaRecoveryTests.cpp` deckt beschädigte Operanden, fehlende Hilfswörter, jedes abgeschnittene Präfix repräsentativer Chunks und den Abbruch ab. `tools/neverd-gui/tests/LuaRecoveryDialogTests.cpp` vergleicht echte CLI- und Desktop-Exporte.
 
 ```sh
-python3 scripts/build.py build-release --target NeverDLuaRecoveryTests neverd-qt-lua-tests --parallel 4
+python3 scripts/build.py build-release --target NeverDLuaRecoveryTests neverd-gui-lua-tests --parallel 4
 ctest --test-dir build-release -R 'LuaRecovery' --output-on-failure
 python3 unittests/lua/qualify.py --tools /path/to/fixture-toolchains --neverd build-release/bin/neverd
 ```

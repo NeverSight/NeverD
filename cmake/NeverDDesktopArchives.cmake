@@ -42,7 +42,7 @@ add_custom_target(neverd-desktop-archive
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
   foreach(format deb arch)
     add_custom_target(neverd-desktop-${format}
-      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../tools/neverd-qt/package_linux.py"
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../tools/neverd-gui/package_linux.py"
         "${format}" "${_neverd_linux_archive}"
         --version "${CPACK_PACKAGE_VERSION}" --arch "${arch}"
       DEPENDS neverd-desktop-archive USES_TERMINAL VERBATIM)

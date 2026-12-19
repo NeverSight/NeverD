@@ -201,7 +201,7 @@ private:
   bool PlainTurn = false, CompactIntent = false;
   QPointer<HarnessLoop> Preview;
   PreparedChat Prepared;
-  QJsonObject BackgroundUsage;
+  QJsonObject BackgroundUsage, TurnBackground;
   QVariantMap PreviewTotals;
   SessionUsage SessionTotals;
   bool recordPreview(const QString &id, const QString &state,

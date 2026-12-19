@@ -14,13 +14,13 @@ Qt ist optional und wird nur gesucht, wenn `NEVERD_BUILD_GUI=ON` gesetzt ist:
 
 ```sh
 cmake -S . -B build -DNEVERD_BUILD_GUI=ON -DCMAKE_PREFIX_PATH=/path/to/Qt/6.12.0/platform
-python3 scripts/build.py build --target neverd neverd-qt
+python3 scripts/build.py build --target neverd neverd-gui
 ```
 
 Für eine schnelle Desktop-Entwicklung bauen Sie gegen eine passende vorhandene Shared Engine:
 
 ```sh
-cmake -S tools/neverd-qt -B build-gui -G Ninja \
+cmake -S tools/neverd-gui -B build-gui -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH=/path/to/Qt/6.12.0/platform \
   -DNEVERD_ENGINE_LIBRARY=/path/to/libneverd.so
@@ -28,14 +28,16 @@ python3 scripts/build.py build-gui
 ctest --test-dir build-gui --output-on-failure
 ```
 
-| Verwendung | Befehlszeile | Qt-Anwendung |
+| Verwendung | Befehlszeile (CLI) | GUI |
 | --- | --- | --- |
-| Eine Binärdatei analysieren | `neverd` | `neverd-qt` |
-| Mit Harness-Projekten arbeiten | `neverd-harness` | `neverd-harness-qt` |
+| Eine Binärdatei analysieren | `neverd` | `neverd-gui` |
+| Mit Harness-Projekten arbeiten | `neverd-harness` | `neverd-harness-gui` |
 
-Unter Windows erhält jeder Name die Endung `.exe`. Öffnen Sie unter macOS `bin/neverd-qt.app` oder `bin/neverd-harness-qt.app` im Build-Verzeichnis; die paketierten `NeverD.app` und `NeverD Harness.app` tragen ihren Worker im Bundle und behalten die beiden CLI-Befehle in `bin/`. Für Windows gibt es ein ZIP, für Linux ein tar.xz-Archiv; Debian und Ubuntu erhalten zusätzlich ein optionales `.deb`, Arch Linux ein natives `.pkg.tar.zst`. Führen Sie unter Linux `build-gui/bin/neverd-qt FILE` aus oder nutzen Sie den installierten Desktop-Eintrag.
+Kurzbefehle in `bin/`: `nd` und `nd-gui` für NeverD, `ndh` und `ndh-gui` für Harness (jeweils CLI und GUI). Windows verwendet `.cmd`-Skripte, macOS für die GUI ebenfalls Skripte. Die übrigen Kurzbefehle sind relative symbolische Links. Mit `-DNEVERD_COMMAND_ALIASES=OFF` entfallen sie.
 
-Der Build benötigt C++20, CMake 3.24+, Qt 6.12+ (Core, Gui, Widgets, Network, Svg, Sql mit SQLite-Treiber, Concurrent und LinguistTools sowie die Header GuiPrivate und WidgetsPrivate) und für Tests und den MCP-Adapter Python 3.10+. Die erste Konfiguration lädt nlohmann/json 3.11.3 und KDDockWidgets 2.4.1 gegen fest vorgegebene SHA-256-Prüfsummen herunter. Die Desktop-CI pinnt Qt 6.12.0; die erforderlichen Sicherheitspatches stehen im [Paketierungsleitfaden](../../tools/neverd-qt/PACKAGING.md#qt-baseline), und ausgeliefert wird genau der Qt-Build, mit dem die privaten Header kompiliert wurden. Setzen Sie unter Windows `NEVERD_ENGINE_LIBRARY` auf die Laufzeit-DLL und `NEVERD_ENGINE_IMPLIB` auf die zugehörige Importbibliothek `.lib`. Der Worker allein lässt sich ohne Qt mit `NEVERD_BUILD_WORKER=ON` oder durch eigenständiges Konfigurieren von `tools/neverd-worker` bauen.
+Unter Windows erhält jeder Name die Endung `.exe`. Öffnen Sie unter macOS `bin/neverd-gui.app` oder `bin/neverd-harness-gui.app` im Build-Verzeichnis; die paketierten `NeverD.app` und `NeverD Harness.app` tragen ihren Worker im Bundle und behalten die beiden CLI-Befehle in `bin/`. Für Windows gibt es ein ZIP, für Linux ein tar.xz-Archiv; Debian und Ubuntu erhalten zusätzlich ein optionales `.deb`, Arch Linux ein natives `.pkg.tar.zst`. Führen Sie unter Linux `build-gui/bin/neverd-gui FILE` aus oder nutzen Sie den installierten Desktop-Eintrag.
+
+Der Build benötigt C++20, CMake 3.24+, Qt 6.12+ (Core, Gui, Widgets, Network, Svg, Sql mit SQLite-Treiber, Concurrent und LinguistTools sowie die Header GuiPrivate und WidgetsPrivate) und für Tests und den MCP-Adapter Python 3.10+. Die erste Konfiguration lädt nlohmann/json 3.11.3 und KDDockWidgets 2.4.1 gegen fest vorgegebene SHA-256-Prüfsummen herunter. Die Desktop-CI pinnt Qt 6.12.0; die erforderlichen Sicherheitspatches stehen im [Paketierungsleitfaden](../../tools/neverd-gui/PACKAGING.md#qt-baseline), und ausgeliefert wird genau der Qt-Build, mit dem die privaten Header kompiliert wurden. Setzen Sie unter Windows `NEVERD_ENGINE_LIBRARY` auf die Laufzeit-DLL und `NEVERD_ENGINE_IMPLIB` auf die zugehörige Importbibliothek `.lib`. Der Worker allein lässt sich ohne Qt mit `NEVERD_BUILD_WORKER=ON` oder durch eigenständiges Konfigurieren von `tools/neverd-worker` bauen.
 
 ## Dateien öffnen
 
@@ -45,7 +47,7 @@ Der Build benötigt C++20, CMake 3.24+, Qt 6.12+ (Core, Gui, Widgets, Network, S
 
 Eine PE-Aufnahme ohne abschließende TLS- oder Zertifikatsdaten wird geladen, wobei die nicht verfügbaren Metadaten gemeldet werden; unbrauchbare Einstiegs- oder Importmetadaten erscheinen in **Ausgabe**, und ein unbekannter Einstiegspunkt öffnet sich zum Durchsuchen an einer zugeordneten Coderegion, ohne den OEP des Programms zu rekonstruieren. Lokale Pfade verwenden auf jeder Plattform UTF-8, daher funktionieren chinesische Namen, Leerzeichen und andere Unicode-Zeichen, ohne die Windows-Codepage zu ändern. Menüs und Listen verwenden die mitgelieferten Noto-Familien in der Standardgröße der Plattform, Codeansichten das mitgelieferte JetBrains Mono NL; Ctrl plus Mausrad (unter macOS Command) ändert die Codeschrift, und **Schriftgröße zurücksetzen** stellt den Plattformstandard wieder her.
 
-Unter Windows verwendet die Oberfläche mindestens 13 logische Pixel, Noto Sans SemiBold für lateinische Schrift und JetBrains Mono NL Bold für Code. Mit `neverd-qt --default-code-font` testen Sie die mitgelieferte Codeschrift für eine Sitzung. Die gespeicherte Auswahl bleibt erhalten.
+Unter Windows verwendet die Oberfläche mindestens 13 logische Pixel, Noto Sans SemiBold für lateinische Schrift und JetBrains Mono NL Bold für Code. Mit `neverd-gui --default-code-font` testen Sie die mitgelieferte Codeschrift für eine Sitzung. Die gespeicherte Auswahl bleibt erhalten.
 
 Ein Doppelklick auf einen Funktionsnamen in einer Codeansicht folgt ihm im selben Fenster. Zurück und Vor bleiben im aktiven Codefenster und kehren dorthin zurück, wo es zuvor stand: Jeder Sprung fügt dem Verlauf einen Verlaufspunkt hinzu, Klicks und Tasten nach einem Sprung fügen keinen hinzu, und der Pfeil neben der Symbolleistenschaltfläche listet die erreichbaren Verlaufspunkte auf. Ein Doppelklick auf ein goto-Label springt zu dem Block, den es benennt, und Zurück führt zum goto zurück.
 
@@ -80,7 +82,7 @@ Zeichenketten werden standardmäßig in ASCII, UTF-8, UTF-16LE und UTF-32LE gefu
 
 ## Links
 
-**Bearbeiten → Link kopieren** kopiert einen `neverd://`-Link auf die Stelle, die die fokussierte Ansicht zeigt (eine Adresse, eine Funktion oder Pseudocode-Zeile, eine Listenzeile oder einen lokalen Typ). Er hat die Form des IDA-Links, `neverd:///<input>/<resource>?rva=0x1240&view=pseudocode`, mit der Adresse relativ zur Imagebasis und den führenden Ziffern des SHA-256 der Eingabe, damit NeverD Links auf einen anderen Build ablehnen kann. **Springen → Zu Link springen** folgt einem `neverd://`-Link oder einem IDA-Link `ida://`. `neverd-qt --list-instances` listet die laufenden Arbeitsumgebungen auf, `neverd-qt neverd://…` (oder `--link URL`) sendet einen Link an die Arbeitsumgebung, die sein Programm geöffnet hat, und `neverd-qt --register-link-handler` sorgt dafür, dass solche Links von überall so geöffnet werden. Die Server liegen im Laufzeitverzeichnis des Benutzers und lehnen Verbindungen anderer Benutzer ab.
+**Bearbeiten → Link kopieren** kopiert einen `neverd://`-Link auf die Stelle, die die fokussierte Ansicht zeigt (eine Adresse, eine Funktion oder Pseudocode-Zeile, eine Listenzeile oder einen lokalen Typ). Er hat die Form des IDA-Links, `neverd:///<input>/<resource>?rva=0x1240&view=pseudocode`, mit der Adresse relativ zur Imagebasis und den führenden Ziffern des SHA-256 der Eingabe, damit NeverD Links auf einen anderen Build ablehnen kann. **Springen → Zu Link springen** folgt einem `neverd://`-Link oder einem IDA-Link `ida://`. `neverd-gui --list-instances` listet die laufenden Arbeitsumgebungen auf, `neverd-gui neverd://…` (oder `--link URL`) sendet einen Link an die Arbeitsumgebung, die sein Programm geöffnet hat, und `neverd-gui --register-link-handler` sorgt dafür, dass solche Links von überall so geöffnet werden. Die Server liegen im Laufzeitverzeichnis des Benutzers und lehnen Verbindungen anderer Benutzer ab.
 
 ## Tastatur
 
@@ -189,12 +191,12 @@ Die Verbindung fragt denselben Worker und dieselbe Revision ab, startet nie eine
 `cmake --install build-gui --prefix dist` ruft das Deploy-Skript von Qt für die Widgets-, Svg- und Sql-Plugins auf, und die passende Engine samt Abhängigkeiten muss in einem verteilbaren Paket enthalten sein. Unter macOS lässt sich ein ad hoc signiertes Entwicklungs-Bundle erstellen:
 
 ```sh
-python3 tools/neverd-qt/package_macos.py --build-dir build-gui \
+python3 tools/neverd-gui/package_macos.py --build-dir build-gui \
   --engine /absolute/path/to/libneverd.dylib \
   --qt-dir /path/to/Qt/6.12.0/macos --output dist/NeverD.app
 ```
 
-Dies ist eine Entwicklungsanwendung, kein notarisiertes Release. Testen Sie vor einer öffentlichen Veröffentlichung native Dialoge, IME, Barrierefreiheit, Bildschirme mit gemischter DPI und Plattformpaketierung auf jeder Zielplattform, da Offscreen-Tests sie nicht belegen. `--startup-benchmark` schreibt Startmeilensteine vom Einstieg in main bis zum ersten gezeichneten Listing (siehe das [Benchmark-Harness](../../tools/neverd-qt/benchmarks/README.md)). Siehe den [Paketierungsleitfaden](../../tools/neverd-qt/PACKAGING.md) für Abhängigkeits- und Lizenzeingaben und den [Qualifizierungsnachweis](gui-qualification.md) für gemessene Belege und verbleibende Release-Kriterien.
+Dies ist eine Entwicklungsanwendung, kein notarisiertes Release. Testen Sie vor einer öffentlichen Veröffentlichung native Dialoge, IME, Barrierefreiheit, Bildschirme mit gemischter DPI und Plattformpaketierung auf jeder Zielplattform, da Offscreen-Tests sie nicht belegen. `--startup-benchmark` schreibt Startmeilensteine vom Einstieg in main bis zum ersten gezeichneten Listing (siehe das [Benchmark-Harness](../../tools/neverd-gui/benchmarks/README.md)). Siehe den [Paketierungsleitfaden](../../tools/neverd-gui/PACKAGING.md) für Abhängigkeits- und Lizenzeingaben und den [Qualifizierungsnachweis](gui-qualification.md) für gemessene Belege und verbleibende Release-Kriterien.
 
 ## Interaktive Byte-Patches
 

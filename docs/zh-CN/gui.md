@@ -14,13 +14,13 @@ Qt 是可选依赖，只有 `NEVERD_BUILD_GUI=ON` 时才会查找：
 
 ```sh
 cmake -S . -B build -DNEVERD_BUILD_GUI=ON -DCMAKE_PREFIX_PATH=/path/to/Qt/6.12.0/platform
-python3 scripts/build.py build --target neverd neverd-qt
+python3 scripts/build.py build --target neverd neverd-gui
 ```
 
 如需快速进行桌面开发，可针对已有的、版本匹配的共享引擎构建：
 
 ```sh
-cmake -S tools/neverd-qt -B build-gui -G Ninja \
+cmake -S tools/neverd-gui -B build-gui -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH=/path/to/Qt/6.12.0/platform \
   -DNEVERD_ENGINE_LIBRARY=/path/to/libneverd.so
@@ -28,14 +28,16 @@ python3 scripts/build.py build-gui
 ctest --test-dir build-gui --output-on-failure
 ```
 
-| 用途 | 命令行 | Qt 应用 |
+| 用途 | 命令行 (CLI) | GUI |
 | --- | --- | --- |
-| 分析二进制文件 | `neverd` | `neverd-qt` |
-| 处理 Harness 项目 | `neverd-harness` | `neverd-harness-qt` |
+| 分析二进制文件 | `neverd` | `neverd-gui` |
+| 处理 Harness 项目 | `neverd-harness` | `neverd-harness-gui` |
 
-在 Windows 上，每个名称都带 `.exe`。在 macOS 上，请打开构建目录中的 `bin/neverd-qt.app` 或 `bin/neverd-harness-qt.app`；打包后的 `NeverD.app` 和 `NeverD Harness.app` 把工作进程放在应用包内，两个 CLI 命令位于 `bin/`。Windows 提供 ZIP，Linux 提供 tar.xz 压缩包，Debian 和 Ubuntu 另有可选的 `.deb`，Arch Linux 另有原生的 `.pkg.tar.zst`。在 Linux 上，运行 `build-gui/bin/neverd-qt FILE`，或使用已安装的桌面入口。
+`bin/` 中提供四个快捷命令：`nd` 和 `nd-gui` 分别启动 NeverD 的命令行和图形界面，`ndh` 和 `ndh-gui` 对应 Harness 的两个入口。Windows 使用 `.cmd` 启动脚本，macOS 的图形界面使用 shell 启动脚本，其余快捷命令使用相对符号链接。配置时添加 `-DNEVERD_COMMAND_ALIASES=OFF` 可禁用这些快捷命令。
 
-构建需要 C++20、CMake 3.24+、Qt 6.12+（Core、Gui、Widgets、Network、Svg、带 SQLite 驱动的 Sql、Concurrent 和 LinguistTools，外加 GuiPrivate 与 WidgetsPrivate 头文件），测试和 MCP 适配器还需要 Python 3.10+。首次配置时会按固定的 SHA-256 摘要下载 nlohmann/json 3.11.3 和 KDDockWidgets 2.4.1。桌面 CI 固定使用 Qt 6.12.0；所需的安全补丁见[打包指南](../../tools/neverd-qt/PACKAGING.md#qt-baseline)，发布时须附带编译私有头文件所用的那个 Qt 构建。在 Windows 上，请把 `NEVERD_ENGINE_LIBRARY` 设为运行时 DLL，把 `NEVERD_ENGINE_IMPLIB` 设为对应的导入库 `.lib`。也可以不依赖 Qt 单独构建工作进程：使用 `NEVERD_BUILD_WORKER=ON`，或单独配置 `tools/neverd-worker`。
+在 Windows 上，每个名称都带 `.exe`。在 macOS 上，请打开构建目录中的 `bin/neverd-gui.app` 或 `bin/neverd-harness-gui.app`；打包后的 `NeverD.app` 和 `NeverD Harness.app` 把工作进程放在应用包内，两个 CLI 命令位于 `bin/`。Windows 提供 ZIP，Linux 提供 tar.xz 压缩包，Debian 和 Ubuntu 另有可选的 `.deb`，Arch Linux 另有原生的 `.pkg.tar.zst`。在 Linux 上，运行 `build-gui/bin/neverd-gui FILE`，或使用已安装的桌面入口。
+
+构建需要 C++20、CMake 3.24+、Qt 6.12+（Core、Gui、Widgets、Network、Svg、带 SQLite 驱动的 Sql、Concurrent 和 LinguistTools，外加 GuiPrivate 与 WidgetsPrivate 头文件），测试和 MCP 适配器还需要 Python 3.10+。首次配置时会按固定的 SHA-256 摘要下载 nlohmann/json 3.11.3 和 KDDockWidgets 2.4.1。桌面 CI 固定使用 Qt 6.12.0；所需的安全补丁见[打包指南](../../tools/neverd-gui/PACKAGING.md#qt-baseline)，发布时须附带编译私有头文件所用的那个 Qt 构建。在 Windows 上，请把 `NEVERD_ENGINE_LIBRARY` 设为运行时 DLL，把 `NEVERD_ENGINE_IMPLIB` 设为对应的导入库 `.lib`。也可以不依赖 Qt 单独构建工作进程：使用 `NEVERD_BUILD_WORKER=ON`，或单独配置 `tools/neverd-worker`。
 
 ## 打开文件
 
@@ -45,7 +47,7 @@ ctest --test-dir build-gui --output-on-failure
 
 缺少尾部 TLS 或证书数据的 PE 捕获文件仍可加载，并会报告不可用的元数据；无法使用的入口或导入元数据会报告在 **输出** 中，未知入口则在已映射的代码区域打开以便浏览，不会重建程序的 OEP。本地路径在所有平台上都使用 UTF-8，因此中文名称、空格和其他 Unicode 字符无需更改 Windows 系统代码页即可使用。
 
-菜单和列表使用随附的 Noto 字体族，代码视图使用 JetBrains Mono NL。字号跟随桌面设置。Windows 版默认至少使用 13 个逻辑像素，英文界面文字使用 Noto Sans SemiBold，代码使用 JetBrains Mono NL Bold。支持 FreeType 的 Windows 版默认采用灰阶抗锯齿。按住 Ctrl 滚动滚轮（macOS 上为 Command）可调整代码字号。**重置字号** 会保留已选字体和样式。用 `neverd-qt --default-code-font` 可单次试用内置代码字体，原有设置不变。要长期使用，请在 **选项 → 字体** 中恢复默认值并确认。
+菜单和列表使用随附的 Noto 字体族，代码视图使用 JetBrains Mono NL。字号跟随桌面设置。Windows 版默认至少使用 13 个逻辑像素，英文界面文字使用 Noto Sans SemiBold，代码使用 JetBrains Mono NL Bold。支持 FreeType 的 Windows 版默认采用灰阶抗锯齿。按住 Ctrl 滚动滚轮（macOS 上为 Command）可调整代码字号。**重置字号** 会保留已选字体和样式。用 `neverd-gui --default-code-font` 可单次试用内置代码字体，原有设置不变。要长期使用，请在 **选项 → 字体** 中恢复默认值并确认。
 
 在代码视图中双击函数名，会在同一窗口中跟随它。后退和前进始终停留在当前代码窗口，并回到离开时的位置：每次跳转在历史中增加一个停靠点，跳转之后的点击和按键不会增加，工具栏按钮旁边的箭头会列出它能到达的停靠点。双击 goto 标签会移到它所标记的块，后退则回到 goto。
 
@@ -80,7 +82,7 @@ ctest --test-dir build-gui --output-on-failure
 
 ## 链接
 
-**编辑 → 复制链接** 会复制一个 `neverd://` 链接，指向当前聚焦视图所显示的位置（地址、函数或伪代码行、列表行或本地类型）。链接采用 IDA 的形式 `neverd:///<input>/<resource>?rva=0x1240&view=pseudocode`，地址相对于映像基址，并带有输入文件 SHA-256 的前几位，使 NeverD 能拒绝指向其他构建的链接。**跳转 → 跳转到链接** 会跟随 `neverd://` 链接或 IDA 的 `ida://` 链接。`neverd-qt --list-instances` 列出正在运行的工作台，`neverd-qt neverd://…`（或 `--link URL`）把链接发送给已载入该程序的工作台，`neverd-qt --register-link-handler` 则让这类链接在任何位置点击都能这样打开。服务端位于用户的运行时目录中，会拒绝其他用户的连接。
+**编辑 → 复制链接** 会复制一个 `neverd://` 链接，指向当前聚焦视图所显示的位置（地址、函数或伪代码行、列表行或本地类型）。链接采用 IDA 的形式 `neverd:///<input>/<resource>?rva=0x1240&view=pseudocode`，地址相对于映像基址，并带有输入文件 SHA-256 的前几位，使 NeverD 能拒绝指向其他构建的链接。**跳转 → 跳转到链接** 会跟随 `neverd://` 链接或 IDA 的 `ida://` 链接。`neverd-gui --list-instances` 列出正在运行的工作台，`neverd-gui neverd://…`（或 `--link URL`）把链接发送给已载入该程序的工作台，`neverd-gui --register-link-handler` 则让这类链接在任何位置点击都能这样打开。服务端位于用户的运行时目录中，会拒绝其他用户的连接。
 
 ## 键盘
 
@@ -189,12 +191,12 @@ neverd-mcp --attach /absolute/path/to/credentials.json
 `cmake --install build-gui --prefix dist` 会调用 Qt 的部署脚本，处理 Widgets、Svg 和 Sql 插件；可分发的包还必须带上匹配的引擎及其依赖。macOS 可以创建临时签名的开发包：
 
 ```sh
-python3 tools/neverd-qt/package_macos.py --build-dir build-gui \
+python3 tools/neverd-gui/package_macos.py --build-dir build-gui \
   --engine /absolute/path/to/libneverd.dylib \
   --qt-dir /path/to/Qt/6.12.0/macos --output dist/NeverD.app
 ```
 
-这是开发用应用，不是经过公证的发行版。公开发布前，请在每个目标平台上测试原生对话框、输入法、辅助功能、混合 DPI 屏幕和平台打包，因为离屏测试无法证明这些。`--startup-benchmark` 会写出从主入口到首次绘制反汇编清单的启动里程碑（见[基准测试工具](../../tools/neverd-qt/benchmarks/README.md)）。依赖和许可证输入见[打包指南](../../tools/neverd-qt/PACKAGING.md)，实测证据和尚未满足的发布标准见[验收记录](gui-qualification.md)。
+这是开发用应用，不是经过公证的发行版。公开发布前，请在每个目标平台上测试原生对话框、输入法、辅助功能、混合 DPI 屏幕和平台打包，因为离屏测试无法证明这些。`--startup-benchmark` 会写出从主入口到首次绘制反汇编清单的启动里程碑（见[基准测试工具](../../tools/neverd-gui/benchmarks/README.md)）。依赖和许可证输入见[打包指南](../../tools/neverd-gui/PACKAGING.md)，实测证据和尚未满足的发布标准见[验收记录](gui-qualification.md)。
 
 ## 交互式字节补丁
 

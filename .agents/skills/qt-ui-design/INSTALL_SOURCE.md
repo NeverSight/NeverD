@@ -238,3 +238,30 @@ as a separate chat. Compare the opt-in advisor in the
 [Pi advisor extension](https://github.com/philipbrembeck/pi-advisor).
 The isolated one-shot request, tool limits and scrolling distances are
 NeverD choices. No external code or assets were imported.
+
+The 1.66 pass compares [Codex model and effort selection](https://learn.chatgpt.com/docs/codex/cli),
+[Codex rename keys](https://learn.chatgpt.com/docs/reference/commands),
+[Claude Code effort settings](https://code.claude.com/docs/en/model-config)
+and [page navigation](https://code.claude.com/docs/en/keybindings).
+NeverD shares the saved profile across both composers, stages tool access
+in General and reserves the draft's editing keys. Wheel timing and nested
+scroll handoff are local Qt choices. No external code or assets were imported.
+
+The 1.67 review compares the [Codex effort shortcut](https://learn.chatgpt.com/docs/reference/commands)
+and [Claude Code effort commands](https://code.claude.com/docs/en/model-config).
+Protocol references: [OpenAI](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create),
+[Anthropic](https://platform.claude.com/docs/en/build-with-claude/effort)
+and [DeepSeek's native effort aliases](https://api-docs.deepseek.com/guides/thinking_mode/).
+The explicit slash retry, local argument picker and focus behavior are
+NeverD decisions. No external code or assets were imported.
+
+The 1.68 review compared the [Codex effort shortcut](https://learn.chatgpt.com/docs/reference/commands)
+and [Claude Code effort controls](https://code.claude.com/docs/en/model-config#adjust-effort-level).
+The single-column menu, translated command arguments and pointer handoff
+are NeverD choices. See Qt's [HoverHandler](https://doc.qt.io/qt-6/qml-qtquick-hoverhandler.html).
+No external code or assets were imported.
+
+The 1.69 review compared [Codex prompt recall](https://learn.chatgpt.com/docs/reference/commands)
+and [Claude Code's classic reverse search](https://code.claude.com/docs/en/interactive-mode#reverse-search-with-ctrl-r).
+NeverD keeps ↑ for its picker, limits recall to the active chat and never
+sends a result on selection. No external code or assets were imported.

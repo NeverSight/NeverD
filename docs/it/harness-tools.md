@@ -10,7 +10,7 @@ Registra ogni programma una sola volta in Harness. A ogni CLI esterna basta una 
 
 ## Registrare una sorgente
 
-In `neverd-harness-qt` apri **Impostazioni area di lavoro → Generali → Centro strumenti** oppure avvia il programma con `--show-tool-center`. Scegli un eseguibile locale e immetti un argomento per campo, senza virgolette della shell. Per un plugin di processo scegli il manifesto e il [catalogo degli strumenti](tools-layer.md). La registrazione non installa pacchetti né esamina il progetto.
+In `neverd-harness-gui` apri **Impostazioni area di lavoro → Generali → Centro strumenti** oppure avvia il programma con `--show-tool-center`. Scegli un eseguibile locale e immetti un argomento per campo, senza virgolette della shell. Per un plugin di processo scegli il manifesto e il [catalogo degli strumenti](tools-layer.md). La registrazione non installa pacchetti né esamina il progetto.
 
 La nuova sorgente è abilitata ma nessuno ha ancora accesso. Seleziona **NeverD Harness** (`agent`), **Client esterni** (`external`) o entrambi. Le modifiche vengono salvate subito. Sostituisci i percorsi nell’esempio: entrambi potranno usare il server di documentazione, ma solo Harness potrà chiamare il plugin di calcolo.
 
@@ -86,9 +86,13 @@ La cronologia mostra gli ultimi 50 lotti con modifiche, dal più recente. Regist
 
 Dopo aver attivato la cifratura, apri **Chiavi e trasferimento** nella panoramica dei backup.
 
-- **Crea chiave di recupero**: finché hai accesso, salva un nuovo file `.ndkey` fuori dalla cartella dati di Harness. Tienilo al sicuro e separato dai backup. Chi possiede entrambi può leggerli. Se perdi la credenziale di sistema, scegli **Recupera accesso** con la chiave corrispondente e il file di protezione intatto. Dopo aver perso l’accesso non puoi creare una chiave per decifrare i dati.
+- **Crea chiave di recupero**: finché hai accesso, salva un nuovo file `.ndkey` fuori dalla cartella dati di Harness. Tienilo al sicuro e separato dai backup. Chi possiede entrambi può leggerli. Se perdi la credenziale di sistema, scegli **Recupera accesso** con la chiave corrispondente e il file di protezione intatto. Dopo aver perso l’accesso non puoi creare una chiave per decifrare i dati. In Windows puoi digitare direttamente un percorso locale come `D:\Offline keys\recovery.ndkey`. Usa un nuovo nome di file ed evita `..`.
 - **Ruota chiave di cifratura** cifra di nuovo le cronologie protette e crea un nuovo file di recupero. In caso di interruzione conserva il nuovo file e scegli **Riprendi rotazione**. Le esportazioni precedenti richiedono ancora la chiave originale.
 - **Esporta backup cifrati** crea una nuova cartella `client-backups` per i profili attuali. Trasferisci separatamente l’intera cartella e la chiave. Attiva la cifratura sul nuovo dispositivo e controlla l’anteprima in **Importa da un altro dispositivo**. Le cronologie esistenti vengono ignorate. L’importazione cifra di nuovo le versioni con la chiave locale senza cambiare le impostazioni. Esamina e conferma il ripristino separatamente: viene aggiunta o rimossa solo la voce gestita `neverd` con i percorsi locali. I conflitti vengono ignorati.
+
+**Cambio di sistema.** Harness usa il Portachiavi di macOS, DPAPI su Windows o Secret Service su Linux. Su macOS, quando cambi il percorso di un profilo client, non modificare la variabile `HOME` dell’account. Su Linux verifica che il servizio sia attivo e sbloccato nella sessione desktop corrente. Su Windows copiare la cartella `credentials` non concede l’accesso a un altro account. In entrambe le direzioni usa l’esportazione cifrata e il file `.ndkey` corrispondente, non la credenziale di sistema. Dopo l’importazione crea una chiave di recupero per la destinazione se non ne ha già una. Conserva l’originale fino alla verifica del ripristino.
+
+**Verificare il ripristino nell’interfaccia.** Il file `.ndkey` di origine sblocca l’esportazione, non la cronologia locale di destinazione. Per provare la procedura senza modificare i tuoi profili, esegui `gh workflow run harness-native-backups.yml --ref dev`. Sui tre sistemi il test usa `neverd-harness-gui` con profili temporanei, crea copie di backup, ruota la chiave e recupera l’accesso dopo un riavvio senza la credenziale di sistema. Per tutte e sei le direzioni di trasferimento verifica che l’importazione lasci invariate le impostazioni, poi visualizza l’anteprima e conferma separatamente il ripristino.
 
 ### Test connessione
 
@@ -129,7 +133,7 @@ Per altri formati usa lo stesso eseguibile e lo stesso elenco di argomenti. Non 
 ## Percorso di una chiamata
 
 ```text
-neverd-harness-qt ── serve --stdio ── manageTools ─┐
+neverd-harness-gui ── serve --stdio ── manageTools ─┐
 neverd-harness tools ──────────────────────────────┴─ ToolCatalog → tools.json
 
 HarnessLoop                 ── agent    ─┐
@@ -143,7 +147,7 @@ MCP client → gateway --stdio ── external ─┴─ ToolHub ← ToolCatalog
                               MCP server           NPH plugin
 ```
 
-1. La finestra chiama [`manageTools`](../../tools/neverd-harness-qt/ui/ToolCenter.qml) sulla connessione esistente. Come la CLI, usa [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp) e [`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp) per convalidare e salvare le impostazioni in modo atomico. Visualizzare l’elenco non avvia i programmi e non mostra gli argomenti.
+1. La finestra chiama [`manageTools`](../../tools/neverd-harness-gui/ui/ToolCenter.qml) sulla connessione esistente. Come la CLI, usa [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp) e [`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp) per convalidare e salvare le impostazioni in modo atomico. Visualizzare l’elenco non avvia i programmi e non mostra gli argomenti.
 
 2. [`ToolHub`](../../tools/neverd-harness/runtime/ToolHub.cpp) seleziona le sorgenti abilitate e autorizzate per ciascun utilizzatore e le registra nella relativa istanza di [`NphTools`](../../tools/neverd-harness/runtime/NphTools.cpp). [`ToolRegistry`](../../lib/tools/ToolRegistry.cpp) fissa le registrazioni esatte per ogni passo del modello o connessione al gateway. Lo strumento `search` del server `docs` compare come `docs__search`. Ai nomi lunghi o non portabili viene aggiunto un suffisso hash. Usa il nome pubblicato.
 

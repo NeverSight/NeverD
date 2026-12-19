@@ -32,6 +32,7 @@ struct PreparedChat {
   QJsonObject Source;
   QJsonArray Retained;
   qsizetype Summarized = 0;
+  bool ExactSource = false;
   bool matches(const QJsonObject &context);
   QString Summary;
 };
@@ -103,6 +104,9 @@ public:
   bool CompactOnly = false;
   bool PrepareOnly = false;
   PreparedChat Prepared;
+  bool PreviewPending = false;
+  bool joiningPreview() const { return PreviewWait.isValid(); }
+  void resolvePreview(const QString &summary);
   QString RejectedPrompt, StopReason;
   bool HandoffBlocked = false;
   // Link a retained turn to its transcript without sending IDs to the model.
@@ -145,6 +149,7 @@ public:
   QList<std::pair<QString, QString>> records() const { return Notes.records(); }
 signals:
   void preparedUsed();
+  void previewUnused();
   void changed();
   void textDelta(const QString &text);
   void steeringApplied(const QString &inputId);
@@ -220,6 +225,11 @@ private:
   int TextFollowups = 0;
   qsizetype MatchingLength = 0, RequestedOverlap = 0;
   QString JoinMarker;
+  enum class TextFormat { Plain, Json, Csv };
+  TextFormat Format = TextFormat::Plain;
+  bool RetryingStructure = false;
+  bool structured() const { return Format != TextFormat::Plain; }
+  bool ambiguousJoin(QStringView reply, qsizetype skip) const;
   bool PlainChat = false, PublicReply = false, RecoveringOverflow = false;
   bool TextOnlyTrial = false;
   bool RebuiltThinkingReply = false;
@@ -275,6 +285,7 @@ private:
   QMap<QString, QString> SavedScripts;
   bool Running = false, Cancelling = false, Completing = false;
   bool ChatExpired = false;
+  QElapsedTimer PreviewWait;
   QTimer PreflightTimer;
   bool PreflightExpired = false;
   bool RequestSent = false;

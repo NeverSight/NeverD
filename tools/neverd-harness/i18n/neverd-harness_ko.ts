@@ -191,6 +191,10 @@
         <translation>이 대화에 해당하는 완료된 답변이 없습니다.</translation>
     </message>
     <message>
+        <source>Restore last prompt</source>
+        <translation>마지막 질문 불러오기</translation>
+    </message>
+    <message>
         <source>Copy latest reply</source>
         <translation>최근 답변 복사</translation>
     </message>
@@ -414,6 +418,34 @@
 </context>
 <context>
     <name>ContextMeter</name>
+    <message>
+        <source>Retained text</source>
+        <translation>유지된 원문</translation>
+    </message>
+    <message>
+        <source>Partial request</source>
+        <translation>요청 발췌</translation>
+    </message>
+    <message>
+        <source>In summary range</source>
+        <translation>요약 범위 내</translation>
+    </message>
+    <message>
+        <source>Source unknown</source>
+        <translation>출처 알 수 없음</translation>
+    </message>
+    <message>
+        <source>Replaces previous version</source>
+        <translation>이전 버전 대체</translation>
+    </message>
+    <message>
+        <source>Show message</source>
+        <translation>메시지 보기</translation>
+    </message>
+    <message>
+        <source>Try in a copy</source>
+        <translation>사본에서 질문</translation>
+    </message>
     <message>
         <source>Next message context</source>
         <translation>다음 메시지의 컨텍스트</translation>
@@ -1719,8 +1751,8 @@ Analysis revision %3 · %4</source>
         <translation>추론 강도</translation>
     </message>
     <message>
-        <source>Server default</source>
-        <translation>서버 기본값</translation>
+        <source>Default</source>
+        <translation>기본값</translation>
     </message>
     <message>
         <source>Low</source>
@@ -1733,6 +1765,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>High</source>
         <translation>높음</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>매우 높음</translation>
     </message>
     <message>
         <source>Maximum</source>
@@ -1930,6 +1966,13 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Nothing recorded yet</source>
         <translation>아직 기록이 없습니다</translation>
+    </message>
+</context>
+<context>
+    <name>ReasoningChoice</name>
+    <message>
+        <source>Effort: %1</source>
+        <translation>추론: %1</translation>
     </message>
 </context>
 <context>
@@ -2774,6 +2817,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>This reply reached its time limit. You can continue in this chat.</source>
         <translation>이 답변의 제한 시간에 도달했습니다. 이 채팅에서 계속할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>The continuation could not be verified. The earlier draft was kept.</source>
+        <translation>이어 쓴 결과를 확인할 수 없어 이전 초안을 유지했습니다.</translation>
     </message>
     <message>
         <source>The model reached its output limit. You can send another message here.</source>
