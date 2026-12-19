@@ -50,6 +50,7 @@ public:
   QString identity() const { return Identity; }
   /// Whether the session is a workbench's that its user shares: its
   /// revision then also moves with the user's edits.
+  bool native() const { return !Mcp && !Attached; }
   bool attached() const { return Attached; }
   qint64 idleRequestId() const {
     if (Mcp)

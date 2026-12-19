@@ -58,6 +58,16 @@ protected:
   ~Context() = default;
 };
 
+/// Request a host-owned preview, not access to investigation data or edits.
+/// Like MenuContext this is optional; Context's vtable does not change.
+class InvestigationContext {
+public:
+  virtual void previewObservation(const QString &question) = 0;
+
+protected:
+  ~InvestigationContext() = default;
+};
+
 /// Optional workbench menu capability. Query it with dynamic_cast from Context.
 class MenuContext {
 public:

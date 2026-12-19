@@ -1257,6 +1257,22 @@ std::uint64_t ProjectHistory::displayAddress(const Json &command) {
   return parseAddress(command.at("address").get<std::string>());
 }
 
+std::string ProjectHistory::reviewDocument() const {
+  // A receipt attests to the durable command, not just to equal user tables.
+  // As in persist(), accept equivalent formatting but not a replaced history.
+  if (recoveryPending(binary_) || !current() ||
+      !historyMatches(historyPath_, *snapshot_->document, snapshot_->contents))
+    throw Error("stale_project", "The project files or history changed");
+  return document(snapshot_->stateText.empty()
+                      ? StateEncoding(snapshot_->state, 0).Text
+                      : snapshot_->stateText);
+}
+bool ProjectHistory::containsReview(const std::string &id) const {
+  return std::any_of(commands_.begin(), commands_.end(), [&](const auto &row) {
+    return row->Value.contains("review_id") && row->Value.at("review_id") == id;
+  });
+}
+
 Json ProjectHistory::listing(std::size_t offset, std::size_t limit) const {
   Json items = Json::array();
   for (std::size_t i = std::min(offset, commands_.size());

@@ -63,6 +63,9 @@ public:
     cancelled_ = std::move(Probe);
   }
   static bool comparesBinaries();
+  /// Process-local revision counters cannot identify a saved project in
+  /// another worker. Only requested for explicit desktop handoffs.
+  std::string reviewRevision();
   std::string revision() const { return std::to_string(revision_); }
   std::string projectId() const { return projectId_; }
   bool analyzed() const { return analyzed_; }

@@ -65,7 +65,7 @@ set(NEVERD_HARNESS_SOURCES
   models/ModelMetadataLookup.cpp
   runtime/NphTools.cpp runtime/AnalysisSession.cpp runtime/ContextUsage.cpp runtime/HarnessLoop.cpp runtime/ResearchRuntime.cpp runtime/ExecutionTrace.cpp runtime/EvidenceCapture.cpp
   runtime/AnswerSchema.cpp runtime/EvidenceReview.cpp runtime/LiteralCheck.cpp runtime/BuiltinActions.cpp runtime/BuiltinTools.cpp runtime/WorkerSession.cpp runtime/ChangeReview.cpp runtime/ArmFunctionModes.cpp runtime/MemoryLearner.cpp project/ResearchPlan.cpp)
-set(NEVERD_HARNESS_CONTROLLERS app/ConversationTitle.cpp app/HarnessController.cpp app/HarnessModelController.cpp app/HarnessInputController.cpp app/HarnessEvidenceController.cpp app/HarnessContextController.cpp
+set(NEVERD_HARNESS_CONTROLLERS app/ConversationTitle.cpp app/HarnessController.cpp app/HarnessModelController.cpp app/HarnessInputController.cpp app/HarnessEvidenceController.cpp app/WorkbenchHandoff.cpp app/HarnessContextController.cpp
   app/HarnessSideChatController.cpp app/HarnessGoalController.cpp app/SideChat.cpp app/HarnessReviewController.cpp app/HarnessArmModesController.cpp app/HarnessMemoryController.cpp app/HarnessWorkbenchController.cpp)
 # The settings preview and CLI must use the same offline model budgets.
 add_library(neverd-harness-model-defaults STATIC models/ModelDefaults.cpp)
@@ -75,10 +75,11 @@ qt_add_resources(neverd-harness-model-defaults harness_model_defaults
   PREFIX "/harness" FILES models/models.json)
 
 # The CLI owns the runtime. Direct unit tests reuse the private build objects.
+include("${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app/DesktopIpc.cmake")
 add_library(neverd-harness-objects OBJECT ${NEVERD_HARNESS_CONTROLLERS} ${NEVERD_HARNESS_SOURCES})
 target_compile_features(neverd-harness-objects PUBLIC cxx_std_20)
 target_link_libraries(neverd-harness-objects PRIVATE tomlplusplus::tomlplusplus)
-target_link_libraries(neverd-harness-objects PUBLIC neverd-harness-crypto)
+target_link_libraries(neverd-harness-objects PUBLIC neverd-harness-crypto neverd_desktop_ipc)
 target_include_directories(neverd-harness-objects PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 # Languages.def: the workbench's interface languages are the Harness's too.
 target_include_directories(neverd-harness-objects PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app")
@@ -186,6 +187,9 @@ if(BUILD_TESTING)
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatPreview.py"
             "$<TARGET_FILE:neverd-harness>" --self-test)
   set_tests_properties(NeverDHarness.ChatPreviewPolicy PROPERTIES LABELS "NeverDHarness" TIMEOUT 120)
+  add_test(NAME NeverDHarness.HandoffStudy
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/HandoffStudy.py" --self-test)
+  set_tests_properties(NeverDHarness.HandoffStudy PROPERTIES LABELS "NeverDHarness")
   add_test(NAME NeverDHarness.ChatStudies
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatStudies.py"
             --self-test "$<TARGET_FILE:neverd-harness>")
@@ -215,7 +219,8 @@ if(BUILD_TESTING)
   target_link_libraries(NeverDHarnessFixtureMcp PRIVATE Qt6::Core)
   qt_add_executable(NeverDHarnessChangeReviewTests tests/ChangeReviewTests.cpp)
   target_link_libraries(NeverDHarnessChangeReviewTests PRIVATE neverd-harness-objects Qt6::Test)
-  add_test(NAME NeverDHarness.ChangeReview COMMAND NeverDHarnessChangeReviewTests)
+  add_test(NAME NeverDHarness.ChangeReview COMMAND NeverDHarnessChangeReviewTests
+    -o "${CMAKE_BINARY_DIR}/ChangeReview-qtest.txt,txt" -o "-,txt")
   set_tests_properties(NeverDHarness.ChangeReview PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
   qt_add_executable(NeverDHarnessTests tests/ProjectStoreTests.cpp)
   target_compile_features(NeverDHarnessTests PRIVATE cxx_std_20)

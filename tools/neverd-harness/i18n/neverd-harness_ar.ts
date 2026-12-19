@@ -942,6 +942,18 @@ Analysis revision %3 · %4</source>
         <source>Next page</source>
         <translation>الصفحة التالية</translation>
     </message>
+    <message>
+        <source>Choose the workbench project for this build. The saved evidence stays in its original project.</source>
+        <translation>اختر مشروع بيئة العمل لهذا الإصدار. تبقى الأدلة في مشروعها الأصلي.</translation>
+    </message>
+    <message>
+        <source>New function name</source>
+        <translation>اسم الدالة الجديد</translation>
+    </message>
+    <message>
+        <source>Propose rename</source>
+        <translation>اقتراح إعادة تسمية</translation>
+    </message>
 </context>
 <context>
     <name>ExecutionView</name>
@@ -2194,6 +2206,18 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <source>Refresh</source>
         <translation>تحديث</translation>
     </message>
+    <message>
+        <source>Check receipt</source>
+        <translation>التحقق من الإيصال</translation>
+    </message>
+    <message>
+        <source>Review in workbench</source>
+        <translation>مراجعة في بيئة العمل</translation>
+    </message>
+    <message>
+        <source>Undo in workbench</source>
+        <translation>تراجع في بيئة العمل</translation>
+    </message>
 </context>
 <context>
     <name>RunBudgetLabel</name>
@@ -2906,6 +2930,66 @@ Notes, scripts and reports appear here.</source>
         <source>The conversation changed. Preview the branch again.</source>
         <translation>تغيّرت المحادثة. عاين الفرع مجددًا.</translation>
     </message>
+    <message>
+        <source>Historical evidence only: no verified location in a matching workbench project.</source>
+        <translation>تظهر الأدلة السابقة فقط لعدم التحقق من الموقع في مشروع مطابق.</translation>
+    </message>
+    <message>
+        <source>Proposed from saved evidence.</source>
+        <translation>اقتراح يستند إلى دليل محفوظ.</translation>
+    </message>
+    <message>
+        <source>Rename proposed. Open Changes to review it.</source>
+        <translation>اقتُرحت إعادة التسمية. افتح التغييرات لمراجعتها.</translation>
+    </message>
+    <message>
+        <source>Selection added to the investigation draft. Nothing was sent to a model.</source>
+        <translation>أضيف التحديد إلى مسودة التحقيق. لم يُرسل شيء إلى النموذج.</translation>
+    </message>
+    <message>
+        <source>The input is a different build. The saved evidence was not opened.</source>
+        <translation>المدخل لإصدار آخر. لم يُفتح الدليل المحفوظ.</translation>
+    </message>
+    <message>
+        <source>Workbench linked. Use the chat panel to send a selection back.</source>
+        <translation>رُبطت بيئة العمل. أعد إرسال التحديد من لوحة المحادثة.</translation>
+    </message>
+    <message>
+        <source>Automatic object addition was disabled. Request approval before trying again.</source>
+        <translation>أُوقفت الإضافة التلقائية للكائنات. اطلب الموافقة قبل إعادة المحاولة.</translation>
+    </message>
+    <message>
+        <source>Cannot confirm the interrupted registration. Inspect the project before continuing.</source>
+        <translation>تعذّر تأكيد اكتمال التسجيل الذي انقطع. افحص المشروع قبل المتابعة.</translation>
+    </message>
+    <message>
+        <source>Continue in a workspace that can show the pending approval.</source>
+        <translation>تابع في مساحة عمل يمكنها عرض طلب الموافقة المعلّق.</translation>
+    </message>
+    <message>
+        <source>Missing or mismatched workspace object approval. Check the original conversation, project and scope.</source>
+        <translation>سجلّ الموافقة على الكائن في مساحة العمل مفقود أو غير مطابق. تحقّق من المحادثة والمشروع والنطاق الأصليين.</translation>
+    </message>
+    <message>
+        <source>Target project is no longer open.</source>
+        <translation>لم يعد المشروع المستهدف مفتوحًا.</translation>
+    </message>
+    <message>
+        <source>The approved file changed. Request the current path again.</source>
+        <translation>تغيّر الملف الذي تمت الموافقة عليه. أعِد إرسال الطلب باستخدام المسار الحالي.</translation>
+    </message>
+    <message>
+        <source>The object or its source changed since the approval request.</source>
+        <translation>تغيّر الكائن أو مصدره منذ طلب الموافقة.</translation>
+    </message>
+    <message>
+        <source>The requested file changed.</source>
+        <translation>تغيّر الملف المطلوب.</translation>
+    </message>
+    <message>
+        <source>Unknown object approval state.</source>
+        <translation>حالة الموافقة على الكائن غير معروفة.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3080,6 +3164,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The model did not return a text reply.</source>
         <translation>لم يُرجع النموذج ردًا نصيًا.</translation>
+    </message>
+    <message>
+        <source>Cannot resume this object approval. Continue in the original workspace and model profile.</source>
+        <translation>تعذّر استئناف الموافقة على هذا الكائن. تابع في مساحة العمل الأصلية باستخدام ملف تعريف النموذج الأصلي.</translation>
     </message>
 </context>
 <context>

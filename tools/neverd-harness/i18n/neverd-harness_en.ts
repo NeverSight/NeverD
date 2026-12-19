@@ -942,6 +942,18 @@ Analysis revision %3 · %4</translation>
         <source>Next page</source>
         <translation>Next page</translation>
     </message>
+    <message>
+        <source>Choose the workbench project for this build. The saved evidence stays in its original project.</source>
+        <translation>Choose the workbench project for this build. The saved evidence stays in its original project.</translation>
+    </message>
+    <message>
+        <source>New function name</source>
+        <translation>New function name</translation>
+    </message>
+    <message>
+        <source>Propose rename</source>
+        <translation>Propose rename</translation>
+    </message>
 </context>
 <context>
     <name>ExecutionView</name>
@@ -2194,6 +2206,18 @@ During analysis, you can ask for renames, comments or refined types.</translatio
         <source>Refresh</source>
         <translation>Refresh</translation>
     </message>
+    <message>
+        <source>Check receipt</source>
+        <translation>Check receipt</translation>
+    </message>
+    <message>
+        <source>Review in workbench</source>
+        <translation>Review in workbench</translation>
+    </message>
+    <message>
+        <source>Undo in workbench</source>
+        <translation>Undo in workbench</translation>
+    </message>
 </context>
 <context>
     <name>RunBudgetLabel</name>
@@ -2906,6 +2930,66 @@ Notes, scripts and reports appear here.</translation>
         <source>The conversation changed. Preview the branch again.</source>
         <translation>The conversation changed. Preview the branch again.</translation>
     </message>
+    <message>
+        <source>Historical evidence only: no verified location in a matching workbench project.</source>
+        <translation>Historical evidence only: no verified location in a matching workbench project.</translation>
+    </message>
+    <message>
+        <source>Proposed from saved evidence.</source>
+        <translation>Proposed from saved evidence.</translation>
+    </message>
+    <message>
+        <source>Rename proposed. Open Changes to review it.</source>
+        <translation>Rename proposed. Open Changes to review it.</translation>
+    </message>
+    <message>
+        <source>Selection added to the investigation draft. Nothing was sent to a model.</source>
+        <translation>Selection added to the investigation draft. Nothing was sent to a model.</translation>
+    </message>
+    <message>
+        <source>The input is a different build. The saved evidence was not opened.</source>
+        <translation>The input is a different build. The saved evidence was not opened.</translation>
+    </message>
+    <message>
+        <source>Workbench linked. Use the chat panel to send a selection back.</source>
+        <translation>Workbench linked. Use the chat panel to send a selection back.</translation>
+    </message>
+    <message>
+        <source>Automatic object addition was disabled. Request approval before trying again.</source>
+        <translation>Automatic object addition was disabled. Request approval before trying again.</translation>
+    </message>
+    <message>
+        <source>Cannot confirm the interrupted registration. Inspect the project before continuing.</source>
+        <translation>Cannot confirm the interrupted registration. Inspect the project before continuing.</translation>
+    </message>
+    <message>
+        <source>Continue in a workspace that can show the pending approval.</source>
+        <translation>Continue in a workspace that can show the pending approval.</translation>
+    </message>
+    <message>
+        <source>Missing or mismatched workspace object approval. Check the original conversation, project and scope.</source>
+        <translation>Missing or mismatched workspace object approval. Check the original conversation, project and scope.</translation>
+    </message>
+    <message>
+        <source>Target project is no longer open.</source>
+        <translation>Target project is no longer open.</translation>
+    </message>
+    <message>
+        <source>The approved file changed. Request the current path again.</source>
+        <translation>The approved file changed. Request the current path again.</translation>
+    </message>
+    <message>
+        <source>The object or its source changed since the approval request.</source>
+        <translation>The object or its source changed since the approval request.</translation>
+    </message>
+    <message>
+        <source>The requested file changed.</source>
+        <translation>The requested file changed.</translation>
+    </message>
+    <message>
+        <source>Unknown object approval state.</source>
+        <translation>Unknown object approval state.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3080,6 +3164,10 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>The model did not return a text reply.</source>
         <translation>The model did not return a text reply.</translation>
+    </message>
+    <message>
+        <source>Cannot resume this object approval. Continue in the original workspace and model profile.</source>
+        <translation>Cannot resume this object approval. Continue in the original workspace and model profile.</translation>
     </message>
 </context>
 <context>

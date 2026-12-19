@@ -1180,13 +1180,20 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
             return;
           }
           ++PendingReviews;
-          ChangeReview::propose(ProjectValue, parameters, WorkerPath,
-                                Profile.TimeoutSeconds, this,
-                                [this, call](const auto &result) {
-                                  --PendingReviews;
-                                  emit artifactsChanged();
-                                  reply(call, result);
-                                });
+          ChangeReview::propose(
+              ProjectValue, parameters, WorkerPath, Profile.TimeoutSeconds,
+              this, [this, call](QJsonObject result) {
+                --PendingReviews;
+                emit artifactsChanged();
+                if (result["proposal"].isObject()) {
+                  auto proposal = result["proposal"].toObject();
+                  proposal.remove("analysisProject");
+                  proposal.remove("reviewDigest");
+                  proposal.remove("baseState");
+                  result["proposal"] = proposal;
+                }
+                reply(call, result);
+              });
         },
         plugin::ActionEffect::Artifact);
   add("read_evidence", "Read saved evidence. Continue with nextOffset.",
@@ -1207,6 +1214,9 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
           return;
         }
         value.remove("result");
+        // Routing metadata is local to the desktop, not model context.
+        value.remove("analysisProject");
+        value.remove("location");
         reply(call, value);
       });
   add("read_project_file",

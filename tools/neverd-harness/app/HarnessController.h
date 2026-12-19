@@ -155,6 +155,9 @@ public:
                                const QString &guiPath, bool autoAddObjects);
   void enableInteractiveObjectApprovals() { InteractiveObjectApprovals = true; }
   void enableAutomaticTitles() { AutomaticTitles = true; }
+  void openEvidenceInGui(const QString &id, int choice = -1);
+  void proposeRename(const QString &id, const QString &name);
+  bool reviewInGui(const QString &id);
   void openInGui(const QString &objectId);
   bool addMemory(const QString &objectId, const QString &text);
   bool transferMemory(const QString &projectId, const QString &objectId,
@@ -448,6 +451,12 @@ private:
   QHash<SessionKey, QString> ActiveSideIds;
   QHash<SessionKey, GoalState> Goals;
   QHash<SessionKey, std::shared_ptr<RunBudget>> GoalBudgets;
+  bool startChange(const QString &id, bool undo, bool live);
+  void linkWorkbench(const QJsonObject &peer, const QJsonObject &record,
+                     const SessionKey &session);
+  void receiveObservation(const QJsonObject &message, const QJsonObject &record,
+                          const SessionKey &session);
+  QJsonArray Workbenches;
   QJsonObject Evidence;
   QHash<QString, AnalysisSession *> Inspectors;
   QSet<QString> InspectionJobs;

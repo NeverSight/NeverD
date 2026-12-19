@@ -942,6 +942,18 @@ Analysis revision %3 · %4</source>
         <source>Next page</source>
         <translation>下一頁</translation>
     </message>
+    <message>
+        <source>Choose the workbench project for this build. The saved evidence stays in its original project.</source>
+        <translation>請選擇此組建對應的工作台專案。已儲存的證據仍屬於原專案。</translation>
+    </message>
+    <message>
+        <source>New function name</source>
+        <translation>新函式名稱</translation>
+    </message>
+    <message>
+        <source>Propose rename</source>
+        <translation>提議重新命名</translation>
+    </message>
 </context>
 <context>
     <name>ExecutionView</name>
@@ -2194,6 +2206,18 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <source>Refresh</source>
         <translation>重新整理</translation>
     </message>
+    <message>
+        <source>Check receipt</source>
+        <translation>核對回執</translation>
+    </message>
+    <message>
+        <source>Review in workbench</source>
+        <translation>在工作台審閱</translation>
+    </message>
+    <message>
+        <source>Undo in workbench</source>
+        <translation>在工作台復原</translation>
+    </message>
 </context>
 <context>
     <name>RunBudgetLabel</name>
@@ -2906,6 +2930,66 @@ Notes, scripts and reports appear here.</source>
         <source>The conversation changed. Preview the branch again.</source>
         <translation>對話已變更，請重新預覽分支。</translation>
     </message>
+    <message>
+        <source>Historical evidence only: no verified location in a matching workbench project.</source>
+        <translation>僅顯示歷史證據：無法在相符的工作台專案中核實位置。</translation>
+    </message>
+    <message>
+        <source>Proposed from saved evidence.</source>
+        <translation>根據已儲存的證據提出。</translation>
+    </message>
+    <message>
+        <source>Rename proposed. Open Changes to review it.</source>
+        <translation>已提議重新命名。請開啟「變更」審閱。</translation>
+    </message>
+    <message>
+        <source>Selection added to the investigation draft. Nothing was sent to a model.</source>
+        <translation>選取內容已加入調查草稿，未傳送給模型。</translation>
+    </message>
+    <message>
+        <source>The input is a different build. The saved evidence was not opened.</source>
+        <translation>輸入屬於不同組建，未開啟已儲存的證據。</translation>
+    </message>
+    <message>
+        <source>Workbench linked. Use the chat panel to send a selection back.</source>
+        <translation>已連結工作台，可從聊天面板傳回選取內容。</translation>
+    </message>
+    <message>
+        <source>Automatic object addition was disabled. Request approval before trying again.</source>
+        <translation>已停用自動新增物件。請先申請核准，再重試。</translation>
+    </message>
+    <message>
+        <source>Cannot confirm the interrupted registration. Inspect the project before continuing.</source>
+        <translation>無法確認中斷的登錄是否完成。請先檢查專案，再繼續。</translation>
+    </message>
+    <message>
+        <source>Continue in a workspace that can show the pending approval.</source>
+        <translation>請在能顯示待核准請求的工作區中繼續。</translation>
+    </message>
+    <message>
+        <source>Missing or mismatched workspace object approval. Check the original conversation, project and scope.</source>
+        <translation>工作區的物件核准記錄遺失或不符。請核對原始對話、專案和範圍。</translation>
+    </message>
+    <message>
+        <source>Target project is no longer open.</source>
+        <translation>目標專案已關閉。</translation>
+    </message>
+    <message>
+        <source>The approved file changed. Request the current path again.</source>
+        <translation>已核准的檔案已變更。請以目前的路徑重新申請。</translation>
+    </message>
+    <message>
+        <source>The object or its source changed since the approval request.</source>
+        <translation>送出核准請求後，物件或其來源已變更。</translation>
+    </message>
+    <message>
+        <source>The requested file changed.</source>
+        <translation>要求的檔案已變更。</translation>
+    </message>
+    <message>
+        <source>Unknown object approval state.</source>
+        <translation>未知的物件核准狀態。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3080,6 +3164,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The model did not return a text reply.</source>
         <translation>模型未傳回文字回覆。</translation>
+    </message>
+    <message>
+        <source>Cannot resume this object approval. Continue in the original workspace and model profile.</source>
+        <translation>無法繼續此物件的核准程序。請使用原本的工作區和模型設定檔繼續。</translation>
     </message>
 </context>
 <context>

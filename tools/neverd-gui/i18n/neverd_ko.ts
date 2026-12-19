@@ -2484,6 +2484,12 @@ Double-click to go to the declaration.</source>
         <source>Fast pseudocode, for reading</source>
         <translation>빠른 의사 코드, 읽기용</translation>
     </message>
+    <message>
+        <source>Original source:
+%1</source>
+        <translation>원본 소스:
+%1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::CodeView</name>
@@ -4077,6 +4083,38 @@ After:
     <message>
         <source>%1 or %2</source>
         <translation>%1 또는 %2</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>자동</translation>
+    </message>
+    <message>
+        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
+        <translation>F5 의사 코드에만 적용됩니다. 자동 모드는 PE/COFF와 원시 이미지에 Intel을, ELF와 Mach-O에 AT&amp;T를 사용합니다. 디스어셈블리와 패치 어셈블리는 바뀌지 않습니다.</translation>
+    </message>
+    <message>
+        <source>x86/x64 inline assembly:</source>
+        <translation>x86/x64 인라인 어셈블리:</translation>
+    </message>
+    <message>
+        <source>Approve this rename?</source>
+        <translation>이름 변경을 승인할까요?</translation>
+    </message>
+    <message>
+        <source>Open saved evidence from Harness, finish pending edits, then enter a question at the selected address.</source>
+        <translation>Harness에서 저장된 증거를 열고 보류 중인 편집을 마친 뒤 선택한 주소에서 질문을 입력하세요.</translation>
+    </message>
+    <message>
+        <source>Send selection to investigation?</source>
+        <translation>선택 내용을 조사로 보낼까요?</translation>
+    </message>
+    <message>
+        <source>The project, build or revision changed, or there are unsaved edits. Refresh the evidence.</source>
+        <translation>프로젝트, 빌드 또는 리비전이 변경되었거나 저장하지 않은 편집이 있습니다. 증거를 다시 가져오세요.</translation>
+    </message>
+    <message>
+        <source>Undo reviewed rename?</source>
+        <translation>검토한 이름 변경을 취소할까요?</translation>
     </message>
 </context>
 <context>

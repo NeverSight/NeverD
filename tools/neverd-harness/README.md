@@ -2919,10 +2919,22 @@ and **Change review**, in addition to files, object progress, memory and side ch
   resource serial against a replacement process. Open evidence links in answers
   or execution records; the inspector can request C, disassembly, xrefs or CFG
   directly. These are ND's results, not model-generated source. CFG currently
-  uses the native textual result. **Open in the NeverD workbench** currently
-  passes only the file path. The workbench supports [location links](../../docs/gui.md#links),
-  but the standalone evidence button does not send one. See the
-  [proposed handoff](../../docs/harness-architecture.md#proposed-handoff).
+  uses the native textual result. **Open in the NeverD workbench** reopens
+  the saved evidence ID, not whatever happens to be in the query field.
+  Native reads preserve the resolved RVA and view, project path, input hash,
+  source revision and a fingerprint of the committed worker history. A worker's
+  revision counter alone is not portable between processes. Existing
+  [instance routing](../../docs/gui.md#links) prefers a live project. Choose
+  among identical builds or confirm a moved project. Missing provenance,
+  legacy captures, external MCP results, partial snapshots and stale state
+  stay available as historical text. Register a new build separately.
+- **Return a selection:** Keep the destination conversation open. After the
+  verified jump, select code and type a question in the plugin. Choose **↗**
+  instead of Send. Review the destination, address, source evidence ID and
+  selection. Confirmation adds a saved observation and reference to that
+  draft, without invoking a model. Cancellation or a project change does not
+  transfer the observation. The link does not merge chats, settings or grants.
+  See the [multilingual workflow](../../docs/harness-architecture.md).
 - **Research steps:** `read_research_plan` / `update_research_plan` maintain
   per-conversation steps, outcomes, evidence links and unresolved questions.
   The main goal is displayed separately. Completed steps without ND evidence
@@ -2933,6 +2945,57 @@ and **Change review**, in addition to files, object progress, memory and side ch
   a longer investigation needs them. An accepted `submit_result` ends the task
   once prior tool calls have finished. A reply without research reads can use
   the ordinary response path.
+
+### Qualifying the desktop handoff
+
+Run [Desktop GUI](../../.github/workflows/gui.yml) with `handoff_only=true`
+on the branch being qualified. This selects Windows and Linux with a real
+engine and worker, not the default fixture SDK matrix. No model, key or
+paid request is required.
+
+For a local Release desktop build with Harness and
+`NEVERD_WORKER_REAL_ENGINE_TESTS=ON`, build `NeverDHarnessHandoffTests` and
+`NeverDHarnessChangeReviewTests`. Set `NEVERD_HARNESS_ND_WORKER` to the
+matching worker executable and `NEVERD_HARNESS_FIXTURE` to the non-executed
+PE built from [message_codec.c](tests/fixtures/message_codec.c) as in the
+workflow. Run from the repository root:
+
+```sh
+ctest --test-dir build-release -C Release --no-tests=error -V \
+  -R '^NeverDHarness[.](Handoff|HandoffStudy|ChangeReview|gateway_protocol)$'
+```
+
+Require all four tests and no skipped cases. The linked test drives the
+standalone Evidence and Changes QML panels, workspace client, CLI subprocess,
+workbench window, plugin and worker. When run alone it can also build its
+own fixture with Clang and lld-link; ChangeReview needs both variables.
+
+Desktop correctness is not evidence of a better default. Compare all four
+routes with the same engine and inputs: direct workbench, embedded assistant,
+external agent with NeverD MCP, and linked Harness. Use one anonymous block
+per participant. Rotate route order and use equivalent unseen variants.
+For a single function, ask which return value identifies a checksum mismatch;
+for a cross-object task, compare two builds and locate the first difference
+in accepted input. Keep ground truth separate. Have a second person blind to
+the route verify the answer, citations and proposed changes.
+
+Copy the [blank CSV worksheet](tests/fixtures/handoff-study-template.csv)
+outside version control, or generate the identical sheet with the first
+command below. Use a different anonymous block number per participant.
+Run the second command on completed rows from the repository root:
+
+```sh
+python3 -IB tools/neverd-harness/tests/HandoffStudy.py --template > build-release/handoff.csv
+python3 -IB tools/neverd-harness/tests/HandoffStudy.py --report build-release/handoff.csv
+```
+
+Use ISO dates. Record correctness (0/1), analyst and independent review
+seconds, incorrect changes accepted, and measured model spend in USD (zero
+for no model). On the next calendar day, time recovery of the question,
+cited location and last decision. Leave missing cost or next-day fields
+blank. The report separates both task classes, sums human time per trial,
+shows medians and counts, and does not turn missing measurements into zero.
+Keep raw ledgers out of the repository. No human observations are bundled.
 
 ### Reviewed ND changes
 
@@ -2953,8 +3016,26 @@ client rechecks the binary fingerprint and before-value, uses the existing ND
 worker revision/writer lock, saves staged changes, and records the engine's
 history receipt. `neverd-worker` is resolved beside the configured MCP or GUI,
 beside Harness, then through `PATH`; it must have its matching engine library.
-If a GUI holds the writable project lock, close that analysis session first.
-This version does not attach to a live writable GUI session.
+If a workbench owns the writer lock, use **Review in workbench** for a
+supported rename instead. Other standalone changes still require closing
+the writable session first.
+
+**Review in workbench** is available for a pending rename backed by current
+native evidence for the same sidecar project. No provider is required: query
+a named function in Evidence, enter a new name, choose **Propose rename**,
+then open Changes. The live workbench displays the current and proposed
+names and cited excerpts. Cancel leaves the proposal pending. Approval does
+not save staged notes. Save or discard them separately and refresh evidence
+if the project changed. An unpacked database, another project with the same
+bytes, a changed name, or a replaced session cannot authorize this write.
+
+The workspace records an uncertain intent before submission. The active
+writer journals the proposal ID and report digest with the rename. Success
+requires fresh name and history readback. **Check receipt** after an interrupted
+reply only checks that marked history entry and the expected name; an unknown
+result never triggers a second write. **Undo in workbench** requires the
+matching current history and a second explicit confirmation. Neither the
+tools-only gateway nor the attached model receives an edit method.
 
 **Undo this change** requires the current history head, cursor, total and source hash
 to match the recorded receipt exactly. It never searches backwards for a similar

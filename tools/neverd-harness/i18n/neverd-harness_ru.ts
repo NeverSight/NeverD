@@ -942,6 +942,18 @@ Analysis revision %3 · %4</source>
         <source>Next page</source>
         <translation>Следующая страница</translation>
     </message>
+    <message>
+        <source>Choose the workbench project for this build. The saved evidence stays in its original project.</source>
+        <translation>Выберите проект рабочей среды для этой сборки. Данные останутся в исходном проекте.</translation>
+    </message>
+    <message>
+        <source>New function name</source>
+        <translation>Новое имя функции</translation>
+    </message>
+    <message>
+        <source>Propose rename</source>
+        <translation>Предложить переименование</translation>
+    </message>
 </context>
 <context>
     <name>ExecutionView</name>
@@ -2194,6 +2206,18 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <source>Refresh</source>
         <translation>Обновить</translation>
     </message>
+    <message>
+        <source>Check receipt</source>
+        <translation>Проверить квитанцию</translation>
+    </message>
+    <message>
+        <source>Review in workbench</source>
+        <translation>Проверить в рабочей среде</translation>
+    </message>
+    <message>
+        <source>Undo in workbench</source>
+        <translation>Отменить в рабочей среде</translation>
+    </message>
 </context>
 <context>
     <name>RunBudgetLabel</name>
@@ -2906,6 +2930,66 @@ Notes, scripts and reports appear here.</source>
         <source>The conversation changed. Preview the branch again.</source>
         <translation>Разговор изменился. Проверьте ветку ещё раз.</translation>
     </message>
+    <message>
+        <source>Historical evidence only: no verified location in a matching workbench project.</source>
+        <translation>Показаны только сохранённые данные: не удалось подтвердить расположение в подходящем проекте.</translation>
+    </message>
+    <message>
+        <source>Proposed from saved evidence.</source>
+        <translation>Предложено на основе сохранённых данных.</translation>
+    </message>
+    <message>
+        <source>Rename proposed. Open Changes to review it.</source>
+        <translation>Предложено переименование. Откройте «Изменения» для проверки.</translation>
+    </message>
+    <message>
+        <source>Selection added to the investigation draft. Nothing was sent to a model.</source>
+        <translation>Выделение добавлено в черновик исследования. Модели ничего не отправлено.</translation>
+    </message>
+    <message>
+        <source>The input is a different build. The saved evidence was not opened.</source>
+        <translation>Это другая сборка. Сохранённые данные не открыты.</translation>
+    </message>
+    <message>
+        <source>Workbench linked. Use the chat panel to send a selection back.</source>
+        <translation>Рабочая среда подключена. Отправьте выделение обратно через панель чата.</translation>
+    </message>
+    <message>
+        <source>Automatic object addition was disabled. Request approval before trying again.</source>
+        <translation>Автоматическое добавление объектов отключено. Запросите разрешение перед повторной попыткой.</translation>
+    </message>
+    <message>
+        <source>Cannot confirm the interrupted registration. Inspect the project before continuing.</source>
+        <translation>Не удалось подтвердить завершение прерванной регистрации. Проверьте проект, прежде чем продолжить.</translation>
+    </message>
+    <message>
+        <source>Continue in a workspace that can show the pending approval.</source>
+        <translation>Продолжите в рабочей области, где можно отобразить ожидающий подтверждения запрос.</translation>
+    </message>
+    <message>
+        <source>Missing or mismatched workspace object approval. Check the original conversation, project and scope.</source>
+        <translation>Разрешение на добавление объекта в рабочей области отсутствует или не совпадает. Проверьте исходный диалог, проект и область действия.</translation>
+    </message>
+    <message>
+        <source>Target project is no longer open.</source>
+        <translation>Целевой проект уже закрыт.</translation>
+    </message>
+    <message>
+        <source>The approved file changed. Request the current path again.</source>
+        <translation>Одобренный файл изменён. Отправьте запрос повторно с текущим путём.</translation>
+    </message>
+    <message>
+        <source>The object or its source changed since the approval request.</source>
+        <translation>После запроса разрешения объект или его источник изменился.</translation>
+    </message>
+    <message>
+        <source>The requested file changed.</source>
+        <translation>Запрошенный файл изменён.</translation>
+    </message>
+    <message>
+        <source>Unknown object approval state.</source>
+        <translation>Неизвестное состояние согласования объекта.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3080,6 +3164,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The model did not return a text reply.</source>
         <translation>Модель не вернула текстовый ответ.</translation>
+    </message>
+    <message>
+        <source>Cannot resume this object approval. Continue in the original workspace and model profile.</source>
+        <translation>Не удалось возобновить согласование этого объекта. Продолжите в исходной рабочей области с исходным профилем модели.</translation>
     </message>
 </context>
 <context>

@@ -153,6 +153,7 @@
 #include <QTreeView>
 #include <QTreeWidget>
 #include <QUrl>
+#include <QUuid>
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
@@ -736,7 +737,16 @@ MainWindow::MainWindow(Session &session, McpConnectionManager &mcp,
             session_.pluginServices().refreshContext();
           });
   // Other programs find this window and open links in it, as in IDA 9.4.
+  instanceGeneration_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
   instances_.setInfo([this] { return instanceInfo(); });
+  if (!bundledHarnessManifest.isEmpty()) {
+    instances_.setHandoffHandler([this](auto *peer, const auto &request) {
+      handleHandoff(peer, request);
+    });
+    pluginUi_->previewObservation = [this](const QString &question) {
+      previewObservation(question);
+    };
+  }
   const auto comeToFront = [this] {
     if (isMinimized())
       setWindowState(windowState() & ~Qt::WindowMinimized);
@@ -2248,6 +2258,9 @@ QJsonObject MainWindow::instanceInfo() const {
       info.insert(QStringLiteral("opening"), session_.openingFile());
     return info;
   }
+  info.insert("generation",
+              instanceGeneration_ + "/" + QString::number(session_.epoch()));
+  info.insert("revision", session_.revision());
   info.insert(QStringLiteral("input"), session_.filePath());
   info.insert(QStringLiteral("input_name"), session_.fileName());
   info.insert(QStringLiteral("project"), session_.projectPath());
@@ -4185,16 +4198,16 @@ void MainWindow::comment() {
     return;
   const quint64 epoch = session_.epoch();
   const QPointer<QWidget> owner = commandWindow();
-  session_.read(QStringLiteral("resolve"), {{"query", hexAddress(*address)}},
-                this,
-                [this, address, epoch, owner](const QJsonObject &payload) {
-                  if (!owner || session_.epoch() != epoch)
-                    return;
-                  const auto text = editComment(
-                      owner, payload.value("comment").toString(), address, 0);
-                  if (text)
-                    session_.setComment(*address, *text, epoch);
-                });
+  session_.read(
+      QStringLiteral("resolve"), {{"query", hexAddress(*address)}}, this,
+      [this, address, epoch, owner](const QJsonObject &payload) {
+        if (!owner || session_.epoch() != epoch)
+          return;
+        const auto text =
+            editComment(owner, payload.value("comment").toString(), address, 0);
+        if (text)
+          session_.setComment(*address, *text, epoch);
+      });
 }
 
 void MainWindow::jumpAnywhere() {

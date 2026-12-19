@@ -2484,6 +2484,12 @@ Double-click to go to the declaration.</source>
         <source>Fast pseudocode, for reading</source>
         <translation>快速虛擬碼，供閱讀</translation>
     </message>
+    <message>
+        <source>Original source:
+%1</source>
+        <translation>原始程式碼：
+%1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::CodeView</name>
@@ -4077,6 +4083,38 @@ After:
     <message>
         <source>%1 or %2</source>
         <translation>%1 或 %2</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>自動</translation>
+    </message>
+    <message>
+        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
+        <translation>僅用於 F5 虛擬碼。自動模式對 PE/COFF 和原始映像使用 Intel 語法，對 ELF 和 Mach-O 使用 AT&amp;T 語法。不影響反組譯和修補程式組譯。</translation>
+    </message>
+    <message>
+        <source>x86/x64 inline assembly:</source>
+        <translation>x86/x64 行內組合語言：</translation>
+    </message>
+    <message>
+        <source>Approve this rename?</source>
+        <translation>核准此次重新命名？</translation>
+    </message>
+    <message>
+        <source>Open saved evidence from Harness, finish pending edits, then enter a question at the selected address.</source>
+        <translation>請從 Harness 開啟已儲存的證據，處理待定編輯，再於選取的位址輸入問題。</translation>
+    </message>
+    <message>
+        <source>Send selection to investigation?</source>
+        <translation>將選取內容傳送至調查？</translation>
+    </message>
+    <message>
+        <source>The project, build or revision changed, or there are unsaved edits. Refresh the evidence.</source>
+        <translation>專案、組建或修訂已變更，或有未儲存的編輯。請重新取得證據。</translation>
+    </message>
+    <message>
+        <source>Undo reviewed rename?</source>
+        <translation>復原已審閱的重新命名？</translation>
     </message>
 </context>
 <context>

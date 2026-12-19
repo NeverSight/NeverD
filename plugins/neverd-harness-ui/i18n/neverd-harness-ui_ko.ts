@@ -257,6 +257,10 @@
         <source>Suggest names and types for its variables</source>
         <translation>이 함수의 변수에 알맞은 이름과 형식을 제안해 주세요</translation>
     </message>
+    <message>
+        <source>Send selection to linked investigation…</source>
+        <translation>연결된 조사로 선택 내용 보내기…</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::Launcher</name>

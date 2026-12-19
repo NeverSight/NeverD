@@ -257,6 +257,10 @@
         <source>Suggest names and types for its variables</source>
         <translation>Suggest names and types for its variables</translation>
     </message>
+    <message>
+        <source>Send selection to linked investigation…</source>
+        <translation>Send selection to linked investigation…</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::Launcher</name>
