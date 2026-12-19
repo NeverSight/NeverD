@@ -19,7 +19,7 @@ The directories mirror the evidence tree `build-sbf-qualification/evidence/all-s
 | Directory | Contents |
 | --- | --- |
 | `callx-memory-paths/` | Ledger builder (`build_ledger.py`, `rebuild-ledger.sh`), route searches and certification drivers, REPORT and RECOVERY |
-| `callx-memory-paths/relocated/` | Relocated code-address closure (`reclose*.py`) and the exclusion and target classes built on it (`specdead.py`, `fmtguard.py`, `absint*.py`, `nichedead.py`, `asciienc.py`, `escchar.py`, ...), with the shape lists they read |
+| `callx-memory-paths/relocated/` | Relocated code-address closure (`reclose*.py`) and the exclusion and target classes built on it (`specdead.py`, `fmtguard.py`, `absint*.py`, `nichedead.py`, `asciienc.py`, `escchar.py`, `iotyped*.py`, ...), with the shape lists they read; `absint-v17.py` to `absint-v22.py` take the typed dispatch targets `iotyped*.py` writes (`AITYPED`) |
 | `callx-synthetic-exec/` | Rust LiteSVM replay harness (`harness/`), synthetic-input explorers (`explore2`–`explore4`), concolic engine and sweeps (`concolic/`), witness recipes (`witness/`), mainnet seeding (`mainnet/`), trajectory projection (`projection*/`) |
 | `callx-initializer-flow/` | The earlier initializer-flow round and its ledger inputs |
 | `callx-coverage/`, `callx-origin-chains/`, `callx-matched-state/`, and a few modules of other earlier rounds | Modules the tools above import |

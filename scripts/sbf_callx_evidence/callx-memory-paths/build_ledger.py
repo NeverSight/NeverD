@@ -486,26 +486,45 @@ if a.absint:
             # relocated/ai_validate-v1.py
             val = [c for c in (E / 'relocated').glob('ai_validate*.py') if fh(c) == doc['validator_sha256']]
             assert val, (n, 'validator not kept')
+        # Typed dispatch (absint-v16.py and later with AITYPED): io::Error Custom payload and anyhow
+        # ErrorImpl dispatches whose target register the analysis could not bound explored the
+        # targets relocated/iotyped.py derives under premises C and C2 (checked on every trace). Such
+        # a run counts under its own dispositions; the iotyped output it used must be the one kept
+        # in relocated/out7/iotyped, produced by the kept relocated/iotyped.py.
+        rdoc = json.loads(run.read_text())
+        typed = rdoc.get('typed') or {}
+        if typed:
+            # the typed source the run names, kept in this evidence tree, produced by a kept iotyped*.py
+            tp = Path(rdoc['typed_source']['path'])
+            tp = E / tp.relative_to(E) if tp.is_absolute() else E / tp
+            assert fh(tp) == rdoc['typed_source']['sha256'], (n, 'typed dispatch source not kept')
+            tdoc = json.loads(tp.read_text())
+            assert any(fh(c) == tdoc['code_sha256'] for c in (E / 'relocated').glob('iotyped*.py')), (n, 'iotyped code not kept')
+            assert not tdoc.get('trace_bad_count') and tdoc.get('trace_calls') is not None, (n, 'typed dispatch trace check')
         for s, v in doc['bound_only_sites'].items():
             if v['reached'] and len(v['targets']) != 1:
                 continue
             absint[(n, int(s))] = dict(reached=v['reached'], targets=v['targets'],
                                        evidence=str(fp.resolve().relative_to(E.parent)), evidence_sha256=fh(fp),
-                                       result_sha256=doc['result_sha256'])
+                                       result_sha256=doc['result_sha256'],
+                                       typed_dispatch=(dict(sites=len(typed), source=str(tp.resolve().relative_to(E.parent)),
+                                                            source_sha256=fh(tp), premises=sorted({x.get('premise', 'C') for x in tdoc['sites'].values()}))
+                                                       if typed else None))
     for k, info in absint.items():
         r = ledger[k]
         if r['disposition'] != 'no_target_or_unreachable_evidence':
             continue
         r['abstract_interpretation'] = info
         r['previous_disposition'] = r['disposition']
+        sfx = '_typed' if info.get('typed_dispatch') else ''
         if info['reached']:
-            r['disposition'] = 'abstract_interpretation_target'
+            r['disposition'] = 'abstract_interpretation%s_target' % sfx
             r['abstract_interpretation_targets'] = info['targets']
-            new_rows.append(dict(program=k[0], sha256=manifest[k[0]], slot=k[1], evidence='abstract_interpretation_target',
+            new_rows.append(dict(program=k[0], sha256=manifest[k[0]], slot=k[1], evidence=r['disposition'],
                                  targets=' '.join(map(str, info['targets'])), route_targets='', synthetic_targets=''))
         else:
-            r['disposition'] = 'abstract_interpretation_unreachable'
-            new_rows.append(dict(program=k[0], sha256=manifest[k[0]], slot=k[1], evidence='abstract_interpretation_unreachable',
+            r['disposition'] = 'abstract_interpretation%s_unreachable' % sfx
+            new_rows.append(dict(program=k[0], sha256=manifest[k[0]], slot=k[1], evidence=r['disposition'],
                                  targets='', route_targets='', synthetic_targets=''))
 
 # UTF-8 invariant exclusions (relocated/utf8dead.py): core's <str as Debug>::fmt slices its
@@ -1049,7 +1068,10 @@ summary = dict(
                       listed=len(vtguard), programs=len({k[0] for k in vtguard})),
     abstract_interpretation=dict(targets=disp['abstract_interpretation_target'],
                                  unreachable=disp['abstract_interpretation_unreachable'],
-                                 listed=len(absint), programs=len({k[0] for k in absint})),
+                                 typed_targets=disp['abstract_interpretation_typed_target'],
+                                 typed_unreachable=disp['abstract_interpretation_typed_unreachable'],
+                                 listed=len(absint), programs=len({k[0] for k in absint}),
+                                 typed_programs=len({k[0] for k, v in absint.items() if v.get('typed_dispatch')})),
     abstract_interpretation_fallback=dict(unreachable=disp['abstract_interpretation_fallback_unreachable'],
                                           listed=len(absint_fb), programs=len({k[0] for k in absint_fb})),
     io_custom_pruning=dict(closes_open=disp['io_custom_unreachable'], listed=len(io_custom),
