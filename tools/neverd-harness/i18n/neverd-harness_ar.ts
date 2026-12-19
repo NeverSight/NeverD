@@ -257,6 +257,34 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</source>
+        <translation>تم حفظ %1 حرفًا. تابع في رد جديد أو أصلح نسخة. راجع المسودة قبل الإرسال.</translation>
+    </message>
+    <message>
+        <source>%1 characters saved. Format not verified. Review the repair draft in a copy before sending.</source>
+        <translation>تم حفظ %1 حرفًا. لم يتم التحقق من التنسيق. راجع مسودة الإصلاح في نسخة قبل الإرسال.</translation>
+    </message>
+    <message>
+        <source>No answer request was sent. Check the question before resending.</source>
+        <translation>لم يُرسل طلب الإجابة. راجع السؤال قبل إعادة الإرسال.</translation>
+    </message>
+    <message>
+        <source>No visible answer. Review the question before resending.</source>
+        <translation>لا توجد إجابة ظاهرة. راجع السؤال قبل إعادة الإرسال.</translation>
+    </message>
+    <message>
+        <source>The provider rejected the request. Check the error before retrying.</source>
+        <translation>رفض المزوّد الطلب. راجع الخطأ قبل إعادة المحاولة.</translation>
+    </message>
+    <message>
+        <source>Draft continuation</source>
+        <translation>صياغة طلب متابعة</translation>
+    </message>
+    <message>
+        <source>Repair in a copy</source>
+        <translation>إصلاح في نسخة</translation>
+    </message>
+    <message>
         <source>Reply outline</source>
         <translation>فهرس الرد</translation>
     </message>
@@ -2401,6 +2429,14 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Continue from the end of the unfinished reply without repeating it.</source>
+        <translation>تابع من نهاية الإجابة غير المكتملة دون تكرارها.</translation>
+    </message>
+    <message>
+        <source>Repair the unfinished reply and return the complete result in the requested format.</source>
+        <translation>أصلح الإجابة غير المكتملة وأعد النتيجة الكاملة بالتنسيق المطلوب.</translation>
+    </message>
     <message>
         <source>Check the advisor request and try again.</source>
         <translation>تحقق من طلب الاستشارة وحاول مجددًا.</translation>

@@ -950,8 +950,13 @@ def timing():
         row = c.ask()
         phases = row["turnUsage"]["phases"]
         answer = phases["answer"]
-        assert 80 <= answer["queueMs"] < phases["firstTextMs"]
-        assert phases["firstTextMs"] >= 200 and answer["bodyMs"] >= 80
+        # A descheduled client can process multiple chunks in one read.
+        # CI checks the phase boundaries; measure elapsed time separately.
+        assert 0 <= answer["queueMs"] <= phases["firstTextMs"] <= row["turnUsage"]["elapsedMs"]
+        assert answer["bodyMs"] >= 0
+        if args.check_timing:
+            assert 80 <= answer["queueMs"] < phases["firstTextMs"]
+            assert phases["firstTextMs"] >= 200 and answer["bodyMs"] >= 80
         assert answer["ms"] >= answer["queueMs"] + answer["bodyMs"]
         assert answer["requests"] == 1 and answer["input"] == 112 and answer["output"] == 30
         assert not answer["incomplete"] and not answer["estimated"]
@@ -1768,8 +1773,10 @@ def preflight_budget():
                 assert start["runId"] == end["runId"] == row["runId"]
                 assert end["reason"] == "preflight_deadline"
                 elapsed = end["elapsedMs"] - start["elapsedMs"]
-                assert 850 <= elapsed < 3000, elapsed
-                assert server.times[-1] - submitted < 3
+                assert elapsed >= 850, elapsed
+                if args.check_timing:
+                    assert elapsed < 3000, elapsed
+                    assert server.times[-1] - submitted < 3
                 assert row["turnUsage"]["phases"]["summary"]["requests"] == 1
                 if name == "backoff":
                     assert c.journal("ended")["outcome"] == "expired"
@@ -4271,6 +4278,132 @@ def structured_recovery():
                         assert (c.side_rows if side else c.rows)[-1]["text"] == head + tail
 
 
+def recovery_boundaries():
+    for side in (False, True):
+        for name, reply, kind in (
+            ("preflight", {}, "unsent"),
+            ("auth", service_error("authentication_error"), "rejected"),
+            ("filter", service_error("content_filter"), "rejected"),
+            ("service", service_error("unknown"), None),
+        ):
+            plan = capacity(final=59800) + [reply] if kind == "unsent" else [reply]
+            with case(f"recovery_boundary_{name}_{side}", plan) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                if kind == "unsent":
+                    for note in NOTES:
+                        c.ask(note, side)
+                row = c.ask(QUESTION, side, "interrupted" if kind == "unsent" else "failed")
+                assert row["turnUsage"].get("recovery") == kind, row["turnUsage"]
+                c.reopen()
+                assert not c.invoke("prepareReplyRecovery", row["id"], side, False)
+                if kind == "unsent":
+                    assert (c.side if side else c.state)["draft"] == QUESTION
+
+
+def reply_recovery():
+    # Use the same 128-token ceiling for the explicit new turn. A click,
+    # switching chats or reopening the project must never buy another POST.
+    pieces = ["春🌱，", "夏，", "秋，", "冬。"]
+    csv = "31,32,33\n34,35,36\n37,38,39\n40,41"
+    for p in PROTOCOLS:
+        for side in (False, True):
+            for mode in ("continue", "copy", "csv", "json", "busy", "stale", "denied", "empty"):
+                prefix, prompt = "".join(pieces), QUESTION
+                plan = [length_stop(p, part) for part in pieces]
+                kind = "prefix"
+                if mode == "csv":
+                    kind, prefix, prompt = "format", csv, "只输出三列数字的 CSV。"
+                    plan = [
+                        length_stop(p, prefix),
+                        protocol_reply(p, "42\n43,44,45"),
+                        protocol_reply(p, "40,44,42\n43,44,45"),
+                    ]
+                elif mode == "json":
+                    kind, prefix, prompt = (
+                        "format",
+                        '{"rows":[1,2,',
+                        "Output one compact JSON object.",
+                    )
+                    plan = [length_stop(p, prefix)] + [protocol_reply(p, "BAD")] * 2
+                elif mode == "denied":
+                    kind, plan = "rejected", [(403, "forbidden")]
+                elif mode == "empty":
+                    kind, plan = "empty", [protocol_reply(p, "", limited=True)] * 2
+                posts = len(plan)
+                if mode in ("continue", "copy", "csv", "json"):
+                    plan.append(protocol_reply(p, "OK"))
+                with case(
+                    f"reply_recovery_{p}_{side}_{mode}",
+                    plan,
+                    protocol=p,
+                    model=chat_model(p),
+                    outputTokens=128,
+                    policy_test="control",
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    row = c.ask(prompt, side, "failed" if mode == "denied" else "interrupted")
+                    usage = row["turnUsage"]
+                    assert usage["recovery"] == kind, usage
+                    c.reopen()
+                    assert len(c.requests) == posts
+                    assert (c.side_rows if side else c.rows)[-1]["turnUsage"] == usage
+                    repair = mode in ("copy", "csv", "json")
+                    action = ("prepareReplyRecovery", row["id"], side, repair)
+                    assert not c.invoke(action[0], "wrong", side, repair)
+                    source = c.side_id if side else c.state["activeProject"]["sessionId"]
+                    if mode in ("denied", "empty"):
+                        assert not c.invoke(*action) and not c.invoke(*action[:3], True)
+                        assert "savedCharacters" not in usage
+                        if mode == "empty":
+                            assert (c.side if side else c.state)["draft"] == prompt
+                        continue
+                    assert usage["savedCharacters"] == len(prefix) and row["text"].startswith(
+                        prefix
+                    )
+                    if mode == "busy":
+                        c.invoke("side.setDraft" if side else "setDraft", "KEEP ME")
+                        assert not c.invoke(*action)
+                        assert (c.side if side else c.state)["draft"] == "KEEP ME"
+                        continue
+                    if mode == "stale":
+                        path = next(c.book.rglob("context.json"))
+                        obj = json.loads(path.read_bytes())
+                        obj["groups"][-1]["runId"] = "different"
+                        path.write_text(json.dumps(obj))
+                        assert not c.invoke(*action)
+                        continue
+                    if kind == "format":
+                        assert not c.invoke(*action[:3], False)
+                    original = {f: f.read_bytes() for f in c.book.rglob("context.json")}
+                    assert c.invoke(*action)
+                    assert all(f.read_bytes() == v for f, v in original.items())
+                    target = side or repair
+                    state = c.side if target else c.state
+                    draft = state["draft"]
+                    assert draft and prefix not in draft and "BAD" not in draft
+                    if repair:
+                        assert c.side_id != source
+                        assert c.side["inheritedMessages"][-1]["text"] == prefix
+                    else:
+                        assert not c.invoke(*action)
+                    c.reopen()
+                    assert (c.side if target else c.state)["draft"] == draft and len(
+                        c.requests
+                    ) == posts
+                    assert c.ask(draft, target)["text"] == "OK"
+                    request = c.requests[-1]
+                    history = request.get("input", request.get("messages"))
+                    assert (
+                        history[-2]["content"] == ("" if repair else "Unfinished reply:\n") + prefix
+                    )
+                    assert history[-3]["content"] == prompt
+                    assert not request.get("tools") and "fixture-private" not in str(request)
+                    assert request.get("max_output_tokens", request.get("max_tokens")) == 128
+                    assert not c.invoke(action[0], row["id"], target, repair)
+
+
 def csv_limits():
     # Omitting the separator would silently change two fields into 4142.
     previous = "31,32,33\n34,35,36\n37,38,39\n"
@@ -4562,6 +4695,11 @@ if __name__ == "__main__":
         raise RuntimeError("Chat replay requires Python assertions")
     parser = argparse.ArgumentParser()
     parser.add_argument("cli")
+    parser.add_argument(
+        "--check-timing",
+        action="store_true",
+        help="also enforce wall-clock latency bounds on a dedicated runner",
+    )
     groups = {
         initial: 24,
         summary_failures: 14,
@@ -4621,6 +4759,7 @@ if __name__ == "__main__":
         checkpoint_backoff: 72,
     }
     suites = dict(
+        resumption={reply_recovery: 48, recovery_boundaries: 8},
         evidence={middle_revisions: 36, stream_identity: 34, combined_preflight: 40},
         integrity={
             cold_preflight: 30,

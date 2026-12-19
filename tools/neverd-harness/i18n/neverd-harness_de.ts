@@ -257,6 +257,34 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</source>
+        <translation>%1 Zeichen gespeichert. Neue Antwort fortsetzen oder Kopie korrigieren. Entwurf vor dem Senden prüfen.</translation>
+    </message>
+    <message>
+        <source>%1 characters saved. Format not verified. Review the repair draft in a copy before sending.</source>
+        <translation>%1 Zeichen gespeichert. Format nicht bestätigt. Korrekturentwurf vor dem Senden in einer Kopie prüfen.</translation>
+    </message>
+    <message>
+        <source>No answer request was sent. Check the question before resending.</source>
+        <translation>Keine Antwort angefordert. Prüfen Sie die Frage vor dem erneuten Senden.</translation>
+    </message>
+    <message>
+        <source>No visible answer. Review the question before resending.</source>
+        <translation>Keine sichtbare Antwort. Prüfen Sie die Frage vor dem erneuten Senden.</translation>
+    </message>
+    <message>
+        <source>The provider rejected the request. Check the error before retrying.</source>
+        <translation>Der Anbieter hat die Anfrage abgelehnt. Prüfen Sie vor einem neuen Versuch den Fehler.</translation>
+    </message>
+    <message>
+        <source>Draft continuation</source>
+        <translation>Fortsetzung entwerfen</translation>
+    </message>
+    <message>
+        <source>Repair in a copy</source>
+        <translation>In Kopie korrigieren</translation>
+    </message>
+    <message>
         <source>Reply outline</source>
         <translation>Gliederung der Antwort</translation>
     </message>
@@ -2401,6 +2429,14 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Continue from the end of the unfinished reply without repeating it.</source>
+        <translation>Setze die unvollständige Antwort an ihrem Ende ohne Wiederholungen fort.</translation>
+    </message>
+    <message>
+        <source>Repair the unfinished reply and return the complete result in the requested format.</source>
+        <translation>Korrigiere die unvollständige Antwort und gib das ganze Ergebnis im angeforderten Format zurück.</translation>
+    </message>
     <message>
         <source>Check the advisor request and try again.</source>
         <translation>Berateranfrage prüfen und erneut versuchen.</translation>

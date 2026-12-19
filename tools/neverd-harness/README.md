@@ -2647,6 +2647,22 @@ public text but reaches the output limit, that draft can continue too.
 Only new text advances a draft. A second input rejection, no progress,
 or insufficient window space does not restart the original request.
 
+After automatic recovery ends, the transcript distinguishes no answer
+request (a summary may already have run), no visible answer, an explicit
+provider rejection, a saved prefix and an unverified structured join. The
+saved character count excludes diagnostics and discarded suffixes.
+
+For the last saved plain-chat prefix, **Draft continuation** fills an empty
+composer. Review it and send to get a **separate reply** in this chat.
+**Repair in a copy** instead opens a side chat with earlier public text,
+the question, a snapshot of the saved prefix and an editable request for a
+complete replacement. Unverified JSON/CSV offers only the repair option.
+Neither action sends anything, replays tools, raises the token cap or
+rewrites the original answer. Reopening a chat does not resume a request.
+Finish active work and clear drafts, attachments and queued messages first.
+If a local edit or a later checkpoint invalidated the saved pair, copy any
+text you still want. The ordinary Stop action applies after sending.
+
 Each follow-up has no tools. It includes the question, the visible draft,
 a temporary instruction, the contiguous public chat history and any
 text-only checkpoint. With a valid original input receipt, Harness charges
@@ -3212,6 +3228,19 @@ invalidations. `ChatPreviewPolicy` exercises 12 paired trials. `ChatArena`
 replays 16 public tasks/repeats on the actual NeverD executable and tests
 offline scoring with **simulated** peer rows. None needs a provider account.
 
+`ChatResumption` adds 56 main/side replays at the recovery boundary.
+`ChatStudies` adds 28 dialogue trials and nine preview-policy trials.
+CI controls delivery of background replies with events, not by waiting
+for the host to be faster than a timer. The dedicated timing checks below
+also enforce the original queue/body and preflight latency bounds. Run them
+on a quiet host. They neither adjust timeouts nor call a provider.
+
+```sh
+for group in timing preflight_budget; do
+  python3 -IB tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group "$group" --check-timing
+done
+```
+
 `ChatIntegrity` covers 162 cold preflight, structured continuation and stream
 framing cases. `ChatEvidence` adds 36 inline corrections (including edits,
 reopening and repeated compaction), 34 stream identity cases and 40 combined
@@ -3351,6 +3380,34 @@ in the separate `--source mock` track, never injected into a live endpoint.
 Each trial starts a fresh session. Cache strata are first-request hits,
 zero cached input or unknown, based only on observed receipts, not order.
 
+The original `public-notes-v1` remains the default smoke suite. For the
+separate frozen `dialogue-holdout-v2`, use the following freeze command
+instead. Collect and evaluate with the same commands below; the plan
+carries its suite, corpus digest and order seed.
+
+```sh
+python3 -IB tools/neverd-harness/tests/ChatArena.py --freeze pins.json --suite dialogue-holdout-v2 --plan holdout.json
+```
+
+This suite has 14 distinct tasks: English and Chinese versions of a
+mid-paragraph correction, withdrawal, punctuation split, two successive
+compactions, restart, cancellation and multi-turn count. Splits and
+cancellations are loopback only. The 20 live trials are two passes over
+**ten**, not twenty, independent tasks. Keep tuning data separate; register
+a new version if a prompt, action or expected step changes. Follow the
+seeded roster order within each repeat, including the shuffled product and
+track order per task. A model alias is not evidence of a common revision.
+
+For each assigned `script` step record a `trace` entry with `action`,
+`observed` (the action actually took effect), `status`, public `answer`
+and `posts` (count of consecutive POSTs for that step in the trial ledger).
+Count the summary and answer separately. A cancellation must be observed
+as cancelled, followed by a working fresh question. Report unsuccessful
+steps too; a correct last line cannot erase an earlier wrong answer.
+Missing matched trials block comparisons. Counts of completed, planned
+and distinct tasks and per-task paired estimates are separate. The offline
+peer slots are **scoring fixtures**, not measurements of those products.
+
 Create a local `pins.json` with all five slots. Replace example values
 before freezing. Use the exact CLI SHA-256 for NeverD and the effective
 effort (`server-default` if unset). A string instead of a settings object
@@ -3476,6 +3533,30 @@ only unassisted passes enter qualified P95. All requests contribute to cost.
 With no price, no reliable cache split or separately billed cache writes,
 cost is unknown. Supply `--usd-per-million HIT MISS OUT`
 only for a verified, flat three-rate tariff on the selected route.
+
+### Comparing DeepSeek pre-compaction policies
+
+`ChatStudies.py` compares foreground only, immediate preparation with
+ready-only reuse, and preparation after one idle second. It rotates order
+across three synthetic histories (one to three turns, with quiet periods
+of 250 ms, 2.5 s and 10 s). The same explicit cut and question are requested
+in each arm. The pilot checks actual cuts and histories before pairing.
+This is not an automatic compaction test or a production traffic sample.
+The separate six-case live gate checks capacity-triggered compaction.
+
+```sh
+# Loopback only, including the dialogue holdout.
+python3 -IB tools/neverd-harness/tests/ChatStudies.py --self-test build-harness/bin/neverd-harness
+# Billable, using the saved Morph Responses credential and synthetic text only.
+python3 -IB tools/neverd-harness/tests/ChatStudies.py build-harness/bin/neverd-harness --live morph --samples growth.jsonl
+```
+
+First-text and elapsed p95 start at foreground confirmation, after the
+pause. Token cost includes history, summary attempts and answers, divided
+by unassisted passes. Use `--usd-per-million HIT MISS OUT` only with a
+confirmed tariff. Missing receipts, pending previews and unmatched request
+counts leave total cost unknown. Cancelled previews and measured reuse are
+counted separately. The pilot does not turn on background spending.
 
 ### Other checks
 

@@ -568,6 +568,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
   });
   connect(&Client, &ModelClient::finished, this, [this](ModelTurn turn) {
     settleRequest(turn);
+    ProviderRejected = turn.Rejected;
     if (!Running || Completing)
       return;
     if (!endRetry(ChatExpired || PreflightExpired ? "expired"
@@ -2056,6 +2057,7 @@ void HarnessLoop::finishChatTimeout(bool unfinishedText) {
 
 void HarnessLoop::finishOutputLimit(const QString &text, bool plainText) {
   StopReason = "output_limit";
+  FormatCut = structured();
   // Some providers send the last text in the terminal event, not a delta.
   if (text.startsWith(StreamedText) && text.size() > StreamedText.size())
     appendText(text.mid(StreamedText.size()));
@@ -2885,6 +2887,7 @@ void HarnessLoop::sendTurn(ModelProfile requestProfile,
     return;
   RequestSent = true;
   StreamedText.clear();
+  AnswerRequested = true;
   Client.startRequest(requestProfile, Key, request);
 }
 void HarnessLoop::expirePreflight() {
@@ -4342,7 +4345,7 @@ void HarnessLoop::complete(QString text, QString error, bool interrupted,
         // or a lone question saved during preflight.
         items = {};
       } else {
-        summary = PublicReply ? "Unfinished reply:\n" + draft
+        summary = PublicReply ? UnfinishedReply + draft
                               : text + "\nUnfinished task: " + error;
         if (!Calls.isEmpty())
           ProviderCodec::toolResults(Profile.Protocol, items, Calls,
@@ -4356,7 +4359,22 @@ void HarnessLoop::complete(QString text, QString error, bool interrupted,
                      !interrupted)) {
       interrupted = false;
       error = tr("Unable to persist Harness context: %1").arg(storageError);
+    } else if (PlainChat && PublicReply && !error.isEmpty()) {
+      // Count Unicode scalars in the committed prefix, not the diagnostic
+      // appended by the view or a suffix still awaiting validation.
+      SavedCharacters = std::ranges::count_if(
+          draft, [](QChar ch) { return !ch.isLowSurrogate(); });
     }
+  }
+  if (PlainChat && !CompactOnly && !Cancelling && !error.isEmpty()) {
+    if (ProviderRejected)
+      ReplyRecovery = "rejected";
+    else if (SavedCharacters)
+      ReplyRecovery = FormatCut || structured() ? "format" : "prefix";
+    else if (!AnswerRequested)
+      ReplyRecovery = "unsent";
+    else if (StopReason == "no_answer")
+      ReplyRecovery = "empty";
   }
   // The host delivers this after its asynchronous cleanup, which can
   // outlive the loop; a loop destroyed meanwhile returned its share of the

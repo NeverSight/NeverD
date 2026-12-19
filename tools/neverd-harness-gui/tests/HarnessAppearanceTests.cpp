@@ -3295,6 +3295,71 @@ ChatTranscript {
     }
   }
 
+  void recoverOnlyTheLastReply() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QVERIFY(useEnglish(appearance).isEmpty());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(&engine);
+    const auto path = QFINDTESTDATA("../ui/ChatTranscript.qml");
+    component.setData(
+        R"(
+import QtQuick
+ChatTranscript {
+    id: list
+    width: 270; height: 540
+    property string chosen: ""
+    property string kind: "prefix"
+    property string unsent: ""
+    backend: QtObject {
+        property bool running: false
+        property bool reviewBusy: false
+        property string draft: list.unsent
+        property var progress: []
+        property var contextUsage: ({})
+        property var sideChat: ({running:false, draft:list.unsent, progress:[], contextUsage:{}})
+        function prepareReplyRecovery(id,side,repair) {
+            list.chosen = id + ":" + side + ":" + repair
+            return true
+        }
+    }
+    messages: [
+        {id:"q",role:"user",text:"Question",status:"saved"},
+        {id:"a",role:"assistant",text:"Hello",status:"interrupted",
+         turnUsage:{recovery:list.kind,savedCharacters:5,hasExecution:false}}
+    ]
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("ReplyTest.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *list = qobject_cast<QQuickItem *>(root.get());
+    QQuickWindow window;
+    window.resize(270, 540);
+    list->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QSignalSpy focus(root.get(), SIGNAL(focusComposerRequested()));
+    const auto next = [&] { return visibleItem(list, "continueReply"); };
+    const auto copy = [&] { return visibleItem(list, "repairReply"); };
+    QTRY_VERIFY(next() && copy());
+    QVERIFY(QMetaObject::invokeMethod(next(), "click"));
+    QTRY_COMPARE(root->property("chosen").toString(), "a:false:false");
+    QCOMPARE(focus.size(), 1);
+    root->setProperty("unsent", "keep");
+    QTRY_VERIFY(!next() && !copy());
+    root->setProperty("sideContext", true);
+    root->setProperty("unsent", "");
+    root->setProperty("kind", "format");
+    QTRY_VERIFY(!next() && copy());
+    QVERIFY(copy()->mapToScene({0, 0}).x() + copy()->width() <= window.width());
+    QVERIFY(QMetaObject::invokeMethod(copy(), "click"));
+    QTRY_COMPARE(root->property("chosen").toString(), "a:true:true");
+    root->setProperty("kind", "rejected");
+    QTRY_VERIFY(!next() && !copy());
+  }
+
   void editMessagesInline() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));

@@ -37,6 +37,7 @@ struct ModelTurn {
   bool TimedOutBeforeHeaders = false;
   bool OutputLimited = false;
   bool ContextExceeded = false;
+  bool Rejected = false;
   // Calls is deliberately empty on a length stop, even if a tool call
   // started. Only plain public prose may be continued as text.
   bool TextOnly = false;

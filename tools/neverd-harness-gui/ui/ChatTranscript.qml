@@ -323,7 +323,9 @@ ListView {
                     && items[i].text && old.text !== items[i].text)
                 newReply = true
             if (old.text !== items[i].text || old.edited !== items[i].edited || old.status !== items[i].status || old.runId !== items[i].runId
-                    || old.turnUsage?.elapsedMs !== items[i].turnUsage?.elapsedMs)
+                    || old.turnUsage?.elapsedMs !== items[i].turnUsage?.elapsedMs
+                    || old.turnUsage?.recovery !== items[i].turnUsage?.recovery
+                    || old.turnUsage?.savedCharacters !== items[i].turnUsage?.savedCharacters)
                 messageModel.setProperty(i, "entry", items[i])
         }
         scheduleFollow()
@@ -609,6 +611,19 @@ ListView {
             fromUser ? (entry.goalId ? qsTr("Goal") : qsTr("You"))
                      : entry.goalRound > 0 ? qsTr("NeverD · Goal round %1").arg(entry.goalRound) : "NeverD")
         readonly property bool named: !!entry.inherited || !!entry.goalId || entry.goalRound > 0
+        readonly property string recovery: !fromUser && !entry.inherited && !entry.contextSkipped
+            && !entry.edited && (entry.status === "interrupted" || entry.status === "failed")
+            ? entry.turnUsage?.recovery || "" : ""
+        readonly property string recoveryText: {
+            switch (recovery) {
+            case "prefix": return qsTr("%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.").arg(entry.turnUsage.savedCharacters)
+            case "format": return qsTr("%1 characters saved. Format not verified. Review the repair draft in a copy before sending.").arg(entry.turnUsage.savedCharacters)
+            case "unsent": return qsTr("No answer request was sent. Check the question before resending.")
+            case "empty": return qsTr("No visible answer. Review the question before resending.")
+            case "rejected": return qsTr("The provider rejected the request. Check the error before retrying.")
+            default: return ""
+            }
+        }
         readonly property string interruptionText: entry.contextSkipped
             ? qsTr("Interrupted. This draft was not added to the model context. Copy any text you want to reuse.")
             : qsTr("Interrupted. This turn will not resume automatically.")
@@ -879,11 +894,41 @@ ListView {
                 Layout.rightMargin: messageRow.fromUser ? Theme.spaceMedium : 0
                 textFormat: Text.PlainText
                 visible: !messageRow.editing && messageRow.statusText.length > 0
-                text: messageRow.statusText
+                text: messageRow.recoveryText || messageRow.statusText
                 color: messageRow.entry.status === "failed" || messageRow.entry.status === "save_pending" ? Theme.error : Theme.secondary
                 font.pointSize: Theme.smallPointSize
                 wrapMode: Text.Wrap
                 horizontalAlignment: messageRow.fromUser ? Text.AlignRight : Text.AlignLeft
+            }
+            Loader {
+                Layout.fillWidth: true
+                visible: active
+                active: messageRow.index === messageList.count - 1
+                        && (messageRow.recovery === "prefix" || messageRow.recovery === "format")
+                        && messageList.canEdit && !messageList.editingId
+                        && !messageList.owner?.draft && !messageList.owner?.draftContext?.length
+                        && !messageList.owner?.pendingInputs?.length
+                sourceComponent: Flow {
+                    spacing: Theme.spaceTiny
+                    ActionButton {
+                        objectName: "continueReply"
+                        visible: messageRow.recovery === "prefix"
+                        chip: true
+                        width: Math.min(implicitWidth, parent.width)
+                        text: qsTr("Draft continuation")
+                        onClicked: {
+                            if (messageList.backend.prepareReplyRecovery(messageRow.entry.id, messageList.sideContext, false))
+                                messageList.focusComposerRequested()
+                        }
+                    }
+                    ActionButton {
+                        objectName: "repairReply"
+                        chip: true
+                        width: Math.min(implicitWidth, parent.width)
+                        text: qsTr("Repair in a copy")
+                        onClicked: messageList.backend.prepareReplyRecovery(messageRow.entry.id, messageList.sideContext, true)
+                    }
+                }
             }
             // Under a message, reveal its time and actions on hover or focus.
             RowLayout {

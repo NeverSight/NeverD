@@ -228,6 +228,8 @@ HARNESS_ACTION(bool, createSideChat, (), ())
 HARNESS_ACTION(QVariantMap, previewNextContext, (bool side), (side))
 HARNESS_ACTION(QVariantMap, previewBranch, (const QString &id, bool side),
                (id, side))
+HARNESS_ACTION(bool, prepareReplyRecovery,
+               (const QString &id, bool side, bool repair), (id, side, repair))
 HARNESS_ACTION(bool, rewindSession,
                (const QString &id, bool side, const QString &revision),
                (id, side, revision))

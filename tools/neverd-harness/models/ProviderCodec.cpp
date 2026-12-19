@@ -34,6 +34,17 @@ bool textMessageBlock(const QJsonObject &block) {
   const auto type = block["type"].toString();
   return type == "text" || type == "thinking" || type == "redacted_thinking";
 }
+// A gateway can reject a request in an HTTP 200 error envelope. Use
+// protocol fields, not message prose, to distinguish these from outages.
+bool providerRejection(const QJsonObject &error) {
+  for (const auto key : {"code", "type"}) {
+    const auto value = error[key];
+    if (value == "content_filter" || value == "authentication_error" ||
+        value == "permission_error")
+      return true;
+  }
+  return false;
+}
 // Only explicit service failures are interruptions. An HTTP 200 stream
 // can also end with a refusal or an authentication error.
 bool serviceInterruption(ModelProtocol protocol, const QJsonObject &error) {
@@ -753,6 +764,8 @@ ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
                         contextExceeded(Final["error"].toObject());
     r.OutputLimited = Protocol == ModelProtocol::Responses &&
                       StopReason == "max_output_tokens";
+    r.Rejected = StopReason == "content_filter" ||
+                 providerRejection(Final["error"].toObject());
     r.Usage = Usage;
     r.Output = Final["output"].toArray();
     r.TextOnly = (r.OutputLimited || InterruptedChat) && plainTextStream();
@@ -839,6 +852,7 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
   result.Usage = object["usage"].toObject();
   if (object.contains("error") && !object["error"].isNull()) {
     result.ContextExceeded = contextExceeded(object["error"].toObject());
+    result.Rejected = providerRejection(object["error"].toObject());
     result.Error =
         object["error"].toObject()["message"].toString("Model request failed.");
     return result;
@@ -862,6 +876,8 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
     result.OutputLimited = stop == "incomplete" &&
                            object["incomplete_details"].toObject()["reason"] ==
                                "max_output_tokens";
+    result.Rejected =
+        object["incomplete_details"].toObject()["reason"] == "content_filter";
     if (stop != "completed")
       result.Error = "Model response did not complete.";
     result.Output = object["output"].toArray();
@@ -870,6 +886,7 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
   } else if (Protocol == ModelProtocol::Messages) {
     stop = object["stop_reason"].toString();
     result.OutputLimited = stop == "max_tokens";
+    result.Rejected = stop == "refusal";
     if (stop != "end_turn" && stop != "tool_use" && stop != "stop_sequence")
       result.Error = "Model stopped before completion: " + stop;
     blocks = object["content"].toArray();
@@ -893,6 +910,9 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
     const auto choice = choices[0].toObject();
     stop = choice["finish_reason"].toString();
     result.OutputLimited = stop == "length";
+    const auto refusal = choice["message"].toObject().value("refusal");
+    result.Rejected = stop == "content_filter" ||
+                      (!refusal.isUndefined() && !refusal.isNull());
     if (stop == "aborted")
       result.Interrupted = ModelTurn::Interruption::Aborted;
     else if (stop == "insufficient_system_resource")

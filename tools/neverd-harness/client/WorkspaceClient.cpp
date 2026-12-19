@@ -252,7 +252,8 @@ QJsonValue WorkspaceClient::request(const QString &name, const QJsonArray &args,
        QUrl(args.at(0).toString()).scheme() == "nd-evidence"))
     ShowEvidence = true;
   if (name == "createSideChat" || name == "createSideChatFromSelection" ||
-      name == "selectSideChat" || name == "branchFromMessage")
+      name == "selectSideChat" || name == "branchFromMessage" ||
+      (name == "prepareReplyRecovery" && args.at(2).toBool()))
     ShowChat = true;
   // Main drafts are optimistic; side chats use an ordered round trip.
   if (name == "setDraft" && sideId.isEmpty()) {

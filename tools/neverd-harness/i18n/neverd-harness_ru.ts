@@ -257,6 +257,34 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</source>
+        <translation>Сохранено символов: %1. Продолжите в новом ответе или исправьте копию. Проверьте черновик перед отправкой.</translation>
+    </message>
+    <message>
+        <source>%1 characters saved. Format not verified. Review the repair draft in a copy before sending.</source>
+        <translation>Сохранено символов: %1. Формат не подтверждён. Проверьте черновик исправления в копии перед отправкой.</translation>
+    </message>
+    <message>
+        <source>No answer request was sent. Check the question before resending.</source>
+        <translation>Запрос ответа не отправлен. Проверьте вопрос перед повторной отправкой.</translation>
+    </message>
+    <message>
+        <source>No visible answer. Review the question before resending.</source>
+        <translation>Нет видимого ответа. Проверьте вопрос перед повторной отправкой.</translation>
+    </message>
+    <message>
+        <source>The provider rejected the request. Check the error before retrying.</source>
+        <translation>Провайдер отклонил запрос. Проверьте ошибку перед повторной попыткой.</translation>
+    </message>
+    <message>
+        <source>Draft continuation</source>
+        <translation>Запросить продолжение в черновике</translation>
+    </message>
+    <message>
+        <source>Repair in a copy</source>
+        <translation>Исправить в копии</translation>
+    </message>
+    <message>
         <source>Reply outline</source>
         <translation>Содержание ответа</translation>
     </message>
@@ -2401,6 +2429,14 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Continue from the end of the unfinished reply without repeating it.</source>
+        <translation>Продолжи незаконченный ответ с места остановки, не повторяя написанное.</translation>
+    </message>
+    <message>
+        <source>Repair the unfinished reply and return the complete result in the requested format.</source>
+        <translation>Исправь незаконченный ответ и верни полный результат в запрошенном формате.</translation>
+    </message>
     <message>
         <source>Check the advisor request and try again.</source>
         <translation>Проверьте запрос советнику и повторите попытку.</translation>

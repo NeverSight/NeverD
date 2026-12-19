@@ -265,6 +265,8 @@ public:
   Q_INVOKABLE bool createSideChat();
   Q_INVOKABLE QVariantMap previewNextContext(bool side);
   Q_INVOKABLE QVariantMap previewBranch(const QString &id, bool side);
+  Q_INVOKABLE bool prepareReplyRecovery(const QString &id, bool side,
+                                        bool repair);
   Q_INVOKABLE bool rewindSession(const QString &id, bool side,
                                  const QString &revision);
   Q_INVOKABLE bool branchFromMessage(const QString &id, bool side,

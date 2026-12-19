@@ -211,6 +211,7 @@ public:
   bool createSideChat();
   QVariantMap previewNextContext(bool side);
   QVariantMap previewBranch(const QString &id, bool side);
+  bool prepareReplyRecovery(const QString &id, bool side, bool repair);
   bool rewindSession(const QString &id, bool side, const QString &revision);
   bool branchFromMessage(const QString &id, bool side, const QString &revision);
   bool selectSideChat(const QString &id);

@@ -257,6 +257,34 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>%1 characters saved. Continue in a new reply or repair a copy. Review the draft before sending.</source>
+        <translation>已保存 %1 个字符。可另起一条回复续写，或在副本中修复。请确认草稿后再发送。</translation>
+    </message>
+    <message>
+        <source>%1 characters saved. Format not verified. Review the repair draft in a copy before sending.</source>
+        <translation>已保存 %1 个字符，格式未通过验证。请在副本中确认修复草稿后再发送。</translation>
+    </message>
+    <message>
+        <source>No answer request was sent. Check the question before resending.</source>
+        <translation>尚未发送正文请求。请检查问题后再发送。</translation>
+    </message>
+    <message>
+        <source>No visible answer. Review the question before resending.</source>
+        <translation>未收到可见正文。请检查问题后再发送。</translation>
+    </message>
+    <message>
+        <source>The provider rejected the request. Check the error before retrying.</source>
+        <translation>上游服务拒绝了请求。请先检查错误，再决定是否重试。</translation>
+    </message>
+    <message>
+        <source>Draft continuation</source>
+        <translation>起草续写请求</translation>
+    </message>
+    <message>
+        <source>Repair in a copy</source>
+        <translation>在副本中修复</translation>
+    </message>
+    <message>
         <source>Reply outline</source>
         <translation>回复目录</translation>
     </message>
@@ -2401,6 +2429,14 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Continue from the end of the unfinished reply without repeating it.</source>
+        <translation>请从上条未完成回复的结尾继续，不要重复已有内容。</translation>
+    </message>
+    <message>
+        <source>Repair the unfinished reply and return the complete result in the requested format.</source>
+        <translation>请修复未完成的回复，并按原要求的格式返回完整结果。</translation>
+    </message>
     <message>
         <source>Check the advisor request and try again.</source>
         <translation>请检查顾问请求后重试。</translation>
