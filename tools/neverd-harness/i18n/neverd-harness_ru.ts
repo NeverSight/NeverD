@@ -1747,8 +1747,8 @@ Analysis revision %3 · %4</source>
         <translation>Глубина рассуждений</translation>
     </message>
     <message>
-        <source>Server default</source>
-        <translation>По умолчанию на сервере</translation>
+        <source>Default</source>
+        <translation>По умолчанию</translation>
     </message>
     <message>
         <source>Low</source>
@@ -1761,6 +1761,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>High</source>
         <translation>Высокая</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>Очень высокий</translation>
     </message>
     <message>
         <source>Maximum</source>
@@ -1962,10 +1966,6 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ReasoningChoice</name>
-    <message>
-        <source>Auto</source>
-        <translation>Авто</translation>
-    </message>
     <message>
         <source>Effort: %1</source>
         <translation>Усилие: %1</translation>

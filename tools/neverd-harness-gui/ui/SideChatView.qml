@@ -10,6 +10,7 @@ ColumnLayout {
     readonly property bool canLeave: !composer.inputMethodComposing && !messageList.editingId
     required property var backend
     signal contextRequested()
+    signal effortRequested()
     signal exportRequested(string sideChatId)
     signal renameRequested(string sideChatId, string title, string suggestion)
     readonly property var chat: backend.sideChat
@@ -149,6 +150,7 @@ ColumnLayout {
                     id: composer
                     objectName: "sideChatComposer"
                     commandAnchor: composerBox
+                    persistentSelection: effortMenu.popup.visible
                     transcript: messageList
                     conversationKey: view.chat ? view.chat.id : ""
                     commands: [
@@ -157,6 +159,7 @@ ColumnLayout {
                         {key: "context", aliases: ["attach"], icon: "link", label: qsTr("Add context…"),
                          run: () => view.contextRequested()},
                         composer.renameCommand, composer.rewindCommand, composer.advisorCommand, composer.exportCommand, composer.compactCommand, composer.copyCommand,
+                        effortMenu.command(() => view.effortRequested()),
                         {key: "prompts", icon: "search", label: qsTranslate("PromptHistory", "Search prompts in this chat"),
                          acceptsText: true, run: query => composer.searchPrompts(query)},
                         {key: "history", icon: "clock", label: qsTr("Side chat history"),
@@ -204,7 +207,9 @@ ColumnLayout {
                         onClicked: composer.browseQuestions()
                     }
                     ReasoningChoice {
+                        id: effortMenu
                         objectName: "sideQuickEffort"
+                        editor: composer
                         backend: view.backend
                         compact: composerColumn.width < 360
                         onPicked: composer.forceActiveFocus()

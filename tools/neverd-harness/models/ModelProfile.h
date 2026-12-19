@@ -38,6 +38,7 @@ struct ModelProfile {
   // deepSeekChat() selects DeepSeek-specific Chat request fields.
   bool deepSeekFamily() const;
   bool officialDeepSeek() const;
+  QString deepSeekEffort() const;
   bool deepSeekChat() const;
   QString chatTokenField() const;
   int chatOutputLimit() const;

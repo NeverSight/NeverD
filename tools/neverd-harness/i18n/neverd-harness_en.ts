@@ -1747,8 +1747,8 @@ Analysis revision %3 · %4</translation>
         <translation>Reasoning effort</translation>
     </message>
     <message>
-        <source>Server default</source>
-        <translation>Server default</translation>
+        <source>Default</source>
+        <translation>Default</translation>
     </message>
     <message>
         <source>Low</source>
@@ -1761,6 +1761,10 @@ Analysis revision %3 · %4</translation>
     <message>
         <source>High</source>
         <translation>High</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>Extra high</translation>
     </message>
     <message>
         <source>Maximum</source>
@@ -1962,10 +1966,6 @@ Analysis revision %3 · %4</translation>
 </context>
 <context>
     <name>ReasoningChoice</name>
-    <message>
-        <source>Auto</source>
-        <translation>Auto</translation>
-    </message>
     <message>
         <source>Effort: %1</source>
         <translation>Effort: %1</translation>

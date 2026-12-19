@@ -1461,6 +1461,32 @@ private:
       key(Qt::Key_Escape);
       QCOMPARE(sends.count(), 0);
       QCOMPARE(editor->property("text").toString(), "/");
+      // Escape leaves the trigger in the draft. Typing it again, with
+      // or without selecting the old slash, must start a fresh menu.
+      key(Qt::Key_Slash);
+      QTRY_VERIFY(menu->property("opened").toBool());
+      QCOMPARE(editor->property("text").toString(), "/");
+      key(Qt::Key_Down);
+      auto *other = visibleItem(window->contentItem(),
+                                side ? "requestComposer" : "sideChatComposer");
+      QVERIFY(other);
+      QTest::mouseClick(window, Qt::LeftButton, {}, textPoint(other, 0));
+      QTRY_VERIFY(!menu->property("visible").toBool());
+      editor->forceActiveFocus();
+      QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+      QCOMPARE(editor->property("selectedText").toString(), "/");
+      key(Qt::Key_Slash);
+      QTRY_VERIFY(menu->property("opened").toBool());
+      QCOMPARE(index(), 0);
+      QCOMPARE(editor->property("text").toString(), "/");
+      // A second slash without a dismissal is a literal network path.
+      key(Qt::Key_Slash);
+      QCOMPARE(editor->property("text").toString(), "//");
+      QVERIFY(!menu->property("visible").toBool());
+      key(Qt::Key_Backspace);
+      QTRY_VERIFY(menu->property("opened").toBool());
+      key(Qt::Key_Escape);
+      QCOMPARE(sends.count(), 0);
     }
   }
 
@@ -1574,6 +1600,47 @@ private:
       QVERIFY(quick);
       QCOMPARE(quick->property("selection").toString(), "high");
       auto expected = workspace.modelSettings();
+      auto *popup = quick->property("popup").value<QObject *>();
+      QVERIFY(popup);
+      editor->setProperty("text", "Keep my draft");
+      editor->forceActiveFocus();
+      QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+#ifdef Q_OS_MACOS
+      constexpr auto control = Qt::MetaModifier;
+#else
+      constexpr auto control = Qt::ControlModifier;
+#endif
+      QTest::keyClick(window, Qt::Key_M, control | Qt::ShiftModifier);
+      QTRY_VERIFY(popup->property("opened").toBool());
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!popup->property("visible").toBool());
+      QTRY_VERIFY(editor->hasActiveFocus());
+      QCOMPARE(editor->property("selectedText").toString(), "Keep my draft");
+      QCOMPARE(workspace.modelSettings(), expected);
+
+      editor->setProperty("text", "/effort ");
+      auto *menu = editor->findChild<QObject *>("commandMenu");
+      QVERIFY(menu);
+      QTRY_VERIFY(menu->property("opened").toBool());
+      auto *rows = menu->property("contentItem").value<QQuickItem *>();
+      QVERIFY(rows);
+      QTRY_COMPARE(rows->property("count").toInt(),
+                   quick->property("count").toInt() + 1);
+      // An unknown level must neither send a prompt nor change the model.
+      open("/effort xhighest");
+      QCOMPARE(editor->property("text").toString(), "/effort xhighest");
+      QCOMPARE(workspace.modelSettings(), expected);
+      editor->setProperty("text", "/effort x");
+      QTest::keyClick(window, Qt::Key_Tab);
+      QCOMPARE(editor->property("text").toString(), "/effort xhigh");
+      QTest::keyClick(window, Qt::Key_Return);
+      expected["reasoningEffort"] = "xhigh";
+      QTRY_COMPARE(workspace.modelSettings(), expected);
+      QTRY_COMPARE(quick->property("selection").toString(), "xhigh");
+      QCOMPARE(editor->property("text").toString(), "");
+      open("/effort auto");
+      expected["reasoningEffort"] = "";
+      QTRY_COMPARE(workspace.modelSettings(), expected);
       expected["reasoningEffort"] = "low";
       QVERIFY(QMetaObject::invokeMethod(quick, "activated", Q_ARG(int, 1)));
       QTRY_COMPARE(workspace.modelSettings(), expected);
@@ -4886,10 +4953,15 @@ FormScrollView {
     QCOMPARE(value("values().reasoningEffort").toString(), "off");
     page->setProperty("selectedEffort", "medium");
     QCOMPARE(value("values().reasoningEffort").toString(), "high");
+    page->setProperty("selectedEffort", "xhigh");
+    QCOMPARE(value("values().reasoningEffort").toString(), "high");
     value("backend.modelSettings.url = 'https://gateway.example.org/v1'");
     QVERIFY(QMetaObject::invokeMethod(page.get(), "load"));
-    QCOMPARE(value("efforts.join(',')").toString(), ",low,medium,high,max");
+    QCOMPARE(value("efforts.join(',')").toString(),
+             ",low,medium,high,xhigh,max");
     QCOMPARE(value("values().reasoningEffort").toString(), "");
+    page->setProperty("selectedEffort", "xhigh");
+    QCOMPARE(value("values().reasoningEffort").toString(), "xhigh");
   }
 
   void editAndSaveInTheAppearancePage() {

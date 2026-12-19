@@ -1747,8 +1747,8 @@ Analysis revision %3 · %4</source>
         <translation>推理強度</translation>
     </message>
     <message>
-        <source>Server default</source>
-        <translation>伺服器預設值</translation>
+        <source>Default</source>
+        <translation>預設</translation>
     </message>
     <message>
         <source>Low</source>
@@ -1761,6 +1761,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>High</source>
         <translation>高</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>極高</translation>
     </message>
     <message>
         <source>Maximum</source>
@@ -1962,10 +1966,6 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ReasoningChoice</name>
-    <message>
-        <source>Auto</source>
-        <translation>自動</translation>
-    </message>
     <message>
         <source>Effort: %1</source>
         <translation>推理：%1</translation>

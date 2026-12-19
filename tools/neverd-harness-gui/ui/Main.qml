@@ -596,6 +596,7 @@ ApplicationWindow {
         backend: controller
         views: window.sideViews
         onContextRequested: window.showContextPicker(true)
+        onEffortRequested: modelSettingsDialog.openEffort()
         onExportRequested: sideChatId => exportDialog.showFor(backend.activeId, backend.activeProject.sessionId, sideChatId)
         onRenameRequested: (id, title, suggestion) => nameDialog.begin(backend.activeId, backend.activeProject.sessionId,
                                                                         id, title, suggestion)

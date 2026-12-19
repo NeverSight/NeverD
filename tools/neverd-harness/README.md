@@ -502,19 +502,16 @@ command name or translated label. Use **↑/↓** to wrap through the list,
 **Enter** or a click to choose, and **Esc** to dismiss without losing the draft.
 Progress updates keep your selection and scroll position. When the edit menu
 returns focus, you can continue from the same command. After **Esc** or a
-click outside, edit the command to reopen the list. If the reply ends while
-**/stop** is selected, choose again with the arrows or edit the filter.
+click outside, edit the command to reopen the list. If only the initial
+**/** remains, press **/** again to reopen at the first command. Typing
+two slashes without dismissing the list still starts a literal path.
+If the reply ends while **/stop** is selected, use the arrows again or
+edit the filter.
 Enter and Tab will not switch to a different command on their own. These
 are desktop actions, not shell commands or requests to the model.
 
 - **Main chat:** `/history` searches previous questions (optionally followed by
-  search words). `/effort` opens model settings at **Reasoning effort**.
-  Choose a level and save, or cancel without changing the profile.
-  For a quicker change, use the effort menu beside the model in the main
-  composer or in the side chat. Picking a level there saves it immediately
-  for future requests in both chats. **Auto** leaves the level to the
-  server; the menu shows its default when known. The menu and the form
-  use the same supported levels. Neither action submits your draft.
+  search words).
   Other commands: `/new`, `/model`, `/goal`, `/context`, `/side`, `/files`,
   `/progress`, `/research`, `/evidence`, `/review`, `/memory`, `/settings`.
   When idle, `/goal Organize the notes` prefills the goal editor for review;
@@ -522,6 +519,15 @@ are desktop actions, not shell commands or requests to the model.
 - **Side chat:** `/new` creates a side conversation, `/context` opens its
   context picker, `/history` opens the side conversation list and `/prompts`
   searches just this side chat's questions.
+- **Either chat:** `/effort` opens model settings at **Reasoning effort**.
+  Save or cancel there. For an immediate change, use the menu beside the
+  model or press **Ctrl+Shift+M** in the composer (**⌃⇧M** on macOS).
+  The checkmark shows the current setting; **Esc** returns to your draft.
+  Type `/effort` and a space to see the available levels. For example,
+  `/effort xhigh` picks **Extra high**, distinct from **Maximum** (`max`).
+  `/effort auto` selects **Default**. Hover to see the server's level
+  when known. These changes apply to future requests in both chats.
+  An unknown level stays in the editor and is never sent to the model.
 - **Either chat:** `/rewind` (also `/undo`) searches saved questions by
   occurrence. You can add search words, or press **Esc** twice within
   800 ms in an idle, empty composer. Choose a question, check the preview,
@@ -1962,15 +1968,17 @@ their original budgets.
 Optional reasoning effort maps to Responses `reasoning.effort`, Chat
 `reasoning_effort`, or Messages `output_config.effort`. When the model catalog
 reports `effort.supported_levels` and `effort.default_level`, the picker shows
-the supported choices and labels the server default. Ordinary chat reserves
-the smaller of the configured output allowance and the advertised
+the supported choices and keeps the advertised level in the **Default**
+tooltip. Ordinary chat reserves the smaller of the configured output
+allowance and the advertised
 `max_output_tokens`; discovering a large maximum never raises the user's cap.
 At `https://api.deepseek.com` (default HTTPS port), **Off** sends
 `thinking.type=disabled` without an effort on Chat Completions and Messages.
 Responses instead uses `reasoning.effort=none`. Otherwise Harness follows
 the [protocol-specific thinking settings](https://api-docs.deepseek.com/guides/thinking_mode/)
 and either leaves the main answer at the server default (high) or sends
-low, high or max. Saved medium maps to high.
+low, high or max. On this endpoint only, saved `medium` and `xhigh` map
+to `high`. A gateway does not inherit this mapping from the model name.
 Independent chat summaries, empty-answer retries and generated titles prefer
 low, even with no effort metadata, unless thinking is off. After an output
 cutoff, plain-text follow-ups instead use **Off** on the official DeepSeek

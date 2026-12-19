@@ -24,6 +24,7 @@ Surface {
     signal exportRequested(string sideChatId)
     signal renameRequested(string sideChatId, string title, string suggestion)
     signal contextRequested()
+    signal effortRequested()
     signal viewSelected(int index)
     signal viewDismissed(int index)
     function tabLabel(view, index) {
@@ -249,6 +250,7 @@ Surface {
             Layout.fillWidth: true; Layout.fillHeight: true
             backend: panel.backend
             onContextRequested: panel.contextRequested()
+            onEffortRequested: panel.effortRequested()
             onExportRequested: sideChatId => panel.exportRequested(sideChatId)
             onRenameRequested: (id, title, suggestion) => panel.renameRequested(id, title, suggestion)
         }

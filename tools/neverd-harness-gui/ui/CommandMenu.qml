@@ -50,7 +50,17 @@ Popup {
         editor.commands.some(c => c.key === query))
     readonly property var results: {
         if (!local) return []
-        if (argument) return editor.commands.filter(c => c.key === query && c.acceptsText)
+        if (parts[2] !== undefined) {
+            const command = editor.commands.find(c => c.key === query && c.acceptsText)
+            if (command?.options) {
+                // With just a space, Enter still opens settings. A partial
+                // level narrows the list; an unsupported one stays unsent.
+                const prefix = argument.trim().toLowerCase()
+                return prefix ? command.options.filter(option => option.token.startsWith(prefix))
+                              : [command].concat(command.options)
+            }
+            if (argument) return command ? [command] : []
+        }
         if (!query) return editor.commands
         const exact = [], prefix = [], other = []
         for (const command of editor.commands) {
@@ -66,15 +76,33 @@ Popup {
     property var choice: null
 
     function choose(command) {
+        if (command.token) {
+            if (command.run()) editor.clear()
+            return
+        }
         const value = argument
         editor.clear()
         command.run(value)
     }
     function handleKey(event) {
+        // Dismissing the menu leaves "/" in the draft. Replacing it with
+        // "/" is not a text change, and appending it would start a path.
+        // Only a fresh key after dismissal is a request to reopen.
+        if (dismissed && canShow && commandText === "/" &&
+            (event.key === Qt.Key_Slash || event.text === "/")) {
+            editor.deselect()
+            editor.cursorPosition = editor.length
+            choice = null
+            rows.stopWheel()
+            rows.currentIndex = 0
+            rows.positionViewAtBeginning()
+            dismissed = false
+            return true
+        }
         if (!visible) return false
         if (rows.navigate(event.key)) {
             if (rows.currentIndex >= 0)
-                choice = {query: query, key: results[rows.currentIndex].key}
+                choice = {text: commandText, key: results[rows.currentIndex].key}
             return true
         }
         switch (event.key) {
@@ -83,7 +111,7 @@ Popup {
             break
         case Qt.Key_Tab:
             if (!rows.count) return false
-            if (rows.currentIndex >= 0 && !argument) {
+            if (rows.currentIndex >= 0 && (!argument || results[rows.currentIndex].token)) {
                 const command = results[rows.currentIndex]
                 editor.text = "/" + command.key + (command.acceptsText ? " " : "")
                 editor.cursorPosition = editor.length
@@ -113,6 +141,8 @@ Popup {
         }
         RowLayout {
             id: keyHints
+            LayoutMirroring.enabled: appearance.rightToLeft
+            LayoutMirroring.childrenInherit: true
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.leftMargin: Theme.spaceMedium
@@ -153,6 +183,8 @@ Popup {
     }
     contentItem: PickerList {
         id: rows
+        LayoutMirroring.enabled: appearance.rightToLeft
+        LayoutMirroring.childrenInherit: true
         rowHeight: Theme.navigationHeight
         model: menu.results
         onHeightChanged: if (currentIndex >= 0)
@@ -160,7 +192,7 @@ Popup {
         onModelChanged: {
             // A different filter starts at the top. If /stop vanished while
             // selected, wait for another navigation key rather than run /new.
-            if (!menu.local || menu.choice?.query !== menu.query) menu.choice = null
+            if (!menu.local || menu.choice?.text !== menu.commandText) menu.choice = null
             currentIndex = menu.choice ? menu.results.findIndex(c => c.key === menu.choice.key)
                                        : (count ? 0 : -1)
             if (currentIndex === 0) positionViewAtBeginning()
@@ -207,7 +239,7 @@ Popup {
                 }
                 Label {
                     textFormat: Text.PlainText
-                    text: "/" + row.modelData.key
+                    text: row.modelData.token || "/" + row.modelData.key
                     horizontalAlignment: Text.AlignLeft
                     elide: Text.ElideRight
                     color: row.highlighted ? Theme.pickerTitle : Theme.menuText

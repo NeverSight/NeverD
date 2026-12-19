@@ -1747,8 +1747,8 @@ Analysis revision %3 · %4</source>
         <translation>추론 강도</translation>
     </message>
     <message>
-        <source>Server default</source>
-        <translation>서버 기본값</translation>
+        <source>Default</source>
+        <translation>기본값</translation>
     </message>
     <message>
         <source>Low</source>
@@ -1761,6 +1761,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>High</source>
         <translation>높음</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>매우 높음</translation>
     </message>
     <message>
         <source>Maximum</source>
@@ -1962,10 +1966,6 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ReasoningChoice</name>
-    <message>
-        <source>Auto</source>
-        <translation>자동</translation>
-    </message>
     <message>
         <source>Effort: %1</source>
         <translation>추론: %1</translation>

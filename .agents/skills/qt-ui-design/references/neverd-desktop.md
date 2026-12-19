@@ -2084,11 +2084,20 @@ the workbench.
   the hidden edit must not change the other protocol's saved profile.
   Show effort beside the model as a quiet choice, not a second model
   form. Use the same levels, translated labels, native server mapping
-  and advertised default in both pickers. Auto means no explicit effort,
-  not a guessed level. A direct choice updates the saved profile for
-  future requests; the form stages changes until Save. Verify failed
+  and advertised default in both pickers. Keep the first row and the
+  composer value to **Default**, using the workbench translation for each
+  locale. Put a known server level in the tooltip and accessible description,
+  not the label. Default means no explicit effort, not a guessed level.
+  A direct choice updates the saved profile for future requests; the
+  form stages changes until Save. Verify failed
   writes, unrelated fields, credentials, side chat and large text.
-  From main chat, `/effort` focuses the supported reasoning choices.
+  Give the saved level a checkmark independent of the keyboard highlight.
+  Keep the wire token beside a translated name when it adds information.
+  Never fold `xhigh` into `max`. Normalize aliases by documented endpoint,
+  not by model name. Respect the advertised subset in the form, quick
+  menus and local completions. In both composers, **Ctrl+Shift+M** opens
+  the quick menu without losing the selected draft text. An invalid level
+  stays local. A bare `/effort` focuses the supported reasoning choices.
   Exercise this straight after collapsing the section; settle its grid
   before scrolling to it. Escape must leave the saved value alone.
 - In model settings, put the API protocol beside the URL when there is
@@ -2207,7 +2216,10 @@ the workbench.
 - A popup closing is not always a dismissal. Hold Down through several
   wraps, let the edit menu borrow focus, and cancel an IME preedit. Resume
   at the same command. After Escape or an outside press, a focus round trip
-  or a preedit with unchanged text must **not** reopen it. Check dragging
+  or a preedit with unchanged text must **not** reopen it. A new slash
+  keystroke on a dismissed single slash is different: reopen at the top,
+  even if replacing a selection leaves the same text. Reopen a saved
+  chat containing just the slash and retry. Without dismissal keep `//server`, `/tmp/file` and pasted paths literal. Check dragging
   the scrollbar past the last row separately from keyboard navigation.
 - Separate **typing a filter** from **refreshing results**. A new search
   starts at the first match. A stream tick must not rebuild the list:

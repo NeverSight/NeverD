@@ -257,6 +257,7 @@ Surface {
                         id: composer
                         objectName: "requestComposer"
                         commandAnchor: composerBox
+                        persistentSelection: effortMenu.popup.visible
                         transcript: messageList
                         conversationKey: scope.sessionKey()
                         commands: [
@@ -264,8 +265,7 @@ Surface {
                              run: () => conversation.backend.createSession(conversation.backend.activeId)},
                             {key: "model", icon: "options", label: qsTranslate("ModelSettings", "Model and analysis settings"),
                              run: () => conversation.modelSettingsRequested()},
-                            {key: "effort", icon: "options", label: qsTranslate("ModelSettings", "Reasoning effort"),
-                             run: () => conversation.effortRequested()},
+                            effortMenu.command(() => conversation.effortRequested()),
                             {key: "history", icon: "search", label: qsTranslate("PromptHistory", "Search prompts in this chat"),
                              acceptsText: true, run: query => composer.searchPrompts(query)},
                             {key: "goal", icon: "bookmark", label: qsTranslate("GoalEditor", "Persistent goal"),
@@ -408,6 +408,7 @@ Surface {
                         ReasoningChoice {
                             id: effortMenu
                             objectName: "quickEffort"
+                            editor: composer
                             backend: conversation.backend
                             compact: composerColumn.width < 585
                             onPicked: composer.forceActiveFocus()

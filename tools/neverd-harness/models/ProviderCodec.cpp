@@ -116,8 +116,7 @@ QJsonObject ProviderCodec::request(const ModelProfile &profile,
     result["tools"] = definitions;
   auto effort = profile.ReasoningEffort;
   if (profile.officialDeepSeek()) {
-    if (effort == "medium")
-      effort = "high";
+    effort = profile.deepSeekEffort();
     if (profile.Protocol == ModelProtocol::Responses) {
       if (effort == "off")
         effort = "none";

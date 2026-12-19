@@ -1747,8 +1747,8 @@ Revisione dell’analisi %3 · %4</translation>
         <translation>Sforzo di ragionamento</translation>
     </message>
     <message>
-        <source>Server default</source>
-        <translation>Predefinito del server</translation>
+        <source>Default</source>
+        <translation>Predefinito</translation>
     </message>
     <message>
         <source>Low</source>
@@ -1761,6 +1761,10 @@ Revisione dell’analisi %3 · %4</translation>
     <message>
         <source>High</source>
         <translation>Alto</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>Molto alto</translation>
     </message>
     <message>
         <source>Maximum</source>
@@ -1962,10 +1966,6 @@ Revisione dell’analisi %3 · %4</translation>
 </context>
 <context>
     <name>ReasoningChoice</name>
-    <message>
-        <source>Auto</source>
-        <translation>Auto</translation>
-    </message>
     <message>
         <source>Effort: %1</source>
         <translation>Sforzo: %1</translation>

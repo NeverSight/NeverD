@@ -9539,7 +9539,8 @@ private slots:
     QTest::addColumn<bool>("messages");
     QTest::addColumn<QString>("effort");
     for (bool messages : {true, false})
-      for (const auto *effort : {"", "off", "low", "medium", "high", "max"})
+      for (const auto *effort :
+           {"", "off", "low", "medium", "high", "xhigh", "max"})
         QTest::addRow("%s-%s", messages ? "messages" : "responses",
                       *effort ? effort : "default")
             << messages << QString(effort);
@@ -9567,9 +9568,10 @@ private slots:
       if (effort == "off")
         QCOMPARE(value, messages ? "" : "none");
       else
-        QCOMPARE(value, retry                ? QString("low")
-                        : effort == "medium" ? QString("high")
-                                             : effort);
+        QCOMPARE(value, retry ? QString("low")
+                        : (effort == "medium" || effort == "xhigh")
+                            ? QString("high")
+                            : effort);
       QCOMPARE(wire.contains("thinking"), messages);
       if (messages)
         QCOMPARE(wire["thinking"].toObject()["type"].toString(),
@@ -9703,7 +9705,8 @@ private slots:
   }
   void deepSeekThinking_data() {
     QTest::addColumn<QString>("effort");
-    for (const auto *name : {"", "off", "low", "medium", "high", "max"})
+    for (const auto *name :
+         {"", "off", "low", "medium", "high", "xhigh", "max"})
       QTest::newRow(*name ? name : "default") << QString(name);
   }
   void deepSeekThinking() {
@@ -9716,7 +9719,8 @@ private slots:
     QString error;
     const auto saved = ModelProfile::fromJson(p.toJson(), error);
     QVERIFY2(saved, qPrintable(error));
-    const QString native = effort == "medium" ? "high" : effort;
+    const QString native =
+        effort == "medium" || effort == "xhigh" ? "high" : effort;
     QCOMPARE(saved->ReasoningEffort, native);
     for (const auto *phase : {"main", "continue_text", "checkpoint"}) {
       auto request = *saved;
@@ -10486,6 +10490,33 @@ private slots:
         ModelProtocol::Responses,
         R"({"status":"failed","error":{"message":"max_output_tokens"}})");
     QVERIFY(!failure.OutputLimited);
+  }
+  void extraHighEffortSurvivesModelDiscoveryAndReload() {
+    const QJsonObject capabilities{
+        {"effort",
+         QJsonObject{{"supported_levels", QJsonArray{"high", "xhigh", "max"}},
+                     {"default_level", "xhigh"}}}};
+    ModelProfile profile;
+    profile.Model = "morph-dsv41flash-1214";
+    profile.BaseUrl = "https://api.morphllm.com/v1";
+    profile.ReasoningEffort = "xhigh";
+    profile.Capabilities = capabilities;
+    QString error;
+    auto saved = ModelProfile::fromJson(profile.toJson(), error);
+    QVERIFY2(saved, qPrintable(error));
+    QCOMPARE(saved->Capabilities, capabilities);
+    QCOMPARE(saved->ReasoningEffort, "xhigh");
+    const auto request = [&] {
+      return ProviderCodec::request(*saved, "", {}, {});
+    };
+    QCOMPARE(request()["reasoning"].toObject()["effort"].toString(), "xhigh");
+    saved->Protocol = ModelProtocol::Messages;
+    QCOMPARE(request()["output_config"].toObject()["effort"].toString(),
+             "xhigh");
+    saved->Protocol = ModelProtocol::ChatCompletions;
+    QCOMPARE(request()["reasoning_effort"].toString(), "xhigh");
+    saved->ReasoningEffort = "xhighest";
+    QVERIFY(!saved->validate(error));
   }
   void reasoningControlsAreProtocolSpecific() {
     ModelProfile profile;

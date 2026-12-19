@@ -1747,8 +1747,8 @@ Analysis revision %3 · %4</source>
         <translation>جهد الاستدلال</translation>
     </message>
     <message>
-        <source>Server default</source>
-        <translation>الإعداد الافتراضي للخادم</translation>
+        <source>Default</source>
+        <translation>افتراضي</translation>
     </message>
     <message>
         <source>Low</source>
@@ -1761,6 +1761,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>High</source>
         <translation>مرتفع</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>مرتفع جدًا</translation>
     </message>
     <message>
         <source>Maximum</source>
@@ -1962,10 +1966,6 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ReasoningChoice</name>
-    <message>
-        <source>Auto</source>
-        <translation>تلقائي</translation>
-    </message>
     <message>
         <source>Effort: %1</source>
         <translation>الجهد: %1</translation>

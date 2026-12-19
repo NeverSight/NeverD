@@ -185,7 +185,7 @@ def project(cli, model, service, cap, server, *, join=False):
                         settings[field] = model[field]
                 check(
                     settings["credentialId"]
-                    and settings["reasoningEffort"] in ("", "off", "low", "medium", "high", "max")
+                    and settings["reasoningEffort"] in ("", "off", "low", "medium", "high", "xhigh", "max")
                 )
                 home = c.root / "home"
                 home.mkdir(mode=0o700)

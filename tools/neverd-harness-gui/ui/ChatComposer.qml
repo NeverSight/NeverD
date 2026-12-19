@@ -250,6 +250,9 @@ TextArea {
         text = value
         cursorPosition = length
         insertingPrompt = false
+        // Reopening a saved chat is not another slash keystroke. Leave
+        // the lone trigger ready for an explicit retry, not a second "/".
+        if (value === "/") commandMenu.dismissed = true
     }
     function insertPrompt(prompt) {
         // Insert once for Undo. Never replace a draft or replay a previous
@@ -314,7 +317,9 @@ TextArea {
             event.accepted = true
             return
         }
-        if ((event.modifiers & ~Qt.KeypadModifier) !== Qt.NoModifier) return
+        // Some keyboard layouts type "/" with Shift and a number key.
+        if ((event.modifiers & ~Qt.KeypadModifier) !== Qt.NoModifier &&
+            !(event.modifiers === Qt.ShiftModifier && event.text === "/")) return
         if (event.key === Qt.Key_Escape && !length && transcript && transcript.count && !chatRunning) {
             event.accepted = true
             if (!event.isAutoRepeat) {

@@ -1747,8 +1747,8 @@ Analysis revision %3 · %4</source>
         <translation>思考强度</translation>
     </message>
     <message>
-        <source>Server default</source>
-        <translation>跟随服务端</translation>
+        <source>Default</source>
+        <translation>默认</translation>
     </message>
     <message>
         <source>Low</source>
@@ -1761,6 +1761,10 @@ Analysis revision %3 · %4</source>
     <message>
         <source>High</source>
         <translation>高</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>极高</translation>
     </message>
     <message>
         <source>Maximum</source>
@@ -1962,10 +1966,6 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ReasoningChoice</name>
-    <message>
-        <source>Auto</source>
-        <translation>自动</translation>
-    </message>
     <message>
         <source>Effort: %1</source>
         <translation>推理：%1</translation>

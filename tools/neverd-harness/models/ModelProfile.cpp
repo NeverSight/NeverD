@@ -27,6 +27,10 @@ namespace {
 struct Text {
   Q_DECLARE_TR_FUNCTIONS(neverd::harness::ModelProfile)
 };
+bool knownEffort(QStringView level) {
+  return level == u"low" || level == u"medium" || level == u"high" ||
+         level == u"xhigh" || level == u"max";
+}
 bool deepSeekId(const QString &model) {
   return model.startsWith("deepseek-", Qt::CaseInsensitive) ||
          model.startsWith("deepseek/deepseek-", Qt::CaseInsensitive);
@@ -102,9 +106,7 @@ QJsonObject ModelProfile::capabilities(const QJsonObject &entry) {
   const auto effort = entry["effort"].toObject();
   QJsonArray levels;
   for (const auto &level : effort["supported_levels"].toArray()) {
-    if ((level == "low" || level == "medium" || level == "high" ||
-         level == "max") &&
-        !levels.contains(level))
+    if (knownEffort(level.toString()) && !levels.contains(level))
       levels.append(level);
   }
   if (!levels.isEmpty()) {
@@ -118,6 +120,13 @@ QJsonObject ModelProfile::capabilities(const QJsonObject &entry) {
 
 bool ModelProfile::officialDeepSeek() const {
   return isDeepSeekServer(endpoint());
+}
+// Only the native endpoint aliases these levels. A gateway serving a
+// DeepSeek model can expose a distinct xhigh level.
+QString ModelProfile::deepSeekEffort() const {
+  return ReasoningEffort == "medium" || ReasoningEffort == "xhigh"
+             ? QStringLiteral("high")
+             : ReasoningEffort;
 }
 bool ModelProfile::deepSeekFamily() const {
   return officialDeepSeek() || deepSeekId(Model) ||
@@ -279,9 +288,7 @@ bool ModelProfile::validate(QString &error, bool requireModel) const {
     error = Text::tr("Invalid output field for Chat Completions.");
     return false;
   }
-  if (!ReasoningEffort.isEmpty() && ReasoningEffort != "low" &&
-      ReasoningEffort != "medium" && ReasoningEffort != "high" &&
-      ReasoningEffort != "max" &&
+  if (!ReasoningEffort.isEmpty() && !knownEffort(ReasoningEffort) &&
       !(ReasoningEffort == "off" && officialDeepSeek())) {
     error = Text::tr("Unsupported reasoning effort. Leave it empty to use the "
                      "server default.");
@@ -370,8 +377,8 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
       result.endpoint().host() == "api.deepseek.com")
     result.CompletionTokenField = "auto";
   result.ReasoningEffort = value.value("reasoningEffort").toString();
-  if (result.officialDeepSeek() && result.ReasoningEffort == "medium")
-    result.ReasoningEffort = "high";
+  if (result.officialDeepSeek())
+    result.ReasoningEffort = result.deepSeekEffort();
   result.Capabilities = capabilities(value["capabilities"].toObject());
   const auto integer = [&](const char *key, int &target) {
     if (!value.contains(key))

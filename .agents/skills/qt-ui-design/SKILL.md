@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.66"
+  version: "1.67"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Group composer tools by task. Keep tool access in General, share model effort choices and test nested wheel input."
+  changelog: "Reopen a dismissed slash picker on an explicit retry. Distinguish saved effort from keyboard focus and verify the wire value."
 ---
 # Qt UI Design
 
@@ -45,7 +45,10 @@ Drag to select part of a draft in each composer and copy it. Clear the
 draft and click the padding to type again. During a reply, type **/** and
 hold Down past the first page. Interrupt repeats with progress notifications
 and a menu borrowing focus. Check the selected command, visible rows, input
-focus and draft, not only whether the menu opens.
+focus and draft, not only whether the menu opens. Dismiss with Escape and
+an outside click. Type **/** again, both over a selected slash and after
+it. The menu must reopen without duplicating the slash. Check a literal
+network path and an IME preedit separately.
 End the reply while Stop is highlighted: neither Enter nor Tab may choose
 a replacement. Shrink the window and repeat the check in a contrast theme.
 Queue two follow-ups, move the second up and edit it as the reply ends.
@@ -67,7 +70,11 @@ the main model; inspect the tool trace and the chat-only setting.
 Keep workspace permissions in General, separate from the per-request
 scope. Try changing them, cancelling, then saving with a paused queue.
 Switch effort in each composer, check the other one and the model form,
-then cancel an edit in that form. Never show a guessed default.
+then cancel an edit in that form. Use the workbench's short **Default**
+label in every language. Keep a known level in the tooltip. Compare
+an advertised subset with a profile that has no level list. Check
+**Ctrl+Shift+M** with a selection in the draft, `/effort xhigh`, an
+unknown level and `/effort auto`. Verify a restart and the request field.
 Scroll a nested editor to its limit, then scroll the surrounding form.
 Test a burst, reversal and thumb drag, then Page Up in an empty draft.
 Open model settings at minimum height, collapse advanced settings, then

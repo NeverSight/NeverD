@@ -1747,8 +1747,8 @@ Analyserevision %3 · %4</translation>
         <translation>Denkaufwand</translation>
     </message>
     <message>
-        <source>Server default</source>
-        <translation>Serverstandard</translation>
+        <source>Default</source>
+        <translation>Standard</translation>
     </message>
     <message>
         <source>Low</source>
@@ -1761,6 +1761,10 @@ Analyserevision %3 · %4</translation>
     <message>
         <source>High</source>
         <translation>Hoch</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>Sehr hoch</translation>
     </message>
     <message>
         <source>Maximum</source>
@@ -1962,10 +1966,6 @@ Analyserevision %3 · %4</translation>
 </context>
 <context>
     <name>ReasoningChoice</name>
-    <message>
-        <source>Auto</source>
-        <translation>Auto</translation>
-    </message>
     <message>
         <source>Effort: %1</source>
         <translation>Aufwand: %1</translation>
