@@ -8554,7 +8554,7 @@
           "runner": "gtest",
           "target": "NeverDLinuxProcessTests",
           "source": "unittests/emulation/LinuxStartupTests.cpp",
-          "filter": "*/LinuxStartup.HostedProgramRunsThroughTheHostInterpreter/*",
+          "filter": "*/LinuxHostedStartup.HostedProgramRunsThroughTheHostInterpreter/*",
           "platforms": [
             "linux"
           ]
