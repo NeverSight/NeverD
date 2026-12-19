@@ -24,6 +24,7 @@
 #include "neverd/ir/med/AArch64/AArch64ReturnProtection.h"
 #include "neverd/ir/med/MedGoSourceFlow.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/ir/med/X86/I386StackInteger.h"
 #include "neverd/ir/med/X86/X64LinuxBoot.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -671,6 +672,8 @@ struct HighParam {
   /// Lowering sets both; a hand-built function may leave them unknown.
   uint64_t RegOff = kNoParamReg;
   int MedIndex = -1;
+  /// Local presentation of a cdecl stack word. Type remains the carrier.
+  I386StackInteger StackInteger = {};
 };
 
 struct HighLocal {

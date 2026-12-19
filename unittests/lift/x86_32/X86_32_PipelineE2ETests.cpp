@@ -134,3 +134,61 @@ TEST_F(X86_32_PipelineE2E, PatchELFObjReject) {
   EXPECT_NE(r.exitCode, 0)
       << "ELF .o should not be directly patchable (needs Mach-O executable)";
 }
+
+// The external caller may leave arbitrary high bits in each stack word.
+// Expose how the body uses the low bits without tightening the caller ABI.
+TEST_F(X86_32_PipelineE2E, NarrowStackIntegersRetainWordCarriers) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "cross-target compilation requires Clang";
+  const auto Source = tmpFile("narrow_stack.c");
+  const auto Object = tmpFile("narrow_stack.o");
+  std::ofstream(Source) << R"C(
+int observe(short a, signed char b, unsigned short c) {
+  return a * 2 + b + c;
+}
+int uses_both_signs(int x) { return (signed char)x + (unsigned char)x; }
+int uses_both_widths(int x) { return (signed char)x + (short)x; }
+int uses_high_bits(int x) { return ((unsigned)x >> 9) + (signed char)x; }
+int from_middle(int x) { return (signed char)(x >> 8); }
+)C";
+  for (const char *Level : {"-O0", "-O2"}) {
+    SCOPED_TRACE(Level);
+    const auto Compiled =
+        exec(NEVERD_TEST_CLANG,
+             {"-target", "i386-linux-gnu", "-fno-pic", "-fno-stack-protector",
+              Level, "-c", Source.string(), "-o", Object.string()});
+    ASSERT_EQ(Compiled.exitCode, 0) << Compiled.err;
+    for (bool LLVMPath : {false, true}) {
+      SCOPED_TRACE(LLVMPath);
+      const auto Result =
+          LLVMPath ? decompileToC(Object) : decompileToHighC(Object);
+      ASSERT_EQ(Result.exitCode, 0) << Result.err;
+      const auto Output =
+          tmpFile(LLVMPath ? "decompiled.c" : "decompiled_high.c");
+      std::ifstream Input(Output);
+      const std::string C((std::istreambuf_iterator<char>(Input)),
+                          std::istreambuf_iterator<char>());
+      const auto Body = C.rfind("observe(");
+      ASSERT_NE(Body, std::string::npos) << C;
+      const auto Region = C.substr(Body, C.find('}', Body) - Body);
+      EXPECT_NE(Region.find("int32_t arg0_word"), std::string::npos) << C;
+      EXPECT_NE(Region.find("int16_t arg0 = (int16_t)arg0_word;"),
+                std::string::npos)
+          << C;
+      EXPECT_NE(Region.find("int8_t arg1 = (int8_t)arg1_word;"),
+                std::string::npos)
+          << C;
+      EXPECT_NE(Region.find("uint16_t arg2 = (uint16_t)arg2_word;"),
+                std::string::npos)
+          << C;
+      for (const char *Name : {"uses_both_signs", "uses_both_widths",
+                               "uses_high_bits", "from_middle"}) {
+        const auto Start = C.rfind(std::string(Name) + "(");
+        ASSERT_NE(Start, std::string::npos) << C;
+        EXPECT_EQ(C.substr(Start, C.find('}', Start) - Start).find("arg0_word"),
+                  std::string::npos)
+            << C;
+      }
+    }
+  }
+}

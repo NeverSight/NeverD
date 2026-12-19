@@ -15,8 +15,10 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/ir/med/X86/I386StackInteger.h"
 #include "neverd/ir/med/X86/X86AddressIndex.h"
 #include "neverd/ir/med/X86/X86NativeMemory.h"
+#include "neverd/loader/BinaryImageModel.h"
 
 #include <functional>
 #include <set>
@@ -187,6 +189,12 @@ void MedToHighConverter::inferTypes(HighFunc &Func) {
     if (AddrParams.count(static_cast<int>(I)))
       Param.Type = NdType::makePtr();
   }
+
+  if (CurMed && Image && TargetArch == Arch::X86 &&
+      Func.Params.size() == CurMed->Params.size())
+    for (const auto &[I, View] :
+         i386StackIntegerViews(*CurMed, TargetArch, Image->abiFormat()))
+      Func.Params[I].StackInteger = View;
 
   for (auto &Local : Func.Locals) {
     if (FloatStackOffs.count(Local.StackOff)) {

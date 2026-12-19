@@ -74,6 +74,35 @@ void writeLLVMSourceScalarParameter(llvm::Argument &Argument,
         llvm::Attribute::get(Argument.getContext(), LLVMSourceSignedParameter));
 }
 
+static constexpr llvm::StringLiteral StackInteger =
+    "neverd.source.i386_stack_integer";
+
+void writeLLVMStackInteger(llvm::Argument &Argument, I386StackInteger View) {
+  Argument.getParent()->removeParamAttr(Argument.getArgNo(), StackInteger);
+  if (!Argument.getType()->isIntegerTy(32) ||
+      (View.Bytes != 1 && View.Bytes != 2))
+    return;
+  Argument.addAttr(llvm::Attribute::get(Argument.getContext(), StackInteger,
+                                        View.Bytes == 1
+                                            ? (View.Signed ? "i8" : "u8")
+                                            : (View.Signed ? "i16" : "u16")));
+}
+
+TypeRef readLLVMStackInteger(const llvm::Argument &Argument) {
+  if (!Argument.getType()->isIntegerTy(32))
+    return nullptr;
+  const auto Attr = Argument.getParent()->getAttributes().getParamAttr(
+      Argument.getArgNo(), StackInteger);
+  if (!Attr.isStringAttribute())
+    return nullptr;
+  const auto Value = Attr.getValueAsString();
+  if (Value == "i8" || Value == "u8")
+    return NdType::makeInt(1, Value == "i8");
+  if (Value == "i16" || Value == "u16")
+    return NdType::makeInt(2, Value == "i16");
+  return nullptr;
+}
+
 void writeLLVMSourcePointerParameter(llvm::Argument &Argument,
                                      const TypeRef &Type) {
   Argument.getParent()->removeParamAttr(Argument.getArgNo(),

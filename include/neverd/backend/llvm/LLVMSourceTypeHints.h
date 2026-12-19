@@ -7,6 +7,7 @@
 #define NEVERD_BACKEND_LLVM_LLVMSOURCETYPEHINTS_H
 
 #include "neverd/ir/NdTypes.h"
+#include "neverd/ir/med/X86/I386StackInteger.h"
 
 #include "llvm/ADT/StringRef.h"
 
@@ -33,6 +34,10 @@ inline constexpr llvm::StringLiteral LLVMSourceSignedResult =
     "neverd.source.signed_result";
 inline constexpr llvm::StringLiteral LLVMSourceSignedParameter =
     "neverd.source.signed_parameter";
+/// A low integer the body uses. The carrier remains i32. Source writers
+/// must check that all current uses still ignore the other bits.
+void writeLLVMStackInteger(llvm::Argument &Argument, I386StackInteger View);
+TypeRef readLLVMStackInteger(const llvm::Argument &Argument);
 // Exact scalar spelling for a call operand. Fixed integers select the declared
 // header overload; trailing operands preserve C default argument promotions.
 inline constexpr llvm::StringLiteral LLVMSourceArgumentType =

@@ -11708,7 +11708,12 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
   };
   // The char and short arguments the definition takes as whole words, and the
   // word each one arrives in.
-  std::vector<std::pair<const llvm::Argument *, std::string>> NarrowedArguments;
+  struct NarrowedArgument {
+    const llvm::Argument *Arg;
+    std::string Word;
+    std::string LocalType;
+  };
+  std::vector<NarrowedArgument> NarrowedArguments;
   auto ParamDecl = [&](llvm::Argument &Arg, unsigned ParamIdx) {
     if (ParamIdx < DefinitionTypes.Parameters.size()) {
       const auto &Pointer = DefinitionTypes.Parameters[ParamIdx];
@@ -11737,6 +11742,37 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         return Name + " " + BindParam(Arg, ParamIdx);
       }
     }
+    const auto WordParameter = [&](std::string Carrier, std::string Local) {
+      const std::string Name = BindParam(Arg, ParamIdx);
+      if (Arg.use_empty())
+        return Carrier + " " + Name;
+      std::string Word = Name + "_word";
+      if (!UsedNames.insert(Word).second)
+        Word = freshVar(Word);
+      NarrowedArguments.push_back({&Arg, Word, std::move(Local)});
+      return Carrier + " " + Word;
+    };
+    // Check the current LLVM uses too. Optimizing a sign extension can
+    // turn a truncation into a left shift followed by an arithmetic shift.
+    if (!Sret && !DebugIdx && !Opts.PreserveLLVMFunctionTypes &&
+        Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::ELF &&
+        Fn.getCallingConv() == llvm::CallingConv::C && !Fn.isVarArg() &&
+        !Arg.use_empty())
+      if (auto View = readLLVMStackInteger(Arg);
+          View &&
+          (canNarrowIntegerParameter(Arg, *View) ||
+           llvm::all_of(Arg.users(), [&](const llvm::User *U) {
+             auto *Shift = llvm::dyn_cast<llvm::BinaryOperator>(U);
+             if (!Shift || Shift->getOpcode() != llvm::Instruction::Shl ||
+                 Shift->hasNoUnsignedWrap() || Shift->hasNoSignedWrap() ||
+                 Shift->getOperand(0) != &Arg)
+               return false;
+             auto *Distance =
+                 llvm::dyn_cast<llvm::ConstantInt>(Shift->getOperand(1));
+             return Distance &&
+                    Distance->getZExtValue() == 32u - View->Size * 8u;
+           })))
+        return WordParameter(ParamTypeStr(Arg, ParamIdx), typeToC(View));
     // A char or short argument with no extension attribute arrives with
     // whatever bits its caller left above it: the code reads its low bits
     // only, so an int argument the original declared passes it too. C would
@@ -11747,16 +11783,8 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         cCallersExtendNarrowArguments(Opts.TheArch, Opts.Format) &&
         (Arg.getType()->isIntegerTy(8) || Arg.getType()->isIntegerTy(16)) &&
         !Arg.hasZExtAttr() && !Arg.hasSExtAttr() &&
-        !Fn.hasFnAttribute("neverd.x64_dispatch_frame")) {
-      const std::string Name = BindParam(Arg, ParamIdx);
-      if (Arg.use_empty())
-        return "uint32_t " + Name;
-      std::string Word = Name + "_word";
-      if (!UsedNames.insert(Word).second)
-        Word = freshVar(Word);
-      NarrowedArguments.emplace_back(&Arg, Word);
-      return "uint32_t " + Word;
-    }
+        !Fn.hasFnAttribute("neverd.x64_dispatch_frame"))
+      return WordParameter("uint32_t", typeToCLLVM(Arg.getType()));
     return ParamTypeStr(Arg, ParamIdx) + " " + BindParam(Arg, ParamIdx);
   };
 
@@ -11987,10 +12015,10 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       for (llvm::Argument &Arg : Fn.args()) {
         const auto Narrowed =
             llvm::find_if(NarrowedArguments,
-                          [&](const auto &Each) { return Each.first == &Arg; });
+                          [&](const auto &Each) { return Each.Arg == &Arg; });
         Parameters.push_back(Narrowed == NarrowedArguments.end()
                                  ? getName(&Arg)
-                                 : Narrowed->second);
+                                 : Narrowed->Word);
       }
       ResultEntry = aarch64ResultEntryC(Signature, FName, Number,
                                         functionIdentifier(*Body), Parameters,
@@ -12071,8 +12099,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       OS << Buffered;
       return;
     }
-    for (const auto &[Arg, Word] : NarrowedArguments) {
-      const std::string Type = typeToCLLVM(Arg->getType());
+    for (const auto &[Arg, Word, Type] : NarrowedArguments) {
       emitIndent(1);
       OS << Type << " " << getName(Arg) << " = (" << Type << ")" << Word
          << ";\n";

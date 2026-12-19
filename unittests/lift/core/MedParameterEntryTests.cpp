@@ -15,6 +15,7 @@
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedSourceParameterUses.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/ir/med/X86/I386StackInteger.h"
 
 #include <algorithm>
 #include <initializer_list>
@@ -871,5 +872,143 @@ TEST(MedParameterEntry, EveryPathOfAByteCursorHasOneBase) {
                              Type->Pointee->Size == 1 &&
                              !Type->Pointee->IsSigned;
     EXPECT_EQ(BytePointer, Shape == Case::Loop || Shape == Case::ZeroTest);
+  }
+}
+
+// A whole-word load can be narrowed only as a display of the body,
+// never as an assertion about the word supplied by the caller.
+TEST(MedParameterEntry, I386StackIntegersRequireAnExactLowSlice) {
+  enum class Case {
+    Direct,
+    ViaSlot,
+    MixedSign,
+    MixedWidth,
+    Whole,
+    HighSlice,
+    Modified,
+    OtherRead,
+    OtherWidth,
+    Outside,
+    UnknownAddress,
+    IncorrectReload,
+    Exceptional,
+    Caught,
+    Caller,
+    Variadic,
+    Register,
+    Mutable,
+    Alias,
+    Cleanup,
+    Declared,
+    Ordered,
+    Segmented,
+    ExtraOutput,
+    MissingInput
+  };
+  const auto &TRI = getTargetRegInfo(Arch::X86);
+  const auto Word = TRI.PointerSize;
+  for (const auto Shape :
+       {Case::Direct,      Case::ViaSlot,        Case::MixedSign,
+        Case::MixedWidth,  Case::Whole,          Case::HighSlice,
+        Case::Modified,    Case::OtherRead,      Case::OtherWidth,
+        Case::Outside,     Case::UnknownAddress, Case::IncorrectReload,
+        Case::Exceptional, Case::Caught,         Case::Caller,
+        Case::Variadic,    Case::Register,       Case::Mutable,
+        Case::Alias,       Case::Cleanup,        Case::Declared,
+        Case::Ordered,     Case::Segmented,      Case::ExtraOutput,
+        Case::MissingInput}) {
+    for (unsigned Bytes : {1u, 2u}) {
+      SCOPED_TRACE(unsigned(Shape));
+      SCOPED_TRACE(Bytes);
+      MedFunc F;
+      F.FrameSize = Shape == Case::Outside ? 0 : Word;
+      F.CC = CallingConv::CDECL;
+      F.CalleePopBytes = Shape == Case::Cleanup ? Word : 0;
+      F.IsVariadic = Shape == Case::Variadic;
+      F.SourceParametersBound = Shape == Case::Declared;
+      if (Shape == Case::Mutable)
+        F.MutableStackParamHomes.emplace_back(0, Word);
+      auto &P = F.Params.emplace_back();
+      P.TheArch = Arch::X86;
+      P.Kind = MedVar::Param;
+      P.Size = Word;
+      P.RegOff = Shape == Case::Register ? TRI.StackPointer : kNoParamReg;
+      auto &B = F.Blocks.emplace_back();
+      B.Id = 0;
+      if (Shape == Case::Exceptional)
+        B.ExceptionalPreds.emplace_back();
+      if (Shape == Case::Caught)
+        B.ExceptionalSuccs.emplace_back();
+      int Next = 1;
+      auto Emit = [&](NdOp Code, uint16_t Size,
+                      std::initializer_list<MedVar> Inputs) {
+        auto &Op = B.Ops.emplace_back();
+        Op.Opcode = Code;
+        Op.Output.TheArch = Arch::X86;
+        Op.Output.Id = Next++;
+        Op.Output.Size = Size;
+        for (const auto &V : Inputs)
+          Op.addInput(V);
+        return Op.Output;
+      };
+      auto Low = P;
+      Low.Size = Bytes;
+      if (Shape != Case::Direct) {
+        auto SP = P;
+        SP.Id = Next++;
+        SP.Kind = MedVar::Reg;
+        SP.RegOff = TRI.StackPointer;
+        const auto Slot =
+            Emit(NdOp::INT_SUB, Word, {SP, MedVar::makeConst(Word, Word)});
+        const auto Part =
+            Emit(NdOp::SUBBYTES, Bytes,
+                 {P, MedVar::makeConst(Shape == Case::HighSlice, Word)});
+        Emit(NdOp::STORE, 0, {Slot, Part});
+        if (Shape == Case::Ordered)
+          B.Ops.back().MemoryOrdering = NdMemoryOrdering::Release;
+        if (Shape == Case::Segmented)
+          B.Ops.back().MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+        if (Shape == Case::Modified)
+          Emit(NdOp::STORE, 0, {Slot, MedVar::makeConst(0, 1)});
+        if (Shape == Case::OtherRead)
+          Emit(NdOp::LOAD, 1, {Slot});
+        if (Shape == Case::UnknownAddress)
+          Emit(NdOp::LOAD, 1, {MedVar::makeConst(0x2000, Word)});
+        if (Shape == Case::Caller)
+          Emit(NdOp::CALL, Word, {MedVar::makeConst(0x1000, Word)});
+        if (Shape == Case::Alias)
+          Emit(NdOp::COPY, Bytes, {Part});
+        Low =
+            Emit(NdOp::LOAD, Shape == Case::OtherWidth ? Word : Bytes, {Slot});
+        if (Shape == Case::IncorrectReload)
+          Low.Size = 3 - Bytes;
+      }
+      auto Val = Emit(NdOp::INT_SEXT, Word, {Low});
+      if (Shape == Case::Whole)
+        Val = Emit(NdOp::INT_ADD, Word, {P, Val});
+      if (Shape == Case::MixedWidth || Shape == Case::MixedSign) {
+        auto More = P;
+        More.Size = Shape == Case::MixedWidth ? 3 - Bytes : Bytes;
+        Emit(Shape == Case::MixedSign ? NdOp::INT_ZEXT : NdOp::INT_SEXT, Word,
+             {More});
+      }
+      Emit(NdOp::RETURN, 0, {Val});
+      if (Shape == Case::ExtraOutput)
+        B.Ops.back().IntrinsicOutputs.push_back(P);
+      if (Shape == Case::MissingInput)
+        B.Ops.back().NumInputs = B.Ops.back().Inputs.size() + 1;
+      auto Views = i386StackIntegerViews(F, Arch::X86, BinaryFormat::ELF);
+      const bool Valid = Shape == Case::Direct || Shape == Case::ViaSlot;
+      EXPECT_EQ(Views.size(), unsigned(Valid));
+      if (!Views.empty()) {
+        EXPECT_EQ(Views.begin()->first, 0u);
+        EXPECT_EQ(Views.begin()->second.Bytes, Bytes);
+        EXPECT_TRUE(Views.begin()->second.Signed);
+      }
+      EXPECT_TRUE(
+          i386StackIntegerViews(F, Arch::X64, BinaryFormat::ELF).empty());
+      EXPECT_TRUE(
+          i386StackIntegerViews(F, Arch::X86, BinaryFormat::COFF).empty());
+    }
   }
 }

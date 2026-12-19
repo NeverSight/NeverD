@@ -58,6 +58,7 @@
 #include "neverd/ir/med/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/MedCodeIdentity.h"
 #include "neverd/ir/med/MedRawEnvironment.h"
+#include "neverd/ir/med/X86/I386StackInteger.h"
 #include "neverd/ir/med/X86/X86CompactShape.h"
 #include "neverd/ir/med/X86/X86FourSourceShape.h"
 #include "neverd/ir/med/X86/X86RegistrationEntry.h"
@@ -878,6 +879,11 @@ llvm::Function *MedLLVMEmitter::declareFunc(const MedFunc &Func) {
         else
           writeLLVMSourcePointerParameter(Argument, Type);
       }
+  if (TargetArch == Arch::X86 && PreserveUnknownSourceValues &&
+      LLVMFunc->arg_size() == Func.Params.size())
+    for (const auto &[I, View] :
+         i386StackIntegerViews(Func, TargetArch, TargetFormat))
+      writeLLVMStackInteger(*LLVMFunc->getArg(I), View);
   if (DispatchFrame)
     LLVMFunc->setCallingConv(llvm::CallingConv::Win64);
   // Recovered parameters are ordered by independent ABI register banks, then

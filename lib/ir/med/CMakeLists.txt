@@ -6,6 +6,7 @@ add_neverd_component_library(NeverDIRMed
   AArch64/AArch64SVEState.cpp
   X86/X86CpuidSubleaf.cpp
   X86/WindowsStartup.cpp
+  X86/I386StackInteger.cpp
   X86/X64ArgumentPushes.cpp
   X86/X64GoClockStack.cpp
   X86/X64GuestEntry.cpp

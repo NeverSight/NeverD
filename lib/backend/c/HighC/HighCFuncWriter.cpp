@@ -7490,6 +7490,7 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
     };
     // The parameters' identifiers, which a native entry passes on.
     std::vector<std::string> DeclaredParameters;
+    std::vector<std::string> StackIntegers;
     auto emitParam = [&](TypeRef Ty, std::string Name) {
       if (Emitted > 0)
         Declarator += ", ";
@@ -7526,6 +7527,21 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
         Declarator += sourceParameterType(Parameter, Identifier);
         RememberParameter(Ty, Identifier);
         ++Emitted;
+      } else if (const auto View = Func.Params[PI].StackInteger;
+                 Opts.TheArch == Arch::X86 &&
+                 Opts.Format == BinaryFormat::ELF &&
+                 (!DebugFn || DebugFn->Params.empty()) &&
+                 Func.Params[PI].RegOff == kNoParamReg &&
+                 (View.Bytes == 1 || View.Bytes == 2) && Ty &&
+                 Ty->Kind == NdTypeKind::Int && Ty->Size == 4 && !Ty->IsEnum &&
+                 !Name.empty() && Name == Func.Params[PI].Name) {
+        // Keep the full cdecl input. Only its local interpretation narrows.
+        const auto Local = NdType::makeInt(View.Bytes, View.Signed);
+        emitParam(Ty, MemoryIdentifiers.allocate(Name + "_word"));
+        RememberParameter(Local, Name);
+        StackIntegers.push_back(declaredAs(Local, Name) + " = (" +
+                                typeToC(Local) + ")" +
+                                DeclaredParameters.back() + ";");
       } else
         emitParam(Ty, Name);
     };
@@ -7618,6 +7634,10 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
                                 typeToC(ReturnType));
     else
       OS << Signature << " {\n";
+    for (const auto &Local : StackIntegers) {
+      emitIndent(1);
+      OS << Local << "\n";
+    }
     if (auto It = Win32CxxBodies.find(&Func);
         It != Win32CxxBodies.end() &&
         (typeToC(ReturnType) == "int32_t" ||
