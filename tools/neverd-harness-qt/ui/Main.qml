@@ -518,6 +518,7 @@ ApplicationWindow {
                             onAddObjectRequested: objectFileDialog.open()
                             onFilesRequested: window.openSide("files", "")
                             onModelSettingsRequested: window.showModelSettings()
+                            onEffortRequested: modelSettingsDialog.openEffort()
                             onGoalRequested: objective => goalEditor.openWithObjective(objective)
                             onSettingsRequested: window.showSettings()
                             onPanelRequested: kind => window.openSide(kind,

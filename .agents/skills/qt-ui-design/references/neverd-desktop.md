@@ -2055,6 +2055,22 @@ the workbench.
   text and indentation; only shorten the displayed preview. Check plain
   copy, the quick-copy chord, invalid ordinals and offscreen code/quotes
   without changing the clipboard outside the isolated test platform.
+- Keep the scrollbar in the **trailing dialog margin**, not on top of
+  the last field or over a checkbox. In the model and goal forms, share
+  `FormScrollView`: the 24 px inset includes a 16 px target, with a softer
+  6 px thumb at rest. Mirror the target in RTL. Keep it visible only on
+  overflow, without shifting either column. Drag the thumb, then move
+  keyboard focus beyond both viewport edges. Check the field itself,
+  not just its focus flag; actions must remain fixed outside the clip.
+- Open model settings at the top with advanced controls expanded and
+  limit help folded. Use a disclosure and a quiet rule, not a selected
+  button face. Align the two column pairs; wrap translated labels above
+  the inputs. Show the version only for Messages and the output field
+  only for Chat Completions. Switch away from a half-entered version:
+  the hidden edit must not change the other protocol's saved profile.
+  From main chat, `/effort` focuses the supported reasoning choices.
+  Exercise this straight after collapsing the section; settle its grid
+  before scrolling to it. Escape must leave the saved value alone.
 - In model settings, put the API protocol beside the URL when there is
   room. Keep the context and per-response fields aligned and labelled.
   Selecting or typing a known ID must fill **both** from the CLI's table,
