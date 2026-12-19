@@ -115,6 +115,20 @@ TEST(X86_64PltStub, ADoubleWordRoutineReturnsBothRegisters) {
       << Source;
   EXPECT_EQ(Source.find("void high_quotient("), std::string::npos) << Source;
   EXPECT_NE(Source.find(">> 64"), std::string::npos) << Source;
+  // The entry returns the routine's pair though its only caller reads RDX.
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  const PipelineResult Result = Pipeline().run(*Img, Ctx, Opts);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  const HighFunc *Entry = nullptr;
+  for (const HighFunc &HF : Result.HighFuncs)
+    if (const Import *Imp = Img->findImportStubAt(HF.Entry);
+        Imp && Imp->Name == "__udivti3")
+      Entry = &HF;
+  ASSERT_NE(Entry, nullptr);
+  EXPECT_EQ(Entry->ConversionFailure, "");
+  ASSERT_TRUE(Entry->ReturnType);
+  EXPECT_EQ(Entry->ReturnType->Size, 16u);
 }
 
 // str_length reads both words str_of returns, which no C library declares:

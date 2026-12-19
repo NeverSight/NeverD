@@ -522,11 +522,17 @@ void recoverStructReturnFromCallers(const BinaryImage &Img,
     // A compiler runtime routine declared to return a double word returns
     // the integer pair from its definition too (CompilerRuntimeDoubleWord.def):
     // libgcc_s defines the __fixunsdfti its calls reach through its PLT entry.
+    // So does the routine's PLT entry, which returns what the routine does,
+    // whichever half its callers read: `(n / d) >> 64` reads only RDX after
+    // `call __udivti3@plt`.
     if (TRI.IntReturnReg2)
       for (auto &MF : Result.MedFuncs)
         if (MF.MultiReturn.empty() && !MF.SourceParametersBound &&
-            libc::returnsDoubleWord(
-                cNameOfSymbol(MF.Name, Img.Format, Img.Arch), TRI.PointerSize))
+            (libc::returnsDoubleWord(
+                 cNameOfSymbol(MF.Name, Img.Format, Img.Arch),
+                 TRI.PointerSize) ||
+             (Img.findImportStubAt(MF.Entry) &&
+              importReturnsDoubleWord(Img, MF.Entry, TRI.PointerSize))))
           MF.MultiReturn = {{TRI.IntReturnReg, TRI.PointerSize, false},
                             {TRI.IntReturnReg2, TRI.PointerSize, false}};
   }
