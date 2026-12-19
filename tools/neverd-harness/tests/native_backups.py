@@ -114,38 +114,41 @@ def exchange(root, system, stage):
     if sys.platform == "win32":
         binary = binary.with_suffix(".exe")
     peers = [name for name in SYSTEMS if name != system]
-    with native_command(binary) as (cmd, env):
-        if stage == "export":
-            source = root / "source"
+    if stage == "export":
+        source = root / "source"
+        with native_command(binary) as (cmd, env):
             run_fixture(cmd, "recoverRotateAndTransfer",
                         dict(env, NEVERD_TEST_EXPORT=source.as_posix()))
-            # Stage only the encrypted directory, never the profile, DPAPI
-            # blobs, unwrapped recovery file or transport private key.
-            out = root / "outbox"
-            out.mkdir()
-            key = source / "fixture.ndkey"
-            for peer in peers:
-                subprocess.run(["openssl", "pkeyutl", "-encrypt", "-pubin",
-                                "-inkey", root / "peers" / f"{peer}.pub", *OAEP,
-                                "-in", key, "-out", out / f"{peer}.sealed"], check=True)
-            key.unlink()
-            (source / "client-backups").rename(out / "client-backups")
-        elif stage == "restore":
-            for peer in peers:
-                folder = root / "inbox" / f"backup-{os.environ['GITHUB_RUN_ATTEMPT']}-{peer}"
-                key = folder / "fixture.ndkey"
-                print(f"Testing {peer} -> {system}", flush=True)
-                try:
-                    subprocess.run(["openssl", "pkeyutl", "-decrypt", "-inkey", private,
-                                    *OAEP, "-in", folder / f"{system}.sealed",
-                                    "-out", key], check=True)
+        # Stage only the encrypted directory, never the profile, DPAPI
+        # blobs, unwrapped recovery file or transport private key.
+        out = root / "outbox"
+        out.mkdir()
+        key = source / "fixture.ndkey"
+        for peer in peers:
+            subprocess.run(["openssl", "pkeyutl", "-encrypt", "-pubin",
+                            "-inkey", root / "peers" / f"{peer}.pub", *OAEP,
+                            "-in", key, "-out", out / f"{peer}.sealed"], check=True)
+        key.unlink()
+        (source / "client-backups").rename(out / "client-backups")
+    elif stage == "restore":
+        for peer in peers:
+            folder = root / "inbox" / f"backup-{os.environ['GITHUB_RUN_ATTEMPT']}-{peer}"
+            key = folder / "fixture.ndkey"
+            print(f"Testing {peer} -> {system}", flush=True)
+            try:
+                subprocess.run(["openssl", "pkeyutl", "-decrypt", "-inkey", private,
+                                *OAEP, "-in", folder / f"{system}.sealed",
+                                "-out", key], check=True)
+                # Each dbus-run-session unlocks a fresh Secret Service.
+                # Never reuse an earlier peer's collection with a new password.
+                with native_command(binary) as (cmd, env):
                     run_fixture(cmd, "importPeer", env, cwd=folder)
-                finally:
-                    key.unlink(missing_ok=True)
-                print(f"PASS {peer} -> {system}: import, local key loss, recovery, restore",
-                      flush=True)
-        else:
-            raise ValueError("Unknown fixture stage")
+            finally:
+                key.unlink(missing_ok=True)
+            print(f"PASS {peer} -> {system}: import, local key loss, recovery, restore",
+                  flush=True)
+    else:
+        raise ValueError("Unknown fixture stage")
 
 
 if __name__ == "__main__":
