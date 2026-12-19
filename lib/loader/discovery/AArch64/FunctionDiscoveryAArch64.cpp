@@ -16,6 +16,7 @@
 #include "../FunctionDiscoveryDetail.h"
 
 #include "neverd/loader/DirectBranch.h"
+#include "neverd/object/SectionNames.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/ISAEncoding.h"
 #include "neverd/support/ProloguePatterns.h"
@@ -94,6 +95,14 @@ static size_t scanVeneers(BinaryImage &Img, const Segment &Seg,
     if (!Img.isCodeRange(StubVA, ThunkSize) ||
         !Candidates.allows(StubVA, ThunkSize))
       continue;
+    // ld64's selector stub loads the selector into x1 and then branches to
+    // objc_msgSend through this same veneer shape, eight bytes in
+    // (`adrp x1; ldr x1; adrp x16; ldr x16; br x16`): __objc_stubs holds
+    // nothing but those stubs, and none starts at its veneer.
+    if (Img.isMachO())
+      if (const Section *Owner = Img.getSectionFor(StubVA);
+          Owner && Owner->Name == section_names::macho::ObjCStubs)
+        continue;
     const va_t AdrpVA = Seg.VA + At;
     va_t Page = (AdrpVA & kPageMask) + Imm;
     uint32_t LdrOff = ((W1 >> kLDR_Imm12Shift) & kLDR_Imm12Mask) << 3;

@@ -872,6 +872,40 @@ TEST(FunctionDiscoveryAlignment, KnownImportEntriesRemainCallable) {
   EXPECT_EQ(Img.Symbols.size(), 1u);
 }
 
+TEST(FunctionDiscoveryAlignment, MachOSelectorStubOwnsItsDispatchVeneer) {
+  constexpr va_t Base = 0x1000, Slot = 0x2000;
+  const uint32_t Words[] = {
+      0xb0000001, 0xf9400421,             // adrp x1; ldr x1, [x1, #8]
+      0xb0000010, 0xf9400210, 0xd61f0200, // adrp x16; ldr x16; br x16
+      0xb0000010, 0xf9400210, 0xd61f0200, // separate import stub
+  };
+  std::vector<uint8_t> Bytes(sizeof(Words));
+  for (size_t I = 0; I < std::size(Words); ++I)
+    writeLE<uint32_t>(Bytes.data() + I * sizeof(uint32_t), Words[I]);
+  BinaryImage Img;
+  Img.Format = BinaryFormat::MachO;
+  Img.Arch = Arch::AArch64;
+  Img.Bits = Bitness::Bits64;
+  Img.Segments.push_back(executableSegment(Base, Bytes));
+  Section Stubs;
+  Stubs.Flags = Img.Segments.front().Flags;
+  Stubs.VA = Base;
+  Stubs.Size = 20;
+  Stubs.Type = llvm::MachO::S_ATTR_PURE_INSTRUCTIONS;
+  Stubs.Name = "__objc_stubs";
+  Img.Sections.push_back(Stubs);
+  Stubs.VA += Stubs.Size;
+  Stubs.Size = 12;
+  Stubs.Name = "__stubs";
+  Img.Sections.push_back(Stubs);
+  Img.Imports.push_back({"libobjc", "_objc_msgSend", 0, Slot});
+
+  scanImportThunks(Img);
+  EXPECT_FALSE(Img.ImportStubIndices.count(Base + 8));
+  EXPECT_EQ(Img.findSymbolAt(Base + 8), nullptr);
+  EXPECT_TRUE(Img.ImportStubIndices.count(Stubs.VA));
+}
+
 TEST(FunctionDiscoveryAlignment, PairsAArch64RangeThunksWithAnImport) {
   constexpr va_t Base = 0x1000, Slot = 0x2000;
   const uint32_t Words[] = {
