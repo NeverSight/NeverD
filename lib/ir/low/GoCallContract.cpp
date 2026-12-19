@@ -835,9 +835,16 @@ std::optional<unsigned> goRegisterArgumentBound(const BinaryImage &Img,
       (Img.Arch != Arch::X64 && Img.Arch != Arch::AArch64))
     return std::nullopt;
   const GoFrameArguments *Record = goFunctionRecord(Img, Entry);
-  if (!Record || !Record->ArgumentComponents)
+  if (!Record)
     return std::nullopt;
-  return *Record->ArgumentComponents;
+  if (Record->ArgumentComponents)
+    return *Record->ArgumentComponents;
+  // ABIInternal reserves a spill home for every register argument. An
+  // exact empty argument frame leaves no place for one, even when the
+  // compiler emits no traceback argument list for this function.
+  if (Record->Bytes == 0 && usesGoRegisterArguments(Img, Entry))
+    return 0;
+  return std::nullopt;
 }
 
 bool goCallReturnsPastCaller(const BinaryImage &Img, va_t Callee) {

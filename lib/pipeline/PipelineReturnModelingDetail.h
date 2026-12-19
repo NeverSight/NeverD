@@ -207,6 +207,13 @@ bool provesOmittedIdlePollReturnsNoValue(const BinaryImage &Img,
                                          PipelineResult &Probe,
                                          const DebugContext *Dbg);
 
+/// Code addresses that escape the direct calls of this unit. For images
+/// loaded at their link addresses, also check the raw words for pointers
+/// to the candidate functions.
+std::set<va_t> referencedOutsideDirectCalls(const BinaryImage &Img,
+                                            const PipelineResult &Result,
+                                            const std::set<va_t> &Candidates);
+
 /// Mark each function returning an integer pair whose returns that leave the
 /// high half as the function was entered give the low half one constant,
 /// whose address reaches only direct calls the run converted, and whose calls

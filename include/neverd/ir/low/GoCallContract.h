@@ -338,8 +338,9 @@ bool goInlinedRoutineAt(const BinaryImage &Img, va_t Address);
 /// arguments in, in Go's order, where the image passes them in registers:
 /// one for each scalar component its traceback lists
 /// (GoFrameArguments::ArgumentComponents), since each takes one register at
-/// most and the integer ones take the integer registers in order.  None where
-/// the image passes arguments otherwise or the table is unknown.
+/// most and the integer ones take the integer registers in order. An empty
+/// ABIInternal frame also rules out register inputs without a traceback
+/// list. None where the ABI or the bound is unknown.
 std::optional<unsigned> goRegisterArgumentBound(const BinaryImage &Img,
                                                 va_t Entry);
 

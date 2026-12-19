@@ -134,6 +134,8 @@ bool unknownHighOnlyReturned(const MedFunc &Func, uint64_t High,
   return true;
 }
 
+} // namespace
+
 /// The code addresses the run refers to otherwise than by a direct call that
 /// returns to its caller: an operation's constant (a function MedIR left out
 /// counts every one of its own), a relocated pointer, an export another
@@ -145,9 +147,9 @@ bool unknownHighOnlyReturned(const MedFunc &Func, uint64_t High,
 /// there every aligned word of its bytes equal to one of \p Candidates refers
 /// to it too; elsewhere such a word is no pointer without its relocation (the
 /// addend of a slot's own, in the relocation table, among them).
-std::set<va_t> referencedOtherwise(const BinaryImage &Img,
-                                   const PipelineResult &Result,
-                                   const std::set<va_t> &Candidates) {
+std::set<va_t> referencedOutsideDirectCalls(const BinaryImage &Img,
+                                            const PipelineResult &Result,
+                                            const std::set<va_t> &Candidates) {
   std::set<va_t> Named, Converted;
   for (const MedFunc &Func : Result.MedFuncs) {
     Converted.insert(Func.Entry);
@@ -202,6 +204,8 @@ std::set<va_t> referencedOtherwise(const BinaryImage &Img,
     }
   return Referenced;
 }
+
+namespace {
 
 /// What a caller's branches prove on entry to its blocks.
 class BranchFacts {
@@ -748,7 +752,7 @@ void proveUnsetRecordFieldsUnread(const BinaryImage &Img,
   for (const auto &Candidate : Unset)
     Candidates.insert(Candidate.first);
   const std::set<va_t> Referenced =
-      referencedOtherwise(Img, Result, Candidates);
+      referencedOutsideDirectCalls(Img, Result, Candidates);
   for (auto It = Unset.begin(); It != Unset.end();)
     It = Referenced.count(It->first) ? Unset.erase(It) : std::next(It);
   // The converted calls of each candidate, by address.

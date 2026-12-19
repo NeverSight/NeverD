@@ -19,6 +19,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/GoCallContract.h"
+#include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -29,6 +30,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <set>
 #include <tuple>
 #include <vector>
@@ -177,10 +179,10 @@ int goFloatResultPosition(Arch A, uint64_t RegOff) {
   return static_cast<int>((RegOff - Base) / Stride);
 }
 
-std::map<uint32_t, GoCallShape>
-goCallResultsRead(const MedFunc &Func, Arch A, const std::set<uint32_t> &Sites,
-                  llvm::ArrayRef<MedVar> Returned, bool Floats,
-                  bool BothBanks) {
+static std::map<uint32_t, GoCallShape>
+readGoResults(const MedFunc &Func, Arch A, const std::set<uint32_t> &Sites,
+              llvm::ArrayRef<MedVar> Returned, bool Floats, bool BothBanks,
+              bool IncludeFirst) {
   // The result registers a reader may take past the first: Go's integer
   // ones after RAX and, with Floats, its floating ones.  With BothBanks RAX
   // too, where a call's value is X0.
@@ -238,7 +240,7 @@ goCallResultsRead(const MedFunc &Func, Arch A, const std::set<uint32_t> &Sites,
     if (Sites.count(Clobber.CallSiteId) && Clobber.Value.Kind == MedVar::Reg &&
         ResultRegister(Clobber.Value.RegOff))
       Clobbers[Clobber.CallSiteId].push_back(Clobber.Value);
-  if (Clobbers.empty())
+  if (Clobbers.empty() && !IncludeFirst)
     return Shapes;
 
   // The widths each value of a result register is read at, carried through
@@ -359,8 +361,39 @@ goCallResultsRead(const MedFunc &Func, Arch A, const std::set<uint32_t> &Sites,
   }
   // A call returns RAX, its value, where it or a view of it is read.
   for (const auto &[Site, Value] : RaxValues)
-    if (ReadWidths.count(identity(Value)))
+    if (const auto Read = ReadWidths.find(identity(Value));
+        Read != ReadWidths.end()) {
       Returns[Site].first = 0;
+      if (IncludeFirst) {
+        GoCallShape &Shape = Shapes[Site];
+        Shape.Last = 0;
+        Shape.Widths.push_back(
+            std::max(Read->second, ViewWidths.lookup(identity(Value))));
+      }
+    }
+  // A caller can combine a flag with another in a full register before
+  // taking just its low byte. Build demand once, and only for a candidate
+  // wider read. A returned value is an observation too. Preserve the read
+  // width if no byte reaches an effect or another register can escape.
+  std::optional<MedByteDemand> Demand;
+  const bool CheckDemand = BothBanks && !IncludeFirst && A == Arch::X64 &&
+                           !Func.SkippedSSA && !medLeavesOtherRegisters(Func);
+  const auto OnlyLowByte = [&](const MedVar &Value) {
+    if (!Demand) {
+      Demand.emplace(getTargetRegInfo(A), /*OtherRegistersRead=*/false);
+      for (const MedBlock &Block : Func.Blocks) {
+        for (const PhiNode &Phi : Block.Phis)
+          Demand->define(Phi);
+        for (const MedOp &Op : Block.Ops)
+          if (!Op.Dead)
+            Demand->define(Op);
+      }
+      for (const MedVar &V : Returned)
+        Demand->need(V, medBytesOf(V));
+      Demand->settle();
+    }
+    return Demand->bytesRead(Value) == 1;
+  };
   for (const auto &[Site, Values] : Clobbers) {
     int Last = -1, LastFloat = -1;
     for (const MedVar &Value : Values)
@@ -371,8 +404,9 @@ goCallResultsRead(const MedFunc &Func, Arch A, const std::set<uint32_t> &Sites,
     if (BothBanks) {
       // Each bank's results through the last one read or returned: an
       // integer as wide as its widest read or view in the register widths
-      // C has, RAX whole, one no reader takes a word; a float a float32
-      // where no read takes more of it, else a float64.
+      // C has, RAX whole. Leave gaps at zero until all callers have
+      // contributed their widths. A float is float32 where no read takes
+      // more of it, else float64.
       const auto Call = Returns.find(Site);
       if (Call == Returns.end())
         continue;
@@ -394,6 +428,8 @@ goCallResultsRead(const MedFunc &Func, Arch A, const std::set<uint32_t> &Sites,
           if (const auto View = ViewWidths.find(identity(Value));
               View != ViewWidths.end())
             Bytes = std::max(Bytes, View->second);
+          if (Position > 0 && CheckDemand && Bytes > 1 && OnlyLowByte(Value))
+            Bytes = 1;
           Shape.Widths[Position] = std::max(Shape.Widths[Position], Bytes);
         } else if (const int Float = goFloatResultPosition(A, Value.RegOff);
                    Float > ReturningFloat && Float <= FloatLast) {
@@ -403,10 +439,12 @@ goCallResultsRead(const MedFunc &Func, Arch A, const std::set<uint32_t> &Sites,
       for (int Position = std::max(Returning + 1, 0); Position <= IntLast;
            ++Position) {
         uint16_t &Width = Shape.Widths[Position];
+        if (Position && !Width)
+          continue;
         uint16_t Rounded = 1;
         while (Rounded < Width && Rounded < Word)
           Rounded *= 2;
-        Width = Position == 0 || !Width ? Word : std::min(Rounded, Word);
+        Width = Position == 0 ? Word : std::min(Rounded, Word);
       }
       for (int Position = std::max(ReturningFloat + 1, 0);
            Position <= FloatLast; ++Position) {
@@ -483,6 +521,21 @@ goCallResultsRead(const MedFunc &Func, Arch A, const std::set<uint32_t> &Sites,
     }
   }
   return Shapes;
+}
+
+std::map<uint32_t, GoCallShape>
+goCallResultsRead(const MedFunc &Func, Arch A, const std::set<uint32_t> &Sites,
+                  llvm::ArrayRef<MedVar> Returned, bool Floats,
+                  bool BothBanks) {
+  return readGoResults(Func, A, Sites, Returned, Floats, BothBanks,
+                       /*IncludeFirst=*/false);
+}
+
+std::map<uint32_t, GoCallShape>
+goObservedCallResults(const MedFunc &Func, Arch A,
+                      const std::set<uint32_t> &Sites) {
+  return readGoResults(Func, A, Sites, {}, /*Floats=*/true, /*BothBanks=*/true,
+                       /*IncludeFirst=*/true);
 }
 
 void defineGoCallResults(MedFunc &Func, Arch A,

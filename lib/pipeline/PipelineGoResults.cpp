@@ -55,6 +55,124 @@ bool entryCopy(const MedOp &Op) {
          identity(Op.Inputs[0]) == identity(Op.Output);
 }
 
+/// A stripped function whose traceback places all input spills above a
+/// large stack result. Require the entry bitmap to identify all inputs
+/// as pointers. A pointer-sized scalar alone could use the FP bank.
+std::optional<GoMixedResultLayout> mixedPointerInputs(const BinaryImage &Img,
+                                                      const MedFunc &Func) {
+  const auto Bytes = goLargeStackResultBytes(Img, Func.Entry);
+  if (!Bytes || Func.SkippedSSA || Func.SourceParametersBound ||
+      Func.ReturnsNoValue || Func.CallersReadFloatResult ||
+      !Func.MultiReturn.empty())
+    return std::nullopt;
+  const auto *Entry = Img.ExceptionMetadata.findFunctionEntry(Func.Entry);
+  if (!Entry || !Entry->Go || !Entry->Go->ArgsPointerMap)
+    return std::nullopt;
+  const auto &Map = *Entry->Go->ArgsPointerMap;
+  const auto Word = getTargetRegInfo(Img.Arch).PointerSize;
+  const auto Count = goRegisterArgumentBound(Img, Func.Entry);
+  const uint32_t Start = *Bytes / Word;
+  if (!Count || Map.BitCount != Start + *Count || Map.Bitmaps.empty() ||
+      Map.Bitmaps.front().Index != 0 ||
+      Map.Bitmaps.front().BitCount != Map.BitCount)
+    return std::nullopt;
+  for (uint32_t I = 0; I < Map.BitCount; ++I)
+    if (Map.Bitmaps.front().isPointerSlot(I) != (I >= Start))
+      return std::nullopt;
+
+  // Do not promote an entry value, an unresolved join or the incidental
+  // output of another call to a result of this function.
+  llvm::DenseMap<int, const MedBlock *> ById;
+  for (const MedBlock &Block : Func.Blocks)
+    ById.try_emplace(Block.Id, &Block);
+  const auto First = goIntegerArgumentRegisters(Img.Arch).front();
+  bool Returns = false;
+  for (const MedBlock &Block : Func.Blocks) {
+    if (Block.Ops.empty() || Block.Ops.back().Opcode != NdOp::RETURN)
+      continue;
+    const MedOp &Ret = Block.Ops.back();
+    if (Ret.IsTailCall || Ret.NumInputs != 1 ||
+        Ret.Inputs[0].Kind == MedVar::Unspecified ||
+        goReturnedValue(ById, Block, First, Img.Arch).What !=
+            GoReturnedValue::Defined)
+      return std::nullopt;
+    Returns = true;
+  }
+  if (!Returns)
+    return std::nullopt;
+
+  GoMixedResultLayout Layout;
+  Layout.StackResultBytes = *Bytes;
+  Layout.ArgumentFrameBytes = *Bytes + *Count * Word;
+  Layout.RegisterInputs.assign(*Count, Word);
+  Layout.PointerInputs.assign(*Count, true);
+  return Layout;
+}
+
+/// A complete unit can project the register bytes it observes only when
+/// all uses are direct calls with a matching read. Input spill offsets
+/// alone never decide whether a register result exists.
+std::map<va_t, GoMixedResultLayout>
+observedGoMixedResults(const BinaryImage &Img, const PipelineResult &Result) {
+  std::map<va_t, GoMixedResultLayout> Layouts;
+  std::set<va_t> Candidates;
+  for (const MedFunc &Func : Result.MedFuncs)
+    if (auto Layout = mixedPointerInputs(Img, Func)) {
+      Layouts.emplace(Func.Entry, std::move(*Layout));
+      Candidates.insert(Func.Entry);
+    }
+  if (Layouts.empty())
+    return Layouts;
+  const auto Escaped = referencedOutsideDirectCalls(Img, Result, Candidates);
+  for (va_t Entry : Candidates)
+    if (Escaped.contains(Entry))
+      Layouts.erase(Entry);
+  if (Layouts.empty())
+    return Layouts;
+  for (const MedFunc &Caller : Result.MedFuncs) {
+    std::map<uint32_t, va_t> Calls;
+    std::set<uint32_t> Sites;
+    for (const MedBlock &Block : Caller.Blocks)
+      for (const MedOp &Op : Block.Ops) {
+        if (Op.Opcode != NdOp::CALL || Op.Dead || Op.DoesNotReturn ||
+            !Op.NumInputs || !Op.Inputs[0].isConst())
+          continue;
+        const va_t Target = Op.Inputs[0].ConstVal;
+        if (!Layouts.contains(Target))
+          continue;
+        if (!Op.CallSiteId || Caller.SkippedSSA || Op.SourceCallHint ||
+            Op.IsTailCall || Op.RegisterReturnFields ||
+            (Op.RegisterContract != CallRegisterContract::GoCode &&
+             Op.RegisterContract != CallRegisterContract::GoInternal) ||
+            !usesGoRegisterArguments(Img, Caller.Entry)) {
+          Layouts.erase(Target);
+          continue;
+        }
+        Calls.emplace(Op.CallSiteId, Target);
+        Sites.insert(Op.CallSiteId);
+      }
+    if (Sites.empty())
+      continue;
+    const auto Reads = goObservedCallResults(Caller, Img.Arch, Sites);
+    for (const auto &[Site, Entry] : Calls) {
+      auto Found = Layouts.find(Entry);
+      if (Found == Layouts.end())
+        continue;
+      auto Read = Reads.find(Site);
+      // Every direct caller must witness the same low byte, with neither
+      // a wider view nor a result in any other register of either bank.
+      if (Read == Reads.end() || Read->second.Last != 0 ||
+          Read->second.LastFloat != -1 || Read->second.Widths.front() != 1)
+        Layouts.erase(Found);
+      else
+        Found->second.RegisterResults = {1};
+    }
+  }
+  std::erase_if(Layouts,
+                [](const auto &P) { return P.second.RegisterResults.empty(); });
+  return Layouts;
+}
+
 } // namespace
 
 bool projectGoMixedResultFrames(const BinaryImage &Img, PipelineResult &Result,
@@ -62,6 +180,7 @@ bool projectGoMixedResultFrames(const BinaryImage &Img, PipelineResult &Result,
   if (Img.Arch != Arch::X64 || !Img.ExceptionMetadata.GoModule)
     return true;
   std::map<va_t, std::optional<GoMixedResultLayout>> Layouts;
+  std::optional<std::map<va_t, GoMixedResultLayout>> Observed;
   const auto Query = [&](va_t Entry) -> const GoMixedResultLayout * {
     auto [It, New] = Layouts.try_emplace(Entry);
     if (New && Dbg && Dbg->hasInfo()) {
@@ -79,6 +198,11 @@ bool projectGoMixedResultFrames(const BinaryImage &Img, PipelineResult &Result,
              L->RegisterResults[0] == 4 || L->RegisterResults[0] == 8)) ||
            L->RegisterResults == std::vector<uint16_t>{8, 8}))
         It->second = std::move(L);
+    } else if (New && Result.CallersComplete) {
+      if (!Observed)
+        Observed = observedGoMixedResults(Img, Result);
+      if (auto Found = Observed->find(Entry); Found != Observed->end())
+        It->second = Found->second;
     }
     return It->second ? &*It->second : nullptr;
   };
@@ -336,6 +460,18 @@ void materializeGoCallResults(const BinaryImage &Img, PipelineResult &Result,
       const auto &ById = BlocksOf(I);
       std::vector<MedVar> &Values = Returned[I];
       const size_t Before = Values.size();
+      // A secondary register can carry the high bytes of a call's
+      // result through a computation, even if local effects need only
+      // its low byte. Include such returns in x86-64 byte demand.
+      const auto ObserveReturn = [&](const GoReturnedValue &Value) {
+        if (Value.What != GoReturnedValue::Phi &&
+            !(A == Arch::X64 && Value.What == GoReturnedValue::Defined))
+          return;
+        if (llvm::none_of(Values, [&](const MedVar &V) {
+              return identity(V) == identity(*Value.Value);
+            }))
+          Values.push_back(*Value.Value);
+      };
       for (const MedBlock &Block : Funcs[I].Blocks) {
         if (Block.Ops.empty() || Block.Ops.back().Opcode != NdOp::RETURN)
           continue;
@@ -344,15 +480,10 @@ void materializeGoCallResults(const BinaryImage &Img, PipelineResult &Result,
           const GoReturnedValue Value =
               goReturnedValue(ById, Block, goFloatResultRegister(A, Position),
                               A, /*Floating=*/true);
-          if (Value.What == GoReturnedValue::Phi) {
-            if (llvm::none_of(Values, [&](const MedVar &V) {
-                  return identity(V) == identity(*Value.Value);
-                }))
-              Values.push_back(*Value.Value);
+          if (Value.What != GoReturnedValue::Call) {
+            ObserveReturn(Value);
             continue;
           }
-          if (Value.What != GoReturnedValue::Call)
-            continue;
           const auto Site = Calls[I].find(Value.Caller->CallSiteId);
           if (Site == Calls[I].end())
             continue;
@@ -374,15 +505,10 @@ void materializeGoCallResults(const BinaryImage &Img, PipelineResult &Result,
              ++Position) {
           const GoReturnedValue Value =
               goReturnedValue(ById, Block, Results[Position], A);
-          if (Value.What == GoReturnedValue::Phi) {
-            if (llvm::none_of(Values, [&](const MedVar &V) {
-                  return identity(V) == identity(*Value.Value);
-                }))
-              Values.push_back(*Value.Value);
+          if (Value.What != GoReturnedValue::Call) {
+            ObserveReturn(Value);
             continue;
           }
-          if (Value.What != GoReturnedValue::Call)
-            continue;
           const auto Site = Calls[I].find(Value.Caller->CallSiteId);
           if (Site == Calls[I].end())
             continue;

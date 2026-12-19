@@ -308,6 +308,121 @@ TEST(GoStackResults, LargeResultAreaEndsAtTheAuthenticatedInputSpills) {
   EXPECT_FALSE(goLargeStackResultBytes(Image.Img, kCode));
 }
 
+/// The first traceback argument spills above ten stack result words.
+/// Only the callee's map knows it is a pointer. The consumer of AL is
+/// what distinguishes a mixed return from a stack-only one.
+TEST(GoStackResults, PointerSpillsAndLiveByteReadsIdentifyAMixedReturn) {
+  constexpr va_t Caller = kCode + 0x80;
+  GoTestImage Image;
+  auto &Img = Image.Img;
+  Img.Entry = Caller;
+  GoModuleInfo &Module = Img.ExceptionMetadata.GoModule.emplace();
+  Module.RegisterArguments = true;
+  Module.GoCode = {{kCode, Caller + 0x40}};
+  Module.FrameArguments = {{kCode, 88, 1, 80}, {Caller, 8, 1, 0}};
+  ExceptionFunction &Frame = Img.ExceptionMetadata.Functions.emplace_back();
+  Frame.CodeRange = {kCode, Caller};
+  auto &Spills = Frame.Go.emplace().ArgsPointerMap.emplace();
+  Spills.BitCount = 11;
+  Spills.Bitmaps.push_back({0, 11, {0, 4}});
+  Img.ExceptionMetadata.rebuildIndex();
+  for (auto [Entry, Name] :
+       {std::pair{kCode, "main.fill"}, std::pair{Caller, "main.check"}}) {
+    auto Function = Symbol::makeFunc(Entry);
+    Function.Name = Name;
+    Img.Symbols.push_back(std::move(Function));
+  }
+  std::vector<uint8_t> Fill{0x48, 0x8B, 0x08}; // mov (rax),rcx
+  for (uint8_t Offset = 8; Offset <= 80; Offset += 8)
+    Fill.insert(Fill.end(), {0x48, 0x89, 0x4C, 0x24, Offset});
+  Fill.insert(Fill.end(), {0x48, 0x85, 0xC9, // test rcx,rcx
+                           0x0F, 0x95, 0xC0, // setne al
+                           0xC3});
+  Image.writeText(kCode, Fill);
+  std::vector<uint8_t> Check{0x48, 0x83, 0xEC, 96,        // sub rsp,96
+                             0x48, 0x89, 0x44, 0x24, 88,  // mov rax,88(rsp)
+                             0x48, 0x8D, 0x44, 0x24, 88}; // lea 88(rsp),rax
+  const auto Call = makeCall(Caller + Check.size(), kCode);
+  Check.insert(Check.end(), Call.begin(), Call.end());
+  const size_t Read = Check.size();
+  Check.insert(Check.end(), {0x0F, 0xB6, 0xC8,       // movzbl al,ecx
+                             0x48, 0x8B, 0x04, 0x24, // mov (rsp),rax
+                             0x48, 0x01, 0xC8,       // add rcx,rax
+                             0x48, 0x83, 0xC4, 96, 0xC3});
+  Image.writeText(Caller, Check);
+  const auto Run = [&](std::set<va_t> Only = {}, bool LLVM = false) {
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = LLVM;
+    Options.OnlyFunctionEntries = std::move(Only);
+    auto Result = Pipeline().run(Img, Context, Options);
+    if (!Result.Success) {
+      EXPECT_NE(
+          Result.Error.find("requires an authenticated register-return layout"),
+          std::string::npos)
+          << Result.Error;
+      return false;
+    }
+    const auto Found = llvm::find_if(
+        Result.MedFuncs, [&](const MedFunc &F) { return F.Entry == kCode; });
+    if (Found == Result.MedFuncs.end())
+      return false;
+    EXPECT_TRUE(Found->GoStackResultBuffer);
+    EXPECT_EQ(Found->Params.size(), 2u);
+    if (!Found->ReturnType)
+      return false;
+    EXPECT_EQ(Found->ReturnType->Size, 1u);
+#if defined(__x86_64__) || defined(_M_X64)
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    CEmitterOptions C;
+    C.TheArch = Img.Arch;
+    C.Format = Img.Format;
+    C.Image = &Img;
+    if (!(LLVM ? Result.LlvmModule && LLVMCEmitter().emit(*Result.LlvmModule,
+                                                          OS, C, nullptr, &Img)
+               : HighCEmitter().emit(Result.HighFuncs, OS, C)))
+      return false;
+    source_call_execution_test::compileAndRunGo(Source + R"C(
+int main(void) {
+  return main_check(0) != 0 || main_check(3) != 4 || main_check(29) != 30;
+}
+)C",
+                                                NEVERD_C_SUPPORT_DIR);
+#endif
+    return true;
+  };
+  EXPECT_TRUE(Run());
+  EXPECT_TRUE(Run({}, /*LLVM=*/true));
+  EXPECT_FALSE(Run({kCode}));
+  EXPECT_FALSE(Run({Caller}));
+  // An external caller can observe bytes that this unit does not.
+  Img.Exports.push_back({"main.fill", 0, kCode});
+  EXPECT_FALSE(Run());
+  Img.Exports.clear();
+  // Same frame sizes, but no proof the input is an integer-bank pointer.
+  Spills.Bitmaps.front().Bits.back() = 0;
+  EXPECT_FALSE(Run());
+  Spills.Bitmaps.front().Bits.back() = 4;
+  // The wider read of AX is not a byte result.
+  Check[Read + 1] = 0xB7;
+  Image.writeText(Caller, Check);
+  EXPECT_FALSE(Run());
+  Check[Read + 1] = 0xB6;
+  // Reading AH instead of AL does not establish the low byte.
+  Check[Read + 2] = 0xCC;
+  Image.writeText(Caller, Check);
+  EXPECT_FALSE(Run());
+  // A fresh value in ECX does not observe the call result at all.
+  Check[Read] = 0x31;
+  Check[Read + 1] = 0xC9;
+  Check[Read + 2] = 0x90;
+  Image.writeText(Caller, Check);
+  EXPECT_FALSE(Run());
+}
+
 TEST(GoStackResults, ACallReturnsTheResultItsCalleeStores) {
   // The callee's store of its result was a dead store to a copy of its own,
   // and its caller read a word of its frame nobody wrote: no placeholder, a

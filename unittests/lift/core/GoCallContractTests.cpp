@@ -2038,6 +2038,88 @@ void runTranslatedGo(Arch A, const std::string &Source) {
   source_call_execution_test::compileAndRunGo(Source, NEVERD_C_SUPPORT_DIR);
 }
 
+TEST(GoRegisterArguments, OnlyAnEmptyCompiledFrameProvesNoRegisterInputs) {
+  constexpr va_t F = kTextVA + 0x100;
+  GoTestImage T = goFunctions({{{F, "main.f"}, {0xC3}}});
+  GoModuleInfo &Module = *T.Img.ExceptionMetadata.GoModule;
+  EXPECT_FALSE(goRegisterArgumentBound(T.Img, F));
+  Module.FrameArguments = {{F, std::nullopt, std::nullopt}};
+  EXPECT_FALSE(goRegisterArgumentBound(T.Img, F));
+  Module.FrameArguments = {{F, 8, std::nullopt}};
+  EXPECT_FALSE(goRegisterArgumentBound(T.Img, F));
+  Module.FrameArguments = {{F, 0, std::nullopt}};
+  EXPECT_EQ(goRegisterArgumentBound(T.Img, F), 0u);
+  Module.GoAssembly = {{F, F + 1}};
+  EXPECT_FALSE(goRegisterArgumentBound(T.Img, F));
+  Module.GoAssembly.clear();
+  Module.RegisterArguments = false;
+  EXPECT_FALSE(goRegisterArgumentBound(T.Img, F));
+}
+
+TEST(GoInternalABI, ACallerSkippingAFieldDoesNotWidenIt) {
+  // main.f returns three integers. main.g ORs the second with 2 in EDI
+  // but needs just DIL. main.h takes only the third, leaving a gap at RBX.
+  // The upper bytes of EDI that setne preserved are neither an argument of
+  // main.f nor part of its result. With a reader of EDI, keep them.
+  constexpr va_t F = kTextVA + 0x100;
+  constexpr va_t G = kTextVA + 0x180;
+  constexpr va_t H = kTextVA + 0x200;
+  for (bool Wide : {false, true}) {
+    SCOPED_TRACE(Wide);
+    std::vector<uint8_t> Body;
+    if (Wide)
+      Body = {0x89, 0xC7}; // mov edi, eax
+    // mov ecx, eax; mov eax, 3; test ecx, ecx; setne dil; mov ebx, edi; ret
+    Body.insert(Body.end(), {0x89, 0xC1, 0xB8, 3, 0, 0, 0, 0x85, 0xC9, 0x40,
+                             0x0F, 0x95, 0xC7, 0x89, 0xFB, 0xC3});
+    const auto Caller = [&](va_t At) {
+      std::vector<uint8_t> Code = {0x48, 0x83, 0xEC, 8};
+      const auto Call = makeCall(At + Code.size(), F);
+      Code.insert(Code.end(), Call.begin(), Call.end());
+      if (At == G) {
+        // movzx esi, cl; mov edi, 2; or edi, ebx
+        Code.insert(Code.end(),
+                    {0x0F, 0xB6, 0xF1, 0xBF, 2, 0, 0, 0, 0x09, 0xDF});
+        if (Wide)
+          Code.insert(Code.end(), {0x89, 0xF8}); // mov eax, edi
+        else
+          Code.insert(Code.end(), {0x40, 0x0F, 0xB6, 0xC7}); // movzx eax, dil
+        Code.insert(Code.end(), {0x01, 0xF0});               // add eax, esi
+      } else {
+        Code.insert(Code.end(), {0x0F, 0xB6, 0xC1}); // movzx eax, cl
+      }
+      Code.insert(Code.end(), {0x48, 0x83, 0xC4, 8, 0xC3});
+      return Code;
+    };
+    GoTestImage T = goFunctions({{{F, "main.f"}, Body},
+                                 {{G, "main.g"}, Caller(G)},
+                                 {{H, "main.h"}, Caller(H)}});
+    T.Img.ExceptionMetadata.GoModule->FrameArguments = {
+        {F, 8, 1}, {G, 8, 1}, {H, 8, 1}};
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    const PipelineResult R = Pipeline().run(T.Img, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    EXPECT_EQ(parameterRegisters(R, F), (std::vector<uint64_t>{x86reg::RAX}));
+    const auto It = llvm::find_if(
+        R.MedFuncs, [&](const MedFunc &M) { return M.Entry == F; });
+    ASSERT_NE(It, R.MedFuncs.end());
+    ASSERT_EQ(It->MultiReturn.size(), 3u);
+    EXPECT_EQ(It->MultiReturn[1].Size, Wide ? 4 : 1);
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      const std::string Source = sourceUnit(T.Img, LLVM);
+      ASSERT_FALSE(Source.empty());
+      EXPECT_EQ(Source.find("__builtin_trap()"), std::string::npos) << Source;
+      runTranslatedGo(Arch::X64,
+                      Source + "\nint main(void) { return main_g(260) != " +
+                          (Wide ? "263" : "7") +
+                          " || main_h(260) != 4 || main_g(0) != 2; }\n");
+    }
+  }
+}
+
 TEST(GoInternalABI, AWrapperHandsRecoverOnThroughTheSupportLibrary) {
   // A compiler wrapper of Go 1.25 and earlier moves a running panic's
   // argument pointer to its own frame on entry (cmd/internal/obj, WRAPPER),

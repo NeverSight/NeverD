@@ -23358,6 +23358,12 @@ nor `main.f` returns a second result.
 and `setg bl` over an RBX it never set, and its caller read BL alone: the
 function and the call return `{RAX: 8, RBX: 1}`, and the function's C holds no
 unknown value.
+`GoInternalABI.ACallerSkippingAFieldDoesNotWidenIt` passes a flag through a
+32-bit OR before one caller takes its low byte. Another caller reads the
+third result alone. Both C routes execute with a byte field, then with a
+four-byte field when the reader needs the high bits too.
+`GoRegisterArguments.OnlyAnEmptyCompiledFrameProvesNoRegisterInputs` checks
+empty, missing and nonempty frame records and excludes Go assembly.
 `GoInternalABI.AnARM64DirectCallReturnsEveryResultItsCallerReads` runs an
 arm64 `main.f` that loads X0-X2 and a caller that reads X2: both return three
 results, where AAPCS64 alone gives X0:X1.
@@ -23515,6 +23521,10 @@ after it traps nowhere, and a call into Go code or without the table of
 recorded functions stays Go's.
 `GoStackResults.*` (unittests/lift/core/GoStackResultsTests.cpp) compile and
 run the C of small stack-ABI routines.
+`PointerSpillsAndLiveByteReadsIdentifyAMixedReturn` also runs both C routes
+for stripped x86-64 ELF code with a ten-word result buffer and a flag in AL.
+A public entry, a partial selection, a missing input pointer bit, a wider
+read, an AH read or no read must leave the result layout unproved.
 `ACallReturnsTheResultItsCalleeStores` checks, on x86-64 and arm64 and through
 both C routes, that `main.caller(x)` returns `main.add(x, 5) + 1`, where the
 caller read an unwritten word of its own frame before.

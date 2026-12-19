@@ -47,7 +47,9 @@ uint64_t goFloatResultRegister(Arch A, int Position);
 
 /// The results a call returns: the position of the last, and for each the
 /// bytes of its register the call's readers take, at most a word.  A
-/// position no reader takes, before the last, is a whole word.
+/// position no reader takes, before the last, is a whole word. While
+/// merging calls across both banks a zero width records a gap at one
+/// call site. Only an unread position across all sites defaults to a word.
 struct GoCallShape {
   int Last = -1;
   llvm::SmallVector<uint16_t, 9> Widths;
@@ -77,6 +79,12 @@ std::map<uint32_t, GoCallShape>
 goCallResultsRead(const MedFunc &Func, Arch A, const std::set<uint32_t> &Sites,
                   llvm::ArrayRef<MedVar> Returned = {}, bool Floats = false,
                   bool BothBanks = false);
+
+/// Use both banks and also report a read of the first integer result
+/// alone, at the width its readers and subregister views cover.
+std::map<uint32_t, GoCallShape>
+goObservedCallResults(const MedFunc &Func, Arch A,
+                      const std::set<uint32_t> &Sites);
 
 /// What a Go function's return in \p Block hands back in the register at
 /// \p RegOff, as the return lowers a result field: the newest write of the
