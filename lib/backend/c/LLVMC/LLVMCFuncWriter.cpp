@@ -21,6 +21,7 @@
 #include "../COFFWin32StackReport.h"
 #include "../HeaderPrototype.h"
 #include "../MIPS/CRecordEntry.h"
+#include "../UnalignedMemory.h"
 #include "../VariadicImportStub.h"
 #include "../X86/Win32Cxx.h"
 #include "../X86/Win32Onexit.h"
@@ -11659,6 +11660,9 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
   const bool ProgramMain = !Opts.PreserveLLVMFunctionTypes && DebugFn &&
                            SretParamIdx < 0 && declaresProgramMain(*DebugFn);
   const auto &DefinitionTypes = definitionSourceTypes(Fn);
+  llvm::SaveAndRestore<bool> CopyScope(
+      CopyWideAccesses, c_memory::requiresByteCopies(
+                            Opts.ScalarPointers, DefinitionTypes.Parameters));
   auto BindParam = [&](llvm::Argument &Arg, unsigned) { return getName(&Arg); };
   auto ParamTypeStr = [&](llvm::Argument &Arg, unsigned ParamIdx) {
     if (Opts.PreserveLLVMFunctionTypes)

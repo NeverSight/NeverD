@@ -1185,6 +1185,8 @@ public:
   bool NeedsUnalignedTypes = false;
   /// The aliases were declared; an access spelled through one needs that.
   bool UnalignedTypesWritten = false;
+  /// A raw multi-byte operation can read several elements of a byte buffer.
+  bool CopyWideAccesses = false;
   std::set<std::string> IntrinsicMappedNames;
   LLVMCAnalysisState Analysis;
   llvm::DominatorTree Dominators;

@@ -20,6 +20,7 @@
 #include "../COFFWin32RegistrationPrologue.h"
 #include "../COFFWin32StackReport.h"
 #include "../HeaderPrototype.h"
+#include "../UnalignedMemory.h"
 #include "../VariadicImportStub.h"
 #include "../X86/Win32Onexit.h"
 #include "../X86/X64DispatchFrame.h"
@@ -6847,6 +6848,9 @@ void HighCWriter::simulateCatchReaching(const HighFunc &Func) {
 }
 
 void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
+  llvm::SaveAndRestore<bool> CopyScope(
+      CopyWideAccesses,
+      c_memory::requiresByteCopies(Opts.ScalarPointers, Func.Params));
   CurrentFunc = &Func;
   collectItaniumInvokes(Func);
   // A Go function's flow, planned with the unit (collectGoExceptionReferences).

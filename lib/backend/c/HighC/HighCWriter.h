@@ -1925,6 +1925,8 @@ public:
   bool NeedsUnalignedTypes = false;
   /// The aliases were declared; an access spelled through one needs that.
   bool UnalignedTypesWritten = false;
+  /// A raw multi-byte operation can read several elements of a byte buffer.
+  bool CopyWideAccesses = false;
   bool Has256BitInteger = false;
   bool Has512BitInteger = false;
   /// A 16-byte integer on a target whose C has no __int128, which the

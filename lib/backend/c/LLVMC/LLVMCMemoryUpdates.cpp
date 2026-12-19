@@ -85,7 +85,8 @@ void LLVMCWriter::planRawMemoryUpdates(llvm::Function &Fn) {
     // Named objects and local homes already have their own C type/lifetime
     // projections. This rule owns only the raw scalar memory fallback.
     const auto Size = llvmAccessSize(Load->getType());
-    if ((!llvm::isa<llvm::Argument>(Base) &&
+    if ((CopyWideAccesses && Size != 1) ||
+        (!llvm::isa<llvm::Argument>(Base) &&
          !llvm::isa<llvm::IntToPtrInst>(Base)) ||
         imageDataVA(Pointer) || typedLoadAccess(*Load) ||
         frameSlotAccess(Pointer, Size, false, false))

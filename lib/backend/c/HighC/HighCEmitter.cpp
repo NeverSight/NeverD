@@ -1180,7 +1180,8 @@ std::string HighCWriter::memoryLoadExpr(
       Read = "(" + typeToC(Ty) + ")(uintptr_t)(" + Read + ")";
     return Read;
   }
-  if (UnalignedTypesWritten && Ordering == NdMemoryOrdering::None &&
+  if (UnalignedTypesWritten && (!CopyWideAccesses || (Ty && Ty->Size == 1)) &&
+      Ordering == NdMemoryOrdering::None &&
       AddressSpace == NdMemoryAddressSpace::Default)
     if (auto Alias = c_memory::alias(Type, Opts.ScalarPointers); !Alias.empty())
       return "(" + c_memory::access(Alias, Addr) + ")";
@@ -1231,7 +1232,8 @@ std::string HighCWriter::memoryStoreExpr(const TypeRef &Ty,
                                 ? "(" + Type + ")(uintptr_t)(" + Val.str() + ")"
                                 : Val.str();
   // A machine address does not establish C alignment or effective type.
-  if (UnalignedTypesWritten && Ordering == NdMemoryOrdering::None &&
+  if (UnalignedTypesWritten && (!CopyWideAccesses || (Ty && Ty->Size == 1)) &&
+      Ordering == NdMemoryOrdering::None &&
       AddressSpace == NdMemoryAddressSpace::Default)
     if (auto Alias = c_memory::alias(Type, Opts.ScalarPointers); !Alias.empty())
       return "(" + c_memory::access(Alias, Addr) + " = " + Value + ")";
@@ -1291,7 +1293,7 @@ void HighCWriter::writeMemoryStore(const TypeRef &Ty, llvm::StringRef Addr,
   if (Ordering != NdMemoryOrdering::None ||
       AddressSpace != NdMemoryAddressSpace::Default ||
       PartialIntegerBytes.count(Type) ||
-      (UnalignedTypesWritten &&
+      (UnalignedTypesWritten && (!CopyWideAccesses || (Ty && Ty->Size == 1)) &&
        !c_memory::alias(Type, Opts.ScalarPointers).empty())) {
     emitIndent(Indent);
     OS << statementText(memoryStoreExpr(Ty, Addr, Val, Ordering, AddressSpace,

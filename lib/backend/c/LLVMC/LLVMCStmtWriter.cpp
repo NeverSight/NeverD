@@ -4360,7 +4360,8 @@ bool LLVMCWriter::writeRawMemoryCopy(llvm::Instruction &Inst, int Indent) {
     OS << "}\n";
     return true;
   }
-  if (UnalignedTypesWritten) {
+  if (UnalignedTypesWritten &&
+      (!CopyWideAccesses || Size.getFixedValue() == 1)) {
     if (auto Alias = c_memory::alias(typeToCLLVM(Type), Opts.ScalarPointers);
         !Alias.empty()) {
       if (Load)

@@ -107,6 +107,75 @@ int main(void) {
   }
 }
 
+// Four byte elements travel together through a vector register. Every
+// byte offset is valid for the input, including a misaligned start.
+TEST_F(X86_64_RoundTrip, PackedByteReadsKeepByteAlignment) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "cross-target compilation requires Clang";
+  const auto Assembly = tmpFile("packed_bytes.s");
+  const auto Object = tmpFile("packed_bytes.o");
+  std::ofstream(Assembly) << R"asm(
+.text
+.globl sum_five
+.type sum_five, @function
+sum_five:
+  pxor %xmm1, %xmm1
+  movd (%rdi), %xmm0
+  punpcklbw %xmm1, %xmm0
+  punpcklwd %xmm1, %xmm0
+  pshufd $0xee, %xmm0, %xmm1
+  paddd %xmm0, %xmm1
+  pshufd $0x55, %xmm1, %xmm0
+  paddd %xmm1, %xmm0
+  movd %xmm0, %eax
+  movzbl 4(%rdi), %ecx
+  addl %ecx, %eax
+  retq
+.size sum_five, .-sum_five
+)asm";
+  const auto Compiled =
+      exec(NEVERD_TEST_CLANG, {"-target", "x86_64-linux-gnu", "-c",
+                               Assembly.string(), "-o", Object.string()});
+  ASSERT_EQ(Compiled.exitCode, 0) << Compiled.err;
+  for (bool LLVMPath : {false, true}) {
+    SCOPED_TRACE(LLVMPath);
+    const auto Result =
+        LLVMPath ? decompileToC(Object) : decompileToHighC(Object);
+    ASSERT_EQ(Result.exitCode, 0) << Result.err;
+    const auto Output =
+        tmpFile(LLVMPath ? "decompiled.c" : "decompiled_high.c");
+    std::ifstream Input(Output);
+    const std::string C((std::istreambuf_iterator<char>(Input)),
+                        std::istreambuf_iterator<char>());
+    Input.close();
+    EXPECT_NE(C.find("sum_five(uint8_t* "), std::string::npos) << C;
+    EXPECT_NE(C.find("__builtin_memcpy("), std::string::npos) << C;
+    std::ofstream(Output, std::ios::app) << R"C(
+int main(void) {
+  _Alignas(16) uint8_t data[32];
+  for (unsigned i=0; i<sizeof(data); ++i)
+    data[i] = (uint8_t)(195 + i * 61);
+  for (unsigned i=0; i < 16; ++i) {
+    unsigned result=0;
+    for (unsigned j=0; j<5; ++j) result+=data[i+j];
+    if (sum_five(data+i)!=result)
+      return 1;
+  }
+  return 0;
+}
+)C";
+    const auto Executable =
+        tmpFile(std::string("packed") + neverd::test::executableSuffix());
+    const auto Recompiled = exec(
+        NEVERD_TEST_CLANG,
+        {"-std=gnu11", "-O2", "-fno-strict-aliasing", "-Werror=int-conversion",
+         "-fsanitize=alignment", "-fsanitize-trap=alignment", Output.string(),
+         "-o", Executable.string()});
+    ASSERT_EQ(Recompiled.exitCode, 0) << Recompiled.err;
+    EXPECT_TRUE(exec(Executable.string(), {}).ok());
+  }
+}
+
 TEST_F(X86_64_RoundTrip, DecompiledCHasFunctionNames) {
   auto R = decompileToHighC(roundtripObj());
   ASSERT_EQ(R.exitCode, 0) << R.err;

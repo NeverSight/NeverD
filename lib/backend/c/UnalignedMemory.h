@@ -9,6 +9,7 @@
 
 #include "neverd/ArchSupport.h"
 #include "neverd/backend/c/CEmitterOptions.h"
+#include "neverd/ir/NdTypes.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -23,6 +24,22 @@
 namespace neverd::c_memory {
 
 using ScalarPointerSpelling = CEmitterOptions::ScalarPointerSpelling;
+
+/// A byte buffer can start at any address. A vectorized loop may read
+/// several of its elements as one word. Until a raw access is associated
+/// with a particular object, keep its width but make no stronger alignment
+/// assumption than the parameters admit. Typed fields keep their own path.
+template <typename Params>
+inline bool requiresByteCopies(ScalarPointerSpelling Spelling,
+                               const Params &Parameters) {
+  if (Spelling == ScalarPointerSpelling::AliasTypes)
+    return false;
+  return llvm::any_of(Parameters, [](const auto &P) {
+    const auto &T = P.Type;
+    return T && T->Kind == NdTypeKind::Ptr && T->Pointee &&
+           T->Pointee->Kind == NdTypeKind::Int && T->Pointee->Size == 1;
+  });
+}
 
 inline void applyMIPSVectorAlignment(CEmitterOptions &Opts,
                                      const BinaryImage *Image) {
