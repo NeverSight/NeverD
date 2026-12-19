@@ -5,6 +5,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "ToolCommands.h"
+#include "gateway/BackupCipher.h"
 #include "platform/Keyring.h"
 
 #include <QDirListing>
@@ -16,7 +17,8 @@
 using namespace neverd::harness;
 
 // On Windows the DPAPI blobs already stay inside the temporary directory.
-#ifndef Q_OS_WIN
+#if !defined(Q_OS_WIN) && !defined(NEVERD_HARNESS_NATIVE_BACKUP_TESTS)
+#define NEVERD_TEST_MEMORY_KEYRING
 namespace neverd::harness::keyring {
 static QMap<QString, QByteArray> Keys;
 static std::function<void()> OnStore;
@@ -59,6 +61,13 @@ QMap<QString, QByteArray> records(const QString &directory) {
 class BackupTests : public QObject {
   Q_OBJECT
 private slots:
+#ifdef NEVERD_HARNESS_NATIVE_BACKUP_TESTS
+  void initTestCase() {
+    // Never use a developer's login keychain in the ordinary test build.
+    QVERIFY(qgetenv("RUNNER_ENVIRONMENT") == "github-hosted");
+    QVERIFY(qgetenv("GITHUB_ACTIONS") == "true");
+  }
+#endif
   void protectExistingAndFutureBackups() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -128,7 +137,7 @@ private slots:
     QCOMPARE(client("disconnect").value("registration"), "backup-locked");
     QCOMPARE(protect(), "encryption-blocked");
     QVERIFY(writeFile(marker, policy));
-#ifndef Q_OS_WIN
+#ifdef NEVERD_TEST_MEMORY_KEYRING
     QCOMPARE(keyring::Keys.size(), 1);
     const auto saved = keyring::Keys;
     keyring::Keys.clear();
@@ -243,36 +252,60 @@ private slots:
     QCOMPARE(edit("history"), history);
   }
 
+private:
+  QString command;
+  QStringList arguments;
+
+  void device(const QString &dir, const QString &executable) {
+    QVERIFY(QDir().mkpath(dir));
+    for (const auto *name :
+         {"HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME", "CODEX_HOME",
+          "CLAUDE_CONFIG_DIR", "COPILOT_HOME"})
+      QVERIFY(qputenv(name, QFile::encodeName(dir)));
+    QVERIFY(qputenv("PI_CODING_AGENT_DIR", QFile::encodeName(dir + "/omp")));
+    qunsetenv("OPENCODE_CONFIG");
+    command = dir + "/" + executable;
+    arguments = {"gateway", "--stdio", "--data-dir", dir + "/Harness"};
+  }
+
+  QVariantMap manage(const QStringList &args) const {
+    return gatewayBackups(args, command, arguments);
+  }
+  QString run(const QStringList &args) const {
+    return manage(args).value("registration").toString();
+  }
+  QVariantMap edit(const QString &action, const QString &id) const {
+    return manageGatewayClient(action, id, command, arguments);
+  }
+
+  // Only open accounts minted in this fixture's own temporary profile.
+  // Never use an ID supplied by the transfer to delete a credential.
+  bool openCurrent(BackupCipher &current) const {
+    const auto home = arguments.last();
+    const auto marker =
+        QJsonDocument::fromJson(readFile(home + "/client-backups/protection"))
+            .object();
+    return current.unlock(home, marker.value("id").toString(),
+                          marker.value("account").toString());
+  }
+
+  void loseKey() {
+    BackupCipher current;
+    QVERIFY(openCurrent(current));
+    current.discard(arguments.last());
+    QVERIFY(manage({"backup-overview"}).value("locked").toBool());
+  }
+
+private slots:
   void recoverRotateAndTransfer() {
     QTemporaryDir temp;
     QVERIFY(temp.isValid());
     const auto root = QDir(temp.path()).canonicalPath();
     QVERIFY(!root.isEmpty());
-    auto device = [](const QString &dir) {
-      for (const auto *name :
-           {"HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME", "CODEX_HOME",
-            "CLAUDE_CONFIG_DIR", "COPILOT_HOME"})
-        QVERIFY(qputenv(name, QFile::encodeName(dir)));
-      QVERIFY(qputenv("PI_CODING_AGENT_DIR", QFile::encodeName(dir + "/omp")));
-      qunsetenv("OPENCODE_CONFIG");
-    };
     const auto first = root + "/A";
-    const auto second = root + "/B";
-    QVERIFY(QDir().mkpath(first));
-    QVERIFY(QDir().mkpath(second));
-    device(first);
-    auto command = first + "/old-cli";
-    QStringList arguments{"gateway", "--stdio", "--data-dir",
-                          first + "/Harness"};
-    const auto manage = [&](const QStringList &args) {
-      return gatewayBackups(args, command, arguments);
-    };
-    const auto run = [&](const QStringList &args) {
-      return manage(args).value("registration").toString();
-    };
-    const auto edit = [&](const QString &action, const QString &id) {
-      return manageGatewayClient(action, id, command, arguments);
-    };
+    device(first, "old-cli");
+    if (QTest::currentTestFailed())
+      return;
     const auto path = first + "/config.toml";
     const auto folder = arguments.last() + "/client-backups";
     const auto policy = folder + "/protection";
@@ -298,19 +331,13 @@ private slots:
                  .contains(offline.right(44)));
 #ifndef Q_OS_WIN
     QVERIFY(!(QFile::permissions(key) & (QFile::ReadGroup | QFile::ReadOther)));
+#endif
+#ifdef NEVERD_TEST_MEMORY_KEYRING
     QVERIFY(!keyring::Keys.values().contains(offline.right(44)));
 #endif
     QCOMPARE(run({"rotate-backups", key}), "key-blocked");
     QCOMPARE(readFile(key), offline);
     const auto originalPolicy = readFile(policy);
-    auto loseKey = [&] {
-#ifdef Q_OS_WIN
-      QVERIFY(QDir(folder + "/credentials").removeRecursively());
-#else
-      keyring::Keys.clear();
-#endif
-      QVERIFY(manage({"backup-overview"}).value("locked").toBool());
-    };
     loseKey();
     auto wrong = offline;
     wrong[45] = wrong[45] == 'A' ? 'B' : 'A';
@@ -327,7 +354,12 @@ private slots:
     QCOMPARE(run({"recover-backups", key}), "key-recovered");
     QCOMPARE(edit("history", "codex"), history);
     QCOMPARE(records(folder), encrypted);
+    BackupCipher previousKey;
+    QVERIFY(openCurrent(previousKey));
     QCOMPARE(run({"rotate-backups", next}), "rotated");
+    BackupCipher retired;
+    QVERIFY(!retired.unlock(arguments.last(), previousKey.id(),
+                            previousKey.account()));
     QCOMPARE(edit("history", "codex"), history);
     const auto rotated = records(folder);
     QCOMPARE(rotated.keys(), encrypted.keys());
@@ -340,7 +372,7 @@ private slots:
     QCOMPARE(run({"recover-backups", next}), "key-recovered");
     QCOMPARE(edit("history", "codex"), history);
     auto active = next;
-#ifndef Q_OS_WIN
+#ifdef NEVERD_TEST_MEMORY_KEYRING
     // Interrupt rotation after publishing the new policy and before
     // converting the last client. Reopen with neither native key.
     const auto victim =
@@ -362,7 +394,12 @@ private slots:
     QCOMPARE(edit("history", "codex"), history);
 #endif
     QCOMPARE(readFile(path), untouched);
-    const auto parent = root + "/transfer";
+    auto parent = root + "/transfer";
+#ifdef NEVERD_HARNESS_NATIVE_BACKUP_TESTS
+    if (!qEnvironmentVariableIsEmpty("NEVERD_TEST_EXPORT"))
+      parent = QDir::fromNativeSeparators(
+          qEnvironmentVariable("NEVERD_TEST_EXPORT"));
+#endif
     const auto source = parent + "/client-backups";
     QVERIFY(QDir().mkpath(parent));
     QCOMPARE(run({"export-backups", parent}), "exported");
@@ -374,30 +411,69 @@ private slots:
       QVERIFY(!file.fileName().endsWith(".ndkey"));
 
     loseKey();
-    device(second);
-    command = second + "/new-cli";
-    arguments.last() = second + "/Harness";
+    if (QTest::currentTestFailed())
+      return;
+#ifdef NEVERD_HARNESS_NATIVE_BACKUP_TESTS
+    // The CI transport wraps this test-only key for each peer. It is
+    // never placed in the exported client-backups directory.
+    QVERIFY(QFile::copy(active, parent + "/fixture.ndkey"));
+#endif
+    restoreTransfer(root + "/B", source, active, key);
+    QCOMPARE(readFile(path), untouched);
+  }
+
+#ifdef NEVERD_HARNESS_NATIVE_BACKUP_TESTS
+  void importPeer() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const auto root = QDir(temp.path()).canonicalPath();
+    QVERIFY(!root.isEmpty());
+    const auto peer = QDir::currentPath();
+    restoreTransfer(root + "/peer", peer + "/client-backups",
+                    peer + "/fixture.ndkey", {});
+  }
+#endif
+
+private:
+  void restoreTransfer(const QString &second, const QString &source,
+                       const QString &active, const QString &retiredKey) {
+    device(second, "new-cli");
+    if (QTest::currentTestFailed())
+      return;
+    const auto localKey = second + "/local.ndkey";
     const QByteArray settings("# local-only\n");
     const auto local = second + "/config.toml";
     QVERIFY(writeFile(local, settings));
     QCOMPARE(edit("connect", "claude-code").value("registration"), "added");
     QCOMPARE(run({"encrypt-backups"}), "encrypted");
+    QCOMPARE(run({"create-backup-key", localKey}), "key-created");
     const auto keep = edit("history", "claude-code");
     const auto existing = readFile(second + "/.claude.json");
-    QCOMPARE(run({"preview-import", source, key}), "key-blocked");
+    const bool peer = retiredKey.isEmpty();
+    QCOMPARE(run({"preview-import", source, peer ? localKey : retiredKey}),
+             "key-blocked");
+    const auto before = records(source);
+    QCOMPARE(before.size(), 6);
     const auto preview = manage({"preview-import", source, active});
     QCOMPARE(preview.value("available").toInt(), 2);
     QCOMPARE(preview.value("rows").toList().size(), 3);
     const auto revision = preview.value("revision").toString();
     const QStringList apply{"import-backups", source, active, revision};
     QCOMPARE(run({"import-backups", source, active, "stale"}), "key-blocked");
-    const auto archive = records(source).firstKey();
-    const auto good = readFile(archive);
-    QVERIFY(writeFile(archive, "invalid"));
-    QCOMPARE(run(apply), "key-blocked");
-    QVERIFY(writeFile(archive, good));
+    if (!peer) {
+      const auto archive = before.firstKey();
+      QVERIFY(writeFile(archive, "invalid"));
+      QCOMPARE(run(apply), "key-blocked");
+      QVERIFY(writeFile(archive, before.value(archive)));
+    }
     QCOMPARE(run(apply), "imported");
     QCOMPARE(run(apply), "key-blocked");
+    QCOMPARE(records(source), before);
+    // An imported history must survive loss and re-enrollment of the
+    // destination credential, without access to the source keyring.
+    loseKey();
+    QCOMPARE(run({"recover-backups", active}), "key-blocked");
+    QCOMPARE(run({"recover-backups", localKey}), "key-recovered");
     QCOMPARE(edit("history", "claude-code"), keep);
     QCOMPARE(readFile(second + "/.claude.json"), existing);
     QCOMPARE(readFile(local), settings);
@@ -426,7 +502,7 @@ private slots:
       const auto plan = manageGatewayClient("preview", id, command, arguments,
                                             nullptr, {}, version);
       QCOMPARE(plan.value("registration"), "preview");
-      QVERIFY(!plan.value("diff").toString().contains(first));
+      QVERIFY(!plan.value("diff").toString().contains("old-cli"));
       QCOMPARE(manageGatewayClient("restore", id, command, arguments, nullptr,
                                    {}, version,
                                    plan.value("revision").toString())
@@ -438,7 +514,7 @@ private slots:
     QVERIFY(!readFile(local).contains("original-secret"));
     QVERIFY(!readFile(local).contains("old-cli"));
     QVERIFY(readFile(local).contains("new-cli"));
-    QCOMPARE(readFile(path), untouched);
+    loseKey();
   }
 };
 

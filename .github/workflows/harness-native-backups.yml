@@ -1,0 +1,98 @@
+name: Harness native backup recovery
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: harness-native-backups-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  credentials:
+    name: ${{ matrix.store }} · export and restore both peers
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      # Keep the three recipients alive together. An exchange cannot
+      # complete if one recipient exits before publishing its fixtures.
+      fail-fast: true
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, store: Secret Service, host: linux, arch: linux_gcc_64, qt_dir: gcc_64}
+          - {runner: macos-15, store: Keychain, host: mac, arch: clang_64, qt_dir: macos}
+          - {runner: windows-2025, store: DPAPI, host: windows, arch: win64_msvc2022_64, qt_dir: msvc2022_64}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - name: Create a one-run transport identity
+        run: python -IB tools/neverd-harness/tests/native_backups.py prepare
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: public-${{ github.run_attempt }}-${{ runner.os }}
+          path: ${{ runner.temp }}/native-backup-test/${{ runner.os }}.pub
+          if-no-files-found: error
+          retention-days: 1
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        if: runner.os == 'Windows'
+        with:
+          arch: x64
+      - name: Install the desktop Qt kit and native prerequisites
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update
+            sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libsecret-1-dev gnome-keyring dbus-daemon
+          fi
+          if [ "$RUNNER_OS" = Windows ]; then
+            python -m pip install 'aqtinstall @ git+https://github.com/miurahr/aqtinstall.git@8c3695d4a4e1ceabf6a74dc6c79681656dc6b74b' ninja==1.11.1.3
+          else
+            python -m pip install aqtinstall==3.3.0 ninja==1.11.1.3
+          fi
+          python -m aqt install-qt '${{ matrix.host }}' desktop 6.12.0 '${{ matrix.arch }}' -O "$RUNNER_TEMP/Qt"
+          echo "$RUNNER_TEMP/Qt/6.12.0/${{ matrix.qt_dir }}/bin" >> "$GITHUB_PATH"
+      - name: Build the backup owner with the production credential backend
+        run: |
+          cmake -S tools/neverd-harness -B build-native -G Ninja \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/Qt/6.12.0/${{ matrix.qt_dir }}" \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DNEVERD_HARNESS_NATIVE_BACKUP_TESTS=ON
+          python scripts/build.py build-native --target NeverDHarnessBackupTests --parallel 3
+      - name: Wait for peer public keys
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -IB tools/neverd-harness/tests/native_backups.py wait public
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: public-${{ github.run_attempt }}-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/native-backup-test/peers
+      - name: Enroll, lose, recover, rotate and export synthetic histories
+        run: python -IB tools/neverd-harness/tests/native_backups.py export
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: backup-${{ github.run_attempt }}-${{ runner.os }}
+          path: ${{ runner.temp }}/native-backup-test/outbox/
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait for peer exports
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -IB tools/neverd-harness/tests/native_backups.py wait backup
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: backup-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/native-backup-test/inbox
+      - name: Import, re-enroll locally and restore both peer exports
+        run: python -IB tools/neverd-harness/tests/native_backups.py restore
+      - name: Remove the temporary keys and profile exchange
+        if: always()
+        run: python -IB tools/neverd-harness/tests/native_backups.py cleanup
