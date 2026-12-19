@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import queue
 import subprocess
 import sys
 import tempfile
@@ -330,6 +331,12 @@ class Workspace:
             text=True,
             encoding="utf-8",
         )
+        # A retry can publish several state changes before writing its journal.
+        # Keep draining stdout while the test polls the filesystem, even on a
+        # small Windows pipe. Only read() applies the queued messages.
+        self.output = queue.SimpleQueue()
+        self.reader = threading.Thread(target=self.drain_output, daemon=True)
+        self.reader.start()
         self.send(
             command="initialize",
             protocol=1,
@@ -350,6 +357,13 @@ class Workspace:
         options.update(settings)
         assert self.invoke("updateModelSettings", options, "", False, "")
 
+    def drain_output(self):
+        try:
+            for line in self.proc.stdout:
+                self.output.put(line)
+        finally:
+            self.output.put("")
+
     def close(self, crash=False):
         if not self.proc:
             return
@@ -362,8 +376,11 @@ class Workspace:
             self.proc.kill()
             self.proc.wait()
             raise
-        self.proc.stdout.close()
-        self.proc = None
+        finally:
+            self.reader.join(timeout=10)
+            assert not self.reader.is_alive(), "CLI output did not close"
+            self.proc.stdout.close()
+            self.proc = None
         assert crash or code == 0, code
 
     def reopen(self, crash=False):
@@ -374,7 +391,7 @@ class Workspace:
             assert self.invoke("selectSideChat", side_id)
 
     def read(self):
-        line = self.proc.stdout.readline()
+        line = self.output.get()
         assert line, "CLI closed"
         msg = json.loads(line)
         kind = msg["type"]
@@ -2532,7 +2549,7 @@ def preview_join():
                     assert bool(phases.get("prepared")) == reused, phases
                     assert ("previewJoinMs" in phases) == wait
                     if mode == "timeout":
-                        assert phases["previewJoinMs"] >= 250
+                        assert phases["previewJoinMs"] >= 250, phases
                     if reused:
                         assert "summary" not in phases
                         assert phases["background"]["summary"]["requests"] == 1

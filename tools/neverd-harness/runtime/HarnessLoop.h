@@ -290,7 +290,7 @@ private:
   bool Running = false, Cancelling = false, Completing = false;
   bool ChatExpired = false;
   QElapsedTimer PreviewWait;
-  QTimer PreflightTimer;
+  QTimer PreviewTimer, PreflightTimer;
   bool PreflightExpired = false;
   bool RequestSent = false;
   bool RequestedAnswerCorrection = false;

@@ -22,6 +22,7 @@
 #include <QJsonDocument>
 #include <QLibraryInfo>
 #include <QLocale>
+#include <QPointer>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -1800,10 +1801,16 @@ private:
       // of a Basic delegate used to push both below the row center.
       auto *levels = popup->property("contentItem").value<QQuickItem *>();
       QVERIFY(levels);
-      QTRY_VERIFY(levels->property("currentItem").value<QQuickItem *>());
-      auto *row = levels->property("currentItem").value<QQuickItem *>();
-      QTRY_VERIFY(row->property("availableHeight").toReal() >=
-                  row->property("implicitContentHeight").toReal());
+      // The popup may replace its initial delegate during layout. Resolve
+      // the highlighted row again after each spin of the event loop.
+      const auto currentRow = [levels] {
+        return levels->property("currentItem").value<QQuickItem *>();
+      };
+      QTRY_VERIFY(currentRow() &&
+                  currentRow()->property("availableHeight").toReal() >=
+                      currentRow()->property("implicitContentHeight").toReal());
+      auto *row = currentRow();
+      QVERIFY(row);
       // Moving the highlight is a preview, even with the pointer still on High.
       const int high = quick->property("currentIndex").toInt();
       QTest::mouseMove(window,
@@ -1871,7 +1878,9 @@ private:
       QTRY_VERIFY(bar->width() > 0 && bar->property("size").toReal() < 1);
       QVERIFY(rect(effort).right() < rect(bar).left());
       QVERIFY(rect(bar).right() <= form->width());
-      const auto save = rect(find("saveModelSettings"));
+      QPointer<QQuickItem> saveButton(find("saveModelSettings"));
+      QVERIFY(saveButton);
+      const auto save = rect(saveButton);
       QVERIFY(save.top() >= form->height());
 
       const auto start = rect(advanced).top();
@@ -1904,13 +1913,15 @@ private:
       QTest::mouseMove(window, target);
       QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, target);
       QTRY_VERIFY(rect(advanced).top() < start);
-      QCOMPARE(rect(find("saveModelSettings")), save);
+      QVERIFY(saveButton && find("saveModelSettings") == saveButton);
+      QCOMPARE(rect(saveButton), save);
 
       // Keyboard navigation must bring the entire control into view, not
       // just move the focus outline below the fixed actions.
       effort->forceActiveFocus(Qt::TabFocusReason);
       QTRY_VERIFY(form->boundingRect().contains(rect(effort)));
-      QCOMPARE(rect(find("saveModelSettings")), save);
+      QVERIFY(saveButton && find("saveModelSettings") == saveButton);
+      QCOMPARE(rect(saveButton), save);
       QVERIFY(QMetaObject::invokeMethod(advanced, "click"));
       QVERIFY(!effort->isVisible());
       QTest::keyClick(window, Qt::Key_Escape);

@@ -554,6 +554,19 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
       PendingToolSave = ToolSave::OnRetry;
     audit({{"kind", "tool_receipt"}, {"receipt", receipt}});
   };
+  PreviewTimer.setSingleShot(true);
+  PreviewTimer.setTimerType(Qt::PreciseTimer);
+  connect(&PreviewTimer, &QTimer::timeout, this, [this] {
+    if (!joiningPreview())
+      return;
+    // Use the same monotonic clock for the deadline and the reported wait.
+    // A platform timer can wake before a whole millisecond has elapsed.
+    const auto Remaining = model_limits::kPreviewJoinMs - PreviewWait.elapsed();
+    if (Remaining > 0)
+      PreviewTimer.start(static_cast<int>(Remaining));
+    else
+      emit previewUnused();
+  });
   PreflightTimer.setSingleShot(true);
   PreflightTimer.setTimerType(Qt::PreciseTimer);
   connect(&PreflightTimer, &QTimer::timeout, this,
@@ -3017,6 +3030,7 @@ void HarnessLoop::resolvePreview(const QString &summary) {
     Prepared = {};
   if (!joiningPreview())
     return;
+  PreviewTimer.stop();
   Budget->Turn.Phases.PreviewJoinMs = PreviewWait.elapsed();
   PreviewWait.invalidate();
   // Cancellation can resolve the worker synchronously. Let the owning
@@ -3214,11 +3228,7 @@ void HarnessLoop::beginCompaction(bool forReplay) {
              Prepared.Retained == RetainedGroups && groupsFrom > 0) {
     if (PreviewPending) {
       PreviewWait.start();
-      QTimer::singleShot(model_limits::kPreviewJoinMs, Qt::PreciseTimer, this,
-                         [this] {
-                           if (joiningPreview())
-                             emit previewUnused();
-                         });
+      PreviewTimer.start(model_limits::kPreviewJoinMs);
       emit changed();
       return;
     }
