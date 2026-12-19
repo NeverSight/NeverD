@@ -345,6 +345,19 @@ TEST(HighCIntegerWidths, ArithmeticWrapsBeforeWideningWithoutSignedOverflow) {
         Functions.push_back(std::move(Func));
       }
   }
+#if defined(__linux__)
+  // The arithmetic itself has to wrap before converting to a wider type.
+  // GCC accepts the fixed-width conversion in C, but reserves its bit-cast
+  // builtin for C++. The wider harness below uses Clang's builtin directly.
+  const auto GNU = llvm::sys::findProgramByName("gcc");
+  ASSERT_TRUE(bool(GNU)) << "GNU C is required for the compatibility check";
+  const auto ScalarSource = emitFunctions(Functions) + executionHarness(Checks);
+  for (llvm::StringRef Optimization : {"-O0", "-O2"})
+    compileAndExecute(ScalarSource, false, false, Optimization,
+                      {"-fsanitize=signed-integer-overflow",
+                       "-fsanitize-undefined-trap-on-error"},
+                      *GNU);
+#endif
   const auto WideMax = llvm::APInt::getAllOnes(128);
   const llvm::APInt WideValues[] = {llvm::APInt(128, 0), llvm::APInt(128, 1),
                                     WideMax.lshr(1),     WideMax.lshr(1) + 1,

@@ -1419,8 +1419,13 @@ std::string HighCWriter::typedText(const HighExpr &E, std::string Text,
 std::string HighCWriter::signedCarrierResult(const HighExpr &E,
                                              std::string Value, int ValuePrec,
                                              uint16_t Size) {
-  std::string Text =
-      "__builtin_bit_cast(" + typeToC(E.Type) + ", " + Value + ")";
+  // The unsigned arithmetic has already wrapped to the result width.
+  // GCC and Clang preserve those bits in a same-width signed conversion.
+  // GCC's C frontend does not provide the C++ bit-cast builtin.
+  const auto Type = typeToC(E.Type);
+  std::string Text = isPlainInteger(E.Type) && E.Type->Size == Size
+                         ? "(" + Type + ")(" + Value + ")"
+                         : "__builtin_bit_cast(" + Type + ", " + Value + ")";
   UnsignedCarrierTexts[&E] = {std::move(Value), ValuePrec};
   if (!isPlainInteger(E.Type))
     return Text;
