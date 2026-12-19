@@ -1674,9 +1674,10 @@ TEST(PipelineOutcome, HighCRefusesTheFunctionKeepingAnUnbackedAddressFirst) {
   Segment Data;
   Data.Name = ".rodata";
   Data.VA = Address;
+  // Its bytes run past any initializer C is given (zeros would need none).
   Data.Size = Data.FileSz = ::neverd::limits::kMaxSingleGlobalEmbedLen + 1;
   Data.Flags = SegmentFlags::Readable;
-  Data.Data.assign(Data.Size, 0);
+  Data.Data.assign(Data.Size, 0x5A);
   Image.Segments.push_back(std::move(Data));
   std::vector<HighFunc> Functions = {
       convertedIdentity(sourceFunction(0x1200, "keeps_address")),
