@@ -10,7 +10,7 @@
 
 ## ツールの提供元を登録する
 
-`neverd-harness-qt` で **ワークスペース設定 → 一般 → ツールセンター** を開くか、`--show-tool-center` を付けて起動します。ローカルの実行ファイルを選び、引数をシェルの引用符なしで 1 欄に 1 つずつ入力します。プロセスプラグインにはマニフェストと[ツールカタログ](tools-layer.md)を指定します。登録時にパッケージのインストールやプロジェクトの走査は行いません。
+`neverd-harness-gui` で **ワークスペース設定 → 一般 → ツールセンター** を開くか、`--show-tool-center` を付けて起動します。ローカルの実行ファイルを選び、引数をシェルの引用符なしで 1 欄に 1 つずつ入力します。プロセスプラグインにはマニフェストと[ツールカタログ](tools-layer.md)を指定します。登録時にパッケージのインストールやプロジェクトの走査は行いません。
 
 登録直後は有効ですが、どちらにも利用権限はありません。**NeverD Harness**（`agent`）、**外部クライアント**（`external`）の一方または両方を選ぶと、即座に保存されます。次の例では文書サーバーを双方に、計算プラグインを Harness だけに許可します。パスは実際のものに置き換えてください。
 
@@ -129,7 +129,7 @@ Qt とクライアントには同じ環境変数を設定してください。�
 ## 呼び出しが提供元に届くまで
 
 ```text
-neverd-harness-qt ── serve --stdio ── manageTools ─┐
+neverd-harness-gui ── serve --stdio ── manageTools ─┐
 neverd-harness tools ──────────────────────────────┴─ ToolCatalog → tools.json
 
 HarnessLoop                 ── agent    ─┐
@@ -143,7 +143,7 @@ MCP client → gateway --stdio ── external ─┴─ ToolHub ← ToolCatalog
                               MCP server           NPH plugin
 ```
 
-1. ウィンドウは既存の接続で [`manageTools`](../../tools/neverd-harness-qt/ui/ToolCenter.qml) を呼び出します。CLI と共通の [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp) と [`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp) が設定を検証し、アトミックに保存します。一覧の表示ではプログラムを起動せず、引数も表示しません。
+1. ウィンドウは既存の接続で [`manageTools`](../../tools/neverd-harness-gui/ui/ToolCenter.qml) を呼び出します。CLI と共通の [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp) と [`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp) が設定を検証し、アトミックに保存します。一覧の表示ではプログラムを起動せず、引数も表示しません。
 
 2. [`ToolHub`](../../tools/neverd-harness/runtime/ToolHub.cpp) は有効かつ許可された提供元を選び、利用側の [`NphTools`](../../tools/neverd-harness/runtime/NphTools.cpp) に登録します。[`ToolRegistry`](../../lib/tools/ToolRegistry.cpp) がモデルのステップ単位またはゲートウェイの接続単位で登録を固定します。`docs` サーバーの `search` は `docs__search` になります。長い名前や非対応文字を含む名前にはハッシュの接尾辞が付くので、一覧の名前を使います。
 

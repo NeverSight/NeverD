@@ -107,7 +107,7 @@ neverd analysis-sections original.sys --remove .recovered --json
 تختبر `NeverDWorkerAnalysisSections` المكتبة المشتركة الحقيقية مباشرةً وعبر IPC، وتشغّل `NeverDGuiAnalysisSections` حوار إضافة القسم الإنتاجي على العامل الحقيقي، وتشغّل `NeverDAnalysisSectionsCLI` عمليات فرعية حقيقية للإضافة والسرد والإزالة على PE32 وPE64 وELF لمعماريتي x64 وAArch64.
 
 ```sh
-python scripts/build.py build --target neverd-worker neverd-qt-analysis-section-tests
+python scripts/build.py build --target neverd-worker neverd-gui-analysis-section-tests
 ctest --test-dir build -R 'NeverD(WorkerAnalysisSections|GuiAnalysisSections|GuiUnits|GuiQueries)$' --output-on-failure
 
 python scripts/build.py build --target neverd neverd-worker

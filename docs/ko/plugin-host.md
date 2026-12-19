@@ -96,4 +96,4 @@ neverd-plugin-host plugins E:/plugins/catalog.json remove workbench-explorer
 
 이 시리즈에서 구현한 것은 외부 프로세스 플러그인 호스팅과 모델에 의존하지 않는 Tools 라이브러리입니다. 네이티브 패키지 협상, LowIR, MedIR, HighIR 패스 등록, 영속적인 프로젝트 제공자는 별도의 작업으로 남아 있습니다. 워크벤치가 관리하는 것은 프로세스 매니페스트이며([GUI 프로세스 플러그인](gui-plugins.md) 참고) Tools 카탈로그는 아직 찾지 못합니다.
 
-NeverD Harness와 `neverd-harness gateway --stdio`는 같은 Tools 라이브러리를 사용합니다. `neverd-harness-qt`의 [도구 센터](harness-tools.md)에서 프로세스 플러그인이나 stdio MCP 서버를 추가한 다음 Harness와 외부 클라이언트에 별도로 액세스를 허용하세요. 둘 다 프로젝트를 자동으로 검색하거나 워크벤치 작업 창에서 플러그인을 가져오지 않습니다.
+NeverD Harness와 `neverd-harness gateway --stdio`는 같은 Tools 라이브러리를 사용합니다. `neverd-harness-gui`의 [도구 센터](harness-tools.md)에서 프로세스 플러그인이나 stdio MCP 서버를 추가한 다음 Harness와 외부 클라이언트에 별도로 액세스를 허용하세요. 둘 다 프로젝트를 자동으로 검색하거나 워크벤치 작업 창에서 플러그인을 가져오지 않습니다.

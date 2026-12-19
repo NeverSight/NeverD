@@ -107,7 +107,7 @@ CLI 會在還原已儲存狀態 **之前** 取得專案寫入鎖，因此當 GUI
 `NeverDWorkerAnalysisSections` 直接並透過 IPC 測試真實的共用程式庫，`NeverDGuiAnalysisSections` 針對真實的工作處理序驅動正式的新增區段對話方塊，`NeverDAnalysisSectionsCLI` 則在 PE32、PE64 與 ELF（x64 與 AArch64）上執行真實的新增、列出與移除子處理序。
 
 ```sh
-python scripts/build.py build --target neverd-worker neverd-qt-analysis-section-tests
+python scripts/build.py build --target neverd-worker neverd-gui-analysis-section-tests
 ctest --test-dir build -R 'NeverD(WorkerAnalysisSections|GuiAnalysisSections|GuiUnits|GuiQueries)$' --output-on-failure
 
 python scripts/build.py build --target neverd neverd-worker

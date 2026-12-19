@@ -7,7 +7,7 @@
 /// \file
 /// The languages the built-in instruction reference (resources/isa) is
 /// written in: the workbench's interface languages
-/// (tools/neverd-qt/app/Languages.def), by the same codes. Every text in the
+/// (tools/neverd-gui/app/Languages.def), by the same codes. Every text in the
 /// reference carries each of them; scripts/isa_help.py checks that, and a test
 /// checks that this table and the workbench's agree.
 ///

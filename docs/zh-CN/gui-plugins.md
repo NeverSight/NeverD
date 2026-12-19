@@ -69,7 +69,7 @@ GUI 进程插件无需把代码链接进 NeverD，即可为工作台添加外部
 
 ```sh
 python -m unittest discover -s pluginsdk/gui/tests -v
-python scripts/build.py build-gui --target neverd-qt-plugin-tests --parallel 4
+python scripts/build.py build-gui --target neverd-gui-plugin-tests --parallel 4
 ctest --test-dir build-gui -R '^NeverDGuiPlugins$' --output-on-failure
 ```
 

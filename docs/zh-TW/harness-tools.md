@@ -10,7 +10,7 @@
 
 ## 新增工具來源
 
-在 `neverd-harness-qt` 開啟**工作區設定 → 一般 → 工具中心**，或用 `--show-tool-center` 直接進入。選取本機執行檔，每個引數各填一欄，不加 shell 引號。程序外掛需要選取資訊清單和[工具目錄](tools-layer.md)。登錄時不會安裝套件或掃描專案。
+在 `neverd-harness-gui` 開啟**工作區設定 → 一般 → 工具中心**，或用 `--show-tool-center` 直接進入。選取本機執行檔，每個引數各填一欄，不加 shell 引號。程序外掛需要選取資訊清單和[工具目錄](tools-layer.md)。登錄時不會安裝套件或掃描專案。
 
 新來源預設啟用，但雙方都沒有使用權限。視需要勾選 **NeverD Harness**（`agent`）、**外部用戶端**（`external`）或兩者，變更立即儲存。請先替換下例的實際路徑。文件伺服器開放給雙方，數學外掛則只供 Harness 使用：
 
@@ -129,7 +129,7 @@ Harness 資料目錄下的 `tools.json` 儲存來源與授權，並非外掛自�
 ## 一次呼叫如何到達工具
 
 ```text
-neverd-harness-qt ── serve --stdio ── manageTools ─┐
+neverd-harness-gui ── serve --stdio ── manageTools ─┐
 neverd-harness tools ──────────────────────────────┴─ ToolCatalog → tools.json
 
 HarnessLoop                 ── agent    ─┐
@@ -143,7 +143,7 @@ MCP client → gateway --stdio ── external ─┴─ ToolHub ← ToolCatalog
                               MCP server           NPH plugin
 ```
 
-1. 視窗透過既有連線呼叫 [`manageTools`](../../tools/neverd-harness-qt/ui/ToolCenter.qml)。桌面端與命令列共用 [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp) 和 [`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp) 驗證設定並以不可分割的方式儲存。列出來源不會啟動程式，也不會顯示啟動引數。
+1. 視窗透過既有連線呼叫 [`manageTools`](../../tools/neverd-harness-gui/ui/ToolCenter.qml)。桌面端與命令列共用 [`ToolCommands`](../../tools/neverd-harness/ToolCommands.cpp) 和 [`ToolCatalog`](../../tools/neverd-harness/runtime/ToolCatalog.cpp) 驗證設定並以不可分割的方式儲存。列出來源不會啟動程式，也不會顯示啟動引數。
 
 2. [`ToolHub`](../../tools/neverd-harness/runtime/ToolHub.cpp) 選出已啟用且授權給目前使用方的來源，註冊至該使用方的 [`NphTools`](../../tools/neverd-harness/runtime/NphTools.cpp)。每個模型步驟或閘道連線透過 [`ToolRegistry`](../../lib/tools/ToolRegistry.cpp) 固定本次使用的註冊項目。例如，`docs` 伺服器的 `search` 對外名稱為 `docs__search`。名稱過長或含不相容字元時會加上摘要後綴，請使用實際列出的名稱。
 

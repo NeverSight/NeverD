@@ -96,4 +96,4 @@ neverd-plugin-host plugins E:/plugins/catalog.json remove workbench-explorer
 
 本系列實作了外部行程外掛代管與不依賴模型的 Tools 程式庫。原生套件協商、LowIR、MedIR 與 HighIR 階段的註冊以及持續性的專案提供程式仍屬於另行進行的工作。工作台管理行程資訊清單（見 [GUI 行程外掛](gui-plugins.md)），尚不能探索 Tools 目錄。
 
-NeverD Harness 和 `neverd-harness gateway --stdio` 使用同一個 Tools 程式庫。在 `neverd-harness-qt` 的[工具中心](harness-tools.md)新增行程外掛或 stdio MCP 伺服器後，需分別為 Harness 和外部用戶端授權。兩者都不會自動掃描專案或從工作台的工作窗格匯入外掛。
+NeverD Harness 和 `neverd-harness gateway --stdio` 使用同一個 Tools 程式庫。在 `neverd-harness-gui` 的[工具中心](harness-tools.md)新增行程外掛或 stdio MCP 伺服器後，需分別為 Harness 和外部用戶端授權。兩者都不會自動掃描專案或從工作台的工作窗格匯入外掛。

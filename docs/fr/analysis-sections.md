@@ -107,7 +107,7 @@ La CLI acquiert le verrou d’écriture du projet **avant** de restaurer l’ét
 `NeverDWorkerAnalysisSections` exerce la vraie bibliothèque partagée directement et via l’IPC, `NeverDGuiAnalysisSections` pilote la boîte de dialogue d’ajout de section de production face au vrai worker, et `NeverDAnalysisSectionsCLI` lance de vrais sous-processus d’ajout, de listage et de suppression sur PE32, PE64 et ELF pour x64 et AArch64.
 
 ```sh
-python scripts/build.py build --target neverd-worker neverd-qt-analysis-section-tests
+python scripts/build.py build --target neverd-worker neverd-gui-analysis-section-tests
 ctest --test-dir build -R 'NeverD(WorkerAnalysisSections|GuiAnalysisSections|GuiUnits|GuiQueries)$' --output-on-failure
 
 python scripts/build.py build --target neverd neverd-worker

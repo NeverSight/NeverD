@@ -55,10 +55,10 @@ La vista sorgente predefinita seleziona il prototipo di ingresso. Il report JSON
 
 - I sorgenti propri e il manifest del compilatore in `unittests/lua/fixtures` coprono artefatti con e senza informazioni di debug, flusso di controllo, vararg, sottotipi interi, ordine dei metamethod e finalizzazione. Lo script di qualifica comportamentale compila gli input propri, verifica gli hash dei byte registrati ed esegue il **testo sorgente** originale e quello recuperato con l’interprete corrispondente. Il bytecode inviato non viene mai eseguito.
 - Il manifest delle release registra compilatore, flag, hash dell’input e osservazioni indipendenti delle istruzioni. Per riprodurre una voce esegui `python3 unittests/lua/qualify_releases.py ID --cli PATH --compiler PATH --runtime PATH`.
-- `unittests/lua/LuaRecoveryTests.cpp` copre operandi danneggiati, parole ausiliarie mancanti, ogni prefisso troncato di chunk rappresentativi e l’annullamento. `tools/neverd-qt/tests/LuaRecoveryDialogTests.cpp` confronta le esportazioni reali di CLI e desktop.
+- `unittests/lua/LuaRecoveryTests.cpp` copre operandi danneggiati, parole ausiliarie mancanti, ogni prefisso troncato di chunk rappresentativi e l’annullamento. `tools/neverd-gui/tests/LuaRecoveryDialogTests.cpp` confronta le esportazioni reali di CLI e desktop.
 
 ```sh
-python3 scripts/build.py build-release --target NeverDLuaRecoveryTests neverd-qt-lua-tests --parallel 4
+python3 scripts/build.py build-release --target NeverDLuaRecoveryTests neverd-gui-lua-tests --parallel 4
 ctest --test-dir build-release -R 'LuaRecovery' --output-on-failure
 python3 unittests/lua/qualify.py --tools /path/to/fixture-toolchains --neverd build-release/bin/neverd
 ```

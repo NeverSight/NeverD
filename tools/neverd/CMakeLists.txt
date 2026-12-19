@@ -182,6 +182,9 @@ add_custom_command(TARGET neverd POST_BUILD
     "${_neverd_llvm_license}" "$<TARGET_FILE_DIR:neverd>/licenses/LLVM-LICENSE.TXT"
   VERBATIM)
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDCommandAliases.cmake")
+neverd_build_alias(neverd nd)
+
 # The CLI uses internal support helpers that are not part of libneverd's C ABI.
 # ELF shared-library links only retain archive objects needed by the library
 # itself, and Windows does not auto-export them.  Link the implementation into

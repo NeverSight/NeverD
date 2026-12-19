@@ -55,10 +55,10 @@ La vista de código predeterminada selecciona el prototipo de entrada. El inform
 
 - Las fuentes propias y el manifiesto del compilador de `unittests/lua/fixtures` cubren artefactos con y sin información de depuración, flujo de control, varargs, subtipos enteros, orden de metamétodos y finalización. El script de calificación de comportamiento compila las entradas propias, comprueba los hashes de bytes registrados y ejecuta el **código fuente** original y el recuperado con el intérprete correspondiente. El bytecode enviado nunca se ejecuta.
 - El manifiesto de versiones registra el compilador, las opciones, el hash de la entrada y observaciones independientes de las instrucciones. Para reproducir una entrada, ejecute `python3 unittests/lua/qualify_releases.py ID --cli PATH --compiler PATH --runtime PATH`.
-- `unittests/lua/LuaRecoveryTests.cpp` cubre operandos dañados, palabras auxiliares ausentes, cada prefijo truncado de chunks representativos y la cancelación. `tools/neverd-qt/tests/LuaRecoveryDialogTests.cpp` compara exportaciones reales de la CLI y del escritorio.
+- `unittests/lua/LuaRecoveryTests.cpp` cubre operandos dañados, palabras auxiliares ausentes, cada prefijo truncado de chunks representativos y la cancelación. `tools/neverd-gui/tests/LuaRecoveryDialogTests.cpp` compara exportaciones reales de la CLI y del escritorio.
 
 ```sh
-python3 scripts/build.py build-release --target NeverDLuaRecoveryTests neverd-qt-lua-tests --parallel 4
+python3 scripts/build.py build-release --target NeverDLuaRecoveryTests neverd-gui-lua-tests --parallel 4
 ctest --test-dir build-release -R 'LuaRecovery' --output-on-failure
 python3 unittests/lua/qualify.py --tools /path/to/fixture-toolchains --neverd build-release/bin/neverd
 ```

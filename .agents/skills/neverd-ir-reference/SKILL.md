@@ -51,7 +51,7 @@ explains the assembly, and shares its language list and its fallback rules.
    only the key.
 6. **The languages move together.** The engine's list
    (`lib/sdk/capi/InstructionHelpLanguages.def`, shared with the instruction
-   reference) must equal the workbench's (`tools/neverd-qt/app/Languages.def`);
+   reference) must equal the workbench's (`tools/neverd-gui/app/Languages.def`);
    `check` fails when they differ.
 7. **A request issued from a `stateChanged` handler needs a guard.** The
    session emits `stateChanged` while any request goes in flight or finishes,
@@ -70,7 +70,7 @@ explains the assembly, and shares its language list and its fallback rules.
 | C API | [NeverDCAPIIRHelp.h](../../../include/neverd/sdk/NeverDCAPIIRHelp.h), [NeverDCAPIIRHelp.cpp](../../../lib/sdk/capi/NeverDCAPIIRHelp.cpp) |
 | CLI | [NeverDCmdIr.cpp](../../../tools/neverd/cmd/NeverDCmdIr.cpp) |
 | Worker operation | `ir_help` and the capability `ir_help` in [tools/neverd-worker](../../../tools/neverd-worker/PROTOCOL.md); the workbench side lists it as readable in `QueryService.cpp` |
-| Workbench | `IRHelpText.*` (reply to text, `parseIRLine`), `IRHelpView.*` (the pane), `IRReferenceDialog.*` (the browsing window), the LowIR and MedIR pages of `InstructionInspectorDialog.*`, actions `ViewExplainOperation` and `HelpIRReference` in `Actions.def` and `Menus.def`, `explainOperation` in `MainWindow.cpp`, `CodeText::cursorLineText()` in [tools/neverd-qt/app](../../../tools/neverd-qt/app) |
+| Workbench | `IRHelpText.*` (reply to text, `parseIRLine`), `IRHelpView.*` (the pane), `IRReferenceDialog.*` (the browsing window), the LowIR and MedIR pages of `InstructionInspectorDialog.*`, actions `ViewExplainOperation` and `HelpIRReference` in `Actions.def` and `Menus.def`, `explainOperation` in `MainWindow.cpp`, `CodeText::cursorLineText()` in [tools/neverd-gui/app](../../../tools/neverd-gui/app) |
 | Validator and example evaluator | [scripts/ir_help.py](../../../scripts/ir_help.py), tested by [test_ir_help.py](../../../scripts/tests/test_ir_help.py) |
 | Capability ledger | entry `analysis.ir-reference` in [docs/capabilities.json](../../../docs/capabilities.json), mirrored by the expected statuses and surfaces in [test_check_capabilities.py](../../../scripts/tests/test_check_capabilities.py) |
 | Python SDK | the two `_declare` entries in [abi.py](../../../pluginsdk/python/neverd_plugin/abi.py); `session.raw` reaches them, there is no wrapper method yet |
@@ -113,7 +113,7 @@ explains the assembly, and shares its language list and its fallback rules.
 ## Add a language or a topic
 
 - A language is a workbench language first: add it to
-  `tools/neverd-qt/app/Languages.def` and the locale matrix that
+  `tools/neverd-gui/app/Languages.def` and the locale matrix that
   `scripts/check_gui_i18n.py` enforces, then to `InstructionHelpLanguages.def`
   (its position sets the order of the keys in every text), then translate every
   text; `check --limit 100000` lists what is missing.
@@ -128,9 +128,9 @@ The reply has `schema_version` 1. A change of its shape touches the engine, the
 C API header comments, `PROTOCOL.md`, the CLI's text output, the workbench's
 `IRHelpText.cpp` and the tests of each; keep old fields unless every reader
 changes in the same commit. A new workbench string needs its translation in each
-of the 11 `tools/neverd-qt/i18n/neverd_*.ts` files, checked by
+of the 11 `tools/neverd-gui/i18n/neverd_*.ts` files, checked by
 `python3 scripts/check_gui_i18n.py --check-sources`; the QtTest executables that
-read translated strings (`neverd-qt-ir-help-tests`, `neverd-qt-language-tests`)
+read translated strings (`neverd-gui-ir-help-tests`, `neverd-gui-language-tests`)
 embed the catalogs with `qt_add_resources(... PREFIX /i18n ...)`, and a new one
 that needs them must do the same.
 
@@ -157,8 +157,8 @@ git diff --check
 
 `ctest -R "IRHelp|IRReference"` runs the engine, C API and CLI tests, the
 validator's data test, the worker test and, where the workbench is built, its
-IR tests. For the workbench also build `neverd-qt`, `neverd-qt-ir-help-tests`
-and `neverd-qt-language-tests` and run `check_gui_i18n.py --check-sources`.
+IR tests. For the workbench also build `neverd-gui`, `neverd-gui-ir-help-tests`
+and `neverd-gui-language-tests` and run `check_gui_i18n.py --check-sources`.
 `check` and `run` need nothing installed beyond Python.
 
 `NeverDIRReferenceExampleTests` replays every recorded example through the

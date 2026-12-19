@@ -1,13 +1,15 @@
 # CMake names a build bundle after its executable. Install the same executable
 # and resources under the product name before Qt deploys and signs the bundle.
-function(neverd_install_mac_product target product)
+include("${CMAKE_CURRENT_LIST_DIR}/NeverDCommandAliases.cmake")
+function(neverd_install_mac_product target product shortcut)
   set(contents "${product}.app/Contents")
   install(DIRECTORY "$<TARGET_BUNDLE_DIR:${target}>/" DESTINATION "${product}.app"
     USE_SOURCE_PERMISSIONS REGEX "/MacOS/${target}$" EXCLUDE
     REGEX "/Resources/qt[.]conf$" EXCLUDE REGEX "/MacOS/(neverd-worker|licenses|signature)$" EXCLUDE)
   install(PROGRAMS "$<TARGET_FILE:${target}>" DESTINATION "${contents}/MacOS" RENAME "${product}")
+  neverd_install_alias("../${contents}/MacOS/${product}" "${shortcut}")
   # Use the installed bundle's private Qt runtime, independently of the build kit.
-  install(FILES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../tools/neverd-qt/resources/macos-qt.conf"
+  install(FILES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../tools/neverd-gui/resources/macos-qt.conf"
     DESTINATION "${contents}/Resources" RENAME qt.conf)
   install(CODE "
     set(plist \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${contents}/Info.plist\")
