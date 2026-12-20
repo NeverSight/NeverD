@@ -18082,6 +18082,18 @@ callback fixture clears its backing storage in an intervening call, then
 crosses either side of a diamond before invoking the original loaded pointer.
 LLVM and both C modes execute this check at O0/O2.
 
+`NullableRuntimeCalleeRequiresItsOwnNonNullGuard` covers an address
+returned by a slot provider, a short read and a second unguarded call
+across the twelve target and format combinations.
+`GuardsMustDescribeEachCallbackArm` pairs flag and pointer PHIs with
+different input orders. It checks both direct use and a private spill,
+including a mismatched flag, a second read and an independent entry.
+`ASpilledReturnChoiceIsNotACallTarget` checks the same selected word at
+a return and at a call. On Linux x86-64,
+`BoundedRuntimeOffsetsAndNullableCallbacksExecute` exercises a skipped
+read, an empty slot, a valid target whose slot is then cleared and an
+integer or relocated function address returned through a frame slot.
+
 `ExactIndirectTargetsReuseTheirRecoveredCallSignature` checks all twelve
 target/format cells: a function identity or immutable slot uses the recovered
 callee signature, including narrow parameters and surplus caller registers.

@@ -2302,6 +2302,16 @@ MedIR 的常量传播和复制传播共用 `canPropagateConstantToOperand`：计
 
 `SymExprMask.ConstantCover*` 穷尽四位掩码与输入，检查 8–257 位字、有效高位、深层共享源以及掩码字数和项数预算拒绝。`FrameOffsets.ConstantCoveredBitsExposeOffsetsWithoutSolverQueries` 验证零求解查询下的固定偏移，并拒绝依赖输入的相邻用例。运行 `NeverDSymbolicTests` 和 `NeverDInterpreterSpecializationTests`。
 
+## 回调指针和空值检查
+
+`NullableRuntimeCalleeRequiresItsOwnNonNullGuard` 在十二种架构和文件格式
+组合下检查返回槽地址、窄读取和未经检查的第二次调用。
+`GuardsMustDescribeEachCallbackArm` 检查输入顺序不同的标志和回调 PHI，
+覆盖直接调用、保存到局部栈槽后调用、标志错配、重新读取以及独立入口。
+`ASpilledReturnChoiceIsNotACallTarget` 对比同一选择结果用于返回和用于调用时的要求。
+在 Linux x86-64 上，`BoundedRuntimeOffsetsAndNullableCallbacksExecute` 实际运行
+跳过读取、读到空指针、读取后清空槽位，以及经栈槽返回整数或重定位后函数地址的情况。
+
 ## 递增指针访问的映像存储
 
 `CImageObjects.AdvancingCursorsKeepTheWholeMutableImageObject` 以 O0/O2 和 ASan/UBSan 执行 COFF/ELF/Mach-O 的正反向遍历、中间复制、同宽转换、读写及纯写路径。`CursorStorageNeedsAnAddressPreservingMemoryPath` 拒绝标量常量、加载的指针、窄化及没有内存消费者的算术；`DirectBoundedTablesKeepTheirExtent` 保留有界直接索引路径。构建 `NeverDLiftTests` 后运行 `ctest --test-dir build-release -R '^CImageObjects[.]' --output-on-failure --parallel 4`。

@@ -24687,6 +24687,20 @@ load, including an implicit memory-call reload, requires its own proof.
 This control-flow fact supplies no callable storage identity, memory
 preservation or native exception permission.
 
+When a call returns a slot address, a whole pointer read directly from
+that address can be the runtime arm of a guarded callback. The branch
+can test a separate PHI of zero flags. Both PHIs must cover exactly the
+same incoming edges. On each edge the flag must either exclude the call
+or test the corresponding full pointer. A copy and a full-width
+`TEST x,x` preserve this relation. A second read needs its own guard.
+
+The guard also covers an exact private spill when the store immediately
+precedes the branch and the reload has only that predecessor. The frame
+analysis must identify the same slot and one reaching value. At an
+ordinary value use, a private spill can preserve a choice between an
+incoming integer and a relocated function address. Each arm still needs
+its own proof before an indirect call.
+
 A pointer run bound to original image storage has a separate runtime-displacement
 contract. The same `pointerRunStorageContract` selects its external declaration
 and authorizes keeping an escaped frame word as a live runtime read. A full
