@@ -1010,12 +1010,20 @@ private slots:
     // gateway only offers low and high. Do not pin the opener's level.
     QVERIFY(workspace.modelSettings()["reasoningEffort"].toString().isEmpty());
     QVERIFY(!server.Requests[1].contains("reasoning_effort"));
+    const auto effort = [&] {
+      return workspace.contextUsage()["run"].toMap()["effort"].toMap();
+    };
+    QTRY_COMPARE(effort()["level"].toString(), "default");
+    QCOMPARE(effort()["preferred"].toString(), "medium");
     server.cutOff(1, profile.Protocol, "微风拂过，");
     QTRY_COMPARE(server.Requests.size(), 3);
     const auto request = server.Requests[2];
     QVERIFY(!request.contains("tools"));
     QCOMPARE(request["max_tokens"].toInt(), 2048);
     QCOMPARE(request["reasoning_effort"].toString(), "low");
+    QTRY_COMPARE(effort()["reason"].toString(), "recovery");
+    QCOMPARE(effort()["level"].toString(), "low");
+    QCOMPARE(effort()["first"].toMap()["level"].toString(), "default");
     const auto bytes = QJsonDocument(request).toJson();
     QVERIFY(bytes.contains("蓝风筝"));
     QVERIFY(!bytes.contains("not-public"));
@@ -1023,6 +1031,12 @@ private slots:
     QTRY_VERIFY(!workspace.running());
     QCOMPARE(workspace.messages().last().toMap()["text"].toString(),
              "微风拂过，飞起蓝风筝。");
+    QCOMPARE(workspace.messages()
+                 .last()
+                 .toMap()["turnUsage"]
+                 .toMap()["effort"]
+                 .toMap(),
+             effort());
     QVERIFY(workspace.prepareClose());
   }
 

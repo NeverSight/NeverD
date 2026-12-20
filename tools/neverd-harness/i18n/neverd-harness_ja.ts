@@ -171,6 +171,66 @@
         <source>%1 in / %2 out · %3 elapsed</source>
         <translation>入力 %1 · 出力 %2 · 所要時間 %3</translation>
     </message>
+    <message>
+        <source>Analysis or structured task</source>
+        <translation>分析または構造化タスク</translation>
+    </message>
+    <message>
+        <source>Complex or multi-part question</source>
+        <translation>複雑な質問または複数の問い</translation>
+    </message>
+    <message>
+        <source>Conversation or longer request</source>
+        <translation>通常の会話または長いリクエスト</translation>
+    </message>
+    <message>
+        <source>Correction needed</source>
+        <translation>修正が必要</translation>
+    </message>
+    <message>
+        <source>Direct text transformation</source>
+        <translation>単純なテキスト変換</translation>
+    </message>
+    <message>
+        <source>First request: %1</source>
+        <translation>最初のリクエスト：%1</translation>
+    </message>
+    <message>
+        <source>Follow-up to complex or summarized context</source>
+        <translation>複雑な内容または要約した文脈への追加質問</translation>
+    </message>
+    <message>
+        <source>Manual selection</source>
+        <translation>手動で選択</translation>
+    </message>
+    <message>
+        <source>Multiple tool results</source>
+        <translation>複数のツール結果</translation>
+    </message>
+    <message>
+        <source>No confirmed support for %1</source>
+        <translation>「%1」への対応は未確認</translation>
+    </message>
+    <message>
+        <source>One tool result</source>
+        <translation>ツール結果 1 件</translation>
+    </message>
+    <message>
+        <source>Provider default</source>
+        <translation>プロバイダーの既定値</translation>
+    </message>
+    <message>
+        <source>Reply recovery</source>
+        <translation>応答の復旧</translation>
+    </message>
+    <message>
+        <source>Short opening message</source>
+        <translation>短い最初のメッセージ</translation>
+    </message>
+    <message>
+        <source>Tool failure</source>
+        <translation>ツール呼び出し失敗</translation>
+    </message>
 </context>
 <context>
     <name>ChatComposer</name>

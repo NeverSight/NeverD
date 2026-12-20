@@ -18,6 +18,10 @@
 
 Il [pacchetto desktop](../../tools/neverd-gui/PACKAGING.md) può essere distribuito senza Harness. Entrambi i client grafici avviano `neverd-harness serve --stdio` con modalità di sessione diverse. Usare lo stesso eseguibile non significa condividere una conversazione, un blocco di scrittura o un’autorizzazione.
 
+**Sforzo di ragionamento automatico.** Prima di ogni richiesta di risposta, Harness sceglie il livello in locale, senza cambiare modello né effettuare chiamate aggiuntive. Una breve domanda diagnostica può richiedere uno sforzo alto, la traduzione di un testo lungo uno basso. Per le domande successive conta anche la difficoltà della domanda precedente. Un errore di uno strumento o più risultati nello stesso gruppo favoriscono il livello alto; una sola chiamata riuscita per un compito ordinario favorisce il livello medio. Nelle richieste normali prevale la scelta manuale.
+
+Nella chat principale e in quella laterale, sotto la risposta compaiono il livello inviato con l’ultima richiesta e il motivo. Se la prima scelta era diversa, fai clic sull’orologio per confrontarle. Il valore predefinito del fornitore indica che non è stato specificato un livello. Non è una misura del ragionamento interno del modello.
+
 ## Condividere gli strumenti non significa condividere il progetto
 
 Nel [Centro strumenti](harness-tools.md) registri una sola volta i server MCP locali e i plugin di processo idonei. `ToolHub` seleziona le sorgenti separatamente per Harness e per i client esterni tramite il [livello degli strumenti](tools-layer.md) esistente. All’inizio entrambe le autorizzazioni sono disattivate. Installare un plugin nell’ambiente di lavoro non concede nessuna delle due.

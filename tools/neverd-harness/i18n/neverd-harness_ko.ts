@@ -171,6 +171,66 @@
         <source>%1 in / %2 out · %3 elapsed</source>
         <translation>입력 %1 · 출력 %2 · 소요 시간 %3</translation>
     </message>
+    <message>
+        <source>Analysis or structured task</source>
+        <translation>분석 또는 구조화된 작업</translation>
+    </message>
+    <message>
+        <source>Complex or multi-part question</source>
+        <translation>복잡하거나 여러 부분으로 구성된 질문</translation>
+    </message>
+    <message>
+        <source>Conversation or longer request</source>
+        <translation>일반 대화 또는 긴 요청</translation>
+    </message>
+    <message>
+        <source>Correction needed</source>
+        <translation>수정 필요</translation>
+    </message>
+    <message>
+        <source>Direct text transformation</source>
+        <translation>단순 텍스트 변환</translation>
+    </message>
+    <message>
+        <source>First request: %1</source>
+        <translation>첫 요청: %1</translation>
+    </message>
+    <message>
+        <source>Follow-up to complex or summarized context</source>
+        <translation>복잡하거나 요약된 맥락에 대한 후속 질문</translation>
+    </message>
+    <message>
+        <source>Manual selection</source>
+        <translation>직접 선택</translation>
+    </message>
+    <message>
+        <source>Multiple tool results</source>
+        <translation>여러 도구 결과</translation>
+    </message>
+    <message>
+        <source>No confirmed support for %1</source>
+        <translation>%1 지원 미확인</translation>
+    </message>
+    <message>
+        <source>One tool result</source>
+        <translation>도구 결과 1개</translation>
+    </message>
+    <message>
+        <source>Provider default</source>
+        <translation>공급자 기본값</translation>
+    </message>
+    <message>
+        <source>Reply recovery</source>
+        <translation>응답 복구</translation>
+    </message>
+    <message>
+        <source>Short opening message</source>
+        <translation>짧은 첫 메시지</translation>
+    </message>
+    <message>
+        <source>Tool failure</source>
+        <translation>도구 호출 실패</translation>
+    </message>
 </context>
 <context>
     <name>ChatComposer</name>

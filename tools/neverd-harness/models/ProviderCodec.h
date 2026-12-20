@@ -72,8 +72,8 @@ public:
   explicit ProviderCodec(ModelProtocol protocol);
   static bool contextExceeded(const QJsonObject &error);
   static QJsonObject request(const ModelProfile &profile, const QString &system,
-                             const QJsonArray &history,
-                             const QJsonArray &tools);
+                             const QJsonArray &history, const QJsonArray &tools,
+                             QString *sentEffort = nullptr);
   static QJsonObject message(const QString &role, const QString &text);
   static void toolResults(ModelProtocol protocol, QJsonArray &history,
                           const QList<ModelToolCall> &calls,

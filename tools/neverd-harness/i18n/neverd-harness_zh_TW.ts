@@ -171,6 +171,66 @@
         <source>%1 in / %2 out · %3 elapsed</source>
         <translation>輸入 %1 · 輸出 %2 · 耗時 %3</translation>
     </message>
+    <message>
+        <source>Analysis or structured task</source>
+        <translation>分析或結構化工作</translation>
+    </message>
+    <message>
+        <source>Complex or multi-part question</source>
+        <translation>複雜或包含多個部分的問題</translation>
+    </message>
+    <message>
+        <source>Conversation or longer request</source>
+        <translation>一般對話或較長的要求</translation>
+    </message>
+    <message>
+        <source>Correction needed</source>
+        <translation>需要修正</translation>
+    </message>
+    <message>
+        <source>Direct text transformation</source>
+        <translation>直接轉換文字</translation>
+    </message>
+    <message>
+        <source>First request: %1</source>
+        <translation>首次要求：%1</translation>
+    </message>
+    <message>
+        <source>Follow-up to complex or summarized context</source>
+        <translation>追問涉及複雜工作或已壓縮的上下文</translation>
+    </message>
+    <message>
+        <source>Manual selection</source>
+        <translation>手動選擇</translation>
+    </message>
+    <message>
+        <source>Multiple tool results</source>
+        <translation>多項工具結果</translation>
+    </message>
+    <message>
+        <source>No confirmed support for %1</source>
+        <translation>未確認支援「%1」等級</translation>
+    </message>
+    <message>
+        <source>One tool result</source>
+        <translation>單項工具結果</translation>
+    </message>
+    <message>
+        <source>Provider default</source>
+        <translation>服務端預設</translation>
+    </message>
+    <message>
+        <source>Reply recovery</source>
+        <translation>復原回覆</translation>
+    </message>
+    <message>
+        <source>Short opening message</source>
+        <translation>簡短的開場訊息</translation>
+    </message>
+    <message>
+        <source>Tool failure</source>
+        <translation>工具呼叫失敗</translation>
+    </message>
 </context>
 <context>
     <name>ChatComposer</name>

@@ -10817,6 +10817,20 @@ private slots:
                           << "" << "medium";
     QTest::newRow("analysis") << false << "Review" << "" << "high";
     QTest::newRow("manual") << true << "Hello" << "medium" << "medium";
+    QTest::newRow("short-proof") << true << "Prove P ≠ NP" << "" << "high";
+    QTest::newRow("math") << true << "∫ x sin(x) dx" << "" << "high";
+    QTest::newRow("code") << true << "Why?\n```cpp\nf(i++, i);\n```" << ""
+                          << "high";
+    QTest::newRow("several") << true << "How? Why?" << "" << "high";
+    QTest::newRow("question-punctuation") << true << "Really?!" << "" << "low";
+    QTest::newRow("german") << true << "Beweise die Aussage." << "" << "high";
+    QTest::newRow("translated-code")
+        << true << "Translate to Spanish:\n```\nWhy does it fail?\n```" << ""
+        << "low";
+    QTest::newRow("manual-complex")
+        << true << "Diagnose the race condition" << "low" << "low";
+    QTest::newRow("quoted")
+        << true << "翻译成英文：为什么会死锁？" << "" << "low";
   }
   void automaticEffort() {
     QFETCH(bool, plain);
@@ -10850,16 +10864,69 @@ private slots:
       const auto request = server.Requests[step];
       QCOMPARE(request["model"].toString(), profile.Model);
       QCOMPARE(request["reasoning"].toObject()["effort"].toString(), level);
+      QCOMPARE(loop.answerEffort()["level"].toString(), level);
       QCOMPARE(request["max_output_tokens"].toInt(), profile.OutputTokens);
     };
     check(0, initial);
     server.respond(0, response({toolCall("inspect", "one")}));
     QVERIFY(server.waitForRequest(1));
-    check(1, saved.isEmpty() ? "high" : saved);
+    check(1, saved.isEmpty() ? (initial == "high" ? "high" : "medium") : saved);
+    if (!saved.isEmpty())
+      QCOMPARE(loop.answerEffort()["reason"], "manual");
+    else if (initial != "high") {
+      QCOMPARE(loop.answerEffort()["reason"], "tool");
+      QCOMPARE(loop.answerEffort()["first"].toObject()["level"], initial);
+    }
     server.respond(1, response(answer("done")));
     QTRY_COMPARE(done.size(), 1);
     QCOMPARE(reads, 1);
     QCOMPARE(server.Requests.size(), 2);
+  }
+  void automaticEffortTracksToolOutcomes() {
+    Server server;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    profile.Capabilities = {
+        {"effort", QJsonObject{{"supported_levels",
+                                QJsonArray{"low", "medium", "high"}}}}};
+    HarnessLoop loop("project", "main", profile, "",
+                     std::make_shared<RunBudget>());
+    loop.AllowTextContinuation = true;
+    QString error;
+    int calls = 0;
+    QVERIFY(loop.tools().add(
+        "inspect", "Read", {},
+        [&](auto call) {
+          if (++calls == 1)
+            call->fail({"read_error", "temporary failure"});
+          else
+            NphTools::succeed(call, {{"text", "deadlock: prove this"}});
+        },
+        error));
+    QSignalSpy done(&loop, &HarnessLoop::finished);
+    loop.start("Test", "Hello", {});
+    const auto step = [&](int i, const QString &level, const QString &reason,
+                          QJsonArray output) {
+      QVERIFY(server.waitForRequest(i));
+      QCOMPARE(server.Requests[i]["reasoning"].toObject()["effort"].toString(),
+               level);
+      const auto receipt = loop.answerEffort();
+      QCOMPARE(receipt["level"].toString(), level);
+      QCOMPARE(receipt["reason"].toString(), reason);
+      QVERIFY(!QJsonDocument(receipt).toJson().contains("deadlock"));
+      if (i)
+        QCOMPARE(receipt["first"].toObject()["level"], "low");
+      server.respond(i, response(output));
+    };
+    step(0, "low", "short", {toolCall("inspect", "first")});
+    step(1, "high", "failure", {toolCall("inspect", "retry")});
+    step(2, "medium", "tool",
+         {toolCall("inspect", "a"), toolCall("inspect", "b")});
+    step(3, "high", "tools", answer("done"));
+    QTRY_COMPARE(done.size(), 1);
+    QCOMPARE(calls, 4);
+    QCOMPARE(server.Requests.size(), 4);
   }
   void automaticEffortCapabilities() {
     using Task = ModelProfile::EffortTask;
@@ -10872,10 +10939,11 @@ private slots:
     const auto loaded = ModelProfile::fromJson(settings, error);
     QVERIFY2(loaded, qPrintable(error));
     QCOMPARE(loaded->toJson(), profile.toJson());
+    QString sent;
     const auto effort = [&](Task task) {
       auto request = profile;
       request.useAutomaticEffort(task);
-      const auto body = ProviderCodec::request(request, {}, {}, {});
+      const auto body = ProviderCodec::request(request, {}, {}, {}, &sent);
       if (profile.Protocol == Protocol::ChatCompletions)
         return body["reasoning_effort"].toString();
       const auto *field = profile.Protocol == Protocol::Messages
@@ -10889,6 +10957,7 @@ private slots:
     QVERIFY(profile.ReasoningEffort.isEmpty());
     profile.Model = "unknown";
     QVERIFY(effort(Task::Analysis).isEmpty());
+    QCOMPARE(sent, "default");
     profile.Model = "gpt-5.4";
     for (const auto *server :
          {"https://api.openai.com:8443/v1", "https://api.openai.com/proxy/v1",
@@ -10904,8 +10973,10 @@ private slots:
            QJsonObject{{"supported_levels", QJsonArray{"medium", "max"}}}}};
       QCOMPARE(effort(Task::Quick), "medium");
       QCOMPARE(effort(Task::Analysis), "medium");
+      QCOMPARE(sent, "medium");
       profile.ReasoningEffort = "max";
       QCOMPARE(effort(Task::Quick), "max");
+      QCOMPARE(sent, "max");
       profile.ReasoningEffort.clear();
       profile.Capabilities = {
           {"effort", QJsonObject{{"supported_levels", QJsonArray{"max"}}}}};
@@ -10922,12 +10993,24 @@ private slots:
     profile.Model = "deepseek-flash";
     QCOMPARE(effort(Task::Quick), "low");
     QCOMPARE(effort(Task::Conversation), "high");
+    profile.Capabilities = {
+        {"effort", QJsonObject{{"supported_levels", QJsonArray{"high"}}}}};
+    QVERIFY(effort(Task::Quick).isEmpty());
+    QCOMPARE(sent, "default");
+    profile.Capabilities = {};
+    profile.ReasoningEffort = "xhigh";
+    QCOMPARE(effort(Task::Analysis), "high");
+    QCOMPARE(sent, "high");
     profile.ReasoningEffort = "off";
     auto request = profile;
     request.useAutomaticEffort(Task::Analysis);
-    const auto wire = ProviderCodec::request(request, {}, {}, {});
+    const auto wire = ProviderCodec::request(request, {}, {}, {}, &sent);
     QCOMPARE(wire["thinking"].toObject()["type"].toString(), "disabled");
     QVERIFY(!wire.contains("output_config"));
+    QCOMPARE(sent, "off");
+    profile.Protocol = Protocol::Responses;
+    QCOMPARE(effort(Task::Analysis), "none");
+    QCOMPARE(sent, "none");
   }
   void extraHighEffortSurvivesModelDiscoveryAndReload() {
     const QJsonObject capabilities{

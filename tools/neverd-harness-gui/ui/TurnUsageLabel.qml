@@ -29,6 +29,45 @@ Label {
     font.pointSize: Theme.smallPointSize
     FontMetrics { id: metrics; font: footer.font }
 
+    function levelName(level) {
+        switch (level) {
+        case "default": return qsTr("Provider default")
+        case "off":
+        case "none": return qsTranslate("ModelSettings", "Off")
+        case "low": return qsTranslate("ModelSettings", "Low")
+        case "medium": return qsTranslate("ModelSettings", "Medium")
+        case "high": return qsTranslate("ModelSettings", "High")
+        case "xhigh": return qsTranslate("ModelSettings", "Extra high")
+        case "max": return qsTranslate("ModelSettings", "Maximum")
+        default: return ""
+        }
+    }
+    function effortText(decision) {
+        const level = levelName(decision?.level)
+        if (!level) return ""
+        let reason
+        switch (decision.reason) {
+        case "manual": reason = qsTr("Manual selection"); break
+        case "recovery": reason = qsTr("Reply recovery"); break
+        case "short": reason = qsTr("Short opening message"); break
+        case "direct": reason = qsTr("Direct text transformation"); break
+        case "chat": reason = qsTr("Conversation or longer request"); break
+        case "complex": reason = qsTr("Complex or multi-part question"); break
+        case "context": reason = qsTr("Follow-up to complex or summarized context"); break
+        case "analysis": reason = qsTr("Analysis or structured task"); break
+        case "correction": reason = qsTr("Correction needed"); break
+        case "tool": reason = qsTr("One tool result"); break
+        case "tools": reason = qsTr("Multiple tool results"); break
+        case "failure": reason = qsTr("Tool failure"); break
+        default: return ""
+        }
+        const autoMode = decision.reason !== "manual" && decision.reason !== "recovery"
+        const selected = autoMode ? qsTranslate("ReasoningChoice", "Auto") + " → " + level : level
+        const preferred = levelName(decision.preferred)
+        return qsTranslate("ReasoningChoice", "Effort: %1").arg(selected) + " · " + reason
+            + (preferred ? " · " + qsTr("No confirmed support for %1").arg(preferred) : "")
+    }
+    readonly property string openingEffort: effortText(usage?.effort?.first)
     function tokens(value) {
         if (usage.incomplete && !value) return "—"
         const prefix = usage.estimated ? "≈" : usage.incomplete ? "≥" : ""
@@ -91,7 +130,9 @@ Label {
         return compact || (lineWidth > 0 && metrics.advanceWidth(line) > lineWidth)
             ? summary + "\n" + cache : line
     }
-    text: !usage ? details() : !disclosure ? headline
-          : headline + "  " + (expanded ? "▾ " : "▸ ") + qsTr("Timing and usage")
-            + (expanded ? "\n" + details() : "")
+    // Keep the initial choice available even for turns without phase timing.
+    text: !usage ? details() : headline
+          + (openingEffort ? "\n" + qsTr("First request: %1").arg(openingEffort) : "")
+          + (!disclosure ? "" : "  " + (expanded ? "▾ " : "▸ ") + qsTr("Timing and usage")
+              + (expanded ? "\n" + details() : ""))
 }

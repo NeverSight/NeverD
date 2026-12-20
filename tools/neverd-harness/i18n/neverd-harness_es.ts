@@ -171,6 +171,66 @@
         <source>%1 in / %2 out · %3 elapsed</source>
         <translation>Entrada %1 · salida %2 · duración %3</translation>
     </message>
+    <message>
+        <source>Analysis or structured task</source>
+        <translation>Análisis o tarea estructurada</translation>
+    </message>
+    <message>
+        <source>Complex or multi-part question</source>
+        <translation>Pregunta compleja o con varias partes</translation>
+    </message>
+    <message>
+        <source>Conversation or longer request</source>
+        <translation>Conversación o solicitud extensa</translation>
+    </message>
+    <message>
+        <source>Correction needed</source>
+        <translation>Se necesita una corrección</translation>
+    </message>
+    <message>
+        <source>Direct text transformation</source>
+        <translation>Transformación directa de texto</translation>
+    </message>
+    <message>
+        <source>First request: %1</source>
+        <translation>Primera solicitud: %1</translation>
+    </message>
+    <message>
+        <source>Follow-up to complex or summarized context</source>
+        <translation>Seguimiento de un contexto complejo o resumido</translation>
+    </message>
+    <message>
+        <source>Manual selection</source>
+        <translation>Selección manual</translation>
+    </message>
+    <message>
+        <source>Multiple tool results</source>
+        <translation>Varios resultados de herramientas</translation>
+    </message>
+    <message>
+        <source>No confirmed support for %1</source>
+        <translation>Compatibilidad con %1 sin confirmar</translation>
+    </message>
+    <message>
+        <source>One tool result</source>
+        <translation>Un resultado de herramienta</translation>
+    </message>
+    <message>
+        <source>Provider default</source>
+        <translation>Predeterminado del proveedor</translation>
+    </message>
+    <message>
+        <source>Reply recovery</source>
+        <translation>Recuperación de la respuesta</translation>
+    </message>
+    <message>
+        <source>Short opening message</source>
+        <translation>Mensaje inicial breve</translation>
+    </message>
+    <message>
+        <source>Tool failure</source>
+        <translation>Error de herramienta</translation>
+    </message>
 </context>
 <context>
     <name>ChatComposer</name>

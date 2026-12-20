@@ -18,6 +18,10 @@
 
 Das [Desktop-Paket](../../tools/neverd-gui/PACKAGING.md) lässt sich auch ohne Harness ausliefern. Beide grafischen Clients starten `neverd-harness serve --stdio` in unterschiedlichen Sitzungsmodi. Die gleiche ausführbare Datei bedeutet nicht, dass sich die Clients ein Gespräch, eine Schreibsperre oder eine Berechtigung teilen.
 
+**Automatischer Denkaufwand.** Vor jeder Antwortanforderung wählt Harness die Stufe lokal für das gewählte Modell, ohne Modellwechsel oder zusätzlichen Modellaufruf. Eine kurze Diagnosefrage kann hohen Aufwand erfordern, die Übersetzung eines langen Textes dagegen geringen. Bei Rückfragen zählt auch die Schwierigkeit der vorherigen Frage. Bei einem Werkzeugfehler oder mehreren Ergebnissen in einem Durchgang bevorzugt Harness hohen Aufwand, bei einem einzelnen Erfolg in einer Routineaufgabe mittleren. Bei normalen Anfragen hat die manuelle Wahl Vorrang.
+
+Im Haupt- und im Seitenchat stehen unter der Antwort die zuletzt gesendete Stufe und der Grund. War die erste Wahl anders, lässt sie sich über das Uhrsymbol vergleichen. Die Anbietervorgabe bedeutet, dass keine Stufe ausdrücklich gesendet wurde. Die Anzeige misst nicht den internen Denkaufwand des Modells.
+
 ## Werkzeuge freigeben heißt nicht, Projekte freizugeben
 
 Im [Tool-Center](harness-tools.md) registrieren Sie lokale MCP-Server und geeignete Prozess-Plugins einmalig. `ToolHub` wählt die Quellen für Harness und externe Clients getrennt über die bestehende [Werkzeugschicht](tools-layer.md) aus. Anfangs sind beide Freigaben deaktiviert. Die Installation eines Plugins in der Arbeitsumgebung erteilt keine der beiden Berechtigungen.

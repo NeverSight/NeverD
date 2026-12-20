@@ -16,6 +16,10 @@
 
 The [desktop package](../tools/neverd-gui/PACKAGING.md) can omit Harness. Both graphical clients start `neverd-harness serve --stdio` with different session modes. Sharing an executable does not share a conversation, writer lock or authorization.
 
+**Automatic reasoning effort.** Before each answer request, Harness chooses a level locally for the selected model. It makes no extra model call. A short diagnostic question can merit high effort, while translating a long passage can use low effort. A follow-up can inherit the difficulty of the previous question. A failed tool or several results in one batch favor high effort; a single success on a routine task favors medium. Manual settings take precedence on normal requests.
+
+In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
+
 ## Tool sharing is not project sharing
 
 The [Tool Center](harness-tools.md) registers local MCP servers and eligible process plugins once. `ToolHub` selects sources separately for Harness and external clients, using the existing [Tools layer](tools-layer.md). Both grants start off. Installing a workbench plugin does not grant either permission.

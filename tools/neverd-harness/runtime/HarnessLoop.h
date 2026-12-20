@@ -76,6 +76,7 @@ public:
   QString status() const { return Status; }
   QString activity() const { return Activity; }
   int steps() const { return Steps; }
+  const QJsonObject &answerEffort() const { return AnswerEffort; }
   bool running() const { return Running; }
   double liveTps() const { return Client.liveTps(); }
   QJsonObject forkContext(const QString &visibleAnswer) const;
@@ -171,7 +172,11 @@ signals:
 
 private:
   void startTurn();
-  ModelProfile profileForTurn() const;
+  struct TurnProfile {
+    ModelProfile Request;
+    QString Reason, Preferred;
+  };
+  TurnProfile profileForTurn() const;
   void next();
   void appendText(const QString &text, bool final = false);
   QString visibleDraft() const;
@@ -184,7 +189,7 @@ private:
   bool needsTextOnlyHistory(const QJsonArray &groups) const;
   bool continueText(const ModelTurn &turn);
   bool acceptContinuation(ModelTurn &turn);
-  void sendTurn(ModelProfile requestProfile, const QString &instructions,
+  void sendTurn(TurnProfile turn, const QString &instructions,
                 const QJsonArray &input, const QJsonArray &tools,
                 const QJsonObject &estimate);
   QJsonArray history(const QString &checkpoint, const QJsonArray &groups,
@@ -242,6 +247,10 @@ private:
   QString Id, Key, System, Prompt, SessionPath, ToolHome;
   QString Status, Activity, Answer;
   ModelProfile Profile;
+  // Only posted answer requests, never estimates or background summaries.
+  QJsonObject AnswerEffort;
+  enum class ToolBatch { None, Single, Multiple, Failed };
+  ToolBatch LastBatch = ToolBatch::None;
   std::shared_ptr<RunBudget> Budget;
   ModelClient Client;
   QString StreamedText;

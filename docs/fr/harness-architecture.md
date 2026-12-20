@@ -18,6 +18,10 @@
 
 Le [paquet de bureau](../../tools/neverd-gui/PACKAGING.md) peut être distribué sans Harness. Les deux clients graphiques lancent `neverd-harness serve --stdio` dans des modes de session différents. Utiliser le même exécutable n’implique pas de partager une conversation, un verrou d’écriture ou une autorisation.
 
+**Effort de raisonnement automatique.** Avant chaque demande de réponse, Harness règle localement l’effort du modèle choisi, sans changer de modèle ni effectuer d’appel supplémentaire. Un diagnostic en quelques mots peut justifier un effort élevé, la traduction d’un long texte un effort faible. Une relance tient compte de la difficulté de la question précédente. Un échec ou plusieurs résultats d’outils dans un même lot favorisent un effort élevé, un seul succès sur une tâche courante un effort moyen. Le choix manuel prime pour les demandes ordinaires.
+
+Dans la conversation principale comme dans le volet latéral, le niveau envoyé avec la dernière demande et sa justification figurent sous la réponse. Si le premier choix était différent, cliquez sur l’horloge pour comparer. Le réglage par défaut du fournisseur signifie qu’aucun niveau explicite n’a été envoyé. Il ne s’agit pas d’une mesure du raisonnement interne du modèle.
+
 ## Partager les outils ne partage pas le projet
 
 Le [Centre d’outils](harness-tools.md) permet d’enregistrer une seule fois les serveurs MCP locaux et les plugins de processus admissibles. `ToolHub` sélectionne les sources séparément pour Harness et pour les clients externes via la [couche d’outils](tools-layer.md) existante. Les deux autorisations sont désactivées au départ. L’installation d’un plugin dans l’atelier n’en accorde aucune.

@@ -171,6 +171,66 @@
         <source>%1 in / %2 out · %3 elapsed</source>
         <translation>Ввод %1 · вывод %2 · время %3</translation>
     </message>
+    <message>
+        <source>Analysis or structured task</source>
+        <translation>Анализ или структурированная задача</translation>
+    </message>
+    <message>
+        <source>Complex or multi-part question</source>
+        <translation>Сложный или составной вопрос</translation>
+    </message>
+    <message>
+        <source>Conversation or longer request</source>
+        <translation>Диалог или длинный запрос</translation>
+    </message>
+    <message>
+        <source>Correction needed</source>
+        <translation>Требуется исправление</translation>
+    </message>
+    <message>
+        <source>Direct text transformation</source>
+        <translation>Простое преобразование текста</translation>
+    </message>
+    <message>
+        <source>First request: %1</source>
+        <translation>Первый запрос: %1</translation>
+    </message>
+    <message>
+        <source>Follow-up to complex or summarized context</source>
+        <translation>Уточнение по сложной задаче или сводке контекста</translation>
+    </message>
+    <message>
+        <source>Manual selection</source>
+        <translation>Ручной выбор</translation>
+    </message>
+    <message>
+        <source>Multiple tool results</source>
+        <translation>Несколько результатов инструментов</translation>
+    </message>
+    <message>
+        <source>No confirmed support for %1</source>
+        <translation>Поддержка уровня «%1» не подтверждена</translation>
+    </message>
+    <message>
+        <source>One tool result</source>
+        <translation>Один результат инструмента</translation>
+    </message>
+    <message>
+        <source>Provider default</source>
+        <translation>По умолчанию у поставщика</translation>
+    </message>
+    <message>
+        <source>Reply recovery</source>
+        <translation>Восстановление ответа</translation>
+    </message>
+    <message>
+        <source>Short opening message</source>
+        <translation>Короткое первое сообщение</translation>
+    </message>
+    <message>
+        <source>Tool failure</source>
+        <translation>Ошибка инструмента</translation>
+    </message>
 </context>
 <context>
     <name>ChatComposer</name>

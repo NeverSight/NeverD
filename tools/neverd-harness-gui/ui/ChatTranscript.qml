@@ -414,6 +414,8 @@ ListView {
                 newReply = true
             if (old.text !== items[i].text || old.edited !== items[i].edited || old.status !== items[i].status || old.runId !== items[i].runId
                     || old.turnUsage?.elapsedMs !== items[i].turnUsage?.elapsedMs
+                    || old.turnUsage?.effort?.level !== items[i].turnUsage?.effort?.level
+                    || old.turnUsage?.effort?.reason !== items[i].turnUsage?.effort?.reason
                     || old.turnUsage?.recovery !== items[i].turnUsage?.recovery
                     || old.turnUsage?.savedCharacters !== items[i].turnUsage?.savedCharacters)
                 messageModel.setProperty(i, "entry", items[i])
@@ -1017,6 +1019,25 @@ ListView {
                         text: qsTr("Repair in a copy")
                         onClicked: messageList.backend.prepareReplyRecovery(messageRow.entry.id, messageList.sideContext, true)
                     }
+                }
+            }
+            // Show the posted request, not the setting for the next message.
+            // A live receipt belongs to just one run in this conversation.
+            Label {
+                objectName: "answerEffort"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                visible: !messageRow.editing && text.length > 0
+                textFormat: Text.PlainText
+                color: Theme.quiet
+                font.pointSize: Theme.smallPointSize
+                wrapMode: Text.Wrap
+                text: {
+                    const entry = messageRow.entry
+                    if (entry.role !== "assistant" || entry.edited || entry.inherited) return ""
+                    if (entry.status !== "running") return stats.effortText(entry.turnUsage?.effort)
+                    const run = messageList.liveRun
+                    return run && run.id === entry.runId ? stats.effortText(run.effort) : ""
                 }
             }
             // Keep the log, time and controls together at the reading edge.

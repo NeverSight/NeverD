@@ -171,6 +171,66 @@
         <source>%1 in / %2 out · %3 elapsed</source>
         <translation>输入 %1 · 输出 %2 · 用时 %3</translation>
     </message>
+    <message>
+        <source>Analysis or structured task</source>
+        <translation>分析或结构化任务</translation>
+    </message>
+    <message>
+        <source>Complex or multi-part question</source>
+        <translation>复杂或多部分问题</translation>
+    </message>
+    <message>
+        <source>Conversation or longer request</source>
+        <translation>常规对话或较长请求</translation>
+    </message>
+    <message>
+        <source>Correction needed</source>
+        <translation>需要纠正</translation>
+    </message>
+    <message>
+        <source>Direct text transformation</source>
+        <translation>直接转换文本</translation>
+    </message>
+    <message>
+        <source>First request: %1</source>
+        <translation>首次请求：%1</translation>
+    </message>
+    <message>
+        <source>Follow-up to complex or summarized context</source>
+        <translation>追问涉及复杂任务或已压缩的上下文</translation>
+    </message>
+    <message>
+        <source>Manual selection</source>
+        <translation>手动选择</translation>
+    </message>
+    <message>
+        <source>Multiple tool results</source>
+        <translation>多项工具结果</translation>
+    </message>
+    <message>
+        <source>No confirmed support for %1</source>
+        <translation>未确认支持“%1”档</translation>
+    </message>
+    <message>
+        <source>One tool result</source>
+        <translation>单项工具结果</translation>
+    </message>
+    <message>
+        <source>Provider default</source>
+        <translation>服务端默认</translation>
+    </message>
+    <message>
+        <source>Reply recovery</source>
+        <translation>恢复回复</translation>
+    </message>
+    <message>
+        <source>Short opening message</source>
+        <translation>简短的开场消息</translation>
+    </message>
+    <message>
+        <source>Tool failure</source>
+        <translation>工具调用失败</translation>
+    </message>
 </context>
 <context>
     <name>ChatComposer</name>

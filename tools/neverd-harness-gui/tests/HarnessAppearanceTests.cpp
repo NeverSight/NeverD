@@ -2776,8 +2776,25 @@ private slots:
       auto *label = visibleItem(list, "publicRunProgress");
       return label ? label->property("text").toString() : QString{};
     };
+    const auto effort = [&]() -> QString {
+      auto *label = visibleItem(list, "answerEffort");
+      return label ? label->property("text").toString() : QString{};
+    };
     publish();
     QTRY_COMPARE(progress(), "Waiting for the model…");
+    QVERIFY(effort().isEmpty());
+    run["effort"] = QVariantMap{
+        {"level", "default"}, {"reason", "chat"}, {"preferred", "medium"}};
+    publish();
+    QTRY_VERIFY(effort().contains("Auto → Provider default"));
+    QVERIFY(effort().contains("No confirmed support for Medium"));
+    run["effort"] = QVariantMap{{"level", "max"}, {"reason", "manual"}};
+    publish();
+    QTRY_COMPARE(effort(), "Effort: Maximum · Manual selection");
+    const QVariantMap opening{{"level", "low"}, {"reason", "short"}};
+    run["effort"] = opening;
+    publish();
+    QTRY_COMPARE(effort(), "Effort: Auto → Low · Short opening message");
     QVERIFY(!visibleItem(list, "executionToggle"));
     entry["text"] = "Hello";
     publish();
@@ -2793,6 +2810,7 @@ private slots:
       QVERIFY(appearance.save(prefs).isEmpty());
       list->setProperty("sideContext", appearance.light());
       publish();
+      QTRY_COMPARE(effort(), "Effort: Auto → Low · Short opening message");
       QTRY_VERIFY(progress().contains("× 2"));
       QVERIFY(progress().contains("Steps: 1"));
       QTRY_VERIFY(visibleItem(list, "runElapsed") &&
@@ -2815,23 +2833,27 @@ private slots:
     run["finishedTools"] = 2;
     run["failedTools"] = 1;
     run["revision"] = 4;
+    const QVariantMap finalChoice{
+        {"level", "high"}, {"reason", "failure"}, {"first", opening}};
+    run["effort"] = finalChoice;
     publish();
     QTRY_VERIFY(progress().contains("Failed: 1"));
+    QTRY_COMPARE(effort(), "Effort: Auto → High · Tool failure");
     run["id"] = "other";
     publish();
     QTRY_COMPARE(progress(), "Writing reply…");
+    QTRY_VERIFY(effort().isEmpty());
     QVERIFY(!visibleItem(list, "runElapsed"));
     entry["status"] = "succeeded";
     // A finished reply has one compact line of tools when there is room.
     // At side-pane width the timing must wrap rather than cover the log.
     list->setWidth(760);
-    entry["turnUsage"] = QVariantMap{{"hasExecution", true},
-                                     {"executionRows", 9},
-                                     {"input", 120},
-                                     {"output", 32},
-                                     {"elapsedMs", 65000}};
+    entry["turnUsage"] = QVariantMap{
+        {"hasExecution", true}, {"executionRows", 9}, {"effort", finalChoice},
+        {"input", 120},         {"output", 32},       {"elapsedMs", 65000}};
     publish();
     QTRY_VERIFY(progress().isEmpty());
+    QTRY_COMPARE(effort(), "Effort: Auto → High · Tool failure");
     QTRY_VERIFY(visibleItem(list, "usageToggle"));
     auto *usage = visibleItem(list, "usageToggle");
     auto *log = visibleItem(list, "executionToggle");
@@ -2843,11 +2865,25 @@ private slots:
     QVERIFY(usage->mapToItem(log, QPointF{}).x() >= log->width());
     list->setWidth(260);
     QTRY_VERIFY(usage->mapToItem(log, QPointF{}).y() >= log->height());
+    QVERIFY(QMetaObject::invokeMethod(usage, "click"));
+    QTRY_VERIFY(visibleItem(list, "turnUsage"));
+    QTRY_VERIFY(visibleItem(list, "turnUsage")
+                    ->property("text")
+                    .toString()
+                    .contains("First request: Effort: Auto → Low"));
+    QVERIFY(QMetaObject::invokeMethod(usage, "click"));
+    prefs["language"] = "zh-CN";
+    QVERIFY(appearance.save(prefs).isEmpty());
+    engine.retranslate();
+    QTRY_COMPARE(effort(), "推理：自动 → 高 · 工具调用失败");
+    QVERIFY(useEnglish(appearance).isEmpty());
+    engine.retranslate();
     list->setWidth(760);
     QTRY_VERIFY(qAbs(center(log).y() - center(usage).y()) < 1);
     entry["turnUsage"] = QVariantMap{{"hasExecution", false}};
     publish();
     QVERIFY(!visibleItem(list, "executionToggle"));
+    QTRY_VERIFY(effort().isEmpty());
   }
 
   void toolTipFollowsContrastWithoutAWindowFrame() {

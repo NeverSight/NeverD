@@ -18,6 +18,10 @@
 
 El [paquete de escritorio](../../tools/neverd-gui/PACKAGING.md) puede prescindir de Harness. Los dos clientes gráficos inician `neverd-harness serve --stdio` con modos de sesión distintos. Usar el mismo ejecutable no implica compartir conversación, bloqueo de escritura ni autorización.
 
+**Esfuerzo de razonamiento automático.** Antes de cada solicitud de respuesta, Harness elige el nivel localmente, sin cambiar de modelo ni hacer llamadas adicionales. Una pregunta breve de diagnóstico puede requerir un esfuerzo alto y la traducción de un texto largo, uno bajo. Al repreguntar, cuenta la dificultad de la pregunta anterior. Un fallo de herramienta o varios resultados en un lote favorecen el nivel alto; una sola llamada correcta en una tarea rutinaria favorece el medio. En solicitudes normales prevalece la selección manual.
+
+En el chat principal y en el lateral, debajo de la respuesta aparecen el nivel enviado en la última solicitud y el motivo. Si la primera elección fue distinta, pulsa el reloj para comparar. El valor predeterminado del proveedor indica que no se envió un nivel explícito. No se mide el razonamiento interno del modelo.
+
 ## Compartir herramientas no implica compartir proyectos
 
 En el [Centro de herramientas](harness-tools.md) se registran una sola vez los servidores MCP locales y los complementos de proceso que cumplen los requisitos. `ToolHub` usa la [capa Tools](tools-layer.md) existente para seleccionar las fuentes por separado para Harness y para los clientes externos. Ambos permisos están desactivados de forma predeterminada. Instalar un complemento en el banco de trabajo no otorga ninguno de ellos.

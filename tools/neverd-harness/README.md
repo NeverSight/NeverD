@@ -2116,14 +2116,32 @@ and sending each request:
 
 | Request | Preferred effort |
 | --- | --- |
-| First plain chat message, one line up to 128 UTF-16 code units, no history or checkpoint | Low |
-| Longer, multiline or follow-up chat | Medium |
-| Investigation, attached context, goal, schema, tool results or corrections | High |
+| Investigation, attached context, goal, schema or correction | High |
+| Proof, diagnosis, design or multipart question, even when short | High |
+| Short follow-up after a complex prompt or a context checkpoint | High |
+| Direct text transformation, such as translating a long passage | Low |
+| Other plain chat | Medium; low for a single-line opener up to 128 UTF-16 code units |
+| Last tool batch failed or returned multiple results | High |
+| One successful tool result on an otherwise ordinary task | Medium |
 
-This is a heuristic, not a semantic assessment of the question. Choose a
-manual level for a difficult short question. Retries alone do not raise
-effort. A manual selection takes precedence for normal turns. The existing
-short-answer recovery and checkpoint rules below remain separate.
+The rules are local heuristics, not a semantic classifier. For example,
+**Why does this deadlock?** and **Translate to Spanish: Why does this deadlock?**
+ask for different work. A direct transformation considers the instruction
+before the colon or line break, not the passage. A successful single call
+can lower effort after an error. The algorithm does not scan tool output or
+assistant text for difficulty cues. HTTP retries and merely offering tools
+do not raise effort. Manual levels take precedence for ordinary requests.
+The existing short-answer recovery and checkpoint rules remain separate.
+
+In the main and side chats, the line under a reply shows the **latest
+answer request** and why the level was chosen. If the first decision differed,
+open the clock to see it too. These are the settings sent, not a measurement
+of the provider’s internal reasoning. **Provider default** means no level was
+specified; an unsupported preference is shown separately. Older replies
+without a record do not inherit today’s settings. The live run and saved
+reply expose the same compact `effort` record; individual `model_request`
+events keep the per-step decision. Background summaries, generated titles
+and child tasks do not replace the answer’s record.
 
 The saved empty `reasoningEffort` and the input alias `auto` mean Auto, not a
 wire value. The selected level maps to Responses `reasoning.effort`, Chat
@@ -3579,7 +3597,11 @@ contents and counts, visible status, drafts, exports and subsequent turns.
 follow-up retry and cancellation cases, 28 stream endings, 40 cache
 receipts and 6 mid-line repetition cases. The runtime and the scorer use
 the same fixture counters. `ChatMemory` traces sources across 48 edits,
-forks, restarts and summaries. `ChatPreview` tests 66 worker races and
+forks, restarts and summaries. Six `automatic_effort` replays compare
+the HTTP body, request log, live run and saved reply across three protocols
+in both chats. They assert exactly one request per prompt and check that
+reopening a chat preserves the decision. Two more exercise real file reads
+through an error, a success and a batch. `ChatPreview` tests 66 worker races and
 invalidations. `ChatPreviewPolicy` exercises 12 paired trials. `ChatArena`
 replays 16 public tasks/repeats on the actual NeverD executable and tests
 offline scoring with **simulated** peer rows. None needs a provider account.

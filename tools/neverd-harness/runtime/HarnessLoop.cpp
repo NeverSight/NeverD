@@ -2861,29 +2861,122 @@ void HarnessLoop::waitForRetry(QJsonObject event, int delay, int attempt,
   QTimer::singleShot(delay, Qt::PreciseTimer, this,
                      summary ? &HarnessLoop::compactNext : &HarnessLoop::next);
 }
-ModelProfile HarnessLoop::profileForTurn() const {
-  auto requestProfile = Profile;
-  // Only a plain text length stop spends a follow-up. Empty-answer retries,
-  // summaries and tool turns keep their own effort policy.
-  if (TextFollowups)
-    requestProfile.useTextContinuationEffort();
-  else if (RequestedShorterReply)
-    requestProfile.useShortReplyEffort(PlainChat);
-  else if (Profile.ReasoningEffort.isEmpty()) {
-    // Use the task contract and actual exchanges, not language-specific
-    // keywords or the number of HTTP attempts. A retry is not a harder task.
-    using Task = ModelProfile::EffortTask;
-    auto task = Task::Conversation;
-    if (!PlainChat || OutputSchema || Current.size() > 1 ||
-        RequestedArgumentCorrection || RequestedAnswerCorrection)
-      task = Task::Analysis;
-    else if (PastGroups.isEmpty() && Checkpoint.isEmpty() &&
-             Prompt.size() <= model_limits::kQuickChatCharacters &&
-             !Prompt.contains('\n') && !Prompt.contains('\r'))
-      task = Task::Quick;
-    requestProfile.useAutomaticEffort(task);
+
+namespace {
+enum class Intent { Direct, Complex, Ordinary };
+
+// Local signals, not an instruction to the provider. For direct transformations
+// inspect the instruction, not the quoted material after its delimiter.
+Intent promptIntent(QStringView prompt) {
+  static const auto options = QRegularExpression::CaseInsensitiveOption |
+                              QRegularExpression::UseUnicodePropertiesOption;
+  static const QRegularExpression direct(
+      R"(^(?:(?:please\s+)?(?:translate|rephrase|uppercase|lowercase|)"
+      R"(repeat exactly|reply only|traduire|traduis|traduisez|übersetze|traduce|)"
+      R"(traduci|переведи|ترجم)\b|(?:请|請)?(?:翻译|翻譯|译成|譯成|)"
+      R"(改写|改寫|只回复|只回覆|原样输出|原樣輸出)|翻訳|번역))",
+      options);
+  static const QRegularExpression separator(R"([:：\r\n])");
+  static const QRegularExpression complex(
+      R"(\b(?:prove|disprove|derive|proof|diagnose|debug|deadlock|race condition|)"
+      R"(root cause|trade[ -]?offs?|optimi[sz]e|design|refactor|step by step|)"
+      R"(and then|without (?:breaking|changing)|stack trace|memory leak|)"
+      R"(analy[sz]e|implement|traceback|segfault|regression|invariant|)"
+      R"(time complexity|space complexity|counterexample|fails?|failing|)"
+      R"(crash(?:es|ing)?|démontre[rz]?|prouve[rz]?|diagnostique[rz]?|)"
+      R"(beweise[ns]?|beweis|analysiere|demuestra|demostrar|diagnostica|)"
+      R"(dimostra|докажи|доказать|тупик|أثبت|برهن)\b)"
+      R"(|证明|證明|推导|推導|死锁|死鎖|竞态|競態|排查|根因|定位原因|)"
+      R"(分析|反例|复杂度|複雜度|并发|併發|推理|调试|除錯|修复|修復|)"
+      R"(报错|報錯|不变量|不變量|为什么会失败|為什麼會失敗|)"
+      R"(诊断|診斷|权衡|權衡|设计|設計|重构|重構|优化|優化|崩溃|崩潰|)"
+      R"(内存泄漏|記憶體洩漏|逐步|分步骤|分步驟|并验证|並驗證|証明|)"
+      R"(導出|デッドロック|原因究明|증명|교착 상태|원인 분석|[∫∀∃∑])",
+      options);
+  const bool transform = direct.matchView(prompt).hasMatch();
+  if (transform) {
+    const auto end = separator.matchView(prompt).capturedStart();
+    if (end >= 0)
+      prompt = prompt.first(end);
   }
-  return requestProfile;
+  if (complex.matchView(prompt).hasMatch())
+    return Intent::Complex;
+  if (transform)
+    return Intent::Direct;
+  // A fenced example or patch adds technical context even when the user
+  // only writes "Why?". Do not score the contents of a translation.
+  if (prompt.contains(u"```") || prompt.contains(u"\n@@ "))
+    return Intent::Complex;
+  // Multiple questions in a single request are independent of its language.
+  bool question = false, content = false;
+  for (const auto ch : prompt) {
+    if (ch == u'?' || ch == u'？' || ch == u'؟') {
+      if (question && content)
+        return Intent::Complex;
+      question |= content;
+      content = false;
+    } else if (ch.isLetterOrNumber())
+      content = true;
+  }
+  return Intent::Ordinary;
+}
+} // namespace
+
+HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
+  TurnProfile turn{Profile, {}, {}};
+  if (TextFollowups || RequestedShorterReply) {
+    if (TextFollowups)
+      turn.Request.useTextContinuationEffort();
+    else
+      turn.Request.useShortReplyEffort(PlainChat);
+    turn.Reason = "recovery";
+    return turn;
+  }
+  if (!Profile.ReasoningEffort.isEmpty()) {
+    turn.Reason = "manual";
+    return turn;
+  }
+
+  using Task = ModelProfile::EffortTask;
+  const auto choose = [&](Task task, const QString &reason) {
+    turn.Reason = reason;
+    turn.Preferred = turn.Request.useAutomaticEffort(task);
+    return turn;
+  };
+  // Only completed tool batches count. Neither HTTP attempts nor the number
+  // of tools advertised by the workspace change the difficulty.
+  if (LastBatch == ToolBatch::Failed)
+    return choose(Task::Analysis, "failure");
+  if (RequestedArgumentCorrection || RequestedAnswerCorrection ||
+      (LastBatch == ToolBatch::None && Current.size() > 1))
+    return choose(Task::Analysis, "correction");
+  if (LastBatch == ToolBatch::Multiple)
+    return choose(Task::Analysis, "tools");
+  if (!PlainChat || OutputSchema)
+    return choose(Task::Analysis, "analysis");
+
+  const auto prompt = QStringView(Prompt).trimmed();
+  const auto intent = promptIntent(prompt);
+  if (intent == Intent::Complex)
+    return choose(Task::Analysis, "complex");
+  if (LastBatch == ToolBatch::Single)
+    return choose(Task::Conversation, "tool");
+  if (intent == Intent::Direct)
+    return choose(Task::Quick, "direct");
+  const bool shortLine = prompt.size() <= model_limits::kQuickChatCharacters &&
+                         !prompt.contains(u'\n') && !prompt.contains(u'\r');
+  if (shortLine && !Checkpoint.isEmpty())
+    return choose(Task::Analysis, "context");
+  if (shortLine && !PastGroups.isEmpty()) {
+    // Look only at the previous user request. Never match keywords in
+    // assistant output, private reasoning, tool arguments or tool results.
+    const auto prior = PastGroups.last().toObject().value("prompt").toString();
+    if (promptIntent(QStringView(prior).trimmed()) == Intent::Complex)
+      return choose(Task::Analysis, "context");
+  }
+  if (shortLine && PastGroups.isEmpty())
+    return choose(Task::Quick, "short");
+  return choose(Task::Conversation, "chat");
 }
 
 void HarnessLoop::next() {
@@ -2896,7 +2989,8 @@ void HarnessLoop::next() {
   if (!applySteering())
     return;
   const bool shortAnswer = AllowTextContinuation && RequestedShorterReply;
-  const auto requestProfile = profileForTurn();
+  const auto turn = profileForTurn();
+  const auto &requestProfile = turn.Request;
   if (!ContinuationPrefix.isEmpty() || RecoveringOverflow || shortAnswer) {
     const auto instructions = requestInstructions();
     qint64 estimate = 0;
@@ -2937,7 +3031,7 @@ void HarnessLoop::next() {
     MatchingLength = structured()           ? 0
                      : JoinMarker.isEmpty() ? ContinuationPrefix.size()
                                             : JoinMarker.size();
-    sendTurn(requestProfile, instructions, input, {}, request);
+    sendTurn(turn, instructions, input, {}, request);
     return;
   }
   QString error;
@@ -2989,7 +3083,7 @@ void HarnessLoop::next() {
           "was retained; increase the context window or narrow the request."));
       return;
     }
-    sendTurn(requestProfile, instructions, History, VisibleTools, request);
+    sendTurn(turn, instructions, History, VisibleTools, request);
     return;
   }
   const bool repair = std::exchange(PendingSubmissionRepair, false);
@@ -3019,7 +3113,7 @@ void HarnessLoop::next() {
                     {"growth", local - base}}))
           return;
       }
-      sendTurn(requestProfile, instructions, History, VisibleTools, request);
+      sendTurn(turn, instructions, History, VisibleTools, request);
       return;
     }
     CheckpointBackoff = {};
@@ -3068,22 +3162,26 @@ void HarnessLoop::next() {
       return;
     }
   }
-  sendTurn(requestProfile, instructions, History, VisibleTools, request);
+  sendTurn(turn, instructions, History, VisibleTools, request);
 }
 
-void HarnessLoop::sendTurn(ModelProfile requestProfile,
-                           const QString &instructions, const QJsonArray &input,
-                           const QJsonArray &tools,
+void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
+                           const QJsonArray &input, const QJsonArray &tools,
                            const QJsonObject &estimate) {
   // Below the threshold (or on a checkpoint backoff), never wait.
   if (PreviewPending)
     emit previewUnused();
+  auto &requestProfile = turn.Request;
   if (!reserveRequest(requestProfile, estimate))
     return;
   ++Steps;
   ++Budget->Steps;
-  const auto request =
-      ProviderCodec::request(requestProfile, instructions, input, tools);
+  QString level;
+  const auto request = ProviderCodec::request(requestProfile, instructions,
+                                              input, tools, &level);
+  QJsonObject receipt{{"level", level}, {"reason", turn.Reason}};
+  if (!turn.Preferred.isEmpty() && turn.Preferred != level)
+    receipt["preferred"] = turn.Preferred;
   if (!PrefixArm.isEmpty())
     ChatInput =
         AllowTextContinuation && !RequestedShorterReply && tools.isEmpty()
@@ -3091,6 +3189,7 @@ void HarnessLoop::sendTurn(ModelProfile requestProfile,
             : QString{};
   if (!audit({{"kind", "model_request"},
               {"estimatedInput", RequestEstimate},
+              {"effort", receipt},
               {"profile", Profile.toJson()},
               {"phase", RecoveringOverflow             ? "after_input_overflow"
                         : ContinuationPrefix.isEmpty() ? "analysis"
@@ -3109,6 +3208,17 @@ void HarnessLoop::sendTurn(ModelProfile requestProfile,
   StreamedText.clear();
   AnswerRequested = true;
   Client.startRequest(requestProfile, Key, request);
+  if (Client.running()) {
+    // Keep the opening and latest choices, not an unbounded per-step log.
+    // Each individual decision is already in the corresponding audit event.
+    const auto first = AnswerEffort.value("first").toObject(AnswerEffort);
+    if (!first.isEmpty() && first != receipt)
+      receipt["first"] = first;
+    if (receipt != AnswerEffort) {
+      AnswerEffort = receipt;
+      emit changed();
+    }
+  }
 }
 void HarnessLoop::expirePreflight() {
   if (!Running || Completing || Cancelling || !Usage.Compacting)
@@ -3214,7 +3324,7 @@ void HarnessLoop::beginCompaction(bool forReplay) {
     PreflightTimer.start(std::min(model_limits::kPreflightLimitMs,
                                   Profile.TimeoutSeconds * 1000));
   SummaryRetries = 0;
-  const auto turnProfile = profileForTurn();
+  const auto turnProfile = profileForTurn().Request;
   CompactBeforeEstimate = ContextUsage::estimate(ProviderCodec::request(
       turnProfile, requestInstructions(), History, VisibleTools));
   CompactSummary.clear();
@@ -3491,7 +3601,7 @@ bool HarnessLoop::tryChatPrefix(const QJsonArray &older) {
   auto prior = history(Checkpoint, PastGroups, {});
   prior.removeLast(); // Last assistant answer was not in the previous POST.
   const auto system = requestInstructions();
-  auto profile = profileForTurn();
+  auto profile = profileForTurn().Request;
   const auto wire = ProviderCodec::request(profile, system, prior, {});
   if (stateHash(wire) != PreviousChatInput)
     return false;
@@ -3540,7 +3650,7 @@ void HarnessLoop::compactNext() {
     const bool reused = !PrepareOnly && !Prepared.Summary.isEmpty();
     if (reused)
       Prepared = {};
-    const auto requestProfile = profileForTurn();
+    const auto requestProfile = profileForTurn().Request;
     const auto nextRequest = [&](const QString &summary) {
       const auto candidate =
           withInvestigation(history(summary, RetainedGroups, RetainedCurrent));
@@ -4348,6 +4458,19 @@ void HarnessLoop::invokeNext() {
     }
   }
   if (FinishedCalls.size() == Calls.size()) {
+    auto batch = ToolBatch::None;
+    for (const auto &result : std::as_const(Results)) {
+      if (result["skipped"].toBool() || result["cancelled"].toBool())
+        continue;
+      if (result.contains("error") || result["isError"].toBool() ||
+          result.contains("error_code") || result["exit_code"].toInt() != 0) {
+        batch = ToolBatch::Failed;
+        break;
+      }
+      batch =
+          batch == ToolBatch::None ? ToolBatch::Single : ToolBatch::Multiple;
+    }
+    LastBatch = batch;
     ProviderCodec::toolResults(Profile.Protocol, Current, Calls, Results);
     const bool checkpoint = !Candidate.Receipt.isEmpty() &&
                             Calls.last().Name == "submit_result" &&
@@ -4549,6 +4672,7 @@ bool HarnessLoop::steer(const QString &inputId, const QString &text) {
 }
 bool HarnessLoop::applySteering() {
   while (!PendingSteers.isEmpty()) {
+    LastBatch = ToolBatch::None;
     RequestedAnswerCorrection = false;
     Scripts = {};
     FirstInput = -1;

@@ -725,6 +725,8 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
                  {"cacheIncomplete", totals.CacheIncomplete},
                  {"estimated", totals.Estimated},
                  {"incomplete", totals.Incomplete}};
+    if (!Root->answerEffort().isEmpty())
+      TurnUsage["effort"] = Root->answerEffort();
     if (TraceRevision) {
       TurnUsage["executionRows"] = Trace.size();
       TurnUsage["failedTools"] = FailedTools;
@@ -1742,21 +1744,23 @@ QVariantMap ResearchRuntime::contextUsage() const {
       liveTps += loop->liveTps();
   // Run totals include all participants. They never change the context ring
   // or the history passed to a subsequent request.
-  usage.insert("run",
-               QVariantMap{{"id", RunId},
-                           {"liveTps", liveTps},
-                           {"steps", Budget->Steps},
-                           {"tokens", Budget->Tokens},
-                           {"limit", Budget->TokenLimit},
-                           {"goal", !Goal.isEmpty()},
-                           {"estimated", Budget->Estimated},
-                           {"revision", TraceRevision},
-                           {"activeTools", ActiveTools.size()},
-                           {"tool", ActiveTools.isEmpty() ? LastTool
-                                                          : ActiveTools.last()},
-                           {"finishedTools", FinishedTools},
-                           {"failedTools", FailedTools},
-                           {"evidenceCount", EvidenceCount}});
+  QVariantMap run{
+      {"id", RunId},
+      {"liveTps", liveTps},
+      {"steps", Budget->Steps},
+      {"tokens", Budget->Tokens},
+      {"limit", Budget->TokenLimit},
+      {"goal", !Goal.isEmpty()},
+      {"estimated", Budget->Estimated},
+      {"revision", TraceRevision},
+      {"activeTools", ActiveTools.size()},
+      {"tool", ActiveTools.isEmpty() ? LastTool : ActiveTools.last()},
+      {"finishedTools", FinishedTools},
+      {"failedTools", FailedTools},
+      {"evidenceCount", EvidenceCount}};
+  if (!Root->answerEffort().isEmpty())
+    run["effort"] = Root->answerEffort().toVariantMap();
+  usage.insert("run", run);
   return usage;
 }
 

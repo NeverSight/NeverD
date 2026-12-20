@@ -138,7 +138,8 @@ QJsonObject ProviderCodec::message(const QString &role, const QString &text) {
 QJsonObject ProviderCodec::request(const ModelProfile &profile,
                                    const QString &system,
                                    const QJsonArray &history,
-                                   const QJsonArray &tools) {
+                                   const QJsonArray &tools,
+                                   QString *sentEffort) {
   QJsonObject result{{"model", profile.Model}, {"stream", true}};
   QJsonArray definitions;
   for (const auto &value : tools) {
@@ -182,6 +183,11 @@ QJsonObject ProviderCodec::request(const ModelProfile &profile,
                                                           : "output_config"] =
           QJsonObject{{"effort", effort}};
   }
+  // A missing parameter is not evidence that the advertised default ran.
+  if (sentEffort)
+    *sentEffort = !effort.isEmpty()                            ? effort
+                  : native && profile.ReasoningEffort == "off" ? "off"
+                                                               : "default";
   if (profile.Protocol == ModelProtocol::Responses) {
     if (!system.isEmpty())
       result["instructions"] = system;

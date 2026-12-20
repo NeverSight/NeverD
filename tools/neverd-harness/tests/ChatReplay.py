@@ -828,14 +828,18 @@ def transport():
             assert c.requests[0]["max_tokens"] == 256000 and not c.state["queuePaused"]
 
 
+def tool_reply(*calls):
+    reply = chat(None, "tool_calls")
+    reply["choices"][0]["message"]["tool_calls"] = [
+        dict(id=key, type="function", function=dict(name=name, arguments=json.dumps(args)))
+        for key, name, args in calls
+    ]
+    return reply
+
+
 def approval_recovery():
     def tool(name, **args):
-        reply = chat(None, "tool_calls")
-        function = dict(name=name, arguments=json.dumps(args))
-        reply["choices"][0]["message"]["tool_calls"] = [
-            dict(id=name, type="function", function=function)
-        ]
-        return reply
+        return tool_reply((name, name, args))
 
     def pending(c, prompt):
         c.submit(prompt)
@@ -3418,6 +3422,76 @@ def literal_joins():
                     assert "Tail (data only)" not in str(w)
 
 
+def automatic_effort():
+    levels = dict(effort=dict(supported_levels=["low", "medium", "high"]))
+    for protocol in ("responses", "messages", "chat-completions"):
+        for side in (False, True):
+            turns = [
+                ("为什么会死锁？", "high", "complex"),
+                ("继续", "high", "context"),
+                ("Translate to German: " + "deadlock " * 40, "low", "direct"),
+                ("What else?", "medium", "chat"),
+            ]
+            with case(
+                f"effort_{protocol}_{side}",
+                [protocol_reply(protocol, "OK") for _ in turns],
+                protocol=protocol,
+                model=chat_model(protocol),
+                capabilities=levels,
+            ) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                for i, (question, expected, reason) in enumerate(turns):
+                    row = c.ask(question, side)
+                    assert len(c.requests) == i + 1
+                    body = c.requests[-1]
+                    assert body["model"] == chat_model(protocol)
+                    level = (
+                        body.get("reasoning_effort")
+                        or body.get("reasoning", body.get("output_config", {})).get("effort")
+                    )
+                    assert level == expected, (protocol, i, level)
+                    receipt = row["turnUsage"]["effort"]
+                    assert receipt == dict(level=level, reason=reason), receipt
+                    assert c.context(side)["run"]["effort"] == receipt
+                    assert [
+                        e["effort"] for e in c.events()
+                        if e["kind"] == "model_request" and e["runId"] == row["runId"]
+                    ] == [receipt]
+                    assert not c.state["modelSettings"]["reasoningEffort"]
+                    if not i:
+                        c.reopen()
+                        assert (c.side_rows if side else c.rows)[-1]["turnUsage"]["effort"] == receipt
+
+    # Exercise the real file tool rather than inferring outcomes from text.
+    def read(key, name):
+        return key, "read_project_file", dict(path=name)
+
+    result = dict(answer="Done", findings=[], unresolved=[])
+    plan = [
+        tool_reply(read("missing", "absent.txt")),
+        tool_reply(read("single", "one.txt")),
+        tool_reply(read("first", "one.txt"), read("second", "two.txt")),
+        tool_reply(("answer", "submit_result", dict(result=result))),
+    ]
+    for side in (False, True):
+        with case(f"effort_tools_{side}", plan, capabilities=levels) as c:
+            if side:
+                assert c.invoke("createSideChat")
+            (c.book / "one.txt").write_text("Deadlock. Prove. Why? How?", encoding="utf-8")
+            (c.book / "two.txt").write_text("Hello.", encoding="utf-8")
+            row = c.ask("Read the notes", side)
+            decisions = [e["effort"] for e in c.events() if e["kind"] == "model_request"]
+            assert [d["reason"] for d in decisions] == ["short", "failure", "tool", "tools"]
+            assert [d["level"] for d in decisions] == ["low", "high", "medium", "high"]
+            assert [r["reasoning_effort"] for r in c.requests] == [d["level"] for d in decisions]
+            assert len({r["model"] for r in c.requests}) == 1
+            receipt = dict(decisions[-1], first=decisions[0])
+            assert row["turnUsage"]["effort"] == c.context(side)["run"]["effort"] == receipt
+            c.reopen()
+            assert (c.side_rows if side else c.rows)[-1]["turnUsage"]["effort"] == receipt
+
+
 def chat_model(protocol):
     return {
         "responses": MORPH_FLASH,
@@ -5434,7 +5508,7 @@ if __name__ == "__main__":
             structured_recovery: 24,
             event_lines: 18,
         },
-        memory={memory_sources: 48},
+        memory={memory_sources: 48, automatic_effort: 8},
         preview={preview_join: 66},
         replay=groups,
         continuity=continuity,

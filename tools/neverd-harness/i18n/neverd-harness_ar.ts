@@ -171,6 +171,66 @@
         <source>%1 in / %2 out · %3 elapsed</source>
         <translation>%1 وارد / %2 صادر · المدة %3</translation>
     </message>
+    <message>
+        <source>Analysis or structured task</source>
+        <translation>تحليل أو مهمة منظّمة</translation>
+    </message>
+    <message>
+        <source>Complex or multi-part question</source>
+        <translation>سؤال معقّد أو متعدّد الأجزاء</translation>
+    </message>
+    <message>
+        <source>Conversation or longer request</source>
+        <translation>محادثة أو طلب أطول</translation>
+    </message>
+    <message>
+        <source>Correction needed</source>
+        <translation>يلزم تصحيح</translation>
+    </message>
+    <message>
+        <source>Direct text transformation</source>
+        <translation>تحويل نصي مباشر</translation>
+    </message>
+    <message>
+        <source>First request: %1</source>
+        <translation>الطلب الأول: %1</translation>
+    </message>
+    <message>
+        <source>Follow-up to complex or summarized context</source>
+        <translation>متابعة لسياق معقّد أو ملخّص</translation>
+    </message>
+    <message>
+        <source>Manual selection</source>
+        <translation>اختيار يدوي</translation>
+    </message>
+    <message>
+        <source>Multiple tool results</source>
+        <translation>نتائج متعددة للأدوات</translation>
+    </message>
+    <message>
+        <source>No confirmed support for %1</source>
+        <translation>لم يتأكّد دعم المستوى %1</translation>
+    </message>
+    <message>
+        <source>One tool result</source>
+        <translation>نتيجة أداة واحدة</translation>
+    </message>
+    <message>
+        <source>Provider default</source>
+        <translation>الإعداد الافتراضي للمزوّد</translation>
+    </message>
+    <message>
+        <source>Reply recovery</source>
+        <translation>استعادة الرد</translation>
+    </message>
+    <message>
+        <source>Short opening message</source>
+        <translation>رسالة افتتاحية قصيرة</translation>
+    </message>
+    <message>
+        <source>Tool failure</source>
+        <translation>فشل استدعاء الأداة</translation>
+    </message>
 </context>
 <context>
     <name>ChatComposer</name>

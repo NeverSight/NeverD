@@ -172,31 +172,37 @@ int ModelProfile::chatOutputLimit() const {
                   Capabilities["max_output_tokens"].toInt(OutputTokens));
 }
 
-void ModelProfile::useAutomaticEffort(EffortTask task) {
+QString ModelProfile::useAutomaticEffort(EffortTask task) {
   if (!ReasoningEffort.isEmpty())
-    return;
+    return ReasoningEffort;
   const auto levels =
       Capabilities["effort"].toObject()["supported_levels"].toArray();
   const bool deepSeek = officialDeepSeek();
-  if (levels.isEmpty() && !deepSeek && !nativeEffortLevels(*this))
-    return;
+  const QString preferred = task == EffortTask::Quick ? "low"
+                            : task == EffortTask::Analysis || deepSeek
+                                ? "high"
+                                : "medium";
 
   // Prefer an advertised middle level over forcing an extreme. Native
   // DeepSeek maps medium and xhigh to high. Max and off are never automatic.
-  if (task == EffortTask::Quick && (levels.isEmpty() || levels.contains("low")))
-    ReasoningEffort = "low";
-  else if ((task == EffortTask::Analysis || deepSeek) &&
-           (levels.isEmpty() || levels.contains("high") ||
-            (deepSeek &&
-             (levels.contains("medium") || levels.contains("xhigh")))))
+  if (levels.isEmpty()) {
+    if (deepSeek || nativeEffortLevels(*this))
+      ReasoningEffort = preferred;
+  } else if (levels.contains(preferred))
+    ReasoningEffort = preferred;
+  else if (deepSeek && preferred == "high" &&
+           (levels.contains("medium") || levels.contains("xhigh")))
     ReasoningEffort = "high";
-  else if (levels.isEmpty() || levels.contains("medium"))
+  else if (levels.contains("medium"))
     ReasoningEffort = "medium";
+  return preferred;
 }
 
 void ModelProfile::useShortReplyEffort(bool plainChat) {
-  if (ReasoningEffort.isEmpty())
-    return useAutomaticEffort(EffortTask::Quick);
+  if (ReasoningEffort.isEmpty()) {
+    useAutomaticEffort(EffortTask::Quick);
+    return;
+  }
   if (ReasoningEffort == "off")
     return;
   const auto levels =

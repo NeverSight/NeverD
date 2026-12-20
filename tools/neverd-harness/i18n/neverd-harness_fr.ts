@@ -171,6 +171,66 @@
         <source>%1 in / %2 out · %3 elapsed</source>
         <translation>Entrée %1 · sortie %2 · durée %3</translation>
     </message>
+    <message>
+        <source>Analysis or structured task</source>
+        <translation>Analyse ou tâche structurée</translation>
+    </message>
+    <message>
+        <source>Complex or multi-part question</source>
+        <translation>Question complexe ou en plusieurs parties</translation>
+    </message>
+    <message>
+        <source>Conversation or longer request</source>
+        <translation>Discussion ou demande plus longue</translation>
+    </message>
+    <message>
+        <source>Correction needed</source>
+        <translation>Correction nécessaire</translation>
+    </message>
+    <message>
+        <source>Direct text transformation</source>
+        <translation>Transformation simple du texte</translation>
+    </message>
+    <message>
+        <source>First request: %1</source>
+        <translation>Première demande : %1</translation>
+    </message>
+    <message>
+        <source>Follow-up to complex or summarized context</source>
+        <translation>Suite d’une tâche complexe ou d’un contexte résumé</translation>
+    </message>
+    <message>
+        <source>Manual selection</source>
+        <translation>Sélection manuelle</translation>
+    </message>
+    <message>
+        <source>Multiple tool results</source>
+        <translation>Plusieurs résultats d’outils</translation>
+    </message>
+    <message>
+        <source>No confirmed support for %1</source>
+        <translation>Prise en charge non confirmée : %1</translation>
+    </message>
+    <message>
+        <source>One tool result</source>
+        <translation>Un résultat d’outil</translation>
+    </message>
+    <message>
+        <source>Provider default</source>
+        <translation>Par défaut du fournisseur</translation>
+    </message>
+    <message>
+        <source>Reply recovery</source>
+        <translation>Récupération de la réponse</translation>
+    </message>
+    <message>
+        <source>Short opening message</source>
+        <translation>Premier message court</translation>
+    </message>
+    <message>
+        <source>Tool failure</source>
+        <translation>Échec d’un outil</translation>
+    </message>
 </context>
 <context>
     <name>ChatComposer</name>
