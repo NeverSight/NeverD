@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QUrlQuery>
+#include <algorithm>
 
 namespace neverd::harness {
 EvidenceCapture::EvidenceCapture(AnalysisSession *engine)
@@ -108,17 +109,29 @@ void EvidenceCapture::next() {
                  tr("ND returned an inconsistent evidence snapshot page."));
           return;
         }
-        Text += page["text"].toString();
-        if (page["complete"].toBool()) {
-          finish(true);
-          return;
-        }
-        const auto nextOffset = page["next_offset"].toInteger(-1);
-        if (nextOffset <= Offset || nextOffset > Total) {
+        // neverd://result offsets count Unicode scalar values. Leave only
+        // the verified prefix saved if a page skips text or ends early.
+        const auto text = page["text"].toString();
+        const auto end =
+            Offset + std::count_if(text.cbegin(), text.cend(),
+                                   [](QChar c) { return !c.isLowSurrogate(); });
+        const auto complete = page["complete"].toBool();
+        if (!complete && end == Offset) {
           finish(false, tr("ND snapshot pagination did not advance."));
           return;
         }
-        Offset = nextOffset;
+        if (end > Total || complete != (end == Total) ||
+            (!complete && page["next_offset"].toInteger(-1) != end)) {
+          finish(false,
+                 tr("ND returned an inconsistent evidence snapshot page."));
+          return;
+        }
+        Text += text;
+        if (complete) {
+          finish(true);
+          return;
+        }
+        Offset = end;
         QTimer::singleShot(0, this, &EvidenceCapture::next);
       });
 }

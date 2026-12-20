@@ -1,4 +1,4 @@
-//===- Stdio.h - Harness command transport ----------------------*- C++ -*-===//
+//===- JsonStdio.h - Harness command transport ------------------*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -7,8 +7,8 @@
 /// One bounded newline stream shared by the workspace and MCP commands.
 //===----------------------------------------------------------------------===//
 
-#ifndef NEVERD_TOOLS_HARNESS_BRIDGE_STDIO_H
-#define NEVERD_TOOLS_HARNESS_BRIDGE_STDIO_H
+#ifndef NEVERD_TOOLS_HARNESS_PLATFORM_JSONSTDIO_H
+#define NEVERD_TOOLS_HARNESS_PLATFORM_JSONSTDIO_H
 
 #include <QByteArray>
 #include <QObject>
@@ -20,4 +20,4 @@ int serveStdio(QObject &server, std::function<bool(const QByteArray &)> frame,
                std::function<void(bool)> close);
 } // namespace neverd::harness
 
-#endif // NEVERD_TOOLS_HARNESS_BRIDGE_STDIO_H
+#endif // NEVERD_TOOLS_HARNESS_PLATFORM_JSONSTDIO_H

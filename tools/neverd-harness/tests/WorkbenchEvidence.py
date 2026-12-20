@@ -98,15 +98,24 @@ def run(cli, root, server, context, attachment):
         assert link["revision"] == context["revision"]
         assert link["address"].startswith("0x") and link["address"] == evidence["address"]
         for invalid in (dict(complete=False), dict(successful=False),
+                        dict(bytes=evidence["bytes"] + 1),
                         dict(revision="changed"), dict(analysisSession="expired"),
-                        dict(attachedLocation={})):
+                        dict(address="neverd://result/42"), dict(attachedLocation={})):
             path.write_text(json.dumps({**evidence, **invalid}), encoding="utf-8")
             invoke("evidence", key)
             assert until("navigate", "error")["type"] == "error", invalid
         path.write_text(json.dumps(evidence), encoding="utf-8")
 
-    # The same input, evidence, epoch and revision are not a live provider.
+    # The saved preview can display the chat and execution summary without
+    # starting a worker. It is not a live provider, even at the same epoch.
     with conversation(cli, home, context) as (invoke, until):
+        entries = until("messages")["entries"]
+        assert all(set(entry) <= {"role", "text", "status", "runId"} for entry in entries)
+        run_id = evidence["runId"]
+        assert any(entry.get("runId") == run_id for entry in entries)
+        invoke("execution", run_id)
+        rows = until("execution")["rows"]
+        assert rows and all("arguments" not in row and "result" not in row for row in rows)
         invoke("evidence", key)
         assert until("navigate", "error")["type"] == "error"
         invoke("prepare", attachment)

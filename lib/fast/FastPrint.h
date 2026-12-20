@@ -333,6 +333,13 @@ private:
   std::vector<uint8_t> CellNamed;
   std::vector<uint8_t> Parameters;
   std::vector<uint32_t> FloatDeclared;
+  /// By cell, for every function: whether its text assigns the register,
+  /// and whether its heading takes it. A register the text assigns and the
+  /// heading does not take is a variable of the function, declared at the
+  /// top of its body with the registers of its width.
+  std::vector<uint8_t> CellAssigned;
+  std::vector<uint8_t> CellTaken;
+  std::vector<uint32_t> RegistersDeclared;
   /// Finds them for the function printed.
   void floatTypes();
   /// The text of \p V where a floating value of \p Bytes is wanted: what
@@ -452,6 +459,13 @@ private:
     /// Where a break out of it arrives.
     uint32_t Exit;
     bool BreakUsed;
+    /// For a loop: where the line that opens it begins and ends in the
+    /// text, and whether the loop held nothing but the tests of one
+    /// condition and was written whole, as `while (c);`, in that line's
+    /// place.
+    size_t LineBegin = 0;
+    size_t LineEnd = 0;
+    bool Waits = false;
   };
   std::vector<Enclosing> Around;
   std::vector<uint8_t> Emitted;
@@ -489,6 +503,21 @@ private:
   /// returns nothing ends where its text does.
   size_t EndingReturnBegin = 0;
   size_t EndingReturnEnd = 0;
+  /// What the function's `return` statements give back, as their text
+  /// types it: the widest integer in bytes, the widest floating format in
+  /// bytes, and whether a jump to another function hands back what that
+  /// one returns. Zero and false where no `return` written gives a value:
+  /// the heading then says `void`.
+  unsigned ReturnedBytes = 0;
+  unsigned ReturnedFloatBytes = 0;
+  bool ReturnsCalled = false;
+  /// Records the width of one value a `return` gives back.
+  void returned(unsigned Bytes, bool Float = false) {
+    unsigned &Widest = Float ? ReturnedFloatBytes : ReturnedBytes;
+    Widest = std::max(Widest, Bytes);
+  }
+  /// The type the heading gives the function, from what its returns gave.
+  void returnTypeName(std::string &To) const;
 
   /// By value: the block that last marked it, how often the block's text
   /// refers to it, the latest memory order it was referred to under, its

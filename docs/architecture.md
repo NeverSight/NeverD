@@ -18075,7 +18075,11 @@ otherwise compute something else: a 64-bit operation on two narrower texts, a
 comparison that needs the other signedness, or a value narrower than `int`
 whose carry C would keep. Registers are variables under their own names and
 are assigned where a block ends; a frame slot is declared with the width it
-is read and written at. The address of a frame slot, where arithmetic takes
+is read and written at. A register the text assigns is declared at the top
+of the body too, with the other registers of its width on one line, unless
+the heading takes it as a parameter: `uint64_t rax, rcx;`. A register the
+text only reads is no variable of the function, and stays undeclared as
+what it was entered with. The address of a frame slot, where arithmetic takes
 it, is written as a number as wide as an address, `(uint64_t)&local_20 +
 x`: C would move a pointer to a slot wider than a byte by whole slots, takes
 no bits of a pointer, and a pointer of a 64-bit host does not wrap where a
@@ -18106,7 +18110,12 @@ that sends control back to the head of its own loop decides whether the
 loop goes round again, as the `while` of a `do` does: it stays that loop's
 own and is not joined to a test before it that leaves the loop, unless the
 loop holds nothing but tests from its head to that one, which are then one
-condition as the source's `while (a && b);` is. A call whose integer
+condition as the source's `while (a && b);` is. A loop whose head's test,
+with the tests joined to it, sends one way round again and the other to
+where the loop's `break` goes, and that writes nothing else, is written as
+that statement: `while (c);`, with no body. A loop that computes something
+for its test under a name computes it each time round and keeps the body
+that holds the name: `while (1) { v = ...; if (...) break; }`. A call whose integer
 result only its block's test reads, once and among constants, with no later
 block handed what the call left, is written in the test: `if (f(a) == 0)`.
 The test may read memory through that result, which it can only do after
@@ -18236,7 +18245,12 @@ whatever starts eight bytes after the instruction. A function that may have
 other callers
 returns nothing only where its own code says so: no way out of it leaves in
 the register a value it wrote or worked with, only what it was entered with
-or what functions that return nothing left. Where one register carries the
+or what functions that return nothing left. What the check of a stack
+protector computes there, the difference between the guard kept in the
+frame and the guard, is neither: a compiler makes that check in the result
+register only where the function has nothing to hand back in it, and keeps
+a result out of the way in another, so a way out that leaves the check's
+difference in the register leaves no result. Where one register carries the
 first argument and the result, as on ARM, a way out that leaves it as the
 function was entered may hand that argument back, as may one that hands back
 what such a function left, so there such a function keeps its result. Each
@@ -18245,6 +18259,19 @@ from it to another function is written as a call of that function followed
 by `return;`. The `return;` a function's text ends with is not written
 where the function returns nothing or where no way out of it returns a
 value: the function ends where its text does.
+
+A function's heading opens with the type it returns, so the text names a
+function as C does and a C parser reads its parameters and declarations.
+The type is what the `return` statements written for it give back: `void`
+where none gives a value; else the widest integer among them as C types
+their text, `uint32_t` for values of four bytes or less and the type of
+the whole result where one is wider; or the floating format where all
+that is returned is floating. A jump to another function that hands back
+what it returns counts as the whole result register, since the text of
+this function does not say what the other returns. The type is a width,
+not a recovered source type, and is written once every return is: it is
+inserted before the name, and the lines recorded for the statements move
+with it.
 
 A call that cannot return contributes no registers to its caller's
 transitive write set. This matters for a check that preserves a result

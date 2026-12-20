@@ -1837,10 +1837,12 @@ void FunctionPrinter::floatResult(Value V) {
       N.Aux != ValueGraph::IsAddress &&
       (N.Size == 4 || (N.Size == 8 && Values.constantBits(V) >> 32)))
     Bytes = N.Size;
-  if (Bytes)
+  if (Bytes) {
+    returned(Bytes, /*Float=*/true);
     floatValue(V, PrecLowest, Bytes);
-  else
-    value(V, PrecLowest);
+  } else {
+    returned(value(V, PrecLowest).Bytes);
+  }
 }
 
 FunctionPrinter::Shown FunctionPrinter::floatBody(Value V, unsigned Parent) {
@@ -2480,8 +2482,10 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
     indent();
     // A function that returns nothing hands back nothing of where it goes,
     // and the jump still ends the path.
-    if (!Flow->returnsNothing())
+    if (!Flow->returnsNothing()) {
+      ReturnsCalled = true;
       Out->append("return ");
+    }
     callee(S);
     arguments(S);
     Out->append("; // jumps there\n");
@@ -2805,9 +2809,14 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
         mark(Return.Address);
         indent();
         Out->append("return ");
-        if (A.V == NoValue)
+        if (A.V == NoValue) {
+          // What a call left in the register: all of it.
+          if (!Integer && A.Cell < CellFloat.size() && CellFloat[A.Cell])
+            returned(CellFloat[A.Cell], /*Float=*/true);
+          else
+            returned(Registers.cellBytes(A.Cell));
           carriedTemp(A);
-        else if (!Integer)
+        } else if (!Integer)
           floatResult(A.V);
         else
           returnedInteger(A.V, Id);
@@ -2845,6 +2854,7 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
         if (const ValueNode &O = Values.node(Old);
             O.Kind != ValueKind::Entry || O.A != A.Cell || O.B != Id)
           Low = NoValue;
+      CellAssigned[A.Cell] = 1;
       if (Low != NoValue) {
         Out->append("*(");
         type(Values.node(Low).Size);
@@ -3534,6 +3544,7 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
              Body->statements(Body->Blocks[Test.Block]))
           mark(Joined.Address);
       indent();
+      CellAssigned[Both.Cell] = 1;
       cellName(Both.Cell);
       Out->append(" = ");
       // One and zero are what the condition itself is worth.
@@ -3621,6 +3632,40 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
       Out->append("}\n");
     }
   };
+  // A loop that holds nothing but the tests of one condition waits until
+  // the condition fails: `while (a && b);`. One way leaves as the loop's
+  // `break` does and the other goes round again, and nothing was written
+  // for the loop before its head's test, which would be computed each
+  // time round: the line that opened the loop is this line instead.
+  if (!Dry && !Around.empty() && Around.back().IsLoop &&
+      Around.back().Head == X && Next == X && !Around.back().Waits &&
+      Out->size() == Around.back().LineEnd &&
+      ((Then == Arm::Falls && Else == Arm::Break) ||
+       (Then == Arm::Break && Else == Arm::Falls))) {
+    const bool Repeats = Then == Arm::Falls;
+    Enclosing &Loop = Around.back();
+    Out->resize(Loop.LineBegin);
+    if (LineMarks)
+      for (auto &Mark : llvm::reverse(*LineMarks)) {
+        if (Mark.first <= Loop.LineBegin)
+          break;
+        Mark.first = Loop.LineBegin;
+      }
+    mark(End.Address);
+    for (const JoinedTest &Test : llvm::drop_begin(Whole.Tests))
+      for (const Statement &Joined : Body->statements(Body->Blocks[Test.Block]))
+        mark(Joined.Address);
+    Out->append(4 * (Level - 1), ' ');
+    Out->append("while (");
+    tests(Whole, Whole.Tests.size(), /*Negated=*/!Repeats, PrecLowest);
+    Out->append(");\n");
+    Done();
+    passTo(Arm::Break, Repeats ? Whole.ElseFrom : Whole.TakenFrom,
+           Repeats ? Whole.Else : Whole.Taken);
+    Loop.BreakUsed = true;
+    Loop.Waits = true;
+    return true;
+  }
   // The branch each way leaves from: this block's, or a joined test's.
   const auto EndOf = [&](uint32_t From) {
     return From == X ? &End : &Body->statements(Body->Blocks[From]).back();
@@ -3942,8 +3987,10 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
         } else if (End->PrintedCleanup == Statement::Cleanup::Symbolic) {
           followingTransfer(*End);
         } else if (End->Jump == JumpKind::Tail) {
-          if (!Flow->returnsNothing())
+          if (!Flow->returnsNothing()) {
+            ReturnsCalled = true;
             Out->append("return ");
+          }
           callee(*End);
           arguments(*End);
           Out->append("; // jumps there\n");
@@ -4089,16 +4136,21 @@ bool FunctionPrinter::tree(uint32_t X, uint32_t Next) {
       Out->append(":\n");
       NeedsLabel[X] = 2;
     }
+  }
+  Around.push_back({true, X, firstWritten(Exits, 0, Next), false});
+  if (!Dry) {
+    Around.back().LineBegin = Out->size();
     indent();
     Out->append("while (1) {\n");
+    Around.back().LineEnd = Out->size();
   }
   ++Level;
-  Around.push_back({true, X, firstWritten(Exits, 0, Next), false});
   sequence(X, X);
   bool Falls = Around.back().BreakUsed;
+  const bool Waits = Around.back().Waits;
   Around.pop_back();
   --Level;
-  if (!Dry) {
+  if (!Dry && !Waits) {
     indent();
     Out->append("}\n");
   }
@@ -4150,17 +4202,6 @@ void FunctionPrinter::findProtector() {
     return;
   // The guard is as wide as an address.
   const unsigned Guard = Registers.AddressBytes;
-  // The variable's address, read from the slot the loader binds to it.
-  auto IsVariable = [&](Value V) {
-    const ValueNode &N = Values.node(V);
-    if (N.Kind != ValueKind::Load || N.Size != Guard || N.Aux != 0)
-      return false;
-    const std::optional<uint64_t> Slot = Values.asConstant(N.A);
-    if (!Slot)
-      return false;
-    const std::string *Name = Names.importAt(*Slot);
-    return Name && *Name == Registers.ProtectorVariable;
-  };
   // A function that writes the register the guard is found by reads it
   // elsewhere than this follows.
   if (Registers.ProtectorRegister != UINT32_MAX)
@@ -4168,28 +4209,9 @@ void FunctionPrinter::findProtector() {
       for (const CellValue &Out : Body->outs(Body->Blocks[Id]))
         if (Out.Cell == Registers.ProtectorRegister)
           return;
+  const auto ImportAt = [&](va_t Slot) { return Names.importAt(Slot); };
   auto IsGuard = [&](Value V) {
-    const ValueNode &N = Values.node(V);
-    if (N.Kind != ValueKind::Load || N.Size != Guard)
-      return false;
-    if (Registers.ProtectorRegister != UINT32_MAX) {
-      // At a fixed place past what the thread's register holds, which is
-      // what it held where the block started, in every block.
-      const ValueNode &At = Values.node(N.A);
-      if (N.Aux != 0 || At.Kind != ValueKind::Operation ||
-          At.Opcode != NdOp::INT_ADD)
-        return false;
-      const ValueNode &Base = Values.node(At.A);
-      return Base.Kind == ValueKind::Entry &&
-             Base.A == Registers.ProtectorRegister &&
-             Values.asConstant(At.B) ==
-                 std::optional<uint64_t>(Registers.ProtectorAddress);
-    }
-    if (Registers.ProtectorVariable)
-      return N.Aux == 0 && IsVariable(N.A);
-    return N.Aux == Registers.ProtectorSpace &&
-           Values.asConstant(N.A) ==
-               std::optional<uint64_t>(Registers.ProtectorAddress);
+    return Registers.readsProtectorGuard(Values, V, ImportAt);
   };
   // The guard stored into the frame where the function starts: in its
   // first block, or in the first block after blocks that only store and
@@ -5072,9 +5094,11 @@ void FunctionPrinter::returnedInteger(Value Returned, uint32_t Block) {
         Values.node(Old).Kind == ValueKind::Entry &&
         Values.node(Old).A == Registers.IntegerResult &&
         Values.node(Old).B == Block) {
+      returned(ResultBytes);
       value(New, PrecLowest);
       return;
     }
+    returned(ResultBytes);
     const size_t At = Out->size();
     const Shown T = value(Returned, PrecLowest);
     cast(At, Out->size(), ResultBytes, false, T);
@@ -5085,8 +5109,27 @@ void FunctionPrinter::returnedInteger(Value Returned, uint32_t Block) {
   const unsigned Size = N.Size;
   const size_t At = Out->size();
   const Shown T = value(Returned, PrecLowest);
-  if (Size > Registers.AddressBytes && T.Bytes < Size)
+  if (Size > Registers.AddressBytes && T.Bytes < Size) {
     cast(At, Out->size(), Size, T.Ext == Extension::Sign, T);
+    returned(Size);
+    return;
+  }
+  returned(T.Bytes);
+}
+
+void FunctionPrinter::returnTypeName(std::string &To) const {
+  // A jump to another function hands back a register of what that one
+  // returns, whose type this function's text does not say.
+  const unsigned Called = ReturnsCalled && Registers.IntegerResult != UINT32_MAX
+                              ? Registers.cellBytes(Registers.IntegerResult)
+                              : 0;
+  const unsigned Bytes = std::max(ReturnedBytes, Called);
+  if (Bytes != 0)
+    typeName(To, Bytes, /*Signed=*/false);
+  else if (ReturnedFloatBytes != 0)
+    To.append(floatTypeName(ReturnedFloatBytes));
+  else
+    To.append("void");
 }
 
 unsigned FunctionPrinter::narrowResult() {
@@ -5338,15 +5381,23 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   }
   Dry = false;
   std::fill(CellNamed.begin(), CellNamed.end(), 0);
+  CellAssigned.assign(Registers.CellCount, 0);
+  CellTaken.assign(Registers.CellCount, 0);
   Text.append("// 0x");
   hex(F.Entry);
   Text.push_back('\n');
+  // The type it returns goes here once its returns are written.
+  const size_t NameStart = Text.size();
+  ReturnedBytes = ReturnedFloatBytes = 0;
+  ReturnsCalled = false;
   Text.append(Name);
   Text.push_back('(');
   bool First = true;
   auto Parameter = [&](uint32_t Cell) {
     if (Cell < Parameters.size())
       Parameters[Cell] = 1;
+    if (Cell < CellTaken.size())
+      CellTaken[Cell] = 1;
     if (!First)
       Text.append(", ");
     First = false;
@@ -5426,7 +5477,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       Text.append(", ...");
   }
   Text.append(")\n{\n");
-  const size_t BodyStart = Text.size();
+  size_t BodyStart = Text.size();
   if (!F.SharedFailure.empty()) {
     Text.append("    // Could not follow all shared code.\n    // ");
     Text.append(F.SharedFailure);
@@ -5461,6 +5512,20 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
                                      "return ") == llvm::StringRef::npos))
     Text.resize(EndingReturnBegin);
   Text.append("}\n\n");
+  // The heading says what the function returns: the widest of what its
+  // `return` statements give back, or `void` where none gives a value.
+  {
+    std::string &Type = InsertionScratch;
+    Type.clear();
+    returnTypeName(Type);
+    Type.push_back(' ');
+    if (LineMarks)
+      for (auto &[Byte, Address] : *LineMarks)
+        if (Byte >= NameStart)
+          Byte += Type.size();
+    Text.insert(NameStart, Type);
+    BodyStart += Type.size();
+  }
   // The frame slots the text names, each declared with the width it is
   // read and written at, lowest first, before the statements.
   Declared.clear();
@@ -5474,7 +5539,14 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   for (uint32_t Cell = 0; Cell < CellFloat.size(); ++Cell)
     if (CellFloat[Cell] && CellNamed[Cell] && !Parameters[Cell])
       FloatDeclared.push_back(Cell);
-  if (Declared.empty() && FloatDeclared.empty())
+  // And the registers it assigns, which are its variables: all but those
+  // its heading takes and the floating ones.
+  RegistersDeclared.clear();
+  for (uint32_t Cell = 0; Cell < CellAssigned.size(); ++Cell)
+    if (CellAssigned[Cell] && !CellTaken[Cell] &&
+        !(Cell < CellFloat.size() && CellFloat[Cell]))
+      RegistersDeclared.push_back(Cell);
+  if (Declared.empty() && FloatDeclared.empty() && RegistersDeclared.empty())
     return;
   llvm::sort(Declared);
   // Compose only the declarations. Inserting them moves the body once
@@ -5482,6 +5554,28 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   std::string &Declarations = InsertionScratch;
   Declarations.clear();
   Out = &Declarations;
+  // The registers of one width share a line, in the order of the first of
+  // each width.
+  for (size_t I = 0; I < RegistersDeclared.size(); ++I) {
+    const unsigned Bytes = Registers.cellBytes(RegistersDeclared[I]);
+    const auto SameWidth = [&](uint32_t Cell) {
+      return Registers.cellBytes(Cell) == Bytes;
+    };
+    if (llvm::any_of(llvm::ArrayRef(RegistersDeclared).take_front(I),
+                     SameWidth))
+      continue;
+    Declarations.append("    ");
+    typeName(Declarations, Bytes, /*Signed=*/false);
+    bool First = true;
+    for (uint32_t Cell : llvm::ArrayRef(RegistersDeclared).drop_front(I)) {
+      if (!SameWidth(Cell))
+        continue;
+      Declarations.append(First ? " " : ", ");
+      First = false;
+      Declarations.append(CellNames[Cell]);
+    }
+    Declarations.append(";\n");
+  }
   for (uint32_t Cell : FloatDeclared) {
     Declarations.append("    ");
     Declarations.append(floatTypeName(CellFloat[Cell]));

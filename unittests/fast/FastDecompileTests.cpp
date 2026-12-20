@@ -4335,6 +4335,71 @@ TEST(FastDecompile, LeavesOutTheRegistersSavedForAVariableArgumentList) {
   EXPECT_EQ(Function.find("__stack_chk_fail"), std::string::npos) << Function;
 }
 
+// The check of a stack protector is computed in the result register only
+// where the function has nothing to hand back in it: a compiler keeps a
+// result out of the way of the check, in another register. So what the
+// check left there is no result, though the function wrote it and a
+// pointer may call the function: it returns nothing by its own code. One
+// that keeps a result, and checks in another register, still returns it.
+//
+//   checked: sub $0x18, %rsp; mov %fs:0x28, %rax; mov %rax, 8(%rsp);
+//            movl $1, (%rdi); mov 8(%rsp), %rax; sub %fs:0x28, %rax;
+//            jne 1f; add $0x18, %rsp; ret; 1: call *__stack_chk_fail slot
+//   valued:  the same with movl $2, (%rdi); mov $7, %eax; and the check
+//            in %rdx
+//   entry:   ret
+//   data:    .quad checked, valued
+TEST(FastDecompile, WhatAProtectorCheckLeavesIsNoResult) {
+  const uint8_t Text[] = {
+      0x48, 0x83, 0xec, 0x18, 0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0x00, 0x00,
+      0x00, 0x48, 0x89, 0x44, 0x24, 0x08, 0xc7, 0x07, 0x01, 0x00, 0x00, 0x00,
+      0x48, 0x8b, 0x44, 0x24, 0x08, 0x64, 0x48, 0x2b, 0x04, 0x25, 0x28, 0x00,
+      0x00, 0x00, 0x75, 0x05, 0x48, 0x83, 0xc4, 0x18, 0xc3, 0xff, 0x15, 0xcd,
+      0x1f, 0x00, 0x00, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x48, 0x83, 0xec, 0x18, 0x64, 0x48, 0x8b, 0x04,
+      0x25, 0x28, 0x00, 0x00, 0x00, 0x48, 0x89, 0x44, 0x24, 0x08, 0xc7, 0x07,
+      0x02, 0x00, 0x00, 0x00, 0xb8, 0x07, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x54,
+      0x24, 0x08, 0x64, 0x48, 0x2b, 0x14, 0x25, 0x28, 0x00, 0x00, 0x00, 0x75,
+      0x05, 0x48, 0x83, 0xc4, 0x18, 0xc3, 0xff, 0x15, 0x88, 0x1f, 0x00, 0x00,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0xc3};
+  const uint8_t Data[] = {0x00, 0x10, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00,
+                          0x40, 0x10, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401080;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Text), std::end(Text));
+  fasttest::mapBytes(Image, ".data", 0x402000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Data), std::end(Data));
+  static constexpr uint8_t Slot[8] = {};
+  fasttest::mapBytes(Image, ".got", FailureSlot,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Slot), std::end(Slot));
+  fasttest::bindImport(Image, "__stack_chk_fail", FailureSlot);
+  const std::string Whole = fasttest::decompile(
+      Image,
+      {{0x401000, "checked"}, {0x401040, "valued"}, {0x401080, "entry"}});
+  const std::string Checked = functionText(Whole, "checked");
+  EXPECT_NE(Checked.find("void checked(uint64_t rdi)\n"), std::string::npos)
+      << Checked;
+  EXPECT_NE(Checked.find("*(uint32_t *)rdi = 1;"), std::string::npos)
+      << Checked;
+  EXPECT_EQ(Checked.find("return 0"), std::string::npos) << Checked;
+  EXPECT_EQ(Checked.find("return;"), std::string::npos) << Checked;
+  EXPECT_NE(Checked.find("// Its stack protector is left out"),
+            std::string::npos)
+      << Checked;
+  const std::string Valued = functionText(Whole, "valued");
+  EXPECT_NE(Valued.find("uint32_t valued(uint64_t rdi)\n"), std::string::npos)
+      << Valued;
+  EXPECT_NE(Valued.find("return 7;"), std::string::npos) << Valued;
+}
+
 TEST(FastDecompile, HandlesTheLastPartialRangeOfSummaries) {
   // Fill enough complete ranges to dispatch workers, then leave a single
   // function in the last one. Only that function takes an argument.
@@ -4480,9 +4545,11 @@ TEST(FastDecompile, TellsCallersWhatTheTextOfAFunctionTakes) {
 TEST(FastDecompile, WritesAnUnderscoreBeforeANameThatStartsWithADigit) {
   const std::string Text = fasttest::decompile(
       fixtureImage(), {{AddOne, "0add.one"}, {Tail, "tail.cold"}});
-  EXPECT_NE(Text.find("\n_0add.one(uint64_t rdi)\n"), std::string::npos)
+  EXPECT_NE(Text.find("\nuint32_t _0add.one(uint64_t rdi)\n"),
+            std::string::npos)
       << Text;
-  EXPECT_NE(Text.find("\ntail.cold(uint64_t rdi)\n"), std::string::npos)
+  EXPECT_NE(Text.find("\nuint64_t tail.cold(uint64_t rdi)\n"),
+            std::string::npos)
       << Text;
   EXPECT_NE(Text.find("return _0add.one(rdi + 5); // jumps there"),
             std::string::npos)
@@ -4490,9 +4557,10 @@ TEST(FastDecompile, WritesAnUnderscoreBeforeANameThatStartsWithADigit) {
   const std::string Taken = fasttest::decompile(
       fixtureImage(),
       {{AddOne, "0add.one"}, {Die, "_0add.one"}, {Tail, "tail"}});
-  EXPECT_NE(Taken.find("\n_0add.one_401000(uint64_t rdi)\n"), std::string::npos)
+  EXPECT_NE(Taken.find("\nuint32_t _0add.one_401000(uint64_t rdi)\n"),
+            std::string::npos)
       << Taken;
-  EXPECT_NE(Taken.find("\n_0add.one()\n"), std::string::npos) << Taken;
+  EXPECT_NE(Taken.find("\nvoid _0add.one()\n"), std::string::npos) << Taken;
   // Sorting caller-supplied entries keeps the first name for an alias.
   const std::string Unsorted =
       fasttest::decompile(fixtureImage(), {{Tail, "tail"},
@@ -4749,6 +4817,86 @@ decompileCode(llvm::ArrayRef<uint8_t> Code,
                        SegmentFlags::Readable | SegmentFlags::Writable,
                        Data.begin(), Data.end());
   return fasttest::decompile(Image, Functions);
+}
+
+// A function's heading opens with the type its returns give back: `void`
+// where none gives a value, the widest integer among them as their text
+// types it, the floating format where what is returned is floating, and
+// the whole result register where a jump hands back what another function
+// returns.
+//
+//   none:   ret
+//   narrow: mov $7, %eax; ret
+//   wide:   lea 1(%rdi), %rax; ret
+//   real:   movsd (%rdi), %xmm0; ret
+//   jumps:  jmp wide
+TEST(FastDecompile, AHeadingOpensWithTheTypeItsReturnsGive) {
+  const uint8_t Code[] = {0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+                          0xb8, 0x07, 0x00, 0x00, 0x00, 0xc3, 0xcc, 0xcc,
+                          0x48, 0x8d, 0x47, 0x01, 0xc3, 0xcc, 0xcc, 0xcc,
+                          0xf2, 0x0f, 0x10, 0x07, 0xc3, 0xcc, 0xcc, 0xcc,
+                          0xe9, 0xeb, 0xff, 0xff, 0xff, 0xcc, 0xcc, 0xcc};
+  const std::string Text = decompileCode(Code, {{0x401000, "none"},
+                                                {0x401008, "narrow"},
+                                                {0x401010, "wide"},
+                                                {0x401018, "real"},
+                                                {0x401020, "jumps"}});
+  EXPECT_NE(Text.find("\nvoid none()\n{\n}\n"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("\nuint32_t narrow()\n{\n    return 7;\n}\n"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("\nuint64_t wide(uint64_t rdi)\n{\n"), std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("\ndouble real(uint64_t rdi)\n{\n"), std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("\nuint64_t jumps(uint64_t rdi)\n{\n"), std::string::npos)
+      << Text;
+}
+
+// A register the text assigns is a variable of the function: it is
+// declared at the top of the body, with the registers of its width on one
+// line. A register the heading takes is declared there already.
+//
+//   two: mov (%rdi), %eax; mov (%rsi), %ecx; test %eax, %eax; je 1f;
+//        add %eax, %ecx; 1: lea 1(%rcx), %eax; ret
+//   own: test %esi, %esi; je 1f; add $1, %rdi; 1: mov %rdi, %rax; ret
+TEST(FastDecompile, DeclaresTheRegistersItAssigns) {
+  const uint8_t Code[] = {0x8b, 0x07, 0x8b, 0x0e, 0x85, 0xc0, 0x74,
+                          0x02, 0x01, 0xc1, 0x8d, 0x41, 0x01, 0xc3,
+                          0xcc, 0xcc, 0x85, 0xf6, 0x74, 0x04, 0x48,
+                          0x83, 0xc7, 0x01, 0x48, 0x89, 0xf8, 0xc3};
+  const std::string Text =
+      decompileCode(Code, {{0x401000, "two"}, {0x401010, "own"}});
+  const std::string Two = functionText(Text, "two");
+  EXPECT_NE(Two.find("{\n    uint64_t rax, rcx;\n"), std::string::npos) << Two;
+  EXPECT_EQ(timesWritten(Two, "uint64_t rax"), 1u) << Two;
+  const std::string Own = functionText(Text, "own");
+  EXPECT_NE(Own.find("rdi = rdi + 1;"), std::string::npos) << Own;
+  EXPECT_EQ(Own.find("    uint64_t rdi"), std::string::npos) << Own;
+}
+
+// The lines recorded for a function's statements are lines of the text
+// with the type in its heading: each names the statement written there.
+TEST(FastDecompile, TheLinesOfStatementsFollowTheTypeInTheHeading) {
+  // test %edi, %edi; je store; mov $11, %eax; done: ret
+  // store: mov %esi, (%rdi); jmp done
+  const uint8_t Bytes[] = {0x85, 0xff, 0x74, 6,    0xb8, 11,   0,
+                           0,    0,    0xc3, 0x89, 0x37, 0xeb, 0xfb};
+  fast::FastDecompileOutput Out;
+  auto Error = fast::fastDecompileFunctions(sysvCaller(Bytes, "puts"),
+                                            {{0x401000, "f"}}, Out);
+  ASSERT_FALSE(static_cast<bool>(Error)) << llvm::toString(std::move(Error));
+  ASSERT_EQ(Out.Functions.size(), 1u);
+  const auto &F = Out.Functions.front();
+  llvm::SmallVector<llvm::StringRef, 16> Lines;
+  llvm::StringRef(F.Text).split(Lines, '\n');
+  ASSERT_EQ(F.Lines.size(), 4u) << F.Text;
+  ASSERT_LT(F.Lines[2].first, Lines.size()) << F.Text;
+  EXPECT_TRUE(Lines[1].starts_with("uint32_t f(")) << F.Text;
+  EXPECT_TRUE(Lines[F.Lines[0].first].trim().starts_with("if (")) << F.Text;
+  EXPECT_TRUE(Lines[F.Lines[1].first].contains("*(uint32_t *)rdi = "))
+      << F.Text;
+  EXPECT_TRUE(Lines[F.Lines[2].first].trim().starts_with("return")) << F.Text;
 }
 
 // What a call left that the function itself then read was called for to be
@@ -5098,10 +5246,53 @@ TEST(FastDecompile, ALoopOfTestsOnlyHasOneCondition) {
                           0x3e, 0x00, 0x74, 0xf7, 0xc3};
   const std::string Wait =
       functionText(decompileCode(Code, {{0x401000, "wait"}}), "wait");
-  EXPECT_EQ(timesWritten(Wait, "break;"), 1u) << Wait;
-  EXPECT_NE(Wait.find("(uint32_t)rdi == 0 || *(uint32_t *)rsi != 0"),
-            std::string::npos)
+  EXPECT_NE(
+      Wait.find("    while ((uint32_t)rdi != 0 && *(uint32_t *)rsi == 0);\n"),
+      std::string::npos)
       << Wait;
+  EXPECT_EQ(Wait.find("break;"), std::string::npos) << Wait;
+  EXPECT_EQ(Wait.find("while (1)"), std::string::npos) << Wait;
+}
+
+// A loop that holds nothing but its test waits for it: the test is the
+// condition of a `while` with no body, and a call only the test reads is
+// written in it. What the loop computes for its test under a name is
+// computed each time round, so that loop keeps its body.
+//
+//   spin:   1: cmpl $0, (%rdi); je 1b; ret
+//   poll:   push %rbx; mov %rdi, %rbx; 1: mov %rbx, %rdi; call ready;
+//           test %eax, %eax; je 1b; xor %eax, %eax; pop %rbx; ret
+//   ready:  mov (%rdi), %eax; ret
+//   square: 1: mov (%rdi), %eax; imul %eax, %eax; test %eax, %eax; je 1b;
+//           xor %eax, %eax; ret
+TEST(FastDecompile, ALoopThatOnlyTestsIsAWhileWithNoBody) {
+  const uint8_t Code[] = {
+      // spin
+      0x83, 0x3f, 0x00, 0x74, 0xfb, 0xc3, 0xcc, 0xcc,
+      // poll
+      0x53, 0x48, 0x89, 0xfb, 0x48, 0x89, 0xdf, 0xe8, 0x08, 0x00, 0x00, 0x00,
+      0x85, 0xc0, 0x74, 0xf4, 0x31, 0xc0, 0x5b, 0xc3,
+      // ready
+      0x8b, 0x07, 0xc3, 0xcc,
+      // square
+      0x8b, 0x07, 0x0f, 0xaf, 0xc0, 0x85, 0xc0, 0x74, 0xf7, 0x31, 0xc0, 0xc3};
+  const std::string Text = decompileCode(Code, {{0x401000, "spin"},
+                                                {0x401008, "poll"},
+                                                {0x40101c, "ready"},
+                                                {0x401020, "square"}});
+  const std::string Spin = functionText(Text, "spin");
+  EXPECT_NE(Spin.find("    while (*(uint32_t *)rdi == 0);\n"),
+            std::string::npos)
+      << Spin;
+  EXPECT_EQ(Spin.find("break;"), std::string::npos) << Spin;
+  const std::string Poll = functionText(Text, "poll");
+  EXPECT_NE(Poll.find("    while ((uint32_t)ready(rbx) == 0);\n"),
+            std::string::npos)
+      << Poll;
+  EXPECT_EQ(Poll.find(" = ready("), std::string::npos) << Poll;
+  const std::string Square = functionText(Text, "square");
+  EXPECT_NE(Square.find("    while (1) {\n"), std::string::npos) << Square;
+  EXPECT_EQ(timesWritten(Square, "break;"), 1u) << Square;
 }
 
 // A call whose result only its block's test reads, once and among

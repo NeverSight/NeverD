@@ -33,6 +33,13 @@ inline constexpr int kMaxClientRestoreBatches = 50;
 // A session is still materialized for editing and export. Bound the total
 // independently of the size of each atomic state file.
 inline constexpr qint64 kMaxTranscriptBytes = 128 * 1024 * 1024;
+namespace wire {
+// The line limit includes the newline. Only a negotiated history update can
+// span lines, allowing one additional frame for its enclosing metadata.
+inline constexpr qsizetype kMaxFrameBytes = 16 * 1024 * 1024;
+inline constexpr qsizetype kMaxTranscriptUpdateBytes =
+    kMaxTranscriptBytes + kMaxFrameBytes;
+} // namespace wire
 inline constexpr qint64 kMaxPreviewBytes = 256 * 1024;
 // The opt-in editor keeps the original bytes in each tab for comparison.
 // The chat preview and its context attachment limits remain independent.

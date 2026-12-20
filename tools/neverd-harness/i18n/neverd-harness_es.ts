@@ -5715,6 +5715,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <translation>Evidencia guardada no válida.</translation>
     </message>
     <message>
+        <source>The saved text length does not match the evidence record. This text is for reference only.</source>
+        <translation>La longitud del texto guardado no coincide con el registro de la prueba. El texto es solo para consulta.</translation>
+    </message>
+    <message>
         <source>Evidence belongs to a different analysis object/version.</source>
         <translation>La evidencia corresponde a otro objeto de análisis o versión.</translation>
     </message>

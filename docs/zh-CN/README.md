@@ -1,6 +1,6 @@
 **语言**: [English](../README.md) | [简体中文](README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 7c261aebc397b5f7497ab11462ea22965c33e01bca20ed09a2326411413228c9 -->
+<!-- i18n-source: 61ad149cdcd4a94b1fcdaa480ee6b3e9c73eab98de805c1a5000bcda904cfda7 -->
 
 [← NeverD 项目](project.md)
 
@@ -31,7 +31,7 @@
 | [桌面工作台](gui.md) | 经典反汇编器布局、独立工作进程、项目数据库、本地化和 MCP 连接 |
 | [NeverD Harness](../../tools/neverd-harness/README.md) | 项目对话、模型协议、委派分析、可移植记忆与 GUI 聊天插件 |
 | [Harness 工具中心与 MCP 网关](harness-tools.md) | 集中配置本地 MCP 服务器和进程插件，分别授权 Harness 与外部客户端 |
-| [Harness 与工作台的产品架构](harness-architecture.md) | 跨对象调查、证据定位与当前项目内修改审阅的架构提案 |
+| [Harness 与工作台的产品架构](harness-architecture.md) | 跨对象调查、证据定位与当前项目内修改审阅的职责边界 |
 | [分析镜像节区](analysis-sections.md) | 通过 C ABI、工作进程、CLI 和工作台添加已物化的代码与数据；原生视图和项目持久化 |
 | [库识别](library-recognition.md) | 基于证据的 STL、ATL/MFC、COM 和 libc 身份、配置与可恢复的 C 源码折叠 |
 | [桌面验收记录](gui-qualification.md) | 已测量的 GUI 证据、打包边界及尚未完成的平台验收 |

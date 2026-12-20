@@ -5,6 +5,9 @@
 //===----------------------------------------------------------------------===//
 #include "Config.h"
 #include "app/HarnessController.h"
+#include "app/HarnessWorkbenchController.h"
+#include "client/HarnessProcess.h"
+#include "client/HarnessProtocol.h"
 #include "client/WorkspaceClient.h"
 #include "models/ProviderCodec.h"
 #include "platform/AppPaths.h"
@@ -164,6 +167,19 @@ public:
     socket->disconnectFromHost();
   }
 };
+
+QJsonArray longTranscript() {
+  QJsonArray rows;
+  for (int i = 0; i < 18; ++i)
+    rows.append(QJsonObject{
+        {"id", QUuid::createUuid().toString(QUuid::WithoutBraces)},
+        {"role", i % 2 ? "assistant" : "user"},
+        {"status", i % 2 ? "succeeded" : "saved"},
+        {"text", QString("第%1行:").arg(i) + QString(kMaxStateBytes / 8, 'a')},
+        {"objectId", ""},
+        {"createdAt", "2026-12-14T10:00:00.123Z"}});
+  return rows;
+}
 } // namespace
 class InteractionTests final : public QObject {
   Q_OBJECT
@@ -935,16 +951,7 @@ private slots:
     QVERIFY2(project, qPrintable(error));
     QJsonObject saved;
     QVERIFY(ProjectStore::readConversation(*project, saved, error));
-    QJsonArray rows;
-    for (int i = 0; i < 18; ++i)
-      rows.append(QJsonObject{
-          {"id", QUuid::createUuid().toString(QUuid::WithoutBraces)},
-          {"role", i % 2 ? "assistant" : "user"},
-          {"status", i % 2 ? "succeeded" : "saved"},
-          {"text",
-           QString("第%1行:").arg(i) + QString(kMaxStateBytes / 8, 'a')},
-          {"objectId", ""},
-          {"createdAt", "2026-12-14T10:00:00.123Z"}});
+    const auto rows = longTranscript();
     saved["messages"] = rows;
     QVERIFY2(ProjectStore::saveConversation(*project, saved, error),
              qPrintable(error));
@@ -968,6 +975,61 @@ private slots:
       offset = start + body.size();
     }
     QVERIFY(workspace.prepareClose());
+  }
+
+  void workbenchReopensSegmentedPreview() {
+    QTemporaryDir home;
+    QFile input(home.filePath("sample"));
+    QVERIFY(input.open(QIODevice::WriteOnly));
+    QCOMPARE(input.write("sample"), 6);
+    input.close();
+    const QJsonObject context{{"loaded", true},
+                              {"input_path", input.fileName()},
+                              {"project_id", "example"},
+                              {"epoch", "one"}};
+    QString error;
+    const auto binding =
+        WorkbenchConversation::open(home.path(), context, error);
+    QVERIFY2(binding, qPrintable(error));
+    QVERIFY(QDir().mkpath(binding->Directory));
+    const auto project =
+        ProjectStore::create(binding->Directory, binding->Name, error);
+    QVERIFY2(project, qPrintable(error));
+    QJsonObject saved;
+    QVERIFY(ProjectStore::readConversation(*project, saved, error));
+    const auto rows = longTranscript();
+    saved["messages"] = rows;
+    QVERIFY2(ProjectStore::saveConversation(*project, saved, error),
+             qPrintable(error));
+
+    // Reopen through the plugin's client without attaching a worker or a model.
+    QJsonObject update;
+    HarnessProcess process;
+    connect(&process, &HarnessProcess::failed, this,
+            [&](const QString &text) { error = text; });
+    connect(&process, &HarnessProcess::received, this,
+            [&](const QJsonObject &message) {
+              if (message["type"] == "error")
+                error = message["text"].toString();
+              else if (message["type"] != "ready")
+                update = message;
+            });
+    QVERIFY2(process.start(home.path(), "en", error), qPrintable(error));
+    QVERIFY(process.initialize("workbench", {{"context", context}}));
+    QTRY_VERIFY_WITH_TIMEOUT(!update.isEmpty() || !error.isEmpty(), 15000);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(update["type"].toString(), "messages");
+    QJsonArray restored;
+    QVERIFY(wire::replaceTail(restored, update));
+    QCOMPARE(restored.size(), rows.size());
+    for (qsizetype i = 0; i < rows.size(); ++i) {
+      const auto entry = restored.at(i).toObject();
+      const auto original = rows.at(i).toObject();
+      for (const auto *field : {"role", "status", "text"})
+        QVERIFY(entry[field] == original[field]);
+      QVERIFY(!entry.contains("id"));
+      QVERIFY(!entry.contains("objectId"));
+    }
   }
 
   void continuationKeepsOnlyPublicChatAndHonorsModelLimits() {
@@ -2643,13 +2705,22 @@ private slots:
     QVERIFY(!EvidenceStore::validateBindings(*project, {reference}, error));
     QVERIFY(!ResearchPlan::save(*project, "", plan, "run", error));
   }
+  void snapshotEvidenceOutlivesItsMcpProcess_data() {
+    QTest::addColumn<QString>("fileName");
+    QTest::addColumn<bool>("complete");
+    QTest::newRow("all pages") << QString("object.bin") << true;
+    QTest::newRow("skipped character") << QString("gap.bin") << false;
+    QTest::newRow("premature end") << QString("short.bin") << false;
+  }
   void snapshotEvidenceOutlivesItsMcpProcess() {
+    QFETCH(QString, fileName);
+    QFETCH(bool, complete);
     QTemporaryDir directory;
     QString error;
     auto project =
         ProjectStore::create(directory.filePath("project"), "Snapshot", error);
     QVERIFY(project.has_value());
-    QFile fixture(directory.filePath("object.bin"));
+    QFile fixture(directory.filePath(fileName));
     QVERIFY(fixture.open(QIODevice::WriteOnly));
     fixture.write("local fixture");
     fixture.close();
@@ -2684,8 +2755,8 @@ private slots:
             done = true;
           });
       QTRY_VERIFY_WITH_TIMEOUT(done, 15000);
-      QVERIFY2(result["evidence_complete"].toBool(),
-               QJsonDocument(result).toJson().constData());
+      QCOMPARE(result["evidence_complete"].toBool(), complete);
+      QCOMPARE(result.contains("evidence_issue"), !complete);
       evidenceId = result["evidence_id"].toString();
     }
     AnalysisSession replacement;
@@ -2705,10 +2776,14 @@ private slots:
       QJsonObject page;
       QVERIFY2(EvidenceStore::read(*project, evidenceId, page, error, offset),
                qPrintable(error));
+      QCOMPARE(page["complete"].toBool(), complete);
       content += page["text"].toString();
       offset = page["nextOffset"].toInteger();
     } while (offset >= 0);
-    QCOMPARE(content, QString(600000, QChar(0x7ed3)) + " snapshot end");
+    const auto expected = QString::fromUcs4(U"\U0001F50D") +
+                          QString(600000, QChar(0x7ed3)) + " snapshot end";
+    // An inconsistent second page cannot replace or extend the verified first.
+    QVERIFY(content == (complete ? expected : expected.left(32769)));
   }
   void executionTracePreservesObjectAndSkippedCalls() {
     ExecutionTrace trace;

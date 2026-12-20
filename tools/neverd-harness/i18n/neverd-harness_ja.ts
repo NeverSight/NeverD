@@ -5715,6 +5715,10 @@ Notes, scripts and reports appear here.</source>
         <translation>保存された根拠が無効です。</translation>
     </message>
     <message>
+        <source>The saved text length does not match the evidence record. This text is for reference only.</source>
+        <translation>保存されたテキストの長さが根拠の記録と一致しません。このテキストは参照専用です。</translation>
+    </message>
+    <message>
         <source>Evidence belongs to a different analysis object/version.</source>
         <translation>別の解析対象または版の根拠です。</translation>
     </message>

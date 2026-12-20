@@ -1,6 +1,6 @@
 **언어**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 7c261aebc397b5f7497ab11462ea22965c33e01bca20ed09a2326411413228c9 -->
+<!-- i18n-source: 61ad149cdcd4a94b1fcdaa480ee6b3e9c73eab98de805c1a5000bcda904cfda7 -->
 
 [← NeverD 프로젝트](project.md)
 
@@ -31,7 +31,7 @@
 | [데스크톱 워크벤치](gui.md) | 고전적인 디스어셈블러 레이아웃, 별도 작업 프로세스, 프로젝트 데이터베이스, 현지화와 MCP 연결 |
 | [NeverD Harness](../../tools/neverd-harness/README.md) | 프로젝트 대화, 모델 프로토콜, 위임 분석, 이동 가능한 메모리 및 GUI 채팅 플러그인 |
 | [Harness 도구 센터와 MCP 게이트웨이](harness-tools.md) | 로컬 MCP 서버와 프로세스 플러그인을 한곳에서 관리하고 Harness와 외부 클라이언트에 별도로 권한 부여 |
-| [Harness와 워크벤치 아키텍처](harness-architecture.md) | 여러 대상에 걸친 조사, 근거 확인 및 현재 프로젝트에서의 변경 검토에 관한 제안 |
+| [Harness와 워크벤치 아키텍처](harness-architecture.md) | 여러 대상에 걸친 조사, 근거 확인 및 현재 프로젝트에서의 변경 검토에 대한 역할 분담 |
 | [분석 이미지 섹션](analysis-sections.md) | C ABI, 워커, CLI, 워크벤치로 구체화된 코드와 데이터 추가; 네이티브 뷰와 프로젝트 저장 |
 | [라이브러리 인식](library-recognition.md) | 근거에 따른 STL, ATL/MFC, COM, libc 식별, 프로필 및 복원 가능한 C 코드 접기 |
 | [데스크톱 검증 기록](gui-qualification.md) | 측정된 GUI 증거, 패키징 범위와 남은 플랫폼 검증 |

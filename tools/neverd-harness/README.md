@@ -1295,6 +1295,16 @@ transcript updates and workbench tool execution arrive as events. Keep stdin
 open while receiving events. Closing it cancels active work and closes the
 session.
 
+Both desktop clients opt in to `transcriptFrames: true` on initialization.
+For an oversized update, concatenate the decoded base64 `data` fields of
+consecutive `transcript_part` frames at their byte `offset`s, starting at
+zero. Apply the JSON object only after `last: true`. The shared
+[process client](client/HarnessProcess.cpp) accepts a workbench `messages`
+update in workbench mode, and workspace or side-chat history and Markdown
+exports in workspace mode. The workbench projection is still limited to
+role, text, status and run ID. Clients that omit the option get one frame
+or a size error, not a truncated update.
+
 In workspace mode, `sessionMarkdown(projectId, sessionId, sideChatId)` returns
 the [conversation snapshot](#export-a-conversation) without selecting it.
 Pass the session ID as listed (the original session uses `""`) and an empty
@@ -1907,8 +1917,8 @@ the recent messages, queue and draft. Copy the whole project, not just the
 index. Missing or damaged segments are errors, not empty history. This does
 not compact the model context. Each file retains its 8 MiB limit; editing
 and export materialize at most 128 MiB of stored transcript per chat.
-The desktop workspace negotiates multipart transcript updates and Markdown
-exports without raising the 16 MiB limit on individual protocol frames.
+Both desktop clients can restore their own segmented transcripts without
+raising the 16 MiB limit on individual protocol frames.
 
 Project IDs and object IDs are UUIDs independent of runtime ownership tokens.
 An object receives a separate local ID in every project, even when its file hash
@@ -3336,7 +3346,13 @@ and **Change review**, in addition to files, object progress, memory and side ch
   [instance routing](../../docs/gui.md#links) prefers a live project. Choose
   among identical builds or confirm a moved project. Missing provenance,
   legacy captures, external MCP results, partial snapshots and stale state
-  stay available as historical text. Register a new build separately.
+  stay available as historical text. A missing page or premature end keeps
+  only the verified prefix; resource offsets count Unicode characters, not
+  UTF-16 units or the byte offsets used for saved files. Saved text whose
+  size no longer matches its record is historical only. The inspector uses
+  the [same location check](runtime/WorkbenchLink.cpp) as navigation and
+  native rename review. Its display hints do not authorize a handoff.
+  Register a new build separately.
   Switching between the worker and an external MCP provider takes effect on
   the next inspection; it never relabels an in-flight result. In the chat
   plugin, only a complete, successful read by the same attached worker can
@@ -3705,10 +3721,18 @@ index. Private conversations are not shared between projects.
 ## Implementation boundaries
 
 - `HarnessCli.cpp` owns the command entry point and desktop handshake.
-  `bridge/Stdio.*` handles standard streams for both desktop and gateway
-  protocols. `bridge/` binds the workspace and workbench
-  session modes to the runtime. `client/WorkspaceClient.*` exposes the CLI's
-  workspace state to QML, and both frontends use `client/HarnessProcess.*`.
+  `platform/JsonStdio.*` handles standard streams for both desktop and gateway
+  protocols. Only desktop clients speak `client/HarnessProtocol.h`.
+  `client/WorkspaceClient.*` exposes workspace state to QML; both frontends
+  use `client/HarnessProcess.*` to assemble transcript updates.
+- `bridge/` maps desktop messages to application actions and projects only
+  public chat and execution fields to the workbench. The read-only preview
+  lives in `app/HarnessWorkbenchController.*`. Preparing an attached session
+  reopens the current project under its ordinary lock and drops the preview.
+- `runtime/WorkbenchLink.*` checks locations and handles discovery and IPC for
+  both navigation and change review. It does not choose an investigation or
+  commit a live edit. `app/WorkbenchHandoff.cpp` binds the user's selection
+  to the active conversation; the workbench owns live approval and writes.
 - `project/ProjectStore.*` owns persistent schemas, validation, binary identity
   and memory exchange. It has no QML or model-provider dependency.
   `GoalState.*` owns persisted objective validation and interrupted-run recovery.
