@@ -69,6 +69,12 @@ class HarnessAppearanceTests : public QObject {
     return nullptr;
   }
 
+  static bool waitForFrame(QQuickWindow &window) {
+    QSignalSpy frame(&window, &QQuickWindow::frameSwapped);
+    window.update();
+    return frame.wait();
+  }
+
   // A temporary home directory does not isolate the native clipboard.
   static bool hasIsolatedClipboard() {
     return QGuiApplication::platformName() == "offscreen";
@@ -4975,9 +4981,7 @@ ColumnLayout {
       };
       const auto click = [&](const QString &id) {
         // A menu item is visible a frame before its final position.
-        QSignalSpy frame(&window, &QQuickWindow::frameSwapped);
-        window.update();
-        QVERIFY(frame.wait());
+        QVERIFY(waitForFrame(window));
         auto *button = find(id);
         QVERIFY2(button, qPrintable(id));
         const auto center = button->mapToScene(button->boundingRect().center());
@@ -5191,9 +5195,7 @@ ChatTranscript {
     const auto find = [&](const char *id) { return visibleItem(list, id); };
     const auto click = [&](const char *id) {
       // The delegate exists before the layouts have moved the target.
-      QSignalSpy frame(&window, &QQuickWindow::frameSwapped);
-      window.update();
-      QVERIFY(frame.wait());
+      QVERIFY(waitForFrame(window));
       auto *button = find(id);
       QVERIFY(button);
       // The execution delegate can precede the transcript's follow timer.
@@ -6557,11 +6559,11 @@ ApplicationWindow {
     QVERIFY(dialog);
     auto click = [&](const QString &name) {
       QTRY_VERIFY(visibleItem(window->contentItem(), name));
+      // The dialog, its list and the row grid all reflow on resize.
+      // Resolve the button only after the new layout has been rendered.
+      QVERIFY(waitForFrame(*window));
       auto *button = visibleItem(window->contentItem(), name);
-      QTRY_VERIFY(button->width() > 0);
-      // Switching between Cancel and Back + Test again changes the footer
-      // layout before the next rendered frame. Use the new hit target.
-      button->parentItem()->ensurePolished();
+      QVERIFY2(button && button->width() > 0, qPrintable(name));
       auto center = [&] {
         return button->mapToScene(button->boundingRect().center());
       };
@@ -6581,8 +6583,10 @@ ApplicationWindow {
         QTRY_VERIFY(pane->contains(pane->mapFromScene(center())));
         break;
       }
-      QTRY_VERIFY(QRectF(QPointF(), window->size()).contains(center()));
+      QTRY_VERIFY2(window->contentItem()->contains(center()), qPrintable(name));
+      QSignalSpy pressed(button, SIGNAL(pressed()));
       QTest::mouseClick(window, Qt::LeftButton, {}, center().toPoint());
+      QVERIFY2(!pressed.isEmpty(), qPrintable(name));
       QCoreApplication::processEvents();
     };
     // An empty list should fit its hint and actions, not reserve the
@@ -6660,7 +6664,8 @@ ApplicationWindow {
     }
     window->resize(460, 640);
     click("connectClaude");
-    QVERIFY(QFileInfo::exists(directory.filePath("claude/.claude.json")));
+    QVERIFY2(QFileInfo::exists(directory.filePath("claude/.claude.json")),
+             qPrintable(dialog->property("problem").toString()));
     QVERIFY(dialog->property("problem").toString().isEmpty());
     QVERIFY(!dialog->property("registration").toString().isEmpty());
     QTRY_VERIFY(visibleItem(window->contentItem(), "disconnectClaude"));
