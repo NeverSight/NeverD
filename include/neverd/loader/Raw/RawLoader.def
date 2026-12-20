@@ -21,6 +21,7 @@ NEVERD_RAW_PROCESSOR("x86_64", X64, Default)
 NEVERD_RAW_PROCESSOR("arm", ARM, ARM)
 NEVERD_RAW_PROCESSOR("thumb", ARM, Thumb)
 NEVERD_RAW_PROCESSOR("aarch64", AArch64, Default)
+NEVERD_RAW_PROCESSOR("m68k", M68K, Default)
 #undef NEVERD_RAW_PROCESSOR
 #endif
 
@@ -34,6 +35,10 @@ NEVERD_RAW_PLATFORM("darwin", MachO, "Apple")
 #ifdef NEVERD_RAW_TEXT
 NEVERD_RAW_TEXT(SegmentName, "seg000")
 NEVERD_RAW_TEXT(EntryName, "start")
+NEVERD_RAW_TEXT(MegaDriveEvidence, "Mega Drive ROM header and reset vector")
+NEVERD_RAW_TEXT(MegaDriveHeaderName, "vectors_and_header")
+NEVERD_RAW_TEXT(MegaDriveROMName, "rom")
+NEVERD_RAW_TEXT(MegaDriveResetName, "Reset_Handler")
 NEVERD_RAW_TEXT(CortexMEvidence,
                 "a Cortex-M vector table at the start of the file")
 NEVERD_RAW_TEXT(CortexMPlacementCode, "binary.cortex_m_base_unconfirmed")

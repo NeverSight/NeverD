@@ -14,13 +14,26 @@
 // NEVERD_CORTEX_M_LIMIT(Id, Value): the shape of the vector table, and how
 // the image's addresses place it (CortexM.h).
 // NEVERD_CORTEX_M_EXCEPTION(Number, Handler): the names of its handlers.
+// NEVERD_MEGA_DRIVE_FIELD(Id, Value): linear cartridge offsets and bounds.
 //
 //===----------------------------------------------------------------------===//
 
 #ifdef NEVERD_RAW_FINGERPRINT
 NEVERD_RAW_FINGERPRINT(LinuxArm64Image, "Linux arm64 Image header", "aarch64")
+NEVERD_RAW_FINGERPRINT(MegaDriveROM, "Mega Drive ROM header and reset vector", "m68k")
 NEVERD_RAW_FINGERPRINT(CortexMVectorTable, "Cortex-M vector table", "thumb")
 #undef NEVERD_RAW_FINGERPRINT
+#endif
+
+#ifdef NEVERD_MEGA_DRIVE_FIELD
+NEVERD_MEGA_DRIVE_FIELD(ResetVector, 0x04)
+NEVERD_MEGA_DRIVE_FIELD(System, 0x100)
+NEVERD_MEGA_DRIVE_FIELD(SystemBytes, 16)
+NEVERD_MEGA_DRIVE_FIELD(ROMStart, 0x1a0)
+NEVERD_MEGA_DRIVE_FIELD(ROMEnd, 0x1a4)
+NEVERD_MEGA_DRIVE_FIELD(Program, 0x200)
+NEVERD_MEGA_DRIVE_FIELD(LinearBytes, 0x400000)
+#undef NEVERD_MEGA_DRIVE_FIELD
 #endif
 
 #ifdef NEVERD_CORTEX_M_STACK

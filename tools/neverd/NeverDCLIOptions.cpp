@@ -27,6 +27,7 @@
 #include "neverd/emulation/ProcessReportFields.h"
 #include "neverd/loader/ARM/ARMModeCLIStrings.h"
 #include "neverd/loader/MachO/DyldCacheLoad.h"
+#include "neverd/loader/Raw/RawLoader.h"
 #include "neverd/pass/Limits.h"
 #include "neverd/sdk/Limits.h"
 #include "neverd/support/Limits.h"
@@ -608,21 +609,19 @@ cl::opt<std::string> LoadCacheImage(
     cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
     cl::sub(SymbolicCmd), cl::sub(ScanCmd), cl::sub(FastDecompileCmd));
 cl::opt<std::string> LoadProcessor(
-    "processor",
-    cl::desc("Processor a binary file's code runs on: x86, x86_64, arm, "
-             "thumb or aarch64; auto, the default, reads it from the bytes"),
-    cl::init(""), cl::value_desc("processor"), cl::sub(LiftCmd),
-    cl::sub(DecompileCmd), cl::sub(PatchCmd), cl::sub(InfoCmd),
-    cl::sub(StringsCmd), cl::sub(XrefsCmd), cl::sub(PathsCmd),
-    cl::sub(CallTreeCmd), cl::sub(FuncsCmd), cl::sub(DisasmCmd),
-    cl::sub(CfgCmd), cl::sub(HexCmd), cl::sub(ImportsCmd), cl::sub(ExportsCmd),
-    cl::sub(SegmentsCmd), cl::sub(ExportCmd), cl::sub(BookmarksCmd),
-    cl::sub(AnnotateCmd), cl::sub(CallGraphCmd), cl::sub(RenameCmd),
-    cl::sub(FunctionEditsCmd), cl::sub(ItemsCmd), cl::sub(OperandsCmd),
-    cl::sub(SearchCmd), cl::sub(SectionsCmd), cl::sub(SymbolsCmd),
-    cl::sub(RelocsCmd), cl::sub(HeadersCmd), cl::sub(EntryPointsCmd),
-    cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
-    cl::sub(SymbolicCmd), cl::sub(ScanCmd), cl::sub(FastDecompileCmd));
+    "processor", cl::desc(kRawProcessorHelp), cl::init(""),
+    cl::value_desc("processor"), cl::sub(LiftCmd), cl::sub(DecompileCmd),
+    cl::sub(PatchCmd), cl::sub(InfoCmd), cl::sub(StringsCmd), cl::sub(XrefsCmd),
+    cl::sub(PathsCmd), cl::sub(CallTreeCmd), cl::sub(FuncsCmd),
+    cl::sub(DisasmCmd), cl::sub(CfgCmd), cl::sub(HexCmd), cl::sub(ImportsCmd),
+    cl::sub(ExportsCmd), cl::sub(SegmentsCmd), cl::sub(ExportCmd),
+    cl::sub(BookmarksCmd), cl::sub(AnnotateCmd), cl::sub(CallGraphCmd),
+    cl::sub(RenameCmd), cl::sub(FunctionEditsCmd), cl::sub(ItemsCmd),
+    cl::sub(OperandsCmd), cl::sub(SearchCmd), cl::sub(SectionsCmd),
+    cl::sub(SymbolsCmd), cl::sub(RelocsCmd), cl::sub(HeadersCmd),
+    cl::sub(EntryPointsCmd), cl::sub(SwitchesCmd), cl::sub(DashboardCmd),
+    cl::sub(SigsCmd), cl::sub(SymbolicCmd), cl::sub(ScanCmd),
+    cl::sub(FastDecompileCmd));
 cl::opt<std::string> LoadPlatform(
     "platform",
     cl::desc("Platform whose conventions a binary file's code follows: "

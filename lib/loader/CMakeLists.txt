@@ -155,6 +155,7 @@ add_neverd_component_library(NeverDLoader
   EVM/EVMLoader.cpp
   Raw/CortexM.cpp
   Raw/ISAIdentify.cpp
+  Raw/MegaDrive.cpp
   Raw/RawFingerprints.cpp
   Raw/RawLoader.cpp
   ${NEVERD_ISA_MODEL_INC}

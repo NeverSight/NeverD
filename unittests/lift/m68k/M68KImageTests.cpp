@@ -1,0 +1,632 @@
+//===- M68KImageTests.cpp - 68000 object and cartridge recovery -----------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Self-contained 68000 images exercise placement, relocation, register
+/// preservation, stack parameters and source emission without a cross linker.
+//===----------------------------------------------------------------------===//
+
+#include "../../../lib/ir/med/lower/M68K/ELFCalls.h"
+#include "../core/SourceCallExecution.h"
+#include "gtest/gtest.h"
+
+#include "neverd/ArchSupport.h"
+#include "neverd/backend/c/HighC/HighCEmitter.h"
+#include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
+#include "neverd/ir/TargetRegInfo.h"
+#include "neverd/lift/M68K/M68KRegisters.h"
+#include "neverd/loader/ELF/ELFLoader.h"
+#include "neverd/loader/Raw/ISAIdentify.h"
+#include "neverd/loader/Raw/RawLoader.h"
+#include "neverd/pipeline/Pipeline.h"
+
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringRef.h"
+#include "llvm/IR/LLVMContext.h"
+#include "llvm/IR/Verifier.h"
+#include "llvm/Object/ObjectFile.h"
+#include "llvm/ObjectYAML/yaml2obj.h"
+#include "llvm/Support/Endian.h"
+#include "llvm/Support/Error.h"
+#include "llvm/Support/FormatVariadic.h"
+#include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/raw_ostream.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+using namespace neverd;
+namespace {
+
+llvm::Expected<BinaryImage> loadObject(llvm::StringRef YAML) {
+  llvm::SmallVector<char, 0> Storage;
+  std::string Diagnostic;
+  auto Obj = llvm::yaml::yaml2ObjectFile(
+      Storage, YAML, [&](const llvm::Twine &T) { Diagnostic = T.str(); });
+  if (!Obj)
+    return llvm::createStringError("fixture: %s", Diagnostic.c_str());
+  return ELFLoader().loadBuffer(Obj->getMemoryBufferRef());
+}
+
+struct Object {
+  llvm::StringRef Code = "4eba00004e75"; // JSR (0,PC) ; RTS
+  llvm::StringRef Encoding = "ELFDATA2MSB";
+  llvm::StringRef Relocation = "R_68K_PC16";
+  unsigned Offset = 2;
+  int Addend = 0;
+  llvm::StringRef Extra;
+  bool Data = false;
+  llvm::StringRef SymbolType = "STT_NOTYPE";
+  llvm::StringRef Symbol = "next";
+  llvm::StringRef ExtraSymbols;
+
+  llvm::Expected<BinaryImage> load() const {
+    auto YAML =
+        llvm::formatv(R"(--- !ELF
+FileHeader:
+  Class: ELFCLASS32
+  Data: {0}
+  Type: ET_REL
+  Machine: EM_68K
+Sections:
+  - Name: .text
+    Type: SHT_PROGBITS
+    Flags: [ SHF_ALLOC, {7} ]
+    AddressAlign: 2
+    Content: "{1}"
+  - Name: .rela.text
+    Type: SHT_RELA
+    Flags: [ SHF_INFO_LINK ]
+    Link: .symtab
+    Info: .text
+    Relocations:
+      - Offset: {2}
+        Symbol: {10}
+        Type: {3}
+        Addend: {4}
+{5}
+Symbols:
+  - Name: loop
+    Type: {8}
+    Binding: STB_GLOBAL
+    Section: .text
+    Size: {6}
+  - Name: {10}
+    Type: {9}
+    Binding: STB_GLOBAL
+{11}
+)",
+                      Encoding, Code, Offset, Relocation, Addend, Extra,
+                      Code.size() / 2, Data ? "SHF_WRITE" : "SHF_EXECINSTR",
+                      Data ? "STT_OBJECT" : "STT_FUNC", SymbolType, Symbol,
+                      ExtraSymbols)
+            .str();
+    return loadObject(YAML);
+  }
+};
+
+void render(PipelineResult &R, BinaryImage &Img, bool LLVM, std::string &Text) {
+  CEmitterOptions Emit;
+  Emit.Image = &Img;
+  Emit.TheArch = Img.Arch;
+  Emit.Format = Img.abiFormat();
+  llvm::raw_string_ostream Out(Text);
+  if (LLVM) {
+    ASSERT_TRUE(R.LlvmModule);
+    ASSERT_FALSE(llvm::verifyModule(*R.LlvmModule, &llvm::errs()));
+    ASSERT_TRUE(LLVMCEmitter().emit(*R.LlvmModule, Out, Emit));
+  } else {
+    ASSERT_TRUE(HighCEmitter().emit(R.HighFuncs, Out, Emit));
+  }
+}
+
+enum class AddressCheck { None, StackOnly, Pointer };
+void verifySource(BinaryImage &Img, va_t Address, unsigned Params,
+                  llvm::StringRef Expect, bool RequireImmutable = false,
+                  AddressCheck Check = AddressCheck::None,
+                  llvm::StringRef Driver = {}) {
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.OnlyFunctionEntries = {Address};
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Ctx;
+    auto R = Pipeline().run(Img, Ctx, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.FunctionAudits.size(), 1u);
+    ASSERT_TRUE(R.FunctionAudits.front().UnsupportedInstructions.empty());
+    ASSERT_EQ(R.MedFuncs.size(), 1u);
+    EXPECT_EQ(R.MedFuncs.front().Params.size(), Params);
+    if (RequireImmutable)
+      EXPECT_TRUE(R.MedFuncs.front().MutableStackParamHomes.empty());
+    EXPECT_FALSE(R.MedFuncs.front().ReturnsNoValue);
+    std::string Text;
+    ASSERT_NO_FATAL_FAILURE(render(R, Img, LLVM, Text));
+    EXPECT_NE(Text.find(Expect.str()), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("neverd.not-decompiled"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("__builtin_trap") != std::string::npos,
+              Check == AddressCheck::Pointer)
+        << Text;
+    if (Check != AddressCheck::None) {
+      EXPECT_EQ(Text.find("stack_storage"), std::string::npos) << Text;
+      EXPECT_EQ(Text.find("frame_base"), std::string::npos) << Text;
+    }
+    EXPECT_EQ(Text.find(">> 32"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("(uint32_t)((uint64_t)(uintptr_t)"), std::string::npos)
+        << Text;
+    if (!Driver.empty()) {
+      const auto Program = Text + "\n#define SUBJECT " +
+                           R.MedFuncs.front().Name + "\n" + Driver.str();
+      source_call_execution_test::compileAndRun(Program, {"-O2"});
+    }
+  }
+}
+
+TEST(M68KObject, DirectTransfersUseTheExtensionPC) {
+  for (auto Kind : {"R_68K_PC16", "R_68K_PLT16"}) {
+    SCOPED_TRACE(Kind);
+    Object File;
+    File.Relocation = Kind;
+    auto Img = File.load();
+    ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+    EXPECT_EQ(Img->Arch, Arch::M68K);
+    EXPECT_FALSE(archLittleEndian(Img->Arch));
+    const auto *Text = Img->getSegmentFor(0);
+    ASSERT_NE(Text, nullptr);
+    ASSERT_GE(Text->Data.size(), 4u);
+    const auto Offset = llvm::support::endian::read16be(Text->Data.data() + 2);
+    EXPECT_NE(Img->findImportAt(2 + Offset), nullptr);
+    ASSERT_NE(Img->findImport("next"), nullptr);
+  }
+}
+
+Object picObject() {
+  Object File;
+  // Save A5, load the GOT, push the two arguments, load a cell into A0,
+  // JSR (A0), release arguments, restore A5, return.
+  File.Code = "2f0d4bfa00002f2f000c2f2f000c206d00004e90508f2a5f4e75";
+  File.Offset = 16;
+  File.Symbol = "__mulsi3";
+  File.Relocation = "R_68K_GOTOFF16";
+  File.Extra = "      - { Offset: 4, Symbol: _GLOBAL_OFFSET_TABLE_, Type: "
+               "R_68K_GOTPCREL16 }";
+  File.ExtraSymbols =
+      "  - { Name: _GLOBAL_OFFSET_TABLE_, Binding: STB_GLOBAL }";
+  return File;
+}
+
+TEST(M68KObject, ImmutableGOTCallKeepsTheImportNameAndStackArguments) {
+  auto Img = picObject().load();
+  ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+  const auto *Text = Img->readVA(0, 18);
+  ASSERT_NE(Text, nullptr);
+  const auto Base = 4u + llvm::support::endian::read16be(Text + 4);
+  const auto Slot = Base + llvm::support::endian::read16be(Text + 16);
+  const auto *Cell = Img->readVA(Slot, 4);
+  ASSERT_NE(Cell, nullptr);
+  const auto Function = llvm::support::endian::read32be(Cell);
+  ASSERT_TRUE(Img->ObjectExternFunctionEntries.count(Function));
+  EXPECT_EQ(Img->findImport("_GLOBAL_OFFSET_TABLE_"), nullptr);
+  verifySource(*Img, 0, 2, "__mulsi3(arg0, arg1)");
+  MedCallTarget Target{Slot, true, 0, ConstantAddressProvenance::DataAddress};
+  ASSERT_TRUE(m68k::immutableImportSlot(*Img, Target));
+  Target.Provenance = ConstantAddressProvenance::Unknown;
+  EXPECT_FALSE(m68k::immutableImportSlot(*Img, Target));
+  Target.Provenance = ConstantAddressProvenance::DataAddress;
+  auto &Binding = Img->ImportStorageSlots.at(Slot);
+  Binding.Addend = 2;
+  EXPECT_FALSE(m68k::immutableImportSlot(*Img, Target));
+  Binding.Addend = 0;
+  Img->ConflictingImportStorageSlots.insert(Slot);
+  EXPECT_FALSE(m68k::immutableImportSlot(*Img, Target));
+  Img->ConflictingImportStorageSlots.erase(Slot);
+  for (auto &S : Img->Segments)
+    if (S.VA == Base) {
+      S.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+      ASSERT_TRUE(S.ReadOnlyAfterRelocations);
+      EXPECT_TRUE(m68k::immutableImportSlot(*Img, Target));
+      S.ReadOnlyAfterRelocations = false;
+    }
+  EXPECT_FALSE(m68k::immutableImportSlot(*Img, Target));
+}
+
+TEST(M68KObject, DataGOTCellIsNotAFunctionEvenWithARuntimeSpelling) {
+  auto File = picObject();
+  File.SymbolType = "STT_OBJECT";
+  auto Img = File.load();
+  ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+  EXPECT_EQ(Img->findImport("__mulsi3"), nullptr);
+  ASSERT_EQ(Img->ObjectExternDataCells.size(), 1u);
+  EXPECT_EQ(Img->ObjectExternDataCells.begin()->second, "__mulsi3");
+}
+
+TEST(M68KObject, RejectsAmbiguousOrUnsupportedFixupsBeforeLoading) {
+  const auto Reject = [](const Object &File) {
+    auto Img = File.load();
+    ASSERT_FALSE(bool(Img));
+    const auto Error = llvm::toString(Img.takeError());
+    EXPECT_EQ(Error.find("fixture:"), std::string::npos) << Error;
+    EXPECT_FALSE(Error.empty());
+  };
+  Object File;
+  File.Encoding = "ELFDATA2LSB";
+  Reject(File);
+  File = Object{};
+  File.Code = "303a00004e75"; // PC-relative data read is not a call.
+  Reject(File);
+  File = Object{};
+  File.Offset = 6;
+  Reject(File);
+  File.Offset = 1;
+  Reject(File);
+  File = Object{};
+  File.Addend = 2;
+  Reject(File);
+  File = Object{};
+  File.Relocation = "R_68K_16";
+  Reject(File);
+  File = Object{};
+  File.Extra = "      - { Offset: 2, Symbol: next, Type: R_68K_PC16 }";
+  Reject(File);
+  File = Object{};
+  File.SymbolType = "STT_OBJECT";
+  Reject(File);
+  File = Object{};
+  File.Relocation = "R_68K_32";
+  Reject(File); // absolute field on a PC-relative JSR
+  File.Code = "4eb90000";
+  Reject(File); // truncated absolute field
+  File.Code = "4eb900004eba0000";
+  File.Extra = "      - { Offset: 6, Symbol: next, Type: R_68K_PC16 }";
+  Reject(File); // the first relocation would overwrite the second opcode
+  File = picObject();
+  File.Extra = {};
+  Reject(File);
+  File = picObject();
+  File.Addend = 4;
+  Reject(File);
+  File = picObject();
+  File.Code = "2f0d4eba00002f2f000c2f2f000c206d00004e90508f2a5f4e75";
+  Reject(File); // a call cannot materialize the GOT base
+  File = picObject();
+  File.Offset = 12;
+  Reject(File); // a stack operand is not a GOT cell
+}
+
+TEST(M68KObject, AbsoluteFieldsDistinguishTransfersFromDataPointers) {
+  for (bool Data : {false, true}) {
+    Object File;
+    // The same word can occur in ordinary data. Only an executable
+    // section with an absolute transfer can supply the call evidence.
+    File.Code = "4eb9000000004e75";
+    File.Relocation = "R_68K_32";
+    File.Data = Data;
+    auto Img = File.load();
+    ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+    const auto *Section = Img->getSegmentFor(0);
+    ASSERT_NE(Section, nullptr);
+    ASSERT_GE(Section->Data.size(), 6u);
+    const auto Address =
+        llvm::support::endian::read32be(Section->Data.data() + 2);
+    EXPECT_NE(Address, 0u);
+    EXPECT_EQ(Img->ObjectExternDataSymbols.count(Address), unsigned(Data));
+    EXPECT_EQ(Img->findImportAt(Address) != nullptr, !Data);
+  }
+}
+
+TEST(M68KObject, StackArgumentsAndCalleeSavesSurviveTheCallLoop) {
+  // A 12-byte frame with two outgoing slots and a MOVEM save of D2.
+  // D0 carries the result around the backedge. D1 is overwritten before
+  // the comparison on every iteration, so its merge is not a second result.
+  Object File;
+  File.Code =
+      "9ffc0000000c48ef000400087001242f0010220292bc000000026d12"
+      "2e802f420004d4bcffffffff4eba000060e44cef00040008dffc0000000c4e75";
+  File.Relocation = "R_68K_PLT16";
+  File.Offset = 0x2a;
+  auto Img = File.load();
+  ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+  const auto &Regs = getTargetRegInfo(Img->Arch);
+  EXPECT_TRUE(Regs.IntParamRegs.empty());
+  EXPECT_EQ(Regs.integerArgumentLayout(Img->Format).EntryStackBase, 4);
+  EXPECT_EQ(Regs.IntReturnReg, m68k::data(0));
+  EXPECT_EQ(Regs.IntReturnReg2, m68k::data(1));
+  EXPECT_EQ(Regs.integerReturnWordOffset(0), 4u);
+  EXPECT_TRUE(Regs.isCallPreserved(m68k::data(2), 4));
+  verifySource(*Img, 0, 1, "next(");
+}
+
+TEST(M68KObject, CallerRecoversThreeStackWordsAroundDirectTransfer) {
+  Object File;
+  File.Code = "9ffc0000000c202f00142f400004202f00182e804eba0000"
+              "d0af0010dffc0000000c4e75";
+  File.Offset = 0x16;
+  auto Img = File.load();
+  ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+  verifySource(*Img, 0, 3, "arg2");
+}
+
+std::vector<uint8_t> cartridge(llvm::StringRef System) {
+  std::vector<uint8_t> Bytes(0x206);
+  llvm::support::endian::write32be(Bytes.data(), 0x00ffff00);
+  llvm::support::endian::write32be(Bytes.data() + 4, 0x200);
+  std::copy(System.begin(), System.end(), Bytes.begin() + 0x100);
+  llvm::support::endian::write32be(Bytes.data() + 0x1a4, Bytes.size() - 1);
+  // MOVEQ #41,D0 ; ADDQ.L #1,D0 ; RTS.
+  const uint8_t Code[] = {0x70, 0x29, 0x52, 0x80, 0x4e, 0x75};
+  std::copy(std::begin(Code), std::end(Code), Bytes.begin() + 0x200);
+  return Bytes;
+}
+
+llvm::MemoryBufferRef buffer(llvm::ArrayRef<uint8_t> Bytes) {
+  return llvm::MemoryBufferRef(llvm::toStringRef(Bytes), "cartridge.bin");
+}
+
+TEST(M68KObject, PredecrementSaveBeforeTheLoopKeepsBothArguments) {
+  // MOVEM.L D2-D4,-(SP) is a signed adjustment by -12. The loop body
+  // reads its two arguments at +16 and +20 before the backedge.
+  const uint8_t Code[] = {0x48, 0xe7, 0x38, 0x00, 0x24, 0x2f, 0x00, 0x10, 0x20,
+                          0x2f, 0x00, 0x14, 0x72, 0x0f, 0xc2, 0x82, 0x67, 0x14,
+                          0x26, 0x02, 0xb3, 0x83, 0xd0, 0x83, 0x28, 0x01, 0xd8,
+                          0x84, 0x26, 0x02, 0x96, 0x84, 0xb7, 0x80, 0x53, 0x81,
+                          0x66, 0xec, 0x4c, 0xdf, 0x00, 0x1c, 0x4e, 0x75};
+  RawLoadOptions Options;
+  Options.TheArch = Arch::M68K;
+  Options.Platform = BinaryFormat::ELF;
+  Options.Base = 0x1000;
+  auto Img = RawLoader(Options).loadBuffer(buffer(Code));
+  ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+  verifySource(*Img, Options.Base, 2, "arg1", true);
+}
+
+llvm::Expected<BinaryImage> returnChain(bool Circular) {
+  // words returns (first, second + 1) in D0:D1. both consumes the pair
+  // through tail -> via -> relay -> words. one overwrites the D1 it gets
+  // from justone. In the circular case relay calls tail instead of words.
+  std::string YAML = R"(--- !ELF
+FileHeader: { Class: ELFCLASS32, Data: ELFDATA2MSB, Type: ET_REL, Machine: EM_68K }
+Sections:
+  - Name: .text
+    Type: SHT_PROGBITS
+    Flags: [ SHF_ALLOC, SHF_EXECINSTR ]
+    AddressAlign: 2
+    Content: ")"
+                     "202f0004222f000852814e75"                     // words
+                     "2f2f00082f2f00084eb900000000508f4e75"         // relay
+                     "54af00084ef900000000"                         // tail
+                     "2f2f00082f2f00084eb900000000508f4e75"         // justone
+                     "2f2f00082f2f00084eb900000000508f4e714e75"     // via
+                     "2f2f00082f2f00084eb900000000508fb3804e75"     // both
+                     "2f2f00082f2f00084eb900000000508f720054804e75" // one
+                     R"("
+  - Name: .rela.text
+    Type: SHT_RELA
+    Flags: [ SHF_INFO_LINK ]
+    Link: .symtab
+    Info: .text
+    Relocations:
+      - { Offset: 0x16, Symbol: )";
+  YAML += Circular ? "tail" : "words";
+  YAML += R"(, Type: R_68K_32 }
+      - { Offset: 0x24, Symbol: via, Type: R_68K_32 }
+      - { Offset: 0x32, Symbol: words, Type: R_68K_32 }
+      - { Offset: 0x44, Symbol: relay, Type: R_68K_32 }
+      - { Offset: 0x58, Symbol: tail, Type: R_68K_32 }
+      - { Offset: 0x6c, Symbol: justone, Type: R_68K_32 }
+Symbols:
+  - { Name: words, Type: STT_FUNC, Binding: STB_GLOBAL, Section: .text, Value: 0, Size: 12 }
+  - { Name: relay, Type: STT_FUNC, Binding: STB_GLOBAL, Section: .text, Value: 0xc, Size: 18 }
+  - { Name: tail, Type: STT_FUNC, Binding: STB_GLOBAL, Section: .text, Value: 0x1e, Size: 10 }
+  - { Name: justone, Type: STT_FUNC, Binding: STB_GLOBAL, Section: .text, Value: 0x28, Size: 18 }
+  - { Name: via, Type: STT_FUNC, Binding: STB_GLOBAL, Section: .text, Value: 0x3a, Size: 20 }
+  - { Name: both, Type: STT_FUNC, Binding: STB_GLOBAL, Section: .text, Value: 0x4e, Size: 20 }
+  - { Name: one, Type: STT_FUNC, Binding: STB_GLOBAL, Section: .text, Value: 0x62, Size: 22 }
+)";
+  return loadObject(YAML);
+}
+
+TEST(M68KObject, CircularForwardingCannotProveAResultPair) {
+  auto Img = returnChain(true);
+  ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+  PipelineOptions Options;
+  Options.SourceProjection = true;
+  Options.EmitDumpOutput = false;
+  llvm::LLVMContext Ctx;
+  auto R = Pipeline().run(*Img, Ctx, Options);
+  ASSERT_TRUE(R.Success) << R.Error;
+  ASSERT_EQ(R.MedFuncs.size(), 7u);
+  for (const auto &Func : R.MedFuncs)
+    EXPECT_FALSE(Func.ReturnType && Func.ReturnType->Size == 8) << Func.Name;
+}
+
+TEST(M68KObject, BothResultWordsSurviveACallOrTailJumpOnlyWhenObserved) {
+  auto Img = returnChain(false);
+  ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    PipelineOptions Options;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Ctx;
+    auto R = Pipeline().run(*Img, Ctx, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 7u);
+    std::string Text;
+    ASSERT_NO_FATAL_FAILURE(render(R, *Img, LLVM, Text));
+    ASSERT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("32_t justone("), std::string::npos) << Text;
+    source_call_execution_test::compileAndRun(Text + R"c(
+int main(void) {
+    const uint32_t v[] = {0, 1, 2, UINT32_MAX, UINT32_C(1) << 31};
+    for (unsigned i = 0; i < sizeof(v) / sizeof(*v); ++i)
+        for (unsigned j = 0; j < sizeof(v) / sizeof(*v); ++j) {
+            uint32_t a = v[i], b = v[j];
+            if ((uint32_t)both(a, b) != (a ^ (b + 3)) ||
+                (uint32_t)one(a, b) != a + 2)
+                return 1;
+        }
+    return 0;
+}
+)c",
+                                              {"-O2"});
+  }
+}
+
+TEST(M68KObject, ExtendedSubtractionKeepsBothBorrowsAndTheStickyZero) {
+  // SUB.L low; SUBX.L high; Bcc true. The two subtractions in SUBX
+  // have the same address, but only their combined flags select a result.
+  for (uint8_t Branch : {0x64, 0x67, 0x69}) {
+    SCOPED_TRACE(unsigned(Branch));
+    const uint8_t Code[] = {0x2f, 0x02, 0x20, 0x2f, 0,      0x08, 0x22, 0x2f,
+                            0,    0x10, 0x24, 0x2f, 0,      0x0c, 0x94, 0xaf,
+                            0,    0x14, 0x91, 0x81, Branch, 4,    0x70, 0,
+                            0x60, 2,    0x70, 1,    0x24,   0x1f, 0x4e, 0x75};
+    RawLoadOptions Options;
+    Options.TheArch = Arch::M68K;
+    Options.Platform = BinaryFormat::ELF;
+    Options.Base = 0x1000;
+    auto Img = RawLoader(Options).loadBuffer(buffer(Code));
+    ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+    auto Driver = "#define BRANCH " + std::to_string(Branch) + R"c(
+int main(void) {
+    const uint64_t values[] = {0, 1, UINT32_MAX, UINT64_C(1) << 32,
+                               INT64_MAX, UINT64_C(1) << 63, UINT64_MAX};
+    for (unsigned i = 0; i < sizeof(values) / sizeof(*values); ++i)
+        for (unsigned j = 0; j < sizeof(values) / sizeof(*values); ++j) {
+            uint64_t a = values[i], b = values[j];
+            int overflow = ((a ^ b) & (a ^ (a - b))) >> 63;
+            int want = BRANCH == 0x64 ? a >= b : BRANCH == 0x67 ? a == b : overflow;
+            if (SUBJECT(a >> 32, (uint32_t)a, b >> 32, (uint32_t)b) != want)
+                return 1;
+        }
+    return 0;
+}
+)c";
+    verifySource(*Img, Options.Base, 4, "arg3", true, AddressCheck::StackOnly,
+                 Driver);
+  }
+}
+
+TEST(M68KObject, AlignmentChecksDoNotExposeStackArgumentAddresses) {
+  // MOVE.W disp(SP),D0; EXT.L D0; RTS. An immutable big-endian slot
+  // contributes its high word at +4 and its low word at +6. Preserving
+  // an escaped home here would read the host's byte order instead.
+  for (uint8_t Offset : {4, 6}) {
+    SCOPED_TRACE(unsigned(Offset));
+    const uint8_t Code[] = {0x30, 0x2f, 0, Offset, 0x48, 0xc0, 0x4e, 0x75};
+    RawLoadOptions Options;
+    Options.TheArch = Arch::M68K;
+    Options.Platform = BinaryFormat::ELF;
+    Options.Base = 0x1000;
+    auto Img = RawLoader(Options).loadBuffer(buffer(Code));
+    ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+    verifySource(*Img, Options.Base, 1, "arg0", true, AddressCheck::StackOnly);
+  }
+}
+
+TEST(M68KObject, AStackArgumentDoesNotGuaranteeAnAlignedPointee) {
+  // MOVEA.L 4(SP),A0 followed by MOVE.L (A0),D0 and RTS.
+  const uint8_t Code[] = {0x20, 0x6f, 0, 4, 0x20, 0x10, 0x4e, 0x75};
+  RawLoadOptions Options;
+  Options.TheArch = Arch::M68K;
+  Options.Platform = BinaryFormat::ELF;
+  Options.Base = 0x1000;
+  auto Img = RawLoader(Options).loadBuffer(buffer(Code));
+  ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+  verifySource(*Img, Options.Base, 1, "arg0", true, AddressCheck::Pointer);
+}
+
+TEST(M68KCartridge, MapsOnlyTheProgramAsExecutable) {
+  for (auto System :
+       {"SEGA MEGA DRIVE ", "SEGA GENESIS    ", "SEGA MEGADRIVE  "}) {
+    SCOPED_TRACE(System);
+    const auto Bytes = cartridge(System);
+    const auto ID = readRawFingerprint(Bytes);
+    ASSERT_TRUE(ID);
+    EXPECT_EQ(ID->Processor, "m68k");
+    EXPECT_EQ(ID->Entry, 0x200u);
+    auto Loader = RawLoader::detect(Bytes);
+    ASSERT_TRUE(Loader);
+    auto Img = Loader->loadBuffer(buffer(Bytes));
+    ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+    EXPECT_EQ(Img->Arch, Arch::M68K);
+    EXPECT_EQ(Img->Format, BinaryFormat::Raw);
+    EXPECT_EQ(Img->Entry, ID->Entry);
+    ASSERT_EQ(Img->Segments.size(), 2u);
+    EXPECT_FALSE(Img->Segments[0].isExecutable());
+    EXPECT_FALSE(Img->Segments[0].isWritable());
+    EXPECT_TRUE(Img->Segments[1].isExecutable());
+    EXPECT_FALSE(Img->Segments[1].isWritable());
+    EXPECT_EQ(Img->Segments[1].VA, 0x200u);
+    verifySource(*Img, Img->Entry, 0, "Reset_Handler");
+  }
+}
+
+TEST(M68KCartridge, RecognizedInvalidMappingsAreNotBootable) {
+  const auto Reject = [](llvm::ArrayRef<uint8_t> Bytes) {
+    EXPECT_FALSE(readRawFingerprint(Bytes));
+    auto Loader = RawLoader::detect(Bytes);
+    ASSERT_TRUE(Loader);
+    auto Img = Loader->loadBuffer(buffer(Bytes));
+    ASSERT_FALSE(bool(Img));
+    EXPECT_NE(llvm::toString(Img.takeError()).find("Mega Drive"),
+              std::string::npos);
+  };
+  const auto Good = cartridge("SEGA GENESIS");
+  for (const unsigned N : {0x110, 0x1ff, 0x200, 0x201, 0x202, 0x205})
+    Reject(llvm::ArrayRef(Good).take_front(N));
+  for (const unsigned PC : {0x100u, 0x201u, 0x206u, 0xfffffffeu}) {
+    auto Bytes = Good;
+    llvm::support::endian::write32be(Bytes.data() + 4, PC);
+    Reject(Bytes);
+  }
+  for (const unsigned Field : {0u, 0x1a0u, 0x1a4u}) {
+    auto Bytes = Good;
+    llvm::support::endian::write32be(Bytes.data() + Field, 0xffffffffu);
+    Reject(Bytes);
+  }
+  EXPECT_FALSE(readRawFingerprint(cartridge("SEGA")));
+}
+
+TEST(M68KCartridge, ExplicitRawPlacementRequiresAnInstructionWord) {
+  auto Processor = parseRawProcessor("m68k");
+  ASSERT_TRUE(Processor);
+  RawLoadOptions Options;
+  Options.TheArch = Processor->first;
+  Options.Mode = Processor->second;
+  EXPECT_EQ(Options.TheArch, Arch::M68K);
+  Options.Base = 0xfffffffe;
+  EXPECT_TRUE(bool(resolveRawMapping(Options, 2)));
+  EXPECT_EQ(getRawProcessorName(Options.TheArch, Options.Mode), "m68k");
+  EXPECT_TRUE(kRawProcessorHelp.contains("m68k"));
+  for (auto Platform : {BinaryFormat::COFF, BinaryFormat::MachO}) {
+    auto Other = Options;
+    Other.Platform = Platform;
+    auto Mapping = resolveRawMapping(Other, 2);
+    EXPECT_FALSE(bool(Mapping));
+    llvm::consumeError(Mapping.takeError());
+  }
+  auto Other = Options;
+  Other.Mode = InstructionMode::Thumb;
+  auto InvalidMode = resolveRawMapping(Other, 2);
+  EXPECT_FALSE(bool(InvalidMode));
+  llvm::consumeError(InvalidMode.takeError());
+  for (const auto Size : {1u, 3u}) {
+    auto Mapping = resolveRawMapping(Options, Size);
+    EXPECT_FALSE(bool(Mapping));
+    llvm::consumeError(Mapping.takeError());
+  }
+  Options.Base = 0x1001;
+  auto Odd = resolveRawMapping(Options, 2);
+  EXPECT_FALSE(bool(Odd));
+  llvm::consumeError(Odd.takeError());
+}
+
+} // namespace

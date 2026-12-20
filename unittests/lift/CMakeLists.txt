@@ -1,6 +1,7 @@
 add_neverd_unittest(NeverDELFIntegerTargetTests
   ELFIntegerTargetTests.cpp
   m68k/M68KInstructionTests.cpp
+  m68k/M68KImageTests.cpp
   PPC32PLTTests.cpp
   PPC64ELFv1Tests.cpp
   PPC64ELFv2Tests.cpp

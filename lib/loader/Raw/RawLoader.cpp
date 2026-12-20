@@ -8,6 +8,7 @@
 
 #include "../AArch64LinuxEFI.h"
 #include "../AArch64LinuxKallsyms.h"
+#include "MegaDrive.h"
 
 #include "neverd/Limits.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
@@ -192,6 +193,13 @@ llvm::Expected<RawMapping> resolveRawMapping(const RawLoadOptions &Options,
   if (Entry < Options.Base || Entry - Options.Base >= Size)
     return rawError(
         llvm::formatv("entry {0:x} is outside the loaded bytes", Entry));
+  if (Options.TheArch == Arch::M68K) {
+    if (Options.Mode != InstructionMode::Default ||
+        (Options.Platform && *Options.Platform != BinaryFormat::ELF))
+      return rawError("unsupported 68000 processor mode or platform");
+    if ((Entry & 1) || Size - (Entry - Options.Base) < sizeof(uint16_t))
+      return rawError("68000 entry must point to an aligned instruction word");
+  }
   return RawMapping{Size, Entry, Wide ? Bitness::Bits64 : Bitness::Bits32};
 }
 
@@ -200,6 +208,14 @@ std::unique_ptr<RawLoader> RawLoader::detect(llvm::ArrayRef<uint8_t> Bytes) {
   if (linux_arm64::flatBootEntry(Bytes)) {
     Options.TheArch = Arch::AArch64;
     Options.Platform = BinaryFormat::ELF;
+    return std::make_unique<RawLoader>(std::move(Options));
+  }
+  if (mega_drive::readHeader(Bytes)) {
+    // loadBuffer validates the selected bytes and reads the reset PC.
+    // The cartridge declares no operating system or C calling convention.
+    Options.TheArch = Arch::M68K;
+    Options.ProcessorDetected = true;
+    Options.ProcessorEvidence = kMegaDriveEvidence.str();
     return std::make_unique<RawLoader>(std::move(Options));
   }
   // A Cortex-M part runs only Thumb code, under the AAPCS, from the Reset
@@ -236,17 +252,27 @@ RawLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   if (!Mapping)
     return Mapping.takeError();
   const auto Size = Mapping->Size;
-  const auto Entry = Mapping->Entry;
+  auto Entry = Mapping->Entry;
   Img.Arch = Options.TheArch;
   Img.Mode = Options.Mode;
   Img.Bits = Mapping->Bits;
   Img.Base = Options.Base;
-  Img.Entry = Entry;
   // Unknown until detection reads the platform from the code.
   Img.ConventionFormat = Options.Platform.value_or(BinaryFormat::Unknown);
   Img.IsRelocatable = false;
 
   const llvm::ArrayRef<uint8_t> Bytes(Img.Raw.data() + Options.Offset, Size);
+  const auto ROM = Img.Arch == Arch::M68K && !Options.Base
+                       ? mega_drive::readHeader(Bytes)
+                       : std::nullopt;
+  if (ROM) {
+    if (!ROM->Diagnostic.empty())
+      return rawError(ROM->Diagnostic);
+    Entry = Options.Entry.value_or(ROM->Entry);
+    if (Entry < mega_drive::kProgram)
+      return rawError("Mega Drive entry overlaps the vectors or ROM header");
+  }
+  Img.Entry = Entry;
   const auto map = [&](llvm::StringRef Name, uint64_t At, uint64_t Length,
                        uint64_t FileSize, SegmentFlags Flags) {
     auto &Seg = Img.Segments.emplace_back();
@@ -271,7 +297,11 @@ RawLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   const auto RX = SegmentFlags::Readable | SegmentFlags::Executable;
   const auto RW = SegmentFlags::Readable | SegmentFlags::Writable;
   const auto Layout = Whole ? bootSections(Img) : std::nullopt;
-  if (Layout) {
+  if (ROM) {
+    const auto Program = mega_drive::kProgram;
+    map(kMegaDriveHeaderName, 0, Program, Program, SegmentFlags::Readable);
+    map(kMegaDriveROMName, Program, Size - Program, Size - Program, RX);
+  } else if (Layout) {
     // The first words execute in the non-EFI boot path. Keep extra raw
     // bytes after image_size addressable, but not part of executable text.
     map("<Image header>", 0, Layout->Text.VirtualAddress,
@@ -325,7 +355,8 @@ RawLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
             llvm::formatv(kCortexMPlacementText.data(), Img.Base).str());
   }
   const auto EntryHandler = Handlers.find(Entry);
-  Img.addSymbol(EntryHandler != Handlers.end()
+  Img.addSymbol(ROM && Entry == ROM->Entry ? kMegaDriveResetName.str()
+                : EntryHandler != Handlers.end()
                     ? cortexMHandlerName(EntryHandler->second)
                     : kEntryName.str(),
                 Entry, 0, /*IsFunc=*/true);
