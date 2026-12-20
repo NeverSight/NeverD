@@ -3,7 +3,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import NeverD.Harness
 
-// Find reads the displayed conversation. It never inserts, queues or edits
+// Find reads the displayed chat or project file. It never inserts, queues or edits
 // text, unlike prompt history. Keep one independent cursor per open pane.
 FocusScope {
     id: bar
@@ -11,7 +11,11 @@ FocusScope {
     required property ChatTranscript transcript
     required property Item editor
     required property string sessionKey
-    readonly property bool available: transcript.visible && transcript.count > 0 && !transcript.editingId
+    property MarkdownView preview: null
+    readonly property bool inFile: !!preview && preview.visible
+    property real departure: 0
+    signal seekingFile()
+    readonly property bool available: inFile || (transcript.visible && transcript.count > 0 && !transcript.editingId)
     property bool opened: false
     property var pages: []
     property var matches: []
@@ -19,7 +23,7 @@ FocusScope {
     property int current: -1
     property bool jumped: false
     property bool opening: false
-    readonly property string role: questions.checked ? "user" : replies.checked ? "assistant" : ""
+    readonly property string role: inFile ? "" : questions.checked ? "user" : replies.checked ? "assistant" : ""
     readonly property bool filtered: !!role || matchCase.checked
 
     function resetOptions() {
@@ -33,7 +37,8 @@ FocusScope {
 
     function open() {
         if (!available) return
-        const selection = transcript.findSelection()
+        if (inFile && !opened) departure = preview.viewport.contentY
+        const selection = inFile ? preview.findSelection(0) : transcript.findSelection()
         opened = true
         query.forceActiveFocus()
         if (selection) {
@@ -54,11 +59,13 @@ FocusScope {
         }
         query.selectAll()
     }
-    function dismiss() {
+    function dismiss(cancel = false) {
         opened = false
-        if (transcript.atYEnd) transcript.followTail = true
+        if (inFile && cancel) moveTo(departure)
+        if (!inFile && transcript.atYEnd) transcript.followTail = true
         editor.forceActiveFocus()
     }
+    onInFileChanged: opened = false
     onSessionKeyChanged: opened = false
     onAvailableChanged: if (!available) opened = false
     onOpenedChanged: {
@@ -94,14 +101,14 @@ FocusScope {
         const nextPages = []
         if (query.text) {
             const pattern = new RegExp(query.text.replace(/[.*+?^{}()|[\]\\$]/g, "\\$&"), matchCase.checked ? "g" : "gi")
-            const entries = transcript.messages
+            const entries = inFile ? [preview] : transcript.messages
             let reader = null
             for (let i = 0; i < entries.length; ++i) {
                 if (role && entries[i].role !== role) continue
-                const source = entries[i].text
+                const source = inFile ? preview.source : entries[i].text
                 let page = pages[i]
                 if (!page || page.source !== source) {
-                    let body = transcript.itemAtIndex(i)?.messageBody
+                    let body = inFile ? preview : transcript.itemAtIndex(i)?.messageBody
                     if (!body || body.source !== source) {
                         if (!reader) reader = spare.createObject(bar)
                         body = reader
@@ -133,7 +140,7 @@ FocusScope {
     }
     Connections {
         target: bar.transcript
-        enabled: bar.opened && !!query.text
+        enabled: bar.opened && !bar.inFile && !!query.text
         function onMessagesChanged() { if (!refresh.running) refresh.start() }
     }
     Timer { id: refresh; interval: 120; onTriggered: bar.search(true) }
@@ -164,9 +171,27 @@ FocusScope {
         current = (current + step + matchCount) % matchCount
         Qt.callLater(reveal)
     }
+    function moveTo(y) {
+        seekingFile()
+        const pane = preview.viewport
+        pane.cancelFlick()
+        pane.contentY = Math.max(pane.originY, Math.min(pane.originY + pane.contentHeight - pane.height, y))
+    }
+    function mark(body, hit) {
+        body.select(hit.start, hit.end)
+        highlight = {body: body, start: hit.start, end: hit.end}
+    }
     function reveal() {
         const hit = matches[current]
         if (!hit || opening) return
+        if (inFile) {
+            mark(preview, hit)
+            const pane = preview.viewport
+            const line = preview.positionToRectangle(hit.start)
+            if (line.y < pane.contentY || line.y + line.height > pane.contentY + pane.height)
+                moveTo(line.y - pane.height / 3)
+            return
+        }
         transcript.forceLayout()
         transcript.stopReadingMotion()
         if (transcript.followTail && !transcript.atYEnd) transcript.positionViewAtEnd()
@@ -190,13 +215,12 @@ FocusScope {
     }
     function selectMatch() {
         const hit = matches[current]
-        if (!hit) return
+        if (!hit || inFile) return
         transcript.forceLayout()
         const row = transcript.itemAtIndex(hit.row)
         const body = row?.messageBody
         if (!body || hit.end > body.length) return
-        body.select(hit.start, hit.end)
-        highlight = {body: body, start: hit.start, end: hit.end}
+        mark(body, hit)
         if (inView(body, hit.start)) return
         // Keep the whole reply for context when it fits. Otherwise expose
         // the matching line, which may be pages below the start of the row.
@@ -222,7 +246,7 @@ FocusScope {
     }
     Keys.onEscapePressed: event => {
         event.accepted = !query.inputMethodComposing
-        if (event.accepted) dismiss()
+        if (event.accepted) dismiss(true)
     }
     ButtonGroup { id: speakers }
     ThemedMenu {
@@ -235,6 +259,7 @@ FocusScope {
         }
         ThemedMenuItem {
             id: all
+            visible: !bar.inFile
             objectName: "findEveryone"
             checkable: true
             checked: true
@@ -244,6 +269,7 @@ FocusScope {
         }
         ThemedMenuItem {
             id: questions
+            visible: !bar.inFile
             objectName: "findQuestions"
             checkable: true
             ButtonGroup.group: speakers
@@ -252,13 +278,14 @@ FocusScope {
         }
         ThemedMenuItem {
             id: replies
+            visible: !bar.inFile
             objectName: "findReplies"
             checkable: true
             ButtonGroup.group: speakers
             text: qsTr("Replies only")
             onTriggered: options.apply()
         }
-        ThemedSeparator {}
+        ThemedSeparator { visible: !bar.inFile }
         ThemedMenuItem {
             id: matchCase
             objectName: "findMatchCase"
@@ -283,13 +310,13 @@ FocusScope {
             objectName: "findOptions"
             glyph: "filter"
             checked: bar.filtered || options.visible
-            hint: qsTr("Search options") + (bar.filtered ? " · " + speakers.checkedButton.text : "")
+            hint: qsTr("Search options") + (!bar.inFile && bar.filtered ? " · " + speakers.checkedButton.text : "")
                   + (matchCase.checked ? " · " + matchCase.text : "")
             onClicked: options.open()
         }
         QueryField {
             id: query
-            objectName: "findInChat"
+            objectName: bar.inFile ? "findInFile" : "findInChat"
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             Layout.rightMargin: Theme.spaceTiny
@@ -298,7 +325,7 @@ FocusScope {
             background: null
             selectionColor: Theme.passageSelection
             selectedTextColor: Theme.passageSelectionText
-            placeholderText: qsTr("Find in chat")
+            placeholderText: bar.inFile ? qsTr("Find in file") : qsTr("Find in chat")
             Accessible.description: !text ? "" : bar.matchCount ? counter.text : noResults.text
             Keys.onPressed: event => {
                 if (inputMethodComposing) return

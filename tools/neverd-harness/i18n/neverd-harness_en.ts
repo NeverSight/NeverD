@@ -369,6 +369,10 @@
         <source>Search options</source>
         <translation>Search options</translation>
     </message>
+    <message>
+        <source>Find in file</source>
+        <translation>Find in file</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -852,6 +856,18 @@
 <context>
     <name>Conversation</name>
     <message>
+        <source>Select language mode: %1</source>
+        <translation>Select language mode: %1</translation>
+    </message>
+    <message>
+        <source>Search languages or extensions</source>
+        <translation>Search languages or extensions</translation>
+    </message>
+    <message>
+        <source>No matching languages</source>
+        <translation>No matching languages</translation>
+    </message>
+    <message>
         <source>Project file preview</source>
         <translation>Project file preview</translation>
     </message>
@@ -1212,6 +1228,17 @@ Analysis revision %3 · %4</translation>
     <message>
         <source>Read project file</source>
         <translation>Read project file</translation>
+    </message>
+</context>
+<context>
+    <name>FilePreview</name>
+    <message>
+        <source>Plain text</source>
+        <translation>Plain text</translation>
+    </message>
+    <message>
+        <source>Generic code</source>
+        <translation>Generic code</translation>
     </message>
 </context>
 <context>
@@ -1708,6 +1735,14 @@ Analysis revision %3 · %4</translation>
     <message>
         <source>No conversations need approval.</source>
         <translation>No conversations need approval.</translation>
+    </message>
+    <message>
+        <source>Search listed files</source>
+        <translation>Search listed files</translation>
+    </message>
+    <message>
+        <source>No matches. Expand folders in Project files.</source>
+        <translation>No matches. Expand folders in Project files.</translation>
     </message>
 </context>
 <context>
@@ -2623,6 +2658,10 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Refresh memory</source>
         <translation>Refresh memory</translation>
+    </message>
+    <message>
+        <source>No tasks yet</source>
+        <translation>No tasks yet</translation>
     </message>
 </context>
 <context>

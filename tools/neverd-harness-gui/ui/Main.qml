@@ -61,6 +61,11 @@ ApplicationWindow {
         menu.y = point.y
         menu.open()
     }
+    function toggleSide() {
+        if (sideOpen) sideOpen = false
+        else if (sideViews.length) sideOpen = true
+        else popupAt(viewMenu, panelToggle)
+    }
     function openSide(kind, objectId) {
         if (!backend.activeId) return
         if (kind === "chat" && !backend.sideChat && !backend.createSideChat()) return
@@ -95,6 +100,7 @@ ApplicationWindow {
         if (!remaining.length) {
             sideOpen = false
             sideIndex = 0
+            mainChat.focusContent()
         } else {
             selectSide(Math.min(index, remaining.length - 1))
         }
@@ -204,6 +210,60 @@ ApplicationWindow {
         }
         onRenameRequested: chat => nameDialog.begin(chat.projectId, chat.sessionId, "", chat.title)
     }
+    readonly property string projectPrefix: {
+        const root = backend.activeProject.directory || ""
+        return root.endsWith("/") ? root : root + "/"
+    }
+    function projectFileLabel(path, name) {
+        return path?.startsWith(projectPrefix) ? path.slice(projectPrefix.length) : name
+    }
+    readonly property string previewLabel: backend.previewTitle
+            ? projectFileLabel(backend.previewPath, backend.previewTitle) : ""
+    Shortcut {
+        id: quickFiles
+        sequence: "Ctrl+P"
+        autoRepeat: false
+        enabled: switchButton.enabled && !settingsDialog.visible && !filePicker.visible
+                 && (mainChat.canSwitchByKey || mainChat.readingFile)
+                 && !window.activeFocusItem?.inputMethodComposing
+        onActivated: filePicker.browse()
+    }
+    SearchPicker {
+        id: filePicker
+        parent: heading
+        width: chatSwitcher.width
+        margins: chatSwitcher.margins
+        x: heading.LayoutMirroring.enabled ? heading.width - width : 0
+        filterName: "projectFileQuery"
+        listName: "projectFileResults"
+        placeholder: qsTr("Search listed files")
+        emptyMessage: qsTr("No matches. Expand folders in Project files.")
+        titleRole: "name"
+        detailRole: "folder"
+        checkedIndex: {
+            const current = backend.previewPath
+            return current ? matches.findIndex(file => file.path === current) : -1
+        }
+        // Freeze the same paths as the file tree until Enter or dismissal.
+        // Never crawl closed folders or read file contents while filtering.
+        property var files: []
+        function browse() {
+            backend.refreshFiles()
+            files = backend.files.filter(file => !file.directory).map(file => {
+                const path = window.projectFileLabel(file.path, file.name)
+                return {name: file.name, path: file.path, key: path.toLowerCase(),
+                        folder: path.slice(0, path.lastIndexOf("/") + 1) || "./"}
+            })
+            show()
+        }
+        matches: {
+            if (!query) return files
+            const words = query.split(/\s+/)
+            return files.filter(file => words.every(word => file.key.includes(word)))
+        }
+        onChosen: file => backend.previewFile(file.path)
+        onClosed: files = []
+    }
     RenameConversation {
         id: nameDialog
         parent: Overlay.overlay
@@ -211,7 +271,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Ctrl+F"
-        enabled: !settingsDialog.visible
+        enabled: !settingsDialog.visible && !filePicker.visible && !chatSwitcher.visible
         onActivated: {
             if (!details.findInFocusedChat()) mainChat.findInChat()
         }
@@ -232,7 +292,12 @@ ApplicationWindow {
     Shortcut { enabled: !settingsDialog.visible; sequence: "Ctrl+N"; onActivated: createDialog.open() }
     Shortcut { enabled: !settingsDialog.visible; sequence: "Ctrl+O"; onActivated: openProjectDialog.open() }
     Shortcut { sequence: "Ctrl+,"; onActivated: window.showSettings() }
-    Shortcut { enabled: !settingsDialog.visible; sequence: "Ctrl+B"; onActivated: window.sideOpen = !window.sideOpen }
+    Shortcut {
+        enabled: !!backend.activeId && !settingsDialog.visible
+        sequence: "Ctrl+B"
+        autoRepeat: false
+        onActivated: window.toggleSide()
+    }
     Shortcut {
         id: toggleProjects
         enabled: !settingsDialog.visible && !startupError
@@ -486,7 +551,8 @@ ApplicationWindow {
                         TitleAction {
                             visible: mainChat.canFind
                             glyph: "search"
-                            hint: qsTranslate("ChatFindBar", "Find in chat")
+                            hint: backend.previewTitle ? qsTranslate("ChatFindBar", "Find in file")
+                                                       : qsTranslate("ChatFindBar", "Find in chat")
                             focusPolicy: Qt.TabFocus
                             onClicked: mainChat.findInChat()
                         }
@@ -508,7 +574,7 @@ ApplicationWindow {
                         }
                         TitleAction {
                             objectName: "projectFilesButton"
-                            visible: titleActions.inProject
+                            visible: !!backend.activeId
                             glyph: "folder"
                             hint: qsTr("Project files")
                             onClicked: window.openSide("files", "")
@@ -535,11 +601,7 @@ ApplicationWindow {
                             checked: window.sideOpen
                             visible: backend.activeId.length > 0
                             Layout.rightMargin: Theme.spaceSmall
-                            onClicked: {
-                                if (window.sideOpen) window.sideOpen = false
-                                else if (window.sideViews.length) window.sideOpen = true
-                                else window.popupAt(viewMenu, this)
-                            }
+                            onClicked: window.toggleSide()
                         }
                         Rectangle {
                             visible: !!backend.activeId
@@ -562,6 +624,7 @@ ApplicationWindow {
                         Layout.fillHeight: true
                         Conversation {
                             id: mainChat
+                            previewLabel: window.previewLabel
                             shortcutGuide: shortcuts
                             anchors.fill: parent
                             backend: controller
@@ -664,6 +727,8 @@ ApplicationWindow {
         y: window.width >= 1100 ? 0 : windowFrame.shadowMargin + Theme.topBarHeight + 8
         backend: controller
         views: window.sideViews
+        fileSearchHint: filePicker.placeholder + " · " + quickFiles.nativeText
+        onSearchFilesRequested: filePicker.browse()
         onContextRequested: window.showContextPicker(true)
         onAddObjectRequested: objectFileDialog.open()
         onEffortRequested: modelSettingsDialog.openEffort()
@@ -788,7 +853,12 @@ ApplicationWindow {
     }
     ThemedMenu {
         id: viewMenu
-        ThemedMenuItem { glyph: "folder"; text: qsTr("Project files"); onTriggered: window.openSide("files", "") }
+        ThemedMenuItem {
+            objectName: "openProjectFilesView"
+            glyph: "folder"
+            text: qsTr("Project files")
+            onTriggered: window.openSide("files", "")
+        }
         ThemedMenuItem { glyph: "comment"; text: qsTr("Side chat"); onTriggered: window.openSide("chat", "") }
         ThemedMenuItem { glyph: "sync"; text: qsTr("Analysis progress"); onTriggered: window.openSide("progress", backend.selectedObjectId) }
         ThemedMenuItem { glyph: "outline"; text: qsTr("Research log"); onTriggered: window.openSide("research", "") }
@@ -1106,11 +1176,16 @@ ApplicationWindow {
     }
     ContextPicker {
         id: contextPicker
+        previewLabel: window.previewLabel
         backend: window.backend
         onAddObjectRequested: objectFileDialog.open()
     }
     Connections {
         target: backend
+        function onPreviewChanged() {
+            if (backend.previewTitle && details.floating && details.activeView.kind === "files")
+                window.sideOpen = false
+        }
         function onEvidenceOpened(id, title) { window.showEvidence(id, title) }
         function onSideChatOpened() { window.openSide("chat", "") }
         function onNotice(message) { window.noticeText = message; noticeTimer.restart() }
@@ -1120,6 +1195,7 @@ ApplicationWindow {
             const changedProject = window.lastProject !== backend.activeId
             if (changedProject || window.lastSession !== session) {
                 chatSwitcher.close()
+                filePicker.close()
                 window.lastProject = backend.activeId
                 window.lastSession = session
                 window.sideViews = []

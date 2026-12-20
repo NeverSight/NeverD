@@ -7,6 +7,9 @@ TextEdit {
     property Flickable viewport: null
     property string source: ""
     property bool markdown: true
+    property string sourceLanguage: ""
+    readonly property alias documentModel: renderer
+    signal rendered()
     property bool streaming: false
     property bool ready: false
     signal linkRequested(string link)
@@ -42,29 +45,50 @@ TextEdit {
         const first = selectionStart
         const last = selectionEnd
         const backwards = cursorPosition === first
+        // A file can be recolored in place. Rebuilding the Qt document
+        // momentarily collapses its height; don't let that park the
+        // reader at the top. File changes reset the pane before refresh.
+        const offset = sourceLanguage && viewport ? viewport.contentY : 0
         if (!growing || !markdown || !renderer.extendStream(source, Theme.text, Theme.replySyntax))
             renderer.render(source, markdown, color, Theme.text, Theme.proseLink, Theme.emphasis,
-                            view.font, codePointSize, Theme.replySyntax)
+                            view.font, codePointSize, Theme.replySyntax, sourceLanguage)
         Qt.callLater(view.layoutPanels)
         if (last > first && (selectionStart !== first || selectionEnd !== last)) {
             const start = Math.min(first, length)
             const end = Math.min(last, length)
             select(backwards ? end : start, backwards ? start : end)
         }
+        if (offset > 0)
+            viewport.contentY = Math.min(offset, Math.max(0, height - viewport.height))
+        rendered()
+    }
+    // A file switch can change the text, font, language and Markdown
+    // representation on the same signal. Do not format the previous file
+    // with the new language, or delay a chat delta behind another frame.
+    function requestRender(growing = false) {
+        if (sourceLanguage) Qt.callLater(view.refresh)
+        else refresh(growing)
     }
     function outline() { return renderer.outline() }
     function attachSelection() { referenceRequested(selectedText.replace(/\u2029/g, "\n"), selectionStart) }
     function askAboutSelection() { sideQuestionRequested(selectedText.replace(/\u2029/g, "\n")) }
-    function copyMessage() { renderer.copySource() }
+    function findSelection(row) {
+        const text = selectedText
+        if (!text.trim() || /[\r\n\u2028\u2029]/.test(text)) return null
+        return {row: row, start: selectionStart, text: text}
+    }
+    // A different file may already be open while its layout is queued.
+    function copyMessage() { renderer.copyText(source) }
     function copyParts() { return renderer.copyParts() }
     // The workspace batches deltas already. Show the first chunk now
     // instead of putting another timer between it and the document.
-    onSourceChanged: refresh(streaming)
-    onFontChanged: refresh()
-    onCodePointSizeChanged: refresh()
+    onSourceChanged: requestRender(streaming)
+    onSourceLanguageChanged: requestRender()
+    onFontChanged: requestRender()
+    onCodePointSizeChanged: requestRender()
     onWidthChanged: if (ready) Qt.callLater(view.layoutPanels)
     onContentHeightChanged: if (ready) Qt.callLater(view.layoutPanels)
-    onMarkdownChanged: refresh()
+    onMarkdownChanged: requestRender()
     // Qt's full Markdown grammar always owns the finished answer.
     onStreamingChanged: if (!streaming) refresh()
     Component.onCompleted: { ready = true; refresh() }

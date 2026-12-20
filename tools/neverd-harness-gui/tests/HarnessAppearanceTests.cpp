@@ -1379,6 +1379,7 @@ ChatComposer {
   void shortcutGuidePreservesTheFocusedDraft() {
     checkMainWindow(WindowCheck::Shortcuts);
   }
+  void openAndFindInProjectFile() { checkMainWindow(WindowCheck::Files); }
   void addContextWithNoObjects() { checkMainWindow(WindowCheck::Context); }
   void composerMouseSelection() { checkMainWindow(WindowCheck::Selection); }
   void commandKeyRepeat() { checkMainWindow(WindowCheck::Repeat); }
@@ -1413,6 +1414,7 @@ private:
     Zoom,
     SideChat,
     Context,
+    Files,
     Selection,
     Repeat
   };
@@ -1666,6 +1668,257 @@ private:
     }
   }
 
+  static void checkProjectFiles(QQuickWindow *window,
+                                HarnessAppearance &appearance,
+                                WorkspaceClient &workspace,
+                                const QString &project) {
+    const auto find = [&](const char *name) {
+      return visibleItem(window->contentItem(), name);
+    };
+    auto *composer = find("requestComposer");
+    QVERIFY(composer);
+    composer->setProperty("text", "Unsent draft");
+    composer->forceActiveFocus();
+    auto *side = find("sideChatComposer");
+    QVERIFY(side);
+    side->setProperty("text", "Side draft");
+    const QDir root(project);
+    QVERIFY(root.mkdir("notes"));
+    const QByteArray text = QByteArray("# Reading\n\n") +
+                            QByteArray("New paragraph.\n\n").repeated(100) +
+                            "**A.b** lower a.b and axb\n";
+    const auto write = [](const QString &path, const QByteArray &contents) {
+      QFile f(path);
+      return f.open(QIODevice::WriteOnly) &&
+             f.write(contents) == contents.size();
+    };
+    QVERIFY(write(root.filePath("chapter.md"), "Root chapter"));
+    QVERIFY(write(root.filePath("notes/chapter.md"), text));
+    workspace.toggleDirectory(root.filePath("notes"));
+
+    QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
+    QTRY_VERIFY(find("projectFileQuery") &&
+                find("projectFileQuery")->hasActiveFocus());
+    auto *filter = find("projectFileQuery");
+    auto *rows = find("projectFileResults");
+    QVERIFY(rows);
+    filter->setProperty("text", "CHAPTER");
+    QTRY_COMPARE(rows->property("count").toInt(), 2);
+    QTest::keyClick(window, Qt::Key_Down);
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(composer->hasActiveFocus());
+    QVERIFY(workspace.previewTitle().isEmpty());
+    QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
+    QTRY_VERIFY(find("projectFileQuery") &&
+                find("projectFileQuery")->hasActiveFocus());
+    filter->setProperty("text", "notes chap");
+    QTRY_COMPARE(rows->property("count").toInt(), 1);
+    QTest::keyClick(window, Qt::Key_Return);
+    QTRY_COMPARE(workspace.previewText().toUtf8(), text);
+    QTRY_VERIFY(find("previewDocument") && find("previewLocation"));
+    QCOMPARE(find("previewLocation")->property("text").toString(),
+             "notes/chapter.md");
+    auto *body = find("previewDocument");
+    QTRY_VERIFY(body->hasActiveFocus());
+    auto *pane = body->property("viewport").value<QObject *>();
+    QVERIFY(pane);
+    QTRY_VERIFY(pane->property("contentHeight").toReal() > window->height());
+    pane->setProperty("contentY", 180);
+    const auto departure = pane->property("contentY").toReal();
+    QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+    QTRY_VERIFY(find("findInFile") && find("findInFile")->hasActiveFocus());
+    auto *search = find("findInFile");
+    search->setProperty("text", "a.b");
+    QTRY_COMPARE(body->property("selectedText").toString(), "A.b");
+    QTRY_VERIFY(pane->property("contentY").toReal() > window->height());
+    QTest::keyClick(window, Qt::Key_Return);
+    QTRY_COMPARE(body->property("selectedText").toString(), "a.b");
+    QTest::keyClick(window, Qt::Key_F3);
+    QTRY_COMPARE(body->property("selectedText").toString(), "A.b");
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(!find("findInFile"));
+    QTRY_COMPARE(pane->property("contentY").toReal(), departure);
+    QCOMPARE(workspace.previewTitle(), "chapter.md");
+    // Same basename, different contents. Never search or copy the old text.
+    QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+    QTRY_VERIFY(find("findInFile"));
+    workspace.previewFile(root.filePath("chapter.md"));
+    QTRY_VERIFY(!find("findInFile"));
+    QCOMPARE(workspace.previewText(), "Root chapter");
+    QCOMPARE(find("previewLocation")->property("text").toString(),
+             "chapter.md");
+    QTRY_COMPARE(pane->property("contentY").toReal(), 0);
+    // The directory is listed first. Reopening the picker on the root
+    // file must not highlight the other chapter.md in that directory.
+    QTRY_VERIFY(body->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
+    QTRY_VERIFY(find("projectFileQuery"));
+    QTRY_COMPARE(rows->property("count").toInt(), 2);
+    QTRY_COMPARE(rows->property("currentIndex").toInt(), 1);
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(body->hasActiveFocus());
+    QVERIFY(find("copyPreview"));
+    QVERIFY(QMetaObject::invokeMethod(find("copyPreview"), "click"));
+    QCOMPARE(QGuiApplication::clipboard()->text(), "Root chapter");
+    QTRY_VERIFY(body->hasActiveFocus());
+
+    // A source file is one selectable text document, not HTML or a
+    // Markdown fence. Quoted comment markers are part of the string.
+    const QByteArray python =
+        "\"\"\"Reading list\n# chapter one\n\"\"\"\n"
+        "def pages(count):\n    return count + 0x20  # total\n";
+    QVERIFY(write(root.filePath("reading.py"), python));
+    workspace.previewFile(root.filePath("reading.py"));
+    QTRY_COMPARE(workspace.previewTitle(), "reading.py");
+    auto *renderer = body->findChild<MarkdownDocument *>();
+    QVERIFY(renderer);
+    const auto &document = renderer->textDocument();
+    QTRY_COMPARE(document.toPlainText().toUtf8(), python);
+    const auto colorOf = [&](const char *part) {
+      return document.find(part).charFormat().foreground().color();
+    };
+    QCOMPARE(colorOf("Reading list"), colorOf("# chapter"));
+    QVERIFY(colorOf("return") != colorOf("0x20"));
+    QVERIFY(colorOf("0x20") != colorOf("# total"));
+    QVERIFY(colorOf("# chapter") != colorOf("# total"));
+    QVERIFY(QMetaObject::invokeMethod(find("copyPreview"), "click"));
+    QCOMPARE(QGuiApplication::clipboard()->text().toUtf8(), python);
+    QTRY_VERIFY(body->hasActiveFocus());
+    QVERIFY(find("sourceGutter"));
+    auto *gutter = find("sourceGutter");
+    QTRY_COMPARE(gutter->property("count").toInt(), 6);
+    QTRY_VERIFY(gutter->width() > 0);
+    const auto clickNumber = [&](int position,
+                                 Qt::KeyboardModifiers modifiers) {
+      const auto x = gutter->mapToScene(gutter->boundingRect().center()).x();
+      QTest::mouseClick(window, Qt::LeftButton, modifiers,
+                        QPoint(qRound(x), textPoint(body, position).y()));
+    };
+    clickNumber(python.indexOf("return"), {});
+    QTRY_COMPARE(body->property("selectedText").toString(),
+                 "    return count + 0x20  # total");
+    QVERIFY(body->hasActiveFocus());
+    clickNumber(python.indexOf("def"), Qt::ShiftModifier);
+    QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier);
+    QCOMPARE(QGuiApplication::clipboard()->text(),
+             "def pages(count):\n    return count + 0x20  # total");
+    QVERIFY(workspace.draftContext().isEmpty());
+    auto *language = find("previewLanguage");
+    QVERIFY(language);
+    QCOMPARE(body->property("sourceLanguage").toString(), "python");
+    QVERIFY(QMetaObject::invokeMethod(language, "click"));
+    QTRY_VERIFY(find("languageModeFilter") &&
+                find("languageModeFilter")->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(body->hasActiveFocus());
+    QCOMPARE(workspace.previewTitle(), "reading.py");
+
+    // The scroll range must grow even when a short file was already
+    // open. Changing the mode must not drop a selection or move the reader.
+    const auto longText = python.repeated(70);
+    QVERIFY(write(root.filePath("long.custom"), longText));
+    workspace.previewFile(root.filePath("long.custom"));
+    QTRY_COMPARE(document.toPlainText().toUtf8(), longText);
+    QTRY_VERIFY(pane->property("contentHeight").toReal() > window->height());
+    const int pos = longText.indexOf("pages", longText.size() / 2);
+    QVERIFY(QMetaObject::invokeMethod(body, "select", Q_ARG(int, pos + 5),
+                                      Q_ARG(int, pos)));
+    pane->setProperty("contentY",
+                      qRound(pane->property("contentHeight").toReal() * 0.60));
+    const auto readingPosition = pane->property("contentY").toReal();
+    const auto choose = [&](const char *query, const char *mode) {
+      QVERIFY(QMetaObject::invokeMethod(language, "click"));
+      QTRY_VERIFY(find("languageModeFilter") &&
+                  find("languageModeFilter")->hasActiveFocus());
+      find("languageModeFilter")->setProperty("text", query);
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(body->hasActiveFocus());
+      QTRY_COMPARE(body->property("sourceLanguage").toString(), mode);
+      QTRY_COMPARE(body->property("selectedText").toString(), "pages");
+      QCOMPARE(body->property("cursorPosition").toInt(), pos);
+      QCOMPARE(pane->property("contentY").toReal(), readingPosition);
+    };
+    choose("plain", "plain");
+    QTRY_COMPARE(colorOf("return"), colorOf("0x20"));
+    choose(".pyw", "python");
+    QTRY_VERIFY(colorOf("return") != colorOf("0x20"));
+    QCOMPARE(pane->property("contentY").toReal(), readingPosition);
+    QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier);
+    QCOMPARE(QGuiApplication::clipboard()->text(), "pages");
+    const auto previousInk = colorOf("0x20");
+    auto prefs = appearance.preferences();
+    prefs["theme"] = appearance.light() ? "dark" : "light";
+    QVERIFY(appearance.save(prefs).isEmpty());
+    QTRY_VERIFY(colorOf("0x20") != previousInk);
+    QCOMPARE(body->property("selectedText").toString(), "pages");
+    QCOMPARE(body->property("cursorPosition").toInt(), pos);
+    QCOMPARE(pane->property("contentY").toReal(), readingPosition);
+    choose("auto", "python");
+    QTRY_VERIFY(body->property("overrideId").toString().isEmpty());
+    choose(".cpp", "cpp");
+    // The override is scoped to the open file, even with identical text.
+    QVERIFY(write(root.filePath("other.txt"), longText));
+    workspace.previewFile(root.filePath("other.txt"));
+    QTRY_COMPARE(workspace.previewTitle(), "other.txt");
+    QTRY_VERIFY(body->property("overrideId").toString().isEmpty());
+    QTRY_VERIFY(body->property("selectedText").toString().isEmpty());
+    QTRY_COMPARE(pane->property("contentY").toReal(), 0);
+
+    // Some minifiers produce a single run without word-break opportunities.
+    // Keep selectable source and colors; never insert hard breaks for Qt.
+    const QByteArray packed = "[" + QByteArray("42,").repeated(3000) + "1]";
+    QVERIFY(write(root.filePath("packed.json"), packed));
+    workspace.previewFile(root.filePath("packed.json"));
+    QTRY_COMPARE(document.toPlainText().toUtf8(), packed);
+    QCOMPARE(document.defaultTextOption().wrapMode(),
+             QTextOption::WrapAnywhere);
+    QCOMPARE(document.blockCount(), 1);
+    QVERIFY(colorOf("42") != colorOf("]"));
+    QTRY_VERIFY(pane->property("contentHeight").toReal() > window->height());
+    QVERIFY(QMetaObject::invokeMethod(find("copyPreview"), "click"));
+    QCOMPARE(QGuiApplication::clipboard()->text().toUtf8(), packed);
+    workspace.previewFile(root.filePath("chapter.md"));
+    QTRY_COMPARE(document.toPlainText(), "Root chapter");
+    QCOMPARE(document.defaultTextOption().wrapMode(),
+             QTextOption::WrapAtWordBoundaryOrAnywhere);
+    QVERIFY(!find("sourceGutter"));
+    QTRY_VERIFY(body->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(workspace.previewTitle().isEmpty() &&
+                composer->hasActiveFocus());
+    QCOMPARE(composer->property("text").toString(), "Unsent draft");
+    QCOMPARE(side->property("text").toString(), "Side draft");
+    QVERIFY(workspace.draftContext().isEmpty());
+
+    // A keyboard choice can be well beyond the instantiated file rows.
+    // Reveal it without moving focus or pinning the list to that row.
+    for (int i = 0; i < 36; ++i)
+      QVERIFY(write(root.filePath(QString("page%1.txt").arg(i)), "Page"));
+    QVERIFY(write(root.filePath("z-last.py"), python));
+    auto *files = find("projectFilesButton");
+    QVERIFY(files && QMetaObject::invokeMethod(files, "click"));
+    QTRY_VERIFY(find("projectFileTree"));
+    auto *tree = find("projectFileTree");
+    QTRY_VERIFY(tree->property("contentHeight").toReal() > tree->height());
+    QVERIFY(!tree->property("atYEnd").toBool());
+    composer->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
+    QTRY_VERIFY(find("projectFileQuery") &&
+                find("projectFileQuery")->hasActiveFocus());
+    find("projectFileQuery")->setProperty("text", "z-last");
+    QTRY_COMPARE(rows->property("count").toInt(), 1);
+    QTest::keyClick(window, Qt::Key_Return);
+    QTRY_COMPARE(workspace.previewTitle(), "z-last.py");
+    QTRY_VERIFY(body->hasActiveFocus());
+    QTRY_VERIFY(tree->property("atYEnd").toBool());
+    tree->setProperty("contentY", tree->property("originY"));
+    QTRY_VERIFY(tree->property("atYBeginning").toBool());
+    workspace.refreshFiles();
+    QTRY_VERIFY(tree->property("atYBeginning").toBool());
+    QVERIFY(body->hasActiveFocus());
+    QCOMPARE(composer->property("text").toString(), "Unsent draft");
+  }
+
   void checkMainWindow(WindowCheck check) {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
@@ -1769,6 +2022,9 @@ private:
       QTest::keyClick(window, Qt::Key_Escape);
       return;
     }
+    if (check == WindowCheck::Files)
+      return checkProjectFiles(window, appearance, workspace,
+                               directory.filePath("project"));
     if (check == WindowCheck::Context) {
       // Keep the picker open across import, including in a side chat.
       const auto find = [&](const char *id) {
@@ -2508,6 +2764,19 @@ private:
       QTRY_VERIFY(!find("settingsSearch"));
       QTest::keyClick(window, Qt::Key_B, Qt::ControlModifier);
       QTRY_VERIFY(!window->property("sideOpen").toBool());
+      // Hiding preserves the sole tab. Closing that tab must also dismiss
+      // the pane, without reopening a tabless, unclosable file view.
+      QTest::keyClick(window, Qt::Key_B, Qt::ControlModifier);
+      QTRY_VERIFY(find("closeSidebarTab") && find("sideChatComposer"));
+      QTest::mouseClick(window, Qt::LeftButton, {},
+                        center(find("closeSidebarTab")));
+      QTRY_VERIFY(!window->property("sideOpen").toBool());
+      QTRY_VERIFY(editor->hasActiveFocus());
+      QCOMPARE(editor->property("text").toString(), "Keep this draft");
+      QTest::keyClick(window, Qt::Key_B, Qt::ControlModifier);
+      QTRY_VERIFY(find("openProjectFilesView"));
+      QVERIFY(!window->property("sideOpen").toBool());
+      QTest::keyClick(window, Qt::Key_Escape);
       window->resize(800, 560);
       auto prefs = appearance.preferences();
       prefs["sidebarWidth"] = 350;
@@ -2546,6 +2815,17 @@ private:
       }
       QVERIFY(send->mapToItem(actions, {send->width(), 0}).x() <=
               actions->width());
+
+      // When a long scope pushes the model to a second row, Send belongs
+      // beside it, not on an otherwise empty third row.
+      prefs["sidebarWidth"] = 232;
+      QVERIFY(appearance.save(prefs).isEmpty());
+      QTRY_VERIFY(actions->width() > 440);
+      auto *model = find("composerModel");
+      auto *effort = find("quickEffort");
+      QVERIFY(model && effort);
+      QTRY_COMPARE(center(model).y(), center(send).y());
+      QCOMPARE(center(effort).y(), center(send).y());
       return;
     }
     if (check == WindowCheck::Resize) {

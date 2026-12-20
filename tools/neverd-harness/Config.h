@@ -34,6 +34,12 @@ inline constexpr int kMaxClientRestoreBatches = 50;
 // independently of the size of each atomic state file.
 inline constexpr qint64 kMaxTranscriptBytes = 128 * 1024 * 1024;
 inline constexpr qint64 kMaxPreviewBytes = 256 * 1024;
+// A prefix is enough to distinguish a script header or a document signature.
+inline constexpr qsizetype kSourceLanguageProbeCharacters = 4096;
+// Qt retries the remaining word at each visual break. In a highlighted,
+// minified line those rescans dominate layout. Switch to character wrapping
+// after a 4K run without whitespace; never shorten or split the source.
+inline constexpr qsizetype kMaxPreviewWordCharacters = 4096;
 // An execution row carries at most this much of a tool's result; the whole
 // result stays in the run's record and its evidence. Rows travel to the
 // window together, so the protocol's frame limit allows thousands of them.

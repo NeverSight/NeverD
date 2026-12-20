@@ -43,9 +43,16 @@ ChoiceField {
     visible: !backend || !!backend.modelConfigured
     enabled: !backend || !backend.credentialBusy
     font.pointSize: quiet ? Theme.smallPointSize : Theme.basePointSize
-    displayText: !quiet || compact ? currentText : qsTr("Effort: %1").arg(currentText)
-    TextMetrics { id: labelSize; font: choice.font; text: choice.displayText }
-    implicitWidth: quiet ? Math.min(160, Math.ceil(labelSize.advanceWidth) + leftPadding + rightPadding + 6) : 160
+    TextMetrics {
+        id: caption
+        font: choice.font
+        renderType: Text.QtRendering
+        text: qsTr("Effort: %1").arg(choice.currentText)
+    }
+    readonly property real captionWidth: Math.ceil(caption.advanceWidth) + leftPadding + rightPadding + 6
+    displayText: !quiet || compact ? currentText : caption.text
+    property real triggerLimit: 160
+    implicitWidth: quiet ? Math.min(triggerLimit, Math.ceil(implicitContentWidth) + leftPadding + rightPadding + Theme.spaceTiny) : 160
     Accessible.name: title
     Accessible.description: currentIndex === 0 ? defaultHint : currentText
     // Preview with the pointer or keyboard; only the check means selected.

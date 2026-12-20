@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.78"
+  version: "1.80"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Test the approval shortcut, overflowing side tabs, unsaved appearance samples and compact tool dialogs."
+  changelog: "Check file search and return to draft, closing the last side tab, full progress detail copies and mirrored inputs."
 ---
 # Qt UI Design
 
@@ -45,10 +45,17 @@ arrow in the rendered popup, not just the item tree.
 
 Open two requests for the same conversation. Check that its clock counts
 once and that browsing it grants nothing. With several side tabs open,
-narrow the window, search for a hidden tab and dismiss the picker. Mirror
-the window and check its floating pane. Preview another theme and a large
-font together, then leave without saving. Compare empty and populated
-Tool Center pages at the same size.
+narrow the window, search for a hidden tab and dismiss the picker. Hide and
+restore the pane, then close tabs down to zero. Check focus, the view menu
+and the saved side draft. In Progress, copy both truncated file details and
+verify the full values. Mirror the window and check its floating pane.
+Preview another theme and a large font together, then leave without saving.
+Compare empty and populated Tool Center pages at the same size.
+
+Open two same-name files in different folders. Check the highlighted row
+and the relative path after switching. Find a phrase in the rendered
+Markdown, copy the source, then return to both drafts. In model pickers,
+check a display name identical to the ID and a genuinely different alias.
 
 Open a project with both an object and a conversation selected. Compare
 the two resting row fills in the rendered sidebar, not just a theme swatch.
@@ -507,11 +514,20 @@ A panel that floats over a workbench (a chat, a quick input, a palette) is place
 - Make a side-list row about 30 pixels high, with a 16-pixel glyph, 8 pixels of padding and corners of 8 to 10. The whole row answers the pointer, and the open row carries a quiet neutral fill, not the selection color, so the accent stays on the main button. A row's own actions show while the pointer or keyboard is on it.
 - Step corners with the size of the thing: 8 to 10 for rows, buttons and fields, 12 to 16 for cards, menus and dialogs, about 20 for the composer and a message bubble, none for the window. Keep spacing on a grid of 4 pixels.
 - Use a type scale in steps of the platform's interface size, never fixed pixels: about 0.93 for notes, 1.15 for a dialog's title, 1.3 for a heading, and one line at about twice the size, in the regular weight, on a page with nothing else to show. Center that page's mark, line, sentence and buttons, a little above the middle.
-- Read a conversation in one centered column no wider than about 768 pixels. Show who spoke by position: the person's words in a bubble at the trailing edge, at most four fifths of the column wide, and an answer plain across it. Write a name only where it adds something, and show the time and a message's actions only while the pointer or keyboard is on it. A header in every bubble reads as a form.
+- Read a conversation in one centered column no wider than about 768 pixels. Show who spoke by position: the person's words in a bubble at the trailing edge, at most four fifths of the column wide, and an answer plain across it. Write a name only where it adds something, and keep the footer quiet. For completed Harness replies keep Copy, Edit and More discoverable without hover; use hover or keyboard focus for feedback, not entry. A header in every bubble reads as a form.
 - Make the composer the window's main object: an elevated surface with the largest corners, growing with its lines, its pickers quiet until hovered, and the send button a disc in the accent.
 - Where the reference orders its surfaces differently from the product (its content lighter than its side list, the product's darker), keep the product's order. Do not add a color to copy the lift.
 - Every entry of a list the application keeps (projects, recent folders) can leave it from its own menu. When removing only forgets the entry, call it "remove", and let the confirmation say what stays on disk and how the entry comes back; keep "delete" for what destroys data. An entry whose target is gone stays as a quieter row with its reason in a tool tip, a click that tries it again and the same way off the list. An error dialog at every start with no way to drop the entry is a dead end. Where the same confirmation can also destroy data, offer that as a check box that starts clear every time, and let the sentence and the button's label change with it to say what is deleted, what is kept and that it cannot be undone.
 - Show text the application did not write (a name from a file, a symbol from a binary, a model's words) as plain text. A Qt Quick `Text` or `Label` left to its default, and a `QLabel` or tool tip in widgets, lays text out as markup when it looks like markup; Qt Quick then fetches an image the text names. State the plain format on every such label, check it in CI, and give a window that needs no network an engine without one.
+
+**Keep file reading literal.** Color ranges in the original document; don't
+turn code into HTML or a stack of individually selectable rows. Keep line
+numbers out of selection and copy. Check long wrapped lines, Shift-click
+across the anchor, same-language Markdown fences, a theme switch and an
+unknown file with a manual language choice. Test both directions of text
+selection before and after recoloring. Open minified text in the actual
+narrow pane, then switch away: a detached document has no wrap cost.
+
 **Give color a job in chat.** A quiet transcript still needs distinctions:
 use the theme's navigation ink for live work, a warm file glyph for unsent
 writing and a result color for confirmation. Keep the label or glyph distinct

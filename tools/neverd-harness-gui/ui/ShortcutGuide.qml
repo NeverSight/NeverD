@@ -52,6 +52,7 @@ Dialog {
         binding(reading, qsTr("Smaller text"), "Ctrl+-"),
         binding(reading, qsTr("Reset text size"), "Ctrl+0"),
         binding(main, qsTranslate("Main", "Search projects and conversations"), "Ctrl+K"),
+        binding(main, qsTranslate("Main", "Search listed files"), "Ctrl+P"),
         binding(main, qsTranslate("ConversationPicker", "Needs approval"), "Ctrl+Alt+A"),
         binding(main, qsTranslate("Main", "Pin conversation"), "Ctrl+Alt+P"),
         binding(main, qsTr("Next conversation"), physical + "Tab"),

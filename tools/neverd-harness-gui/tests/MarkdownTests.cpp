@@ -157,6 +157,238 @@ private slots:
     QCOMPARE(text.toPlainText(), code);
   }
 
+  void languageModesMatchFileNamesInterpretersAndFences() {
+    MarkdownDocument document;
+    const auto mode = [&](const QString &file, const QString &text = {}) {
+      return document.fileLanguage(file, text);
+    };
+    QCOMPARE(mode("books/reading.PY"), "python");
+    QCOMPARE(mode("chapters.tsx"), "typescript");
+    QCOMPARE(mode("labels.ts", "<?xml version=\"1.0\"?>\n<!DOCTYPE TS>"),
+             "xml");
+    QCOMPARE(mode("labels.ts", "const xml = '<?xml version=\"1.0\"?>';"),
+             "typescript");
+    QCOMPARE(mode("Makefile"), "make");
+    QCOMPARE(mode("CMakeLists.txt"), "cmake");
+    QCOMPARE(mode(".env.local"), "ini");
+    QCOMPARE(mode("README.Markdown"), "markdown");
+    QCOMPARE(mode("notes.txt"), "plain");
+    QCOMPARE(mode("report.unknown", "#!/usr/bin/env -S python3 -u\n"),
+             "python");
+    QCOMPARE(mode("task", "#!/bin/bash\n"), "sh");
+    QCOMPARE(mode("config", "  {\n \"title\": \"🌿\" }"), "json");
+    QCOMPARE(mode("weekly.data", "from pathlib import Path\n"), "python");
+    QCOMPARE(mode("weekly.py", "#!/bin/sh\n"), "python");
+    QCOMPARE(mode("no-extension", "weekly(42)"), "generic");
+    QCOMPARE(syntax::fence("C++ title"), "cpp");
+    QCOMPARE(syntax::fence("ts"), "typescript");
+    QCOMPARE(syntax::fence("console"), QString());
+    for (const auto &entry : document.languages()) {
+      const auto choice = entry.toMap();
+      const auto id = choice["id"].toString();
+      QVERIFY(!id.isEmpty());
+      QCOMPARE(mode("sample" + choice["detail"].toString()), id);
+      QCOMPARE(syntax::fence(id), id);
+    }
+  }
+
+  void fileSourcePreservesTextAndTokenBoundaries() {
+    MarkdownDocument document;
+    QVariantMap palette{
+        {"keyword", QColor(Qt::cyan)},     {"control", QColor(Qt::blue)},
+        {"function", QColor(Qt::red)},     {"variable", QColor(Qt::darkBlue)},
+        {"type", QColor(Qt::magenta)},     {"constant", QColor(Qt::darkCyan)},
+        {"comment", QColor(Qt::green)},    {"string", QColor(Qt::yellow)},
+        {"number", QColor(Qt::darkYellow)}};
+    const auto &text = document.textDocument();
+    const auto render = [&](const QString &id, const QString &source) {
+      document.render(source, false, Qt::white, Qt::black, Qt::cyan, Qt::gray,
+                      QGuiApplication::font(), 12, palette, id);
+      QCOMPARE(text.toPlainText(), source);
+      QVERIFY(document.codePanels().isEmpty());
+      document.copySource();
+      QCOMPARE(QGuiApplication::clipboard()->text(), source);
+    };
+    const auto ink = [&](const char *word) {
+      return text.find(word).charFormat().foreground().color();
+    };
+    const QString python =
+        "'''Notes\n# 🌿 chapters'''\n"
+        "def pages(size: int):\n\treturn size + 0xAA  # total";
+    render("python", python);
+    QCOMPARE(ink("chapters"), QColor(Qt::yellow));
+    QCOMPARE(ink("def"), QColor(Qt::cyan));
+    QCOMPARE(ink("pages"), QColor(Qt::red));
+    QCOMPARE(ink("int"), QColor(Qt::magenta));
+    QCOMPARE(ink("return"), QColor(Qt::blue));
+    QCOMPARE(ink("0xAA"), QColor(Qt::darkYellow));
+    QCOMPARE(ink("total"), QColor(Qt::green));
+    QCOMPARE(document.sourceLineCount(), 4);
+    const auto rows = document.sourceLines(python.indexOf("chapters"),
+                                           python.indexOf("size:"));
+    QCOMPARE(rows.size(), 2);
+    QCOMPARE(rows.first().toMap()["number"].toInt(), 2);
+    QCOMPARE(rows.last().toMap()["position"].toInt(), python.indexOf("def"));
+    palette["control"] = QColor(Qt::darkGreen);
+    render("python", python);
+    QCOMPARE(ink("return"), QColor(Qt::darkGreen));
+    render("plain", python);
+    QCOMPARE(ink("return"), QColor(Qt::white));
+    render("javascript", "const msg = `first\n// literal`; // comment");
+    QCOMPARE(ink("literal"), QColor(Qt::yellow));
+    QCOMPARE(ink("comment"), QColor(Qt::green));
+    render("json", "{\"title\":\"Demo // code\", \"pages\":6.02e+3}");
+    QCOMPARE(ink("title"), QColor(Qt::darkBlue));
+    QCOMPARE(ink("code"), QColor(Qt::yellow));
+    QCOMPARE(ink("6.02e+3"), QColor(Qt::darkYellow));
+    render("xml", "<title name=\"page\">📖 &amp; text</title>\n<!-- notes -->");
+    QCOMPARE(ink("title"), QColor(Qt::cyan));
+    QCOMPARE(ink("page"), QColor(Qt::yellow));
+    QCOMPARE(ink("notes"), QColor(Qt::green));
+    render("lua", "--[[book\nnotes]] local book = [[Chapter\none]]");
+    QCOMPARE(ink("notes"), QColor(Qt::green));
+    QCOMPARE(ink("one"), QColor(Qt::yellow));
+    render("generic", "render(\"not // a comment\", 12); /* unfinished");
+    QCOMPARE(ink("render"), QColor(Qt::red));
+    QCOMPARE(ink("comment"), QColor(Qt::yellow));
+    render("cpp", "return 0;");
+    QCOMPARE(ink("return"), QColor(Qt::darkGreen));
+  }
+
+  void headersAndRawLiteralsKeepTheirOwnInk() {
+    MarkdownDocument document;
+    const QVariantMap palette{{"keyword", QColor(Qt::cyan)},
+                              {"comment", QColor(Qt::green)},
+                              {"string", QColor(Qt::yellow)}};
+    const auto &text = document.textDocument();
+    const auto ink = [&](const char *word) {
+      return text.find(word).charFormat().foreground().color();
+    };
+    document.render("#include <string>  // header\n"
+                    "const char *label = R\"note(weekly\n"
+                    "// not a comment)note\"; // outside",
+                    false, Qt::white, Qt::black, Qt::cyan, Qt::gray,
+                    QGuiApplication::font(), 12, palette, "cpp");
+    QCOMPARE(ink("<string>"), QColor(Qt::yellow));
+    QCOMPARE(ink("header"), QColor(Qt::green));
+    QCOMPARE(ink("not a comment"), QColor(Qt::yellow));
+    QCOMPARE(ink("outside"), QColor(Qt::green));
+    document.render("fn title<'a>(name: &'a str) -> &'a str { // lifetime\n"
+                    "    let s = r#\"first\n/* still a string */\"#;\n"
+                    "    name\n}",
+                    false, Qt::white, Qt::black, Qt::cyan, Qt::gray,
+                    QGuiApplication::font(), 12, palette, "rust");
+    QCOMPARE(ink("lifetime"), QColor(Qt::green));
+    QCOMPARE(ink("still a string"), QColor(Qt::yellow));
+  }
+
+  void literalDelimitersDoNotEatTheNextToken() {
+    MarkdownDocument document;
+    const QVariantMap palette{{"number", QColor(Qt::blue)},
+                              {"comment", QColor(Qt::green)},
+                              {"string", QColor(Qt::yellow)}};
+    const auto ink = [&](const char *word) {
+      return document.textDocument()
+          .find(word)
+          .charFormat()
+          .foreground()
+          .color();
+    };
+    document.render("int total = 12'000; // pages\n"
+                    "auto color = 0xAA'20; char suffix = 'x';",
+                    false, Qt::white, Qt::black, Qt::cyan, Qt::gray,
+                    QGuiApplication::font(), 12, palette, "cpp");
+    QCOMPARE(ink("000"), QColor(Qt::blue));
+    QCOMPARE(ink("pages"), QColor(Qt::green));
+    QCOMPARE(ink("20"), QColor(Qt::blue));
+    QCOMPARE(ink("'x'"), QColor(Qt::yellow));
+    document.render("--[=[\nbook ]] chapter\n]=]\n"
+                    "local title = [==[a ]=]\n-- literal]==] -- end",
+                    false, Qt::white, Qt::black, Qt::cyan, Qt::gray,
+                    QGuiApplication::font(), 12, palette, "lua");
+    QCOMPARE(ink("chapter"), QColor(Qt::green));
+    QCOMPARE(ink("literal"), QColor(Qt::yellow));
+    QCOMPARE(ink("-- end"), QColor(Qt::green));
+  }
+
+  void markupColorsStyleAndScriptAsSource() {
+    MarkdownDocument document;
+    const QVariantMap palette{
+        {"keyword", QColor(Qt::blue)},  {"variable", QColor(Qt::darkBlue)},
+        {"type", QColor(Qt::magenta)},  {"number", QColor(Qt::darkYellow)},
+        {"comment", QColor(Qt::green)}, {"string", QColor(Qt::yellow)}};
+    const auto &text = document.textDocument();
+    const auto ink = [&](const char *word) {
+      return text.find(word).charFormat().foreground().color();
+    };
+    const QString markup =
+        "<!-- <style> -->\n"
+        "<style>.label { color: #7cbbff; }\n/* color */</style>\n"
+        "<script\n lang=\"ts\">const books: string[] = [\"Weekly\"];\n"
+        "const note = `title\n// inside`; // outside\n"
+        "</script><small>return</small>\n"
+        "<SCRIPT>let index = 45; </SCRIPT><p title='end'>Notes</p>\n"
+        "<script src='other.js' /><p>Summary</p>";
+    document.render(markup, false, Qt::white, Qt::black, Qt::cyan, Qt::gray,
+                    QGuiApplication::font(), 12, palette, "html");
+    QCOMPARE(text.toPlainText(), markup);
+    QCOMPARE(ink("color"), QColor(Qt::darkBlue));
+    QCOMPARE(ink("7cbbff"), QColor(Qt::darkYellow));
+    QCOMPARE(ink("/* color */"), QColor(Qt::green));
+    QCOMPARE(ink("const"), QColor(Qt::blue));
+    QCOMPARE(ink("string"), QColor(Qt::magenta));
+    QCOMPARE(ink("Weekly"), QColor(Qt::yellow));
+    QCOMPARE(ink("inside"), QColor(Qt::yellow));
+    QCOMPARE(ink("outside"), QColor(Qt::green));
+    QCOMPARE(ink("return"), QColor(Qt::white));
+    QCOMPARE(ink("45"), QColor(Qt::darkYellow));
+    QCOMPARE(ink("end"), QColor(Qt::yellow));
+    QCOMPARE(ink("Summary"), QColor(Qt::white));
+  }
+
+  void consecutiveFencesResetTheirState() {
+    MarkdownDocument document;
+    const QVariantMap palette{{"keyword", QColor(Qt::cyan)},
+                              {"comment", QColor(Qt::green)}};
+    document.render("```cpp\n/* excerpt\n```\n\n```cpp\nint count;\n```", true,
+                    Qt::white, Qt::black, Qt::cyan, Qt::gray,
+                    QGuiApplication::font(), 12, palette);
+    const auto panels = document.codePanels();
+    QCOMPARE(panels.size(), 2);
+    QCOMPARE(
+        document.textDocument().find("int").charFormat().foreground().color(),
+        QColor(Qt::cyan));
+    document.copyCodeAt(panels.last().toMap()["position"].toInt());
+    QCOMPARE(QGuiApplication::clipboard()->text(), "int count;");
+  }
+
+  void multilineLiteralsSurviveStreamingAndStopAtTheFence() {
+    MarkdownDocument document;
+    const QVariantMap syntax{{"keyword", QColor(Qt::blue)},
+                             {"comment", QColor(Qt::green)},
+                             {"string", QColor(Qt::yellow)}};
+    const auto &text = document.textDocument();
+    const auto ink = [&](const char *word) {
+      return text.find(word).charFormat().foreground().color();
+    };
+    QString source = "```python\n\"\"\"Notes\n# inside";
+    document.render(source, true, Qt::white, Qt::black, Qt::cyan, Qt::gray,
+                    QGuiApplication::font(), 13, syntax);
+    QCOMPARE(ink("inside"), QColor(Qt::yellow));
+    source += "\nreturn\"\"\"\n# outside\nim";
+    QVERIFY(document.extendStream(source, Qt::black, syntax));
+    QCOMPARE(ink("return"), QColor(Qt::yellow));
+    QCOMPARE(ink("outside"), QColor(Qt::green));
+    QVERIFY(document.extendStream(source + "port books", Qt::black, syntax));
+    QCOMPARE(ink("import"), QColor(Qt::blue));
+    source += "port books\n```\n\n```cpp\n/* notes\n42 */ int i;\n```";
+    document.render(source, true, Qt::white, Qt::black, Qt::cyan, Qt::gray,
+                    QGuiApplication::font(), 13, syntax);
+    QCOMPARE(ink("42"), QColor(Qt::green));
+    QCOMPARE(ink("int"), QColor(Qt::blue));
+    QCOMPARE(text.find("int").charFormat().fontFixedPitch(), true);
+  }
+
   void streamingExtendsOnlyLiteralTails() {
     MarkdownDocument document;
     const QVariantMap syntax{{"keyword", QColor(Qt::blue)},

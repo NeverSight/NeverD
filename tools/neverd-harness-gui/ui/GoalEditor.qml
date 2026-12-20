@@ -102,8 +102,8 @@ Dialog {
                     enabled: !editor.backend.running
                     inputMethodHints: Qt.ImhDigitsOnly
                     placeholderText: qsTr("Unlimited")
-                    rightPadding: !mirrored ? clearBudget.width + 4 : 10
-                    leftPadding: mirrored ? clearBudget.width + 4 : 10
+                    rightPadding: !LayoutMirroring.enabled ? clearBudget.width + 4 : 10
+                    leftPadding: LayoutMirroring.enabled ? clearBudget.width + 4 : 10
                     ActionButton {
                         id: clearBudget
                         objectName: "clearGoalTokenLimit"

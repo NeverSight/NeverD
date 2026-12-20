@@ -12,12 +12,13 @@ endif()
 find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Quick QuickControls2 Svg Network)
 qt_standard_project_setup(REQUIRES 6.12)
 
+set(harness_document_sources app/MarkdownDocument.cpp app/SourceSyntax.cpp)
 set(harness_client_sources
   "${harness_dir}/platform/AppPaths.cpp" "${harness_dir}/platform/Translation.cpp"
   "${harness_dir}/platform/WorkbenchSettings.cpp"
   "${harness_dir}/client/HarnessProcess.cpp" "${harness_dir}/client/WorkspaceClient.cpp")
 qt_add_executable(neverd-harness-gui WIN32 MACOSX_BUNDLE
-  main.cpp app/MarkdownDocument.cpp platform/HarnessAppearance.cpp
+  main.cpp ${harness_document_sources} platform/HarnessAppearance.cpp
   platform/HarnessWindowFrame.cpp ${harness_client_sources})
 set_property(TARGET neverd-harness-gui PROPERTY NEVERD_CLIENT_SOURCES "${harness_client_sources}")
 target_compile_features(neverd-harness-gui PRIVATE cxx_std_20)
@@ -61,7 +62,7 @@ qt_add_qml_module(neverd-harness-gui
     ui/AppearanceSettings.qml ui/WorkspaceSettings.qml ui/ToolCenter.qml ui/Field.qml ui/ProjectSidebar.qml ui/Conversation.qml ui/ChatComposer.qml ui/DraftButton.qml ui/PromptHistory.qml ui/ReplyPicker.qml ui/ToolAccessButton.qml ui/CommandMenu.qml ui/ComposerFocusArea.qml ui/SidePanel.qml ui/SidebarTabs.qml
     ui/VerticalWheel.qml ui/WheelScroll.qml ui/ScrollPane.qml ui/ScrollList.qml ui/PickerList.qml ui/SearchPicker.qml ui/ConversationPicker.qml ui/RenameConversation.qml ui/AdvisorDialog.qml ui/BackupOverview.qml ui/BackupKeys.qml
     ui/WindowControl.qml ui/ChoiceField.qml ui/ReasoningChoice.qml ui/ModelSettings.qml ui/ModelPicker.qml ui/ContextWindowField.qml
-    ui/MarkdownView.qml ui/ContextMeter.qml ui/OutputRateLabel.qml ui/RunBudgetLabel.qml ui/TurnUsageLabel.qml ui/Backdrop.qml
+    ui/MarkdownView.qml ui/FilePreview.qml ui/ContextMeter.qml ui/OutputRateLabel.qml ui/RunBudgetLabel.qml ui/TurnUsageLabel.qml ui/Backdrop.qml
     ui/ChatTranscript.qml ui/SelectionActions.qml ui/ChatFindBar.qml ui/SideChatView.qml ui/GoalStrip.qml ui/GoalEditor.qml ui/FunctionModesEditor.qml ui/InputQueue.qml ui/ObjectApprovalCard.qml ui/ExecutionView.qml ui/EvidenceView.qml ui/ContextPicker.qml ui/ContextChips.qml ui/ReviewView.qml ui/ResearchView.qml ui/MemoryView.qml ui/CheckField.qml
     ui/ThemedMenu.qml ui/ThemedMenuItem.qml ui/ThemedSeparator.qml ui/ThemedScrollBar.qml ui/FormScrollView.qml ui/ThemedToolTip.qml
     ui/SheetHeading.qml ui/ShortcutGuide.qml ui/PaneHint.qml ui/QueryField.qml
@@ -164,7 +165,7 @@ if(BUILD_TESTING)
     set_tests_properties(NeverDHarness.BackupGui PROPERTIES LABELS "NeverDHarness" TIMEOUT 120)
   endif()
   qt_add_executable(NeverDHarnessAppearanceTests tests/HarnessAppearanceTests.cpp
-    platform/HarnessAppearance.cpp app/MarkdownDocument.cpp ${harness_contrast}
+    platform/HarnessAppearance.cpp ${harness_document_sources} ${harness_contrast}
     ${harness_client_sources})
   add_dependencies(NeverDHarnessAppearanceTests neverd-harness)
   target_compile_features(NeverDHarnessAppearanceTests PRIVATE cxx_std_20)
@@ -180,10 +181,10 @@ if(BUILD_TESTING)
   add_test(NAME NeverDHarness.Appearance COMMAND NeverDHarnessAppearanceTests)
   set_tests_properties(NeverDHarness.Appearance PROPERTIES
     LABELS "NeverDHarness" ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-  qt_add_executable(NeverDHarnessMarkdownTests tests/MarkdownTests.cpp app/MarkdownDocument.cpp)
+  qt_add_executable(NeverDHarnessMarkdownTests tests/MarkdownTests.cpp ${harness_document_sources})
   target_compile_features(NeverDHarnessMarkdownTests PRIVATE cxx_std_20)
   target_include_directories(NeverDHarnessMarkdownTests PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app")
+    "${CMAKE_CURRENT_SOURCE_DIR}" "${harness_dir}" "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app")
   target_link_libraries(NeverDHarnessMarkdownTests PRIVATE Qt6::Quick Qt6::Gui Qt6::Test)
   if(MSVC)
     target_compile_options(NeverDHarnessMarkdownTests PRIVATE /utf-8)

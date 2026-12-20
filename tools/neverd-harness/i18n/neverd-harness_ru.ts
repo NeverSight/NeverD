@@ -369,6 +369,10 @@
         <source>Search options</source>
         <translation>Параметры поиска</translation>
     </message>
+    <message>
+        <source>Find in file</source>
+        <translation>Поиск в файле</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -852,6 +856,18 @@
 <context>
     <name>Conversation</name>
     <message>
+        <source>Select language mode: %1</source>
+        <translation>Выбрать языковой режим: %1</translation>
+    </message>
+    <message>
+        <source>Search languages or extensions</source>
+        <translation>Найти язык или расширение файла</translation>
+    </message>
+    <message>
+        <source>No matching languages</source>
+        <translation>Подходящих языков нет</translation>
+    </message>
+    <message>
         <source>Project file preview</source>
         <translation>Предпросмотр файла проекта</translation>
     </message>
@@ -1212,6 +1228,17 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Read project file</source>
         <translation>Чтение файла проекта</translation>
+    </message>
+</context>
+<context>
+    <name>FilePreview</name>
+    <message>
+        <source>Plain text</source>
+        <translation>Обычный текст</translation>
+    </message>
+    <message>
+        <source>Generic code</source>
+        <translation>Универсальный код</translation>
     </message>
 </context>
 <context>
@@ -1708,6 +1735,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>No conversations need approval.</source>
         <translation>Нет чатов, ожидающих подтверждения.</translation>
+    </message>
+    <message>
+        <source>Search listed files</source>
+        <translation>Поиск по списку файлов</translation>
+    </message>
+    <message>
+        <source>No matches. Expand folders in Project files.</source>
+        <translation>Нет совпадений. Разверните папки в разделе «Файлы проекта».</translation>
     </message>
 </context>
 <context>
@@ -2623,6 +2658,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Refresh memory</source>
         <translation>Обновить память</translation>
+    </message>
+    <message>
+        <source>No tasks yet</source>
+        <translation>Пока нет задач</translation>
     </message>
 </context>
 <context>

@@ -302,8 +302,8 @@ Dialog {
                     Accessible.name: modelLabel.text
                     Layout.fillWidth: true
                     Layout.preferredWidth: 0
-                    rightPadding: !mirrored ? openPicker.width + 4 : 10
-                    leftPadding: mirrored ? openPicker.width + 4 : 10
+                    rightPadding: !LayoutMirroring.enabled ? openPicker.width + 4 : 10
+                    leftPadding: LayoutMirroring.enabled ? openPicker.width + 4 : 10
                     placeholderText: qsTr("Model ID used by the server")
                     Keys.onDownPressed: event => {
                         event.accepted = openPicker.enabled
