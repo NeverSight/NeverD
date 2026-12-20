@@ -772,6 +772,15 @@ personality 保留、生成的 catch 目标，以及重新加载后的 IP-to-sta
 参数、循环登记和逆序执行。`RegistrationRejectsMismatchedClosuresAndSizes`
 检查错误记录能否在执行适配函数前被拒绝。
 
+`NeverDLiftTests` 中的 `ItaniumEHEmitter.DmdOverlapsBelongToTheSourceViewOnly`
+检查只有生成 C 的路径能接受嵌套的 DMD 区间，原生重写仍然判定异常处理缺失。
+`NeverDItaniumSourceEHTests` 的
+`DmdSearchPreservesEnclosingHandlersAndCleanupOrder` 检查外围无操作记录、
+相邻和嵌套区间、处理链顺序以及无效的类引用。在装有 `dmd` 和 Clang 的
+x86-64 Linux 主机上，`DmdNestedCatchesAndCleanupsUseTheOriginalRuntime`
+先编译原始 D 程序，再分别链接两条路径生成的 C。第二次构建仅保留被替换函数
+的声明，逐项对照正常返回、两种捕获、清理顺序和向外传播的结果。
+
 除 Windows 表模型以外的一切都集中在一个聚焦 target 中。
 `NeverDLanguageEHTests` 覆盖 DWARF 帧链、Itanium 语言特定数据区、ARM EHABI、
 Darwin compact unwind、Go 运行时帧元数据、Rust panic 机制，以及三种

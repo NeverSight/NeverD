@@ -22982,6 +22982,26 @@ never followed as `std::type_info`. Native reconstruction emits LLVM
 status is a separate claim and is not implied by personality recognition or
 native lowering.
 
+Both C views have a separate path for `__dmd_personality_v0` on x86-64
+ELF. `DmdCallSites` checks the no-action envelope and the original row
+order. At a protected call, an unmatched catch can pass control to an
+enclosing catch or cleanup. A cleanup runs before any enclosing pad.
+During the search phase the runtime can still find a handler outside
+that cleanup. DMD's `scanLSDA` in `druntime/src/rt/dwarfeh.d` defines this
+order. Overlapping rows of other personalities still fail validation.
+
+Each function's C includes an assembly call frame with one invocation
+point per scope. Its unwind table retains the nesting, the original type
+indices and indirect references to the D `ClassInfo` symbols. Link the C
+with the matching D runtime and class definitions. The runtime selects the
+landing and delivers the exception and selector. The call frame returns
+the selected scope separately because several handlers can use the same
+selector. The LLVM source projection carries the scope in a third
+landing-pad field and records the original entry, call and landing in
+`neverd.itanium.dmd.call`. This form belongs only to the C projection.
+It does not authorize native binary rewriting. Missing class identities,
+crossing intervals and invalid action chains cannot take this path.
+
 For PE32 C++ callbacks, the generic LLVM emitter records each PHI edge it splits.
 The x86 adapter assigns a copy block only when both source endpoints belong to
 the same proved invocation. COFF installation independently recognizes the

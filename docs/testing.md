@@ -24136,6 +24136,19 @@ each call of the inner try, `FrozenUndefinedEdgePrints` requires a frozen pad
 value with an undefined edge to print, and
 `AggregatePadValueRefusesTheFunction` requires a pad value of aggregate type to
 leave its function out with that reason.
+
+`NeverDLiftTests` runs `ItaniumEHEmitter.DmdOverlapsBelongToTheSourceViewOnly`
+to check that only the C projection accepts nested DMD rows and that the
+native rewrite contract stays missing. In `NeverDItaniumSourceEHTests`,
+`DmdSearchPreservesEnclosingHandlersAndCleanupOrder` checks the DMD
+no-action envelope, adjacent and nested ranges, action order and invalid
+class references. On an x86-64 Linux host with `dmd` and Clang,
+`DmdNestedCatchesAndCleanupsUseTheOriginalRuntime`
+compiles a D fixture, translates its protected function on both C paths,
+and links each result into a second build that only declares the function.
+It compares normal return, both catches, cleanup order and propagation to
+an enclosing native frame with the original.
+
 `NeverDItaniumSourceEHTests` (`ItaniumSourceEHTests.cpp`) covers C++ landing
 pads in translated C. `PadReadsTakeTheValuesTheLandingPadDelivers` requires a
 handler's reads of the exception and the selector to load the slots the landing
