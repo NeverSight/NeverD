@@ -56,6 +56,7 @@ public:
   void call(const ModelToolCall &call, Done done);
   void cancel(const QString &id);
   void cancel();
+  /// Retire the tools asynchronously. Notify only a still-live session.
   void close(std::function<void()> done);
   std::function<void(QJsonObject, plugin::ActionEffect)> Receipt;
   static QJsonObject

@@ -21,6 +21,7 @@
 #include "runtime/EvidenceReview.h"
 #include "runtime/HarnessLoop.h"
 #include "runtime/LiteralCheck.h"
+#include "runtime/NphTools.h"
 #include "runtime/ResearchRuntime.h"
 
 #include <QCryptographicHash>
@@ -34,6 +35,7 @@
 #include <QTemporaryDir>
 #include <QUuid>
 #include <QtTest>
+#include <optional>
 #ifndef Q_OS_WIN
 #include <sys/stat.h>
 #ifdef Q_OS_LINUX
@@ -5738,6 +5740,17 @@ private slots:
     QCOMPARE(done[0][0].toString(), "done");
     QCOMPARE(server.Requests.size(), first + 2);
     QCOMPARE(reads, 1);
+  }
+  void toolCleanupBelongsToTheOriginalSession() {
+    // Start a new run in the same slot before the previous host drains.
+    int oldCompletions = 0, newCompletions = 0;
+    std::optional<NphTools> tools;
+    tools.emplace("project", "old");
+    tools->close([&] { ++oldCompletions; });
+    tools.emplace("project", "new");
+    tools->close([&] { ++newCompletions; });
+    QTRY_COMPARE(newCompletions, 1);
+    QCOMPARE(oldCompletions, 0);
   }
   // A loop destroyed while its tools still close, as a conversation removed
   // right after it was stopped, is not called back afterwards; it only
