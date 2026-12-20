@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <capstone/x86.h>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
@@ -607,17 +608,16 @@ bool readsX86TableAmongCode(const BinaryImage &Img, va_t Addr, va_t Next) {
 /// Walk the code a function at \p Entry reaches in [\p Entry, \p End):
 /// falling through, by conditional and direct jumps, past calls that may
 /// return, and into the \p Cases its tables among the code name.  \p Take
-/// decides whether an address reached \p How is the function's code to walk
-/// on.  The walk never enters a callee.  Returns whether the code has an
+/// claims each address at most once, on a path that may continue through
+/// it.  The walk never enters a callee.  Returns whether the code has an
 /// indirect jump the walk cannot follow, through which a computed goto may
-/// reach any of the function's labels. Optionally records complete decoded
-/// instruction spans; overlapping paths must be checked before using them.
-template <typename TakeFn>
+/// reach any of the function's labels. \p Record receives only complete
+/// decoded spans, before the next call to \p Take.
+template <typename TakeFn, typename RecordFn>
 bool walkX86OwnCode(const BinaryImage &Img, Decoder &Dec, va_t Entry, va_t End,
-                    llvm::ArrayRef<va_t> Cases, std::set<va_t> &Visited,
-                    TakeFn Take, const libc::NoReturnTargetIndex *Names,
-                    const func_detect_detail::Cancellation *Control,
-                    std::map<va_t, va_t> *DecodedSpans = nullptr) {
+                    llvm::ArrayRef<va_t> Cases, TakeFn Take, RecordFn Record,
+                    const libc::NoReturnTargetIndex *Names,
+                    const func_detect_detail::Cancellation *Control) {
   bool Computed = false;
   std::vector<std::pair<va_t, X86Reach>> Work{{Entry, X86Reach::Inside}};
   for (va_t Case : Cases)
@@ -636,8 +636,7 @@ bool walkX86OwnCode(const BinaryImage &Img, Decoder &Dec, va_t Entry, va_t End,
                                         Seg->Data.size() - Off);
     if (!Take(Addr, How, Bytes))
       continue;
-    if (!Visited.insert(Addr).second || Img.DataInCode.count(Addr) ||
-        Img.CodePtrRelocSlots.count(Addr))
+    if (Img.DataInCode.count(Addr) || Img.CodePtrRelocSlots.count(Addr))
       continue;
     DecodedInsn DI;
     const int Size = Dec.decodeOneLight(Bytes.data(), Bytes.size(), Addr, DI);
@@ -653,8 +652,7 @@ bool walkX86OwnCode(const BinaryImage &Img, Decoder &Dec, va_t Entry, va_t End,
         (Slot != Img.CodePtrRelocSlots.begin() &&
          Addr - *std::prev(Slot) < Img.getPointerSize()))
       continue;
-    if (DecodedSpans)
-      DecodedSpans->emplace(Addr, Next);
+    Record(Addr, Next);
     const cs_x86 &X86 = DI.Raw->detail->x86;
     const bool Direct = X86.op_count >= 1 && X86.operands[0].type == X86_OP_IMM;
     const va_t Target =
@@ -735,30 +733,37 @@ std::set<va_t> FuncDetector::rejectX86InteriorEntries(
   for (va_t Owner : Owners) {
     func_detect_detail::checkCancellation(Cancellation);
     const auto It = Cases.find(Owner);
-    std::set<va_t> Visited;
-    std::set<va_t> Reached;
-    std::map<va_t, va_t> DecodedSpans;
+    // A target stopped at by a jump is reached, but another path may
+    // still fall through to it. A failed decode is visited without a span.
+    struct Point {
+      bool Visited = false;
+      va_t End = 0;
+    };
+    std::map<va_t, Point> Reached;
+    Point *Current = nullptr;
     const bool Computed = walkX86OwnCode(
         Img, Dec, Owner, ownerOf(Owner)->second,
         It == Cases.end() ? llvm::ArrayRef<va_t>()
                           : llvm::ArrayRef<va_t>(It->second),
-        Visited,
         [&](va_t Addr, X86Reach How, llvm::ArrayRef<uint8_t> Bytes) {
-          Reached.insert(Addr);
-          if (Addr == Owner || !Candidates.count(Addr))
-            return true;
-          // Only a jump can be a tail call, and a frame prologue right after
-          // a call can follow one that does not return. In x64, preserve
-          // every guess after a call: the x86 frame pattern proves nothing
-          // about its callee's return behavior.
-          if (How == X86Reach::Jump ||
-              (How == X86Reach::AfterCall &&
-               (Img.Arch == Arch::X64 || isX86StrongFramePrologue(Bytes))))
+          Current = &Reached[Addr];
+          if (Current->Visited)
             return false;
-          Interior.insert(Addr);
+          if (Addr != Owner && Candidates.count(Addr)) {
+            // Only a jump can be a tail call, and a frame prologue right after
+            // a call can follow one that does not return. In x64, preserve
+            // every guess after a call: the x86 frame pattern proves nothing
+            // about its callee's return behavior.
+            if (How == X86Reach::Jump ||
+                (How == X86Reach::AfterCall &&
+                 (Img.Arch == Arch::X64 || isX86StrongFramePrologue(Bytes))))
+              return false;
+            Interior.insert(Addr);
+          }
+          Current->Visited = true;
           return true;
         },
-        Names, Cancellation, &DecodedSpans);
+        [&](va_t, va_t Next) { Current->End = Next; }, Names, Cancellation);
     // An unresolved computed transfer may enter an overlapping instruction
     // stream that the walk has not observed.
     if (Computed)
@@ -768,16 +773,25 @@ std::set<va_t> FuncDetector::rejectX86InteriorEntries(
     // unambiguous. A jump into the operand, including one Take stopped at,
     // or any overlapping decode prevents that span from disproving an entry.
     va_t PreviousEnd = 0;
-    for (const auto &[Addr, Next] : DecodedSpans) {
+    // Accepted spans never overlap and arrive in address order. Advance
+    // one cursor over the owner's candidates rather than searching per span.
+    auto Candidate = Candidates.upper_bound(Owner);
+    for (auto At = Reached.begin(); At != Reached.end(); ++At) {
       func_detect_detail::checkCancellation(Cancellation);
+      const va_t Next = At->second.End;
+      if (!Next)
+        continue;
+      const va_t Addr = At->first;
       const bool OverlapsBefore = PreviousEnd > Addr;
       PreviousEnd = std::max(PreviousEnd, Next);
-      const auto Other = Reached.upper_bound(Addr);
-      if (OverlapsBefore || (Other != Reached.end() && *Other < Next))
+      const auto Other = std::next(At);
+      if (OverlapsBefore || (Other != Reached.end() && Other->first < Next))
         continue;
-      for (auto Candidate = Candidates.upper_bound(Addr);
-           Candidate != Candidates.end() && *Candidate < Next; ++Candidate)
-        Interior.insert(*Candidate);
+      while (Candidate != Candidates.end() && *Candidate < Next) {
+        if (*Candidate > Addr)
+          Interior.insert(*Candidate);
+        ++Candidate;
+      }
     }
   }
   Dec.setDetail(KeptDetail);
@@ -801,9 +815,11 @@ FuncDetector::x86OwnCodeReached(const BinaryImage &Img, Decoder &Dec,
   Dec.setText(true);
   Dec.setDetail(true);
   Computed = walkX86OwnCode(
-      Img, Dec, Entry, End, Cases, Visited,
-      [](va_t, X86Reach, llvm::ArrayRef<uint8_t>) { return true; }, Names,
-      Cancellation);
+      Img, Dec, Entry, End, Cases,
+      [&](va_t Addr, X86Reach, llvm::ArrayRef<uint8_t>) {
+        return Visited.insert(Addr).second;
+      },
+      [](va_t, va_t) {}, Names, Cancellation);
   Dec.setDetail(KeptDetail);
   Dec.setText(KeptText);
   return Visited;
