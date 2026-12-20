@@ -6,14 +6,9 @@
 
 #include "HarnessWorkbench.h"
 
-#include "app/WorkbenchHandoff.h"
 #include "client/HarnessProtocol.h"
-#include "project/EvidenceStore.h"
-#include "runtime/ExecutionTrace.h"
 
 #include <QCoreApplication>
-#include <QDir>
-#include <QFileInfo>
 #include <QJsonArray>
 #include <algorithm>
 #include <utility>
@@ -44,7 +39,7 @@ QJsonObject executionSummary(const QJsonObject &record) {
 
 HarnessWorkbench::HarnessWorkbench(
     const QString &home, std::function<void(const QJsonObject &)> publish)
-    : Home(home), Controller(home, this), Publish(std::move(publish)) {
+    : Controller(home, this), Publish(std::move(publish)) {
   connect(&Controller, &HarnessController::credentialChanged, this,
           [this] { finishPreparation(); });
   connect(&Controller, &HarnessController::operationError, this,
@@ -96,36 +91,14 @@ void HarnessWorkbench::prepare(const QString &attachment) {
     return;
   }
   QString error;
-  if (!Controller.initializeWorkbench(*Location, attachment, error)) {
+  if (!Controller.initializeWorkbench(*Preview, attachment, error)) {
     fail(error, true);
     return;
   }
   Prepared = true;
-  PreviewMessages = {};
-  PreviewProject.reset();
+  Preview.reset();
   publishMessages();
   finishPreparation();
-}
-
-bool HarnessWorkbench::loadPreview(QString &error) {
-  const QDir directory(ProjectStore::stateDirectory(Location->Directory));
-  if (!QFileInfo::exists(directory.filePath("project.json")))
-    return true;
-  PreviewProject = ProjectStore::open(Location->Directory, error);
-  QJsonObject conversation;
-  if (!PreviewProject ||
-      !ProjectStore::readConversation(*PreviewProject, conversation, error) ||
-      !recoverWorkbenchInputs(conversation, error))
-    return false;
-  PreviewMessages = conversation.value("messages").toArray();
-  for (qsizetype i = 0; i < PreviewMessages.size(); ++i) {
-    auto message = PreviewMessages.at(i).toObject();
-    if (message.value("status") == "running") {
-      message["status"] = "snapshot";
-      PreviewMessages[i] = message;
-    }
-  }
-  return true;
 }
 
 void HarnessWorkbench::publishMessages() {
@@ -133,7 +106,7 @@ void HarnessWorkbench::publishMessages() {
     return;
   const auto messages = Prepared
                             ? QJsonArray::fromVariantList(Controller.messages())
-                            : PreviewMessages;
+                            : Preview->Messages;
   const auto tail = wire::changedTail(Published, messages);
   if (tail.isEmpty())
     return;
@@ -167,9 +140,9 @@ void HarnessWorkbench::readExecution(const QString &runId) {
   QVariantList records;
   if (Prepared) {
     records = Controller.execution(runId);
-  } else if (PreviewProject) {
+  } else {
     QString error;
-    records = ExecutionTrace::read(*PreviewProject, runId, error);
+    records = Preview->execution(runId, error);
     if (!error.isEmpty())
       fail(error);
   }
@@ -199,15 +172,10 @@ void HarnessWorkbench::navigateEvidence(const QString &id) {
                {"revision", location["revision"]}});
       return;
     }
-  } else if (PreviewProject) {
-    QJsonObject record;
-    QString error;
-    if (!EvidenceStore::read(*PreviewProject, id, record, error))
-      return fail(error);
-    if (record["address"].toString().isEmpty())
-      return fail(Text::tr("This evidence does not have a code address."));
+  } else {
+    return fail(Preview->evidenceIssue(id));
   }
-  fail(workbench::historicalEvidence());
+  fail(HarnessController::historicalEvidence());
 }
 
 void HarnessWorkbench::publishState() {
@@ -229,8 +197,9 @@ void HarnessWorkbench::publishState() {
 void HarnessWorkbench::bind(const QJsonObject &context) {
   Binding = context;
   QString error;
-  Location = resolveWorkbenchConversation(Home, Binding, error);
-  if (!Location || !loadPreview(error)) {
+  Preview =
+      WorkbenchConversation::open(Controller.dataDirectory(), Binding, error);
+  if (!Preview) {
     fail(error, true);
     return;
   }

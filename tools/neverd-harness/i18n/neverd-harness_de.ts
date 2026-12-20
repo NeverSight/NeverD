@@ -5711,6 +5711,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Ungültiger gespeicherter Beleg.</translation>
     </message>
     <message>
+        <source>The saved text length does not match the evidence record. This text is for reference only.</source>
+        <translation>Die Länge des gespeicherten Textes stimmt nicht mit der Angabe im Beleg überein. Der Text dient nur zur Information.</translation>
+    </message>
+    <message>
         <source>Evidence belongs to a different analysis object/version.</source>
         <translation>Der Beleg gehört zu einem anderen Analyseobjekt oder einer anderen Version.</translation>
     </message>

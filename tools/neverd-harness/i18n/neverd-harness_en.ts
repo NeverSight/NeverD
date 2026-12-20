@@ -5711,6 +5711,10 @@ Notes, scripts and reports appear here.</translation>
         <translation>Invalid saved evidence.</translation>
     </message>
     <message>
+        <source>The saved text length does not match the evidence record. This text is for reference only.</source>
+        <translation>The saved text length does not match the evidence record. This text is for reference only.</translation>
+    </message>
+    <message>
         <source>Evidence belongs to a different analysis object/version.</source>
         <translation>Evidence belongs to a different analysis object/version.</translation>
     </message>

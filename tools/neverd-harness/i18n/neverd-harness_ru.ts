@@ -5711,6 +5711,10 @@ Notes, scripts and reports appear here.</source>
         <translation>Некорректное сохранённое подтверждение.</translation>
     </message>
     <message>
+        <source>The saved text length does not match the evidence record. This text is for reference only.</source>
+        <translation>Длина сохранённого текста не совпадает с указанной в записи свидетельства. Текст доступен только для справки.</translation>
+    </message>
+    <message>
         <source>Evidence belongs to a different analysis object/version.</source>
         <translation>Подтверждение относится к другому объекту анализа или версии.</translation>
     </message>

@@ -5711,6 +5711,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <translation>Preuve enregistrée non valide.</translation>
     </message>
     <message>
+        <source>The saved text length does not match the evidence record. This text is for reference only.</source>
+        <translation>La longueur du texte enregistré ne correspond pas à celle indiquée dans la fiche de preuve. Ce texte est fourni à titre indicatif uniquement.</translation>
+    </message>
+    <message>
         <source>Evidence belongs to a different analysis object/version.</source>
         <translation>La preuve concerne un autre objet d’analyse ou une autre version.</translation>
     </message>

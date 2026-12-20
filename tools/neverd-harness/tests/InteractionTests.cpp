@@ -989,7 +989,7 @@ private slots:
                               {"epoch", "one"}};
     QString error;
     const auto binding =
-        resolveWorkbenchConversation(home.path(), context, error);
+        WorkbenchConversation::open(home.path(), context, error);
     QVERIFY2(binding, qPrintable(error));
     QVERIFY(QDir().mkpath(binding->Directory));
     const auto project =
@@ -2705,13 +2705,22 @@ private slots:
     QVERIFY(!EvidenceStore::validateBindings(*project, {reference}, error));
     QVERIFY(!ResearchPlan::save(*project, "", plan, "run", error));
   }
+  void snapshotEvidenceOutlivesItsMcpProcess_data() {
+    QTest::addColumn<QString>("fileName");
+    QTest::addColumn<bool>("complete");
+    QTest::newRow("all pages") << QString("object.bin") << true;
+    QTest::newRow("skipped character") << QString("gap.bin") << false;
+    QTest::newRow("premature end") << QString("short.bin") << false;
+  }
   void snapshotEvidenceOutlivesItsMcpProcess() {
+    QFETCH(QString, fileName);
+    QFETCH(bool, complete);
     QTemporaryDir directory;
     QString error;
     auto project =
         ProjectStore::create(directory.filePath("project"), "Snapshot", error);
     QVERIFY(project.has_value());
-    QFile fixture(directory.filePath("object.bin"));
+    QFile fixture(directory.filePath(fileName));
     QVERIFY(fixture.open(QIODevice::WriteOnly));
     fixture.write("local fixture");
     fixture.close();
@@ -2746,8 +2755,8 @@ private slots:
             done = true;
           });
       QTRY_VERIFY_WITH_TIMEOUT(done, 15000);
-      QVERIFY2(result["evidence_complete"].toBool(),
-               QJsonDocument(result).toJson().constData());
+      QCOMPARE(result["evidence_complete"].toBool(), complete);
+      QCOMPARE(result.contains("evidence_issue"), !complete);
       evidenceId = result["evidence_id"].toString();
     }
     AnalysisSession replacement;
@@ -2767,10 +2776,14 @@ private slots:
       QJsonObject page;
       QVERIFY2(EvidenceStore::read(*project, evidenceId, page, error, offset),
                qPrintable(error));
+      QCOMPARE(page["complete"].toBool(), complete);
       content += page["text"].toString();
       offset = page["nextOffset"].toInteger();
     } while (offset >= 0);
-    QCOMPARE(content, QString(600000, QChar(0x7ed3)) + " snapshot end");
+    const auto expected = QString::fromUcs4(U"\U0001F50D") +
+                          QString(600000, QChar(0x7ed3)) + " snapshot end";
+    // An inconsistent second page cannot replace or extend the verified first.
+    QVERIFY(content == (complete ? expected : expected.left(32769)));
   }
   void executionTracePreservesObjectAndSkippedCalls() {
     ExecutionTrace trace;

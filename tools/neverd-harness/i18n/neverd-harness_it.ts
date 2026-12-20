@@ -5711,6 +5711,10 @@ Qui compaiono note, script e rapporti.</translation>
         <translation>Prova salvata non valida.</translation>
     </message>
     <message>
+        <source>The saved text length does not match the evidence record. This text is for reference only.</source>
+        <translation>La lunghezza del testo salvato non corrisponde a quella registrata per la prova. Il testo è disponibile solo per consultazione.</translation>
+    </message>
+    <message>
         <source>Evidence belongs to a different analysis object/version.</source>
         <translation>La prova riguarda un altro oggetto di analisi o un’altra versione.</translation>
     </message>

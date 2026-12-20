@@ -3,8 +3,8 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
-#include "app/WorkbenchHandoff.h"
 #include "runtime/ChangeReview.h"
+#include "runtime/WorkbenchLink.h"
 
 #include <QDir>
 #include <QEventLoop>

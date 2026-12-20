@@ -5711,6 +5711,10 @@ Notes, scripts and reports appear here.</source>
         <translation>저장된 근거가 잘못되었습니다.</translation>
     </message>
     <message>
+        <source>The saved text length does not match the evidence record. This text is for reference only.</source>
+        <translation>저장된 텍스트 길이가 근거 기록과 일치하지 않습니다. 이 텍스트는 참고용으로만 사용할 수 있습니다.</translation>
+    </message>
+    <message>
         <source>Evidence belongs to a different analysis object/version.</source>
         <translation>다른 분석 객체 또는 버전의 근거입니다.</translation>
     </message>
