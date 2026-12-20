@@ -12,8 +12,9 @@
 /// The broker forwards a read through the workbench's query service, which
 /// admits reads by its own list. A read named here and missing there is
 /// offered to the client as a tool and refused when called, so the query
-/// service's tests ask it to admit each one, and to find every tool's
-/// operation here.
+/// service's tests check both admission and coverage of the raw reads
+/// used by attached clients. File-only tools, local mode assumptions and
+/// the client-composed overview are not broker operations.
 ///
 //===----------------------------------------------------------------------===//
 
