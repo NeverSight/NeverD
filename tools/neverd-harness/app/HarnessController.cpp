@@ -1276,8 +1276,8 @@ void HarnessController::ObjectImport::fail(const QString &error,
 
 void HarnessController::ObjectImport::decline() const {
   const auto message =
-      QStringLiteral("The user declined to add this analysis "
-                     "object. Continue with existing objects.");
+      HarnessController::tr("The user declined to add this analysis object. "
+                            "Continue with existing objects.");
   if (Call)
     fail(message, "denied");
   else
@@ -1314,20 +1314,18 @@ void HarnessController::requestObjectImport(
     call->fail({"object_import", message.toStdString()});
   };
   if (!project || (!sourceId.isEmpty() && !source)) {
-    fail(QStringLiteral(
-        "The target project or dependency source is no longer available."));
+    fail(tr("The target project or dependency source is no longer available."));
     return;
   }
   if (path.trimmed().isEmpty() || reason.trimmed().isEmpty()) {
-    fail(QStringLiteral(
-        "Provide the dependency file path and the reason for adding it."));
+    fail(tr("Provide the dependency file path and the reason for adding it."));
     return;
   }
   // A network path reaches another machine as soon as it is resolved, before
   // any approval; the model may only name local files.
   if (isRemotePath(path) || isRemotePath(localPath(path.trimmed()))) {
-    fail(QStringLiteral("Network paths cannot be added as analysis objects. "
-                        "Provide a local file path."));
+    fail(tr("Network paths cannot be added as analysis objects. Provide a "
+            "local file path."));
     return;
   }
   const auto base =
@@ -1342,7 +1340,7 @@ void HarnessController::requestObjectImport(
     for (const auto &candidate : QDir(base).entryInfoList(QDir::Files))
       if (candidate.fileName().compare(inputPath, Qt::CaseInsensitive) == 0) {
         if (!match.isEmpty()) {
-          fail(QStringLiteral(
+          fail(tr(
               "Several dependencies match this name. Specify the full path."));
           return;
         }
@@ -1351,8 +1349,8 @@ void HarnessController::requestObjectImport(
     canonical = match;
   }
   if (canonical.isEmpty() || !QFileInfo(canonical).isFile()) {
-    fail(QStringLiteral("Dependency file not found: %1. Provide the full path "
-                        "of an existing file.")
+    fail(tr("Dependency file not found: %1. Provide the full path of an "
+            "existing file.")
              .arg(QDir::toNativeSeparators(file.absoluteFilePath())));
     return;
   }
@@ -1361,8 +1359,7 @@ void HarnessController::requestObjectImport(
   const auto relative = QDir(state).relativeFilePath(canonical);
   if (!state.isEmpty() && !QDir::isAbsolutePath(relative) && relative != ".." &&
       !relative.startsWith("../")) {
-    fail(QStringLiteral(
-        "Harness project state files cannot be analysis objects."));
+    fail(tr("Harness project state files cannot be analysis objects."));
     return;
   }
 
@@ -1383,9 +1380,8 @@ void HarnessController::requestObjectImport(
       return;
     }
   if (!AutoAddAnalysisObjects && !InteractiveObjectApprovals) {
-    fail(QStringLiteral("This session cannot show approval requests. Submit "
-                        "the request in the desktop Harness, or register the "
-                        "object manually first."));
+    fail(tr("This session cannot show approval requests. Submit the request in "
+            "the desktop Harness, or register the object manually first."));
     return;
   }
   const auto fileInfo = fileIdentity(canonical);
@@ -1469,7 +1465,7 @@ void HarnessController::resumeObjectImport(const SessionKey &session,
   if (phase == "cancelled") {
     request.Host.Loop->finishImportRecovery(
         {{"error_code", "cancelled"},
-         {"error", "Analysis object request cancelled."},
+         {"error", tr("Analysis object request cancelled.")},
          {"cancelled", true}});
     return;
   }
@@ -1507,7 +1503,9 @@ void HarnessController::queueObjectApproval(ObjectImport request) {
   if (call)
     call->onCancel([remove, call] {
       remove();
-      call->fail({"cancelled", "Analysis object request cancelled."}, true);
+      call->fail(
+          {"cancelled", tr("Analysis object request cancelled.").toStdString()},
+          true);
     });
   else
     connect(loop, &HarnessLoop::finished, this, remove);
@@ -1563,7 +1561,9 @@ void HarnessController::importRequestedObject(ObjectImport request) {
   const auto path = request.Path;
   if (request.Call)
     request.Call->onCancel([call = request.Call] {
-      call->fail({"cancelled", "Analysis object request cancelled."}, true);
+      call->fail(
+          {"cancelled", tr("Analysis object request cancelled.").toStdString()},
+          true);
     });
   if (!request.active())
     return;

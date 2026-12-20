@@ -322,7 +322,7 @@ bool readPreviews(const QString &directory, QJsonObject &entries,
   if (!ProjectStore::readJson(path, doc, error))
     return false;
   if (doc["version"] != 1 || !doc["entries"].isObject()) {
-    error = "Invalid summary usage: " + path;
+    error = ResearchRuntime::tr("Invalid summary usage: %1").arg(path);
     return false;
   }
   entries = doc["entries"].toObject();
@@ -340,7 +340,7 @@ bool readPreviews(const QString &directory, QJsonObject &entries,
         (r.contains("cached") &&
          (r["cached"].toInteger(-1) < 0 ||
           r["cached"].toInteger() > r["input"].toInteger()))) {
-      error = "Invalid summary usage: " + path;
+      error = ResearchRuntime::tr("Invalid summary usage: %1").arg(path);
       return false;
     }
   }
@@ -394,8 +394,8 @@ bool ResearchRuntime::recordPreview(const QString &id, const QString &state,
       auto receipt = entries.value(id).toObject();
       if (receipt["state"] != "unused") {
         PreviewTotals = {{"unavailable", true}};
-        emit previewStorageError("Missing summary usage: " +
-                                 previewFile(ContextDirectory));
+        emit previewStorageError(
+            tr("Missing summary usage: %1").arg(previewFile(ContextDirectory)));
         return false;
       }
       receipt["state"] = state;
@@ -596,7 +596,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
                         : savedPreviewTotals(ContextDirectory);
   }
   if (ContextDirectory.isEmpty()) {
-    error = "Invalid analysis conversation identity.";
+    error = tr("Invalid analysis conversation identity.");
     return false;
   }
   SessionId = options.SessionId;
@@ -1684,8 +1684,8 @@ bool ResearchRuntime::steer(const QString &inputId, const QString &text,
   if (accepted)
     UserPrompt += "\n\n" + (userText.isNull() ? text : userText);
   else
-    error =
-        "The current task has already finished; queue a new request instead.";
+    error = tr(
+        "The current task has already finished; queue a new request instead.");
   return accepted;
 }
 void ResearchRuntime::restoreRejectedInput(QJsonObject &conversation) const {

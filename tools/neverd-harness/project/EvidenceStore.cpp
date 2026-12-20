@@ -7,6 +7,7 @@
 
 #include "Config.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -19,6 +20,10 @@
 
 namespace neverd::harness {
 namespace {
+struct Text {
+  Q_DECLARE_TR_FUNCTIONS(neverd::harness::EvidenceStore)
+};
+
 bool identity(const QString &id) {
   return !QUuid(id).isNull() && QUuid(id).toString(QUuid::WithoutBraces) == id;
 }
@@ -73,7 +78,7 @@ bool EvidenceStore::save(const Project &project, QJsonObject evidence,
                          const QString &text, QString &error) {
   const auto root = directory(project, evidence["id"].toString());
   if (!QDir().mkpath(root)) {
-    error = "Cannot create the evidence directory.";
+    error = Text::tr("Cannot create the evidence directory.");
     return false;
   }
   QSaveFile content(QDir(root).filePath("content.txt"));
@@ -96,7 +101,7 @@ bool EvidenceStore::read(const Project &project, const QString &referenceText,
                          QJsonObject &evidence, QString &error, qint64 offset) {
   const auto id = idFromReference(referenceText);
   if (!identity(id) || offset < 0) {
-    error = "Invalid evidence identity or page.";
+    error = Text::tr("Invalid evidence identity or page.");
     return false;
   }
   const auto root = directory(project, id);
@@ -105,11 +110,11 @@ bool EvidenceStore::read(const Project &project, const QString &referenceText,
   // never where the project lives on this machine: an ID a model mistyped
   // used to come back with the full path of the file that did not exist.
   if (!QFileInfo::exists(descriptor)) {
-    error = "No evidence has the ID " + id + ".";
+    error = Text::tr("No evidence has the ID %1.").arg(id);
     return false;
   }
   if (!ProjectStore::readJson(descriptor, evidence, error)) {
-    error = "Saved evidence " + id + " cannot be read.";
+    error = Text::tr("Saved evidence %1 cannot be read.").arg(id);
     return false;
   }
   if (evidence["version"].toInt() != 1 || evidence["id"] != id ||
@@ -118,7 +123,7 @@ bool EvidenceStore::read(const Project &project, const QString &referenceText,
       !evidence["revision"].isString() || !evidence["issue"].isString() ||
       !validateReference(reference(evidence), error)) {
     if (error.isEmpty())
-      error = "Invalid saved evidence.";
+      error = Text::tr("Invalid saved evidence.");
     return false;
   }
   bool objectMatches = false;
@@ -127,13 +132,14 @@ bool EvidenceStore::read(const Project &project, const QString &referenceText,
         object.Sha256 == evidence["sha256"])
       objectMatches = true;
   if (!objectMatches) {
-    error = "Evidence belongs to a different analysis object/version.";
+    error =
+        Text::tr("Evidence belongs to a different analysis object/version.");
     return false;
   }
   QFile file(QDir(root).filePath("content.txt"));
   if (!file.open(QIODevice::ReadOnly) || offset > file.size() ||
       !file.seek(offset)) {
-    error = "Cannot read the requested evidence page.";
+    error = Text::tr("Cannot read the requested evidence page.");
     return false;
   }
   auto bytes = file.read(kMaxPreviewBytes);
@@ -147,7 +153,7 @@ bool EvidenceStore::read(const Project &project, const QString &referenceText,
   QStringDecoder decoder(QStringDecoder::Utf8);
   const QString text = decoder(bytes);
   if (decoder.hasError()) {
-    error = "Invalid UTF-8 evidence content.";
+    error = Text::tr("Invalid UTF-8 evidence content.");
     return false;
   }
   evidence["text"] = text;
@@ -172,14 +178,14 @@ bool EvidenceStore::validateReference(const QJsonObject &value,
   if (!QStringList{"object", "address", "selection", "file", "evidence"}
            .contains(kind) ||
       !value["title"].isString() || !value["text"].isString()) {
-    error = "Invalid attached context reference.";
+    error = Text::tr("Invalid attached context reference.");
     return false;
   }
   if (value.contains("passage")) {
     const auto passage = value["passage"].toObject();
     if (kind != "selection" || !identity(passage["messageId"].toString()) ||
         passage["start"].toInt(-1) < 0) {
-      error = "Invalid conversation passage.";
+      error = Text::tr("Invalid conversation passage.");
       return false;
     }
   }
@@ -187,12 +193,12 @@ bool EvidenceStore::validateReference(const QJsonObject &value,
     static const QRegularExpression hash("^[a-f0-9]{64}$");
     if (!identity(value["objectId"].toString()) ||
         !hash.match(value["sha256"].toString()).hasMatch()) {
-      error = "Context reference has no valid object identity.";
+      error = Text::tr("Context reference has no valid object identity.");
       return false;
     }
   }
   if (kind == "evidence" && !identity(value["evidenceId"].toString())) {
-    error = "Invalid evidence reference.";
+    error = Text::tr("Invalid evidence reference.");
     return false;
   }
   return true;
@@ -211,8 +217,8 @@ bool EvidenceStore::validateBindings(const Project &project,
       if (object.Id == value["objectId"] && object.Sha256 == value["sha256"])
         matched = true;
     if (!matched) {
-      error = "A captured context reference belongs to a changed or removed "
-              "analysis object.";
+      error = Text::tr("A captured context reference belongs to a changed or "
+                       "removed analysis object.");
       return false;
     }
   }

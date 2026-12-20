@@ -7,6 +7,7 @@
 
 #include "EvidenceStore.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
@@ -222,7 +223,8 @@ bool InvestigationNotes::restore(const QJsonObject &state, QString &error) {
   if (!restored.update(state, error))
     return false;
   if (restored.snapshot() != state) {
-    error = "Invalid saved investigation notes.";
+    error = QCoreApplication::translate("neverd::harness::ProjectStore",
+                                        "Invalid saved investigation notes.");
     return false;
   }
   *this = std::move(restored);
@@ -354,13 +356,16 @@ bool ResearchPlan::read(const Project &project, const QString &session,
                         QJsonObject &plan, QString &error) {
   const auto file = path(project, session);
   if (file.isEmpty()) {
-    error = "Invalid conversation identity.";
+    error = QCoreApplication::translate("neverd::harness::ProjectStore",
+                                        "Invalid conversation identity.");
     return false;
   }
   const QFileInfo info(file);
   if (info.isSymLink() || info.isJunction() ||
       (info.exists() && !info.isFile())) {
-    error = "Expected a regular conversation research plan.";
+    error = QCoreApplication::translate(
+        "neverd::harness::ProjectStore",
+        "Expected a regular conversation research plan.");
     return false;
   }
   if (!info.exists()) {
@@ -375,7 +380,8 @@ bool ResearchPlan::save(const Project &project, const QString &session,
                         const BeforeWrite &beforeWrite) {
   const auto file = path(project, session);
   if (file.isEmpty()) {
-    error = "Invalid conversation identity.";
+    error = QCoreApplication::translate("neverd::harness::ProjectStore",
+                                        "Invalid conversation identity.");
     return false;
   }
   if (!validate(project, plan, error))

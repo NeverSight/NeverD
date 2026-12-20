@@ -111,7 +111,7 @@ bool HarnessController::loadSideChats(const Project &project,
     return false;
   if (index["version"].toInt() != 1 || !index["sessions"].isArray() ||
       !index["active"].isString()) {
-    error = "Invalid side conversation index.";
+    error = tr("Invalid side conversation index.");
     return false;
   }
   QStringList ids;
@@ -121,7 +121,7 @@ bool HarnessController::loadSideChats(const Project &project,
     if (id.isEmpty() || ProjectStore::sessionDirectory(project, id).isEmpty() ||
         ids.contains(id) || SessionIndexes.value(project.Id).Ids.contains(id) ||
         SideChats.contains(project.Id + '/' + id)) {
-      error = "Invalid or repeated side conversation ID.";
+      error = tr("Invalid or repeated side conversation ID.");
       return false;
     }
     auto chat = std::make_unique<SideChat>(project, id);
@@ -133,7 +133,7 @@ bool HarnessController::loadSideChats(const Project &project,
   const auto active = index["active"].toString();
   if ((!ids.isEmpty() && !ids.contains(active)) ||
       (ids.isEmpty() && !active.isEmpty())) {
-    error = "Active side conversation is missing.";
+    error = tr("Active side conversation is missing.");
     return false;
   }
   for (auto &entry : prepared) {

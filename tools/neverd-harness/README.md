@@ -339,9 +339,18 @@ the model, approval and workbench path options. **Memory** controls recall,
 organization and sharing. Use the back arrow or **Esc** to leave without saving
 preference edits. Archive actions take effect immediately.
 
-The desktop app passes its language to its CLI for progress and errors.
-Translation catalogs live in `i18n/`. Model instructions stay English and ask
-for replies in the language of the user's latest message.
+The desktop app passes its language to the running CLI for progress and errors,
+including Tool Center and approval messages. Its `--help` uses the appearance
+settings in the selected data directory. For standalone CLI help and diagnostics,
+use e.g. `neverd-harness --language zh-CN --help` or
+`neverd-harness tools --language fr doctor`. Arguments after the provider's
+`--` separator pass through unchanged. Command names, JSON keys, provider
+messages and saved conversations are not translated. Model instructions stay
+English and ask for replies in the language of the user's latest message.
+
+The desktop and CLI share the catalogs in `i18n/`. From the repository root,
+run `python3 scripts/check_harness_i18n.py --check-sources` with Qt's
+`lupdate` on PATH to compare all locales with the source strings.
 
 The Harness keeps the workbench's colors, window frame and window controls, and
 takes its shapes from a conversation application. Every color in `../neverd-harness-gui/ui/Theme.qml`

@@ -3046,6 +3046,58 @@ Notes, scripts and reports appear here.</source>
         <source>Unknown object approval state.</source>
         <translation>不明なオブジェクト承認状態です。</translation>
     </message>
+    <message>
+        <source>The user declined to add this analysis object. Continue with existing objects.</source>
+        <translation>ユーザーがこの解析対象の追加を拒否しました。既存の対象で続行してください。</translation>
+    </message>
+    <message>
+        <source>The target project or dependency source is no longer available.</source>
+        <translation>対象プロジェクトまたは依存元が利用できなくなりました。</translation>
+    </message>
+    <message>
+        <source>Provide the dependency file path and the reason for adding it.</source>
+        <translation>依存ファイルのパスと追加理由を指定してください。</translation>
+    </message>
+    <message>
+        <source>Network paths cannot be added as analysis objects. Provide a local file path.</source>
+        <translation>ネットワークパスは解析対象にできません。ローカルファイルのパスを指定してください。</translation>
+    </message>
+    <message>
+        <source>Several dependencies match this name. Specify the full path.</source>
+        <translation>同名の依存ファイルが複数あります。フルパスを指定してください。</translation>
+    </message>
+    <message>
+        <source>Dependency file not found: %1. Provide the full path of an existing file.</source>
+        <translation>依存ファイルが見つかりません：%1。既存ファイルのフルパスを指定してください。</translation>
+    </message>
+    <message>
+        <source>Harness project state files cannot be analysis objects.</source>
+        <translation>Harness のプロジェクト状態ファイルは解析対象にできません。</translation>
+    </message>
+    <message>
+        <source>This session cannot show approval requests. Submit the request in the desktop Harness, or register the object manually first.</source>
+        <translation>このセッションでは承認要求を表示できません。デスクトップ版 Harness で要求するか、先に対象を手動登録してください。</translation>
+    </message>
+    <message>
+        <source>Analysis object request cancelled.</source>
+        <translation>解析対象の要求をキャンセルしました。</translation>
+    </message>
+    <message>
+        <source>Invalid side conversation index.</source>
+        <translation>サイドチャットのインデックスが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid or repeated side conversation ID.</source>
+        <translation>サイドチャット ID が無効または重複しています。</translation>
+    </message>
+    <message>
+        <source>Active side conversation is missing.</source>
+        <translation>アクティブなサイドチャットがありません。</translation>
+    </message>
+    <message>
+        <source>Desktop request exceeds the instance limit.</source>
+        <translation>デスクトップ要求がインスタンスの上限を超えています。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3225,6 +3277,10 @@ Notes, scripts and reports appear here.</source>
         <source>Cannot resume this object approval. Continue in the original workspace and model profile.</source>
         <translation>このオブジェクトの承認を再開できません。元のワークスペースとモデルプロファイルで続行してください。</translation>
     </message>
+    <message>
+        <source>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</source>
+        <translation>現在の質問、指示、ツール定義がコンテキストウィンドウを超えています。要約できる過去のコンテキストはありません。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessProcess</name>
@@ -3279,6 +3335,78 @@ Notes, scripts and reports appear here.</source>
         <source>Invalid NeverD Harness CLI input frame.</source>
         <translation>NeverD Harness CLI の入力フレームが無効です。</translation>
     </message>
+    <message>
+        <source>NeverD Harness CLI could not save the session during shutdown.</source>
+        <translation>終了時に NeverD Harness CLI がセッションを保存できませんでした。</translation>
+    </message>
+    <message>
+        <source>NeverD Harness headless runtime</source>
+        <translation>NeverD Harness ヘッドレスランタイム</translation>
+    </message>
+    <message>
+        <source>serve --stdio or run; tools --help; gateway --stdio</source>
+        <translation>serve --stdio または run、tools --help、gateway --stdio</translation>
+    </message>
+    <message>
+        <source>Serve the Harness protocol on standard streams.</source>
+        <translation>標準入出力で Harness プロトコルを提供します。</translation>
+    </message>
+    <message>
+        <source>Harness data directory.</source>
+        <translation>Harness データディレクトリ。</translation>
+    </message>
+    <message>
+        <source>Existing Harness project for run.</source>
+        <translation>run で使用する既存の Harness プロジェクト。</translation>
+    </message>
+    <message>
+        <source>Limit run to this analysis object ID.</source>
+        <translation>run をこの解析対象 ID に限定します。</translation>
+    </message>
+    <message>
+        <source>Question to analyze with run.</source>
+        <translation>run で解析する質問。</translation>
+    </message>
+    <message>
+        <source>Interface language for messages (default: the NeverD workbench&apos;s).</source>
+        <translation>メッセージの表示言語（既定：NeverD ワークベンチと同じ）。</translation>
+    </message>
+    <message>
+        <source>Include all available tool definitions from the start of a headless run.</source>
+        <translation>ヘッドレス実行の開始時から利用可能な全ツールの定義を含めます。</translation>
+    </message>
+    <message>
+        <source>Also review reported unknowns and gaps with indirect leads once during a headless run.</source>
+        <translation>ヘッドレス実行中に、間接的な手掛かりのある未解明点や不足箇所も一度見直します。</translation>
+    </message>
+    <message>
+        <source>Omit role instructions for analysis nodes. Checkpoint instructions remain independent.</source>
+        <translation>解析ノードの役割指示を省略します。チェックポイントの指示には影響しません。</translation>
+    </message>
+    <message>
+        <source>Validate the run&apos;s final JSON against a local draft-7 schema.</source>
+        <translation>最終 JSON をローカルの draft-7 スキーマで検証します。</translation>
+    </message>
+    <message>
+        <source>Invalid output schema: %1</source>
+        <translation>出力スキーマが無効です：%1</translation>
+    </message>
+    <message>
+        <source>Resume or remove the paused requests in Harness before running a new prompt.</source>
+        <translation>新しいプロンプトを実行する前に、Harness で一時停止中の要求を再開または削除してください。</translation>
+    </message>
+    <message>
+        <source>Partial result. Evidence review interrupted: %1</source>
+        <translation>部分的な結果です。根拠のレビューが中断されました：%1</translation>
+    </message>
+    <message>
+        <source>Only JSON Schema draft 7 is supported.</source>
+        <translation>JSON Schema draft 7 のみ対応しています。</translation>
+    </message>
+    <message>
+        <source>Output schema exceeds the document size limit.</source>
+        <translation>出力スキーマが文書のサイズ上限を超えています。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkbench</name>
@@ -3323,6 +3451,96 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>%1: not defined yet</source>
         <translation>%1：未定義</translation>
+    </message>
+    <message>
+        <source>Invalid change identity.</source>
+        <translation>変更 ID が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid saved change or mismatched analysis object.</source>
+        <translation>保存された変更が無効か、解析対象が一致しません。</translation>
+    </message>
+    <message>
+        <source>ND history changed. This action will not undo a later or unrelated command.</source>
+        <translation>ND の履歴が変わりました。後続のコマンドや無関係なコマンドは取り消しません。</translation>
+    </message>
+    <message>
+        <source>The proposed value equals the current one. Supply the new value in after.</source>
+        <translation>提案値が現在値と同じです。after に新しい値を指定してください。</translation>
+    </message>
+    <message>
+        <source>The cited evidence is not from this saved project revision.</source>
+        <translation>引用した根拠は保存されたこのプロジェクトの版に属していません。</translation>
+    </message>
+    <message>
+        <source>The current ND value differs from the reviewed before-value. Generate a fresh proposal.</source>
+        <translation>ND の現在値がレビュー時の変更前の値と異なります。提案を作成し直してください。</translation>
+    </message>
+    <message>
+        <source>ND command failed.</source>
+        <translation>ND コマンドに失敗しました。</translation>
+    </message>
+    <message>
+        <source>ND did not resolve the target address.</source>
+        <translation>ND が対象アドレスを解決できませんでした。</translation>
+    </message>
+    <message>
+        <source>ND history is unavailable or belongs to another binary.</source>
+        <translation>ND の履歴が利用できないか、別のバイナリの履歴です。</translation>
+    </message>
+    <message>
+        <source>Invalid ND history cursor.</source>
+        <translation>ND の履歴カーソルが無効です。</translation>
+    </message>
+    <message>
+        <source>ND did not return the latest applied history entry.</source>
+        <translation>ND から適用済みの最新の履歴項目が返されませんでした。</translation>
+    </message>
+    <message>
+        <source>The configured ND worker lacks %1.</source>
+        <translation>設定された ND ワーカーは %1 に対応していません。</translation>
+    </message>
+    <message>
+        <source>ND rejected the declaration:
+%1</source>
+        <translation>ND が宣言を拒否しました：
+%1</translation>
+    </message>
+    <message>
+        <source>ND did not acknowledge a durable save.</source>
+        <translation>ND から永続保存の確認がありません。</translation>
+    </message>
+    <message>
+        <source>Cannot persist the change receipt: %1</source>
+        <translation>変更の受領記録を保存できません：%1</translation>
+    </message>
+    <message>
+        <source>This change is not in an applicable review state.</source>
+        <translation>現在のレビュー状態ではこの変更を適用できません。</translation>
+    </message>
+    <message>
+        <source>A verified rename with current evidence is required.</source>
+        <translation>最新の根拠を伴う検証済みの名前変更が必要です。</translation>
+    </message>
+    <message>
+        <source>The project, proposal or evidence changed. Refresh the review.</source>
+        <translation>プロジェクト、提案、または根拠が変わりました。レビューを更新してください。</translation>
+    </message>
+    <message>
+        <source>More than one writer matches this project.</source>
+        <translation>このプロジェクトの書き込み先候補が複数あります。</translation>
+    </message>
+    <message>
+        <source>Open this analysis project in a matching workbench.</source>
+        <translation>対応するワークベンチでこの解析プロジェクトを開いてください。</translation>
+    </message>
+    <message>
+        <source>No confirmed receipt. Check the workbench history; do not retry the write.</source>
+        <translation>受領を確認できません。ワークベンチの履歴を確認し、書き込みを再試行しないでください。</translation>
+    </message>
+    <message>
+        <source>Only unapplied changes can be dismissed.</source>
+        <translation>未適用の変更のみ却下できます。</translation>
     </message>
 </context>
 <context>
@@ -3373,6 +3591,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Follow-up instruction received</source>
         <translation>追加の指示を受け取りました</translation>
+    </message>
+    <message>
+        <source>Invalid run identity.</source>
+        <translation>実行 ID が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid or incomplete execution record.</source>
+        <translation>実行記録が無効または不完全です。</translation>
     </message>
 </context>
 <context>
@@ -3595,6 +3821,38 @@ Notes, scripts and reports appear here.</source>
         <source>The retry may have been sent. Its result is unknown. Nothing was sent again.</source>
         <translation>再試行は送信済みの可能性があり、結果は不明です。再送信はしていません。</translation>
     </message>
+    <message>
+        <source>Invalid saved pending conversation input.</source>
+        <translation>保存された保留中の会話入力が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid project conversation index: %1</source>
+        <translation>プロジェクトの会話インデックスが無効です：%1</translation>
+    </message>
+    <message>
+        <source>Invalid conversation identity.</source>
+        <translation>会話 ID が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid draft context attachments.</source>
+        <translation>下書きのコンテキスト添付が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid pending conversation input state: %1</source>
+        <translation>保留中の会話入力の状態が無効です：%1</translation>
+    </message>
+    <message>
+        <source>Repeated pending input identity: %1</source>
+        <translation>保留中の入力 ID が重複しています：%1</translation>
+    </message>
+    <message>
+        <source>Invalid saved investigation notes.</source>
+        <translation>保存された調査メモが無効です。</translation>
+    </message>
+    <message>
+        <source>Expected a regular conversation research plan.</source>
+        <translation>通常の会話用の調査計画が必要です。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ResearchRuntime</name>
@@ -3629,6 +3887,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Compaction requires an idle text conversation.</source>
         <translation>圧縮できるのは処理中でないテキストのみの会話です。</translation>
+    </message>
+    <message>
+        <source>Invalid analysis conversation identity.</source>
+        <translation>分析用の会話の識別子が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid summary usage: %1</source>
+        <translation>要約の使用量記録が無効です：%1</translation>
+    </message>
+    <message>
+        <source>Missing summary usage: %1</source>
+        <translation>要約の使用量記録がありません：%1</translation>
+    </message>
+    <message>
+        <source>The current task has already finished; queue a new request instead.</source>
+        <translation>現在のタスクはすでに終了しました。新しいリクエストをキューに追加してください。</translation>
     </message>
 </context>
 <context>
@@ -4737,6 +5011,622 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Clear search</source>
         <translation>検索語をクリア</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::AnalysisSession</name>
+    <message>
+        <source>ND process: %1</source>
+        <translation>ND プロセス：%1</translation>
+    </message>
+    <message>
+        <source>ND process exited (%1).</source>
+        <translation>ND プロセスが終了しました（%1）。</translation>
+    </message>
+    <message>
+        <source>ND worker sent an invalid frame length.</source>
+        <translation>ND ワーカーが無効なフレーム長を送信しました。</translation>
+    </message>
+    <message>
+        <source>ND sent malformed analysis JSON.</source>
+        <translation>ND の解析 JSON の形式が正しくありません。</translation>
+    </message>
+    <message>
+        <source>This ND worker does not support native binary tools. Use the worker from the matching NeverD installation.</source>
+        <translation>この ND ワーカーはネイティブのバイナリツールに対応していません。同じ NeverD に付属のワーカーを使用してください。</translation>
+    </message>
+    <message>
+        <source>ND worker protocol failure.</source>
+        <translation>ND ワーカーのプロトコルエラーです。</translation>
+    </message>
+    <message>
+        <source>ND request failed.</source>
+        <translation>ND の要求に失敗しました。</translation>
+    </message>
+    <message>
+        <source>ND query cancelled.</source>
+        <translation>ND のクエリをキャンセルしました。</translation>
+    </message>
+    <message>
+        <source>ND returned a non-object result.</source>
+        <translation>ND の結果がオブジェクトではありません。</translation>
+    </message>
+    <message>
+        <source>ND request timed out; engine computation may still be finishing.</source>
+        <translation>ND の要求がタイムアウトしました。エンジンはまだ計算中の可能性があります。</translation>
+    </message>
+    <message>
+        <source>Analysis object changed since it was registered. Add the new version as a separate object.</source>
+        <translation>登録後に解析対象が変更されました。新版を別の対象として追加してください。</translation>
+    </message>
+    <message>
+        <source>Unable to start the ND analysis provider. Check its executable path and dependencies.</source>
+        <translation>ND 解析プロバイダーを起動できません。実行ファイルのパスと依存関係を確認してください。</translation>
+    </message>
+    <message>
+        <source>ND returned an invalid tool catalog.</source>
+        <translation>ND が無効なツールカタログを返しました。</translation>
+    </message>
+    <message>
+        <source>ND analysis session is not ready.</source>
+        <translation>ND 解析セッションの準備ができていません。</translation>
+    </message>
+    <message>
+        <source>ND query cancelled; engine computation may still be finishing.</source>
+        <translation>ND のクエリをキャンセルしました。エンジンはまだ計算中の可能性があります。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::EvidenceStore</name>
+    <message>
+        <source>Cannot create the evidence directory.</source>
+        <translation>根拠のディレクトリを作成できません。</translation>
+    </message>
+    <message>
+        <source>Invalid evidence identity or page.</source>
+        <translation>根拠の ID またはページが無効です。</translation>
+    </message>
+    <message>
+        <source>No evidence has the ID %1.</source>
+        <translation>ID が %1 の根拠はありません。</translation>
+    </message>
+    <message>
+        <source>Saved evidence %1 cannot be read.</source>
+        <translation>保存済みの根拠 %1 を読み取れません。</translation>
+    </message>
+    <message>
+        <source>Invalid saved evidence.</source>
+        <translation>保存された根拠が無効です。</translation>
+    </message>
+    <message>
+        <source>Evidence belongs to a different analysis object/version.</source>
+        <translation>別の解析対象または版の根拠です。</translation>
+    </message>
+    <message>
+        <source>Cannot read the requested evidence page.</source>
+        <translation>指定された根拠のページを読み取れません。</translation>
+    </message>
+    <message>
+        <source>Invalid UTF-8 evidence content.</source>
+        <translation>根拠の内容が有効な UTF-8 ではありません。</translation>
+    </message>
+    <message>
+        <source>Invalid attached context reference.</source>
+        <translation>添付されたコンテキスト参照が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid conversation passage.</source>
+        <translation>会話の抜粋が無効です。</translation>
+    </message>
+    <message>
+        <source>Context reference has no valid object identity.</source>
+        <translation>コンテキスト参照に有効な対象 ID がありません。</translation>
+    </message>
+    <message>
+        <source>Invalid evidence reference.</source>
+        <translation>根拠の参照が無効です。</translation>
+    </message>
+    <message>
+        <source>A captured context reference belongs to a changed or removed analysis object.</source>
+        <translation>取得済みのコンテキスト参照が変更または削除された解析対象を指しています。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::GoalState</name>
+    <message>
+        <source>Invalid saved goal: %1</source>
+        <translation>保存された目標が無効です：%1</translation>
+    </message>
+    <message>
+        <source>Previous goal execution was interrupted; resume explicitly.</source>
+        <translation>前回の目標の実行が中断されました。手動で再開してください。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::HarnessGui</name>
+    <message>
+        <source>NeverD Harness project workspace</source>
+        <translation>NeverD Harness プロジェクトワークスペース</translation>
+    </message>
+    <message>
+        <source>Open Tool Center.</source>
+        <translation>ツールセンターを開きます。</translation>
+    </message>
+    <message>
+        <source>Open model and analysis settings.</source>
+        <translation>モデルと解析の設定を開きます。</translation>
+    </message>
+    <message>
+        <source>Open workspace settings.</source>
+        <translation>ワークスペース設定を開きます。</translation>
+    </message>
+    <message>
+        <source>Harness global data directory (default: ~/.nd_harness).</source>
+        <translation>Harness の共通データディレクトリ（既定：~/.nd_harness）。</translation>
+    </message>
+    <message>
+        <source>Open an existing Harness project directory.</source>
+        <translation>既存の Harness プロジェクトディレクトリを開きます。</translation>
+    </message>
+    <message>
+        <source>Open files, progress, memory, chat, evidence, review or research in the right sidebar.</source>
+        <translation>右サイドバーで files、progress、memory、chat、evidence、review、research のいずれかを開きます。</translation>
+    </message>
+    <message>
+        <source>Save a native Qt window capture and exit (for UI verification).</source>
+        <translation>Qt ウィンドウのネイティブキャプチャを保存して終了します（UI 検証用）。</translation>
+    </message>
+    <message>
+        <source>Native capture size in logical pixels, WIDTHxHEIGHT.</source>
+        <translation>論理ピクセル単位のキャプチャサイズ（WIDTHxHEIGHT）。</translation>
+    </message>
+    <message>
+        <source>--capture-size must be WIDTHxHEIGHT and at least the window minimum size.</source>
+        <translation>--capture-size は WIDTHxHEIGHT 形式で、ウィンドウの最小サイズ以上にしてください。</translation>
+    </message>
+    <message>
+        <source>Unable to save the native window capture.</source>
+        <translation>ウィンドウのネイティブキャプチャを保存できません。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::MemoryStore</name>
+    <message>
+        <source>Unsupported memory format or binary SHA-256 mismatch.</source>
+        <translation>メモリ形式が未対応か、バイナリの SHA-256 が一致しません。</translation>
+    </message>
+    <message>
+        <source>Invalid or duplicate memory record; existing memory is unchanged.</source>
+        <translation>メモリ記録が無効または重複しています。既存のメモリは変更していません。</translation>
+    </message>
+    <message>
+        <source>Automatic memory is missing its source attribution.</source>
+        <translation>自動メモリに出典がありません。</translation>
+    </message>
+    <message>
+        <source>Invalid memory evidence attribution.</source>
+        <translation>メモリの根拠の出典が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid forgotten-memory key.</source>
+        <translation>削除済みメモリのキーが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid applied memory-source identity.</source>
+        <translation>適用済みメモリの取得元 ID が無効です。</translation>
+    </message>
+    <message>
+        <source>Unknown memory object.</source>
+        <translation>不明なメモリ対象です。</translation>
+    </message>
+    <message>
+        <source>Memory text cannot be empty.</source>
+        <translation>メモリの本文は空にできません。</translation>
+    </message>
+    <message>
+        <source>Memory no longer exists.</source>
+        <translation>メモリはもう存在しません。</translation>
+    </message>
+    <message>
+        <source>The same memory ID has conflicting contents; nothing imported.</source>
+        <translation>同じメモリ ID の内容が競合しています。何も取り込んでいません。</translation>
+    </message>
+    <message>
+        <source>Memory source no longer matches its project/object.</source>
+        <translation>メモリの取得元がプロジェクトまたは対象と一致しなくなりました。</translation>
+    </message>
+    <message>
+        <source>Extracted memory has an unsupported shape or invented source quote.</source>
+        <translation>抽出したメモリの形式が未対応か、原文にない引用が含まれます。</translation>
+    </message>
+    <message>
+        <source>Extracted memory cites evidence outside the captured work.</source>
+        <translation>抽出したメモリが取得範囲外の根拠を引用しています。</translation>
+    </message>
+    <message>
+        <source>A binary finding requires captured ND evidence.</source>
+        <translation>バイナリについての所見には、取得済みの ND の根拠が必要です。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProviderCodec</name>
+    <message>
+        <source>Model stream exceeds %1 bytes.</source>
+        <translation>モデルのストリームが %1 バイトを超えています。</translation>
+    </message>
+    <message>
+        <source>Inconsistent response stream (%1); no tool calls were executed.</source>
+        <translation>応答ストリームに矛盾があります（%1）。ツールは実行していません。</translation>
+    </message>
+    <message>
+        <source>Unexpected stream terminator.</source>
+        <translation>予期しないストリーム終端です。</translation>
+    </message>
+    <message>
+        <source>Malformed model stream JSON.</source>
+        <translation>モデルストリームの JSON が不正です。</translation>
+    </message>
+    <message>
+        <source>Model returned an error.</source>
+        <translation>モデルがエラーを返しました。</translation>
+    </message>
+    <message>
+        <source>Model response incomplete (%1); no tool calls were executed.</source>
+        <translation>モデルの応答が不完全です（%1）。ツールは実行していません。</translation>
+    </message>
+    <message>
+        <source>Model stream error.</source>
+        <translation>モデルのストリームエラーです。</translation>
+    </message>
+    <message>
+        <source>Missing tool-call index.</source>
+        <translation>ツール呼び出しのインデックスがありません。</translation>
+    </message>
+    <message>
+        <source>Invalid content block index.</source>
+        <translation>コンテンツブロックのインデックスが無効です。</translation>
+    </message>
+    <message>
+        <source>Delta precedes content block.</source>
+        <translation>ブロックより先に差分が届きました。</translation>
+    </message>
+    <message>
+        <source>Malformed model response JSON.</source>
+        <translation>モデル応答の JSON が不正です。</translation>
+    </message>
+    <message>
+        <source>Model stream ended without a completion event.</source>
+        <translation>完了イベントなしでモデルのストリームが終了しました。</translation>
+    </message>
+    <message>
+        <source>Malformed tool input JSON.</source>
+        <translation>ツール入力の JSON が不正です。</translation>
+    </message>
+    <message>
+        <source>Model request failed.</source>
+        <translation>モデルへの要求に失敗しました。</translation>
+    </message>
+    <message>
+        <source>Inconsistent response status or message; no tool calls were executed.</source>
+        <translation>応答の状態またはメッセージが矛盾しています。ツールは実行していません。</translation>
+    </message>
+    <message>
+        <source>Model response did not complete.</source>
+        <translation>モデルの応答が完了しませんでした。</translation>
+    </message>
+    <message>
+        <source>Model stopped before completion: %1</source>
+        <translation>モデルが完了前に停止しました：%1</translation>
+    </message>
+    <message>
+        <source>Missing model completion choice.</source>
+        <translation>モデルの補完候補がありません。</translation>
+    </message>
+    <message>
+        <source>Inconsistent chat completion (%1); no tool calls were executed.</source>
+        <translation>チャット補完に矛盾があります（%1）。ツールは実行していません。</translation>
+    </message>
+    <message>
+        <source>Tool input is not an object.</source>
+        <translation>ツールの入力がオブジェクトではありません。</translation>
+    </message>
+    <message>
+        <source>Malformed tool arguments; no tools were executed.</source>
+        <translation>ツール引数が不正です。ツールは実行していません。</translation>
+    </message>
+    <message>
+        <source>Missing or duplicate tool-call identity.</source>
+        <translation>ツール呼び出し ID がないか重複しています。</translation>
+    </message>
+    <message>
+        <source>Tool stop reason has no tool calls.</source>
+        <translation>停止理由はツール呼び出しですが、呼び出しがありません。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::StdioMcpClient</name>
+    <message>
+        <source>MCP startup and tool discovery timed out.</source>
+        <translation>MCP の起動とツール検出がタイムアウトしました。</translation>
+    </message>
+    <message>
+        <source>MCP process: %1</source>
+        <translation>MCP プロセス：%1</translation>
+    </message>
+    <message>
+        <source>MCP process exited (%1).</source>
+        <translation>MCP プロセスが終了しました（%1）。</translation>
+    </message>
+    <message>
+        <source>Unsupported MCP protocol version.</source>
+        <translation>未対応の MCP プロトコルバージョンです。</translation>
+    </message>
+    <message>
+        <source>Cannot initialize the MCP connection.</source>
+        <translation>MCP 接続を初期化できません。</translation>
+    </message>
+    <message>
+        <source>Malformed MCP tool list.</source>
+        <translation>MCP ツール一覧が不正です。</translation>
+    </message>
+    <message>
+        <source>Missing or repeated MCP tool name.</source>
+        <translation>MCP ツール名がないか重複しています。</translation>
+    </message>
+    <message>
+        <source>Missing or repeated MCP tool cursor.</source>
+        <translation>MCP ツールのカーソルがないか重複しています。</translation>
+    </message>
+    <message>
+        <source>Unable to queue the MCP request within the transport limit.</source>
+        <translation>転送上限のため MCP 要求をキューに追加できません。</translation>
+    </message>
+    <message>
+        <source>MCP response exceeds the size limit.</source>
+        <translation>MCP 応答がサイズ上限を超えています。</translation>
+    </message>
+    <message>
+        <source>MCP tool discovery exceeds the size limit.</source>
+        <translation>MCP ツール検出結果がサイズ上限を超えています。</translation>
+    </message>
+    <message>
+        <source>Malformed MCP JSON-RPC message.</source>
+        <translation>MCP JSON-RPC メッセージが不正です。</translation>
+    </message>
+    <message>
+        <source>Malformed MCP method.</source>
+        <translation>MCP メソッドが不正です。</translation>
+    </message>
+    <message>
+        <source>Cannot send MCP client response.</source>
+        <translation>MCP クライアントの応答を送信できません。</translation>
+    </message>
+    <message>
+        <source>Malformed MCP response.</source>
+        <translation>MCP 応答が不正です。</translation>
+    </message>
+    <message>
+        <source>MCP request failed.</source>
+        <translation>MCP 要求に失敗しました。</translation>
+    </message>
+    <message>
+        <source>Malformed MCP result object.</source>
+        <translation>MCP 結果オブジェクトが不正です。</translation>
+    </message>
+    <message>
+        <source>MCP tool is unavailable.</source>
+        <translation>MCP ツールは利用できません。</translation>
+    </message>
+    <message>
+        <source>Malformed MCP tool result.</source>
+        <translation>MCP ツールの結果が不正です。</translation>
+    </message>
+    <message>
+        <source>MCP session is unavailable.</source>
+        <translation>MCP セッションは利用できません。</translation>
+    </message>
+    <message>
+        <source>MCP request timed out; computation may still be finishing.</source>
+        <translation>MCP 要求がタイムアウトしました。計算は続いている可能性があります。</translation>
+    </message>
+    <message>
+        <source>MCP request cancelled; computation may still be finishing.</source>
+        <translation>MCP 要求をキャンセルしました。計算は続いている可能性があります。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ToolCatalog</name>
+    <message>
+        <source>Tool catalog exceeds the Harness state size limit.</source>
+        <translation>ツールカタログが Harness の状態サイズの上限を超えています。</translation>
+    </message>
+    <message>
+        <source>Cannot save tool catalog: %1</source>
+        <translation>ツールカタログを保存できません：%1</translation>
+    </message>
+    <message>
+        <source>Cannot lock the Harness tool catalog for editing.</source>
+        <translation>編集用に Harness のツールカタログをロックできません。</translation>
+    </message>
+    <message>
+        <source>Duplicate tool source ID: %1</source>
+        <translation>ツール提供元 ID が重複しています：%1</translation>
+    </message>
+    <message>
+        <source>Tool source limit reached.</source>
+        <translation>ツール提供元の数が上限に達しました。</translation>
+    </message>
+    <message>
+        <source>Unknown tool source ID: %1</source>
+        <translation>不明なツール提供元 ID：%1</translation>
+    </message>
+    <message>
+        <source>Manage Harness tool sources and permissions.</source>
+        <translation>Harness のツール提供元と権限を管理します。</translation>
+    </message>
+    <message>
+        <source>Unsupported gateway client.</source>
+        <translation>未対応のゲートウェイクライアントです。</translation>
+    </message>
+    <message>
+        <source>Duplicate public tool name: %1</source>
+        <translation>公開ツール名が重複しています：%1</translation>
+    </message>
+    <message>
+        <source>Expected a tool source ID of 1-32 ASCII letters, digits, &apos;.&apos;, &apos;-&apos; or &apos;_&apos;, starting with a letter and without &apos;__&apos;.</source>
+        <translation>ツール提供元 ID は英字で始まる 1～32 文字の ASCII 英数字、「.」「-」「_」を使い、「__」を含めないでください。</translation>
+    </message>
+    <message>
+        <source>Tool commands, manifests and catalogs require absolute local paths.</source>
+        <translation>ツールのコマンド、マニフェスト、カタログにはローカルの絶対パスが必要です。</translation>
+    </message>
+    <message>
+        <source>The Harness cannot run itself as an MCP provider.</source>
+        <translation>Harness 自身を MCP プロバイダーとして実行できません。</translation>
+    </message>
+    <message>
+        <source>Invalid or excessive MCP arguments.</source>
+        <translation>MCP 引数が無効または多すぎます。</translation>
+    </message>
+    <message>
+        <source>Invalid tool source configuration for %1.</source>
+        <translation>%1 のツール提供元設定が無効です。</translation>
+    </message>
+    <message>
+        <source>The tool catalog requires an absolute Harness home.</source>
+        <translation>ツールカタログには Harness ホームの絶対パスが必要です。</translation>
+    </message>
+    <message>
+        <source>Invalid tool catalog: %1</source>
+        <translation>ツールカタログが無効です：%1</translation>
+    </message>
+    <message>
+        <source>Expected a process plugin.</source>
+        <translation>プロセスプラグインが必要です。</translation>
+    </message>
+    <message>
+        <source>Cannot read plugin tools catalog or file is too large: %1</source>
+        <translation>プラグインのツールカタログを読み取れないか、ファイルが大きすぎます：%1</translation>
+    </message>
+    <message>
+        <source>Invalid plugin tools catalog: %1</source>
+        <translation>プラグインのツールカタログが無効です：%1</translation>
+    </message>
+    <message>
+        <source>Tool command is not an executable file: %1</source>
+        <translation>ツールのコマンドが実行ファイルではありません：%1</translation>
+    </message>
+    <message>
+        <source>Expected an object inputSchema for %1</source>
+        <translation>%1 の inputSchema はオブジェクトである必要があります</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::WorkerSession</name>
+    <message>
+        <source>ND command timed out. A submitted write may already have committed; it was not retried.</source>
+        <translation>ND コマンドがタイムアウトしました。書き込みは既に確定した可能性があるため、再試行していません。</translation>
+    </message>
+    <message>
+        <source>ND worker: %1</source>
+        <translation>ND ワーカー：%1</translation>
+    </message>
+    <message>
+        <source>ND worker exited before acknowledging the command.</source>
+        <translation>ND ワーカーはコマンドを確認応答する前に終了しました。</translation>
+    </message>
+    <message>
+        <source>Analysis object no longer matches its registered SHA-256.</source>
+        <translation>解析対象が登録時の SHA-256 と一致しません。</translation>
+    </message>
+    <message>
+        <source>Invalid ND worker frame length.</source>
+        <translation>ND ワーカーのフレーム長が無効です。</translation>
+    </message>
+    <message>
+        <source>Worker frame is not an object.</source>
+        <translation>ワーカーのフレームがオブジェクトではありません。</translation>
+    </message>
+    <message>
+        <source>Unsupported ND worker protocol.</source>
+        <translation>未対応の ND ワーカープロトコルです。</translation>
+    </message>
+    <message>
+        <source>ND worker protocol failure.</source>
+        <translation>ND ワーカーのプロトコルエラーです。</translation>
+    </message>
+    <message>
+        <source>ND opened a different binary identity.</source>
+        <translation>ND が別の識別子のバイナリを開きました。</translation>
+    </message>
+    <message>
+        <source>ND command session is unavailable or busy.</source>
+        <translation>ND コマンドセッションは利用できないか、使用中です。</translation>
+    </message>
+    <message>
+        <source>ND command exceeds the worker frame budget.</source>
+        <translation>ND コマンドがワーカーのフレーム上限を超えています。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::EvidenceCapture</name>
+    <message>
+        <source>Cannot save ND evidence: %1</source>
+        <translation>ND の証拠を保存できません：%1</translation>
+    </message>
+    <message>
+        <source>Evidence capture cancelled.</source>
+        <translation>証拠の取得をキャンセルしました。</translation>
+    </message>
+    <message>
+        <source>Evidence capture was interrupted; only captured pages are available.</source>
+        <translation>証拠の取得が中断されました。取得済みのページのみ利用できます。</translation>
+    </message>
+    <message>
+        <source>ND returned an inconsistent evidence snapshot page.</source>
+        <translation>ND が返した証拠スナップショットのページに不整合があります。</translation>
+    </message>
+    <message>
+        <source>ND snapshot pagination did not advance.</source>
+        <translation>ND スナップショットの次のページに進めませんでした。</translation>
+    </message>
+    <message>
+        <source>Unsupported ND snapshot identity or size.</source>
+        <translation>ND スナップショットの識別子またはサイズがサポートされていません。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::MemoryLearner</name>
+    <message>
+        <source>Invalid completed-work memory source.</source>
+        <translation>完了した作業のメモリソースが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid memory maintenance status.</source>
+        <translation>メモリ整理の状態が無効です。</translation>
+    </message>
+    <message>
+        <source>Memory extraction did not return a valid memories array.</source>
+        <translation>メモリの抽出で有効な memories 配列が返されませんでした。</translation>
+    </message>
+    <message>
+        <source>Memory maintenance is already running.</source>
+        <translation>メモリ整理はすでに実行中です。</translation>
+    </message>
+    <message>
+        <source>Memory source belongs to another object/version.</source>
+        <translation>メモリのソースは別のオブジェクトまたはバージョンに属しています。</translation>
+    </message>
+    <message>
+        <source>The configured context cannot hold the memory extraction schema.</source>
+        <translation>設定されたコンテキストにメモリ抽出用のスキーマが収まりません。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::SessionUsage</name>
+    <message>
+        <source>Session usage overflow: %1</source>
+        <translation>セッションの使用量がオーバーフローしました：%1</translation>
     </message>
 </context>
 </TS>

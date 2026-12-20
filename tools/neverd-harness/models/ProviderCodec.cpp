@@ -10,6 +10,7 @@
 #include "ProviderCodec.h"
 
 #include <QByteArrayView>
+#include <QCoreApplication>
 #include <QJsonDocument>
 #include <QSet>
 #include <algorithm>
@@ -17,6 +18,10 @@
 
 namespace neverd::harness {
 namespace {
+struct Text {
+  Q_DECLARE_TR_FUNCTIONS(neverd::harness::ProviderCodec)
+};
+
 // The Harness requests one answer. A gateway may omit the index or use
 // a stable nonzero index, but never select the first of several answers.
 const char *chatChoiceError(const QJsonArray &choices, qint64 &index,
@@ -270,7 +275,7 @@ bool ProviderCodec::replaceToolResult(ModelProtocol protocol,
 
 bool ProviderCodec::exceed(qint64 limit) {
   ExceededLimit = limit;
-  Error = QString("Model stream exceeds %1 bytes.").arg(limit);
+  Error = Text::tr("Model stream exceeds %1 bytes.").arg(limit);
   return false;
 }
 
@@ -348,9 +353,9 @@ bool ProviderCodec::feed(const QByteArray &bytes,
 bool ProviderCodec::inconsistentStream(const char *reason) {
   if (ExceededLimit)
     return false;
-  Error =
-      QString("Inconsistent response stream (%1); no tool calls were executed.")
-          .arg(reason);
+  Error = Text::tr(
+              "Inconsistent response stream (%1); no tool calls were executed.")
+              .arg(reason);
   MalformedResponse = true;
   Completed = false;
   StopReason.clear();
@@ -480,7 +485,7 @@ bool ProviderCodec::event(const QByteArray &data,
     // Compatible gateways can append this marker after a protocol completion
     // event. It cannot replace that event in Responses or Messages.
     if (!Completed) {
-      Error = "Unexpected stream terminator.";
+      Error = Text::tr("Unexpected stream terminator.");
       InterruptedChat = Protocol == ModelProtocol::ChatCompletions;
     }
     return Error.isEmpty();
@@ -488,7 +493,7 @@ bool ProviderCodec::event(const QByteArray &data,
   QJsonParseError parse;
   const auto document = QJsonDocument::fromJson(data, &parse);
   if (parse.error != QJsonParseError::NoError || !document.isObject()) {
-    Error = "Malformed model stream JSON.";
+    Error = Text::tr("Malformed model stream JSON.");
     MalformedResponse = plainTextStream();
     return false;
   }
@@ -547,7 +552,7 @@ bool ProviderCodec::event(const QByteArray &data,
   if (obj.contains("error")) {
     Final = obj;
     const auto error = obj["error"].toObject();
-    Error = error["message"].toString("Model returned an error.");
+    Error = error["message"].toString(Text::tr("Model returned an error."));
     InterruptedChat = serviceInterruption(Protocol, error);
     ProviderFailed = true;
     return false;
@@ -619,11 +624,12 @@ bool ProviderCodec::event(const QByteArray &data,
             serviceInterruption(Protocol, Final["error"].toObject());
       }
       Error = Final["error"].toObject()["message"].toString(
-          "Model response incomplete (" + reason +
-          "); no tool calls were executed.");
+          Text::tr(
+              "Model response incomplete (%1); no tool calls were executed.")
+              .arg(reason));
     } else if (type == "error") {
       Final["error"] = obj;
-      Error = obj["message"].toString("Model stream error.");
+      Error = obj["message"].toString(Text::tr("Model stream error."));
       InterruptedChat = serviceInterruption(Protocol, obj);
       ProviderFailed = true;
     }
@@ -681,7 +687,7 @@ bool ProviderCodec::event(const QByteArray &data,
       const auto call = value.toObject();
       const int index = call["index"].toInt(-1);
       if (index < 0) {
-        Error = "Missing tool-call index.";
+        Error = Text::tr("Missing tool-call index.");
         return false;
       }
       auto &block = Blocks[index];
@@ -708,7 +714,7 @@ bool ProviderCodec::event(const QByteArray &data,
       Usage = message["usage"].toObject();
     } else if (type == "content_block_start") {
       if (index < 0 || Blocks.contains(index)) {
-        Error = "Invalid content block index.";
+        Error = Text::tr("Invalid content block index.");
         return false;
       }
       Blocks[index] = obj["content_block"].toObject();
@@ -718,7 +724,7 @@ bool ProviderCodec::event(const QByteArray &data,
         delta(Blocks[index]["text"].toString());
     } else if (type == "content_block_delta") {
       if (!Blocks.contains(index)) {
-        Error = "Delta precedes content block.";
+        Error = Text::tr("Delta precedes content block.");
         return false;
       }
       const auto d = obj["delta"].toObject();
@@ -811,7 +817,7 @@ ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
     const auto doc = QJsonDocument::fromJson(body, &parse);
     if (parse.error != QJsonParseError::NoError || !doc.isObject()) {
       ModelTurn r;
-      r.Error = "Malformed model response JSON.";
+      r.Error = Text::tr("Malformed model response JSON.");
       r.MalformedResponse = true;
       return r;
     }
@@ -821,7 +827,7 @@ ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
     ModelTurn r;
     r.ReportedModel = StreamModel;
     r.ReportedModelChanged = ModelChanged;
-    r.Error = "Model stream ended without a completion event.";
+    r.Error = Text::tr("Model stream ended without a completion event.");
     // Chat Completions can put all counters on the final choice, before
     // [DONE]. Keep the measurement without accepting an unfinished reply.
     r.Usage = Usage;
@@ -843,7 +849,7 @@ ModelTurn ProviderCodec::finish(bool streaming, const QByteArray &body) {
       const auto parsed = QJsonDocument::fromJson(Arguments[it.key()].toUtf8());
       if (!parsed.isObject()) {
         ModelTurn r;
-        r.Error = "Malformed tool input JSON.";
+        r.Error = Text::tr("Malformed tool input JSON.");
         r.Usage = Usage;
         r.InvalidToolArguments = StopReason == "tool_use";
         return r;
@@ -874,8 +880,8 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
   if (object.contains("error") && !object["error"].isNull()) {
     result.ContextExceeded = contextExceeded(object["error"].toObject());
     result.Rejected = providerRejection(object["error"].toObject());
-    result.Error =
-        object["error"].toObject()["message"].toString("Model request failed.");
+    result.Error = object["error"].toObject()["message"].toString(
+        Text::tr("Model request failed."));
     return result;
   }
   QJsonArray blocks;
@@ -889,8 +895,8 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
     if ((stop == "completed" && object["incomplete_details"].isObject()) ||
         (!Completed && (stop == "completed" || stop == "incomplete") &&
          !matchesPublicText(object))) {
-      result.Error = "Inconsistent response status or message; no tool calls "
-                     "were executed.";
+      result.Error = Text::tr("Inconsistent response status or message; no "
+                              "tool calls were executed.");
       result.MalformedResponse = true;
       return result;
     }
@@ -900,7 +906,7 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
     result.Rejected =
         object["incomplete_details"].toObject()["reason"] == "content_filter";
     if (stop != "completed")
-      result.Error = "Model response did not complete.";
+      result.Error = Text::tr("Model response did not complete.");
     result.Output = object["output"].toArray();
     blocks = result.Output;
     answerEnvelope = stop == "completed" && object["output"].isArray();
@@ -909,14 +915,14 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
     result.OutputLimited = stop == "max_tokens";
     result.Rejected = stop == "refusal";
     if (stop != "end_turn" && stop != "tool_use" && stop != "stop_sequence")
-      result.Error = "Model stopped before completion: " + stop;
+      result.Error = Text::tr("Model stopped before completion: %1").arg(stop);
     blocks = object["content"].toArray();
     answerEnvelope = stop == "end_turn" && object["content"].isArray();
     result.Output = {QJsonObject{{"role", "assistant"}, {"content", blocks}}};
   } else {
     const auto choices = object["choices"].toArray();
     if (choices.isEmpty()) {
-      result.Error = "Missing model completion choice.";
+      result.Error = Text::tr("Missing model completion choice.");
       // An empty envelope carries neither a response to correct nor a
       // provider decision. A nonempty, unrecognized object still fails.
       if (object.isEmpty())
@@ -935,7 +941,7 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
                       (!refusal.isUndefined() && !refusal.isNull());
     if (const auto *reason = chatChoiceError(choices, ChoiceIndex, false)) {
       result.Error =
-          QString(
+          Text::tr(
               "Inconsistent chat completion (%1); no tool calls were executed.")
               .arg(reason);
       result.MalformedResponse = !result.Rejected;
@@ -948,7 +954,7 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
     else if (stop == "insufficient_system_resource")
       result.Interrupted = ModelTurn::Interruption::Resources;
     if (stop != "stop" && stop != "tool_calls")
-      result.Error = "Model stopped before completion: " + stop;
+      result.Error = Text::tr("Model stopped before completion: %1").arg(stop);
     const auto message = choice["message"].toObject();
     const auto content = message["content"];
     answerEnvelope = stop == "stop" &&
@@ -1003,7 +1009,7 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
               block["input"].toObject()};
       if (!block["input"].isObject()) {
         result.InvalidToolArguments = true;
-        result.Error = "Tool input is not an object.";
+        result.Error = Text::tr("Tool input is not an object.");
       }
     } else {
       const auto source =
@@ -1012,14 +1018,15 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
           QJsonDocument::fromJson(source["arguments"].toString().toUtf8());
       if (!parsed.isObject()) {
         result.InvalidToolArguments = true;
-        result.Error = "Malformed tool arguments; no tools were executed.";
+        result.Error =
+            Text::tr("Malformed tool arguments; no tools were executed.");
       }
       call = {block[type == "function" ? "id" : "call_id"].toString(),
               source["name"].toString(), parsed.object()};
     }
     if (call.Id.isEmpty() || call.Name.isEmpty() || ids.contains(call.Id)) {
       result.InvalidToolArguments = false;
-      result.Error = "Missing or duplicate tool-call identity.";
+      result.Error = Text::tr("Missing or duplicate tool-call identity.");
       result.Calls.clear();
       return result;
     }
@@ -1027,7 +1034,7 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
     result.Calls.append(call);
   }
   if ((stop == "tool_calls" || stop == "tool_use") && result.Calls.isEmpty())
-    result.Error = "Tool stop reason has no tool calls.";
+    result.Error = Text::tr("Tool stop reason has no tool calls.");
   if (!result.Error.isEmpty())
     result.Calls.clear();
   result.EmptyReply = answerEnvelope && result.TextOnly &&

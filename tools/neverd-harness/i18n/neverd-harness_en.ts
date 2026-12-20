@@ -3046,6 +3046,58 @@ Notes, scripts and reports appear here.</translation>
         <source>Unknown object approval state.</source>
         <translation>Unknown object approval state.</translation>
     </message>
+    <message>
+        <source>The user declined to add this analysis object. Continue with existing objects.</source>
+        <translation>The user declined to add this analysis object. Continue with existing objects.</translation>
+    </message>
+    <message>
+        <source>The target project or dependency source is no longer available.</source>
+        <translation>The target project or dependency source is no longer available.</translation>
+    </message>
+    <message>
+        <source>Provide the dependency file path and the reason for adding it.</source>
+        <translation>Provide the dependency file path and the reason for adding it.</translation>
+    </message>
+    <message>
+        <source>Network paths cannot be added as analysis objects. Provide a local file path.</source>
+        <translation>Network paths cannot be added as analysis objects. Provide a local file path.</translation>
+    </message>
+    <message>
+        <source>Several dependencies match this name. Specify the full path.</source>
+        <translation>Several dependencies match this name. Specify the full path.</translation>
+    </message>
+    <message>
+        <source>Dependency file not found: %1. Provide the full path of an existing file.</source>
+        <translation>Dependency file not found: %1. Provide the full path of an existing file.</translation>
+    </message>
+    <message>
+        <source>Harness project state files cannot be analysis objects.</source>
+        <translation>Harness project state files cannot be analysis objects.</translation>
+    </message>
+    <message>
+        <source>This session cannot show approval requests. Submit the request in the desktop Harness, or register the object manually first.</source>
+        <translation>This session cannot show approval requests. Submit the request in the desktop Harness, or register the object manually first.</translation>
+    </message>
+    <message>
+        <source>Analysis object request cancelled.</source>
+        <translation>Analysis object request cancelled.</translation>
+    </message>
+    <message>
+        <source>Invalid side conversation index.</source>
+        <translation>Invalid side conversation index.</translation>
+    </message>
+    <message>
+        <source>Invalid or repeated side conversation ID.</source>
+        <translation>Invalid or repeated side conversation ID.</translation>
+    </message>
+    <message>
+        <source>Active side conversation is missing.</source>
+        <translation>Active side conversation is missing.</translation>
+    </message>
+    <message>
+        <source>Desktop request exceeds the instance limit.</source>
+        <translation>Desktop request exceeds the instance limit.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3225,6 +3277,10 @@ Notes, scripts and reports appear here.</translation>
         <source>Cannot resume this object approval. Continue in the original workspace and model profile.</source>
         <translation>Cannot resume this object approval. Continue in the original workspace and model profile.</translation>
     </message>
+    <message>
+        <source>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</source>
+        <translation>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessProcess</name>
@@ -3279,6 +3335,78 @@ Notes, scripts and reports appear here.</translation>
         <source>Invalid NeverD Harness CLI input frame.</source>
         <translation>Invalid NeverD Harness CLI input frame.</translation>
     </message>
+    <message>
+        <source>NeverD Harness CLI could not save the session during shutdown.</source>
+        <translation>NeverD Harness CLI could not save the session during shutdown.</translation>
+    </message>
+    <message>
+        <source>NeverD Harness headless runtime</source>
+        <translation>NeverD Harness headless runtime</translation>
+    </message>
+    <message>
+        <source>serve --stdio or run; tools --help; gateway --stdio</source>
+        <translation>serve --stdio or run; tools --help; gateway --stdio</translation>
+    </message>
+    <message>
+        <source>Serve the Harness protocol on standard streams.</source>
+        <translation>Serve the Harness protocol on standard streams.</translation>
+    </message>
+    <message>
+        <source>Harness data directory.</source>
+        <translation>Harness data directory.</translation>
+    </message>
+    <message>
+        <source>Existing Harness project for run.</source>
+        <translation>Existing Harness project for run.</translation>
+    </message>
+    <message>
+        <source>Limit run to this analysis object ID.</source>
+        <translation>Limit run to this analysis object ID.</translation>
+    </message>
+    <message>
+        <source>Question to analyze with run.</source>
+        <translation>Question to analyze with run.</translation>
+    </message>
+    <message>
+        <source>Interface language for messages (default: the NeverD workbench&apos;s).</source>
+        <translation>Interface language for messages (default: the NeverD workbench&apos;s).</translation>
+    </message>
+    <message>
+        <source>Include all available tool definitions from the start of a headless run.</source>
+        <translation>Include all available tool definitions from the start of a headless run.</translation>
+    </message>
+    <message>
+        <source>Also review reported unknowns and gaps with indirect leads once during a headless run.</source>
+        <translation>Also review reported unknowns and gaps with indirect leads once during a headless run.</translation>
+    </message>
+    <message>
+        <source>Omit role instructions for analysis nodes. Checkpoint instructions remain independent.</source>
+        <translation>Omit role instructions for analysis nodes. Checkpoint instructions remain independent.</translation>
+    </message>
+    <message>
+        <source>Validate the run&apos;s final JSON against a local draft-7 schema.</source>
+        <translation>Validate the run&apos;s final JSON against a local draft-7 schema.</translation>
+    </message>
+    <message>
+        <source>Invalid output schema: %1</source>
+        <translation>Invalid output schema: %1</translation>
+    </message>
+    <message>
+        <source>Resume or remove the paused requests in Harness before running a new prompt.</source>
+        <translation>Resume or remove the paused requests in Harness before running a new prompt.</translation>
+    </message>
+    <message>
+        <source>Partial result. Evidence review interrupted: %1</source>
+        <translation>Partial result. Evidence review interrupted: %1</translation>
+    </message>
+    <message>
+        <source>Only JSON Schema draft 7 is supported.</source>
+        <translation>Only JSON Schema draft 7 is supported.</translation>
+    </message>
+    <message>
+        <source>Output schema exceeds the document size limit.</source>
+        <translation>Output schema exceeds the document size limit.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkbench</name>
@@ -3323,6 +3451,96 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>%1: not defined yet</source>
         <translation>%1: not defined yet</translation>
+    </message>
+    <message>
+        <source>Invalid change identity.</source>
+        <translation>Invalid change identity.</translation>
+    </message>
+    <message>
+        <source>Invalid saved change or mismatched analysis object.</source>
+        <translation>Invalid saved change or mismatched analysis object.</translation>
+    </message>
+    <message>
+        <source>ND history changed. This action will not undo a later or unrelated command.</source>
+        <translation>ND history changed. This action will not undo a later or unrelated command.</translation>
+    </message>
+    <message>
+        <source>The proposed value equals the current one. Supply the new value in after.</source>
+        <translation>The proposed value equals the current one. Supply the new value in after.</translation>
+    </message>
+    <message>
+        <source>The cited evidence is not from this saved project revision.</source>
+        <translation>The cited evidence is not from this saved project revision.</translation>
+    </message>
+    <message>
+        <source>The current ND value differs from the reviewed before-value. Generate a fresh proposal.</source>
+        <translation>The current ND value differs from the reviewed before-value. Generate a fresh proposal.</translation>
+    </message>
+    <message>
+        <source>ND command failed.</source>
+        <translation>ND command failed.</translation>
+    </message>
+    <message>
+        <source>ND did not resolve the target address.</source>
+        <translation>ND did not resolve the target address.</translation>
+    </message>
+    <message>
+        <source>ND history is unavailable or belongs to another binary.</source>
+        <translation>ND history is unavailable or belongs to another binary.</translation>
+    </message>
+    <message>
+        <source>Invalid ND history cursor.</source>
+        <translation>Invalid ND history cursor.</translation>
+    </message>
+    <message>
+        <source>ND did not return the latest applied history entry.</source>
+        <translation>ND did not return the latest applied history entry.</translation>
+    </message>
+    <message>
+        <source>The configured ND worker lacks %1.</source>
+        <translation>The configured ND worker lacks %1.</translation>
+    </message>
+    <message>
+        <source>ND rejected the declaration:
+%1</source>
+        <translation>ND rejected the declaration:
+%1</translation>
+    </message>
+    <message>
+        <source>ND did not acknowledge a durable save.</source>
+        <translation>ND did not acknowledge a durable save.</translation>
+    </message>
+    <message>
+        <source>Cannot persist the change receipt: %1</source>
+        <translation>Cannot persist the change receipt: %1</translation>
+    </message>
+    <message>
+        <source>This change is not in an applicable review state.</source>
+        <translation>This change is not in an applicable review state.</translation>
+    </message>
+    <message>
+        <source>A verified rename with current evidence is required.</source>
+        <translation>A verified rename with current evidence is required.</translation>
+    </message>
+    <message>
+        <source>The project, proposal or evidence changed. Refresh the review.</source>
+        <translation>The project, proposal or evidence changed. Refresh the review.</translation>
+    </message>
+    <message>
+        <source>More than one writer matches this project.</source>
+        <translation>More than one writer matches this project.</translation>
+    </message>
+    <message>
+        <source>Open this analysis project in a matching workbench.</source>
+        <translation>Open this analysis project in a matching workbench.</translation>
+    </message>
+    <message>
+        <source>No confirmed receipt. Check the workbench history; do not retry the write.</source>
+        <translation>No confirmed receipt. Check the workbench history; do not retry the write.</translation>
+    </message>
+    <message>
+        <source>Only unapplied changes can be dismissed.</source>
+        <translation>Only unapplied changes can be dismissed.</translation>
     </message>
 </context>
 <context>
@@ -3373,6 +3591,14 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Follow-up instruction received</source>
         <translation>Follow-up instruction received</translation>
+    </message>
+    <message>
+        <source>Invalid run identity.</source>
+        <translation>Invalid run identity.</translation>
+    </message>
+    <message>
+        <source>Invalid or incomplete execution record.</source>
+        <translation>Invalid or incomplete execution record.</translation>
     </message>
 </context>
 <context>
@@ -3595,6 +3821,38 @@ Notes, scripts and reports appear here.</translation>
         <source>The retry may have been sent. Its result is unknown. Nothing was sent again.</source>
         <translation>The retry may have been sent. Its result is unknown. Nothing was sent again.</translation>
     </message>
+    <message>
+        <source>Invalid saved pending conversation input.</source>
+        <translation>Invalid saved pending conversation input.</translation>
+    </message>
+    <message>
+        <source>Invalid project conversation index: %1</source>
+        <translation>Invalid project conversation index: %1</translation>
+    </message>
+    <message>
+        <source>Invalid conversation identity.</source>
+        <translation>Invalid conversation identity.</translation>
+    </message>
+    <message>
+        <source>Invalid draft context attachments.</source>
+        <translation>Invalid draft context attachments.</translation>
+    </message>
+    <message>
+        <source>Invalid pending conversation input state: %1</source>
+        <translation>Invalid pending conversation input state: %1</translation>
+    </message>
+    <message>
+        <source>Repeated pending input identity: %1</source>
+        <translation>Repeated pending input identity: %1</translation>
+    </message>
+    <message>
+        <source>Invalid saved investigation notes.</source>
+        <translation>Invalid saved investigation notes.</translation>
+    </message>
+    <message>
+        <source>Expected a regular conversation research plan.</source>
+        <translation>Expected a regular conversation research plan.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ResearchRuntime</name>
@@ -3629,6 +3887,22 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Compaction requires an idle text conversation.</source>
         <translation>Compaction requires an idle text conversation.</translation>
+    </message>
+    <message>
+        <source>Invalid analysis conversation identity.</source>
+        <translation>Invalid analysis conversation identity.</translation>
+    </message>
+    <message>
+        <source>Invalid summary usage: %1</source>
+        <translation>Invalid summary usage: %1</translation>
+    </message>
+    <message>
+        <source>Missing summary usage: %1</source>
+        <translation>Missing summary usage: %1</translation>
+    </message>
+    <message>
+        <source>The current task has already finished; queue a new request instead.</source>
+        <translation>The current task has already finished; queue a new request instead.</translation>
     </message>
 </context>
 <context>
@@ -4737,6 +5011,622 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Clear search</source>
         <translation>Clear search</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::AnalysisSession</name>
+    <message>
+        <source>ND process: %1</source>
+        <translation>ND process: %1</translation>
+    </message>
+    <message>
+        <source>ND process exited (%1).</source>
+        <translation>ND process exited (%1).</translation>
+    </message>
+    <message>
+        <source>ND worker sent an invalid frame length.</source>
+        <translation>ND worker sent an invalid frame length.</translation>
+    </message>
+    <message>
+        <source>ND sent malformed analysis JSON.</source>
+        <translation>ND sent malformed analysis JSON.</translation>
+    </message>
+    <message>
+        <source>This ND worker does not support native binary tools. Use the worker from the matching NeverD installation.</source>
+        <translation>This ND worker does not support native binary tools. Use the worker from the matching NeverD installation.</translation>
+    </message>
+    <message>
+        <source>ND worker protocol failure.</source>
+        <translation>ND worker protocol failure.</translation>
+    </message>
+    <message>
+        <source>ND request failed.</source>
+        <translation>ND request failed.</translation>
+    </message>
+    <message>
+        <source>ND query cancelled.</source>
+        <translation>ND query cancelled.</translation>
+    </message>
+    <message>
+        <source>ND returned a non-object result.</source>
+        <translation>ND returned a non-object result.</translation>
+    </message>
+    <message>
+        <source>ND request timed out; engine computation may still be finishing.</source>
+        <translation>ND request timed out; engine computation may still be finishing.</translation>
+    </message>
+    <message>
+        <source>Analysis object changed since it was registered. Add the new version as a separate object.</source>
+        <translation>Analysis object changed since it was registered. Add the new version as a separate object.</translation>
+    </message>
+    <message>
+        <source>Unable to start the ND analysis provider. Check its executable path and dependencies.</source>
+        <translation>Unable to start the ND analysis provider. Check its executable path and dependencies.</translation>
+    </message>
+    <message>
+        <source>ND returned an invalid tool catalog.</source>
+        <translation>ND returned an invalid tool catalog.</translation>
+    </message>
+    <message>
+        <source>ND analysis session is not ready.</source>
+        <translation>ND analysis session is not ready.</translation>
+    </message>
+    <message>
+        <source>ND query cancelled; engine computation may still be finishing.</source>
+        <translation>ND query cancelled; engine computation may still be finishing.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::EvidenceStore</name>
+    <message>
+        <source>Cannot create the evidence directory.</source>
+        <translation>Cannot create the evidence directory.</translation>
+    </message>
+    <message>
+        <source>Invalid evidence identity or page.</source>
+        <translation>Invalid evidence identity or page.</translation>
+    </message>
+    <message>
+        <source>No evidence has the ID %1.</source>
+        <translation>No evidence has the ID %1.</translation>
+    </message>
+    <message>
+        <source>Saved evidence %1 cannot be read.</source>
+        <translation>Saved evidence %1 cannot be read.</translation>
+    </message>
+    <message>
+        <source>Invalid saved evidence.</source>
+        <translation>Invalid saved evidence.</translation>
+    </message>
+    <message>
+        <source>Evidence belongs to a different analysis object/version.</source>
+        <translation>Evidence belongs to a different analysis object/version.</translation>
+    </message>
+    <message>
+        <source>Cannot read the requested evidence page.</source>
+        <translation>Cannot read the requested evidence page.</translation>
+    </message>
+    <message>
+        <source>Invalid UTF-8 evidence content.</source>
+        <translation>Invalid UTF-8 evidence content.</translation>
+    </message>
+    <message>
+        <source>Invalid attached context reference.</source>
+        <translation>Invalid attached context reference.</translation>
+    </message>
+    <message>
+        <source>Invalid conversation passage.</source>
+        <translation>Invalid conversation passage.</translation>
+    </message>
+    <message>
+        <source>Context reference has no valid object identity.</source>
+        <translation>Context reference has no valid object identity.</translation>
+    </message>
+    <message>
+        <source>Invalid evidence reference.</source>
+        <translation>Invalid evidence reference.</translation>
+    </message>
+    <message>
+        <source>A captured context reference belongs to a changed or removed analysis object.</source>
+        <translation>A captured context reference belongs to a changed or removed analysis object.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::GoalState</name>
+    <message>
+        <source>Invalid saved goal: %1</source>
+        <translation>Invalid saved goal: %1</translation>
+    </message>
+    <message>
+        <source>Previous goal execution was interrupted; resume explicitly.</source>
+        <translation>Previous goal execution was interrupted; resume explicitly.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::HarnessGui</name>
+    <message>
+        <source>NeverD Harness project workspace</source>
+        <translation>NeverD Harness project workspace</translation>
+    </message>
+    <message>
+        <source>Open Tool Center.</source>
+        <translation>Open Tool Center.</translation>
+    </message>
+    <message>
+        <source>Open model and analysis settings.</source>
+        <translation>Open model and analysis settings.</translation>
+    </message>
+    <message>
+        <source>Open workspace settings.</source>
+        <translation>Open workspace settings.</translation>
+    </message>
+    <message>
+        <source>Harness global data directory (default: ~/.nd_harness).</source>
+        <translation>Harness global data directory (default: ~/.nd_harness).</translation>
+    </message>
+    <message>
+        <source>Open an existing Harness project directory.</source>
+        <translation>Open an existing Harness project directory.</translation>
+    </message>
+    <message>
+        <source>Open files, progress, memory, chat, evidence, review or research in the right sidebar.</source>
+        <translation>Open files, progress, memory, chat, evidence, review or research in the right sidebar.</translation>
+    </message>
+    <message>
+        <source>Save a native Qt window capture and exit (for UI verification).</source>
+        <translation>Save a native Qt window capture and exit (for UI verification).</translation>
+    </message>
+    <message>
+        <source>Native capture size in logical pixels, WIDTHxHEIGHT.</source>
+        <translation>Native capture size in logical pixels, WIDTHxHEIGHT.</translation>
+    </message>
+    <message>
+        <source>--capture-size must be WIDTHxHEIGHT and at least the window minimum size.</source>
+        <translation>--capture-size must be WIDTHxHEIGHT and at least the window minimum size.</translation>
+    </message>
+    <message>
+        <source>Unable to save the native window capture.</source>
+        <translation>Unable to save the native window capture.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::MemoryStore</name>
+    <message>
+        <source>Unsupported memory format or binary SHA-256 mismatch.</source>
+        <translation>Unsupported memory format or binary SHA-256 mismatch.</translation>
+    </message>
+    <message>
+        <source>Invalid or duplicate memory record; existing memory is unchanged.</source>
+        <translation>Invalid or duplicate memory record; existing memory is unchanged.</translation>
+    </message>
+    <message>
+        <source>Automatic memory is missing its source attribution.</source>
+        <translation>Automatic memory is missing its source attribution.</translation>
+    </message>
+    <message>
+        <source>Invalid memory evidence attribution.</source>
+        <translation>Invalid memory evidence attribution.</translation>
+    </message>
+    <message>
+        <source>Invalid forgotten-memory key.</source>
+        <translation>Invalid forgotten-memory key.</translation>
+    </message>
+    <message>
+        <source>Invalid applied memory-source identity.</source>
+        <translation>Invalid applied memory-source identity.</translation>
+    </message>
+    <message>
+        <source>Unknown memory object.</source>
+        <translation>Unknown memory object.</translation>
+    </message>
+    <message>
+        <source>Memory text cannot be empty.</source>
+        <translation>Memory text cannot be empty.</translation>
+    </message>
+    <message>
+        <source>Memory no longer exists.</source>
+        <translation>Memory no longer exists.</translation>
+    </message>
+    <message>
+        <source>The same memory ID has conflicting contents; nothing imported.</source>
+        <translation>The same memory ID has conflicting contents; nothing imported.</translation>
+    </message>
+    <message>
+        <source>Memory source no longer matches its project/object.</source>
+        <translation>Memory source no longer matches its project/object.</translation>
+    </message>
+    <message>
+        <source>Extracted memory has an unsupported shape or invented source quote.</source>
+        <translation>Extracted memory has an unsupported shape or invented source quote.</translation>
+    </message>
+    <message>
+        <source>Extracted memory cites evidence outside the captured work.</source>
+        <translation>Extracted memory cites evidence outside the captured work.</translation>
+    </message>
+    <message>
+        <source>A binary finding requires captured ND evidence.</source>
+        <translation>A binary finding requires captured ND evidence.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProviderCodec</name>
+    <message>
+        <source>Model stream exceeds %1 bytes.</source>
+        <translation>Model stream exceeds %1 bytes.</translation>
+    </message>
+    <message>
+        <source>Inconsistent response stream (%1); no tool calls were executed.</source>
+        <translation>Inconsistent response stream (%1); no tool calls were executed.</translation>
+    </message>
+    <message>
+        <source>Unexpected stream terminator.</source>
+        <translation>Unexpected stream terminator.</translation>
+    </message>
+    <message>
+        <source>Malformed model stream JSON.</source>
+        <translation>Malformed model stream JSON.</translation>
+    </message>
+    <message>
+        <source>Model returned an error.</source>
+        <translation>Model returned an error.</translation>
+    </message>
+    <message>
+        <source>Model response incomplete (%1); no tool calls were executed.</source>
+        <translation>Model response incomplete (%1); no tool calls were executed.</translation>
+    </message>
+    <message>
+        <source>Model stream error.</source>
+        <translation>Model stream error.</translation>
+    </message>
+    <message>
+        <source>Missing tool-call index.</source>
+        <translation>Missing tool-call index.</translation>
+    </message>
+    <message>
+        <source>Invalid content block index.</source>
+        <translation>Invalid content block index.</translation>
+    </message>
+    <message>
+        <source>Delta precedes content block.</source>
+        <translation>Delta precedes content block.</translation>
+    </message>
+    <message>
+        <source>Malformed model response JSON.</source>
+        <translation>Malformed model response JSON.</translation>
+    </message>
+    <message>
+        <source>Model stream ended without a completion event.</source>
+        <translation>Model stream ended without a completion event.</translation>
+    </message>
+    <message>
+        <source>Malformed tool input JSON.</source>
+        <translation>Malformed tool input JSON.</translation>
+    </message>
+    <message>
+        <source>Model request failed.</source>
+        <translation>Model request failed.</translation>
+    </message>
+    <message>
+        <source>Inconsistent response status or message; no tool calls were executed.</source>
+        <translation>Inconsistent response status or message; no tool calls were executed.</translation>
+    </message>
+    <message>
+        <source>Model response did not complete.</source>
+        <translation>Model response did not complete.</translation>
+    </message>
+    <message>
+        <source>Model stopped before completion: %1</source>
+        <translation>Model stopped before completion: %1</translation>
+    </message>
+    <message>
+        <source>Missing model completion choice.</source>
+        <translation>Missing model completion choice.</translation>
+    </message>
+    <message>
+        <source>Inconsistent chat completion (%1); no tool calls were executed.</source>
+        <translation>Inconsistent chat completion (%1); no tool calls were executed.</translation>
+    </message>
+    <message>
+        <source>Tool input is not an object.</source>
+        <translation>Tool input is not an object.</translation>
+    </message>
+    <message>
+        <source>Malformed tool arguments; no tools were executed.</source>
+        <translation>Malformed tool arguments; no tools were executed.</translation>
+    </message>
+    <message>
+        <source>Missing or duplicate tool-call identity.</source>
+        <translation>Missing or duplicate tool-call identity.</translation>
+    </message>
+    <message>
+        <source>Tool stop reason has no tool calls.</source>
+        <translation>Tool stop reason has no tool calls.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::StdioMcpClient</name>
+    <message>
+        <source>MCP startup and tool discovery timed out.</source>
+        <translation>MCP startup and tool discovery timed out.</translation>
+    </message>
+    <message>
+        <source>MCP process: %1</source>
+        <translation>MCP process: %1</translation>
+    </message>
+    <message>
+        <source>MCP process exited (%1).</source>
+        <translation>MCP process exited (%1).</translation>
+    </message>
+    <message>
+        <source>Unsupported MCP protocol version.</source>
+        <translation>Unsupported MCP protocol version.</translation>
+    </message>
+    <message>
+        <source>Cannot initialize the MCP connection.</source>
+        <translation>Cannot initialize the MCP connection.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP tool list.</source>
+        <translation>Malformed MCP tool list.</translation>
+    </message>
+    <message>
+        <source>Missing or repeated MCP tool name.</source>
+        <translation>Missing or repeated MCP tool name.</translation>
+    </message>
+    <message>
+        <source>Missing or repeated MCP tool cursor.</source>
+        <translation>Missing or repeated MCP tool cursor.</translation>
+    </message>
+    <message>
+        <source>Unable to queue the MCP request within the transport limit.</source>
+        <translation>Unable to queue the MCP request within the transport limit.</translation>
+    </message>
+    <message>
+        <source>MCP response exceeds the size limit.</source>
+        <translation>MCP response exceeds the size limit.</translation>
+    </message>
+    <message>
+        <source>MCP tool discovery exceeds the size limit.</source>
+        <translation>MCP tool discovery exceeds the size limit.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP JSON-RPC message.</source>
+        <translation>Malformed MCP JSON-RPC message.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP method.</source>
+        <translation>Malformed MCP method.</translation>
+    </message>
+    <message>
+        <source>Cannot send MCP client response.</source>
+        <translation>Cannot send MCP client response.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP response.</source>
+        <translation>Malformed MCP response.</translation>
+    </message>
+    <message>
+        <source>MCP request failed.</source>
+        <translation>MCP request failed.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP result object.</source>
+        <translation>Malformed MCP result object.</translation>
+    </message>
+    <message>
+        <source>MCP tool is unavailable.</source>
+        <translation>MCP tool is unavailable.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP tool result.</source>
+        <translation>Malformed MCP tool result.</translation>
+    </message>
+    <message>
+        <source>MCP session is unavailable.</source>
+        <translation>MCP session is unavailable.</translation>
+    </message>
+    <message>
+        <source>MCP request timed out; computation may still be finishing.</source>
+        <translation>MCP request timed out; computation may still be finishing.</translation>
+    </message>
+    <message>
+        <source>MCP request cancelled; computation may still be finishing.</source>
+        <translation>MCP request cancelled; computation may still be finishing.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ToolCatalog</name>
+    <message>
+        <source>Tool catalog exceeds the Harness state size limit.</source>
+        <translation>Tool catalog exceeds the Harness state size limit.</translation>
+    </message>
+    <message>
+        <source>Cannot save tool catalog: %1</source>
+        <translation>Cannot save tool catalog: %1</translation>
+    </message>
+    <message>
+        <source>Cannot lock the Harness tool catalog for editing.</source>
+        <translation>Cannot lock the Harness tool catalog for editing.</translation>
+    </message>
+    <message>
+        <source>Duplicate tool source ID: %1</source>
+        <translation>Duplicate tool source ID: %1</translation>
+    </message>
+    <message>
+        <source>Tool source limit reached.</source>
+        <translation>Tool source limit reached.</translation>
+    </message>
+    <message>
+        <source>Unknown tool source ID: %1</source>
+        <translation>Unknown tool source ID: %1</translation>
+    </message>
+    <message>
+        <source>Manage Harness tool sources and permissions.</source>
+        <translation>Manage Harness tool sources and permissions.</translation>
+    </message>
+    <message>
+        <source>Unsupported gateway client.</source>
+        <translation>Unsupported gateway client.</translation>
+    </message>
+    <message>
+        <source>Duplicate public tool name: %1</source>
+        <translation>Duplicate public tool name: %1</translation>
+    </message>
+    <message>
+        <source>Expected a tool source ID of 1-32 ASCII letters, digits, &apos;.&apos;, &apos;-&apos; or &apos;_&apos;, starting with a letter and without &apos;__&apos;.</source>
+        <translation>Expected a tool source ID of 1-32 ASCII letters, digits, &apos;.&apos;, &apos;-&apos; or &apos;_&apos;, starting with a letter and without &apos;__&apos;.</translation>
+    </message>
+    <message>
+        <source>Tool commands, manifests and catalogs require absolute local paths.</source>
+        <translation>Tool commands, manifests and catalogs require absolute local paths.</translation>
+    </message>
+    <message>
+        <source>The Harness cannot run itself as an MCP provider.</source>
+        <translation>The Harness cannot run itself as an MCP provider.</translation>
+    </message>
+    <message>
+        <source>Invalid or excessive MCP arguments.</source>
+        <translation>Invalid or excessive MCP arguments.</translation>
+    </message>
+    <message>
+        <source>Invalid tool source configuration for %1.</source>
+        <translation>Invalid tool source configuration for %1.</translation>
+    </message>
+    <message>
+        <source>The tool catalog requires an absolute Harness home.</source>
+        <translation>The tool catalog requires an absolute Harness home.</translation>
+    </message>
+    <message>
+        <source>Invalid tool catalog: %1</source>
+        <translation>Invalid tool catalog: %1</translation>
+    </message>
+    <message>
+        <source>Expected a process plugin.</source>
+        <translation>Expected a process plugin.</translation>
+    </message>
+    <message>
+        <source>Cannot read plugin tools catalog or file is too large: %1</source>
+        <translation>Cannot read plugin tools catalog or file is too large: %1</translation>
+    </message>
+    <message>
+        <source>Invalid plugin tools catalog: %1</source>
+        <translation>Invalid plugin tools catalog: %1</translation>
+    </message>
+    <message>
+        <source>Tool command is not an executable file: %1</source>
+        <translation>Tool command is not an executable file: %1</translation>
+    </message>
+    <message>
+        <source>Expected an object inputSchema for %1</source>
+        <translation>Expected an object inputSchema for %1</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::WorkerSession</name>
+    <message>
+        <source>ND command timed out. A submitted write may already have committed; it was not retried.</source>
+        <translation>ND command timed out. A submitted write may already have committed; it was not retried.</translation>
+    </message>
+    <message>
+        <source>ND worker: %1</source>
+        <translation>ND worker: %1</translation>
+    </message>
+    <message>
+        <source>ND worker exited before acknowledging the command.</source>
+        <translation>ND worker exited before acknowledging the command.</translation>
+    </message>
+    <message>
+        <source>Analysis object no longer matches its registered SHA-256.</source>
+        <translation>Analysis object no longer matches its registered SHA-256.</translation>
+    </message>
+    <message>
+        <source>Invalid ND worker frame length.</source>
+        <translation>Invalid ND worker frame length.</translation>
+    </message>
+    <message>
+        <source>Worker frame is not an object.</source>
+        <translation>Worker frame is not an object.</translation>
+    </message>
+    <message>
+        <source>Unsupported ND worker protocol.</source>
+        <translation>Unsupported ND worker protocol.</translation>
+    </message>
+    <message>
+        <source>ND worker protocol failure.</source>
+        <translation>ND worker protocol failure.</translation>
+    </message>
+    <message>
+        <source>ND opened a different binary identity.</source>
+        <translation>ND opened a different binary identity.</translation>
+    </message>
+    <message>
+        <source>ND command session is unavailable or busy.</source>
+        <translation>ND command session is unavailable or busy.</translation>
+    </message>
+    <message>
+        <source>ND command exceeds the worker frame budget.</source>
+        <translation>ND command exceeds the worker frame budget.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::EvidenceCapture</name>
+    <message>
+        <source>Cannot save ND evidence: %1</source>
+        <translation>Cannot save ND evidence: %1</translation>
+    </message>
+    <message>
+        <source>Evidence capture cancelled.</source>
+        <translation>Evidence capture cancelled.</translation>
+    </message>
+    <message>
+        <source>Evidence capture was interrupted; only captured pages are available.</source>
+        <translation>Evidence capture was interrupted; only captured pages are available.</translation>
+    </message>
+    <message>
+        <source>ND returned an inconsistent evidence snapshot page.</source>
+        <translation>ND returned an inconsistent evidence snapshot page.</translation>
+    </message>
+    <message>
+        <source>ND snapshot pagination did not advance.</source>
+        <translation>ND snapshot pagination did not advance.</translation>
+    </message>
+    <message>
+        <source>Unsupported ND snapshot identity or size.</source>
+        <translation>Unsupported ND snapshot identity or size.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::MemoryLearner</name>
+    <message>
+        <source>Invalid completed-work memory source.</source>
+        <translation>Invalid completed-work memory source.</translation>
+    </message>
+    <message>
+        <source>Invalid memory maintenance status.</source>
+        <translation>Invalid memory maintenance status.</translation>
+    </message>
+    <message>
+        <source>Memory extraction did not return a valid memories array.</source>
+        <translation>Memory extraction did not return a valid memories array.</translation>
+    </message>
+    <message>
+        <source>Memory maintenance is already running.</source>
+        <translation>Memory maintenance is already running.</translation>
+    </message>
+    <message>
+        <source>Memory source belongs to another object/version.</source>
+        <translation>Memory source belongs to another object/version.</translation>
+    </message>
+    <message>
+        <source>The configured context cannot hold the memory extraction schema.</source>
+        <translation>The configured context cannot hold the memory extraction schema.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::SessionUsage</name>
+    <message>
+        <source>Session usage overflow: %1</source>
+        <translation>Session usage overflow: %1</translation>
     </message>
 </context>
 </TS>

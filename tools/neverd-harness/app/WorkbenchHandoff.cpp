@@ -12,6 +12,7 @@
 #include "InstanceServer.h"
 #include "platform/AppPaths.h"
 
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QJsonDocument>
@@ -135,9 +136,11 @@ QLocalSocket *send(QObject *owner, const QJsonObject &peer, QJsonObject request,
         QObject::connect(socket, &QLocalSocket::errorOccurred, socket, lost);
         QObject::connect(socket, &QLocalSocket::disconnected, socket, lost);
         if (bytes.size() + 1 > limits::gui::kInstanceServerMaxRequestBytes)
-          return finish(
-              {{"status", "rejected"},
-               {"message", "Desktop request exceeds the instance limit."}});
+          return finish({{"status", "rejected"},
+                         {"message",
+                          QCoreApplication::translate(
+                              "neverd::harness::HarnessController",
+                              "Desktop request exceeds the instance limit.")}});
         socket->write(bytes + '\n');
       });
   QObject::connect(timer, &QTimer::timeout, socket, [finish] { finish({}); });

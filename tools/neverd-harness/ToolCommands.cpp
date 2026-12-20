@@ -14,6 +14,7 @@
 
 #include "neverd/plugin/Config.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -26,8 +27,12 @@
 
 namespace neverd::harness {
 namespace {
+struct Text {
+  Q_DECLARE_TR_FUNCTIONS(neverd::harness::ToolCatalog)
+};
+
 constexpr auto Usage =
-    "neverd-harness tools [--data-dir DIR] list | doctor\n"
+    "neverd-harness tools [--data-dir DIR] [--language CODE] list | doctor\n"
     "neverd-harness tools add-mcp ID -- /absolute/program [ARG ...]\n"
     "neverd-harness tools add-plugin /path/plugin.json --catalog "
     "/path/tools.json [--id ID]\n"
@@ -63,7 +68,7 @@ bool save(const QString &home, const QList<ToolSource> &sources,
                          {"providers", providers(sources, true)}};
   const auto bytes = QJsonDocument(root).toJson();
   if (bytes.size() > kMaxStateBytes) {
-    error = "Tool catalog exceeds the Harness state size limit.";
+    error = Text::tr("Tool catalog exceeds the Harness state size limit.");
     return false;
   }
   // Unlike a list response, the on-disk catalog contains private arguments.
@@ -71,7 +76,7 @@ bool save(const QString &home, const QList<ToolSource> &sources,
   if (!file.open(QIODevice::WriteOnly) ||
       !file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner) ||
       file.write(bytes) != bytes.size() || !file.commit()) {
-    error = "Cannot save tool catalog: " + file.errorString();
+    error = Text::tr("Cannot save tool catalog: %1").arg(file.errorString());
     return false;
   }
   return true;
@@ -123,7 +128,7 @@ QVariantMap toolCommand(const QString &home, const QStringList &arguments) {
     return fail(error);
   QLockFile lock(QDir(home).filePath("tools.lock"));
   if (!inspect && (!QDir().mkpath(home) || !lock.tryLock()))
-    return fail("Cannot lock the Harness tool catalog for editing.");
+    return fail(Text::tr("Cannot lock the Harness tool catalog for editing."));
   QList<ToolSource> sources;
   if (!readToolCatalog(home, sources, error))
     return fail(error);
@@ -138,12 +143,12 @@ QVariantMap toolCommand(const QString &home, const QStringList &arguments) {
                                [&](const auto &item) { return item.Id == id; });
     if (add) {
       if (source != sources.end())
-        return fail("Duplicate tool source ID: " + id);
+        return fail(Text::tr("Duplicate tool source ID: %1").arg(id));
       if (sources.size() >= plugin::limits::kMaxPlugins)
-        return fail("Tool source limit reached.");
+        return fail(Text::tr("Tool source limit reached."));
       sources.append(incoming);
     } else if (source == sources.end()) {
-      return fail("Unknown tool source ID: " + id);
+      return fail(Text::tr("Unknown tool source ID: %1").arg(id));
     } else if (grant) {
       if (arguments[2] == "agent")
         source->Harness = action == "grant";
@@ -162,7 +167,10 @@ QVariantMap toolCommand(const QString &home, const QStringList &arguments) {
 
 int runToolCommand(const QString &home, const QStringList &arguments) {
   if (arguments == QStringList{"--help"} || arguments == QStringList{"-h"}) {
-    QTextStream(stdout) << Usage << Qt::endl;
+    QTextStream(stdout) << Text::tr(
+                               "Manage Harness tool sources and permissions.")
+                        << Qt::endl
+                        << Usage << Qt::endl;
     return 0;
   }
   const auto result = toolCommand(home, arguments);

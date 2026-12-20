@@ -3046,6 +3046,58 @@ Notes, scripts and reports appear here.</source>
         <source>Unknown object approval state.</source>
         <translation>حالة الموافقة على الكائن غير معروفة.</translation>
     </message>
+    <message>
+        <source>The user declined to add this analysis object. Continue with existing objects.</source>
+        <translation>رفض المستخدم إضافة كائن التحليل هذا. تابع بالكائنات الموجودة.</translation>
+    </message>
+    <message>
+        <source>The target project or dependency source is no longer available.</source>
+        <translation>لم يعد المشروع الهدف أو مصدر التبعية متاحًا.</translation>
+    </message>
+    <message>
+        <source>Provide the dependency file path and the reason for adding it.</source>
+        <translation>حدّد مسار ملف التبعية وسبب إضافته.</translation>
+    </message>
+    <message>
+        <source>Network paths cannot be added as analysis objects. Provide a local file path.</source>
+        <translation>لا يمكن إضافة مسارات الشبكة ككائنات تحليل. حدّد مسار ملف محلي.</translation>
+    </message>
+    <message>
+        <source>Several dependencies match this name. Specify the full path.</source>
+        <translation>تطابق عدة تبعيات هذا الاسم. حدّد المسار الكامل.</translation>
+    </message>
+    <message>
+        <source>Dependency file not found: %1. Provide the full path of an existing file.</source>
+        <translation>لم يُعثر على ملف التبعية: %1. حدّد المسار الكامل لملف موجود.</translation>
+    </message>
+    <message>
+        <source>Harness project state files cannot be analysis objects.</source>
+        <translation>لا يمكن استخدام ملفات حالة مشروع Harness ككائنات تحليل.</translation>
+    </message>
+    <message>
+        <source>This session cannot show approval requests. Submit the request in the desktop Harness, or register the object manually first.</source>
+        <translation>لا تعرض هذه الجلسة طلبات الموافقة. أرسل الطلب في تطبيق Harness لسطح المكتب أو سجّل الكائن يدويًا أولًا.</translation>
+    </message>
+    <message>
+        <source>Analysis object request cancelled.</source>
+        <translation>أُلغي طلب كائن التحليل.</translation>
+    </message>
+    <message>
+        <source>Invalid side conversation index.</source>
+        <translation>فهرس المحادثة الجانبية غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid or repeated side conversation ID.</source>
+        <translation>معرّف المحادثة الجانبية غير صالح أو مكرر.</translation>
+    </message>
+    <message>
+        <source>Active side conversation is missing.</source>
+        <translation>المحادثة الجانبية النشطة مفقودة.</translation>
+    </message>
+    <message>
+        <source>Desktop request exceeds the instance limit.</source>
+        <translation>طلب سطح المكتب يتجاوز حد النسخة العاملة.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3225,6 +3277,10 @@ Notes, scripts and reports appear here.</source>
         <source>Cannot resume this object approval. Continue in the original workspace and model profile.</source>
         <translation>تعذّر استئناف الموافقة على هذا الكائن. تابع في مساحة العمل الأصلية باستخدام ملف تعريف النموذج الأصلي.</translation>
     </message>
+    <message>
+        <source>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</source>
+        <translation>يتجاوز السؤال الحالي والتعليمات ومخططات الأدوات نافذة السياق. لا يوجد سياق سابق لتلخيصه.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessProcess</name>
@@ -3279,6 +3335,78 @@ Notes, scripts and reports appear here.</source>
         <source>Invalid NeverD Harness CLI input frame.</source>
         <translation>إطار إدخال NeverD Harness CLI غير صالح.</translation>
     </message>
+    <message>
+        <source>NeverD Harness CLI could not save the session during shutdown.</source>
+        <translation>تعذّر على NeverD Harness CLI حفظ الجلسة عند الإغلاق.</translation>
+    </message>
+    <message>
+        <source>NeverD Harness headless runtime</source>
+        <translation>بيئة تشغيل NeverD Harness بلا واجهة رسومية</translation>
+    </message>
+    <message>
+        <source>serve --stdio or run; tools --help; gateway --stdio</source>
+        <translation>serve --stdio أو run؛ tools --help؛ gateway --stdio</translation>
+    </message>
+    <message>
+        <source>Serve the Harness protocol on standard streams.</source>
+        <translation>تقديم بروتوكول Harness عبر التدفقات القياسية.</translation>
+    </message>
+    <message>
+        <source>Harness data directory.</source>
+        <translation>مجلد بيانات Harness.</translation>
+    </message>
+    <message>
+        <source>Existing Harness project for run.</source>
+        <translation>مشروع Harness موجود لاستخدامه مع run.</translation>
+    </message>
+    <message>
+        <source>Limit run to this analysis object ID.</source>
+        <translation>قصر run على معرّف كائن التحليل هذا.</translation>
+    </message>
+    <message>
+        <source>Question to analyze with run.</source>
+        <translation>سؤال لتحليله باستخدام run.</translation>
+    </message>
+    <message>
+        <source>Interface language for messages (default: the NeverD workbench&apos;s).</source>
+        <translation>لغة الرسائل (افتراضيًا لغة بيئة عمل NeverD).</translation>
+    </message>
+    <message>
+        <source>Include all available tool definitions from the start of a headless run.</source>
+        <translation>تضمين تعريفات كل الأدوات المتاحة منذ بدء التشغيل بلا واجهة.</translation>
+    </message>
+    <message>
+        <source>Also review reported unknowns and gaps with indirect leads once during a headless run.</source>
+        <translation>مراجعة النقاط المجهولة والثغرات المبلّغ عنها ذات القرائن غير المباشرة مرة واحدة أيضًا أثناء التشغيل بلا واجهة.</translation>
+    </message>
+    <message>
+        <source>Omit role instructions for analysis nodes. Checkpoint instructions remain independent.</source>
+        <translation>حذف تعليمات الدور لعُقد التحليل. تظل تعليمات نقاط التحقق مستقلة.</translation>
+    </message>
+    <message>
+        <source>Validate the run&apos;s final JSON against a local draft-7 schema.</source>
+        <translation>التحقق من JSON النهائي وفق مخطط draft-7 محلي.</translation>
+    </message>
+    <message>
+        <source>Invalid output schema: %1</source>
+        <translation>مخطط المخرجات غير صالح: %1</translation>
+    </message>
+    <message>
+        <source>Resume or remove the paused requests in Harness before running a new prompt.</source>
+        <translation>استأنف الطلبات المتوقفة مؤقتًا في Harness أو أزلها قبل تشغيل مطالبة جديدة.</translation>
+    </message>
+    <message>
+        <source>Partial result. Evidence review interrupted: %1</source>
+        <translation>نتيجة جزئية. انقطعت مراجعة الأدلة: %1</translation>
+    </message>
+    <message>
+        <source>Only JSON Schema draft 7 is supported.</source>
+        <translation>لا يُدعم سوى JSON Schema draft 7.</translation>
+    </message>
+    <message>
+        <source>Output schema exceeds the document size limit.</source>
+        <translation>مخطط المخرجات يتجاوز حد حجم المستند.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkbench</name>
@@ -3323,6 +3451,96 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>%1: not defined yet</source>
         <translation>%1: غير معرّف بعد</translation>
+    </message>
+    <message>
+        <source>Invalid change identity.</source>
+        <translation>معرّف التغيير غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid saved change or mismatched analysis object.</source>
+        <translation>التغيير المحفوظ غير صالح أو كائن التحليل غير مطابق.</translation>
+    </message>
+    <message>
+        <source>ND history changed. This action will not undo a later or unrelated command.</source>
+        <translation>تغيّر سجل ND. لن يُتراجع عن أمر لاحق أو غير ذي صلة.</translation>
+    </message>
+    <message>
+        <source>The proposed value equals the current one. Supply the new value in after.</source>
+        <translation>القيمة المقترحة مطابقة للحالية. أدخل القيمة الجديدة في after.</translation>
+    </message>
+    <message>
+        <source>The cited evidence is not from this saved project revision.</source>
+        <translation>الدليل المستشهد به ليس من هذه المراجعة المحفوظة للمشروع.</translation>
+    </message>
+    <message>
+        <source>The current ND value differs from the reviewed before-value. Generate a fresh proposal.</source>
+        <translation>تختلف قيمة ND الحالية عن القيمة السابقة التي روجعت. أنشئ اقتراحًا جديدًا.</translation>
+    </message>
+    <message>
+        <source>ND command failed.</source>
+        <translation>فشل أمر ND.</translation>
+    </message>
+    <message>
+        <source>ND did not resolve the target address.</source>
+        <translation>تعذّر على ND تحديد عنوان الهدف.</translation>
+    </message>
+    <message>
+        <source>ND history is unavailable or belongs to another binary.</source>
+        <translation>سجل ND غير متاح أو ينتمي إلى ملف ثنائي آخر.</translation>
+    </message>
+    <message>
+        <source>Invalid ND history cursor.</source>
+        <translation>مؤشر سجل ND غير صالح.</translation>
+    </message>
+    <message>
+        <source>ND did not return the latest applied history entry.</source>
+        <translation>لم يُرجع ND آخر إدخال طُبّق في السجل.</translation>
+    </message>
+    <message>
+        <source>The configured ND worker lacks %1.</source>
+        <translation>لا تدعم عملية ND العاملة المضبوطة %1.</translation>
+    </message>
+    <message>
+        <source>ND rejected the declaration:
+%1</source>
+        <translation>رفض ND التصريح:
+%1</translation>
+    </message>
+    <message>
+        <source>ND did not acknowledge a durable save.</source>
+        <translation>لم يؤكد ND الحفظ الدائم.</translation>
+    </message>
+    <message>
+        <source>Cannot persist the change receipt: %1</source>
+        <translation>تعذّر حفظ إيصال التغيير: %1</translation>
+    </message>
+    <message>
+        <source>This change is not in an applicable review state.</source>
+        <translation>لا تسمح حالة المراجعة الحالية بتطبيق هذا التغيير.</translation>
+    </message>
+    <message>
+        <source>A verified rename with current evidence is required.</source>
+        <translation>تلزم إعادة تسمية متحقق منها بأدلة حديثة.</translation>
+    </message>
+    <message>
+        <source>The project, proposal or evidence changed. Refresh the review.</source>
+        <translation>تغيّر المشروع أو الاقتراح أو الدليل. حدّث المراجعة.</translation>
+    </message>
+    <message>
+        <source>More than one writer matches this project.</source>
+        <translation>تطابق عدة جهات كتابة هذا المشروع.</translation>
+    </message>
+    <message>
+        <source>Open this analysis project in a matching workbench.</source>
+        <translation>افتح مشروع التحليل هذا في بيئة العمل المطابقة.</translation>
+    </message>
+    <message>
+        <source>No confirmed receipt. Check the workbench history; do not retry the write.</source>
+        <translation>لا يوجد إيصال مؤكد. راجع سجل بيئة العمل ولا تحاول الكتابة مجددًا.</translation>
+    </message>
+    <message>
+        <source>Only unapplied changes can be dismissed.</source>
+        <translation>يمكن استبعاد التغييرات غير المطبّقة فقط.</translation>
     </message>
 </context>
 <context>
@@ -3373,6 +3591,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Follow-up instruction received</source>
         <translation>استُلمت تعليمات المتابعة</translation>
+    </message>
+    <message>
+        <source>Invalid run identity.</source>
+        <translation>معرّف التشغيل غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid or incomplete execution record.</source>
+        <translation>سجل التنفيذ غير صالح أو غير مكتمل.</translation>
     </message>
 </context>
 <context>
@@ -3595,6 +3821,38 @@ Notes, scripts and reports appear here.</source>
         <source>The retry may have been sent. Its result is unknown. Nothing was sent again.</source>
         <translation>ربما أُرسلت المحاولة ونتيجتها غير معروفة. لم يُعَد إرسال أي شيء.</translation>
     </message>
+    <message>
+        <source>Invalid saved pending conversation input.</source>
+        <translation>إدخال المحادثة المعلّق المحفوظ غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid project conversation index: %1</source>
+        <translation>فهرس محادثات المشروع غير صالح: %1</translation>
+    </message>
+    <message>
+        <source>Invalid conversation identity.</source>
+        <translation>معرّف المحادثة غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid draft context attachments.</source>
+        <translation>مرفقات سياق المسودة غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Invalid pending conversation input state: %1</source>
+        <translation>حالة إدخال المحادثة المعلّق غير صالحة: %1</translation>
+    </message>
+    <message>
+        <source>Repeated pending input identity: %1</source>
+        <translation>معرّف الإدخال المعلّق مكرر: %1</translation>
+    </message>
+    <message>
+        <source>Invalid saved investigation notes.</source>
+        <translation>ملاحظات التحقيق المحفوظة غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Expected a regular conversation research plan.</source>
+        <translation>المتوقع خطة بحث لمحادثة عادية.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ResearchRuntime</name>
@@ -3629,6 +3887,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Compaction requires an idle text conversation.</source>
         <translation>يتطلب الضغط محادثة نصية بلا مهام جارية.</translation>
+    </message>
+    <message>
+        <source>Invalid analysis conversation identity.</source>
+        <translation>معرّف محادثة التحليل غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid summary usage: %1</source>
+        <translation>سجل استهلاك الملخص غير صالح: %1</translation>
+    </message>
+    <message>
+        <source>Missing summary usage: %1</source>
+        <translation>سجل استهلاك الملخص مفقود: %1</translation>
+    </message>
+    <message>
+        <source>The current task has already finished; queue a new request instead.</source>
+        <translation>انتهت المهمة الحالية بالفعل. أضف طلبًا جديدًا إلى قائمة الانتظار.</translation>
     </message>
 </context>
 <context>
@@ -4737,6 +5011,622 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Clear search</source>
         <translation>مسح نص البحث</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::AnalysisSession</name>
+    <message>
+        <source>ND process: %1</source>
+        <translation>عملية ND: %1</translation>
+    </message>
+    <message>
+        <source>ND process exited (%1).</source>
+        <translation>انتهت عملية ND ‏(%1).</translation>
+    </message>
+    <message>
+        <source>ND worker sent an invalid frame length.</source>
+        <translation>أرسلت عملية ND العاملة طول إطار غير صالح.</translation>
+    </message>
+    <message>
+        <source>ND sent malformed analysis JSON.</source>
+        <translation>أرسل ND بيانات تحليل JSON غير سليمة.</translation>
+    </message>
+    <message>
+        <source>This ND worker does not support native binary tools. Use the worker from the matching NeverD installation.</source>
+        <translation>لا تدعم عملية ND هذه أدوات الملفات الثنائية الأصلية. استخدم العملية المرفقة بإصدار NeverD المطابق.</translation>
+    </message>
+    <message>
+        <source>ND worker protocol failure.</source>
+        <translation>خطأ في بروتوكول عملية ND العاملة.</translation>
+    </message>
+    <message>
+        <source>ND request failed.</source>
+        <translation>فشل طلب ND.</translation>
+    </message>
+    <message>
+        <source>ND query cancelled.</source>
+        <translation>أُلغي استعلام ND.</translation>
+    </message>
+    <message>
+        <source>ND returned a non-object result.</source>
+        <translation>لم يُرجع ND كائنًا للنتيجة.</translation>
+    </message>
+    <message>
+        <source>ND request timed out; engine computation may still be finishing.</source>
+        <translation>انتهت مهلة طلب ND. قد يكون المحرك ما زال يجري الحسابات.</translation>
+    </message>
+    <message>
+        <source>Analysis object changed since it was registered. Add the new version as a separate object.</source>
+        <translation>تغيّر كائن التحليل منذ تسجيله. أضف الإصدار الجديد ككائن منفصل.</translation>
+    </message>
+    <message>
+        <source>Unable to start the ND analysis provider. Check its executable path and dependencies.</source>
+        <translation>تعذّر بدء مزوّد تحليل ND. تحقّق من مسار الملف التنفيذي وتبعياته.</translation>
+    </message>
+    <message>
+        <source>ND returned an invalid tool catalog.</source>
+        <translation>أعاد ND فهرس أدوات غير صالح.</translation>
+    </message>
+    <message>
+        <source>ND analysis session is not ready.</source>
+        <translation>جلسة تحليل ND غير جاهزة بعد.</translation>
+    </message>
+    <message>
+        <source>ND query cancelled; engine computation may still be finishing.</source>
+        <translation>أُلغي استعلام ND. قد يكون المحرك ما زال يجري الحسابات.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::EvidenceStore</name>
+    <message>
+        <source>Cannot create the evidence directory.</source>
+        <translation>تعذّر إنشاء مجلد الأدلة.</translation>
+    </message>
+    <message>
+        <source>Invalid evidence identity or page.</source>
+        <translation>معرّف الدليل أو صفحته غير صالح.</translation>
+    </message>
+    <message>
+        <source>No evidence has the ID %1.</source>
+        <translation>لا يوجد دليل بالمعرّف %1.</translation>
+    </message>
+    <message>
+        <source>Saved evidence %1 cannot be read.</source>
+        <translation>تعذّرت قراءة الدليل المحفوظ %1.</translation>
+    </message>
+    <message>
+        <source>Invalid saved evidence.</source>
+        <translation>الدليل المحفوظ غير صالح.</translation>
+    </message>
+    <message>
+        <source>Evidence belongs to a different analysis object/version.</source>
+        <translation>ينتمي الدليل إلى كائن تحليل أو إصدار آخر.</translation>
+    </message>
+    <message>
+        <source>Cannot read the requested evidence page.</source>
+        <translation>تعذّرت قراءة صفحة الدليل المطلوبة.</translation>
+    </message>
+    <message>
+        <source>Invalid UTF-8 evidence content.</source>
+        <translation>محتوى الدليل ليس بترميز UTF-8 صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid attached context reference.</source>
+        <translation>مرجع السياق المرفق غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid conversation passage.</source>
+        <translation>مقطع المحادثة غير صالح.</translation>
+    </message>
+    <message>
+        <source>Context reference has no valid object identity.</source>
+        <translation>لا يتضمن مرجع السياق معرّف كائن صالحًا.</translation>
+    </message>
+    <message>
+        <source>Invalid evidence reference.</source>
+        <translation>مرجع الدليل غير صالح.</translation>
+    </message>
+    <message>
+        <source>A captured context reference belongs to a changed or removed analysis object.</source>
+        <translation>يشير مرجع سياق ملتقط إلى كائن تحليل تغيّر أو أُزيل.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::GoalState</name>
+    <message>
+        <source>Invalid saved goal: %1</source>
+        <translation>الهدف المحفوظ غير صالح: %1</translation>
+    </message>
+    <message>
+        <source>Previous goal execution was interrupted; resume explicitly.</source>
+        <translation>انقطع تنفيذ الهدف السابق. استأنفه يدويًا.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::HarnessGui</name>
+    <message>
+        <source>NeverD Harness project workspace</source>
+        <translation>مساحة عمل مشروع NeverD Harness</translation>
+    </message>
+    <message>
+        <source>Open Tool Center.</source>
+        <translation>فتح مركز الأدوات.</translation>
+    </message>
+    <message>
+        <source>Open model and analysis settings.</source>
+        <translation>فتح إعدادات النموذج والتحليل.</translation>
+    </message>
+    <message>
+        <source>Open workspace settings.</source>
+        <translation>فتح إعدادات مساحة العمل.</translation>
+    </message>
+    <message>
+        <source>Harness global data directory (default: ~/.nd_harness).</source>
+        <translation>مجلد بيانات Harness العام (الافتراضي: ‎~/.nd_harness).</translation>
+    </message>
+    <message>
+        <source>Open an existing Harness project directory.</source>
+        <translation>فتح مجلد مشروع Harness موجود.</translation>
+    </message>
+    <message>
+        <source>Open files, progress, memory, chat, evidence, review or research in the right sidebar.</source>
+        <translation>فتح files أو progress أو memory أو chat أو evidence أو review أو research في الشريط الجانبي الأيمن.</translation>
+    </message>
+    <message>
+        <source>Save a native Qt window capture and exit (for UI verification).</source>
+        <translation>حفظ لقطة أصلية لنافذة Qt والخروج (للتحقق من الواجهة).</translation>
+    </message>
+    <message>
+        <source>Native capture size in logical pixels, WIDTHxHEIGHT.</source>
+        <translation>حجم اللقطة الأصلية بالبكسل المنطقي، WIDTHxHEIGHT.</translation>
+    </message>
+    <message>
+        <source>--capture-size must be WIDTHxHEIGHT and at least the window minimum size.</source>
+        <translation>يجب أن يكون ‎--capture-size بصيغة WIDTHxHEIGHT وألا يقل عن الحد الأدنى لحجم النافذة.</translation>
+    </message>
+    <message>
+        <source>Unable to save the native window capture.</source>
+        <translation>تعذّر حفظ اللقطة الأصلية للنافذة.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::MemoryStore</name>
+    <message>
+        <source>Unsupported memory format or binary SHA-256 mismatch.</source>
+        <translation>تنسيق الذاكرة غير مدعوم أو قيمة SHA-256 للملف الثنائي غير مطابقة.</translation>
+    </message>
+    <message>
+        <source>Invalid or duplicate memory record; existing memory is unchanged.</source>
+        <translation>سجل الذاكرة غير صالح أو مكرر. لم تتغير الذاكرة الحالية.</translation>
+    </message>
+    <message>
+        <source>Automatic memory is missing its source attribution.</source>
+        <translation>إسناد المصدر مفقود للذاكرة التلقائية.</translation>
+    </message>
+    <message>
+        <source>Invalid memory evidence attribution.</source>
+        <translation>إسناد دليل الذاكرة غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid forgotten-memory key.</source>
+        <translation>مفتاح الذاكرة المنسية غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid applied memory-source identity.</source>
+        <translation>معرّف مصدر الذاكرة المطبّق غير صالح.</translation>
+    </message>
+    <message>
+        <source>Unknown memory object.</source>
+        <translation>كائن ذاكرة غير معروف.</translation>
+    </message>
+    <message>
+        <source>Memory text cannot be empty.</source>
+        <translation>لا يمكن ترك نص الذاكرة فارغًا.</translation>
+    </message>
+    <message>
+        <source>Memory no longer exists.</source>
+        <translation>لم تعد الذاكرة موجودة.</translation>
+    </message>
+    <message>
+        <source>The same memory ID has conflicting contents; nothing imported.</source>
+        <translation>محتوى متعارض لمعرّف الذاكرة نفسه. لم يُستورد شيء.</translation>
+    </message>
+    <message>
+        <source>Memory source no longer matches its project/object.</source>
+        <translation>لم يعد مصدر الذاكرة يطابق المشروع أو الكائن.</translation>
+    </message>
+    <message>
+        <source>Extracted memory has an unsupported shape or invented source quote.</source>
+        <translation>بنية الذاكرة المستخرجة غير مدعومة أو تتضمن اقتباسًا مختلقًا.</translation>
+    </message>
+    <message>
+        <source>Extracted memory cites evidence outside the captured work.</source>
+        <translation>تستشهد الذاكرة المستخرجة بدليل من خارج العمل الملتقط.</translation>
+    </message>
+    <message>
+        <source>A binary finding requires captured ND evidence.</source>
+        <translation>تتطلب نتيجة تحليل الملف الثنائي دليلًا ملتقطًا من ND.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProviderCodec</name>
+    <message>
+        <source>Model stream exceeds %1 bytes.</source>
+        <translation>تجاوز تدفق النموذج %1 بايت.</translation>
+    </message>
+    <message>
+        <source>Inconsistent response stream (%1); no tool calls were executed.</source>
+        <translation>تدفق الاستجابة غير متسق (%1). لم تُنفّذ أي أداة.</translation>
+    </message>
+    <message>
+        <source>Unexpected stream terminator.</source>
+        <translation>نهاية تدفق غير متوقعة.</translation>
+    </message>
+    <message>
+        <source>Malformed model stream JSON.</source>
+        <translation>تنسيق JSON في تدفق النموذج غير سليم.</translation>
+    </message>
+    <message>
+        <source>Model returned an error.</source>
+        <translation>أعاد النموذج خطأً.</translation>
+    </message>
+    <message>
+        <source>Model response incomplete (%1); no tool calls were executed.</source>
+        <translation>استجابة النموذج غير مكتملة (%1). لم تُنفّذ أي أداة.</translation>
+    </message>
+    <message>
+        <source>Model stream error.</source>
+        <translation>خطأ في تدفق النموذج.</translation>
+    </message>
+    <message>
+        <source>Missing tool-call index.</source>
+        <translation>فهرس استدعاء الأداة مفقود.</translation>
+    </message>
+    <message>
+        <source>Invalid content block index.</source>
+        <translation>فهرس كتلة المحتوى غير صالح.</translation>
+    </message>
+    <message>
+        <source>Delta precedes content block.</source>
+        <translation>وصل التحديث قبل كتلة المحتوى.</translation>
+    </message>
+    <message>
+        <source>Malformed model response JSON.</source>
+        <translation>تنسيق JSON لاستجابة النموذج غير سليم.</translation>
+    </message>
+    <message>
+        <source>Model stream ended without a completion event.</source>
+        <translation>انتهى تدفق النموذج دون حدث اكتمال.</translation>
+    </message>
+    <message>
+        <source>Malformed tool input JSON.</source>
+        <translation>تنسيق JSON لإدخال الأداة غير سليم.</translation>
+    </message>
+    <message>
+        <source>Model request failed.</source>
+        <translation>فشل طلب النموذج.</translation>
+    </message>
+    <message>
+        <source>Inconsistent response status or message; no tool calls were executed.</source>
+        <translation>حالة الاستجابة أو رسالتها غير متسقة. لم تُنفّذ أي أداة.</translation>
+    </message>
+    <message>
+        <source>Model response did not complete.</source>
+        <translation>لم يُكمل النموذج استجابته.</translation>
+    </message>
+    <message>
+        <source>Model stopped before completion: %1</source>
+        <translation>توقّف النموذج قبل الاكتمال: %1</translation>
+    </message>
+    <message>
+        <source>Missing model completion choice.</source>
+        <translation>خيار إكمال النموذج مفقود.</translation>
+    </message>
+    <message>
+        <source>Inconsistent chat completion (%1); no tool calls were executed.</source>
+        <translation>إكمال المحادثة غير متسق (%1). لم تُنفّذ أي أداة.</translation>
+    </message>
+    <message>
+        <source>Tool input is not an object.</source>
+        <translation>إدخال الأداة ليس كائنًا.</translation>
+    </message>
+    <message>
+        <source>Malformed tool arguments; no tools were executed.</source>
+        <translation>وسائط الأداة غير سليمة. لم تُنفّذ أي أداة.</translation>
+    </message>
+    <message>
+        <source>Missing or duplicate tool-call identity.</source>
+        <translation>معرّف استدعاء الأداة مفقود أو مكرر.</translation>
+    </message>
+    <message>
+        <source>Tool stop reason has no tool calls.</source>
+        <translation>يشير سبب التوقف إلى استدعاء أدوات دون وجود استدعاءات.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::StdioMcpClient</name>
+    <message>
+        <source>MCP startup and tool discovery timed out.</source>
+        <translation>انتهت مهلة بدء MCP واكتشاف الأدوات.</translation>
+    </message>
+    <message>
+        <source>MCP process: %1</source>
+        <translation>عملية MCP: %1</translation>
+    </message>
+    <message>
+        <source>MCP process exited (%1).</source>
+        <translation>انتهت عملية MCP ‏(%1).</translation>
+    </message>
+    <message>
+        <source>Unsupported MCP protocol version.</source>
+        <translation>إصدار بروتوكول MCP غير مدعوم.</translation>
+    </message>
+    <message>
+        <source>Cannot initialize the MCP connection.</source>
+        <translation>تعذّرت تهيئة اتصال MCP.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP tool list.</source>
+        <translation>قائمة أدوات MCP غير سليمة.</translation>
+    </message>
+    <message>
+        <source>Missing or repeated MCP tool name.</source>
+        <translation>اسم أداة MCP مفقود أو مكرر.</translation>
+    </message>
+    <message>
+        <source>Missing or repeated MCP tool cursor.</source>
+        <translation>مؤشر أدوات MCP مفقود أو مكرر.</translation>
+    </message>
+    <message>
+        <source>Unable to queue the MCP request within the transport limit.</source>
+        <translation>يمنع حد النقل إدراج طلب MCP في قائمة الانتظار.</translation>
+    </message>
+    <message>
+        <source>MCP response exceeds the size limit.</source>
+        <translation>تجاوزت استجابة MCP حد الحجم.</translation>
+    </message>
+    <message>
+        <source>MCP tool discovery exceeds the size limit.</source>
+        <translation>تجاوز اكتشاف أدوات MCP حد الحجم.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP JSON-RPC message.</source>
+        <translation>رسالة JSON-RPC من MCP غير سليمة.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP method.</source>
+        <translation>طريقة MCP غير سليمة.</translation>
+    </message>
+    <message>
+        <source>Cannot send MCP client response.</source>
+        <translation>تعذّر إرسال استجابة عميل MCP.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP response.</source>
+        <translation>استجابة MCP غير سليمة.</translation>
+    </message>
+    <message>
+        <source>MCP request failed.</source>
+        <translation>فشل طلب MCP.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP result object.</source>
+        <translation>كائن نتيجة MCP غير سليم.</translation>
+    </message>
+    <message>
+        <source>MCP tool is unavailable.</source>
+        <translation>أداة MCP غير متاحة.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP tool result.</source>
+        <translation>نتيجة أداة MCP غير سليمة.</translation>
+    </message>
+    <message>
+        <source>MCP session is unavailable.</source>
+        <translation>جلسة MCP غير متاحة.</translation>
+    </message>
+    <message>
+        <source>MCP request timed out; computation may still be finishing.</source>
+        <translation>انتهت مهلة طلب MCP. قد يكون الحساب مستمرًا.</translation>
+    </message>
+    <message>
+        <source>MCP request cancelled; computation may still be finishing.</source>
+        <translation>أُلغي طلب MCP. قد يكون الحساب مستمرًا.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ToolCatalog</name>
+    <message>
+        <source>Tool catalog exceeds the Harness state size limit.</source>
+        <translation>يتجاوز فهرس الأدوات حد حجم حالة Harness.</translation>
+    </message>
+    <message>
+        <source>Cannot save tool catalog: %1</source>
+        <translation>تعذّر حفظ فهرس الأدوات: %1</translation>
+    </message>
+    <message>
+        <source>Cannot lock the Harness tool catalog for editing.</source>
+        <translation>تعذّر قفل فهرس أدوات Harness للتحرير.</translation>
+    </message>
+    <message>
+        <source>Duplicate tool source ID: %1</source>
+        <translation>معرّف مصدر أدوات مكرر: %1</translation>
+    </message>
+    <message>
+        <source>Tool source limit reached.</source>
+        <translation>تم بلوغ حد عدد مصادر الأدوات.</translation>
+    </message>
+    <message>
+        <source>Unknown tool source ID: %1</source>
+        <translation>معرّف مصدر أدوات غير معروف: %1</translation>
+    </message>
+    <message>
+        <source>Manage Harness tool sources and permissions.</source>
+        <translation>إدارة مصادر أدوات Harness وأذوناتها.</translation>
+    </message>
+    <message>
+        <source>Unsupported gateway client.</source>
+        <translation>عميل بوابة غير مدعوم.</translation>
+    </message>
+    <message>
+        <source>Duplicate public tool name: %1</source>
+        <translation>اسم أداة عامة مكرر: %1</translation>
+    </message>
+    <message>
+        <source>Expected a tool source ID of 1-32 ASCII letters, digits, &apos;.&apos;, &apos;-&apos; or &apos;_&apos;, starting with a letter and without &apos;__&apos;.</source>
+        <translation>يجب أن يبدأ معرّف المصدر بحرف وأن يتكون من 1 إلى 32 حرفًا أو رقمًا من ASCII أو «.» أو «-» أو «_» وألا يتضمن «__».</translation>
+    </message>
+    <message>
+        <source>Tool commands, manifests and catalogs require absolute local paths.</source>
+        <translation>تتطلب أوامر الأدوات وملفات التعريف والفهارس مسارات محلية مطلقة.</translation>
+    </message>
+    <message>
+        <source>The Harness cannot run itself as an MCP provider.</source>
+        <translation>لا يمكن لـ Harness تشغيل نفسه كمزوّد MCP.</translation>
+    </message>
+    <message>
+        <source>Invalid or excessive MCP arguments.</source>
+        <translation>وسائط MCP غير صالحة أو كثيرة جدًا.</translation>
+    </message>
+    <message>
+        <source>Invalid tool source configuration for %1.</source>
+        <translation>إعداد مصدر الأدوات غير صالح لـ %1.</translation>
+    </message>
+    <message>
+        <source>The tool catalog requires an absolute Harness home.</source>
+        <translation>يتطلب فهرس الأدوات مسارًا مطلقًا لمجلد Harness الرئيسي.</translation>
+    </message>
+    <message>
+        <source>Invalid tool catalog: %1</source>
+        <translation>فهرس الأدوات غير صالح: %1</translation>
+    </message>
+    <message>
+        <source>Expected a process plugin.</source>
+        <translation>المتوقع ملحق يعمل في عملية مستقلة.</translation>
+    </message>
+    <message>
+        <source>Cannot read plugin tools catalog or file is too large: %1</source>
+        <translation>تعذّرت قراءة فهرس أدوات الملحق أو الملف كبير جدًا: %1</translation>
+    </message>
+    <message>
+        <source>Invalid plugin tools catalog: %1</source>
+        <translation>فهرس أدوات الملحق غير صالح: %1</translation>
+    </message>
+    <message>
+        <source>Tool command is not an executable file: %1</source>
+        <translation>أمر الأداة ليس ملفًا تنفيذيًا: %1</translation>
+    </message>
+    <message>
+        <source>Expected an object inputSchema for %1</source>
+        <translation>المتوقع كائن inputSchema لـ %1</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::WorkerSession</name>
+    <message>
+        <source>ND command timed out. A submitted write may already have committed; it was not retried.</source>
+        <translation>انتهت مهلة أمر ND. ربما اعتُمدت الكتابة المرسلة بالفعل، لذا لم تُكرّر.</translation>
+    </message>
+    <message>
+        <source>ND worker: %1</source>
+        <translation>عملية ND العاملة: %1</translation>
+    </message>
+    <message>
+        <source>ND worker exited before acknowledging the command.</source>
+        <translation>انتهت عملية ND العاملة قبل تأكيد الأمر.</translation>
+    </message>
+    <message>
+        <source>Analysis object no longer matches its registered SHA-256.</source>
+        <translation>لم يعد كائن التحليل يطابق قيمة SHA-256 المسجلة.</translation>
+    </message>
+    <message>
+        <source>Invalid ND worker frame length.</source>
+        <translation>طول إطار عملية ND العاملة غير صالح.</translation>
+    </message>
+    <message>
+        <source>Worker frame is not an object.</source>
+        <translation>إطار العملية العاملة ليس كائنًا.</translation>
+    </message>
+    <message>
+        <source>Unsupported ND worker protocol.</source>
+        <translation>بروتوكول عملية ND العاملة غير مدعوم.</translation>
+    </message>
+    <message>
+        <source>ND worker protocol failure.</source>
+        <translation>خطأ في بروتوكول عملية ND العاملة.</translation>
+    </message>
+    <message>
+        <source>ND opened a different binary identity.</source>
+        <translation>فتح ND ملفًا ثنائيًا بمعرّف مختلف.</translation>
+    </message>
+    <message>
+        <source>ND command session is unavailable or busy.</source>
+        <translation>جلسة أوامر ND غير متاحة أو مشغولة.</translation>
+    </message>
+    <message>
+        <source>ND command exceeds the worker frame budget.</source>
+        <translation>يتجاوز أمر ND حد حجم إطار العملية العاملة.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::EvidenceCapture</name>
+    <message>
+        <source>Cannot save ND evidence: %1</source>
+        <translation>تعذّر حفظ أدلة ND: %1</translation>
+    </message>
+    <message>
+        <source>Evidence capture cancelled.</source>
+        <translation>أُلغي جمع الأدلة.</translation>
+    </message>
+    <message>
+        <source>Evidence capture was interrupted; only captured pages are available.</source>
+        <translation>توقّف جمع الأدلة. لا تتوفر إلا الصفحات التي جُمعت بالفعل.</translation>
+    </message>
+    <message>
+        <source>ND returned an inconsistent evidence snapshot page.</source>
+        <translation>أعاد ND صفحة غير متسقة من لقطة الأدلة.</translation>
+    </message>
+    <message>
+        <source>ND snapshot pagination did not advance.</source>
+        <translation>لم يتقدم تصفّح صفحات لقطة ND.</translation>
+    </message>
+    <message>
+        <source>Unsupported ND snapshot identity or size.</source>
+        <translation>معرّف لقطة ND أو حجمها غير مدعوم.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::MemoryLearner</name>
+    <message>
+        <source>Invalid completed-work memory source.</source>
+        <translation>مصدر الذاكرة للعمل المكتمل غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid memory maintenance status.</source>
+        <translation>حالة صيانة الذاكرة غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Memory extraction did not return a valid memories array.</source>
+        <translation>لم يُرجع استخراج الذاكرة مصفوفة memories صالحة.</translation>
+    </message>
+    <message>
+        <source>Memory maintenance is already running.</source>
+        <translation>صيانة الذاكرة قيد التنفيذ بالفعل.</translation>
+    </message>
+    <message>
+        <source>Memory source belongs to another object/version.</source>
+        <translation>ينتمي مصدر الذاكرة إلى كائن أو إصدار آخر.</translation>
+    </message>
+    <message>
+        <source>The configured context cannot hold the memory extraction schema.</source>
+        <translation>لا يتّسع السياق المضبوط لمخطط استخراج الذاكرة.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::SessionUsage</name>
+    <message>
+        <source>Session usage overflow: %1</source>
+        <translation>تجاوز سعة عدّاد استخدام الجلسة: %1</translation>
     </message>
 </context>
 </TS>

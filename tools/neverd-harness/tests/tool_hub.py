@@ -168,10 +168,23 @@ def check(program, root):
     tools("add-mcp", "bad__id", "--", sys.executable, reject=True)
     tools("add-mcp", "self", "--", Path(program).resolve(), reject=True)
     tools("add-mcp", "relative", "--", "program", reject=True)
+    invalid = subprocess.run(
+        [program, "--language", "zh-CN", "tools", "--data-dir", home,
+         "add-mcp", "relative", "--", "program"],
+        capture_output=True, timeout=10,
+    )
+    assert invalid.returncode == 1 and not invalid.stdout, invalid
+    assert "绝对路径" in invalid.stderr.decode("utf-8"), invalid.stderr
     assert not (home / "tools.json").exists()
     for source in ("a", "b"):
         tools("add-mcp", source, "--", sys.executable, "-B", SCRIPT,
-              "--mcp", source, root / source, "--data-dir", "provider option")
+              "--mcp", source, root / source, "--data-dir", "provider option",
+              "--language", "provider language")
+    saved = json.loads((home / "tools.json").read_text(encoding="utf-8"))
+    for provider in saved["providers"]:
+        assert provider["args"][-4:] == [
+            "--data-dir", "provider option", "--language", "provider language"
+        ]
     install_plugin(root, tools)
     installed = tools("list")
     assert {row["id"] for row in installed} == {"a", "b", "math"}

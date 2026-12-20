@@ -41,7 +41,7 @@ EvidenceCapture *EvidenceCapture::captureAndSave(
         evidence["issue"] = issue;
         QString error;
         if (!EvidenceStore::save(project, evidence, text, error)) {
-          done({{"error", "Cannot save ND evidence: " + error}});
+          done({{"error", tr("Cannot save ND evidence: %1").arg(error)}});
           return;
         }
         result["evidence_id"] = evidence["id"];
@@ -66,16 +66,15 @@ void EvidenceCapture::start(const QJsonObject &result) {
   Total = metadata["total_characters"].toInteger(-1);
   if (!URI.startsWith("neverd://result/") || Total < 0 ||
       Total > model_limits::kMaxResponseBytes) {
-    finish(false, "Unsupported ND snapshot identity or size.");
+    finish(false, tr("Unsupported ND snapshot identity or size."));
     return;
   }
   next();
 }
 void EvidenceCapture::next() {
   if (Cancelled || !Engine) {
-    finish(
-        false,
-        "Evidence capture was interrupted; only captured pages are available.");
+    finish(false, tr("Evidence capture was interrupted; only captured pages "
+                     "are available."));
     return;
   }
   QUrl uri(URI);
@@ -99,7 +98,8 @@ void EvidenceCapture::next() {
             page["total_characters"].toInteger(-1) != Total ||
             (!Revision.isEmpty() && page["revision"] != Revision) ||
             !page["complete"].isBool()) {
-          finish(false, "ND returned an inconsistent evidence snapshot page.");
+          finish(false,
+                 tr("ND returned an inconsistent evidence snapshot page."));
           return;
         }
         Text += page["text"].toString();
@@ -109,7 +109,7 @@ void EvidenceCapture::next() {
         }
         const auto nextOffset = page["next_offset"].toInteger(-1);
         if (nextOffset <= Offset || nextOffset > Total) {
-          finish(false, "ND snapshot pagination did not advance.");
+          finish(false, tr("ND snapshot pagination did not advance."));
           return;
         }
         Offset = nextOffset;
@@ -121,7 +121,7 @@ void EvidenceCapture::cancel() {
   if (Engine && Request)
     Engine->cancel(Request);
   else
-    finish(false, "Evidence capture cancelled.");
+    finish(false, tr("Evidence capture cancelled."));
 }
 void EvidenceCapture::finish(bool complete, const QString &issue) {
   if (Finished)

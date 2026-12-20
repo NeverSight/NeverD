@@ -8,6 +8,7 @@
 #include "common/transport/Json.h"
 #include "models/ModelProfile.h"
 
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QJsonDocument>
@@ -19,6 +20,12 @@
 #endif
 
 namespace neverd::harness {
+namespace {
+struct Text {
+  Q_DECLARE_TR_FUNCTIONS(neverd::harness::WorkerSession)
+};
+} // namespace
+
 WorkerSession::WorkerSession(QObject *parent) : QObject(parent) {
 #ifdef Q_OS_WIN
   Process.setCreateProcessArgumentsModifier(
@@ -29,8 +36,8 @@ WorkerSession::WorkerSession(QObject *parent) : QObject(parent) {
   Deadline.setSingleShot(true);
   StopDeadline.setSingleShot(true);
   connect(&Deadline, &QTimer::timeout, this, [this] {
-    fail("ND command timed out. A submitted write may already have committed; "
-         "it was not retried.");
+    fail(Text::tr("ND command timed out. A submitted write may already have "
+                  "committed; it was not retried."));
     Process.kill();
   });
   connect(&StopDeadline, &QTimer::timeout, this, [this] { Process.kill(); });
@@ -38,13 +45,14 @@ WorkerSession::WorkerSession(QObject *parent) : QObject(parent) {
           &WorkerSession::receive);
   connect(&Process, &QProcess::readyReadStandardError, this,
           [this] { Process.readAllStandardError(); });
-  connect(&Process, &QProcess::errorOccurred, this,
-          [this](auto) { fail("ND worker: " + Process.errorString()); });
+  connect(&Process, &QProcess::errorOccurred, this, [this](auto) {
+    fail(Text::tr("ND worker: %1").arg(Process.errorString()));
+  });
   connect(&Process, &QProcess::finished, this, [this](int, auto) {
     Deadline.stop();
     StopDeadline.stop();
     if (Current || Ready)
-      fail("ND worker exited before acknowledging the command.");
+      fail(Text::tr("ND worker exited before acknowledging the command."));
     if (Stopped) {
       auto done = std::exchange(Stopped, nullptr);
       done();
@@ -75,7 +83,8 @@ void WorkerSession::start(const QString &program, const AnalysisObject &object,
         if (!fingerprint.Error.isEmpty() ||
             fingerprint.Sha256 != Object.Sha256) {
           fail(fingerprint.Error.isEmpty()
-                   ? "Analysis object no longer matches its registered SHA-256."
+                   ? Text::tr("Analysis object no longer matches its "
+                              "registered SHA-256.")
                    : fingerprint.Error);
           return;
         }
@@ -91,7 +100,7 @@ void WorkerSession::receive() {
   while (Buffer.size() >= 4) {
     const auto size = qFromBigEndian<quint32>(Buffer.constData());
     if (size == 0 || size > transport::MaxJsonBytes) {
-      fail("Invalid ND worker frame length.");
+      fail(Text::tr("Invalid ND worker frame length."));
       Process.kill();
       return;
     }
@@ -104,7 +113,8 @@ void WorkerSession::receive() {
       const auto admitted = transport::parseJson(
           std::string_view(bytes.constData(), bytes.size()));
       if (!admitted.is_object())
-        throw std::runtime_error("Worker frame is not an object.");
+        throw std::runtime_error(
+            Text::tr("Worker frame is not an object.").toStdString());
       message = QJsonDocument::fromJson(bytes).object();
     } catch (const std::exception &error) {
       fail(QString::fromUtf8(error.what()));
@@ -116,7 +126,7 @@ void WorkerSession::receive() {
       Deadline.stop();
       if (message["protocol_major"].toInt() != 1 ||
           !message["capabilities"].isArray()) {
-        fail("Unsupported ND worker protocol.");
+        fail(Text::tr("Unsupported ND worker protocol."));
         return;
       }
       for (const auto &capability : message["capabilities"].toArray())
@@ -143,7 +153,7 @@ void WorkerSession::receive() {
       done(message);
     } else if (message["type"] == "fatal") {
       fail(message["error"].toObject()["message"].toString(
-          "ND worker protocol failure."));
+          Text::tr("ND worker protocol failure.")));
     }
   }
 }
@@ -157,8 +167,9 @@ void WorkerSession::opened(const QJsonObject &result) {
   }
   if (result["payload"].toObject()["sha256"] != Object.Sha256) {
     done({{"status", "error"},
-          {"error", QJsonObject{{"message",
-                                 "ND opened a different binary identity."}}}});
+          {"error",
+           QJsonObject{{"message",
+                        Text::tr("ND opened a different binary identity.")}}}});
     return;
   }
   done(result);
@@ -170,7 +181,8 @@ void WorkerSession::request(const QString &operation,
     done({{"status", "error"},
           {"error",
            QJsonObject{
-               {"message", "ND command session is unavailable or busy."}}}});
+               {"message",
+                Text::tr("ND command session is unavailable or busy.")}}}});
     return;
   }
   RequestId = QString::number(++NextId);
@@ -187,7 +199,8 @@ void WorkerSession::request(const QString &operation,
     done({{"status", "error"},
           {"error",
            QJsonObject{
-               {"message", "ND command exceeds the worker frame budget."}}}});
+               {"message",
+                Text::tr("ND command exceeds the worker frame budget.")}}}});
     return;
   }
   Current = std::move(done);

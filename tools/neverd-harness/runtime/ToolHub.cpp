@@ -17,6 +17,7 @@
 #include "neverd/plugin/Config.h"
 #include "neverd/tools/ProcessTools.h"
 
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QFileInfo>
 #include <QRegularExpression>
@@ -122,7 +123,10 @@ bool ToolHub::installMcp(const ToolSource &source, StdioMcpClient &client,
     const auto remote = tool.value("name").toString();
     const auto schema = tool.value("inputSchema").toObject();
     if (schema.value("type") != "object") {
-      error = "Expected an object inputSchema for " + remote;
+      error =
+          QCoreApplication::translate("neverd::harness::ToolCatalog",
+                                      "Expected an object inputSchema for %1")
+              .arg(remote);
       return false;
     }
     const auto name = publicName(source.Id, remote);

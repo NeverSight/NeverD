@@ -3046,6 +3046,58 @@ Notes, scripts and reports appear here.</source>
         <source>Unknown object approval state.</source>
         <translation>알 수 없는 객체 승인 상태입니다.</translation>
     </message>
+    <message>
+        <source>The user declined to add this analysis object. Continue with existing objects.</source>
+        <translation>사용자가 분석 객체 추가를 거부했습니다. 기존 객체로 계속하세요.</translation>
+    </message>
+    <message>
+        <source>The target project or dependency source is no longer available.</source>
+        <translation>대상 프로젝트 또는 종속성 원본을 더 이상 사용할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Provide the dependency file path and the reason for adding it.</source>
+        <translation>종속 파일 경로와 추가 이유를 입력하세요.</translation>
+    </message>
+    <message>
+        <source>Network paths cannot be added as analysis objects. Provide a local file path.</source>
+        <translation>네트워크 경로는 분석 객체로 추가할 수 없습니다. 로컬 파일 경로를 입력하세요.</translation>
+    </message>
+    <message>
+        <source>Several dependencies match this name. Specify the full path.</source>
+        <translation>이 이름에 맞는 종속성이 여러 개입니다. 전체 경로를 입력하세요.</translation>
+    </message>
+    <message>
+        <source>Dependency file not found: %1. Provide the full path of an existing file.</source>
+        <translation>종속 파일을 찾을 수 없습니다: %1. 기존 파일의 전체 경로를 입력하세요.</translation>
+    </message>
+    <message>
+        <source>Harness project state files cannot be analysis objects.</source>
+        <translation>Harness 프로젝트 상태 파일은 분석 객체로 사용할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This session cannot show approval requests. Submit the request in the desktop Harness, or register the object manually first.</source>
+        <translation>이 세션은 승인 요청을 표시할 수 없습니다. 데스크톱 Harness에서 요청하거나 먼저 객체를 직접 등록하세요.</translation>
+    </message>
+    <message>
+        <source>Analysis object request cancelled.</source>
+        <translation>분석 객체 요청이 취소되었습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid side conversation index.</source>
+        <translation>보조 대화 색인이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid or repeated side conversation ID.</source>
+        <translation>보조 대화 ID가 잘못되었거나 중복되었습니다.</translation>
+    </message>
+    <message>
+        <source>Active side conversation is missing.</source>
+        <translation>활성 보조 대화가 없습니다.</translation>
+    </message>
+    <message>
+        <source>Desktop request exceeds the instance limit.</source>
+        <translation>데스크톱 요청이 인스턴스 한도를 초과합니다.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3225,6 +3277,10 @@ Notes, scripts and reports appear here.</source>
         <source>Cannot resume this object approval. Continue in the original workspace and model profile.</source>
         <translation>이 객체의 승인 절차를 재개할 수 없습니다. 원래 작업 공간과 모델 프로필에서 계속하세요.</translation>
     </message>
+    <message>
+        <source>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</source>
+        <translation>현재 질문, 지침, 도구 스키마가 컨텍스트 창을 초과합니다. 요약할 이전 컨텍스트가 없습니다.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessProcess</name>
@@ -3279,6 +3335,78 @@ Notes, scripts and reports appear here.</source>
         <source>Invalid NeverD Harness CLI input frame.</source>
         <translation>잘못된 NeverD Harness CLI 입력 프레임입니다.</translation>
     </message>
+    <message>
+        <source>NeverD Harness CLI could not save the session during shutdown.</source>
+        <translation>NeverD Harness CLI 종료 시 세션을 저장하지 못했습니다.</translation>
+    </message>
+    <message>
+        <source>NeverD Harness headless runtime</source>
+        <translation>NeverD Harness 헤드리스 런타임</translation>
+    </message>
+    <message>
+        <source>serve --stdio or run; tools --help; gateway --stdio</source>
+        <translation>serve --stdio 또는 run; tools --help; gateway --stdio</translation>
+    </message>
+    <message>
+        <source>Serve the Harness protocol on standard streams.</source>
+        <translation>표준 스트림으로 Harness 프로토콜을 제공합니다.</translation>
+    </message>
+    <message>
+        <source>Harness data directory.</source>
+        <translation>Harness 데이터 디렉터리.</translation>
+    </message>
+    <message>
+        <source>Existing Harness project for run.</source>
+        <translation>run에 사용할 기존 Harness 프로젝트.</translation>
+    </message>
+    <message>
+        <source>Limit run to this analysis object ID.</source>
+        <translation>run을 이 분석 객체 ID로 제한합니다.</translation>
+    </message>
+    <message>
+        <source>Question to analyze with run.</source>
+        <translation>run으로 분석할 질문.</translation>
+    </message>
+    <message>
+        <source>Interface language for messages (default: the NeverD workbench&apos;s).</source>
+        <translation>메시지 표시 언어(기본값: NeverD 워크벤치 언어).</translation>
+    </message>
+    <message>
+        <source>Include all available tool definitions from the start of a headless run.</source>
+        <translation>헤드리스 실행 시작부터 사용 가능한 모든 도구 정의를 포함합니다.</translation>
+    </message>
+    <message>
+        <source>Also review reported unknowns and gaps with indirect leads once during a headless run.</source>
+        <translation>헤드리스 실행 중 간접 단서가 있는 미확인 사항과 빈틈도 한 번 검토합니다.</translation>
+    </message>
+    <message>
+        <source>Omit role instructions for analysis nodes. Checkpoint instructions remain independent.</source>
+        <translation>분석 노드의 역할 지침을 생략합니다. 체크포인트 지침은 별개입니다.</translation>
+    </message>
+    <message>
+        <source>Validate the run&apos;s final JSON against a local draft-7 schema.</source>
+        <translation>로컬 draft-7 스키마로 최종 JSON을 검증합니다.</translation>
+    </message>
+    <message>
+        <source>Invalid output schema: %1</source>
+        <translation>출력 스키마가 잘못되었습니다: %1</translation>
+    </message>
+    <message>
+        <source>Resume or remove the paused requests in Harness before running a new prompt.</source>
+        <translation>새 프롬프트를 실행하기 전에 Harness에서 일시 중지된 요청을 재개하거나 삭제하세요.</translation>
+    </message>
+    <message>
+        <source>Partial result. Evidence review interrupted: %1</source>
+        <translation>부분 결과입니다. 근거 검토가 중단되었습니다: %1</translation>
+    </message>
+    <message>
+        <source>Only JSON Schema draft 7 is supported.</source>
+        <translation>JSON Schema draft 7만 지원합니다.</translation>
+    </message>
+    <message>
+        <source>Output schema exceeds the document size limit.</source>
+        <translation>출력 스키마가 문서 크기 한도를 초과합니다.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkbench</name>
@@ -3323,6 +3451,96 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>%1: not defined yet</source>
         <translation>%1: 아직 정의되지 않음</translation>
+    </message>
+    <message>
+        <source>Invalid change identity.</source>
+        <translation>변경 ID가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid saved change or mismatched analysis object.</source>
+        <translation>저장된 변경 사항이 잘못되었거나 분석 객체가 다릅니다.</translation>
+    </message>
+    <message>
+        <source>ND history changed. This action will not undo a later or unrelated command.</source>
+        <translation>ND 기록이 변경되었습니다. 이후 명령이나 무관한 명령은 실행 취소하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>The proposed value equals the current one. Supply the new value in after.</source>
+        <translation>제안 값이 현재 값과 같습니다. after에 새 값을 입력하세요.</translation>
+    </message>
+    <message>
+        <source>The cited evidence is not from this saved project revision.</source>
+        <translation>인용한 근거가 저장된 이 프로젝트 버전의 것이 아닙니다.</translation>
+    </message>
+    <message>
+        <source>The current ND value differs from the reviewed before-value. Generate a fresh proposal.</source>
+        <translation>현재 ND 값이 검토한 이전 값과 다릅니다. 새 제안을 생성하세요.</translation>
+    </message>
+    <message>
+        <source>ND command failed.</source>
+        <translation>ND 명령에 실패했습니다.</translation>
+    </message>
+    <message>
+        <source>ND did not resolve the target address.</source>
+        <translation>ND가 대상 주소를 확인하지 못했습니다.</translation>
+    </message>
+    <message>
+        <source>ND history is unavailable or belongs to another binary.</source>
+        <translation>ND 기록을 사용할 수 없거나 다른 바이너리의 기록입니다.</translation>
+    </message>
+    <message>
+        <source>Invalid ND history cursor.</source>
+        <translation>ND 기록 커서가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>ND did not return the latest applied history entry.</source>
+        <translation>ND가 가장 최근에 적용한 기록 항목을 반환하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>The configured ND worker lacks %1.</source>
+        <translation>설정된 ND 작업자가 %1 작업을 지원하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>ND rejected the declaration:
+%1</source>
+        <translation>ND가 선언을 거부했습니다.
+%1</translation>
+    </message>
+    <message>
+        <source>ND did not acknowledge a durable save.</source>
+        <translation>ND가 영구 저장을 확인하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot persist the change receipt: %1</source>
+        <translation>변경 확인서를 저장할 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <source>This change is not in an applicable review state.</source>
+        <translation>현재 검토 상태에서는 이 변경을 적용할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>A verified rename with current evidence is required.</source>
+        <translation>최신 근거로 검증된 이름 변경이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>The project, proposal or evidence changed. Refresh the review.</source>
+        <translation>프로젝트, 제안 또는 근거가 변경되었습니다. 검토를 새로 고치세요.</translation>
+    </message>
+    <message>
+        <source>More than one writer matches this project.</source>
+        <translation>이 프로젝트에 일치하는 쓰기 주체가 여러 개입니다.</translation>
+    </message>
+    <message>
+        <source>Open this analysis project in a matching workbench.</source>
+        <translation>일치하는 워크벤치에서 이 분석 프로젝트를 여세요.</translation>
+    </message>
+    <message>
+        <source>No confirmed receipt. Check the workbench history; do not retry the write.</source>
+        <translation>확인서가 없습니다. 워크벤치 기록을 확인하고 쓰기를 재시도하지 마세요.</translation>
+    </message>
+    <message>
+        <source>Only unapplied changes can be dismissed.</source>
+        <translation>적용하지 않은 변경만 거부할 수 있습니다.</translation>
     </message>
 </context>
 <context>
@@ -3373,6 +3591,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Follow-up instruction received</source>
         <translation>후속 지시를 받음</translation>
+    </message>
+    <message>
+        <source>Invalid run identity.</source>
+        <translation>실행 ID가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid or incomplete execution record.</source>
+        <translation>실행 기록이 잘못되었거나 불완전합니다.</translation>
     </message>
 </context>
 <context>
@@ -3595,6 +3821,38 @@ Notes, scripts and reports appear here.</source>
         <source>The retry may have been sent. Its result is unknown. Nothing was sent again.</source>
         <translation>재시도를 이미 전송했을 수 있습니다. 결과는 알 수 없습니다. 추가 전송은 하지 않았습니다.</translation>
     </message>
+    <message>
+        <source>Invalid saved pending conversation input.</source>
+        <translation>저장된 대기 중 대화 입력이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid project conversation index: %1</source>
+        <translation>프로젝트 대화 색인이 잘못되었습니다: %1</translation>
+    </message>
+    <message>
+        <source>Invalid conversation identity.</source>
+        <translation>대화 ID가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid draft context attachments.</source>
+        <translation>초안의 컨텍스트 첨부가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid pending conversation input state: %1</source>
+        <translation>대기 중인 대화 입력 상태가 잘못되었습니다: %1</translation>
+    </message>
+    <message>
+        <source>Repeated pending input identity: %1</source>
+        <translation>대기 중인 입력 ID가 중복되었습니다: %1</translation>
+    </message>
+    <message>
+        <source>Invalid saved investigation notes.</source>
+        <translation>저장된 조사 노트가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Expected a regular conversation research plan.</source>
+        <translation>일반 대화의 조사 계획이 필요합니다.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ResearchRuntime</name>
@@ -3629,6 +3887,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Compaction requires an idle text conversation.</source>
         <translation>진행 중인 작업이 없는 텍스트 대화만 압축할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid analysis conversation identity.</source>
+        <translation>분석 대화 식별자가 올바르지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid summary usage: %1</source>
+        <translation>요약 사용량 기록이 올바르지 않습니다: %1</translation>
+    </message>
+    <message>
+        <source>Missing summary usage: %1</source>
+        <translation>요약 사용량 기록이 없습니다: %1</translation>
+    </message>
+    <message>
+        <source>The current task has already finished; queue a new request instead.</source>
+        <translation>현재 작업이 이미 끝났습니다. 새 요청을 대기열에 추가하세요.</translation>
     </message>
 </context>
 <context>
@@ -4737,6 +5011,622 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Clear search</source>
         <translation>검색어 지우기</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::AnalysisSession</name>
+    <message>
+        <source>ND process: %1</source>
+        <translation>ND 프로세스: %1</translation>
+    </message>
+    <message>
+        <source>ND process exited (%1).</source>
+        <translation>ND 프로세스가 종료되었습니다(%1).</translation>
+    </message>
+    <message>
+        <source>ND worker sent an invalid frame length.</source>
+        <translation>ND 작업자가 잘못된 프레임 길이를 보냈습니다.</translation>
+    </message>
+    <message>
+        <source>ND sent malformed analysis JSON.</source>
+        <translation>ND 분석 JSON 형식이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>This ND worker does not support native binary tools. Use the worker from the matching NeverD installation.</source>
+        <translation>이 ND 작업자는 네이티브 바이너리 도구를 지원하지 않습니다. 같은 NeverD 설치본의 작업자를 사용하세요.</translation>
+    </message>
+    <message>
+        <source>ND worker protocol failure.</source>
+        <translation>ND 작업자 프로토콜 오류입니다.</translation>
+    </message>
+    <message>
+        <source>ND request failed.</source>
+        <translation>ND 요청에 실패했습니다.</translation>
+    </message>
+    <message>
+        <source>ND query cancelled.</source>
+        <translation>ND 질의가 취소되었습니다.</translation>
+    </message>
+    <message>
+        <source>ND returned a non-object result.</source>
+        <translation>ND 결과가 객체가 아닙니다.</translation>
+    </message>
+    <message>
+        <source>ND request timed out; engine computation may still be finishing.</source>
+        <translation>ND 요청 시간이 초과되었습니다. 엔진이 아직 계산 중일 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Analysis object changed since it was registered. Add the new version as a separate object.</source>
+        <translation>등록 후 분석 객체가 변경되었습니다. 새 버전을 별도 객체로 추가하세요.</translation>
+    </message>
+    <message>
+        <source>Unable to start the ND analysis provider. Check its executable path and dependencies.</source>
+        <translation>ND 분석 공급자를 시작할 수 없습니다. 실행 파일 경로와 종속성을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>ND returned an invalid tool catalog.</source>
+        <translation>ND가 잘못된 도구 카탈로그를 반환했습니다.</translation>
+    </message>
+    <message>
+        <source>ND analysis session is not ready.</source>
+        <translation>ND 분석 세션이 아직 준비되지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>ND query cancelled; engine computation may still be finishing.</source>
+        <translation>ND 질의가 취소되었습니다. 엔진이 아직 계산 중일 수 있습니다.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::EvidenceStore</name>
+    <message>
+        <source>Cannot create the evidence directory.</source>
+        <translation>근거 디렉터리를 만들 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid evidence identity or page.</source>
+        <translation>근거 ID 또는 페이지가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>No evidence has the ID %1.</source>
+        <translation>ID가 %1인 근거가 없습니다.</translation>
+    </message>
+    <message>
+        <source>Saved evidence %1 cannot be read.</source>
+        <translation>저장된 근거 %1을 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid saved evidence.</source>
+        <translation>저장된 근거가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Evidence belongs to a different analysis object/version.</source>
+        <translation>다른 분석 객체 또는 버전의 근거입니다.</translation>
+    </message>
+    <message>
+        <source>Cannot read the requested evidence page.</source>
+        <translation>요청한 근거 페이지를 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid UTF-8 evidence content.</source>
+        <translation>근거 내용이 유효한 UTF-8이 아닙니다.</translation>
+    </message>
+    <message>
+        <source>Invalid attached context reference.</source>
+        <translation>첨부한 컨텍스트 참조가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid conversation passage.</source>
+        <translation>대화 구절이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Context reference has no valid object identity.</source>
+        <translation>컨텍스트 참조에 유효한 객체 ID가 없습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid evidence reference.</source>
+        <translation>근거 참조가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>A captured context reference belongs to a changed or removed analysis object.</source>
+        <translation>수집한 컨텍스트 참조가 변경되거나 삭제된 분석 객체를 가리킵니다.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::GoalState</name>
+    <message>
+        <source>Invalid saved goal: %1</source>
+        <translation>저장된 목표가 잘못되었습니다: %1</translation>
+    </message>
+    <message>
+        <source>Previous goal execution was interrupted; resume explicitly.</source>
+        <translation>이전 목표 실행이 중단되었습니다. 직접 재개하세요.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::HarnessGui</name>
+    <message>
+        <source>NeverD Harness project workspace</source>
+        <translation>NeverD Harness 프로젝트 작업 공간</translation>
+    </message>
+    <message>
+        <source>Open Tool Center.</source>
+        <translation>도구 센터를 엽니다.</translation>
+    </message>
+    <message>
+        <source>Open model and analysis settings.</source>
+        <translation>모델 및 분석 설정을 엽니다.</translation>
+    </message>
+    <message>
+        <source>Open workspace settings.</source>
+        <translation>작업 공간 설정을 엽니다.</translation>
+    </message>
+    <message>
+        <source>Harness global data directory (default: ~/.nd_harness).</source>
+        <translation>Harness 전역 데이터 디렉터리(기본값: ~/.nd_harness).</translation>
+    </message>
+    <message>
+        <source>Open an existing Harness project directory.</source>
+        <translation>기존 Harness 프로젝트 디렉터리를 엽니다.</translation>
+    </message>
+    <message>
+        <source>Open files, progress, memory, chat, evidence, review or research in the right sidebar.</source>
+        <translation>오른쪽 사이드바에서 files, progress, memory, chat, evidence, review 또는 research를 엽니다.</translation>
+    </message>
+    <message>
+        <source>Save a native Qt window capture and exit (for UI verification).</source>
+        <translation>기본 Qt 창 캡처를 저장하고 종료합니다(UI 검증용).</translation>
+    </message>
+    <message>
+        <source>Native capture size in logical pixels, WIDTHxHEIGHT.</source>
+        <translation>논리 픽셀 단위의 캡처 크기(WIDTHxHEIGHT).</translation>
+    </message>
+    <message>
+        <source>--capture-size must be WIDTHxHEIGHT and at least the window minimum size.</source>
+        <translation>--capture-size는 WIDTHxHEIGHT 형식이며 창의 최소 크기 이상이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>Unable to save the native window capture.</source>
+        <translation>기본 창 캡처를 저장할 수 없습니다.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::MemoryStore</name>
+    <message>
+        <source>Unsupported memory format or binary SHA-256 mismatch.</source>
+        <translation>지원하지 않는 메모리 형식이거나 바이너리 SHA-256이 다릅니다.</translation>
+    </message>
+    <message>
+        <source>Invalid or duplicate memory record; existing memory is unchanged.</source>
+        <translation>메모리 기록이 잘못되었거나 중복되었습니다. 기존 메모리는 변경하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Automatic memory is missing its source attribution.</source>
+        <translation>자동 메모리에 출처가 없습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid memory evidence attribution.</source>
+        <translation>메모리 근거의 출처가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid forgotten-memory key.</source>
+        <translation>잊은 메모리 키가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid applied memory-source identity.</source>
+        <translation>적용한 메모리의 출처 ID가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Unknown memory object.</source>
+        <translation>알 수 없는 메모리 객체입니다.</translation>
+    </message>
+    <message>
+        <source>Memory text cannot be empty.</source>
+        <translation>메모리 내용은 비워 둘 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Memory no longer exists.</source>
+        <translation>메모리가 더 이상 존재하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>The same memory ID has conflicting contents; nothing imported.</source>
+        <translation>같은 메모리 ID의 내용이 충돌합니다. 아무것도 가져오지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Memory source no longer matches its project/object.</source>
+        <translation>메모리 출처가 프로젝트 또는 객체와 더 이상 일치하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Extracted memory has an unsupported shape or invented source quote.</source>
+        <translation>추출한 메모리의 형식이 지원되지 않거나 원문에 없는 인용이 있습니다.</translation>
+    </message>
+    <message>
+        <source>Extracted memory cites evidence outside the captured work.</source>
+        <translation>추출한 메모리가 수집 범위 밖의 근거를 인용합니다.</translation>
+    </message>
+    <message>
+        <source>A binary finding requires captured ND evidence.</source>
+        <translation>바이너리 분석 결과에는 수집한 ND 근거가 필요합니다.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProviderCodec</name>
+    <message>
+        <source>Model stream exceeds %1 bytes.</source>
+        <translation>모델 스트림이 %1바이트를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>Inconsistent response stream (%1); no tool calls were executed.</source>
+        <translation>응답 스트림이 일치하지 않습니다(%1). 도구를 실행하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Unexpected stream terminator.</source>
+        <translation>예기치 않은 스트림 종료 표시입니다.</translation>
+    </message>
+    <message>
+        <source>Malformed model stream JSON.</source>
+        <translation>모델 스트림 JSON 형식이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Model returned an error.</source>
+        <translation>모델이 오류를 반환했습니다.</translation>
+    </message>
+    <message>
+        <source>Model response incomplete (%1); no tool calls were executed.</source>
+        <translation>모델 응답이 불완전합니다(%1). 도구를 실행하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Model stream error.</source>
+        <translation>모델 스트림 오류입니다.</translation>
+    </message>
+    <message>
+        <source>Missing tool-call index.</source>
+        <translation>도구 호출 색인이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid content block index.</source>
+        <translation>콘텐츠 블록 색인이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Delta precedes content block.</source>
+        <translation>콘텐츠 블록보다 변경분이 먼저 도착했습니다.</translation>
+    </message>
+    <message>
+        <source>Malformed model response JSON.</source>
+        <translation>모델 응답 JSON 형식이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Model stream ended without a completion event.</source>
+        <translation>완료 이벤트 없이 모델 스트림이 끝났습니다.</translation>
+    </message>
+    <message>
+        <source>Malformed tool input JSON.</source>
+        <translation>도구 입력 JSON 형식이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Model request failed.</source>
+        <translation>모델 요청에 실패했습니다.</translation>
+    </message>
+    <message>
+        <source>Inconsistent response status or message; no tool calls were executed.</source>
+        <translation>응답 상태 또는 메시지가 일치하지 않습니다. 도구를 실행하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Model response did not complete.</source>
+        <translation>모델이 응답을 완료하지 못했습니다.</translation>
+    </message>
+    <message>
+        <source>Model stopped before completion: %1</source>
+        <translation>모델이 완료 전에 중지되었습니다: %1</translation>
+    </message>
+    <message>
+        <source>Missing model completion choice.</source>
+        <translation>모델 완성 후보가 없습니다.</translation>
+    </message>
+    <message>
+        <source>Inconsistent chat completion (%1); no tool calls were executed.</source>
+        <translation>채팅 완성이 일치하지 않습니다(%1). 도구를 실행하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Tool input is not an object.</source>
+        <translation>도구 입력이 객체가 아닙니다.</translation>
+    </message>
+    <message>
+        <source>Malformed tool arguments; no tools were executed.</source>
+        <translation>도구 인수가 잘못되었습니다. 도구를 실행하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Missing or duplicate tool-call identity.</source>
+        <translation>도구 호출 ID가 없거나 중복되었습니다.</translation>
+    </message>
+    <message>
+        <source>Tool stop reason has no tool calls.</source>
+        <translation>중지 이유가 도구 호출이지만 호출이 없습니다.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::StdioMcpClient</name>
+    <message>
+        <source>MCP startup and tool discovery timed out.</source>
+        <translation>MCP 시작 및 도구 검색 시간이 초과되었습니다.</translation>
+    </message>
+    <message>
+        <source>MCP process: %1</source>
+        <translation>MCP 프로세스: %1</translation>
+    </message>
+    <message>
+        <source>MCP process exited (%1).</source>
+        <translation>MCP 프로세스가 종료되었습니다(%1).</translation>
+    </message>
+    <message>
+        <source>Unsupported MCP protocol version.</source>
+        <translation>지원하지 않는 MCP 프로토콜 버전입니다.</translation>
+    </message>
+    <message>
+        <source>Cannot initialize the MCP connection.</source>
+        <translation>MCP 연결을 초기화할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP tool list.</source>
+        <translation>MCP 도구 목록 형식이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Missing or repeated MCP tool name.</source>
+        <translation>MCP 도구 이름이 없거나 중복되었습니다.</translation>
+    </message>
+    <message>
+        <source>Missing or repeated MCP tool cursor.</source>
+        <translation>MCP 도구 커서가 없거나 중복되었습니다.</translation>
+    </message>
+    <message>
+        <source>Unable to queue the MCP request within the transport limit.</source>
+        <translation>전송 한도로 인해 MCP 요청을 대기열에 추가할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>MCP response exceeds the size limit.</source>
+        <translation>MCP 응답이 크기 한도를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>MCP tool discovery exceeds the size limit.</source>
+        <translation>MCP 도구 검색 결과가 크기 한도를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP JSON-RPC message.</source>
+        <translation>MCP JSON-RPC 메시지 형식이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP method.</source>
+        <translation>MCP 메서드 형식이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot send MCP client response.</source>
+        <translation>MCP 클라이언트 응답을 보낼 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP response.</source>
+        <translation>MCP 응답 형식이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>MCP request failed.</source>
+        <translation>MCP 요청에 실패했습니다.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP result object.</source>
+        <translation>MCP 결과 객체 형식이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>MCP tool is unavailable.</source>
+        <translation>MCP 도구를 사용할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP tool result.</source>
+        <translation>MCP 도구 결과 형식이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>MCP session is unavailable.</source>
+        <translation>MCP 세션을 사용할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>MCP request timed out; computation may still be finishing.</source>
+        <translation>MCP 요청 시간이 초과되었습니다. 계산이 아직 진행 중일 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>MCP request cancelled; computation may still be finishing.</source>
+        <translation>MCP 요청이 취소되었습니다. 계산이 아직 진행 중일 수 있습니다.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ToolCatalog</name>
+    <message>
+        <source>Tool catalog exceeds the Harness state size limit.</source>
+        <translation>도구 카탈로그가 Harness 상태 크기 한도를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>Cannot save tool catalog: %1</source>
+        <translation>도구 카탈로그를 저장할 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <source>Cannot lock the Harness tool catalog for editing.</source>
+        <translation>편집을 위해 Harness 도구 카탈로그를 잠글 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Duplicate tool source ID: %1</source>
+        <translation>중복된 도구 소스 ID: %1</translation>
+    </message>
+    <message>
+        <source>Tool source limit reached.</source>
+        <translation>도구 소스 수가 한도에 도달했습니다.</translation>
+    </message>
+    <message>
+        <source>Unknown tool source ID: %1</source>
+        <translation>알 수 없는 도구 소스 ID: %1</translation>
+    </message>
+    <message>
+        <source>Manage Harness tool sources and permissions.</source>
+        <translation>Harness 도구 소스와 권한을 관리합니다.</translation>
+    </message>
+    <message>
+        <source>Unsupported gateway client.</source>
+        <translation>지원하지 않는 게이트웨이 클라이언트입니다.</translation>
+    </message>
+    <message>
+        <source>Duplicate public tool name: %1</source>
+        <translation>중복된 공개 도구 이름: %1</translation>
+    </message>
+    <message>
+        <source>Expected a tool source ID of 1-32 ASCII letters, digits, &apos;.&apos;, &apos;-&apos; or &apos;_&apos;, starting with a letter and without &apos;__&apos;.</source>
+        <translation>도구 소스 ID는 ASCII 영문자로 시작하는 1~32자의 영숫자, &apos;.&apos;, &apos;-&apos; 또는 &apos;_&apos;로 구성되며 &apos;__&apos;를 포함할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Tool commands, manifests and catalogs require absolute local paths.</source>
+        <translation>도구 명령, 매니페스트, 카탈로그에는 로컬 절대 경로가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>The Harness cannot run itself as an MCP provider.</source>
+        <translation>Harness 자체를 MCP 공급자로 실행할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid or excessive MCP arguments.</source>
+        <translation>MCP 인수가 잘못되었거나 너무 많습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid tool source configuration for %1.</source>
+        <translation>%1의 도구 소스 설정이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>The tool catalog requires an absolute Harness home.</source>
+        <translation>도구 카탈로그에는 Harness 홈의 절대 경로가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>Invalid tool catalog: %1</source>
+        <translation>도구 카탈로그가 잘못되었습니다: %1</translation>
+    </message>
+    <message>
+        <source>Expected a process plugin.</source>
+        <translation>프로세스 플러그인이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>Cannot read plugin tools catalog or file is too large: %1</source>
+        <translation>플러그인 도구 카탈로그를 읽을 수 없거나 파일이 너무 큽니다: %1</translation>
+    </message>
+    <message>
+        <source>Invalid plugin tools catalog: %1</source>
+        <translation>플러그인 도구 카탈로그가 잘못되었습니다: %1</translation>
+    </message>
+    <message>
+        <source>Tool command is not an executable file: %1</source>
+        <translation>도구 명령이 실행 파일이 아닙니다: %1</translation>
+    </message>
+    <message>
+        <source>Expected an object inputSchema for %1</source>
+        <translation>%1의 inputSchema는 객체여야 합니다</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::WorkerSession</name>
+    <message>
+        <source>ND command timed out. A submitted write may already have committed; it was not retried.</source>
+        <translation>ND 명령 시간이 초과되었습니다. 제출된 쓰기가 이미 반영되었을 수 있어 재시도하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>ND worker: %1</source>
+        <translation>ND 작업자: %1</translation>
+    </message>
+    <message>
+        <source>ND worker exited before acknowledging the command.</source>
+        <translation>ND 작업자가 명령을 확인하기 전에 종료되었습니다.</translation>
+    </message>
+    <message>
+        <source>Analysis object no longer matches its registered SHA-256.</source>
+        <translation>분석 객체가 등록된 SHA-256과 일치하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid ND worker frame length.</source>
+        <translation>ND 작업자 프레임 길이가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Worker frame is not an object.</source>
+        <translation>작업자 프레임이 객체가 아닙니다.</translation>
+    </message>
+    <message>
+        <source>Unsupported ND worker protocol.</source>
+        <translation>지원하지 않는 ND 작업자 프로토콜입니다.</translation>
+    </message>
+    <message>
+        <source>ND worker protocol failure.</source>
+        <translation>ND 작업자 프로토콜 오류입니다.</translation>
+    </message>
+    <message>
+        <source>ND opened a different binary identity.</source>
+        <translation>ND가 다른 ID의 바이너리를 열었습니다.</translation>
+    </message>
+    <message>
+        <source>ND command session is unavailable or busy.</source>
+        <translation>ND 명령 세션이 사용 중이거나 사용할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>ND command exceeds the worker frame budget.</source>
+        <translation>ND 명령이 작업자의 프레임 한도를 초과합니다.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::EvidenceCapture</name>
+    <message>
+        <source>Cannot save ND evidence: %1</source>
+        <translation>ND 증거를 저장할 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <source>Evidence capture cancelled.</source>
+        <translation>증거 수집을 취소했습니다.</translation>
+    </message>
+    <message>
+        <source>Evidence capture was interrupted; only captured pages are available.</source>
+        <translation>증거 수집이 중단되었습니다. 이미 수집한 페이지만 사용할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>ND returned an inconsistent evidence snapshot page.</source>
+        <translation>ND가 일관되지 않은 증거 스냅샷 페이지를 반환했습니다.</translation>
+    </message>
+    <message>
+        <source>ND snapshot pagination did not advance.</source>
+        <translation>ND 스냅샷의 다음 페이지로 넘어가지 못했습니다.</translation>
+    </message>
+    <message>
+        <source>Unsupported ND snapshot identity or size.</source>
+        <translation>지원하지 않는 ND 스냅샷 식별자 또는 크기입니다.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::MemoryLearner</name>
+    <message>
+        <source>Invalid completed-work memory source.</source>
+        <translation>완료된 작업의 메모리 출처가 올바르지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid memory maintenance status.</source>
+        <translation>메모리 정리 상태가 올바르지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Memory extraction did not return a valid memories array.</source>
+        <translation>메모리 추출 결과에 유효한 memories 배열이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Memory maintenance is already running.</source>
+        <translation>메모리 정리가 이미 진행 중입니다.</translation>
+    </message>
+    <message>
+        <source>Memory source belongs to another object/version.</source>
+        <translation>메모리 출처가 다른 객체 또는 버전에 속합니다.</translation>
+    </message>
+    <message>
+        <source>The configured context cannot hold the memory extraction schema.</source>
+        <translation>설정된 컨텍스트에 메모리 추출 스키마를 담을 수 없습니다.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::SessionUsage</name>
+    <message>
+        <source>Session usage overflow: %1</source>
+        <translation>세션 사용량 오버플로: %1</translation>
     </message>
 </context>
 </TS>

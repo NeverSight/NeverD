@@ -596,7 +596,7 @@ bool SessionIndex::load(const Project &project, SessionIndex &index,
   if (!ProjectStore::readJson(path, data, error))
     return false;
   const auto invalid = [&] {
-    error = "Invalid project conversation index: " + path;
+    error = Text::tr("Invalid project conversation index: %1").arg(path);
     return false;
   };
   const auto version = data["version"].toInt();
@@ -649,7 +649,7 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
                                     QString &error, const QString &sessionId) {
   const auto directory = sessionDirectory(project, sessionId);
   if (directory.isEmpty()) {
-    error = "Invalid conversation identity.";
+    error = Text::tr("Invalid conversation identity.");
     return false;
   }
   const QString path = QDir(directory).filePath("router/conversation.json");
@@ -691,7 +691,7 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
   if (!value.contains("queuePaused"))
     value["queuePaused"] = false;
   if (!value["context"].isArray()) {
-    error = "Invalid draft context attachments.";
+    error = Text::tr("Invalid draft context attachments.");
     return false;
   }
   for (const auto &reference : value["context"].toArray())
@@ -716,7 +716,7 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
   }
   if ((value.contains("pendingInputs") && !value["pendingInputs"].isArray()) ||
       (value.contains("queuePaused") && !value["queuePaused"].isBool())) {
-    error = "Invalid pending conversation input state: " + path;
+    error = Text::tr("Invalid pending conversation input state: %1").arg(path);
     return false;
   }
   QSet<QString> pendingIds;
@@ -724,7 +724,7 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
     const auto input = ConversationInput::fromJson(entry.toObject(), error);
     if (!input || pendingIds.contains(input->Id)) {
       if (input)
-        error = "Repeated pending input identity: " + path;
+        error = Text::tr("Repeated pending input identity: %1").arg(path);
       return false;
     }
     pendingIds.insert(input->Id);
@@ -830,7 +830,7 @@ bool ProjectStore::saveConversation(const Project &project,
                                     const QString &sessionId) {
   const auto directory = sessionDirectory(project, sessionId);
   if (directory.isEmpty()) {
-    error = "Invalid conversation identity.";
+    error = Text::tr("Invalid conversation identity.");
     return false;
   }
   const QDir router(QDir(directory).filePath("router"));

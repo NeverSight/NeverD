@@ -220,7 +220,7 @@ if(BUILD_TESTING)
             "$<TARGET_FILE:neverd-harness>" --self-test)
   set_tests_properties(NeverDHarness.ChatScore NeverDHarness.ChatScoreAccounting NeverDHarness.ChatQuality
     PROPERTIES LABELS "NeverDHarness" TIMEOUT 120)
-  add_test(NAME NeverDHarness.CommandLine COMMAND neverd-harness --help)
+  add_test(NAME NeverDHarness.CommandLine COMMAND neverd-harness --language en --help)
   set_tests_properties(NeverDHarness.CommandLine PROPERTIES
     LABELS "NeverDHarness" PASS_REGULAR_EXPRESSION "serve --stdio or run")
   qt_add_executable(NeverDHarnessFixtureMcp tests/FixtureMcp.cpp)
@@ -264,6 +264,9 @@ if(BUILD_TESTING)
       target_compile_options(${_target} PRIVATE /utf-8)
     endif()
   endforeach()
+  # Both suites switch interface languages inside the test process.
+  target_link_libraries(NeverDHarnessMemoryTests PRIVATE neverd-harness-translations)
+  target_link_libraries(NeverDHarnessModelTests PRIVATE neverd-harness-translations)
   add_test(NAME NeverDHarness.Models COMMAND NeverDHarnessModelTests)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # On one CPU, Qt's HTTP thread nearly always waits for this thread as a

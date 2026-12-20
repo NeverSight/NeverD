@@ -109,7 +109,7 @@ public:
       return;
     }
     if (status == ShutdownStatus::Failed) {
-      qWarning(
+      qWarning().noquote() << tr(
           "NeverD Harness CLI could not save the session during shutdown.");
       ExitCode = 1;
     }
@@ -186,6 +186,49 @@ int serve(const QString &home) {
       });
 }
 
+void configureOptions(QCommandLineParser &parser) {
+  parser.setApplicationDescription(
+      HarnessServer::tr("NeverD Harness headless runtime"));
+  parser.addHelpOption();
+  parser.addVersionOption();
+  parser.addPositionalArgument(
+      "command",
+      HarnessServer::tr("serve --stdio or run; tools --help; gateway --stdio"));
+  parser.addOption(
+      {"stdio",
+       HarnessServer::tr("Serve the Harness protocol on standard streams.")});
+  parser.addOption(
+      {"data-dir", HarnessServer::tr("Harness data directory."), "directory"});
+  parser.addOption({"project",
+                    HarnessServer::tr("Existing Harness project for run."),
+                    "directory"});
+  parser.addOption({"object",
+                    HarnessServer::tr("Limit run to this analysis object ID."),
+                    "id"});
+  parser.addOption(
+      {"prompt", HarnessServer::tr("Question to analyze with run."), "text"});
+  parser.addOption({"language",
+                    HarnessServer::tr("Interface language for messages "
+                                      "(default: the NeverD workbench's)."),
+                    "code"});
+  parser.addOption({"eager-tools",
+                    HarnessServer::tr("Include all available tool definitions "
+                                      "from the start of a headless run.")});
+  parser.addOption(
+      {"review-all-gaps",
+       HarnessServer::tr("Also review reported unknowns and gaps with indirect "
+                         "leads once during a headless run.")});
+  parser.addOption(
+      {"empty-analysis-role",
+       HarnessServer::tr("Omit role instructions for analysis nodes. "
+                         "Checkpoint instructions remain independent.")});
+  parser.addOption(
+      {"output-schema",
+       HarnessServer::tr(
+           "Validate the run's final JSON against a local draft-7 schema."),
+       "file"});
+}
+
 int run(const QString &home, const QCommandLineParser &parser) {
   const auto project = parser.value("project");
   const auto object = parser.value("object");
@@ -202,7 +245,8 @@ int run(const QString &home, const QCommandLineParser &parser) {
   if (!schemaPath.isNull()) {
     auto schema = AnswerSchema::load(schemaPath, error);
     if (!schema) {
-      qCritical().noquote() << "Invalid output schema:" << error;
+      qCritical().noquote()
+          << HarnessServer::tr("Invalid output schema: %1").arg(error);
       return 1;
     }
     controller.setHeadlessOutputSchema(std::move(schema));
@@ -213,8 +257,9 @@ int run(const QString &home, const QCommandLineParser &parser) {
   }
   // A one-shot run cannot wait for a user to resume a saved queue.
   if (controller.queuePaused() && !controller.pendingInputs().isEmpty()) {
-    qCritical() << "Resume or remove the paused requests in Harness before "
-                   "running a new prompt.";
+    qCritical().noquote() << HarnessServer::tr(
+        "Resume or remove the paused requests in Harness before running a new "
+        "prompt.");
     return 1;
   }
   QObject::connect(
@@ -231,7 +276,9 @@ int run(const QString &home, const QCommandLineParser &parser) {
           qCritical().noquote() << error;
         else if (!reviewError.isEmpty())
           qWarning().noquote()
-              << "Partial result. Evidence review interrupted:" << reviewError;
+              << HarnessServer::tr(
+                     "Partial result. Evidence review interrupted: %1")
+                     .arg(reviewError);
         QCoreApplication::exit(cancelled || !error.isEmpty() ? 1 : 0);
       });
   bool started = false;
@@ -258,55 +305,42 @@ int main(int argc, char **argv) {
   QCoreApplication::setOrganizationName("NeverSight");
   // Everything after the tools subcommand's "--" belongs to the provider.
   auto args = app.arguments().mid(1);
-  const int command = args.value(0) == "--data-dir" ? 2 : 0;
+  int command = 0;
+  while (args.value(command) == "--data-dir" ||
+         args.value(command) == "--language")
+    command += 2;
   if (args.value(command) == "tools") {
     args.removeAt(command);
     QString directory;
-    const auto option = args.indexOf("--data-dir");
-    const auto separator = args.indexOf("--");
-    if (option >= 0 && (separator < 0 || option < separator)) {
-      if (args.value(option + 1).isEmpty() || separator == option + 1)
+    QString language;
+    for (int i = 0; i < args.size() && args[i] != "--";) {
+      if (args[i] != "--data-dir" && args[i] != "--language") {
+        ++i;
+        continue;
+      }
+      auto &value = args[i] == "--language" ? language : directory;
+      if (!value.isEmpty() || args.value(i + 1).isEmpty() ||
+          args[i + 1] == "--")
         return 2;
-      directory = args.at(option + 1);
-      args.remove(option, 2);
+      value = args[i + 1];
+      args.remove(i, 2);
     }
+    neverd::harness::installTranslations(
+        language.isEmpty() ? neverd::harness::workbenchLanguage() : language);
     return neverd::harness::runToolCommand(
         neverd::harness::harnessHome(directory), args);
   }
-  QCommandLineParser parser;
-  parser.setApplicationDescription("NeverD Harness headless runtime");
-  parser.addHelpOption();
-  parser.addVersionOption();
-  parser.addPositionalArgument(
-      "command", "serve --stdio or run; tools --help; gateway --stdio");
-  parser.addOption(
-      {"stdio", "Serve the Harness protocol on standard streams."});
-  parser.addOption({"data-dir", "Harness data directory.", "directory"});
-  parser.addOption(
-      {"project", "Existing Harness project for run.", "directory"});
-  parser.addOption({"object", "Limit run to this analysis object ID.", "id"});
-  parser.addOption({"prompt", "Question to analyze with run.", "text"});
-  parser.addOption({"language",
-                    "Interface language for messages (default: the NeverD "
-                    "workbench's).",
-                    "code"});
-  parser.addOption({"eager-tools",
-                    "Include all available tool definitions from "
-                    "the start of a headless run."});
-  parser.addOption({"review-all-gaps",
-                    "Also review reported unknowns and gaps with indirect "
-                    "leads once during a headless run."});
-  parser.addOption({"empty-analysis-role",
-                    "Omit role instructions for analysis nodes. "
-                    "Checkpoint instructions remain independent."});
-  parser.addOption(
-      {"output-schema",
-       "Validate the run's final JSON against a local draft-7 schema.",
-       "file"});
-  parser.process(app);
+  // Qt builds the help text when registering options. Parse with the same
+  // option definitions first so --language also applies to --help and errors.
+  QCommandLineParser options;
+  neverd::harness::configureOptions(options);
+  options.parse(app.arguments());
   neverd::harness::installTranslations(
-      parser.isSet("language") ? parser.value("language")
-                               : neverd::harness::workbenchLanguage());
+      options.isSet("language") ? options.value("language")
+                                : neverd::harness::workbenchLanguage());
+  QCommandLineParser parser;
+  neverd::harness::configureOptions(parser);
+  parser.process(app);
   const auto commands = parser.positionalArguments();
   const auto home = neverd::harness::harnessHome(parser.value("data-dir"));
   if (commands.size() == 1 &&

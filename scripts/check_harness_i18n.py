@@ -26,10 +26,13 @@ PLUGIN = REPOSITORY / "plugins" / "neverd-harness-ui"
 
 def harness_sources():
     """The Harness's QML and C++: the window, its client and the CLI runtime."""
-    patterns = ("*.cpp", "ui/*.qml", "app/*.cpp", "bridge/*.cpp", "client/*.cpp",
-                "models/*.cpp", "platform/*.cpp", "project/*.cpp", "runtime/*.cpp")
+    # Include gateway and new runtime directories without maintaining a second
+    # list of targets. Node client probes are not Qt JavaScript.
     return [str(path) for root in (AGENT, HARNESS_GUI)
-            for pattern in patterns for path in sorted(root.glob(pattern))]
+            for path in sorted(root.rglob("*"))
+            if "tests" not in path.relative_to(root).parts
+            and (path.suffix in {".cpp", ".h", ".mm", ".qml"}
+                 or (path.suffix == ".js" and path.parent.name == "ui"))]
 
 
 def plugin_sources():

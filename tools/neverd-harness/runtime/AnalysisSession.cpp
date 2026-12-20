@@ -14,6 +14,7 @@
 #include "common/transport/Json.h"
 #include "models/ModelProfile.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QFutureWatcher>
@@ -28,6 +29,10 @@
 
 namespace neverd::harness {
 namespace {
+struct Text {
+  Q_DECLARE_TR_FUNCTIONS(neverd::harness::AnalysisSession)
+};
+
 bool pathCharacter(QChar c) {
   return c.isLetterOrNumber() || c == '_' || c == '-' || c == '/' ||
          c == '\\' || c == '~';
@@ -112,10 +117,11 @@ AnalysisSession::AnalysisSession(QObject *parent) : QObject(parent) {
   // Drain diagnostics without allowing a child's stderr buffer to grow forever.
   connect(&Process, &QProcess::readyReadStandardError, this,
           [this] { Process.readAllStandardError(); });
-  connect(&Process, &QProcess::errorOccurred, this,
-          [this](auto) { failAll("ND process: " + Process.errorString()); });
+  connect(&Process, &QProcess::errorOccurred, this, [this](auto) {
+    failAll(Text::tr("ND process: %1").arg(Process.errorString()));
+  });
   connect(&Process, &QProcess::finished, this, [this](int code, auto) {
-    failAll(QString("ND process exited (%1).").arg(code));
+    failAll(Text::tr("ND process exited (%1).").arg(code));
   });
 }
 void AnalysisSession::receive() {
@@ -125,7 +131,7 @@ void AnalysisSession::receive() {
       return;
     const auto size = qFromBigEndian<quint32>(Buffer.constData());
     if (size == 0 || size > transport::MaxJsonBytes) {
-      failAll("ND worker sent an invalid frame length.");
+      failAll(Text::tr("ND worker sent an invalid frame length."));
       Process.kill();
       return;
     }
@@ -135,7 +141,7 @@ void AnalysisSession::receive() {
     Buffer.remove(0, size + 4);
     const auto document = QJsonDocument::fromJson(json);
     if (!document.isObject()) {
-      failAll("ND sent malformed analysis JSON.");
+      failAll(Text::tr("ND sent malformed analysis JSON."));
       Process.kill();
       return;
     }
@@ -147,15 +153,16 @@ void AnalysisSession::dispatch(const QJsonObject &response) {
   if (response["type"] == "hello") {
     if (response["protocol_major"] != 1 ||
         !response["capabilities"].toArray().contains("analysis_tools_open")) {
-      failAll("This ND worker does not support native binary tools. Use the "
-              "worker from the matching NeverD installation.");
+      failAll(
+          Text::tr("This ND worker does not support native binary tools. Use "
+                   "the worker from the matching NeverD installation."));
       Process.kill();
     }
     return;
   }
   if (response["type"] == "fatal") {
     failAll(response["error"].toObject()["message"].toString(
-        "ND worker protocol failure."));
+        Text::tr("ND worker protocol failure.")));
     return;
   }
   if (response["type"] != "response" || response["status"] == "progress")
@@ -170,14 +177,14 @@ void AnalysisSession::dispatch(const QJsonObject &response) {
   if (response.contains("error")) {
     const auto error = response["error"].toObject();
     QJsonObject failure{
-        {"error", error["message"].toString("ND request failed.")}};
+        {"error", error["message"].toString(Text::tr("ND request failed."))}};
     if (error["code"].isString())
       failure["error_code"] = error["code"];
     done(std::move(failure));
   } else if (response["status"] == "cancelled")
-    done({{"cancelled", true}, {"error", "ND query cancelled."}});
+    done({{"cancelled", true}, {"error", Text::tr("ND query cancelled.")}});
   else if (!result.isObject())
-    done({{"error", "ND returned a non-object result."}});
+    done({{"error", Text::tr("ND returned a non-object result.")}});
   else
     done(result.toObject());
 }
@@ -214,8 +221,8 @@ qint64 AnalysisSession::request(const QString &method,
       timer->deleteLater();
     sendCancellation(id);
     if (done)
-      done({{"error", "ND request timed out; engine computation may still be "
-                      "finishing."}});
+      done({{"error", Text::tr("ND request timed out; engine computation may "
+                               "still be finishing.")}});
   });
   timer->start(TimeoutMs);
   send({{"protocol_major", 1},
@@ -249,8 +256,9 @@ void AnalysisSession::start(const QString &executable,
             fingerprint.Sha256 != object.Sha256) {
           ready({{"error",
                   fingerprint.Error.isEmpty()
-                      ? "Analysis object changed since it was registered. "
-                        "Add the new version as a separate object."
+                      ? Text::tr(
+                            "Analysis object changed since it was registered. "
+                            "Add the new version as a separate object.")
                       : fingerprint.Error}});
           return;
         }
@@ -289,8 +297,9 @@ void AnalysisSession::start(const QString &executable,
               if (*startDone) {
                 auto done = std::move(*startDone);
                 done({{"error",
-                       "Unable to start the ND analysis provider. Check its "
-                       "executable path and dependencies."}});
+                       Text::tr(
+                           "Unable to start the ND analysis provider. Check "
+                           "its executable path and dependencies.")}});
               }
             });
         connect(
@@ -308,7 +317,8 @@ void AnalysisSession::start(const QString &executable,
                       return done(result);
                     if (!result["tools"].isArray())
                       return done(
-                          {{"error", "ND returned an invalid tool catalog."}});
+                          {{"error",
+                            Text::tr("ND returned an invalid tool catalog.")}});
                     installTools(result["tools"].toArray());
                     if (!Attached) {
                       LoadError = result["load_error"].toString().trimmed();
@@ -351,7 +361,7 @@ bool AnalysisSession::supportsReadOnlyIn(const QJsonArray &tools,
 qint64 AnalysisSession::call(const QString &tool, const QJsonObject &arguments,
                              Done done) {
   if (!ready()) {
-    done({{"error", "ND analysis session is not ready."}});
+    done({{"error", Text::tr("ND analysis session is not ready.")}});
     return 0;
   }
   if (!supportsReadOnly(tool)) {
@@ -402,7 +412,8 @@ void AnalysisSession::cancel(qint64 id) {
     return;
   sendCancellation(id);
   done({{"error",
-         "ND query cancelled; engine computation may still be finishing."},
+         Text::tr(
+             "ND query cancelled; engine computation may still be finishing.")},
         {"cancelled", true}});
 }
 void AnalysisSession::failAll(const QString &error) {

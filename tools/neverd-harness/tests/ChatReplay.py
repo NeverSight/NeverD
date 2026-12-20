@@ -37,6 +37,8 @@ BUSY = (503, "busy")
 OVERFLOW = (400, "context_length_exceeded")
 LEGACY = dict(model="text-fixture", completionTokenField="max_tokens")
 DATE = "Sat, 01 Jan 2000 00:00:00 GMT"
+# The replay client runs serve --stdio with --language zh-CN.
+INCONSISTENT_STREAM = "响应流不一致"
 
 
 def chat(text, stop="stop", *, native=False, tokens=112, cached=90):
@@ -2905,7 +2907,7 @@ def response_consistency():
                         assert c.invoke("createSideChat")
                     row = c.ask(QUESTION, side, "interrupted")
                     assert row["text"].startswith(public) and row["text"].count(public) == 1
-                    assert len(c.requests) == 1 and "Inconsistent response" in row["text"]
+                    assert len(c.requests) == 1 and INCONSISTENT_STREAM in row["text"]
                     assert bad not in c.export(side)
                     c.reopen()
                     assert c.ask("Continue", side)["text"] == "OK"
@@ -3634,7 +3636,7 @@ def stream_terminals():
                         )
                     else:
                         assert row["text"].startswith("Draft.") and "LATE" not in row["text"]
-                        assert "Inconsistent response" in row["text"]
+                        assert INCONSISTENT_STREAM in row["text"]
                     c.reopen()
                     assert (c.side_rows if side else c.rows)[-1]["text"] == row["text"]
 

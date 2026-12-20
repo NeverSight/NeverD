@@ -5901,6 +5901,11 @@ FormScrollView {
     QVERIFY(directory.isValid());
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 10));
     appearance.refresh();
+    WorkspaceClient workspace(directory.path());
+    QString error;
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    connect(&appearance, &HarnessAppearance::languageChanged, &workspace,
+            [&] { workspace.setLanguage(appearance.language()); });
     QStringList languages;
     for (const auto &entry : appearance.languages()) {
       const auto code = entry.toMap()["id"].toString();
@@ -5913,6 +5918,20 @@ FormScrollView {
       const auto label =
           QCoreApplication::translate("WorkspaceSettings", "Appearance");
       QCOMPARE(label == "Appearance", code == "en");
+      const auto approval =
+          QCoreApplication::translate("neverd::harness::HarnessController",
+                                      "Unknown object approval state.");
+      QCOMPARE(approval == "Unknown object approval state.", code == "en");
+      // The running CLI must use the GUI's new language, including a switch
+      // back to English. An invalid command path never launches a provider.
+      const auto expected =
+          QCoreApplication::translate("neverd::harness::ToolCatalog",
+                                      "Tool commands, manifests and catalogs "
+                                      "require absolute local paths.");
+      QCOMPARE(expected.startsWith("Tool commands,"), code == "en");
+      const auto result =
+          workspace.manageTools({"add-mcp", "sample", "--", "relative-path"});
+      QCOMPARE(result.value("error").toString(), expected);
     }
     QCOMPARE(languages, interfaceLanguages());
     auto values = appearance.preferences();

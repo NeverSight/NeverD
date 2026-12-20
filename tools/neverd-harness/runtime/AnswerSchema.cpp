@@ -7,6 +7,7 @@
 
 #include "Config.h"
 
+#include <QCoreApplication>
 #include <QFile>
 #include <QJsonDocument>
 #include <QSet>
@@ -46,7 +47,10 @@ AnswerSchema::AnswerSchema(const nlohmann::json &schema)
         dialect != "https://json-schema.org/draft-07/schema#" &&
         dialect != "http://json-schema.org/draft-07/schema" &&
         dialect != "https://json-schema.org/draft-07/schema")
-      throw std::invalid_argument("Only JSON Schema draft 7 is supported.");
+      throw std::invalid_argument(
+          QCoreApplication::translate("neverd::harness::HarnessServer",
+                                      "Only JSON Schema draft 7 is supported.")
+              .toStdString());
   }
   Validator.set_root_schema(schema);
   if (schema.is_object() && !needsSchemaRoot(schema)) {
@@ -79,7 +83,9 @@ std::shared_ptr<const AnswerSchema> AnswerSchema::load(const QString &path,
     return {};
   }
   if (file.size() > kMaxStateBytes) {
-    error = "Output schema exceeds the document size limit.";
+    error = QCoreApplication::translate(
+        "neverd::harness::HarnessServer",
+        "Output schema exceeds the document size limit.");
     return {};
   }
   try {

@@ -279,7 +279,9 @@ QJsonArray NphTools::resolve(int step, QString &error,
     const auto name =
         Hub ? Hub->name(tool) : QString::fromStdString(tool.Tool.Id);
     if (Tokens.contains(name) || Searchable.contains(name)) {
-      error = "Duplicate public tool name: " + name;
+      error = QCoreApplication::translate("neverd::harness::ToolCatalog",
+                                          "Duplicate public tool name: %1")
+                  .arg(name);
       return {};
     }
     const auto available = Available.constFind(name);

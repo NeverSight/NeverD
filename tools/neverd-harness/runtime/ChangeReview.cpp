@@ -47,7 +47,7 @@ const AnalysisObject *target(const Project &project,
 bool read(const Project &project, const QString &id, QJsonObject &proposal,
           QString &error) {
   if (QUuid(id).isNull() || QUuid(id).toString(QUuid::WithoutBraces) != id) {
-    error = "Invalid change identity.";
+    error = Text::tr("Invalid change identity.");
     return false;
   }
   if (!ProjectStore::readJson(path(project, id), proposal, error))
@@ -62,7 +62,7 @@ bool read(const Project &project, const QString &id, QJsonObject &proposal,
       !QStringList{"pending", "applied", "undone", "dismissed", "conflict",
                    "failed", "uncertain", "applied_unverified", "no_change"}
            .contains(proposal["status"].toString())) {
-    error = "Invalid saved change or mismatched analysis object.";
+    error = Text::tr("Invalid saved change or mismatched analysis object.");
     return false;
   }
   return true;
@@ -122,8 +122,9 @@ public:
           if (Undo) {
             history([this](QJsonObject head) {
               if (head != Proposal["receipt"].toObject()) {
-                finish("applied", "ND history changed. This action will not "
-                                  "undo a later or unrelated command.");
+                finish("applied",
+                       Text::tr("ND history changed. This action will not undo "
+                                "a later or unrelated command."));
                 return;
               }
               if (!recordWrite("uncertain"))
@@ -143,8 +144,9 @@ public:
                   value.toString() == Proposal["after"].toString() &&
                   (Proposal["kind"] == "rename" ||
                    Proposal["kind"] == "comment")) {
-                finish("failed", "The proposed value equals the current one. "
-                                 "Supply the new value in after.");
+                finish("failed",
+                       Text::tr("The proposed value equals the current one. "
+                                "Supply the new value in after."));
                 return;
               }
               if (Proposing) {
@@ -168,8 +170,9 @@ public:
                           if (!review.isEmpty())
                             Proposal["reviewDigest"] = review["digest"];
                           else {
-                            finish("conflict", "The cited evidence is not from "
-                                               "this saved project revision.");
+                            finish("conflict",
+                                   Text::tr("The cited evidence is not from "
+                                            "this saved project revision."));
                             return;
                           }
                         }
@@ -180,9 +183,10 @@ public:
                 finish("pending");
               } else if (value != Proposal["before"]) {
                 Proposal["current"] = value;
-                finish("conflict",
-                       "The current ND value differs from the reviewed "
-                       "before-value. Generate a fresh proposal.");
+                finish(
+                    "conflict",
+                    Text::tr("The current ND value differs from the reviewed "
+                             "before-value. Generate a fresh proposal."));
               } else {
                 history([this](QJsonObject head) {
                   BeforeHead = head;
@@ -206,7 +210,7 @@ public:
     else if (Undo)
       state = "applied";
     finish(state, result["error"].toObject()["message"].toString(
-                      "ND command failed."));
+                      Text::tr("ND command failed.")));
     return false;
   }
   void before(std::function<void(QJsonValue)> done) {
@@ -241,7 +245,8 @@ public:
           const auto payload = result["payload"].toObject();
           const auto address = payload["address"].toString();
           if (address.isEmpty()) {
-            finish("failed", "ND did not resolve the target address.");
+            finish("failed",
+                   Text::tr("ND did not resolve the target address."));
             return;
           }
           Proposal["address"] = address;
@@ -310,8 +315,10 @@ public:
           if (!header["available"].toBool(true) ||
               header["source_sha256"] != Object.Sha256 ||
               !header["cursor"].isDouble() || !header["total"].isDouble()) {
-            finish("failed",
-                   "ND history is unavailable or belongs to another binary.");
+            finish(
+                "failed",
+                Text::tr(
+                    "ND history is unavailable or belongs to another binary."));
             return;
           }
           QJsonObject receipt{{"source_sha256", header["source_sha256"]},
@@ -319,7 +326,7 @@ public:
                               {"total", header["total"]}};
           const auto cursor = header["cursor"].toInteger(-1);
           if (cursor < 0 || cursor > header["total"].toInteger(-1)) {
-            finish("failed", "Invalid ND history cursor.");
+            finish("failed", Text::tr("Invalid ND history cursor."));
             return;
           }
           if (cursor == 0) {
@@ -335,8 +342,8 @@ public:
                 const auto rows = last["payload"].toObject()["items"].toArray();
                 if (rows.size() != 1 ||
                     !rows[0].toObject()["applied"].toBool()) {
-                  finish("failed",
-                         "ND did not return the latest applied history entry.");
+                  finish("failed", Text::tr("ND did not return the latest "
+                                            "applied history entry."));
                   return;
                 }
                 receipt["head"] = rows[0];
@@ -365,7 +372,8 @@ public:
       payload = {{"source", Proposal["after"]}, {"language", "c"}};
     }
     if (!Session.supports(operation)) {
-      finish("failed", "The configured ND worker lacks " + operation + ".");
+      finish("failed",
+             Text::tr("The configured ND worker lacks %1.").arg(operation));
       return;
     }
     if (!recordWrite("uncertain"))
@@ -377,7 +385,9 @@ public:
       if (payload["saved"].toBool() && !recordCommit())
         return;
       if (!payload["problems"].toArray().isEmpty()) {
-        finish("failed", "ND rejected the declaration:\n" + display(payload));
+        finish(
+            "failed",
+            Text::tr("ND rejected the declaration:\n%1").arg(display(payload)));
         return;
       }
       saveAndFinish();
@@ -410,7 +420,7 @@ public:
       if (!accept(saved))
         return;
       if (!saved["payload"].toObject()["saved"].toBool()) {
-        finish("uncertain", "ND did not acknowledge a durable save.");
+        finish("uncertain", Text::tr("ND did not acknowledge a durable save."));
         return;
       }
       if (Undo) {
@@ -454,11 +464,13 @@ public:
     } else if (!ProjectStore::writeJson(
                    path(ProjectValue, Proposal["id"].toString()), Proposal,
                    storageError)) {
-      result = {{"error", "Cannot persist the change receipt: " + storageError},
-                {"status", Committed ? QJsonValue(Undo ? "uncertain"
-                                                       : "applied_unverified")
-                                     : Proposal["status"]},
-                {"proposal", Proposal}};
+      result = {
+          {"error",
+           Text::tr("Cannot persist the change receipt: %1").arg(storageError)},
+          {"status", Committed
+                         ? QJsonValue(Undo ? "uncertain" : "applied_unverified")
+                         : Proposal["status"]},
+          {"proposal", Proposal}};
     } else {
       result = {{"proposal", Proposal}, {"status", Proposal["status"]}};
       if (!issue.isEmpty())
@@ -552,7 +564,8 @@ void ChangeReview::apply(const Project &project, const QString &id, bool undo,
       (undo ? proposal["status"] != "applied" || !proposal["receipt"].isObject()
             : proposal["status"] != "pending" &&
                   proposal["status"] != "failed")) {
-    done({{"error", "This change is not in an applicable review state."}});
+    done({{"error",
+           Text::tr("This change is not in an applicable review state.")}});
     return;
   }
   auto *job = new ReviewJob(owner);
@@ -571,7 +584,8 @@ void ChangeReview::reviewLive(const Project &project, const QString &id,
   if (!read(project, id, proposal, error) || proposal["kind"] != "rename" ||
       proposal["reviewDigest"].toString().size() != 64)
     return done(
-        {{"error", "A verified rename with current evidence is required."}});
+        {{"error",
+          Text::tr("A verified rename with current evidence is required.")}});
   const auto object = *target(project, proposal);
   auto review = report(project, proposal, error);
   const auto status = proposal["status"].toString();
@@ -583,9 +597,8 @@ void ChangeReview::reviewLive(const Project &project, const QString &id,
        !(undo && proposal.value("liveWriter").toBool())) ||
       review["digest"] != proposal["reviewDigest"] ||
       review["project"] != QFileInfo(object.Path).canonicalFilePath())
-    return done(
-        {{"error",
-          "The project, proposal or evidence changed. Refresh the review."}});
+    return done({{"error", Text::tr("The project, proposal or evidence "
+                                    "changed. Refresh the review.")}});
   review["state"] =
       undo ? proposal["receipt"].toObject()["state"] : proposal["baseState"];
   review["undo"] = undo;
@@ -600,14 +613,16 @@ void ChangeReview::reviewLive(const Project &project, const QString &id,
               review["project"]) {
             if (!writer.isEmpty())
               return done(
-                  {{"error", "More than one writer matches this project."}});
+                  {{"error",
+                    Text::tr("More than one writer matches this project.")}});
             writer = peer;
           }
         }
         if (writer.isEmpty())
           return done(
               {{"error",
-                "Open this analysis project in a matching workbench."}});
+                Text::tr(
+                    "Open this analysis project in a matching workbench.")}});
         QString error;
         const auto file = path(project, id);
         auto intent = proposal;
@@ -642,8 +657,8 @@ void ChangeReview::reviewLive(const Project &project, const QString &id,
                          (status == "cancelled" || status == "rejected")) {
                 outcome = proposal;
               } else if (issue.isEmpty())
-                issue = "No confirmed receipt. Check the workbench history; do "
-                        "not retry the write.";
+                issue = Text::tr("No confirmed receipt. Check the workbench "
+                                 "history; do not retry the write.");
               outcome["updatedAt"] =
                   QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
               outcome["error"] = issue;
@@ -680,7 +695,7 @@ bool ChangeReview::dismiss(const Project &project, const QString &id,
     return false;
   if (proposal["status"] != "pending" && proposal["status"] != "failed" &&
       proposal["status"] != "conflict") {
-    error = "Only unapplied changes can be dismissed.";
+    error = Text::tr("Only unapplied changes can be dismissed.");
     return false;
   }
   proposal["status"] = "dismissed";

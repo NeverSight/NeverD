@@ -3042,9 +3042,10 @@ void HarnessLoop::next() {
         rejectInput();
         return;
       }
-      complete({},
-               "The current question, instructions and tool schemas exceed "
-               "the context window. There is no older context to summarize.");
+      complete(
+          {},
+          tr("The current question, instructions and tool schemas exceed "
+             "the context window. There is no older context to summarize."));
       return;
     }
   }

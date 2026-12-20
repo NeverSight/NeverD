@@ -18,7 +18,9 @@
 #include "platform/OfflineQml.h"
 
 #include <QCommandLineParser>
+#include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFontDatabase>
@@ -62,6 +64,42 @@ void logMessage(QtMsgType type, const QMessageLogContext &,
 } // namespace
 
 namespace {
+struct Text {
+  Q_DECLARE_TR_FUNCTIONS(neverd::harness::HarnessGui)
+};
+
+void configureOptions(QCommandLineParser &parser) {
+  parser.setApplicationDescription(
+      Text::tr("NeverD Harness project workspace"));
+  parser.addHelpOption();
+  parser.addVersionOption();
+  parser.addOption({"show-tool-center", Text::tr("Open Tool Center.")});
+  parser.addOption(
+      {"show-settings", Text::tr("Open model and analysis settings.")});
+  parser.addOption(
+      {"show-workspace-settings", Text::tr("Open workspace settings.")});
+  parser.addOption(
+      {"data-dir",
+       Text::tr("Harness global data directory (default: ~/.nd_harness)."),
+       "directory"});
+  parser.addOption({"project",
+                    Text::tr("Open an existing Harness project directory."),
+                    "directory"});
+  parser.addOption({"show-panel",
+                    Text::tr("Open files, progress, memory, chat, evidence, "
+                             "review or research in the right sidebar."),
+                    "view"});
+  parser.addOption(
+      {"capture",
+       Text::tr(
+           "Save a native Qt window capture and exit (for UI verification)."),
+       "png"});
+  parser.addOption(
+      {"capture-size",
+       Text::tr("Native capture size in logical pixels, WIDTHxHEIGHT."), "size",
+       "1360x860"});
+}
+
 void openSettingsFrom(QWindow &window, const QByteArray &action) {
   if (action == "settings")
     QMetaObject::invokeMethod(&window, "showSettings");
@@ -130,29 +168,16 @@ int main(int argc, char **argv) {
   uiFont.setStyleName({});
   uiFont.setHintingPreference(QFont::PreferNoHinting);
 
+  // Use the selected data directory's language for Qt's help and errors too.
+  QCommandLineParser options;
+  configureOptions(options);
+  options.parse(app.arguments());
+  const QString directory =
+      neverd::harness::harnessHome(options.value("data-dir"));
+  neverd::harness::HarnessAppearance appearance(directory, uiFont);
+  appearance.refresh();
   QCommandLineParser parser;
-  parser.setApplicationDescription("NeverD Harness project workspace");
-  parser.addHelpOption();
-  parser.addVersionOption();
-  parser.addOption({"show-tool-center", "Open Tool Center."});
-  parser.addOption({"show-settings", "Open model and analysis settings."});
-  parser.addOption({"show-workspace-settings", "Open workspace settings."});
-  parser.addOption({"data-dir",
-                    "Harness global data directory (default: ~/.nd_harness).",
-                    "directory"});
-  parser.addOption(
-      {"project", "Open an existing Harness project directory.", "directory"});
-  parser.addOption({"show-panel",
-                    "Open files, progress, memory, chat, evidence, review or "
-                    "research in the right sidebar.",
-                    "view"});
-  parser.addOption(
-      {"capture",
-       "Save a native Qt window capture and exit (for UI verification).",
-       "png"});
-  parser.addOption({"capture-size",
-                    "Native capture size in logical pixels, WIDTHxHEIGHT.",
-                    "size", "1360x860"});
+  configureOptions(parser);
   parser.process(app);
   const QByteArray action = parser.isSet("show-tool-center") ? "tool-center"
                             : parser.isSet("show-workspace-settings")
@@ -160,8 +185,6 @@ int main(int argc, char **argv) {
                             : parser.isSet("show-settings") ? "model-settings"
                                                             : "activate";
 
-  const QString directory =
-      neverd::harness::harnessHome(parser.value("data-dir"));
   // One window per data directory: a second start brings the first one
   // forward instead of failing on the directory's lock.
   const QString instanceName =
@@ -190,9 +213,6 @@ int main(int argc, char **argv) {
   QString startupError;
   LogPath = QDir(directory).filePath("harness.log");
   qInstallMessageHandler(logMessage);
-  // Resolve the language before the first UI string and the CLI handshake.
-  neverd::harness::HarnessAppearance appearance(directory, uiFont);
-  appearance.refresh();
   neverd::harness::WorkspaceClient controller(directory);
   controller.initialize(parser.value("project"), startupError,
                         /*automaticTitles=*/true);
@@ -274,8 +294,9 @@ int main(int argc, char **argv) {
     const int height = size.value(1).toInt(&heightOK);
     if (size.size() != 2 || !widthOK || !heightOK ||
         width < window->minimumWidth() || height < window->minimumHeight()) {
-      qCritical("--capture-size must be WIDTHxHEIGHT and at least the window "
-                "minimum size.");
+      qCritical().noquote() << Text::tr(
+          "--capture-size must be WIDTHxHEIGHT and at least the window "
+          "minimum size.");
       return 1;
     }
     window->resize(width, height);
@@ -290,7 +311,8 @@ int main(int argc, char **argv) {
               neverd::harness::kCaptureSettleMs, &app, [window, &app, path] {
                 const bool saved = window->grabWindow().save(path);
                 if (!saved)
-                  qCritical("Unable to save the native window capture.");
+                  qCritical().noquote()
+                      << Text::tr("Unable to save the native window capture.");
                 app.exit(saved ? 0 : 1);
               });
         },
