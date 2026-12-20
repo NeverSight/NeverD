@@ -809,6 +809,15 @@ D `ClassInfo` 符号的间接引用。链接时需要对应的 D 运行库和类
 实际的延迟函数保留调用 `recover` 的资格。参数不足一字、参数帧有空隙、
 目标动态变化或 ABI 不受支持时，分析视图会说明原因。
 
+采用寄存器传参时，`runtime.deferconvert` 把范围函数的延迟调用链表转为普通链表。
+[Go 1.22](https://github.com/golang/go/blob/go1.22.12/src/runtime/panic.go#L398-L428)
+返回新的表头，[Go 1.23](https://github.com/golang/go/blob/go1.23.12/src/runtime/panic.go#L416-L448)
+原地更新链表。两条 C 路径都保留程序原有的调用和对返回结果的使用。目标
+必须是编译生成的 Go 函数，参数区恰好一个字，回溯信息中有一个参数分量。
+调用约定必须与映像一致，按被调函数的顺序传入一个完整的整数寄存器参数。
+两条路径还会检查最终实参数量。这条规则不适用于栈传参，也不覆盖
+`runtime.deferrangefunc` 和 `runtime.deferprocat` 的登记操作。
+
 采用栈传参时，`goSourceFlow` 逐个检查登记位置。`runtime.deferproc` 先传
 字节数和函数值，再传延迟调用的参数。`runtime.deferprocStack` 只传栈内
 `_defer` 的指针，旧布局的参数从 `GoLegacyDeferArgumentsOffset` 开始。

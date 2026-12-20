@@ -33,7 +33,8 @@ inline constexpr llvm::StringLiteral GoSourceRefusalAttribute =
 /// A nil panic recovers as nil through Go 1.20, including stack-ABI images.
 inline constexpr const char *GoLegacyPanicRoutine = "neverd_go_panic_legacy";
 
-/// The support routine \p Call names for the runtime in \p Image.
+/// The support routine \p Call names for the runtime in \p Image, or
+/// null for an entry that can only be retained.
 inline const char *goSupportRoutine(GoSupportCall Call,
                                     const BinaryImage *Image = nullptr) {
   switch (Call) {
@@ -60,6 +61,8 @@ inline const char *goSupportRoutine(GoSupportCall Call,
     return "neverd_go_malloc";
   case GoSupportCall::WriteBarrier:
     return "neverd_go_write_barrier";
+  case GoSupportCall::DeferConvert:
+    return nullptr;
   }
   return nullptr;
 }

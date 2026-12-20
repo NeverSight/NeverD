@@ -44,6 +44,7 @@
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/IntrinsicInst.h"
+#include "llvm/Support/ErrorHandling.h"
 
 #include <algorithm>
 #include <functional>
@@ -559,6 +560,8 @@ bool MedLLVMEmitter::emitSourceGo(
     const std::string Name = goSupportRoutine(Kind, Img);
     llvm::CallInst *New = nullptr;
     switch (Kind) {
+    case GoSupportCall::DeferConvert:
+      llvm_unreachable("record conversion is never a support call");
     case GoSupportCall::Panic:
       New = B.CreateCall(
           routine(*Mod, Name, llvm::FunctionType::get(Void, {Ptr, Ptr}, false)),

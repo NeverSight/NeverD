@@ -231,6 +231,29 @@ bool readsJoinAt(const MedFunc &Func, const MedBlock &Block) {
   });
 }
 
+// runtime.deferconvert takes one _defer pointer (runtime/panic.go).
+// Go 1.22 returns the new head. Go 1.23 updates the list in place.
+// Let the program's own helper handle both the list and its result.
+// It needs no translated activation.
+bool passesDeferRecord(const BinaryImage &Img, const MedFunc &Func,
+                       const MedBlock &Block, int Index) {
+  const MedOp &Op = Block.Ops[Index];
+  const va_t Target = Op.Inputs[0].ConstVal;
+  const unsigned Word = getTargetRegInfo(Img.Arch).PointerSize;
+  if (!usesGoRegisterArguments(Img, Target) ||
+      goFrameArgumentBytes(Img, Target) != Word ||
+      goRegisterArgumentBound(Img, Target) != 1 ||
+      Op.RegisterContract != callRegisterContractOf(Img, Func.Entry, Target))
+    return false;
+  const MedCallInfo *CI = Func.findCall(Block.Id, Index);
+  return CI && !CI->IsIndirect && CI->TargetAddr == Target &&
+         CI->ArgumentsInCalleeRegisterOrder &&
+         CI->IntegerRegisterArgCount == 1 &&
+         CI->FloatingRegisterArgCount == 0 &&
+         goSupportCallPasses(GoSupportCall::DeferConvert, CI->Args.size()) &&
+         CI->Args.front().Size == Word;
+}
+
 // A name alone cannot establish the split between the arguments and the
 // results in a Go stack frame. Check the recorded frame and the value the
 // call actually defines. Each C view also checks its final argument count.
@@ -647,9 +670,9 @@ std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
   std::vector<std::pair<std::string, GoSupportCall>> Runtime;
   std::map<va_t, GoSupportCall> Calls;
   std::vector<std::string> Others;
-  std::string StackProblem;
+  std::string CallProblem;
   for (const MedBlock &Block : Func.Blocks)
-    for (const MedOp &Op : Block.Ops) {
+    for (const auto &[Index, Op] : llvm::enumerate(Block.Ops)) {
       if (Op.Opcode == NdOp::INDIR_CALL) {
         Others.emplace_back();
         continue;
@@ -658,8 +681,12 @@ std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
         continue;
       std::string Symbol = calleeSymbol(Img, Op);
       if (const auto Kind = goSupportCallFor(Symbol)) {
-        if (Stack && StackProblem.empty())
-          StackProblem = stackRoutineProblem(Img, Op, Symbol, *Kind);
+        if (Stack && CallProblem.empty())
+          CallProblem = stackRoutineProblem(Img, Op, Symbol, *Kind);
+        if (Registers && *Kind == GoSupportCall::DeferConvert &&
+            CallProblem.empty() && !passesDeferRecord(Img, Func, Block, Index))
+          CallProblem =
+              "its call of " + Symbol + " has no proven defer record argument";
         Runtime.emplace_back(std::move(Symbol), *Kind);
         Calls.emplace(Op.Addr, *Kind);
       } else {
@@ -708,13 +735,15 @@ std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
     Flow.Refusal = "Go defer, panic and recover have no C form: " + Why;
     return Flow;
   };
+  if (Registers && !CallProblem.empty())
+    return Refuse(CallProblem);
   if (Stack) {
     if (!Flows)
       return std::nullopt;
     if (!Func.StackArgumentsOnly || !goFrameArgumentBytes(Img, Func.Entry))
       return Refuse("its stack arguments are not modeled");
-    if (!StackProblem.empty())
-      return Refuse(StackProblem);
+    if (!CallProblem.empty())
+      return Refuse(CallProblem);
     if (Flow.Defers) {
       if (llvm::any_of(Runtime, [](const auto &Call) {
             return Call.second == GoSupportCall::DeferProc ||

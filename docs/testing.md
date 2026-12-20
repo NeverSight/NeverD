@@ -23736,6 +23736,14 @@ over an `mcall` whose body ends in a routine that loops for ever, a function
 that calls it and returns 7, and a caller of that: the looping routine and
 `mcall` itself never return, both callers keep the code after their calls,
 and HighIR declares `mcall` no `_Noreturn` function.
+`GoInternalABI.DeferListConversionKeepsTheRecordCall` lifts x86-64 and
+arm64 calls that clear a flag in the supplied record. The x86-64 caller
+writes through a returned head pointer. The arm64 helper updates the
+list in place. Both C routes keep the conversion and lower the conditional
+throw. On a matching host the test runs the C and checks both records
+and their neighboring bytes.
+Wrong frame sizes, component counts, argument banks and widths, missing
+arguments, assembly targets and similar symbol names fail the proof.
 `GoInternalABI.AssemblyThatAddressesThroughR14ReadsTheGoroutine` runs the
 pipeline over two x86-64 assembly routines, built as ELF and as PE: one
 stores and loads through R14 and reads the goroutine register for both, the

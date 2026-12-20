@@ -35,6 +35,7 @@
 
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/ErrorHandling.h"
 
 #include <functional>
 #include <stdexcept>
@@ -625,6 +626,8 @@ bool HighCWriter::writeGoStatement(const HighStmt &Stmt, int Indent) {
   };
   std::string Text = goSupportRoutine(Kind, Opts.Image);
   switch (Kind) {
+  case GoSupportCall::DeferConvert:
+    llvm_unreachable("record conversion is never a support call");
   case GoSupportCall::Panic:
     Text += "(" + Pointer(0) + ", " + Pointer(1) + ")";
     break;

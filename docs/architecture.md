@@ -7249,6 +7249,17 @@ return address. Go's arm64 code saves its frame pointer there. The flow
 also records calls to recover(), compiler-generated wrappers
 (`GoModuleInfo::WrapperEntries`) and the reasons for any refusal.
 
+In register-ABI modules, `runtime.deferconvert` converts a range function's
+pending defers into an ordinary list. [Go 1.22](https://github.com/golang/go/blob/go1.22.12/src/runtime/panic.go#L398-L428)
+returns the new head. [Go 1.23](https://github.com/golang/go/blob/go1.23.12/src/runtime/panic.go#L416-L448)
+updates the list in place. Both C views retain the program's original
+call and any use of its result.
+The target must be compiled Go code with one word of argument
+space and one recorded component. The call contract must match the image
+and pass one full integer word in the callee's order. Each C view checks
+the final arity. This rule covers neither the registration calls
+`runtime.deferrangefunc` and `runtime.deferprocat` nor a stack ABI.
+
 In a stack-ABI module, a storing write barrier takes the address and
 value in its own registers even when the caller panics or defers. Both
 C views retain this returning call, including its collector effects, and

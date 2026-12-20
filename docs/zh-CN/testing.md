@@ -760,6 +760,12 @@ personality 保留、生成的 catch 目标，以及重新加载后的 IP-to-sta
 
 ### 语言异常模型
 
+`GoInternalABI.DeferListConversionKeepsTheRecordCall` 检查 x86-64 和 arm64 的
+延迟调用链表转换。x86-64 调用者通过返回的表头指针写入，arm64 辅助函数原地更新。
+两条 C 路径都应保留转换调用并处理抛错分支。在同架构主机上运行生成的 C，
+检查两份记录及相邻字节。帧大小、分量数、寄存器类别或宽度
+不符、缺少实参、目标为汇编函数或符号名仅前缀相同的情况都必须被拒绝。
+
 `GoStackArguments.ContiguousLocalsAreNotPartOfTheOutgoingFrame` 在调用前连续写入四个栈槽，
 检查零参数、返回槽以及旧版 `runtime.newproc` 和 `runtime.deferproc` 的附加参数。
 `RecoverNeedsTheRecordedStackFrameAndTheWholeResult` 检查 x86-64 和 arm64 的函数记录、

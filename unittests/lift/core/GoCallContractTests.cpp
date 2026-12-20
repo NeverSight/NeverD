@@ -2281,6 +2281,122 @@ int main(void) {
   }
 }
 
+TEST(GoInternalABI, DeferListConversionKeepsTheRecordCall) {
+  // Model both versions of the helper. Go 1.22 returns the new list
+  // head. The x86-64 caller clears a byte through that returned pointer.
+  // Go 1.23 updates the list in place. In both cases the throw on a nil
+  // pointer must still use the support library.
+  constexpr va_t F = kTextVA + 0x100;
+  constexpr va_t Convert = F + 0x40;
+  constexpr va_t Throw = Convert + 0x40;
+  std::vector<uint8_t> Code = {0x48, 0x83, 0xEC, 8, // sub rsp,8
+                               0x48, 0x85, 0xC0,    // test rax,rax
+                               0x74, 14};           // je fail
+  const auto Call = makeCall(F + Code.size(), Convert);
+  Code.insert(Code.end(), Call.begin(), Call.end());
+  Code.insert(Code.end(), {0xC6, 0x40, 2, 0}); // mov byte ptr [rax+2],0
+  Code.insert(Code.end(), {0x48, 0x83, 0xC4, 8, 0xC3}); // add rsp,8; ret
+  Code.insert(Code.end(), {0x31, 0xDB});                // fail: xor ebx,ebx
+  const auto Fail = makeCall(F + Code.size(), Throw);
+  Code.insert(Code.end(), Fail.begin(), Fail.end());
+  Code.insert(Code.end(), {0x0F, 0x0B}); // ud2
+  const auto Check = [&](GoTestImage T) {
+    SCOPED_TRACE(static_cast<int>(T.Img.Arch));
+    auto &Module = *T.Img.ExceptionMetadata.GoModule;
+    Module.FrameArguments = {{F, 8, 1}, {Convert, 8, 1}, {Throw, 16, 2}};
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    const auto R = Pipeline().run(T.Img, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    const auto It = llvm::find_if(
+        R.MedFuncs, [&](const MedFunc &M) { return M.Entry == F; });
+    ASSERT_NE(It, R.MedFuncs.end());
+    const auto Flow = goSourceFlow(*It, T.Img);
+    ASSERT_TRUE(Flow);
+    ASSERT_TRUE(Flow->Refusal.empty()) << Flow->Refusal;
+    ASSERT_EQ(Flow->Calls.size(), 2u);
+    EXPECT_EQ(Flow->Calls.begin()->second, GoSupportCall::DeferConvert);
+    EXPECT_EQ(Flow->Calls.rbegin()->second, GoSupportCall::Throw);
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      const std::string Source = sourceUnit(T.Img, LLVM);
+      const auto Body = definitionBody(Source, "main_consume");
+      ASSERT_NE(Body.find("runtime_deferconvert("), std::string::npos)
+          << Source;
+      EXPECT_NE(Body.find("neverd_go_throw("), std::string::npos) << Body;
+      runTranslatedGo(T.Img.Arch, Source + R"C(
+int main(void) {
+  unsigned char head[4] = {3, 4, 7, 6};
+  struct { unsigned char flags[8]; unsigned char *head; } record = {{3, 1, 5}, head};
+  typedef __typeof__(main_consume(0)) Result;
+  main_consume(_Generic(&main_consume, Result (*)(void *): (void *)&record,
+                        default: (uintptr_t)&record));
+  return record.flags[0] != 3 || record.flags[1] != 0 || record.flags[2] != 5 ||
+         record.head != head || head[0] != 3 || head[1] != 4 || head[2] != 0 ||
+         head[3] != 6;
+}
+)C");
+    }
+    const auto Refused = [&](const MedFunc &M) {
+      const auto Attempt = goSourceFlow(M, T.Img);
+      return Attempt && !Attempt->Refusal.empty();
+    };
+    Module.FrameArguments[1].Bytes = 16;
+    EXPECT_TRUE(Refused(*It));
+    Module.FrameArguments[1].Bytes = 8;
+    Module.FrameArguments[1].ArgumentComponents.reset();
+    EXPECT_TRUE(Refused(*It));
+    Module.FrameArguments[1].ArgumentComponents = 2;
+    EXPECT_TRUE(Refused(*It));
+    Module.FrameArguments[1].ArgumentComponents = 1;
+    Module.GoAssembly = {{Convert, Convert + 5}};
+    EXPECT_TRUE(Refused(*It));
+    Module.GoAssembly.clear();
+    auto Broken = *It;
+    auto Site = llvm::find_if(Broken.CallInfos, [](const MedCallInfo &CI) {
+      return CI.TargetAddr == Convert;
+    });
+    ASSERT_NE(Site, Broken.CallInfos.end());
+    ASSERT_EQ(Site->Args.size(), 1u);
+    Site->TargetAddr = Throw;
+    EXPECT_TRUE(Refused(Broken));
+    Site->TargetAddr = Convert;
+    Site->ArgumentsInCalleeRegisterOrder = false;
+    EXPECT_TRUE(Refused(Broken));
+    Site->ArgumentsInCalleeRegisterOrder = true;
+    Site->IntegerRegisterArgCount = 0;
+    Site->FloatingRegisterArgCount = 1;
+    EXPECT_TRUE(Refused(Broken));
+    Site->IntegerRegisterArgCount = 1;
+    Site->FloatingRegisterArgCount = 0;
+    Site->Args.front().Size = 4;
+    EXPECT_TRUE(Refused(Broken));
+    Site->Args.clear();
+    EXPECT_TRUE(Refused(Broken));
+    T.Img.Symbols[1].Name = "runtime.deferconvertExtra";
+    EXPECT_TRUE(Refused(*It));
+  };
+  Check(goFunctions({
+      {{F, "main.consume"}, Code},
+      {{Convert, "runtime.deferconvert"},
+       {0xC6, 0x40, 1, 0, 0x48, 0x8B, 0x40, 8, 0xC3}},
+      {{Throw, "runtime.throw"}, {0x48, 0x01, 0xD8, 0x0F, 0x0B}},
+  }));
+  // Save FP and LR. The arm64 helper clears both bytes itself. The other
+  // branch passes an empty string to throw.
+  Check(goFunctions(
+      {
+          {{F, "main.consume"},
+           words({0xA9BF7BFD, 0x910003FD, 0xB4000080, 0x9400000D, 0xA8C17BFD,
+                  0xD65F03C0, 0xAA1F03E1, 0x94000019, 0xD4200000})},
+          {{Convert, "runtime.deferconvert"},
+           words({0x3900041F, 0xF9400401, 0x3900083F, 0xD65F03C0})},
+          {{Throw, "runtime.throw"}, words({0x8B010002, 0xD4200000})},
+      },
+      Arch::AArch64));
+}
+
 TEST(GoInternalABI, AThrowNoPathReachesIsNoMismatch) {
   // runtime.makeAddrRange on darwin-arm64, whose arena base offset is zero,
   // tests `base - 0 >= base` and throws where it fails:

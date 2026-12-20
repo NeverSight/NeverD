@@ -912,6 +912,19 @@ TEST(GoSupport, TheRuntimeEntriesAreNamedAsEachReleaseSpellsThem) {
   using neverd::goSupportCallFor;
   EXPECT_EQ(goSupportCallFor("runtime.gopanic"), GoSupportCall::Panic);
   EXPECT_EQ(goSupportCallFor("runtime.gorecover"), GoSupportCall::Recover);
+  constexpr auto Convert = GoSupportCall::DeferConvert;
+  EXPECT_EQ(goSupportCallFor("runtime.deferconvert"), Convert);
+  EXPECT_FALSE(goSupportCallFor("runtime.deferconvert.abi0"));
+  EXPECT_FALSE(goSupportCallFor("runtime.deferrangefunc"));
+  EXPECT_FALSE(goSupportCallFor("runtime.deferprocat"));
+  EXPECT_TRUE(neverd::goKeepsRuntimeCall(Convert, false));
+  EXPECT_FALSE(neverd::goKeepsRuntimeCall(Convert, true));
+  EXPECT_FALSE(neverd::goSupportCallPasses(Convert, 0));
+  EXPECT_TRUE(neverd::goSupportCallPasses(Convert, 1));
+  EXPECT_FALSE(neverd::goSupportCallPasses(Convert, 2));
+  EXPECT_FALSE(neverd::goSupportCallPasses(Convert, 1, true));
+  EXPECT_FALSE(neverd::goSupportCallTakesFrame(Convert));
+  EXPECT_FALSE(neverd::goSupportCallEnds(Convert));
   for (const char *Barrier :
        {"runtime.gcWriteBarrier", "runtime.gcWriteBarrier2",
         "runtime.gcWriteBarrierCX", "runtime.gcWriteBarrierDX",

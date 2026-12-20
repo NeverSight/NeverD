@@ -24,7 +24,8 @@
 
 namespace neverd {
 
-/// What translated C calls in place of a Go runtime entry.
+/// Runtime entries checked during translation, including calls that stay
+/// in the program because they update its own memory.
 enum class GoSupportCall : uint8_t {
   /// runtime.gopanic(e any): neverd_go_panic(type, data).
   Panic,
@@ -56,6 +57,9 @@ enum class GoSupportCall : uint8_t {
   /// while runtime.writeBarrier is enabled: neverd_go_write_barrier() in
   /// register-ABI modules. Stack-ABI code retains a proven storing call.
   WriteBarrier,
+  /// runtime.deferconvert(d *_defer) converts a range function's defer
+  /// list. Keep the original call, including any returned list head.
+  DeferConvert,
 };
 
 /// Where a `_defer` record holds the function value it defers on a 64-bit
@@ -86,8 +90,7 @@ inline bool goSupportCallTakesFrame(GoSupportCall Call) {
          Call == GoSupportCall::DeferReturn;
 }
 
-/// The support routine translated C calls in place of the Go runtime entry
-/// \p Name (`runtime.gopanic`), if any.
+/// The call contract for the Go runtime entry \p Name, if any.
 inline std::optional<GoSupportCall> goSupportCallFor(llvm::StringRef Name) {
   if (!Name.consume_front("runtime."))
     return std::nullopt;
@@ -101,6 +104,8 @@ inline std::optional<GoSupportCall> goSupportCallFor(llvm::StringRef Name) {
     return GoSupportCall::DeferProcStack;
   if (Name == "deferreturn")
     return GoSupportCall::DeferReturn;
+  if (Name == "deferconvert")
+    return GoSupportCall::DeferConvert;
   if (Name == "Goexit")
     return GoSupportCall::Goexit;
   if (Name == "throw" || Name == "fatal")
@@ -168,16 +173,18 @@ inline std::optional<GoStackRoutine> goStackRoutine(GoSupportCall Call) {
     // Its value is neither an argument to the C routine nor a result.
     return GoStackRoutine{0, 0, 1};
   case GoSupportCall::WriteBarrier:
+  case GoSupportCall::DeferConvert:
     return std::nullopt;
   }
   return std::nullopt;
 }
 
-/// An older module's storing barrier follows its own register contract.
-/// Check it alongside the support calls but leave the actual call intact:
-/// it performs the store, can update the collector and returns to its caller.
+/// Check these calls alongside the support calls but leave the actual
+/// calls intact. A storing barrier updates the collector and memory.
+/// A list conversion updates an explicit record owned by the program.
 inline bool goKeepsRuntimeCall(GoSupportCall Call, bool StackArguments) {
-  return StackArguments && Call == GoSupportCall::WriteBarrier;
+  return StackArguments ? Call == GoSupportCall::WriteBarrier
+                        : Call == GoSupportCall::DeferConvert;
 }
 
 /// Check the number of arguments against the stack or register ABI.
@@ -211,6 +218,7 @@ inline bool goSupportCallPasses(GoSupportCall Call, unsigned Count,
     return Count == 2;
   case GoSupportCall::DeferProc:
   case GoSupportCall::DeferProcStack:
+  case GoSupportCall::DeferConvert:
   case GoSupportCall::NewObject:
     return Count == 1;
   case GoSupportCall::Recover:
