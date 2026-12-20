@@ -12,7 +12,9 @@ endif()
 find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Quick QuickControls2 Svg Network)
 qt_standard_project_setup(REQUIRES 6.12)
 
-set(harness_document_sources app/MarkdownDocument.cpp app/SourceSyntax.cpp)
+set(harness_document_sources
+  "${CMAKE_CURRENT_SOURCE_DIR}/app/MarkdownDocument.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/app/SourceSyntax.cpp")
 set(harness_client_sources
   "${harness_dir}/platform/AppPaths.cpp" "${harness_dir}/platform/Translation.cpp"
   "${harness_dir}/platform/WorkbenchSettings.cpp"
@@ -21,6 +23,7 @@ qt_add_executable(neverd-harness-gui WIN32 MACOSX_BUNDLE
   main.cpp ${harness_document_sources} platform/HarnessAppearance.cpp
   platform/HarnessWindowFrame.cpp ${harness_client_sources})
 set_property(TARGET neverd-harness-gui PROPERTY NEVERD_CLIENT_SOURCES "${harness_client_sources}")
+set_property(TARGET neverd-harness-gui PROPERTY NEVERD_DOCUMENT_SOURCES "${harness_document_sources}")
 target_compile_features(neverd-harness-gui PRIVATE cxx_std_20)
 target_include_directories(neverd-harness-gui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${harness_dir}")
 target_include_directories(neverd-harness-gui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app")
