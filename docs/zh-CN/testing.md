@@ -2230,6 +2230,8 @@ Windows 栈帧用例检查 BP 标记、用 LEA 恢复 SP、PUSH CS 后的同段�
 
 字节条件用例覆盖 SETcc 后自增、与 255 比较，以及通过 LAHF 和 SAHF 恢复进位。NE 执行测试要求 Clang 将常量逻辑操作数、不可能成立的布尔比较和有歧义的取反优先级警告视为错误。`HighExprSimplify.Truth*` 还检查四种输入位宽的非零转换、操作数顺序、重定位，以及调用、内存读取和可能触发异常的操作能否保留。
 
+`HighControlFlowSemantics.TestsOfOneFloatingPairMergeIntoOneComparison` 检查已保存的浮点标志与零比较时的两种操作数顺序，覆盖 NaN、无穷大和正负零。测试同时检查重定位常量、其他数值和位宽不一致时保留原判断，并确保函数调用和内存读取次数不变。
+
 ## 原生标量查询回归测试
 
 `NativeQueryTrace.*` 覆盖独立查询结果、四个零扩展、参数/次数/顺序变异、未定义参数、与普通读取交错、全部分支、未受影响状态、严格编码/细节审计、损坏组合、预算、摘要绑定及静态/归纳拒绝。`NativeScalarQueryDescriptor.*` 验证通用描述限制和实际凭据绑定。

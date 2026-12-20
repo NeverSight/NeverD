@@ -14493,8 +14493,17 @@ TEST(HighControlFlowSemantics, TestsOfOneFloatingPairMergeIntoOneComparison) {
   };
   const double NaN = std::numeric_limits<double>::quiet_NaN();
   const std::vector<std::array<double, 3>> Orderings{
-      {1, 2, 3},   {2, 1, 3},   {1, 1, 3},      {NaN, 1, 3},
-      {1, NaN, 3}, {1, 2, NaN}, {-0.0, 0.0, 3}, {2, 1, 1}};
+      {1, 2, 3},
+      {2, 1, 3},
+      {1, 1, 3},
+      {NaN, 1, 3},
+      {1, NaN, 3},
+      {1, 2, NaN},
+      {-0.0, 0.0, 3},
+      {2, 1, 1},
+      {NaN, NaN, 0},
+      {std::numeric_limits<double>::infinity(),
+       std::numeric_limits<double>::infinity(), 0}};
   struct Case {
     const char *Name;
     ExprPtr Cond;
@@ -14625,4 +14634,56 @@ TEST(HighControlFlowSemantics, TestsOfOneFloatingPairMergeIntoOneComparison) {
   foldWordIdentities(Alone.Body, HighSSAWords(Alone.Body));
   EXPECT_EQ(Alone.Body.back().RetVal->Kind, ExprKind::Var)
       << Alone.Body.back().RetVal->str();
+
+  // SETE and SETNP may reach a branch as explicit tests against zero.
+  // Either spelling still needs to exclude unordered pairs.
+  for (bool Swapped : {false, true}) {
+    const Flags Eq = flags(0, 1);
+    auto test = [&](NdOp Op, int Id) {
+      auto Z = HighExpr::makeConst(0, 1, ConstantAddressProvenance::Scalar);
+      return Swapped ? both(Op, Z, flag(Id)) : both(Op, flag(Id), Z);
+    };
+    HighFunc Ordered;
+    Ordered.Body = {
+        define(0x10, 6, Eq.Zero), define(0x11, 7, Eq.Parity),
+        result(0x20, both(NdOp::BOOL_AND, test(NdOp::INT_NOTEQUAL, 6),
+                          test(NdOp::INT_EQUAL, 7)))};
+    foldWordIdentities(Ordered.Body, HighSSAWords(Ordered.Body));
+    const auto &Cond = Ordered.Body.back().RetVal;
+    EXPECT_EQ(Cond->Op, NdOp::FLOAT_EQUAL) << Cond->str();
+    if (Cond->Op == NdOp::FLOAT_EQUAL)
+      for (const auto &[A, B, X] : Orderings)
+        EXPECT_EQ(holds(Cond, A, B, X), A == B);
+  }
+
+  for (const auto &Other :
+       {HighExpr::makeConst(0, 1, ConstantAddressProvenance::DataAddress),
+        HighExpr::makeConst(0, 4), HighExpr::makeConst(2, 1), flag(8)}) {
+    const Flags Eq = flags(0, 1);
+    HighFunc Unproved;
+    Unproved.Body = {define(0x10, 6, Eq.Zero), define(0x11, 7, Eq.Parity),
+                     result(0x20, both(NdOp::BOOL_AND,
+                                       both(NdOp::INT_NOTEQUAL, flag(6), Other),
+                                       one(NdOp::BOOL_NOT, flag(7))))};
+    foldWordIdentities(Unproved.Body, HighSSAWords(Unproved.Body));
+    EXPECT_EQ(Unproved.Body.back().RetVal->Op, NdOp::BOOL_AND);
+  }
+
+  // Repeated observations need not yield the same floating value. Folding
+  // two comparisons into one would discard the second observation.
+  for (bool Call : {true, false}) {
+    auto observe = [&] {
+      auto V = Call ? HighExpr::makeCall("observe", 0x5000, {})
+                    : HighExpr::makeLoad(local(2), NdType::makeFloat(8));
+      V->Type = NdType::makeFloat(8);
+      return V;
+    };
+    auto le = both(NdOp::FLOAT_LESSEQUAL, observe(), floating(0));
+    auto ge = both(NdOp::FLOAT_LESSEQUAL, floating(0), observe());
+    HighFunc Reads;
+    Reads.Body = {result(0x30, both(NdOp::BOOL_AND, le, ge))};
+    simplifyAllExprs(Reads.Body);
+    EXPECT_EQ(Reads.Body.back().RetVal->Op, NdOp::BOOL_AND)
+        << Reads.Body.back().RetVal->str();
+  }
 }

@@ -25538,6 +25538,12 @@ precedence as errors in the NE execution tests. `HighExprSimplify.Truth*`
 also exercises nonzero conversion at four input widths, operand order,
 relocation and the preservation of calls, loads and possible traps.
 
+`HighControlFlowSemantics.TestsOfOneFloatingPairMergeIntoOneComparison`
+checks both operand orders of a zero test on saved floating flags, including
+NaNs, infinities and signed zero. The test keeps relocated constants, other
+values and mismatched widths separate. Calls and memory reads retain their
+original evaluation count.
+
 Run `HighExprSimplify.*` in the same binary for the width, shared-use and
 relocation checks on folded mask expressions. The extreme subpiece offsets
 must leave the input unchanged without shifting by an out-of-range count.

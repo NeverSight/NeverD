@@ -757,6 +757,22 @@ floatRelation(const ExprPtr &E, FloatPair &Pair, unsigned &Nodes,
   if (E->Kind != ExprKind::BinOp || E->Operands.size() != 2)
     return std::nullopt;
   switch (E->Op) {
+  case NdOp::INT_EQUAL:
+  case NdOp::INT_NOTEQUAL: {
+    // Normalizing !!flag may leave flag != 0 across an SSA definition.
+    // Only a comparison with an ordinary zero preserves its truth mask.
+    const bool Right = isZeroConst(E->Operands[1]);
+    const auto &Zero = E->Operands[Right ? 1 : 0];
+    const auto &Flag = E->Operands[Right ? 0 : 1];
+    if (!isPlainInteger(E) || E->Type->Size != 1 || !isZeroConst(Zero) ||
+        !isPlainInteger(Flag) || Flag->Type->Size != Zero->Type->Size ||
+        Flag->Type->Size > sizeof(uint64_t))
+      return std::nullopt;
+    auto Mask = floatRelation(Flag, Pair, Nodes, Words, Counted, Depth + 1);
+    if (Mask && E->Op == NdOp::INT_EQUAL)
+      *Mask = RelationAll & ~*Mask;
+    return Mask;
+  }
   case NdOp::FLOAT_LESS:
   case NdOp::FLOAT_LESSEQUAL:
   case NdOp::FLOAT_EQUAL:
@@ -934,7 +950,8 @@ static ExprPtr foldFloatRelation(const ExprPtr &E,
       (E->Kind == ExprKind::UnaryOp && E->Op == NdOp::BOOL_NOT) ||
       (E->Kind == ExprKind::BinOp &&
        (E->Op == NdOp::BOOL_AND || E->Op == NdOp::BOOL_OR ||
-        E->Op == NdOp::BOOL_XOR));
+        E->Op == NdOp::BOOL_XOR || E->Op == NdOp::INT_EQUAL ||
+        E->Op == NdOp::INT_NOTEQUAL));
   // An integer holding such a truth: a view or extension of one, or a
   // bitwise operation of two.
   const bool Integer =
@@ -956,9 +973,10 @@ static ExprPtr foldFloatRelation(const ExprPtr &E,
       Integer && E->Type->Size > 1 ? NdType::makeInt(1, false) : E->Type;
   auto Built = floatRelationExpr(*Mask, Pair, Truth);
   // The extension back to the integer's width is written too.
+  // A shorter comparison may evaluate its operands fewer times, even when
+  // the result is not constant. Independent reads or calls cannot be merged.
   if (!Built || Built->second + (Truth != E->Type) >= Nodes ||
-      (Built->first->Kind == ExprKind::Const &&
-       (!isEffectFree(Pair.P) || (Pair.Q && !isEffectFree(Pair.Q)))))
+      !isEffectFree(Pair.P) || (Pair.Q && !isEffectFree(Pair.Q)))
     return nullptr;
   if (Truth == E->Type)
     return std::move(Built->first);
@@ -985,6 +1003,8 @@ static bool testsFloats(const HighExpr *E, unsigned Depth = 0) {
     case NdOp::FLOAT_EQUAL:
     case NdOp::FLOAT_NOTEQUAL:
       return true;
+    case NdOp::INT_EQUAL:
+    case NdOp::INT_NOTEQUAL:
     case NdOp::BOOL_AND:
     case NdOp::BOOL_OR:
     case NdOp::BOOL_XOR:

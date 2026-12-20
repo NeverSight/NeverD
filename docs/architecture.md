@@ -15274,6 +15274,12 @@ unsigned comparison against zero. Selections, masks and equality rewrites
 interpret scalar constants at their declared width and preserve address
 operands that may change during relocation.
 
+For floating comparisons, a flag tested against an ordinary zero of the
+same width still denotes its original set of orderings. Equality with zero
+inverts that set, including unordered inputs. Combining flags across SSA
+definitions requires stable operands. Combining repeated comparisons
+also requires proof that doing fewer evaluations preserves observations.
+
 HighIR may also discard undefined upper bytes from a reconstructed integer only
 when a following constant mask cannot observe any bit above the complete low
 operand. A direct `CONCAT`, a bounded integer cast, a zero-offset `SUBBYTES`
