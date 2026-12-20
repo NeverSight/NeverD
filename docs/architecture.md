@@ -14440,6 +14440,16 @@ read and write the lifted flags as APSR does on every profile. A stack
 pointer the machine keeps may be the one the code runs on, and CONTROL
 chooses between the two, so a read of MSP or PSP and a write of either, of
 a stack limit or of CONTROL are not lifted, and the function says so.
+Such an image is linked where it runs, so no relocation marks the routines
+it reaches through tables and literals. The loader adds the code its words
+point at as function starts discovery still has to decode
+(`addCortexMStoredCodePointers`), by the rule a binary file's flash image
+is read by: an aligned word that holds a Thumb address of the image's code,
+which an instruction loads as a literal or a table of such words holds,
+names a start where the target follows the end of other code, a literal
+pool or padding. The words after an indexed load of the PC
+(`ldr.w pc, [rN, rM, lsl #2]`) are that jump's table and name places inside
+a function. A lone word names nothing.
 
 When recovering AAPCS32 arguments, an unread NZCV result of a Thumb frame
 adjustment does not expose the stack address. A byte saved from an incoming

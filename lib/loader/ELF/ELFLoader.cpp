@@ -535,6 +535,10 @@ llvm::Expected<BinaryImage> ELFLoader::readBuffer(llvm::MemoryBufferRef Buffer,
   }();
   if (llvm::Error E = applyARMFunctionModeHints(Img, ARMFunctionModes))
     return std::move(E);
+  // Firmware reaches most of its routines through tables and literals no
+  // relocation marks: the image is linked where it runs.
+  if (HasProgramHeaders && ForAnalysis)
+    addCortexMStoredCodePointers(Img);
   ARMModeDiscovery ARMModes(Img);
   if (Img.Arch == Arch::ARM && !Img.IsRelocatable && HasProgramHeaders)
     if (llvm::Error E =

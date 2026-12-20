@@ -129,6 +129,17 @@ void recordARMCodePointerMode(BinaryImage &Img, uint64_t Pointer,
 /// once every symbol has stated its own.
 void recordARMStoredCodePointerModes(BinaryImage &Img);
 
+/// For an M-profile image: the Thumb code it takes the address of, added as
+/// function starts discovery still has to decode (Symbol::IsBoundaryGuess).
+/// They are the targets of aligned words that hold a Thumb address of the
+/// image's code, where an instruction loads the word as a literal or a
+/// table of such words holds it, and where the target follows the end of
+/// other code, a literal pool or padding, as a function does.  The words
+/// after an indexed load of the PC are that jump's table: they name places
+/// inside a function.  Such an address may still be data that only looks
+/// like one; discovery decides.
+void addCortexMStoredCodePointers(BinaryImage &Img);
+
 /// Reachable ARM/Thumb mode discovery for one image, which keeps what it
 /// decoded: evidence read later, the landing pads of the exception tables,
 /// extends it without decoding the image again.

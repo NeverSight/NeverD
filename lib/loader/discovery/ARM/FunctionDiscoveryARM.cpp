@@ -28,6 +28,7 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/bit.h"
@@ -514,6 +515,111 @@ void recordARMStoredCodePointerModes(BinaryImage &Img) {
     if (const uint8_t *Bytes = Img.readVA(Slot.Address, sizeof(uint32_t)))
       recordARMCodePointerMode(Img, readLE<uint32_t>(Bytes),
                                ARMCodePointerUse::Stored);
+}
+
+void addCortexMStoredCodePointers(BinaryImage &Img) {
+  if (Img.Arch != Arch::ARM || !Img.ARMMicrocontrollerProfile ||
+      Img.IsRelocatable)
+    return;
+  const auto Halfword = [&](va_t Address) -> std::optional<uint16_t> {
+    const uint8_t *Bytes = Img.readVA(Address, 2);
+    return Bytes ? std::optional<uint16_t>(readLE<uint16_t>(Bytes))
+                 : std::nullopt;
+  };
+  const auto Word = [&](va_t Address) -> std::optional<uint32_t> {
+    const uint8_t *Bytes = Img.readVA(Address, 4);
+    return Bytes ? std::optional<uint32_t>(readLE<uint32_t>(Bytes))
+                 : std::nullopt;
+  };
+  // The code a word names: its address without the Thumb bit, in a section
+  // of code, where neither erased nor blank flash starts.
+  const auto Points = [&](va_t Slot) -> std::optional<va_t> {
+    const std::optional<uint32_t> Value = Word(Slot);
+    if (!Value || !(*Value & 1u))
+      return std::nullopt;
+    const va_t Target = *Value & ~uint32_t(1);
+    const Section *Code = Img.getSectionFor(Target);
+    const std::optional<uint16_t> First = Halfword(Target);
+    if (!Code || !Code->isExecutable() || !First || *First == 0 ||
+        *First == 0xffff)
+      return std::nullopt;
+    return Target;
+  };
+  // The literals the code loads, LDR (literal) in its 16- and 32-bit forms,
+  // and the tables of its indexed loads of the PC (`ldr.w pc, [rN, rM, lsl
+  // #2]`): the words that follow one, as far as they name code.
+  llvm::DenseSet<va_t> Loaded, JumpTables;
+  for (const Section &Sec : Img.Sections) {
+    if (!Sec.isExecutable() || Sec.Size < 2 || !Img.readVA(Sec.VA, Sec.Size))
+      continue;
+    const va_t End = Sec.VA + Sec.Size;
+    for (va_t At = Sec.VA & ~va_t(1); At + 2 <= End; At += 2) {
+      const uint16_t High = *Halfword(At);
+      const va_t PC = (At + 4) & ~va_t(3);
+      if ((High & 0xf800) == 0x4800) {
+        Loaded.insert(PC + (High & 0xffu) * 4);
+      } else if (At + 4 <= End && (High & 0xff7f) == 0xf85f) {
+        const va_t Offset = *Halfword(At + 2) & 0xfffu;
+        if (High & 0x80)
+          Loaded.insert(PC + Offset);
+        else if (Offset <= PC)
+          Loaded.insert(PC - Offset);
+      } else if (At + 4 <= End && (High & 0xfff0) == 0xf850 &&
+                 (*Halfword(At + 2) & 0xffc0) == 0xf000) {
+        for (va_t Slot = llvm::alignTo(At + 4, 4);
+             Slot + 4 <= End && Points(Slot); Slot += 4)
+          JumpTables.insert(Slot);
+      }
+    }
+  }
+  // What a function follows: the start of its section, the end of other
+  // code, a literal pool, or padding.
+  const auto FollowsEnd = [&](va_t Target) {
+    const Section *Code = Img.getSectionFor(Target);
+    if (Target < Code->VA + 2)
+      return true;
+    const std::optional<uint16_t> Last = Halfword(Target - 2);
+    if (!Last)
+      return false;
+    if (*Last == 0x4770 || (*Last & 0xff87) == 0x4700 ||
+        (*Last & 0xff00) == 0xbd00 || (*Last & 0xf800) == 0xe000 ||
+        *Last == 0xbf00 || *Last == 0)
+      return true;
+    if (Target < Code->VA + 4)
+      return false;
+    const std::optional<uint16_t> First = Halfword(Target - 4);
+    return First &&
+           ((*First == 0xe8bd && (*Last & 0x8000)) ||
+            (*First == 0xf85d && *Last == 0xfb04) ||
+            ((*First & 0xf800) == 0xf000 && (*Last & 0xd000) == 0x9000) ||
+            (Target % 4 == 0 && Loaded.count(Target - 4)));
+  };
+  llvm::DenseSet<va_t> Starts;
+  for (const Symbol &Sym : Img.Symbols)
+    if (Sym.IsFunc)
+      Starts.insert(clearThumbBit(Sym.Addr));
+  std::vector<va_t> Targets;
+  for (const Section &Sec : Img.Sections) {
+    if (!Sec.isReadable() || Sec.Size < 4 || !Img.readVA(Sec.VA, Sec.Size))
+      continue;
+    const va_t End = Sec.VA + Sec.Size;
+    for (va_t Slot = llvm::alignTo(Sec.VA, 4); Slot + 4 <= End; Slot += 4) {
+      const std::optional<va_t> Target = Points(Slot);
+      if (!Target || JumpTables.count(Slot) || Starts.count(*Target))
+        continue;
+      const bool InTable = (Slot >= Sec.VA + 4 && Points(Slot - 4)) ||
+                           (Slot + 8 <= End && Points(Slot + 4));
+      if ((Loaded.count(Slot) || InTable) && FollowsEnd(*Target))
+        Targets.push_back(*Target);
+    }
+  }
+  llvm::sort(Targets);
+  Targets.erase(std::unique(Targets.begin(), Targets.end()), Targets.end());
+  for (const va_t Target : Targets) {
+    auto Candidate = Symbol::makeFunc(Target);
+    Candidate.IsBoundaryGuess = true;
+    Img.Symbols.push_back(std::move(Candidate));
+  }
 }
 
 namespace {
