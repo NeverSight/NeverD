@@ -527,6 +527,12 @@ V9 schema 测试往返验证八种次功能名称，并与生命周期完成共�
 和 musl 缓冲区类型编译生成的 C。输入 IR 含多余的寄存器值。运行测试分别检查
 跳过和执行清理回调的结果。
 
+`MedABIPass.SysVCallbackTableBaseDoesNotProveMissingArguments` 组合检查目标加载块、
+前序寄存器参数是否完整以及是否存在第五个参数。`NeverDSysVCallContractTests` 中的
+`RepeatedCallbackDoesNotPassItsOwnClobber` 在循环中调用保存的入口指针，检查两条
+C 路径。对照用例分别补齐缺失的寄存器参数、初始化相邻栈字、显式设置 AL 或在每次
+循环时重新加载目标。
+
 ### 钉住的二进制 corpus
 
 其它每个测试套件都自己构建被测对象，corpus 不是：它是一个子模块，装的是真实工具链

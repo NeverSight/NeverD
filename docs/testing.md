@@ -25034,6 +25034,14 @@ C against independent glibc and musl buffer declarations. It passes extra
 register values in the input IR and checks that pop calls the handler
 only when requested.
 
+`MedABIPass.SysVCallbackTableBaseDoesNotProveMissingArguments` varies
+the target load block, the completeness of the preceding register values
+and the presence of a fifth argument. In `NeverDSysVCallContractTests`,
+`RepeatedCallbackDoesNotPassItsOwnClobber` sends a saved entry pointer
+around a loop and checks both C routes. Its controls set the missing
+register, initialize a neighboring stack word, set AL explicitly or
+reload the target on each iteration.
+
 The LLVMCValues
 cases it rests on compile and run on the host:
 `ACallerWithUnwindInformationSeesItsCalleeDeclared` declares a callee whose

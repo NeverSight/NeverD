@@ -18471,10 +18471,24 @@ from the extra read itself.
 
 An untyped amd64 ELF callback cannot acquire an argument from a merge
 of call clobbers and unbound entry scratch. When the target is loaded
-in the call block, each register in the trailing run with no setup there
-needs a value on every path. Preserve declared inputs, actual writes
-and the positions of gaps before later established arguments. HighC
-carries the predecessor setup's SSA identity through its argument scan
+in the call block or its uninterrupted predecessor setup, each register
+in the trailing run with no setup needs a value on every path. In
+`mov rcx, [rdi]` followed by `call [rcx + offset]`, the call already
+needs RCX to reach the target. The table pointer alone cannot establish
+missing arguments before it. Preserve the pointer when the preceding
+slots are complete, and keep the positions of gaps before a later
+established argument.
+
+The SysV ELF policy also checks callbacks through an unchanged entry
+pointer. Only for such a stable target can a runtime value in AL
+establish fixed arity at an indirect site. If a loop PHI brings back
+the same call's register clobber, the inferred register arguments stop
+there, even if a later register holds a temporary. With integer registers
+still free, a single word stored at the call SP is a local when the
+arguments include both its address and its exact initial value. A pointer
+to a neighboring word does not establish this.
+
+HighC carries the predecessor setup's SSA identity through its argument scan
 so a loop merging only clobbers cannot regrow an input rejected by MedIR.
 This scan stops at a preceding ordinary call: a predicate leaving its
 argument intact does not set it up for the callback it guards.
