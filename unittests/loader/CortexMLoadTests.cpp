@@ -50,8 +50,9 @@ struct InputFile {
 };
 
 /// A stripped AArch32 executable: Thumb returns in .text at 0x8000 and a
-/// build attribute table naming the processor's profile.
-std::vector<uint8_t> armExecutable(char Profile) {
+/// build attribute table naming the processor's profile.  \p EntryBit is
+/// bit 0 of the entry address its header states.
+std::vector<uint8_t> armExecutable(char Profile, uint32_t EntryBit = 1) {
   using namespace llvm::ELF;
   using ELFT = llvm::object::ELF32LE;
   constexpr uint32_t TextOff = 0x100, AttrOff = 0x200, NamesOff = 0x240,
@@ -68,7 +69,7 @@ std::vector<uint8_t> armExecutable(char Profile) {
   Header.e_type = ET_EXEC;
   Header.e_machine = EM_ARM;
   Header.e_version = EV_CURRENT;
-  Header.e_entry = TextVA | 1;
+  Header.e_entry = TextVA | EntryBit;
   Header.e_flags = EF_ARM_EABI_VER5;
   Header.e_phoff = sizeof(ELFT::Ehdr);
   Header.e_shoff = SectionsOff;
@@ -140,6 +141,29 @@ TEST(CortexMLoad, AnAProfileELFImageNamesNoStateForUnmarkedCode) {
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
   EXPECT_EQ(Image->ARMRequiredMode, InstructionMode::Default);
   EXPECT_FALSE(Image->instructionModeAt(0x8004));
+}
+
+TEST(CortexMLoad, AnMProfileEntryWithItsStateBitClearIsThumb) {
+  // Firmware whose reset routine is not marked as a Thumb function gets an
+  // entry address with bit 0 clear.  The processor has no ARM state to enter,
+  // so the image loads and its entry decodes as Thumb.
+  InputFile Input(armExecutable('M', /*EntryBit=*/0), "elf");
+  auto Image = ELFLoader().load(std::string(Input.Path));
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  EXPECT_EQ(Image->Entry, 0x8000u);
+  EXPECT_EQ(Image->ARMRequiredMode, InstructionMode::Thumb);
+  EXPECT_EQ(Image->instructionModeAt(0x8000), InstructionMode::Thumb);
+  EXPECT_EQ(Image->instructionModeAt(0x8004), InstructionMode::Thumb);
+}
+
+TEST(CortexMLoad, AnAProfileEntryWithItsStateBitClearIsARM) {
+  // A processor with both states enters the image in the state its entry
+  // address names.
+  InputFile Input(armExecutable('A', /*EntryBit=*/0), "elf");
+  auto Image = ELFLoader().load(std::string(Input.Path));
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  EXPECT_EQ(Image->ARMRequiredMode, InstructionMode::Default);
+  EXPECT_EQ(Image->instructionModeAt(0x8000), InstructionMode::ARM);
 }
 
 /// A flash image for a part at \p Base: a vector table, Thumb returns for
