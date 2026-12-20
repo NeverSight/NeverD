@@ -28471,6 +28471,18 @@ addresses and saved frame pointers have no scalar representation.
 `kMaxNEWordCallDepth` bounds the active chain. The routine's instruction and
 operation limits apply across all calls, including repeated uses of a body.
 
+A pending `push cs` reserves the second word of a far return address.
+Only a subsequent direct near call can complete the pair. Each invocation
+tracks its own return width and any pending BP mark. BP adjustments leave
+carry untouched. Reading another flag they produce requires a value for BP
+that the private frame model does not expose. Rebuilding SP with BP-relative
+`lea` changes stack depth while preserving all flags.
+
+DS is an opaque word. When it is present, the backward analysis also starts
+at every write to DS. Only full word copies can propagate this obligation,
+and only the original selector can satisfy it at entry. The result and
+control-flow analysis independently rejects any dependence on that word.
+
 If an instruction writes either byte separately, the adapter represents
 the two bytes as distinct function temporaries throughout the routine.
 Word reads join the low and high bytes in x86 order. Word writes define

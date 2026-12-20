@@ -51,6 +51,8 @@ constexpr uint16_t NearFrame = Word, FarFrame = 2 * Word;
 // A stack slot's low 16 bits encode its signed displacement from entry SP.
 constexpr uint64_t RegisterBase = 0x100000;
 constexpr uint64_t StackBase = RegisterBase + 0x10000;
+// DS is an opaque selector. No part of it can become a C parameter.
+constexpr uint64_t DS = StackBase - Word;
 constexpr uint64_t AX = RegisterBase + x86reg::RAX;
 // The deepest representable private word has entry offset INT16_MIN.
 constexpr int MaxDepth = -INT16_MIN;
@@ -166,6 +168,9 @@ struct Frame {
   int EntryDepth = 0;
   // A callee can address arguments up to the caller's saved state.
   int ArgumentEnd = INT16_MAX + 1;
+  uint16_t ReturnBytes = NearFrame;
+  bool PushedCS = false;
+  bool MarkedBP = false;
   bool stable() const { return State == Bare || State == Open; }
   int protectedDepth() const { return State == Bare ? EntryDepth : BPDepth; }
   bool operator==(const Frame &) const = default;
@@ -195,6 +200,8 @@ struct Step {
   std::optional<Point> Target;
   bool FallsThrough = true;
   bool AdjustsSP = false;
+  bool AdjustsBP = false;
+  bool CopiesWord = false;
   bool ConditionalWrite = false;
   bool Returns = false;
   Needs Reads, Writes, Live;
@@ -229,7 +236,7 @@ private:
   std::map<Point, Step> Steps;
   std::map<uint64_t, size_t> Slots;
   std::set<uint64_t> SplitWords;
-  Needs Flags;
+  Needs Flags, BPFlags;
   WordRoutine Result;
   bool SawReturn = false;
   size_t Operations = 0;
@@ -260,7 +267,7 @@ private:
                      std::optional<unsigned> Count = std::nullopt);
   llvm::Error byteViews(Step &S, unsigned At);
   llvm::Error observe(Step &S, unsigned At);
-  enum class Demand { AllReads, ResultAndControl };
+  enum class Demand { AllReads, RestoreDS, ResultAndControl };
   llvm::Error propagate(Demand Mode);
   llvm::Error inputs();
   void blocks();
@@ -374,6 +381,7 @@ llvm::Error Lowering::nearCall(const CodeInstruction &Listed, const cs_insn &I,
   Frame Child;
   Child.Depth = Child.EntryDepth = Stack.Depth + NearFrame;
   Child.ArgumentEnd = -Stack.protectedDepth();
+  Child.ReturnBytes = Stack.PushedCS ? FarFrame : NearFrame;
   Stack = Child;
   branch(S, {Context, *Listed.NearTarget});
   return llvm::Error::success();
@@ -382,6 +390,8 @@ llvm::Error Lowering::nearCall(const CodeInstruction &Listed, const cs_insn &I,
 llvm::Error Lowering::finishReturn(const cs_insn &I, Step &S, Frame &Stack) {
   const auto &D = I.detail->x86;
   const auto At = static_cast<unsigned>(I.address);
+  if (Stack.MarkedBP)
+    return fail(At, "return before clearing the BP mark");
   if (Stack.State != Frame::Bare)
     return fail(At, "return before the BP frame was restored");
   if (Stack.Depth != Stack.EntryDepth)
@@ -392,10 +402,15 @@ llvm::Error Lowering::finishReturn(const cs_insn &I, Step &S, Frame &Stack) {
   const uint16_t Pop =
       D.op_count ? static_cast<uint16_t>(D.operands[0].imm) : 0;
   if (S.End.Context) {
-    if (Far)
-      return fail(At, "far return from a near call");
     const Step &Caller = Steps.at(Calls[S.End.Context].Site);
     Stack = Caller.Before;
+    if (Far != Stack.PushedCS)
+      return fail(At, Far ? "far return from a near call"
+                          : "near return after push cs");
+    if (Stack.PushedCS) {
+      Stack.Depth -= Word;
+      Stack.PushedCS = false;
+    }
     if (Pop % Word || Pop > Stack.Depth - Stack.protectedDepth())
       return fail(At, "return exceeds the caller's private words");
     Stack.Depth -= Pop;
@@ -428,6 +443,39 @@ llvm::Error Lowering::instruction(const CodeInstruction &Listed,
     return K < D.op_count && D.operands[K].type == X86_OP_REG &&
            D.operands[K].reg == Reg && D.operands[K].size == Word;
   };
+  if (Stack.PushedCS && I.id != X86_INS_CALL)
+    return fail(At, "expected a direct near call after push cs");
+  if (I.id == X86_INS_PUSH && Register(0, X86_REG_CS)) {
+    // A near call after PUSH CS puts the same-segment far return address
+    // on the stack. Neither half can be used as ordinary data.
+    if (!Stack.stable() || Stack.Depth > MaxDepth - FarFrame)
+      return fail(At, "cannot reserve a far return frame for push cs");
+    Stack.Depth += Word;
+    Stack.PushedCS = true;
+    return llvm::Error::success();
+  }
+  if ((I.id == X86_INS_INC || I.id == X86_INS_DEC) && Register(0, X86_REG_BP)) {
+    // Some Windows frames increment the saved pointer to mark the frame,
+    // then undo the increment after popping BP. Neither operation changes CF.
+    if (Stack.State != Frame::Bare || Stack.MarkedBP != (I.id == X86_INS_DEC))
+      return fail(At, "unexpected BP mark");
+    Stack.MarkedBP = !Stack.MarkedBP;
+    S.AdjustsBP = true;
+    return llvm::Error::success();
+  }
+  if (I.id == X86_INS_MOV && D.op_count == 2 &&
+      (Register(0, X86_REG_DS) || Register(1, X86_REG_DS))) {
+    const bool Restore = Register(0, X86_REG_DS);
+    const auto &R = D.operands[Restore ? 1 : 0];
+    if (!isDataRegister(R) || R.size != Word)
+      return fail(At, "expected a word register for a DS copy");
+    const auto Selector = NdVar::tmp(DS, Word);
+    const auto Value =
+        NdVar::tmp(RegisterBase + mapCapstoneReg(R.reg).Offset, Word);
+    S.Ops.push_back(operation(NdOp::COPY, Restore ? Selector : Value,
+                              {Restore ? Value : Selector}));
+    return llvm::Error::success();
+  }
   if ((I.id == X86_INS_PUSH && Register(0, X86_REG_BP)) ||
       I.id == X86_INS_ENTER) {
     if (Stack.State != Frame::Bare || Stack.Depth > MaxDepth - Word)
@@ -469,6 +517,19 @@ llvm::Error Lowering::instruction(const CodeInstruction &Listed,
   }
   if (I.id == X86_INS_PUSH || I.id == X86_INS_POP)
     return transferWord(I, S, Stack);
+  if (I.id == X86_INS_LEA && Register(0, X86_REG_SP) && D.op_count == 2) {
+    const auto &Source = D.operands[1];
+    if (Stack.State != Frame::Open || Source.type != X86_OP_MEM)
+      return fail(At, "cannot establish SP from BP");
+    const auto &M = Source.mem;
+    if (M.segment != X86_REG_INVALID || M.base != X86_REG_BP ||
+        M.index != X86_REG_INVALID || M.disp > 0 || M.disp % Word ||
+        M.disp < Stack.BPDepth - MaxDepth)
+      return fail(At, "cannot establish SP from BP");
+    // LEA neither reads memory nor changes arithmetic flags.
+    Stack.Depth = Stack.BPDepth - static_cast<int>(M.disp);
+    return llvm::Error::success();
+  }
   if ((I.id == X86_INS_SUB || I.id == X86_INS_ADD) && Register(0, X86_REG_SP) &&
       D.op_count == 2 && D.operands[1].type == X86_OP_IMM && Stack.stable()) {
     const int64_t Bytes = D.operands[1].imm;
@@ -543,7 +604,8 @@ llvm::Expected<int16_t> Lowering::frameOffset(const cs_x86_op &Operand,
   const int64_t Offset = Disp - Stack.BPDepth;
   if ((Disp >= 0 && Disp < Word) || Disp % Operand.size || Disp > INT16_MAX ||
       Offset < -Stack.Depth || Offset >= Stack.ArgumentEnd ||
-      (Offset >= -Stack.EntryDepth && Offset < NearFrame - Stack.EntryDepth))
+      (Offset >= -Stack.EntryDepth &&
+       Offset < Stack.ReturnBytes - Stack.EntryDepth))
     return fail(At, "access overlaps saved state or lies outside the BP frame");
   return static_cast<int16_t>(Offset);
 }
@@ -558,7 +620,9 @@ llvm::Error Lowering::transferWord(const cs_insn &I, Step &S, Frame &Stack) {
   const bool Push = I.id == X86_INS_PUSH;
   const auto &Operand = D.operands[0];
   NdVar Value;
-  if (isDataRegister(Operand)) {
+  if (Operand.type == X86_OP_REG && Operand.reg == X86_REG_DS) {
+    Value = NdVar::tmp(DS, Word);
+  } else if (isDataRegister(Operand)) {
     const auto Reg = mapCapstoneReg(Operand.reg);
     Value = NdVar::tmp(RegisterBase + Reg.Offset, Word);
   } else if (Push && Operand.type == X86_OP_IMM) {
@@ -758,8 +822,11 @@ llvm::Error Lowering::observe(Step &S, unsigned At) {
         Slots.try_emplace(V.Offset, Slots.size() + Word).first->second;
     if (Index >= S.Reads.size())
       return false;
-    if (isFlag(V.Offset))
+    if (isFlag(V.Offset)) {
       Flags.set(Index);
+      if (V.Offset != RegisterBase + x86reg::CF)
+        BPFlags.set(Index);
+    }
     if (Write) {
       S.Writes.set(Index);
       // CMOV reads its old destination on the false path. It cannot
@@ -787,6 +854,8 @@ llvm::Error Lowering::observe(Step &S, unsigned At) {
 llvm::Error Lowering::propagate(Demand Mode) {
   // A word reaches the entry if some path from its use reaches the entry
   // without a definition. Compute that union to a fixed point for loops.
+  const bool Selector = Mode == Demand::RestoreDS;
+  const auto DSIndex = Selector ? Slots.at(DS) : size_t{};
   std::vector<Point> Pending;
   for (auto &[At, S] : Steps) {
     // The same starting SP must leave space on both sides for private
@@ -796,7 +865,9 @@ llvm::Error Lowering::propagate(Demand Mode) {
         (Result.FarReturn ? FarFrame : NearFrame) + Result.ParameterPopBytes;
     if (Below + Above > UINT16_MAX)
       return fail(At.Offset, "the return would require stack wraparound");
-    S.Keep = Mode == Demand::AllReads || S.Returns || S.Target.has_value();
+    S.Keep = Selector ? S.Writes.test(DSIndex)
+                      : Mode == Demand::AllReads || S.Returns ||
+                            S.Target.has_value();
     S.Live = S.Keep ? S.Reads : Needs{};
     if (S.Live.any())
       Pending.push_back(At);
@@ -809,6 +880,8 @@ llvm::Error Lowering::propagate(Demand Mode) {
       auto &Prev = Steps.at(P);
       if (Prev.AdjustsSP && (Flags & S.Live).any())
         return fail(P.Offset, "an instruction reads a stack adjustment flag");
+      if (Prev.AdjustsBP && (BPFlags & S.Live).any())
+        return fail(P.Offset, "an instruction reads a BP flag");
       for (unsigned Flag : Prev.UndefinedFlags) {
         const auto It = Slots.find(RegisterBase + Flag);
         if (It != Slots.end() && S.Live.test(It->second))
@@ -829,6 +902,8 @@ llvm::Error Lowering::propagate(Demand Mode) {
         }
       }
       if (!Prev.Keep && (S.Live & Prev.Writes).any()) {
+        if (Selector && !Prev.CopiesWord)
+          return fail(P.Offset, "cannot restore DS from a modified word");
         Prev.Keep = true;
         Incoming |= Prev.Reads;
       }
@@ -861,9 +936,22 @@ llvm::Error Lowering::inputs() {
     if (Disp < 0 && Required.test(Index))
       return fail(Start, "a local word is read before it is written");
   }
+  // For every write to DS, trace all reaching values through intact
+  // word copies. The only acceptable source at entry is DS itself.
+  const auto Selector = Slots.find(DS);
+  if (Selector != Slots.end()) {
+    if (auto E = propagate(Demand::RestoreDS))
+      return E;
+    Needs Sources = Steps.at(Root).Live;
+    Sources.reset(Selector->second);
+    if (Sources.any())
+      return fail(Start, "cannot restore DS from another entry word");
+  }
   if (auto E = propagate(Demand::ResultAndControl))
     return E;
   const Needs &Live = Steps.at(Root).Live;
+  if (Selector != Slots.end() && Live.test(Selector->second))
+    return fail(Start, "the result or control flow depends on DS");
   std::set<uint64_t> Parameters;
   auto &F = Result.Function;
   for (const auto &[Offset, Index] : Slots) {
@@ -997,6 +1085,13 @@ llvm::Expected<WordRoutine> Lowering::run() {
   if (auto E = decode())
     return std::move(E);
   for (auto &[At, S] : Steps) {
+    // Record the original width before byte views split either word.
+    if (S.Ops.size() == 1) {
+      const auto &O = S.Ops.front();
+      S.CopiesWord = O.Opcode == NdOp::COPY && O.Output.Size == Word &&
+                     O.NumInputs == 1 && O.Inputs[0].Size == Word &&
+                     O.Inputs[0].isTemp() && O.Inputs[0].Offset >= RegisterBase;
+    }
     if (auto E = byteViews(S, At.Offset))
       return std::move(E);
     if (auto E = observe(S, At.Offset))

@@ -25515,6 +25515,10 @@ Near calls exercise shared callees, nested returns, loops, carry across
 calls, byte writes to pushed arguments and cleanup by either party.
 The tests reject recursion, excessive depth, reads of return words,
 unbalanced stacks and disagreement about argument cleanup.
+Windows frame tests cover BP marks, restoring SP with LEA, a same-segment
+far return after PUSH CS and the original DS selector reaching every
+restore. Negative cases overwrite a selector byte, change just one input
+at a join or use a flag computed from the value of BP.
 Byte cases vary every input word and check high and low register aliases,
 byte extension and multiplication, carry into AH, stack byte order and
 joins that define only part of AX. A write to one local byte cannot

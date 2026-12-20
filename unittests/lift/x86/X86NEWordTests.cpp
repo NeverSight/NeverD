@@ -127,6 +127,134 @@ TEST_F(X86NEWord, DescriptorPrivilegeLeavesWordDecodingUnchanged) {
   }
 }
 
+TEST_F(X86NEWord, MarkedWindowsFramesPreserveTheSelectorAndStackWords) {
+  Program P;
+  P.Code = {0x1E, 0x58, 0x90,       // push ds, pop ax, nop
+            0x45, 0x55, 0x89, 0xE5, // inc bp, push bp, mov bp,sp
+            0x1E, 0x8E, 0xD8,       // push ds, mov ds,ax
+            0x8B, 0x46, 6,          // mov ax,[bp+6]
+            0x03, 0x46, 8,          // add ax,[bp+8]
+            0x1F, 0x5D, 0x4D,       // pop ds, pop bp, dec bp
+            0xCA, 4,    0};         // retf 4
+  const auto Source = runNE(P);
+  ASSERT_TRUE(Source.ok()) << Source.err;
+  EXPECT_TRUE(Source.contains("ne_s1_0000(uint16_t sp_4, uint16_t sp_6)"))
+      << Source.out;
+  check(Source.out + R"C(
+int main(void) {
+    for (unsigned x = 0; x < 65536; ++x) {
+        uint16_t y = (uint16_t)(x * 119u + 7u);
+        if (ne_s1_0000(x, y) != (uint16_t)(x + y)) return 1;
+    }
+    return 0;
+}
+)C");
+}
+
+TEST_F(X86NEWord, BPMarksLeaveCarryIntactAndDSCopiesCanPrecedeByteWrites) {
+  Program P;
+  P.Code = {0x39, 0xD8, 0x45, 0x55, 0x89,
+            0xE5,                          // cmp ax,bx, inc bp, build frame
+            0x1E, 0x1F, 0xC9, 0x4D,        // push ds, pop ds, leave, dec bp
+            0x11, 0xD8, 0xC3,              // adc ax,bx, ret
+            0x1E, 0x58, 0x8E, 0xD8,        // push ds, pop ax, mov ds,ax
+            0x88, 0xD8, 0x88, 0xDC, 0xC3}; // mov al,bl, mov ah,bl, ret
+  P.Entries = {{0, true}, {13, true}};
+  checkExports(P, R"C(
+int main(void) {
+    for (unsigned x = 0; x < 65536; ++x) {
+        uint16_t y = (uint16_t)(x * 117u + 3u);
+        if (ne_s1_0000(x, y) != (uint16_t)(x + y + (x < y))) return 1;
+        if (ne_s1_000d(x) != (x & 255u) * 257u) return 2;
+    }
+    return 0;
+}
+)C");
+}
+
+TEST_F(X86NEWord, SelectorRestoresNeedTheOriginalWordOnEveryPath) {
+  Program P;
+  P.Code = {0x1E, 0x58, 0xC3};
+  refuse(P, "depends on DS");
+  P.Code = {0x1E, 0x58, 0x85, 0xC0, 0x74, 1, 0x43, 0x89, 0xD8, 0xC3};
+  refuse(P, "depends on DS");
+  P.Code = {0x53, 0x1F, 0x40, 0xC3};
+  refuse(P, "restore DS");
+  P.Code = {0x1E, 0x58, 0x39, 0xD9, 0x74, 2,   0x89,
+            0xD8, 0x8E, 0xD8, 0x31, 0xC0, 0xC3};
+  refuse(P, "restore DS");
+  P.Code = {0xC8, 0, 0, 0, 0x1E, 0x88, 0x5E, 0xFF, 0x1F, 0x40, 0xC9, 0xC3};
+  refuse(P, "restore DS");
+  P.Code = {0x1E, 0x58, 0x40, 0x8E, 0xD8, 0x31, 0xC0, 0xC3};
+  refuse(P, "restore DS");
+  // The callee writes AH even though the caller discards AX after the
+  // attempted selector restore.
+  P.Code = {0x1E, 0x58, 0xE8, 5,    0,    0x8E, 0xD8,
+            0x31, 0xC0, 0xC3, 0xB4, 0x12, 0xC3};
+  refuse(P, "restore DS");
+  // Moving SP back over the same address does not revive a saved selector.
+  P.Code = {0x55, 0x89, 0xE5, 0x1E, 0x8D, 0x66, 0,
+            0x8D, 0x66, 0xFE, 0x1F, 0x40, 0xC9, 0xC3};
+  refuse(P, "before it is written");
+  P.Code = {0x45, 0x55, 0x89, 0xE5, 0x40, 0xC9, 0xC3};
+  refuse(P, "BP mark");
+  P.Code = {0x45, 0x55, 0x89, 0xE5, 0xC9, 0x4D, 0x74, 1, 0x40, 0x40, 0xC3};
+  refuse(P, "BP flag");
+}
+
+TEST_F(X86NEWord, PushingCSBeforeANearCallBuildsAFarReturnFrame) {
+  Program P;
+  P.Code = {0x53, 0x0E, 0xE8, 1,    0, 0xC3, // push bx, push cs, call read, ret
+            0x45, 0x55, 0x89, 0xE5,          // read: inc bp, push bp, mov bp,sp
+            0x8B, 0x46, 6,    0x40,          // mov ax,[bp+6], inc ax
+            0xC9, 0x4D, 0xCA, 2,    0};      // leave, dec bp, retf 2
+  const auto Source = runNE(P);
+  ASSERT_TRUE(Source.ok()) << Source.err;
+  EXPECT_TRUE(Source.contains("near return, popping 0 argument bytes"));
+  check(Source.out + R"C(
+int main(void) {
+    for (unsigned x = 0; x < 65536; ++x)
+        if (ne_s1_0000(x) != (uint16_t)(x + 1)) return 1;
+    return 0;
+}
+)C");
+  P.Code[12] = 4;
+  refuse(P, "saved state");
+  P.Code[12] = 6;
+  P.Code[16] = 0xC2;
+  refuse(P, "near return");
+  P.Code = {0x0E, 0x58, 0xC3};
+  refuse(P, "push cs");
+}
+
+TEST_F(X86NEWord, SPRebasedFromBPLeavesFlagsAndLiveWordsAlone) {
+  Program P;
+  P.Code = {
+      0x55, 0x89, 0xE5, 0x50, 0x53,  // push bp, mov bp,sp, push ax, push bx
+      0x39, 0xD8, 0x8D, 0x66, 0xFE,  // cmp ax,bx, lea sp,[bp-2]
+      0x58, 0x11, 0xD8, 0x5D, 0xC3}; // pop ax, adc ax,bx, pop bp, ret
+  const auto Source = runNE(P);
+  ASSERT_TRUE(Source.ok()) << Source.err;
+  check(Source.out + R"C(
+int main(void) {
+    for (unsigned x = 0; x < 65536; ++x) {
+        uint16_t y = (uint16_t)(x * 129u + 311u);
+        if (ne_s1_0000(x, y) != (uint16_t)(x + y + (x < y))) return 1;
+    }
+    return 0;
+}
+)C");
+  P.Code[9] = 2;
+  refuse(P, "SP from BP");
+  P.Code[9] = 0xFF;
+  refuse(P, "SP from BP");
+  P.Code[9] = 0xFA;
+  P.Code[13] = 0xC9; // leave can discard the other two words
+  refuse(P, "before it is written");
+  P.Code = {0xC8, 0, 0, 0, 0x8D, 0x62, 0, 0x40, 0xC9, 0xC3};
+  refuse(P, "SP from BP");
+}
+
 TEST_F(X86NEWord, NearCallsBindEachReturnToItsCallerAndPrivateArguments) {
   Program P;
   P.Code = {0x53, 0xE8, 7,   0, // push bx, call twice
