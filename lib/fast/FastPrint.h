@@ -206,6 +206,16 @@ private:
     uint32_t FailsIn = NoBlock;
   };
   Selection Selected;
+  /// The block the tests of the condition being written all lead to where
+  /// it fails, or all where it holds, and nothing else leads to: that arm
+  /// of its `if`, though several edges enter it. NoBlock for none.
+  uint32_t JoinArm = NoBlock;
+  /// The block Chosen was just set for, by sharedArm: its own text takes
+  /// the choice as it is.
+  uint32_t ChosenFor = NoBlock;
+  /// The block \p X's condition, with the tests joined to it, leads to by
+  /// more than one of its tests and that nothing else leads to.
+  uint32_t sharedArm(uint32_t X);
   /// Sets Selected for the choice Chosen holds, where it is one of two
   /// values and both ways go on to \p Next.
   void select(uint32_t Next);

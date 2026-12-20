@@ -5027,6 +5027,38 @@ TEST(FastDecompile, AChoiceOfTwoValuesForARegisterIsOneExpression) {
   EXPECT_NE(Pick.find("*(uint32_t *)rsi = "), std::string::npos) << Pick;
 }
 
+// Where the tests of one condition all lead when it fails is one block
+// several edges enter, and nothing else leads to it: it is that arm of the
+// `if`, written in it. A choice that so gives a register one or zero is
+// worth what the condition is worth: `r = a && b;`.
+//
+//   both:  test %edi, %edi; je 1f; cmpl $0, (%rsi); je 1f; mov $1, %eax;
+//          jmp 2f; 1: mov $0, %eax; 2: mov %eax, (%rdx); ret
+//   guard: test %edi, %edi; je 1f; cmpl $0, (%rsi); je 1f; movl $7, (%rdx);
+//          movl $8, 4(%rdx); ret; 1: movl $9, (%rdx); ret
+TEST(FastDecompile, WhereTheTestsOfAConditionLeadIsAnArmOfItsIf) {
+  const uint8_t Code[] = {0x85, 0xff, 0x74, 0x0c, 0x83, 0x3e, 0x00, 0x74, 0x07,
+                          0xb8, 0x01, 0x00, 0x00, 0x00, 0xeb, 0x05, 0xb8, 0x00,
+                          0x00, 0x00, 0x00, 0x89, 0x02, 0xc3, 0x0f, 0x1f, 0x84,
+                          0x00, 0x00, 0x00, 0x00, 0x00, 0x85, 0xff, 0x74, 0x13,
+                          0x83, 0x3e, 0x00, 0x74, 0x0e, 0xc7, 0x02, 0x07, 0x00,
+                          0x00, 0x00, 0xc7, 0x42, 0x04, 0x08, 0x00, 0x00, 0x00,
+                          0xc3, 0xc7, 0x02, 0x09, 0x00, 0x00, 0x00, 0xc3};
+  const std::string Text =
+      decompileCode(Code, {{0x401000, "both"}, {0x401020, "guard"}});
+  const std::string Both = functionText(Text, "both");
+  EXPECT_NE(Both.find("rax = (uint32_t)rdi != 0 && *(uint32_t *)rsi != 0;\n"),
+            std::string::npos)
+      << Both;
+  EXPECT_EQ(Both.find("if ("), std::string::npos) << Both;
+  EXPECT_EQ(Both.find("goto"), std::string::npos) << Both;
+  const std::string Guard = functionText(Text, "guard");
+  EXPECT_EQ(Guard.find("goto"), std::string::npos) << Guard;
+  EXPECT_EQ(timesWritten(Guard, "if ("), 1u) << Guard;
+  EXPECT_NE(Guard.find("*(uint32_t *)rdx = 9;"), std::string::npos) << Guard;
+  EXPECT_NE(Guard.find("*(uint32_t *)rdx = 7;"), std::string::npos) << Guard;
+}
+
 // A loop that holds nothing but tests has one condition, as the source's
 // `while (a && b);` has: the test that repeats it is joined to the one
 // before, which is the loop's head.
@@ -5832,14 +5864,16 @@ TEST(FastDecompile, PE64FollowsGuardedEntriesThroughTwoTables) {
   Slots[18] = 1;
   Code[4] = 0x2f; // The only path to the table now passes the check.
   const std::string Closed = Render();
-  // The two tests that guard the table are one condition, as `&&` wrote
-  // them: the second only tests, and fails to where the first fails.
-  EXPECT_NE(Closed.find("if ((uint32_t)rdx != 0 && (uint32_t)rcx <= 1) {"),
+  // The two tests that guard the table are one condition: the second only
+  // tests, and fails to where the first fails. Where they both lead when
+  // it fails is that arm of the `if`, and the table follows it.
+  EXPECT_NE(Closed.find("if ((uint32_t)rdx == 0 || (uint32_t)rcx > 1) {\n"
+                        "        return 0;\n    }\n"),
             std::string::npos)
       << Closed;
-  EXPECT_NE(Closed.find("case 2:\n            return 0x14;"), std::string::npos)
+  EXPECT_NE(Closed.find("case 2:\n        return 0x14;"), std::string::npos)
       << Closed;
-  EXPECT_NE(Closed.find("case 3:\n            return 0xa;"), std::string::npos)
+  EXPECT_NE(Closed.find("case 3:\n        return 0xa;"), std::string::npos)
       << Closed;
   EXPECT_EQ(Closed.find("runtime target"), std::string::npos) << Closed;
   Code[6] = 0xfa; // Testing edx leaves the byte index unbounded.

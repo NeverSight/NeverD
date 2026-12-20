@@ -18122,7 +18122,12 @@ next, is one of two values and is written as one conditional expression,
 code keeps a source `if` that assigns a variable as stores to the variable's
 slot, so what reaches this form is a conditional expression of the source or
 a choice the compiler made of one. A return of what each path set still
-stays each path's own. Where the
+stays each path's own. Where the two values are one and zero, the choice is
+worth what its condition is worth and is written as the condition:
+`r = a && b;`. The block the tests of one condition all lead to where it
+fails, or all where it holds, and that nothing else leads to, is that arm
+of the `if` though several edges enter it: it is written in the `if`, and
+what follows the `if` is the block after it. Where the
 way on that the code keeps right after the test never comes back, ending
 in a call that does not return or being the lone `return;` of a function
 that returns nothing, that way is the body of the `if`, and what the jump

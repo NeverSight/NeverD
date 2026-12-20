@@ -3104,8 +3104,9 @@ FunctionPrinter::Arm FunctionPrinter::armOf(uint32_t From, uint32_t To,
       break;
     }
   }
-  if (!Emitted[To] && !Structure->Placed[To] &&
-      Structure->OnlyFrom[To] == From && Level < limits::kMaxNesting)
+  if (!Emitted[To] && Level < limits::kMaxNesting &&
+      (To == JoinArm ||
+       (!Structure->Placed[To] && Structure->OnlyFrom[To] == From)))
     return Arm::Inline;
   if (returnAt(To) != NoBlock)
     return Arm::Copy;
@@ -3398,7 +3399,8 @@ uint32_t FunctionPrinter::callInTest(uint32_t Id) const {
 bool FunctionPrinter::onlyAssigns(uint32_t Id, uint32_t From, uint32_t &Cell,
                                   Value &V, uint32_t &Onward) const {
   if (Id == NoBlock || Emitted[Id] || Omitted[Id] || Dead[Id] ||
-      Structure->Placed[Id] || Structure->OnlyFrom[Id] != From ||
+      (Id != JoinArm &&
+       (Structure->Placed[Id] || Structure->OnlyFrom[Id] != From)) ||
       Structure->HeadsLoop[Id] || !Structure->after(Id).empty() ||
       Survivor[Id] != NoBlock || NeedsLabel[Id])
     return false;
@@ -3529,11 +3531,18 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
       indent();
       cellName(Both.Cell);
       Out->append(" = ");
-      tests(Whole, Whole.Tests.size(), /*Negated=*/false, PrecTernary + 1);
-      Out->append(" ? ");
-      value(Both.Holds, PrecTernary + 1);
-      Out->append(" : ");
-      value(Both.Fails, PrecTernary);
+      // One and zero are what the condition itself is worth.
+      const std::optional<uint64_t> One = Values.asConstant(Both.Holds);
+      const std::optional<uint64_t> Zero = Values.asConstant(Both.Fails);
+      if (One && Zero && *One + *Zero == 1) {
+        tests(Whole, Whole.Tests.size(), /*Negated=*/*One == 0, PrecLowest);
+      } else {
+        tests(Whole, Whole.Tests.size(), /*Negated=*/false, PrecTernary + 1);
+        Out->append(" ? ");
+        value(Both.Holds, PrecTernary + 1);
+        Out->append(" : ");
+        value(Both.Fails, PrecTernary);
+      }
       Out->append(";\n");
       UseAssigned = false;
       Assigned.clear();
@@ -3544,6 +3553,8 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
   // A fallthrough into another function has no local successor.
   Arm Else = Whole.Else == NoBlock ? Arm::None
                                    : armOf(Whole.ElseFrom, Whole.Else, Next);
+  // The arms written below have conditions of their own.
+  JoinArm = NoBlock;
   // A way that only passes blocks that write nothing, which nothing else
   // leads to, on to where the choice goes on is no arm: control runs off
   // the end of what is written, and the blocks passed are written by this.
@@ -3813,11 +3824,13 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
                                                      : G.Next;
     Selected = {};
     if (End && End->Kind == StatementKind::Branch) {
-      choose(X, *End);
+      if (ChosenFor != X)
+        choose(X, *End);
       select(Next);
     } else {
       Chosen.Tests.clear();
     }
+    ChosenFor = NoBlock;
     uint32_t Tail = Onward != NoBlock && Level < limits::kMaxNesting
                         ? returnAt(Onward)
                         : NoBlock;
@@ -3994,12 +4007,54 @@ void FunctionPrinter::unreached(uint32_t Id) {
       Emitted[Other] = 1;
 }
 
+uint32_t FunctionPrinter::sharedArm(uint32_t X) {
+  const Statement *End = endOf(X);
+  if (!End || End->Kind != StatementKind::Branch)
+    return NoBlock;
+  choose(X, *End);
+  ChosenFor = X;
+  if (Chosen.Tests.size() < 2)
+    return NoBlock;
+  for (uint32_t Side : {Chosen.Else, Chosen.Taken}) {
+    if (Side == NoBlock || Emitted[Side] || Omitted[Side] || Dead[Side] ||
+        !Structure->Placed[Side] || Structure->HeadsLoop[Side] ||
+        Graph->Blocks[Side].ExceptionEntry)
+      continue;
+    unsigned Tests = 0;
+    bool Others = false;
+    for (uint32_t Pred : Graph->preds(Graph->Blocks[Side])) {
+      if (llvm::any_of(Chosen.Tests, [&](const JoinedTest &Test) {
+            return Test.Block == Pred;
+          }))
+        ++Tests;
+      else
+        Others = true;
+    }
+    if (!Others && Tests >= 2)
+      return Side;
+  }
+  return NoBlock;
+}
+
 bool FunctionPrinter::sequence(uint32_t X, uint32_t Next) {
   const llvm::ArrayRef<uint32_t> After = Structure->after(X);
-  bool Falls = own(X, firstWritten(After, 0, Next));
+  // Where several tests of one condition lead when it fails, or when it
+  // holds, is one arm of its `if`, written in it: what the `if` goes on to
+  // is the block after that one.
+  uint32_t First = firstWritten(After, 0, Next);
+  uint32_t Arm = sharedArm(X);
+  if (Arm != NoBlock && Arm == First && Level < limits::kMaxNesting) {
+    const size_t At = llvm::find(After, Arm) - After.begin();
+    First = firstWritten(After, At + 1, Next);
+  } else {
+    Arm = NoBlock;
+  }
+  JoinArm = Arm;
+  bool Falls = own(X, First);
+  JoinArm = NoBlock;
   for (size_t I = 0; I < After.size(); ++I) {
     const uint32_t Id = After[I];
-    if (Omitted[Id])
+    if (Omitted[Id] || (Id == Arm && Emitted[Id]))
       continue;
     if (Dead[Id]) {
       unreached(Id);
