@@ -3343,7 +3343,10 @@ private slots:
     QFETCH(int, kind);
     Session session(QStringLiteral("unused-worker"));
     AddressSpace space;
-    ChooserView list(session, space, ChooserKind(kind));
+    // The window manager can constrain a top-level window on a scaled
+    // display. Give the pane under test its own width, as in the workbench.
+    QWidget window;
+    ChooserView list(session, space, ChooserKind(kind), &window);
     auto &model = list.model();
     auto *table = list.table();
     auto *header = table->header();
@@ -3356,9 +3359,12 @@ private slots:
                                     {"status", "conditional"},
                                     {"string_address", "0x402000"},
                                     {"text", "<b>Hi</b>\n"}}});
-    list.resize(1400, 280);
-    list.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&list));
+    const QSize wide(1400, 280);
+    list.resize(wide);
+    window.resize(wide);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QCOMPARE(list.size(), wide);
     QCOMPARE(header->hiddenSectionCount(), 0);
     table->setCurrentIndex(model.index(0, 0));
     const auto original = list.selectedText();
@@ -3403,7 +3409,7 @@ private slots:
       QVERIFY(header->sectionSize(text) >=
               20 * table->fontMetrics().horizontalAdvance('0'));
     }
-    list.resize(1400, 280);
+    list.resize(wide);
     QTRY_COMPARE(header->hiddenSectionCount(), 0);
     QCOMPARE(header->sectionSize(0), addressWidth);
     QCOMPARE(header->length(), table->viewport()->width());
