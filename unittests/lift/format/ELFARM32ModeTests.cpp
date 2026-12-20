@@ -2558,8 +2558,9 @@ arm_side:
 // A stripped library keeps no symbol for its own routines, but the code
 // pointers it stores still carry bit 0: the dynamic linker calls the init
 // array's entries as `blx` does, and a relocated slot with bit 0 set holds
-// a Thumb code address.  What they address is decoded in that mode; what an
-// untagged slot addresses may be data and stays without one.
+// a Thumb code address.  What they address is decoded in that mode.  No
+// exception index lists this library's routines, so an untagged slot of its
+// data that names what reads as the start of an ARM routine names one.
 TEST_F(ELFARM32ModeTest, StoredCodePointersStateTheModeOfStrippedRoutines) {
   if (!hasCrossTargetClang())
     GTEST_SKIP() << "ARM fixture requires cross-target clang";
@@ -2627,7 +2628,7 @@ untagged:
   EXPECT_EQ(Image->instructionModeAt(ThumbConstructor), InstructionMode::Thumb);
   EXPECT_EQ(Image->instructionModeAt(ARMConstructor), InstructionMode::ARM);
   EXPECT_EQ(Image->instructionModeAt(ARMConstructor + 4), InstructionMode::ARM);
-  EXPECT_FALSE(Image->instructionModeAt(UntaggedSlot));
+  EXPECT_EQ(Image->instructionModeAt(UntaggedSlot), InstructionMode::ARM);
 }
 
 TEST_F(ELFARM32ModeTest, AnUntaggedLiteralNeedsACallThroughItsRegister) {
@@ -3817,6 +3818,105 @@ unindexed:
   EXPECT_EQ(Image->instructionModeAt(Indexed), InstructionMode::ARM);
   EXPECT_EQ(Image->instructionModeAt(Indexed + 4), InstructionMode::ARM);
   EXPECT_FALSE(Image->instructionModeAt(Unindexed));
+}
+
+// Nothing lists the routines of an image that has no exception index.  A
+// word a relocation rebases, kept in a section that holds no code, names a
+// routine the program reaches through it: bit 0 clear is ARM code.  A word
+// kept in a section that holds code may be an entry of a jump table, and
+// one that names constant data placed among the code reads as no routine's
+// start.
+TEST_F(ELFARM32ModeTest, ARebasedDataWordNamesAnARMRoutineWhereNoIndexDoes) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "ARM fixture requires cross-target clang";
+  if (!exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM ELF linker is unavailable";
+
+  auto Image =
+      loadStrippedSharedAssembly("pointed_routines", R"(
+.syntax unified
+.text
+.arm
+.p2align 2
+.globl _start
+.type _start,%function
+_start:
+  mov r0, #1
+  bx lr
+.type pointed,%function
+pointed:
+  push {r4, lr}
+  bl called
+  pop {r4, pc}
+.type called,%function
+called:
+  mov r0, #5
+  bx lr
+.type unnamed,%function
+unnamed:
+  mov r0, #7
+  bx lr
+.type literal,%function
+literal:
+  mov r0, #9
+  bx lr
+constants:
+  .word 1
+  .word 2
+  bx lr
+.section .patched,"awx",%progbits
+.p2align 2
+  .word literal
+  bx lr
+.data
+.p2align 2
+slots:
+  .word pointed
+  .word constants
+)",
+                                 /*StripSections=*/false, /*WithStart=*/true);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  ASSERT_TRUE(Image->ExceptionMetadata.Functions.empty());
+  ASSERT_EQ(Image->Entry & 1u, 0u);
+  const va_t Start = Image->Entry;
+  const va_t Pointed = Start + 8, Called = Start + 20, Unnamed = Start + 28;
+  const va_t Literal = Start + 36, Constants = Start + 44;
+  const Section *Data = Image->getSectionByName(".data");
+  ASSERT_NE(Data, nullptr);
+  const uint8_t *Slots = Image->readVA(Data->VA, 8);
+  ASSERT_NE(Slots, nullptr);
+  ASSERT_EQ(readLE<uint32_t>(Slots), Pointed);
+  ASSERT_EQ(readLE<uint32_t>(Slots + 4), Constants);
+  const Section *Patched = Image->getSectionByName(".patched");
+  ASSERT_NE(Patched, nullptr);
+  ASSERT_TRUE(Patched->isExecutable());
+  const uint8_t *Pool = Image->readVA(Patched->VA, 4);
+  ASSERT_NE(Pool, nullptr);
+  ASSERT_EQ(readLE<uint32_t>(Pool), Literal);
+
+  EXPECT_EQ(Image->instructionModeAt(Pointed), InstructionMode::ARM);
+  // What the routine calls is ARM code as well.
+  EXPECT_EQ(Image->instructionModeAt(Called), InstructionMode::ARM);
+  // Nothing names the next routine.
+  EXPECT_FALSE(Image->instructionModeAt(Unnamed));
+  // A word in a section of code names this one, as a jump table's entry
+  // would.
+  EXPECT_FALSE(Image->instructionModeAt(Literal));
+  // `.word 1` reads as a conditional instruction, which starts no routine.
+  EXPECT_FALSE(Image->instructionModeAt(Constants));
+
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(*Image));
+  const auto Found = FuncDetector().detect(*Image, Dec);
+  const auto Detects = [&](va_t Address) {
+    return llvm::any_of(Found,
+                        [&](const auto &F) { return F.first == Address; });
+  };
+  EXPECT_TRUE(Detects(Pointed));
+  EXPECT_TRUE(Detects(Called));
+  EXPECT_FALSE(Detects(Unnamed));
+  EXPECT_FALSE(Detects(Literal));
+  EXPECT_FALSE(Detects(Constants));
 }
 
 // A function no evidence gives a mode stays out of a whole unit, named once

@@ -14388,6 +14388,22 @@ feeds the load and every computed pointer agrees on the instruction set.
 The CFG builder validates the table and preserves that mode during both
 provisional exploration and final edge publication.
 
+Nothing lists the routines of an ARM image that has no exception index,
+such as a boot loader that relocates itself. There a word a relocation
+rebases, kept in a section that holds no code and naming a word-aligned
+address in a section of code that is never written, is taken for the address
+of a routine the program reaches through that word. A branch through a
+pointer takes its instruction state from bit 0, so the routine is ARM code.
+The words at the address must read as the start of one first: every
+instruction decodes, up to `kFunctionDiscoveryARMPointedRoutineInstructions`
+or to the first that does not go on to the next, and the first tests no
+condition flag, because the procedure call standard leaves the flags
+undefined where a routine is entered. Constant data placed among the code
+seldom reads so. A word kept among the code states nothing: it may be an
+entry of a jump table. These starts are followed with the other inferred
+ones, and a conflict withdraws them all. Function discovery still verifies
+each before listing it.
+
 An `.ARM.exidx` record describes an unwind range. Adjacent callbacks may
 share it. A final `CANTUNWIND` at the exclusive end of a covered section
 can close the range without introducing a function in alignment padding.

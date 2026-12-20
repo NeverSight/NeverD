@@ -1268,6 +1268,39 @@ struct ARMModeDiscovery::State {
   bool matchesThumbFrame(const ExceptionFunction &Fn, ThumbFrame Frame);
   llvm::Error followThumbFrames();
 
+  /// Whether the words at \p Address read as the first instructions of an
+  /// ARM routine: each decodes, in the section the first is in, up to one
+  /// that does not go on to the next or to the bound. The procedure call
+  /// standard leaves the condition flags undefined where a routine is
+  /// entered, so the first instruction of one that is reached through a
+  /// pointer does not test them; a word of data seldom reads as unconditional.
+  bool startsARMRoutine(va_t Address) {
+    const Section *Sec = Img.getSectionFor(Address);
+    const Segment *Seg = Img.getSegmentFor(Address);
+    if (!Sec || !Seg)
+      return false;
+    va_t Cur = Address;
+    for (unsigned I = 0;
+         I < ::neverd::limits::loader::
+                 kFunctionDiscoveryARMPointedRoutineInstructions;
+         ++I, Cur += arm::kInsnSize) {
+      if (!Sec->contains(Cur) || !Img.isCodeRange(Cur, arm::kInsnSize) ||
+          Literals.overlaps(Cur, Cur + arm::kInsnSize))
+        return false;
+      const InstructionFacts F = factsAt(Cur, InstructionMode::ARM, *Seg);
+      if (F.Size != arm::kInsnSize || F.has(InstructionFacts::Trap))
+        return false;
+      const bool Conditional = F.has(InstructionFacts::Conditional);
+      if (I == 0 && Conditional)
+        return false;
+      const bool Call = F.has(InstructionFacts::Call);
+      if (!Conditional && (F.has(InstructionFacts::Jump) ||
+                           ((F.Written & gprBit(ARM_REG_PC)) && !Call)))
+        return true;
+    }
+    return true;
+  }
+
   bool fixedBytes(va_t Source, size_t Size) {
     if (!Img.readOnlyAfterRelocations(Source, Size))
       return false;
@@ -2011,6 +2044,30 @@ llvm::Error ARMModeDiscovery::discover(const std::set<va_t> &FunctionStarts) {
         PointedStarts.push_back(Value);
     }
   }
+  // Nothing lists the routines of an image that has no exception index. A
+  // word a relocation rebases names something the image keeps the address
+  // of. Kept in a section that holds no code, and naming a word-aligned
+  // address in a section of code that is never written, it is the address
+  // of a routine the program reaches through that word, or of constant data
+  // placed among the code. A branch through a pointer takes its instruction
+  // state from bit 0, so such a routine is ARM code. What the address holds
+  // has to read as the start of one before it is followed, with the other
+  // pointed starts: a conflict withdraws them all.
+  std::vector<va_t> DataPointed;
+  if (Img.Arch == Arch::ARM && Img.isELF() && !Img.IsRelocatable &&
+      FunctionStarts.empty() && Img.ARMRequiredMode == InstructionMode::Default)
+    for (const BaseRelocation &Slot : Img.BaseRelocations) {
+      const Section *Holder = Img.getSectionFor(Slot.Address);
+      const uint8_t *Bytes = Img.readVA(Slot.Address, sizeof(uint32_t));
+      if (!Holder || Holder->isExecutable() || !Bytes)
+        continue;
+      const uint32_t Value = readLE<uint32_t>(Bytes);
+      const Section *Code = Img.getSectionFor(Value);
+      if (Value % arm::kInsnSize != 0 || !Code || !Code->isExecutable() ||
+          Code->isWritable() || Img.ARMCodeModeEntries.count(Value))
+        continue;
+      DataPointed.push_back(Value);
+    }
   // Mapping symbols describe their own section intervals, but a rewritten
   // ELF can append executable program bytes without adding a section-table
   // owner. Mach-O has exact Thumb symbols but no mapping intervals. Follow
@@ -2026,6 +2083,19 @@ llvm::Error ARMModeDiscovery::discover(const std::set<va_t> &FunctionStarts) {
   S = std::make_unique<State>(Img, Disassembled);
   if (llvm::Error E = S->open())
     return E;
+  llvm::sort(DataPointed);
+  DataPointed.erase(std::unique(DataPointed.begin(), DataPointed.end()),
+                    DataPointed.end());
+  for (const va_t Address : DataPointed) {
+    if (!S->startsARMRoutine(Address))
+      continue;
+    recordARMCodePointerMode(Img, Address,
+                             ARMCodePointerUse::StoredInDataWithoutIndex);
+    if (const auto Entry = Img.ARMCodeModeEntries.find(Address);
+        Entry != Img.ARMCodeModeEntries.end() &&
+        Entry->second == InstructionMode::ARM)
+      PointedStarts.push_back(Address);
+  }
   if (llvm::Error E = S->run(FunctionStarts)) {
     if (PointedStarts.empty() && !S->FollowedDispatch &&
         llvm::none_of(S->TakenAddresses, [](const CodeKey &Key) {

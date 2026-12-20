@@ -107,6 +107,12 @@ enum class ARMCodePointerUse : uint8_t {
   /// The ABI requires bit 0 on a Thumb function pointer, even when the
   /// linker merges adjacent functions with the same unwind recipe.
   StoredAtFunctionStart,
+  /// A rebased word of an image with no exception index, kept in a section
+  /// that holds no code and naming a word-aligned address in a section of
+  /// code that is never written, where what the address holds reads as the
+  /// start of an ARM routine.  A branch through a pointer takes its state
+  /// from bit 0, so the routine such a word names is ARM code.
+  StoredInDataWithoutIndex,
 };
 
 /// Record the instruction set that \p Pointer, an AArch32 code pointer of a
