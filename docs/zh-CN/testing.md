@@ -2222,6 +2222,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 如果读取了乘法或移位后未定义的标志，或使用栈调整产生的进位，命令必须报错，
 标准输出中不能有 C 代码。
 
+字节条件用例覆盖 SETcc 后自增、与 255 比较，以及通过 LAHF 和 SAHF 恢复进位。NE 执行测试要求 Clang 将常量逻辑操作数、不可能成立的布尔比较和有歧义的取反优先级警告视为错误。`HighExprSimplify.Truth*` 还检查四种输入位宽的非零转换、操作数顺序、重定位，以及调用、内存读取和可能触发异常的操作能否保留。
+
 ## 原生标量查询回归测试
 
 `NativeQueryTrace.*` 覆盖独立查询结果、四个零扩展、参数/次数/顺序变异、未定义参数、与普通读取交错、全部分支、未受影响状态、严格编码/细节审计、损坏组合、预算、摘要绑定及静态/归纳拒绝。`NativeScalarQueryDescriptor.*` 验证通用描述限制和实际凭据绑定。

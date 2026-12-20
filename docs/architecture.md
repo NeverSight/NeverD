@@ -15264,6 +15264,16 @@ as an address, and a store of an entry vector stay unknown. MedIR keeps narrow p
 views for source-flow validation when the entry binder cannot insert a byte
 slice into their consuming operation.
 
+HighIR logical operations test every bit of an operand and produce a
+single byte containing zero or one. Double negation keeps the nonzero
+test unless the original operand already has that range and width.
+Numeric equality uses the full value, so a condition byte may equal
+one but can never equal 255. Folding a fixed result still requires proof
+that discarded operands can go unevaluated. The same rule applies to an
+unsigned comparison against zero. Selections, masks and equality rewrites
+interpret scalar constants at their declared width and preserve address
+operands that may change during relocation.
+
 HighIR may also discard undefined upper bytes from a reconstructed integer only
 when a following constant mask cannot observe any bit above the complete low
 operand. A direct `CONCAT`, a bounded integer cast, a zero-offset `SUBBYTES`

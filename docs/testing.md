@@ -25523,6 +25523,13 @@ Negative cases include a flag left undefined by a multiply
 or shift and a carry read across a stack adjustment. They must produce an
 error with no C on standard output.
 
+The byte-condition cases include an increment after SETcc, comparisons
+with 255 and a carry restored through LAHF and SAHF. Clang treats constant
+logical operands, impossible boolean comparisons and ambiguous negation
+precedence as errors in the NE execution tests. `HighExprSimplify.Truth*`
+also exercises nonzero conversion at four input widths, operand order,
+relocation and the preservation of calls, loads and possible traps.
+
 Run `HighExprSimplify.*` in the same binary for the width, shared-use and
 relocation checks on folded mask expressions. The extreme subpiece offsets
 must leave the input unchanged without shifting by an out-of-range count.
