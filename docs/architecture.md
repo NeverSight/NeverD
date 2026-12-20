@@ -7211,22 +7211,36 @@ follow ABI0 and use X15 as scratch, and calls from Go 1.17 and earlier code do
 not get the X15 guarantee. A restricted PE load skips the Go metadata and keeps the
 platform contract.
 
-Both C views state a Go function's defer, panic and recover flow through the
-support library, on x86-64 and arm64 code of the internal ABI. What the
-function's MedIR and record say is decided once (`goSourceFlow`,
-`MedGoSourceFlow.h`):
-the calls of the runtime entries the table names (`GoRuntimeEntries.h`), each
-known by the C name of its symbol (Mach-O's carries an underscore), the
-deferreturn path and whether the normal path ends in it too, where the
-open-coded defer byte and slots lie, which the record measures from varp, the
-word below the entry stack pointer (on x86-64 below the return address; Go's
-arm64 code keeps its frame pointer's word there too, mimicking x86), whether
-the function calls recover() or is a
-wrapper the toolchain generated (`GoModuleInfo::WrapperEntries`, internal/abi's
-FuncIDWrapper, the last FuncID), and why the flow has no C form where it has
-none. A call of Go assembly returns its results in its argument words, which
-the views store (`storeGoStackCallResults`); a call of compiled Go code,
-which NeverD gives Go's registers, returns none there. A flow that reads a
+On x86-64 and arm64, a Go module that predates register arguments records
+one size for a call's arguments and results. A known first result further
+limits the arguments. These bounds hold even for a zero-byte frame or when
+the caller stores locals immediately after the arguments. Two runtime calls
+carry a second frame. In `runtime.newproc` and `runtime.deferproc`, the first
+word gives its byte count and the second holds the function value. A proven
+size bounds this extra area. The fixed frame alone cannot bound it.
+
+Both C views use the support library for a Go function's defer, panic and
+recover flow on x86-64 and arm64. In older stack-ABI modules, panic and
+recover require matching caller and callee records and a recovered stack
+calling convention. A panic passes both interface words. A recover call
+takes the caller's argument pointer and returns the interface's type and
+data in two result slots. The C views check the argument count against the
+same routine layout. An incomplete result or an unmodeled deferred call
+keeps the function in the analysis view with a reason. An assembly stub in
+a register-ABI module does not establish the old convention for the module.
+
+Both views share `goSourceFlow` in `MedGoSourceFlow.h`. It matches calls to
+runtime entries by their C symbols (`GoRuntimeEntries.h`) and identifies
+the deferreturn path, whether normal execution reaches it and where the
+open-coded defer byte and slots lie. The record measures these offsets from
+varp, one word below the entry stack pointer. On x86-64 this is below the
+return address. Go's arm64 code saves its frame pointer there. The flow
+also records calls to recover(), compiler-generated wrappers
+(`GoModuleInfo::WrapperEntries`) and the reasons for any refusal.
+
+In a register-ABI module, Go assembly can return results in its argument
+words, which the views store (`storeGoStackCallResults`). Calls using Go's
+registers return none there. A flow that reads a
 word such a call left there with no value refuses
 (`goUnreturnedCallWordRead`), as a cgo call's result does, which its C
 function writes through the address of the `_Cfunc_` wrapper's argument
@@ -7237,7 +7251,8 @@ the pclntab's assembly flag, so NeverD takes it for register-ABI code. LLVM C lo
 (`HighFunc::GoSource`, `HighCGoSupport.cpp`), each checking only what its own
 form can say, with the routines' names both read (`GoSupportRoutines.h`).
 The loader checks the version in Go's build record against the pclntab
-layout. For Go 1.18 to 1.20, both views lower `runtime.gopanic` to
+layout. For a proven pre-register-ABI module or Go 1.18 to 1.20, both
+views lower `runtime.gopanic` to
 `neverd_go_panic_legacy`. A deferred `recover()` stops a nil panic and
 returns a nil interface. For later or unidentified runtimes both views call
 `neverd_go_panic`, which reports a fatal error for nil because the library
@@ -23083,8 +23098,9 @@ call that may unwind goes through `neverd_eh_invoke`, on x86-64 and AArch64
 ELF and Mach-O, i386 and 32-bit ARM (EHABI) ELF, and MinGW-w64's x64 Windows
 (`__gxx_personality_seh0`); Microsoft C++ FH3/FH4 tables go through
 `neverd_eh_msvc_invoke`; Go functions call the `neverd_go_*` routines in place
-of the runtime's defer, panic and recover entries, for Go's register-based ABI
-on x86-64 and arm64. Elsewhere such a function keeps its readable form,
+of the runtime's defer, panic and recover entries on x86-64 and arm64,
+including proven panic and recover calls on the older stack ABI.
+Unsupported cases keep their readable form,
 marked analysis-only with why (`cExceptionSupportGap`, `goSourceFlow`). A unit
 names the files of NeverD's C support library it calls into in a `/*
 neverd.support: ... */` note, which `neverd decompile --support-dir DIR`, the

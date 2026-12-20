@@ -742,6 +742,13 @@ personality 保留、生成的 catch 目标，以及重新加载后的 IP-to-sta
 
 ### 语言异常模型
 
+`GoStackArguments.ContiguousLocalsAreNotPartOfTheOutgoingFrame` 在调用前连续写入四个栈槽，
+检查零参数、返回槽以及旧版 `runtime.newproc` 和 `runtime.deferproc` 的附加参数。
+`RecoverNeedsTheRecordedStackFrameAndTheWholeResult` 检查 x86-64 和 arm64 的函数记录、
+调用约定与双字返回值。记录缺失或互相矛盾时保留分析视图。
+`PanicAndRecoverKeepBothInterfaceWords` 编译并执行两条路径生成的 C，
+核对 x86-64 栈上传递的接口类型和数据的顺序。
+
 除 Windows 表模型以外的一切都集中在一个聚焦 target 中。
 `NeverDLanguageEHTests` 覆盖 DWARF 帧链、Itanium 语言特定数据区、ARM EHABI、
 Darwin compact unwind、Go 运行时帧元数据、Rust panic 机制，以及三种

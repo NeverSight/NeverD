@@ -23358,6 +23358,16 @@ nothing is proved. The test also checks that the loader keeps `_func.args`.
 `main.add(a, b int) int` and its caller. The callee takes two stack
 parameters and no register, a register stub keeps its registers, and the
 call passes `(1, 2)`. The record's third word, the result, is no argument.
+`GoStackArguments.ContiguousLocalsAreNotPartOfTheOutgoingFrame` places
+four adjacent stores before a call. It checks empty and nonempty frames,
+known result words, and the additional arguments of Go's old
+`runtime.newproc` and `runtime.deferproc` calls.
+`RecoverNeedsTheRecordedStackFrameAndTheWholeResult` checks the x86-64 and
+arm64 records, the caller's ABI and the two-word result. Missing or
+contradictory evidence must prevent lowering.
+`PanicAndRecoverKeepBothInterfaceWords` compiles both C views of x86-64
+stack-ABI code and checks the order of the type and data returned to
+the recovering function.
 `GoStackArguments.ACalleeWithoutASizeTakesWhatItReads` gives `main.add` a
 record without a size: the call passes `(1, 2)` on the stack. Without any
 record, as a block split off a function's interior has, the call keeps the
