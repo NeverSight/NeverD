@@ -24,6 +24,7 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 
@@ -503,6 +504,20 @@ struct RegisterModel {
 
   /// Fills the roles from Target and Convention once Ranges is set.
   void bindConvention();
+
+  /// Whether \p V reads the guard the image's functions keep in their
+  /// frames, as the fields above say where it is kept. \p ImportAt gives
+  /// the name of the variable another image defines whose address the
+  /// loader puts in the slot at an address, or null.
+  bool readsProtectorGuard(
+      const ValueGraph &Values, Value V,
+      llvm::function_ref<const std::string *(va_t)> ImportAt) const;
+  /// Whether \p V is what the check of a kept guard computes: the
+  /// difference, or the exclusive or, of a word of the frame and the
+  /// guard, which is zero where the guard is intact.
+  bool isProtectorCheck(
+      const ValueGraph &Values, Value V,
+      llvm::function_ref<const std::string *(va_t)> ImportAt) const;
 
 private:
   /// locate() among the ranges, for a byte past the table.

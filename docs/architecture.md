@@ -18245,7 +18245,12 @@ whatever starts eight bytes after the instruction. A function that may have
 other callers
 returns nothing only where its own code says so: no way out of it leaves in
 the register a value it wrote or worked with, only what it was entered with
-or what functions that return nothing left. Where one register carries the
+or what functions that return nothing left. What the check of a stack
+protector computes there, the difference between the guard kept in the
+frame and the guard, is neither: a compiler makes that check in the result
+register only where the function has nothing to hand back in it, and keeps
+a result out of the way in another, so a way out that leaves the check's
+difference in the register leaves no result. Where one register carries the
 first argument and the result, as on ARM, a way out that leaves it as the
 function was entered may hand that argument back, as may one that hands back
 what such a function left, so there such a function keeps its result. Each

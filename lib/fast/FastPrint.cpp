@@ -4202,17 +4202,6 @@ void FunctionPrinter::findProtector() {
     return;
   // The guard is as wide as an address.
   const unsigned Guard = Registers.AddressBytes;
-  // The variable's address, read from the slot the loader binds to it.
-  auto IsVariable = [&](Value V) {
-    const ValueNode &N = Values.node(V);
-    if (N.Kind != ValueKind::Load || N.Size != Guard || N.Aux != 0)
-      return false;
-    const std::optional<uint64_t> Slot = Values.asConstant(N.A);
-    if (!Slot)
-      return false;
-    const std::string *Name = Names.importAt(*Slot);
-    return Name && *Name == Registers.ProtectorVariable;
-  };
   // A function that writes the register the guard is found by reads it
   // elsewhere than this follows.
   if (Registers.ProtectorRegister != UINT32_MAX)
@@ -4220,28 +4209,9 @@ void FunctionPrinter::findProtector() {
       for (const CellValue &Out : Body->outs(Body->Blocks[Id]))
         if (Out.Cell == Registers.ProtectorRegister)
           return;
+  const auto ImportAt = [&](va_t Slot) { return Names.importAt(Slot); };
   auto IsGuard = [&](Value V) {
-    const ValueNode &N = Values.node(V);
-    if (N.Kind != ValueKind::Load || N.Size != Guard)
-      return false;
-    if (Registers.ProtectorRegister != UINT32_MAX) {
-      // At a fixed place past what the thread's register holds, which is
-      // what it held where the block started, in every block.
-      const ValueNode &At = Values.node(N.A);
-      if (N.Aux != 0 || At.Kind != ValueKind::Operation ||
-          At.Opcode != NdOp::INT_ADD)
-        return false;
-      const ValueNode &Base = Values.node(At.A);
-      return Base.Kind == ValueKind::Entry &&
-             Base.A == Registers.ProtectorRegister &&
-             Values.asConstant(At.B) ==
-                 std::optional<uint64_t>(Registers.ProtectorAddress);
-    }
-    if (Registers.ProtectorVariable)
-      return N.Aux == 0 && IsVariable(N.A);
-    return N.Aux == Registers.ProtectorSpace &&
-           Values.asConstant(N.A) ==
-               std::optional<uint64_t>(Registers.ProtectorAddress);
+    return Registers.readsProtectorGuard(Values, V, ImportAt);
   };
   // The guard stored into the frame where the function starts: in its
   // first block, or in the first block after blocks that only store and

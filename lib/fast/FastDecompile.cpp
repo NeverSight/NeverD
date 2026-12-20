@@ -2285,9 +2285,17 @@ void Worker::resultEvidence(Summary &Out) const {
   while (!Work.empty()) {
     const uint32_t At = Work.pop_back_val();
     const BlockBody &B = Body.Blocks[At];
-    if (llvm::any_of(Body.outs(B),
-                     [&](const CellValue &C) { return C.Cell == Result; })) {
-      if ((B.ResultUses[0] & ResultReadSince) || Scrubbed(B))
+    if (const auto Left = llvm::find_if(
+            Body.outs(B), [&](const CellValue &C) { return C.Cell == Result; });
+        Left != Body.outs(B).end()) {
+      // The check of a stack protector is computed in a register the
+      // function has nothing to hand back in: a compiler keeps a result
+      // out of the way of the check. What the check left there is nothing
+      // the function wrote to return, nor a value it worked with.
+      if (Registers.isProtectorCheck(
+              Values, Left->V, [&](va_t Slot) { return Names.importAt(Slot); }))
+        Out.ResultUnset = true;
+      else if ((B.ResultUses[0] & ResultReadSince) || Scrubbed(B))
         Out.ResultUnset = Out.ResultWorked = true;
       else
         Out.ResultSet = true;

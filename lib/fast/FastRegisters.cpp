@@ -37,6 +37,61 @@ bool RegisterModel::locateInRanges(uint64_t Offset, uint32_t &Cell,
   return false;
 }
 
+bool RegisterModel::readsProtectorGuard(
+    const ValueGraph &Values, Value V,
+    llvm::function_ref<const std::string *(va_t)> ImportAt) const {
+  // The guard is as wide as an address.
+  const ValueNode &N = Values.node(V);
+  if (N.Kind != ValueKind::Load || N.Size != AddressBytes)
+    return false;
+  if (ProtectorRegister != UINT32_MAX) {
+    // At a fixed place past what the thread's register holds, which is
+    // what it held where the block started, in every block.
+    const ValueNode &At = Values.node(N.A);
+    if (N.Aux != 0 || At.Kind != ValueKind::Operation ||
+        At.Opcode != NdOp::INT_ADD)
+      return false;
+    const ValueNode &Base = Values.node(At.A);
+    return Base.Kind == ValueKind::Entry && Base.A == ProtectorRegister &&
+           Values.asConstant(At.B) == std::optional<uint64_t>(ProtectorAddress);
+  }
+  if (ProtectorVariable) {
+    // The variable's address, read from the slot the loader binds to it.
+    if (N.Aux != 0)
+      return false;
+    const ValueNode &Address = Values.node(N.A);
+    if (Address.Kind != ValueKind::Load || Address.Size != AddressBytes ||
+        Address.Aux != 0)
+      return false;
+    const std::optional<uint64_t> Slot = Values.asConstant(Address.A);
+    if (!Slot)
+      return false;
+    const std::string *Name = ImportAt(*Slot);
+    return Name && *Name == ProtectorVariable;
+  }
+  return N.Aux == ProtectorSpace &&
+         Values.asConstant(N.A) == std::optional<uint64_t>(ProtectorAddress);
+}
+
+bool RegisterModel::isProtectorCheck(
+    const ValueGraph &Values, Value V,
+    llvm::function_ref<const std::string *(va_t)> ImportAt) const {
+  if (!ProtectorFailure)
+    return false;
+  const ValueNode &N = Values.node(V);
+  if (N.Kind != ValueKind::Operation ||
+      (N.Opcode != NdOp::INT_SUB && N.Opcode != NdOp::INT_XOR) ||
+      N.Size != AddressBytes || N.B == NoValue)
+    return false;
+  const auto IsFrameWord = [&](Value X) {
+    const ValueNode &Word = Values.node(X);
+    return Word.Kind == ValueKind::Load && Word.Size == AddressBytes &&
+           Word.Aux == 0 && Values.isStack(Word.A);
+  };
+  return (IsFrameWord(N.A) && readsProtectorGuard(Values, N.B, ImportAt)) ||
+         (IsFrameWord(N.B) && readsProtectorGuard(Values, N.A, ImportAt));
+}
+
 bool neverd::fast::goRuntimeImage(const BinaryImage &Image) {
   if (Image.ExceptionMetadata.GoModule)
     return true;

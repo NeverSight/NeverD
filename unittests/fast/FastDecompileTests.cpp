@@ -4335,6 +4335,71 @@ TEST(FastDecompile, LeavesOutTheRegistersSavedForAVariableArgumentList) {
   EXPECT_EQ(Function.find("__stack_chk_fail"), std::string::npos) << Function;
 }
 
+// The check of a stack protector is computed in the result register only
+// where the function has nothing to hand back in it: a compiler keeps a
+// result out of the way of the check, in another register. So what the
+// check left there is no result, though the function wrote it and a
+// pointer may call the function: it returns nothing by its own code. One
+// that keeps a result, and checks in another register, still returns it.
+//
+//   checked: sub $0x18, %rsp; mov %fs:0x28, %rax; mov %rax, 8(%rsp);
+//            movl $1, (%rdi); mov 8(%rsp), %rax; sub %fs:0x28, %rax;
+//            jne 1f; add $0x18, %rsp; ret; 1: call *__stack_chk_fail slot
+//   valued:  the same with movl $2, (%rdi); mov $7, %eax; and the check
+//            in %rdx
+//   entry:   ret
+//   data:    .quad checked, valued
+TEST(FastDecompile, WhatAProtectorCheckLeavesIsNoResult) {
+  const uint8_t Text[] = {
+      0x48, 0x83, 0xec, 0x18, 0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0x00, 0x00,
+      0x00, 0x48, 0x89, 0x44, 0x24, 0x08, 0xc7, 0x07, 0x01, 0x00, 0x00, 0x00,
+      0x48, 0x8b, 0x44, 0x24, 0x08, 0x64, 0x48, 0x2b, 0x04, 0x25, 0x28, 0x00,
+      0x00, 0x00, 0x75, 0x05, 0x48, 0x83, 0xc4, 0x18, 0xc3, 0xff, 0x15, 0xcd,
+      0x1f, 0x00, 0x00, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x48, 0x83, 0xec, 0x18, 0x64, 0x48, 0x8b, 0x04,
+      0x25, 0x28, 0x00, 0x00, 0x00, 0x48, 0x89, 0x44, 0x24, 0x08, 0xc7, 0x07,
+      0x02, 0x00, 0x00, 0x00, 0xb8, 0x07, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x54,
+      0x24, 0x08, 0x64, 0x48, 0x2b, 0x14, 0x25, 0x28, 0x00, 0x00, 0x00, 0x75,
+      0x05, 0x48, 0x83, 0xc4, 0x18, 0xc3, 0xff, 0x15, 0x88, 0x1f, 0x00, 0x00,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0xc3};
+  const uint8_t Data[] = {0x00, 0x10, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00,
+                          0x40, 0x10, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401080;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Text), std::end(Text));
+  fasttest::mapBytes(Image, ".data", 0x402000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Data), std::end(Data));
+  static constexpr uint8_t Slot[8] = {};
+  fasttest::mapBytes(Image, ".got", FailureSlot,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Slot), std::end(Slot));
+  fasttest::bindImport(Image, "__stack_chk_fail", FailureSlot);
+  const std::string Whole = fasttest::decompile(
+      Image,
+      {{0x401000, "checked"}, {0x401040, "valued"}, {0x401080, "entry"}});
+  const std::string Checked = functionText(Whole, "checked");
+  EXPECT_NE(Checked.find("void checked(uint64_t rdi)\n"), std::string::npos)
+      << Checked;
+  EXPECT_NE(Checked.find("*(uint32_t *)rdi = 1;"), std::string::npos)
+      << Checked;
+  EXPECT_EQ(Checked.find("return 0"), std::string::npos) << Checked;
+  EXPECT_EQ(Checked.find("return;"), std::string::npos) << Checked;
+  EXPECT_NE(Checked.find("// Its stack protector is left out"),
+            std::string::npos)
+      << Checked;
+  const std::string Valued = functionText(Whole, "valued");
+  EXPECT_NE(Valued.find("uint32_t valued(uint64_t rdi)\n"), std::string::npos)
+      << Valued;
+  EXPECT_NE(Valued.find("return 7;"), std::string::npos) << Valued;
+}
+
 TEST(FastDecompile, HandlesTheLastPartialRangeOfSummaries) {
   // Fill enough complete ranges to dispatch workers, then leave a single
   // function in the last one. Only that function takes an argument.
