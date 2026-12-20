@@ -3562,6 +3562,83 @@ leaf:
   EXPECT_FALSE(DetectsLeaf());
 }
 
+// A processor with one instruction state reads all its code one way, so
+// every direct call in it is read. A linker merges the index rows of
+// consecutive routines that unwind alike: the routine a call names inside
+// such a row is still a function. With two states, code nothing reaches has
+// no known state, and a call in it names nothing.
+TEST_F(ELFARM32ModeTest, AMergedUnwindRowKeepsADirectCalleeOfOneStateCode) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+
+  const std::string Code = R"(
+.text
+.thumb
+.globl _start
+.type _start,%function
+.thumb_func
+_start:
+  .fnstart
+  movs r0, #1
+  bx lr
+.type task,%function
+.thumb_func
+task:
+  push {r4, lr}
+  bl leaf
+  pop {r4, pc}
+  .word 0
+.type leaf,%function
+.thumb_func
+leaf:
+  movs r0, #2
+  bx lr
+  .cantunwind
+  .fnend
+)";
+  // Tag_CPU_arch v7E-M with Tag_CPU_arch_profile 'M'.
+  const std::string OneState = R"(
+.syntax unified
+.eabi_attribute 6, 13
+.eabi_attribute 7, 77
+)" + Code;
+  const std::string TwoStates = ".syntax unified\n" + Code;
+  auto Detects = [&](BinaryImage &Image, va_t Address) {
+    Decoder Dec;
+    if (!Dec.init(Image))
+      return false;
+    return llvm::any_of(FuncDetector().detect(Image, Dec),
+                        [&](const auto &F) { return F.first == Address; });
+  };
+
+  auto Image = loadStrippedSharedAssembly("one_state_row", OneState,
+                                          /*StripSections=*/false,
+                                          /*WithStart=*/true);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  ASSERT_EQ(Image->ARMRequiredMode, InstructionMode::Thumb);
+  const va_t First = clearThumbBit(Image->Entry);
+  const va_t Task = First + 4;
+  const va_t Leaf = First + 16;
+  const auto *Row = Image->ExceptionMetadata.findFunction(Leaf);
+  ASSERT_NE(Row, nullptr);
+  ASSERT_EQ(Row->CodeRange.Begin, First);
+  EXPECT_TRUE(Detects(*Image, Leaf));
+  // Nothing calls the routine between them, and nothing else names it.
+  EXPECT_FALSE(Detects(*Image, Task));
+  // A sized function still owns what a call names inside it.
+  Image->addSymbol("whole", First, Row->CodeRange.size(), true);
+  EXPECT_FALSE(Detects(*Image, Leaf));
+
+  auto Both = loadStrippedSharedAssembly("two_state_row", TwoStates,
+                                         /*StripSections=*/false,
+                                         /*WithStart=*/true);
+  ASSERT_TRUE(static_cast<bool>(Both)) << llvm::toString(Both.takeError());
+  ASSERT_EQ(Both->ARMRequiredMode, InstructionMode::Default);
+  const va_t Start = clearThumbBit(Both->Entry);
+  ASSERT_NE(Both->ExceptionMetadata.findFunction(Start + 16), nullptr);
+  EXPECT_FALSE(Detects(*Both, Start + 16));
+}
+
 TEST_F(ELFARM32ModeTest, ASharedUnwindRecipeCanCoverTwoThumbCallbacks) {
   if (!hasCrossTargetClang())
     GTEST_SKIP() << "ARM fixture requires cross-target clang";

@@ -14397,6 +14397,12 @@ virtual function pair backed by class RTTI, or a GOT word passed as
 A second address taken beside an indexed callback needs a matching prologue
 immediately after its decoded return. Function discovery still verifies
 such candidates and literal branch veneers before accepting them as callable.
+Where the build attributes allow one instruction state only, as on an
+M-profile processor, all the code decodes one way and every direct call in
+it is read. A linker merges the index rows of consecutive routines that
+unwind alike, so there a call to an address inside a complete row names a
+function candidate as well. It needs a callable exit as the others do, and
+a sized function symbol still owns its interior.
 After following landing pads, the loader can establish Thumb at an
 unreferenced compact EHABI entry. One straight-line body must match the
 complete unwind recipe, including the saved register list, any r7-based
