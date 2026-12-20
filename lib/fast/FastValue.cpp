@@ -1026,7 +1026,8 @@ Value ValueGraph::simplify(NdOp Opcode, unsigned Size, Value A, Value B,
     // it without dividing: the low bits of the number where its negation
     // is negative, and otherwise the low bits of the negation, negated.
     // The most negative number, whose negation is itself, has no low bits
-    // either way.
+    // either way. The divisor is a positive number of the width: the sign
+    // bit is none.
     if (B != NoValue && C != NoValue && ASize == 1 && Size <= 8 &&
         Nodes[A].Kind == ValueKind::Operation) {
       const auto Negated = [&](Value V) {
@@ -1057,8 +1058,9 @@ Value ValueGraph::simplify(NdOp Opcode, unsigned Size, Value A, Value B,
         const Value Inner = Negated(OfNegation);
         if (Number == NoValue || Inner == NoValue ||
             LowBits(Inner, Other) != Negation || Mask != Other || Mask == 0 ||
-            !llvm::isPowerOf2_64(Mask + 1) || Negated(Negation) != Number ||
-            Nodes[Number].Size != Size)
+            !llvm::isPowerOf2_64(Mask + 1) ||
+            Mask + 1 >= uint64_t(1) << (Size * 8 - 1) ||
+            Negated(Negation) != Number || Nodes[Number].Size != Size)
           return NoValue;
         return operation(NdOp::INT_SREM, Size, Number,
                          constant(Mask + 1, Size));
