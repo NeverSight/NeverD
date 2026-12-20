@@ -11,6 +11,9 @@
 
 #include "Config.h"
 #include "app/MarkdownDocument.h"
+#include "app/PathDirectory.h"
+#include "app/ProjectDocument.h"
+#include "app/ProjectGit.h"
 #include "client/WorkspaceClient.h"
 #include "platform/AppPaths.h"
 #include "platform/HarnessAppearance.h"
@@ -128,6 +131,8 @@ void activateFrom(QWindow &window, const QByteArray &request) {
 
 int main(int argc, char **argv) {
   QCoreApplication::setAttribute(Qt::AA_DontUseNativeMenuBar);
+  QCoreApplication::setAttribute(Qt::AA_DontUseNativeMenuWindows);
+  QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
   QQuickWindow::setDefaultAlphaBuffer(true);
   QQuickStyle::setStyle("Basic");
 #if defined(Q_OS_WIN) && QT_CONFIG(freetype)
@@ -224,6 +229,12 @@ int main(int argc, char **argv) {
     startupError = "--show-panel must be files, progress, memory, chat, "
                    "evidence, review or research.";
   neverd::harness::HarnessWindowFrame frame;
+  qmlRegisterType<neverd::harness::ProjectGit>("NeverD.Harness", 1, 0,
+                                               "ProjectGit");
+  qmlRegisterType<neverd::harness::ProjectDocument>("NeverD.Harness", 1, 0,
+                                                    "ProjectDocument");
+  qmlRegisterType<neverd::harness::PathDirectory>("NeverD.Harness", 1, 0,
+                                                  "PathDirectory");
   qmlRegisterType<neverd::harness::MarkdownDocument>("NeverD.Harness", 1, 0,
                                                      "MarkdownDocument");
   // Declared before the engine, which asks it for a manager while it lives.

@@ -65,6 +65,187 @@
     </message>
 </context>
 <context>
+    <name>CodeEditor</name>
+    <message>
+        <source>No such line</source>
+        <translation>행 번호가 범위를 벗어났습니다</translation>
+    </message>
+    <message>
+        <source>No matches</source>
+        <translation>일치하는 항목이 없습니다</translation>
+    </message>
+    <message>
+        <source>Replaced: %1</source>
+        <translation>바꾼 항목: %1개</translation>
+    </message>
+    <message>
+        <source>Find</source>
+        <translation>찾기</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>대소문자 구분</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>이전 일치 항목</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>다음 일치 항목</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>닫기</translation>
+    </message>
+    <message>
+        <source>Replace all</source>
+        <translation>모두 바꾸기</translation>
+    </message>
+    <message>
+        <source>Previous change</source>
+        <translation>이전 변경 사항</translation>
+    </message>
+    <message>
+        <source>Next change</source>
+        <translation>다음 변경 사항</translation>
+    </message>
+    <message>
+        <source>Ln %1, Col %2</source>
+        <translation>%1행, %2열</translation>
+    </message>
+</context>
+<context>
+    <name>EditorWorkspace</name>
+    <message>
+        <source>Edit file</source>
+        <translation>파일 편집</translation>
+    </message>
+    <message>
+        <source>New file</source>
+        <translation>새 파일</translation>
+    </message>
+    <message>
+        <source>Open file</source>
+        <translation>파일 열기</translation>
+    </message>
+    <message>
+        <source>Back to conversation</source>
+        <translation>대화로 돌아가기</translation>
+    </message>
+    <message>
+        <source>Code editor</source>
+        <translation>코드 편집기</translation>
+    </message>
+    <message>
+        <source>Reload from disk</source>
+        <translation>디스크에서 다시 불러오기</translation>
+    </message>
+    <message>
+        <source>Source control</source>
+        <translation>소스 제어</translation>
+    </message>
+    <message>
+        <source>Select a change to view its diff.</source>
+        <translation>변경 사항을 선택하면 차이가 표시됩니다.</translation>
+    </message>
+    <message>
+        <source>Open a text file or create one in this project.</source>
+        <translation>이 프로젝트에서 텍스트 파일을 열거나 만드세요.</translation>
+    </message>
+    <message>
+        <source>Discard edits and reload?</source>
+        <translation>수정 사항을 버리고 다시 불러오시겠습니까?</translation>
+    </message>
+    <message>
+        <source>Save changes before closing?</source>
+        <translation>닫기 전에 변경 사항을 저장하시겠습니까?</translation>
+    </message>
+    <message>
+        <source>Discard</source>
+        <translation>버리기</translation>
+    </message>
+    <message>
+        <source>Save all</source>
+        <translation>모두 저장</translation>
+    </message>
+</context>
+<context>
+    <name>GitPanel</name>
+    <message>
+        <source>Staged</source>
+        <translation>스테이징됨</translation>
+    </message>
+    <message>
+        <source>Changes</source>
+        <translation>변경 사항</translation>
+    </message>
+    <message>
+        <source>No text changes.</source>
+        <translation>텍스트 변경 사항이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Only open Git in a trusted repository. Local filters and hooks may run. Commits stay local.</source>
+        <translation>신뢰하는 저장소에서만 Git을 여세요. 로컬 필터와 훅이 실행될 수 있습니다. 커밋은 로컬에만 저장됩니다.</translation>
+    </message>
+    <message>
+        <source>Trust and open Git</source>
+        <translation>신뢰하고 Git 열기</translation>
+    </message>
+    <message>
+        <source>Commit message</source>
+        <translation>커밋 메시지</translation>
+    </message>
+    <message>
+        <source>Review staged (%1)</source>
+        <translation>스테이징 검토 (%1)</translation>
+    </message>
+    <message>
+        <source>Protected files are staged. Review them outside Harness.</source>
+        <translation>보호된 파일이 스테이징되었습니다. Harness 외부에서 검토하세요.</translation>
+    </message>
+    <message>
+        <source>Git shows saved files only.</source>
+        <translation>Git에는 저장된 변경 사항만 표시됩니다.</translation>
+    </message>
+    <message>
+        <source>Committed locally.</source>
+        <translation>로컬에 커밋했습니다.</translation>
+    </message>
+    <message>
+        <source>View diff</source>
+        <translation>차이 보기</translation>
+    </message>
+    <message>
+        <source>Protected or unsupported file</source>
+        <translation>보호되거나 지원되지 않는 파일</translation>
+    </message>
+    <message>
+        <source>Unstage file</source>
+        <translation>스테이징 해제</translation>
+    </message>
+    <message>
+        <source>Stage file</source>
+        <translation>파일 스테이징</translation>
+    </message>
+    <message>
+        <source>Working tree clean</source>
+        <translation>작업 트리에 변경 사항 없음</translation>
+    </message>
+    <message>
+        <source>Commit to %1</source>
+        <translation>%1에 커밋</translation>
+    </message>
+    <message>
+        <source>Only staged changes will be committed. Nothing will be pushed.</source>
+        <translation>스테이징된 변경 사항만 커밋됩니다. 푸시하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Commit staged</source>
+        <translation>스테이징 항목 커밋</translation>
+    </message>
+</context>
+<context>
     <name>OutputRateLabel</name>
     <message>
         <source>Last available output rate for this conversation.</source>
@@ -77,6 +258,109 @@
     <message>
         <source>Average output tokens per second for the last reply. Model request time includes waiting for the first token and excludes tool and approval waits.</source>
         <translation>마지막 응답의 평균 초당 출력 토큰 수입니다. 모델 요청 시간에는 첫 토큰 대기 시간이 포함되며 도구 실행 및 승인 대기 시간은 제외됩니다.</translation>
+    </message>
+</context>
+<context>
+    <name>PathDialog</name>
+    <message>
+        <source>Replace</source>
+        <translation>바꾸기</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>저장</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>취소</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>불러오는 중…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>새로 고침</translation>
+    </message>
+    <message>
+        <source>Cannot read this folder.</source>
+        <translation>이 폴더를 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Check the path and file type.</source>
+        <translation>경로와 파일 형식을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>A file already exists at this path.</source>
+        <translation>이 경로에 파일이 이미 있습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot create this folder.</source>
+        <translation>이 폴더를 만들 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>뒤로</translation>
+    </message>
+    <message>
+        <source>Parent folder</source>
+        <translation>상위 폴더</translation>
+    </message>
+    <message>
+        <source>Folder path</source>
+        <translation>폴더 경로</translation>
+    </message>
+    <message>
+        <source>Show hidden files</source>
+        <translation>숨김 파일 표시</translation>
+    </message>
+    <message>
+        <source>New folder</source>
+        <translation>새 폴더</translation>
+    </message>
+    <message>
+        <source>Filter by name</source>
+        <translation>이름으로 필터링</translation>
+    </message>
+    <message>
+        <source>No items</source>
+        <translation>항목 없음</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>이름</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>크기</translation>
+    </message>
+    <message>
+        <source>Selected: %1</source>
+        <translation>선택: %1개</translation>
+    </message>
+    <message>
+        <source>Current folder</source>
+        <translation>현재 폴더</translation>
+    </message>
+    <message>
+        <source>File name</source>
+        <translation>파일 이름</translation>
+    </message>
+    <message>
+        <source>Select folder</source>
+        <translation>폴더 선택</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>열기</translation>
+    </message>
+    <message>
+        <source>Replace existing file?</source>
+        <translation>기존 파일을 바꾸시겠습니까?</translation>
+    </message>
+    <message>
+        <source>Create</source>
+        <translation>만들기</translation>
     </message>
 </context>
 <context>
@@ -1441,6 +1725,10 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Search files or paste path:line</source>
+        <translation>파일 검색 또는 경로:줄 번호 붙여넣기</translation>
+    </message>
+    <message>
         <source>Pin conversation</source>
         <translation>대화 고정</translation>
     </message>
@@ -2680,6 +2968,29 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>SourceBar</name>
+    <message>
+        <source>Line %1 / %2</source>
+        <translation>%1행 / %2행</translation>
+    </message>
+    <message>
+        <source>Go to line</source>
+        <translation>줄로 이동</translation>
+    </message>
+    <message>
+        <source>Copy file location</source>
+        <translation>파일 위치 복사</translation>
+    </message>
+    <message>
+        <source>Word wrap</source>
+        <translation>자동 줄 바꿈</translation>
+    </message>
+    <message>
+        <source>Line or range, e.g. 12 or 12-18</source>
+        <translation>줄 번호 또는 범위(예: 12 또는 12-18)</translation>
+    </message>
+</context>
+<context>
     <name>WindowControl</name>
     <message>
         <source>Close</source>
@@ -3864,6 +4175,76 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Counts and limits in the model configuration must be valid integers.</source>
         <translation>모델 구성의 개수와 한도는 유효한 정수여야 합니다.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProjectDocument</name>
+    <message>
+        <source>Choose a local file in this project.</source>
+        <translation>이 프로젝트의 로컬 파일을 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Choose a project text file, not a link, private data or an analysis object.</source>
+        <translation>프로젝트의 텍스트 파일을 선택하세요. 링크, 비공개 데이터, 분석 대상은 편집할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>A file already exists at this path.</source>
+        <translation>이 경로에 파일이 이미 있습니다.</translation>
+    </message>
+    <message>
+        <source>The editor supports UTF-8 files up to %1 KiB.</source>
+        <translation>편집기는 최대 %1 KiB의 UTF-8 파일을 지원합니다.</translation>
+    </message>
+    <message>
+        <source>Use UTF-8 text with consistent LF or CRLF line endings.</source>
+        <translation>줄 끝을 LF 또는 CRLF로 통일한 UTF-8 텍스트를 사용하세요.</translation>
+    </message>
+    <message>
+        <source>The file changed on disk. Reload or copy your edits before continuing.</source>
+        <translation>디스크의 파일이 변경되었습니다. 계속하려면 파일을 다시 불러오거나 수정 내용을 복사하세요.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProjectGit</name>
+    <message>
+        <source>Open a Git working tree at the project root.</source>
+        <translation>Git 작업 트리의 루트를 프로젝트로 여세요.</translation>
+    </message>
+    <message>
+        <source>Install Git on your PATH outside this project.</source>
+        <translation>프로젝트 외부에 Git을 설치하고 PATH에 추가하세요.</translation>
+    </message>
+    <message>
+        <source>Finish the pending Git operation or resolve conflicts first.</source>
+        <translation>먼저 진행 중인 Git 작업을 완료하거나 충돌을 해결하세요.</translation>
+    </message>
+    <message>
+        <source>Git returned an unsupported status or file name.</source>
+        <translation>Git에서 지원되지 않는 상태 또는 파일 이름을 반환했습니다.</translation>
+    </message>
+    <message>
+        <source>The change is unavailable. Refresh and review it again.</source>
+        <translation>변경 사항을 사용할 수 없습니다. 새로 고침 후 다시 검토하세요.</translation>
+    </message>
+    <message>
+        <source>Only UTF-8 text diffs can be displayed.</source>
+        <translation>UTF-8 텍스트 차이만 표시할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>The branch or staged changes changed. Review them again before committing.</source>
+        <translation>브랜치나 스테이징 내용이 변경되었습니다. 커밋 전에 다시 검토하세요.</translation>
+    </message>
+    <message>
+        <source>Enter a commit message.</source>
+        <translation>커밋 메시지를 입력하세요.</translation>
+    </message>
+    <message>
+        <source>Git output exceeds %1 KiB. Narrow the change or use Git directly.</source>
+        <translation>Git 출력이 %1 KiB를 초과합니다. 변경 범위를 줄이거나 Git을 직접 사용하세요.</translation>
+    </message>
+    <message>
+        <source>Git timed out. Check the repository before retrying.</source>
+        <translation>Git 작업 시간이 초과되었습니다. 다시 시도하기 전에 저장소를 확인하세요.</translation>
     </message>
 </context>
 <context>
@@ -5100,6 +5481,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ShortcutGuide</name>
+    <message>
+        <source>Toggle file tree</source>
+        <translation>파일 트리 표시 전환</translation>
+    </message>
     <message>
         <source>Keyboard shortcuts</source>
         <translation>키보드 단축키</translation>

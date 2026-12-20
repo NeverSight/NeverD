@@ -1,0 +1,654 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import NeverD.Harness
+
+// A temporary desktop workspace. Keep chat and its drafts mounted behind
+// it, but never expose buffers, Git or write operations to the chat runtime.
+Popup {
+    id: workspace
+    objectName: "editorWorkspace"
+    required property var appWindow
+    required property var frame
+    required property var backend
+    property string root
+    property string projectName
+    property string projectId
+    property var originalObjects: []
+    readonly property var objects: projectId === backend.activeId
+        ? originalObjects.concat((backend.activeProject.objects || []).map(o => o.path || "")) : originalObjects
+    property var tabs: []
+    readonly property var pages: patch.diffTitle ? tabs.concat(patch) : tabs
+    property var current: null
+    property var returnPage: null
+    readonly property bool viewingDiff: !!current && current === patch
+    readonly property var dirtyPaths: tabs.filter(tab => tab.dirty).map(tab => tab.title)
+    property bool showGit: false
+    property bool sidebar: true
+    property string savedPreview
+    property int savedLine: 1
+    property bool quitting: false
+    property string problem
+    readonly property bool blocked: files.visible || quickOpen.visible || keys.visible || confirm.visible || gitPanel.confirming
+    readonly property bool ready: opened && !blocked && !appWindow.activeFocusItem?.inputMethodComposing
+    readonly property bool pending: gitPanel.trusted && gitPanel.git.busy
+    anchors.centerIn: parent
+    focus: true
+    modal: true
+    padding: 0
+    closePolicy: Popup.NoAutoClose
+    Overlay.modal: Item {}
+    background: Rectangle { color: Theme.content }
+
+    function begin(path, line, git) {
+        root = backend.activeProject.directory
+        projectName = backend.activeProject.name
+        projectId = backend.activeId
+        originalObjects = (backend.activeProject.objects || []).map(o => o.path || "")
+        showGit = git
+        backend.refreshFiles()
+        open()
+        if (path) openFile(path, line)
+        else openButton.forceActiveFocus()
+    }
+    function showPage(page) {
+        problem = ""
+        current = page
+        if (page) {
+            page.focusEditor()
+            Qt.callLater(workspace.revealCurrent)
+        } else openButton.forceActiveFocus()
+    }
+    function openFile(path, line = 0, create = false) {
+        let page = tabs.find(tab => tab.document.path === path)
+        if (!page) {
+            page = tabComponent.createObject(editArea)
+            if (!page.document.open(root, path, objects, create)) {
+                problem = page.document.problem
+                page.destroy()
+                return
+            }
+            tabs = tabs.concat(page)
+            showPage(page)
+            page.reset(line || 1)
+        } else {
+            showPage(page)
+            if (line) page.jump(line)
+        }
+    }
+    function choose(create) {
+        files.creating = create
+        files.open()
+    }
+    function presentDiff(path, text) {
+        if (current && !viewingDiff) returnPage = current
+        patch.showDiff(path, text)
+        showPage(patch)
+    }
+    function closeDiff() {
+        if (viewingDiff) showPage(returnPage || tabs[tabs.length - 1] || null)
+        returnPage = null
+        patch.diffTitle = ""
+        patch.input.clear()
+    }
+    function revealCurrent() {
+        const index = pages.indexOf(current)
+        if (index < 0) return
+        tabWheel.stop()
+        tabList.positionViewAtIndex(index, ListView.Contain)
+    }
+    function selectNext(offset) {
+        if (!pages.length) return
+        showPage(pages[(pages.indexOf(current) + offset + pages.length) % pages.length])
+    }
+    function rememberPreview(page) {
+        if (page.document.path !== backend.previewPath) return
+        savedPreview = page.document.path
+        savedLine = Math.min(page.line, page.document.lineAt(page.input.length))
+    }
+    function saveTab(page) {
+        if (!page || page.diff || !page.dirty) return true
+        if (page.input.inputMethodComposing || pending) return false
+        if (!page.document.save(objects)) {
+            showPage(page)
+            problem = page.document.problem
+            return false
+        }
+        rememberPreview(page)
+        problem = ""
+        return true
+    }
+    function save(page) {
+        if (!saveTab(page)) return false
+        backend.refreshFiles()
+        gitPanel.refresh()
+        return true
+    }
+    function saveAll() {
+        for (const tab of tabs)
+            if (tab.dirty && !saveTab(tab)) return false
+        backend.refreshFiles()
+        gitPanel.refresh()
+        return true
+    }
+    function removeTab(page) {
+        if (page.diff) {
+            closeDiff()
+            return
+        }
+        const index = tabs.indexOf(page)
+        tabs = tabs.filter(tab => tab !== page)
+        if (page === returnPage) returnPage = null
+        if (page === current) showPage(tabs[Math.min(index, tabs.length - 1)] || (patch.diffTitle ? patch : null))
+        page.destroy()
+    }
+    function closeTab(page) {
+        if (!page) {
+            requestExit(false)
+            return
+        }
+        if (!page.dirty) removeTab(page)
+        else confirm.ask("tab", page)
+    }
+    function reload(page) {
+        if (!page || page.diff) return
+        if (page.dirty) confirm.ask("reload", page)
+        else reloadNow(page)
+    }
+    function reloadNow(page) {
+        const line = page.line
+        if (!page.document.reload(objects)) {
+            problem = page.document.problem
+            return
+        }
+        rememberPreview(page)
+        problem = ""
+        page.reset(line)
+        gitPanel.refresh()
+    }
+    function finish(quit) {
+        quitting = quit
+        close()
+    }
+    function requestExit(quit) {
+        if (blocked || pending || appWindow.activeFocusItem?.inputMethodComposing) return
+        if (dirtyPaths.length) confirm.ask(quit ? "quit" : "exit", null)
+        else finish(quit)
+    }
+    function toggleGit(value) {
+        showGit = value
+        sidebar = true
+        if (value) gitPanel.refresh()
+        else backend.refreshFiles()
+    }
+    function revealDiffFile() {
+        const git = gitPanel.git
+        if (!git.diffPath) return
+        const path = git.diffPath
+        // The index may not match either the working tree or a dirty buffer.
+        const line = git.diffStaged || dirtyPaths.includes(path) ? 0 : git.lineNumbers(patch.line).y
+        openFile(root + (root.endsWith("/") ? "" : "/") + path, line)
+    }
+    Component {
+        id: tabComponent
+        CodeEditor {
+            id: page
+            acceptShortcuts: workspace.ready
+            anchors.fill: parent
+            visible: workspace.current === page
+        }
+    }
+    PathDialog {
+        id: files
+        objectName: "editorFileDialog"
+        property bool creating: false
+        title: creating ? qsTr("New file") : qsTr("Open file")
+        fileMode: creating ? PathDialog.SaveFile : PathDialog.OpenFiles
+        initialPath: workspace.root
+        allowReplace: false
+        onAccepted: {
+            // Opening another valid tab must not swallow an earlier error.
+            let firstError = ""
+            for (const url of selectedFiles) {
+                const path = workspace.backend.pathFromUrl(url.toString())
+                workspace.openFile(path, 0, creating)
+                if (workspace.problem && !firstError)
+                    firstError = path + " · " + workspace.problem
+            }
+            if (firstError) workspace.problem = firstError
+        }
+    }
+    ShortcutGuide { id: keys; backend: workspace.backend; editorMode: true }
+    Shortcut { enabled: workspace.ready; sequence: "Ctrl+/"; onActivated: keys.open() }
+    Shortcut { enabled: workspace.ready && !workspace.pending; sequence: "Ctrl+Shift+S"; onActivated: workspace.saveAll() }
+    Shortcut { enabled: workspace.ready && !workspace.pending; sequence: "Ctrl+S"; onActivated: workspace.save(workspace.current) }
+    Shortcut { enabled: workspace.ready; sequence: "Ctrl+W"; onActivated: workspace.closeTab(workspace.current) }
+    Shortcut { enabled: workspace.ready; sequence: "Ctrl+N"; onActivated: workspace.choose(true) }
+    Shortcut { enabled: workspace.ready; sequence: "Ctrl+O"; onActivated: workspace.choose(false) }
+    Shortcut { enabled: workspace.ready; sequence: "Ctrl+P"; onActivated: quickOpen.browse() }
+    Shortcut { enabled: workspace.ready; sequence: "Ctrl+B"; onActivated: workspace.sidebar = !workspace.sidebar }
+    Shortcut { enabled: workspace.ready; sequence: "Ctrl+Shift+E"; onActivated: workspace.toggleGit(false) }
+    Shortcut { enabled: workspace.ready; sequence: "Ctrl+Shift+G"; onActivated: workspace.toggleGit(true) }
+    Shortcut { enabled: workspace.ready; sequence: keys.physical + "Tab"; onActivated: workspace.selectNext(1) }
+    Shortcut { enabled: workspace.ready; sequence: keys.physical + "Shift+Tab"; onActivated: workspace.selectNext(-1) }
+    Shortcut {
+        enabled: workspace.ready && !workspace.current?.searching
+        sequence: "Escape"
+        onActivated: {
+            if (workspace.viewingDiff) workspace.closeDiff()
+            else workspace.requestExit(false)
+        }
+    }
+
+    contentItem: ColumnLayout {
+        spacing: 0
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: Theme.topBarHeight
+            color: Theme.navigationSurface
+            WindowDrag { anchors.fill: parent }
+            ProjectFilePicker {
+                id: quickOpen
+                width: Math.min(600, parent.width - 2 * Theme.spaceLarge)
+                x: (parent.width - width) / 2
+                backend: workspace.backend
+                currentPath: workspace.current?.document.path || ""
+                prefix: workspace.root.endsWith("/") ? workspace.root : workspace.root + "/"
+                extraPaths: workspace.tabs.map(page => page.document.path)
+                onChosen: file => workspace.openFile(file.path, file.lines || 0)
+            }
+            RowLayout {
+                anchors.fill: parent
+                spacing: 0
+                ActionButton {
+                    objectName: "backToConversation"
+                    glyph: "back"; hint: qsTr("Back to conversation")
+                    enabled: !workspace.pending
+                    onClicked: workspace.requestExit(false)
+                }
+                ActionButton {
+                    glyph: "subviews"
+                    hint: qsTranslate("ShortcutGuide", "Toggle file tree")
+                    checked: workspace.sidebar
+                    onClicked: workspace.sidebar = !workspace.sidebar
+                }
+                Label {
+                    Layout.leftMargin: Theme.spaceSmall
+                    Layout.rightMargin: Theme.spaceSmall
+                    text: workspace.projectName
+                    textFormat: Text.PlainText
+                    color: Theme.secondary
+                    elide: Text.ElideMiddle
+                    Layout.maximumWidth: Math.min(workspace.width / 5, implicitWidth)
+                }
+                Label {
+                    visible: !!workspace.current
+                    text: "/"
+                    textFormat: Text.PlainText
+                    color: Theme.quiet
+                }
+                Label {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.leftMargin: Theme.spaceSmall
+                    Layout.rightMargin: Theme.spaceSmall
+                    text: workspace.current?.title || qsTr("Code editor")
+                    horizontalAlignment: Text.AlignLeft
+                    color: Theme.text
+                    textFormat: Text.PlainText
+                    elide: Text.ElideMiddle
+                    HoverHandler { id: headingHover }
+                    ThemedToolTip { visible: headingHover.hovered && parent.truncated; text: parent.text }
+                }
+                ActionButton {
+                    id: openButton
+                    objectName: "editorOpen"
+                    glyph: "open"; glyphColor: Theme.draftInk
+                    hint: qsTr("Open file") + " · " + workspace.backend.shortcutText("Ctrl+O")
+                    onClicked: workspace.choose(false)
+                }
+                ActionButton {
+                    objectName: "editorNew"
+                    glyph: "new_file"; hint: qsTr("New file") + " · " + workspace.backend.shortcutText("Ctrl+N")
+                    onClicked: workspace.choose(true)
+                }
+                ActionButton {
+                    objectName: "editorSave"
+                    glyph: "save"
+                    glyphColor: Theme.activityInk
+                    hint: qsTranslate("PathDialog", "Save") + " · " + workspace.backend.shortcutText("Ctrl+S")
+                    enabled: !!workspace.current?.dirty && !workspace.pending
+                    onClicked: workspace.save(workspace.current)
+                }
+                ActionButton {
+                    objectName: "editorSearch"
+                    glyph: "search"; hint: qsTranslate("CodeEditor", "Find")
+                    enabled: !!workspace.current
+                    onClicked: workspace.current.search("find")
+                }
+                ActionButton {
+                    objectName: "editorReload"
+                    glyph: "refresh"; hint: qsTr("Reload from disk")
+                    enabled: !!workspace.current && !workspace.viewingDiff && !workspace.pending
+                    onClicked: workspace.reload(workspace.current)
+                }
+                Rectangle {
+                    Layout.leftMargin: Theme.spaceSmall
+                    Layout.rightMargin: Theme.spaceSmall
+                    implicitWidth: 1
+                    implicitHeight: Theme.iconSize
+                    color: Theme.softLine
+                }
+                WindowControl { kind: "minimize"; frame: workspace.frame; appWindow: workspace.appWindow; Layout.fillHeight: true }
+                WindowControl { kind: "maximize"; frame: workspace.frame; appWindow: workspace.appWindow; Layout.fillHeight: true }
+                WindowControl { kind: "close"; frame: workspace.frame; appWindow: workspace.appWindow; Layout.fillHeight: true }
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 0
+            Rectangle {
+                visible: workspace.sidebar
+                Layout.fillHeight: true
+                id: rail
+                readonly property real paneWidth: Math.min(workspace.width * 0.38, workspace.showGit ? 326 : Theme.sidebarWidth)
+                Layout.preferredWidth: paneWidth
+                color: Theme.navigationSurface
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: Theme.spaceSmall
+                    spacing: Theme.spaceSmall
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.spaceTiny
+                        ActionButton {
+                            objectName: "editorFiles"
+                            glyph: "folder"
+                            glyphColor: Theme.draftInk
+                            checked: !workspace.showGit
+                            text: qsTranslate("SidePanel", "Files")
+                            Layout.maximumWidth: Math.max(Theme.rowHeight, rail.paneWidth - 2 * Theme.spaceSmall
+                                - gitMode.implicitWidth - (refreshTree.visible ? refreshTree.implicitWidth : 0) - 3 * Theme.spaceTiny)
+                            onClicked: workspace.toggleGit(false)
+                        }
+                        ActionButton {
+                            id: gitMode
+                            objectName: "editorGit"
+                            glyph: "git"
+                            glyphColor: Theme.activityInk
+                            checked: workspace.showGit
+                            text: "Git"
+                            hint: qsTr("Source control")
+                            onClicked: workspace.toggleGit(true)
+                        }
+                        Item { Layout.fillWidth: true }
+                        ActionButton {
+                            id: refreshTree
+                            visible: !workspace.showGit
+                            glyph: "refresh"
+                            hint: qsTranslate("SidePanel", "Refresh files")
+                            onClicked: workspace.backend.refreshFiles()
+                        }
+                    }
+                    ProjectTree {
+                        objectName: "editorTree"
+                        visible: !workspace.showGit
+                        backend: workspace.backend
+                        currentPath: workspace.current?.document.path || ""
+                        onFileRequested: path => workspace.openFile(path)
+                    }
+                    GitPanel {
+                        id: gitPanel
+                        visible: workspace.showGit
+                        root: workspace.root
+                        objects: workspace.objects
+                        dirtyPaths: workspace.dirtyPaths
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        onShowDiff: (path, text) => workspace.presentDiff(path, text)
+                        onChanged: if (!git.diffPath && patch.diffTitle) workspace.closeDiff()
+                    }
+                }
+            }
+            Rectangle {
+                visible: workspace.sidebar
+                Layout.fillHeight: true
+                implicitWidth: 1
+                color: Theme.softLine
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.fillHeight: true
+                spacing: 0
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Theme.controlHeight + Theme.spaceTiny
+                    color: Theme.surface
+                    visible: workspace.tabs.length || !!patch.diffTitle
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: Theme.spaceTiny
+                        anchors.rightMargin: Theme.spaceTiny
+                        spacing: Theme.spaceSmall
+                        ListView {
+                            id: tabList
+                            orientation: ListView.Horizontal
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            model: workspace.pages
+                            onWidthChanged: if (workspace.current) Qt.callLater(workspace.revealCurrent)
+                            spacing: Theme.spaceTiny
+                            delegate: Rectangle {
+                                id: tab
+                                required property var modelData
+                                readonly property bool active: modelData === workspace.current
+                                readonly property bool clipped: Theme.clipsGlyph(tab, tabList, true)
+                                width: Math.min(218, caption.implicitWidth + dismiss.implicitWidth + Theme.spaceSmall)
+                                height: tabList.height
+                                color: active ? Theme.content : hover.hovered ? Theme.hover : "transparent"
+                                HoverHandler { id: hover }
+                                RowLayout {
+                                    anchors.fill: parent
+                                    spacing: 0
+                                    ActionButton {
+                                        id: caption
+                                        clipGlyph: tab.clipped
+                                        objectName: "editorTab:" + (tab.modelData?.title ?? "")
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        glyph: tab.modelData?.diff ? "diff" : Theme.fileGlyph(tab.modelData?.language)
+                                        glyphColor: tab.active ? Theme.fileInk(glyph) : Theme.secondary
+                                        text: tab.modelData?.filename ?? ""
+                                        elideMode: Text.ElideMiddle
+                                        hint: tab.modelData?.title ?? ""
+                                        onClicked: workspace.showPage(tab.modelData)
+                                    }
+                                    ActionButton {
+                                        id: dismiss
+                                        clipGlyph: tab.clipped
+                                        objectName: "editorClose:" + (tab.modelData?.title ?? "")
+                                        hint: qsTranslate("CodeEditor", "Close") + " · " + (tab.modelData?.title ?? "")
+                                        glyph: "close_small"
+                                        opacity: tab.active || hover.hovered || visualFocus || tab.modelData?.dirty ? 1 : 0.45
+                                        glyphColor: dot.visible ? "transparent" : Theme.secondary
+                                        onClicked: workspace.closeTab(tab.modelData)
+                                        Rectangle {
+                                            id: dot
+                                            visible: !!tab.modelData?.dirty && !dismiss.hovered && !dismiss.visualFocus
+                                            anchors.centerIn: parent
+                                            width: Theme.spaceSmall; height: width; radius: width / 2
+                                            color: Theme.activityInk
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    visible: tab.active
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    height: 2
+                                    color: Theme.activityInk
+                                }
+                            }
+                            WheelScroll {
+                                id: tabWheel
+                                viewport: tabList
+                                step: Math.min(tabList.width / 2, 180)
+                                orientation: Qt.Horizontal
+                            }
+                            VerticalWheel {
+                                enabled: tabWheel.enabled
+                                step: tabWheel.step
+                                onScroll: (distance, precise) => tabWheel.advance(distance, precise)
+                            }
+                        }
+                        Label {
+                            visible: workspace.viewingDiff
+                            textFormat: Text.PlainText
+                            text: gitPanel.git.diffStaged ? qsTranslate("GitPanel", "Staged") : qsTranslate("GitPanel", "Changes")
+                            font.pointSize: Theme.smallPointSize
+                            color: Theme.secondary
+                            elide: Text.ElideRight
+                            Layout.maximumWidth: tabList.width / 2
+                        }
+                        ActionButton {
+                            visible: workspace.viewingDiff
+                            glyph: "edit"; hint: qsTr("Edit file")
+                            onClicked: workspace.revealDiffFile()
+                        }
+                    }
+                }
+                RowLayout {
+                    visible: !!workspace.problem
+                    Layout.fillWidth: true
+                    Layout.margins: Theme.spaceSmall
+                    Icon { name: "folder_alert"; color: Theme.attention }
+                    Label {
+                        Layout.fillWidth: true
+                        objectName: "editorError"
+                        text: workspace.problem
+                        textFormat: Text.PlainText
+                        color: Theme.attention
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 4
+                        elide: Text.ElideMiddle
+                        HoverHandler { id: errorHover }
+                        ThemedToolTip { visible: errorHover.hovered && parent.truncated; text: parent.text }
+                    }
+                    ActionButton {
+                        visible: !!workspace.current?.document.conflict
+                        text: qsTr("Reload from disk")
+                        compactFace: true
+                        onClicked: workspace.reload(workspace.current)
+                    }
+                    ActionButton {
+                        glyph: "close_small"; hint: qsTranslate("CodeEditor", "Close")
+                        onClicked: workspace.problem = ""
+                    }
+                }
+                Item {
+                    id: editArea
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    CodeEditor {
+                        id: patch
+                        acceptShortcuts: workspace.ready
+                        anchors.fill: parent
+                        visible: workspace.viewingDiff
+                        revision: gitPanel.git
+                    }
+                    PaneHint {
+                        anchors.centerIn: parent
+                        width: Math.min(360, parent.width)
+                        visible: !workspace.current
+                        glyph: workspace.showGit ? "diff" : "code"
+                        text: workspace.showGit ? qsTr("Select a change to view its diff.")
+                                                : qsTr("Open a text file or create one in this project.")
+                    }
+                }
+            }
+        }
+    }
+    Dialog {
+        id: confirm
+        property var page
+        property string action
+        readonly property bool reload: action === "reload"
+        function ask(kind, target) {
+            page = target
+            action = kind
+            open()
+        }
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        implicitWidth: 500
+        width: Math.min(implicitWidth, workspace.width - 48)
+        modal: true
+        focus: true
+        padding: Theme.dialogPadding
+        topPadding: Theme.spaceSmall
+        closePolicy: Popup.CloseOnEscape
+        Overlay.modal: ModalDim {}
+        background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
+        header: SheetHeading {
+            glyph: confirm.reload ? "refresh" : "save"
+            text: confirm.reload ? qsTr("Discard edits and reload?") : qsTr("Save changes before closing?")
+        }
+        contentItem: ColumnLayout {
+            spacing: Theme.spaceMedium
+            Label {
+                text: confirm.page ? confirm.page.title : workspace.dirtyPaths.join("\n")
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                maximumLineCount: 6
+                elide: Text.ElideMiddle
+                Layout.fillWidth: true
+                color: Theme.secondary
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.spaceSmall
+                ActionButton {
+                    objectName: "discardEdits"
+                    text: confirm.reload ? qsTr("Reload from disk") : qsTr("Discard")
+                    compactFace: true
+                    Layout.maximumWidth: confirm.availableWidth * 0.37
+                    onClicked: {
+                        confirm.close()
+                        if (confirm.reload) workspace.reloadNow(confirm.page)
+                        else if (confirm.page) workspace.removeTab(confirm.page)
+                        else workspace.finish(confirm.action === "quit")
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    objectName: "cancelEdits"
+                    text: qsTranslate("PathDialog", "Cancel")
+                    compactFace: true
+                    onClicked: confirm.close()
+                }
+                ActionButton {
+                    objectName: "saveEdits"
+                    visible: !confirm.reload
+                    text: confirm.page ? qsTranslate("PathDialog", "Save") : qsTr("Save all")
+                    compactFace: true
+                    primary: true
+                    onClicked: {
+                        confirm.close()
+                        if (confirm.page) {
+                            if (workspace.save(confirm.page)) workspace.removeTab(confirm.page)
+                        } else {
+                            for (const tab of workspace.tabs)
+                                if (tab.dirty && !workspace.saveTab(tab)) return
+                            workspace.finish(confirm.action === "quit")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

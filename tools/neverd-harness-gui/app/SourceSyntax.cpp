@@ -15,6 +15,8 @@
 #include <QHash>
 #include <QRegularExpression>
 #include <QTextCursor>
+#include <QTextDocument>
+#include <utility>
 
 namespace neverd::harness::syntax {
 namespace {
@@ -76,6 +78,17 @@ const QHash<QString, QString> &suffixes() {
   return map;
 }
 } // namespace
+
+// Collect only logical lines that intersect the viewport, wrapped or not.
+QVariantList lineOffsets(const QTextDocument &document, int first, int last) {
+  QVariantList result;
+  for (auto block = document.findBlock(first);
+       block.isValid() && block.position() <= last; block = block.next())
+    result.append(QVariantMap{{"number", block.blockNumber() + 1},
+                              {"position", block.position()},
+                              {"end", block.position() + block.length() - 1}});
+  return result;
+}
 
 QVariantList languages() {
   QVariantList result;
@@ -375,7 +388,8 @@ qsizetype embeddedEnd(QStringView line, qsizetype pos, bool style) {
   return line.size();
 }
 
-void highlightRange(QTextCursor &cursor, qsizetype offset, QStringView line,
+template <typename Painter>
+void highlightRange(Painter &apply, qsizetype offset, QStringView line,
                     const QString &id, const QVariantMap &palette,
                     State &state) {
   const auto size = line.size();
@@ -388,11 +402,7 @@ void highlightRange(QTextCursor &cursor, qsizetype offset, QStringView line,
       color = palette.value("keyword").value<QColor>();
     if (!color.isValid())
       return;
-    QTextCharFormat ink;
-    ink.setForeground(color);
-    cursor.setPosition(offset + start);
-    cursor.setPosition(offset + end, QTextCursor::KeepAnchor);
-    cursor.mergeCharFormat(ink);
+    apply(offset + start, end - start, color);
   };
 
   if (id == "diff") {
@@ -421,7 +431,7 @@ void highlightRange(QTextCursor &cursor, qsizetype offset, QStringView line,
     if (id == "html" && !state.InTag && !state.Embedded.isEmpty()) {
       pos = embeddedEnd(line, pos, state.Embedded == "css");
       if (pos != begin)
-        highlightRange(cursor, offset + begin, line.sliced(begin, pos - begin),
+        highlightRange(apply, offset + begin, line.sliced(begin, pos - begin),
                        state.Embedded, palette, state);
       if (pos == size)
         return;
@@ -627,7 +637,53 @@ void highlight(const QTextBlock &block, const QString &id,
     return;
   const auto text = block.text();
   QTextCursor cursor(block);
-  highlightRange(cursor, block.position(), text, id, palette, state);
+  const auto apply = [&](int start, int length, const QColor &color) {
+    QTextCharFormat ink;
+    ink.setForeground(color);
+    cursor.setPosition(start);
+    cursor.setPosition(start + length, QTextCursor::KeepAnchor);
+    cursor.mergeCharFormat(ink);
+  };
+  highlightRange(apply, block.position(), text, id, palette, state);
+}
+
+void EditorHighlighter::setStyle(const QString &language,
+                                 const QVariantMap &palette) {
+  if (language == Language && Palette == palette)
+    return;
+  Language = language;
+  Palette = palette;
+  rehighlight();
+}
+
+void EditorHighlighter::highlightBlock(const QString &text) {
+  struct Continuation final : QTextBlockUserData {
+    State Next;
+  };
+  State state;
+  if (auto *prev =
+          dynamic_cast<Continuation *>(currentBlock().previous().userData()))
+    state = prev->Next;
+  const auto apply = [this](int start, int length, const QColor &color) {
+    setFormat(start, length, color);
+  };
+  if (!Palette.isEmpty() && !Language.isEmpty() && Language != "plain")
+    highlightRange(apply, 0, text, Language, Palette, state);
+
+  // Qt carries only an integer between blocks. Preserve the actual closing
+  // delimiter, embedded language etc. and propagate only a changed state.
+  auto *old = dynamic_cast<Continuation *>(currentBlockUserData());
+  if (state == (old ? old->Next : State{}))
+    return;
+  if (state == State{}) {
+    setCurrentBlockUserData(nullptr);
+    setCurrentBlockState(-1);
+  } else {
+    auto *next = new Continuation;
+    next->Next = std::move(state);
+    setCurrentBlockUserData(next);
+    setCurrentBlockState(currentBlockState() == 1 ? 0 : 1);
+  }
 }
 
 } // namespace neverd::harness::syntax

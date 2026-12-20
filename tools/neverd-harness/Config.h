@@ -34,6 +34,11 @@ inline constexpr int kMaxClientRestoreBatches = 50;
 // independently of the size of each atomic state file.
 inline constexpr qint64 kMaxTranscriptBytes = 128 * 1024 * 1024;
 inline constexpr qint64 kMaxPreviewBytes = 256 * 1024;
+// The opt-in editor keeps the original bytes in each tab for comparison.
+// The chat preview and its context attachment limits remain independent.
+inline constexpr qint64 kMaxEditorBytes = 2 * 1024 * 1024;
+// One local Git command (including any configured commit hooks).
+inline constexpr int kGitCommandTimeoutMs = 120000;
 // A prefix is enough to distinguish a script header or a document signature.
 inline constexpr qsizetype kSourceLanguageProbeCharacters = 4096;
 // Qt retries the remaining word at each visual break. In a highlighted,

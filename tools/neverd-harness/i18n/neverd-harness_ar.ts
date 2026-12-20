@@ -65,6 +65,187 @@
     </message>
 </context>
 <context>
+    <name>CodeEditor</name>
+    <message>
+        <source>No such line</source>
+        <translation>رقم السطر خارج النطاق</translation>
+    </message>
+    <message>
+        <source>No matches</source>
+        <translation>لا توجد نتائج مطابقة</translation>
+    </message>
+    <message>
+        <source>Replaced: %1</source>
+        <translation>تم استبدال: %1</translation>
+    </message>
+    <message>
+        <source>Find</source>
+        <translation>بحث</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>مطابقة حالة الأحرف</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>النتيجة السابقة</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>النتيجة التالية</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>إغلاق</translation>
+    </message>
+    <message>
+        <source>Replace all</source>
+        <translation>استبدال الكل</translation>
+    </message>
+    <message>
+        <source>Previous change</source>
+        <translation>التغيير السابق</translation>
+    </message>
+    <message>
+        <source>Next change</source>
+        <translation>التغيير التالي</translation>
+    </message>
+    <message>
+        <source>Ln %1, Col %2</source>
+        <translation>سطر %1، عمود %2</translation>
+    </message>
+</context>
+<context>
+    <name>EditorWorkspace</name>
+    <message>
+        <source>Edit file</source>
+        <translation>تحرير الملف</translation>
+    </message>
+    <message>
+        <source>New file</source>
+        <translation>ملف جديد</translation>
+    </message>
+    <message>
+        <source>Open file</source>
+        <translation>فتح ملف</translation>
+    </message>
+    <message>
+        <source>Back to conversation</source>
+        <translation>العودة إلى المحادثة</translation>
+    </message>
+    <message>
+        <source>Code editor</source>
+        <translation>محرر الأكواد</translation>
+    </message>
+    <message>
+        <source>Reload from disk</source>
+        <translation>إعادة التحميل من القرص</translation>
+    </message>
+    <message>
+        <source>Source control</source>
+        <translation>إدارة الإصدارات</translation>
+    </message>
+    <message>
+        <source>Select a change to view its diff.</source>
+        <translation>اختر تغييرًا لعرض الفروق.</translation>
+    </message>
+    <message>
+        <source>Open a text file or create one in this project.</source>
+        <translation>افتح ملفًا نصيًا في هذا المشروع أو أنشئ ملفًا جديدًا.</translation>
+    </message>
+    <message>
+        <source>Discard edits and reload?</source>
+        <translation>هل تريد تجاهل التعديلات وإعادة التحميل؟</translation>
+    </message>
+    <message>
+        <source>Save changes before closing?</source>
+        <translation>هل تريد حفظ التغييرات قبل الإغلاق؟</translation>
+    </message>
+    <message>
+        <source>Discard</source>
+        <translation>تجاهل</translation>
+    </message>
+    <message>
+        <source>Save all</source>
+        <translation>حفظ الكل</translation>
+    </message>
+</context>
+<context>
+    <name>GitPanel</name>
+    <message>
+        <source>Staged</source>
+        <translation>التغييرات المجهّزة</translation>
+    </message>
+    <message>
+        <source>Changes</source>
+        <translation>التغييرات</translation>
+    </message>
+    <message>
+        <source>No text changes.</source>
+        <translation>لا توجد تغييرات نصية.</translation>
+    </message>
+    <message>
+        <source>Only open Git in a trusted repository. Local filters and hooks may run. Commits stay local.</source>
+        <translation>لا تفتح Git إلا في مستودع موثوق. قد تعمل مرشحات وخطافات محلية. تبقى الالتزامات محلية.</translation>
+    </message>
+    <message>
+        <source>Trust and open Git</source>
+        <translation>الوثوق وفتح Git</translation>
+    </message>
+    <message>
+        <source>Commit message</source>
+        <translation>رسالة الالتزام</translation>
+    </message>
+    <message>
+        <source>Review staged (%1)</source>
+        <translation>مراجعة المجهّز (%1)</translation>
+    </message>
+    <message>
+        <source>Protected files are staged. Review them outside Harness.</source>
+        <translation>توجد ملفات محمية مجهّزة. راجعها خارج Harness.</translation>
+    </message>
+    <message>
+        <source>Git shows saved files only.</source>
+        <translation>يعرض Git التغييرات المحفوظة فقط.</translation>
+    </message>
+    <message>
+        <source>Committed locally.</source>
+        <translation>تم الالتزام محليًا.</translation>
+    </message>
+    <message>
+        <source>View diff</source>
+        <translation>عرض الفروق</translation>
+    </message>
+    <message>
+        <source>Protected or unsupported file</source>
+        <translation>ملف محمي أو غير مدعوم</translation>
+    </message>
+    <message>
+        <source>Unstage file</source>
+        <translation>إلغاء تجهيز الملف</translation>
+    </message>
+    <message>
+        <source>Stage file</source>
+        <translation>تجهيز الملف</translation>
+    </message>
+    <message>
+        <source>Working tree clean</source>
+        <translation>لا توجد تغييرات في شجرة العمل</translation>
+    </message>
+    <message>
+        <source>Commit to %1</source>
+        <translation>التزام على %1</translation>
+    </message>
+    <message>
+        <source>Only staged changes will be committed. Nothing will be pushed.</source>
+        <translation>سيتم الالتزام بالتغييرات المجهّزة فقط دون دفعها إلى مستودع بعيد.</translation>
+    </message>
+    <message>
+        <source>Commit staged</source>
+        <translation>التزام بالمجهّز</translation>
+    </message>
+</context>
+<context>
     <name>OutputRateLabel</name>
     <message>
         <source>Last available output rate for this conversation.</source>
@@ -77,6 +258,109 @@
     <message>
         <source>Average output tokens per second for the last reply. Model request time includes waiting for the first token and excludes tool and approval waits.</source>
         <translation>متوسط عدد رموز الإخراج في الثانية للرد الأخير. يشمل وقت طلبات النموذج انتظار الرمز الأول ويستثني تنفيذ الأدوات وانتظار الموافقات.</translation>
+    </message>
+</context>
+<context>
+    <name>PathDialog</name>
+    <message>
+        <source>Replace</source>
+        <translation>استبدال</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>حفظ</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>إلغاء</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>جارٍ التحميل…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>تحديث</translation>
+    </message>
+    <message>
+        <source>Cannot read this folder.</source>
+        <translation>تعذّرت قراءة هذا المجلد.</translation>
+    </message>
+    <message>
+        <source>Check the path and file type.</source>
+        <translation>تحقّق من المسار ونوع الملف.</translation>
+    </message>
+    <message>
+        <source>A file already exists at this path.</source>
+        <translation>يوجد ملف في هذا المسار بالفعل.</translation>
+    </message>
+    <message>
+        <source>Cannot create this folder.</source>
+        <translation>تعذّر إنشاء هذا المجلد.</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>رجوع</translation>
+    </message>
+    <message>
+        <source>Parent folder</source>
+        <translation>المجلد الأعلى</translation>
+    </message>
+    <message>
+        <source>Folder path</source>
+        <translation>مسار المجلد</translation>
+    </message>
+    <message>
+        <source>Show hidden files</source>
+        <translation>إظهار الملفات المخفية</translation>
+    </message>
+    <message>
+        <source>New folder</source>
+        <translation>مجلد جديد</translation>
+    </message>
+    <message>
+        <source>Filter by name</source>
+        <translation>تصفية حسب الاسم</translation>
+    </message>
+    <message>
+        <source>No items</source>
+        <translation>لا توجد عناصر</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>الاسم</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>الحجم</translation>
+    </message>
+    <message>
+        <source>Selected: %1</source>
+        <translation>المحدد: %1</translation>
+    </message>
+    <message>
+        <source>Current folder</source>
+        <translation>المجلد الحالي</translation>
+    </message>
+    <message>
+        <source>File name</source>
+        <translation>اسم الملف</translation>
+    </message>
+    <message>
+        <source>Select folder</source>
+        <translation>اختيار المجلد</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>فتح</translation>
+    </message>
+    <message>
+        <source>Replace existing file?</source>
+        <translation>هل تريد استبدال الملف الموجود؟</translation>
+    </message>
+    <message>
+        <source>Create</source>
+        <translation>إنشاء</translation>
     </message>
 </context>
 <context>
@@ -1441,6 +1725,10 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Search files or paste path:line</source>
+        <translation>ابحث عن ملف أو ألصق المسار:السطر</translation>
+    </message>
+    <message>
         <source>Pin conversation</source>
         <translation>تثبيت المحادثة</translation>
     </message>
@@ -2680,6 +2968,29 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>SourceBar</name>
+    <message>
+        <source>Line %1 / %2</source>
+        <translation>السطر %1 من %2</translation>
+    </message>
+    <message>
+        <source>Go to line</source>
+        <translation>الانتقال إلى سطر</translation>
+    </message>
+    <message>
+        <source>Copy file location</source>
+        <translation>نسخ موقع الملف</translation>
+    </message>
+    <message>
+        <source>Word wrap</source>
+        <translation>التفاف السطور</translation>
+    </message>
+    <message>
+        <source>Line or range, e.g. 12 or 12-18</source>
+        <translation>سطر أو نطاق، مثل 12 أو 12-18</translation>
+    </message>
+</context>
+<context>
     <name>WindowControl</name>
     <message>
         <source>Close</source>
@@ -3864,6 +4175,76 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Counts and limits in the model configuration must be valid integers.</source>
         <translation>يجب أن تكون الأعداد والحدود في تكوين النموذج أعدادًا صحيحة صالحة.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProjectDocument</name>
+    <message>
+        <source>Choose a local file in this project.</source>
+        <translation>اختر ملفًا محليًا في هذا المشروع.</translation>
+    </message>
+    <message>
+        <source>Choose a project text file, not a link, private data or an analysis object.</source>
+        <translation>اختر ملفًا نصيًا للمشروع، وليس رابطًا أو بيانات خاصة أو عنصر تحليل.</translation>
+    </message>
+    <message>
+        <source>A file already exists at this path.</source>
+        <translation>يوجد ملف في هذا المسار بالفعل.</translation>
+    </message>
+    <message>
+        <source>The editor supports UTF-8 files up to %1 KiB.</source>
+        <translation>يدعم المحرر ملفات UTF-8 بحجم يصل إلى %1 KiB.</translation>
+    </message>
+    <message>
+        <source>Use UTF-8 text with consistent LF or CRLF line endings.</source>
+        <translation>استخدم نصًا بترميز UTF-8 مع نهايات أسطر موحّدة من نوع LF أو CRLF.</translation>
+    </message>
+    <message>
+        <source>The file changed on disk. Reload or copy your edits before continuing.</source>
+        <translation>تغيّر الملف على القرص. أعد تحميله أو انسخ تعديلاتك قبل المتابعة.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProjectGit</name>
+    <message>
+        <source>Open a Git working tree at the project root.</source>
+        <translation>افتح جذر شجرة عمل Git كمشروع.</translation>
+    </message>
+    <message>
+        <source>Install Git on your PATH outside this project.</source>
+        <translation>ثبّت Git خارج المشروع وأضفه إلى PATH.</translation>
+    </message>
+    <message>
+        <source>Finish the pending Git operation or resolve conflicts first.</source>
+        <translation>أكمل عملية Git المعلقة أو حلّ التعارضات أولًا.</translation>
+    </message>
+    <message>
+        <source>Git returned an unsupported status or file name.</source>
+        <translation>أعاد Git حالة أو اسم ملف غير مدعوم.</translation>
+    </message>
+    <message>
+        <source>The change is unavailable. Refresh and review it again.</source>
+        <translation>التغيير غير متاح. حدّث العرض وراجعه مجددًا.</translation>
+    </message>
+    <message>
+        <source>Only UTF-8 text diffs can be displayed.</source>
+        <translation>لا يمكن عرض سوى فروق نصوص UTF-8.</translation>
+    </message>
+    <message>
+        <source>The branch or staged changes changed. Review them again before committing.</source>
+        <translation>تغيّر الفرع أو المحتوى المجهّز. راجعه مجددًا قبل الالتزام.</translation>
+    </message>
+    <message>
+        <source>Enter a commit message.</source>
+        <translation>أدخل رسالة الالتزام.</translation>
+    </message>
+    <message>
+        <source>Git output exceeds %1 KiB. Narrow the change or use Git directly.</source>
+        <translation>يتجاوز إخراج Git ‏%1 KiB. قلّص نطاق التغيير أو استخدم Git مباشرةً.</translation>
+    </message>
+    <message>
+        <source>Git timed out. Check the repository before retrying.</source>
+        <translation>انتهت مهلة Git. تحقّق من المستودع قبل إعادة المحاولة.</translation>
     </message>
 </context>
 <context>
@@ -5100,6 +5481,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ShortcutGuide</name>
+    <message>
+        <source>Toggle file tree</source>
+        <translation>إظهار شجرة الملفات أو إخفاؤها</translation>
+    </message>
     <message>
         <source>Keyboard shortcuts</source>
         <translation>اختصارات لوحة المفاتيح</translation>

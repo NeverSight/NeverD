@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Dialogs
 import QtQuick.Layouts
 import NeverD.Harness
 
@@ -55,15 +54,16 @@ FormScrollView {
         return [action, exporting ? folderPath.text : keyPath.text]
     }
 
-    FileDialog {
+    PathDialog {
         id: keyDialog
         objectName: "backupKeyDialog"
         title: keyPath.Accessible.name
-        fileMode: keys.issuing ? FileDialog.SaveFile : FileDialog.OpenFile
+        fileMode: keys.issuing ? PathDialog.SaveFile : PathDialog.OpenFile
         defaultSuffix: "ndkey"
         onAccepted: keyPath.text = keys.backend.pathFromUrl(selectedFile.toString())
     }
-    FolderDialog {
+    PathDialog {
+        fileMode: PathDialog.Folder
         id: folderDialog
         objectName: "backupFolderDialog"
         title: folderPath.Accessible.name

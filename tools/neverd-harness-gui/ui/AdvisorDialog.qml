@@ -161,6 +161,7 @@ Dialog {
                 }
                 ActionButton {
                     objectName: "saveAdvisor"
+                    ThemedToolTip { id: savedHint; delay: 0 }
                     compactFace: true
                     font.pointSize: Theme.smallPointSize
                     text: qsTranslate("ModelSettings", "Save")
@@ -170,7 +171,7 @@ Dialog {
                         if (dialog.backend.configureAdvisor(dialog.baseline.url, model.text.trim(), automatic.checked)) {
                             dialog.baseline = dialog.backend.modelSettings
                             dialog.failure = ""
-                            ToolTip.show(qsTr("Advisor settings saved"), 1600)
+                            savedHint.show(qsTr("Advisor settings saved"), 1600)
                         }
                     }
                 }
@@ -202,6 +203,7 @@ Dialog {
                 }
                 ActionButton {
                     objectName: "advisorReplyAction"
+                    ThemedToolTip { id: replyHint; delay: 0 }
                     glyph: dialog.answered ? "copy" : "plus"
                     text: dialog.answered ? qsTranslate("ChatTranscript", "Copy") : qsTr("Latest reply")
                     font.pointSize: Theme.smallPointSize
@@ -213,7 +215,7 @@ Dialog {
                         }
                         const parts = dialog.editor.transcript.replyForCopy(1, true)
                         if (!parts.length) {
-                            ToolTip.show(qsTranslate("ChatComposer", "No matching completed reply in this chat."), 2200)
+                            replyHint.show(qsTranslate("ChatComposer", "No matching completed reply in this chat."), 2200)
                             return
                         }
                         body.insert(body.length, (body.length ? "\n\n" : "") + parts[0].text)

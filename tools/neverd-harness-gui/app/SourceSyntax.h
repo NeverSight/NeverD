@@ -9,12 +9,14 @@
 #ifndef NEVERD_TOOLS_HARNESS_APP_SOURCESYNTAX_H
 #define NEVERD_TOOLS_HARNESS_APP_SOURCESYNTAX_H
 
+#include <QSyntaxHighlighter>
 #include <QTextBlock>
 #include <QVariantList>
 
 namespace neverd::harness::syntax {
 
 QVariantList languages();
+QVariantList lineOffsets(const QTextDocument &document, int first, int last);
 QString detect(const QString &fileName, const QString &source);
 QString fence(const QString &label);
 
@@ -28,10 +30,23 @@ struct State {
   // An opening HTML tag selects its embedded mode before '>', even
   // when the attributes and the closing bracket arrive on later lines.
   QString Embedded;
+  bool operator==(const State &) const = default;
 };
 
 void highlight(const QTextBlock &block, const QString &language,
                const QVariantMap &palette, State &state);
+
+/// Syntax for editable text lives on the layout, not in the undo stack.
+class EditorHighlighter final : public QSyntaxHighlighter {
+public:
+  using QSyntaxHighlighter::QSyntaxHighlighter;
+  void setStyle(const QString &language, const QVariantMap &palette);
+
+private:
+  void highlightBlock(const QString &text) override;
+  QString Language;
+  QVariantMap Palette;
+};
 
 } // namespace neverd::harness::syntax
 

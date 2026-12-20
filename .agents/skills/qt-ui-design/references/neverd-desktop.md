@@ -2074,6 +2074,35 @@ the workbench.
   selection, a font or theme change, and literal markup. Switching between
   code languages must not move the reader. Switching between rendered
   Markdown and raw source changes the coordinate system; clear old hits.
+- Reuse the path-and-line picker for reading and editing. Prefer a
+  literal path over a colon suffix. Jump to source lines, not wrapped
+  rows or rendered Markdown offsets. Preview a jump without losing the
+  selection. Esc restores both scroll axes. Horizontal scrolling moves
+  text, never the gutter. Copy a project-relative location without bidi
+  controls. Attaching an excerpt only updates the draft.
+- Keep file, folder and save dialogs inside the Harness window. Use the
+  same sheet heading, small actions, quiet selection and themed focus
+  outlines as other forms. Show hidden files only on request. Test
+  multi-selection, punctuation, long paths, folder creation and decline
+  of overwrite. A picker returns a path, not permission to replace data.
+  Check nested Esc and Ctrl+L against an editor or a settings sheet.
+  Elide an idle long path in the middle. Pasting a file path into the
+  address field should reveal its folder and name, not accept or write.
+  A macOS `.app` is selectable as a unit in the workbench picker only;
+  keep ordinary directory traversal in the other pickers.
+- Open manual editing explicitly, not on a preview click. Preserve the
+  chat draft, distinguish dirty tabs from the active one, and keep the
+  same syntax palette without putting formatting in undo history.
+  Guard Back, closing a tab and closing the window. A save conflict
+  keeps the editor and its edits available. Test undo after replacing all,
+  BOM and line-ending preservation, a changed file and a new-file collision.
+  Test tab overflow at large text sizes. Check horizontal clipping of
+  glyphs at both edges and cycle through the diff as well as file tabs.
+- Separate saved changes from staged ones. Git is a user action in a
+  trusted project, not a side effect of browsing. Show the branch, the
+  diff side and the exact staged list before committing. Test a file in
+  both lists, refresh after external re-staging, and confirm no automatic
+  push. Keep Git separate from investigation proposals and AI permissions.
 - Keep switching chats distinct from Find in chat and Jump to question.
   Use the small chevron beside the existing title and Ctrl+K (⌘K in
   the main input on macOS); leave bare caption space draggable. Snapshot
@@ -2155,6 +2184,8 @@ the workbench.
   overflow, without shifting either column. Drag the thumb, then move
   keyboard focus beyond both viewport edges. Check the field itself,
   not just its focus flag; actions must remain fixed outside the clip.
+  Disable software clipping layers when the form is hidden. After Escape,
+  verify the reusable form has released its window and can reopen.
 - Open model settings at the top with advanced controls expanded and
   limit help folded. Use a disclosure and a quiet rule, not a selected
   button face. Align the two column pairs; wrap translated labels above

@@ -65,6 +65,187 @@
     </message>
 </context>
 <context>
+    <name>CodeEditor</name>
+    <message>
+        <source>No such line</source>
+        <translation>Riga inesistente</translation>
+    </message>
+    <message>
+        <source>No matches</source>
+        <translation>Nessuna corrispondenza</translation>
+    </message>
+    <message>
+        <source>Replaced: %1</source>
+        <translation>Sostituzioni: %1</translation>
+    </message>
+    <message>
+        <source>Find</source>
+        <translation>Trova</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>Distingui maiuscole e minuscole</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>Risultato precedente</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>Risultato successivo</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Chiudi</translation>
+    </message>
+    <message>
+        <source>Replace all</source>
+        <translation>Sostituisci tutto</translation>
+    </message>
+    <message>
+        <source>Previous change</source>
+        <translation>Modifica precedente</translation>
+    </message>
+    <message>
+        <source>Next change</source>
+        <translation>Modifica successiva</translation>
+    </message>
+    <message>
+        <source>Ln %1, Col %2</source>
+        <translation>Riga %1, col. %2</translation>
+    </message>
+</context>
+<context>
+    <name>EditorWorkspace</name>
+    <message>
+        <source>Edit file</source>
+        <translation>Modifica file</translation>
+    </message>
+    <message>
+        <source>New file</source>
+        <translation>Nuovo file</translation>
+    </message>
+    <message>
+        <source>Open file</source>
+        <translation>Apri file</translation>
+    </message>
+    <message>
+        <source>Back to conversation</source>
+        <translation>Torna alla conversazione</translation>
+    </message>
+    <message>
+        <source>Code editor</source>
+        <translation>Editor di codice</translation>
+    </message>
+    <message>
+        <source>Reload from disk</source>
+        <translation>Ricarica da disco</translation>
+    </message>
+    <message>
+        <source>Source control</source>
+        <translation>Controllo del codice sorgente</translation>
+    </message>
+    <message>
+        <source>Select a change to view its diff.</source>
+        <translation>Seleziona una modifica per vedere le differenze.</translation>
+    </message>
+    <message>
+        <source>Open a text file or create one in this project.</source>
+        <translation>Apri o crea un file di testo in questo progetto.</translation>
+    </message>
+    <message>
+        <source>Discard edits and reload?</source>
+        <translation>Scartare le modifiche e ricaricare?</translation>
+    </message>
+    <message>
+        <source>Save changes before closing?</source>
+        <translation>Salvare le modifiche prima di chiudere?</translation>
+    </message>
+    <message>
+        <source>Discard</source>
+        <translation>Scarta</translation>
+    </message>
+    <message>
+        <source>Save all</source>
+        <translation>Salva tutto</translation>
+    </message>
+</context>
+<context>
+    <name>GitPanel</name>
+    <message>
+        <source>Staged</source>
+        <translation>Nell’indice</translation>
+    </message>
+    <message>
+        <source>Changes</source>
+        <translation>Modifiche</translation>
+    </message>
+    <message>
+        <source>No text changes.</source>
+        <translation>Nessuna modifica al testo.</translation>
+    </message>
+    <message>
+        <source>Only open Git in a trusted repository. Local filters and hooks may run. Commits stay local.</source>
+        <translation>Apri Git solo in repository attendibili. Filtri e hook locali potrebbero essere eseguiti. I commit restano in locale.</translation>
+    </message>
+    <message>
+        <source>Trust and open Git</source>
+        <translation>Considera attendibile e apri Git</translation>
+    </message>
+    <message>
+        <source>Commit message</source>
+        <translation>Messaggio di commit</translation>
+    </message>
+    <message>
+        <source>Review staged (%1)</source>
+        <translation>Verifica indice (%1)</translation>
+    </message>
+    <message>
+        <source>Protected files are staged. Review them outside Harness.</source>
+        <translation>L’indice contiene file protetti. Verificali fuori da Harness.</translation>
+    </message>
+    <message>
+        <source>Git shows saved files only.</source>
+        <translation>Git mostra solo le modifiche salvate.</translation>
+    </message>
+    <message>
+        <source>Committed locally.</source>
+        <translation>Commit locale creato.</translation>
+    </message>
+    <message>
+        <source>View diff</source>
+        <translation>Mostra differenze</translation>
+    </message>
+    <message>
+        <source>Protected or unsupported file</source>
+        <translation>File protetto o non supportato</translation>
+    </message>
+    <message>
+        <source>Unstage file</source>
+        <translation>Rimuovi dall’indice</translation>
+    </message>
+    <message>
+        <source>Stage file</source>
+        <translation>Aggiungi all’indice</translation>
+    </message>
+    <message>
+        <source>Working tree clean</source>
+        <translation>Nessuna modifica in sospeso</translation>
+    </message>
+    <message>
+        <source>Commit to %1</source>
+        <translation>Commit su %1</translation>
+    </message>
+    <message>
+        <source>Only staged changes will be committed. Nothing will be pushed.</source>
+        <translation>Saranno incluse solo le modifiche nell’indice. Nessun push.</translation>
+    </message>
+    <message>
+        <source>Commit staged</source>
+        <translation>Esegui commit</translation>
+    </message>
+</context>
+<context>
     <name>OutputRateLabel</name>
     <message>
         <source>Last available output rate for this conversation.</source>
@@ -77,6 +258,109 @@
     <message>
         <source>Average output tokens per second for the last reply. Model request time includes waiting for the first token and excludes tool and approval waits.</source>
         <translation>Media dei token generati al secondo per l’ultima risposta. La durata delle richieste al modello include l’attesa del primo token ed esclude l’esecuzione degli strumenti e l’attesa delle approvazioni.</translation>
+    </message>
+</context>
+<context>
+    <name>PathDialog</name>
+    <message>
+        <source>Replace</source>
+        <translation>Sostituisci</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Salva</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Annulla</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>Caricamento…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>Aggiorna</translation>
+    </message>
+    <message>
+        <source>Cannot read this folder.</source>
+        <translation>Impossibile leggere questa cartella.</translation>
+    </message>
+    <message>
+        <source>Check the path and file type.</source>
+        <translation>Verifica il percorso e il tipo di file.</translation>
+    </message>
+    <message>
+        <source>A file already exists at this path.</source>
+        <translation>Esiste già un file in questo percorso.</translation>
+    </message>
+    <message>
+        <source>Cannot create this folder.</source>
+        <translation>Impossibile creare questa cartella.</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>Indietro</translation>
+    </message>
+    <message>
+        <source>Parent folder</source>
+        <translation>Cartella superiore</translation>
+    </message>
+    <message>
+        <source>Folder path</source>
+        <translation>Percorso cartella</translation>
+    </message>
+    <message>
+        <source>Show hidden files</source>
+        <translation>Mostra file nascosti</translation>
+    </message>
+    <message>
+        <source>New folder</source>
+        <translation>Nuova cartella</translation>
+    </message>
+    <message>
+        <source>Filter by name</source>
+        <translation>Filtra per nome</translation>
+    </message>
+    <message>
+        <source>No items</source>
+        <translation>Nessun elemento</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>Nome</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>Dimensione</translation>
+    </message>
+    <message>
+        <source>Selected: %1</source>
+        <translation>Selezione: %1</translation>
+    </message>
+    <message>
+        <source>Current folder</source>
+        <translation>Cartella corrente</translation>
+    </message>
+    <message>
+        <source>File name</source>
+        <translation>Nome file</translation>
+    </message>
+    <message>
+        <source>Select folder</source>
+        <translation>Scegli cartella</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>Apri</translation>
+    </message>
+    <message>
+        <source>Replace existing file?</source>
+        <translation>Sostituire il file esistente?</translation>
+    </message>
+    <message>
+        <source>Create</source>
+        <translation>Crea</translation>
     </message>
 </context>
 <context>
@@ -1441,6 +1725,10 @@ Revisione dell’analisi %3 · %4</translation>
 <context>
     <name>Main</name>
     <message>
+        <source>Search files or paste path:line</source>
+        <translation>Cerca file o incolla percorso:riga</translation>
+    </message>
+    <message>
         <source>Pin conversation</source>
         <translation>Fissa conversazione</translation>
     </message>
@@ -2680,6 +2968,29 @@ Qui compaiono note, script e rapporti.</translation>
     </message>
 </context>
 <context>
+    <name>SourceBar</name>
+    <message>
+        <source>Line %1 / %2</source>
+        <translation>Riga %1 / %2</translation>
+    </message>
+    <message>
+        <source>Go to line</source>
+        <translation>Vai alla riga</translation>
+    </message>
+    <message>
+        <source>Copy file location</source>
+        <translation>Copia posizione del file</translation>
+    </message>
+    <message>
+        <source>Word wrap</source>
+        <translation>A capo automatico</translation>
+    </message>
+    <message>
+        <source>Line or range, e.g. 12 or 12-18</source>
+        <translation>Riga o intervallo, ad es. 12 o 12-18</translation>
+    </message>
+</context>
+<context>
     <name>WindowControl</name>
     <message>
         <source>Close</source>
@@ -3864,6 +4175,76 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>Counts and limits in the model configuration must be valid integers.</source>
         <translation>I conteggi e i limiti nella configurazione del modello devono essere numeri interi validi.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProjectDocument</name>
+    <message>
+        <source>Choose a local file in this project.</source>
+        <translation>Scegli un file locale in questo progetto.</translation>
+    </message>
+    <message>
+        <source>Choose a project text file, not a link, private data or an analysis object.</source>
+        <translation>Scegli un file di testo del progetto, non un collegamento, dati privati o un oggetto di analisi.</translation>
+    </message>
+    <message>
+        <source>A file already exists at this path.</source>
+        <translation>Esiste già un file in questo percorso.</translation>
+    </message>
+    <message>
+        <source>The editor supports UTF-8 files up to %1 KiB.</source>
+        <translation>L’editor supporta file UTF-8 fino a %1 KiB.</translation>
+    </message>
+    <message>
+        <source>Use UTF-8 text with consistent LF or CRLF line endings.</source>
+        <translation>Usa testo UTF-8 con terminatori di riga uniformi LF o CRLF.</translation>
+    </message>
+    <message>
+        <source>The file changed on disk. Reload or copy your edits before continuing.</source>
+        <translation>Il file su disco è cambiato. Ricarica o copia le modifiche prima di continuare.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProjectGit</name>
+    <message>
+        <source>Open a Git working tree at the project root.</source>
+        <translation>Apri la radice dell’albero di lavoro Git come progetto.</translation>
+    </message>
+    <message>
+        <source>Install Git on your PATH outside this project.</source>
+        <translation>Installa Git fuori dal progetto e aggiungilo al PATH.</translation>
+    </message>
+    <message>
+        <source>Finish the pending Git operation or resolve conflicts first.</source>
+        <translation>Completa l’operazione Git in corso o risolvi i conflitti.</translation>
+    </message>
+    <message>
+        <source>Git returned an unsupported status or file name.</source>
+        <translation>Git ha restituito uno stato o un nome file non supportato.</translation>
+    </message>
+    <message>
+        <source>The change is unavailable. Refresh and review it again.</source>
+        <translation>Modifica non disponibile. Aggiorna e verifica di nuovo.</translation>
+    </message>
+    <message>
+        <source>Only UTF-8 text diffs can be displayed.</source>
+        <translation>Sono visualizzabili solo le differenze di testo UTF-8.</translation>
+    </message>
+    <message>
+        <source>The branch or staged changes changed. Review them again before committing.</source>
+        <translation>Il ramo o l’indice è cambiato. Ricontrolla prima del commit.</translation>
+    </message>
+    <message>
+        <source>Enter a commit message.</source>
+        <translation>Inserisci un messaggio di commit.</translation>
+    </message>
+    <message>
+        <source>Git output exceeds %1 KiB. Narrow the change or use Git directly.</source>
+        <translation>L’output di Git supera %1 KiB. Riduci la modifica o usa Git direttamente.</translation>
+    </message>
+    <message>
+        <source>Git timed out. Check the repository before retrying.</source>
+        <translation>Tempo scaduto per Git. Controlla il repository prima di riprovare.</translation>
     </message>
 </context>
 <context>
@@ -5100,6 +5481,10 @@ Qui compaiono note, script e rapporti.</translation>
 </context>
 <context>
     <name>ShortcutGuide</name>
+    <message>
+        <source>Toggle file tree</source>
+        <translation>Mostra o nascondi l’albero dei file</translation>
+    </message>
     <message>
         <source>Keyboard shortcuts</source>
         <translation>Scorciatoie da tastiera</translation>

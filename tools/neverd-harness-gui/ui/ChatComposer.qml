@@ -5,6 +5,7 @@ import NeverD.Harness
 
 TextArea {
     id: composer
+    ThemedToolTip { id: feedback; delay: 0 }
     selectionColor: Theme.passageSelection
     selectedTextColor: Theme.passageSelectionText
     property var commands: []
@@ -47,7 +48,7 @@ TextArea {
         const index = value.trim() || "1"
         const parts = transcript && /^[1-9][0-9]*$/.test(index) ? transcript.replyForCopy(Number(index), wholeOnly) : []
         if (!parts.length) {
-            ToolTip.show(qsTr("No matching completed reply in this chat."), 2400)
+            feedback.show(qsTr("No matching completed reply in this chat."), 2400)
             return
         }
         if (wholeOnly) copyText(parts[0].text)
@@ -55,7 +56,7 @@ TextArea {
     }
     function copyText(value) {
         clipboard.copyText(value)
-        ToolTip.show(qsTranslate("ChatTranscript", "Copied"), 1500)
+        feedback.show(qsTranslate("ChatTranscript", "Copied"), 1500)
     }
     MarkdownDocument { id: clipboard }
     readonly property var compactCommand: ({
@@ -82,8 +83,8 @@ TextArea {
         compactDialog.open()
     }
     onIntentChanged: {
-        if (intent === "waiting" && visible) ToolTip.show(pendingHint, 6000)
-        else ToolTip.hide()
+        if (intent === "waiting" && visible) feedback.show(pendingHint, 6000)
+        else feedback.hide()
         if (intent === "confirm") {
             Qt.callLater(() => {
                 if (visible && intent === "confirm") showCompaction()
@@ -91,7 +92,7 @@ TextArea {
         } else if (!intent && compactDialog.stage) compactDialog.close()
     }
     onPreviewStatusChanged: if (visible && previewStatus && !compactDialog.visible)
-        ToolTip.show(previewStatus, 4000)
+        feedback.show(previewStatus, 4000)
     onRunIdChanged: if (compactDialog.run !== runId) compactDialog.close()
     property ChatTranscript transcript: null
     property string conversationKey: ""
@@ -272,7 +273,7 @@ TextArea {
     function rewind(query = "") {
         if (!transcript || inputMethodComposing) return
         if (!transcript.canEdit || transcript.editingId) {
-            ToolTip.show(qsTranslate("neverd::harness::HarnessController", "Rewind requires an idle, standalone conversation."), 2800)
+            feedback.show(qsTranslate("neverd::harness::HarnessController", "Rewind requires an idle, standalone conversation."), 2800)
             return
         }
         history.showPrompts(transcript.promptHistory(true, true), query, true, true)
@@ -289,7 +290,7 @@ TextArea {
         if (!transcript || !enabled || inputMethodComposing || length) return
         const prompt = transcript.latestPrompt()
         if (prompt) insertPrompt(prompt)
-        else ToolTip.show(qsTranslate("PromptHistory", "No previous prompts"), 2400)
+        else feedback.show(qsTranslate("PromptHistory", "No previous prompts"), 2400)
     }
     function restoreDraft(value) {
         // Progress can repeat the current draft. Keep its selection intact.

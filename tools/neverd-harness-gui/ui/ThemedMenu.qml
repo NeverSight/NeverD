@@ -5,6 +5,7 @@ import NeverD.Harness
 // A menu: the menu surface inside a hairline, a card's corners, inset 4.
 Menu {
     id: menu
+    popupType: Popup.Item
     padding: 4
     margins: 8
     width: 200
@@ -16,7 +17,11 @@ Menu {
             if (item && item.visible)
                 widest = Math.max(widest, item.implicitWidth)
         }
-        width = Math.min(Math.max(180, Math.ceil(widest) + leftPadding + rightPadding), 440)
+        // Keep the usual compact ceiling, but let translated commands
+        // grow with the interface font instead of cutting them at 440 px.
+        const limit = Math.max(440, Math.ceil(Theme.baseMetrics.height * 19))
+        width = Math.min(Math.max(180, Math.ceil(widest) + leftPadding + rightPadding), limit,
+                         (parent?.Window.window?.width ?? limit + 2 * margins) - 2 * margins)
     }
     onAboutToShow: fit()
     // The view owns its pointer handler. Reparenting a WheelHandler from

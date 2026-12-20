@@ -263,8 +263,8 @@ void HarnessAppearance::refresh() {
     choice = workbenchTheme();
   if (choice != Choice) {
     Choice = choice;
-    // An explicit scheme also gives native dialogs the shown theme; the
-    // system choice leaves the scheme to the desktop.
+    // Keep Qt's style hints in step with the selected Harness palette.
+    // The system choice leaves the scheme to the desktop.
     auto *hints = QGuiApplication::styleHints();
     if (Choice == QLatin1String("system"))
       hints->unsetColorScheme();

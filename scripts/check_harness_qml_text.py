@@ -11,7 +11,8 @@ application's own resources. A control that draws its own label (a button, a
 menu item, a tool tip) either lays it out itself with such a Text or shows
 only words written in the source. A text input names the Harness's own editing
 menu as its ContextMenu.menu: from Qt 6.9 the style gives it a menu otherwise,
-in the style's look and with Qt's words."""
+in the style's look and with Qt's words. Pickers, popups and tooltips must
+also remain in the Harness window so they use its palette and keyboard scope."""
 from __future__ import annotations
 
 import argparse
@@ -55,8 +56,8 @@ def skip(source: str, index: int) -> int | None:
     return None
 
 
-def code(source: str) -> str:
-    """The source with its comments blanked, so only code is searched."""
+def code(source: str, *, blank_literals: bool = False) -> str:
+    """Blank comments and optionally strings, preserving source positions."""
     out, index = [], 0
     while index < len(source):
         after = skip(source, index)
@@ -65,7 +66,8 @@ def code(source: str) -> str:
             index += 1
         else:
             text = source[index:after]
-            out.append(text if text[0] in "\"'`" else re.sub(r"[^\n]", " ", text))
+            literal = text[0] in "\"'`"
+            out.append(text if literal and not blank_literals else re.sub(r"[^\n]", " ", text))
             index = after
     return "".join(out)
 
@@ -151,6 +153,11 @@ def binding(body: str, name: str) -> str | None:
 def check_text(name: str, source: str) -> tuple[list[str], int, int]:
     """Problems in one QML file, and how many labels and images it has."""
     problems, labels, images = [], 0, 0
+    foreign = r"\b(?:import\s+Qt(?:Quick\.Dialogs|\.labs\.platform)|Popup\.(?:Native|Window)|ToolTip\.\w+)\b"
+    for match in re.finditer(foreign, code(source, blank_literals=True)):
+        line = source.count("\n", 0, match.start()) + 1
+        problems.append(f"{name}:{line}: {match.group()} bypasses the in-window controls; "
+                        "use PathDialog, Popup.Item or ThemedToolTip")
     source = code(source)
     for match in RICH.finditer(source):
         if RICH_ALLOWED.get(name) != match.group(0):

@@ -65,6 +65,187 @@
     </message>
 </context>
 <context>
+    <name>CodeEditor</name>
+    <message>
+        <source>No such line</source>
+        <translation>行番号が範囲外です</translation>
+    </message>
+    <message>
+        <source>No matches</source>
+        <translation>一致する項目はありません</translation>
+    </message>
+    <message>
+        <source>Replaced: %1</source>
+        <translation>%1 件置換しました</translation>
+    </message>
+    <message>
+        <source>Find</source>
+        <translation>検索</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>大文字と小文字を区別</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>前の一致項目</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>次の一致項目</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>閉じる</translation>
+    </message>
+    <message>
+        <source>Replace all</source>
+        <translation>すべて置換</translation>
+    </message>
+    <message>
+        <source>Previous change</source>
+        <translation>前の変更</translation>
+    </message>
+    <message>
+        <source>Next change</source>
+        <translation>次の変更</translation>
+    </message>
+    <message>
+        <source>Ln %1, Col %2</source>
+        <translation>%1 行 %2 列</translation>
+    </message>
+</context>
+<context>
+    <name>EditorWorkspace</name>
+    <message>
+        <source>Edit file</source>
+        <translation>ファイルを編集</translation>
+    </message>
+    <message>
+        <source>New file</source>
+        <translation>新しいファイル</translation>
+    </message>
+    <message>
+        <source>Open file</source>
+        <translation>ファイルを開く</translation>
+    </message>
+    <message>
+        <source>Back to conversation</source>
+        <translation>会話に戻る</translation>
+    </message>
+    <message>
+        <source>Code editor</source>
+        <translation>コードエディター</translation>
+    </message>
+    <message>
+        <source>Reload from disk</source>
+        <translation>ディスクから再読み込み</translation>
+    </message>
+    <message>
+        <source>Source control</source>
+        <translation>ソース管理</translation>
+    </message>
+    <message>
+        <source>Select a change to view its diff.</source>
+        <translation>変更を選ぶと差分が表示されます。</translation>
+    </message>
+    <message>
+        <source>Open a text file or create one in this project.</source>
+        <translation>このプロジェクトのテキストファイルを開くか、新規作成してください。</translation>
+    </message>
+    <message>
+        <source>Discard edits and reload?</source>
+        <translation>変更を破棄して再読み込みしますか？</translation>
+    </message>
+    <message>
+        <source>Save changes before closing?</source>
+        <translation>閉じる前に変更を保存しますか？</translation>
+    </message>
+    <message>
+        <source>Discard</source>
+        <translation>破棄</translation>
+    </message>
+    <message>
+        <source>Save all</source>
+        <translation>すべて保存</translation>
+    </message>
+</context>
+<context>
+    <name>GitPanel</name>
+    <message>
+        <source>Staged</source>
+        <translation>ステージ済み</translation>
+    </message>
+    <message>
+        <source>Changes</source>
+        <translation>変更</translation>
+    </message>
+    <message>
+        <source>No text changes.</source>
+        <translation>テキストの変更はありません。</translation>
+    </message>
+    <message>
+        <source>Only open Git in a trusted repository. Local filters and hooks may run. Commits stay local.</source>
+        <translation>信頼できるリポジトリでのみ Git を開いてください。ローカルのフィルターやフックが実行される場合があります。コミットはローカルに保存されます。</translation>
+    </message>
+    <message>
+        <source>Trust and open Git</source>
+        <translation>信頼して Git を開く</translation>
+    </message>
+    <message>
+        <source>Commit message</source>
+        <translation>コミットメッセージ</translation>
+    </message>
+    <message>
+        <source>Review staged (%1)</source>
+        <translation>ステージ済みを確認 (%1)</translation>
+    </message>
+    <message>
+        <source>Protected files are staged. Review them outside Harness.</source>
+        <translation>保護されたファイルがステージされています。Harness の外で確認してください。</translation>
+    </message>
+    <message>
+        <source>Git shows saved files only.</source>
+        <translation>Git には保存済みの変更のみ表示されます。</translation>
+    </message>
+    <message>
+        <source>Committed locally.</source>
+        <translation>ローカルにコミットしました。</translation>
+    </message>
+    <message>
+        <source>View diff</source>
+        <translation>差分を表示</translation>
+    </message>
+    <message>
+        <source>Protected or unsupported file</source>
+        <translation>保護されているか非対応のファイル</translation>
+    </message>
+    <message>
+        <source>Unstage file</source>
+        <translation>ステージから外す</translation>
+    </message>
+    <message>
+        <source>Stage file</source>
+        <translation>ステージする</translation>
+    </message>
+    <message>
+        <source>Working tree clean</source>
+        <translation>作業ツリーに変更はありません</translation>
+    </message>
+    <message>
+        <source>Commit to %1</source>
+        <translation>%1 にコミット</translation>
+    </message>
+    <message>
+        <source>Only staged changes will be committed. Nothing will be pushed.</source>
+        <translation>ステージ済みの変更のみコミットします。プッシュはしません。</translation>
+    </message>
+    <message>
+        <source>Commit staged</source>
+        <translation>ステージ済みをコミット</translation>
+    </message>
+</context>
+<context>
     <name>OutputRateLabel</name>
     <message>
         <source>Last available output rate for this conversation.</source>
@@ -77,6 +258,109 @@
     <message>
         <source>Average output tokens per second for the last reply. Model request time includes waiting for the first token and excludes tool and approval waits.</source>
         <translation>前回の応答の平均出力トークン数（毎秒）。モデルのリクエスト時間には最初のトークンの待ち時間を含み、ツールの実行と承認待ちの時間は除きます。</translation>
+    </message>
+</context>
+<context>
+    <name>PathDialog</name>
+    <message>
+        <source>Replace</source>
+        <translation>置換</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>キャンセル</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>読み込み中…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>更新</translation>
+    </message>
+    <message>
+        <source>Cannot read this folder.</source>
+        <translation>このフォルダーを読み取れません。</translation>
+    </message>
+    <message>
+        <source>Check the path and file type.</source>
+        <translation>パスとファイルの種類を確認してください。</translation>
+    </message>
+    <message>
+        <source>A file already exists at this path.</source>
+        <translation>このパスには既にファイルがあります。</translation>
+    </message>
+    <message>
+        <source>Cannot create this folder.</source>
+        <translation>このフォルダーを作成できません。</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>戻る</translation>
+    </message>
+    <message>
+        <source>Parent folder</source>
+        <translation>親フォルダー</translation>
+    </message>
+    <message>
+        <source>Folder path</source>
+        <translation>フォルダーのパス</translation>
+    </message>
+    <message>
+        <source>Show hidden files</source>
+        <translation>隠しファイルを表示</translation>
+    </message>
+    <message>
+        <source>New folder</source>
+        <translation>新しいフォルダー</translation>
+    </message>
+    <message>
+        <source>Filter by name</source>
+        <translation>名前で絞り込む</translation>
+    </message>
+    <message>
+        <source>No items</source>
+        <translation>項目がありません</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>名前</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>サイズ</translation>
+    </message>
+    <message>
+        <source>Selected: %1</source>
+        <translation>%1 件選択</translation>
+    </message>
+    <message>
+        <source>Current folder</source>
+        <translation>現在のフォルダー</translation>
+    </message>
+    <message>
+        <source>File name</source>
+        <translation>ファイル名</translation>
+    </message>
+    <message>
+        <source>Select folder</source>
+        <translation>フォルダーを選択</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>開く</translation>
+    </message>
+    <message>
+        <source>Replace existing file?</source>
+        <translation>既存のファイルを置き換えますか？</translation>
+    </message>
+    <message>
+        <source>Create</source>
+        <translation>作成</translation>
     </message>
 </context>
 <context>
@@ -1441,6 +1725,10 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Search files or paste path:line</source>
+        <translation>ファイルを検索、またはパス:行番号を貼り付け</translation>
+    </message>
+    <message>
         <source>Pin conversation</source>
         <translation>会話をピン留め</translation>
     </message>
@@ -2680,6 +2968,29 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>SourceBar</name>
+    <message>
+        <source>Line %1 / %2</source>
+        <translation>%1 行 / %2 行</translation>
+    </message>
+    <message>
+        <source>Go to line</source>
+        <translation>指定行に移動</translation>
+    </message>
+    <message>
+        <source>Copy file location</source>
+        <translation>ファイルの位置をコピー</translation>
+    </message>
+    <message>
+        <source>Word wrap</source>
+        <translation>行の折り返し</translation>
+    </message>
+    <message>
+        <source>Line or range, e.g. 12 or 12-18</source>
+        <translation>行番号または範囲（例：12、12-18）</translation>
+    </message>
+</context>
+<context>
     <name>WindowControl</name>
     <message>
         <source>Close</source>
@@ -3864,6 +4175,76 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Counts and limits in the model configuration must be valid integers.</source>
         <translation>モデル設定の数と上限は有効な整数である必要があります。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProjectDocument</name>
+    <message>
+        <source>Choose a local file in this project.</source>
+        <translation>プロジェクト内のローカルファイルを選択してください。</translation>
+    </message>
+    <message>
+        <source>Choose a project text file, not a link, private data or an analysis object.</source>
+        <translation>プロジェクトのテキストファイルを選択してください。リンク、非公開データ、解析対象は編集できません。</translation>
+    </message>
+    <message>
+        <source>A file already exists at this path.</source>
+        <translation>このパスには既にファイルがあります。</translation>
+    </message>
+    <message>
+        <source>The editor supports UTF-8 files up to %1 KiB.</source>
+        <translation>エディターでは %1 KiB までの UTF-8 ファイルを開けます。</translation>
+    </message>
+    <message>
+        <source>Use UTF-8 text with consistent LF or CRLF line endings.</source>
+        <translation>UTF-8 のテキストを使い、改行を LF または CRLF に統一してください。</translation>
+    </message>
+    <message>
+        <source>The file changed on disk. Reload or copy your edits before continuing.</source>
+        <translation>ディスク上のファイルが変更されました。再読み込みするか、編集内容をコピーしてください。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProjectGit</name>
+    <message>
+        <source>Open a Git working tree at the project root.</source>
+        <translation>Git 作業ツリーのルートをプロジェクトとして開いてください。</translation>
+    </message>
+    <message>
+        <source>Install Git on your PATH outside this project.</source>
+        <translation>Git をプロジェクト外にインストールし、PATH に追加してください。</translation>
+    </message>
+    <message>
+        <source>Finish the pending Git operation or resolve conflicts first.</source>
+        <translation>実行中の Git 操作を完了するか、競合を解決してください。</translation>
+    </message>
+    <message>
+        <source>Git returned an unsupported status or file name.</source>
+        <translation>Git が未対応の状態またはファイル名を返しました。</translation>
+    </message>
+    <message>
+        <source>The change is unavailable. Refresh and review it again.</source>
+        <translation>変更を参照できません。更新して再確認してください。</translation>
+    </message>
+    <message>
+        <source>Only UTF-8 text diffs can be displayed.</source>
+        <translation>UTF-8 のテキスト差分のみ表示できます。</translation>
+    </message>
+    <message>
+        <source>The branch or staged changes changed. Review them again before committing.</source>
+        <translation>ブランチまたはステージ内容が変わりました。コミット前に再確認してください。</translation>
+    </message>
+    <message>
+        <source>Enter a commit message.</source>
+        <translation>コミットメッセージを入力してください。</translation>
+    </message>
+    <message>
+        <source>Git output exceeds %1 KiB. Narrow the change or use Git directly.</source>
+        <translation>Git の出力が %1 KiB を超えました。変更範囲を絞るか Git を直接使用してください。</translation>
+    </message>
+    <message>
+        <source>Git timed out. Check the repository before retrying.</source>
+        <translation>Git がタイムアウトしました。再試行の前にリポジトリを確認してください。</translation>
     </message>
 </context>
 <context>
@@ -5100,6 +5481,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ShortcutGuide</name>
+    <message>
+        <source>Toggle file tree</source>
+        <translation>ファイルツリーを切り替え</translation>
+    </message>
     <message>
         <source>Keyboard shortcuts</source>
         <translation>キーボードショートカット</translation>

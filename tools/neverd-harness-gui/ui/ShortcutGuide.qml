@@ -8,6 +8,7 @@ import NeverD.Harness
 Dialog {
     id: guide
     required property var backend
+    property bool editorMode: false
     parent: Overlay.overlay
     anchors.centerIn: parent
     modal: true
@@ -24,19 +25,48 @@ Dialog {
         rows.stopWheel()
         rows.positionViewAtBeginning()
     }
-    onOpened: query.forceActiveFocus(Qt.ShortcutFocusReason)
+    onOpened: {
+        query.forceActiveFocus(Qt.ShortcutFocusReason)
+        if (!editorMode && backend.previewTitle) {
+            rows.forceLayout()
+            rows.positionViewAtIndex(bindings.findIndex(entry => entry.group === files), ListView.Beginning)
+        }
+    }
 
     readonly property string composer: qsTr("In the composer")
     readonly property string reading: qsTr("Reading")
+    readonly property string files: qsTranslate("Main", "Project files")
     readonly property string main: qsTranslate("ResearchView", "Main conversation")
     readonly property string workspace: qsTr("Workspace")
     // Qt's portable Ctrl is Command on macOS. Tab cycling and effort
     // intentionally use the physical Control key there.
     readonly property string physical: Qt.platform.os === "osx" ? "Meta+" : "Ctrl+"
-    function binding(group, label, sequence) {
-        return {group, label, sequence, keys: backend.shortcutText(sequence)}
+    function binding(group, label, sequence, alternate = "") {
+        const keys = backend.shortcutText(sequence)
+        return {group, label, sequence, alternate,
+                keys: alternate ? keys + " / " + backend.shortcutText(alternate) : keys}
     }
-    readonly property var bindings: [
+    readonly property string editor: qsTranslate("EditorWorkspace", "Code editor")
+    readonly property var bindings: editorMode ? [
+        binding(editor, qsTranslate("Main", "Search listed files"), "Ctrl+P"),
+        binding(editor, qsTranslate("EditorWorkspace", "Open file"), "Ctrl+O"),
+        binding(editor, qsTranslate("EditorWorkspace", "New file"), "Ctrl+N"),
+        binding(editor, qsTranslate("PathDialog", "Save"), "Ctrl+S"),
+        binding(editor, qsTranslate("EditorWorkspace", "Save all"), "Ctrl+Shift+S"),
+        binding(editor, qsTranslate("SidebarTabs", "Close tab"), "Ctrl+W"),
+        binding(editor, qsTranslate("CodeEditor", "Find"), "Ctrl+F"),
+        binding(editor, qsTranslate("PathDialog", "Replace"), "Ctrl+H"),
+        binding(editor, qsTranslate("ChatFindBar", "Next match"), "F3"),
+        binding(editor, qsTranslate("ChatFindBar", "Previous match"), "Shift+F3"),
+        binding(editor, qsTranslate("SourceBar", "Go to line"), "Ctrl+L", physical + "G"),
+        binding(editor, qsTranslate("SourceBar", "Word wrap"), "Alt+Z"),
+        binding(workspace, qsTr("Toggle sidebar"), "Ctrl+B"),
+        binding(workspace, qsTranslate("SidePanel", "Files"), "Ctrl+Shift+E"),
+        binding(workspace, qsTranslate("EditorWorkspace", "Source control"), "Ctrl+Shift+G"),
+        binding("Git", qsTranslate("CodeEditor", "Next change"), "F7"),
+        binding("Git", qsTranslate("CodeEditor", "Previous change"), "Shift+F7"),
+        binding(workspace, qsTr("Keyboard shortcuts"), "Ctrl+/")
+    ] : [
         binding(composer, qsTranslate("ChatComposer", "Search commands"), "Ctrl+Shift+P"),
         binding(composer, qsTranslate("PromptHistory", "Search prompts in this chat"), "Ctrl+R"),
         binding(composer, qsTranslate("PromptHistory", "Jump to question"), "Ctrl+Shift+O"),
@@ -51,8 +81,13 @@ Dialog {
         binding(reading, qsTr("Larger text"), "Ctrl++"),
         binding(reading, qsTr("Smaller text"), "Ctrl+-"),
         binding(reading, qsTr("Reset text size"), "Ctrl+0"),
+        binding(files, qsTranslate("Main", "Search listed files"), "Ctrl+P"),
+        binding(files, qsTr("Toggle file tree"), "Ctrl+Shift+E"),
+        binding(files, qsTranslate("ChatFindBar", "Find in file"), "Ctrl+F"),
+        binding(files, qsTranslate("SourceBar", "Go to line"), "Ctrl+L", physical + "G"),
+        binding(files, qsTranslate("SourceBar", "Word wrap"), "Alt+Z"),
+        binding(files, qsTranslate("SourceBar", "Copy file location"), "Ctrl+Shift+C"),
         binding(main, qsTranslate("Main", "Search projects and conversations"), "Ctrl+K"),
-        binding(main, qsTranslate("Main", "Search listed files"), "Ctrl+P"),
         binding(main, qsTranslate("ConversationPicker", "Needs approval"), "Ctrl+Alt+A"),
         binding(main, qsTranslate("Main", "Pin conversation"), "Ctrl+Alt+P"),
         binding(main, qsTr("Next conversation"), physical + "Tab"),
@@ -72,6 +107,7 @@ Dialog {
         return bindings.filter(row => row.label.toLowerCase().includes(needle)
             || row.group.toLowerCase().includes(needle)
             || row.sequence.toLowerCase().includes(chord)
+            || row.alternate.toLowerCase().includes(chord)
             || row.keys.toLowerCase().includes(chord))
     }
     contentItem: ColumnLayout {
@@ -133,13 +169,13 @@ Dialog {
                 width: rows.width - Theme.spaceSmall
                 Label {
                     visible: row.index === 0 || rows.model[row.index - 1]?.group !== row.modelData.group
-                    topPadding: Theme.spaceSmall
+                    topPadding: row.index > 0 ? Theme.spaceMedium : Theme.spaceSmall
                     bottomPadding: Theme.spaceTiny
                     text: row.modelData.group
                     textFormat: Text.PlainText
                     font.pointSize: Theme.smallPointSize
                     font.weight: Font.Medium
-                    color: Theme.secondary
+                    color: Theme.activityInk
                 }
                 RowLayout {
                     objectName: "shortcut:" + row.modelData.sequence

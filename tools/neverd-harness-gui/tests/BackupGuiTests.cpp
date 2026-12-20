@@ -8,7 +8,6 @@
 /// surrounding fixture changes devices or takes away a native credential.
 //===----------------------------------------------------------------------===//
 
-#include "NativePicker.h"
 
 #include <QDir>
 #include <QDirListing>
@@ -30,6 +29,8 @@
 #include <QtTest>
 
 namespace {
+enum class PickerMode { Save, Open, Folder };
+
 QByteArray readFile(const QString &path) {
   QFile file(path);
   QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.errorString()));
@@ -215,7 +216,6 @@ private:
 
   void browse(PickerMode kind, const QString &path,
               const QByteArray &collision = {}) {
-#ifdef NEVERD_HARNESS_NATIVE_BACKUP_TESTS
     const bool folder = kind == PickerMode::Folder;
     const auto button = folder ? "chooseBackupFolder" : "chooseBackupKey";
     auto *field = control(folder ? "backupFolderPath" : "backupKeyPath");
@@ -234,7 +234,8 @@ private:
     QVERIFY(accepted.isValid() && rejected.isValid());
     click(button);
     QTRY_VERIFY(picker->property("visible").toBool());
-    driveNativePicker(Window, kind, PickerResponse::Accept, path);
+    enter("pickerName", QFileInfo(path).fileName());
+    click("pickerAccept");
     QTRY_COMPARE_WITH_TIMEOUT(accepted.size(), 1, 10000);
     QCOMPARE(rejected.size(), 0);
     QTRY_VERIFY(!picker->property("visible").toBool());
@@ -253,13 +254,17 @@ private:
       existing.close();
     }
 
-    // Cancelling a reopened native dialog must retain the earlier
+    // Cancelling a reopened in-window dialog must retain the earlier
     // choice and must not issue a second acceptance.
     const bool ready = control("confirmEncryption")->isEnabled();
     click(button);
     QTRY_VERIFY(picker->property("visible").toBool());
-    driveNativePicker(Window, kind, PickerResponse::Cancel,
-                      collision.isEmpty() ? QString{} : path);
+    if (!collision.isEmpty()) {
+      enter("pickerName", QFileInfo(path).fileName());
+      click("pickerAccept");
+      click("pickerDecline");
+    }
+    click("pickerCancel");
     QTRY_COMPARE_WITH_TIMEOUT(rejected.size(), 1, 10000);
     QCOMPARE(accepted.size(), 1);
     QTRY_VERIFY(!picker->property("visible").toBool());
@@ -269,11 +274,8 @@ private:
     const auto mode = folder                     ? "folder"
                       : kind == PickerMode::Open ? "open"
                                                  : "save";
-    qInfo().noquote() << "Native picker:" << QGuiApplication::platformName()
+    qInfo().noquote() << "Harness picker:" << QGuiApplication::platformName()
                       << mode << "accept + cancel";
-#else
-    QFAIL("Native picker tests require a hosted native backup build");
-#endif
   }
 
   void createHistories() {
@@ -316,8 +318,7 @@ private:
   }
 
   void checkOverwrite(int index, const QByteArray &original) {
-#ifdef NEVERD_HARNESS_NATIVE_BACKUP_TESTS
-    // Only approve a native prompt for the key just issued by this run.
+    // Only approve a replacement prompt for the key just issued by this run.
     const auto path = Root + "/fixture.ndkey";
     const QFileInfo file(path);
     QVERIFY(file.isFile() && !file.isSymLink() && readFile(path) == original);
@@ -341,8 +342,9 @@ private:
     QVERIFY(accepted.isValid() && rejected.isValid());
     click("chooseBackupKey");
     QTRY_VERIFY(picker->property("visible").toBool());
-    driveNativePicker(Window, PickerMode::Save, PickerResponse::CancelOverwrite,
-                      path);
+    enter("pickerName", file.fileName());
+    click("pickerAccept");
+    click("pickerDecline");
     // Declining the question returns to Save; it doesn't cancel Save itself.
     QVERIFY(picker->property("visible").toBool());
     QCOMPARE(accepted.size(), 0);
@@ -350,19 +352,20 @@ private:
     QVERIFY(field->property("text").toString().isEmpty());
     QVERIFY(!control("confirmEncryption")->isEnabled());
     unchanged();
-    driveNativePicker(Window, PickerMode::Save, PickerResponse::Cancel);
+    click("pickerCancel");
     QTRY_COMPARE(rejected.size(), 1);
     QTRY_VERIFY(!picker->property("visible").toBool());
     QCOMPARE(accepted.size(), 0);
     QVERIFY(!control("confirmEncryption")->isEnabled());
     unchanged();
     const auto operation = index == 0 ? "create" : "rotate";
-    qInfo() << "Picker case:" << operation << "cancelled native overwrite";
+    qInfo() << "Picker case:" << operation << "cancelled overwrite";
 
     click("chooseBackupKey");
     QTRY_VERIFY(picker->property("visible").toBool());
-    driveNativePicker(Window, PickerMode::Save,
-                      PickerResponse::ConfirmOverwrite, path);
+    enter("pickerName", file.fileName());
+    click("pickerAccept");
+    click("pickerConfirm");
     QTRY_COMPARE_WITH_TIMEOUT(accepted.size(), 1, 10000);
     QTRY_VERIFY(!picker->property("visible").toBool());
     QCOMPARE(rejected.size(), 1);
@@ -373,10 +376,7 @@ private:
     confirm("key-blocked");
     unchanged();
     qInfo() << "Picker case:" << operation
-            << "confirmed native overwrite, Apply blocked";
-#else
-    QFAIL("Native overwrite tests require a hosted native backup build");
-#endif
+            << "confirmed overwrite, Apply blocked";
   }
 
   void denyKeyWrite(const QString &folder) {
@@ -457,6 +457,35 @@ private slots:
   }
 
   void automaticBackup() {
+    // Check the production QML resources and the real, nested Browse
+    // button even in offline CTest. Pick only a filename; don't add a
+    // source or run it. Escape should close the picker, not the form.
+    click("toolCenterBack");
+    click("addProcessPlugin");
+    const auto name = QString::fromUtf16(u"notes #1 %23 \u4e2d\u6587.json");
+    QFile example(Root + "/" + name);
+    QVERIFY(example.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+    example.close();
+    auto *picker = Dialog->findChild<QObject *>("toolFileDialog");
+    QVERIFY(picker);
+    QVERIFY(picker->setProperty("currentFolder", QUrl::fromLocalFile(Root)));
+    click("browseTool");
+    QCOMPARE(control("pickerName")->window(), Window);
+    enter("pickerName", name);
+    click("pickerAccept");
+    const auto chosen = [&] {
+      return QDir::fromNativeSeparators(
+          control("toolPath")->property("text").toString());
+    };
+    QTRY_COMPARE(chosen(), example.fileName());
+    click("browseTool");
+    QTRY_VERIFY(visible("pickerName"));
+    QTest::keyClick(Window, Qt::Key_Escape);
+    QTRY_VERIFY(!visible("pickerName"));
+    QVERIFY(visible("toolPath"));
+    QCOMPARE(chosen(), example.fileName());
+    click("toolCenterBack");
+    click("externalClients");
     createHistories();
     click("toolCenterBack");
     click("restoreCodex");

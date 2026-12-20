@@ -65,6 +65,187 @@
     </message>
 </context>
 <context>
+    <name>CodeEditor</name>
+    <message>
+        <source>No such line</source>
+        <translation>行号超出范围</translation>
+    </message>
+    <message>
+        <source>No matches</source>
+        <translation>没有匹配的结果</translation>
+    </message>
+    <message>
+        <source>Replaced: %1</source>
+        <translation>已替换 %1 处</translation>
+    </message>
+    <message>
+        <source>Find</source>
+        <translation>查找</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>区分大小写</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>上一个匹配项</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>下一个匹配项</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Replace all</source>
+        <translation>全部替换</translation>
+    </message>
+    <message>
+        <source>Previous change</source>
+        <translation>上一个改动</translation>
+    </message>
+    <message>
+        <source>Next change</source>
+        <translation>下一个改动</translation>
+    </message>
+    <message>
+        <source>Ln %1, Col %2</source>
+        <translation>行 %1，列 %2</translation>
+    </message>
+</context>
+<context>
+    <name>EditorWorkspace</name>
+    <message>
+        <source>Edit file</source>
+        <translation>编辑文件</translation>
+    </message>
+    <message>
+        <source>New file</source>
+        <translation>新建文件</translation>
+    </message>
+    <message>
+        <source>Open file</source>
+        <translation>打开文件</translation>
+    </message>
+    <message>
+        <source>Back to conversation</source>
+        <translation>返回对话</translation>
+    </message>
+    <message>
+        <source>Code editor</source>
+        <translation>代码编辑器</translation>
+    </message>
+    <message>
+        <source>Reload from disk</source>
+        <translation>从磁盘重新加载</translation>
+    </message>
+    <message>
+        <source>Source control</source>
+        <translation>源代码管理</translation>
+    </message>
+    <message>
+        <source>Select a change to view its diff.</source>
+        <translation>选择一项更改，查看文件差异。</translation>
+    </message>
+    <message>
+        <source>Open a text file or create one in this project.</source>
+        <translation>打开或新建项目中的文本文件。</translation>
+    </message>
+    <message>
+        <source>Discard edits and reload?</source>
+        <translation>放弃修改并重新加载？</translation>
+    </message>
+    <message>
+        <source>Save changes before closing?</source>
+        <translation>关闭前保存修改？</translation>
+    </message>
+    <message>
+        <source>Discard</source>
+        <translation>放弃修改</translation>
+    </message>
+    <message>
+        <source>Save all</source>
+        <translation>全部保存</translation>
+    </message>
+</context>
+<context>
+    <name>GitPanel</name>
+    <message>
+        <source>Staged</source>
+        <translation>已暂存</translation>
+    </message>
+    <message>
+        <source>Changes</source>
+        <translation>变更</translation>
+    </message>
+    <message>
+        <source>No text changes.</source>
+        <translation>没有文本更改。</translation>
+    </message>
+    <message>
+        <source>Only open Git in a trusted repository. Local filters and hooks may run. Commits stay local.</source>
+        <translation>请只在可信仓库中启用 Git。本地过滤器和钩子可能会运行。提交只保存在本地。</translation>
+    </message>
+    <message>
+        <source>Trust and open Git</source>
+        <translation>信任并启用 Git</translation>
+    </message>
+    <message>
+        <source>Commit message</source>
+        <translation>提交说明</translation>
+    </message>
+    <message>
+        <source>Review staged (%1)</source>
+        <translation>核对暂存内容 (%1)</translation>
+    </message>
+    <message>
+        <source>Protected files are staged. Review them outside Harness.</source>
+        <translation>暂存区含受保护文件，请在 Harness 外处理。</translation>
+    </message>
+    <message>
+        <source>Git shows saved files only.</source>
+        <translation>Git 只显示已保存的更改。</translation>
+    </message>
+    <message>
+        <source>Committed locally.</source>
+        <translation>已在本地提交。</translation>
+    </message>
+    <message>
+        <source>View diff</source>
+        <translation>查看差异</translation>
+    </message>
+    <message>
+        <source>Protected or unsupported file</source>
+        <translation>受保护或不支持的文件</translation>
+    </message>
+    <message>
+        <source>Unstage file</source>
+        <translation>取消暂存</translation>
+    </message>
+    <message>
+        <source>Stage file</source>
+        <translation>暂存文件</translation>
+    </message>
+    <message>
+        <source>Working tree clean</source>
+        <translation>工作区没有更改</translation>
+    </message>
+    <message>
+        <source>Commit to %1</source>
+        <translation>提交到 %1</translation>
+    </message>
+    <message>
+        <source>Only staged changes will be committed. Nothing will be pushed.</source>
+        <translation>仅提交已暂存的更改，不推送到远程。</translation>
+    </message>
+    <message>
+        <source>Commit staged</source>
+        <translation>提交暂存内容</translation>
+    </message>
+</context>
+<context>
     <name>OutputRateLabel</name>
     <message>
         <source>Last available output rate for this conversation.</source>
@@ -77,6 +258,109 @@
     <message>
         <source>Average output tokens per second for the last reply. Model request time includes waiting for the first token and excludes tool and approval waits.</source>
         <translation>上一轮平均每秒输出的 Token 数。按模型请求总耗时计算，包含等待首个 Token 的时间，扣除工具执行和等待审批的时间。</translation>
+    </message>
+</context>
+<context>
+    <name>PathDialog</name>
+    <message>
+        <source>Replace</source>
+        <translation>替换</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>正在加载…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>刷新</translation>
+    </message>
+    <message>
+        <source>Cannot read this folder.</source>
+        <translation>无法读取此文件夹。</translation>
+    </message>
+    <message>
+        <source>Check the path and file type.</source>
+        <translation>请检查路径和文件类型。</translation>
+    </message>
+    <message>
+        <source>A file already exists at this path.</source>
+        <translation>此路径下已有同名文件。</translation>
+    </message>
+    <message>
+        <source>Cannot create this folder.</source>
+        <translation>无法创建此文件夹。</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>返回</translation>
+    </message>
+    <message>
+        <source>Parent folder</source>
+        <translation>上级文件夹</translation>
+    </message>
+    <message>
+        <source>Folder path</source>
+        <translation>文件夹路径</translation>
+    </message>
+    <message>
+        <source>Show hidden files</source>
+        <translation>显示隐藏文件</translation>
+    </message>
+    <message>
+        <source>New folder</source>
+        <translation>新建文件夹</translation>
+    </message>
+    <message>
+        <source>Filter by name</source>
+        <translation>按名称筛选</translation>
+    </message>
+    <message>
+        <source>No items</source>
+        <translation>没有项目</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>名称</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>大小</translation>
+    </message>
+    <message>
+        <source>Selected: %1</source>
+        <translation>已选 %1 项</translation>
+    </message>
+    <message>
+        <source>Current folder</source>
+        <translation>当前文件夹</translation>
+    </message>
+    <message>
+        <source>File name</source>
+        <translation>文件名</translation>
+    </message>
+    <message>
+        <source>Select folder</source>
+        <translation>选择文件夹</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>打开</translation>
+    </message>
+    <message>
+        <source>Replace existing file?</source>
+        <translation>替换已有文件？</translation>
+    </message>
+    <message>
+        <source>Create</source>
+        <translation>创建</translation>
     </message>
 </context>
 <context>
@@ -1441,6 +1725,10 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Search files or paste path:line</source>
+        <translation>搜索文件或粘贴“路径:行号”</translation>
+    </message>
+    <message>
         <source>Pin conversation</source>
         <translation>置顶会话</translation>
     </message>
@@ -2680,6 +2968,29 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>SourceBar</name>
+    <message>
+        <source>Line %1 / %2</source>
+        <translation>第 %1 行 / 共 %2 行</translation>
+    </message>
+    <message>
+        <source>Go to line</source>
+        <translation>转到行</translation>
+    </message>
+    <message>
+        <source>Copy file location</source>
+        <translation>复制文件位置</translation>
+    </message>
+    <message>
+        <source>Word wrap</source>
+        <translation>自动换行</translation>
+    </message>
+    <message>
+        <source>Line or range, e.g. 12 or 12-18</source>
+        <translation>行号或范围，如 12 或 12-18</translation>
+    </message>
+</context>
+<context>
     <name>WindowControl</name>
     <message>
         <source>Close</source>
@@ -3864,6 +4175,76 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Counts and limits in the model configuration must be valid integers.</source>
         <translation>模型配置中的数量和上限必须是有效整数。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProjectDocument</name>
+    <message>
+        <source>Choose a local file in this project.</source>
+        <translation>请选择项目内的本地文件。</translation>
+    </message>
+    <message>
+        <source>Choose a project text file, not a link, private data or an analysis object.</source>
+        <translation>请选择项目内的文本文件。链接、私有数据和分析对象不可编辑。</translation>
+    </message>
+    <message>
+        <source>A file already exists at this path.</source>
+        <translation>此路径下已有同名文件。</translation>
+    </message>
+    <message>
+        <source>The editor supports UTF-8 files up to %1 KiB.</source>
+        <translation>编辑器支持最大 %1 KiB 的 UTF-8 文件。</translation>
+    </message>
+    <message>
+        <source>Use UTF-8 text with consistent LF or CRLF line endings.</source>
+        <translation>请使用 UTF-8 文本，换行符统一为 LF 或 CRLF。</translation>
+    </message>
+    <message>
+        <source>The file changed on disk. Reload or copy your edits before continuing.</source>
+        <translation>磁盘上的文件已更改。请先复制你的修改或重新加载。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProjectGit</name>
+    <message>
+        <source>Open a Git working tree at the project root.</source>
+        <translation>请将 Git 工作区根目录作为项目打开。</translation>
+    </message>
+    <message>
+        <source>Install Git on your PATH outside this project.</source>
+        <translation>请在项目外安装 Git，并将其加入 PATH。</translation>
+    </message>
+    <message>
+        <source>Finish the pending Git operation or resolve conflicts first.</source>
+        <translation>请先完成进行中的 Git 操作或解决冲突。</translation>
+    </message>
+    <message>
+        <source>Git returned an unsupported status or file name.</source>
+        <translation>Git 返回了不支持的状态或文件名。</translation>
+    </message>
+    <message>
+        <source>The change is unavailable. Refresh and review it again.</source>
+        <translation>此更改已不可用，请刷新后重新查看。</translation>
+    </message>
+    <message>
+        <source>Only UTF-8 text diffs can be displayed.</source>
+        <translation>仅支持显示 UTF-8 文本差异。</translation>
+    </message>
+    <message>
+        <source>The branch or staged changes changed. Review them again before committing.</source>
+        <translation>分支或暂存内容已变化，请重新核对后再提交。</translation>
+    </message>
+    <message>
+        <source>Enter a commit message.</source>
+        <translation>请输入提交说明。</translation>
+    </message>
+    <message>
+        <source>Git output exceeds %1 KiB. Narrow the change or use Git directly.</source>
+        <translation>Git 输出超过 %1 KiB。请缩小更改范围或直接使用 Git。</translation>
+    </message>
+    <message>
+        <source>Git timed out. Check the repository before retrying.</source>
+        <translation>Git 操作超时。请先检查仓库状态再重试。</translation>
     </message>
 </context>
 <context>
@@ -5100,6 +5481,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ShortcutGuide</name>
+    <message>
+        <source>Toggle file tree</source>
+        <translation>显示或隐藏文件树</translation>
+    </message>
     <message>
         <source>Keyboard shortcuts</source>
         <translation>键盘快捷键</translation>

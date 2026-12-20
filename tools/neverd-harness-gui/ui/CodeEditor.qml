@@ -1,0 +1,548 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import NeverD.Harness
+import "SourceLocation.js" as SourceLocation
+
+// A tab owns its native, plain-text document, selection, undo history and
+// scroll position. Syntax colors are layout ranges, never rich-text edits.
+FocusScope {
+    id: page
+    objectName: diff ? "gitDiffPage" : "editorPage"
+    required property bool acceptShortcuts
+    property var revision: null
+    readonly property bool diff: !!revision
+    readonly property bool showHunks: diff && revision.hunkCount > 0
+    property string diffTitle
+    property alias document: buffer
+    readonly property alias input: editor
+    readonly property bool dirty: !diff && buffer.modified
+    readonly property bool searching: !!mode
+    readonly property string title: diff ? diffTitle : buffer.relativePath
+    readonly property string filename: title.split("/").pop()
+    property bool wrapped: false
+    property string mode
+    property string note
+    property bool ready: false
+    property int line: 1
+    property int column: 1
+    property var rows: []
+    readonly property var syntaxPalette: Theme.replySyntax
+    readonly property string language: diff ? "diff" : buffer.language
+    readonly property string languageTitle: {
+        if (diff) return "Diff"
+        if (language === "plain") return qsTranslate("FilePreview", "Plain text")
+        const modes = tools.languages()
+        return modes.find(mode => mode.id === language)?.name ?? qsTranslate("FilePreview", "Generic code")
+    }
+    ProjectDocument { id: buffer }
+    MarkdownDocument { id: tools }
+    Component.onCompleted: {
+        buffer.attach(editor.textDocument)
+        ready = true
+        restyle()
+    }
+    function restyle() {
+        if (ready) buffer.style(language, syntaxPalette)
+    }
+    onLanguageChanged: restyle()
+    onSyntaxPaletteChanged: restyle()
+    onVisibleChanged: if (visible && ready) Qt.callLater(updateRows)
+    function showDiff(name, content) {
+        diffTitle = name
+        editor.text = content
+        reset()
+    }
+    function reset(first = 1) {
+        editor.cursorPosition = 0
+        scroller.contentY = scroller.contentX = 0
+        closeSearch()
+        restyle()
+        // Move the caret before accepting keys. Only the layout needs
+        // another frame: a queued jump could undo the user's first F7.
+        if (first !== 1) jump(first)
+        Qt.callLater(reveal)
+    }
+    function focusEditor() {
+        editor.forceActiveFocus(Qt.ShortcutFocusReason)
+    }
+    function jump(address) {
+        const count = buffer.lineAt(editor.length)
+        const target = SourceLocation.parse(address, count)
+        note = target ? "" : qsTr("No such line")
+        if (!target) return false
+        const start = buffer.lineStart(target.first)
+        if (target.first === target.last) {
+            editor.deselect()
+            editor.cursorPosition = start
+        } else {
+            const end = target.last === count ? editor.length : buffer.lineStart(target.last + 1) - 1
+            editor.select(end, start)
+        }
+        reveal()
+        return true
+    }
+    function updateRows() {
+        if (!ready || !visible || scroller.width <= 0) return
+        const top = Math.max(0, scroller.contentY)
+        const first = Math.max(0, editor.positionAt(0, top))
+        const last = editor.positionAt(0, Math.min(editor.height, top + scroller.height))
+        rows = buffer.visibleLines(first, last < 0 ? editor.length : last)
+    }
+    function reveal() {
+        if (!visible || !ready) return
+        pane.stopWheel()
+        sideWheel.stop()
+        scroller.cancelFlick()
+        const rect = editor.cursorRectangle
+        let top = scroller.contentY
+        const margin = Math.min(2 * metrics.height, scroller.height / 4)
+        if (rect.y < top) top = rect.y - margin
+        else if (rect.y + rect.height > top + scroller.height) top = rect.y + rect.height + margin - scroller.height
+        scroller.contentY = Math.max(0, Math.min(top, scroller.contentHeight - scroller.height))
+        let left = scroller.contentX
+        const edge = Theme.spaceMedium
+        if (rect.x < left) left = rect.x - edge
+        else if (rect.x + edge > left + scroller.width) left = rect.x + edge - scroller.width
+        scroller.contentX = wrapped ? 0 : Math.max(0, Math.min(left, scroller.contentWidth - scroller.width))
+        updateRows()
+    }
+    function trackCursor() {
+        if (!ready) return
+        line = buffer.lineAt(editor.cursorPosition)
+        column = editor.cursorPosition - buffer.lineStart(line) + 1
+        if (editor.activeFocus) Qt.callLater(reveal)
+    }
+    function search(action) {
+        if (!visible) return
+        note = ""
+        mode = action
+        if (action === "line") {
+            term.text = String(line)
+        } else if (editor.selectedText && !editor.selectedText.includes("\n")) {
+            term.text = editor.selectedText
+        } else if (term.lastMode === "line") {
+            term.clear()
+        }
+        term.lastMode = action
+        term.forceActiveFocus(Qt.ShortcutFocusReason)
+        term.selectAll()
+    }
+    function closeSearch() {
+        mode = ""
+        note = ""
+        if (visible) focusEditor()
+    }
+    function next(previous, from = -1) {
+        if (mode === "line") {
+            if (jump(term.text)) closeSearch()
+            return
+        }
+        if (!term.length) return
+        const start = from >= 0 ? from : previous ? editor.selectionStart : editor.selectionEnd
+        const pos = buffer.findText(term.text, start, previous, exact.checked)
+        note = pos < 0 ? qsTr("No matches") : ""
+        if (pos >= 0) {
+            editor.select(pos, pos + term.length)
+            reveal()
+        }
+    }
+    function replaceCurrent() {
+        if (!term.length || diff) return
+        const start = editor.selectionStart
+        if (editor.selectionEnd - start !== term.length ||
+            buffer.findText(term.text, start, false, exact.checked) !== start) {
+            next(false)
+            return
+        }
+        editor.cursorPosition = buffer.replace(start, editor.selectionEnd, replaceWith.text)
+        next(false)
+    }
+    function replaceAll() {
+        if (!term.length || diff) return
+        const count = buffer.replaceAll(term.text, replaceWith.text, exact.checked)
+        note = qsTr("Replaced: %1").arg(count)
+        reveal()
+    }
+    function change(backward) {
+        const target = revision.nextHunk(line, backward)
+        if (!target) return
+        focusEditor()
+        jump(target)
+        // Show the change even when the hunk header was near the bottom.
+        scroller.contentX = 0
+        scroller.contentY = Math.max(0, Math.min(editor.cursorRectangle.y - metrics.height,
+                                                scroller.contentHeight - scroller.height))
+    }
+    function toggleWrap() {
+        wrapped = !wrapped
+        Qt.callLater(reveal)
+    }
+    function editKey(event) {
+        if (diff || editor.inputMethodComposing || (event.modifiers & ~Qt.ShiftModifier)) return
+        const start = editor.selectionStart, end = editor.selectionEnd
+        const first = buffer.lineStart(buffer.lineAt(start))
+        if (event.key === Qt.Key_Enter || event.key === Qt.Key_Return) {
+            const leading = editor.getText(first, start).match(/^[ \t]*/)[0]
+            if (!leading) return
+            editor.cursorPosition = buffer.replace(start, end, "\n" + leading)
+        } else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+            const undo = event.key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier)
+            const indent = buffer.indentation
+            if (start === end && !undo) {
+                const insert = indent === "\t" ? indent : indent.slice((start - first) % indent.length)
+                editor.cursorPosition = buffer.replace(start, end, insert)
+            } else {
+                // A selection ending on column one excludes that line.
+                // Read complete lines so Backtab sees the whole indent.
+                const last = buffer.lineAt(end > start ? end - 1 : end)
+                const next = buffer.lineStart(last + 1)
+                const stop = next < 0 ? editor.length : next - 1
+                const original = editor.getText(first, stop)
+                const remove = indent.length === 2 ? /^(?:\t| {1,2})/gm : /^(?:\t| {1,4})/gm
+                const updated = undo ? original.replace(remove, "") : original.replace(/^/gm, indent)
+                if (original !== updated) {
+                    const until = buffer.replace(first, stop, updated)
+                    if (start !== end) editor.select(first, until)
+                    else editor.cursorPosition = Math.max(first, start + updated.length - original.length)
+                }
+            }
+        } else return
+        event.accepted = true
+    }
+    FontMetrics { id: metrics; font: editor.font }
+    Shortcut { enabled: page.visible && page.acceptShortcuts; sequence: "Ctrl+F"; onActivated: page.search("find") }
+    Shortcut { enabled: page.visible && page.acceptShortcuts && !page.diff; sequence: "Ctrl+H"; onActivated: page.search("replace") }
+    Shortcut {
+        enabled: page.visible && page.acceptShortcuts
+        sequences: ["Ctrl+L", Qt.platform.os === "osx" ? "Meta+G" : "Ctrl+G"]
+        onActivated: page.search("line")
+    }
+    Shortcut { enabled: page.visible && page.acceptShortcuts; sequence: "Alt+Z"; onActivated: page.toggleWrap() }
+    Shortcut { enabled: page.visible && page.acceptShortcuts && page.searching; sequence: "F3"; onActivated: page.next(false) }
+    Shortcut { enabled: page.visible && page.acceptShortcuts && page.searching; sequence: "Shift+F3"; onActivated: page.next(true) }
+    Shortcut { enabled: page.visible && page.acceptShortcuts && page.showHunks; sequence: "F7"; onActivated: page.change(false) }
+    Shortcut { enabled: page.visible && page.acceptShortcuts && page.showHunks; sequence: "Shift+F7"; onActivated: page.change(true) }
+    Keys.onEscapePressed: event => {
+        event.accepted = searching
+        if (searching) closeSearch()
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.margins: Theme.spaceSmall
+            spacing: Theme.spaceTiny
+            visible: page.searching
+            QueryField {
+                id: term
+                objectName: "editorFind"
+                property string lastMode
+                Layout.fillWidth: true
+                Layout.minimumWidth: 60
+                glyph: page.mode === "line" ? "go_to" : "search"
+                placeholderText: page.mode === "line" ? qsTranslate("SourceBar", "Go to line") : qsTr("Find")
+                onTextEdited: page.note = ""
+                onAccepted: page.next(false)
+                Keys.onPressed: event => {
+                    if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) &&
+                            (event.modifiers & Qt.ShiftModifier) && !inputMethodComposing) {
+                        page.next(true)
+                        event.accepted = true
+                    }
+                }
+            }
+            ActionButton {
+                id: exact
+                visible: page.mode !== "line"
+                text: "Aa"
+                hint: qsTr("Match case")
+                quiet: true
+                checked: false
+                checkable: true
+                onClicked: page.note = ""
+            }
+            ActionButton {
+                visible: page.mode !== "line"
+                glyph: "parent_dir"
+                hint: qsTr("Previous match")
+                onClicked: page.next(true)
+            }
+            ActionButton {
+                glyph: page.mode === "line" ? "enter" : "latest"
+                hint: page.mode === "line" ? qsTranslate("SourceBar", "Go to line") : qsTr("Next match")
+                onClicked: page.next(false)
+            }
+            ActionButton {
+                visible: !page.diff && page.mode !== "line"
+                glyph: "replace"
+                hint: qsTranslate("PathDialog", "Replace")
+                checked: page.mode === "replace"
+                onClicked: page.mode = checked ? "find" : "replace"
+            }
+            ActionButton {
+                glyph: "close_small"
+                hint: qsTr("Close")
+                onClicked: page.closeSearch()
+            }
+        }
+        RowLayout {
+            visible: page.mode === "replace"
+            Layout.fillWidth: true
+            Layout.leftMargin: Theme.spaceSmall
+            Layout.rightMargin: Theme.spaceSmall
+            Layout.bottomMargin: Theme.spaceSmall
+            spacing: Theme.spaceTiny
+            Field {
+                id: replaceWith
+                objectName: "editorReplace"
+                Layout.fillWidth: true
+                placeholderText: qsTranslate("PathDialog", "Replace")
+                Accessible.name: placeholderText
+                onAccepted: page.replaceCurrent()
+            }
+            ActionButton {
+                glyph: "replace"
+                hint: qsTranslate("PathDialog", "Replace")
+                enabled: !!term.length
+                onClicked: page.replaceCurrent()
+            }
+            ActionButton {
+                glyph: "replace_all"
+                objectName: "replaceAll"
+                hint: qsTr("Replace all")
+                enabled: !!term.length
+                onClicked: page.replaceAll()
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.topMargin: Theme.spaceSmall
+            // The pinned gutter owns both the row numbers and the diff tint.
+            // Clip to the entire editor, not just to the narrow number strip.
+            clip: true
+            LayoutMirroring.enabled: false
+            LayoutMirroring.childrenInherit: true
+            spacing: Theme.spaceMedium
+            Item {
+                id: gutter
+                objectName: "editorGutter"
+                Layout.fillHeight: true
+                readonly property real digitsWidth: Math.ceil(metrics.advanceWidth(
+                    String(Math.max(99, page.diff ? page.revision.lastLine : editor.lineCount))))
+                Layout.preferredWidth: Theme.spaceMedium + digitsWidth + (page.diff ? digitsWidth + Theme.spaceSmall : 0)
+                Repeater {
+                    model: page.rows.length
+                    delegate: Text {
+                        required property int index
+                        readonly property var entry: page.rows[index]
+                        readonly property rect rect: editor.positionToRectangle(entry?.position ?? 0)
+                        width: gutter.width
+                        height: rect.height
+                        y: rect.y - scroller.contentY
+                        readonly property point pair: page.diff && entry ? page.revision.lineNumbers(entry.number) : Qt.point(0, 0)
+                        readonly property bool changed: (pair.x === 0) !== (pair.y === 0)
+                        readonly property color changeInk: pair.y ? Theme.replySyntax.added : Theme.replySyntax.removed
+                        readonly property real bandHeight: !changed || !page.wrapped ? height
+                            : Math.max(height, editor.positionToRectangle(entry.end).y - rect.y + height)
+                        text: page.diff ? (pair.y || "") : entry?.number ?? ""
+                        textFormat: Text.PlainText
+                        font: editor.font
+                        color: changed ? Theme.replySyntax.added : page.line === entry?.number ? Theme.emphasis : Theme.lineNumber
+                        Text {
+                            visible: page.diff
+                            width: gutter.digitsWidth
+                            height: parent.height
+                            x: Theme.spaceMedium
+                            text: parent.pair.x || ""
+                            textFormat: Text.PlainText
+                            font: editor.font
+                            color: parent.changed ? Theme.replySyntax.removed : parent.color
+                            horizontalAlignment: Text.AlignRight
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        Rectangle {
+                            visible: parent.changed
+                            width: 2; height: parent.bandHeight
+                            color: parent.changeInk
+                        }
+                        Rectangle {
+                            visible: parent.changed && !Theme.highContrast
+                            z: -1
+                            width: gutter.width + Theme.spaceMedium + pane.availableWidth
+                            height: parent.bandHeight
+                            color: Theme.tint(parent.changeInk, Theme.light ? 0.075 : 0.085)
+                        }
+                        horizontalAlignment: Text.AlignRight
+                        verticalAlignment: Text.AlignVCenter
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                page.focusEditor()
+                                editor.select(parent.entry.position, parent.entry.end)
+                            }
+                        }
+                    }
+                }
+            }
+            ScrollPane {
+                id: pane
+                // The viewport is sized by the layout, never by the document.
+                implicitHeight: 0
+                implicitWidth: 0
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                bottomPadding: page.wrapped ? 0 : horizontal.implicitHeight
+                ScrollBar.horizontal: ThemedScrollBar {
+                    id: horizontal
+                    parent: pane
+                    y: pane.height - height
+                    width: pane.availableWidth
+                    active: pressed || hovered || scroller.moving || sideWheel.scrolling
+                    onPressedChanged: if (pressed) sideWheel.stop()
+                }
+                contentItem: Flickable {
+                    id: scroller
+                    objectName: "editorViewport"
+                    clip: true
+                    contentHeight: Math.max(height, editor.contentHeight + metrics.height * 2)
+                    contentWidth: page.wrapped ? width : Math.max(width, Math.ceil(editor.contentWidth) + Theme.spaceMedium)
+                    onContentYChanged: Qt.callLater(page.updateRows)
+                    onContentWidthChanged: sideWheel.stop()
+                    onHeightChanged: Qt.callLater(page.updateRows)
+                    onMovementStarted: sideWheel.stop()
+                    WheelScroll {
+                        id: sideWheel
+                        viewport: scroller
+                        orientation: Qt.Horizontal
+                        step: Math.min(pane.wheelInput.step, scroller.width * 0.75)
+                    }
+                    VerticalWheel {
+                        enabled: sideWheel.enabled
+                        step: sideWheel.step
+                        acceptedModifiers: Qt.ShiftModifier
+                        onScroll: (distance, precise) => sideWheel.advance(distance, precise)
+                    }
+                    TextEdit {
+                        id: editor
+                        objectName: page.diff ? "gitDiffText" : "editorText"
+                        width: scroller.contentWidth
+                        height: scroller.contentHeight
+                        textFormat: TextEdit.PlainText
+                        font.family: "JetBrains Mono NL"
+                        font.pointSize: Theme.codePointSize
+                        font.hintingPreference: Font.PreferNoHinting
+                        tabStopDistance: metrics.advanceWidth(buffer.indentation.length === 2 ? "  " : "    ")
+                        color: Theme.text
+                        wrapMode: page.wrapped ? TextEdit.WrapAnywhere : TextEdit.NoWrap
+                        horizontalAlignment: Text.AlignLeft
+                        readOnly: page.diff
+                        selectByMouse: true
+                        persistentSelection: true
+                        selectionColor: Theme.passageSelection
+                        selectedTextColor: Theme.passageSelectionText
+                        Accessible.name: page.title
+                        ContextMenu.menu: EditMenu { editor: page.input }
+                        Keys.onPressed: event => page.editKey(event)
+                        onTextChanged: if (page.ready) {
+                            page.trackCursor()
+                            Qt.callLater(page.updateRows)
+                        }
+                        onCursorPositionChanged: page.trackCursor()
+                        onWidthChanged: Qt.callLater(page.updateRows)
+                        onHeightChanged: Qt.callLater(page.updateRows)
+                        Rectangle {
+                            // The active line is quieter than a real selection.
+                            visible: editor.activeFocus && !page.diff && editor.selectionStart === editor.selectionEnd
+                            z: -1
+                            x: scroller.contentX
+                            y: editor.cursorRectangle.y
+                            width: scroller.width
+                            height: editor.cursorRectangle.height
+                            color: Theme.highContrast ? "transparent" : Theme.ink(0.035)
+                            border.width: Theme.highContrast ? 1 : 0
+                            border.color: Theme.focusBorder
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: Theme.spaceSmall
+            Layout.rightMargin: Theme.spaceSmall
+            spacing: Theme.spaceSmall
+            Row {
+                visible: page.showHunks
+                spacing: Theme.spaceSmall
+                LayoutMirroring.enabled: false
+                Label {
+                    objectName: "gitAdditions"
+                    text: "+" + (page.revision?.additions ?? 0)
+                    textFormat: Text.PlainText
+                    color: Theme.replySyntax.added
+                    font.pointSize: Theme.smallPointSize
+                }
+                Label {
+                    objectName: "gitDeletions"
+                    text: "−" + (page.revision?.deletions ?? 0)
+                    textFormat: Text.PlainText
+                    color: Theme.replySyntax.removed
+                    font.pointSize: Theme.smallPointSize
+                }
+            }
+            ActionButton {
+                visible: page.showHunks
+                objectName: "gitPrevious"
+                glyph: "parent_dir"; hint: qsTr("Previous change") + " · Shift+F7"
+                onClicked: page.change(true)
+            }
+            ActionButton {
+                visible: page.showHunks
+                objectName: "gitNext"
+                glyph: "latest"; hint: qsTr("Next change") + " · F7"
+                onClicked: page.change(false)
+            }
+            Label {
+                id: noteText
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: page.note || (page.diff ? page.title : buffer.encoding)
+                textFormat: Text.PlainText
+                color: page.note ? Theme.attention : Theme.secondary
+                font.pointSize: Theme.smallPointSize
+                elide: Text.ElideMiddle
+                HoverHandler { id: noteHover }
+                ThemedToolTip { visible: noteHover.hovered && noteText.truncated; text: noteText.text }
+            }
+            Label {
+                visible: page.width > 470 && !page.diff
+                color: Theme.secondary
+                font.pointSize: Theme.smallPointSize
+                text: page.languageTitle
+                textFormat: Text.PlainText
+            }
+            ActionButton {
+                quiet: true
+                font.pointSize: Theme.smallPointSize
+                visible: !page.diff
+                text: qsTr("Ln %1, Col %2").arg(page.line).arg(page.column)
+                hint: qsTranslate("SourceBar", "Go to line")
+                onClicked: page.search("line")
+            }
+            ActionButton {
+                objectName: "editorWrap"
+                checked: page.wrapped
+                glyph: "wrap"
+                hint: qsTranslate("SourceBar", "Word wrap")
+                onClicked: page.toggleWrap()
+            }
+        }
+    }
+}

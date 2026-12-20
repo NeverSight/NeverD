@@ -18,8 +18,8 @@ Item {
         xScale: icon.directional && icon.LayoutMirroring.enabled ? -1 : 1
     }
     Shape {
-        // Codicons 0.0.36 supplies search on a 24-unit canvas.
-        width: icon.name === "search" ? 24 : 16
+        // Codicons 0.0.36 supplies search and source-control on a 24-unit canvas.
+        width: icon.name === "search" || icon.name === "git" ? 24 : 16
         height: width
         anchors.centerIn: parent
         scale: Math.min(icon.width, icon.height) / width

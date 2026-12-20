@@ -503,7 +503,9 @@ To preview a project file, press **Ctrl+P** (**⌘P** on macOS) from the
 main input or file preview, or choose the magnifier in **Project files**.
 Search matches words in the relative path in any order. It uses only
 the current file list: expand folders in **Project files** to include
-their contents. Use the arrow keys and **Enter** to open a file.
+their contents. Use the arrow keys and **Enter** to open a file. Append
+`:42` or `:42-48` to a listed path to jump directly to a line or select
+a range. An exact filename containing a colon takes precedence.
 If **Project files** is visible, it scrolls the selected file into view
 without taking focus from the preview. The path in the preview and the
 selected row distinguish same-name files. Use the footer of **Project
@@ -519,8 +521,13 @@ for that preview. Changing it does not edit, run or attach the file.
 
 Click a line number to select the whole source line, including any wrapped
 rows. **Shift**-click another number to extend the selection. Line numbers
-are not part of the copied text. Very long runs without spaces wrap between
-characters without adding line breaks to the file or clipboard.
+are not part of the copied text. With the document focused, use the line
+indicator or **Ctrl+L** (**⌘L**) to preview a line or range. **Enter**
+accepts; **Esc** restores the previous selection and scroll position.
+**Alt+Z** toggles wrapping. With wrapping off, scroll sideways with a
+trackpad or **Shift** and the wheel. **Ctrl+Shift+C** copies a location
+such as `notes/book.py:42-48`. **Attach as reference** adds only the
+selected excerpt to the draft, without sending it.
 
 **Ctrl+F** (**⌘F**) in a preview finds the displayed text, not Markdown
 markup. Use **Enter** and **Shift+Enter** to step through matches. Close
@@ -528,6 +535,48 @@ Find with **×** to stay there, or press **Esc** to return to the earlier
 scroll position. **Copy original text** includes the markup. **Back to
 conversation** or **Esc** from the document returns to the draft without
 attaching anything. To use the file in a request, choose **Attach file**.
+
+**Editing a project file.** Choose the pencil in the preview or in the
+**Files** pane. This opens the editor inside the same window. The main
+conversation, draft and file preview stay separate from the editor tabs.
+The following shortcuts apply inside the editor (use Command for Ctrl on
+macOS, except for tab cycling). **Ctrl+/** lists editor shortcuts.
+
+| Task | In the editor |
+| --- | --- |
+| Open or create | **Ctrl+P** searches listed paths and open tabs. **Ctrl+O** opens one or several files. **Ctrl+N** names a new file; it is created on first save. |
+| Navigate | **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through files and the open diff. **Ctrl+L** goes to a line or range. **Alt+Z** toggles wrapping. |
+| Indent | **Tab** indents one level; **Shift+Tab** removes a level. If the selection ends in column one, that line does not change. |
+| Edit | **Ctrl+F** finds text. **Ctrl+H** adds replacement controls. **Enter** and **Shift+Enter** step through matches. Replace all is one undo step. |
+| Save or leave | **Ctrl+S** saves a file. **Ctrl+Shift+S** saves modified tabs. **Ctrl+W** closes the current tab. Back returns to chat. Unsaved changes require a choice. |
+| Switch panes | **Ctrl+B** toggles the sidebar. **Ctrl+Shift+E** shows files; **Ctrl+Shift+G** opens source control. |
+
+The editor reads local project text up to 2 MiB, separately from the
+256 KiB preview. It preserves a UTF-8 BOM, consistent LF or CRLF endings
+and the presence or absence of a final newline. Mixed endings, binary
+data, links, private state and registered analysis inputs are not editable.
+If a file changes on disk, save stops rather than overwriting it. Copy any
+edits you want to keep before choosing **Reload from disk**. Edits are
+manual: they give neither the model nor the workbench plugin access to the
+buffers, Git or a new write tool. They do not apply investigation proposals.
+
+**Review and commit.** Open **Git** in **Files** or the editor. The
+project folder must be the root of an existing Git working tree, with a
+Git executable on `PATH` outside the project. Choose **Trust and open Git**
+only for a repository you trust: local filters and hooks can run. This
+choice lasts for the editor session, not every project or model.
+
+Select a path in **Changes** to compare saved contents with the index,
+or in **Staged** to compare the index with HEAD. Use **+** and **−** to
+stage and unstage one path at a time. The diff shows old and new line
+numbers separately. **F7** and **Shift+F7** step through change blocks.
+Use the pencil on a saved change to return to the corresponding working
+line. Review the staged diff of a file
+that has both kinds of edits. Enter a commit message, review the list,
+then choose **Commit staged**. The commit includes **all** staged changes,
+including any staged elsewhere, and does not push. A changed branch or
+index requires another review. Finish conflicts and in-progress operations
+outside Harness. Diff previews are limited to 256 KiB of UTF-8 text.
 
 For a finished answer taller than the reading pane, choose **Reply outline**
 at the bottom of the pane, or press **Ctrl+Shift+J** (**⇧⌘J** on macOS)
@@ -1663,10 +1712,21 @@ button, and the menu key. `Ctrl+N` creates a project, `Ctrl+O` opens one,
 the right sidebar. Shortcut hints use Qt's native display format, including
 Command symbols on macOS.
 
-File and folder selection uses the operating system's native dialogs where
-available, including project directories, analysis objects, executable selection,
-conversation export and memory import/export. Qt supplies its standard fallback
-on platforms without native dialog support.
+File and folder selection stays inside the Harness window, including
+projects, analysis objects, executables, editor tabs, conversation export,
+memory transfers, recovery files and backup folders. The picker follows
+the current theme. Use **Ctrl+L** (**⌘L**) for the folder path. In a
+file picker, paste a complete file path here and press Enter to show its
+folder and name before opening or saving. On macOS you can select the
+workbench’s `.app` bundle directly in the executable picker.
+Use **Alt+Up** for the parent
+folder and **Alt+Left** to go back. Press **Ctrl+F**
+to filter by name. Sort by name or size,
+show hidden entries or create a folder. Where several files are allowed,
+use Ctrl/Command-click or Shift-click. Enter a name or an absolute path
+at the bottom. Choosing a save path never writes it; confirming replacement
+does not override the caller's checks. **Esc** cancels the current question
+first, then the picker.
 
 ## Project conversations
 
@@ -3582,7 +3642,7 @@ contents. The right-click menu in the workspace also offers selection, code
 block and original Markdown copying. Streaming updates are coalesced within the
 changed message; scrolling back does not intentionally follow the tail.
 Markdown project files use the same renderer. Other text files remain
-literal, with soft wrapping and a separate margin for line numbers.
+literal, with optional wrapping and a separate margin for line numbers.
 Raw HTML is treated as text; images appear as labels without automatic resource
 loads. Clicked web links open the browser; existing text-file links within the
 current project open in the preview. Standalone file previews and recognized
@@ -3608,7 +3668,8 @@ style's look and with Qt's words; each input names the Harness's menu as its
 
 The current executable opens the original file in ND GUI; it does not attach
 the Harness's conversation or memory to an existing GUI analysis session. The
-file pane is a manual-refresh UTF-8 preview (up to 256 KiB), not an editor.
+file pane opens a read-only UTF-8 preview (up to 256 KiB). Choose the pencil
+to edit eligible project text files in the separate tabbed editor.
 Object hashes are checked when starting an analysis process; changed files are
 refused and must be registered explicitly as another object/version.
 
@@ -3663,22 +3724,21 @@ with `gh workflow run harness-native-backups.yml --ref dev`. Run the whole
 workflow, not just one failed job: the three hosted runners create fresh
 transport identities for each attempt. Use disposable runners, not a personal
 desktop. The Release build also sets `NEVERD_HARNESS_NATIVE_BACKUP_TESTS=ON`
-for the independent backend tests and the test plugin’s native picker
-drivers. The GUI always uses the production CLI.
+for the independent credential backend tests. The cross-platform GUI
+test plugin drives the same Harness controls on all platforms. The GUI
+always uses the production CLI.
 
 - The plugin clicks **Choose key file…** to save a new recovery file and
   open an existing one. It clicks **Choose folder…** to select the export
-  parent and each peer’s `client-backups` folder for import. It operates
-  the actual AppKit sheets on macOS, Common Item Dialogs on Windows and
-  GTK 3 file choosers on Linux (Qt’s GTK platform theme, X11 under Xvfb).
-  A Qt Quick fallback fails the check. The test verifies the returned path,
-  reopens the picker and cancels, then checks that the path and confirmation
-  state stay unchanged. Saving selects a name; only **Apply changes** should
-  create the key. Look for `Native picker:` in the job log. The ordinary
-  offscreen test does not open a system dialog.
-  On the disposable Windows runner the shell keeps its own `USERPROFILE`
-  for the native dialog. The test redirects `APPDATA`, the Harness data
-  directory and all three writable client profiles, and checks their
+  parent and each peer’s `client-backups` folder for import. The test
+  enters paths in the Harness picker and clicks the rendered controls. It
+  verifies the returned path, reopens the picker and cancels, then checks
+  that the path and confirmation state stay unchanged. Saving selects a
+  name; only **Apply changes** should create the key. Look for
+  `Harness picker:` in the job log. The ordinary offscreen backup smoke
+  test opens the Tool Center file chooser in the compiled GUI, checks the
+  chosen path and cancels a second visit. It never adds that source or
+  exercises live credentials. The plugin checks the redirected client
   paths before connecting any client.
 - Look for `Picker case:` in each job. A separate temporary profile
   tests a save target claimed between selection and **Apply changes**.
@@ -3692,16 +3752,14 @@ drivers. The GUI always uses the production CLI.
   record, encrypted snapshots and client files.
 - For both **Create recovery key** and **Rotate encryption key**, the
   driver submits the active temporary `.ndkey` in Save. It declines the
-  native overwrite question and verifies that Save remains open and
+  in-window overwrite question and verifies that Save remains open and
   Apply is disabled. It then closes and reopens Save and approves the
-  actual **Replace** (Windows: **Yes**) button. Only the path may be
+  **Replace** button. Only the path may be
   returned. Apply must report a blocked operation. At each step the
   test compares the key, protection record, histories and client files
   byte for byte. The same key must recover access after restart.
-  These checks require the English hosted desktop controls and the
-  runner's existing macOS accessibility permission. A missing prompt
-  fails the test; the driver never requests or changes permissions for
-  accessibility.
+  A missing confirmation fails the test. No system file chooser or
+  platform accessibility driver participates in this path.
 - Each runner creates six versions, encrypts them, saves a recovery file,
   checks that rotation refuses an existing filename and rotates to a new
   file. Save and Open must preserve Chinese characters, spaces and
@@ -3710,7 +3768,7 @@ drivers. The GUI always uses the production CLI.
   verified directory for the other runners.
 - A restart uses a new temporary macOS Keychain or a new GNOME Keyring on
   a private session bus. On Windows only the test profile’s DPAPI blob is
-  removed. The test selects a wrong key in the native dialog, checks that
+  removed. The test selects a wrong key in the Harness picker, checks that
   history stays locked, then selects the matching file to recover access.
 - Each runner imports both peer exports. For all six directions the GUI
   checks the preview and cancellation, skips existing Claude Code history

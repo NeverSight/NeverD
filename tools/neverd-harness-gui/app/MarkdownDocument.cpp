@@ -106,16 +106,21 @@ bool MarkdownDocument::needsCharacterWrap(const QString &source) const {
   return false;
 }
 
-// Index the original logical lines, not the visual rows created by wrapping.
-// Only supply offsets for the visible portion of a file.
+// Use the same block index for the gutter and one-based file locations.
+// Positions refer to the rendered UTF-16 document, not offsets in the file.
+int MarkdownDocument::sourceLineStart(int number) const {
+  if (number < 1 || number > Document.blockCount())
+    return -1;
+  return Document.findBlockByNumber(number - 1).position();
+}
+
+int MarkdownDocument::sourceLineNumber(int position) const {
+  const auto block = Document.findBlock(position);
+  return block.isValid() ? block.blockNumber() + 1 : 0;
+}
+
 QVariantList MarkdownDocument::sourceLines(int first, int last) const {
-  QVariantList result;
-  for (auto block = Document.findBlock(first);
-       block.isValid() && block.position() <= last; block = block.next())
-    result.append(QVariantMap{{"number", block.blockNumber() + 1},
-                              {"position", block.position()},
-                              {"end", block.position() + block.length() - 1}});
-  return result;
+  return syntax::lineOffsets(Document, first, last);
 }
 
 void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
