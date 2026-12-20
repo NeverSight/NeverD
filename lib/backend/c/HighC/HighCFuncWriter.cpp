@@ -7010,8 +7010,10 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   });
   // Escaping object addresses make neighboring fields observable even when
   // no named load reads them. Indexed and escaped frames keep their stores.
+  const bool GoActivation = GoLowered && Func.GoSource->Defers;
   const bool PreserveFrameStores =
-      HasDynamicFrameIndex || llvm::any_of(FrameSlots, [](const auto &Entry) {
+      GoActivation || HasDynamicFrameIndex ||
+      llvm::any_of(FrameSlots, [](const auto &Entry) {
         return Entry.second.AddressTaken || Entry.second.Chosen;
       });
   // Copy propagation belongs to the HighIR passes, which prove reaching
@@ -7204,7 +7206,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   // A Go activation keeps the frame's address: the deferreturn path a
   // recovery jumps to reads the function's results from it, and the
   // open-coded deferred calls' bits and closures lie in it.
-  if (GoLowered && Func.GoSource->Defers)
+  if (GoActivation)
     NeedsFrameStorage = true;
   FrameStorageActive = NeedsFrameStorage;
   // A certified frame address prints as the storage member it names at each

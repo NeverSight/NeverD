@@ -307,6 +307,24 @@ TEST(HighPrivateFrameStores, ByteReadsUniteAcrossBranchesAndOverlappingRanges) {
   }
 }
 
+TEST(HighPrivateFrameStores, RuntimeReadsAnOpenDeferEvenWithoutALocalLoad) {
+  for (Arch A : {Arch::X64, Arch::AArch64}) {
+    for (bool Defers : {false, true}) {
+      auto Function = privateFrameStore(A);
+      auto &Flow = Function.GoSource.emplace();
+      Flow.Defers = Defers;
+      if (Defers) {
+        Flow.OpenBits = -24;
+        Flow.OpenSlotList.push_back(-16);
+      }
+      auto &Store = Function.Body[0];
+      Store.StoreVal = HighExpr::makeConst(0, 1);
+      elimUnreadPrivateFrameStores(Function, A);
+      EXPECT_EQ(Store.Kind, Defers ? StmtKind::Store : StmtKind::Block);
+    }
+  }
+}
+
 TEST(HighPrivateFrameStores, FrameAliasesRequireAnImmutableEntryPrefix) {
   for (auto Architecture : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64}) {
     for (unsigned Mutation = 0; Mutation < 7; ++Mutation) {

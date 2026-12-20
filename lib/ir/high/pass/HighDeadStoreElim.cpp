@@ -1183,7 +1183,12 @@ entryFrameAliases(const HighFunc &Func, Arch Architecture, size_t &Budget,
 }
 
 void elimUnreadPrivateFrameStores(HighFunc &Func, Arch Architecture) {
+  // Entering a Go defer activation exposes its frame to the runtime. The
+  // unwind path reads the defer bits and slots even when the function never
+  // loads them. In particular, clearing a bit before a call prevents that
+  // call from running a second time if it panics.
   if (Func.FrameSize <= 0 || Architecture == Arch::Unknown ||
+      (Func.GoSource && Func.GoSource->Defers) ||
       Func.StructuredExceptionRegions || Func.UnstructuredExceptionRegions)
     return;
   const auto &TRI = getTargetRegInfo(Architecture);
