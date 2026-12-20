@@ -7316,6 +7316,11 @@ up from the first argument. The loader checks both ranges. For a static
 function value, `goSourceFlow` matches full-word stores in the local frame
 to the copy list and checks that the callee's frame holds exactly those
 arguments. It orders closures by mask bit and words by destination.
+At a control-flow join, only writes made on every incoming path count.
+A mask bit that can be set requires initialized storage for the closure
+and its arguments. If the bit is definitely set, registration must also
+have occurred on every path. A conditional registration can leave zeroed
+slots on its inactive path. The runtime checks the closure on dispatch.
 Each C view passes the addresses of up to two saved words to
 `neverd_go_bind_defer`. The activation observes the mask and slots even
 when the normal return path never reads them. It clears each active bit

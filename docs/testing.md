@@ -23375,6 +23375,10 @@ It alternates normal returns and recovered panics on a named result.
 widths, destinations and callee frame. `GoOpenCodedDefers` checks source
 and destination bounds, including empty copies. `GoSupport` checks late
 reads, dispatch order, activation reuse and invalid bindings.
+`ADeferredWordCannotComeFromOnlyOneArm` bypasses a saved argument before
+setting the mask. Both C views must identify the incomplete call.
+`AnEmptyCallbackHasAnExplicitVoidPrototype` checks the LLVM C definition
+for an empty Go frame.
 `GoStackArguments.ACalleeWithoutASizeTakesWhatItReads` gives `main.add` a
 record without a size: the call passes `(1, 2)` on the stack. Without any
 record, as a block split off a function's interior has, the call keeps the

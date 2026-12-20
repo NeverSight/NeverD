@@ -753,6 +753,9 @@ personality 保留、生成的 catch 目标，以及重新加载后的 IP-to-sta
 `ADeferredCallRequiresAllOfItsSavedWords` 改变掩码、槽位、参数宽度、目的偏移和被调函数帧大小。
 `GoOpenCodedDefers` 检查拷贝两端的边界和零长度记录。
 `GoSupport` 检查调用时读取参数、执行顺序、栈帧复用和无效绑定。
+`ADeferredWordCannotComeFromOnlyOneArm` 让一个分支在掩码置位前跳过参数保存，
+要求两条 C 路径都说明缺失的参数。
+`AnEmptyCallbackHasAnExplicitVoidPrototype` 检查 LLVM C 对空帧函数的显式无参声明。
 
 除 Windows 表模型以外的一切都集中在一个聚焦 target 中。
 `NeverDLanguageEHTests` 覆盖 DWARF 帧链、Itanium 语言特定数据区、ARM EHABI、
