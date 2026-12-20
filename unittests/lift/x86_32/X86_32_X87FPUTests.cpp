@@ -14,6 +14,7 @@
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/InternalNoReturn.h"
+#include "neverd/ir/low/RegistrationABI.h"
 #include "neverd/ir/low/X86/X87ImportCall.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -3478,6 +3479,55 @@ TEST(CompleteFunctionCache,
         for (unsigned Repeat = 0; Repeat != 2; ++Repeat)
           EXPECT_EQ(bool(cachedFunction(Cache, Image, &Entries)), !ContextLeaf);
       }
+}
+
+TEST(X87CallGraphCache, EmptyRegistrationChainPreservesCallProofAndFrame) {
+  using Access = detail::X87CallGraphCacheTestAccess;
+  auto Image = x87CallLoopImage(Arch::X86, BinaryFormat::COFF);
+  constexpr va_t Entry = 0x1100; // call the fld1 leaf; ret
+  const std::set<va_t> Entries{Image.Entry, Entry, 0x1200};
+  CFGBuilder Plain;
+  Plain.setKnownFuncEntries(&Entries);
+  const auto Expected = Access::query(Plain, Image, Entry);
+  ASSERT_EQ(Expected.first, std::optional<int>(-1));
+
+  ExceptionFunction EH;
+  EH.CodeRange = {Entry, Entry + 6};
+  EH.Encoding = ExceptionEncoding::X86ScopeTableEH4;
+  EH.Personality = ExceptionPersonality::ExceptHandler4;
+  EH.Registration.emplace();
+  Image.ExceptionMetadata.Functions.push_back(std::move(EH));
+  Image.ExceptionMetadata.rebuildIndex();
+  CFGBuilder Builder;
+  Builder.setKnownFuncEntries(&Entries);
+  Builder.setX87CallGraphCache(createX87CallGraphCache());
+  EXPECT_EQ(Access::query(Builder, Image, Entry), Expected);
+  EXPECT_EQ(Access::query(Builder, Image, Entry), Expected);
+
+  // A full body and an integer-frame proof must retain their state even
+  // though the latter also skips x87 fixup.
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Image));
+  EXPECT_TRUE(Builder.build(Image, Dec, Entry).RegistrationStates);
+  EXPECT_TRUE(Builder.buildIntegerFrameProof(Image, Dec, Entry, "frame")
+                  .RegistrationStates);
+  size_t Work = 0;
+  RegistrationCallCalleeIndex Index(Image, &Work);
+  CFGBuilder Borrower;
+  Borrower.setKnownFuncEntries(&Entries);
+  Borrower.setRegistrationCalleeIndex(&Index);
+  EXPECT_EQ(Access::query(Borrower, Image, Entry), Expected);
+  EXPECT_GT(Work, 0u);
+}
+
+TEST(X87CallGraphCache, EmptyRegistrationChainDoesNotHideOtherHandlers) {
+  using Access = detail::X87CallGraphCacheTestAccess;
+  auto Image = x87RejectedGraphImage(Arch::X86, true);
+  auto &EH = Image.ExceptionMetadata.Functions.front();
+  EH.Registration.emplace();
+  Image.ExceptionMetadata.rebuildIndex();
+  CFGBuilder Builder;
+  EXPECT_FALSE(Access::query(Builder, Image, Image.Entry).first);
 }
 
 TEST(X87CallGraphCache, ImmutableProjectionRejectionsReplayBudgetsExactly) {

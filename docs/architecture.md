@@ -19511,7 +19511,12 @@ carry one callee's result to another. A session's builds share those proofs
 (`X87CallGraphCache::contract`): each answer is kept with the no-return
 answers of the incomplete lifts its proof read and holds while they do, as
 kept context uses do, so a callee is proved once rather than once per caller.
-Builds with registration callees share no proof. A shape-checked integer
+Builds with registration callees share no proof. A standalone x86 call
+projection reads exceptional edges but not the integer frame. When its only
+handler source is a registration chain without scopes, no such edge can
+arise, so the projection skips the registration solve. Borrowed callee
+indexes, C++ continuations and integer-frame builds keep their full proofs.
+A shape-checked integer
 DIV/IDIV precondition preserves x87 state on normal continuation. It remains in the emitted body and grants no
 permission to suppress divide faults; malformed guards and unknown state
 intrinsics still refuse the call summary.
