@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Replay a workbench conversation against HandoffTests' real local broker."""
+
+from contextlib import contextmanager
+from http.server import ThreadingHTTPServer
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ChatReplay import Handler, Workspace, response_item
+
+
+@contextmanager
+def conversation(cli, home, context):
+    with subprocess.Popen(
+        [cli, "serve", "--stdio", "--data-dir", str(home), "--language", "en"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
+    ) as process:
+        def send(**request):
+            process.stdin.write(json.dumps(request) + "\n")
+            process.stdin.flush()
+
+        def until(*types):
+            while True:
+                message = json.loads(process.stdout.readline())
+                if message["type"] in types:
+                    return message
+                assert message["type"] != "error", message["text"]
+
+        counter = 0
+
+        def invoke(method, *arguments):
+            nonlocal counter
+            counter += 1
+            send(command="invoke", id=counter, method=method, arguments=arguments)
+
+        send(command="initialize", protocol=1, mode="workbench", context=context)
+        until("ready")
+        yield invoke, until
+        process.stdin.close()
+        assert process.wait(timeout=10) == 0
+
+
+def run(cli, root, server, context, attachment):
+    server.requests, server.times = [], []
+    read = dict(type="function_call", call_id="disasm", name="read_disassembly",
+                arguments=json.dumps(dict(address="ValidatePacket")))
+    server.plan = [dict(status="completed", output=[item])
+                   for item in (read, response_item("Read complete."))]
+    workspace = Workspace(cli, server, root)
+    workspace.create(dict(protocol="responses", model="mock", timeoutSeconds=30,
+                          url=f"http://127.0.0.1:{server.server_port}/responses"))
+    workspace.close()
+    home = root / "home"
+    with conversation(cli, home, context) as (invoke, until):
+        invoke("prepare", attachment)
+        until("analysis_ready")
+        invoke("send", "Read the disassembly of ValidatePacket.", context)
+        while until("state")["running"]:
+            pass
+        files = list((home / "workbench").glob("*/.nd-harness/evidence/*/evidence.json"))
+        assert len(files) == 1, (len(files), len(server.requests))
+        path = files[0]
+        evidence = json.loads(path.read_text(encoding="utf-8"))
+        assert evidence["successful"] and evidence["attachedSession"]
+        assert "location" not in evidence  # not a durable desktop/edit proof
+        key = evidence["id"]
+        invoke("evidence", key)
+        link = until("navigate", "error")
+        assert link["type"] == "navigate", link
+        assert link["revision"] == context["revision"]
+        assert link["address"].startswith("0x") and link["address"] == evidence["address"]
+        for invalid in (dict(complete=False), dict(successful=False),
+                        dict(revision="changed"), dict(analysisSession="expired"),
+                        dict(attachedLocation={})):
+            path.write_text(json.dumps({**evidence, **invalid}), encoding="utf-8")
+            invoke("evidence", key)
+            assert until("navigate", "error")["type"] == "error", invalid
+        path.write_text(json.dumps(evidence), encoding="utf-8")
+
+    # The same input, evidence, epoch and revision are not a live provider.
+    with conversation(cli, home, context) as (invoke, until):
+        invoke("evidence", key)
+        assert until("navigate", "error")["type"] == "error"
+        invoke("prepare", attachment)
+        until("analysis_ready")
+        invoke("evidence", key)
+        assert until("navigate", "error")["type"] == "error"
+
+
+if __name__ == "__main__":
+    fixture = json.loads(sys.stdin.buffer.readline())
+    with tempfile.TemporaryDirectory() as directory, \
+            ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            run(sys.argv[1], Path(directory), server, fixture["context"], fixture["attachment"])
+        finally:
+            server.shutdown()

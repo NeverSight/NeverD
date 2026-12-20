@@ -104,6 +104,75 @@ private slots:
     QVERIFY(!original.isEmpty());
   }
 
+  void attachedEvidence() {
+    const auto file = root.filePath("attached.dll");
+    QVERIFY(QFile::copy(input, file));
+    Session session(QStringLiteral(TEST_WORKER));
+    session.open(file);
+    QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), 30000);
+    GuiSessionBroker broker;
+    connect(&broker, &GuiSessionBroker::queryRequested, &session,
+            &Session::externalQuery);
+    connect(&session, &Session::externalResponse, &broker,
+            &GuiSessionBroker::reply);
+    const auto context = session.pluginServices().currentContext();
+    broker.setSelection(context);
+    broker.setWorkerCapabilities(session.workerCapabilities());
+    QVERIFY2(broker.start(), qPrintable(broker.status()));
+    QProcess client;
+    client.start(TEST_PYTHON, {"-I", "-B", TEST_EVIDENCE, TEST_HARNESS_CLI});
+    QVERIFY(client.waitForStarted());
+    const QJsonObject fixture{{"context", context},
+                              {"attachment", broker.credentialFile()}};
+    client.write(QJsonDocument(fixture).toJson(QJsonDocument::Compact) + '\n');
+    client.closeWriteChannel();
+    QTRY_VERIFY_WITH_TIMEOUT(client.state() == QProcess::NotRunning, 60000);
+    QVERIFY2(client.exitStatus() == QProcess::NormalExit &&
+                 client.exitCode() == 0,
+             client.readAllStandardError().constData());
+  }
+
+  void inspectorFollowsProviderChanges() {
+    WorkspaceClient client(root.filePath("provider-home"));
+    QString error;
+    connect(&client, &WorkspaceClient::operationError, this,
+            [&](const QString &issue) { error = issue; });
+    QVERIFY2(client.initialize({}, error), qPrintable(error));
+    QVERIFY(client.createProject("Providers", root.filePath("providers")));
+    const auto file = root.filePath("providers.dll");
+    QVERIFY(QFile::copy(input, file));
+    client.addObject(file);
+    QTRY_VERIFY_WITH_TIMEOUT(!client.selectedObjectId().isEmpty(), 15000);
+    const QVariantMap model{{"model", "mock"},
+                            {"protocol", "chat-completions"},
+                            {"url", "http://127.0.0.1:1/chat/completions"},
+                            {"contextTokens", 64000},
+                            {"outputTokens", 4096},
+                            {"timeoutSeconds", 30}};
+    QString previous;
+    QString previousPath;
+    const QStringList providers{"", "", TEST_MCP, TEST_MCP, TEST_FIXTURE_MCP,
+                                ""};
+    for (const auto &path : providers) {
+      QVERIFY(client.updateModelSettings(model, "", false, path));
+      const auto id = client.evidence()["id"];
+      client.inspectObject(client.selectedObjectId(), "ValidatePacket", "cfg");
+      QTRY_VERIFY_WITH_TIMEOUT(
+          client.evidence()["id"] != id || !error.isEmpty(), 30000);
+      QVERIFY2(error.isEmpty(), qPrintable(error));
+      const auto evidence = client.evidence();
+      QVERIFY(evidence["successful"].toBool());
+      QVERIFY(evidence["complete"].toBool());
+      const auto source = evidence["analysisSession"].toString();
+      QVERIFY(!source.isEmpty());
+      QCOMPARE(source == previous, !previous.isEmpty() && previousPath == path);
+      QCOMPARE(evidence.contains("location"), path.isEmpty());
+      previous = source;
+      previousPath = path;
+    }
+    QVERIFY(client.prepareClose());
+  }
+
   void evidenceRouting() {
     const auto project = root.filePath("routing");
     const auto file = root.filePath("original.dll");

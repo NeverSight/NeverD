@@ -43,15 +43,18 @@ public:
   qint64 readResource(const QString &uri, Done done);
   void cancel(qint64 id);
   bool ready() const { return Mcp ? Mcp->ready() : Ready; }
+  /// A running provider belongs to the input and transport it opened.
+  bool readyFor(const QString &executable, const AnalysisObject &object,
+                Transport transport, const QString &attachment = {}) const;
   bool supportsReadOnly(const QString &tool) const;
   // Whether catalog \p tools offers \p tool as a read-only tool.
   static bool supportsReadOnlyIn(const QJsonArray &tools, const QString &tool);
   QJsonArray tools() const { return Tools; }
   QString identity() const { return Identity; }
-  /// Whether the session is a workbench's that its user shares: its
-  /// revision then also moves with the user's edits.
-  bool native() const { return !Mcp && !Attached; }
-  bool attached() const { return Attached; }
+  bool native() const { return !Mcp && !attached(); }
+  bool attachedWorker() const { return !Mcp && attached(); }
+  /// A shared workbench session moves with the user's edits.
+  bool attached() const { return !Attachment.isEmpty(); }
   qint64 idleRequestId() const {
     if (Mcp)
       return Mcp->idleRequestId();
@@ -79,7 +82,9 @@ private:
   int TimeoutMs = 0;
   std::unique_ptr<StdioMcpClient> Mcp;
   bool Ready = false;
-  bool Attached = false;
+  QString Executable;
+  QString Attachment;
+  AnalysisObject Input;
   QString Identity;
   /// Whether the provider said its answers name files rather than locate
   /// them (neverd.nameFiles); the worker's always do.

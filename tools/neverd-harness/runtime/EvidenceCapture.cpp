@@ -20,6 +20,7 @@ EvidenceCapture *EvidenceCapture::captureAndSave(
     QString runId, QString tool, QJsonObject arguments, QJsonObject result,
     AnalysisSession::Done done) {
   const auto location = result.take("desktopLocation").toObject();
+  const auto attached = result.take("attachedLocation").toObject();
   auto evidence = EvidenceStore::descriptor(project, object, runId, tool,
                                             arguments, result);
   if (!location.isEmpty() && engine->native() &&
@@ -28,6 +29,11 @@ EvidenceCapture *EvidenceCapture::captureAndSave(
     evidence["location"] = location;
     evidence["address"] = location["address"];
     evidence["analysisProject"] = QFileInfo(object.Path).canonicalFilePath();
+  }
+  if (engine->attachedWorker() && !attached["revision"].toString().isEmpty() &&
+      attached["revision"] == evidence["revision"]) {
+    evidence["attachedLocation"] = attached;
+    evidence["address"] = attached["address"];
   }
   evidence["analysisSession"] = engine->identity();
   if (engine->attached())

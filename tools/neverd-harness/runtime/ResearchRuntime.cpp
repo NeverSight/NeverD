@@ -195,6 +195,12 @@ bool ResearchRuntime::recoverChat(const Project &project,
     return skip();
   return true;
 }
+bool ResearchRuntime::ownsAttachedSession(const QString &objectId,
+                                          const QString &identity) const {
+  const auto *engine = Engines.value(objectId);
+  return engine && engine->ready() && engine->attachedWorker() &&
+         engine->identity() == identity;
+}
 void ResearchRuntime::retireEngines() {
   Q_ASSERT(!Running);
   qDeleteAll(Engines);
@@ -1619,7 +1625,10 @@ void ResearchRuntime::withEngine(const AnalysisObject &object, Call call,
             "NeverD installation or configure an external MCP provider."}});
     return;
   }
-  if (auto *engine = Engines.value(object.Id); engine && engine->ready()) {
+  const auto transport = native ? AnalysisSession::Transport::Worker
+                                : AnalysisSession::Transport::Mcp;
+  if (auto *engine = Engines.value(object.Id);
+      engine && engine->readyFor(program, object, transport, GuiAttachment)) {
     ready(engine);
     return;
   }
@@ -1636,10 +1645,7 @@ void ResearchRuntime::withEngine(const AnalysisObject &object, Call call,
   auto *engine = new AnalysisSession(this);
   Engines.insert(object.Id, engine);
   engine->start(
-      program, object,
-      native ? AnalysisSession::Transport::Worker
-             : AnalysisSession::Transport::Mcp,
-      Profile.TimeoutSeconds,
+      program, object, transport, Profile.TimeoutSeconds,
       [this, engine, object](QJsonObject result) {
         const auto waiters = EngineWaiters.take(object.Id);
         const auto calls = EngineCalls.take(object.Id);
