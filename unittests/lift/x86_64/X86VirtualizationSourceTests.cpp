@@ -3960,6 +3960,123 @@ TEST(X86LinuxKernelSource, ColdFrameDistinguishesSiblingAndInternalEdges) {
     }
 }
 
+TEST(X86LinuxKernelSource, ColdFramePushesAnIncomingWordForI386Regparm) {
+  for (bool Stacked : {true, false}) {
+    // The hot owner saves ESI and transfers a new value in it. Its cold
+    // continuation pushes EDI above the argument area, then pushes ESI.
+    // Only a callee reading [esp+4] requires that second push as arg3.
+    std::vector<uint8_t> Code = {0x55, 0x89, 0xe5, 0x56, 0x89, 0xc6, 0xeb, 0,
+                                 0x57, 0x56, 0xb8, 1,    0,    0,    0,    0xba,
+                                 2,    0,    0,    0,    0xb9, 3,    0,    0,
+                                 0,    0xe8, 7,    0,    0,    0,    0x83, 0xc4,
+                                 8,    0x5e, 0xc9, 0xc3, 0xcc};
+    const unsigned Target = Code.size();
+    Code.insert(Code.end(), {0x01, 0xd0, 0x01, 0xc8});
+    if (Stacked)
+      Code.insert(Code.end(), {0x03, 0x44, 0x24, 4});
+    Code.push_back(0xc3);
+    auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Symbols.front().Name = "sample";
+    I.Symbols.front().Size = 8;
+    I.Entry = Entry + 8;
+    I.addSymbol("sample.cold", I.Entry, Target - 9, true).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("consumer", Entry + Target, I.Segments.front().Size - Target,
+                true)
+        .Origin = NameOrigin::Stated;
+    markLinkedKernel(I);
+    readX86LinuxPatchSites(I);
+    ASSERT_TRUE(I.X86LinuxSites &&
+                I.X86LinuxSites->ColdParts.contains(I.Entry));
+    checkKernelProjection(
+        I,
+        [&](const MedFunc &F, llvm::StringRef C) {
+          EXPECT_FALSE(C.contains("no recovered")) << C.str();
+          EXPECT_EQ(C.contains("%%esi"), Stacked) << C.str();
+          EXPECT_FALSE(C.contains("%%edi")) << C.str();
+          for (const auto &CI : F.CallInfos) {
+            if (CI.TargetAddr != Entry + Target)
+              continue;
+            EXPECT_EQ(CI.Args.size(), Stacked ? 4u : 3u) << C.str();
+            for (const auto &Arg : CI.Args)
+              EXPECT_NE(Arg.Kind, MedVar::Unspecified) << C.str();
+          }
+        },
+        Entry + Target);
+  }
+}
+
+TEST(X86LinuxKernelSource, ColdFrameReturnsTheParentsSavedWordOnI386) {
+  // The parent keeps its pointer in EBX. After a call in the cold
+  // part it hands the pointer back in EAX before restoring EBX.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x55, 0x89, 0xe5, 0x53, 0x89, 0xc3, 0xeb, 5,    0x89, 0xd8,
+                  0x5b, 0xc9, 0xc3, 0x56, 0x89, 0xd8, 0x89, 0xfa, 0x31, 0xc9,
+                  0xe8, 3,    0,    0,    0,    0x58, 0xeb, 0xec, 0x01, 0xd0,
+                  0x01, 0xc8, 0x03, 0x44, 0x24, 4,    0xc3});
+  I.Symbols.front().Name = "sample";
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  I.Symbols.front().Size = 13;
+  I.Entry = Entry + 13;
+  I.addSymbol("sample.cold", I.Entry, 15, true).Origin = NameOrigin::Stated;
+  I.addSymbol("consumer", Entry + 28, 9, true).Origin = NameOrigin::Stated;
+  markLinkedKernel(I);
+  readX86LinuxPatchSites(I);
+  ASSERT_TRUE(x86LinuxColdPart(I, I.Entry));
+  checkKernelProjection(
+      I,
+      [](const MedFunc &, llvm::StringRef C) {
+        EXPECT_TRUE(C.contains("consumer(")) << C.str();
+        EXPECT_TRUE(C.contains("return ")) << C.str();
+        EXPECT_FALSE(C.contains("void sample_cold(")) << C.str();
+        EXPECT_FALSE(C.contains("no recovered")) << C.str();
+      },
+      Entry + 28);
+}
+
+TEST(X86LinuxKernelSource, ColdFrameBindsForwardedWordsBeforeInheritedEbp) {
+  // A private continuation uses the old frame and forwards ESI only
+  // through a stack argument. Its C prologue may reuse ESI for arg3.
+  // Exercise both a direct operand and a reload of the second word.
+  for (bool Reload : {false, true}) {
+    std::vector<uint8_t> Code = {0x55, 0x89, 0xe5, 0x56, 0x89, 0xc6, 0xeb,
+                                 0,    0x89, 0x45, 0xf0, 0x56, 0x89, 0xf8,
+                                 0x89, 0xda, 0x8b, 0x4d, 0xf0};
+    if (Reload)
+      Code.push_back(0x53); // push ebx
+    Code.insert(Code.end(), {0xe8, 6, 0, 0, 0, 0x83, 0xc4,
+                             uint8_t(Reload ? 8 : 4), 0x5e, 0xc9, 0xc3});
+    const unsigned Target = Code.size();
+    Code.insert(Code.end(), {0x01, 0xd0, 0x01, 0xc8, 0x03, 0x44, 0x24,
+                             uint8_t(Reload ? 8 : 4), 0xc3});
+    auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Name = "sample";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Symbols.front().Size = 8;
+    I.Entry = Entry + 8;
+    I.addSymbol("sample.cold", I.Entry, Target - 8, true).Origin =
+        NameOrigin::Stated;
+    I.addSymbol(Reload ? "proc_dointvec_minmax" : "consumer", Entry + Target, 9,
+                true)
+        .Origin = NameOrigin::Stated;
+    markLinkedKernel(I);
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(
+        I,
+        [&](const MedFunc &F, llvm::StringRef C) {
+          ASSERT_EQ(F.CallInfos.size(), 1u);
+          ASSERT_EQ(F.CallInfos.front().Args.size(), Reload ? 5u : 4u);
+          ASSERT_EQ(F.Params.size(), 5u) << C.str();
+          EXPECT_EQ(F.Params[2].RegOff, x86reg::RSI);
+          EXPECT_EQ(F.Params.back().RegOff, x86reg::RBP);
+          EXPECT_FALSE(C.contains("%%esi")) << C.str();
+          EXPECT_FALSE(C.contains("no recovered")) << C.str();
+        },
+        Entry + Target);
+  }
+}
+
 TEST(X86LinuxKernelSource, ColdFrameFollowsInternalColdEdgesOnI386) {
   // A second hot exit enters the interior and rejoins the first cold
   // block. The push/pop must balance on that path too.
@@ -5063,6 +5180,108 @@ TEST(X86LinuxKernelSource, I386WholeRecordsKeepTheirRegisterPrefix) {
         },
         Entry + 23);
   }
+}
+
+TEST(X86LinuxKernelSource, I386WideVoidArgumentsLeaveEcxUnused) {
+  for (const char *Name : {"swsusp_show_speed", "__devm_release_region"}) {
+    SCOPED_TRACE(Name);
+    // Four stack words and two register words. An available ECX is
+    // deliberately unrelated to the call.
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0x6a, 6,    0x6a, 5,    0x6a, 4,  0x6a, 3, 0xb9, 7,
+                    0,    0,    0,    0xba, 2,    0,  0,    0, 0xb8, 1,
+                    0,    0,    0,    0xe8, 4,    0,  0,    0, 0x83, 0xc4,
+                    16,   0xc3, 0x8b, 0x4c, 0x24, 16, 0x89, 8, 0xc3});
+    I.Symbols.front().Size = 32;
+    I.addSymbol(Name, Entry + 32, 7, true).Origin = NameOrigin::Stated;
+    markLinkedKernel(I);
+    if (llvm::StringRef(Name) == "__devm_release_region") {
+      EXPECT_FALSE(x86LinuxCalls(I)->Direct.contains(Entry + 32));
+      I.addSymbol("phys_initrd_start", Entry + 64, 8, false).Origin =
+          NameOrigin::Stated;
+    }
+    for (va_t Other : {InvalidVA, Entry + 32})
+      checkKernelProjection(
+          I,
+          [&](const MedFunc &F, llvm::StringRef C) {
+            ASSERT_EQ(F.CallInfos.size(), 1u);
+            const auto &CI = F.CallInfos.front();
+            const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+            EXPECT_EQ(Op.Output.Size, 0u);
+            ASSERT_TRUE(Op.IntegerCallSignature);
+            ASSERT_EQ(CI.Args.size(), 6u);
+            EXPECT_EQ(i386LinuxWordRegparm(&I, Op, CI.Args.size()), 2u);
+            const auto &Args = Op.IntegerCallSignature->Parameters;
+            ASSERT_EQ(Args.size(), 6u);
+            EXPECT_EQ(Args[0].Register, x86reg::RAX);
+            EXPECT_EQ(Args[1].Register, x86reg::RDX);
+            for (unsigned J = 2; J < 6; ++J) {
+              EXPECT_EQ(Args[J].Kind, SourceABICarrierKind::Stack);
+              EXPECT_EQ(Args[J].StackOffset, 4 * (J - 1));
+              EXPECT_EQ(Args[J].Bytes, 4u);
+              EXPECT_NE(CI.Args[J].Kind, MedVar::Unspecified);
+            }
+            EXPECT_TRUE(C.contains("void " + std::string(Name) + "("))
+                << C.str();
+            EXPECT_TRUE(C.contains("regparm(2)")) << C.str();
+            EXPECT_FALSE(C.contains("no recovered")) << C.str();
+          },
+          Other);
+  }
+}
+
+TEST(X86LinuxKernelSource, I386SysctlKeepsBufferAndBothStackWords) {
+  // The helper forwards ECX but does not itself load the buffer.
+  auto I =
+      image(Arch::X86, BinaryFormat::ELF,
+            {0x6a, 5, 0x6a, 4,    0xb9, 3,    0,    0,    0,    0xba, 2,
+             0,    0, 0,    0xb8, 1,    0,    0,    0,    0xe8, 4,    0,
+             0,    0, 0x83, 0xc4, 8,    0xc3, 0x03, 0x44, 0x24, 8,    0xc3});
+  I.Symbols.front().Size = 28;
+  I.addSymbol("proc_dointvec_minmax", Entry + 28, 5, true).Origin =
+      NameOrigin::Stated;
+  for (va_t Other : {InvalidVA, Entry + 28})
+    checkKernelProjection(
+        I,
+        [](const MedFunc &F, llvm::StringRef C) {
+          ASSERT_EQ(F.CallInfos.size(), 1u);
+          const auto &CI = F.CallInfos.front();
+          const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+          ASSERT_TRUE(Op.IntegerCallSignature);
+          ASSERT_EQ(CI.Args.size(), 5u);
+          const auto &Args = Op.IntegerCallSignature->Parameters;
+          ASSERT_EQ(Args.size(), 5u);
+          EXPECT_EQ(Args[2].Register, x86reg::RCX);
+          EXPECT_EQ(Args[3].StackOffset, 4);
+          EXPECT_EQ(Args[4].StackOffset, 8);
+          EXPECT_NE(Op.Output.Size, 0u);
+          EXPECT_TRUE(C.contains("proc_dointvec_minmax(")) << C.str();
+          EXPECT_FALSE(C.contains("no recovered")) << C.str();
+        },
+        Other);
+}
+
+TEST(X86LinuxKernelSource, I386WarningHasAFixedKernelPrototype) {
+  // __warn(file, line, caller, taint, regs, args), not libc warn(fmt, ...).
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x6a, 6,    0x6a, 5,  0x6a, 4, 0xb9, 3,    0,  0,
+                  0,    0xba, 2,    0,  0,    0, 0xb8, 1,    0,  0,
+                  0,    0xe8, 4,    0,  0,    0, 0x83, 0xc4, 12, 0xc3,
+                  0x8b, 0x4c, 0x24, 12, 0x89, 8, 0xc3});
+  I.Symbols.front().Size = 30;
+  I.addSymbol("__warn", Entry + 30, 7, true).Origin = NameOrigin::Stated;
+  checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_EQ(F.CallInfos.size(), 1u);
+    const auto &CI = F.CallInfos.front();
+    ASSERT_EQ(CI.Args.size(), 6u);
+    EXPECT_LT(CI.VarArgFixedCount, 0);
+    ASSERT_TRUE(CI.SourceCalleeType);
+    EXPECT_FALSE(CI.SourceCalleeType->FunctionVariadic);
+    EXPECT_EQ(CI.SourceCalleeType->RetType->Kind, NdTypeKind::Void);
+    EXPECT_TRUE(C.contains("void __warn(")) << C.str();
+    EXPECT_FALSE(C.contains("...")) << C.str();
+    EXPECT_FALSE(C.contains("no recovered")) << C.str();
+  });
 }
 
 TEST(X86LinuxKernelSource, I386PairToSequenceWriterUsesTheStack) {

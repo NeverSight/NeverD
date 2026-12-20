@@ -531,6 +531,21 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
 
 } // namespace
 
+const X86LinuxPatchSites::ColdPart *x86LinuxColdPart(const BinaryImage &Image,
+                                                     va_t Entry) {
+  if (!Image.X86LinuxSites)
+    return nullptr;
+  const auto &Parts = Image.X86LinuxSites->ColdParts;
+  const auto It = Parts.find(Entry);
+  if (It == Parts.end())
+    return nullptr;
+  const auto &Part = It->second;
+  if (Image.hasBytePatchIn(Part.Parent, Part.ParentSize) ||
+      Image.hasBytePatchIn(Entry, Part.Size))
+    return nullptr;
+  return &Part;
+}
+
 std::pair<va_t, va_t> x86LinuxLogData(const BinaryImage &Image) {
   if (Image.X86LinuxSites)
     return Image.X86LinuxSites->LogData;

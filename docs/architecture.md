@@ -18850,6 +18850,26 @@ though the backedge computes a replacement. Keep map, size and start in
 the three regparm slots and count, alignment mask and offset on the
 stack. Selecting the bit-search helpers must not shift those arguments.
 
+A separately selected i386 cold part inherits the parent’s nonvolatile
+registers. At a fixed local regparm call, a full word pushed from one of
+these registers into a required stack slot is an argument. Do not extend
+the argument list to cover adjacent register saves. When the inherited
+frame is already an explicit input, insert a forwarded live word in
+register order before EBP. Reading it from inline assembly in the
+generated body can be too late: the C prologue can use the same register
+to load a stacked parameter. If control returns to the parent and its epilogue
+hands a full preserved word back in EAX,
+it is a result, not an undefined input to a new function. Both decisions
+use the loader’s unpatched cold-part and parent ranges.
+
+Keep the physical register prefix independent of word count. In
+`swsusp_show_speed` and in `__devm_release_region` with wide resources,
+a double word cannot straddle ECX and the stack. Both C writers use two
+register words followed by four stack words. In contrast, the sysctl
+buffer remains in ECX and both position arguments follow on the stack.
+The fixed six-word kernel `__warn` declaration outranks a name match
+against the variadic libc `warn`.
+
 `X86LinuxCall` indexes linked kernel helper contracts before SSA. On both
 x86 ABIs, `putuser.S` takes the pointer in CX and the data in the matching
 view of AX (also EDX for an eight-byte store on i386). The result is the

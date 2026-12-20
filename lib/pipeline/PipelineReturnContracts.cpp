@@ -1804,6 +1804,24 @@ private:
     return Handler;
   }
 
+  bool returnsColdParentWord(const FunctionFacts &F,
+                             const FunctionFacts::ReturnSite &Site) const {
+    // A cold continuation is not a new C frame. A nonvolatile value
+    // explicitly copied into EAX at the parent's exit belongs to the
+    // parent, even when copy propagation leaves only RET <entry GPR>.
+    const MedVar &V = *Site.Value;
+    if (Img.Arch != Arch::X86 || V.Kind != MedVar::Reg || V.SSAVer != 0 ||
+        V.Size != TRI.PointerSize || !TRI.isCalleeSaveReg(V.RegOff) ||
+        TRI.isFramePointer(V.RegOff) || TRI.isStackPointer(V.RegOff))
+      return false;
+    const auto &Exit = Site.Block->Ops.back();
+    if (Exit.Opcode != NdOp::RETURN || !Exit.NumInputs ||
+        Site.Value != &Exit.Inputs[0])
+      return false;
+    const auto *Part = x86LinuxColdPart(Img, F.Func->Entry);
+    return Part && Exit.Addr - Part->Parent < Part->ParentSize;
+  }
+
   /// A narrow use of W0 on entry does not establish that the caller's high
   /// bits were zero. Where a full-width return phi directly carries the
   /// incoming X0, prove the physical register is intact before admitting
@@ -1935,6 +1953,8 @@ private:
         case ReturnRegister::Origin::Definition:
           if (PollFrame)
             F.Paths.push_back(ReturnedValue::Nothing);
+          else if (returnsColdParentWord(F, Site))
+            F.Paths.push_back(ReturnedValue::Other);
           else
             classify(F, *Site.Value, Classification, Use, 0);
           break;
