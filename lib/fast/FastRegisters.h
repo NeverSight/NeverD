@@ -136,6 +136,16 @@ struct RegisterModel {
   /// call puts it on the stack, at the stack pointer the callee starts
   /// with.
   uint32_t LinkRegister = UINT32_MAX;
+  /// The registers that only say where execution is: the program counter,
+  /// where the instructions name it as a register and each is lifted with
+  /// the value it then holds, and the register a call leaves its return
+  /// address in. No register where a machine has none of the kind.
+  uint64_t ProgramCounterRegister = UINT64_MAX;
+  uint64_t ReturnAddressRegister = UINT64_MAX;
+  bool countsExecution(uint64_t Register) const {
+    return Register == ProgramCounterRegister ||
+           Register == ReturnAddressRegister;
+  }
   /// Register initialized from the entry address or descriptor by the caller.
   /// UINT32_MAX where the convention has no such register.
   uint32_t EntryAddress = UINT32_MAX;

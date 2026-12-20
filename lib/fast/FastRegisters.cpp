@@ -95,6 +95,10 @@ void RegisterModel::bindConvention() {
   FramePointer = CellOf(Target->FramePointer);
   LinkRegister =
       Target->LinkRegister ? CellOf(Target->LinkRegister) : UINT32_MAX;
+  ProgramCounterRegister =
+      Target->ProgramCounter ? Target->ProgramCounter : UINT64_MAX;
+  ReturnAddressRegister =
+      Target->LinkRegister ? Target->LinkRegister : UINT64_MAX;
   // The registers that carry arguments, as far as the cells hold them: a
   // register the cells leave out carries nothing the route reads, since a
   // function that reads or writes it is left out for that.

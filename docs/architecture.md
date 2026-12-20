@@ -18187,7 +18187,13 @@ it too. Only a function the image calls, that its dynamic symbol table does
 not name, whose address no word of data, relocation or constant of code
 holds, with the low bits a jump through it clears, and that is not the entry
 is known to have no callers beyond those; a caller left out of the text may
-read the result of anything it calls. A function that may have other callers
+read the result of anything it calls. What a lifter gives the program
+counter before each instruction, the value it holds while that instruction
+runs, and the address a call leaves in a register to come back to, are
+constants of the code too, but they say where execution is: they are not
+addresses the function holds, though on ARM the first is the address of
+whatever starts eight bytes after the instruction. A function that may have
+other callers
 returns nothing only where its own code says so: no way out of it leaves in
 the register a value it wrote or worked with, only what it was entered with
 or what functions that return nothing left. Where one register carries the

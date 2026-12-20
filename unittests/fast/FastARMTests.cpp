@@ -441,6 +441,41 @@ TEST(FastARM, ReadsAReturnUnderACondition) {
   EXPECT_EQ(Function.find("z = "), std::string::npos) << Function;
 }
 
+// The lifter gives the program counter, before each instruction, the value
+// it holds while that instruction runs: the address two instructions on.
+// That constant is no address the function keeps, though it is the address
+// of the function that starts there: a function another one ends eight
+// bytes before still has only the callers the image shows, and returns
+// nothing where none of them reads what it leaves.
+//
+//   first:  mov r0, #1; bx lr
+//   second: ldr r0, [r1]; cmp r0, #0; strne r0, [r2]; bx lr
+//   caller: push {r4, lr}; bl second; bl first; mov r0, #0; pop {r4, pc}
+TEST(FastARM, TheProgramCountersValueIsNoAddressTheFunctionKeeps) {
+  const uint8_t Text[] = {0x01, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1, 0x00,
+                          0x00, 0x91, 0xe5, 0x00, 0x00, 0x50, 0xe3, 0x00, 0x00,
+                          0x82, 0x15, 0x1e, 0xff, 0x2f, 0xe1, 0x10, 0x40, 0x2d,
+                          0xe9, 0xf9, 0xff, 0xff, 0xeb, 0xf6, 0xff, 0xff, 0xeb,
+                          0x00, 0x00, 0xa0, 0xe3, 0x10, 0x80, 0xbd, 0xe8};
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::ARM;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401018;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Text), std::end(Text));
+  const std::string Listing = fasttest::decompile(
+      Image, {{0x401000, "first"}, {0x401008, "second"}, {0x401018, "caller"}});
+  const std::string Second = functionText(Listing, "second");
+  EXPECT_NE(Second.find("*(uint32_t *)r2 = "), std::string::npos) << Second;
+  EXPECT_EQ(Second.find("return"), std::string::npos) << Second;
+  EXPECT_NE(functionText(Listing, "first").find("return 1;"), std::string::npos)
+      << Listing;
+}
+
 TEST(FastARM, ReadsARMAndThumbInEachLinkedImageFormat) {
   for (BinaryFormat Format :
        {BinaryFormat::ELF, BinaryFormat::MachO, BinaryFormat::COFF}) {

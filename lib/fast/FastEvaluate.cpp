@@ -1935,7 +1935,17 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       if (Op.Bind == WalkOp::Binding::None) {
         // The walk keeps the first two operands inline. Read in order and
         // never touch the extended operand storage on unary or binary ops.
-        if (Op.NumInputs && (A = read(Op.Inputs[0])) == NoValue)
+        // What the program counter holds while the instruction runs, and
+        // the address a call leaves in a register to come back to, are the
+        // lifter's account of where execution is: constants, but no
+        // addresses the function keeps.
+        if (Op.Opcode == NdOp::COPY && Op.Output.isReg() &&
+            Registers.countsExecution(Op.Output.Offset) &&
+            Op.Inputs[0].isConst())
+          A = Values.counter(Op.Inputs[0].Offset, Op.Inputs[0].Size,
+                             isAddressProvenance(Op.Inputs[0].Provenance) ? 1
+                                                                          : 0);
+        else if (Op.NumInputs && (A = read(Op.Inputs[0])) == NoValue)
           return false;
         if (Op.NumInputs >= 2 && (B = read(Op.Inputs[1])) == NoValue)
           return false;

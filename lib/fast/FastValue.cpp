@@ -102,6 +102,7 @@ void ValueGraph::clear(size_t Expected) {
     Nodes.reserve(Expected + 1);
   Nodes.emplace_back();
   Watched.clear();
+  OnlyCounted.clear();
   IndexEntries = false;
   Index.assign(Slots, NoValue);
 }
@@ -159,8 +160,26 @@ Value ValueGraph::constant(uint64_t Bits, unsigned Size, uint8_t Provenance) {
   const Value V =
       make(ValueKind::Constant, NdOp::NOP, Size, Provenance,
            static_cast<uint32_t>(Bits), static_cast<uint32_t>(Bits >> 32), 0);
-  if (Nodes.size() != Before)
+  if (Nodes.size() != Before) {
     Watched.push_back(V);
+  } else if (V < OnlyCounted.size() && OnlyCounted[V]) {
+    OnlyCounted[V] = 0;
+    Watched.push_back(V);
+  }
+  return V;
+}
+
+Value ValueGraph::counter(uint64_t Bits, unsigned Size, uint8_t Provenance) {
+  Bits &= maskOf(Size);
+  const size_t Before = Nodes.size();
+  const Value V =
+      make(ValueKind::Constant, NdOp::NOP, Size, Provenance,
+           static_cast<uint32_t>(Bits), static_cast<uint32_t>(Bits >> 32), 0);
+  if (Nodes.size() != Before && Bits - WatchFirst < WatchSize) {
+    if (OnlyCounted.size() <= V)
+      OnlyCounted.resize(V + 1, 0);
+    OnlyCounted[V] = 1;
+  }
   return V;
 }
 

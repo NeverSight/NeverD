@@ -104,6 +104,11 @@ public:
   llvm::ArrayRef<Value> watched() const { return Watched; }
 
   Value constant(uint64_t Bits, unsigned Size, uint8_t Provenance = 0);
+  /// The value the program counter, or the register a call leaves its
+  /// return address in, holds while an instruction runs: a constant, but
+  /// no address the function keeps, so it is not among the watched ones
+  /// until something else makes the same constant.
+  Value counter(uint64_t Bits, unsigned Size, uint8_t Provenance = 0);
   Value stack(int64_t Offset, unsigned Size, uint32_t After = 0);
   /// The evaluator requests an incoming cell only on its first read.
   /// Other clients use entry(), which can revisit any block.
@@ -232,6 +237,9 @@ private:
   uint64_t WatchFirst = 0;
   uint64_t WatchSize = 0;
   std::vector<Value> Watched;
+  /// By value: a constant inside the watched range that only counter()
+  /// has made.
+  std::vector<uint8_t> OnlyCounted;
   /// Open-addressed index by content. First reads of incoming cells can
   /// stay out until a general lookup. NoValue marks an empty slot.
   std::vector<Value> Index;
