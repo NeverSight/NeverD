@@ -67,6 +67,32 @@ bool read(const Project &project, const QString &id, QJsonObject &proposal,
   }
   return true;
 }
+// Compute the available actions for both the UI and command dispatch. The
+// dispatcher still re-reads the proposal and verifies evidence before use.
+bool canApply(const QJsonObject &proposal, bool undo) {
+  if (proposal["liveWriter"].toBool())
+    return false;
+  if (undo)
+    return proposal["status"] == "applied" && proposal["receipt"].isObject();
+  return proposal["status"] == "pending" || proposal["status"] == "failed";
+}
+bool canDismiss(const QJsonObject &proposal) {
+  return proposal["status"] == "pending" || proposal["status"] == "failed" ||
+         proposal["status"] == "conflict";
+}
+QString liveAction(const QJsonObject &proposal) {
+  if (proposal["kind"] != "rename" ||
+      proposal["reviewDigest"].toString().size() != 64)
+    return {};
+  if (!proposal["liveWriter"].toBool())
+    return proposal["status"] == "pending" ? QStringLiteral("rename")
+                                           : QString{};
+  if (proposal["status"] == "uncertain")
+    return "receipt";
+  if (proposal["status"] == "applied")
+    return "undo";
+  return {};
+}
 // Bind the exact displayed report and immutable proposal, not a model's
 // temporary tool URI or a worker's process-local revision counter.
 QJsonObject report(const Project &project, const QJsonObject &proposal,
@@ -117,6 +143,17 @@ public:
   void start(const QString &program, int seconds) {
     Session.start(
         program, Object, Proposing, seconds, [this](const auto &result) {
+          // The worker refused the open, before a write was dispatched.
+          // Never promote a failed write or an uncertain receipt to pending.
+          const auto error = result["error"].toObject();
+          if (!Proposing && !Undo && liveAction(Proposal) == "rename" &&
+              !Proposal.value("writeAttempted").toBool() &&
+              result["status"] == "error" &&
+              error["code"] == "project_locked") {
+            finish("pending",
+                   error["message"].toString(Text::tr("ND command failed.")));
+            return;
+          }
           if (!accept(result))
             return;
           if (Undo) {
@@ -560,10 +597,7 @@ void ChangeReview::apply(const Project &project, const QString &id, bool undo,
     done({{"error", error}});
     return;
   }
-  if (proposal.value("liveWriter").toBool() ||
-      (undo ? proposal["status"] != "applied" || !proposal["receipt"].isObject()
-            : proposal["status"] != "pending" &&
-                  proposal["status"] != "failed")) {
+  if (!canApply(proposal, undo)) {
     done({{"error",
            Text::tr("This change is not in an applicable review state.")}});
     return;
@@ -581,21 +615,17 @@ void ChangeReview::reviewLive(const Project &project, const QString &id,
                               WorkerSession::Done done) {
   QJsonObject proposal;
   QString error;
-  if (!read(project, id, proposal, error) || proposal["kind"] != "rename" ||
-      proposal["reviewDigest"].toString().size() != 64)
+  const auto kind =
+      read(project, id, proposal, error) ? liveAction(proposal) : QString{};
+  if (kind.isEmpty())
     return done(
         {{"error",
           Text::tr("A verified rename with current evidence is required.")}});
   const auto object = *target(project, proposal);
   auto review = report(project, proposal, error);
-  const auto status = proposal["status"].toString();
-  const bool check =
-      status == "uncertain" && proposal.value("liveWriter").toBool();
-  const bool undo =
-      check ? proposal["checkingUndo"].toBool() : status == "applied";
-  if ((!check && status != "pending" &&
-       !(undo && proposal.value("liveWriter").toBool())) ||
-      review["digest"] != proposal["reviewDigest"] ||
+  const bool check = kind == "receipt";
+  const bool undo = check ? proposal["checkingUndo"].toBool() : kind == "undo";
+  if (review["digest"] != proposal["reviewDigest"] ||
       review["project"] != QFileInfo(object.Path).canonicalFilePath())
     return done({{"error", Text::tr("The project, proposal or evidence "
                                     "changed. Refresh the review.")}});
@@ -603,8 +633,8 @@ void ChangeReview::reviewLive(const Project &project, const QString &id,
       undo ? proposal["receipt"].toObject()["state"] : proposal["baseState"];
   review["undo"] = undo;
   workbench::find(
-      owner, object, {}, timeoutSeconds,
-      [project, proposal, review, id, check, undo, timeoutSeconds, owner,
+      owner, object, kind, {}, timeoutSeconds,
+      [proposal, review, kind, check, undo, timeoutSeconds, owner, project, id,
        done](const QJsonArray &peers, const QString &) {
         QJsonObject writer;
         for (const auto &value : peers) {
@@ -632,7 +662,6 @@ void ChangeReview::reviewLive(const Project &project, const QString &id,
         intent["writeAttempted"] = true;
         if (!check && !ProjectStore::writeJson(file, intent, error))
           return done({{"error", error}});
-        const QString kind = check ? "receipt" : undo ? "undo" : "rename";
         workbench::send(
             owner, writer,
             {{"kind", kind}, {"review", review}, {"state", review["state"]}},
@@ -684,7 +713,12 @@ QVariantList ChangeReview::list(const Project &project, QString &error) {
     QJsonObject proposal;
     if (!read(project, file.completeBaseName(), proposal, error))
       return {};
-    result.append(proposal.toVariantMap());
+    auto item = proposal.toVariantMap();
+    item["canApply"] = canApply(proposal, false);
+    item["canUndo"] = canApply(proposal, true);
+    item["canDismiss"] = canDismiss(proposal);
+    item["liveAction"] = liveAction(proposal);
+    result.append(item);
   }
   return result;
 }
@@ -693,8 +727,7 @@ bool ChangeReview::dismiss(const Project &project, const QString &id,
   QJsonObject proposal;
   if (!read(project, id, proposal, error))
     return false;
-  if (proposal["status"] != "pending" && proposal["status"] != "failed" &&
-      proposal["status"] != "conflict") {
+  if (!canDismiss(proposal)) {
     error = Text::tr("Only unapplied changes can be dismissed.");
     return false;
   }

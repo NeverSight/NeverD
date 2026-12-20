@@ -16,9 +16,8 @@ import ChatPreview as preview  # noqa: E402
 import ChatScore as score  # noqa: E402
 import ChatStudies as studies  # noqa: E402
 
-POLICIES = studies.AUTOMATIC_POLICIES
-# Same measured history and output reserve in both arms. No artificial token
-# receipts, edited state files, manual compaction or forced join in live runs.
+# Same measured history and output reserve in all arms. No artificial token
+# receipts, edited state files, or manual compaction in live runs.
 WARM = (
     live.OLD
     + "\nBackground measurements, for reference only:\n"
@@ -62,7 +61,8 @@ def fixture(server, name, prepare, expected, started, release, warmups):
 
 
 def trial(cli, pin, model, server, prices, name, delay, policy):
-    prepare = policy == "prepare"
+    live.check(policy in studies.JOIN_POLICIES)
+    prepare = policy != "foreground"
     started, release = threading.Event(), threading.Event()
     wanted = REVISION if name == "correction" else live.MARK
     prompt = live.STORY * (145 if name in FIXTURES else 48)
@@ -80,7 +80,7 @@ def trial(cli, pin, model, server, prices, name, delay, policy):
         fixture(server, name, prepare, wanted, started, release, len(warmups))
 
     budget = pin["matched"]
-    with live.project(cli, model, "morph", budget["output"], server) as c:
+    with live.project(cli, model, "morph", budget["output"], server, join=policy == "bounded") as c:
         live.check(score.effort_policy(c.state["modelSettings"]) == budget["effort"])
         posts, history = [], []
         for question in warmups:
@@ -217,6 +217,9 @@ def trial(cli, pin, model, server, prices, name, delay, policy):
             elapsedMs=elapsed,
             firstTextMs=first,
             summaryWaitMs=live.summary_wait(log),
+            preflightTimeouts=live.preflight_trace(log),
+            draftRestored=c.state.get("draft") == prompt,
+            answerRequested=any(e["kind"] == "model_request" for e in log),
             joinMs=phases.get("previewJoinMs"),
         )
         score.validate(sample)
@@ -224,13 +227,14 @@ def trial(cli, pin, model, server, prices, name, delay, policy):
 
 
 def run(args, model, server=None, output=None):
+    policies = studies.JOIN_POLICIES if args.include_bounded else studies.AUTOMATIC_POLICIES
     cli = args.cli.resolve()
     pin = arena.profile(cli, model)
     cases = {**CASES, **FIXTURES} if server else CASES
     trials = [
         (name, policy)
         for i, name in enumerate(cases)
-        for policy in (POLICIES[::-1] if i % 2 else POLICIES)
+        for policy in (policies[::-1] if i % 2 else policies)
     ]
     rows = []
     for name, policy in trials:
@@ -242,11 +246,17 @@ def run(args, model, server=None, output=None):
             print(json.dumps(row), file=output, flush=True)
             print(name, policy, row["status"], row["automatic"], row["passed"], flush=True)
         rows.append(row)
-    result = studies.policy_report(rows, POLICIES, trials)
+    result = studies.policy_report(rows, policies, trials)
     result["compactionQuality"] = quality.report(r["compactionQuality"] for r in rows)
     if server:
         assert result["qualified"] and result["arms"]["prepare"]["tokensPerQualified"] is None
-        assert not studies.policy_report(rows[:-1], POLICIES, trials)["paired"]
+        for arm in result["arms"].values():
+            assert sum(v["trials"] for v in arm["cacheBands"].values()) == len(cases)
+        if args.include_bounded:
+            bounded = result["arms"]["bounded"]
+            assert bounded["cancelled"] >= 1 and bounded["unused"] >= bounded["cancelled"]
+            assert bounded["totalCost"] is None and not bounded["usageComplete"]
+        assert not studies.policy_report(rows[:-1], policies, trials)["paired"]
         assert result["compactionVerified"]
         for change in (
             None,
@@ -261,7 +271,7 @@ def run(args, model, server=None, output=None):
             observation = first.pop("compactionQuality")
             if change is not None:
                 first["compactionQuality"] = dict(observation, **change)
-            rated = studies.policy_report([first, *rows[1:]], POLICIES, trials)
+            rated = studies.policy_report([first, *rows[1:]], policies, trials)
             assert rated["paired"] and not rated["compactionVerified"] and not rated["qualified"]
             assert first["passed"] and rows[0]["compactionQuality"] == observation
             if change is None:
@@ -271,4 +281,4 @@ def run(args, model, server=None, output=None):
 
 
 if __name__ == "__main__":
-    sys.exit(studies.main(run, __doc__))
+    sys.exit(studies.main(run, __doc__, join_study=True))

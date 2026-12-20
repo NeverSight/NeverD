@@ -65,6 +65,187 @@
     </message>
 </context>
 <context>
+    <name>CodeEditor</name>
+    <message>
+        <source>No such line</source>
+        <translation>Нет такой строки</translation>
+    </message>
+    <message>
+        <source>No matches</source>
+        <translation>Совпадений нет</translation>
+    </message>
+    <message>
+        <source>Replaced: %1</source>
+        <translation>Заменено: %1</translation>
+    </message>
+    <message>
+        <source>Find</source>
+        <translation>Найти</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>Учитывать регистр</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>Предыдущее совпадение</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>Следующее совпадение</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Закрыть</translation>
+    </message>
+    <message>
+        <source>Replace all</source>
+        <translation>Заменить всё</translation>
+    </message>
+    <message>
+        <source>Previous change</source>
+        <translation>Предыдущее изменение</translation>
+    </message>
+    <message>
+        <source>Next change</source>
+        <translation>Следующее изменение</translation>
+    </message>
+    <message>
+        <source>Ln %1, Col %2</source>
+        <translation>Стр. %1, стлб. %2</translation>
+    </message>
+</context>
+<context>
+    <name>EditorWorkspace</name>
+    <message>
+        <source>Edit file</source>
+        <translation>Изменить файл</translation>
+    </message>
+    <message>
+        <source>New file</source>
+        <translation>Новый файл</translation>
+    </message>
+    <message>
+        <source>Open file</source>
+        <translation>Открыть файл</translation>
+    </message>
+    <message>
+        <source>Back to conversation</source>
+        <translation>Назад к беседе</translation>
+    </message>
+    <message>
+        <source>Code editor</source>
+        <translation>Редактор кода</translation>
+    </message>
+    <message>
+        <source>Reload from disk</source>
+        <translation>Загрузить с диска</translation>
+    </message>
+    <message>
+        <source>Source control</source>
+        <translation>Управление версиями</translation>
+    </message>
+    <message>
+        <source>Select a change to view its diff.</source>
+        <translation>Выберите изменение для просмотра различий.</translation>
+    </message>
+    <message>
+        <source>Open a text file or create one in this project.</source>
+        <translation>Откройте или создайте текстовый файл в проекте.</translation>
+    </message>
+    <message>
+        <source>Discard edits and reload?</source>
+        <translation>Отменить изменения и загрузить заново?</translation>
+    </message>
+    <message>
+        <source>Save changes before closing?</source>
+        <translation>Сохранить изменения перед закрытием?</translation>
+    </message>
+    <message>
+        <source>Discard</source>
+        <translation>Не сохранять</translation>
+    </message>
+    <message>
+        <source>Save all</source>
+        <translation>Сохранить всё</translation>
+    </message>
+</context>
+<context>
+    <name>GitPanel</name>
+    <message>
+        <source>Staged</source>
+        <translation>В индексе</translation>
+    </message>
+    <message>
+        <source>Changes</source>
+        <translation>Изменения</translation>
+    </message>
+    <message>
+        <source>No text changes.</source>
+        <translation>Нет изменений текста.</translation>
+    </message>
+    <message>
+        <source>Only open Git in a trusted repository. Local filters and hooks may run. Commits stay local.</source>
+        <translation>Открывайте Git только в доверенных репозиториях. Возможен запуск локальных фильтров и хуков. Коммиты остаются локальными.</translation>
+    </message>
+    <message>
+        <source>Trust and open Git</source>
+        <translation>Доверять и открыть Git</translation>
+    </message>
+    <message>
+        <source>Commit message</source>
+        <translation>Сообщение коммита</translation>
+    </message>
+    <message>
+        <source>Review staged (%1)</source>
+        <translation>Проверить индекс (%1)</translation>
+    </message>
+    <message>
+        <source>Protected files are staged. Review them outside Harness.</source>
+        <translation>В индексе есть защищённые файлы. Проверьте их вне Harness.</translation>
+    </message>
+    <message>
+        <source>Git shows saved files only.</source>
+        <translation>Git показывает только сохранённые изменения.</translation>
+    </message>
+    <message>
+        <source>Committed locally.</source>
+        <translation>Локальный коммит создан.</translation>
+    </message>
+    <message>
+        <source>View diff</source>
+        <translation>Показать различия</translation>
+    </message>
+    <message>
+        <source>Protected or unsupported file</source>
+        <translation>Защищённый или неподдерживаемый файл</translation>
+    </message>
+    <message>
+        <source>Unstage file</source>
+        <translation>Убрать из индекса</translation>
+    </message>
+    <message>
+        <source>Stage file</source>
+        <translation>Добавить в индекс</translation>
+    </message>
+    <message>
+        <source>Working tree clean</source>
+        <translation>Нет изменений в рабочей копии</translation>
+    </message>
+    <message>
+        <source>Commit to %1</source>
+        <translation>Коммит в %1</translation>
+    </message>
+    <message>
+        <source>Only staged changes will be committed. Nothing will be pushed.</source>
+        <translation>В коммит войдут только изменения из индекса. Отправки на сервер не будет.</translation>
+    </message>
+    <message>
+        <source>Commit staged</source>
+        <translation>Создать коммит</translation>
+    </message>
+</context>
+<context>
     <name>OutputRateLabel</name>
     <message>
         <source>Last available output rate for this conversation.</source>
@@ -77,6 +258,109 @@
     <message>
         <source>Average output tokens per second for the last reply. Model request time includes waiting for the first token and excludes tool and approval waits.</source>
         <translation>Среднее число выходных токенов в секунду для последнего ответа. Время запросов к модели включает ожидание первого токена и исключает выполнение инструментов и ожидание подтверждения.</translation>
+    </message>
+</context>
+<context>
+    <name>PathDialog</name>
+    <message>
+        <source>Replace</source>
+        <translation>Заменить</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Сохранить</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>Загрузка…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>Обновить</translation>
+    </message>
+    <message>
+        <source>Cannot read this folder.</source>
+        <translation>Не удалось прочитать эту папку.</translation>
+    </message>
+    <message>
+        <source>Check the path and file type.</source>
+        <translation>Проверьте путь и тип файла.</translation>
+    </message>
+    <message>
+        <source>A file already exists at this path.</source>
+        <translation>По этому пути уже есть файл.</translation>
+    </message>
+    <message>
+        <source>Cannot create this folder.</source>
+        <translation>Не удалось создать папку.</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>Назад</translation>
+    </message>
+    <message>
+        <source>Parent folder</source>
+        <translation>Родительская папка</translation>
+    </message>
+    <message>
+        <source>Folder path</source>
+        <translation>Путь к папке</translation>
+    </message>
+    <message>
+        <source>Show hidden files</source>
+        <translation>Показать скрытые файлы</translation>
+    </message>
+    <message>
+        <source>New folder</source>
+        <translation>Новая папка</translation>
+    </message>
+    <message>
+        <source>Filter by name</source>
+        <translation>Фильтр по имени</translation>
+    </message>
+    <message>
+        <source>No items</source>
+        <translation>Нет элементов</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>Имя</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>Размер</translation>
+    </message>
+    <message>
+        <source>Selected: %1</source>
+        <translation>Выбрано: %1</translation>
+    </message>
+    <message>
+        <source>Current folder</source>
+        <translation>Текущая папка</translation>
+    </message>
+    <message>
+        <source>File name</source>
+        <translation>Имя файла</translation>
+    </message>
+    <message>
+        <source>Select folder</source>
+        <translation>Выбрать папку</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>Открыть</translation>
+    </message>
+    <message>
+        <source>Replace existing file?</source>
+        <translation>Заменить существующий файл?</translation>
+    </message>
+    <message>
+        <source>Create</source>
+        <translation>Создать</translation>
     </message>
 </context>
 <context>
@@ -123,6 +407,14 @@
 </context>
 <context>
     <name>TurnUsageLabel</name>
+    <message>
+        <source>Explicit request for deep reasoning</source>
+        <translation>Явный запрос на углублённое рассуждение</translation>
+    </message>
+    <message>
+        <source>Advisor: %1</source>
+        <translation>Советник: %1</translation>
+    </message>
     <message>
         <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
         <translation>Ожидание %1 · Первый текст %2 · Передача %3 · Пауза до повтора %4</translation>
@@ -210,6 +502,10 @@
     <message>
         <source>No confirmed support for %1</source>
         <translation>Поддержка уровня «%1» не подтверждена</translation>
+    </message>
+    <message>
+        <source>Explicit project file read</source>
+        <translation>Явный запрос на чтение файла проекта</translation>
     </message>
     <message>
         <source>One tool result</source>
@@ -809,6 +1105,14 @@
     <message>
         <source>Unknown usage: %1</source>
         <translation>Расход неизвестен: %1</translation>
+    </message>
+    <message>
+        <source>Session costs and alerts</source>
+        <translation>Расходы сеанса и уведомления</translation>
+    </message>
+    <message>
+        <source>Reported usage reached %1 tokens.</source>
+        <translation>По отчётам расход достиг %1 токенов.</translation>
     </message>
 </context>
 <context>
@@ -1436,6 +1740,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Search files or paste path:line</source>
+        <translation>Найти файл или вставить путь:строка</translation>
+    </message>
     <message>
         <source>Pin conversation</source>
         <translation>Закрепить диалог</translation>
@@ -2281,8 +2589,8 @@ Analysis revision %3 · %4</source>
         <translation>Авто</translation>
     </message>
     <message>
-        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
-        <translation>Сначала применяются локальные правила. Если сложность неясна, возможен один дополнительный платный запрос к той же модели. Если поддержка неизвестна, используется настройка поставщика.</translation>
+        <source>Local rules first. Unclear tasks may add one request to the current model or an enabled advisor. Start with ultrathink for the highest confirmed level.</source>
+        <translation>Сначала действуют локальные правила. При неясной задаче возможен один дополнительный запрос к текущей модели или включённому советнику. Начните с ultrathink для наивысшего подтверждённого уровня.</translation>
     </message>
 </context>
 <context>
@@ -2673,6 +2981,29 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Search open tabs</source>
         <translation>Поиск по открытым вкладкам</translation>
+    </message>
+</context>
+<context>
+    <name>SourceBar</name>
+    <message>
+        <source>Line %1 / %2</source>
+        <translation>Строка %1 / %2</translation>
+    </message>
+    <message>
+        <source>Go to line</source>
+        <translation>Перейти к строке</translation>
+    </message>
+    <message>
+        <source>Copy file location</source>
+        <translation>Копировать путь с номером строки</translation>
+    </message>
+    <message>
+        <source>Word wrap</source>
+        <translation>Перенос строк</translation>
+    </message>
+    <message>
+        <source>Line or range, e.g. 12 or 12-18</source>
+        <translation>Строка или диапазон, например 12 или 12-18</translation>
     </message>
 </context>
 <context>
@@ -3237,6 +3568,10 @@ Notes, scripts and reports appear here.</source>
         <source>Desktop request exceeds the instance limit.</source>
         <translation>Запрос настольного приложения превышает лимит экземпляра.</translation>
     </message>
+    <message>
+        <source>Check the selection and reopen the compaction preview.</source>
+        <translation>Проверьте выделение и снова откройте предпросмотр сжатия.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3247,6 +3582,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>Диалог слишком короткий для сжатия. Запрос к модели не отправлен.</translation>
+    </message>
+    <message>
+        <source>Model response did not complete.</source>
+        <translation>Модель не завершила ответ.</translation>
     </message>
     <message>
         <source>Service busy. Waiting %1 s</source>
@@ -3419,6 +3758,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</source>
         <translation>Текущий вопрос, инструкции и схемы инструментов превышают размер окна контекста. Предыдущего контекста для сжатия нет.</translation>
+    </message>
+    <message>
+        <source>The conversation changed. Reopen the compaction preview.</source>
+        <translation>Чат изменился. Снова откройте предпросмотр сжатия.</translation>
+    </message>
+    <message>
+        <source>The selected text cannot fit. Keep a shorter passage.</source>
+        <translation>Выбранный текст не помещается. Сократите фрагмент.</translation>
     </message>
 </context>
 <context>
@@ -3856,6 +4203,76 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Counts and limits in the model configuration must be valid integers.</source>
         <translation>Количества и лимиты в конфигурации модели должны быть корректными целыми числами.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProjectDocument</name>
+    <message>
+        <source>Choose a local file in this project.</source>
+        <translation>Выберите локальный файл в проекте.</translation>
+    </message>
+    <message>
+        <source>Choose a project text file, not a link, private data or an analysis object.</source>
+        <translation>Выберите текстовый файл проекта, а не ссылку, частные данные или объект анализа.</translation>
+    </message>
+    <message>
+        <source>A file already exists at this path.</source>
+        <translation>По этому пути уже есть файл.</translation>
+    </message>
+    <message>
+        <source>The editor supports UTF-8 files up to %1 KiB.</source>
+        <translation>Редактор поддерживает файлы UTF-8 размером до %1 КиБ.</translation>
+    </message>
+    <message>
+        <source>Use UTF-8 text with consistent LF or CRLF line endings.</source>
+        <translation>Используйте текст UTF-8 с едиными окончаниями строк LF или CRLF.</translation>
+    </message>
+    <message>
+        <source>The file changed on disk. Reload or copy your edits before continuing.</source>
+        <translation>Файл на диске изменился. Загрузите его заново или скопируйте свои правки.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProjectGit</name>
+    <message>
+        <source>Open a Git working tree at the project root.</source>
+        <translation>Откройте корень рабочего дерева Git как проект.</translation>
+    </message>
+    <message>
+        <source>Install Git on your PATH outside this project.</source>
+        <translation>Установите Git вне проекта и добавьте его в PATH.</translation>
+    </message>
+    <message>
+        <source>Finish the pending Git operation or resolve conflicts first.</source>
+        <translation>Сначала завершите операцию Git или разрешите конфликты.</translation>
+    </message>
+    <message>
+        <source>Git returned an unsupported status or file name.</source>
+        <translation>Git вернул неподдерживаемый статус или имя файла.</translation>
+    </message>
+    <message>
+        <source>The change is unavailable. Refresh and review it again.</source>
+        <translation>Изменение недоступно. Обновите и проверьте ещё раз.</translation>
+    </message>
+    <message>
+        <source>Only UTF-8 text diffs can be displayed.</source>
+        <translation>Можно показать только различия в тексте UTF-8.</translation>
+    </message>
+    <message>
+        <source>The branch or staged changes changed. Review them again before committing.</source>
+        <translation>Ветка или индекс изменились. Проверьте их снова перед коммитом.</translation>
+    </message>
+    <message>
+        <source>Enter a commit message.</source>
+        <translation>Введите сообщение коммита.</translation>
+    </message>
+    <message>
+        <source>Git output exceeds %1 KiB. Narrow the change or use Git directly.</source>
+        <translation>Вывод Git превышает %1 КиБ. Сократите объём изменений или используйте Git напрямую.</translation>
+    </message>
+    <message>
+        <source>Git timed out. Check the repository before retrying.</source>
+        <translation>Время ожидания Git истекло. Проверьте репозиторий перед повтором.</translation>
     </message>
 </context>
 <context>
@@ -5050,6 +5467,14 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>AdvisorDialog</name>
     <message>
+        <source>Use advisor for Auto effort checks</source>
+        <translation>Поручить оценку усилий в авторежиме советнику</translation>
+    </message>
+    <message>
+        <source>For unclear tasks, send excerpts of the current and previous user prompts to the advisor instead of the main model for one billable check. The main model still answers.</source>
+        <translation>Если сложность неясна, отрывки из текущего и предыдущего запросов пользователя отправляются советнику вместо основной модели для одной платной оценки. Отвечает по-прежнему основная модель.</translation>
+    </message>
+    <message>
         <source>Advisor</source>
         <translation>Советник</translation>
     </message>
@@ -5092,6 +5517,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ShortcutGuide</name>
+    <message>
+        <source>Toggle file tree</source>
+        <translation>Показать или скрыть дерево файлов</translation>
+    </message>
     <message>
         <source>Keyboard shortcuts</source>
         <translation>Сочетания клавиш</translation>
@@ -5766,6 +6195,60 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Session usage overflow: %1</source>
         <translation>Переполнение счётчика использования сеанса: %1</translation>
+    </message>
+</context>
+<context>
+    <name>CompactSelection</name>
+    <message>
+        <source>Summary focus (optional)</source>
+        <translation>Главное для сводки (необязательно)</translation>
+    </message>
+    <message>
+        <source>Keep selection</source>
+        <translation>Сохранить фрагмент</translation>
+    </message>
+    <message>
+        <source>Keep message</source>
+        <translation>Сохранить сообщение</translation>
+    </message>
+    <message>
+        <source>Selected for this summary: %1 · ≈%2 tokens</source>
+        <translation>Для этой сводки выбрано: %1 · ≈ %2 токенов</translation>
+    </message>
+</context>
+<context>
+    <name>CostReport</name>
+    <message>
+        <source>Check the date, prices and alert threshold.</source>
+        <translation>Проверьте дату, цены и порог уведомления.</translation>
+    </message>
+    <message>
+        <source>Hit / miss / output: %1 / %2 / %3</source>
+        <translation>Из кеша / вне кеша / вывод: %1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>USD ≥ %1 · Unknown cost: %2 of %3 requests</source>
+        <translation>USD ≥ %1 · Стоимость неизвестна для %2 из %3 запросов</translation>
+    </message>
+    <message>
+        <source>USD per million tokens · Effective from (UTC) · Blank = unknown</source>
+        <translation>USD за миллион токенов · Действует с (UTC) · Пусто = неизвестно</translation>
+    </message>
+    <message>
+        <source>Hit</source>
+        <translation>Из кеша</translation>
+    </message>
+    <message>
+        <source>Miss</source>
+        <translation>Вне кеша</translation>
+    </message>
+    <message>
+        <source>Output</source>
+        <translation>Вывод</translation>
+    </message>
+    <message>
+        <source>Alert at reported tokens in this chat (this window only)</source>
+        <translation>Порог уведомления по учтённым токенам в этом чате (только в этом окне)</translation>
     </message>
 </context>
 </TS>

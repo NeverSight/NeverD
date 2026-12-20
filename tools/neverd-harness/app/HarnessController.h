@@ -157,6 +157,7 @@ public:
   void enableInteractiveObjectApprovals() { InteractiveObjectApprovals = true; }
   void enableAutomaticTitles() { AutomaticTitles = true; }
   void openEvidenceInGui(const QString &id, int choice = -1);
+  QJsonObject attachedEvidenceLocation() const;
   void proposeRename(const QString &id, const QString &name);
   bool reviewInGui(const QString &id);
   void openInGui(const QString &objectId);
@@ -173,6 +174,8 @@ public:
                            bool clearKey, const QString &mcpPath);
   bool configureAdvisor(const QString &server, const QString &model,
                         bool automatic);
+  bool configureAdvisorOptions(const QString &server, const QString &model,
+                               bool automatic, bool effort);
   void askAdvisor(const QString &requestId, const QString &server,
                   const QString &model, const QString &text);
   void cancelAdvisor(const QString &requestId);
@@ -187,6 +190,8 @@ public:
   void cancelModelList();
   bool sendRequest(const QString &objectId);
   bool compactSession(bool side);
+  bool compactSelected(bool side, const QVariantMap &selection);
+  QVariantMap usageReport(bool side, const QVariantMap &tariff);
   bool manageCompaction(bool side, const QString &runId, const QString &action);
   bool editMessage(const QString &id, const QString &text, bool side);
   void setHeadlessOutputSchema(std::shared_ptr<const AnswerSchema> schema) {
@@ -377,6 +382,7 @@ private:
                            const QString &message) const;
   bool createBranch(const Project &project, const QJsonObject &conversation,
                     const QJsonObject &context, bool rewind = false);
+  bool startCompaction(bool side, const QJsonObject &selection);
   bool beginRequest(const SessionKey &session, const QString &prompt,
                     const QString &objectId, bool goalRound,
                     const QJsonObject &input = {});

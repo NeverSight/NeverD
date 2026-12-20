@@ -99,7 +99,7 @@ def require_pass(report, status, case):
         print("\n".join(lines[-24:]), flush=True)
         raise RuntimeError(f"{case} did not pass (exit {status})")
     for line in lines:
-        if "Native picker:" in line or "Picker case:" in line or line.startswith("PASS"):
+        if "Harness picker:" in line or "Picker case:" in line or line.startswith("PASS"):
             print(line, flush=True)
 
 
@@ -120,20 +120,14 @@ def run_gui(cmd, plugins, test, profile, env, peer=None):
                     APPDATA=root, NEVERD_HARNESS_HOME=home,
                     NEVERD_TEST_PEER=peer.as_posix() if peer else "")
     settings.pop("OPENCODE_CONFIG", None)
-    # Replacing USERPROFILE breaks the Windows Common Item Dialog's shell
-    # folders. Only the disposable Windows desktop keeps its account profile;
-    # the plugin checks the redirected client paths before any writes.
-    if sys.platform != "win32" or test == "automaticBackup":
-        settings["USERPROFILE"] = root
+    # In-window pickers now use the same isolated profile as the clients.
+    settings["USERPROFILE"] = root
     if test == "automaticBackup":
         # Ordinary CTest never requests encryption or uses the login desktop.
         settings.update(HOME=root, QT_QPA_PLATFORM="offscreen")
     elif sys.platform == "linux":
         cmd = ["xvfb-run", "-a", *cmd]
-        # Without Qt's GTK platform theme, Qt Quick falls back to a QML
-        # browser. The plugin requires a real mapped GtkFileChooserDialog.
-        settings.update(QT_QPA_PLATFORM="xcb", QT_QPA_PLATFORMTHEME="gtk3",
-                        GSETTINGS_BACKEND="memory")
+        settings.update(QT_QPA_PLATFORM="xcb", GSETTINGS_BACKEND="memory")
     # macOS needs the hosted account's HOME for its temporary Keychain.
     # The three writable client profiles are redirected individually above.
     report = profile / "result.txt"

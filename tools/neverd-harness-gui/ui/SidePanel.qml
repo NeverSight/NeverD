@@ -20,6 +20,7 @@ Surface {
     readonly property bool browsingFiles: activeView.kind === "files"
     readonly property string directory: backend.activeProject.directory || ""
     signal searchFilesRequested()
+    signal editorRequested(bool git)
     signal closeRequested()
     signal newViewRequested(var origin)
     signal addObjectRequested()
@@ -144,6 +145,23 @@ Surface {
             }
             ActionButton {
                 visible: panel.browsingFiles
+                objectName: "openCodeEditor"
+                glyph: "edit"
+                glyphColor: Theme.activityInk
+                hint: qsTranslate("EditorWorkspace", "Code editor")
+                enabled: !!panel.directory
+                onClicked: panel.editorRequested(false)
+            }
+            ActionButton {
+                visible: panel.browsingFiles
+                objectName: "openSourceControl"
+                glyph: "git"
+                hint: qsTranslate("EditorWorkspace", "Source control")
+                enabled: !!panel.directory
+                onClicked: panel.editorRequested(true)
+            }
+            ActionButton {
+                visible: panel.browsingFiles
                 objectName: "searchProjectFiles"
                 glyph: "search"
                 hint: panel.fileSearchHint
@@ -195,64 +213,12 @@ Surface {
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: Theme.spaceSmall
-            // Classify listed names only. Opening a preview is the first
-            // time the text itself is used to determine a language.
-            MarkdownDocument { id: fileTools }
-            ScrollList {
-                id: fileList
+            ProjectTree {
+                id: projectTree
                 objectName: "projectFileTree"
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                clip: true
-                model: panel.backend.files
-                // A quick-open result may be outside the instantiated rows.
-                // Follow a new preview once, not folder refreshes or scrolling.
-                readonly property string previewed: visible ? panel.backend.previewPath : ""
-                onPreviewedChanged: if (previewed) Qt.callLater(revealPreview)
-                function revealPreview() {
-                    if (!previewed) return
-                    const index = model.findIndex(file => file.path === previewed)
-                    if (index < 0) return
-                    stopWheel()
-                    positionViewAtIndex(index, ListView.Contain)
-                }
-                delegate: ActionButton {
-                    required property var modelData
-                    x: mirrored ? fileList.bar.width : 0
-                    width: fileList.width - fileList.bar.width
-                    id: fileRow
-                    implicitHeight: Theme.navigationHeight
-                    readonly property int indent: Theme.spaceSmall + modelData.depth * 14
-                    readonly property string kind: modelData.directory ? "" : fileTools.fileLanguage(modelData.name, "")
-                    text: modelData.name
-                    checked: !modelData.directory && panel.backend.previewPath === modelData.path
-                    glyph: modelData.directory ? (modelData.expanded ? "open" : "folder")
-                         : kind === "markdown" ? "outline"
-                         : kind === "plain" || kind === "generic" ? "file" : "code"
-                    elideMode: Text.ElideMiddle
-                    glyphColor: modelData.directory ? Theme.draftInk : kind === "markdown" ? Theme.resultInk
-                              : glyph === "code" ? Theme.activityInk : Theme.secondary
-                    clipGlyph: Theme.clipsGlyph(fileRow, fileList)
-                    hint: modelData.path
-                    leftPadding: mirrored ? Theme.spaceSmall : indent + 20
-                    rightPadding: mirrored ? indent + 20 : Theme.spaceSmall
-                    Icon {
-                        visible: fileRow.modelData.directory
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.left: parent.left
-                        anchors.leftMargin: fileRow.indent
-                        name: fileRow.modelData.expanded ? "chevron_down" : "chevron_right"
-                        color: Theme.quiet
-                    }
-                    onClicked: modelData.directory ? panel.backend.toggleDirectory(modelData.path) : panel.backend.previewFile(modelData.path)
-                }
-                PaneHint {
-                    visible: fileList.count === 0
-                    anchors.centerIn: parent
-                    width: parent.width
-                    glyph: "folder"
-                    text: qsTr("The project folder has no files yet.\nNotes, scripts and reports appear here.")
-                }
+                backend: panel.backend
+                currentPath: panel.backend.previewPath
+                onFileRequested: path => panel.backend.previewFile(path)
             }
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
             RowLayout {
@@ -277,7 +243,7 @@ Surface {
                     hint: pathCopied.running ? qsTranslate("ChatTranscript", "Copied")
                                              : qsTranslate("ChatTranscript", "Copy") + " · " + panel.directory
                     enabled: !!panel.directory
-                    onClicked: { fileTools.copyText(panel.directory); pathCopied.restart() }
+                    onClicked: { projectTree.tools.copyText(panel.directory); pathCopied.restart() }
                     Timer { id: pathCopied; interval: 1500 }
                 }
                 ActionButton {

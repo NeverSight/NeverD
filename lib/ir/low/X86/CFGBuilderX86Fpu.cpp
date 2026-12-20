@@ -1383,7 +1383,7 @@ class X87CallEffectIndex {
   /// callee of a build configured as \p Settings, at no-return depth
   /// \p Depth.  An x87 call graph is built one level deeper than \p Settings
   /// (graph), a deferred build at the depth of \p Settings itself
-  /// (CFGBuilder::buildDeferringX87): the two differ in that alone.
+  /// (CFGBuilder::buildDeferringX87): the two x64 builds differ in that alone.
   static void
   configureRawBuild(CFGBuilder &Builder, const CFGBuilder &Settings,
                     RegistrationCallCalleeIndex *RegistrationCallees,
@@ -1536,6 +1536,9 @@ class X87CallEffectIndex {
     CFGBuilder Builder;
     configureRawBuild(Builder, Settings, RegistrationCallees,
                       Settings.NoReturnCalleeDepth + 1);
+    // A borrowed index also owns the caller's cumulative proof work. Keep
+    // those builds, and x64 bodies eligible for reuse, fully populated.
+    Builder.X87ProjectionOnly = Image.Arch == Arch::X86 && !RegistrationCallees;
     CFGBuilder::CallRegisterBodyWitness Witness;
     // Every no-return answer the build reads, with its depth, for a refusal
     // of an incomplete lift; mayNeverReturn screens the image alone.

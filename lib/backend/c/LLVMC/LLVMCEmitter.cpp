@@ -46,6 +46,7 @@
 #include "../render/X86/X86Flags.h"
 #include "../render/X86/X86FourSource.h"
 #include "../render/X86/X86Hle.h"
+#include "../render/X86/X86LinuxThunk.h"
 #include "../render/X86/X86ScalarSystem.h"
 #include "../render/X86/X86SystemRegister.h"
 #include "../render/X86/X86SystemState.h"
@@ -108,6 +109,7 @@
 #include "neverd/ir/MIPS/SourceRecordABI.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/low/X86/X86LinuxRetpoline.h"
 #include "neverd/libc/LibCCallDeclaration.h"
 #include "neverd/libc/LibCFixedIntegerArguments.h"
 #include "neverd/libc/LibCFloatingArguments.h"
@@ -3426,6 +3428,16 @@ LLVMCWriter::sourceFunctionResultType(const llvm::Function &Function) const {
 
 llvm::StringRef
 LLVMCWriter::definitionConvention(const llvm::Function &Fn) const {
+  if ((Opts.TheArch == Arch::X64 || Opts.TheArch == Arch::X86) &&
+      Fn.getName().ends_with("_thunk") && !Fn.isDeclaration()) {
+    const auto *Image = Img ? Img : Opts.Image;
+    auto Entry = rewrite_source::getOriginalVA(Fn);
+    if (!Entry)
+      llvm::consumeError(Entry.takeError());
+    else if (Image && *Entry &&
+             isX86LinuxPreemptDefinition(*Image, **Entry, Fn.getName()))
+      return X86LinuxPreemptConvention;
+  }
   if (Opts.TheArch != Arch::X86 || Fn.isVarArg())
     return {};
   if (const auto Attr = Fn.getFnAttribute(LLVMSourceI386Regparm);

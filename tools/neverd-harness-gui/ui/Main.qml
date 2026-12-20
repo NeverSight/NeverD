@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Dialogs
 import QtQuick.Layouts
 import NeverD.Harness
 
@@ -106,7 +105,7 @@ ApplicationWindow {
         }
     }
     function showSettings() {
-        if (!settingsDialog.visible) settingsDialog.open()
+        if (!window.editingFiles && !settingsDialog.visible) settingsDialog.open()
     }
     function confirmDeleteSession(projectId, sessionId, name) {
         deleteSessionDialog.projectId = projectId
@@ -156,21 +155,62 @@ ApplicationWindow {
         }
         if (initialSidePanel) openSide(initialSidePanel, "")
     }
-    onClosing: close => { close.accepted = backend.prepareClose() }
+    readonly property bool editingFiles: !!editorHost.item?.visible
+    function beginEditing(path, line, git) {
+        if (!backend.activeProject.directory || editingFiles) return
+        editorHost.active = true
+        editorHost.item.begin(path, line, git)
+    }
+    onClosing: close => {
+        if (editingFiles) {
+            close.accepted = false
+            editorHost.item.requestExit(true)
+        } else close.accepted = backend.prepareClose()
+    }
+    Loader {
+        id: editorHost
+        active: false
+        sourceComponent: EditorWorkspace {
+            id: desktop
+            parent: Overlay.overlay
+            width: shell.width
+            height: shell.height
+            appWindow: window
+            frame: windowFrame
+            backend: window.backend
+            onClosed: {
+                const exit = quitting
+                if (projectId === backend.activeId) {
+                    backend.refreshFiles()
+                    if (!exit && savedPreview && savedPreview === backend.previewPath) {
+                        // A saved file can outgrow the reader limit. Never
+                        // leave a stale pre-edit preview behind on failure.
+                        backend.closePreview()
+                        mainChat.openFile(savedPreview, savedLine > 1 ? String(savedLine) : "")
+                    }
+                }
+                mainChat.focusContent()
+                Qt.callLater(function() {
+                    if (!window.editingFiles) editorHost.active = false
+                    if (exit) window.close()
+                })
+            }
+        }
+    }
 
     ShortcutGuide { id: shortcuts; backend: window.backend }
     Shortcut {
         id: showShortcuts
         sequence: "Ctrl+/"
         autoRepeat: false
-        enabled: !startupError && !settingsDialog.visible && !shortcuts.visible
+        enabled: !startupError && !window.editingFiles && !settingsDialog.visible && !shortcuts.visible
                  && !window.activeFocusItem?.inputMethodComposing
         onActivated: shortcuts.open()
     }
     Shortcut {
         id: switchChat
         sequence: "Ctrl+K"
-        enabled: mainChat.canSwitchByKey && switchButton.enabled && !settingsDialog.visible
+        enabled: mainChat.canSwitchByKey && switchButton.enabled && !window.editingFiles && !settingsDialog.visible
         autoRepeat: false
         onActivated: chatSwitcher.browse(projectSidebar.conversationChoices())
     }
@@ -223,46 +263,34 @@ ApplicationWindow {
         id: quickFiles
         sequence: "Ctrl+P"
         autoRepeat: false
-        enabled: switchButton.enabled && !settingsDialog.visible && !filePicker.visible
+        enabled: switchButton.enabled && !window.editingFiles && !settingsDialog.visible && !filePicker.visible
                  && (mainChat.canSwitchByKey || mainChat.readingFile)
                  && !window.activeFocusItem?.inputMethodComposing
         onActivated: filePicker.browse()
     }
-    SearchPicker {
+    Shortcut {
+        id: fileTreeKey
+        sequence: "Ctrl+Shift+E"
+        autoRepeat: false
+        enabled: quickFiles.enabled
+        onActivated: window.toggleFiles()
+    }
+    function toggleFiles() {
+        if (sideOpen && details.browsingFiles) {
+            sideOpen = false
+            mainChat.focusContent()
+        } else openSide("files", "")
+    }
+    ProjectFilePicker {
         id: filePicker
         parent: heading
         width: chatSwitcher.width
         margins: chatSwitcher.margins
         x: heading.LayoutMirroring.enabled ? heading.width - width : 0
-        filterName: "projectFileQuery"
-        listName: "projectFileResults"
-        placeholder: qsTr("Search listed files")
-        emptyMessage: qsTr("No matches. Expand folders in Project files.")
-        titleRole: "name"
-        detailRole: "folder"
-        checkedIndex: {
-            const current = backend.previewPath
-            return current ? matches.findIndex(file => file.path === current) : -1
-        }
-        // Freeze the same paths as the file tree until Enter or dismissal.
-        // Never crawl closed folders or read file contents while filtering.
-        property var files: []
-        function browse() {
-            backend.refreshFiles()
-            files = backend.files.filter(file => !file.directory).map(file => {
-                const path = window.projectFileLabel(file.path, file.name)
-                return {name: file.name, path: file.path, key: path.toLowerCase(),
-                        folder: path.slice(0, path.lastIndexOf("/") + 1) || "./"}
-            })
-            show()
-        }
-        matches: {
-            if (!query) return files
-            const words = query.split(/\s+/)
-            return files.filter(file => words.every(word => file.key.includes(word)))
-        }
-        onChosen: file => backend.previewFile(file.path)
-        onClosed: files = []
+        backend: window.backend
+        currentPath: backend.previewPath
+        prefix: window.projectPrefix
+        onChosen: file => mainChat.openFile(file.path, file.lines)
     }
     RenameConversation {
         id: nameDialog
@@ -271,7 +299,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Ctrl+F"
-        enabled: !settingsDialog.visible && !filePicker.visible && !chatSwitcher.visible
+        enabled: !window.editingFiles && !settingsDialog.visible && !filePicker.visible && !chatSwitcher.visible
         onActivated: {
             if (!details.findInFocusedChat()) mainChat.findInChat()
         }
@@ -279,28 +307,28 @@ ApplicationWindow {
     Shortcut {
         id: openSideChat
         sequence: "Ctrl+Alt+S"
-        enabled: !settingsDialog.visible && backend.activeId.length > 0
+        enabled: !window.editingFiles && !settingsDialog.visible && backend.activeId.length > 0
         onActivated: window.openSide("chat", "")
     }
     function zoomReading(step) {
         zoomNotice.pixels = appearance.adjustReadingSize(step)
         zoomNotice.restart()
     }
-    Shortcut { enabled: !settingsDialog.visible; sequences: ["Ctrl++", "Ctrl+="]; onActivated: window.zoomReading(1) }
-    Shortcut { enabled: !settingsDialog.visible; sequence: "Ctrl+-"; onActivated: window.zoomReading(-1) }
-    Shortcut { enabled: !settingsDialog.visible; sequence: "Ctrl+0"; onActivated: window.zoomReading(0) }
-    Shortcut { enabled: !settingsDialog.visible; sequence: "Ctrl+N"; onActivated: createDialog.open() }
-    Shortcut { enabled: !settingsDialog.visible; sequence: "Ctrl+O"; onActivated: openProjectDialog.open() }
-    Shortcut { sequence: "Ctrl+,"; onActivated: window.showSettings() }
+    Shortcut { enabled: !window.editingFiles && !settingsDialog.visible; sequences: ["Ctrl++", "Ctrl+="]; onActivated: window.zoomReading(1) }
+    Shortcut { enabled: !window.editingFiles && !settingsDialog.visible; sequence: "Ctrl+-"; onActivated: window.zoomReading(-1) }
+    Shortcut { enabled: !window.editingFiles && !settingsDialog.visible; sequence: "Ctrl+0"; onActivated: window.zoomReading(0) }
+    Shortcut { enabled: !window.editingFiles && !settingsDialog.visible; sequence: "Ctrl+N"; onActivated: createDialog.open() }
+    Shortcut { enabled: !window.editingFiles && !settingsDialog.visible; sequence: "Ctrl+O"; onActivated: openProjectDialog.open() }
+    Shortcut { enabled: !window.editingFiles; sequence: "Ctrl+,"; onActivated: window.showSettings() }
     Shortcut {
-        enabled: !!backend.activeId && !settingsDialog.visible
+        enabled: !!backend.activeId && !window.editingFiles && !settingsDialog.visible
         sequence: "Ctrl+B"
         autoRepeat: false
         onActivated: window.toggleSide()
     }
     Shortcut {
         id: toggleProjects
-        enabled: !settingsDialog.visible && !startupError
+        enabled: !window.editingFiles && !settingsDialog.visible && !startupError
         sequence: "Ctrl+Shift+B"
         onActivated: projectToggle.click()
     }
@@ -576,8 +604,8 @@ ApplicationWindow {
                             objectName: "projectFilesButton"
                             visible: !!backend.activeId
                             glyph: "folder"
-                            hint: qsTr("Project files")
-                            onClicked: window.openSide("files", "")
+                            hint: qsTr("Project files") + " · " + fileTreeKey.nativeText
+                            onClicked: window.toggleFiles()
                         }
                         TitleAction {
                             glyph: "comment"
@@ -632,6 +660,7 @@ ApplicationWindow {
                             onOpenRequested: openProjectDialog.open()
                             onAddObjectRequested: objectFileDialog.open()
                             onFilesRequested: window.openSide("files", "")
+                            onEditRequested: (path, line) => window.beginEditing(path, line, false)
                             onModelSettingsRequested: window.showModelSettings()
                             onEffortRequested: modelSettingsDialog.openEffort()
                             onRenameRequested: suggestion => nameDialog.begin(backend.activeId, backend.activeProject.sessionId, "",
@@ -729,6 +758,7 @@ ApplicationWindow {
         views: window.sideViews
         fileSearchHint: filePicker.placeholder + " · " + quickFiles.nativeText
         onSearchFilesRequested: filePicker.browse()
+        onEditorRequested: git => window.beginEditing(git ? "" : backend.previewPath, 1, git)
         onContextRequested: window.showContextPicker(true)
         onAddObjectRequested: objectFileDialog.open()
         onEffortRequested: modelSettingsDialog.openEffort()
@@ -867,37 +897,46 @@ ApplicationWindow {
         ThemedMenuItem { glyph: "bookmark"; text: qsTr("Object memory"); onTriggered: window.openSide("memory", backend.selectedObjectId) }
     }
 
-    FolderDialog {
+    PathDialog {
+        fileMode: PathDialog.Folder
         id: openProjectDialog
         title: qsTr("Select an existing project folder")
         onAccepted: backend.openProject(selectedFolder.toString())
     }
-    FolderDialog {
+    PathDialog {
+        fileMode: PathDialog.Folder
         id: createFolderDialog
+        objectName: "createFolderDialog"
         title: qsTr("Select the project's working directory")
         onAccepted: projectFolder.text = backend.pathFromUrl(selectedFolder.toString())
     }
-    FileDialog {
+    PathDialog {
         id: objectFileDialog
+        initialPath: backend.activeProject.directory || ""
+        objectName: "objectFileDialog"
         title: qsTr("Add analysis object")
-        fileMode: FileDialog.OpenFiles
+        fileMode: PathDialog.OpenFiles
         onAccepted: { for (const file of selectedFiles) backend.addObject(file.toString()) }
     }
-    FileDialog {
+    PathDialog {
         id: relocateFileDialog
+        initialPath: backend.activeProject.directory || ""
         property string projectId
         property string objectId
         title: qsTr("Select the analysis object's file · SHA-256 will be verified")
-        fileMode: FileDialog.OpenFile
+        fileMode: PathDialog.OpenFile
         onAccepted: backend.relocateObject(projectId, objectId, selectedFile.toString())
     }
-    FileDialog {
+    PathDialog {
         id: guiFileDialog
+        objectName: "workbenchFileDialog"
+        fileMode: Qt.platform.os === "osx" ? PathDialog.OpenApplication : PathDialog.OpenFile
         title: qsTr("Select the NeverD workbench executable")
         onAccepted: settingsDialog.setWorkbenchPath(backend.pathFromUrl(selectedFile.toString()))
     }
-    FileDialog {
+    PathDialog {
         id: exportDialog
+        initialPath: backend.activeProject.directory || ""
         objectName: "exportSessionDialog"
         property string projectId
         property string sessionId
@@ -909,18 +948,19 @@ ApplicationWindow {
             open()
         }
         title: qsTr("Export conversation…")
-        fileMode: FileDialog.SaveFile
+        fileMode: PathDialog.SaveFile
         nameFilters: [qsTr("Markdown files (*.md *.markdown)")]
         defaultSuffix: "md"
         onAccepted: backend.exportSession(projectId, sessionId, sideChatId, selectedFile)
     }
-    FileDialog {
+    PathDialog {
         id: memoryFileDialog
+        initialPath: backend.activeProject.directory || ""
         property bool importing: true
         property string projectId
         property string objectId
         title: importing ? qsTr("Import object memory") : qsTr("Export object memory")
-        fileMode: importing ? FileDialog.OpenFile : FileDialog.SaveFile
+        fileMode: importing ? PathDialog.OpenFile : PathDialog.SaveFile
         nameFilters: [qsTr("Object memory (*.ndmemory.json)"), qsTr("JSON files (*.json)")]
         defaultSuffix: "ndmemory.json"
         onAccepted: backend.transferMemory(projectId, objectId, selectedFile.toString(), importing)

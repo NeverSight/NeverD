@@ -289,8 +289,9 @@ private slots:
       QCOMPARE(agent.Path, manifest);
       QVERIFY(agent.Bundled);
       QCOMPARE(agent.Enabled, expectedEnabled);
-      QCOMPARE(bool(window.findChild<QAbstractButton *>("NeverDHarnessLauncher")),
-               expectedEnabled);
+      QCOMPARE(
+          bool(window.findChild<QAbstractButton *>("NeverDHarnessLauncher")),
+          expectedEnabled);
 
       PluginManagerDialog manager(services);
       auto *uninstall =
@@ -905,7 +906,17 @@ private slots:
     QTRY_VERIFY(window.rect().contains(panel->geometry()));
   }
 
+  void harnessChatUsesTheLiveWorkbenchAndReopensAfterHiding_data() {
+    QTest::addColumn<bool>("native");
+    // The mock engine uses a fixture digest, not a real input identity.
+    if (!qEnvironmentVariableIsEmpty("NEVERD_HARNESS_ND_WORKER") &&
+        !qEnvironmentVariableIsEmpty("NEVERD_HARNESS_FIXTURE"))
+      QTest::newRow("attached-worker") << true;
+    QTest::newRow("external-mcp") << false;
+  }
+
   void harnessChatUsesTheLiveWorkbenchAndReopensAfterHiding() {
+    QFETCH(bool, native);
     ScopedTestSettings settings("harness-chat");
     QVERIFY(settings.isValid());
     const auto captures = qEnvironmentVariable("NEVERD_HARNESS_UI_CAPTURES");
@@ -936,19 +947,25 @@ private slots:
          QString("http://127.0.0.1:%1/responses").arg(model.Tcp.serverPort())},
         {"timeoutSeconds", 8}};
     const auto configPath = dir.filePath("config.json");
-    const QJsonObject config{{"version", 1},
-                             {"projects", QJsonArray{}},
-                             {"sharing", false},
-                             {"lightTheme", false},
-                             {"guiPath", ""},
-                             {"generateMemory", false},
-                             {"mcpPath", QStringLiteral(TEST_MCP)},
-                             {"model", profile}};
+    const QJsonObject config{
+        {"version", 1},
+        {"projects", QJsonArray{}},
+        {"sharing", false},
+        {"lightTheme", false},
+        {"guiPath", ""},
+        {"generateMemory", false},
+        {"mcpPath", native ? QString{} : QStringLiteral(TEST_MCP)},
+        {"model", profile}};
     QVERIFY(write(configPath, config));
-    const auto binary = dir.filePath("sample.bin");
-    QVERIFY(write(binary, QByteArray("fixture")));
+    const auto binary = dir.filePath(native ? "sample.dll" : "sample.bin");
+    if (native)
+      QVERIFY(
+          QFile::copy(qEnvironmentVariable("NEVERD_HARNESS_FIXTURE"), binary));
+    else
+      QVERIFY(write(binary, QByteArray("fixture")));
 
-    Session session(QStringLiteral(TEST_WORKER));
+    Session session(native ? qEnvironmentVariable("NEVERD_HARNESS_ND_WORKER")
+                           : QStringLiteral(TEST_WORKER));
     auto &jobs = session.pluginServices().jobs();
     QWidget window;
     QString navigated;
@@ -959,7 +976,8 @@ private slots:
     window.show();
     session.open(binary);
     QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), 7000);
-    const QString address = "0xffff800012340000";
+    const auto address = native ? hexAddress(session.entryAddress())
+                                : QStringLiteral("0xffff800012340000");
     session.pluginServices().setSelectionProvider([address] {
       return QJsonObject{{"address", address},
                          {"function_address", address},
@@ -1077,20 +1095,24 @@ private slots:
     QTRY_COMPARE(model.Requests.size(), 3);
     QTRY_COMPARE(rows->topLevelItemCount(), 2);
     QCOMPARE(rows->topLevelItem(1)->text(1), QStringLiteral("Running"));
-    model.respond(2, call("nd_query", "listing",
-                          {{"tool", "read_disassembly"},
-                           {"arguments",
-                            QJsonObject{{"address", address}, {"limit", 2}}}}));
+    const auto query = native ? QStringLiteral("ValidatePacket") : address;
+    const QJsonObject args{{"address", query}, {"limit", 2}};
+    model.respond(
+        2, native ? call("read_disassembly", "listing", args)
+                  : call("nd_query", "listing",
+                         {{"tool", "read_disassembly"}, {"arguments", args}}));
     QTRY_COMPARE_WITH_TIMEOUT(model.Requests.size(), 4, 10000);
     const auto listing = outputFor(model.Requests.at(3), "listing");
-    const auto link = listing.value("evidence_url").toString();
     const auto evidence = listing.value("evidence_id").toString();
     QVERIFY2(!evidence.isEmpty(), QJsonDocument(listing).toJson().constData());
-    QCOMPARE(link, QStringLiteral("nd-evidence://") + evidence);
+    // Direct native reads compact the redundant URL to just the ID.
+    const auto link = QStringLiteral("nd-evidence://") + evidence;
+    if (!native)
+      QCOMPARE(listing.value("evidence_url").toString(), link);
     QTRY_COMPARE(rows->topLevelItemCount(), 3);
     QTRY_VERIFY(rows->topLevelItem(2)->text(1).startsWith("Done"));
     QVERIFY(rows->topLevelItem(2)->text(0).contains("read_disassembly"));
-    QVERIFY(rows->topLevelItem(2)->text(0).contains(address));
+    QVERIFY(rows->topLevelItem(2)->text(0).contains(query));
     // Both the object and the project submit their evidence-backed replies.
     const auto submit = [&](const QString &callId, const QString &text) {
       const QJsonObject finding{{"claim", "Read the current instruction"},
@@ -1118,8 +1140,9 @@ private slots:
     model.respond(4, submit("project-result", result));
     const auto replyText = [&] {
       auto *reply = panel->findChild<QWidget *>("NeverDHarnessReply");
-      return reply ? reply->findChild<QTextBrowser *>("NeverDHarnessMessageText")
-                   : nullptr;
+      return reply
+                 ? reply->findChild<QTextBrowser *>("NeverDHarnessMessageText")
+                 : nullptr;
     };
     QTRY_VERIFY(replyText() &&
                 replyText()->toPlainText().contains("Verified the listing."));
@@ -1141,10 +1164,26 @@ private slots:
     }
     QVERIFY(rows->isVisible());
     emit rows->itemActivated(rows->topLevelItem(2), 0);
-    QTRY_COMPARE(navigated, address);
-    navigated.clear();
-    emit replyText() -> anchorClicked(QUrl(link));
-    QTRY_COMPARE(navigated, address);
+    if (native) {
+      QTRY_VERIFY(addressValue(navigated));
+      const auto resolved = navigated;
+      navigated.clear();
+      emit replyText() -> anchorClicked(QUrl(link));
+      QTRY_COMPARE(navigated, resolved);
+
+      // The provider still owns this session, but the host has advanced.
+      navigated.clear();
+      const auto revision = session.revision();
+      session.rename(*addressValue(resolved), QStringLiteral("renamed"));
+      QTRY_VERIFY(session.revision() != revision);
+      emit replyText() -> anchorClicked(QUrl(link));
+      QTRY_VERIFY(status->text().contains("closed analysis session"));
+      QVERIFY(navigated.isEmpty());
+    } else {
+      // A numeric argument is not a resolved location from a native read.
+      QTRY_VERIFY(status->text().contains("Historical evidence only"));
+      QVERIFY(navigated.isEmpty());
+    }
 
     QPointer<QWidget> oldPanel(panel);
     QVERIFY(jobs.catalog().setEnabled("neverd.harness-ui", false, diagnostic));
@@ -1183,14 +1222,18 @@ private slots:
     }
     QVERIFY(savedRows->topLevelItem(2)->text(0).contains("read_disassembly"));
     navigated.clear();
+    auto *savedStatus = reopened->findChild<QLabel *>("NeverDHarnessStatus");
+    QVERIFY(savedStatus);
     emit savedRows->itemActivated(savedRows->topLevelItem(2), 0);
-    QTRY_COMPARE(navigated, address);
+    QTRY_VERIFY(savedStatus->text().contains("Historical evidence only"));
+    QVERIFY(navigated.isEmpty());
     QCOMPARE(model.Requests.size(), 5);
 
     QVERIFY(write(configPath, config));
     auto *reopenedPrompt =
         reopened->findChild<QPlainTextEdit *>("NeverDHarnessPrompt");
-    auto *reopenedSend = reopened->findChild<QPushButton *>("NeverDHarnessSend");
+    auto *reopenedSend =
+        reopened->findChild<QPushButton *>("NeverDHarnessSend");
     QVERIFY(reopenedPrompt && reopenedSend);
     reopenedPrompt->setPlainText("Continue");
     QTest::keyClick(reopenedPrompt, Qt::Key_Enter, Qt::KeypadModifier);

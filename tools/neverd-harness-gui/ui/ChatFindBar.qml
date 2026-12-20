@@ -11,10 +11,9 @@ FocusScope {
     required property ChatTranscript transcript
     required property Item editor
     required property string sessionKey
-    property MarkdownView preview: null
+    property FilePreview preview: null
     readonly property bool inFile: !!preview && preview.visible
-    property real departure: 0
-    signal seekingFile()
+    property var departure
     readonly property bool available: inFile || (transcript.visible && transcript.count > 0 && !transcript.editingId)
     property bool opened: false
     property var pages: []
@@ -37,7 +36,7 @@ FocusScope {
 
     function open() {
         if (!available) return
-        if (inFile && !opened) departure = preview.viewport.contentY
+        if (inFile && !opened) departure = preview.bookmark()
         const selection = inFile ? preview.findSelection(0) : transcript.findSelection()
         opened = true
         query.forceActiveFocus()
@@ -61,7 +60,7 @@ FocusScope {
     }
     function dismiss(cancel = false) {
         opened = false
-        if (inFile && cancel) moveTo(departure)
+        if (inFile && cancel) preview.restore(departure)
         if (!inFile && transcript.atYEnd) transcript.followTail = true
         editor.forceActiveFocus()
     }
@@ -171,12 +170,6 @@ FocusScope {
         current = (current + step + matchCount) % matchCount
         Qt.callLater(reveal)
     }
-    function moveTo(y) {
-        seekingFile()
-        const pane = preview.viewport
-        pane.cancelFlick()
-        pane.contentY = Math.max(pane.originY, Math.min(pane.originY + pane.contentHeight - pane.height, y))
-    }
     function mark(body, hit) {
         body.select(hit.start, hit.end)
         highlight = {body: body, start: hit.start, end: hit.end}
@@ -186,10 +179,7 @@ FocusScope {
         if (!hit || opening) return
         if (inFile) {
             mark(preview, hit)
-            const pane = preview.viewport
-            const line = preview.positionToRectangle(hit.start)
-            if (line.y < pane.contentY || line.y + line.height > pane.contentY + pane.height)
-                moveTo(line.y - pane.height / 3)
+            preview.revealMatch(hit.start, hit.end)
             return
         }
         transcript.forceLayout()

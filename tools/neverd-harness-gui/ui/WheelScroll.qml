@@ -8,7 +8,9 @@ VerticalWheel {
     property var outerWheel: null
     readonly property bool scrolling: active || glide.running
     readonly property bool gliding: glide.running
-    enabled: !!outerWheel || viewport.contentHeight > viewport.height
+    readonly property bool across: orientation === Qt.Horizontal
+    enabled: across ? viewport.contentWidth > viewport.width
+                    : !!outerWheel || viewport.contentHeight > viewport.height
     signal starting()
     signal settled()
 
@@ -19,33 +21,35 @@ VerticalWheel {
     // discard queued travel and start at the frame the user can see.
     function advance(distance, precise) {
         const view = viewport
-        const extend = !precise && glide.running && (glide.to - view.contentY) * distance > 0
-        const start = extend ? glide.to : view.contentY
+        const current = across ? view.contentX : view.contentY
+        const extend = !precise && glide.running && (glide.to - current) * distance > 0
+        const start = extend ? glide.to : current
         glide.stop()
         view.cancelFlick()
-        const end = view.originY + Math.max(0, view.contentHeight - view.height)
-        const dest = Math.max(view.originY, Math.min(end, start + distance))
+        const origin = across ? view.originX : view.originY
+        const range = across ? view.contentWidth - view.width : view.contentHeight - view.height
+        const dest = Math.max(origin, Math.min(origin + range, start + distance))
         // A nested TextArea consumes the event even at its boundary.
         // Hand only a *new* outward gesture to the containing form.
-        if (outerWheel && dest === view.contentY) {
+        if (outerWheel && dest === current) {
             outerWheel.advance(precise ? distance : distance / step * outerWheel.step, precise)
             return
         }
         if (outerWheel) outerWheel.stop()
         starting()
-        if (precise || view.contentY === dest) {
-            view.contentY = dest
+        if (precise || current === dest) {
+            view[glide.property] = dest
             settled()
         } else {
             // A burst faster than the paint rate must not restart at frame zero.
-            view.contentY += (dest - view.contentY) / 3
+            view[glide.property] = current + (dest - current) / 3
             glide.to = dest
             glide.start()
         }
     }
     readonly property NumberAnimation glide: NumberAnimation {
         target: wheel.viewport
-        property: "contentY"
+        property: wheel.across ? "contentX" : "contentY"
         duration: 90
         easing.type: Easing.OutCubic
         onFinished: wheel.settled()

@@ -16,9 +16,19 @@
 
 The [desktop package](../tools/neverd-gui/PACKAGING.md) can omit Harness. Both graphical clients start `neverd-harness serve --stdio` with different session modes. Sharing an executable does not share a conversation, writer lock or authorization.
 
-**Automatic reasoning effort.** Harness first checks the task, linked questions and tool results locally. A short diagnosis or a failed tool may call for high effort; translating a long passage can use low. Only if the task is unclear and at least two automatic levels are available can Harness make **one extra, potentially billable request** to the same model per turn. Manual levels, retries and tool steps do not trigger another check.
+**Automatic reasoning effort.** In Auto, start a chat prompt with `ultrathink` or “Think carefully” to request the highest confirmed level for this turn. A quoted phrase is not a command. Otherwise Harness checks the task, linked context and tool results locally. Multiple constraints can justify high effort without an extra request; even a long translation can use low.
 
-The model sees only excerpts of the current and, when available, preceding user prompt. The check has no tools, at most 128 output tokens and an eight-second deadline. An invalid label falls back to local rules. The clock shows the check’s time and tokens, already included in the totals. Start with `NEVERD_HARNESS_LOCAL_EFFORT_ONLY=1` to keep selection local. `ChatEffort.py` compares Auto with four fixed levels.
+Only unclear tasks with at least two usable levels may incur **one extra, potentially billable check per turn**. The current model judges by default. To use a different model on the same server, open `/advisor`, select **Use advisor for Auto effort checks** and save. This is independent of automatic consultation. The main model still answers. Manual levels skip the check; retries and tools never repeat it.
+
+The model sees only excerpts of the current and, when available, preceding user prompt. The check has no tools, at most 128 output tokens and an eight-second deadline. An invalid label falls back to local rules. The clock shows the check’s time and tokens, already included in the totals. Start with `NEVERD_HARNESS_LOCAL_EFFORT_ONLY=1` to keep selection local.
+
+If the first step explicitly names `read_project_file` and both the tool and the usual conversation level are available, an otherwise unclear request starts at the usual conversation level without a separate check. The GUI shows why. The runtime still adjusts to actual results and failures.
+
+For a known file path, Harness recommends reading the file directly rather than searching for it in parallel. In ordinary chat, if all tool calls for the request were successful project file reads, Harness asks the model to answer directly when the results suffice. It can still look up missing facts or perform requested checks. This is guidance, not a call limit: discovery and retries stay available. For a paid comparison of two hybrid Auto builds, add `--baseline-cli PATH --paired-rounds 3` to the live study below. The builds alternate order; `toolSteps` records tool categories by model step, without arguments.
+
+The optional, billable [`ChatEffort.py --study`](../tools/neverd-harness/README.md#opt-in-text-quality-trials) comparison runs local-only Auto, hybrid Auto and four fixed levels on reasoning problems and read-only file chains. It verifies answers, file contents and read order, and counts the assessment time and tokens. The score uses the reply as displayed. The model is asked not to append calculations as notes to a value-only answer. Any notes it still supplies remain visible.
+
+For paired runs, compare the displayed answer and the verified read chain before speed. Inspect `judgeMs`, `answerMs` and `toolMs` separately. Skipping a check need not save tokens or improve tail latency: higher effort can lengthen the answer phase.
 
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
@@ -27,6 +37,10 @@ In the main and side chats, look under the reply for the level sent on the lates
 The [Tool Center](harness-tools.md) registers local MCP servers and eligible process plugins once. `ToolHub` selects sources separately for Harness and external clients, using the existing [Tools layer](tools-layer.md). Both grants start off. Installing a workbench plugin does not grant either permission.
 
 External clients use `neverd-harness gateway --stdio` without an open window. They share a catalog, not running providers, credentials or conversations. To inspect a specific input or an explicitly shared workbench session, use [NeverD MCP](../tools/neverd-mcp/README.md) with `--file` or `--attach`. Both registration paths default to the name `neverd`. When using both in one client configuration, give the direct connection a distinct name with `--name`.
+
+The evidence inspector uses the selected worker or MCP provider on the next read. A read already in progress keeps its original source. In plugin chat, an address in a question is not a destination. Following evidence requires a complete, successful read with a resolved address from the same live worker attachment. The workbench checks the project, session and revision again. Older evidence remains readable. An empty disassembly is not a jump target. A function with no cross-references is still navigable if the worker can confirm its address at the same revision.
+
+The workbench advertises its `handoff` operations in `get_info` even without the chat plugin. Harness checks the operation and receipt support before recording a write intent. If an offline open returns `project_locked` before any write, a pending rename stays `pending` for review in the workbench. If the reply to a live write is lost, check the receipt; do not repeat the write.
 
 ## Linked desktop workflow (no model required)
 

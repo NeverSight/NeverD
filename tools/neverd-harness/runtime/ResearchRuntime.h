@@ -42,6 +42,7 @@ struct RequestObjectImport {
 struct ResearchRunOptions {
   QString SessionId;
   bool CompactOnly = false;
+  QJsonObject CompactSelection;
   bool SideConversation = false;
   std::shared_ptr<RunBudget> Budget;
   QJsonObject Goal;
@@ -70,7 +71,7 @@ public:
                           QJsonObject &conversation, QString &error);
   bool compact(const Project &project, const ModelProfile &profile,
                const QString &key, const QString &session, bool side,
-               QString &error);
+               QString &error, const QJsonObject &selection = {});
   bool compactOnly() const { return Root && Root->CompactOnly; }
   bool deferCompaction();
   bool awaitingConfirmation() const { return CompactIntent && !Running; }
@@ -86,6 +87,8 @@ public:
              ResearchRunOptions options = {});
   void cancel();
   void retireEngines();
+  bool ownsAttachedSession(const QString &objectId,
+                           const QString &identity) const;
   QString selectedObjectId() const { return SelectedId; }
   bool reviewPending() const { return PendingReviews != 0; }
   bool steer(const QString &inputId, const QString &text, QString &error,

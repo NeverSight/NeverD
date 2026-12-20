@@ -19,7 +19,18 @@ ActionButton {
     visible: selected >= 0
     text: selected >= 0 ? choices[selected].label : ""
     hint: qsTr("Tool access · All chats") + " · " + text
-    horizontalPadding: 10
+    // ActionButton's implicit size measures its original caption. This
+    // replacement has a trailing chevron. Reserve it and the longest
+    // translated choice, even before the user switches modes.
+    leftPadding: 10
+    rightPadding: 10
+    implicitWidth: {
+        let widest = 0
+        for (const choice of choices)
+            widest = Math.max(widest, metrics.advanceWidth(choice.label))
+        return Math.ceil(widest) + leftPadding + rightPadding + Theme.iconSize + Theme.spaceSmall + 2
+    }
+    FontMetrics { id: metrics; font: control.font }
     background: Rectangle {
         color: control.down || menu.visible ? Theme.pressed : control.hovered ? Theme.hover : Theme.raised
         radius: Theme.controlRadius
@@ -35,7 +46,7 @@ ActionButton {
             font: control.font
             color: control.foreground
         }
-        Icon { name: "chevron_down"; color: Theme.quiet; Layout.preferredWidth: 16; Layout.preferredHeight: 16 }
+        Icon { name: "chevron_down"; color: Theme.quiet }
     }
     onClicked: {
         menu.popup(control.LayoutMirroring.enabled ? control.width - menu.width : 0, -menu.height - Theme.spaceTiny)
@@ -43,6 +54,7 @@ ActionButton {
     }
     Menu {
         id: menu
+        popupType: Popup.Item
         objectName: "toolAccessMenu"
         width: Math.min(Math.max(354, Math.ceil(Theme.baseMetrics.height * 17)),
                         control.Window.width - 2 * margins)

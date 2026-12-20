@@ -1343,6 +1343,27 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
   // exactly [entry_sp + Base + k*Slot], which is what a memory load reads) and
   // the emitter re-seeds it at entry, so memory access is correct.
   std::set<int64_t> MutableSlots;
+  if (LinuxCalls && Func.Entry == LinuxCalls->ExceptionSave &&
+      BoundStackWords) {
+    // The saved frame can escape to sync_regs. Seed even orig_ax, which
+    // the save routine itself need not read before exposing the frame.
+    for (unsigned I = 0; I < BoundStackWords; ++I) {
+      Offsets.insert(Base + I * Slot);
+      MutableSlots.insert(Base + I * Slot);
+    }
+  }
+  if (InterruptFrame && HasStackJoin && LinuxCalls) {
+    const auto It = LinuxCalls->ExceptionFrames.find(Func.Entry);
+    if (It != LinuxCalls->ExceptionFrames.end() && It->second.Words == 5) {
+      // INT3's two RSP values differ by the six-word gap. Reads through
+      // the join cannot use one SP displacement. Materialize the original
+      // hardware words too, so the no-gap path reads initialized storage.
+      // A joined Xen shim pops RCX and R11 first.
+      const int64_t First = It->second.Tail ? 2 * Slot : 0;
+      for (unsigned I = 0; I < It->second.Words; ++I)
+        MutableSlots.insert(First + I * Slot);
+    }
+  }
   for (const auto &Blk : Func.Blocks)
     for (const auto &Op : Blk.Ops) {
       // SP and any stack-slot address thread through copies, extends and
@@ -1971,6 +1992,15 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
   std::optional<size_t> BoundRegisters;
   unsigned BoundStackWords = 0;
   bool InterruptFrame = RestoreFrame;
+  // The selected error_entry takes the same six integer registers and
+  // three stacked words as the verified call. PUSH R9 is not a prologue
+  // save of an arbitrary scratch register: it becomes part of pt_regs.
+  if (SourceReturnProjectionEnabled && !BoundEntry && !Func.SourceTypeHint &&
+      LinuxCalls && Func.Entry == LinuxCalls->ExceptionSave) {
+    BoundRegisters = IntegerRegs.size();
+    BoundStackWords = 3;
+    Func.ExactRegisterParameters = true;
+  }
   if (SourceReturnProjectionEnabled && !BoundEntry && LinuxCalls &&
       !LinuxCalls->ExceptionFrames.empty() && !Func.Blocks.empty()) {
     if (LinuxCalls->ExceptionFrames.contains(Func.Entry) &&

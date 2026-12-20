@@ -65,6 +65,187 @@
     </message>
 </context>
 <context>
+    <name>CodeEditor</name>
+    <message>
+        <source>No such line</source>
+        <translation>Zeile nicht vorhanden</translation>
+    </message>
+    <message>
+        <source>No matches</source>
+        <translation>Keine Treffer</translation>
+    </message>
+    <message>
+        <source>Replaced: %1</source>
+        <translation>Ersetzt: %1</translation>
+    </message>
+    <message>
+        <source>Find</source>
+        <translation>Suchen</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>Groß-/Kleinschreibung beachten</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>Vorheriger Treffer</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>Nächster Treffer</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Schließen</translation>
+    </message>
+    <message>
+        <source>Replace all</source>
+        <translation>Alle ersetzen</translation>
+    </message>
+    <message>
+        <source>Previous change</source>
+        <translation>Vorherige Änderung</translation>
+    </message>
+    <message>
+        <source>Next change</source>
+        <translation>Nächste Änderung</translation>
+    </message>
+    <message>
+        <source>Ln %1, Col %2</source>
+        <translation>Z. %1, Sp. %2</translation>
+    </message>
+</context>
+<context>
+    <name>EditorWorkspace</name>
+    <message>
+        <source>Edit file</source>
+        <translation>Datei bearbeiten</translation>
+    </message>
+    <message>
+        <source>New file</source>
+        <translation>Neue Datei</translation>
+    </message>
+    <message>
+        <source>Open file</source>
+        <translation>Datei öffnen</translation>
+    </message>
+    <message>
+        <source>Back to conversation</source>
+        <translation>Zurück zur Unterhaltung</translation>
+    </message>
+    <message>
+        <source>Code editor</source>
+        <translation>Code-Editor</translation>
+    </message>
+    <message>
+        <source>Reload from disk</source>
+        <translation>Neu von Festplatte laden</translation>
+    </message>
+    <message>
+        <source>Source control</source>
+        <translation>Quellcodeverwaltung</translation>
+    </message>
+    <message>
+        <source>Select a change to view its diff.</source>
+        <translation>Eine Änderung auswählen, um den Diff anzuzeigen.</translation>
+    </message>
+    <message>
+        <source>Open a text file or create one in this project.</source>
+        <translation>Eine Textdatei im Projekt öffnen oder erstellen.</translation>
+    </message>
+    <message>
+        <source>Discard edits and reload?</source>
+        <translation>Änderungen verwerfen und neu laden?</translation>
+    </message>
+    <message>
+        <source>Save changes before closing?</source>
+        <translation>Änderungen vor dem Schließen speichern?</translation>
+    </message>
+    <message>
+        <source>Discard</source>
+        <translation>Verwerfen</translation>
+    </message>
+    <message>
+        <source>Save all</source>
+        <translation>Alle speichern</translation>
+    </message>
+</context>
+<context>
+    <name>GitPanel</name>
+    <message>
+        <source>Staged</source>
+        <translation>Vorgemerkt</translation>
+    </message>
+    <message>
+        <source>Changes</source>
+        <translation>Änderungen</translation>
+    </message>
+    <message>
+        <source>No text changes.</source>
+        <translation>Keine Textänderungen.</translation>
+    </message>
+    <message>
+        <source>Only open Git in a trusted repository. Local filters and hooks may run. Commits stay local.</source>
+        <translation>Git nur in vertrauenswürdigen Repositorys öffnen. Lokale Filter und Hooks können ausgeführt werden. Commits bleiben lokal.</translation>
+    </message>
+    <message>
+        <source>Trust and open Git</source>
+        <translation>Vertrauen und Git öffnen</translation>
+    </message>
+    <message>
+        <source>Commit message</source>
+        <translation>Commit-Nachricht</translation>
+    </message>
+    <message>
+        <source>Review staged (%1)</source>
+        <translation>Vorgemerkte prüfen (%1)</translation>
+    </message>
+    <message>
+        <source>Protected files are staged. Review them outside Harness.</source>
+        <translation>Geschützte Dateien sind vorgemerkt. Außerhalb von Harness prüfen.</translation>
+    </message>
+    <message>
+        <source>Git shows saved files only.</source>
+        <translation>Git zeigt nur gespeicherte Änderungen.</translation>
+    </message>
+    <message>
+        <source>Committed locally.</source>
+        <translation>Lokal committet.</translation>
+    </message>
+    <message>
+        <source>View diff</source>
+        <translation>Diff anzeigen</translation>
+    </message>
+    <message>
+        <source>Protected or unsupported file</source>
+        <translation>Geschützte oder nicht unterstützte Datei</translation>
+    </message>
+    <message>
+        <source>Unstage file</source>
+        <translation>Aus Index entfernen</translation>
+    </message>
+    <message>
+        <source>Stage file</source>
+        <translation>Datei vormerken</translation>
+    </message>
+    <message>
+        <source>Working tree clean</source>
+        <translation>Arbeitsverzeichnis sauber</translation>
+    </message>
+    <message>
+        <source>Commit to %1</source>
+        <translation>Commit auf %1</translation>
+    </message>
+    <message>
+        <source>Only staged changes will be committed. Nothing will be pushed.</source>
+        <translation>Nur vorgemerkte Änderungen werden committet. Kein Push.</translation>
+    </message>
+    <message>
+        <source>Commit staged</source>
+        <translation>Commit erstellen</translation>
+    </message>
+</context>
+<context>
     <name>OutputRateLabel</name>
     <message>
         <source>Last available output rate for this conversation.</source>
@@ -77,6 +258,109 @@
     <message>
         <source>Average output tokens per second for the last reply. Model request time includes waiting for the first token and excludes tool and approval waits.</source>
         <translation>Durchschnittliche Ausgabetokens pro Sekunde der letzten Antwort. Die Modellanfragezeit umfasst die Wartezeit auf das erste Token. Werkzeuglaufzeiten und Wartezeiten auf Freigaben sind ausgenommen.</translation>
+    </message>
+</context>
+<context>
+    <name>PathDialog</name>
+    <message>
+        <source>Replace</source>
+        <translation>Ersetzen</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Speichern</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Abbrechen</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>Wird geladen…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>Aktualisieren</translation>
+    </message>
+    <message>
+        <source>Cannot read this folder.</source>
+        <translation>Dieser Ordner kann nicht gelesen werden.</translation>
+    </message>
+    <message>
+        <source>Check the path and file type.</source>
+        <translation>Pfad und Dateityp überprüfen.</translation>
+    </message>
+    <message>
+        <source>A file already exists at this path.</source>
+        <translation>Unter diesem Pfad existiert bereits eine Datei.</translation>
+    </message>
+    <message>
+        <source>Cannot create this folder.</source>
+        <translation>Dieser Ordner kann nicht erstellt werden.</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>Zurück</translation>
+    </message>
+    <message>
+        <source>Parent folder</source>
+        <translation>Übergeordneter Ordner</translation>
+    </message>
+    <message>
+        <source>Folder path</source>
+        <translation>Ordnerpfad</translation>
+    </message>
+    <message>
+        <source>Show hidden files</source>
+        <translation>Ausgeblendete Dateien anzeigen</translation>
+    </message>
+    <message>
+        <source>New folder</source>
+        <translation>Neuer Ordner</translation>
+    </message>
+    <message>
+        <source>Filter by name</source>
+        <translation>Nach Namen filtern</translation>
+    </message>
+    <message>
+        <source>No items</source>
+        <translation>Keine Einträge</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>Name</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>Größe</translation>
+    </message>
+    <message>
+        <source>Selected: %1</source>
+        <translation>Ausgewählt: %1</translation>
+    </message>
+    <message>
+        <source>Current folder</source>
+        <translation>Aktueller Ordner</translation>
+    </message>
+    <message>
+        <source>File name</source>
+        <translation>Dateiname</translation>
+    </message>
+    <message>
+        <source>Select folder</source>
+        <translation>Ordner wählen</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>Öffnen</translation>
+    </message>
+    <message>
+        <source>Replace existing file?</source>
+        <translation>Vorhandene Datei ersetzen?</translation>
+    </message>
+    <message>
+        <source>Create</source>
+        <translation>Erstellen</translation>
     </message>
 </context>
 <context>
@@ -123,6 +407,14 @@
 </context>
 <context>
     <name>TurnUsageLabel</name>
+    <message>
+        <source>Explicit request for deep reasoning</source>
+        <translation>Ausdrücklicher Wunsch nach gründlichem Nachdenken</translation>
+    </message>
+    <message>
+        <source>Advisor: %1</source>
+        <translation>Berater: %1</translation>
+    </message>
     <message>
         <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
         <translation>Wartezeit %1 · Erster Text %2 · Übertragung %3 · Wiederholung nach %4</translation>
@@ -210,6 +502,10 @@
     <message>
         <source>No confirmed support for %1</source>
         <translation>Unterstützung für %1 nicht bestätigt</translation>
+    </message>
+    <message>
+        <source>Explicit project file read</source>
+        <translation>Projektdatei auf ausdrücklichen Wunsch lesen</translation>
     </message>
     <message>
         <source>One tool result</source>
@@ -809,6 +1105,14 @@
     <message>
         <source>Unknown usage: %1</source>
         <translation>Verbrauch unbekannt: %1</translation>
+    </message>
+    <message>
+        <source>Session costs and alerts</source>
+        <translation>Sitzungskosten und Hinweise</translation>
+    </message>
+    <message>
+        <source>Reported usage reached %1 tokens.</source>
+        <translation>Die gemeldete Nutzung hat %1 Token erreicht.</translation>
     </message>
 </context>
 <context>
@@ -1436,6 +1740,10 @@ Analyserevision %3 · %4</translation>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Search files or paste path:line</source>
+        <translation>Datei suchen oder Pfad:Zeile einfügen</translation>
+    </message>
     <message>
         <source>Pin conversation</source>
         <translation>Unterhaltung anheften</translation>
@@ -2281,8 +2589,8 @@ Analyserevision %3 · %4</translation>
         <translation>Automatisch</translation>
     </message>
     <message>
-        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
-        <translation>Zuerst gelten lokale Regeln. Bei unklaren Aufgaben kann eine weitere kostenpflichtige Anfrage an dasselbe Modell erfolgen. Bei unbekannter Unterstützung gilt die Anbietervorgabe.</translation>
+        <source>Local rules first. Unclear tasks may add one request to the current model or an enabled advisor. Start with ultrathink for the highest confirmed level.</source>
+        <translation>Zuerst gelten lokale Regeln. Bei Unklarheit ist eine zusätzliche Anfrage an das aktuelle Modell oder den aktivierten Berater möglich. Für die höchste bestätigte Stufe mit ultrathink beginnen.</translation>
     </message>
 </context>
 <context>
@@ -2673,6 +2981,29 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Search open tabs</source>
         <translation>Offene Tabs durchsuchen</translation>
+    </message>
+</context>
+<context>
+    <name>SourceBar</name>
+    <message>
+        <source>Line %1 / %2</source>
+        <translation>Zeile %1 / %2</translation>
+    </message>
+    <message>
+        <source>Go to line</source>
+        <translation>Gehe zu Zeile</translation>
+    </message>
+    <message>
+        <source>Copy file location</source>
+        <translation>Dateipfad mit Zeile kopieren</translation>
+    </message>
+    <message>
+        <source>Word wrap</source>
+        <translation>Zeilenumbruch</translation>
+    </message>
+    <message>
+        <source>Line or range, e.g. 12 or 12-18</source>
+        <translation>Zeile oder Bereich, z. B. 12 oder 12-18</translation>
     </message>
 </context>
 <context>
@@ -3237,6 +3568,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <source>Desktop request exceeds the instance limit.</source>
         <translation>Desktopanfrage überschreitet das Instanzlimit.</translation>
     </message>
+    <message>
+        <source>Check the selection and reopen the compaction preview.</source>
+        <translation>Auswahl prüfen und Komprimierungsvorschau erneut öffnen.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3247,6 +3582,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>Diese Unterhaltung ist zu kurz zum Komprimieren. Es wurde keine Anfrage an das Modell gesendet.</translation>
+    </message>
+    <message>
+        <source>Model response did not complete.</source>
+        <translation>Modellantwort nicht abgeschlossen.</translation>
     </message>
     <message>
         <source>Service busy. Waiting %1 s</source>
@@ -3419,6 +3758,14 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</source>
         <translation>Die aktuelle Frage, die Anweisungen und die Werkzeugschemata überschreiten das Kontextfenster. Es gibt keinen älteren Kontext zum Zusammenfassen.</translation>
+    </message>
+    <message>
+        <source>The conversation changed. Reopen the compaction preview.</source>
+        <translation>Der Chat hat sich geändert. Komprimierungsvorschau erneut öffnen.</translation>
+    </message>
+    <message>
+        <source>The selected text cannot fit. Keep a shorter passage.</source>
+        <translation>Die Auswahl ist zu lang. Kürzeren Abschnitt auswählen.</translation>
     </message>
 </context>
 <context>
@@ -3856,6 +4203,76 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Counts and limits in the model configuration must be valid integers.</source>
         <translation>Anzahlen und Limits in der Modellkonfiguration müssen gültige ganze Zahlen sein.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProjectDocument</name>
+    <message>
+        <source>Choose a local file in this project.</source>
+        <translation>Eine lokale Datei in diesem Projekt auswählen.</translation>
+    </message>
+    <message>
+        <source>Choose a project text file, not a link, private data or an analysis object.</source>
+        <translation>Eine Textdatei des Projekts auswählen. Links, private Daten und Analyseobjekte sind nicht editierbar.</translation>
+    </message>
+    <message>
+        <source>A file already exists at this path.</source>
+        <translation>Unter diesem Pfad existiert bereits eine Datei.</translation>
+    </message>
+    <message>
+        <source>The editor supports UTF-8 files up to %1 KiB.</source>
+        <translation>Der Editor unterstützt UTF-8-Dateien bis %1 KiB.</translation>
+    </message>
+    <message>
+        <source>Use UTF-8 text with consistent LF or CRLF line endings.</source>
+        <translation>UTF-8-Text mit einheitlichen LF- oder CRLF-Zeilenenden verwenden.</translation>
+    </message>
+    <message>
+        <source>The file changed on disk. Reload or copy your edits before continuing.</source>
+        <translation>Die Datei auf der Festplatte wurde geändert. Vor dem Fortfahren neu laden oder Änderungen kopieren.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProjectGit</name>
+    <message>
+        <source>Open a Git working tree at the project root.</source>
+        <translation>Den Stammordner eines Git-Arbeitsverzeichnisses als Projekt öffnen.</translation>
+    </message>
+    <message>
+        <source>Install Git on your PATH outside this project.</source>
+        <translation>Git außerhalb des Projekts installieren und zum PATH hinzufügen.</translation>
+    </message>
+    <message>
+        <source>Finish the pending Git operation or resolve conflicts first.</source>
+        <translation>Erst den laufenden Git-Vorgang abschließen oder Konflikte lösen.</translation>
+    </message>
+    <message>
+        <source>Git returned an unsupported status or file name.</source>
+        <translation>Git hat einen nicht unterstützten Status oder Dateinamen zurückgegeben.</translation>
+    </message>
+    <message>
+        <source>The change is unavailable. Refresh and review it again.</source>
+        <translation>Die Änderung ist nicht verfügbar. Aktualisieren und erneut prüfen.</translation>
+    </message>
+    <message>
+        <source>Only UTF-8 text diffs can be displayed.</source>
+        <translation>Nur UTF-8-Textdiffs können angezeigt werden.</translation>
+    </message>
+    <message>
+        <source>The branch or staged changes changed. Review them again before committing.</source>
+        <translation>Branch oder Index hat sich geändert. Vor dem Commit erneut prüfen.</translation>
+    </message>
+    <message>
+        <source>Enter a commit message.</source>
+        <translation>Commit-Nachricht eingeben.</translation>
+    </message>
+    <message>
+        <source>Git output exceeds %1 KiB. Narrow the change or use Git directly.</source>
+        <translation>Die Git-Ausgabe überschreitet %1 KiB. Änderung eingrenzen oder Git direkt nutzen.</translation>
+    </message>
+    <message>
+        <source>Git timed out. Check the repository before retrying.</source>
+        <translation>Git-Zeitlimit erreicht. Vor erneutem Versuch Repository prüfen.</translation>
     </message>
 </context>
 <context>
@@ -5050,6 +5467,14 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
 <context>
     <name>AdvisorDialog</name>
     <message>
+        <source>Use advisor for Auto effort checks</source>
+        <translation>Automatischen Denkaufwand vom Berater einschätzen lassen</translation>
+    </message>
+    <message>
+        <source>For unclear tasks, send excerpts of the current and previous user prompts to the advisor instead of the main model for one billable check. The main model still answers.</source>
+        <translation>Bei unklarer Aufgabe erhält der Berater statt des Hauptmodells Auszüge der aktuellen und vorherigen Nutzereingabe für eine kostenpflichtige Einschätzung. Das Hauptmodell antwortet weiterhin.</translation>
+    </message>
+    <message>
         <source>Advisor</source>
         <translation>Berater</translation>
     </message>
@@ -5092,6 +5517,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
 </context>
 <context>
     <name>ShortcutGuide</name>
+    <message>
+        <source>Toggle file tree</source>
+        <translation>Dateibaum ein-/ausblenden</translation>
+    </message>
     <message>
         <source>Keyboard shortcuts</source>
         <translation>Tastenkürzel</translation>
@@ -5766,6 +6195,60 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Session usage overflow: %1</source>
         <translation>Überlauf des Sitzungszählers: %1</translation>
+    </message>
+</context>
+<context>
+    <name>CompactSelection</name>
+    <message>
+        <source>Summary focus (optional)</source>
+        <translation>Schwerpunkt der Zusammenfassung (optional)</translation>
+    </message>
+    <message>
+        <source>Keep selection</source>
+        <translation>Auswahl behalten</translation>
+    </message>
+    <message>
+        <source>Keep message</source>
+        <translation>Nachricht behalten</translation>
+    </message>
+    <message>
+        <source>Selected for this summary: %1 · ≈%2 tokens</source>
+        <translation>Für diese Zusammenfassung ausgewählt: %1 · ≈ %2 Token</translation>
+    </message>
+</context>
+<context>
+    <name>CostReport</name>
+    <message>
+        <source>Check the date, prices and alert threshold.</source>
+        <translation>Datum, Preise und Warnschwelle prüfen.</translation>
+    </message>
+    <message>
+        <source>Hit / miss / output: %1 / %2 / %3</source>
+        <translation>Treffer / Fehlschläge / Ausgabe: %1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>USD ≥ %1 · Unknown cost: %2 of %3 requests</source>
+        <translation>USD ≥ %1 · Kosten für %2 von %3 Anfragen unbekannt</translation>
+    </message>
+    <message>
+        <source>USD per million tokens · Effective from (UTC) · Blank = unknown</source>
+        <translation>USD pro Million Token · Gültig ab (UTC) · Leer = unbekannt</translation>
+    </message>
+    <message>
+        <source>Hit</source>
+        <translation>Treffer</translation>
+    </message>
+    <message>
+        <source>Miss</source>
+        <translation>Fehlschlag</translation>
+    </message>
+    <message>
+        <source>Output</source>
+        <translation>Ausgabe</translation>
+    </message>
+    <message>
+        <source>Alert at reported tokens in this chat (this window only)</source>
+        <translation>Hinweis ab gemeldeter Tokenzahl in diesem Chat (nur dieses Fenster)</translation>
     </message>
 </context>
 </TS>

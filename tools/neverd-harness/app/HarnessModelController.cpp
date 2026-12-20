@@ -155,9 +155,11 @@ bool HarnessController::commitModelSettings(const ModelProfile &profile,
       old.Protocol == Profile.Protocol) {
     Profile.AdvisorModel = old.AdvisorModel;
     Profile.AutomaticAdvisor = old.AutomaticAdvisor;
+    Profile.EffortAdvisor = old.EffortAdvisor;
   } else {
     Profile.AdvisorModel.clear();
     Profile.AutomaticAdvisor = false;
+    Profile.EffortAdvisor = false;
   }
   McpPath =
       mcpPath.trimmed().isEmpty() ? QString{} : localPath(mcpPath.trimmed());
@@ -427,7 +429,18 @@ void HarnessController::cancelModelContext() {
 
 bool HarnessController::configureAdvisor(const QString &server,
                                          const QString &model, bool automatic) {
-  if (server != Profile.BaseUrl || (automatic && model.trimmed().isEmpty()) ||
+  // Older clients only manage the consultation tool. Never transfer
+  // permission to classify prompts to a replacement advisor.
+  return configureAdvisorOptions(server, model, automatic,
+                                 Profile.EffortAdvisor &&
+                                     model.trimmed() == Profile.AdvisorModel);
+}
+
+bool HarnessController::configureAdvisorOptions(const QString &server,
+                                                const QString &model,
+                                                bool automatic, bool effort) {
+  if (server != Profile.BaseUrl ||
+      ((automatic || effort) && model.trimmed().isEmpty()) ||
       !WorkbenchAttachment.isEmpty()) {
     emit operationError(tr("Check the advisor request and try again."));
     return false;
@@ -435,8 +448,9 @@ bool HarnessController::configureAdvisor(const QString &server,
   const auto previous = Profile;
   Profile.AdvisorModel = model.trimmed();
   Profile.AutomaticAdvisor = automatic;
+  Profile.EffortAdvisor = effort;
   QString error;
-  if (!Profile.validate(error, automatic) || !saveSettings(error)) {
+  if (!Profile.validate(error, automatic || effort) || !saveSettings(error)) {
     Profile = previous;
     emit operationError(error);
     return false;
@@ -602,6 +616,11 @@ bool HarnessController::manageCompaction(bool side, const QString &runId,
 }
 
 bool HarnessController::compactSession(bool side) {
+  return startCompaction(side, {});
+}
+
+bool HarnessController::startCompaction(bool side,
+                                        const QJsonObject &selection) {
   const auto session = activeSession();
   const auto *project = findProject(session.ProjectId);
   auto *chat = side ? sideChat() : nullptr;
@@ -614,7 +633,8 @@ bool HarnessController::compactSession(bool side) {
   const bool eligible =
       project && project->Objects.isEmpty() && WorkbenchAttachment.isEmpty() &&
       !WritingProjects.contains(session.ProjectId) && !busy() && !unavailable;
-  if (eligible && runtime && runtime->running() && runtime->deferCompaction())
+  if (selection.isEmpty() && eligible && runtime && runtime->running() &&
+      runtime->deferCompaction())
     return true;
   if (!eligible ||
       (runtime && (runtime->running() || runtime->awaitingConfirmation()))) {
@@ -630,7 +650,7 @@ bool HarnessController::compactSession(bool side) {
   }
   foregroundStarted();
   if (chat) {
-    if (chat->compact(Profile, key, error))
+    if (chat->compact(Profile, key, error, selection))
       return true;
   } else {
     // No synthetic user turn or assistant placeholder: only context.json
@@ -658,7 +678,8 @@ bool HarnessController::compactSession(bool side) {
               QTimer::singleShot(
                   0, this, [this, session] { dispatchQueuedInput(session); });
             });
-    if (runtime->compact(*project, Profile, key, session.Id, false, error)) {
+    if (runtime->compact(*project, Profile, key, session.Id, false, error,
+                         selection)) {
       emit workspaceChanged();
       return true;
     }

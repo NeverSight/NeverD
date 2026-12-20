@@ -1,0 +1,373 @@
+#!/usr/bin/env python3
+"""Cross Auto, preflight, output recovery and queueing on public plain text."""
+
+import hashlib
+import json
+from pathlib import Path
+import signal
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ChatArena as arena  # noqa: E402
+import ChatHoldout as holdout  # noqa: E402
+import ChatLive as live  # noqa: E402
+import ChatReplay as replay  # noqa: E402
+import ChatStudies as studies  # noqa: E402
+
+# Fixtures, not a recognition vocabulary. No marker word, number, or shared
+# identifier is needed to select any of these sentences.
+REVISIONS = {
+    "ar": "لن نلتقي عند النهر بل عند الجسر.",
+    "de": "Nicht am Fluss, sondern an der Brücke.",
+    "en": "Meet on the bridge by the old railway station overlooking the park, not by the river.",
+    "es": "Nos vemos en el puente, no en el río.",
+    "fr": "On se voit au pont et non à la rivière.",
+    "it": "Ci vediamo al ponte, non al fiume.",
+    "ja": "川ではなく橋で会いましょう。",
+    "ko": "강이 아니라 다리에서 만나요.",
+    "ru": "Встречаемся у моста, а не у реки.",
+    "zh_CN": "不去河边了，咱们在桥上见。",
+    "zh_TW": "不去河邊了，咱們在橋上見。",
+}
+
+
+def excerpts():
+    languages = {
+        p.stem.split("_", 1)[1]
+        for p in Path(__file__).resolve().parents[1].joinpath("i18n").glob("neverd-harness_*.ts")
+    }
+    assert set(REVISIONS) == languages
+    notes = "Clouds roll over the hill. " * 1200
+    for i, (locale, fact) in enumerate(REVISIONS.items()):
+        p = replay.PROTOCOLS[i % len(replay.PROTOCOLS)]
+        # More distinct lines than the fallback index; the model must select
+        # a unique source span even when its other choices cannot be trusted.
+        filler = "".join(f"{n} on the shelf.\n" for n in range(320))
+        prompt = notes + filler + notes + fact + "\n" + notes
+        prompt += "\n~~~\nNot live.\n~~~\n> An example.\n" + notes
+        summary = json.dumps(
+            dict(json.loads(replay.SUMMARY), facts=[fact, "Not live.", "An example.", "Invented."])
+        )
+        plan = [
+            replay.protocol_reply(p, "OK"),
+            replay.protocol_reply(p, "Noted", tokens=49500),
+            replay.protocol_reply(p, summary),
+            replay.protocol_reply(p, "Seen."),
+            replay.protocol_reply(p, "Done."),
+        ]
+        with replay.case(
+            "verbatim_" + locale,
+            plan,
+            protocol=p,
+            model=replay.chat_model(p),
+            policy_test="control",
+        ) as c:
+            c.ask("We meet at the river.")
+            c.ask(prompt)
+            c.ask("Where?")
+            c.reopen()
+            c.ask("Where now?")
+            for body in c.requests[-2:]:
+                items = body.get("input", body.get("messages"))
+                (timeline,) = [m["content"] for m in items if "partial excerpts" in str(m)]
+                (rec,) = [r for r in json.loads(timeline.split("\n")[-1]) if r.get("partial")]
+                assert rec["text"].count(fact) == 1, locale
+                assert not any(
+                    s in rec["text"] for s in ("Not live.", "An example.", "Invented.", "\ufffd")
+                )
+            (commit,) = [e for e in c.events() if e["kind"] == "context_compacted"]
+            assert commit["verbatimSelections"] == 1
+            assert "original language" in str(c.requests[2])
+
+
+def empty_retries():
+    # The user need not name a format, use a copy keyword or write English.
+    # A reasoning-only stop is not consent to drop items or abbreviate.
+    hints = set()
+    for i, (locale, request) in enumerate(REVISIONS.items()):
+        p = replay.PROTOCOLS[i % len(replay.PROTOCOLS)]
+        for cap in (128, 512):
+            plan = [
+                replay.protocol_reply(p, "", limited=True),
+                replay.protocol_reply(p, request),
+                replay.protocol_reply(p, "OK"),
+            ]
+            with replay.case(
+                f"retry_contract_{locale}_{cap}",
+                plan,
+                protocol=p,
+                model=replay.chat_model(p),
+                outputTokens=cap,
+                policy_test="control",
+            ) as c:
+                assert c.ask(request)["text"] == request
+                post = c.requests[1]
+                items = post.get("input", post.get("messages"))
+                hint = items[-1]["content"]
+                hints.add(hint)
+                assert "shorter" not in hint and "plain text" not in hint
+                assert "requested format" in hint and "every required" in hint
+                assert items[-2]["content"] == request and not post.get("tools")
+                assert post.get("max_output_tokens", post.get("max_tokens")) == cap
+                c.reopen()
+                c.ask("Next")
+                assert hint not in str(c.requests[-1]) and hint not in c.export()
+    assert len(hints) == 1
+
+
+def reduction():
+    long = "First. " + ("Quiet. " * 4800) + " Last."
+    for p in replay.PROTOCOLS:
+        plan = [
+            replay.protocol_reply(p, answer, tokens=n)
+            for answer, n in ((long, 112), ("Second.", 11000), ("Third.", 49500), ("Final.", 2000))
+        ]
+        with replay.case(
+            "local_" + p, plan, protocol=p, model=replay.chat_model(p), policy_test="control"
+        ) as c:
+            for prompt in ("One", "Two", "Three", "Four"):
+                c.ask(prompt)
+            events = c.events()
+            (cut,) = [e for e in events if e["kind"] == "context_local_reduction"]
+            assert cut["beforeEstimate"] > cut["afterEstimate"] and len(cut["sources"]) == 1
+            assert not any(e["kind"] == "context_summary_request" for e in events)
+            last = str(c.requests[-1])
+            assert all(
+                s in last for s in ("First.", "middle omitted", "Last.", "Second.", "Third.")
+            )
+            assert long not in last
+            c.reopen()
+            assert long in c.export()
+            groups = json.loads(next(c.book.rglob("context.json")).read_bytes())["groups"]
+            assert groups[0]["answer"] == long and long in str(groups[0]["items"])
+            assert groups[0]["runId"] == cut["sources"][0]["runId"]
+
+        # Even a large public reply cannot be projected from the recent
+        # pair. Use the regular checkpoint path and keep the export whole.
+        with replay.case(
+            "recent_" + p,
+            [
+                replay.protocol_reply(p, long * 3),
+                replay.protocol_reply(p, "Second.", tokens=49500),
+                replay.protocol_reply(p, replay.SUMMARY),
+                replay.protocol_reply(p, "Done."),
+            ],
+            protocol=p,
+            model=replay.chat_model(p),
+            policy_test="control",
+        ) as c:
+            for prompt in ("One", "Two", "Three"):
+                c.ask(prompt)
+            assert not any(e["kind"] == "context_local_reduction" for e in c.events())
+            assert c.context()["compactions"] == 1 and long * 3 in c.export()
+
+
+def deadlines():
+    for mode, stage in (("slow_error:0", "before_headers"), ("queued_summary", "before_text")):
+        plan = replay.capacity() + [mode]
+        if stage == "before_text":
+            plan.append(replay.chat(replay.TAIL))
+        with replay.case("preflight_" + stage, plan, timeoutSeconds=1) as c:
+            replay.pressure(c)
+            c.ask(status="interrupted" if stage == "before_headers" else "succeeded")
+            (timeout,) = live.preflight_trace(c.events())
+            assert timeout["budgetMs"] == 1000 and timeout["stage"] == stage
+            if stage == "before_headers":
+                assert c.state["draft"] == replay.QUESTION
+
+
+def panels(cli, model, server):
+    model = dict(
+        model,
+        contextTokens=16384,
+        outputTokens=2048,
+        timeoutSeconds=55,
+        capabilities=dict(effort=dict(supported_levels=["high"])),
+    )
+    pin = arena.profile(cli, model, defaults=True)
+    pins = {
+        p: dict(version="unknown", defaults="unmeasured", matched="unmeasured")
+        for p in arena.PRODUCTS
+    }
+    pins["neverd"] = pin
+    plan = arena.freeze(pins, "mock", holdout.TRANSFER)
+    rows = list(arena.record(plan, cli, model, server))
+    report, ranked = arena.evaluate(plan, rows)
+    assert not ranked and len(rows) == 16
+    assert all(
+        c["qualifiedOfScheduled"]["passed"] == 8
+        for c in report["coverage"]
+        if c["product"] == "neverd"
+    )
+    # A failed first observation is still a scheduled trial. A rerun
+    # cannot be appended as a replacement under the original identifier.
+    rows[0] = dict(rows[0], trace=[], posts=[], status="timeout", publicAnswer="")
+    another = next(r for r in rows[1:] if r["track"] == rows[0]["track"])
+    another["manual"] = True
+    report, _ = arena.evaluate(plan, rows)
+    arm = next(
+        c for c in report["coverage"] if c["product"] == "neverd" and c["track"] == rows[0]["track"]
+    )
+    assert arm["qualifiedOfScheduled"]["passed"] == 6 and arm["planned"] == 8
+    for changed in ([*rows, rows[0]], [dict(rows[0], version="new")], [dict(rows[0], output=1)]):
+        try:
+            arena.evaluate(plan, changed)
+        except ValueError:
+            continue
+        raise AssertionError("unfrozen observation accepted")
+
+
+def crossed(cli, model, service, cap, server, judge):
+    # Use the same input on both arms, with the correction before the cut.
+    n = 100 if cap == 128 else 300
+    prompt = f"Print the integers 1 through {n} in order, separated by spaces, then the corrected park name. Nothing else."
+    expected = live.sequence(n).replace("END", live.MARK)
+    queued = "Repeat exactly: JUNIPER"
+    protocol = model["protocol"]
+    if server:
+
+        class Replies(list):
+            def __getitem__(self, index):
+                request = server.requests[index]
+                body = request.get("input", request.get("messages"))
+                if "Rate the reasoning" in str(request):
+                    return replay.protocol_reply(protocol, "high")
+                if body[-1]["content"] == queued:
+                    return replay.protocol_reply(protocol, "JUNIPER")
+                if body[-1]["content"] == prompt:
+                    return replay.protocol_reply(protocol, expected[:split], limited=True)
+                if expected[:split] in str(body):
+                    return replay.protocol_reply(protocol, expected[split:])
+                return replay.protocol_reply(
+                    protocol, replay.SUMMARY.replace("BLUE-KITE", live.MARK)
+                )
+
+        split = expected.index(" 51")
+        server.plan, server.times, server.requests = Replies([None] * 10), [], []
+
+    with live.project(cli, model, service, cap, server, effort_judge=judge) as c:
+        live.seed(c)
+        c.reopen()
+        c.submit(prompt)
+        c.submit(queued)
+        # A queued row can arrive before the next running=true update.
+        while len(c.rows) < 4 or c.rows[-1]["status"] == "running" or c.state["running"]:
+            if c.state["queuePaused"] and not c.state["running"]:
+                break
+            c.read()
+        rows = c.rows[1::2]
+        journal = c.events()
+        events = [e for row in rows for e in journal if e.get("runId") == row["runId"]]
+        attempts = live.posts(events, c.model, None, protocol)
+        totals = c.context()["sessionTotals"]
+        checks = dict(
+            answers=[r["status"] for r in rows] == ["succeeded"] * 2
+            and [live.answer_digest(r["text"]) for r in rows]
+            == [live.answer_digest(a) for a in (expected, "JUNIPER")],
+            compaction=sum(e["kind"] == "context_compacted" for e in events) == 1
+            and any(
+                e["kind"] == "context_compaction_started" and e["trigger"] == "capacity"
+                for e in events
+            ),
+            cutoff=any(p.get("limited") for p in attempts if p["kind"] == "answer")
+            and any(p["kind"] == "continuation" for p in attempts),
+            budgets=live.within_budget(attempts, cap),
+            queue=not c.state["queuePaused"] and not c.state["pendingInputs"],
+        )
+        judges = []
+        for row in rows:
+            log = [e for e in events if e.get("runId") == row["runId"]]
+            routing = live.judge_posts(log)
+            usage = row.get("turnUsage", {}).get("phases", {}).get("judge", {})
+            live.check(len(routing) == usage.get("requests", 0) <= int(judge))
+            for post in routing:
+                live.check(
+                    post["receipt"] and all(post[k] == usage[k] for k in ("input", "output"))
+                )
+                judges.append(dict(post, ms=usage["ms"]))
+        checks["accounted"] = (
+            totals["requests"] == len(attempts) + len(judges)
+            and not totals["unknown"]
+            and all(
+                totals[k] == sum(p.get(k, 0) for p in attempts + judges)
+                for k in ("input", "output")
+            )
+        )
+        if not server:
+            hashes = {post.get("reportedModelHash") for post in attempts + judges}
+            checks["sameModel"] = (
+                None not in hashes
+                and len(hashes) == 1
+                and not any(p.get("reportedModelChanged") for p in attempts)
+            )
+        if server:
+            assert len(server.requests) == totals["requests"]
+            assert len(judges) == int(judge)
+        before = [(m["id"], m["text"]) for m in c.rows]
+        c.reopen()
+        checks["persisted"] = before == [(m["id"], m["text"]) for m in c.rows]
+        return dict(
+            model=c.model,
+            protocol=protocol,
+            service=service,
+            source="mock" if server else "live",
+            cap=cap,
+            autoJudge=judge,
+            checks=checks,
+            passed=all(checks.values()),
+            judges=judges,
+            attempts=attempts,
+            requests=totals["requests"],
+            preflightTimeouts=live.preflight_trace(events),
+        )
+
+
+def run(args, model, server=None, output=None):
+    cli = args.cli.resolve()
+    if server:
+        replay.args, replay.server, replay.passed = args, server, set()
+        excerpts()
+        empty_retries()
+        reduction()
+        deadlines()
+        panels(cli, model, server)
+        assert live.effort_bands("deepseek", ["medium", "xhigh", "high"]) == ["high"]
+        assert live.effort_bands("morph", ["medium", "xhigh", "high"]) == [
+            "high",
+            "medium",
+            "xhigh",
+        ]
+        models = []
+        for (service, protocol), (url, aliases) in live.ROUTES.items():
+            caps = dict(effort=dict(supported_levels=["low", "medium", "high"]))
+            models.extend(
+                (service, dict(model=m, protocol=protocol, url=url, capabilities=caps))
+                for m in aliases
+            )
+    else:
+        live.check(model.get("reasoningEffort", "") in ("", "auto"))
+        models = [("morph", model)]
+    version = hashlib.sha256(cli.read_bytes()).hexdigest()
+    passed = True
+    for service, profile in models:
+        for cap in (128, 512):
+            for judge in (True, False) if cap == 128 else (False, True):
+                if not server:
+                    signal.alarm(240)
+                name = f"cross_{service}_{profile['protocol']}_{profile['model']}_{cap}_{judge}"
+                print("RUN", name, flush=True)
+                row = crossed(cli, profile, service, cap, server, judge)
+                if server:
+                    assert row["passed"], row["checks"]
+                else:
+                    signal.alarm(0)
+                    print(json.dumps(dict(version=version, **row)), file=output, flush=True)
+                    print(row["checks"], flush=True)
+                passed &= row["passed"]
+                if not row["checks"]["queue"]:
+                    return 1
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(studies.main(run, __doc__))

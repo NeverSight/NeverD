@@ -6,6 +6,8 @@ import NeverD.Harness
 MarkdownView {
     id: file
     required property string fileName
+    required property string pathLabel
+    signal seeking()
     property string overrideId: ""
     readonly property string detected: fileName ? documentModel.fileLanguage(fileName, source) : "plain"
     readonly property var modes: [
@@ -21,10 +23,79 @@ MarkdownView {
     // would reflow that same long line when switching or closing the file.
     readonly property bool longRun: documentModel.needsCharacterWrap(source)
     property bool previousLongRun: false
-    wrapMode: longRun || previousLongRun ? TextEdit.WrapAnywhere : TextEdit.Wrap
+    property bool wordWrap: true
+    readonly property bool unwrapped: numbered && !wordWrap
+    wrapMode: unwrapped ? TextEdit.NoWrap
+                        : longRun || previousLongRun ? TextEdit.WrapAnywhere : TextEdit.Wrap
 
     readonly property bool numbered: !!fileName && !markdown
     leftPadding: numbered ? gutter.width + Theme.spaceMedium : 0
+    readonly property alias sourceLineCount: gutter.count
+    readonly property bool hasSelection: selectionEnd > selectionStart
+    // A selection ending at the start of the following line still refers
+    // to the preceding line. With no visible cursor use the first visible
+    // line, not a stale click hundreds of lines away.
+    readonly property int firstLine: {
+        if (!numbered || !viewport) return 1
+        if (hasSelection || (cursorRectangle.y + cursorRectangle.height > viewport.contentY
+                             && cursorRectangle.y < viewport.contentY + viewport.height))
+            return documentModel.sourceLineNumber(selectionStart) || 1
+        return gutter.rows[0]?.number ?? 1
+    }
+    readonly property int lastLine: hasSelection ? documentModel.sourceLineNumber(selectionEnd - 1) : firstLine
+    readonly property string range: lastLine > firstLine ? firstLine + "-" + lastLine : String(firstLine)
+    readonly property string location: pathLabel + ":" + range
+    property int targetLine: 0
+    onCursorPositionChanged: targetLine = 0
+
+    function moveTo(x, y) {
+        seeking()
+        viewport.cancelFlick()
+        viewport.contentX = Math.max(0, Math.min(x, viewport.contentWidth - viewport.width))
+        viewport.contentY = Math.max(0, Math.min(y, viewport.contentHeight - viewport.height))
+    }
+    // A wrap or resize can change the height of every preceding block.
+    // Keep a document position and the partial row at the top edge.
+    function bookmark() {
+        const x = viewport.contentX, y = viewport.contentY
+        const cursor = positionToRectangle(selectionStart)
+        const onScreen = cursor.y >= y && cursor.y + cursor.height <= y + viewport.height
+                         && cursor.x >= x + leftPadding && cursor.x <= x + viewport.width
+        const start = onScreen ? selectionStart : positionAt(x + leftPadding, y + 1)
+        return {x, y, start, dy: y - positionToRectangle(start).y, width, wrapMode}
+    }
+    function restore(mark) {
+        if (mark.width === width && mark.wrapMode === wrapMode) {
+            moveTo(mark.x, mark.y)
+            return
+        }
+        const rect = positionToRectangle(mark.start)
+        moveTo(unwrapped && rect.x > viewport.width ? rect.x - viewport.width / 2 : 0, rect.y + mark.dy)
+    }
+    function revealMatch(start, end) {
+        const rect = positionToRectangle(start)
+        const edge = positionToRectangle(end)
+        let x = viewport.contentX, y = viewport.contentY
+        if (unwrapped && (rect.x < x + leftPadding || edge.x > x + viewport.width))
+            x = rect.x - leftPadding - Math.min(Theme.spaceLarge,
+                Math.max(0, viewport.width - leftPadding - (edge.x - rect.x)))
+        if (rect.y < y || rect.y + rect.height > y + viewport.height)
+            y = rect.y - viewport.height / 3
+        if (x !== viewport.contentX || y !== viewport.contentY) moveTo(x, y)
+    }
+    function jump(first, last, commit) {
+        const start = documentModel.sourceLineStart(first)
+        if (commit) {
+            if (first === last) {
+                deselect()
+                cursorPosition = start
+            } else {
+                select(start, last === sourceLineCount ? length : documentModel.sourceLineStart(last + 1) - 1)
+            }
+        }
+        targetLine = commit && first !== last ? 0 : first
+        moveTo(0, positionToRectangle(start).y - viewport.height / 3)
+    }
     onRendered: {
         previousLongRun = longRun
         gutter.count = documentModel.sourceLineCount()
@@ -34,8 +105,34 @@ MarkdownView {
     onHeightChanged: Qt.callLater(gutter.updateRows)
     onLeftPaddingChanged: Qt.callLater(gutter.updateRows)
 
+    // Keep source coordinates independent of the horizontal scroll range.
+    // Highlight a requested line without changing the native selection
+    // during a tentative jump.
+    Rectangle {
+        readonly property var entry: file.targetLine ? gutter.rows.find(row => row.number === file.targetLine) : null
+        visible: !!entry
+        z: -1
+        x: file.viewport?.contentX ?? 0
+        width: file.viewport?.width ?? 0
+        y: visible ? file.positionToRectangle(entry.position).y : 0
+        readonly property rect last: visible ? file.positionToRectangle(entry.end) : Qt.rect(0, 0, 0, 0)
+        height: last.y + last.height - y
+        color: Theme.highContrast ? "transparent" : Theme.hover
+        border.width: Theme.highContrast ? 1 : 0
+        border.color: Theme.focusBorder
+    }
+    Rectangle {
+        // Mask the scrolled glyphs under the pinned margin, not under
+        // the selection or the horizontal scroll thumb.
+        visible: file.unwrapped && x > 0
+        x: gutter.x
+        width: file.leftPadding
+        height: file.height
+        color: Theme.content
+    }
     Item {
         id: gutter
+        x: file.viewport?.contentX ?? 0
         objectName: "sourceGutter"
         visible: file.numbered
         property int count: 1
@@ -94,7 +191,8 @@ MarkdownView {
                 readonly property bool selected: !!entry && file.selectionStart < entry.end
                                                  && file.selectionEnd > entry.position
                                                  && file.selectionStart !== file.selectionEnd
-                color: numberMouse.containsMouse || selected ? Theme.emphasis : Theme.lineNumber
+                color: numberMouse.containsMouse || selected ? Theme.emphasis
+                     : entry?.number === file.targetLine ? Theme.activityInk : Theme.lineNumber
                 horizontalAlignment: Text.AlignRight
                 verticalAlignment: Text.AlignVCenter
                 width: gutter.width

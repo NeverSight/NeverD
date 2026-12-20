@@ -149,7 +149,7 @@ Popup {
                         Layout.preferredWidth: Theme.iconSize
                         Layout.preferredHeight: Theme.iconSize
                         opacity: row.index === picker.checkedIndex ? 1 : 0
-                        layer.enabled: opacity > 0 && GraphicsInfo.api === GraphicsInfo.Software
+                        layer.enabled: visible && opacity > 0 && GraphicsInfo.api === GraphicsInfo.Software
                                        && (row.y < list.contentY || row.y + row.height > list.contentY + list.height)
                         color: titleLabel.color
                     }

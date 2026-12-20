@@ -103,6 +103,14 @@ void CFGBuilder::linkExceptionalSuccessors(LowFunc &Func) {
       CurrentPhysicalGraph->Entry == Func.Entry && Metadata.Registration &&
       CurrentPhysicalGraph->UsePhysicalPaths(Func))
     return;
+  // The x87 projection reads exceptional edges, not the registration
+  // proof. A registration chain without scopes supplies no such edges on
+  // its own. Keep C++ continuations and all other handler sources intact.
+  if (X87ProjectionOnly && Metadata.Registration &&
+      Metadata.Registration->Scopes.empty() && !Metadata.Cxx && !Metadata.SEH &&
+      !Metadata.Itanium && !Metadata.Delphi && !Metadata.DelphiScopes &&
+      !Metadata.Go)
+    return;
   if (Metadata.Registration) {
     std::optional<std::vector<RegistrationCalleeFrameContract>> Callees;
     std::optional<std::vector<RegistrationCleanupFrameContract>> Cleanups;

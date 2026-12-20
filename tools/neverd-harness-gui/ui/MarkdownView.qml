@@ -48,7 +48,7 @@ TextEdit {
         // A file can be recolored in place. Rebuilding the Qt document
         // momentarily collapses its height; don't let that park the
         // reader at the top. File changes reset the pane before refresh.
-        const offset = sourceLanguage && viewport ? viewport.contentY : 0
+        const offset = sourceLanguage && viewport ? Qt.point(viewport.contentX, viewport.contentY) : null
         if (!growing || !markdown || !renderer.extendStream(source, Theme.text, Theme.replySyntax))
             renderer.render(source, markdown, color, Theme.text, Theme.proseLink, Theme.emphasis,
                             view.font, codePointSize, Theme.replySyntax, sourceLanguage)
@@ -58,8 +58,11 @@ TextEdit {
             const end = Math.min(last, length)
             select(backwards ? end : start, backwards ? start : end)
         }
-        if (offset > 0)
-            viewport.contentY = Math.min(offset, Math.max(0, height - viewport.height))
+        if (offset) {
+            if (first === last) cursorPosition = Math.min(first, length)
+            viewport.contentY = Math.min(offset.y, Math.max(0, height - viewport.height))
+            viewport.contentX = Math.min(offset.x, Math.max(0, viewport.contentWidth - viewport.width))
+        }
         rendered()
     }
     // A file switch can change the text, font, language and Markdown

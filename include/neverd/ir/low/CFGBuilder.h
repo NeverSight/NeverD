@@ -1401,6 +1401,9 @@ private:
   bool buildNoReturnProof(const BinaryImage &Img, Decoder &Dec, va_t Entry,
                           const std::string &Name);
   bool SkipX87StackFixup = false;
+  /// Standalone x86 callee graph used only for its x87 projection. Unlike
+  /// other raw builds, this one never publishes the integer frame.
+  bool X87ProjectionOnly = false;
   bool SkipCalleeRegisterProofs = false;
   /// Facts live for one build of the unchanged image. Nested proof builders
   /// cannot assume facts about the CFG currently being constructed.

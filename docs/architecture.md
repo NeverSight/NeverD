@@ -3357,6 +3357,11 @@ and mode for function-level references, and keep a recovered direct target
 on the transfer itself, not its delay slot. Instruction IR retains owned
 text for each occurrence.
 
+For raw `disasm` replies the worker can read the SDK's ordered native rows
+directly from the parsed JSON and write the response with current annotations.
+It retains no borrowed text across requests. Extended rows, mode stops and
+requests for a mutable document still use the general conversion.
+
 The worker uses recovered bodies for function listings and replaces their
 linear reference-scan results, so skipped bytes do not swallow real code
 targets. Bytes no recovered path reaches stay bytes; the listing never decodes
@@ -18509,7 +18514,15 @@ agree, the call to `error_entry` consumes the error code or pushed
 sentinel, IP and CS after the six register arguments. A matching Xen
 pop/pop/jump shim first restores RCX and R11. An IRQ shim instead pushes
 the vector. These facts hold whether the jump is expanded or the vector
-is a separate function. At a verified transfer to `error_return`, read
+is a separate function. INT3 may copy the sentinel and the five hardware
+words below the interrupted stack. Verify all six pushes and the CS
+branch over them. Materialize the original words before joining the two
+stack pointers so the user edge reads initialized IP and CS. For an IST
+split, require the kernel-side calls and jump to the paranoid exit before
+binding the user-side save. Neither proof replaces the kernel edge.
+A co-selected save routine needs the same six GPRs and three stacked
+inputs even when a field is only exposed through the saved frame.
+At a verified transfer to `error_return`, read
 the saved words from the current frame after the handler, not from the
 original interrupted stack. This models the transfer, not all effects of
 the eventual exception return.
@@ -18824,6 +18837,19 @@ recover the indirect register operand so that its definition is not dead.
 Do not substitute the caller's stack pointer for the value inside the
 thunk or infer an argument list from the thunk name.
 
+A Linux preemption thunk saves the integer caller-saved registers around
+a call to the scheduler. Check the save sequence, linked scheduler and
+complete restore through the return. On amd64 the jump to the shared
+pops still belongs to the caller's frame. On i386 the entry may be a
+sized code label. Both C writers mark a verified definition as preserving
+the registers and disable sibling calls: restoring the registers *before*
+a tail jump would let the scheduler overwrite them.
+
+For the i386 bitmap zero-area search, the initial start is in ECX even
+though the backedge computes a replacement. Keep map, size and start in
+the three regparm slots and count, alignment mask and offset on the
+stack. Selecting the bit-search helpers must not shift those arguments.
+
 `X86LinuxCall` indexes linked kernel helper contracts before SSA. On both
 x86 ABIs, `putuser.S` takes the pointer in CX and the data in the matching
 view of AX (also EDX for an eight-byte store on i386). The result is the
@@ -18971,6 +18997,10 @@ their first argument as a context. A variadic wrapper can dispatch a
 fixed-prototype callback through a named parameter, as when forwarding
 a prepared `va_list`. Neither the ellipsis nor a variadic callback proves
 such a dispatch. The register-save area does not add named parameters.
+Direct image accesses and field updates on an independent allocation in
+a device factory need not alias the private save area. Continue to check
+the stored value for escape, and do not assume an unknown call returns a
+fresh allocation.
 After proving the frame, bind a missing named input only to its own
 full-width entry copy. In a linked amd64 kernel, a sparse callback
 that reads the sixth integer argument still needs the five preceding
@@ -19481,7 +19511,12 @@ carry one callee's result to another. A session's builds share those proofs
 (`X87CallGraphCache::contract`): each answer is kept with the no-return
 answers of the incomplete lifts its proof read and holds while they do, as
 kept context uses do, so a callee is proved once rather than once per caller.
-Builds with registration callees share no proof. A shape-checked integer
+Builds with registration callees share no proof. A standalone x86 call
+projection reads exceptional edges but not the integer frame. When its only
+handler source is a registration chain without scopes, no such edge can
+arise, so the projection skips the registration solve. Borrowed callee
+indexes, C++ continuations and integer-frame builds keep their full proofs.
+A shape-checked integer
 DIV/IDIV precondition preserves x87 state on normal continuation. It remains in the emitted body and grants no
 permission to suppress divide faults; malformed guards and unknown state
 intrinsics still refuse the call summary.

@@ -180,7 +180,8 @@ std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name,
   // asm/fpu/api.h, kernel/entry/common.c and asm/entry-common.h. A
   // call on a work-flag edge must not acquire the interrupted GPRs as
   // parameters or turn the last task pointer into a return value.
-  if (Name == "switch_fpu_return" || Name == "fpregs_assert_state_consistent" ||
+  if (Name == "preempt_schedule" || Name == "preempt_schedule_notrace" ||
+      Name == "switch_fpu_return" || Name == "fpregs_assert_state_consistent" ||
       Name == "fpregs_mark_activate" || Name == "schedule" ||
       Name == "fire_user_return_notifiers" || Name == "__stack_chk_fail" ||
       Name == "migrate_disable" || Name == "migrate_enable" ||
@@ -240,44 +241,8 @@ bool isPreemptThunk(const BinaryImage &Image, va_t Address,
                                          Address, {.Jumps = true});
   if (!Branch || !Branch->target())
     return false;
-  const va_t Start = *Branch->target();
-  if (Image.Arch == Arch::X64) {
-    // arch/x86/entry/thunk_64.S: frame, caller-saves, call, shared
-    // restoration epilogue. The short jump must reach the verified pops.
-    constexpr uint8_t Save[] = {0x55, 0x48, 0x89, 0xe5, 0x57, 0x56,
-                                0x52, 0x51, 0x50, 0x41, 0x50, 0x41,
-                                0x51, 0x41, 0x52, 0x41, 0x53};
-    constexpr uint8_t Restore[] = {0x41, 0x5b, 0x41, 0x5a, 0x41, 0x59, 0x41,
-                                   0x58, 0x58, 0x59, 0x5a, 0x5e, 0x5f, 0x5d};
-    constexpr size_t Prefix = sizeof(Save) + 5;
-    const auto *Body = Image.readVA(Start, Prefix + 2);
-    if (!Body || !Image.isCodeRange(Start, Prefix + 2) ||
-        Image.hasBytePatchIn(Start, Prefix + 2) ||
-        !std::equal(std::begin(Save), std::end(Save), Body) ||
-        Body[Prefix] != 0xeb)
-      return false;
-    const auto Call =
-        decodeDirectBranch(Image.Arch, Image.Mode, Body + sizeof(Save), 5,
-                           Start + sizeof(Save), {.Calls = true});
-    const va_t Exit =
-        Start + Prefix + 2 + static_cast<int8_t>(Body[Prefix + 1]);
-    const auto *Tail = Image.readVA(Exit, sizeof(Restore));
-    return Call && Call->target() &&
-           helperName(Image, *Call->target()) == Name && Tail &&
-           Image.isCodeRange(Exit, sizeof(Restore)) &&
-           !Image.hasBytePatchIn(Exit, sizeof(Restore)) &&
-           std::equal(std::begin(Restore), std::end(Restore), Tail) &&
-           isX86LinuxPlainReturn(Image, Exit + sizeof(Restore));
-  }
-  const auto *Code = Image.readVA(Start, 12);
-  if (!Code || !Image.isCodeRange(Start, 12) ||
-      Image.hasBytePatchIn(Start, 12) || Code[0] != 0x50 || Code[1] != 0x51 ||
-      Code[2] != 0x52 || Code[8] != 0x5a || Code[9] != 0x59 ||
-      Code[10] != 0x58 || Code[11] != 0xc3)
-    return false;
-  const auto Call = decodeDirectBranch(Arch::X86, Image.Mode, Code + 3, 5,
-                                       Start + 3, {.Calls = true});
-  return Call && Call->target() && helperName(Image, *Call->target()) == Name;
+  const auto Thunk = x86LinuxPreemptThunk(Image, *Branch->target());
+  return Thunk && Thunk->Scheduler == Name;
 }
 
 constexpr uint32_t family(uint64_t Reg) { return 1u << (Reg / 8); }
@@ -701,6 +666,16 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
   if (Atomic.consume_front("atomic64_"))
     return atomic64Call(Atomic, Pair);
   if (S.IsFunc && S.Size && Image.isCodeRange(S.Addr, S.Size)) {
+    // lib/bitmap.c: start is forwarded in ECX on the first iteration;
+    // the retry defines a new ECX. The three alignment/count words stay
+    // on the stack regardless of which helper bodies are selected.
+    if (Name == "bitmap_find_next_zero_area_off") {
+      auto Call = sixRegparmWords();
+      Call.BindDefinition = true;
+      return Call;
+    }
+    if (Name == "_find_next_zero_bit" || Name == "_find_next_bit")
+      return registers({RAX, RDX, RCX}, RAX, Volatile);
     if (rawPciAccess(Name))
       return rawPciCall(Image.Arch, Name);
     // arch/x86/events/perf_event.h: both methods take one event. Only
@@ -999,7 +974,8 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
       Call.ResultBytes = 1;
     return Call;
   }
-  if (isPreemptThunk(Image, Target, Name))
+  if (isPreemptThunk(Image, Target, Name) ||
+      isX86LinuxPreemptDefinition(Image, Target, Name))
     return registers({}, std::nullopt, 0);
   return std::nullopt;
 }
@@ -1346,6 +1322,67 @@ bool restoresExceptionFrame(const BinaryImage &Image, const Symbol &Return,
   return Jump && Jump->target() == User && Taken.target() == Kernel;
 }
 
+// Some vectors test the saved CS before error_entry. Prove both the
+// user-mode jump and the entire intervening kernel path. This locates
+// the save site only: both paths and all stack operations stay in LowIR.
+static unsigned splitExceptionPrefix(const BinaryImage &Image, va_t PC,
+                                     llvm::ArrayRef<uint8_t> Code,
+                                     bool Sentinel, unsigned &Words) {
+  constexpr uint8_t Test[] = {0xf6, 0x44, 0x24, 16, 3, 0x75};
+  constexpr unsigned Next = sizeof(Test) + 1;
+  if (Code.size() < Next ||
+      !std::equal(std::begin(Test), std::end(Test), Code.begin()))
+    return 0;
+  const unsigned Length = Code[sizeof(Test)];
+  if (Length > 127 || Length > Code.size() - Next)
+    return 0;
+  const auto Kernel = Code.slice(Next, Length);
+  // INT3 duplicates orig_ax and all five hardware words. Each push
+  // changes RSP, so the displacement must stay exactly five words.
+  constexpr uint8_t Copy[] = {0xff, 0x74, 0x24, 5 * 8};
+  if (Sentinel && Length == 6 * sizeof(Copy)) {
+    for (unsigned I = 0; I < Length; I += sizeof(Copy))
+      if (!std::equal(std::begin(Copy), std::end(Copy), Kernel.begin() + I))
+        return 0;
+    Words = 5;
+    return Next + Length;
+  }
+
+  // #DB/#MC and #VC call paranoid_entry, pass pt_regs to their
+  // kernel handler and jump to paranoid_exit. #VC first changes
+  // stacks and moves the hardware error code into RSI.
+  constexpr uint8_t PassFrame[] = {0x48, 0x89, 0xe7};
+  constexpr uint8_t SwitchIST[] = {0x48, 0x89, 0xc4, 0x48, 0x8b, 0x74, 0x24,
+                                   120,  0x48, 0xc7, 0x44, 0x24, 120,  0xff,
+                                   0xff, 0xff, 0xff, 0x48, 0x89, 0xe7};
+  constexpr unsigned FirstCall = 5 + sizeof(PassFrame);
+  if (Length != FirstCall + (Sentinel ? 0 : 5 + sizeof(SwitchIST)) + 10 ||
+      !std::equal(std::begin(PassFrame), std::end(PassFrame),
+                  Kernel.begin() + 5) ||
+      (!Sentinel && !std::equal(std::begin(SwitchIST), std::end(SwitchIST),
+                                Kernel.begin() + FirstCall + 5)) ||
+      Kernel[Length - 10] != 0xe8)
+    return 0;
+  const auto Transfer = [&](unsigned At, llvm::StringRef Name, bool Jump) {
+    if (Kernel[At] != (Jump ? 0xe9 : 0xe8))
+      return false;
+    const auto B =
+        decodeDirectBranch(Image.Arch, Image.Mode, Kernel.data() + At, 5,
+                           PC + Next + At, {.Jumps = Jump, .Calls = !Jump});
+    if (!B || !B->target())
+      return false;
+    const auto *S = Image.findSymbolAt(*B->target());
+    return S && S->Name == Name && S->Origin == NameOrigin::Stated &&
+           !S->IsBoundaryGuess && !S->IsSection &&
+           Image.isCodeAddress(S->Addr) && !Image.functionHasBytePatch(S->Addr);
+  };
+  if (!Transfer(0, "paranoid_entry", false) ||
+      !Transfer(Length - 5, "paranoid_exit", true) ||
+      (!Sentinel && !Transfer(FirstCall, "vc_switch_off_ist", false)))
+    return 0;
+  return Next + Length;
+}
+
 // Verify both ends of idtentry_body. A vector starts with CLD and
 // optionally supplies orig_ax; its handler consumes the returned pt_regs
 // as the new SP. A Xen shim additionally pops RCX and R11 before jumping.
@@ -1387,14 +1424,18 @@ void indexExceptionFrames(const BinaryImage &Image, X86LinuxCalls &Calls,
     const bool Sentinel = Code[I] == 0x6a && Code[I + 1] == 0xff;
     if (Sentinel)
       I += 2;
+    unsigned Words = Sentinel ? 2 : 3;
+    if (Code[I] != 0xe8)
+      I += splitExceptionPrefix(Image, S->Addr + I, {Code + I, S->Size - I},
+                                Sentinel, Words);
     if (S->Size < I + Branch + sizeof(Switch) ||
         !std::equal(std::begin(Switch), std::end(Switch), Code + I + Branch))
       continue;
     const auto Call = decodeDirectBranch(Image.Arch, Image.Mode, Code + I,
                                          Branch, S->Addr + I, {.Calls = true});
     if (Call && Call->target() == Save)
-      Calls.ExceptionFrames.try_emplace(
-          S->Addr, Frame{S->Addr + I, Save, Sentinel ? 2u : 3u, false});
+      Calls.ExceptionFrames.try_emplace(S->Addr,
+                                        Frame{S->Addr + I, Save, Words, false});
   }
   for (auto [Addr, Site, Target, Push] : Shims) {
     auto It = Calls.ExceptionFrames.find(Target);
@@ -1507,9 +1548,9 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
         S.IsFunc && llvm::StringRef(S.Name).starts_with("ZSTD_")
             ? zstdMemoryParameters(S.Name)
             : llvm::ArrayRef<FixedIntegerCallArguments::Parameter>();
-    if (S.IsFunc &&
-        (Count || !Memory.empty() || S.Name == "__SCT__preempt_schedule" ||
-         S.Name == "__SCT__preempt_schedule_notrace")) {
+    if (S.IsFunc && (Count || !Memory.empty() ||
+                     isX86LinuxPreemptDefinition(Image, S.Addr, S.Name) ||
+                     isPreemptThunk(Image, S.Addr, S.Name))) {
       if (!S.Size || !Image.isCodeRange(S.Addr, S.Size) ||
           Image.functionHasBytePatch(S.Addr))
         continue;
@@ -1529,10 +1570,8 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
           Call.Arguments.Parameters.push_back(
               {SourceABICarrierKind::IntegerRegister, RSI, 0,
                uint16_t(S.Name == "__common_interrupt" ? 4 : 8)});
-      } else if (isPreemptThunk(Image, S.Addr, S.Name))
+      } else
         Call.Preserved = 0xffffu;
-      else
-        continue;
       if (Selected.try_emplace(S.Addr, &S).second)
         Calls.Direct.try_emplace(S.Addr, std::move(Call));
     } else if (S.IsFunc &&
@@ -1557,8 +1596,11 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
   if (!AmbiguousReturn && Return && Kernel && User &&
       restoresExceptionFrame(Image, *Return, Kernel->Addr, User->Addr))
     Calls.ExceptionReturn = Return->Addr;
-  if (ExceptionEntry && *ExceptionEntry != InvalidVA)
+  if (ExceptionEntry && *ExceptionEntry != InvalidVA) {
     indexExceptionFrames(Image, Calls, *ExceptionEntry, Entries);
+    if (!Calls.ExceptionFrames.empty())
+      Calls.ExceptionSave = ExceptionEntry;
+  }
   discardConflictingAliases(Image, Calls, Selected);
   PV.publish(Image, Calls);
 }
@@ -2967,7 +3009,8 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
     Trace.collect(S);
     PV.collect(Image, S);
     if (!S.IsFunc &&
-        !llvm::StringRef(S.Name).starts_with("__put_user_nocheck_")) {
+        !llvm::StringRef(S.Name).starts_with("__put_user_nocheck_") &&
+        !isX86LinuxPreemptDefinition(Image, S.Addr, S.Name)) {
       if (S.Name == "apic")
         Apic = &S;
       else if (S.Name == "apic_default")

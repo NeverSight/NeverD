@@ -195,6 +195,12 @@ bool ResearchRuntime::recoverChat(const Project &project,
     return skip();
   return true;
 }
+bool ResearchRuntime::ownsAttachedSession(const QString &objectId,
+                                          const QString &identity) const {
+  const auto *engine = Engines.value(objectId);
+  return engine && engine->ready() && engine->attachedWorker() &&
+         engine->identity() == identity;
+}
 void ResearchRuntime::retireEngines() {
   Q_ASSERT(!Running);
   qDeleteAll(Engines);
@@ -451,7 +457,8 @@ bool ResearchRuntime::prepareSummary(const ModelProfile &profile,
   BackgroundUsage = {};
   auto budget = std::make_shared<RunBudget>();
   auto *loop = new HarnessLoop(ProjectValue.Id, id, chat, key, budget, this);
-  SessionTotals.track(loop->modelClient());
+  SessionTotals.track(loop->modelClient(), RunId, "background",
+                      [loop] { return loop->requestPhase(); });
   Preview = loop;
   loop->CompactOnly = loop->PrepareOnly = true;
   connect(loop, &HarnessLoop::finished, this,
@@ -530,13 +537,14 @@ bool ResearchRuntime::discardCompaction() {
 
 bool ResearchRuntime::compact(const Project &project,
                               const ModelProfile &profile, const QString &key,
-                              const QString &session, bool side,
-                              QString &error) {
+                              const QString &session, bool side, QString &error,
+                              const QJsonObject &selection) {
   ResearchRunOptions options;
   options.SessionId = session;
   options.SideConversation = side;
   options.UserPrompt = QStringLiteral("");
   options.CompactOnly = true;
+  options.CompactSelection = selection;
   options.UseMemory = options.UseAnalysisRole = false;
   return start(project, profile, key, {}, {}, {}, {}, error, options);
 }
@@ -674,6 +682,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   Root->ProjectDirectory = project.Directory;
   Root->OutputSchema = std::move(options.OutputSchema);
   Root->CompactOnly = options.CompactOnly;
+  Root->CompactSelection = std::move(options.CompactSelection);
   Root->Prepared = std::move(ready);
   if (join) {
     Root->PreviewPending = true;
@@ -792,7 +801,9 @@ HarnessLoop *ResearchRuntime::node(const AnalysisObject *object, int depth,
   const QString id = uid();
   ++StartingNodes;
   auto *loop = new HarnessLoop(ProjectValue.Id, id, Profile, Key, Budget, this);
-  SessionTotals.track(loop->modelClient());
+  SessionTotals.track(loop->modelClient(), RunId,
+                      depth ? "child" : "foreground",
+                      [loop] { return loop->requestPhase(); });
   loop->tools().setAccess(Access);
   loop->tools().setEager(EagerTools);
   loop->ReviewAllGaps = ReviewAllGaps;
@@ -1224,7 +1235,7 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
         reply(call, value);
       });
   add("read_project_file",
-      "Read a UTF-8 text file relative to the project folder.",
+      "Read known project-relative UTF-8 files without listing or searching.",
       {param("path", "Relative file path")}, [this](Call call) {
         const QString relative = argument(this, call, "path");
         // Judge the model's path as text first: resolving a network path
@@ -1406,7 +1417,8 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
     }
   }
   if (!object) {
-    add("list_objects", "List project objects, IDs and hashes.", {},
+    add("list_objects",
+        "List analysis objects (not project files), IDs and hashes.", {},
         [this](Call call) {
           QJsonArray objects;
           for (const auto &o : ProjectValue.Objects)
@@ -1619,7 +1631,10 @@ void ResearchRuntime::withEngine(const AnalysisObject &object, Call call,
             "NeverD installation or configure an external MCP provider."}});
     return;
   }
-  if (auto *engine = Engines.value(object.Id); engine && engine->ready()) {
+  const auto transport = native ? AnalysisSession::Transport::Worker
+                                : AnalysisSession::Transport::Mcp;
+  if (auto *engine = Engines.value(object.Id);
+      engine && engine->readyFor(program, object, transport, GuiAttachment)) {
     ready(engine);
     return;
   }
@@ -1636,10 +1651,7 @@ void ResearchRuntime::withEngine(const AnalysisObject &object, Call call,
   auto *engine = new AnalysisSession(this);
   Engines.insert(object.Id, engine);
   engine->start(
-      program, object,
-      native ? AnalysisSession::Transport::Worker
-             : AnalysisSession::Transport::Mcp,
-      Profile.TimeoutSeconds,
+      program, object, transport, Profile.TimeoutSeconds,
       [this, engine, object](QJsonObject result) {
         const auto waiters = EngineWaiters.take(object.Id);
         const auto calls = EngineCalls.take(object.Id);

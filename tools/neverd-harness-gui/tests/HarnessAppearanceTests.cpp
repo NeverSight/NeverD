@@ -8,6 +8,9 @@
 //===----------------------------------------------------------------------===//
 
 #include "app/MarkdownDocument.h"
+#include "app/PathDirectory.h"
+#include "app/ProjectDocument.h"
+#include "app/ProjectGit.h"
 #include "client/WorkspaceClient.h"
 #include "platform/HarnessAppearance.h"
 #include "platform/Translation.h"
@@ -19,10 +22,12 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QInputMethodEvent>
+#include <QJSValue>
 #include <QJsonDocument>
 #include <QLibraryInfo>
 #include <QLocale>
 #include <QPointer>
+#include <QProcess>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -32,8 +37,10 @@
 #include <QQuickWindow>
 #include <QScopeGuard>
 #include <QScreen>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTextCursor>
+#include <QTextLayout>
 #include <QUrl>
 #include <QWheelEvent>
 #include <QtTest>
@@ -68,6 +75,38 @@ class HarnessAppearanceTests : public QObject {
     return QGuiApplication::platformName() == "offscreen";
   }
 
+  // A disposable repository, local identity and empty local hook folder.
+  // The application never needs a remote, credentials or the source tree.
+  struct GitFixture {
+    QDir root;
+    QByteArray operator()(const QStringList &arguments) const {
+      QProcess command;
+      command.setWorkingDirectory(root.path());
+      auto env = QProcessEnvironment::systemEnvironment();
+      for (const auto &key : env.keys())
+        if (key.startsWith("GIT_", Qt::CaseInsensitive))
+          env.remove(key);
+      env.insert("GIT_CONFIG_NOSYSTEM", "1");
+      env.insert("GIT_CONFIG_GLOBAL", QProcess::nullDevice());
+      command.setProcessEnvironment(env);
+      command.start("git", arguments);
+      if (!command.waitForFinished() ||
+          command.exitStatus() != QProcess::NormalExit ||
+          command.exitCode() != 0)
+        return "git failed: " + command.readAllStandardError();
+      return command.readAllStandardOutput();
+    }
+    void init() const {
+      const auto &git = *this;
+      QCOMPARE(git({"init", "-q"}), "");
+      QCOMPARE(git({"config", "user.name", "Editor test"}), "");
+      QCOMPARE(git({"config", "user.email", "test@example.invalid"}), "");
+      QCOMPARE(git({"config", "commit.gpgsign", "false"}), "");
+      QCOMPARE(git({"config", "core.autocrlf", "false"}), "");
+      QCOMPARE(git({"config", "core.hooksPath", ".git/test-hooks"}), "");
+    }
+  };
+
   static QPoint textPoint(QQuickItem *editor, int position) {
     QRectF rect;
     QMetaObject::invokeMethod(editor, "positionToRectangle",
@@ -81,6 +120,9 @@ private slots:
     QVERIFY(!theme.isEmpty());
     qmlRegisterSingletonType(QUrl::fromLocalFile(theme), "NeverD.Harness", 1, 0,
                              "Theme");
+    qmlRegisterType<ProjectGit>("NeverD.Harness", 1, 0, "ProjectGit");
+    qmlRegisterType<ProjectDocument>("NeverD.Harness", 1, 0, "ProjectDocument");
+    qmlRegisterType<PathDirectory>("NeverD.Harness", 1, 0, "PathDirectory");
     qmlRegisterType<MarkdownDocument>("NeverD.Harness", 1, 0,
                                       "MarkdownDocument");
   }
@@ -818,6 +860,107 @@ ContextMeter {
     QCOMPARE(root->property("selected").toString(), "first");
   }
 
+  void compactSelectionsAreReversible() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+CompactSelection {
+    width: 400
+    transcript: ({messages:[{id:"q",text:"April 19 at the park."}]})
+    Component.onCompleted: reset({revision:"saved", session:"root", focusLimit:100,
+        bytesPerToken:3, sources:[{role:"user", id:"q", number:1, kind:"full",
+            pinKey:"turn", excerpt:"April"}]})
+}
+)",
+        QUrl::fromLocalFile(QFINDTESTDATA("../ui/CompactSelection.qml"))
+            .resolved(QUrl("PickerTest.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *passage = root->findChild<QObject *>("compactPassage");
+    auto *keep = root->findChild<QObject *>("keepPassage");
+    QVERIFY(passage && keep);
+    auto *menu =
+        QQmlExpression(qmlContext(passage), passage, "ContextMenu.menu")
+            .evaluate()
+            .value<QObject *>();
+    QVERIFY(menu);
+    QCOMPARE(menu->property("editor").value<QObject *>(), passage);
+    QVERIFY(!menu->property("writable").toBool());
+    QCOMPARE(passage->property("text").toString(), "April 19 at the park.");
+    QVERIFY(QMetaObject::invokeMethod(passage, "select", Q_ARG(int, 0),
+                                      Q_ARG(int, 8)));
+    QVERIFY(menu->property("selection").toBool());
+    QVERIFY(QMetaObject::invokeMethod(keep, "click"));
+    QCOMPARE(passage->property("text").toString(), "April 19");
+    QVERIFY(root->property("customized").toBool());
+    QVERIFY(QMetaObject::invokeMethod(keep, "click"));
+    QVERIFY(!root->property("customized").toBool());
+    QCOMPARE(passage->property("text").toString(), "April 19 at the park.");
+  }
+
+  void receiptAlertUsesReportedSessionTokens() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+ContextMeter {
+    sessionBackend: QtObject {
+        property string activeId: "p"
+        property var activeProject: ({sessionId:"one"})
+        function usageReport(side, tariff) {
+            return {active:{provider:"fixture",model:"test",route:"r"},
+                    session:{requests:1,unknown:1},turns:[],posts:[]}
+        }
+    }
+    usage: ({tokens:3000,sessionTotals:{input:80,output:19}})
+}
+)",
+        QUrl::fromLocalFile(QFINDTESTDATA("../ui/ContextMeter.qml"))
+            .resolved(QUrl("AlertTest.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *meter = qobject_cast<QQuickItem *>(root.get());
+    QQuickWindow window;
+    window.resize(500, 640);
+    meter->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QVERIFY(QMetaObject::invokeMethod(meter, "click"));
+    QTRY_VERIFY(visibleItem(window.contentItem(), "reviewCosts"));
+    QVERIFY(QMetaObject::invokeMethod(
+        visibleItem(window.contentItem(), "reviewCosts"), "click"));
+    QTRY_VERIFY(visibleItem(window.contentItem(), "tokenThreshold"));
+    visibleItem(window.contentItem(), "tokenThreshold")
+        ->setProperty("text", "100");
+    auto *refresh = visibleItem(window.contentItem(), "priceReceipts");
+    QVERIFY(refresh && QMetaObject::invokeMethod(refresh, "click"));
+    QCOMPARE(meter->property("threshold").toInt(), 100);
+    QVERIFY(!meter->property("reached").toBool());
+    meter->setProperty(
+        "usage", QVariantMap{{"sessionTotals",
+                              QVariantMap{{"input", 80}, {"output", 20}}}});
+    QVERIFY(meter->property("reached").toBool());
+    auto *backend = qvariant_cast<QObject *>(meter->property("sessionBackend"));
+    QVERIFY(backend);
+    backend->setProperty("activeProject", QVariantMap{{"sessionId", "two"}});
+    QVERIFY(!meter->property("reached").toBool());
+  }
+
   void sessionTotalsDoNotInventUsage() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
@@ -1381,6 +1524,374 @@ ChatComposer {
   void shortcutGuidePreservesTheFocusedDraft() {
     checkMainWindow(WindowCheck::Shortcuts);
   }
+  void projectGitReview() {
+    if (QStandardPaths::findExecutable("git").isEmpty())
+      QSKIP("Git not installed");
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QDir root(directory.path());
+    const GitFixture git{root};
+    git.init();
+    QVERIFY(!QTest::currentTestFailed());
+    const auto write = [&](const QString &path, const QByteArray &bytes) {
+      QFile file(root.filePath(path));
+      return file.open(QIODevice::WriteOnly) &&
+             file.write(bytes) == bytes.size();
+    };
+    const QString name = "-notes [1] #一.txt";
+    const QString other = "-notes 1 #一.txt";
+    QVERIFY(write(name, "line one\n"));
+    QVERIFY(write(other, "not selected\n"));
+    QVERIFY(root.mkdir(".nd-harness"));
+    QVERIFY(write(".nd-harness/private.txt", "not part of the project\n"));
+    ProjectGit scm;
+    QSignalSpy commits(&scm, &ProjectGit::committed);
+    const auto ready = [&] {
+      QTRY_VERIFY_WITH_TIMEOUT(!scm.busy(), 15000);
+      QVERIFY2(scm.problem().isEmpty(), qPrintable(scm.problem()));
+    };
+    scm.trust(root.path());
+    ready();
+    QVERIFY(!scm.branch().isEmpty());
+    QCOMPARE(scm.changes().size(), 2);
+    QVERIFY(scm.staged().isEmpty() && !scm.canCommit());
+    scm.showDiff(name, false);
+    ready();
+    QVERIFY(scm.diff().contains("+line one"));
+    QCOMPARE(scm.additions(), 1);
+    QCOMPARE(scm.deletions(), 0);
+    QCOMPARE(scm.hunkCount(), 1);
+    QCOMPARE(scm.lineNumbers(scm.nextHunk(1, false) + 1), QPoint(0, 1));
+    scm.stage(name, true);
+    ready();
+    QCOMPARE(scm.staged().size(), 1);
+    QCOMPARE(scm.staged().first().toMap().value("path").toString(), name);
+    scm.stage(name, false);
+    ready();
+    QVERIFY(scm.staged().isEmpty());
+    QVERIFY(QFile::exists(root.filePath(name)));
+    scm.stage(name, true);
+    ready();
+    QVERIFY(write(name, "line two\n"));
+    scm.showDiff(name, true);
+    ready();
+    QVERIFY(scm.diff().contains("+line one"));
+    QVERIFY(!scm.diff().contains("line two"));
+    QCOMPARE(scm.changes().size(), 2);
+    scm.commit("Initial review");
+    ready();
+    QCOMPARE(commits.size(), 1);
+    QCOMPARE(git({"show", "HEAD:" + name}), "line one\n");
+    QCOMPARE(git({"ls-files", "-z"}), name.toUtf8() + '\0');
+    scm.showDiff(name, false);
+    ready();
+    QVERIFY(scm.diff().contains("-line one") &&
+            scm.diff().contains("+line two"));
+    QCOMPARE(scm.lineNumbers(scm.nextHunk(1, false)), QPoint());
+    QCOMPARE(scm.lineNumbers(scm.nextHunk(1, false) + 1), QPoint(1, 0));
+    QCOMPARE(scm.lineNumbers(scm.nextHunk(1, false) + 2), QPoint(0, 1));
+    scm.stage(name, true);
+    ready();
+    scm.stage(name, false);
+    ready();
+    QVERIFY(scm.staged().isEmpty());
+    QVERIFY(scm.changes().size() == 2);
+    scm.stage(name, true);
+    ready();
+    // Even if the list of names is identical, an external re-stage is
+    // a different index. Never commit the new bytes on the old review.
+    QVERIFY(write(name, "line 333\n"));
+    QCOMPARE(git({"--literal-pathspecs", "add", "--", name}), "");
+    scm.commit("Out of date");
+    QTRY_VERIFY(!scm.busy());
+    QVERIFY(!scm.problem().isEmpty());
+    QCOMPARE(commits.size(), 1);
+    QCOMPARE(git({"show", "HEAD:" + name}), "line one\n");
+    scm.showDiff(name, true);
+    ready();
+    QVERIFY(scm.diff().contains("+line 333"));
+    scm.commit("Reviewed");
+    ready();
+    QCOMPARE(commits.size(), 2);
+
+    // Index two distant changes. File headers and the missing-newline
+    // marker must not count towards either column.
+    QByteArray longText;
+    for (int n = 1; n <= 40; ++n)
+      longText += QByteArray::number(n) + '\n';
+    QVERIFY(write(other, longText));
+    scm.stage(other, true);
+    ready();
+    longText.replace("1\n2\n", "1\nextra\n2\n");
+    longText.chop(3);
+    longText += "last";
+    QVERIFY(write(other, longText));
+    scm.showDiff(other, false);
+    ready();
+    QCOMPARE(scm.hunkCount(), 2);
+    QCOMPARE(scm.additions(), 2);
+    QCOMPARE(scm.deletions(), 1);
+    const auto first = scm.nextHunk(1, false);
+    const auto last = scm.nextHunk(first, false);
+    QVERIFY(first > 1 && last > first);
+    QCOMPARE(scm.nextHunk(last, false), first);
+    QCOMPARE(scm.nextHunk(first, true), last);
+    QCOMPARE(scm.lineNumbers(first + 1), QPoint(1, 1));
+    QCOMPARE(scm.lineNumbers(first + 2), QPoint(0, 2));
+    QCOMPARE(scm.lineNumbers(first + 3), QPoint(2, 3));
+    QCOMPARE(scm.lastLine(), 41);
+    scm.stage(other, false);
+    ready();
+    QCOMPARE(scm.hunkCount(), 0);
+    QVERIFY(QFile::remove(root.filePath(name)));
+    scm.refresh();
+    ready();
+    scm.stage(name, true);
+    ready();
+    QCOMPARE(scm.staged().first().toMap().value("status").toString(), "D");
+    scm.stage(name, false);
+    ready();
+    QVERIFY(!QFile::exists(root.filePath(name)));
+    // A directory may have been removed along with its last file.
+    const QString nested = "gone/nested.txt";
+    QVERIFY(root.mkdir("gone"));
+    QVERIFY(write(nested, "nested\n"));
+    QCOMPARE(git({"add", "--", nested}), "");
+    QCOMPARE(git({"commit", "-qm", "Folder"}), "");
+    QVERIFY(QFile::remove(root.filePath(nested)));
+    QVERIFY(root.rmdir("gone"));
+    scm.showDiff(nested, false);
+    ready();
+    QVERIFY(scm.diff().contains("-nested"));
+    scm.stage(nested, true);
+    ready();
+    QCOMPARE(scm.staged().first().toMap().value("status").toString(), "D");
+    scm.stage(nested, false);
+    ready();
+    QVERIFY(!QFile::exists(root.filePath(nested)));
+    scm.stage("../outside", true);
+    QTRY_VERIFY(!scm.busy());
+    QVERIFY(!scm.problem().isEmpty());
+    QCOMPARE(git({"add", "--", ".nd-harness/private.txt"}), "");
+    scm.refresh();
+    ready();
+    QVERIFY(!scm.canCommit());
+    scm.commit("Blocked");
+    QTRY_VERIFY(!scm.busy());
+    QCOMPARE(commits.size(), 2);
+    QVERIFY(!scm.problem().isEmpty());
+  }
+
+  void editTextFile() {
+    QTemporaryDir root;
+    const auto path = root.filePath("note # 25% [一].py");
+    QFile file(path);
+    const auto write = [&](const QByteArray &bytes) {
+      const bool written =
+          file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+      file.close();
+      return written;
+    };
+    const auto read = [&] {
+      if (!file.open(QIODevice::ReadOnly))
+        return QByteArray{};
+      const auto bytes = file.readAll();
+      file.close();
+      return bytes;
+    };
+
+    const QByteArray sample =
+        "\xef\xbb\xbf# 示例\xc2\xa0\xe2\x98\x95\r\nvalue = 24\r\nprint(value)";
+    QVERIFY(write(sample));
+    QTextDocument text;
+    ProjectDocument doc;
+    doc.attachText(&text);
+    QVERIFY2(doc.open(root.path(), path, {}, false), qPrintable(doc.problem()));
+    QVERIFY(!doc.modified());
+    QCOMPARE(doc.language(), "python");
+    QCOMPARE(doc.indentation(), "    ");
+    QVERIFY(doc.encoding().contains("BOM") && doc.encoding().endsWith("CRLF"));
+    QCOMPARE(doc.lineAt(doc.lineStart(2)), 2);
+    QCOMPARE(doc.findText("VALUE", 0, false, false), doc.lineStart(2));
+    QCOMPARE(doc.findText("VALUE", 0, false, true), -1);
+    QCOMPARE(doc.findText("value", 0, true, true), doc.lineStart(3) + 6);
+    QCOMPARE(doc.replaceAll("value", "price", true), 2);
+    QVERIFY(doc.modified());
+    text.undo();
+    QVERIFY(!doc.modified());
+    text.redo();
+    QVERIFY2(doc.save({}), qPrintable(doc.problem()));
+    QCOMPARE(read(), QByteArray(sample).replace("value", "price"));
+    QVERIFY(!doc.modified());
+    text.undo();
+    QVERIFY(doc.modified());
+
+    // A same-size external edit is still a conflict. No automatic retries.
+    const auto external = QByteArray(sample).replace("value", "other");
+    QVERIFY(write(external));
+    QVERIFY(!doc.save({}));
+    QVERIFY(doc.conflict() && doc.modified());
+    QCOMPARE(read(), external);
+    QVERIFY2(doc.reload({}), qPrintable(doc.problem()));
+    QVERIFY(!doc.conflict() && !doc.modified());
+    QVERIFY(!text.isUndoAvailable());
+    QCOMPARE(doc.replace(doc.lineStart(2), doc.lineStart(2) + 5, "total"),
+             doc.lineStart(2) + 5);
+    QVERIFY(!doc.save({path}));
+    QCOMPARE(read(), external);
+    QVERIFY(file.remove());
+    QVERIFY(!doc.save({}));
+    QVERIFY(!file.exists());
+    QVERIFY(!doc.reload({}));
+    QVERIFY(doc.modified());
+    QVERIFY(text.toPlainText().contains("total"));
+
+    QVERIFY(write("if ok:\n  pass\n"));
+    QVERIFY(doc.open(root.path(), path, {}, false));
+    QCOMPARE(doc.indentation(), "  ");
+    QVERIFY(write("if ok:\n\tpass\n"));
+    QVERIFY(doc.open(root.path(), path, {}, false));
+    QCOMPARE(doc.indentation(), "\t");
+
+    for (const auto &bad :
+         {QByteArray("a\0b", 3), QByteArray("\xff"), QByteArray("a\nb\r\n")}) {
+      QVERIFY(write(bad));
+      QVERIFY(!doc.open(root.path(), path, {}, false));
+      QCOMPARE(read(), bad);
+    }
+  }
+
+  void createProjectTextFile() {
+    QTemporaryDir root;
+    QTemporaryDir outside;
+    QVERIFY(root.isValid() && outside.isValid());
+    QTextDocument text;
+    ProjectDocument doc;
+    doc.attachText(&text);
+    for (const auto *name : {"../else", ".nd-agent/a", ".ND-HARNESS/record",
+                             ".git", "app.neverd/data"})
+      QVERIFY(!doc.open(root.path(), root.filePath(name), {}, true));
+    const auto path = root.filePath("A + B.py");
+    QVERIFY(!doc.open(root.path(), outside.filePath("else"), {}, true));
+    QVERIFY(doc.open(root.path(), path, {}, true));
+    QVERIFY(doc.modified());
+    QVERIFY(!QFile::exists(path));
+    doc.replace(0, 0, "print(1)\n");
+    QVERIFY(doc.save({}));
+    QVERIFY(!doc.modified());
+    QVERIFY(!doc.open(root.path(), path, {}, true));
+    QVERIFY(!doc.open(root.path(), path, {path}, false));
+    const auto second = root.filePath("other.txt");
+    QVERIFY(doc.open(root.path(), second, {}, true));
+    QFile concurrent(second);
+    QVERIFY(concurrent.open(QIODevice::WriteOnly));
+    QCOMPARE(concurrent.write("other"), 5);
+    concurrent.close();
+    QVERIFY(!doc.save({}));
+    QVERIFY(concurrent.open(QIODevice::ReadOnly));
+    QCOMPARE(concurrent.readAll(), "other");
+#ifndef Q_OS_WIN
+    const auto alias = root.filePath("link");
+    QVERIFY(QFile::link(path, alias));
+    QVERIFY(!doc.open(root.path(), alias, {}, false));
+    const auto sub = root.filePath("linked");
+    QVERIFY(QFile::link(outside.path(), sub));
+    QVERIFY(!doc.open(root.path(), sub + "/other", {}, true));
+#endif
+  }
+
+  void editSyntaxDoesNotModifyText() {
+    QTextDocument document;
+    // Like the live editor, install the layout that drives contentsChange.
+    document.documentLayout();
+    document.setPlainText("'''open\ninside\n'''\nvalue = True");
+    document.setModified(false);
+    syntax::EditorHighlighter highlighter(&document);
+    const QColor stringColor("#db8432");
+    highlighter.setStyle("python", {{"string", stringColor}});
+    const auto colored = [&](int line) {
+      const auto colors = document.findBlockByNumber(line).layout()->formats();
+      return !colors.isEmpty() &&
+             colors.first().format.foreground().color() == stringColor;
+    };
+    QVERIFY(colored(1));
+    QVERIFY(!colored(3));
+    QVERIFY(!document.isModified() && !document.isUndoAvailable());
+    QTextCursor cursor(&document);
+    cursor.setPosition(3, QTextCursor::KeepAnchor);
+    cursor.removeSelectedText();
+    QVERIFY(!colored(1));
+    QVERIFY(colored(3));
+    document.undo();
+    QVERIFY(colored(1));
+    QVERIFY(!document.isModified());
+  }
+
+  void pathDirectory() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QDir dir(root.path());
+    QVERIFY(dir.mkdir("notes"));
+    for (const auto *name : {"10.md", "02.txt", ".hidden", "note #23 %20.md"}) {
+      QFile file(dir.filePath(name));
+      QVERIFY(file.open(QIODevice::WriteOnly));
+      if (QString(name) == "10.md")
+        QCOMPARE(file.write("larger file"), 11);
+    }
+    PathDirectory listing;
+    QVERIFY(listing.enter(dir.filePath("notes"), true, false));
+    QVERIFY(listing.enter(root.path(), false, false));
+    QTRY_VERIFY(!listing.loading());
+    QCOMPARE(listing.rowCount(), 4);
+    QVERIFY(listing.folderAt(0));
+    listing.order(true, true);
+    QVERIFY(listing.folderAt(0));
+    QCOMPARE(listing.nameAt(1), "10.md");
+    listing.order(true, false);
+    QCOMPARE(listing.nameAt(3), "10.md");
+    listing.order(false, false);
+    listing.filter("no", "Markdown (*.md *.markdown)");
+    QCOMPARE(listing.rowCount(), 2);
+    QCOMPARE(listing.nameAt(1), "note #23 %20.md");
+    const auto file = listing.inspect(listing.nameAt(1), "", "");
+    QCOMPARE(file.value("url").toUrl().toLocalFile(),
+             dir.filePath(listing.nameAt(1)));
+    QVERIFY(
+        listing.inspect("02.txt", "", "Markdown (*.md *.markdown)").isEmpty());
+    QCOMPARE(
+        listing.inspect("memo", "ndmemory.json", "Memory (*.ndmemory.json)")
+            .value("url")
+            .toUrl()
+            .toLocalFile(),
+        dir.filePath("memo.ndmemory.json"));
+    QVERIFY(!listing.enter("missing", true, true));
+    QVERIFY(!listing.createFolder("new/child"));
+    QVERIFY(listing.createFolder("New folder"));
+    QVERIFY(listing.enter(".", true, false));
+    listing.filter("", "");
+    QTRY_VERIFY(!listing.loading());
+    QCOMPARE(listing.rowCount(), 2);
+    QVERIFY(listing.enter(".", false, true));
+    QTRY_VERIFY(!listing.loading());
+    QCOMPARE(listing.rowCount(), 6);
+  }
+
+  void reviewStagedAndSavedFilesInWorkspace() {
+    if (QStandardPaths::findExecutable("git").isEmpty())
+      QSKIP("Git not installed");
+    checkMainWindow(WindowCheck::SourceControl);
+  }
+  void editInWorkspace() { checkMainWindow(WindowCheck::Editor); }
+  void pickPathsInWindow() { checkMainWindow(WindowCheck::Paths); }
+  void navigateSourceFile_data() {
+    QTest::addColumn<QString>("language");
+    QTest::addColumn<QString>("theme");
+    QTest::newRow("CJK") << QString("zh-CN") << QString("dark");
+    QTest::newRow("RTL") << QString("ar") << QString("light");
+    QTest::newRow("long labels") << QString("de") << QString("hc-dark");
+    QTest::newRow("English") << QString("en") << QString("hc-light");
+  }
+  void navigateSourceFile() { checkMainWindow(WindowCheck::Source); }
   void openAndFindInProjectFile() { checkMainWindow(WindowCheck::Files); }
   void addContextWithNoObjects() { checkMainWindow(WindowCheck::Context); }
   void composerMouseSelection() { checkMainWindow(WindowCheck::Selection); }
@@ -1417,6 +1928,10 @@ private:
     SideChat,
     Context,
     Files,
+    Paths,
+    Editor,
+    SourceControl,
+    Source,
     Selection,
     Repeat
   };
@@ -1670,6 +2185,250 @@ private:
     }
   }
 
+  static void checkSourceNavigation(QQuickWindow *window,
+                                    WorkspaceClient &workspace,
+                                    const QString &project) {
+    const auto find = [&](const char *name) {
+      return visibleItem(window->contentItem(), name);
+    };
+    auto *editor = find("requestComposer");
+    auto *side = find("sideChatComposer");
+    QVERIFY(editor && side);
+    editor->setProperty("text", "Main notes");
+    side->setProperty("text", "Side notes");
+    editor->forceActiveFocus();
+
+    const QDir root(project);
+    QVERIFY(root.mkdir("notes"));
+    const auto write = [&](const QString &name, const QByteArray &text) {
+      QFile file(root.filePath(name));
+      return file.open(QIODevice::WriteOnly) && file.write(text) == text.size();
+    };
+    const QByteArray chapter = "title = '春 🌱'\n\n";
+    const QByteArray wide = "# " + QByteArray("pages ").repeated(48) + "finish";
+    const QByteArray page = chapter + wide + "\n";
+    const auto text = page.repeated(40);
+    auto crlf = text;
+    QVERIFY(write("notes/book.py", crlf.replace("\n", "\r\n")));
+    QVERIFY(write("book.py", "different"));
+    QVERIFY(write("notes/intro.md", "**Start**\n\n# Reading\n"));
+    workspace.toggleDirectory(root.filePath("notes"));
+    workspace.previewFile(root.filePath("notes/book.py"));
+    QTRY_VERIFY(find("previewDocument") &&
+                find("previewDocument")->hasActiveFocus());
+    auto *body = find("previewDocument");
+    auto *pane = body->property("viewport").value<QQuickItem *>();
+    QVERIFY(pane);
+    const auto doc = QString::fromUtf8(text);
+    QTRY_COMPARE(body->property("length").toInt(), doc.size());
+    QTRY_COMPARE(pane->property("contentHeight").toReal(), body->height());
+    QCOMPARE(body->property("cursorPosition").toInt(), 0);
+    const auto top = [&] { return pane->property("contentY").toReal(); };
+    const auto left = [&] { return pane->property("contentX").toReal(); };
+    const auto at = [&](int pos) {
+      const auto p = pane->mapFromScene(textPoint(body, pos));
+      return pane->contains(p) &&
+             p.x() >= body->property("leftPadding").toReal() - 1;
+    };
+    const auto middle = QString::fromUtf8(page).size() * 20;
+    const auto command = Qt::ControlModifier;
+    const auto jump = [&](const QString &line) {
+      QTest::keyClick(window, Qt::Key_L, command);
+      QTRY_VERIFY(find("sourceLineInput") &&
+                  find("sourceLineInput")->hasActiveFocus());
+      find("sourceLineInput")->setProperty("text", line);
+    };
+    // Live preview never changes a backwards selection. Invalid input and
+    // Escape restore both axes rather than silently clamping to another line.
+    QVERIFY(QMetaObject::invokeMethod(body, "select", Q_ARG(int, 5),
+                                      Q_ARG(int, 0)));
+    pane->setProperty("contentY", 35);
+    jump("61");
+    QTRY_VERIFY(at(middle));
+    auto *field = find("sourceLineInput");
+    QVERIFY(field);
+    for (const auto &bad : {"0", "122", "1.5", "-1", "2-1", "1e2", "61:"}) {
+      field->setProperty("text", bad);
+      QTest::keyClick(window, Qt::Key_Return);
+      QVERIFY(field->hasActiveFocus());
+      QTRY_COMPARE(top(), 35);
+    }
+    field->setProperty("text", "121");
+    QTRY_VERIFY(at(doc.size()));
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(body->hasActiveFocus());
+    QCOMPARE(body->property("selectedText").toString(), "title");
+    QCOMPARE(body->property("cursorPosition").toInt(), 0);
+    QCOMPARE(top(), 35);
+
+    // Logical lines, including blank ones, survive wrapping and UTF-16.
+    jump("62");
+    QTest::keyClick(window, Qt::Key_Return);
+    QTRY_VERIFY(body->hasActiveFocus());
+    QCOMPARE(body->property("cursorPosition").toInt(),
+             doc.indexOf("\n\n", middle) + 1);
+    QTRY_VERIFY(at(middle));
+    QVERIFY(find("sourceLineButton"));
+    QVERIFY(QMetaObject::invokeMethod(find("sourceLineButton"), "click"));
+    QTRY_VERIFY(find("sourceLineInput"));
+    find("sourceLineInput")->setProperty("text", "61-63");
+    QTest::keyClick(window, Qt::Key_Return);
+    QTRY_VERIFY(body->hasActiveFocus());
+    const auto begin = body->property("selectionStart").toInt();
+    const auto end = body->property("selectionEnd").toInt();
+    QCOMPARE(begin, middle);
+    QCOMPARE(doc.mid(begin, end - begin), QString::fromUtf8(page.chopped(1)));
+    if (hasIsolatedClipboard()) {
+      QTest::keyClick(window, Qt::Key_C, command | Qt::ShiftModifier);
+      QTRY_COMPARE(QGuiApplication::clipboard()->text(), "notes/book.py:61-63");
+      QTest::keyClick(window, Qt::Key_C, command);
+      QCOMPARE(QGuiApplication::clipboard()->text(),
+               QString::fromUtf8(page.chopped(1)));
+    }
+    QVERIFY(workspace.draftContext().isEmpty());
+    // Merely opening Go to Line must not move the selected range.
+    const auto original = top();
+#ifdef Q_OS_MACOS
+    constexpr auto control = Qt::MetaModifier;
+#else
+    constexpr auto control = Qt::ControlModifier;
+#endif
+    QTest::keyClick(window, Qt::Key_G, control);
+    QTRY_VERIFY(find("sourceLineInput") &&
+                find("sourceLineInput")->hasActiveFocus());
+    QCOMPARE(top(), original);
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(body->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Z, Qt::AltModifier);
+    QTRY_VERIFY(pane->property("contentWidth").toReal() > pane->width() * 2);
+    QTRY_VERIFY(at(middle));
+    QCOMPARE(body->property("selectionStart").toInt(), begin);
+    QCOMPARE(body->property("selectionEnd").toInt(), end);
+
+    auto *gutter = find("sourceGutter");
+    QVERIFY(gutter);
+    const auto gutterX = [&] {
+      return gutter->mapToScene(gutter->boundingRect().center()).x();
+    };
+    const auto x = gutterX();
+    const auto point =
+        pane->mapToScene(pane->boundingRect().center()).toPoint();
+    const auto wheel = [&](QPoint pixels,
+                           Qt::KeyboardModifiers modifiers = {}) {
+      QWheelEvent event(point, window->mapToGlobal(point), pixels, {},
+                        Qt::NoButton, modifiers, Qt::ScrollUpdate, false);
+      QCoreApplication::sendEvent(window, &event);
+    };
+    const auto arrival = top();
+    wheel({-36, 0});
+    QTRY_COMPARE(left(), 36);
+    wheel({0, -44}, Qt::ShiftModifier);
+    QTRY_COMPARE(left(), 80);
+    QCOMPARE(top(), arrival);
+    wheel({0, -12});
+    QTRY_COMPARE(top(), arrival + 12);
+    QCOMPARE(left(), 80);
+    wheel({0, 12});
+    QTRY_COMPARE(top(), arrival);
+    QTRY_COMPARE(gutterX(), x);
+    QTest::mouseClick(window, Qt::LeftButton, {},
+                      QPoint(qRound(x), textPoint(body, middle).y()));
+    QTRY_COMPARE(body->property("selectedText").toString(), "title = '春 🌱'");
+    QVERIFY(find("attachSourceSelection"));
+    QVERIFY(QMetaObject::invokeMethod(find("attachSourceSelection"), "click"));
+    QTRY_COMPARE(workspace.draftContext().size(), 1);
+    const auto reference = workspace.draftContext().first().toMap();
+    QCOMPARE(reference["title"].toString(), "notes/book.py:61");
+    QCOMPARE(reference["text"].toString(), "title = '春 🌱'");
+    workspace.removeContext(0);
+
+    // The part of a long line beyond the initial item width is still a
+    // text editor: dragging across it must select text, not pan the pane.
+    QVERIFY(QMetaObject::invokeMethod(body, "deselect"));
+    const auto tail = doc.indexOf("finish", middle);
+    pane->setProperty("contentX",
+                      pane->property("contentWidth").toReal() - pane->width());
+    QTRY_VERIFY(at(tail));
+    const auto from = textPoint(body, tail - 6);
+    const auto to = textPoint(body, tail + 6);
+    QTest::mousePress(window, Qt::LeftButton, {}, from);
+    QTest::mouseMove(window, (from + to) / 2);
+    QTest::mouseMove(window, to);
+    QTest::mouseRelease(window, Qt::LeftButton, {}, to);
+    QTRY_COMPARE(body->property("selectedText").toString(), "pages finish");
+    pane->setProperty("contentX", 80);
+
+    // A match to the right of the viewport must scroll into view without
+    // moving the gutter. Next match retains its usual shortcut inside Find.
+    QVERIFY(QMetaObject::invokeMethod(body, "deselect"));
+    body->forceActiveFocus();
+    const auto before = top();
+    QTest::keyClick(window, Qt::Key_F, command);
+    QTRY_VERIFY(find("findInFile"));
+    find("findInFile")->setProperty("text", "finish");
+    QTRY_VERIFY(at(doc.indexOf("finish")));
+    QCOMPARE(gutterX(), x);
+    QTest::keyClick(window, Qt::Key_G, command);
+    QTRY_VERIFY(at(doc.indexOf("finish", doc.indexOf("finish") + 1)));
+    QVERIFY(!find("sourceLineInput"));
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_COMPARE(top(), before);
+    QCOMPARE(left(), 80);
+    jump("1");
+    QTRY_COMPARE(left(), 0);
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_COMPARE(left(), 80);
+    QVERIFY(find("wrapSource"));
+    QVERIFY(QMetaObject::invokeMethod(find("wrapSource"), "click"));
+    QTRY_COMPARE(left(), 0);
+    QTRY_COMPARE(pane->property("contentWidth").toReal(), pane->width());
+    QTRY_COMPARE(pane->property("contentHeight").toReal(), body->height());
+    QTRY_VERIFY(at(middle));
+    QTest::keyClick(window, Qt::Key_E, command | Qt::ShiftModifier);
+    QTRY_VERIFY(find("projectFileTree"));
+    QTest::keyClick(window, Qt::Key_E, command | Qt::ShiftModifier);
+    QTRY_VERIFY(!find("projectFileTree"));
+    QTRY_VERIFY(body->hasActiveFocus());
+
+    // Pasting a copied location only opens a listed file on confirmation.
+    const auto open = [&](const QString &location) {
+      QTest::keyClick(window, Qt::Key_P, command);
+      QTRY_VERIFY(find("projectFileQuery"));
+      const auto path = workspace.previewPath();
+      find("projectFileQuery")->setProperty("text", location);
+      QTRY_COMPARE(find("projectFileResults")->property("count").toInt(), 1);
+      QCOMPARE(workspace.previewPath(), path);
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(!find("projectFileQuery"));
+    };
+    open("notes/book.py:122");
+    QTRY_VERIFY(find("sourceLineInput") &&
+                find("sourceLineInput")->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(body->hasActiveFocus());
+    open("notes/intro.md:3");
+    QTRY_COMPARE(body->property("cursorPosition").toInt(), 11);
+    QVERIFY(find("sourceGutter"));
+    open("notes/book.py:61-63");
+    QTRY_COMPARE(body->property("selectionStart").toInt(), middle);
+    QCOMPARE(body->property("selectionEnd").toInt(), end);
+    QTRY_VERIFY(at(middle));
+    open("notes/book.py:121");
+    QTRY_COMPARE(body->property("cursorPosition").toInt(), doc.size());
+    QTRY_VERIFY(at(doc.size()));
+    jump("31");
+    workspace.previewFile(root.filePath("notes/intro.md"));
+    QTRY_VERIFY(!find("sourceLineInput") && !find("sourceGutter"));
+    QVERIFY(!find("wrapSource"));
+    QTest::keyClick(window, Qt::Key_L, command);
+    QVERIFY(!find("sourceLineInput"));
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(editor->hasActiveFocus());
+    QCOMPARE(editor->property("text").toString(), "Main notes");
+    QCOMPARE(side->property("text").toString(), "Side notes");
+    QVERIFY(workspace.draftContext().isEmpty());
+  }
+
   static void checkProjectFiles(QQuickWindow *window,
                                 HarnessAppearance &appearance,
                                 WorkspaceClient &workspace,
@@ -1789,6 +2548,8 @@ private:
     QVERIFY(find("sourceGutter"));
     auto *gutter = find("sourceGutter");
     QTRY_COMPARE(gutter->property("count").toInt(), 6);
+    // Visible labels are coalesced on the next layout pass.
+    QTRY_VERIFY(gutter->childItems().size() >= 6);
     QTRY_VERIFY(gutter->width() > 0);
     const auto clickNumber = [&](int position,
                                  Qt::KeyboardModifiers modifiers) {
@@ -1924,7 +2685,16 @@ private:
   void checkMainWindow(WindowCheck check) {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
-    QCOMPARE(useEnglish(appearance), QString{});
+    if (check == WindowCheck::Source) {
+      QFETCH(QString, language);
+      QFETCH(QString, theme);
+      auto preferences = appearance.preferences();
+      preferences["language"] = language;
+      preferences["theme"] = theme;
+      QCOMPARE(appearance.save(preferences), QString{});
+    } else {
+      QCOMPARE(useEnglish(appearance), QString{});
+    }
     WorkspaceClient workspace(directory.path());
     QString error;
     QVERIFY2(workspace.initialize({}, error), qPrintable(error));
@@ -1935,7 +2705,8 @@ private:
       QVERIFY(workspace.createSideChat());
     workspace.setDraft("Only in main");
     QVERIFY(workspace.saveRequest(""));
-    if (check == WindowCheck::ModelForm || check == WindowCheck::Caption) {
+    if (check == WindowCheck::ModelForm || check == WindowCheck::Caption ||
+        check == WindowCheck::AdvisorAndRewind) {
       auto config = workspace.modelSettings();
       config["model"] = "scroll-test";
       config["url"] = "https://example.invalid/v1";
@@ -1958,6 +2729,15 @@ private:
     QVERIFY2(root, qPrintable(component.errorString()));
     auto *window = qobject_cast<QQuickWindow *>(root.get());
     QVERIFY(window);
+    if (appearance.rightToLeft()) {
+      QVERIFY(QQmlProperty(window->contentItem(), "LayoutMirroring.enabled",
+                           qmlContext(window))
+                  .write(true));
+      QVERIFY(QQmlProperty(window->contentItem(),
+                           "LayoutMirroring.childrenInherit",
+                           qmlContext(window))
+                  .write(true));
+    }
     // The first native screen notification can re-evaluate the desktop
     // size bindings after show(). Keep the fixture's geometry in charge.
     QVERIFY(QQmlProperty::write(window, "width", 1280));
@@ -2024,6 +2804,311 @@ private:
       QTest::keyClick(window, Qt::Key_Escape);
       return;
     }
+    if (check == WindowCheck::Editor || check == WindowCheck::SourceControl) {
+      const QDir root(directory.filePath("project"));
+      QFile file(root.filePath("notes.py"));
+      const auto read = [&] {
+        if (!file.open(QIODevice::ReadOnly))
+          return QByteArray{};
+        const auto text = file.readAll();
+        file.close();
+        return text;
+      };
+      QVERIFY(file.open(QIODevice::WriteOnly));
+      const QByteArray lines("title = 'One'\r\nprint(title)\r\n");
+      QCOMPARE(file.write(lines), lines.size());
+      file.close();
+      const auto find = [&](const char *id) {
+        return visibleItem(window->contentItem(), id);
+      };
+      const auto click = [&](const char *id) {
+        QTRY_VERIFY2(find(id) && find(id)->isEnabled(), id);
+        QVERIFY(QMetaObject::invokeMethod(find(id), "click"));
+      };
+      const auto type = [&](const QString &value) {
+        QInputMethodEvent event;
+        event.setCommitString(value);
+        QCoreApplication::sendEvent(window->activeFocusItem(), &event);
+      };
+      auto *composer = find("requestComposer");
+      QVERIFY(composer);
+      composer->setProperty("text", "Keep the draft");
+      workspace.previewFile(file.fileName());
+      click("editPreview");
+      QTRY_VERIFY(find("editorText"));
+      auto *editor = find("editorText");
+      QTRY_VERIFY(editor->hasActiveFocus());
+      QCOMPARE(editor->property("text").toString(),
+               QString("title = 'One'\nprint(title)\n"));
+      QVERIFY(!find("editorSave")->isEnabled());
+
+#ifdef Q_OS_MACOS
+      constexpr auto cycle = Qt::MetaModifier;
+#else
+      constexpr auto cycle = Qt::ControlModifier;
+#endif
+      if (check == WindowCheck::SourceControl) {
+        const GitFixture git{root};
+        git.init();
+        QVERIFY(!QTest::currentTestFailed());
+        click("editorGit");
+        QVERIFY(!find("gitEntries"));
+        click("trustProjectGit");
+        const auto ready = [&](const char *name) {
+          QTRY_VERIFY_WITH_TIMEOUT(find(name) && find(name)->isEnabled(),
+                                   15000);
+        };
+        ready("stage:notes.py");
+        click("stage:notes.py");
+        ready("unstage:notes.py");
+        // Keep the staged snapshot and save a different working copy.
+        editor->forceActiveFocus();
+        editor->setProperty("cursorPosition", 0);
+        type("# Local only\n");
+        click("editorSave");
+        ready("workingDiff:notes.py");
+        click("stagedDiff:notes.py");
+        QTRY_VERIFY_WITH_TIMEOUT(find("gitDiffText"), 15000);
+        const auto diff = [&] {
+          auto *view = find("gitDiffText");
+          return view ? view->property("text").toString() : QString{};
+        };
+        QVERIFY(diff().contains("+title = 'One'"));
+        QVERIFY(!diff().contains("Local only"));
+        const int hunk = diff().indexOf("@@ ");
+        QVERIFY(hunk > 0);
+        QTest::keyClick(window, Qt::Key_F7);
+        QTRY_COMPARE(find("gitDiffText")->property("cursorPosition").toInt(),
+                     hunk);
+        QTest::keyClick(window, Qt::Key_Tab, cycle);
+        QTRY_COMPARE(find("editorText"), editor);
+        QTest::keyClick(window, Qt::Key_Tab, cycle);
+        QTRY_VERIFY(find("gitDiffText"));
+        click("workingDiff:notes.py");
+        QTRY_VERIFY_WITH_TIMEOUT(diff().contains("+# Local only"), 15000);
+        find("commitMessage")->setProperty("text", "Reviewed text");
+        click("reviewCommit");
+        QTRY_VERIFY(find("commitStaged"));
+        QCOMPARE(git({"rev-list", "--all"}), "");
+        click("commitStaged");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            find("commitMessage") &&
+                find("commitMessage")->property("text").toString().isEmpty(),
+            15000);
+        QCOMPARE(git({"show", "HEAD:notes.py"}), lines);
+        QCOMPARE(read(), QByteArray("# Local only\r\n") + lines);
+        QVERIFY(find("workingDiff:notes.py"));
+        QVERIFY(!find("stagedDiff:notes.py"));
+        return;
+      }
+      // A just-opened document must not undo immediate navigation when
+      // layout catches up (the same reset is used on opening a Git diff).
+      auto *page = find("editorPage");
+      QVERIFY(page);
+      QVERIFY(QMetaObject::invokeMethod(page, "reset", Q_ARG(QVariant, 1)));
+      const auto firstEnd = editor->property("text").toString().indexOf('\n');
+      const int second = int(firstEnd) + 1;
+      editor->setProperty("cursorPosition", second);
+      QCoreApplication::processEvents();
+      QCOMPARE(editor->property("cursorPosition").toInt(), second);
+
+      // Selecting up to column 1 of the next line indents only the first.
+      QVERIFY(QMetaObject::invokeMethod(editor, "select", Q_ARG(int, 0),
+                                        Q_ARG(int, second)));
+      QTest::keyClick(window, Qt::Key_Tab);
+      QTRY_COMPARE(editor->property("text").toString(),
+                   QString("    title = 'One'\nprint(title)\n"));
+      QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
+      QTRY_COMPARE(editor->property("text").toString(),
+                   QString("title = 'One'\nprint(title)\n"));
+      QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+      QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+      QTRY_VERIFY(!find("editorSave")->isEnabled());
+      editor->setProperty("cursorPosition", 0);
+      QTest::keyClick(window, Qt::Key_End);
+      type(" # Note");
+      QTRY_VERIFY(find("editorSave")->isEnabled());
+      QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+      QTRY_VERIFY(!find("editorSave")->isEnabled());
+      QTest::keyClick(window, Qt::Key_H, Qt::ControlModifier);
+      QTRY_VERIFY(find("editorFind") && find("editorFind")->hasActiveFocus());
+      type("title");
+      find("editorReplace")->forceActiveFocus();
+      type("label");
+      click("replaceAll");
+      QTRY_VERIFY(editor->property("text").toString().contains("print(label)"));
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(editor->hasActiveFocus());
+      QTest::keyClick(window, Qt::Key_S, Qt::ControlModifier);
+      const auto changed = QByteArray(lines).replace("title", "label");
+      QTRY_COMPARE(read(), changed);
+      QTRY_VERIFY(!find("editorSave")->isEnabled());
+      click("editorNew");
+      QTRY_VERIFY(find("pickerName") && find("pickerName")->hasActiveFocus());
+      // The editor's Go to line must not steal the path shortcut.
+      QTest::keyClick(window, Qt::Key_L, Qt::ControlModifier);
+      QTRY_VERIFY(find("pickerLocation")->hasActiveFocus());
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(find("pickerName")->hasActiveFocus());
+      type("notes.py");
+      click("pickerAccept");
+      QTRY_VERIFY(find("pickerName"));
+      QCOMPARE(read(), changed);
+      QVERIFY(!find("pickerConfirm"));
+      find("pickerName")->forceActiveFocus();
+      QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+      type("second.txt");
+      click("pickerAccept");
+      QTRY_VERIFY(find("editorTab:second.txt"));
+      QTRY_VERIFY(find("editorText")->hasActiveFocus());
+      type("Second page");
+      QTest::keyClick(window, Qt::Key_Tab, cycle);
+      QTRY_COMPARE(find("editorText"), editor);
+      QTest::keyClick(window, Qt::Key_Tab, cycle | Qt::ShiftModifier);
+      QTRY_COMPARE(find("editorText")->property("text").toString(),
+                   "Second page");
+      click("editorTab:notes.py");
+      QTRY_COMPARE(find("editorText"), editor);
+      click("editorTab:second.txt");
+      QTRY_COMPARE(find("editorText")->property("text").toString(),
+                   "Second page");
+      QTest::keyClick(window, Qt::Key_W, Qt::ControlModifier);
+      click("cancelEdits");
+      QVERIFY(!QFile::exists(root.filePath("second.txt")));
+      click("editorClose:second.txt");
+      click("saveEdits");
+      QTRY_COMPARE(find("editorText"), editor);
+      QVERIFY(QFile::exists(root.filePath("second.txt")));
+      QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
+      QTRY_VERIFY(find("projectFileQuery") &&
+                  find("projectFileQuery")->hasActiveFocus());
+      type("notes.py:1-2");
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(editor->hasActiveFocus());
+      QTRY_VERIFY(
+          editor->property("selectedText").toString().contains("print(label)"));
+      QTest::keyClick(window, Qt::Key_Slash, Qt::ControlModifier);
+      QTRY_VERIFY(find("shortcutSearch"));
+      find("shortcutSearch")->setProperty("text", "Ctrl+S");
+      QTRY_VERIFY(find("shortcut:Ctrl+S"));
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("shortcutSearch"));
+      editor->forceActiveFocus();
+      type("# Pending\n");
+      click("backToConversation");
+      click("cancelEdits");
+      QTRY_VERIFY(find("editorSave")->isEnabled());
+      window->close();
+      QTRY_VERIFY(window->isVisible() && find("discardEdits"));
+      click("cancelEdits");
+      click("backToConversation");
+      click("discardEdits");
+      QTRY_VERIFY(!find("editorText"));
+      QCOMPARE(read(), changed);
+      QTRY_VERIFY(workspace.previewText().contains("print(label)"));
+      workspace.closePreview();
+      QCOMPARE(composer->property("text").toString(), "Keep the draft");
+      return;
+    }
+    if (check == WindowCheck::Paths) {
+      const QDir root(directory.filePath("project"));
+      QVERIFY(root.mkdir("Tabs"));
+      for (const auto *file : {"alpha.txt", "beta.txt", "gamma.txt"}) {
+        QFile sample(root.filePath(file));
+        QVERIFY(sample.open(QIODevice::WriteOnly));
+      }
+      auto *picker = window->findChild<QObject *>("objectFileDialog");
+      QVERIFY(picker);
+      const auto find = [&](const char *id) {
+        return visibleItem(window->contentItem(), id);
+      };
+      QVERIFY(picker->setProperty("currentFolder",
+                                  QUrl::fromLocalFile(root.path())));
+      QSignalSpy accepted(picker, SIGNAL(accepted()));
+      QVERIFY(QMetaObject::invokeMethod(picker, "open"));
+      QTRY_VERIFY(find("pickerEntry:gamma.txt"));
+      const auto click = [&](const char *id,
+                             Qt::KeyboardModifiers modifiers = {}) {
+        auto *item = find(id);
+        QVERIFY(item);
+        QTest::mouseClick(
+            window, Qt::LeftButton, modifiers,
+            item->mapToScene(item->boundingRect().center()).toPoint());
+      };
+      const auto selected = [&] {
+        return find("pickerForm")
+            ->property("selected")
+            .value<QJSValue>()
+            .toVariant()
+            .toList();
+      };
+      // A pasted file path should land in its folder without importing it.
+      const auto pastePath = [&](const QString &path) {
+        QTest::keyClick(window, Qt::Key_L, Qt::ControlModifier);
+        auto *location = find("pickerLocation");
+        QVERIFY(location && location->hasActiveFocus());
+        QVERIFY(location->setProperty("text", path));
+        QTest::keyClick(window, Qt::Key_Return);
+      };
+      pastePath(root.filePath("Tabs"));
+      QTRY_VERIFY(find("pickerName")->hasActiveFocus());
+      pastePath(root.filePath("beta.txt"));
+      QTRY_COMPARE(find("pickerName")->property("text").toString(), "beta.txt");
+      QVERIFY(find("pickerAccept")->isEnabled());
+      QCOMPARE(accepted.size(), 0);
+      QTRY_VERIFY(find("pickerEntry:beta.txt"));
+      click("sortPickerNames");
+      QTRY_VERIFY(find("pickerEntry:beta.txt"));
+      click("sortPickerSizes");
+      QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+      QTRY_VERIFY(find("pickerFilter")->hasActiveFocus());
+      QTest::keyClick(window, Qt::Key_N,
+                      Qt::ControlModifier | Qt::ShiftModifier);
+      QTRY_VERIFY(find("pickerFolderName") &&
+                  find("pickerFolderName")->hasActiveFocus());
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(find("pickerName") && find("pickerName")->hasActiveFocus());
+      QCOMPARE(accepted.size(), 0);
+      click("pickerEntry:alpha.txt");
+      QTRY_COMPARE(selected().size(), 1);
+      click("pickerEntry:gamma.txt", Qt::ControlModifier);
+      QTRY_COMPARE(selected().size(), 2);
+      click("pickerEntry:alpha.txt", Qt::ShiftModifier);
+      QTRY_COMPARE(selected().size(), 3);
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("pickerEntries"));
+      QCOMPARE(accepted.size(), 0);
+      picker = window->findChild<QObject *>("createFolderDialog");
+      QVERIFY(picker && picker->setProperty("currentFolder",
+                                            QUrl::fromLocalFile(root.path())));
+      QVERIFY(QMetaObject::invokeMethod(picker, "open"));
+      QTRY_VERIFY(find("pickerEntry:Tabs"));
+      QVERIFY(!find("pickerEntry:gamma.txt"));
+      click("pickerEntry:Tabs");
+      click("pickerAccept");
+      QTRY_VERIFY(!find("pickerEntries"));
+      QCOMPARE(picker->property("selectedFolder").toUrl().toLocalFile(),
+               root.filePath("Tabs"));
+#ifdef Q_OS_MACOS
+      // The workbench path resolver accepts the application package itself.
+      QVERIFY(root.mkpath("Example.app/Contents/MacOS"));
+      picker = window->findChild<QObject *>("workbenchFileDialog");
+      QVERIFY(picker && picker->setProperty("currentFolder",
+                                            QUrl::fromLocalFile(root.path())));
+      QVERIFY(QMetaObject::invokeMethod(picker, "open"));
+      QTRY_VERIFY(find("pickerEntry:Example.app"));
+      click("pickerEntry:Example.app");
+      QCOMPARE(find("pickerName")->property("text").toString(), "Example.app");
+      click("pickerAccept");
+      QTRY_VERIFY(!find("pickerEntries"));
+      QCOMPARE(picker->property("selectedFile").toUrl().toLocalFile(),
+               root.filePath("Example.app"));
+#endif
+      return;
+    }
+    if (check == WindowCheck::Source)
+      return checkSourceNavigation(window, workspace,
+                                   directory.filePath("project"));
     if (check == WindowCheck::Files)
       return checkProjectFiles(window, appearance, workspace,
                                directory.filePath("project"));
@@ -2292,8 +3377,12 @@ private:
       open("/model");
       QTRY_VERIFY(find("modelReasoningEffort"));
       QTRY_VERIFY(inForm("modelProtocol", false));
+      QPointer<QQuickItem> reopenedForm(find("modelForm"));
+      QVERIFY(reopenedForm);
       QTest::keyClick(window, Qt::Key_Escape);
       QTRY_VERIFY(!find("saveModelSettings"));
+      // A hidden software layer must not retain a detached popup's window.
+      QTRY_VERIFY(!reopenedForm || !reopenedForm->window());
       QCOMPARE(sends.count(), 0);
       // Exercise Main.qml's close handler while the overlay and the workspace
       // still exist. The last Escape can leave popup cleanup in the event
@@ -2455,12 +3544,28 @@ private:
                "Review this draft\n\nLast reply.");
       find("advisorModel")->setProperty("text", "Reviewer");
       QVERIFY(find("askAdvisor")->isEnabled());
+      QVERIFY(find("effortAdvisor") && find("effortAdvisor")->isEnabled());
+      QVERIFY(QMetaObject::invokeMethod(find("effortAdvisor"), "click"));
+      QVERIFY(find("effortAdvisor")->property("checked").toBool());
+      find("advisorModel")->setProperty("text", "Other");
+      QVERIFY(!find("effortAdvisor")->property("checked").toBool());
       QTest::keyClick(window, Qt::Key_Escape);
       QTRY_VERIFY(!find("advisorText"));
       QVERIFY(!workspace.modelSettings()["automaticAdvisor"].toBool());
+      QVERIFY(!workspace.modelSettings()["effortAdvisor"].toBool());
       command(main, "/advisor");
       QTRY_VERIFY(find("advisorModel"));
       QVERIFY(!find("askAdvisor")->isEnabled());
+      find("advisorModel")->setProperty("text", "Reviewer");
+      QVERIFY(QMetaObject::invokeMethod(find("effortAdvisor"), "click"));
+      QVERIFY(QMetaObject::invokeMethod(find("saveAdvisor"), "click"));
+      QTRY_VERIFY(workspace.modelSettings()["effortAdvisor"].toBool());
+      QVERIFY(!workspace.modelSettings()["automaticAdvisor"].toBool());
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("advisorModel"));
+      command(main, "/advisor");
+      QTRY_VERIFY(find("effortAdvisor"));
+      QVERIFY(find("effortAdvisor")->property("checked").toBool());
       QTest::keyClick(window, Qt::Key_Escape);
       QTRY_VERIFY(!find("advisorModel"));
       main->forceActiveFocus();
@@ -2967,13 +4072,37 @@ private:
       auto *dialog = window->findChild<QObject *>("exportSessionDialog");
       QVERIFY(dialog);
       QTRY_VERIFY(dialog->property("visible").toBool());
-      // Supply the result a platform picker would deliver. Calling accept()
-      // instead would reread the offscreen picker's empty filename field.
-      QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
-      QFile saved(directory.filePath("from menu.md"));
-      QVERIFY(dialog->setProperty("selectedFile",
-                                  QUrl::fromLocalFile(saved.fileName())));
-      QVERIFY(QMetaObject::invokeMethod(dialog, "accepted"));
+      // Exercise the real Save/Replace UI, including the suffix and URL
+      // round trip. Declining overwrite must not close the picker.
+      const QString name = directory.filePath("示例 #1 %23 + & [A]");
+      QFile saved(name + ".md");
+      QVERIFY(saved.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+      QCOMPARE(saved.write("first"), 5);
+      saved.close();
+      const auto find = [&](const char *id) {
+        return visibleItem(window->contentItem(), id);
+      };
+      QTRY_VERIFY(find("pickerName"));
+      auto *field = find("pickerName");
+      field->forceActiveFocus();
+      QInputMethodEvent input;
+      input.setCommitString(name);
+      QCoreApplication::sendEvent(field, &input);
+      QCOMPARE(field->property("text").toString(), name);
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(find("pickerDecline"));
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("pickerDecline"));
+      QVERIFY(dialog->property("visible").toBool());
+      QVERIFY(saved.open(QIODevice::ReadOnly));
+      QCOMPARE(saved.readAll(), "first");
+      saved.close();
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(find("pickerConfirm"));
+      QVERIFY(QMetaObject::invokeMethod(find("pickerConfirm"), "click"));
+      QTRY_VERIFY(!dialog->property("visible").toBool());
+      QCOMPARE(dialog->property("selectedFile").toUrl().toLocalFile(),
+               saved.fileName());
       QVERIFY(saved.open(QIODevice::ReadOnly));
       QCOMPARE(QString::fromUtf8(saved.readAll()), transcript);
       QVERIFY(workspace.messages().isEmpty());
@@ -3108,6 +4237,19 @@ private slots:
     publish();
     QTRY_COMPARE(effort(),
                  "Effort: Auto → High · Model assessment: complex task");
+    run["effort"] = QVariantMap{
+        {"level", "high"}, {"reason", "judge"}, {"judgeModel", "Reviewer"}};
+    publish();
+    QTRY_VERIFY(effort().contains("Advisor: Reviewer"));
+    run["effort"] = QVariantMap{{"level", "max"}, {"reason", "deep"}};
+    publish();
+    QTRY_COMPARE(
+        effort(),
+        "Effort: Auto → Maximum · Explicit request for deep reasoning");
+    run["effort"] = QVariantMap{{"level", "medium"}, {"reason", "read"}};
+    publish();
+    QTRY_COMPARE(effort(),
+                 "Effort: Auto → Medium · Explicit project file read");
     run["effort"] = QVariantMap{{"level", "medium"}, {"reason", "fallback"}};
     publish();
     QTRY_VERIFY(effort().contains("No valid assessment"));
@@ -4464,6 +5606,13 @@ Item {
     QVERIFY(editor && button && access && picker);
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
+    // Include the text, the full chevron and the gap in the natural width.
+    // The base tool button measures a different, icon-free content item.
+    auto *choice = button->property("contentItem").value<QQuickItem *>();
+    QVERIFY(choice);
+    QTRY_VERIFY(button->property("availableWidth").toReal() >=
+                choice->implicitWidth());
+    const auto accessWidth = button->width();
     const auto key = [&](Qt::Key k) { QTest::keyClick(&window, k); };
     const auto showMenu = [&] {
       QTest::mouseClick(
@@ -4475,6 +5624,9 @@ Item {
     key(Qt::Key_Down);
     key(Qt::Key_Return);
     QTRY_COMPARE(button->property("mode").toString(), "read-only");
+    QCOMPARE(button->width(), accessWidth);
+    QVERIFY(button->property("availableWidth").toReal() >=
+            choice->implicitWidth());
     root->setProperty("accept", false);
     showMenu();
     QTRY_VERIFY(access->property("visible").toBool());

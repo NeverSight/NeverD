@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Matched five-way reasoning trials. Live is explicit and billable; never use an LLM to grade."""
+"""Matched reasoning trials. Live is explicit and billable; never use an LLM to grade."""
 
 import argparse
 from collections import Counter
@@ -13,6 +13,7 @@ import sys
 import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ChatEffortTasks import PAIRED_TASKS, TASKS, Task, Turn  # noqa: E402
 import ChatLive as live  # noqa: E402
 import ChatReplay as replay  # noqa: E402
 
@@ -96,106 +97,333 @@ CASES = (
 )
 
 
-def schedule():
-    # Five cyclic orders and their reversals. Each mode occurs twice in each
-    # position, and immediately precedes every other mode twice.
-    for i, case in enumerate(CASES):
-        order = [(j + i) % 5 for j in (0, 1, 4, 2, 3)]
-        for slot, j in enumerate(order if i < 5 else reversed(order)):
-            yield case, MODES[j], slot
+BASIC = tuple(Task(k, (Turn(q, a),), tuple(h)) for k, q, a, h in CASES)
+STUDY_MODES = ("local", *MODES)
+WORKSPACE_CAP = 4096  # Leave room for the read-only tool catalog and its results.
 
 
-def trial(cli, model, case, mode, server=None):
-    name, prompt, expected, history = case
-    profile = dict(model, reasoningEffort="" if mode == "auto" else mode)
-    with live.project(cli, profile, "morph", CAP, server, effort_judge=True) as c:
-        if history:
-            live.seed(c, history)
-            c.reopen()
-        row, elapsed, first, events = live.ask(c, prompt)
-        usage = row.get("turnUsage", {})
-        decision = usage.get("effort", {})
-        judge = usage.get("phases", {}).get("judge", {})
-        requests = [e for e in events if e["kind"] == "effort_judge_request"]
-        ratings = [e for e in events if e["kind"] == "effort_judge_response"]
-        posts = live.posts(events, c.model, None, "responses")
-        totals = c.context()["sessionTotals"]
-        live.check(row["status"] == "succeeded" and type(first) is int)
-        live.check(
-            len(ratings)
-            == len(requests)
-            == judge.get("requests", 0)
-            <= int(mode == "auto")
-        )
-        live.check(len(posts) == 1 and posts[0]["kind"] == "answer")
-        post = posts[0]
-        level = post["requestedEffort"]
-        live.check(level == decision["level"] and level in MODES[1:])
-        live.check(mode == "auto" or (mode == level and decision["reason"] == "manual"))
-        live.check(post["cap"] == CAP and post["receipt"] and not post["limited"])
-        live.check(not post.get("failed") and not post["reportedModelChanged"])
-        live.check(totals["requests"] == 1 + len(requests) and totals["unknown"] == 0)
-        if judge:
-            live.check(ratings[0]["usage"] == judge and requests[0]["model"] == c.model)
-            live.check(not judge["estimated"] and not judge["incomplete"])
-            live.check(
-                server
-                or ratings[0].get("reportedModelHash") == post["reportedModelHash"]
+def schedule(study, baseline=False):
+    # Each mode occurs twice in every position and precedes each other mode
+    # twice. Optional old/new hybrid pairs alternate AB/BA, within each half.
+    tasks, modes = (TASKS, STUDY_MODES) if study else (BASIC, MODES)
+    order = (0, 1, 5, 2, 4, 3) if study else (0, 1, 4, 2, 3)
+    for i, task in enumerate(tasks):
+        sequence = order if study or i < 5 else reversed(order)
+        for slot, j in enumerate(sequence):
+            mode = modes[(i + j) % len(modes)]
+            if baseline and mode == "auto" and not i % 2:
+                yield task, "baseline", slot
+            yield task, mode, slot
+            if baseline and mode == "auto" and i % 2:
+                yield task, "baseline", slot
+
+
+def paired_schedule(rounds):
+    # Keep the two builds adjacent. Reverse each task's order on the next
+    # pass, balancing first position even within one round.
+    for repeat in range(rounds):
+        for i, task in enumerate(PAIRED_TASKS):
+            pair = (
+                ("baseline", "auto") if (i + repeat) % 2 == 0 else ("auto", "baseline")
             )
-        for key in ("input", "output"):
-            live.check(totals[key] == usage[key] == post[key] + judge.get(key, 0))
-        digest = live.answer_digest(row["text"])
-        return dict(
-            case=name,
-            mode=mode,
-            level=level,
-            reason=decision["reason"],
-            correct=digest == live.answer_digest(expected),
-            answerDigest=digest,
-            elapsedMs=elapsed,
-            firstTextMs=first,
-            requests=totals["requests"],
-            input=usage["input"],
-            output=usage["output"],
-            cached=usage.get("cached"),
-            judge=judge,
-            reportedModelHash=post["reportedModelHash"],
+            for slot, mode in enumerate(pair):
+                yield task, mode, slot, repeat + 1
+
+
+def verify_reads(events, expected):
+    # The answer alone could be a guess. Require a successful receipt of
+    # the exact synthetic content and a new model step for each dependency.
+    reads, results = [], {}
+    trace = []
+    extra = 0
+    serial = True
+    for e in events:
+        if e["kind"] == "model_request":
+            serial &= len(reads) == len(results)
+            trace.append([])
+        elif e["kind"] == "tool_request":
+            # Keep only public built-in categories, never arguments, file
+            # names, arbitrary tool identifiers or provider response text.
+            category = {
+                "read_project_file": "read",
+                "list_objects": "objects",
+                "search_project_files": "search",
+                "submit_result": "submit",
+            }.get(e["tool"], "other")
+            if trace:
+                trace[-1].append(category)
+            else:
+                serial = False
+            if e["tool"] == "read_project_file":
+                reads.append((len(trace), e["callId"], e["arguments"].get("path")))
+            elif e["tool"] != "submit_result":
+                extra += 1
+        elif e["kind"] == "tool_result" and e["tool"] == "read_project_file":
+            # A later read's receipt cannot justify an earlier decision,
+            # even if both IDs and both texts eventually match.
+            serial &= (
+                len(results) < len(reads)
+                and e["callId"] == reads[-1][1]
+                and e["callId"] not in results
+            )
+            results[e["callId"]] = e["result"]
+    rounds = len({s for s, _, _ in reads})
+    valid = (
+        serial and rounds == len(reads) == len(expected) == len(results) and not extra
+    )
+    for (_, key, path), (name, text) in zip(reads, expected):
+        result = results.get(key, {})
+        valid &= (
+            path == result.get("path") == name
+            and result.get("text") == text
+            and not result.get("error")
+            and not result.get("isError")
+            and not result.get("error_code")
         )
+    return dict(
+        verified=valid,
+        reads=len(reads),
+        rounds=rounds,
+        otherTools=extra,
+        toolSteps=trace,
+    )
 
 
-def summarize(rows):
-    live.check(len(rows) == len(CASES) * len(MODES))
-    live.check(len({row["reportedModelHash"] for row in rows}) == 1)
+def tool_wall_ms(events):
+    # Wall time, not the sum of tool runtimes: concurrent reads overlap.
+    active = set()
+    elapsed = 0
+    for event in events:
+        if event["kind"] == "tool_request":
+            if not active:
+                start = event["elapsedMs"]
+            key = event["callId"]
+            live.check(key not in active)
+            active.add(key)
+        elif event["kind"] == "tool_result":
+            active.remove(event["callId"])
+            if not active:
+                elapsed += event["elapsedMs"] - start
+    live.check(not active)
+    return elapsed
+
+
+def measure(c, task, turn, index, mode, cap, previous):
+    row, elapsed, first, events = live.ask(c, turn.prompt)
+    usage = row.get("turnUsage", {})
+    decision = usage.get("effort", {})
+    judge = usage.get("phases", {}).get("judge", {})
+    answer_phase = usage.get("phases", {}).get("answer", {})
+    requests = [e for e in events if e["kind"] == "effort_judge_request"]
+    ratings = [e for e in events if e["kind"] == "effort_judge_response"]
+    steps = [e["effort"] for e in events if e["kind"] == "model_request"]
+    posts = live.posts(events, c.model, None, "responses", workspace=c.workspace)
+    totals = c.context()["sessionTotals"]
+    if row["status"] != "succeeded" or type(first) is not int:
+        raise ValueError(
+            f"{task.name} turn {index + 1} ({mode}): "
+            f"success={row['status'] == 'succeeded'}, firstText={type(first) is int}"
+        )
+    live.check(
+        len(ratings)
+        == len(requests)
+        == judge.get("requests", 0)
+        <= int(mode in ("auto", "baseline"))
+    )
+    live.check(len(posts) == len(steps) > 0 and (c.workspace or len(posts) == 1))
+    live.check(steps[-1]["level"] == decision["level"])
+    for post, step in zip(posts, steps):
+        level = post["requestedEffort"]
+        live.check(
+            post["kind"] == "answer" and level == step["level"] and level in MODES[1:]
+        )
+        if mode in MODES[1:]:
+            live.check(mode == level and step["reason"] == "manual")
+        live.check(post["cap"] == cap and post["receipt"] and not post["limited"])
+        live.check(not post.get("failed") and not post["reportedModelChanged"])
+    if judge:
+        live.check(ratings[0]["usage"] == judge and requests[0]["model"] == c.model)
+        live.check(not judge["estimated"] and not judge["incomplete"])
+        live.check(ratings[0].get("reportedModelHash") == posts[0]["reportedModelHash"])
+    count = len(posts) + len(requests)
+    live.check(
+        totals["requests"] - previous.get("requests", 0) == count
+        and totals["unknown"] == 0
+    )
+    for key in ("input", "output"):
+        live.check(
+            totals[key] - previous.get(key, 0)
+            == usage[key]
+            == sum(p[key] for p in posts) + judge.get(key, 0)
+        )
+    previous.update(totals)
+    digest = live.answer_digest(row["text"])
+    answer = digest == live.answer_digest(turn.answer)
+    # Notes are shown to the user too. Distinguish a correct submitted
+    # value with extra commentary from a correct visible reply, never
+    # substituting the former for the latter in the score.
+    delivery = next(
+        (e["result"] for e in events if e["kind"] == "result_submitted"), {}
+    )
+    value = live.answer_digest(delivery.get("answer", row["text"]))
+    evidence = verify_reads(events, turn.reads)
+    # Export no provider bodies, tool text, paths, call IDs or project data.
+    return dict(
+        case=task.name if not index else f"{task.name}/{index + 1}",
+        task=task.name,
+        mode=mode,
+        workspace=c.workspace,
+        cap=cap,
+        level=decision["level"],
+        reason=decision["reason"],
+        steps=steps,
+        correct=answer and evidence["verified"],
+        answerCorrect=answer,
+        valueCorrect=value == live.answer_digest(turn.answer),
+        notes=len(delivery.get("caveats", [])),
+        gaps=len(delivery.get("unresolved", [])),
+        answerDigest=digest,
+        elapsedMs=elapsed,
+        firstTextMs=first,
+        answerMs=answer_phase["ms"],
+        answerQueueMs=answer_phase["queueMs"],
+        toolMs=tool_wall_ms(events),
+        requests=count,
+        input=usage["input"],
+        output=usage["output"],
+        cached=usage.get("cached"),
+        judge=judge,
+        reportedModelHash=posts[0]["reportedModelHash"],
+        **evidence,
+    )
+
+
+def trial(cli, model, task, mode, server=None):
+    profile = dict(model, reasoningEffort=mode if mode in MODES[1:] else "")
+    workspace = bool(task.turns[0].reads)
+    cap = WORKSPACE_CAP if workspace else CAP
+    with live.project(
+        cli,
+        profile,
+        "morph",
+        cap,
+        server,
+        workspace=workspace,
+        effort_judge=mode != "local",
+    ) as c:
+        if task.history:
+            live.seed(c, task.history)
+            c.reopen()
+        live.check(
+            c.state["modelSettings"]["reasoningEffort"] == profile["reasoningEffort"]
+        )
+        if workspace:
+            live.check(c.state["toolAccess"] == "read-only")
+        previous = {}
+        for i, turn in enumerate(task.turns):
+            for name, text in turn.reads:
+                with (c.book / name).open("x", encoding="utf-8") as f:
+                    f.write(text)
+            yield measure(c, task, turn, i, mode, cap, previous)
+
+
+def summarize(rows, study, baseline=False, paired_rounds=0):
+    tasks, modes = (TASKS, STUDY_MODES) if study else (BASIC, MODES)
+    if baseline:
+        modes += ("baseline",)
+    if paired_rounds:
+        tasks, modes = PAIRED_TASKS, ("baseline", "auto")
+    cases = {
+        (repeat, t.name if not i else f"{t.name}/{i + 1}")
+        for repeat in range(1, (paired_rounds or 1) + 1)
+        for t in tasks
+        for i in range(len(t.turns))
+    }
+    live.check(len(rows) == len(cases) * len(modes))
+    live.check(len({r["reportedModelHash"] for r in rows if not r["workspace"]}) == 1)
     summary = {}
-    for mode in MODES:
+    for mode in modes:
         group = [r for r in rows if r["mode"] == mode]
-        live.check({r["case"] for r in group} == {c[0] for c in CASES})
+        live.check({(r.get("repeat", 1), r["case"]) for r in group} == cases)
         times = sorted(r["elapsedMs"] for r in group)
         summary[mode] = dict(
             correct=sum(r["correct"] for r in group),
             cases=len(group),
+            tasksCorrect=len(tasks) * (paired_rounds or 1)
+            - len({(r.get("repeat", 1), r["task"]) for r in group if not r["correct"]}),
+            answersCorrect=sum(r["answerCorrect"] for r in group),
+            valuesCorrect=sum(r["valueCorrect"] for r in group),
+            turnsWithNotes=sum(bool(r["notes"]) for r in group),
+            turnsWithGaps=sum(bool(r["gaps"]) for r in group),
+            verifiedChains=sum(r["workspace"] and r["verified"] for r in group),
+            reads=sum(r["reads"] for r in group),
+            otherTools=sum(r["otherTools"] for r in group),
+            toolCalls=Counter(
+                tool for r in group for step in r["toolSteps"] for tool in step
+            ),
             medianMs=median(times),
             p90Ms=times[ceil(len(times) * 0.9) - 1],
             medianFirstTextMs=median(r["firstTextMs"] for r in group),
+            elapsedMs=sum(times),
+            answerMs=sum(r["answerMs"] for r in group),
+            answerQueueMs=sum(r["answerQueueMs"] for r in group),
+            toolMs=sum(r["toolMs"] for r in group),
             input=sum(r["input"] for r in group),
             output=sum(r["output"] for r in group),
             requests=sum(r["requests"] for r in group),
             levels=Counter(r["level"] for r in group),
+            judgeRequests=sum(bool(r["judge"]) for r in group),
             judgeTokens=sum(
                 r["judge"].get(k, 0) for r in group for k in ("input", "output")
             ),
             judgeMs=sum(r["judge"].get("ms", 0) for r in group),
+            judgeQueueMs=sum(r["judge"].get("queueMs", 0) for r in group),
         )
     return summary
 
 
+def mock_call(key, name, **args):
+    return dict(
+        status="completed",
+        usage=dict(input_tokens=112, output_tokens=30),
+        output=[
+            dict(
+                type="function_call",
+                call_id=key,
+                name=name,
+                arguments=json.dumps(args),
+            )
+        ],
+    )
+
+
+def check_schedule(study, paired=False):
+    if not paired:
+        orders = list(schedule(study))
+        assert len(orders) == (72 if study else 50)
+        assert set(Counter((m, s) for _, m, s in orders).values()) == {2}
+        edges = Counter((a[1], b[1]) for a, b in zip(orders, orders[1:]) if b[2])
+        assert len(edges) == (30 if study else 20) and set(edges.values()) == {2}
+        return [(*entry, 1) for entry in orders]
+    pairs = list(paired_schedule(2))
+    assert len(pairs) == 4 * len(PAIRED_TASKS)
+    for i, task in enumerate(PAIRED_TASKS):
+        visits = [r[1:] for r in pairs if r[0] == task]
+        a, b = ("baseline", "auto") if i % 2 == 0 else ("auto", "baseline")
+        assert visits == [(a, 0, 1), (b, 1, 1), (b, 0, 2), (a, 1, 2)]
+    return pairs
+
+
 def self_test(cli):
-    orders = list(schedule())
-    assert len(orders) == 50
-    assert set(Counter((m, s) for _, m, s in orders).values()) == {2}
-    pairs = Counter((a[1], b[1]) for a, b in zip(orders, orders[1:]) if b[2])
-    assert len(pairs) == 20 and set(pairs.values()) == {2}
-    assert len({(c[0], m) for c, m, _ in orders}) == len(orders)
+    calls = [
+        dict(kind="tool_request", callId="a", elapsedMs=2),
+        dict(kind="tool_request", callId="b", elapsedMs=4),
+        dict(kind="tool_result", callId="b", elapsedMs=5),
+        dict(kind="tool_result", callId="a", elapsedMs=8),
+        dict(kind="tool_request", callId="c", elapsedMs=10),
+        dict(kind="tool_result", callId="c", elapsedMs=11),
+    ]
+    assert tool_wall_ms(calls) == 7
     model = dict(
         protocol="responses",
         url="https://api.morphllm.com",
@@ -203,34 +431,259 @@ def self_test(cli):
         capabilities=dict(effort=dict(supported_levels=list(MODES[1:]))),
     )
     with replay.ThreadingHTTPServer(("127.0.0.1", 0), replay.Handler) as server:
+        # Respond to the actual judge request, not to a particular question.
+        class Replies(list):
+            def __getitem__(self, index):
+                body = server.requests[index]
+                if body.get("max_output_tokens") == 128:
+                    assert not body.get("tools")
+                    self.insert(index, replay.protocol_reply("responses", "high"))
+                return super().__getitem__(index)
+
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            rows = []
-            for case, mode, _ in orders:
-                server.plan, server.requests, server.times = [], [], []
-                rating = mode == "auto" and case[0] in {
-                    "carry",
-                    "arrangements",
-                    "recall",
-                    "subsets",
+            for study, paired in ((False, False), (True, False), (True, True)):
+                orders = check_schedule(study, paired)
+                rows = []
+                for task, mode, _, repeat in orders:
+                    server.plan, server.requests, server.times = Replies(), [], []
+                    wrong = mode == "low" and task == orders[0][0]
+                    for i, turn in enumerate(task.turns):
+                        for j, (path, _) in enumerate(turn.reads):
+                            server.plan.append(
+                                mock_call(f"id_{i}_{j}", "read_project_file", path=path)
+                            )
+                        server.plan.append(
+                            replay.protocol_reply(
+                                "responses", "wrong" if wrong else turn.answer
+                            )
+                        )
+                    samples = list(trial(cli, model, task, mode, server))
+                    assert (
+                        sum(r["requests"] for r in samples)
+                        == len(server.requests)
+                        == len(server.plan)
+                    )
+                    assert all(r["verified"] and r["correct"] != wrong for r in samples)
+                    for sample in samples:
+                        if sample["judge"]:
+                            assert sample["steps"][0] == dict(
+                                level="high", reason="judge"
+                            )
+                    rows.extend(dict(r, repeat=repeat) for r in samples)
+                if paired:
+                    summary = summarize(rows, study, baseline=True, paired_rounds=2)
+                    for group in summary.values():
+                        assert group["correct"] == 32 and group["tasksCorrect"] == 28
+                        assert group["toolCalls"] == {"read": 42}
+                        assert group["verifiedChains"] == 20
+                        assert group["judgeRequests"] == 2
+                    continue
+                summary = summarize(rows, study)
+                judged = {r["case"] for r in rows if r["judge"]}
+                assert judged == (
+                    {"change"}
+                    if study
+                    else {"carry", "arrangements", "recall", "subsets"}
+                )
+                assert summary["low"]["correct"] == (13 if study else 9)
+                assert summary["auto"]["judgeTokens"] == (1 if study else 4) * (
+                    112 + 30
+                )
+                if study:
+                    assert summary["auto"]["reads"] == 16
+                    assert summary["local"]["judgeTokens"] == 0
+                    assert summary["local"]["verifiedChains"] == 8
+            # A valid caveat remains visible, even for a literal task.
+            # The answer field alone must not make the strict score pass.
+            task = next(t for t in TASKS if t.name == "roster")
+            turn = task.turns[0]
+            server.requests, server.times = [], []
+            server.plan = [
+                mock_call(f"read{i}", "read_project_file", path=path)
+                for i, (path, _) in enumerate(turn.reads)
+            ] + [
+                mock_call(
+                    "done",
+                    "submit_result",
+                    result=dict(
+                        answer=turn.answer,
+                        findings=[],
+                        unresolved=[],
+                        caveats=["The end of the second shift is provisional."],
+                    ),
+                )
+            ]
+            (row,) = trial(cli, model, task, "auto", server)
+            assert row["verified"] and row["valueCorrect"] and row["notes"] == 1
+            assert not row["correct"] and not row["answerCorrect"]
+            request = server.requests[-1]
+            submit = next(t for t in request["tools"] if t["name"] == "submit_result")
+            fields = submit["parameters"]["properties"]["result"]["properties"]
+            assert "direct reply" in submit["description"]
+            assert "shown to the user" in fields["caveats"]["description"]
+            assert "Omit unless" in fields["caveats"]["description"]
+            # A completed read is a reason to check for sufficiency, not
+            # permission to hide tools or decide the answer for the model.
+            finish = "If sufficient, reply directly"
+            assert finish not in server.requests[0]["instructions"]
+            assert all(finish in b["instructions"] for b in server.requests[1:])
+            assert {t["name"] for t in server.requests[0]["tools"]} <= {
+                t["name"] for t in request["tools"]
+            }
+            assert "requested checks" in request["instructions"]
+            # A discovery call can also be issued in parallel with the
+            # very first read, before the runtime has seen any result.
+            for body in server.requests:
+                read = next(
+                    t for t in body["tools"] if t["name"] == "read_project_file"
+                )
+                assert "without listing or searching" in read["description"]
+            assert "not project files" in next(
+                t["description"]
+                for t in request["tools"]
+                if t["name"] == "list_objects"
+            )
+            # Extra calls in an exact chain are a measurement, not a veto.
+            # Missing files can still be located, explicit inventory and
+            # repeated verification must still reach their real handlers.
+            server.requests, server.times = [], []
+            server.plan = [
+                mock_call("absent", "read_project_file", path="missing.txt"),
+                mock_call("find", "search_project_files", glob="*.txt"),
+                mock_call("read", "read_project_file", path="found.txt"),
+                mock_call("list", "list_objects"),
+                mock_call("again", "read_project_file", path="found.txt"),
+                mock_call(
+                    "done",
+                    "submit_result",
+                    result=dict(answer="OK", findings=[], unresolved=[]),
+                ),
+            ]
+            with live.project(
+                cli,
+                model,
+                "morph",
+                WORKSPACE_CAP,
+                server,
+                workspace=True,
+                effort_judge=True,
+            ) as c:
+                (c.book / "found.txt").write_text("present", encoding="utf-8")
+                row, _, _, events = live.ask(
+                    c,
+                    "Read missing.txt with read_project_file. If missing, locate a text file. "
+                    "Read it, list objects and read it again to verify.",
+                )
+                assert row["text"] == "OK"
+                assert all(finish not in b["instructions"] for b in server.requests)
+                receipts = {
+                    e["callId"]: e["result"]
+                    for e in events
+                    if e["kind"] == "tool_result"
                 }
-                if rating:
-                    server.plan.append(replay.protocol_reply("responses", "high"))
-                answer = "wrong" if mode == "low" and case == CASES[0] else case[2]
-                server.plan.append(replay.protocol_reply("responses", answer))
-                row = trial(cli, model, case, mode, server)
-                assert row["requests"] == len(server.requests) == len(server.plan)
-                assert row["correct"] == (answer == case[2])
-                if rating:
-                    assert row["level"] == "high" and row["reason"] == "judge"
-                rows.append(row)
-            summary = summarize(rows)
-            assert summary["low"]["correct"] == 9
-            assert summary["auto"]["judgeTokens"] == 4 * (112 + 30)
+                assert receipts["absent"]["error"] and receipts["find"]["matches"]
+                assert receipts["list"]["objects"] == []
+                assert (
+                    receipts["read"]["text"] == receipts["again"]["text"] == "present"
+                )
+            # The normal chat text path is already valid for uncited file
+            # answers. No synthetic submission and no loss of reply text.
+            server.requests, server.times = [], []
+            server.plan = [
+                mock_call("read", "read_project_file", path="today.txt"),
+                replay.protocol_reply("responses", "Done: ready"),
+            ]
+            with live.project(
+                cli,
+                model,
+                "morph",
+                WORKSPACE_CAP,
+                server,
+                workspace=True,
+                effort_judge=True,
+            ) as c:
+                (c.book / "today.txt").write_text("ready", encoding="utf-8")
+                row, _, _, events = live.ask(
+                    c, "Use read_project_file on today.txt. Prefix the value with Done: "
+                )
+                assert finish in server.requests[1]["instructions"]
+                assert len(server.requests) == 2 and row["text"] == "Done: ready"
+                assert not any(e["kind"] == "result_submitted" for e in events)
+                # One mixed batch ends the shortcut even when it succeeds.
+                # A later successful read must not turn it back on.
+                mixed = mock_call("same", "read_project_file", path="today.txt")
+                mixed["output"] += mock_call("count", "list_objects")["output"]
+                server.requests, server.times = [], []
+                server.plan = [
+                    mixed,
+                    mock_call("verify", "read_project_file", path="today.txt"),
+                    replay.protocol_reply("responses", "ready, 0"),
+                ]
+                row, _, _, events = live.ask(
+                    c,
+                    "Use read_project_file on today.txt and list_objects together. "
+                    "Read it again to verify. Reply with value and count.",
+                )
+                assert row["text"] == "ready, 0" and len(server.requests) == 3
+                assert all(finish not in b["instructions"] for b in server.requests)
+                assert verify_reads(events, ())["toolSteps"] == [
+                    ["read", "objects"],
+                    ["read"],
+                    [],
+                ]
+            # Missing, stale, duplicate and parallel guesses aren't successful chains.
+            events = []
+            expected = (("a", "first"), ("b", "second"))
+            for name, text in expected:
+                events.extend(
+                    [
+                        dict(kind="model_request"),
+                        dict(
+                            kind="tool_request",
+                            callId=name,
+                            tool="read_project_file",
+                            arguments=dict(path=name),
+                        ),
+                        dict(
+                            kind="tool_result",
+                            callId=name,
+                            tool="read_project_file",
+                            result=dict(path=name, text=text),
+                        ),
+                    ]
+                )
+            assert verify_reads(events, expected)["verified"]
+            extra = events + [
+                dict(kind="model_request"),
+                dict(kind="tool_request", tool="list_objects"),
+                dict(kind="model_request"),
+                dict(kind="tool_request", tool="search_project_files"),
+            ]
+            observation = verify_reads(extra, expected)
+            assert observation["toolSteps"] == [
+                ["read"],
+                ["read"],
+                ["objects"],
+                ["search"],
+            ]
+            assert not observation["verified"] and observation["otherTools"] == 2
+            for bad in (
+                events[1:],
+                events[:-1],
+                events[:3] + events[4:],
+                events + events[:3],
+                events[3:] + events[:3],
+                events[:2] + events[3:4] + events[2:3] + events[4:],
+                events[:2] + events[5:] + events[3:5] + events[2:3],
+            ):
+                assert not verify_reads(bad, expected)["verified"]
+            events[-1]["result"]["text"] = "stale"
+            assert not verify_reads(events, expected)["verified"]
         finally:
             server.shutdown()
     print(
-        "PASS: balanced five-way comparison, judge accounting and planted wrong answer"
+        "PASS: balanced and paired comparisons, judge costs, serial reads and planted errors"
     )
 
 
@@ -241,10 +694,31 @@ def main():
     action.add_argument("--self-test", action="store_true")
     action.add_argument("--live", choices=["morph"])
     parser.add_argument("--samples", type=Path)
+    parser.add_argument(
+        "--study",
+        action="store_true",
+        help="billable six-way comparison including read-only tool chains",
+    )
+    parser.add_argument(
+        "--paired-rounds",
+        type=int,
+        help="run only baseline and current hybrid Auto in alternating pairs, including new file tasks",
+    )
+    parser.add_argument(
+        "--baseline-cli",
+        type=Path,
+        help="also run the old hybrid policy with a trusted reference build",
+    )
     args = parser.parse_args()
     if not __debug__:
         parser.error("Assertions must be enabled")
     cli = args.cli.resolve()
+    if args.baseline_cli and not (args.live and args.study):
+        parser.error("--baseline-cli requires --live and --study")
+    if args.paired_rounds is not None and (
+        args.paired_rounds < 1 or not args.baseline_cli
+    ):
+        parser.error("positive --paired-rounds requires --study and --baseline-cli")
     if args.self_test:
         self_test(cli)
         return
@@ -257,42 +731,63 @@ def main():
     signal.signal(signal.SIGALRM, expired)
     model = json.loads((Path.home() / ".nd_harness/config.json").read_bytes())["model"]
     endpoint = live.route(model, args.live)
-    version = hashlib.sha256(cli.read_bytes()).hexdigest()
-    suite = hashlib.sha256(json.dumps(CASES).encode()).hexdigest()
+    baseline = args.baseline_cli.resolve() if args.baseline_cli else None
+    versions = {
+        f: hashlib.sha256(f.read_bytes()).hexdigest() for f in (cli, baseline) if f
+    }
+    if args.paired_rounds:
+        if versions[cli] == versions[baseline]:
+            parser.error("Paired runs require two different builds")
+        tasks = PAIRED_TASKS
+        plan = paired_schedule(args.paired_rounds)
+    else:
+        tasks = TASKS if args.study else CASES
+        plan = ((*entry, 1) for entry in schedule(args.study, bool(baseline)))
+    suite = hashlib.sha256(json.dumps(tasks).encode()).hexdigest()
     rows = []
     with args.samples.open("x", encoding="utf-8") as output:
-        for case, mode, slot in schedule():
+        for task, mode, slot, repeat in plan:
+            exe = baseline if mode == "baseline" else cli
             signal.alarm(120)
-            row = trial(cli, model, case, mode)
-            signal.alarm(0)
-            live.check(
-                row["reportedModelHash"]
-                and (
-                    not rows or row["reportedModelHash"] == rows[0]["reportedModelHash"]
+            for row in trial(exe, model, task, mode):
+                # The runtime only exposes provider identity hashes on text-only trials.
+                if not row["workspace"]:
+                    live.check(
+                        row["reportedModelHash"]
+                        and (
+                            not rows
+                            or row["reportedModelHash"] == rows[0]["reportedModelHash"]
+                        )
+                    )
+                row.update(
+                    source="live",
+                    version=versions[exe],
+                    suite=suite,
+                    slot=slot,
+                    repeat=repeat,
+                    model=model["model"],
+                    route=endpoint,
                 )
-            )
-            row.update(
-                source="live",
-                version=version,
-                suite=suite,
-                slot=slot,
-                model=model["model"],
-                route=endpoint,
-                cap=CAP,
-            )
-            print(json.dumps(row), file=output, flush=True)
-            print(
-                row["case"],
-                mode,
-                row["level"],
-                row["reason"],
-                row["correct"],
-                row["elapsedMs"],
-                flush=True,
-            )
-            rows.append(row)
-    live.check(hashlib.sha256(cli.read_bytes()).hexdigest() == version)
-    print(json.dumps(summarize(rows), indent=2))
+                print(json.dumps(row), file=output, flush=True)
+                print(
+                    row["case"],
+                    mode,
+                    row["level"],
+                    row["reason"],
+                    row["correct"],
+                    row["elapsedMs"],
+                    row["requests"],
+                    flush=True,
+                )
+                rows.append(row)
+            signal.alarm(0)
+    for f, version in versions.items():
+        live.check(hashlib.sha256(f.read_bytes()).hexdigest() == version)
+    print(
+        json.dumps(
+            summarize(rows, args.study, bool(baseline), args.paired_rounds), indent=2
+        )
+    )
 
 
 if __name__ == "__main__":

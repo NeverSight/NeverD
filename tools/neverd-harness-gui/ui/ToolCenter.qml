@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Dialogs
 import QtQuick.Layouts
 import NeverD.Harness
 
@@ -228,15 +227,16 @@ Dialog {
     onClosed: changePage("list")
 
     ListModel { id: argumentsList }
-    FileDialog {
+    PathDialog {
         id: picker
+        objectName: "toolFileDialog"
         property var field
         function choose(target) {
             field = target
             title = target.Accessible.name
             open()
         }
-        fileMode: FileDialog.OpenFile
+        fileMode: PathDialog.OpenFile
         onAccepted: field.text = dialog.backend.pathFromUrl(selectedFile.toString())
     }
 
@@ -373,6 +373,7 @@ Dialog {
                     onClicked: dialog.changePage("mcp")
                 }
                 ActionButton {
+                    objectName: "addProcessPlugin"
                     text: qsTr("Add process plugin…")
                     compactFace: true
                     width: Math.min(sourceActions.width, implicitWidth)
@@ -507,8 +508,20 @@ Dialog {
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    Field { id: program; Layout.fillWidth: true; Accessible.name: programLabel.text; placeholderText: qsTr("Absolute local path") }
-                    ActionButton { text: qsTr("Browse…"); glyph: "open"; glyphColor: Theme.draftInk; onClicked: picker.choose(program) }
+                    Field {
+                        id: program
+                        objectName: "toolPath"
+                        Layout.fillWidth: true
+                        Accessible.name: programLabel.text
+                        placeholderText: qsTr("Absolute local path")
+                    }
+                    ActionButton {
+                        objectName: "browseTool"
+                        text: qsTr("Browse…")
+                        glyph: "open"
+                        glyphColor: Theme.draftInk
+                        onClicked: picker.choose(program)
+                    }
                 }
                 Label {
                     id: catalogLabel

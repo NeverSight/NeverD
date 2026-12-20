@@ -1308,9 +1308,10 @@ def public_replies():
         c.ask("Remember this")
         c.ask(QUESTION)
         assert "Prior reply" in str(c.last) and "fixture-private" not in str(c.last)
-        assert "shorter reply" in c.last[-1]["content"]
+        assert "requested format" in c.last[-1]["content"]
+        assert "shorter reply" not in c.last[-1]["content"]
         c.ask("Again")
-        assert "shorter reply" not in str(c.last)
+        assert "no visible answer" not in str(c.last)
     for side in (False, True):
         for name, reply, status in [
             ("ok", chat(TAIL, native=True), "succeeded"),
@@ -1328,7 +1329,8 @@ def public_replies():
                 row = c.ask(QUESTION, side, status)
                 assert TAIL in row["text"] and TAIL in c.export(side)
                 assert len(c.requests) == len(plan) - 1 and not c.requests[1].get("tools")
-                assert "shorter reply" in c.requests[1]["messages"][-1]["content"]
+                retry = c.requests[1]["messages"][-1]["content"]
+                assert "every required item" in retry and "shorter" not in retry
                 if name == "limit":
                     assert row["text"] == TAIL + " Done." and not c.requests[2].get("tools")
                     assert "Continue exactly" in c.last[-1]["content"]
@@ -1343,7 +1345,7 @@ def public_replies():
                 assert c.last[-2]["content"] == (
                     row["text"] if status == "succeeded" else "Unfinished reply:\n" + TAIL
                 )
-                assert "shorter reply" not in str(c.last)
+                assert "no visible answer" not in str(c.last)
         mixed = chat(TAIL, "length", native=True)
         mixed["choices"][0]["message"]["tool_calls"] = [dict(id="cut-off-call")]
         plan = [chat("", "length", native=True), mixed, chat("Next")]
@@ -3660,6 +3662,109 @@ def effort_judge():
         row = c.ask(prompt)
         assert row["turnUsage"]["effort"] == dict(level="medium", reason="chat")
 
+    for name, task, reason in (
+        ("file", "Read notes.txt with read_project_file. Follow its pointer.", "read"),
+        ("chinese", "请先用 read_project_file 读取报告，再按指示处理。", "read"),
+        ("complex", "Read notes.txt with read_project_file and diagnose the failure.", "complex"),
+        ("mention", "What is read_project_file used for?", "judge"),
+        ("quote", "Translate: Read notes.txt with read_project_file", "direct"),
+    ):
+        plan = ([chat("high")] if reason == "judge" else []) + [chat("OK")]
+        with case(f"judge_read_{name}", plan, capabilities=levels) as c:
+            row = c.ask(task)
+            assert row["turnUsage"]["effort"]["reason"] == reason
+            assert not any(e["kind"] == "tool_request" for e in c.events())
+    with case("judge_no_file_tool", [chat("high"), chat("OK")], capabilities=levels) as c:
+        assert c.invoke("updateToolAccess", "chat-only")
+        row = c.ask("Read notes.txt with read_project_file. Follow its pointer.")
+        assert row["turnUsage"]["effort"]["reason"] == "judge"
+    choices = dict(effort=dict(supported_levels=["low", "high"]))
+    with case("judge_read_no_middle", [chat("high"), chat("OK")], capabilities=choices) as c:
+        row = c.ask("Use read_project_file on facts.txt to find the best option.")
+        assert row["turnUsage"]["effort"] == dict(level="high", reason="judge")
+
+
+def effort_routing():
+    levels = dict(effort=dict(supported_levels=["low", "medium", "high", "xhigh", "max"]))
+    for name, prompt, reason, level in (
+        ("request", "请先仔细思考，再给出候选方案。", "deep", "max"),
+        ("english", "Think carefully about the answer.", "deep", "max"),
+        ("explicit", "ultrathink: compare both variants", "deep", "max"),
+        ("translate", "翻译成英文：请仔细思考", "direct", "low"),
+        ("noun", "深度学习是什么？", "judge", "medium"),
+        ("negative", "不要深度思考，只给出选项。", "judge", "medium"),
+        ("name", "ultrathink.md is a file", "judge", "medium"),
+        ("quoted", "“仔细思考”是什么意思？", "judge", "medium"),
+        ("constraints", "Give at least six samples, each at most ten bytes.", "complex", "high"),
+        ("ordering", "甲大于乙，丙小于乙。选谁？", "complex", "high"),
+        ("one", "Explain at least one example.", "judge", "medium"),
+        ("method", "With read_project_file, inspect the log.", "read", "medium"),
+        ("data", 'He said: "With read_project_file open the log."', "judge", "medium"),
+    ):
+        plan = ([chat("medium")] if reason == "judge" else []) + [chat("OK")]
+        with case(f"route_{name}", plan, capabilities=levels) as c:
+            decision = c.ask(prompt)["turnUsage"]["effort"]
+            assert decision == dict(level=level, reason=reason), decision
+            assert c.requests[-1]["reasoning_effort"] == level
+    with case("route_manual", [chat("OK")], capabilities=levels, reasoningEffort="low") as c:
+        assert c.ask("ultrathink: decide")["turnUsage"]["effort"]["reason"] == "manual"
+        assert c.requests[0]["reasoning_effort"] == "low"
+    read = tool_reply(("start", "read_project_file", dict(path="sample.txt")))
+    with case("route_one_turn", [read, chat("Done"), chat("OK")], capabilities=levels) as c:
+        (c.book / "sample.txt").write_text("A line.", encoding="utf-8")
+        c.ask("Think carefully. Read sample.txt with read_project_file.")
+        c.ask("Translate: example")
+        assert [r["reasoning_effort"] for r in c.requests] == ["max", "max", "low"]
+    for protocol in PROTOCOLS:
+        model = chat_model(protocol)
+        plan = [protocol_reply(protocol, r) for r in ("high", "OK", "invalid", "OK")]
+        with case(f"route_advisor_{protocol}", plan, protocol=protocol, model=model,
+                  capabilities=levels) as c:
+            url = c.state["modelSettings"]["url"]
+            assert c.invoke("configureAdvisorOptions", url, "reviewer", False, True)
+            c.reopen()
+            assert c.state["modelSettings"]["effortAdvisor"]
+            assert not c.state["modelSettings"]["automaticAdvisor"]
+            for reason, level in (("judge", "high"), ("fallback", "medium")):
+                row = c.ask("Choose a name.")
+                judge, answer = c.requests[-2:]
+                assert judge["model"] == "reviewer" and not judge.get("tools")
+                assert answer["model"] == model and row["text"] == "OK"
+                assert row["turnUsage"]["effort"] == dict(
+                    level=level, reason=reason, judgeModel="reviewer"
+                )
+            active = c.invoke("usageReport", False, {})["active"]
+            tariff = {"route": active["route"], "from": "2000-01-01",
+                      "hit": 1, "miss": 2, "output": 3}
+            posts = c.invoke("usageReport", False, tariff)["posts"]
+            assert [(p["phase"], p["model"]) for p in posts] == [
+                ("judge", "reviewer"), ("answer", model)
+            ] * 2
+            assert all(p["route"] != active["route"] and "lowerUSD" not in p for p in posts[::2])
+            assert all(p["route"] == active["route"] and "lowerUSD" in p for p in posts[1::2])
+            assert c.invoke("configureAdvisor", url, "replacement", True)
+            assert not c.state["modelSettings"].get("effortAdvisor")
+    with case("route_legacy", [chat("medium"), chat("OK")], capabilities=levels) as c:
+        assert c.invoke("configureAdvisor", c.state["modelSettings"]["url"], "reviewer", True)
+        c.ask("Choose a name.")
+        assert c.requests[0]["model"] == c.requests[1]["model"] != "reviewer"
+    with case("route_advisor_busy", [(429, "15"), chat("OK"), chat("Done")],
+              capabilities=levels) as c:
+        url = c.state["modelSettings"]["url"]
+        assert c.invoke("configureAdvisorOptions", url, "reviewer", False, True)
+        assert c.invoke("createSideChat")
+        c.ask("Choose a name.", status="interrupted")
+        # A different model must not inherit the advisor's Retry-After.
+        direct = c.ask("Translate: sample", True)
+        assert direct["text"] == "OK"
+        assert not direct["turnUsage"]["phases"].get("retryWaitMs")
+        # Don't ask the busy advisor again or substitute a second paid judge.
+        next_turn = c.ask("Pick an option.", True)
+        assert next_turn["text"] == "Done"
+        assert next_turn["turnUsage"]["effort"]["reason"] == "fallback"
+        assert "judge" not in next_turn["turnUsage"]["phases"]
+        assert c.requests[0]["model"] == "reviewer" != c.requests[1]["model"]
+
 
 def judge_recovery():
     levels = dict(effort=dict(supported_levels=["low", "medium", "high"]))
@@ -5849,7 +5954,8 @@ if __name__ == "__main__":
         memory={
             memory_sources: 48,
             automatic_effort: 8,
-            effort_judge: 19,
+            effort_judge: 26,
+            effort_routing: 20,
             judge_recovery: 31,
             revision_sets: 36,
         },

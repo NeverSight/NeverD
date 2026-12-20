@@ -235,6 +235,58 @@ void generatedArrays() {
   rejects([&] { EncodedJson({}, "items", 1, TextItem); },
           "Escaping exceeded the generated payload budget");
 }
+void disassemblyEncoding() {
+  constexpr auto Text =
+      R"([{"addr":"0X00AF","bytes":"90","mnemonic":"nop","op_str":"","size":1},{"addr":"0xfffffffffffffff0","bytes":"6a01","display_op_str":"\"一\"","mnemonic":"push","op_str":"1","size":2}])";
+  const auto Note = [](std::uint64_t PC) {
+    return std::string(PC == 0xaf ? "line\n\"注释\"" : "");
+  };
+  Json Expected = {{"address", "0xaf"},
+                   {"complete", false},
+                   {"items",
+                    {{{"address", "0xaf"},
+                      {"bytes", "90"},
+                      {"mnemonic", "nop"},
+                      {"operands", ""},
+                      {"size", 1},
+                      {"comment", Note(0xaf)}},
+                     {{"address", "0xfffffffffffffff0"},
+                      {"bytes", "6a01"},
+                      {"display_op_str", "\"一\""},
+                      {"mnemonic", "push"},
+                      {"operands", "1"},
+                      {"size", 2},
+                      {"comment", ""}}}},
+                   {"next_address", "0xfffffffffffffff2"}};
+  const auto Compare = [&](std::string_view Rows, std::size_t Limit) {
+    auto Result = tryEncodeDisassembly(Rows, 0xaf, Limit, Note);
+    check(Result.has_value() == bool(NEVERD_USE_SIMDJSON),
+          "Unexpected disassembly encoding path");
+    if (Result)
+      check(Result->text() == EncodedJson(Expected).text(),
+            "Encoded disassembly differs from the ordinary page");
+  };
+  Compare(Text, 2);
+  Expected["next_address"] = nullptr;
+  Expected["complete"] = true;
+  Compare(Text, 3);
+  Expected["items"] = Json::array();
+  Compare("[]", 2);
+  for (
+      const auto *Other :
+      {"[", "{}", "[null]",
+       R"([{"addr":"0x1","bytes":"00","decode_status":"ok","mnemonic":"stop","op_str":"","size":1}])",
+       R"([{"addr":"0x1","addr":"0x2","bytes":"90","mnemonic":"nop","op_str":"","size":1}])",
+       R"([{"addr":"0x1","bytes":"90","mnemonic":"nop","op_str":null,"size":1}])",
+       R"([{"addr":"0x1","bytes":"90","mnemonic":"nop","op_str":"","size":0}])",
+       R"([{"addr":"0xffffffffffffffff","bytes":"90","mnemonic":"nop","op_str":"","size":1}])"})
+    check(!tryEncodeDisassembly(Other, 1, 1, Note),
+          "Nonstandard disassembly bypassed the document path");
+  check(!tryEncodeDisassembly(
+            Text, 0xaf, 2,
+            [](std::uint64_t) { return std::string(MaxFrameBytes, 'x'); }),
+        "Oversized disassembly changed the frame error path");
+}
 void reportEncoding() {
   auto compare = [](std::string_view Text, bool Ordered) {
     const auto Expected = parseJson(Text);
@@ -407,6 +459,7 @@ void writtenText() {
 
 int main() {
   generatedArrays();
+  disassemblyEncoding();
   reportEncoding();
   writtenText();
   {

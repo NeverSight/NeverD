@@ -1,0 +1,248 @@
+"""Fixed, public workloads for the optional reasoning effort comparison."""
+
+from typing import NamedTuple
+
+
+class Turn(NamedTuple):
+    prompt: str
+    answer: str
+    # Order matters: the next path is only revealed by the preceding read.
+    reads: tuple[tuple[str, str], ...] = ()
+
+
+class Task(NamedTuple):
+    name: str
+    turns: tuple[Turn, ...]
+    history: tuple[tuple[str, str], ...] = ()
+
+
+# Small enough to check independently by enumeration. Do not use the model's
+# preferred level or its explanation as a proxy for answer quality.
+TEXT = (
+    (
+        "orders",
+        "Seven tasks A through G run one at a time. A precedes D and E; B precedes E "
+        "and F; C precedes F; each of D,E,F precedes G. No other restrictions. How many valid "
+        "orders are there? Output only the integer.",
+        "61",
+    ),
+    (
+        "packing",
+        "Optimize the value of exactly three distinct parcels under a total weight "
+        "limit of 19. Each pair is (weight,value): (3,5),(4,7),(5,11),(6,13),(8,20),(9,21),"
+        "(10,23). Give only the largest feasible total value.",
+        "44",
+    ),
+    (
+        "digits",
+        "十进制四位偶数中，四个数字互不相同，数字之和为17，千位数字小于百位数字。"
+        "共有多少个？只输出整数。",
+        "76",
+    ),
+    (
+        "change",
+        "Using exactly eleven coins, each worth 1, 2, 5 or 10 cents, make 32 cents. "
+        "Coins of the same value are indistinguishable. How many different combinations exist? "
+        "Answer with just the number.",
+        "6",
+    ),
+    (
+        "matrix",
+        "A three-row four-column binary matrix has exactly two ones in each row. "
+        "Every column must have at least one one. Rows and columns are labeled. "
+        "How many such matrices exist? Return only an integer.",
+        "114",
+    ),
+    (
+        "walk",
+        "Only the printed integer, no explanation:\n```python\n"
+        "def walk(n,x=0):\n    if n==0: return int(x==0)\n"
+        "    return sum(walk(n-1,x+d) for d in (-1,0,1) if 0<=x+d<=3)\n"
+        "print(walk(8))\n```",
+        "322",
+    ),
+)
+
+# All paths are synthetic and relative to the temporary project. A follow-up
+# reuses the actual conversation, never a seeded answer or the source project.
+TASKS = tuple(Task(k, (Turn(q, a),)) for k, q, a in TEXT) + (
+    Task(
+        "invoice",
+        (
+            Turn(
+                "Read invoice.txt with read_project_file. Follow its file reference using the "
+                "same tool. Give only the net amount in cents.",
+                "1479",
+                (
+                    (
+                        "invoice.txt",
+                        "13 items at 125 cents each. Discount policy: ochre.txt",
+                    ),
+                    (
+                        "ochre.txt",
+                        "Subtract 12 cents per item and add a flat 10 cents shipping.",
+                    ),
+                ),
+            ),
+            Turn(
+                "Use read_project_file on correction.txt once. Apply it to the previous net "
+                "amount without rereading the other files. Give only the corrected cents.",
+                "1423",
+                (("correction.txt", "Remove 4 handling charges of 14 cents each."),),
+            ),
+        ),
+    ),
+    Task(
+        "transit",
+        (
+            Turn(
+                "请先用 read_project_file 读取班次.txt，按文件指引逐份读取，计算最早抵达时刻。"
+                "仅输出24小时制 HH:MM。",
+                "11:02",
+                (
+                    (
+                        "班次.txt",
+                        "周一09:12出发，第一段耗时41分钟。换乘规则在leaf.txt。",
+                    ),
+                    ("leaf.txt", "换乘至少需要12分钟，下一段班次表在violet.txt。"),
+                    (
+                        "violet.txt",
+                        "发车时间及行程：10:00需30分钟，10:15需55分钟，10:32需30分钟。",
+                    ),
+                ),
+            ),
+        ),
+    ),
+    Task(
+        "roster",
+        (
+            Turn(
+                "Use read_project_file to open shifts.txt. Follow its reference with the same "
+                "tool. Return only the total number of minutes covered by at least two people.",
+                "85",
+                (
+                    (
+                        "shifts.txt",
+                        "All shifts on the same day. A 08:15-09:45. More in sage.txt.",
+                    ),
+                    (
+                        "sage.txt",
+                        "B 08:40-10:20. C 09:30-10:05. Intervals exclude the end.",
+                    ),
+                ),
+            ),
+        ),
+    ),
+    Task(
+        "inventory",
+        (
+            Turn(
+                "Analyze the stock ledger using read_project_file starting at ledger.txt. "
+                "Follow the reference. Output only closing stock.",
+                "79",
+                (
+                    (
+                        "ledger.txt",
+                        "Opening stock 88. Apply events in cedar.txt once per event ID.",
+                    ),
+                    ("cedar.txt", "Events: e7 +14, e8 -18, e7 +14, e9 -5."),
+                ),
+            ),
+            Turn(
+                "Read fix.txt with read_project_file. Apply its correction to your previous "
+                "result. Do not reread older files. Output only the new stock.",
+                "87",
+                (
+                    (
+                        "fix.txt",
+                        "The previous e8 amount should have been -10 instead of -18.",
+                    ),
+                ),
+            ),
+        ),
+    ),
+    Task(
+        "weights",
+        (
+            Turn(
+                "The sample data begins in bins.txt. With read_project_file follow the link "
+                "and find the weighted mean over all observations. Output only the integer.",
+                "17",
+                (
+                    (
+                        "bins.txt",
+                        "First group: 8 observations of mean 14. Next group in dune.txt.",
+                    ),
+                    ("dune.txt", "Second group: 6 observations of mean 21."),
+                ),
+            ),
+        ),
+    ),
+    Task(
+        "outage",
+        (
+            Turn(
+                "Read outages.txt with read_project_file. Follow all references one at a time. "
+                "How many minutes in the stated window had any outage? Give only the integer.",
+                "92",
+                (
+                    (
+                        "outages.txt",
+                        "Window [0,120). Service A unavailable [-7,28). Next: alder.txt",
+                    ),
+                    ("alder.txt", "Service B unavailable [21,63). Next: mint.txt"),
+                    ("mint.txt", "Service C unavailable [91,132)."),
+                ),
+            ),
+        ),
+    ),
+)
+
+# Held out of the original six-way comparison. The hybrid-only comparison
+# includes them in both builds, with no substitutions for failed trials.
+PAIRED_TASKS = TASKS + (
+    Task(
+        "balances",
+        (
+            Turn(
+                "With read_project_file start at invoices.tsv. Follow its reference, "
+                "using the same tool. Sum the balances of the non-void invoices "
+                "after payments. Count each payment ID once. Output only the integer.",
+                "89",
+                (
+                    (
+                        "invoices.tsv",
+                        "id\tamount\tvoid\nteal\t84\tno\namber\t117\tyes\nplum\t63\tno\n"
+                        "Payments: river.tsv",
+                    ),
+                    (
+                        "river.tsv",
+                        "payment\tinvoice\tamount\np1\tteal\t34\np2\tamber\t12\n"
+                        "p3\tplum\t24\np1\tteal\t34",
+                    ),
+                ),
+            ),
+        ),
+    ),
+    Task(
+        "sensors",
+        (
+            Turn(
+                "先用 read_project_file 读记录.txt，再用同一工具按顺序读取引用文件。"
+                "按校正规则，连续达标的最长时段有多少分钟？只输出整数。",
+                "15",
+                (
+                    (
+                        "记录.txt",
+                        "读数依时间排序：12,14,16,17,18,8,20。校正规则见松木.txt。",
+                    ),
+                    ("松木.txt", "每个读数减去 2 后再判断。判定和采样说明见竹叶.txt。"),
+                    (
+                        "竹叶.txt",
+                        "校正值不低于 14 即达标。每个读数覆盖独立且连续的 5 分钟。",
+                    ),
+                ),
+            ),
+        ),
+    ),
+)

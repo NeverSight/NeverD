@@ -10,8 +10,9 @@ WheelHandler {
     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
     acceptedModifiers: Qt.NoModifier
     onWheel: event => {
-        const pixels = event.pixelDelta.y
-        const angle = event.angleDelta.y
+        const across = orientation === Qt.Horizontal
+        const pixels = across ? event.pixelDelta.x : event.pixelDelta.y
+        const angle = across ? event.angleDelta.x : event.angleDelta.y
         const precise = pixels && (!angle || event.phase !== Qt.NoScrollPhase
                                     || event.device.type === PointerDevice.TouchPad)
         const distance = precise ? -pixels : -angle / 120 * step

@@ -7,7 +7,32 @@ Surface {
     id: conversation
     readonly property alias canFind: findBar.available
     readonly property bool readingFile: previewBody.activeFocus || (findBar.inFile && findBar.activeFocus)
-    function findInChat() { findBar.open() }
+    function findInChat() {
+        sourceBar.cancel()
+        findBar.open()
+    }
+    // The client updates previewPath on a successful read, then notifies
+    // bindings. Never apply a location to the previous or a subsequent file.
+    property var pendingLocation: null
+    function openFile(path, lines) {
+        pendingLocation = null
+        if (lines && backend.previewPath === path) {
+            locate(path, lines)
+            return
+        }
+        backend.previewFile(path)
+        if (lines && backend.previewPath === path) pendingLocation = {path, lines}
+    }
+    function locate(path, lines) {
+        if (backend.previewPath !== path) return
+        if (findBar.opened) findBar.dismiss()
+        // Rendered paragraphs have different offsets. An explicit line
+        // address in a Markdown file refers to the literal source.
+        if (previewBody.markdown) previewBody.overrideId = "plain"
+        Qt.callLater(function() {
+            if (conversation.backend.previewPath === path) sourceBar.showLocation(lines)
+        })
+    }
     required property string previewLabel
     readonly property bool canLeave: !composer.inputMethodComposing && !messageList.editingId
     readonly property alias canSwitchByKey: nextChat.enabled
@@ -24,6 +49,7 @@ Surface {
     signal openRequested()
     signal addObjectRequested()
     signal filesRequested()
+    signal editRequested(string path, int line)
     signal modelSettingsRequested()
     property ShortcutGuide shortcutGuide
     signal effortRequested()
@@ -102,7 +128,7 @@ Surface {
                 glyph: "code"
                 glyphColor: Theme.activityInk
                 text: Theme.baseMetrics.advanceWidth(modeName) + Theme.iconSize + 24 < fileHeading.width / 3
-                      && fileHeading.width >= 390 ? modeName : ""
+                      && fileHeading.width >= 480 ? modeName : ""
                 font.pointSize: Theme.smallPointSize
                 Layout.maximumWidth: Math.max(implicitHeight, fileHeading.width / 3)
                 focusPolicy: Qt.TabFocus
@@ -140,14 +166,25 @@ Surface {
                     checkedIndex: matches.findIndex(mode => mode.id === previewBody.overrideId)
                     onChosen: mode => {
                         if (findBar.opened) findBar.dismiss()
+                        sourceBar.reset()
                         if (previewBody.markdown !== ((mode.id || previewBody.detected) === "markdown")) {
-                            previewBody.deselect()
+                            previewBody.cursorPosition = 0
+                            previewPane.contentItem.contentX = 0
                             previewPane.scrollToStart()
                         }
                         previewBody.overrideId = mode.id
                         previewBody.forceActiveFocus()
                     }
                 }
+            }
+            ActionButton {
+                objectName: "editPreview"
+                glyph: "edit"
+                glyphColor: Theme.activityInk
+                hint: qsTranslate("EditorWorkspace", "Edit file")
+                focusPolicy: Qt.TabFocus
+                onClicked: conversation.editRequested(conversation.backend.previewPath,
+                                                      previewBody.numbered ? previewBody.firstLine : 1)
             }
             ActionButton {
                 objectName: "copyPreview"
@@ -167,7 +204,7 @@ Surface {
                 glyph: "link"
                 glyphColor: Theme.resultInk
                 hint: qsTr("Attach file")
-                text: Theme.baseMetrics.advanceWidth(hint) + Theme.iconSize + 24 < fileHeading.width / 3 ? hint : ""
+                text: fileHeading.width >= 520 && Theme.baseMetrics.advanceWidth(hint) + Theme.iconSize + 24 < fileHeading.width / 3 ? hint : ""
                 Layout.maximumWidth: Math.max(implicitHeight, fileHeading.width / 3)
                 onClicked: conversation.backend.attachPreview()
             }
@@ -184,7 +221,6 @@ Surface {
             transcript: messageList
             preview: previewBody
             editor: inFile ? previewBody : composer
-            onSeekingFile: previewPane.stopWheel()
             sessionKey: composer.conversationKey
         }
         ScrollPane {
@@ -193,26 +229,71 @@ Surface {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            contentWidth: availableWidth
-            // A second file can change the document height without
-            // replacing the TextEdit. Track it even with the pane open.
-            contentHeight: previewBody.height
-            FilePreview {
-                id: previewBody
-                objectName: "previewDocument"
-                viewport: previewPane.contentItem
-                Keys.onEscapePressed: {
-                    if (findBar.opened) findBar.dismiss(true)
-                    else conversation.backend.closePreview()
-                }
-                width: parent.width
-                source: conversation.backend.previewText
-                fileName: conversation.backend.previewTitle
-                onLinkRequested: link => conversation.backend.openTextLink(link)
-                canReference: true; canAskSide: true
-                onReferenceRequested: text => conversation.backend.attachSelection(text, conversation.backend.previewTitle)
-                onSideQuestionRequested: text => conversation.backend.createSideChatFromSelection(text)
+            bottomPadding: previewBody.unwrapped ? horizontal.implicitHeight : 0
+            ScrollBar.horizontal: ThemedScrollBar {
+                id: horizontal
+                objectName: "sourceHorizontalBar"
+                parent: previewPane
+                x: previewPane.leftPadding + previewBody.leftPadding
+                y: previewPane.height - height
+                width: previewPane.availableWidth - previewBody.leftPadding
+                active: hovered || pressed || lateral.scrolling || shifted.active || readerViewport.moving
+                onPressedChanged: if (pressed) lateral.stop()
             }
+            // Bind both extents on the actual Flickable. A width change
+            // can reflow the document while ScrollView updates its child;
+            // forwarding a second extent then left the last lines clipped.
+            contentItem: Flickable {
+                id: readerViewport
+                clip: true
+                contentWidth: previewBody.unwrapped
+                            ? Math.max(width, Math.ceil(previewBody.contentWidth) + previewBody.leftPadding + Theme.spaceSmall)
+                            : width
+                contentHeight: previewBody.height
+                WheelScroll {
+                    id: lateral
+                    viewport: readerViewport
+                    orientation: Qt.Horizontal
+                    step: Math.min(previewPane.wheelInput.step, readerViewport.width * 0.75)
+                }
+                VerticalWheel {
+                    id: shifted
+                    enabled: lateral.enabled
+                    step: lateral.step
+                    acceptedModifiers: Qt.ShiftModifier
+                    onScroll: (distance, precise) => lateral.advance(distance, precise)
+                }
+                onContentWidthChanged: lateral.stop()
+                onMovementStarted: lateral.stop()
+                FilePreview {
+                    id: previewBody
+                    objectName: "previewDocument"
+                    viewport: readerViewport
+                    Keys.onEscapePressed: {
+                        if (findBar.opened) findBar.dismiss(true)
+                        else conversation.backend.closePreview()
+                    }
+                    width: parent.width
+                    source: conversation.backend.previewText
+                    fileName: conversation.backend.previewTitle
+                    pathLabel: conversation.previewLabel
+                    onSeeking: {
+                        previewPane.stopWheel()
+                        lateral.stop()
+                    }
+                    onLinkRequested: link => conversation.backend.openTextLink(link)
+                    canReference: true; canAskSide: true
+                    onReferenceRequested: text => conversation.backend.attachSelection(
+                        text, numbered ? location : conversation.backend.previewTitle)
+                    onSideQuestionRequested: text => conversation.backend.createSideChatFromSelection(text)
+                }
+            }
+        }
+        SourceBar {
+            id: sourceBar
+            Layout.fillWidth: true
+            preview: previewBody
+            findBar: findBar
         }
         Item {
             visible: conversation.backend.previewTitle.length === 0 && conversation.backend.messages.length === 0
@@ -623,9 +704,14 @@ Surface {
             findBar.opened = false
             copyTimer.stop()
             languages.close()
+            sourceBar.reset()
             previewBody.overrideId = ""
-            previewBody.deselect()
+            previewBody.cursorPosition = 0
+            previewPane.contentItem.contentX = 0
             previewPane.scrollToStart()
+            const destination = conversation.pendingLocation
+            conversation.pendingLocation = null
+            if (destination) Qt.callLater(conversation.locate, destination.path, destination.lines)
             if (conversation.backend.previewTitle) previewBody.forceActiveFocus()
             else composer.forceActiveFocus()
         }

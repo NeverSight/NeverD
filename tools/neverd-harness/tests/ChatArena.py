@@ -9,6 +9,7 @@ from pathlib import Path
 import signal
 import sys
 import threading
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ChatHoldout as holdout  # noqa: E402
@@ -118,7 +119,7 @@ def freeze(pins, source, suite=SUITE):
     if suite in holdout.PANELS:
         _, seed, corpus = holdout.PANELS[suite]
         plan.update(orderSeed=seed, corpus=corpus)
-    if suite in (holdout.REGRESSION, holdout.FRESH):
+    if suite in (holdout.REGRESSION, holdout.FRESH, holdout.TRANSFER):
         # Pin the access mode as well as the budget. Omitting tool schemas
         # alone still leaves workbench instructions in the system message.
         plan["toolAccess"] = "chat-only"
@@ -223,12 +224,19 @@ def qualify(plan, samples):
             p["cost"] is not None or type(p.get("receipt", False)) is not bool for p in row["posts"]
         ):
             raise ValueError("the public study uses unpriced receipts")
-        if any(
-            ("cap" in p and (type(p["cap"]) is not int or p["cap"] != row["output"]))
-            or ("output" in p and p["output"] > row["output"])
-            for p in row["posts"]
-        ):
-            raise ValueError("trial exceeded or changed the registered output budget")
+        for post in row["posts"]:
+            cap = post.get("cap", row["output"])
+            if (
+                row["track"] == "defaults"
+                and plan["suite"] == holdout.TRANSFER
+                and post.get("kind") == "judge"
+            ):
+                if type(cap) is not int or not 0 < cap <= min(128, row["output"]):
+                    raise ValueError("invalid routing budget")
+            elif type(cap) is not int or cap != row["output"]:
+                raise ValueError("changed the registered output budget")
+            if post.get("output", 0) > cap:
+                raise ValueError("trial exceeded the registered output budget")
         cells[key] = row
     return scheduled, cells
 
@@ -364,7 +372,9 @@ def evaluate(plan, samples):
     return dict(
         planDigest=plan["digest"],
         source=plan["source"],
-        panel="frozen-v4" if plan["suite"] == holdout.FRESH else "regression",
+        panel={holdout.FRESH: "frozen-v4", holdout.TRANSFER: "frozen-v5"}.get(
+            plan["suite"], "regression"
+        ),
         coverage=coverage,
         offlineOnly=[t["case"] for t in plan["tasks"] if t["intervention"]],
         comparison=board,
@@ -372,8 +382,8 @@ def evaluate(plan, samples):
     ), matched
 
 
-def profile(cli, model):
-    return dict(
+def profile(cli, model, *, defaults=False):
+    pin = dict(
         version=hashlib.sha256(cli.read_bytes()).hexdigest(),
         matched=dict(
             model=model["model"],
@@ -385,6 +395,14 @@ def profile(cli, model):
         ),
         defaults="No default-track recordings",
     )
+    if defaults:
+        pin["defaults"] = dict(
+            pin["matched"],
+            context=model["contextTokens"],
+            output=model["outputTokens"],
+            timeoutSeconds=model["timeoutSeconds"],
+        )
+    return pin
 
 
 def fixture(task):
@@ -420,34 +438,70 @@ def smoke(c, task, server):
 
 
 def record(plan, cli, model, server=None):
-    pin = profile(cli, model)
     declared = plan["products"]["neverd"]
+    defaults = plan["suite"] == holdout.TRANSFER and isinstance(declared["defaults"], dict)
+    pin = profile(cli, model, defaults=defaults)
     live.check(all(pin[k] == declared[k] for k in ("version", "matched")))
+    if defaults:
+        live.check(pin["defaults"] == declared["defaults"])
     by_case = {t["case"]: t for t in plan["tasks"]}
     for row in roster(plan):
-        if (row["product"], row["track"]) != ("neverd", "matched"):
+        native = row["track"] == "defaults"
+        if row["product"] != "neverd" or (native and not defaults):
             continue
         dialogue = "script" in row
         if server:
             prefix = "blind" if "toolAccess" in row else "holdout" if dialogue else "arena"
+            if plan["suite"] == holdout.TRANSFER:
+                prefix = f"panel_{row['track']}"
             print(f"RUN {prefix}_{row['case']}_{row['repeat']}", flush=True)
         else:
             signal.alarm(180 if dialogue else 150)
-        with live.project(cli, model, "morph", row["output"], server) as c:
-            if "toolAccess" in row:
-                live.check(c.invoke("updateToolAccess", row["toolAccess"]))
-                live.check(c.state["toolAccess"] == row["toolAccess"])
-            settings = c.state["modelSettings"]
-            live.check(score.effort_policy(settings) == row["effort"])
-            # Only the built-in public scripts are runnable. Never export
-            # error bodies, request headers or private state.
-            play = holdout.play if dialogue else smoke
-            result = play(c, by_case[row["case"]], server)
-            live.check(all(p["cap"] == row["output"] for p in result["posts"]))
-            if "toolAccess" in row:
-                live.check(c.state["toolAccess"] == row["toolAccess"])
-        if not server:
-            signal.alarm(0)
+        start = time.monotonic()
+        try:
+            with live.project(
+                cli,
+                model,
+                "morph",
+                row["output"],
+                server,
+                window=row["context"],
+                timeout=row["timeoutSeconds"],
+                effort_judge=True if native else None,
+            ) as c:
+                if "toolAccess" in row:
+                    live.check(c.invoke("updateToolAccess", row["toolAccess"]))
+                    live.check(c.state["toolAccess"] == row["toolAccess"])
+                settings = c.state["modelSettings"]
+                live.check(score.effort_policy(settings) == row["effort"])
+                # Only the built-in public scripts are runnable. Never export
+                # error bodies, request headers or private state.
+                play = holdout.play if dialogue else smoke
+                result = play(c, by_case[row["case"]], server)
+                live.check(
+                    all(p["cap"] == row["output"] for p in result["posts"] if p["kind"] != "judge")
+                )
+                if native:
+                    live.check(c.context()["sessionTotals"]["requests"] == len(result["posts"]))
+                if "toolAccess" in row:
+                    live.check(c.state["toolAccess"] == row["toolAccess"])
+        except TimeoutError:
+            if server or plan["suite"] != holdout.TRANSFER:
+                raise
+            # Preserve the scheduled slot without inventing a delivery or
+            # usage receipt. Remaining slots stay missing, blocking ranking.
+            result = dict(
+                status="timeout",
+                publicAnswer="",
+                manual=False,
+                posts=[],
+                trace=[],
+                firstTextMs=None,
+                elapsedMs=round((time.monotonic() - start) * 1000),
+            )
+        finally:
+            if not server:
+                signal.alarm(0)
         yield dict(row, **result)
         if not server and result["status"] != "succeeded":
             break  # retain the failure; missing rows block the entire arm
@@ -573,12 +627,20 @@ def main():
                 print(json.dumps(row), file=out, flush=True)
                 print(row["case"], row["repeat"], row["status"], flush=True)
         report, _ = evaluate(plan, rows)
-        arm = next(
-            c for c in report["coverage"] if c["product"] == "neverd" and c["track"] == "matched"
-        )
+        arms = [
+            c
+            for c in report["coverage"]
+            if c["product"] == "neverd"
+            and (
+                c["track"] == "matched"
+                or (plan["suite"] == holdout.TRANSFER and c["state"] != "unsupported")
+            )
+        ]
         return (
             0
-            if arm["state"] == "descriptive" and arm["metrics"]["qualified"]["passed"] == len(rows)
+            if all(
+                a["state"] == "descriptive" and a["qualifiedOfScheduled"]["rate"] == 1 for a in arms
+            )
             else 1
         )
     except Exception as exc:

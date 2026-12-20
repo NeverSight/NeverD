@@ -22,6 +22,7 @@ import ChatScore as score  # noqa: E402
 
 ARMS = ("foreground", "ready", "idle")
 AUTOMATIC_POLICIES = ("foreground", "prepare")
+JOIN_POLICIES = (*AUTOMATIC_POLICIES, "bounded")
 IDLE_MS = 1000
 # Synthetic, not estimates of traffic. Rotate position to distribute warm-cache effects.
 TRACES = (("quick", 250, (135,)), ("reading", 2500, (155, 12)), ("pause", 10000, (175, 12, 16)))
@@ -188,7 +189,7 @@ def policy_report(rows, policies, trials):
     # Do not mutate archived results or let a stored pass flag promote an
     # unverified row into the qualified count or its cost denominator.
     evidence = {}
-    if tuple(policies) == AUTOMATIC_POLICIES:
+    if tuple(policies) in (AUTOMATIC_POLICIES, JOIN_POLICIES):
         links = [automatic_evidence(r) for r in rows]
         certified = [
             link == "verified"
@@ -198,7 +199,7 @@ def policy_report(rows, policies, trials):
             and r.get("correctionKept") is True
             and r["status"] == "succeeded"
             and r["manual"] is False
-            and r["prepared"] is (r["product"] == "prepare")
+            and r["prepared"] is (r["product"] in ("prepare", "bounded"))
             and (not r["reused"] or r["prepared"])
             for r, link in zip(rows, links)
         ]
@@ -242,11 +243,25 @@ def policy_report(rows, policies, trials):
         measured = accounted and not metrics["missingUsage"]
         if not measured:
             metrics["costPerQualified"] = metrics["totalCost"] = None
+        cache_bands = {}
+        for band in ("cold", "hit", "unknown"):
+            bucket = [r for r in group if arena.cache_band(r) == band]
+            cache_bands[band] = dict(
+                trials=len(bucket),
+                qualified=sum(r["passed"] for r in bucket),
+                requests=sum(r["requests"] for r in bucket),
+                cancelled=sum(r["cancelled"] for r in bucket),
+                unused=sum(r["prepared"] and not r["reused"] for r in bucket),
+                firstText=score.p95([r["firstTextMs"] for r in bucket]),
+            )
         arms[arm] = dict(
             metrics,
             requested=sum(r["prepared"] for r in group),
             reused=sum(r["reused"] for r in group),
             cancelled=sum(r["cancelled"] for r in group),
+            unused=sum(r["prepared"] and not r["reused"] for r in group),
+            pending=sum(r["pending"] for r in group),
+            cacheBands=cache_bands,
             unknownPreviews=sum(r["unknown"] for r in group),
             requests=sum(r["requests"] for r in group),
             usageComplete=bool(group) and measured,
@@ -440,13 +455,15 @@ def run(args, model, server=None, output=None):
     return 0 if result["qualified"] else 1
 
 
-def main(runner=run, description=__doc__):
+def main(runner=run, description=__doc__, *, join_study=False):
     parser = argparse.ArgumentParser(description=description)
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--self-test", action="store_true")
     modes.add_argument("--live", choices=["morph"])
     parser.add_argument("cli", type=Path)
     parser.add_argument("--samples", type=Path)
+    if join_study:
+        parser.add_argument("--include-bounded", action="store_true")
     parser.add_argument("--usd-per-million", type=float, nargs=3)
     args = parser.parse_args()
     if not __debug__:

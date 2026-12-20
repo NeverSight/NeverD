@@ -158,7 +158,7 @@ Write any reason concisely in %1.)")
     return;
   }
   auto *client = new ModelClient(this);
-  SessionTotals.track(*client);
+  SessionTotals.track(*client, RunId, "review");
   GoalReviewer = client;
   GoalReport["reviewCount"] = count + 1;
   // Persist both the reservation and attempt before sending. A failed save

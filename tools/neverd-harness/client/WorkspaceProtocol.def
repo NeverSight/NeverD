@@ -176,6 +176,9 @@ HARNESS_ACTION(bool, updateModelSettings,
 HARNESS_ACTION(bool, configureAdvisor,
                (const QString &server, const QString &model, bool automatic),
                (server, model, automatic))
+HARNESS_ACTION(bool, configureAdvisorOptions,
+               (const QString &server, const QString &model, bool automatic, bool effort),
+               (server, model, automatic, effort))
 HARNESS_ACTION(void, askAdvisor,
                (const QString &requestId, const QString &server,
                 const QString &model, const QString &text),
@@ -197,6 +200,10 @@ HARNESS_ACTION(void, requestModelList,
 HARNESS_ACTION(void, cancelModelList, (), ())
 HARNESS_ACTION(bool, sendRequest, (const QString &objectId), (objectId))
 HARNESS_ACTION(bool, compactSession, (bool side), (side))
+HARNESS_ACTION(bool, compactSelected, (bool side, const QVariantMap &selection),
+               (side, selection))
+HARNESS_ACTION(QVariantMap, usageReport, (bool side, const QVariantMap &tariff),
+               (side, tariff))
 HARNESS_ACTION(bool, manageCompaction,
                (bool side, const QString &runId, const QString &action),
                (side, runId, action))

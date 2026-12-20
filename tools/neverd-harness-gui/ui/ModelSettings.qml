@@ -263,15 +263,30 @@ Dialog {
                 }
             }
             Label { textFormat: Text.PlainText; text: qsTr("Enter an API base URL or a full endpoint URL. Self-hosted services can use HTTP."); color: Theme.secondary; wrapMode: Text.Wrap; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
-            Label { textFormat: Text.PlainText; text: qsTr("API key"); color: Theme.secondary; font.pointSize: Theme.smallPointSize; Layout.topMargin: 8 }
+            Label { id: keyLabel; textFormat: Text.PlainText; text: qsTr("API key"); color: Theme.secondary; font.pointSize: Theme.smallPointSize; Layout.topMargin: 8 }
             Field {
                 id: secret
+                readonly property string instructions: dialog.hasSavedKey
+                    ? qsTr("Saved · Leave empty to keep the current key")
+                    : qsTr("Enter an API key, or leave empty for a local service without authentication")
+                readonly property bool separateHint: Theme.baseMetrics.advanceWidth(instructions) > width - leftPadding - rightPadding
+                Accessible.name: keyLabel.text
+                Accessible.description: instructions
                 Layout.fillWidth: true
                 onTextEdited: dialog.serverChanged()
                 onEditingFinished: dialog.checkLimit()
                 echoMode: reveal.checked ? TextInput.Normal : TextInput.Password
-                placeholderText: dialog.hasSavedKey ? qsTr("Saved · Leave empty to keep the current key") : qsTr("Enter an API key, or leave empty for a local service without authentication")
+                placeholderText: separateHint ? "" : instructions
                 inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+            }
+            Label {
+                visible: secret.separateHint
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: secret.instructions
+                wrapMode: Text.Wrap
+                color: Theme.secondary
+                font.pointSize: Theme.smallPointSize
             }
             GridLayout {
                 Layout.fillWidth: true

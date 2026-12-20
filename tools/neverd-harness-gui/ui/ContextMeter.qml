@@ -8,6 +8,32 @@ ToolButton {
     property var usage: ({})
     property var sessionBackend: null
     property bool sideContext: false
+    readonly property string receiptKey: (sessionBackend?.activeId || "") + "/"
+        + (sideContext ? sessionBackend?.sideChat?.id || "" : sessionBackend?.activeProject?.sessionId || "")
+    property var alerts: ({})
+    readonly property double threshold: alerts[receiptKey] || 0
+    readonly property bool reached: threshold > 0 && !usage.sessionTotals?.unavailable
+        && Number(usage.sessionTotals?.input || 0) + Number(usage.sessionTotals?.output || 0) >= threshold
+    readonly property string warning: qsTr("Reported usage reached %1 tokens.").arg(number(threshold))
+    onReceiptKeyChanged: costReport.close()
+    onReachedChanged: {
+        ring.requestPaint()
+        if (reached) budgetAlert.show(warning, 6000)
+        else budgetAlert.hide()
+    }
+    ThemedToolTip { id: budgetAlert; delay: 0 }
+    CostReport {
+        id: costReport
+        backend: meter.sessionBackend
+        side: meter.sideContext
+        threshold: meter.threshold
+        onSetThreshold: amount => {
+            const updated = Object.assign({}, meter.alerts)
+            if (amount) updated[meter.receiptKey] = amount
+            else delete updated[meter.receiptKey]
+            meter.alerts = updated
+        }
+    }
     signal branchRequested(string id)
     signal sourceRequested(string id)
     property bool compact: false
@@ -47,10 +73,10 @@ ToolButton {
             ctx.reset()
             const radius = Math.max(0, Math.min(width, height) / 2 - 3)
             ctx.lineWidth = 2.5
-            ctx.strokeStyle = Theme.checkBoxBorder
+            ctx.strokeStyle = meter.reached ? Theme.error : Theme.checkBoxBorder
             ctx.beginPath(); ctx.arc(width / 2, height / 2, radius, 0, Math.PI * 2); ctx.stroke()
             if (meter.known && meter.fraction > 0) {
-                ctx.strokeStyle = meter.fraction >= 1 ? Theme.error : Theme.secondary
+                ctx.strokeStyle = meter.reached || meter.fraction >= 1 ? Theme.error : Theme.secondary
                 ctx.lineCap = "round"
                 ctx.beginPath(); ctx.arc(width / 2, height / 2, radius, -Math.PI / 2, -Math.PI / 2 + Math.min(1, meter.fraction) * Math.PI * 2); ctx.stroke()
             }
@@ -112,6 +138,21 @@ ToolButton {
                     review.snapshot = snapshot
                     review.open()
                 }
+            }
+            ActionButton {
+                objectName: "reviewCosts"
+                Layout.fillWidth: true
+                text: qsTr("Session costs and alerts")
+                visible: typeof meter.sessionBackend?.usageReport === "function"
+                onClicked: {
+                    details.close()
+                    costReport.inspect()
+                }
+            }
+            Detail {
+                visible: meter.reached
+                color: Theme.error
+                text: meter.warning
             }
             RunBudgetLabel { run: meter.usage.run || null; Layout.fillWidth: true }
             component Detail: Label {

@@ -1994,9 +1994,12 @@ private:
                 : Running       ? message.value("activity").toString()
                                 : QString{});
       updateControls();
-    } else if (type == "navigate" &&
-               !Host.navigate(message.value("address").toString(), Binding)) {
-      setStatus(tr("The evidence belongs to a closed analysis session."));
+    } else if (type == "navigate") {
+      auto binding = Binding;
+      binding["revision"] = message.value("revision").toString();
+      if (binding["revision"].toString().isEmpty() ||
+          !Host.navigate(message.value("address").toString(), binding))
+        setStatus(tr("The evidence belongs to a closed analysis session."));
     }
   }
 

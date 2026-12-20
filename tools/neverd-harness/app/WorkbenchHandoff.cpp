@@ -25,6 +25,12 @@
 namespace neverd::harness {
 using gui::InstanceServer;
 namespace workbench {
+QString historicalEvidence() {
+  return QCoreApplication::translate(
+      "neverd::harness::HarnessController",
+      "Historical evidence only: no verified location in a matching workbench "
+      "project.");
+}
 namespace {
 QJsonArray peers(const QString &hash, qint64 launched) {
   QStringList endpoints;
@@ -47,9 +53,28 @@ QJsonArray peers(const QString &hash, qint64 launched) {
   }
   return result;
 }
+
+// A matching project can be open in an older workbench. It is not a
+// handoff destination, and is not a reason to launch another writer.
+QJsonArray capable(const QJsonArray &matches, const QString &operation) {
+  QJsonArray result;
+  for (const auto &entry : matches) {
+    const auto handoff = entry.toObject()["handoff"].toObject();
+    const auto actions = handoff["operations"].toArray();
+    if (handoff["version"] != InstanceServer::HandoffVersion ||
+        !actions.contains(operation))
+      continue;
+    if ((operation == "rename" || operation == "undo") &&
+        !actions.contains("receipt"))
+      continue;
+    result.append(entry);
+  }
+  return result;
+}
 } // namespace
-void find(QObject *owner, const AnalysisObject &object, const QString &launcher,
-          int timeoutSeconds, std::function<void(QJsonArray, QString)> done) {
+void find(QObject *owner, const AnalysisObject &object,
+          const QString &operation, const QString &launcher, int timeoutSeconds,
+          std::function<void(QJsonArray, QString)> done) {
   using Result = std::pair<QJsonArray, QString>;
   auto *watcher = new QFutureWatcher<Result>(owner);
   QObject::connect(watcher, &QFutureWatcher<Result>::finished, owner,
@@ -58,7 +83,7 @@ void find(QObject *owner, const AnalysisObject &object, const QString &launcher,
                      const auto [matches, error] = watcher->result();
                      done(matches, error);
                    });
-  watcher->setFuture(QtConcurrent::run([object, launcher,
+  watcher->setFuture(QtConcurrent::run([object, operation, launcher,
                                         timeoutSeconds]() -> Result {
     const bool present = QFileInfo::exists(object.Path);
     if (present &&
@@ -66,7 +91,7 @@ void find(QObject *owner, const AnalysisObject &object, const QString &launcher,
       return {{}, "mismatch"};
     const auto matches = peers(object.Sha256, 0);
     if (!matches.isEmpty() || launcher.isEmpty() || !present)
-      return {matches, {}};
+      return {capable(matches, operation), {}};
     // Never dispatch an unqualified link on startup. Bind to the exact
     // launched instance after it has loaded, then use the normal verifier.
     qint64 pid = 0;
@@ -78,7 +103,7 @@ void find(QObject *owner, const AnalysisObject &object, const QString &launcher,
     do {
       const auto opened = peers(object.Sha256, pid);
       if (!opened.isEmpty())
-        return {opened, {}};
+        return {capable(opened, operation), {}};
       QThread::msleep(kClientStatusPollMs);
     } while (!deadline.hasExpired());
     return {};
@@ -150,6 +175,28 @@ QLocalSocket *send(QObject *owner, const QJsonObject &peer, QJsonObject request,
 }
 } // namespace workbench
 
+namespace {
+bool verifiedLocation(const QJsonObject &record, const QJsonObject &location) {
+  return record["complete"].toBool() && record["successful"].toBool() &&
+         !record["revision"].toString().isEmpty() &&
+         record["revision"] == location["revision"] &&
+         (location["view"] == "pseudocode" || location["view"] == "graph" ||
+          location["view"] == "disasm");
+}
+} // namespace
+
+QJsonObject HarnessController::attachedEvidenceLocation() const {
+  const auto location = Evidence["attachedLocation"].toObject();
+  const auto *runtime = Runtimes.value(activeSession());
+  if (!runtime || WorkbenchAttachment.isEmpty() ||
+      !verifiedLocation(Evidence, location) ||
+      !gui::addressValue(location["address"]) ||
+      !runtime->ownsAttachedSession(Evidence["objectId"].toString(),
+                                    Evidence["analysisSession"].toString()))
+    return {};
+  return location;
+}
+
 void HarnessController::openEvidenceInGui(const QString &id, int choice) {
   const auto session = activeSession();
   const auto *project = findProject(ActiveId);
@@ -160,16 +207,10 @@ void HarnessController::openEvidenceInGui(const QString &id, int choice) {
     return;
   const auto *object = findObject(*project, record["objectId"].toString());
   const auto location = record["location"].toObject();
-  const auto historical = tr("Historical evidence only: no verified location "
-                             "in a matching workbench project.");
-  if (!object || !record["complete"].toBool() ||
-      !record["successful"].toBool() ||
-      record["revision"].toString().isEmpty() ||
-      record["revision"] != location["revision"] ||
+  const auto historical = workbench::historicalEvidence();
+  if (!object || !verifiedLocation(record, location) ||
       location["state"].toString().size() != 64 ||
       !gui::addressValue(location["rva"]) ||
-      (location["view"] != "pseudocode" && location["view"] != "graph" &&
-       location["view"] != "disasm") ||
       record["analysisProject"].toString().isEmpty())
     return emit operationError(historical);
   // The picker can outlive both a file replacement and an open session.
@@ -185,7 +226,7 @@ void HarnessController::openEvidenceInGui(const QString &id, int choice) {
     emit evidenceChanged();
   }
   workbench::find(
-      this, *object,
+      this, *object, "location",
       selected.isEmpty() ? findDesktopExecutable(GuiPath) : QString{},
       Profile.TimeoutSeconds,
       [this, record, session, historical, selected](const QJsonArray &matches,
@@ -261,9 +302,8 @@ void HarnessController::linkWorkbench(const QJsonObject &peer,
                  message["revision"] == peer["revision"])
           receiveObservation(message, record, session);
         else
-          emit operationError(message["message"].toString(
-              tr("Historical evidence only: no verified location in a matching "
-                 "workbench project.")));
+          emit operationError(
+              message["message"].toString(workbench::historicalEvidence()));
       });
   connect(this, &HarnessController::workspaceChanged, socket,
           [this, session, socket] {

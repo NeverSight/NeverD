@@ -65,6 +65,187 @@
     </message>
 </context>
 <context>
+    <name>CodeEditor</name>
+    <message>
+        <source>No such line</source>
+        <translation>No such line</translation>
+    </message>
+    <message>
+        <source>No matches</source>
+        <translation>No matches</translation>
+    </message>
+    <message>
+        <source>Replaced: %1</source>
+        <translation>Replaced: %1</translation>
+    </message>
+    <message>
+        <source>Find</source>
+        <translation>Find</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>Match case</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>Previous match</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>Next match</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <source>Replace all</source>
+        <translation>Replace all</translation>
+    </message>
+    <message>
+        <source>Previous change</source>
+        <translation>Previous change</translation>
+    </message>
+    <message>
+        <source>Next change</source>
+        <translation>Next change</translation>
+    </message>
+    <message>
+        <source>Ln %1, Col %2</source>
+        <translation>Ln %1, Col %2</translation>
+    </message>
+</context>
+<context>
+    <name>EditorWorkspace</name>
+    <message>
+        <source>Edit file</source>
+        <translation>Edit file</translation>
+    </message>
+    <message>
+        <source>New file</source>
+        <translation>New file</translation>
+    </message>
+    <message>
+        <source>Open file</source>
+        <translation>Open file</translation>
+    </message>
+    <message>
+        <source>Back to conversation</source>
+        <translation>Back to conversation</translation>
+    </message>
+    <message>
+        <source>Code editor</source>
+        <translation>Code editor</translation>
+    </message>
+    <message>
+        <source>Reload from disk</source>
+        <translation>Reload from disk</translation>
+    </message>
+    <message>
+        <source>Source control</source>
+        <translation>Source control</translation>
+    </message>
+    <message>
+        <source>Select a change to view its diff.</source>
+        <translation>Select a change to view its diff.</translation>
+    </message>
+    <message>
+        <source>Open a text file or create one in this project.</source>
+        <translation>Open a text file or create one in this project.</translation>
+    </message>
+    <message>
+        <source>Discard edits and reload?</source>
+        <translation>Discard edits and reload?</translation>
+    </message>
+    <message>
+        <source>Save changes before closing?</source>
+        <translation>Save changes before closing?</translation>
+    </message>
+    <message>
+        <source>Discard</source>
+        <translation>Discard</translation>
+    </message>
+    <message>
+        <source>Save all</source>
+        <translation>Save all</translation>
+    </message>
+</context>
+<context>
+    <name>GitPanel</name>
+    <message>
+        <source>Staged</source>
+        <translation>Staged</translation>
+    </message>
+    <message>
+        <source>Changes</source>
+        <translation>Changes</translation>
+    </message>
+    <message>
+        <source>No text changes.</source>
+        <translation>No text changes.</translation>
+    </message>
+    <message>
+        <source>Only open Git in a trusted repository. Local filters and hooks may run. Commits stay local.</source>
+        <translation>Only open Git in a trusted repository. Local filters and hooks may run. Commits stay local.</translation>
+    </message>
+    <message>
+        <source>Trust and open Git</source>
+        <translation>Trust and open Git</translation>
+    </message>
+    <message>
+        <source>Commit message</source>
+        <translation>Commit message</translation>
+    </message>
+    <message>
+        <source>Review staged (%1)</source>
+        <translation>Review staged (%1)</translation>
+    </message>
+    <message>
+        <source>Protected files are staged. Review them outside Harness.</source>
+        <translation>Protected files are staged. Review them outside Harness.</translation>
+    </message>
+    <message>
+        <source>Git shows saved files only.</source>
+        <translation>Git shows saved files only.</translation>
+    </message>
+    <message>
+        <source>Committed locally.</source>
+        <translation>Committed locally.</translation>
+    </message>
+    <message>
+        <source>View diff</source>
+        <translation>View diff</translation>
+    </message>
+    <message>
+        <source>Protected or unsupported file</source>
+        <translation>Protected or unsupported file</translation>
+    </message>
+    <message>
+        <source>Unstage file</source>
+        <translation>Unstage file</translation>
+    </message>
+    <message>
+        <source>Stage file</source>
+        <translation>Stage file</translation>
+    </message>
+    <message>
+        <source>Working tree clean</source>
+        <translation>Working tree clean</translation>
+    </message>
+    <message>
+        <source>Commit to %1</source>
+        <translation>Commit to %1</translation>
+    </message>
+    <message>
+        <source>Only staged changes will be committed. Nothing will be pushed.</source>
+        <translation>Only staged changes will be committed. Nothing will be pushed.</translation>
+    </message>
+    <message>
+        <source>Commit staged</source>
+        <translation>Commit staged</translation>
+    </message>
+</context>
+<context>
     <name>OutputRateLabel</name>
     <message>
         <source>Last available output rate for this conversation.</source>
@@ -77,6 +258,109 @@
     <message>
         <source>Average output tokens per second for the last reply. Model request time includes waiting for the first token and excludes tool and approval waits.</source>
         <translation>Average output tokens per second for the last reply. Model request time includes waiting for the first token and excludes tool and approval waits.</translation>
+    </message>
+</context>
+<context>
+    <name>PathDialog</name>
+    <message>
+        <source>Replace</source>
+        <translation>Replace</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Save</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>Loading…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>Refresh</translation>
+    </message>
+    <message>
+        <source>Cannot read this folder.</source>
+        <translation>Cannot read this folder.</translation>
+    </message>
+    <message>
+        <source>Check the path and file type.</source>
+        <translation>Check the path and file type.</translation>
+    </message>
+    <message>
+        <source>A file already exists at this path.</source>
+        <translation>A file already exists at this path.</translation>
+    </message>
+    <message>
+        <source>Cannot create this folder.</source>
+        <translation>Cannot create this folder.</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>Back</translation>
+    </message>
+    <message>
+        <source>Parent folder</source>
+        <translation>Parent folder</translation>
+    </message>
+    <message>
+        <source>Folder path</source>
+        <translation>Folder path</translation>
+    </message>
+    <message>
+        <source>Show hidden files</source>
+        <translation>Show hidden files</translation>
+    </message>
+    <message>
+        <source>New folder</source>
+        <translation>New folder</translation>
+    </message>
+    <message>
+        <source>Filter by name</source>
+        <translation>Filter by name</translation>
+    </message>
+    <message>
+        <source>No items</source>
+        <translation>No items</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>Name</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>Size</translation>
+    </message>
+    <message>
+        <source>Selected: %1</source>
+        <translation>Selected: %1</translation>
+    </message>
+    <message>
+        <source>Current folder</source>
+        <translation>Current folder</translation>
+    </message>
+    <message>
+        <source>File name</source>
+        <translation>File name</translation>
+    </message>
+    <message>
+        <source>Select folder</source>
+        <translation>Select folder</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>Open</translation>
+    </message>
+    <message>
+        <source>Replace existing file?</source>
+        <translation>Replace existing file?</translation>
+    </message>
+    <message>
+        <source>Create</source>
+        <translation>Create</translation>
     </message>
 </context>
 <context>
@@ -123,6 +407,14 @@
 </context>
 <context>
     <name>TurnUsageLabel</name>
+    <message>
+        <source>Explicit request for deep reasoning</source>
+        <translation>Explicit request for deep reasoning</translation>
+    </message>
+    <message>
+        <source>Advisor: %1</source>
+        <translation>Advisor: %1</translation>
+    </message>
     <message>
         <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
         <translation>Queue %1 · First text %2 · Body %3 · Retry wait %4</translation>
@@ -210,6 +502,10 @@
     <message>
         <source>No confirmed support for %1</source>
         <translation>No confirmed support for %1</translation>
+    </message>
+    <message>
+        <source>Explicit project file read</source>
+        <translation>Explicit project file read</translation>
     </message>
     <message>
         <source>One tool result</source>
@@ -809,6 +1105,14 @@
     <message>
         <source>Unknown usage: %1</source>
         <translation>Unknown usage: %1</translation>
+    </message>
+    <message>
+        <source>Session costs and alerts</source>
+        <translation>Session costs and alerts</translation>
+    </message>
+    <message>
+        <source>Reported usage reached %1 tokens.</source>
+        <translation>Reported usage reached %1 tokens.</translation>
     </message>
 </context>
 <context>
@@ -1436,6 +1740,10 @@ Analysis revision %3 · %4</translation>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Search files or paste path:line</source>
+        <translation>Search files or paste path:line</translation>
+    </message>
     <message>
         <source>Pin conversation</source>
         <translation>Pin conversation</translation>
@@ -2281,8 +2589,8 @@ Analysis revision %3 · %4</translation>
         <translation>Auto</translation>
     </message>
     <message>
-        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
-        <translation>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</translation>
+        <source>Local rules first. Unclear tasks may add one request to the current model or an enabled advisor. Start with ultrathink for the highest confirmed level.</source>
+        <translation>Local rules first. Unclear tasks may add one request to the current model or an enabled advisor. Start with ultrathink for the highest confirmed level.</translation>
     </message>
 </context>
 <context>
@@ -2673,6 +2981,29 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Search open tabs</source>
         <translation>Search open tabs</translation>
+    </message>
+</context>
+<context>
+    <name>SourceBar</name>
+    <message>
+        <source>Line %1 / %2</source>
+        <translation>Line %1 / %2</translation>
+    </message>
+    <message>
+        <source>Go to line</source>
+        <translation>Go to line</translation>
+    </message>
+    <message>
+        <source>Copy file location</source>
+        <translation>Copy file location</translation>
+    </message>
+    <message>
+        <source>Word wrap</source>
+        <translation>Word wrap</translation>
+    </message>
+    <message>
+        <source>Line or range, e.g. 12 or 12-18</source>
+        <translation>Line or range, e.g. 12 or 12-18</translation>
     </message>
 </context>
 <context>
@@ -3237,6 +3568,10 @@ Notes, scripts and reports appear here.</translation>
         <source>Desktop request exceeds the instance limit.</source>
         <translation>Desktop request exceeds the instance limit.</translation>
     </message>
+    <message>
+        <source>Check the selection and reopen the compaction preview.</source>
+        <translation>Check the selection and reopen the compaction preview.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3247,6 +3582,10 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>This conversation is too short to compact. No model request was sent.</translation>
+    </message>
+    <message>
+        <source>Model response did not complete.</source>
+        <translation>Model response did not complete.</translation>
     </message>
     <message>
         <source>Service busy. Waiting %1 s</source>
@@ -3419,6 +3758,14 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</source>
         <translation>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</translation>
+    </message>
+    <message>
+        <source>The conversation changed. Reopen the compaction preview.</source>
+        <translation>The conversation changed. Reopen the compaction preview.</translation>
+    </message>
+    <message>
+        <source>The selected text cannot fit. Keep a shorter passage.</source>
+        <translation>The selected text cannot fit. Keep a shorter passage.</translation>
     </message>
 </context>
 <context>
@@ -3856,6 +4203,76 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Counts and limits in the model configuration must be valid integers.</source>
         <translation>Counts and limits in the model configuration must be valid integers.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProjectDocument</name>
+    <message>
+        <source>Choose a local file in this project.</source>
+        <translation>Choose a local file in this project.</translation>
+    </message>
+    <message>
+        <source>Choose a project text file, not a link, private data or an analysis object.</source>
+        <translation>Choose a project text file, not a link, private data or an analysis object.</translation>
+    </message>
+    <message>
+        <source>A file already exists at this path.</source>
+        <translation>A file already exists at this path.</translation>
+    </message>
+    <message>
+        <source>The editor supports UTF-8 files up to %1 KiB.</source>
+        <translation>The editor supports UTF-8 files up to %1 KiB.</translation>
+    </message>
+    <message>
+        <source>Use UTF-8 text with consistent LF or CRLF line endings.</source>
+        <translation>Use UTF-8 text with consistent LF or CRLF line endings.</translation>
+    </message>
+    <message>
+        <source>The file changed on disk. Reload or copy your edits before continuing.</source>
+        <translation>The file changed on disk. Reload or copy your edits before continuing.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProjectGit</name>
+    <message>
+        <source>Open a Git working tree at the project root.</source>
+        <translation>Open a Git working tree at the project root.</translation>
+    </message>
+    <message>
+        <source>Install Git on your PATH outside this project.</source>
+        <translation>Install Git on your PATH outside this project.</translation>
+    </message>
+    <message>
+        <source>Finish the pending Git operation or resolve conflicts first.</source>
+        <translation>Finish the pending Git operation or resolve conflicts first.</translation>
+    </message>
+    <message>
+        <source>Git returned an unsupported status or file name.</source>
+        <translation>Git returned an unsupported status or file name.</translation>
+    </message>
+    <message>
+        <source>The change is unavailable. Refresh and review it again.</source>
+        <translation>The change is unavailable. Refresh and review it again.</translation>
+    </message>
+    <message>
+        <source>Only UTF-8 text diffs can be displayed.</source>
+        <translation>Only UTF-8 text diffs can be displayed.</translation>
+    </message>
+    <message>
+        <source>The branch or staged changes changed. Review them again before committing.</source>
+        <translation>The branch or staged changes changed. Review them again before committing.</translation>
+    </message>
+    <message>
+        <source>Enter a commit message.</source>
+        <translation>Enter a commit message.</translation>
+    </message>
+    <message>
+        <source>Git output exceeds %1 KiB. Narrow the change or use Git directly.</source>
+        <translation>Git output exceeds %1 KiB. Narrow the change or use Git directly.</translation>
+    </message>
+    <message>
+        <source>Git timed out. Check the repository before retrying.</source>
+        <translation>Git timed out. Check the repository before retrying.</translation>
     </message>
 </context>
 <context>
@@ -5050,6 +5467,14 @@ Notes, scripts and reports appear here.</translation>
 <context>
     <name>AdvisorDialog</name>
     <message>
+        <source>Use advisor for Auto effort checks</source>
+        <translation>Use advisor for Auto effort checks</translation>
+    </message>
+    <message>
+        <source>For unclear tasks, send excerpts of the current and previous user prompts to the advisor instead of the main model for one billable check. The main model still answers.</source>
+        <translation>For unclear tasks, send excerpts of the current and previous user prompts to the advisor instead of the main model for one billable check. The main model still answers.</translation>
+    </message>
+    <message>
         <source>Advisor</source>
         <translation>Advisor</translation>
     </message>
@@ -5092,6 +5517,10 @@ Notes, scripts and reports appear here.</translation>
 </context>
 <context>
     <name>ShortcutGuide</name>
+    <message>
+        <source>Toggle file tree</source>
+        <translation>Toggle file tree</translation>
+    </message>
     <message>
         <source>Keyboard shortcuts</source>
         <translation>Keyboard shortcuts</translation>
@@ -5766,6 +6195,60 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Session usage overflow: %1</source>
         <translation>Session usage overflow: %1</translation>
+    </message>
+</context>
+<context>
+    <name>CompactSelection</name>
+    <message>
+        <source>Summary focus (optional)</source>
+        <translation>Summary focus (optional)</translation>
+    </message>
+    <message>
+        <source>Keep selection</source>
+        <translation>Keep selection</translation>
+    </message>
+    <message>
+        <source>Keep message</source>
+        <translation>Keep message</translation>
+    </message>
+    <message>
+        <source>Selected for this summary: %1 · ≈%2 tokens</source>
+        <translation>Selected for this summary: %1 · ≈%2 tokens</translation>
+    </message>
+</context>
+<context>
+    <name>CostReport</name>
+    <message>
+        <source>Check the date, prices and alert threshold.</source>
+        <translation>Check the date, prices and alert threshold.</translation>
+    </message>
+    <message>
+        <source>Hit / miss / output: %1 / %2 / %3</source>
+        <translation>Hit / miss / output: %1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>USD ≥ %1 · Unknown cost: %2 of %3 requests</source>
+        <translation>USD ≥ %1 · Unknown cost: %2 of %3 requests</translation>
+    </message>
+    <message>
+        <source>USD per million tokens · Effective from (UTC) · Blank = unknown</source>
+        <translation>USD per million tokens · Effective from (UTC) · Blank = unknown</translation>
+    </message>
+    <message>
+        <source>Hit</source>
+        <translation>Hit</translation>
+    </message>
+    <message>
+        <source>Miss</source>
+        <translation>Miss</translation>
+    </message>
+    <message>
+        <source>Output</source>
+        <translation>Output</translation>
+    </message>
+    <message>
+        <source>Alert at reported tokens in this chat (this window only)</source>
+        <translation>Alert at reported tokens in this chat (this window only)</translation>
     </message>
 </context>
 </TS>

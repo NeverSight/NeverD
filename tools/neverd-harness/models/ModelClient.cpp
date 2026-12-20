@@ -336,7 +336,7 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
   Timer.start(profile.TimeoutSeconds * 1000);
   if (profile.deepSeekFamily())
     QueueDeadline.start(model_limits::kDeepSeekQueueMs);
-  emit posted(id);
+  emit posted(id, profile);
 }
 void ModelClient::read() {
   if (!Reply || Cancelled || !Failure.isEmpty() || Codec->completed() ||

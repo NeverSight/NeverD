@@ -104,6 +104,95 @@ private slots:
     QVERIFY(!original.isEmpty());
   }
 
+  void attachedEvidence() {
+    const auto file = root.filePath("attached.dll");
+    QVERIFY(QFile::copy(input, file));
+    Session session(QStringLiteral(TEST_WORKER));
+    session.open(file);
+    QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), 30000);
+    GuiSessionBroker broker;
+    connect(&broker, &GuiSessionBroker::queryRequested, &session,
+            &Session::externalQuery);
+    connect(&session, &Session::externalResponse, &broker,
+            &GuiSessionBroker::reply);
+    const auto context = session.pluginServices().currentContext();
+    broker.setSelection(context);
+    broker.setWorkerCapabilities(session.workerCapabilities());
+    QVERIFY2(broker.start(), qPrintable(broker.status()));
+    QProcess client;
+    client.start(TEST_PYTHON, {"-I", "-B", TEST_EVIDENCE, TEST_HARNESS_CLI});
+    QVERIFY(client.waitForStarted());
+    const QJsonObject fixture{{"context", context},
+                              {"attachment", broker.credentialFile()}};
+    client.write(QJsonDocument(fixture).toJson(QJsonDocument::Compact) + '\n');
+    client.closeWriteChannel();
+    QTRY_VERIFY_WITH_TIMEOUT(client.state() == QProcess::NotRunning, 60000);
+    QVERIFY2(client.exitStatus() == QProcess::NormalExit &&
+                 client.exitCode() == 0,
+             client.readAllStandardError().constData());
+  }
+
+  void inspectorFollowsProviderChanges() {
+    WorkspaceClient client(root.filePath("provider-home"));
+    QString error;
+    connect(&client, &WorkspaceClient::operationError, this,
+            [&](const QString &issue) { error = issue; });
+    QVERIFY2(client.initialize({}, error), qPrintable(error));
+    QVERIFY(client.createProject("Providers", root.filePath("providers")));
+    const auto file = root.filePath("providers.dll");
+    QVERIFY(QFile::copy(input, file));
+    client.addObject(file);
+    QTRY_VERIFY_WITH_TIMEOUT(!client.selectedObjectId().isEmpty(), 15000);
+    const QVariantMap model{{"model", "mock"},
+                            {"protocol", "chat-completions"},
+                            {"url", "http://127.0.0.1:1/chat/completions"},
+                            {"contextTokens", 64000},
+                            {"outputTokens", 4096},
+                            {"timeoutSeconds", 30}};
+    QString previous;
+    QString previousPath;
+    const QStringList providers{"", "", TEST_MCP, TEST_MCP, TEST_FIXTURE_MCP,
+                                ""};
+    for (const auto &path : providers) {
+      QVERIFY(client.updateModelSettings(model, "", false, path));
+      const auto id = client.evidence()["id"];
+      client.inspectObject(client.selectedObjectId(), "ValidatePacket", "cfg");
+      QTRY_VERIFY_WITH_TIMEOUT(
+          client.evidence()["id"] != id || !error.isEmpty(), 30000);
+      QVERIFY2(error.isEmpty(), qPrintable(error));
+      const auto evidence = client.evidence();
+      QVERIFY(evidence["successful"].toBool());
+      QVERIFY(evidence["complete"].toBool());
+      const auto source = evidence["analysisSession"].toString();
+      QVERIFY(!source.isEmpty());
+      QCOMPARE(source == previous, !previous.isEmpty() && previousPath == path);
+      QCOMPARE(evidence.contains("location"), path.isEmpty());
+      previous = source;
+      previousPath = path;
+    }
+    QVERIFY(client.prepareClose());
+  }
+
+  void unbundledWorkbenchOffersHandoffs() {
+    Session session(QStringLiteral(TEST_WORKER));
+    McpConnectionManager mcp;
+    GuiSessionBroker broker;
+    MainWindow window(session, mcp, broker);
+    auto &server = window.instanceServer();
+    QVERIFY2(server.listening(), qPrintable(server.errorString()));
+    QLocalSocket reader;
+    reader.connectToServer(server.serverName());
+    QTRY_COMPARE(reader.state(), QLocalSocket::ConnectedState);
+    reader.write("{\"cmd\":\"get_info\"}\n");
+    QTRY_VERIFY(reader.canReadLine());
+    const auto info = QJsonDocument::fromJson(reader.readLine()).object();
+    const auto handoff = info["handoff"].toObject();
+    QCOMPARE(handoff["version"].toInt(), InstanceServer::HandoffVersion);
+    const auto operations = handoff["operations"].toArray();
+    for (auto kind : {"location", "rename", "undo", "receipt"})
+      QVERIFY2(operations.contains(kind), kind);
+  }
+
   void evidenceRouting() {
     const auto project = root.filePath("routing");
     const auto file = root.filePath("original.dll");
@@ -125,6 +214,37 @@ private slots:
     const auto rva = addressValue(saved["location"].toMap()["rva"].toString());
     QVERIFY(rva);
 
+    // An older workbench can advertise the same open project but cannot
+    // receive a review. Discovery must not mark a write as attempted.
+    InstanceServer legacy;
+    legacy.setInfo([&] {
+      return QJsonObject{{"loaded", true},
+                         {"project", file},
+                         {"generation", "original"},
+                         {"revision", "1"},
+                         {"sha256", saved["sha256"].toString()}};
+    });
+    QVERIFY(legacy.start());
+    client.proposeRename(id, "ReviewPacket");
+    QTRY_VERIFY_WITH_TIMEOUT(!client.changes().isEmpty(), 30000);
+    const auto pending = client.changes().first().toMap();
+    QVERIFY(!pending["reviewDigest"].toString().isEmpty());
+    QVERIFY(client.reviewInGui(pending["id"].toString()));
+    QTRY_VERIFY_WITH_TIMEOUT(!client.reviewBusy() && !error.isEmpty(), 15000);
+    QCOMPARE(client.changes().first().toMap()["status"].toString(), "pending");
+    QVERIFY(!client.changes().first().toMap().contains("writeAttempted"));
+    error.clear();
+    int deliveries = 0;
+    legacy.setHandoffHandler({"rename"}, [&](auto *peer, const auto &) {
+      ++deliveries;
+      InstanceServer::reply(peer, {{"status", "rejected"}});
+    });
+    QVERIFY(client.reviewInGui(pending["id"].toString()));
+    QTRY_VERIFY_WITH_TIMEOUT(!client.reviewBusy() && !error.isEmpty(), 15000);
+    QCOMPARE(deliveries, 0); // A rename requires receipt recovery too.
+    QCOMPARE(client.changes().first().toMap()["status"].toString(), "pending");
+    error.clear();
+
     // Independent instance probes with the same build, but distinct projects.
     // They receive no link until the analyst selects a destination.
     InstanceServer first, second;
@@ -142,6 +262,7 @@ private slots:
                            {"sha256", saved["sha256"].toString()}};
       });
       server.setHandoffHandler(
+          {"location"},
           [&, path](QLocalSocket *peer, const QJsonObject &request) {
             const auto link = parseDeepLink(request["uri"].toString()).link;
             QVERIFY(link);
@@ -359,6 +480,19 @@ private slots:
     };
     auto change = [&] { return findChange(proposal); };
     QVERIFY(!change()["reviewDigest"].toString().isEmpty());
+    // The workbench holds the writable project. An offline open rejected
+    // before dispatch must leave the same review available for live approval.
+    const auto digest = change()["reviewDigest"];
+    error.clear();
+    QVERIFY(workspace->applyChange(proposal));
+    QTRY_VERIFY_WITH_TIMEOUT(!workspace->reviewBusy() && !error.isEmpty(),
+                             30000);
+    QCOMPARE(change()["status"].toString(), "pending");
+    QCOMPARE(change()["reviewDigest"], digest);
+    QCOMPARE(change()["liveAction"].toString(), "rename");
+    QVERIFY(!change().contains("writeAttempted"));
+    QVERIFY(!session.canUndo());
+    error.clear();
     const auto approval = [&] { return dialog(window, "InvestigationRename"); };
     QVERIFY(showPanel("ReviewView.qml"));
     QTRY_VERIFY(control(panel.rootObject(), "reviewInGui"));
@@ -424,6 +558,9 @@ private slots:
     QTRY_COMPARE_WITH_TIMEOUT(change()["status"].toString(), "uncertain",
                               30000);
     QTRY_VERIFY(session.canUndo());
+    QCOMPARE(change()["liveAction"].toString(), "receipt");
+    QVERIFY(!change()["canApply"].toBool());
+    QVERIFY(!change()["canDismiss"].toBool());
     QCOMPARE(bytes(input), original);
     panel.setSource({});
     QVERIFY(workspace->prepareClose());

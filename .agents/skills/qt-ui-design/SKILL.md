@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.80"
+  version: "1.81"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Check file search and return to draft, closing the last side tab, full progress detail copies and mirrored inputs."
+  changelog: "Check in-window path selection, source navigation, unsaved tabs and staged-only Git review in Harness."
 ---
 # Qt UI Design
 
@@ -56,6 +56,12 @@ Open two same-name files in different folders. Check the highlighted row
 and the relative path after switching. Find a phrase in the rendered
 Markdown, copy the source, then return to both drafts. In model pickers,
 check a display name identical to the ID and a genuinely different alias.
+Try an exact path with a line range, a wrapped long line and a horizontal
+scroll. Cancel a jump: the selection and both scroll axes should survive.
+Use the themed picker for Open, Save, folders and overwrites. Check that
+its keys do not reach the editor behind it. Change a file externally while
+a tab is dirty. In a disposable Git project compare the staged and saved
+versions of the same file, then re-stage externally before confirming.
 
 Open a project with both an object and a conversation selected. Compare
 the two resting row fills in the rendered sidebar, not just a theme swatch.

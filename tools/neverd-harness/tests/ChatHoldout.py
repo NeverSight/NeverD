@@ -315,9 +315,52 @@ def render(scripts):
         )
 
 
+def transfer_tasks():
+    return render(
+        {
+            "parcel-en": [
+                ("ask", "Parcel Fern goes to bay M and Dune to bay J. Reply only OK.", "OK"),
+                (
+                    "reopen",
+                    "Only Fern moves to bay R. Give the two current bay letters in Dune, Fern order joined by one slash, nothing else.",
+                    "J/R",
+                ),
+            ],
+            "parcel-zh": [
+                ("ask", "青竹放在丙架，白桦放在己架。只回答 OK。", "OK"),
+                (
+                    "reopen",
+                    "白桦调到甲架，青竹不动。按白桦、青竹的顺序给出两个架号，用一个半角斜杠连接，不要其他文字。",
+                    "甲/丙",
+                ),
+            ],
+            "signal-en": [
+                (
+                    "ask",
+                    "In arrival order: cedar, pine, larch, pine, ash. Ignore every repeated appearance after the first. Output the last two remaining names in order joined by +, nothing else.",
+                    "larch+ash",
+                ),
+            ],
+            "signal-zh": [
+                (
+                    "ask",
+                    "依次入场的是燕、鸥、鹭、燕、雀。相同名字只保留首次入场。只输出最后两位的名字，按入场顺序用半角加号连接。",
+                    "鹭+雀",
+                ),
+            ],
+        }
+    )
+
+
 REGRESSION = "dialogue-holdout-v3"
 FRESH = "dialogue-holdout-v4"
+TRANSFER = "dialogue-holdout-v5"
 PANELS = {
+    TRANSFER: (
+        transfer_tasks,
+        "dialogue-v5/aa74f2",
+        "c6c1f07774783a9029f07d085a9e1d7277bec562382eb8b52131b5609fe36f57",
+    ),
     SUITE: (tasks, SEED, CORPUS),
     FRESH: (
         holdout_tasks,
@@ -619,6 +662,8 @@ def dialogue_metrics(rows):
                 raise ValueError("invalid dialogue history receipts")
             posts = row["posts"][cursor : cursor + step["posts"]]
             cursor += len(posts)
+            # A routing call is billable, but never receives the answer history.
+            posts = [p for p in posts if p["kind"] != "judge"]
             for index, post in enumerate(posts):
                 kind = post["kind"]
                 if kind not in phases:
@@ -713,6 +758,7 @@ def play(c, task, server):
             if first is None and latency is not None:
                 first = offset + latency
         posts = live.posts(events, c.model, None, "responses")
+        attempts.extend(live.judge_posts(events))
         attempts.extend(posts)
         if action == "cut":
             observed = (

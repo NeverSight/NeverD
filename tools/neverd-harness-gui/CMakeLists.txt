@@ -9,26 +9,27 @@ set(harness_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness")
 if(NOT TARGET neverd-harness)
   add_subdirectory("${harness_dir}" "${CMAKE_CURRENT_BINARY_DIR}/harness")
 endif()
-find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Quick QuickControls2 Svg Network)
+find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Quick QuickControls2 Svg Network Concurrent)
 qt_standard_project_setup(REQUIRES 6.12)
 
 set(harness_document_sources
   "${CMAKE_CURRENT_SOURCE_DIR}/app/MarkdownDocument.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/app/SourceSyntax.cpp")
+set(harness_editor_sources app/PathDirectory.cpp app/ProjectDocument.cpp app/ProjectGit.cpp)
 set(harness_client_sources
   "${harness_dir}/platform/AppPaths.cpp" "${harness_dir}/platform/Translation.cpp"
   "${harness_dir}/platform/WorkbenchSettings.cpp"
   "${harness_dir}/client/HarnessProcess.cpp" "${harness_dir}/client/WorkspaceClient.cpp")
 qt_add_executable(neverd-harness-gui WIN32 MACOSX_BUNDLE
   main.cpp ${harness_document_sources} platform/HarnessAppearance.cpp
-  platform/HarnessWindowFrame.cpp ${harness_client_sources})
+  platform/HarnessWindowFrame.cpp ${harness_client_sources} ${harness_editor_sources})
 set_property(TARGET neverd-harness-gui PROPERTY NEVERD_CLIENT_SOURCES "${harness_client_sources}")
 set_property(TARGET neverd-harness-gui PROPERTY NEVERD_DOCUMENT_SOURCES "${harness_document_sources}")
 target_compile_features(neverd-harness-gui PRIVATE cxx_std_20)
 target_include_directories(neverd-harness-gui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${harness_dir}")
 target_include_directories(neverd-harness-gui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app")
 target_link_libraries(neverd-harness-gui PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Svg
-  Qt6::Network neverd-harness-translations neverd-harness-model-defaults)
+  Qt6::Network Qt6::Concurrent neverd-harness-translations neverd-harness-model-defaults)
 add_dependencies(neverd-harness-gui neverd-harness)
 if(MSVC)
   target_compile_options(neverd-harness-gui PRIVATE /utf-8 /W4)
@@ -65,10 +66,11 @@ qt_add_qml_module(neverd-harness-gui
     ui/AppearanceSettings.qml ui/WorkspaceSettings.qml ui/ToolCenter.qml ui/Field.qml ui/ProjectSidebar.qml ui/Conversation.qml ui/ChatComposer.qml ui/DraftButton.qml ui/PromptHistory.qml ui/ReplyPicker.qml ui/ToolAccessButton.qml ui/CommandMenu.qml ui/ComposerFocusArea.qml ui/SidePanel.qml ui/SidebarTabs.qml
     ui/VerticalWheel.qml ui/WheelScroll.qml ui/ScrollPane.qml ui/ScrollList.qml ui/PickerList.qml ui/SearchPicker.qml ui/ConversationPicker.qml ui/RenameConversation.qml ui/AdvisorDialog.qml ui/BackupOverview.qml ui/BackupKeys.qml
     ui/WindowControl.qml ui/ChoiceField.qml ui/ReasoningChoice.qml ui/ModelSettings.qml ui/ModelPicker.qml ui/ContextWindowField.qml
-    ui/MarkdownView.qml ui/FilePreview.qml ui/ContextMeter.qml ui/OutputRateLabel.qml ui/RunBudgetLabel.qml ui/TurnUsageLabel.qml ui/Backdrop.qml
+    ui/MarkdownView.qml ui/FilePreview.qml ui/SourceBar.qml ui/ContextMeter.qml ui/CostReport.qml ui/CompactSelection.qml ui/OutputRateLabel.qml ui/RunBudgetLabel.qml ui/TurnUsageLabel.qml ui/Backdrop.qml
     ui/ChatTranscript.qml ui/SelectionActions.qml ui/ChatFindBar.qml ui/SideChatView.qml ui/GoalStrip.qml ui/GoalEditor.qml ui/FunctionModesEditor.qml ui/InputQueue.qml ui/ObjectApprovalCard.qml ui/ExecutionView.qml ui/EvidenceView.qml ui/ContextPicker.qml ui/ContextChips.qml ui/ReviewView.qml ui/ResearchView.qml ui/MemoryView.qml ui/CheckField.qml
     ui/ThemedMenu.qml ui/ThemedMenuItem.qml ui/ThemedSeparator.qml ui/ThemedScrollBar.qml ui/FormScrollView.qml ui/ThemedToolTip.qml
-    ui/SheetHeading.qml ui/ShortcutGuide.qml ui/PaneHint.qml ui/QueryField.qml
+    ui/CodeEditor.qml ui/ProjectTree.qml ui/ProjectFilePicker.qml ui/SourceLocation.js ui/GitPanel.qml ui/EditorWorkspace.qml
+    ui/PathDialog.qml ui/SheetHeading.qml ui/ShortcutGuide.qml ui/PaneHint.qml ui/QueryField.qml
     ui/ModalDim.qml ui/SidebarRow.qml ui/WindowDrag.qml ui/EditMenu.qml)
 
 # Keep attribution alongside the path data, including standalone packages.
@@ -141,23 +143,6 @@ if(BUILD_TESTING)
     target_compile_features(NeverDHarnessBackupGuiTests PRIVATE cxx_std_20)
     target_compile_definitions(NeverDHarnessBackupGuiTests PRIVATE QTEST_THROW_ON_FAIL)
     target_link_libraries(NeverDHarnessBackupGuiTests PRIVATE Qt6::Quick Qt6::Test)
-    if(NEVERD_HARNESS_NATIVE_BACKUP_TESTS)
-      target_compile_definitions(NeverDHarnessBackupGuiTests PRIVATE NEVERD_HARNESS_NATIVE_BACKUP_TESTS)
-      if(APPLE)
-        target_sources(NeverDHarnessBackupGuiTests PRIVATE tests/NativePickerMac.mm)
-        target_link_libraries(NeverDHarnessBackupGuiTests PRIVATE "-framework AppKit"
-          "-framework CoreGraphics" "-framework ApplicationServices")
-      elseif(WIN32)
-        target_sources(NeverDHarnessBackupGuiTests PRIVATE tests/NativePickerWindows.cpp)
-        target_link_libraries(NeverDHarnessBackupGuiTests PRIVATE user32)
-      else()
-        find_package(PkgConfig REQUIRED)
-        pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET gtk+-3.0)
-        target_sources(NeverDHarnessBackupGuiTests PRIVATE tests/NativePickerGtk.cpp)
-        set_source_files_properties(tests/NativePickerGtk.cpp PROPERTIES COMPILE_DEFINITIONS QT_NO_KEYWORDS)
-        target_link_libraries(NeverDHarnessBackupGuiTests PRIVATE PkgConfig::GTK3)
-      endif()
-    endif()
     set_target_properties(NeverDHarnessBackupGuiTests PROPERTIES
       LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/backup-tests/$<CONFIG>/generic"
       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/backup-tests/$<CONFIG>/generic")
@@ -169,14 +154,14 @@ if(BUILD_TESTING)
   endif()
   qt_add_executable(NeverDHarnessAppearanceTests tests/HarnessAppearanceTests.cpp
     platform/HarnessAppearance.cpp ${harness_document_sources} ${harness_contrast}
-    ${harness_client_sources})
+    ${harness_client_sources} ${harness_editor_sources})
   set_target_properties(NeverDHarnessAppearanceTests PROPERTIES WIN32_EXECUTABLE FALSE)
   add_dependencies(NeverDHarnessAppearanceTests neverd-harness)
   target_compile_features(NeverDHarnessAppearanceTests PRIVATE cxx_std_20)
   qt_add_resources(NeverDHarnessAppearanceTests harness_test_icons PREFIX "/harness/icons" FILES "${_harness_logo}")
   target_include_directories(NeverDHarnessAppearanceTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
     "${harness_dir}" "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app")
-  target_link_libraries(NeverDHarnessAppearanceTests PRIVATE Qt6::Quick Qt6::Test neverd-harness-translations neverd-harness-model-defaults)
+  target_link_libraries(NeverDHarnessAppearanceTests PRIVATE Qt6::Quick Qt6::Test Qt6::Concurrent neverd-harness-translations neverd-harness-model-defaults)
   if(APPLE)
     target_link_libraries(NeverDHarnessAppearanceTests PRIVATE "-framework AppKit")
   elseif(MSVC)

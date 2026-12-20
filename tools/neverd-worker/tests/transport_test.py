@@ -221,6 +221,8 @@ def run(executable):
         note = "中文 تعليق 日本語 test"
         edit = client.call("annotation_set", {"address": BASE, "text": note}, revision=revision)
         assert edit["payload"]["dirty"] and not edit["payload"]["saved"]
+        page = client.call("disasm", {"address": BASE, "limit": 2})["payload"]
+        assert page["items"][0]["comment"] == note
         assert not Path(str(binary) + ".neverd/annotations.json").exists()
         assert client.call("save")["payload"]["saved"]
         saved = json.loads(Path(str(binary) + ".neverd/annotations.json").read_text(encoding="utf-8"))

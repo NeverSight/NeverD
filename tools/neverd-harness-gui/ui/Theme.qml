@@ -62,13 +62,13 @@ QtObject {
     readonly property bool graphite: !light && !highContrast
     // A software Shape can bleed through an empty clip, but caching a
     // fully visible glyph in a layer can make it disappear at 2x. Track
-    // vertical layout changes as well as scrolling in the transcript.
-    function clipsGlyph(item, viewport) {
-        if (!viewport || item.GraphicsInfo.api !== GraphicsInfo.Software) return false
-        let top = -viewport.contentY
+    // layout changes as well as scrolling in the transcript and tabs.
+    function clipsGlyph(item, viewport, across = false) {
+        if (!viewport || !item.visible || item.GraphicsInfo.api !== GraphicsInfo.Software) return false
+        let start = across ? -viewport.contentX : -viewport.contentY
         for (let node = item; node && node !== viewport.contentItem; node = node.parent)
-            top += node.y
-        return top < 0 || top + item.height > viewport.height
+            start += across ? node.x : node.y
+        return start < 0 || start + (across ? item.width : item.height) > (across ? viewport.width : viewport.height)
     }
     function tint(c, opacity) { return Qt.rgba(c.r, c.g, c.b, opacity) }
     readonly property color background: graphite ? Qt.darker(chrome("Base"), 1.6) : chrome("Window")
@@ -81,6 +81,17 @@ QtObject {
     readonly property color activityInk: chrome("IconNavigation")
     readonly property color draftInk: chrome("IconFile")
     readonly property color resultInk: chrome("IconList")
+
+    // Use the same file vocabulary in the tree, picker, tabs and Git.
+    function fileGlyph(language) {
+        if (language === "markdown") return "outline"
+        return !language || language === "plain" || language === "generic" ? "file" : "code"
+    }
+    function fileInk(glyph) {
+        if (glyph === "folder" || glyph === "open") return draftInk
+        if (glyph === "outline") return resultInk
+        return glyph === "file" ? secondary : activityInk
+    }
     // Mix paper and ink rather than stacking tinted workbench selection
     // colors. The same steps recede on white and come forward on graphite.
     function ink(amount) { return Qt.tint(content, tint(emphasis, amount)) }

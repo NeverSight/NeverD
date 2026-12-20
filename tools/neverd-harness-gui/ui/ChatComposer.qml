@@ -5,6 +5,7 @@ import NeverD.Harness
 
 TextArea {
     id: composer
+    ThemedToolTip { id: feedback; delay: 0 }
     selectionColor: Theme.passageSelection
     selectedTextColor: Theme.passageSelectionText
     property var commands: []
@@ -47,7 +48,7 @@ TextArea {
         const index = value.trim() || "1"
         const parts = transcript && /^[1-9][0-9]*$/.test(index) ? transcript.replyForCopy(Number(index), wholeOnly) : []
         if (!parts.length) {
-            ToolTip.show(qsTr("No matching completed reply in this chat."), 2400)
+            feedback.show(qsTr("No matching completed reply in this chat."), 2400)
             return
         }
         if (wholeOnly) copyText(parts[0].text)
@@ -55,7 +56,7 @@ TextArea {
     }
     function copyText(value) {
         clipboard.copyText(value)
-        ToolTip.show(qsTranslate("ChatTranscript", "Copied"), 1500)
+        feedback.show(qsTranslate("ChatTranscript", "Copied"), 1500)
     }
     MarkdownDocument { id: clipboard }
     readonly property var compactCommand: ({
@@ -79,11 +80,14 @@ TextArea {
     function showCompaction() {
         compactDialog.run = runId
         compactDialog.stage = intent
+        const backend = transcript?.backend
+        compactSelection.reset(intent === "waiting" || typeof backend?.compactSelected !== "function"
+                               ? null : backend.previewNextContext(transcript.sideContext))
         compactDialog.open()
     }
     onIntentChanged: {
-        if (intent === "waiting" && visible) ToolTip.show(pendingHint, 6000)
-        else ToolTip.hide()
+        if (intent === "waiting" && visible) feedback.show(pendingHint, 6000)
+        else feedback.hide()
         if (intent === "confirm") {
             Qt.callLater(() => {
                 if (visible && intent === "confirm") showCompaction()
@@ -91,7 +95,7 @@ TextArea {
         } else if (!intent && compactDialog.stage) compactDialog.close()
     }
     onPreviewStatusChanged: if (visible && previewStatus && !compactDialog.visible)
-        ToolTip.show(previewStatus, 4000)
+        feedback.show(previewStatus, 4000)
     onRunIdChanged: if (compactDialog.run !== runId) compactDialog.close()
     property ChatTranscript transcript: null
     property string conversationKey: ""
@@ -177,7 +181,7 @@ TextArea {
     signal compactRequested()
     signal branchBeforeRequested()
     signal compactionAction(string run, string action)
-    onConversationKeyChanged: { commandMenu.searching = false; history.close(); replyPicker.close(); compactDialog.close(); advisor.close(); escapePair.stop() }
+    onConversationKeyChanged: { compactSelection.reset(null); commandMenu.searching = false; history.close(); replyPicker.close(); compactDialog.close(); advisor.close(); escapePair.stop() }
     onVisibleChanged: {
         if (!visible) { history.close(); replyPicker.close(); compactDialog.close(); advisor.close(); escapePair.stop() }
         else if (intent === "confirm") showCompaction()
@@ -190,14 +194,17 @@ TextArea {
         objectName: "compactConversationDialog"
         parent: Overlay.overlay
         anchors.centerIn: parent
-        width: Math.min(460, parent ? parent.width - 48 : 460)
+        width: Math.min(550, parent ? parent.width - 48 : 550)
         modal: true
         focus: true
         padding: Theme.dialogPadding
         Overlay.modal: ModalDim {}
         background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
         onAccepted: {
-            if (stage === "confirm") composer.compactionAction(run, "confirm")
+            if (compactSelection.customized) {
+                const transcript = composer.transcript
+                transcript.backend.compactSelected(transcript.sideContext, compactSelection.options(stage === "confirm" ? run : ""))
+            } else if (stage === "confirm") composer.compactionAction(run, "confirm")
             else composer.compactRequested()
         }
         onRejected: if (stage === "confirm") composer.compactionAction(run, "cancel")
@@ -225,6 +232,11 @@ TextArea {
                 Layout.fillWidth: true
                 color: Theme.secondary
             }
+            CompactSelection {
+                id: compactSelection
+                Layout.fillWidth: true
+                transcript: composer.transcript
+            }
             ActionButton {
                 objectName: "branchBeforeCompaction"
                 visible: !!composer.contextUsage.beforeTurnId && !composer.intent
@@ -236,7 +248,7 @@ TextArea {
                 }
             }
             ActionButton {
-                visible: !!composer.contextUsage.canPrepare && !composer.intent
+                visible: !compactSelection.customized && !!composer.contextUsage.canPrepare && !composer.intent
                     && (!composer.preview || composer.preview === "failed")
                 text: qsTr("Prepare in background (experimental)")
                 onClicked: {
@@ -248,13 +260,13 @@ TextArea {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
                 ActionButton {
-                    visible: composer.preview !== "ready"
+                    visible: compactSelection.customized || composer.preview !== "ready"
                     text: compactDialog.stage === "waiting" || composer.preview === "preparing"
                         ? qsTranslate("WindowControl", "Close") : qsTranslate("Main", "Cancel")
                     onClicked: compactDialog.reject()
                 }
                 ActionButton {
-                    visible: compactDialog.stage === "waiting" || composer.preview === "preparing" || composer.preview === "ready"
+                    visible: compactDialog.stage === "waiting" || composer.preview === "preparing" || (!compactSelection.customized && composer.preview === "ready")
                     text: qsTr("Cancel request")
                     onClicked: {
                         compactDialog.close()
@@ -272,7 +284,7 @@ TextArea {
     function rewind(query = "") {
         if (!transcript || inputMethodComposing) return
         if (!transcript.canEdit || transcript.editingId) {
-            ToolTip.show(qsTranslate("neverd::harness::HarnessController", "Rewind requires an idle, standalone conversation."), 2800)
+            feedback.show(qsTranslate("neverd::harness::HarnessController", "Rewind requires an idle, standalone conversation."), 2800)
             return
         }
         history.showPrompts(transcript.promptHistory(true, true), query, true, true)
@@ -289,7 +301,7 @@ TextArea {
         if (!transcript || !enabled || inputMethodComposing || length) return
         const prompt = transcript.latestPrompt()
         if (prompt) insertPrompt(prompt)
-        else ToolTip.show(qsTranslate("PromptHistory", "No previous prompts"), 2400)
+        else feedback.show(qsTranslate("PromptHistory", "No previous prompts"), 2400)
     }
     function restoreDraft(value) {
         // Progress can repeat the current draft. Keep its selection intact.

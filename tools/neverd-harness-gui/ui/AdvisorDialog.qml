@@ -17,6 +17,7 @@ Dialog {
     property int lookup: 0
     readonly property bool waiting: !!request
     readonly property bool dirty: automatic.checked !== !!baseline.automaticAdvisor
+                                  || assess.checked !== !!baseline.effortAdvisor
                                   || model.text.trim() !== (baseline.advisorModel || "")
     readonly property bool ready: !!model.text.trim() && !model.inputMethodComposing
     parent: Overlay.overlay
@@ -36,6 +37,7 @@ Dialog {
         baseline = backend.modelSettings
         model.text = baseline.advisorModel || ""
         automatic.checked = !!baseline.automaticAdvisor
+        assess.checked = !!baseline.effortAdvisor
         body.text = value
         body.cursorPosition = body.length
         answered = false
@@ -121,6 +123,7 @@ Dialog {
                 placeholderText: qsTranslate("ModelSettings", "Choose a model")
                 Accessible.name: qsTranslate("ModelSettings", "Model name")
                 readOnly: dialog.waiting || dialog.answered
+                onTextChanged: if (text.trim() !== dialog.baseline.advisorModel) assess.checked = false
                 rightPadding: LayoutMirroring.enabled ? 10 : openPicker.width + 4
                 leftPadding: LayoutMirroring.enabled ? openPicker.width + 4 : 10
                 Keys.onDownPressed: event => {
@@ -161,16 +164,18 @@ Dialog {
                 }
                 ActionButton {
                     objectName: "saveAdvisor"
+                    ThemedToolTip { id: savedHint; delay: 0 }
                     compactFace: true
                     font.pointSize: Theme.smallPointSize
                     text: qsTranslate("ModelSettings", "Save")
                     enabled: dialog.dirty && !model.readOnly && !model.inputMethodComposing
-                             && (!automatic.checked || dialog.ready)
+                             && (!(automatic.checked || assess.checked) || dialog.ready)
                     onClicked: {
-                        if (dialog.backend.configureAdvisor(dialog.baseline.url, model.text.trim(), automatic.checked)) {
+                        if (dialog.backend.configureAdvisorOptions(dialog.baseline.url, model.text.trim(),
+                                                                   automatic.checked, assess.checked)) {
                             dialog.baseline = dialog.backend.modelSettings
                             dialog.failure = ""
-                            ToolTip.show(qsTr("Advisor settings saved"), 1600)
+                            savedHint.show(qsTr("Advisor settings saved"), 1600)
                         }
                     }
                 }
@@ -180,6 +185,22 @@ Dialog {
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 text: qsTr("When enabled, the main model can send one question per turn, including relevant context. No advisor tools. Extra tokens apply.")
+                color: Theme.secondary
+                font.pointSize: Theme.smallPointSize
+            }
+            CheckField {
+                id: assess
+                objectName: "effortAdvisor"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: qsTr("Use advisor for Auto effort checks")
+                enabled: !model.readOnly && dialog.ready
+            }
+            Label {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                text: qsTr("For unclear tasks, send excerpts of the current and previous user prompts to the advisor instead of the main model for one billable check. The main model still answers.")
                 color: Theme.secondary
                 font.pointSize: Theme.smallPointSize
             }
@@ -202,6 +223,7 @@ Dialog {
                 }
                 ActionButton {
                     objectName: "advisorReplyAction"
+                    ThemedToolTip { id: replyHint; delay: 0 }
                     glyph: dialog.answered ? "copy" : "plus"
                     text: dialog.answered ? qsTranslate("ChatTranscript", "Copy") : qsTr("Latest reply")
                     font.pointSize: Theme.smallPointSize
@@ -213,7 +235,7 @@ Dialog {
                         }
                         const parts = dialog.editor.transcript.replyForCopy(1, true)
                         if (!parts.length) {
-                            ToolTip.show(qsTranslate("ChatComposer", "No matching completed reply in this chat."), 2200)
+                            replyHint.show(qsTranslate("ChatComposer", "No matching completed reply in this chat."), 2200)
                             return
                         }
                         body.insert(body.length, (body.length ? "\n\n" : "") + parts[0].text)

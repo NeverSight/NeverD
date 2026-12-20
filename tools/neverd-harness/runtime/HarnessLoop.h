@@ -113,6 +113,8 @@ public:
   std::shared_ptr<const AnswerSchema> OutputSchema;
   bool AllowTextContinuation = false;
   bool CompactOnly = false;
+  QString requestPhase() const;
+  QJsonObject CompactSelection;
   bool PrepareOnly = false;
   PreparedChat Prepared;
   bool PreviewPending = false;
@@ -178,9 +180,11 @@ private:
     bool NeedsJudge = false;
   };
   TurnProfile profileForTurn() const;
-  bool startEffortJudge();
+  bool startEffortJudge(TurnProfile &turn);
   void finishEffortJudge(const ModelTurn &turn);
   void next();
+  bool tryLocalReduction(const TurnProfile &turn, const QString &instructions,
+                         qint64 before);
   void appendText(const QString &text, bool final = false);
   QString visibleDraft() const;
   void finishChatTimeout(bool unfinishedText);
@@ -244,6 +248,7 @@ private:
   void deliverSubmission();
   QJsonArray withInvestigation(QJsonArray history) const;
   QString requestInstructions() const;
+  bool preferDirectFileReply() const;
   bool applySteering();
   void complete(QString text, QString error = {}, bool interrupted = false,
                 const QString &draft = {});
@@ -256,8 +261,10 @@ private:
   // The verdict is scoped to this user turn, including transport retries.
   bool JudgingEffort = false;
   QString EffortVerdict;
+  QString EffortJudgeModel;
   enum class ToolBatch { None, Single, Multiple, Failed };
   ToolBatch LastBatch = ToolBatch::None;
+  bool FileReadsOnly = true;
   std::shared_ptr<RunBudget> Budget;
   ModelClient Client;
   QString StreamedText;
@@ -305,6 +312,9 @@ private:
   QString ModelCheckpoint;
   QString CompactRetryReason;
   QJsonArray RetainedGroups, RetainedCurrent;
+  // Indices in PastGroups, valid only while planning the current checkpoint.
+  QList<qsizetype> ExcerptSources;
+  QJsonArray ProjectedGroups;
   qsizetype SummarizedGroups = 0;
   QList<qsizetype> ExchangeStarts, RetainedExchangeStarts;
   qsizetype CompactOffset = 0, CompactEnd = 0;

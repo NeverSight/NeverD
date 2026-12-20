@@ -1,4 +1,4 @@
-//===- HarnessWorkbench.cpp - Headless workbench conversation ---------------===//
+//===- HarnessWorkbench.cpp - Headless workbench conversation -----------===//
 //
 // NeverD Decompiler
 //
@@ -6,6 +6,7 @@
 
 #include "HarnessWorkbench.h"
 
+#include "app/WorkbenchHandoff.h"
 #include "client/HarnessProtocol.h"
 #include "project/EvidenceStore.h"
 #include "runtime/ExecutionTrace.h"
@@ -41,8 +42,8 @@ QJsonObject executionSummary(const QJsonObject &record) {
 
 } // namespace
 
-HarnessWorkbench::HarnessWorkbench(const QString &home,
-                               std::function<void(const QJsonObject &)> publish)
+HarnessWorkbench::HarnessWorkbench(
+    const QString &home, std::function<void(const QJsonObject &)> publish)
     : Home(home), Controller(home, this), Publish(std::move(publish)) {
   connect(&Controller, &HarnessController::credentialChanged, this,
           [this] { finishPreparation(); });
@@ -152,7 +153,7 @@ void HarnessWorkbench::publishMessages() {
 }
 
 void HarnessWorkbench::publishExecution(const QString &runId, qsizetype first,
-                                      const QJsonArray &rows) {
+                                        const QJsonArray &rows) {
   Publish({{"type", "execution"},
            {"runId", runId},
            {"from", first},
@@ -190,26 +191,25 @@ void HarnessWorkbench::readExecution(const QString &runId) {
 }
 
 void HarnessWorkbench::navigateEvidence(const QString &id) {
-  QString address;
   if (Prepared) {
     if (!Controller.openEvidence(id))
       return;
-    address = Controller.evidence().value("address").toString();
-  } else {
-    if (!PreviewProject)
-      return;
-    QJsonObject evidence;
-    QString error;
-    if (!EvidenceStore::read(*PreviewProject, id, evidence, error)) {
-      fail(error);
+    const auto location = Controller.attachedEvidenceLocation();
+    if (!location.isEmpty()) {
+      Publish({{"type", "navigate"},
+               {"address", location["address"]},
+               {"revision", location["revision"]}});
       return;
     }
-    address = evidence.value("address").toString();
+  } else if (PreviewProject) {
+    QJsonObject record;
+    QString error;
+    if (!EvidenceStore::read(*PreviewProject, id, record, error))
+      return fail(error);
+    if (record["address"].toString().isEmpty())
+      return fail(Text::tr("This evidence does not have a code address."));
   }
-  if (address.isEmpty())
-    fail(Text::tr("This evidence does not have a code address."));
-  else
-    Publish({{"type", "navigate"}, {"address", address}});
+  fail(workbench::historicalEvidence());
 }
 
 void HarnessWorkbench::publishState() {
@@ -244,7 +244,7 @@ ShutdownStatus HarnessWorkbench::prepareShutdown() {
 }
 
 std::optional<QJsonValue> HarnessWorkbench::dispatch(const QString &method,
-                                                   const QJsonArray &args) {
+                                                     const QJsonArray &args) {
   if (method == "stop" && args.isEmpty()) {
     Controller.cancelRun();
     return QJsonValue{};

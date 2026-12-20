@@ -11,7 +11,8 @@ ScrollPane {
     contentWidth: availableWidth
     implicitHeight: contentHeight
     // Software-rendered vector glyphs can escape the viewport clip.
-    layer.enabled: contentHeight > availableHeight && GraphicsInfo.api === GraphicsInfo.Software
+    // A detached popup must not retain its window through the layer.
+    layer.enabled: visible && contentHeight > availableHeight && GraphicsInfo.api === GraphicsInfo.Software
     // An opaque high-contrast thumb can cause the software layer to
     // replace the dialog fill with transparent pixels. Paint the same
     // surface inside the layer, clipping off its top and bottom strokes.

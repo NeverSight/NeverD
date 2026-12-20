@@ -15,6 +15,19 @@ class CheckHarnessQmlTextTest(unittest.TestCase):
         for path in files:
             self.assertEqual(text.check_text(path.name, path.read_text(encoding="utf-8"))[0], [])
 
+    def test_dialogs_and_tooltips_stay_in_the_harness_window(self) -> None:
+        for source in ("import QtQuick.Dialogs as Native\nItem {}",
+                       "import Qt.labs.platform 1.0\nItem {}",
+                       "Menu { popupType: Popup.Native }",
+                       "Popup { popupType: Popup.Window }",
+                       "Button { ToolTip.visible: hovered }",
+                       "Item { onVisibleChanged: ToolTip.show(hint) }"):
+            with self.subTest(source=source):
+                self.assertTrue(self.problems(source))
+        self.assertEqual(self.problems(
+            "// import QtQuick.Dialogs\nPathDialog { popupType: Popup.Item }\n"
+            "ThemedToolTip { text: hint }\nItem { property string note: 'Popup.Native' }"), [])
+
     def test_label_without_a_format_is_reported_with_its_line(self) -> None:
         found = self.problems("Item {\n    Label { text: backend.name }\n}\n")
         self.assertEqual(found, ["Probe.qml:2: Label needs textFormat: Text.PlainText"])

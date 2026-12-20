@@ -65,6 +65,187 @@
     </message>
 </context>
 <context>
+    <name>CodeEditor</name>
+    <message>
+        <source>No such line</source>
+        <translation>行號超出範圍</translation>
+    </message>
+    <message>
+        <source>No matches</source>
+        <translation>找不到相符的結果</translation>
+    </message>
+    <message>
+        <source>Replaced: %1</source>
+        <translation>已取代 %1 處</translation>
+    </message>
+    <message>
+        <source>Find</source>
+        <translation>尋找</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>區分大小寫</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>上一個相符項目</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>下一個相符項目</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>關閉</translation>
+    </message>
+    <message>
+        <source>Replace all</source>
+        <translation>全部取代</translation>
+    </message>
+    <message>
+        <source>Previous change</source>
+        <translation>上一個變更</translation>
+    </message>
+    <message>
+        <source>Next change</source>
+        <translation>下一個變更</translation>
+    </message>
+    <message>
+        <source>Ln %1, Col %2</source>
+        <translation>行 %1，欄 %2</translation>
+    </message>
+</context>
+<context>
+    <name>EditorWorkspace</name>
+    <message>
+        <source>Edit file</source>
+        <translation>編輯檔案</translation>
+    </message>
+    <message>
+        <source>New file</source>
+        <translation>新增檔案</translation>
+    </message>
+    <message>
+        <source>Open file</source>
+        <translation>開啟檔案</translation>
+    </message>
+    <message>
+        <source>Back to conversation</source>
+        <translation>返回對話</translation>
+    </message>
+    <message>
+        <source>Code editor</source>
+        <translation>程式碼編輯器</translation>
+    </message>
+    <message>
+        <source>Reload from disk</source>
+        <translation>從磁碟重新載入</translation>
+    </message>
+    <message>
+        <source>Source control</source>
+        <translation>原始檔控制</translation>
+    </message>
+    <message>
+        <source>Select a change to view its diff.</source>
+        <translation>選取一項變更以查看檔案差異。</translation>
+    </message>
+    <message>
+        <source>Open a text file or create one in this project.</source>
+        <translation>開啟或新增專案中的文字檔。</translation>
+    </message>
+    <message>
+        <source>Discard edits and reload?</source>
+        <translation>捨棄修改並重新載入？</translation>
+    </message>
+    <message>
+        <source>Save changes before closing?</source>
+        <translation>關閉前儲存修改？</translation>
+    </message>
+    <message>
+        <source>Discard</source>
+        <translation>捨棄修改</translation>
+    </message>
+    <message>
+        <source>Save all</source>
+        <translation>全部儲存</translation>
+    </message>
+</context>
+<context>
+    <name>GitPanel</name>
+    <message>
+        <source>Staged</source>
+        <translation>已暫存</translation>
+    </message>
+    <message>
+        <source>Changes</source>
+        <translation>變更</translation>
+    </message>
+    <message>
+        <source>No text changes.</source>
+        <translation>沒有文字變更。</translation>
+    </message>
+    <message>
+        <source>Only open Git in a trusted repository. Local filters and hooks may run. Commits stay local.</source>
+        <translation>請只在可信任的儲存庫中啟用 Git。本機篩選器和掛鉤可能會執行。提交只儲存在本機。</translation>
+    </message>
+    <message>
+        <source>Trust and open Git</source>
+        <translation>信任並啟用 Git</translation>
+    </message>
+    <message>
+        <source>Commit message</source>
+        <translation>提交訊息</translation>
+    </message>
+    <message>
+        <source>Review staged (%1)</source>
+        <translation>檢查暫存內容 (%1)</translation>
+    </message>
+    <message>
+        <source>Protected files are staged. Review them outside Harness.</source>
+        <translation>暫存區含受保護的檔案，請在 Harness 外處理。</translation>
+    </message>
+    <message>
+        <source>Git shows saved files only.</source>
+        <translation>Git 僅顯示已儲存的變更。</translation>
+    </message>
+    <message>
+        <source>Committed locally.</source>
+        <translation>已在本機提交。</translation>
+    </message>
+    <message>
+        <source>View diff</source>
+        <translation>檢視差異</translation>
+    </message>
+    <message>
+        <source>Protected or unsupported file</source>
+        <translation>受保護或不支援的檔案</translation>
+    </message>
+    <message>
+        <source>Unstage file</source>
+        <translation>取消暫存</translation>
+    </message>
+    <message>
+        <source>Stage file</source>
+        <translation>暫存檔案</translation>
+    </message>
+    <message>
+        <source>Working tree clean</source>
+        <translation>工作目錄沒有變更</translation>
+    </message>
+    <message>
+        <source>Commit to %1</source>
+        <translation>提交至 %1</translation>
+    </message>
+    <message>
+        <source>Only staged changes will be committed. Nothing will be pushed.</source>
+        <translation>僅提交已暫存的變更，不推送至遠端。</translation>
+    </message>
+    <message>
+        <source>Commit staged</source>
+        <translation>提交暫存內容</translation>
+    </message>
+</context>
+<context>
     <name>OutputRateLabel</name>
     <message>
         <source>Last available output rate for this conversation.</source>
@@ -77,6 +258,109 @@
     <message>
         <source>Average output tokens per second for the last reply. Model request time includes waiting for the first token and excludes tool and approval waits.</source>
         <translation>上一輪平均每秒輸出的 Token 數。依模型請求總耗時計算，包含等待首個 Token 的時間，扣除工具執行與等待核准的時間。</translation>
+    </message>
+</context>
+<context>
+    <name>PathDialog</name>
+    <message>
+        <source>Replace</source>
+        <translation>取代</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>儲存</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>正在載入…</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>重新整理</translation>
+    </message>
+    <message>
+        <source>Cannot read this folder.</source>
+        <translation>無法讀取此資料夾。</translation>
+    </message>
+    <message>
+        <source>Check the path and file type.</source>
+        <translation>請檢查路徑和檔案類型。</translation>
+    </message>
+    <message>
+        <source>A file already exists at this path.</source>
+        <translation>此路徑下已有同名檔案。</translation>
+    </message>
+    <message>
+        <source>Cannot create this folder.</source>
+        <translation>無法建立此資料夾。</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>返回</translation>
+    </message>
+    <message>
+        <source>Parent folder</source>
+        <translation>上層資料夾</translation>
+    </message>
+    <message>
+        <source>Folder path</source>
+        <translation>資料夾路徑</translation>
+    </message>
+    <message>
+        <source>Show hidden files</source>
+        <translation>顯示隱藏檔案</translation>
+    </message>
+    <message>
+        <source>New folder</source>
+        <translation>新增資料夾</translation>
+    </message>
+    <message>
+        <source>Filter by name</source>
+        <translation>依名稱篩選</translation>
+    </message>
+    <message>
+        <source>No items</source>
+        <translation>沒有項目</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>名稱</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>大小</translation>
+    </message>
+    <message>
+        <source>Selected: %1</source>
+        <translation>已選 %1 項</translation>
+    </message>
+    <message>
+        <source>Current folder</source>
+        <translation>目前的資料夾</translation>
+    </message>
+    <message>
+        <source>File name</source>
+        <translation>檔案名稱</translation>
+    </message>
+    <message>
+        <source>Select folder</source>
+        <translation>選取資料夾</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>開啟</translation>
+    </message>
+    <message>
+        <source>Replace existing file?</source>
+        <translation>取代現有檔案？</translation>
+    </message>
+    <message>
+        <source>Create</source>
+        <translation>建立</translation>
     </message>
 </context>
 <context>
@@ -123,6 +407,14 @@
 </context>
 <context>
     <name>TurnUsageLabel</name>
+    <message>
+        <source>Explicit request for deep reasoning</source>
+        <translation>使用者明確要求深度推理</translation>
+    </message>
+    <message>
+        <source>Advisor: %1</source>
+        <translation>顧問：%1</translation>
+    </message>
     <message>
         <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
         <translation>排隊 %1 · 首段文字 %2 · 內文傳輸 %3 · 重試等待 %4</translation>
@@ -210,6 +502,10 @@
     <message>
         <source>No confirmed support for %1</source>
         <translation>未確認支援「%1」等級</translation>
+    </message>
+    <message>
+        <source>Explicit project file read</source>
+        <translation>已明確要求讀取專案檔案</translation>
     </message>
     <message>
         <source>One tool result</source>
@@ -809,6 +1105,14 @@
     <message>
         <source>Unknown usage: %1</source>
         <translation>用量未知：%1 次</translation>
+    </message>
+    <message>
+        <source>Session costs and alerts</source>
+        <translation>對話費用與提醒</translation>
+    </message>
+    <message>
+        <source>Reported usage reached %1 tokens.</source>
+        <translation>已回報用量達 %1 個 token。</translation>
     </message>
 </context>
 <context>
@@ -1436,6 +1740,10 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Search files or paste path:line</source>
+        <translation>搜尋檔案或貼上「路徑:行號」</translation>
+    </message>
     <message>
         <source>Pin conversation</source>
         <translation>置頂對話</translation>
@@ -2281,8 +2589,8 @@ Analysis revision %3 · %4</source>
         <translation>自動</translation>
     </message>
     <message>
-        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
-        <translation>優先使用本機規則。工作難度不明確時，可能額外呼叫同一模型一次並產生費用。無法確認支援時使用服務端預設值。</translation>
+        <source>Local rules first. Unclear tasks may add one request to the current model or an enabled advisor. Start with ultrathink for the highest confirmed level.</source>
+        <translation>優先在本機判斷。難度不明時，可能額外請求目前模型或已啟用的顧問一次。以 ultrathink 開頭可使用已確認支援的最高等級。</translation>
     </message>
 </context>
 <context>
@@ -2673,6 +2981,29 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Search open tabs</source>
         <translation>搜尋已開啟的分頁</translation>
+    </message>
+</context>
+<context>
+    <name>SourceBar</name>
+    <message>
+        <source>Line %1 / %2</source>
+        <translation>第 %1 行 / 共 %2 行</translation>
+    </message>
+    <message>
+        <source>Go to line</source>
+        <translation>移至指定行</translation>
+    </message>
+    <message>
+        <source>Copy file location</source>
+        <translation>複製檔案位置</translation>
+    </message>
+    <message>
+        <source>Word wrap</source>
+        <translation>自動換行</translation>
+    </message>
+    <message>
+        <source>Line or range, e.g. 12 or 12-18</source>
+        <translation>行號或範圍，例如 12 或 12-18</translation>
     </message>
 </context>
 <context>
@@ -3237,6 +3568,10 @@ Notes, scripts and reports appear here.</source>
         <source>Desktop request exceeds the instance limit.</source>
         <translation>桌面請求超過執行個體大小限制。</translation>
     </message>
+    <message>
+        <source>Check the selection and reopen the compaction preview.</source>
+        <translation>請檢查選取範圍，重新開啟壓縮預覽。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3247,6 +3582,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>目前對話太短，壓縮無法節省空間。未傳送模型請求。</translation>
+    </message>
+    <message>
+        <source>Model response did not complete.</source>
+        <translation>模型未完成回應。</translation>
     </message>
     <message>
         <source>Service busy. Waiting %1 s</source>
@@ -3419,6 +3758,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</source>
         <translation>目前的問題、指令和工具定義超出上下文視窗，沒有可供摘要的先前內容。</translation>
+    </message>
+    <message>
+        <source>The conversation changed. Reopen the compaction preview.</source>
+        <translation>對話已變更，請重新開啟壓縮預覽。</translation>
+    </message>
+    <message>
+        <source>The selected text cannot fit. Keep a shorter passage.</source>
+        <translation>所選原文超出預算，請縮短選取範圍。</translation>
     </message>
 </context>
 <context>
@@ -3856,6 +4203,76 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Counts and limits in the model configuration must be valid integers.</source>
         <translation>模型設定中的數量與上限必須是有效的整數。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProjectDocument</name>
+    <message>
+        <source>Choose a local file in this project.</source>
+        <translation>請選擇專案內的本機檔案。</translation>
+    </message>
+    <message>
+        <source>Choose a project text file, not a link, private data or an analysis object.</source>
+        <translation>請選擇專案內的文字檔。連結、私有資料和分析物件不可編輯。</translation>
+    </message>
+    <message>
+        <source>A file already exists at this path.</source>
+        <translation>此路徑下已有同名檔案。</translation>
+    </message>
+    <message>
+        <source>The editor supports UTF-8 files up to %1 KiB.</source>
+        <translation>編輯器支援最大 %1 KiB 的 UTF-8 檔案。</translation>
+    </message>
+    <message>
+        <source>Use UTF-8 text with consistent LF or CRLF line endings.</source>
+        <translation>請使用 UTF-8 文字，換行符號統一為 LF 或 CRLF。</translation>
+    </message>
+    <message>
+        <source>The file changed on disk. Reload or copy your edits before continuing.</source>
+        <translation>磁碟上的檔案已變更。請先複製修改內容或重新載入。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProjectGit</name>
+    <message>
+        <source>Open a Git working tree at the project root.</source>
+        <translation>請以 Git 工作目錄的根目錄開啟專案。</translation>
+    </message>
+    <message>
+        <source>Install Git on your PATH outside this project.</source>
+        <translation>請在專案以外安裝 Git，並加入 PATH。</translation>
+    </message>
+    <message>
+        <source>Finish the pending Git operation or resolve conflicts first.</source>
+        <translation>請先完成進行中的 Git 操作或解決衝突。</translation>
+    </message>
+    <message>
+        <source>Git returned an unsupported status or file name.</source>
+        <translation>Git 傳回不支援的狀態或檔案名稱。</translation>
+    </message>
+    <message>
+        <source>The change is unavailable. Refresh and review it again.</source>
+        <translation>此變更已無法使用，請重新整理後再檢查。</translation>
+    </message>
+    <message>
+        <source>Only UTF-8 text diffs can be displayed.</source>
+        <translation>僅支援顯示 UTF-8 文字差異。</translation>
+    </message>
+    <message>
+        <source>The branch or staged changes changed. Review them again before committing.</source>
+        <translation>分支或暫存內容已變更，請重新檢查後再提交。</translation>
+    </message>
+    <message>
+        <source>Enter a commit message.</source>
+        <translation>請輸入提交訊息。</translation>
+    </message>
+    <message>
+        <source>Git output exceeds %1 KiB. Narrow the change or use Git directly.</source>
+        <translation>Git 輸出超過 %1 KiB。請縮小變更範圍或直接使用 Git。</translation>
+    </message>
+    <message>
+        <source>Git timed out. Check the repository before retrying.</source>
+        <translation>Git 操作逾時。請先檢查儲存庫狀態再重試。</translation>
     </message>
 </context>
 <context>
@@ -5050,6 +5467,14 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>AdvisorDialog</name>
     <message>
+        <source>Use advisor for Auto effort checks</source>
+        <translation>由顧問評估自動推理強度</translation>
+    </message>
+    <message>
+        <source>For unclear tasks, send excerpts of the current and previous user prompts to the advisor instead of the main model for one billable check. The main model still answers.</source>
+        <translation>難度不明時，將本輪和上一輪使用者提問的摘錄傳給顧問，由顧問代替主模型進行一次計費評估。仍由主模型回答。</translation>
+    </message>
+    <message>
         <source>Advisor</source>
         <translation>顧問模型</translation>
     </message>
@@ -5092,6 +5517,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>ShortcutGuide</name>
+    <message>
+        <source>Toggle file tree</source>
+        <translation>顯示或隱藏檔案樹</translation>
+    </message>
     <message>
         <source>Keyboard shortcuts</source>
         <translation>鍵盤快速鍵</translation>
@@ -5766,6 +6195,60 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Session usage overflow: %1</source>
         <translation>對話用量溢位：%1</translation>
+    </message>
+</context>
+<context>
+    <name>CompactSelection</name>
+    <message>
+        <source>Summary focus (optional)</source>
+        <translation>摘要重點（選填）</translation>
+    </message>
+    <message>
+        <source>Keep selection</source>
+        <translation>保留選取範圍</translation>
+    </message>
+    <message>
+        <source>Keep message</source>
+        <translation>保留整則訊息</translation>
+    </message>
+    <message>
+        <source>Selected for this summary: %1 · ≈%2 tokens</source>
+        <translation>本次保留 %1 處 · 約 %2 個 token</translation>
+    </message>
+</context>
+<context>
+    <name>CostReport</name>
+    <message>
+        <source>Check the date, prices and alert threshold.</source>
+        <translation>請檢查日期、單價和提醒門檻。</translation>
+    </message>
+    <message>
+        <source>Hit / miss / output: %1 / %2 / %3</source>
+        <translation>命中 / 未命中 / 輸出：%1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>USD ≥ %1 · Unknown cost: %2 of %3 requests</source>
+        <translation>費用下限 %1 美元 · %3 次請求中有 %2 次費用不明</translation>
+    </message>
+    <message>
+        <source>USD per million tokens · Effective from (UTC) · Blank = unknown</source>
+        <translation>每百萬 token 的美元單價 · 生效日期（UTC）· 留白表示未知</translation>
+    </message>
+    <message>
+        <source>Hit</source>
+        <translation>命中</translation>
+    </message>
+    <message>
+        <source>Miss</source>
+        <translation>未命中</translation>
+    </message>
+    <message>
+        <source>Output</source>
+        <translation>輸出</translation>
+    </message>
+    <message>
+        <source>Alert at reported tokens in this chat (this window only)</source>
+        <translation>此對話累計回報多少 token 時提醒（僅此視窗）</translation>
     </message>
 </context>
 </TS>

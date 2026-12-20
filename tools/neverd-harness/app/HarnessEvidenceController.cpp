@@ -56,10 +56,12 @@ void HarnessController::inspectObject(const QString &objectId,
   const QString key = owner.Id + '/' + objectId;
   InspectionJobs.insert(owner.Id);
   emit evidenceChanged();
+  const auto transport = mcp.isEmpty() ? AnalysisSession::Transport::Worker
+                                       : AnalysisSession::Transport::Mcp;
   auto *engine = Inspectors.value(key);
-  if (!engine || !engine->ready()) {
+  if (!engine || !engine->readyFor(executable, target, transport)) {
     if (engine)
-      delete engine;
+      engine->deleteLater();
     engine = new AnalysisSession(this);
     Inspectors[key] = engine;
   }
@@ -97,9 +99,6 @@ void HarnessController::inspectObject(const QString &objectId,
   if (engine->ready())
     run({});
   else
-    engine->start(executable, target,
-                  mcp.isEmpty() ? AnalysisSession::Transport::Worker
-                                : AnalysisSession::Transport::Mcp,
-                  Profile.TimeoutSeconds, run);
+    engine->start(executable, target, transport, Profile.TimeoutSeconds, run);
 }
 } // namespace neverd::harness

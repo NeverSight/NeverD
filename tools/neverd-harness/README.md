@@ -503,7 +503,9 @@ To preview a project file, press **Ctrl+P** (**⌘P** on macOS) from the
 main input or file preview, or choose the magnifier in **Project files**.
 Search matches words in the relative path in any order. It uses only
 the current file list: expand folders in **Project files** to include
-their contents. Use the arrow keys and **Enter** to open a file.
+their contents. Use the arrow keys and **Enter** to open a file. Append
+`:42` or `:42-48` to a listed path to jump directly to a line or select
+a range. An exact filename containing a colon takes precedence.
 If **Project files** is visible, it scrolls the selected file into view
 without taking focus from the preview. The path in the preview and the
 selected row distinguish same-name files. Use the footer of **Project
@@ -519,8 +521,13 @@ for that preview. Changing it does not edit, run or attach the file.
 
 Click a line number to select the whole source line, including any wrapped
 rows. **Shift**-click another number to extend the selection. Line numbers
-are not part of the copied text. Very long runs without spaces wrap between
-characters without adding line breaks to the file or clipboard.
+are not part of the copied text. With the document focused, use the line
+indicator or **Ctrl+L** (**⌘L**) to preview a line or range. **Enter**
+accepts; **Esc** restores the previous selection and scroll position.
+**Alt+Z** toggles wrapping. With wrapping off, scroll sideways with a
+trackpad or **Shift** and the wheel. **Ctrl+Shift+C** copies a location
+such as `notes/book.py:42-48`. **Attach as reference** adds only the
+selected excerpt to the draft, without sending it.
 
 **Ctrl+F** (**⌘F**) in a preview finds the displayed text, not Markdown
 markup. Use **Enter** and **Shift+Enter** to step through matches. Close
@@ -528,6 +535,48 @@ Find with **×** to stay there, or press **Esc** to return to the earlier
 scroll position. **Copy original text** includes the markup. **Back to
 conversation** or **Esc** from the document returns to the draft without
 attaching anything. To use the file in a request, choose **Attach file**.
+
+**Editing a project file.** Choose the pencil in the preview or in the
+**Files** pane. This opens the editor inside the same window. The main
+conversation, draft and file preview stay separate from the editor tabs.
+The following shortcuts apply inside the editor (use Command for Ctrl on
+macOS, except for tab cycling). **Ctrl+/** lists editor shortcuts.
+
+| Task | In the editor |
+| --- | --- |
+| Open or create | **Ctrl+P** searches listed paths and open tabs. **Ctrl+O** opens one or several files. **Ctrl+N** names a new file; it is created on first save. |
+| Navigate | **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through files and the open diff. **Ctrl+L** goes to a line or range. **Alt+Z** toggles wrapping. |
+| Indent | **Tab** indents one level; **Shift+Tab** removes a level. If the selection ends in column one, that line does not change. |
+| Edit | **Ctrl+F** finds text. **Ctrl+H** adds replacement controls. **Enter** and **Shift+Enter** step through matches. Replace all is one undo step. |
+| Save or leave | **Ctrl+S** saves a file. **Ctrl+Shift+S** saves modified tabs. **Ctrl+W** closes the current tab. Back returns to chat. Unsaved changes require a choice. |
+| Switch panes | **Ctrl+B** toggles the sidebar. **Ctrl+Shift+E** shows files; **Ctrl+Shift+G** opens source control. |
+
+The editor reads local project text up to 2 MiB, separately from the
+256 KiB preview. It preserves a UTF-8 BOM, consistent LF or CRLF endings
+and the presence or absence of a final newline. Mixed endings, binary
+data, links, private state and registered analysis inputs are not editable.
+If a file changes on disk, save stops rather than overwriting it. Copy any
+edits you want to keep before choosing **Reload from disk**. Edits are
+manual: they give neither the model nor the workbench plugin access to the
+buffers, Git or a new write tool. They do not apply investigation proposals.
+
+**Review and commit.** Open **Git** in **Files** or the editor. The
+project folder must be the root of an existing Git working tree, with a
+Git executable on `PATH` outside the project. Choose **Trust and open Git**
+only for a repository you trust: local filters and hooks can run. This
+choice lasts for the editor session, not every project or model.
+
+Select a path in **Changes** to compare saved contents with the index,
+or in **Staged** to compare the index with HEAD. Use **+** and **−** to
+stage and unstage one path at a time. The diff shows old and new line
+numbers separately. **F7** and **Shift+F7** step through change blocks.
+Use the pencil on a saved change to return to the corresponding working
+line. Review the staged diff of a file
+that has both kinds of edits. Enter a commit message, review the list,
+then choose **Commit staged**. The commit includes **all** staged changes,
+including any staged elsewhere, and does not push. A changed branch or
+index requires another review. Finish conflicts and in-progress operations
+outside Harness. Diff previews are limited to 256 KiB of UTF-8 text.
 
 For a finished answer taller than the reading pane, choose **Reply outline**
 at the bottom of the pane, or press **Ctrl+Shift+J** (**⇧⌘J** on macOS)
@@ -697,7 +746,14 @@ are desktop actions, not shell commands or requests to the model.
     chooses what context to include; check the question and response
     under the turn's execution details. Advice is not verified evidence.
     Clear the option and save to disable it for subsequent runs.
-  - Both modes cost additional model tokens. The advisor has no tools
+  - **Use advisor for Auto effort checks** is a separate, default-off
+    permission. Choose the model, check this option and save. Only an
+    eligible, ambiguous task sends it excerpts of the current and previous
+    user prompts instead of asking the current model for a rating. The
+    answer model does not change. This does not enable `ask_advisor` or
+    spend its one consultation. Changing the advisor in the form clears
+    this checkbox. Older saved settings do not opt in.
+  - All three modes cost additional model tokens when used. The advisor has no tools
     or project access. Automatic consultation uses the same run budget
     as the requesting turn. Manual consultation is a separate request.
 - **Either chat:** `/copy` opens a local picker for the last completed
@@ -722,6 +778,23 @@ are desktop actions, not shell commands or requests to the model.
   valid checkpoint with the retained turns cannot reduce the request estimate,
   Harness shows a notice without calling the model. A cancelled, invalid or
   non-reducing summary leaves the prior context in place.
+  - In the confirmation dialog, enter an optional **Summary focus** or
+    select an earlier user message and choose **Keep message** or
+    **Keep selection**. Pick one passage per message. **Undo** removes
+    that choice. The indicator estimates only the selected JSON text,
+    not the whole next request, the summary output or the eventual bill.
+    The selector describes the *current* source: original, partial,
+    covered by a summary range (not proof of a fact), transcript only,
+    or unknown. Inspect **Next message context** again after compaction.
+  - These choices apply once to this conversation. Only public user text
+    matching an intact source is selectable. No attachment, assistant turn
+    or retired part of a message can be reinstated this way. Selection
+    replaces automatic excerpt choices for the summarized prefix; recent
+    intact turns can still be kept. A changed context or an oversized
+    selection is rejected before sending a summary request. A customized
+    summary does not reuse a background candidate; this can cost extra.
+    Focus goes into the user-level summary request only. Historical text
+    remains data in the original order, never a new system instruction.
 - **While running:** `/stop` stops the current task and pauses that chat's queue.
   Paths such as `/tmp/notes`, a slash inside a sentence, and multi-line
   messages remain ordinary text.
@@ -907,9 +980,10 @@ that `unresolved` names, and one sent without an obstacle is refused with
 that instruction. Project files and project-level calculations leave no
 evidence record, so their results belong in the answer. In plain chat with
 no evidence records the tool describes `findings` as an empty array. For a
-value-only request the answer should contain just the requested value. An
-invalid citation requires resubmission, not an explanation in the reply.
-The client does not trim the answer or hide genuine caveats.
+value-only request the model is asked to return only that value and not
+put calculations or file names in `caveats`. An invalid citation requires
+resubmission, not an explanation in the reply. The client does not trim the
+answer or hide genuine caveats.
 
 `--output-schema` adds a local JSON Schema draft 7 document to the same task.
 The submission then requires `value`, `findings` and `unresolved`.
@@ -1662,10 +1736,21 @@ button, and the menu key. `Ctrl+N` creates a project, `Ctrl+O` opens one,
 the right sidebar. Shortcut hints use Qt's native display format, including
 Command symbols on macOS.
 
-File and folder selection uses the operating system's native dialogs where
-available, including project directories, analysis objects, executable selection,
-conversation export and memory import/export. Qt supplies its standard fallback
-on platforms without native dialog support.
+File and folder selection stays inside the Harness window, including
+projects, analysis objects, executables, editor tabs, conversation export,
+memory transfers, recovery files and backup folders. The picker follows
+the current theme. Use **Ctrl+L** (**⌘L**) for the folder path. In a
+file picker, paste a complete file path here and press Enter to show its
+folder and name before opening or saving. On macOS you can select the
+workbench’s `.app` bundle directly in the executable picker.
+Use **Alt+Up** for the parent
+folder and **Alt+Left** to go back. Press **Ctrl+F**
+to filter by name. Sort by name or size,
+show hidden entries or create a folder. Where several files are allowed,
+use Ctrl/Command-click or Shift-click. Enter a name or an absolute path
+at the bottom. Choosing a save path never writes it; confirming replacement
+does not override the caller's checks. **Esc** cancels the current question
+first, then the picker.
 
 ## Project conversations
 
@@ -2158,14 +2243,23 @@ Choose a manual level or start Harness with
 
 | Request | Preferred effort |
 | --- | --- |
+| Plain chat starting with an explicit deep-thinking instruction | Highest confirmed level, no assessment |
 | Investigation, attached context, goal, schema or correction | High |
-| Proof, diagnosis, design or multipart question, even when short | High |
+| Proof, diagnosis, design, multiple constraints or multipart question, even when short | High |
 | Linked follow-up to a complex prompt, tool exchange or checkpoint | High |
 | Direct text transformation, such as translating a long passage | Low |
 | Recognized greeting or simple one-item request | Low when opening a chat, otherwise medium |
 | Failed tool, multiple results or a chain of distinct successful calls | High |
 | One successful tool result on an otherwise ordinary task | Medium |
-| Unclear plain chat | Ask the same model once if eligible; otherwise prefer medium |
+| Explicit first step to read a project file with the available `read_project_file` tool | Usual conversation level (normally medium) when available, without a separate check |
+| Unclear plain chat | One eligible assessment by the configured, enabled advisor or otherwise the current model; local fallback prefers medium |
+
+Start a chat prompt with `ultrathink:`, “Think carefully” or “请仔细思考”
+to request the highest confirmed effort for that turn, including its
+ordinary tool steps. This is an instruction, not a substring search:
+**Translate: Think carefully** does not activate it. The request neither
+persists into the next turn nor changes a manual setting. A highest-level
+request does not raise output limits or disable recovery.
 
 Length alone never selects a level. For example,
 **Why does this deadlock?** and **Translate to Spanish: Why does this deadlock?**
@@ -2175,8 +2269,36 @@ answer does not establish a simple task. Neither the number of tools
 offered nor HTTP retries raise effort. Manual choices take precedence for
 normal requests. Recovery and checkpoint rules remain separate.
 
+For example, “Read order.txt with read_project_file. Follow its reference.”
+or “With read_project_file, inspect the log.”
+already specifies the next action. If the tool is in this request's catalog
+and the model supports the ordinary conversation level, Harness starts
+there instead of asking the model to rate unseen data. Selecting a level
+neither runs a tool nor grants permission. The next decision uses the
+actual outcome. A failed read, multiple distinct
+reads or a clearly complex task still favor high. Merely mentioning the tool,
+or using a text-only chat, does not qualify for this shortcut.
+
+**Knowing when to finish is separate from choosing a level.** A model
+can search alongside the first read, before any result is available.
+The read tool therefore recommends opening known paths directly. When
+all operations in an ordinary chat request are successful project file
+reads, Harness asks the model to check its work and answer in the chat
+if it has enough information. This uses the existing plain-text path.
+The model can still follow references, find missing facts, perform
+requested checks or use `submit_result` for gaps or material limitations.
+Any caveats it submits remain visible.
+
+This guidance requires no extra model call and does not depend on the
+question's wording, the number of files or the selected effort. A failed
+read or a different tool keeps the usual guidance for the rest of that
+request. Plans, goal rounds, evidence review and structured outputs
+also keep their usual paths. No tools are hidden or silently skipped.
+In particular, `list_objects` lists analysis objects, not project files.
+
 After context admission, [the effort policy](runtime/EffortPolicy.cpp)
-can ask the same model to distinguish mechanical work, routine reasoning
+can ask the current model or the independently enabled advisor on the
+same endpoint to distinguish mechanical work, routine reasoning
 and interacting constraints. It sends a bounded excerpt of the user task
 (2,048 UTF-16 units) and, if available, the preceding public chat prompt
 (256 units). It does not include assistant replies, tool results, hidden
@@ -2184,7 +2306,10 @@ reasoning or tool definitions. The check uses the existing model client,
 credential, cancellation, cooldown and usage accounting. It is limited to
 8 seconds and 128 output tokens, or the smaller profile limits. It is
 skipped for token-limited goals, an insufficient context window or fewer
-than two usable automatic levels.
+than two usable automatic levels. The choices come from the **answer**
+model, not the advisor. The advisor receives neither the answer model's
+capabilities nor its effort setting. A failed assessment never triggers
+a second assessment on another model.
 
 Only a single supported `low`, `medium` or `high` label is accepted. The
 check cannot execute tools or create a chat message. Missing, invalid or
@@ -2194,7 +2319,10 @@ the local fallback. It does not retry the check or spend an answer retry.
 A 429 without a positive delay uses the initial backoff. The wait must fit
 within 30 seconds, the configured request timeout and the remaining chat
 time. Otherwise the question stays editable without replacing a newer
-draft. Reopening a suspended wait does not send anything. Cancellation,
+draft. The cooldown belongs to the model that returned it. While a
+separate advisor is cooling down, a new ambiguous question uses the local
+fallback instead of waiting for that advisor or paying a substitute judge.
+Reopening a suspended wait does not send anything. Cancellation,
 expiry, explicit refusal, authentication or payment failure and a timeout
 before headers do not trigger an answer. Neither tool rounds nor answer
 retries start another check. Tool outcomes can
@@ -2204,7 +2332,8 @@ or free-form output.
 
 In the main and side chats, the line under a reply shows the **latest
 answer request** and why the level was chosen. If the first decision differed,
-open the clock to see it too. **Effort check** breaks out the extra time
+open the clock to see it too. An advisor assessment names the advisor
+(`judgeModel`). **Effort check** breaks out the extra time
 and usage (`turnUsage.phases.judge`), already included in turn and session
 totals. These are the settings sent, not a measurement
 of the provider’s internal reasoning. **Provider default** means no level was
@@ -2218,7 +2347,11 @@ The saved empty `reasoningEffort` and the input alias `auto` mean Auto, not a
 wire value. The selected level maps to Responses `reasoning.effort`, Chat
 `reasoning_effort`, or Messages `output_config.effort`. Harness uses
 `effort.supported_levels` from the model catalog, preferring medium if low or
-high is unavailable. It never selects extra high or maximum automatically.
+high is unavailable. Ordinary local decisions and model ratings cannot
+choose extra high or maximum. An explicit deep-thinking instruction
+uses the highest advertised level in descending order: `max`, `xhigh`,
+`high`, `medium`, `low`. If metadata is absent, verified routes use at
+most high, not a speculative maximum.
 Without a compatible level it omits the field and lets the provider decide.
 For missing metadata, only verified routes have built-in choices:
 the explicit [OpenAI](https://developers.openai.com/api/docs/guides/reasoning)
@@ -2289,8 +2422,19 @@ it. Summary requests don't count as post-compaction samples. A missing or
 inconsistent counter is not a measured zero. The comparison survives reopening
 the chat on the same profile.
 
-At 80% of the remaining input allowance, the loop creates a semantic checkpoint
-using the configured model and protocol. Checkpoint turns cannot execute tools.
+At 80% of the remaining input allowance, the loop checks for a safe reduction.
+In a tool-free DeepSeek chat it first tries a temporary projection of older
+long public answers. The two latest exchanges, user questions, edited or
+unfinished replies and native call batches are not candidates. Only a
+source-linked user/assistant pair can be shortened, with the gap marked.
+Harness re-estimates the actual request with the full output reserve and
+context margin. If that fits below the threshold, no summary is requested.
+The transcript, export and stored turns stay intact. This is not lossless
+model input: a fact in the omitted middle is not visible on that request.
+The audit event `context_local_reduction` records source IDs and size estimates.
+
+Otherwise the loop creates a semantic checkpoint using the configured
+model and protocol. Checkpoint turns cannot execute tools.
 This works with Responses, Messages and Chat Completions without requiring a
 provider-specific compaction endpoint. It runs before a model step, after the
 entire preceding tool batch (including delegated work) has completed.
@@ -2312,12 +2456,21 @@ In DeepSeek chats (including catalogued Morph aliases on Chat Completions,
 Responses and Messages), a public request too large to keep whole can
 contribute bounded, clearly marked excerpts instead: the beginning, the end,
 and a middle selection (up to 256 UTF-16 code units each). The middle
-selection shares its 256 units across up to four recent revision windows.
-Explicit cues like “Correction:” and “更正” must begin a sentence outside
-fenced code and blockquotes. Nearby cues share space. Overlaps are merged,
-source order is preserved and gaps are marked. With no eligible cue, recent
-short standalone lines may be retained instead. This selects text, not
-values: it cannot resolve ambiguity or guarantee recall. To check an
+selection uses the **existing, billable** checkpoint request. In its
+`facts` list, the model is asked for up to four short original sentences
+containing important decisions or constraints, including negations. There
+is no correction vocabulary, separate classification POST or increased cap.
+The extra guidance and selected text do consume tokens.
+
+Only a unique match in that public request can select a middle passage.
+The local resolver excludes Markdown blockquotes and fenced code as
+anchors, keeps source order, and copies from the original, never from
+a model paraphrase. The head and tail are unfiltered source excerpts.
+An older or stale summary can still be supplemented by short non-repeated
+sentences from a bounded source index. The final wire budget is rechecked;
+an oversized substitution falls back to the planned excerpts. The
+`context_compacted.verbatimSelections` count measures verified selections,
+not the correctness of the summary or of the final answer. To check an
 omission, open **Next message context** and choose **Show message**.
 When that retained public prefix includes
 excerpts, the next request and any continuation send the original questions
@@ -2483,6 +2636,11 @@ pauses the queue. The unanswered question goes back to the composer for
 manual retry unless a newer draft, attachment or queued input takes priority.
 If the deadline expires before an HTTP status is available, Harness keeps
 the question for manual retry rather than assuming the server accepted it.
+The `context_preflight_timeout` audit record distinguishes no visible HTTP
+status (`before_headers`), no model body yet (`before_text`) and an
+in-progress stream (`receiving_text`). It includes the shared deadline,
+budget and elapsed request/queue times, not content. This identifies the
+last observable phase, not which upstream component caused a timeout.
 A remaining server cooldown also keeps the draft and shows the wait in seconds.
 
 When a saved v2 conversation moves to a smaller input allowance, even on
@@ -2821,9 +2979,37 @@ usage. Only its matching completion can add reported input and output.
 Incomplete receipts contribute only the reported part and remain unknown;
 pending or lost receipts are never treated as free. `requests`, `titles`,
 `cutoffs`, `failed` and `unknown` are counts, not extra tokens. Only totals
-are persisted, not prompts, keys or a growing ID list. Counting starts with
-this version; older turns are not retrospectively estimated. Connection tests
-and project-wide memory learning are not conversation requests.
+are stored in this aggregate. Connection tests and project-wide memory
+learning are not conversation requests.
+
+Open **Session costs and alerts** from the context ring in either chat.
+This is a local snapshot, not an invoice. Enter the three USD prices per
+million tokens (cache hit, ordinary miss and output) for the current route,
+the effective start date in UTC, then **Refresh**. Use the gateway's actual
+contract, not a guessed native DeepSeek price. Blank rates leave dollars
+unknown. Explicit zero is a rate. The rate card is local to the open window,
+not applied to other accounts, providers, models, protocols or earlier dates.
+Refresh before copying the JSON snapshot. It includes each run, chronological
+POSTs (time, provider host, model, phase, purpose and outcome), reported
+token buckets and a session total. A manual compaction is a separate run;
+background and title work are attributed to the originating run, not charged
+again on reuse. Retry is a phase, not an extra charge on top of the same POST.
+An Auto assessment appears as a `judge` POST under the model that did the
+assessment. When a different advisor was used, its tokens still count but
+the answer model's rates do not apply to that POST.
+
+The optional alert uses the sum of **reported** input and output tokens
+for this chat in this window. It is not a spending cap. Clear it and refresh
+to disable. It neither changes request limits nor stops an answer. The
+append-only local detail in `router/usage-receipts.jsonl` contains no prompt,
+response content, API key or full URL. It is read only on inspection. Older
+aggregate-only calls remain unassigned. Failed or cancelled calls without a
+receipt stay unknown. If the cache split is missing or inconsistent, the
+lower bound uses the cheaper input rate; exact pricing requires a known
+split or identical rates. Cache writes are reported separately and not
+priced as misses. Incomplete pricing contributes only a lower bound and a
+count of affected calls. A damaged or oversized ledger is unavailable, not
+a zero bill. This report does not modify the provider transcript.
 
 A model request that times out before any body or after only queue comments,
 loses its connection before generation, or gets HTTP 408, 429, 500, 502,
@@ -3014,11 +3200,11 @@ do not validate an arbitrary schema, CSV dialect or data values.
 All requests count toward usage. Stop cancels the continuation.
 
 If thinking consumes the output allowance before any answer is visible,
-the first follow-up normally asks for a shorter text answer. For DeepSeek
-questions mentioning JSON, CSV or verbatim copying, an empty-answer or reasoning-only retry
-instead preserves the original format and all required entries. It uses
+the first DeepSeek follow-up asks for the original format and all required
+entries, regardless of language or whether a particular format was named.
+An empty answer is not a request to shorten a list or omit fields. It uses
 the same public history, without a partial assistant message. Neither
-the short-answer instruction nor the continuation instruction becomes a
+the retry instruction nor the continuation instruction becomes a
 user turn in the conversation. On supported DeepSeek routes, this attempt
 and subsequent continuations request no thinking so that even a small
 window can carry public text. The first request, output cap, number of
@@ -3123,6 +3309,15 @@ and **Change review**, in addition to files, object progress, memory and side ch
   among identical builds or confirm a moved project. Missing provenance,
   legacy captures, external MCP results, partial snapshots and stale state
   stay available as historical text. Register a new build separately.
+  Switching between the worker and an external MCP provider takes effect on
+  the next inspection; it never relabels an in-flight result. In the chat
+  plugin, only a complete, successful read by the same attached worker can
+  navigate, and the workbench checks the project, session and revision again.
+  Neither a typed address nor a saved conversation is a live location.
+  Code and graph links use the returned function entry. Disassembly needs
+  a decoded row before filtering. For cross-references, the worker checks
+  that it can read one byte at the target at that revision. A function with
+  no incoming references can still be opened; an unmapped address cannot.
 - **Return a selection:** Keep the destination conversation open. After the
   verified jump, select code and type a question in the plugin. Choose **↗**
   instead of Send. Review the destination, address, source evidence ID and
@@ -3164,6 +3359,11 @@ Require all four tests and no skipped cases. The linked test drives the
 standalone Evidence and Changes QML panels, workspace client, CLI subprocess,
 workbench window, plugin and worker. When run alone it can also build its
 own fixture with Clang and lld-link; ChangeReview needs both variables.
+With those variables still set, build `neverd-gui-native-ui-tests` and run
+`ctest --test-dir build-release -C Release -V -R '^NeverDGuiNativeUi$'` to
+exercise both the attached worker and external MCP in the floating chat.
+The worker case checks both link entry points, a revision change and reopening
+the transcript. Without the real fixture this chat test runs only the MCP case.
 
 Desktop correctness is not evidence of a better default. Compare all four
 routes with the same engine and inputs: direct workbench, embedded assistant,
@@ -3192,6 +3392,36 @@ blank. The report separates both task classes, sums human time per trial,
 shows medians and counts, and does not turn missing measurements into zero.
 Keep raw ledgers out of the repository. No human observations are bundled.
 
+For a prospective comparison, generate a new directory outside the checkout
+and **save the printed plan digest separately before starting**:
+
+```sh
+study="$HOME/handoff-trials"
+frozen_digest=$(python3 -IB tools/neverd-harness/tests/HandoffTrials.py --prepare "$study" --blocks 4)
+printf "%s\n" "$frozen_digest"  # record outside the study directory
+python3 -IB tools/neverd-harness/tests/HandoffTrials.py --report "$study" --digest "$frozen_digest"
+```
+
+One anonymous numeric block per analyst; use multiples of four to balance
+starting routes. Follow the frozen order in `plan.csv` and record ISO dates,
+analysis seconds and measured USD in `analysis.csv`. Give the independent
+reviewer only the shuffled `review.csv` and anonymized work keyed by trial,
+not the plan, costs or routes. Use the same anonymous participant numbering
+for reviewers; self-review is rejected. Enter verdict, review seconds and
+wrong acceptances. Record next-day recovery separately in `resume.csv`,
+including across month and year boundaries. Use decimal points. Do not
+substitute a lower-bound estimate for measured spend.
+
+Keep every assigned ID in each sheet, leaving unobserved stages blank. The
+report checks roster, order, stage completeness and calendar dates. It
+separates planned, analyzed, independently reviewed, resumed, costed and
+fully paired counts by task and route. Accuracy uses reviewed observations;
+USD per correct result includes errors and requires complete costs and reviews
+for the cell. Missing measurements print as null. The coordinator still has
+to verify blinding, distinct people and equivalent variants. A self-test,
+empty plan or synthetic benchmark is not a human outcome and never changes
+the default desktop entry point.
+
 ### Reviewed ND changes
 
 `propose_change` generates a persisted review item for a symbol name, address
@@ -3212,8 +3442,11 @@ worker revision/writer lock, saves staged changes, and records the engine's
 history receipt. `neverd-worker` is resolved beside the configured MCP or GUI,
 beside Harness, then through `PATH`; it must have its matching engine library.
 If a workbench owns the writer lock, use **Review in workbench** for a
-supported rename instead. Other standalone changes still require closing
-the writable session first.
+supported rename instead. A lock refusal before dispatch leaves a pending
+rename available for review. The workbench advertises its handoff operations
+even without the chat plugin. Harness checks for both the requested edit and
+receipt lookup before recording an intent. Other standalone changes still
+require closing the writable session first.
 
 **Review in workbench** is available for a pending rename backed by current
 native evidence for the same sidecar project. No provider is required: query
@@ -3498,8 +3731,8 @@ index. Private conversations are not shared between projects.
   in installed products.
 
 Model selection per object, automatic semantic consolidation across different
-topic keys, and attaching to an existing GUI analysis session remain future
-work. Analysis queries are read-only; ND edits follow the existing change-review
+topic keys, and attaching the standalone inspector to a running workbench
+remain future work. Analysis queries are read-only; ND edits follow the existing change-review
 flow. No engine, IR pass or analysis semantics are reimplemented here.
 Harness loads external providers only from explicitly granted user entries.
 It does not search project directories for plugins or MCP configuration.
@@ -3512,7 +3745,7 @@ contents. The right-click menu in the workspace also offers selection, code
 block and original Markdown copying. Streaming updates are coalesced within the
 changed message; scrolling back does not intentionally follow the tail.
 Markdown project files use the same renderer. Other text files remain
-literal, with soft wrapping and a separate margin for line numbers.
+literal, with optional wrapping and a separate margin for line numbers.
 Raw HTML is treated as text; images appear as labels without automatic resource
 loads. Clicked web links open the browser; existing text-file links within the
 current project open in the preview. Standalone file previews and recognized
@@ -3538,7 +3771,8 @@ style's look and with Qt's words; each input names the Harness's menu as its
 
 The current executable opens the original file in ND GUI; it does not attach
 the Harness's conversation or memory to an existing GUI analysis session. The
-file pane is a manual-refresh UTF-8 preview (up to 256 KiB), not an editor.
+file pane opens a read-only UTF-8 preview (up to 256 KiB). Choose the pencil
+to edit eligible project text files in the separate tabbed editor.
 Object hashes are checked when starting an analysis process; changed files are
 refused and must be registered explicitly as another object/version.
 
@@ -3593,22 +3827,21 @@ with `gh workflow run harness-native-backups.yml --ref dev`. Run the whole
 workflow, not just one failed job: the three hosted runners create fresh
 transport identities for each attempt. Use disposable runners, not a personal
 desktop. The Release build also sets `NEVERD_HARNESS_NATIVE_BACKUP_TESTS=ON`
-for the independent backend tests and the test plugin’s native picker
-drivers. The GUI always uses the production CLI.
+for the independent credential backend tests. The cross-platform GUI
+test plugin drives the same Harness controls on all platforms. The GUI
+always uses the production CLI.
 
 - The plugin clicks **Choose key file…** to save a new recovery file and
   open an existing one. It clicks **Choose folder…** to select the export
-  parent and each peer’s `client-backups` folder for import. It operates
-  the actual AppKit sheets on macOS, Common Item Dialogs on Windows and
-  GTK 3 file choosers on Linux (Qt’s GTK platform theme, X11 under Xvfb).
-  A Qt Quick fallback fails the check. The test verifies the returned path,
-  reopens the picker and cancels, then checks that the path and confirmation
-  state stay unchanged. Saving selects a name; only **Apply changes** should
-  create the key. Look for `Native picker:` in the job log. The ordinary
-  offscreen test does not open a system dialog.
-  On the disposable Windows runner the shell keeps its own `USERPROFILE`
-  for the native dialog. The test redirects `APPDATA`, the Harness data
-  directory and all three writable client profiles, and checks their
+  parent and each peer’s `client-backups` folder for import. The test
+  enters paths in the Harness picker and clicks the rendered controls. It
+  verifies the returned path, reopens the picker and cancels, then checks
+  that the path and confirmation state stay unchanged. Saving selects a
+  name; only **Apply changes** should create the key. Look for
+  `Harness picker:` in the job log. The ordinary offscreen backup smoke
+  test opens the Tool Center file chooser in the compiled GUI, checks the
+  chosen path and cancels a second visit. It never adds that source or
+  exercises live credentials. The plugin checks the redirected client
   paths before connecting any client.
 - Look for `Picker case:` in each job. A separate temporary profile
   tests a save target claimed between selection and **Apply changes**.
@@ -3622,16 +3855,14 @@ drivers. The GUI always uses the production CLI.
   record, encrypted snapshots and client files.
 - For both **Create recovery key** and **Rotate encryption key**, the
   driver submits the active temporary `.ndkey` in Save. It declines the
-  native overwrite question and verifies that Save remains open and
+  in-window overwrite question and verifies that Save remains open and
   Apply is disabled. It then closes and reopens Save and approves the
-  actual **Replace** (Windows: **Yes**) button. Only the path may be
+  **Replace** button. Only the path may be
   returned. Apply must report a blocked operation. At each step the
   test compares the key, protection record, histories and client files
   byte for byte. The same key must recover access after restart.
-  These checks require the English hosted desktop controls and the
-  runner's existing macOS accessibility permission. A missing prompt
-  fails the test; the driver never requests or changes permissions for
-  accessibility.
+  A missing confirmation fails the test. No system file chooser or
+  platform accessibility driver participates in this path.
 - Each runner creates six versions, encrypts them, saves a recovery file,
   checks that rotation refuses an existing filename and rotates to a new
   file. Save and Open must preserve Chinese characters, spaces and
@@ -3640,7 +3871,7 @@ drivers. The GUI always uses the production CLI.
   verified directory for the other runners.
 - A restart uses a new temporary macOS Keychain or a new GNOME Keyring on
   a private session bus. On Windows only the test profile’s DPAPI blob is
-  removed. The test selects a wrong key in the native dialog, checks that
+  removed. The test selects a wrong key in the Harness picker, checks that
   history stays locked, then selects the matching file to recover access.
 - Each runner imports both peer exports. For all six directions the GUI
   checks the preview and cancellation, skips existing Claude Code history
@@ -3682,11 +3913,14 @@ in both chats. They assert exactly one request per prompt and check that
 reopening a chat preserves the decision. Two more exercise real file reads
 through an error, a success and a batch. The `effort_judge` replays check
 classification, usage, fallbacks, rejection, retries and bypasses.
+`effort_routing` covers explicit instructions, quotations, local constraints,
+manual precedence, advisor consent and answer-model isolation.
 `judge_recovery` checks 31 cooldown, deadline, rejection and restart cases.
 `revision_sets` checks 36 multi-correction histories, including edits,
 withdrawals, ambiguous changes and repeated compaction.
-`NeverDHarness.ChatEffort` runs the five-way comparison against loopback,
-including a planted wrong answer. `ChatPreview` tests 66 worker races and
+`NeverDHarness.ChatEffort` runs both comparisons against loopback, including
+a planted wrong answer and missing, stale, reordered, duplicate and parallel
+reads. `ChatPreview` tests 66 worker races and
 invalidations. `ChatPreviewPolicy` exercises 12 paired trials. `ChatArena`
 replays 16 public tasks/repeats on the actual NeverD executable and tests
 offline scoring with **simulated** peer rows. None needs a provider account.
@@ -3699,6 +3933,12 @@ access checks, 12 stashed repairs and 18 literal cursor and blank retries.
 `ChatDiagnostics` adds 245 recovery and join replays, 40 frozen dialogue
 trials and ten evaluator controls. `ChatAutomatic` adds 16 capacity
 trials, including loopback-only route, model and retained-cut checks.
+`ChatJoinStudy` repeats that design with a third, bounded-wait arm.
+`ChatDeepSeek` checks the shipped languages, synthetic receipt faults,
+projection, a separate frozen panel and the Auto/local-only crossover.
+The crossover runs on the Morph route and each of the three native
+protocols for each configured Flash/Pro alias. These are loopback
+checks, not evidence of provider availability or answer quality.
 CI controls delivery of background replies with events, not by waiting
 for the host to be faster than a timer. The dedicated timing checks below
 also enforce the original queue/body and preflight latency bounds. Run them
@@ -3947,6 +4187,16 @@ Missing matched trials block comparisons. Counts of completed, planned
 and distinct tasks and per-task paired estimates are separate. The offline
 peer slots are **scoring fixtures**, not measurements of those products.
 
+For a new four-task bilingual panel, freeze `--suite dialogue-holdout-v5`
+before collection. V5 can run NeverD on both tracks: pin `defaults` to the
+configured context, output, timeout and effort policy (including the
+optional Auto judge) and `matched` to the standard fixed profile with local
+routing. Both are isolated text-only sessions. With two repeats this yields
+eight scheduled observations per track, not sixteen independent tasks.
+Only matched rows can enter a comparison. Defaults stay descriptive.
+A timeout or manual intervention cannot be replaced by a second submission
+under the same ID. Use a new file and retain both campaigns for a rerun.
+
 Create a local `pins.json` with all five slots. Replace example values
 before freezing. Use the exact CLI SHA-256 for NeverD and the effective
 effort policy (`auto` if unset). A string instead of a settings object
@@ -4035,6 +4285,124 @@ input/output tokens, first text and elapsed time include the effort check.
 One pass tests these tasks and the levels sent, not general model quality
 or a provider's private mapping from level to reasoning budget.
 
+For the larger **billable** study add `--study` and choose a new sample file:
+
+```sh
+python3 -IB tools/neverd-harness/tests/ChatEffort.py build-harness/bin/neverd-harness \
+  --live morph --study --samples effort-study.jsonl
+```
+
+This runs [twelve synthetic tasks](tests/ChatEffortTasks.py) in balanced order:
+six reasoning problems and six read-only file chains, including two follow-up
+corrections in the actual conversation. Each task runs in a new temporary
+project under local-only Auto (`local`), hybrid Auto (`auto`), low, medium,
+high and xhigh. Each mode gets 14 user turns and 16 expected reads. Text
+answers keep the 8,192-token cap; tool requests use 4,096 to leave space for
+schemas and receipts. With one model step per read and one final answer per
+turn, budget for 180 main requests plus up to 14 effort checks. These are
+estimates, not hard limits: extra steps or retries cost more.
+
+Optionally pass `--baseline-cli PATH` to pair the current Auto with an
+older **trusted** build on each task, alternating which goes first. This
+adds another 14 turns plus their reads and effort checks. Both executables
+use the chosen profile via the normal system credential store. Do not pass
+untrusted executables. The script records build and suite hashes and will
+not overwrite prior samples.
+
+To compare **only hybrid Auto** across two trusted builds, add
+`--paired-rounds N` (positive integer) to the live study with a baseline:
+
+```sh
+python3 -IB tools/neverd-harness/tests/ChatEffort.py build-harness/bin/neverd-harness \
+  --live morph --study --baseline-cli /path/to/previous/neverd-harness \
+  --paired-rounds 3 --samples hybrid-pairs.jsonl
+```
+
+This is **billable**. In each round both builds run the same 12 tasks
+plus two new file chains, with a separate project per task and build.
+The builds run next to each other. The starting build alternates by task
+and flips on the next round. Per build and round: 16 user turns, 21
+expected reads, approximately 37 main requests plus effort checks and
+any additional steps. Keep all rounds, including failures. Compare
+file turns separately from text-only controls to detect unrelated
+model and service variation.
+
+The per-turn `elapsedMs` and `firstTextMs` include any assessment.
+Compare `judge.ms` and `judge.queueMs` with `answerMs` and
+`answerQueueMs` to separate time until the first model progress event
+or text from the remainder. Each queue figure is part of its phase total; it
+includes network and service delays, not just server scheduling. `toolMs`
+measures the union of tool request-to-result intervals, so parallel calls
+are not double-counted. Do not add overlapping intervals to wall time.
+
+Each row's `toolSteps` lists public categories per main request, keeping
+parallel calls together. For example, `[["read","search"],["submit"]]`
+is a search alongside a read. A separate `["objects"]` or `["search"]`
+after the reads instead indicates another round trip. A turn can fail
+the strict check without an extra model request. The trace contains
+no paths, arguments or third-party tool names. The study's prescribed
+chains need no discovery; a search is not inherently wasteful in real use.
+
+The strict score requires both an exact answer and the prescribed reads:
+match the returned file contents to each call ID in order and require a
+separate model step for every dependent read. Extra tools other than result
+submission count against the score. `answersCorrect` compares the **displayed**
+reply, including any notes. `valuesCorrect` compares the accepted answer
+field when present or the visible text otherwise. Notes and unresolved
+items are counted separately; a correct field cannot rescue an incorrect
+reply. The report also separates verified file chains, whole-task passes,
+request count, timing and token usage. The judge is included in totals and
+also broken out separately.
+Session counters are checked by delta so the follow-up is not double charged.
+The CLI exposes reported-model hashes on text-only trials; workspace trials
+verify the requested model and levels, not hidden provider routing.
+
+The original Release run against live Morph (`morph-dsv41flash-1214`) used one
+sample per task and policy. Times are per user turn, excluding project
+setup. Tokens are totals across the 14 turns, including checks. Chains
+count eight file turns, including follow-ups.
+
+| Policy | Strict / 14 | Verified chains / 8 | Median (s) | Input | Output | Checks | Check tokens |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Local Auto | 14 | 8 | 4.06 | 30,809 | 12,083 | 0 | 0 |
+| Hybrid Auto | 13 | 7 | 4.15 | 34,178 | 8,570 | 5 | 478 |
+| Low | 14 | 8 | 4.33 | 30,797 | 8,288 | 0 | 0 |
+| Medium | 11 | 6 | 4.17 | 35,225 | 11,787 | 0 | 0 |
+| High | 13 | 7 | 4.97 | 32,138 | 10,304 | 0 | 0 |
+| XHigh | 13 | 7 | 4.13 | 32,070 | 7,291 | 0 | 0 |
+
+Hybrid Auto matched all 14 displayed answers, but made two extra tool
+calls on the weighted mean and failed that strict check. Low used the fewest
+tokens in this sample. Local Auto had the lowest median but a 22.89 s
+90th percentile, compared with 8.50 s for hybrid Auto.
+
+An earlier paired pass compared the hybrid router with `dec0cd1c7a`.
+Across 14 turns, assessments fell from 11 to 5 and from 1,333 to
+478 tokens (30.53 to 17.71 seconds total). Strict passes fell from 10
+to 7. Diagnostics found extra visible notes even with the correct value
+in the answer field. The table is a **separate** pass after
+clarifying the delivery instructions, not a pool of the two runs.
+Hybrid checks took 9.79 seconds in the second pass. Neither faster
+answers nor equal accuracy on other tasks follow from fewer checks.
+
+**Follow-up on redundant discovery.** New traces reproduced the extra
+object listing and file search after both reads. Asking for faster
+submission alone did not fix the problem: discovery also occurred in
+parallel with reads. The file-only revision above instead favors a
+direct answer when possible, without suppressing calls or notes.
+
+Two later live passes compared this revision with `4f78155ca5` on the
+eight file tasks of the paired suite, alternating the starting build.
+The revision passed all 20 turns with all 42 prescribed reads. One
+baseline turn lacked a valid completion or first-text measurement; it
+was not rerun. On the **19 complete pairs**, strict passes went from
+17 to 19, extra discovery calls from one to zero, and total tokens
+from 78,586 to 74,335 including assessments. The median did not improve.
+In separate positive controls the model still found a missing file by
+search, read a replacement, and listed objects on request. These are
+small samples on one route, not a guarantee of fewer calls or lower
+latency. They do not supersede the six-way study.
+
 `--live morph` accepts only the catalogued `morph-dsv41flash-1214` Responses
 route at `api.morphllm.com`. `--live deepseek` instead requires the selected
 Flash or Pro profile at `api.deepseek.com` on Responses, Chat Completions or
@@ -4044,7 +4412,10 @@ offline, not measured provider limits. Supply a single campaign with
 `--samples` to see verified observations by service, endpoint, protocol,
 configured model, reported model hash, Harness build and contract revision.
 The report separates summary, answer and continuation POSTs by cap and
-requested thinking settings. Counts, measured usage, estimation error and
+requested thinking settings. Native DeepSeek medium and xhigh are aliases of
+high; a gateway's levels stay separate. Requested bands are not proof of
+quality. Discovery preserves explicitly declared Messages system/tool update
+modes without assuming a proxy offers them. Counts, measured usage, estimation error and
 delivered cases apply only to that configuration. A missing counter is not
 measured zero; a requested switch is not proof the service honored it.
 The `deepseek-text-3` contract requires zero tool definitions and explicit
@@ -4135,6 +4506,9 @@ For **automatic** compaction use the separate paired experiment:
 python3 -IB tools/neverd-harness/tests/ChatAutomatic.py --self-test build-harness/bin/neverd-harness
 # Billable, same saved Morph Responses profile; a new output file is required.
 python3 -IB tools/neverd-harness/tests/ChatAutomatic.py build-harness/bin/neverd-harness --live morph --samples automatic.jsonl
+# Separate opt-in campaigns. Each sends billable synthetic public text.
+python3 -IB tools/neverd-harness/tests/ChatAutomatic.py build-harness/bin/neverd-harness --live morph --include-bounded --samples three-arms.jsonl
+python3 -IB tools/neverd-harness/tests/ChatDeepSeek.py build-harness/bin/neverd-harness --live morph --samples crossover.jsonl
 ```
 
 Both arms send a normal question after a fixed public transcript, with
@@ -4150,6 +4524,14 @@ still fits in the reserved user share, but a second earlier exchange
 changes the retained cut and invalidates the preview. Include cancelled attempts in
 usage accounting; unknown charges never mean free. This small pilot is
 descriptive and does not change the default policy.
+
+The optional third arm waits only for a matching in-flight preview and
+uses the existing bounded wait. Cache bands use the first request of
+each trial, not its repeat number. Cancelled and unused preparations
+can overlap; they are not added together as independent charges.
+Incomplete usage never establishes savings. The crossover keeps both
+128 and 512 output caps fixed through automatic compaction, recovery,
+a queued question and reopening. Judge receipts are itemized separately.
 
 ### Tracking a correction across compaction
 

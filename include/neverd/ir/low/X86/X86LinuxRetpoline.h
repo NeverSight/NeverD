@@ -9,10 +9,26 @@
 
 #include "neverd/Common.h"
 
+#include "llvm/ADT/StringRef.h"
+
 #include <optional>
 
 namespace neverd {
 struct BinaryImage;
+
+/// A verified save/call/restore sequence. On amd64 the shared restore
+/// can have its own symbol; on i386 it follows the call directly.
+struct X86LinuxPreemptThunk {
+  llvm::StringRef Scheduler;
+  va_t Restore;
+};
+
+std::optional<X86LinuxPreemptThunk>
+x86LinuxPreemptThunk(const BinaryImage &Image, va_t Entry,
+                     va_t Branch = InvalidVA);
+
+bool isX86LinuxPreemptDefinition(const BinaryImage &Image, va_t Entry,
+                                 llvm::StringRef Name);
 
 /// The full-width GPR a linked dispatch thunk writes over its own pushed
 /// PC, optionally requiring that the decoded local call goes to Store.

@@ -63,7 +63,7 @@ public:
 signals:
   // Only actual POSTs have a local ID. Settle before finished() can
   // start the next request, even on failure or cancellation.
-  void posted(const QUuid &id);
+  void posted(const QUuid &id, const ModelProfile &profile);
   void settled(const QUuid &id, ModelProtocol protocol, const ModelTurn &turn);
   void awaitingOutputChanged();
   void outputRateChanged();

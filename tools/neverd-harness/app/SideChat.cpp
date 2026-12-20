@@ -265,8 +265,9 @@ QString SideChat::answer(const QString &messageId) const {
   return {};
 }
 bool SideChat::compact(const ModelProfile &profile, const QString &key,
-                       QString &error) {
-  return Runtime.compact(ProjectValue, profile, key, Id, true, error);
+                       QString &error, const QJsonObject &selection) {
+  return Runtime.compact(ProjectValue, profile, key, Id, true, error,
+                         selection);
 }
 bool SideChat::send(const ModelProfile &profile, QString key, QString mcp,
                     QJsonArray sharedMemory, QString &error,
