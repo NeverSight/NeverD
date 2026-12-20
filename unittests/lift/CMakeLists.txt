@@ -524,6 +524,7 @@ add_neverd_unittest(NeverDLiftTests
   arm32/ARM32_PredicatedStackTests.cpp
   arm32/ARM32_ShiftTests.cpp
   arm32/ARM32_ThumbPCTests.cpp
+  x86/X86NEWordTests.cpp
   x86_32/X86_32_ArithTests.cpp
   x86_32/X86_32_BitOpsTests.cpp
   x86_32/X86_32_CallAbiTests.cpp

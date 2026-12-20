@@ -197,8 +197,8 @@ std::vector<LoadCandidate> identifyFile(const std::filesystem::path &Path) {
       BootImage = true;
     } else if (const auto Bytes = llvm::arrayRefFromStringRef(Ref.getBuffer());
                ne::hasNEHeader(Bytes)) {
-      // Its header names its format, which no loader of NeverD lifts: the
-      // bytes of its 16-bit code would read as some other mode's.
+      // Segmented code needs the NE reader. A flat native loader would
+      // decode the same bytes in a different mode.
       SixteenBit = true;
       LoadCandidate Row;
       Row.Row = LoadRow::NE;
@@ -325,9 +325,8 @@ std::string Loader::describeRefusal(const std::filesystem::path &Path) {
       Buffer &&
       ne::hasNEHeader(llvm::arrayRefFromStringRef((*Buffer)->getBuffer())))
     return pathToUTF8(Path) +
-           ": a segmented (NE) module for 16-bit Windows or OS/2; NeverD "
-           "lists its structure and its 16-bit x86 code (neverd ne --code) "
-           "but does not lift that code";
+           ": a segmented (NE) module for 16-bit Windows or OS/2. " +
+           getLoadReasonText(LoadReason::SixteenBit).str();
   if (evm::matchEVMInput(Path) == evm::EVMInputMatch::Name)
     return pathToUTF8(Path) +
            ": only its name ties it to EVM bytecode, a name other tools give "

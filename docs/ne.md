@@ -10,13 +10,44 @@ what its tables say:
 build-release/bin/neverd ne WINAPP.EXE
 build-release/bin/neverd ne --json LIBRARY.DLL
 build-release/bin/neverd ne --code WINAPP.EXE
+build-release/bin/neverd ne --c WINAPP.EXE > entry.c
+build-release/bin/neverd ne --c --ordinal=7 LIBRARY.DLL > export7.c
 ```
 
-With `--code` it lists the 16-bit x86 code of the code segments as well
-(see [The code listing](#the-code-listing)). No part of NeverD lifts that
-code, so loading an NE module (`decompile`, `info`) fails and says so, and
-`neverd identify` lists the module's row as one NeverD cannot load, instead
-of guessing a processor from its bytes.
+Use `--code` for the [16-bit listing](#the-code-listing) or `--c` for one
+routine's AX result. These commands read the segmented module directly.
+The native image loader used by `decompile` and `info` still rejects NE.
+
+## Recover an AX result
+
+`neverd ne --c` starts at the header's CS:IP. Use `--ordinal=N` to select
+an exported entry instead. The output is a C function returning the
+16-bit value in AX on ordinary return. Its comment identifies the near or
+far return and the number of argument bytes popped. Other registers and
+flags are outside this result. The C function assumes a valid stack with
+no wraparound.
+
+The parameter names describe the entry state. For example, a near routine
+at `1:0000` that saves BP, establishes BP from SP and adds the words at
+`[bp+4]` and `[bp+6]` has this declaration.
+
+```c
+uint16_t ne_s1_0000(uint16_t sp_2, uint16_t sp_4);
+```
+
+`sp_2` denotes the word at SS:[SP + 2] **before** the first instruction.
+Offsets are decimal bytes. A far return occupies four bytes, so the first
+argument above it is `sp_4`. Other inputs name registers such as `cx`.
+
+The supported subset includes word moves, exchanges between registers,
+integer addition, subtraction, logic, comparisons, `cbw`, `cwd`, direct
+branches, counted loops and private BP-relative locals. Each return path
+must establish AX and restore the frame. A branch that needs incoming
+flags, a read of an uninitialized local, a call, an interrupt, a prefixed
+instruction, a relocation in the routine or an unproved memory access
+stops recovery with a diagnostic. No partial source is printed. Use
+`--code` separately to inspect the instructions. `--c` excludes `--json`
+and `--code`.
 
 ## What the listing holds
 
@@ -118,7 +149,9 @@ in proven code, in candidate code (and how many of those break it), and in
 bytes nothing reached. A module whose listing would take more than
 `kMaxNECodeInstructions` instructions fails to list.
 
-The JSON form adds a `code` object, with the roots and, per segment, the
-instructions, decode failures, problems and location counts. The decoder
-names two 16-bit instructions after their 32-bit forms: `cwd` (`99`) as
-`cdq`, and `cbw` (`98`) as `cwde`.
+The check covers every byte written by the relocation, including a write
+that starts outside an instruction and extends into it. The JSON form adds
+a `code` object with the roots and each segment's instructions, decode
+failures, problems and location counts. In 16-bit mode `98` and `99` mean
+`cbw` and `cwd`. With the operand-size override `66` they mean `cwde` and
+`cdq`.

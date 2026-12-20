@@ -32,7 +32,9 @@ NEVERD_LOAD_REASON(Class, "This ELF class is not supported")
 NEVERD_LOAD_REASON(Malformed, "The header cannot be read: {0}")
 NEVERD_LOAD_REASON(SBFVersion, "Unsupported SBF version in the ELF flags")
 NEVERD_LOAD_REASON(Slice, "NeverD loads the {0} slice of this file")
-NEVERD_LOAD_REASON(SixteenBit, "NeverD lists its structure and code (neverd "
-                               "ne --code) but does not lift 16-bit x86 code")
+NEVERD_LOAD_REASON(SixteenBit,
+                   "The native loader cannot load a segmented image. Use "
+                   "neverd ne --code for the 16-bit listing or neverd ne --c "
+                   "for a supported AX result")
 #undef NEVERD_LOAD_REASON
 #endif

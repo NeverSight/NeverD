@@ -100,7 +100,7 @@ static int realMain(int Argc, char *Argv[]) {
   // gets its rows.
   if (IdentifyCmd)
     return runIdentify();
-  // ne reads an NE module's tables, which no loader of NeverD lifts.
+  // NE listing and AX recovery use segmented addresses from the module.
   if (NECmd)
     return runNEModule();
   if (ObjdumpCmd) {

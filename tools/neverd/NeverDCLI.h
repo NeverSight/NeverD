@@ -289,6 +289,8 @@ int runScriptRecovery();
 extern llvm::cl::SubCommand IdentifyCmd;
 extern llvm::cl::SubCommand NECmd;
 extern llvm::cl::opt<bool> NECode;
+extern llvm::cl::opt<bool> NEWordC;
+extern llvm::cl::opt<unsigned> NEOrdinal;
 extern llvm::cl::SubCommand OperandsCmd;
 extern llvm::cl::SubCommand SearchCmd;
 extern llvm::cl::SubCommand SectionsCmd;

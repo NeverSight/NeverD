@@ -1,0 +1,663 @@
+//===- X86NEWord.cpp - Word-valued 16-bit NE routines --------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Use the 16-bit listing's boundaries and targets. The x86 lifter owns
+/// word arithmetic and the flags it produces and consumes. Only a subject
+/// routine's frame protocol, its entry words and its return frame need
+/// special handling before LowIR can use the portable source carrier.
+//===----------------------------------------------------------------------===//
+
+#include "neverd/lift/X86/X86NEWord.h"
+
+#include "neverd/decode/Decoder.h"
+#include "neverd/decode/X86/X86WordOpcode.h"
+#include "neverd/ir/Limits.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
+#include "neverd/lift/Limits.h"
+#include "neverd/lift/X86/X86Lifter.h"
+#include "neverd/lift/X86/X86Regs.h"
+
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/ScopeExit.h"
+#include "llvm/Support/FormatVariadic.h"
+
+#include <algorithm>
+#include <bitset>
+#include <capstone/capstone.h>
+#include <initializer_list>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace neverd::ne {
+namespace {
+
+constexpr uint16_t Word = 2;
+constexpr uint16_t NearFrame = Word, FarFrame = 2 * Word;
+// Keep function-wide values out of the x86 lifter's instruction temporaries.
+// A stack slot's low 16 bits encode its signed displacement from BP.
+constexpr uint64_t RegisterBase = 0x100000;
+constexpr uint64_t StackBase = RegisterBase + 0x10000;
+constexpr uint64_t AX = RegisterBase + x86reg::RAX;
+
+llvm::StringRef registerName(uint64_t Offset) {
+  switch (Offset) {
+  case x86reg::RAX:
+    return "ax";
+  case x86reg::RCX:
+    return "cx";
+  case x86reg::RDX:
+    return "dx";
+  case x86reg::RBX:
+    return "bx";
+  case x86reg::RSI:
+    return "si";
+  case x86reg::RDI:
+    return "di";
+  default:
+    return {};
+  }
+}
+
+bool isWordRegister(x86_reg Reg) {
+  return Reg == X86_REG_AX || Reg == X86_REG_CX || Reg == X86_REG_DX ||
+         Reg == X86_REG_BX || Reg == X86_REG_SI || Reg == X86_REG_DI;
+}
+
+bool isWordOperation(unsigned Id) {
+  switch (Id) {
+  case X86_INS_CBW:
+  case X86_INS_CWD:
+  case X86_INS_MOV:
+  case X86_INS_XCHG:
+  case X86_INS_ADD:
+  case X86_INS_SUB:
+  case X86_INS_INC:
+  case X86_INS_DEC:
+  case X86_INS_NEG:
+  case X86_INS_NOT:
+  case X86_INS_CMP:
+  case X86_INS_TEST:
+  case X86_INS_AND:
+  case X86_INS_OR:
+  case X86_INS_XOR:
+    return true;
+  default:
+    return false;
+  }
+}
+
+bool isJump(unsigned Id) {
+  switch (Id) {
+#define NEVERD_X86_CONDITION(Name, Code) case X86_INS_J##Name:
+#include "X86ConditionCodes.def"
+  case X86_INS_JCXZ:
+  case X86_INS_JMP:
+    return true;
+  default:
+    return isX86LoopOpcode(Id);
+  }
+}
+
+struct Frame {
+  enum Kind { Bare, Saved, Open, Restored, Closed } State = Bare;
+  uint16_t Locals = 0;
+  bool operator==(const Frame &) const = default;
+};
+
+/// Bit zero asks for a definition of AX on every returning path. Other
+/// bits identify a register, flag or frame word that an operation reads.
+using Needs = std::bitset<limits::lift::kMaxNEWordSlots + 1>;
+struct Step {
+  Frame Before;
+  uint32_t End = 0;
+  std::vector<LowOp> Ops;
+  std::vector<uint16_t> Predecessors;
+  std::optional<uint16_t> Target;
+  bool FallsThrough = true;
+  bool AdjustsSP = false;
+  bool Returns = false;
+  Needs Reads, Writes;
+};
+
+LowOp operation(NdOp Opcode, NdVar Output,
+                std::initializer_list<NdVar> Inputs) {
+  LowOp O;
+  O.Opcode = Opcode;
+  O.Output = Output;
+  for (const NdVar &Input : Inputs)
+    O.addInput(Input);
+  return O;
+}
+
+class Lowering {
+public:
+  Lowering(const SegmentCode &Listing, llvm::ArrayRef<uint8_t> Bytes,
+           uint16_t Start)
+      : Listing(Listing), Bytes(Bytes), Start(Start) {}
+  llvm::Expected<WordRoutine> run();
+
+private:
+  const SegmentCode &Listing;
+  llvm::ArrayRef<uint8_t> Bytes;
+  uint16_t Start;
+  X86Lifter X86{Arch::X86};
+  std::map<uint16_t, Step> Steps;
+  std::map<uint64_t, size_t> Slots;
+  Needs Flags;
+  WordRoutine Result;
+  bool SawReturn = false;
+  size_t Operations = 0;
+
+  llvm::Error fail(unsigned At, const llvm::Twine &Why) const {
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        llvm::formatv("NE {0}:{1:X-4}  {2}", Listing.Segment, At, Why.str())
+            .str());
+  }
+  // Reserve a separate entry for parameter copies. A branch back to the
+  // first instruction must see the loop-carried values.
+  va_t address(uint32_t Offset) const {
+    return (va_t(Listing.Segment) << 17) + 2 * va_t(Offset) + 1;
+  }
+  llvm::Error decode();
+  llvm::Error instruction(const CodeInstruction &Listed, const cs_insn &I,
+                          Step &S, Frame &Stack);
+  llvm::Error scalar(const cs_insn &I, Step &S, const Frame &Stack);
+  llvm::Error observe(Step &S, unsigned At);
+  llvm::Error inputs();
+  void blocks();
+};
+
+llvm::Error Lowering::decode() {
+  csh Handle;
+  if (cs_open(CS_ARCH_X86, CS_MODE_16, &Handle) != CS_ERR_OK)
+    return fail(Start, "cannot open the 16-bit x86 decoder");
+  const auto Close = llvm::scope_exit([&] { cs_close(&Handle); });
+  if (cs_option(Handle, CS_OPT_DETAIL, CS_OPT_ON) != CS_ERR_OK)
+    return fail(Start, "no 16-bit operand detail");
+  cs_insn *I = cs_malloc(Handle);
+  if (!I)
+    return fail(Start, "cannot allocate a decoded instruction");
+  const auto Free = llvm::scope_exit([&] { cs_free(I, 1); });
+
+  std::vector<uint16_t> Work{Start};
+  Steps.try_emplace(Start);
+  while (!Work.empty()) {
+    const auto At = Work.back();
+    Work.pop_back();
+    const auto It = llvm::lower_bound(
+        Listing.Instructions, At,
+        [](const CodeInstruction &C, uint16_t Pos) { return C.Offset < Pos; });
+    if (It == Listing.Instructions.end() || It->Offset != At || It->Candidate ||
+        It->Inside || !It->Length || At + It->Length > Bytes.size())
+      return fail(At, "no unambiguous instruction in the 16-bit listing");
+    if (!It->Fixups.empty())
+      return fail(At, "an instruction needs a relocation");
+    size_t Length = It->Length;
+    const uint8_t *Cursor = Bytes.data() + At;
+    uint64_t Address = At;
+    if (!cs_disasm_iter(Handle, &Cursor, &Length, &Address, I) || Length ||
+        !I->detail)
+      return fail(At, "instruction disagrees with the 16-bit listing");
+    I->id = x86WordOpcode(*I).Id;
+    Step &S = Steps.at(At);
+    S.End = At + It->Length;
+    Frame Stack = S.Before;
+    if (auto E = instruction(*It, *I, S, Stack))
+      return E;
+    Operations += S.Ops.size();
+    if (Operations > limits::lift::kMaxNEWordOperations)
+      return fail(At, "word operation limit exceeded");
+    if (auto E = observe(S, At))
+      return E;
+    const auto Reach = [&](uint16_t Next) -> llvm::Error {
+      auto [Position, New] = Steps.try_emplace(Next);
+      Step &To = Position->second;
+      if (New) {
+        To.Before = Stack;
+        Work.push_back(Next);
+      } else if (To.Before != Stack)
+        return fail(Next, "control paths disagree about the BP frame");
+      To.Predecessors.push_back(At);
+      return llvm::Error::success();
+    };
+    if (S.Target)
+      if (auto E = Reach(*S.Target))
+        return E;
+    if (S.FallsThrough) {
+      if (S.End >= Bytes.size())
+        return fail(At, "execution continues beyond the code bytes");
+      if (auto E = Reach(static_cast<uint16_t>(S.End)))
+        return E;
+    }
+  }
+  if (!SawReturn)
+    return fail(Start, "no reachable ordinary return");
+  return llvm::Error::success();
+}
+
+llvm::Error Lowering::instruction(const CodeInstruction &Listed,
+                                  const cs_insn &I, Step &S, Frame &Stack) {
+  const cs_x86 &D = I.detail->x86;
+  const auto At = Listed.Offset;
+  // Capstone can consume an ignored repeat prefix without recording it
+  // in the prefix array. Every admitted opcode starts at byte zero.
+  if (D.addr_size != Word || I.bytes[0] != D.opcode[0] ||
+      llvm::any_of(D.prefix, [](uint8_t B) { return B != 0; }))
+    return fail(At, "unsupported prefix or address size");
+  const auto Register = [&](unsigned K, x86_reg Reg) {
+    return K < D.op_count && D.operands[K].type == X86_OP_REG &&
+           D.operands[K].reg == Reg && D.operands[K].size == Word;
+  };
+  if (I.id == X86_INS_PUSH && Register(0, X86_REG_BP) &&
+      Stack.State == Frame::Bare) {
+    Stack.State = Frame::Saved;
+    return llvm::Error::success();
+  }
+  if (I.id == X86_INS_MOV && Register(0, X86_REG_BP) &&
+      Register(1, X86_REG_SP) && Stack.State == Frame::Saved) {
+    Stack.State = Frame::Open;
+    return llvm::Error::success();
+  }
+  if (I.id == X86_INS_MOV && Register(0, X86_REG_SP) &&
+      Register(1, X86_REG_BP) && Stack.State == Frame::Open) {
+    Stack = {Frame::Restored, 0};
+    return llvm::Error::success();
+  }
+  if ((I.id == X86_INS_POP && Register(0, X86_REG_BP) &&
+       ((Stack.State == Frame::Open && !Stack.Locals) ||
+        Stack.State == Frame::Restored)) ||
+      (I.id == X86_INS_LEAVE && Stack.State == Frame::Open)) {
+    Stack = {Frame::Closed, 0};
+    return llvm::Error::success();
+  }
+  if ((I.id == X86_INS_SUB || I.id == X86_INS_ADD) && Register(0, X86_REG_SP) &&
+      D.op_count == 2 && D.operands[1].type == X86_OP_IMM &&
+      Stack.State == Frame::Open) {
+    const int64_t Bytes = D.operands[1].imm;
+    if (Bytes <= 0 || Bytes > INT16_MAX || Bytes % Word ||
+        (I.id == X86_INS_SUB ? Stack.Locals != 0 : Stack.Locals != Bytes))
+      return fail(At, "unsupported local frame adjustment");
+    Stack.Locals = I.id == X86_INS_SUB ? static_cast<uint16_t>(Bytes) : 0;
+    S.AdjustsSP = true;
+    return llvm::Error::success();
+  }
+  if (I.id == X86_INS_RET || I.id == X86_INS_RETF) {
+    if (Stack.State != Frame::Bare && Stack.State != Frame::Closed)
+      return fail(At, "return before the BP frame was restored");
+    const bool Far = I.id == X86_INS_RETF;
+    if (D.op_count > 1 || (D.op_count && D.operands[0].type != X86_OP_IMM))
+      return fail(At, "unsupported return operand");
+    const uint16_t Pop =
+        D.op_count ? static_cast<uint16_t>(D.operands[0].imm) : 0;
+    if (SawReturn &&
+        (Result.FarReturn != Far || Result.ParameterPopBytes != Pop))
+      return fail(At, "return paths disagree about the return frame");
+    SawReturn = true;
+    Result.FarReturn = Far;
+    Result.ParameterPopBytes = Pop;
+    S.Returns = true;
+    S.FallsThrough = false;
+    S.Ops.push_back(operation(NdOp::COPY, NdVar::reg(a64reg::X0, Word),
+                              {NdVar::tmp(AX, Word)}));
+    S.Ops.push_back(operation(NdOp::RETURN, {}, {}));
+    return llvm::Error::success();
+  }
+  if (I.id == X86_INS_NOP && I.size == 1 && I.bytes[0] == 0x90)
+    return llvm::Error::success();
+  if (isJump(I.id)) {
+    if (!Listed.NearTarget || D.op_count != 1 ||
+        D.operands[0].type != X86_OP_IMM)
+      return fail(At, "indirect or unresolved transfer");
+    S.Target = Listed.NearTarget;
+    S.FallsThrough = I.id != X86_INS_JMP;
+  } else if (!isWordOperation(I.id))
+    return fail(At, "unsupported instruction " + llvm::Twine(I.mnemonic));
+  return scalar(I, S, Stack);
+}
+
+llvm::Error Lowering::scalar(const cs_insn &I, Step &S, const Frame &Stack) {
+  const cs_x86 &D = I.detail->x86;
+  const unsigned At = static_cast<unsigned>(I.address);
+  std::optional<int16_t> Displacement;
+  for (unsigned K = 0; K < D.op_count; ++K) {
+    const auto &Operand = D.operands[K];
+    if (Operand.size != Word)
+      return fail(At, "expected a word operand");
+    if (Operand.type == X86_OP_IMM ||
+        (Operand.type == X86_OP_REG && isWordRegister(Operand.reg)))
+      continue;
+    if (Operand.type != X86_OP_MEM || Displacement ||
+        Stack.State != Frame::Open || Operand.mem.segment != X86_REG_INVALID ||
+        Operand.mem.base != X86_REG_BP ||
+        Operand.mem.index != X86_REG_INVALID || I.id == X86_INS_XCHG)
+      return fail(At,
+                  "expected a word register or a private BP-relative operand");
+    const auto Disp = Operand.mem.disp;
+    if (Disp < -int64_t(Stack.Locals) || Disp > INT16_MAX || Disp % Word ||
+        (Disp >= 0 && Disp < Word + NearFrame))
+      return fail(At, "word overlaps saved state or lies outside the BP frame");
+    Displacement = static_cast<int16_t>(Disp);
+  }
+
+  std::vector<LowOp> Ops;
+  try {
+    X86.lift(&I, Ops);
+  } catch (const UnliftedInstruction &E) {
+    return fail(At, E.what());
+  }
+  if (Ops.empty())
+    return fail(At, "no operations for a word instruction");
+  // The x86 lifter reads AL. The word carrier has only one AX slot, so
+  // express the low-byte view explicitly before the sign extension.
+  if (I.id == X86_INS_CBW) {
+    const auto &Extend = Ops.front();
+    if (Ops.size() != 1 || Extend.Opcode != NdOp::INT_SEXT ||
+        Extend.NumInputs != 1 || !Extend.Inputs[0].isReg() ||
+        Extend.Inputs[0].Offset != x86reg::RAX || Extend.Inputs[0].Size != 1)
+      return fail(At, "unexpected CBW operand");
+    const auto AL = NdVar::tmp(TmpBase, 1);
+    Ops.front().Inputs[0] = AL;
+    Ops.insert(Ops.begin(),
+               operation(NdOp::SUBBYTES, AL,
+                         {NdVar::reg(x86reg::RAX, Word), NdVar::scalar(0, 1)}));
+  }
+  if (S.Target) {
+    auto &Transfer = Ops.back();
+    if (Transfer.Opcode != (S.FallsThrough ? NdOp::COND_BR : NdOp::BRANCH) ||
+        Transfer.NumInputs != (S.FallsThrough ? 2 : 1) ||
+        !Transfer.Inputs[0].isConst() ||
+        uint16_t(Transfer.Inputs[0].Offset) != *S.Target)
+      return fail(At, "jump disagrees with the listing");
+    Transfer.Inputs[0] = NdVar::cst(address(*S.Target), 8);
+  }
+
+  bool Memory = false;
+  for (auto &O : Ops) {
+    if (O.Opcode == NdOp::NOP || O.Opcode == NdOp::INTRINSIC ||
+        O.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        O.MemoryOrdering != NdMemoryOrdering::None)
+      return fail(At, "unexpected word instruction effect");
+    if (O.Opcode != NdOp::LOAD && O.Opcode != NdOp::STORE)
+      continue;
+    if (!Displacement)
+      return fail(At, "memory operand without a BP word");
+    Memory = true;
+    const auto Slot = NdVar::tmp(StackBase + uint16_t(*Displacement), Word);
+    if (O.Opcode == NdOp::LOAD && O.NumInputs == 1 && O.Output.Size == Word)
+      O = operation(NdOp::COPY, O.Output, {Slot});
+    else if (O.Opcode == NdOp::STORE && O.NumInputs == 2 &&
+             O.Inputs[1].Size == Word && *Displacement < 0)
+      O = operation(NdOp::COPY, Slot, {O.Inputs[1]});
+    else
+      return fail(At, "only complete private local words can be written");
+  }
+  if (Memory != Displacement.has_value())
+    return fail(At, "word operand has no memory operation");
+
+  // The address computation of a replaced access is instruction-local.
+  // Trim exactly the scratch values no longer reaching a result or flag.
+  // A BP or SP read surviving this step would observe the frame address.
+  std::set<uint64_t> Used;
+  for (const auto &O : llvm::reverse(Ops)) {
+    if (O.Output.isTemp() && O.Output.Offset < RegisterBase &&
+        !Used.erase(O.Output.Offset))
+      continue;
+    for (unsigned J = 0; J < O.NumInputs; ++J)
+      if (O.Inputs[J].isTemp() && O.Inputs[J].Offset < RegisterBase)
+        Used.insert(O.Inputs[J].Offset);
+    S.Ops.push_back(O);
+  }
+  if (!Used.empty())
+    return fail(At, "missing scratch definition");
+  std::reverse(S.Ops.begin(), S.Ops.end());
+  const auto Convert = [](NdVar &V) {
+    if (!V.isReg() || !V.Size)
+      return true;
+    if ((V.Size != Word || registerName(V.Offset).empty()) &&
+        (V.Size != 1 || V.Offset < x86reg::CF || V.Offset > x86reg::OF))
+      return false;
+    V = NdVar::tmp(RegisterBase + V.Offset, V.Size);
+    return true;
+  };
+  for (auto &O : S.Ops) {
+    if (!Convert(O.Output))
+      return fail(At, "unsupported register write");
+    for (unsigned J = 0; J < O.NumInputs; ++J)
+      if (!Convert(O.Inputs[J]))
+        return fail(At, "unsupported register read");
+  }
+  return llvm::Error::success();
+}
+
+llvm::Error Lowering::observe(Step &S, unsigned At) {
+  const auto Access = [&](const NdVar &V, bool Write) -> bool {
+    if (!V.isTemp() || V.Offset < RegisterBase)
+      return true;
+    const auto Index =
+        Slots.try_emplace(V.Offset, Slots.size() + 1).first->second;
+    if (Index > limits::lift::kMaxNEWordSlots)
+      return false;
+    if (V.Size == 1)
+      Flags.set(Index);
+    if (Write) {
+      S.Writes.set(Index);
+      if (V.Offset == AX)
+        S.Writes.set(0);
+    } else if (!S.Writes.test(Index))
+      S.Reads.set(Index);
+    return true;
+  };
+  if (S.Returns)
+    S.Reads.set(0);
+  for (const auto &O : S.Ops) {
+    for (unsigned I = 0; I < O.NumInputs; ++I)
+      if (!Access(O.Inputs[I], false))
+        return fail(At, "word slot limit exceeded");
+    if (!Access(O.Output, true))
+      return fail(At, "word slot limit exceeded");
+  }
+  return llvm::Error::success();
+}
+
+llvm::Error Lowering::inputs() {
+  // A word reaches the entry if some path from its use reaches the entry
+  // without a definition. Compute that union to a fixed point for loops.
+  std::vector<uint16_t> Pending;
+  for (const auto &[At, S] : Steps) {
+    // The same starting SP must leave space on both sides for private
+    // words and for the complete return including any parameter pop.
+    const uint32_t Below =
+        S.Before.State == Frame::Bare ? 0 : Word + S.Before.Locals;
+    const uint32_t Above =
+        (Result.FarReturn ? FarFrame : NearFrame) + Result.ParameterPopBytes;
+    if (Below + Above > UINT16_MAX)
+      return fail(At, "the return would require stack wraparound");
+    if (S.Reads.any())
+      Pending.push_back(At);
+  }
+  while (!Pending.empty()) {
+    const auto At = Pending.back();
+    Pending.pop_back();
+    const Step &S = Steps.at(At);
+    for (uint16_t P : S.Predecessors) {
+      auto &Prev = Steps.at(P);
+      if (Prev.AdjustsSP && (Flags & S.Reads).any())
+        return fail(P, "the flags of a stack adjustment reach a branch");
+      const Needs Incoming = S.Reads & ~Prev.Writes;
+      if ((Incoming & ~Prev.Reads).any()) {
+        Prev.Reads |= Incoming;
+        Pending.push_back(P);
+      }
+    }
+  }
+  const Needs &Live = Steps.at(Start).Reads;
+  if (Live.test(0))
+    return fail(Start, "a return path leaves AX undefined");
+  if ((Live & Flags).any())
+    return fail(Start, "an incoming status flag reaches a branch");
+  if (Live.count() > limits::ir::kMaxSourceABIParameters)
+    return fail(Start, "word parameter limit exceeded");
+
+  auto &F = Result.Function;
+  F.Entry = address(Start) - 1;
+  F.Name = llvm::formatv("ne_s{0}_{1:x-4}", Listing.Segment, Start).str();
+  auto &ABI = Result.Signature;
+  ABI.Origin = SourceFunctionTypeHint::OriginKind::ExplicitSource;
+  ABI.Architecture = Arch::AArch64;
+  ABI.HasExplicitABI = true;
+  ABI.ReturnType = NdType::makeInt(Word, false);
+  ABI.ReturnLocation.Kind = SourceABICarrierKind::IntegerRegister;
+  ABI.ReturnLocation.RegisterOffset = a64reg::X0;
+  ABI.ReturnLocation.ValueBytes = Word;
+
+  LowBlock Entry;
+  Entry.Id = 0;
+  Entry.StartAddr = F.Entry;
+  Entry.EndAddr = address(Start);
+  const auto Emit = [&](LowOp O) {
+    O.Addr = F.Entry;
+    O.Seq = static_cast<uint32_t>(Entry.Ops.size());
+    Entry.Ops.push_back(O);
+  };
+  int64_t Stack = 0;
+  for (const auto &[Offset, Index] : Slots) {
+    const bool Flag = Flags.test(Index);
+    const uint16_t Size = Flag ? 1 : Word;
+    F.FunctionTemporaries.push_back({Offset, Size});
+    const bool InFrame = Offset >= StackBase;
+    const auto Disp = static_cast<int16_t>(Offset - StackBase);
+    if (InFrame && Disp >= 0 &&
+        Disp < Word + (Result.FarReturn ? FarFrame : NearFrame))
+      return fail(Start, "a word reads the return frame");
+    if (!Live.test(Index))
+      continue;
+    if (InFrame && Disp < 0)
+      return fail(Start, "a local word is read before it is written");
+    SourceParameterTypeHint P;
+    P.Name = InFrame ? "sp_" + std::to_string(Disp - Word)
+                     : registerName(Offset - RegisterBase).str();
+    P.Type = NdType::makeInt(Word, false);
+    P.Location.ValueBytes = Word;
+    const NdVar Local = NdVar::tmp(Offset, Word);
+    const size_t N = ABI.Parameters.size();
+    if (N < 8) {
+      P.Location.Kind = SourceABICarrierKind::IntegerRegister;
+      P.Location.RegisterOffset = a64reg::X0 + 8 * N;
+      Emit(operation(NdOp::COPY, Local,
+                     {NdVar::reg(P.Location.RegisterOffset, Word)}));
+    } else {
+      P.Location.Kind = SourceABICarrierKind::Stack;
+      P.Location.EntryStackOffset = Stack;
+      const auto Addr = NdVar::tmp(TmpBase + TmpStride * N, 8);
+      Emit(operation(NdOp::INT_ADD, Addr,
+                     {NdVar::reg(a64reg::SP, 8), NdVar::scalar(Stack, 8)}));
+      Emit(operation(NdOp::LOAD, Local, {Addr}));
+      Stack += 8;
+    }
+    ABI.Parameters.push_back(std::move(P));
+  }
+  Emit(operation(NdOp::BRANCH, {}, {NdVar::cst(address(Start), 8)}));
+  F.Blocks.push_back(std::move(Entry));
+  return llvm::Error::success();
+}
+
+void Lowering::blocks() {
+  auto &F = Result.Function;
+  std::map<uint16_t, int> Leaders;
+  Leaders.emplace(Start, 0);
+  for (const auto &[At, S] : Steps) {
+    if (S.Target) {
+      Leaders.emplace(*S.Target, 0);
+      if (S.FallsThrough)
+        Leaders.emplace(static_cast<uint16_t>(S.End), 0);
+    }
+  }
+  for (auto &[At, ID] : Leaders) {
+    ID = static_cast<int>(F.Blocks.size());
+    LowBlock B;
+    B.Id = ID;
+    B.StartAddr = address(At);
+    F.Blocks.push_back(std::move(B));
+  }
+  const auto Edge = [&](LowBlock &B, uint16_t Next) {
+    const int ID = Leaders.at(Next);
+    B.Succs.push_back(ID);
+    F.Blocks[ID].Preds.push_back(B.Id);
+  };
+  Edge(F.Blocks.front(), Start);
+  for (const auto &[At, ID] : Leaders) {
+    auto &B = F.Blocks[ID];
+    uint16_t Current = At;
+    for (;;) {
+      const auto &S = Steps.at(Current);
+      const auto Emit = [&](LowOp O) {
+        O.Addr = address(Current);
+        O.Seq = static_cast<uint32_t>(B.Ops.size());
+        B.Ops.push_back(O);
+      };
+      for (const auto &O : S.Ops)
+        Emit(O);
+      B.EndAddr = address(S.End);
+      if (S.Target)
+        Edge(B, *S.Target);
+      if (!S.FallsThrough)
+        break;
+      const auto Next = static_cast<uint16_t>(S.End);
+      if (Leaders.count(Next)) {
+        if (!S.Target)
+          Emit(operation(NdOp::BRANCH, {}, {NdVar::cst(address(Next), 8)}));
+        Edge(B, Next);
+        break;
+      }
+      Current = Next;
+    }
+  }
+  F.OriginalSize = F.Blocks.back().EndAddr - F.Entry;
+}
+
+llvm::Expected<WordRoutine> Lowering::run() {
+  if (auto E = decode())
+    return std::move(E);
+  if (auto E = inputs())
+    return std::move(E);
+  blocks();
+  return std::move(Result);
+}
+
+} // namespace
+
+llvm::Expected<WordRoutine> lowerWordRoutine(const Segment &Image,
+                                             const SegmentCode &Code,
+                                             llvm::ArrayRef<uint8_t> File,
+                                             uint16_t Start) {
+  constexpr uint16_t SupportedFlags =
+      segment_flags::Movable | segment_flags::Shared | segment_flags::Preload |
+      segment_flags::ExecuteOrReadOnly | segment_flags::Relocations;
+  if (!Code.Skipped.empty() || !Image.Problem.empty() ||
+      Image.Flags & ~SupportedFlags || !Image.FileOffset ||
+      Image.FileOffset > File.size() ||
+      Image.FileBytes > File.size() - Image.FileOffset ||
+      Start >= Image.FileBytes)
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        "NE segment %u has no supported 16-bit code at the entry",
+        Code.Segment);
+  if (!Code.Problems.empty() ||
+      llvm::any_of(Image.Relocations,
+                   [](const Relocation &R) { return !R.Problem.empty(); }))
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        "NE segment %u has ambiguous relocation coverage", Code.Segment);
+  return Lowering(Code, File.slice(Image.FileOffset, Image.FileBytes), Start)
+      .run();
+}
+
+} // namespace neverd::ne

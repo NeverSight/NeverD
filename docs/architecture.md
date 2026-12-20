@@ -28215,6 +28215,24 @@ still fail emission explicitly. Private source-map renders query the recorder's
 ordinary text view first, so internal delimiters never become C tokens and the
 marked output remains intact for the byte-for-byte navigation proof.
 
+## Segmented NE source recovery
+
+`loader/NE` owns the module tables, instruction boundaries, near targets
+and relocation coverage. `decode/X86/X86WordOpcode.h` resolves the implicit
+widths of accumulator extensions for the listing and the lifter.
+`lift/X86/X86NEWord.cpp` follows the selected entry, checks each frame
+transition and maps private BP-relative words to function temporaries.
+The x86 lifter supplies integer and flag operations. Backward propagation
+along the control-flow edges identifies the entry words, detects unbound
+flags and local reads, and requires an AX definition on every return path.
+
+`pipeline/NERecovery.cpp` selects the module entry or an exported ordinal.
+It uses the portable source carrier to pass the proven words through
+LowIR, MedIR, HighIR and HighC. The synthetic addresses and register
+locations exist only inside that conversion. Other entry points still
+see the module's segmented identity. See [the NE command](ne.md) for the
+observable result and its assumptions.
+
 ## Finite native scalar query proofs
 
 `OrderedScalarV1` explicitly enables finite native independence and native-to-LowIR refinement for architecture-described queries. Core owns shared defined inputs, complete terminal coverage and equality of identity, version, selectors, result widths, count and order, including order relative to ordinary RAM reads. Repeated queries use independent answers; selector independence is proved before writing any result. Descriptor shape, observation and node limits bound the work. Actual descriptor and operation digests bind each executed receipt and both proof inputs; disabled contracts keep their prior digest. Static APIs without a native provider and all inductive proof/inference APIs refuse the model.

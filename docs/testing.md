@@ -25346,6 +25346,24 @@ The earlier 204-observation translation-profile receipt is historical. Current f
 
 `NormalizationChargesOnlyTheUncachedReadabilityPrefix` / `ReadabilityPrefixInspectionPreservesLazyAndCopiedCaches` checks that cached history is not charged again, appended wide constants still cost admission, short work and node budgets still refuse, and copied readability caches remain independent.
 
+## 16-bit NE routines
+
+Run `NeverDNEModuleTests` for table parsing, code roots and relocation
+coverage. `NECode.*` checks a write that starts before proven code but
+overlaps it, the operand size of accumulator extensions, and both edges of
+the counted branches.
+
+Run `NeverDLiftTests --gtest_filter='X86NEWord.*'` with `NEVERD` set to
+the matching CLI. These fixtures build small [NE modules](ne.md) from
+bytes, invoke `ne --c` and compile the resulting functions with Clang at
+`-O0` and `-O2`. They compare AX values for near and far returns, locals,
+loops, implicit sign extensions and a separately selected exported entry.
+Negative cases must produce an error with no C on standard output.
+
+Run `HighExprSimplify.*` in the same binary for the width, shared-use and
+relocation checks on folded mask expressions. The extreme subpiece offsets
+must leave the input unchanged without shifting by an out-of-range count.
+
 ## Native Lift qualification
 
 Windows source fixtures use the AddressSanitizer DLL reported by their pinned

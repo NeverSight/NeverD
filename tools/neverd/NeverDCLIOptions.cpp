@@ -205,8 +205,15 @@ cl::opt<unsigned> LuaPrototype("prototype",
 cl::SubCommand IdentifyCmd("identify",
                            "List the ways NeverD can load a file, as the load "
                            "dialog does");
-cl::SubCommand NECmd("ne", "List a 16-bit NE module's segments, relocations, "
-                           "entry points, imports and resources");
+cl::SubCommand NECmd("ne", "List a 16-bit NE module or recover the AX result "
+                           "of a word routine as C");
+cl::opt<bool> NEWordC("c",
+                      cl::desc("Emit portable C for the AX result of the "
+                               "module entry or one exported routine"),
+                      cl::sub(NECmd));
+cl::opt<unsigned> NEOrdinal("ordinal",
+                            cl::desc("Select an exported entry for --c"),
+                            cl::value_desc("number"), cl::sub(NECmd));
 cl::opt<bool> NECode("code",
                      cl::desc("List the module's 16-bit code as well, decoded "
                               "from its entry points"),
