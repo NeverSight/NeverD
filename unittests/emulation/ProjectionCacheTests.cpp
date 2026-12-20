@@ -24,10 +24,15 @@ TEST(ProjectionCache, X64RootSurvivesAChangeOfCaller) {
   auto Memory = llvm::cantFail(MemoryProjection::create(Limit));
   const auto First = llvm::cantFail(buildX64PageTables(*Memory, false, true));
   ASSERT_NE(First, 0u);
+  const auto Revision = Memory->projectionRevision();
   // Initialization and checked execution share one private projection, but
   // they do not share a caller-local cached root.
   const auto Second = llvm::cantFail(buildX64PageTables(*Memory, false, true));
   EXPECT_EQ(Second, First);
+  EXPECT_EQ(Memory->projectionRevision(), Revision);
+  Memory->invalidateProjection();
+  llvm::cantFail(buildX64PageTables(*Memory, false, true));
+  EXPECT_NE(Memory->projectionRevision(), Revision);
 }
 TEST(ProjectionCache, RelocatedWindowsKeepRAMIdentityAndInvalidateCachedRoots) {
   auto Memory = llvm::cantFail(MemoryProjection::create(Limit));

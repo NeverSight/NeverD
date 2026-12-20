@@ -179,14 +179,11 @@ private:
   std::optional<InstructionBytes> checkedBytes(uint64_t PC, size_t Count,
                                                bool Checked) {
     // Parallel execution can release the physical lease during transport.
-    // Watch overlays can change the user page tables without a new mapping
-    // generation. Reuse only ordinary checked runs on the current projection.
+    // Maintenance, overlays and staged device operands require retirement.
     if (!Checked || Count != 1 ||
         (Arch == UC_ARCH_ARM64 && PC % aarch64::InstructionBytes) ||
         PC % memory::PageSize > memory::PageSize - Width ||
-        Memory.parallelEnabled() || Memory.deviceOperand() ||
-        (Arch == UC_ARCH_X86 && UserMode &&
-         Memory.needsProjection(GuestArchitecture::X64, true))) {
+        Memory.parallelEnabled() || Memory.deviceOperand()) {
       clearInstructions();
       return std::nullopt;
     }
@@ -377,6 +374,21 @@ private:
       return E;
     if (auto E = CPU.synchronize())
       return E;
+    const bool Checked =
+        Single &&
+        (!CPU.UserMode ||
+         (!CPU.Memory.needsProjection(GuestArchitecture::X64, true) &&
+          Root == CPU.Memory.transportPhysical(
+                      CPU.Memory.projectionRoot(GuestArchitecture::X64))));
+    // Reloading CR3 flushes Unicorn's TLB. Keep a successful checked user
+    // entry only while the *contents* of its private page tables are stable.
+    // Alternating table slots can reuse a root address after two rebuilds.
+    const bool Retain = Checked && CPU.UserMode &&
+                        !CPU.Memory.parallelEnabled() &&
+                        !CPU.Memory.deviceOperand();
+    const auto Revision = CPU.Memory.projectionRevision();
+    const bool Reuse = Retain && InstalledProjection == Revision;
+    InstalledProjection.reset();
     if (CPU.UserMode) {
       uint64_t CR0 = x64::CR0;
       if (!Single) {
@@ -388,8 +400,14 @@ private:
         if (auto E = check(uc_reg_write(CPU.Engine, UC_X86_REG_MSR, &EFER)))
           return E;
       }
-      if (auto E = check(uc_reg_write(CPU.Engine, UC_X86_REG_CR3, &Root)))
-        return E;
+      uint64_t CurrentRoot = 0;
+      if (Reuse)
+        if (auto E =
+                check(uc_reg_read(CPU.Engine, UC_X86_REG_CR3, &CurrentRoot)))
+          return E;
+      if (!Reuse || CurrentRoot != Root)
+        if (auto E = check(uc_reg_write(CPU.Engine, UC_X86_REG_CR3, &Root)))
+          return E;
       if (auto E = check(uc_reg_write(CPU.Engine, UC_X86_REG_CR0, &CR0)))
         return E;
     }
@@ -427,11 +445,6 @@ private:
         return llvm::joinErrors(std::move(E), RemoveStops());
       StopHooks.push_back(Hook);
     }
-    const bool Checked =
-        Single &&
-        (!CPU.UserMode ||
-         Root == CPU.Memory.transportPhysical(
-                     CPU.Memory.projectionRoot(GuestArchitecture::X64)));
     auto RunError =
         CPU.run(State.reg(X64Register::PC), Count, &Control, Checked);
     if (auto E = RemoveStops()) {
@@ -477,10 +490,13 @@ private:
     }
     if (Control.interrupted())
       return diagnostic::interrupted(diagnostic::UnicornRun, Control);
+    if (Retain)
+      InstalledProjection = Revision;
     State = Next;
     return llvm::Error::success();
   }
 
+  std::optional<uint64_t> InstalledProjection;
   std::optional<unsigned> PendingException;
   std::optional<uint64_t> ServicePC;
   uc_err ServiceStatus = UC_ERR_OK;

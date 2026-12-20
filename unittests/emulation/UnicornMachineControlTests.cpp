@@ -413,6 +413,31 @@ TEST_P(UnicornX64Translation, SplitImmediateChangesOnTheSecondPage) {
   }
 }
 
+TEST_P(UnicornX64Translation, RebuiltPageTablesCanReuseTheSameRootAddress) {
+  ASSERT_EQ(llvm::toString(step({})), "");
+  const uint64_t FirstRoot = Root;
+  const unsigned Access = user() ? UserAccessible : SupervisorPermission;
+  auto Original = llvm::cantFail(
+      Memory->addressSpace()->pinBacking(Data, sizeof(InitialData)));
+  uint8_t Bytes[sizeof(InitialData)];
+  llvm::support::endian::write64le(Bytes, InitialData);
+  llvm::cantFail(Memory->write(Data, Bytes));
+
+  // Rebuild twice without entering the engine. The second projection uses
+  // the old root address but sends the same guest store to another page.
+  llvm::cantFail(Memory->addressSpace()->unmap(Data, memory::PageSize));
+  const auto Intermediate = llvm::cantFail(buildX64PageTables(*Memory, user()));
+  ASSERT_NE(Intermediate, FirstRoot);
+  llvm::cantFail(Memory->aliases(
+      {}, {{Data, Stack, memory::PageSize, Read | Write | Access}}));
+  X64State.reg(X64Register::PC) = Code;
+  ASSERT_EQ(llvm::toString(step({})), "");
+  ASSERT_EQ(Root, FirstRoot);
+  EXPECT_EQ(data(), StoredData);
+  llvm::cantFail(Original.read(0, Bytes));
+  EXPECT_EQ(llvm::support::endian::read64le(Bytes), InitialData);
+}
+
 INSTANTIATE_TEST_SUITE_P(
     X64, UnicornX64Translation,
     testing::Combine(testing::Values(GuestArchitecture::X64), testing::Bool(),
