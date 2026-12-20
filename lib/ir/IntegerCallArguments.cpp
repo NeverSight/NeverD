@@ -15,6 +15,7 @@
 #include "neverd/Limits.h"
 #include "neverd/ir/MIPS/SourceRecordABI.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/lift/M68K/M68KRegisters.h"
 
 #include "llvm/ADT/STLExtras.h"
 
@@ -28,7 +29,7 @@ neverd::fixedIntegerCallArguments(Arch A, BinaryFormat F,
                                   const TypeRef &ReturnType,
                                   llvm::ArrayRef<TypeRef> Parameters) {
   if ((A != Arch::X86 && A != Arch::X64 && A != Arch::AArch64 &&
-       A != Arch::ARM && !isMIPS(A)) ||
+       A != Arch::ARM && A != Arch::M68K && !isMIPS(A)) ||
       !ReturnType ||
       Parameters.size() > static_cast<size_t>(limits::kMaxBoundSourceCallArgs))
     return std::nullopt;
@@ -49,6 +50,9 @@ neverd::fixedIntegerCallArguments(Arch A, BinaryFormat F,
       Placement->Parameters.size() != Parameters.size())
     return std::nullopt;
   FixedIntegerCallArguments Result;
+  if (A == Arch::M68K && F == BinaryFormat::ELF &&
+      ReturnType->Kind == NdTypeKind::Ptr)
+    Result.PointerResultRegister = m68k::PointerResult;
   for (size_t I = 0; I < Parameters.size(); ++I) {
     const auto &Pieces = Placement->Parameters[I];
     // AAPCS passes a 64-bit integer in an even-odd register pair, its low
@@ -176,11 +180,17 @@ neverd::integerCallArguments(Arch A, BinaryFormat F, const TypeRef &ReturnType,
         Result.Registers = std::max(Result.Registers, Argument + 1);
       } else if (Location.Kind == SourceABICarrierKind::Stack) {
         if (!Piece.Indirect && Type->Alignment > Layout.SlotBytes &&
-            !(A == Arch::X86 && F == BinaryFormat::COFF) && !isMIPS(A))
+            !(A == Arch::X86 && F == BinaryFormat::COFF) && !isMIPS(A) &&
+            A != Arch::M68K)
           return std::nullopt;
         const int64_t Offset =
             Location.EntryStackOffset - Layout.EntryStackBase;
-        if (Offset < 0 || Offset % Layout.SlotBytes)
+        // The placement names the value bytes. On m68k a narrow scalar
+        // ends at the word boundary, but the call reads the enclosing word.
+        const bool Narrow =
+            A == Arch::M68K && Location.ValueBytes < Layout.SlotBytes;
+        const auto Within = Narrow ? Layout.SlotBytes - Location.ValueBytes : 0;
+        if (Offset < 0 || Offset % Layout.SlotBytes != Within)
           return std::nullopt;
         const uint64_t Slot = static_cast<uint64_t>(Offset) / Layout.SlotBytes;
         if (Slot >= static_cast<uint64_t>(limits::kMaxCallArgs))

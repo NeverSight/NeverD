@@ -45,6 +45,8 @@ constexpr uint64_t scalarMemberAlignLimit(Arch A, BinaryFormat Format) {
   // i386's System V ABI aligns eight bytes to four.
   if (A == Arch::X86 && Format == BinaryFormat::COFF)
     return 8;
+  if (A == Arch::M68K)
+    return kM68KABIAlignment;
   return isAVR(A) ? 1 : 4;
 }
 
@@ -91,7 +93,7 @@ private:
 class CFrameRecordLayout {
 public:
   CFrameRecordLayout(Arch A, BinaryFormat Format)
-      : Limit(scalarMemberAlignLimit(A, Format)) {}
+      : TheArch(A), Limit(scalarMemberAlignLimit(A, Format)) {}
 
   /// Whether the compiler leaves out the bytes up to \p Offset where a member
   /// of type \p Type, or a byte when null, comes next.
@@ -124,11 +126,16 @@ private:
   uint64_t alignmentOf(const TypeRef &Type) const {
     if (Type && Type->Kind == NdTypeKind::Array)
       return alignmentOf(Type->ElemType);
-    if (!Type || !llvm::isPowerOf2_64(Type->Size) || Type->Size > Limit ||
+    if (!Type || !llvm::isPowerOf2_64(Type->Size) ||
         (Type->Kind != NdTypeKind::Int && Type->Kind != NdTypeKind::Float &&
          Type->Kind != NdTypeKind::Ptr))
       return 1;
-    return Type->Size;
+    // GCC and Clang agree on the 68000's 32-bit integers and pointers.
+    // They disagree on float, double and 64-bit integer alignment.
+    if (TheArch == Arch::M68K && Type->Size == sizeof(uint32_t) &&
+        Type->Kind != NdTypeKind::Float)
+      return kM68KABIAlignment;
+    return Type->Size <= Limit ? Type->Size : 1;
   }
   /// No compiler aligns a member of type \p Type to more.
   static uint64_t largestAlignmentOf(const TypeRef &Type) {
@@ -146,7 +153,8 @@ private:
                     kSyntheticStackAlignment);
   }
 
-  uint64_t Limit;
+  Arch TheArch;
+  uint32_t Limit;
   uint64_t End = 0;
   uint64_t Alignment = 1;
   uint64_t Largest = 1;

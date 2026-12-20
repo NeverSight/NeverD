@@ -418,8 +418,8 @@ private:
   template <bool X64Lift>
   int decodePhysicalOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                         DecodedInsn &Out);
-  /// Install the AVR's decoder, which needs no Capstone handle.
-  bool initAVR();
+  /// Install a native integer decoder that uses no Capstone handle.
+  bool initBuiltinInteger(Arch TheArch);
   /// Decode one AVR instruction into the instruction buffer.
   int decodeAVROne(const uint8_t *Bytes, size_t Len, va_t Addr,
                    DecodedInsn &Out);

@@ -28,6 +28,7 @@
 #include "GoWrapperHandOff.h"
 #include "I386LinuxStackCall.h"
 #include "LowToMedCallReturnDetail.h"
+#include "M68K/ELFCalls.h"
 #include "MIPS/PICGlobalPointer.h"
 #include "PowerPC/ELFCalls.h"
 #include "X64LinuxStackCall.h"
@@ -1814,6 +1815,10 @@ static std::optional<uint64_t> i386LinuxJumpRegister(const BinaryImage &Image,
 void LowToMedConverter::bindIntegerCall(
     MedBlock &Block, MedOp &MOp, const LowOp &LOp,
     const FixedIntegerCallArguments &Signature, bool TailCall) {
+  if (Signature.PointerResultRegister)
+    MOp.Output = ndVarToMedVar(
+        m68k::pointerResult(TargetArch, TargetFormat,
+                            *Signature.PointerResultRegister, LOp.Output));
   MOp.IntegerCallSignature =
       std::make_shared<FixedIntegerCallArguments>(Signature);
   MOp.CalleeRegisterArgs = 0;
@@ -2996,6 +3001,15 @@ MedFunc LowToMedConverter::convertFunction(
   const CallArgumentConvention *Convention =
       callArgumentConvention(TheArch, Fmt);
   const TargetRegInfo &ConventionRegs = getTargetRegInfo(TheArch);
+  std::optional<uint64_t> PointerResult;
+  if (TheArch == Arch::M68K && Fmt == BinaryFormat::ELF) {
+    if (BoundEntry)
+      PointerResult = BoundEntry->PointerResultRegister;
+    else if (CallEntryIntegerArguments)
+      if (const auto It = CallEntryIntegerArguments->find(Low.Entry);
+          It != CallEntryIntegerArguments->end())
+        PointerResult = It->second.PointerResultRegister;
+  }
   const llvm::ArrayRef<uint64_t> ArgRegs = ConventionRegs.integerParamRegs(Fmt);
   const size_t ArgSlots = std::min<size_t>(ArgRegs.size(), kTrackedArgSlots);
   CallSetupState AllArgs;
@@ -3394,6 +3408,16 @@ MedFunc LowToMedConverter::convertFunction(
       // read before SSA and use the same slot and argument proofs as a
       // native indirect call. SP inside the stub is not the caller's SP.
       const auto &Physical = LB.Ops[LowOpIndex];
+      if (TheArch == Arch::M68K && Image && Image->IsRelocatable)
+        if (const auto *Address = m68k::checkedAddress(LB, LowOpIndex)) {
+          const auto Target =
+              CallTargets.resolve(MB, ndVarToMedVar(*Address), &CallTargetWork);
+          if (Target &&
+              ((!Target->ThroughSlot && Target->addressesImage(true) &&
+                !(Target->Address & 1)) ||
+               m68k::immutableImportSlot(*Image, *Target)))
+            continue;
+        }
       if (LinuxCalls && SourceReturnProjectionEnabled && Image &&
           Physical.Opcode == NdOp::CALL && Physical.NumInputs == 1 &&
           Physical.Inputs[0].isConst()) {
@@ -3447,6 +3471,13 @@ MedFunc LowToMedConverter::convertFunction(
           ResolvedCall->Opcode = NdOp::CALL;
           ResolvedCall->Inputs[0] =
               NdVar::cst(CachedTarget->Address, Call.Inputs[0].Size);
+        } else if (TheArch == Arch::M68K && CachedTarget && !AnalystSite &&
+                   m68k::immutableImportSlot(*Image, *CachedTarget)) {
+          // Constant INDIR_CALL operands name import storage. Retain its
+          // binding without exposing the object's synthetic address.
+          ResolvedCall = Call;
+          ResolvedCall->Inputs[0] =
+              NdVar::dataAddress(CachedTarget->Address, Call.Inputs[0].Size);
         }
       }
       // A MIPS target also requires the call instruction's mode contract.
@@ -3665,6 +3696,12 @@ MedFunc LowToMedConverter::convertFunction(
       } else {
         for (uint8_t I = 0; I < LOp.NumInputs; ++I)
           MOp.addInput(ndVarToMedVar(LOp.Inputs[I]));
+      }
+      if (PointerResult && MOp.Opcode == NdOp::RETURN) {
+        if (LOp.NumInputs != 1)
+          throw LowToMedConversionError("missing M68K pointer return operand");
+        MOp.Inputs[0] = ndVarToMedVar(
+            m68k::pointerResult(TheArch, Fmt, *PointerResult, LOp.Inputs[0]));
       }
       // A stored scalar can coincide with a per-CPU symbol. This also
       // applies to a PUSH of a flag below the usual global threshold:

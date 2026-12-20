@@ -8,6 +8,7 @@ target_sources(NeverDTargetRegisters PRIVATE
 add_neverd_component_library(NeverDLift
   RISCV/RISCVCompressed.cpp
   RISCV/RISCVLifter.cpp
+  M68K/M68KLifter.cpp
   PowerPC/PowerPCLifter.cpp
   PowerPC/PowerPCLiftFloating.cpp
   AVR/AVRInstruction.cpp

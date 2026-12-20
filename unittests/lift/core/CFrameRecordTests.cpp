@@ -62,6 +62,7 @@ TEST(CFrameRecordLayout, ItsPaddingIsTheCompilers) {
       {Arch::SPARC32, BinaryFormat::ELF, "sparc-linux-gnu"},
       {Arch::SPARC64, BinaryFormat::ELF, "sparcv9-linux-gnu"},
       {Arch::AVR, BinaryFormat::ELF, "avr"},
+      {Arch::M68K, BinaryFormat::ELF, "m68k-linux-gnu"},
   };
   struct Member {
     const char *Type;
@@ -130,6 +131,27 @@ TEST(CFrameRecordLayout, ItsPaddingIsTheCompilers) {
     const std::string Option = std::string("--target=") + Target.Triple;
     source_call_execution_test::checkSyntax(
         Text, {Option, "-ffreestanding", "-Wno-everything"});
+  }
+}
+
+TEST(CFrameRecordLayout, M68KElidesOnlyCommonCompilerPadding) {
+  auto Pointer = NdType::makePtr();
+  Pointer->Size = 4;
+  for (const auto &Type : {integer(2), integer(4), Pointer}) {
+    CFrameRecordLayout Layout(Arch::M68K, BinaryFormat::ELF);
+    Layout.add(integer(1), 1);
+    EXPECT_TRUE(Layout.pads(2, Type));
+    EXPECT_FALSE(Layout.pads(4, Type));
+    Layout.add(Type, 2 + Type->Size);
+    Layout.add(integer(1), 3 + Type->Size);
+    EXPECT_TRUE(Layout.rounds(4 + Type->Size));
+  }
+  CFrameRecordLayout Layout(Arch::M68K, BinaryFormat::ELF);
+  Layout.add(integer(1), 1);
+  for (const auto &Type :
+       {integer(8), NdType::makeFloat(4), NdType::makeFloat(8)}) {
+    EXPECT_FALSE(Layout.pads(2, Type));
+    EXPECT_FALSE(Layout.pads(Type->Size, Type));
   }
 }
 

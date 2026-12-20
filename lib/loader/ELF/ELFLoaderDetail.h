@@ -47,6 +47,9 @@ namespace LLVM_LIBRARY_VISIBILITY_NAMESPACE detail {
 /// the ELF static table is absent. Keep the exported names and no guessed end.
 void readLinuxKernelExports(BinaryImage &Image);
 void readX86KernelSymbols(BinaryImage &Image, const LoadProgress &Progress);
+/// The linker supplies the GOT base. It has no external storage or import.
+inline constexpr llvm::StringLiteral
+    kGlobalOffsetTable("_GLOBAL_OFFSET_TABLE_");
 
 /// Name of \p SH, read out of the section header string table \p ShStrTab.
 /// Empty when the header's `sh_name` does not index into that table.

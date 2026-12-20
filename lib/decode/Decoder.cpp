@@ -12,6 +12,7 @@
 #include "neverd/decode/Decoder.h"
 
 #include "DecoderDetail.h"
+#include "M68K/M68KDecoder.h"
 #include "MipsSingle.h"
 #include "X86ScanAdapter.h"
 
@@ -25,6 +26,7 @@
 #include "neverd/lift/ARM/ARMLifter.h"
 #include "neverd/lift/AVR/AVRLifter.h"
 #include "neverd/lift/AVR/AVRRegisters.h"
+#include "neverd/lift/M68K/M68KLifter.h"
 #include "neverd/lift/MIPS/MIPSLifter.h"
 #include "neverd/lift/PowerPC/PowerPCLifter.h"
 #include "neverd/lift/PowerPC/PowerPCPrefixed.h"
@@ -60,7 +62,8 @@ va_t mipsInvalidAddressBits(Arch Target, InstructionMode Mode) {
 }
 
 va_t integerInvalidAddressBits(Arch Target, const RISCVProfile &RV) {
-  const bool HalfwordAligned = isRISCV(Target) && RV.hasCompressed();
+  const bool HalfwordAligned =
+      Target == Arch::M68K || (isRISCV(Target) && RV.hasCompressed());
   // Xtensa's instructions of two and three bytes start at any byte.
   const va_t Alignment = isXtensa(Target)  ? 1
                          : HalfwordAligned ? sizeof(uint16_t)
@@ -96,6 +99,8 @@ IntegerControl integerControl(Arch A, const RISCVProfile &RV,
     return sparc::control(A, I);
   if (isXtensa(A))
     return xtensa::control(A, I);
+  if (A == Arch::M68K)
+    return m68k::control(I);
   return {};
 }
 
@@ -182,9 +187,8 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
                         : "unknown instruction mode for decoder\n");
     return false;
   }
-  // No Capstone module reads AVR code; the decoder's own table does.
-  if (isAVR(TheArch))
-    return Mode == InstructionMode::Default && initAVR();
+  if (isAVR(TheArch) || TheArch == Arch::M68K)
+    return Mode == InstructionMode::Default && initBuiltinInteger(TheArch);
   cs_arch CsArch;
   cs_mode CsMode;
   std::unique_ptr<X86Lifter> NewX86;
@@ -364,7 +368,7 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
   return true;
 }
 
-bool Decoder::initAVR() {
+bool Decoder::initBuiltinInteger(Arch TheArch) {
   // Capstone frees the buffer with the C allocator it took it from.
   auto *NewInsnBuf = static_cast<cs_insn *>(std::calloc(1, sizeof(cs_insn)));
   if (!NewInsnBuf)
@@ -386,7 +390,7 @@ bool Decoder::initAVR() {
   X86Code32Start = X86Code64Start = InvalidVA;
   Handle = 0;
   InsnBuf = NewInsnBuf;
-  TargetArch = Arch::AVR;
+  TargetArch = TheArch;
   CurrentMode = InstructionMode::Default;
   ThumbIT = false;
   ThumbState.resetHandle();
@@ -401,9 +405,13 @@ bool Decoder::initAVR() {
   AArch64.reset();
   MIPS.reset();
   RISCV = {};
-  AVRCore = *avr::profileOf(llvm::ELF::EF_AVR_ARCH_AVR6);
-  // Instructions are words, and flash ends below the data space.
-  InvalidInstructionAddressBits = 1 | ~va_t(avr::reg::DataSpace - 1);
+  if (isAVR(TheArch)) {
+    AVRCore = *avr::profileOf(llvm::ELF::EF_AVR_ARCH_AVR6);
+    // Instructions are words, and flash ends below the data space.
+    InvalidInstructionAddressBits = 1 | ~va_t(avr::reg::DataSpace - 1);
+  } else {
+    InvalidInstructionAddressBits = integerInvalidAddressBits(TheArch, RISCV);
+  }
   GoModule = nullptr;
   return true;
 }
@@ -510,10 +518,11 @@ bool Decoder::selectMode(const BinaryImage &Img, va_t Addr,
       Img.Arch == Arch::ARM && Img.ARMMicrocontrollerProfile;
   const bool SameProfile = ARMMicrocontroller == Microcontroller;
   ARMMicrocontroller = Microcontroller;
-  if (Handle && TargetArch == Img.Arch && CurrentMode == *Mode && SameProfile &&
+  if (InsnBuf && TargetArch == Img.Arch && CurrentMode == *Mode &&
+      SameProfile &&
       (!MIPS ||
        (MIPSISARevision == Revision && MIPSHistoricalISA == Historical))) {
-    if (AArch64 || MIPS || isRISCV(Img.Arch))
+    if (AArch64 || MIPS || isRISCV(Img.Arch) || isAVR(Img.Arch))
       configureFor(Img);
     return true;
   }
@@ -523,7 +532,7 @@ bool Decoder::selectMode(const BinaryImage &Img, va_t Addr,
     return false;
   setDetail(WasDetail);
   setText(WasText);
-  if (AArch64 || MIPS || isRISCV(Img.Arch))
+  if (AArch64 || MIPS || isRISCV(Img.Arch) || isAVR(Img.Arch))
     configureFor(Img);
   return true;
 }
@@ -561,9 +570,8 @@ LLVM_ATTRIBUTE_NOINLINE bool historicalMIPSWordAvailable(const uint8_t *Bytes,
 }
 } // namespace
 
-// RISC-V and PowerPC consume the physical instruction directly in every
-// decode mode. The handle and instruction buffer were acquired together when
-// the target was installed.
+// ELF integer targets consume the physical instruction directly in every
+// decode mode.
 int Decoder::decodeIntegerOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                               DecodedInsn &Out) {
   clearDecodeEvidence(Out);
@@ -571,6 +579,13 @@ int Decoder::decodeIntegerOne(const uint8_t *Bytes, size_t Len, va_t Addr,
     return 0;
   if (isAVR(TargetArch))
     return decodeAVROne(Bytes, Len, Addr, Out);
+
+  if (TargetArch == Arch::M68K) {
+    if (!m68k::decode({Bytes, Len}, uint32_t(Addr), *InsnBuf, Text))
+      return 0;
+    recordPhysicalInsn(InsnBuf, Out);
+    return Out.Size;
+  }
 
   InsnBuf->illegal = false;
   uint64_t PC = Addr;
@@ -721,8 +736,7 @@ template <bool X64Lift>
 int Decoder::decodePhysicalOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                                DecodedInsn &Out) {
   if constexpr (!X64Lift) {
-    if (isRISCV(TargetArch) || isPowerPC(TargetArch) || isSPARC(TargetArch) ||
-        isXtensa(TargetArch) || isAVR(TargetArch))
+    if (isELFIntegerTarget(TargetArch))
       return decodeIntegerOne(Bytes, Len, Addr, Out);
   }
   // Use the decoder that proved this entry, including NeverD's own
@@ -771,8 +785,7 @@ int Decoder::decodeOneLight(const uint8_t *Bytes, size_t Len, va_t Addr,
                             DecodedInsn &Out) {
   if (MIPS)
     return decodeMIPSOne(Bytes, Len, Addr, Out);
-  if (isRISCV(TargetArch) || isPowerPC(TargetArch) || isSPARC(TargetArch) ||
-      isXtensa(TargetArch) || isAVR(TargetArch))
+  if (isELFIntegerTarget(TargetArch))
     return decodeIntegerOne(Bytes, Len, Addr, Out);
   const auto Span = x86ModeSpan(Addr, Len);
   if (Span.Code32) [[unlikely]]
@@ -805,6 +818,10 @@ void Decoder::setDetail(bool On) {
 }
 
 void Decoder::setText(bool On) {
+  if (TargetArch == Arch::M68K) {
+    Text = On;
+    return;
+  }
   if (On == Text || Handle == 0)
     return;
   if (X86Code32)
@@ -873,6 +890,8 @@ void Decoder::liftToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
       if (!New && It->second != Loop->first)
         It->second = InvalidVA;
     }
+  } else if (TargetArch == Arch::M68K && Insn.Raw) {
+    m68k::lift(*Insn.Raw, Ops);
   } else {
     throw UnliftedInstruction(Insn.Addr, "no active native lifter", nullptr);
   }
@@ -952,8 +971,7 @@ std::optional<bool> Decoder::returnsToCaller(const DecodedInsn &Insn) const {
     return ARMLifter::isReturn(Insn.Raw);
   if (MIPS)
     return MIPS->isReturn(*Insn.Raw);
-  if (isRISCV(TargetArch) || isPowerPC(TargetArch) || isSPARC(TargetArch) ||
-      isXtensa(TargetArch) || isAVR(TargetArch))
+  if (isELFIntegerTarget(TargetArch))
     return integerControl(TargetArch, RISCV, AVRCore, *Insn.Raw).Opcode ==
            NdOp::RETURN;
   return std::nullopt;

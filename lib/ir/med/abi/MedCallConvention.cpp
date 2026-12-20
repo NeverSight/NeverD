@@ -25,7 +25,7 @@ extern const CallArgumentConvention AAPCS64CallArguments;
       .Format = BinaryFormat::ELF,                                             \
       .ImportArgumentsFromPrototype = true,                                    \
       .PairAlignedWideArguments = isXtensa(Arch::Name),                        \
-      .IntegerParametersUseFullRegisters = true,                               \
+      .IntegerParametersUseFullRegisters = Arch::Name != Arch::M68K,           \
       .ArgumentsFromCallSetup = true,                                          \
   };
 #include "neverd/ELFIntegerTargets.def"

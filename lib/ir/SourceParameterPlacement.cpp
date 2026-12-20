@@ -49,6 +49,35 @@ placeELFIntegers(const TargetRegInfo &TRI, const TypeRef &ReturnType,
   }
   return Result;
 }
+// System V m68k has no integer register prefix. Every scalar begins in a
+// new stack word. A narrow value occupies its low bytes, and a doubleword
+// consumes two consecutive slots without an extra alignment gap.
+std::optional<SourceParameterPlacement>
+placeM68K(const TargetRegInfo &TRI, const TypeRef &ReturnType,
+          llvm::ArrayRef<TypeRef> Types) {
+  const auto Layout = TRI.sourceIntegerArgumentLayout(BinaryFormat::ELF);
+  const auto Word = Layout.SlotBytes;
+  const auto Fits = [Word](const TypeRef &T) {
+    return isIntegerScalar(T) && T->Size <= 2u * Word &&
+           std::has_single_bit(unsigned(T->Size)) &&
+           (T->Kind != NdTypeKind::Ptr || T->Size == Word);
+  };
+  if (!ReturnType ||
+      (ReturnType->Kind != NdTypeKind::Void && !Fits(ReturnType)))
+    return std::nullopt;
+  SourceParameterPlacement Result;
+  int64_t Stack = Layout.EntryStackBase;
+  for (const auto &Type : Types) {
+    if (!Fits(Type))
+      break;
+    const auto Width = std::max<unsigned>(Type->Size, Word);
+    Result.Parameters.push_back(
+        {stackPiece(Stack + Width - Type->Size, 0, Type->Size)});
+    Stack += Width;
+  }
+  return Result;
+}
+
 /// avr-gcc's placement: each argument takes the registers below the last
 /// one's, counting from r26 down, its size rounded up to even, its bytes
 /// little-endian from its lowest register, as long as they stay at r8 or
@@ -215,6 +244,8 @@ neverd::placeSourceParameters(Arch A, BinaryFormat F, const TypeRef &ReturnType,
   if (Variadic && !isMIPS(A) && (A != Arch::AArch64 || F != BinaryFormat::COFF))
     return std::nullopt;
   const TargetRegInfo &TRI = getTargetRegInfo(A);
+  if (F == BinaryFormat::ELF && A == Arch::M68K)
+    return placeM68K(TRI, ReturnType, ParamTypes);
   if (F == BinaryFormat::ELF && isAVR(A))
     return placeAVR(TRI, ReturnType, ParamTypes);
   if (F == BinaryFormat::ELF &&

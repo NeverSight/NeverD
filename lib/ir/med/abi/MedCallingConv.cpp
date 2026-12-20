@@ -18,6 +18,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../../safety/StackSlotFlow.h"
+#include "../MedMemoryGuard.h"
 #include "../pass/MedEntryStackOffsets.h"
 
 #include "neverd/ArchSupport.h"
@@ -1092,7 +1093,10 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
                              : Layout.Registers;
   const int MaxRegArgs = static_cast<int>(ParamRegs.size());
   const int Slot = Layout.SlotBytes;
-  if ((MaxRegArgs <= 0 && !Func.StackArgumentsOnly && !BoundStackWords) ||
+  // The 68000 System V ABI starts directly at the first stack word
+  // after the return PC. There is no register prefix to exhaust.
+  if ((MaxRegArgs <= 0 && TargetArch != Arch::M68K &&
+       !Func.StackArgumentsOnly && !BoundStackWords) ||
       Slot <= 0)
     return;
   // The bound is exact there, and an empty frame reads none (MaxStackOff
@@ -1523,6 +1527,13 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
         break;
       }
       for (uint8_t K = 0; K < Op.NumInputs; ++K) {
+        // An alignment precondition inspects the address without exposing
+        // it. Keep the check itself and recover immutable sub-slot loads
+        // from the parameter in the guest's byte order.
+        if (K == 1 && TargetArch == Arch::M68K &&
+            isMemoryPreservingGuard(Op, TargetArch) &&
+            Op.Inputs[0].ConstVal == uint64_t(Intrinsic::RequireAligned))
+          continue;
         if (((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) && K == 0) ||
             (med_calling_conv_detail::stackMemoryRead(Op) &&
              K == med_calling_conv_detail::stackMemoryRead(Op)->AddressInput))

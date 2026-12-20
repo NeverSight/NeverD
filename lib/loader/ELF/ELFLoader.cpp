@@ -133,8 +133,7 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
     if (!Profile)
       return Profile.takeError();
     Img.AVR = *Profile;
-  } else if (isRISCV(Img.Arch) || isPowerPC(Img.Arch) || isSPARC(Img.Arch) ||
-             isXtensa(Img.Arch)) {
+  } else if (isELFIntegerTarget(Img.Arch)) {
     if (auto E =
             elf_loader::readIntegerProfile(Obj, Img.Arch, Img.RISCV, &Linkage))
       return E;
@@ -699,8 +698,7 @@ void ELFLoader::identify(llvm::MemoryBufferRef Buffer,
         Row.Loadable = false;
         Row.Reason = llvm::toString(Profile.takeError());
       }
-    } else if (isRISCV(Row.TheArch) || isPowerPC(Row.TheArch) ||
-               isSPARC(Row.TheArch) || isXtensa(Row.TheArch)) {
+    } else if (isELFIntegerTarget(Row.TheArch)) {
       RISCVProfile Profile;
       auto E = elf_loader::readIntegerProfile(**Obj, Row.TheArch, Profile);
       if (E) {

@@ -6,6 +6,8 @@
 
 #include "neverd/ir/med/MedMutableSource.h"
 
+#include "../MedMemoryGuard.h"
+
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
@@ -29,15 +31,9 @@ uint64_t byteMask(unsigned Bytes) {
 }
 
 bool alignmentPrecondition(const MedOp &Op, Arch Architecture) {
-  if (Architecture != Arch::X64 || Op.Opcode != NdOp::INTRINSIC ||
-      (Op.NumInputs != 3 && Op.NumInputs != 4) || Op.Output.Size ||
-      !Op.Inputs[0].isConst() || Op.Inputs[0].Size != 2 ||
-      Op.Inputs[0].ConstVal != uint64_t(Intrinsic::RequireAligned) ||
-      Op.Inputs[1].Size != 8 || !Op.Inputs[2].isConst() ||
-      Op.Inputs[2].Size != 8 || (Op.NumInputs == 4 && Op.Inputs[3].Size != 1))
-    return false;
-  const uint64_t Alignment = Op.Inputs[2].ConstVal;
-  return Alignment && (Alignment & (Alignment - 1)) == 0;
+  return (Architecture == Arch::X64 || Architecture == Arch::M68K) &&
+         isMemoryPreservingGuard(Op, Architecture) &&
+         Op.Inputs[0].ConstVal == uint64_t(Intrinsic::RequireAligned);
 }
 
 } // namespace
