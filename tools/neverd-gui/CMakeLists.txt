@@ -528,8 +528,9 @@ if(BUILD_TESTING)
     set(harness_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness")
     set(harness_gui_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness-gui")
     get_target_property(harness_client_sources neverd-harness-gui NEVERD_CLIENT_SOURCES)
+    get_target_property(harness_document_sources neverd-harness-gui NEVERD_DOCUMENT_SOURCES)
     qt_add_executable(NeverDHarnessHandoffTests tests/HandoffTests.cpp ${harness_client_sources}
-      "${harness_gui_dir}/platform/HarnessAppearance.cpp" "${harness_gui_dir}/app/MarkdownDocument.cpp")
+      "${harness_gui_dir}/platform/HarnessAppearance.cpp" ${harness_document_sources})
     target_include_directories(NeverDHarnessHandoffTests PRIVATE "${harness_dir}" "${harness_gui_dir}")
     target_compile_definitions(NeverDHarnessHandoffTests PRIVATE
       TEST_HARNESS_UI="$<TARGET_FILE_DIR:neverd-harness-ui>/plugin.json"
