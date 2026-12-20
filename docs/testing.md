@@ -23368,6 +23368,13 @@ contradictory evidence must prevent lowering.
 `PanicAndRecoverKeepBothInterfaceWords` compiles both C views of x86-64
 stack-ABI code and checks the order of the type and data returned to
 the recovering function.
+`DeferredWordsReachTheActualRecoveringFunction` runs both C views of a
+two-word defer with a saved pointer and integer in reverse record order.
+It alternates normal returns and recovered panics on a named result.
+`ADeferredCallRequiresAllOfItsSavedWords` varies the mask, slots, argument
+widths, destinations and callee frame. `GoOpenCodedDefers` checks source
+and destination bounds, including empty copies. `GoSupport` checks late
+reads, dispatch order, activation reuse and invalid bindings.
 `GoStackArguments.ACalleeWithoutASizeTakesWhatItReads` gives `main.add` a
 record without a size: the call passes `(1, 2)` on the stack. Without any
 record, as a block split off a function's interior has, the call keeps the

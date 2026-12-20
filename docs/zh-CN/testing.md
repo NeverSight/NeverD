@@ -748,6 +748,11 @@ personality 保留、生成的 catch 目标，以及重新加载后的 IP-to-sta
 调用约定与双字返回值。记录缺失或互相矛盾时保留分析视图。
 `PanicAndRecoverKeepBothInterfaceWords` 编译并执行两条路径生成的 C，
 核对 x86-64 栈上传递的接口类型和数据的顺序。
+`DeferredWordsReachTheActualRecoveringFunction` 交替执行正常返回和恢复后的返回，
+验证两条 C 路径都能按目的偏移传入逆序记录的指针和整数，并更新具名结果。
+`ADeferredCallRequiresAllOfItsSavedWords` 改变掩码、槽位、参数宽度、目的偏移和被调函数帧大小。
+`GoOpenCodedDefers` 检查拷贝两端的边界和零长度记录。
+`GoSupport` 检查调用时读取参数、执行顺序、栈帧复用和无效绑定。
 
 除 Windows 表模型以外的一切都集中在一个聚焦 target 中。
 `NeverDLanguageEHTests` 覆盖 DWARF 帧链、Itanium 语言特定数据区、ARM EHABI、

@@ -7308,15 +7308,29 @@ its word. Go 1.22 and later keep a function's open-coded deferred closures
 in one run of slots, which the activation indexes by bit; Go 1.18 to 1.21
 place each slot apart and the function's record names each, the last
 deferred call's first, so the C hands the activation an array of each bit's
-slot (`GoSourceFlow::OpenSlotList`, `neverd_go_enter_slots`). What the
-support library cannot state, as open-coded deferred calls that take
-arguments (Go before 1.18) or a read of recover()'s data word (RBX, arm64's X1;
-a join of it nothing reads is no read, as arm64's MedIR joins every
-register), keeps the function's readable form: LLVM C marks it
-(`GoSourceRefusalAttribute`), and a unit that names what it leaves out leaves
-it out, another prints it analysis-only with the reason, as HighC does
-(`GoRefusals`). On Windows a Go function's record rides on its unwind record,
-and is the Go lowering's: it makes no Windows dispatch.
+slot (`GoSourceFlow::OpenSlotList`, `neverd_go_enter_slots`).
+
+Older stack-ABI records also give the size of each call frame and a list
+of copies. Each source counts down from varp and each destination counts
+up from the first argument. The loader checks both ranges. For a static
+function value, `goSourceFlow` matches full-word stores in the local frame
+to the copy list and checks that the callee's frame holds exactly those
+arguments. It orders closures by mask bit and words by destination.
+Each C view passes the addresses of up to two saved words to
+`neverd_go_bind_defer`. The activation observes the mask and slots even
+when the normal return path never reads them. It clears each active bit
+before dispatch, checks the closure and reads the arguments at that point.
+A typed adapter calls the translated function. That function retains the
+right to recover.
+
+A partial argument, a gap in the call frame, a dynamic target or an
+unsupported ABI keeps this legacy call in the analysis view. A read of
+recover()'s second result register (RBX or arm64 X1) also requires analysis
+on the register ABI. An unused join of that register counts as no read.
+LLVM C marks the reason with `GoSourceRefusalAttribute`. A unit that lists
+omissions leaves out the body. Other units print it for analysis with
+the reason, as HighC does (`GoRefusals`). Windows unwind records carrying
+a Go function's metadata use the Go flow without Windows dispatch.
 
 A HighC unit of one function of such an image reads the image's data from the
 original loaded image storage, the one external byte array spanning the
