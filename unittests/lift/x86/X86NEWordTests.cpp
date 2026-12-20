@@ -415,6 +415,224 @@ TEST_F(X86NEWord, SavesDoNotAddUnusedArgumentsOrHideInvalidReads) {
   refuse(P, "incoming status flag");
 }
 
+TEST_F(X86NEWord, ByteRegistersShareOneWordWithoutInventingTheOtherByte) {
+  Program P;
+  P.Code = {
+      // Establish AX with two independent writes.
+      0xB0,
+      0x34,
+      0xB4,
+      0x12,
+      0xC3,
+      // Exchange AL with AH.
+      0x86,
+      0xC4,
+      0xC3,
+      // Move BH into AL and clear AH.
+      0x88,
+      0xF8,
+      0x30,
+      0xE4,
+      0xC3,
+      // Sign-extend the moved byte with CBW.
+      0x88,
+      0xF8,
+      0x98,
+      0xC3,
+      // MOVSX reads AH before replacing AX.
+      0x0F,
+      0xBE,
+      0xC4,
+      0xC3,
+      // Zero-extend BH.
+      0x0F,
+      0xB6,
+      0xC7,
+      0xC3,
+      // MUL writes both bytes of AX.
+      0xF6,
+      0xE3,
+      0xC3,
+      // IMUL reads AL and BH.
+      0xF6,
+      0xEF,
+      0xC3,
+      // Add BL to 255 and carry into AH plus BH.
+      0xB0,
+      0xFF,
+      0x00,
+      0xD8,
+      0x10,
+      0xFC,
+      0xC3,
+      // Both predecessors write AL before AH is cleared.
+      0x84,
+      0xC0,
+      0x74,
+      0x04,
+      0xB0,
+      0x01,
+      0xEB,
+      0x02,
+      0xB0,
+      0x02,
+      0xB4,
+      0x00,
+      0xC3,
+      // Shift AL and add its carry to AH.
+      0xB4,
+      0x00,
+      0xD0,
+      0xE0,
+      0x80,
+      0xD4,
+      0x00,
+      0xC3,
+  };
+  P.Entries = {{0}, {5}, {8}, {13}, {17}, {21}, {25}, {28}, {31}, {38}, {51}};
+  checkExports(P, R"C(
+int main(void) {
+    for (unsigned x = 0; x < 65536; ++x) {
+        uint16_t y = (uint16_t)(x * 119u + 173u);
+        uint16_t swap = (uint16_t)((x << 8) | (x >> 8));
+        int hiX = (int)(x >> 8) - (x >= 32768 ? 256 : 0);
+        int hiY = (int)(y >> 8) - (y >= 32768 ? 256 : 0);
+        int loX = (int)(x & 255) - ((x & 128) ? 256 : 0);
+        if (ne_s1_0000() != 0x1234) return 1;
+        if (ne_s1_0005(x) != swap) return 2;
+        if (ne_s1_0008(y) != (y >> 8)) return 3;
+        if (ne_s1_000d(y) != (uint16_t)hiY) return 4;
+        if (ne_s1_0011(x) != (uint16_t)hiX) return 5;
+        if (ne_s1_0015(y) != (y >> 8)) return 6;
+        if (ne_s1_0019(x, y) != (x & 255) * (y & 255)) return 7;
+        if (ne_s1_001c(x, y) != (uint16_t)(loX * hiY)) return 8;
+        if (ne_s1_001f(x, y) != (uint16_t)((x | 255) + y)) return 9;
+        if (ne_s1_0026(x) != ((x & 255) ? 1 : 2)) return 10;
+        if (ne_s1_0033(x) != 2*(x & 255)) return 11;
+    }
+    return 0;
+}
+)C");
+}
+
+TEST_F(X86NEWord, LocalAndArgumentBytesUseLittleEndianWordOffsets) {
+  Program P;
+  P.Code = {
+      // Store the two bytes in reverse order and read a word.
+      0xC8,
+      0x02,
+      0x00,
+      0x00,
+      0x88,
+      0x46,
+      0xFF,
+      0x88,
+      0x66,
+      0xFE,
+      0x8B,
+      0x46,
+      0xFE,
+      0xC9,
+      0xC3,
+      // Read only the high byte of the first argument.
+      0x55,
+      0x8B,
+      0xEC,
+      0x0F,
+      0xBE,
+      0x46,
+      0x05,
+      0x5D,
+      0xC3,
+      // Read both bytes from one argument.
+      0x55,
+      0x8B,
+      0xEC,
+      0x8A,
+      0x66,
+      0x04,
+      0x8A,
+      0x46,
+      0x05,
+      0x5D,
+      0xC3,
+      // Replace the high byte of a local word.
+      0xC8,
+      0x02,
+      0x00,
+      0x00,
+      0x89,
+      0x46,
+      0xFE,
+      0x88,
+      0x5E,
+      0xFF,
+      0x8B,
+      0x46,
+      0xFE,
+      0xC9,
+      0xC3,
+      // Overwrite the low byte of a pushed word with BH.
+      0x55,
+      0x89,
+      0xE5,
+      0x50,
+      0x88,
+      0x7E,
+      0xFE,
+      0x58,
+      0x5D,
+      0xC3,
+      // Increment a byte in memory before sign extension.
+      0xC8,
+      0x02,
+      0x00,
+      0x00,
+      0x88,
+      0x46,
+      0xFE,
+      0x80,
+      0x46,
+      0xFE,
+      0x01,
+      0x0F,
+      0xBE,
+      0x46,
+      0xFE,
+      0xC9,
+      0xC3,
+      // Read a high byte after the far return address.
+      0x55,
+      0x8B,
+      0xEC,
+      0x0F,
+      0xB6,
+      0x46,
+      0x07,
+      0x5D,
+      0xCB,
+  };
+  P.Entries = {{0}, {15}, {24}, {35}, {50}, {60}, {77}};
+  checkExports(P, R"C(
+int main(void) {
+    for (unsigned x = 0; x < 65536; ++x) {
+        uint16_t y = (uint16_t)(x * 119u + 173u);
+        uint16_t swap = (uint16_t)((x << 8) | (x >> 8));
+        int hiX = (int)(x >> 8) - (x >= 32768 ? 256 : 0);
+        int incX = (int)((x + 1) & 255) - (((x + 1) & 128) ? 256 : 0);
+        if (ne_s1_0000(x) != swap) return 1;
+        if (ne_s1_000f(x) != (uint16_t)hiX) return 2;
+        if (ne_s1_0018(x) != swap) return 3;
+        if (ne_s1_0023(x, y) != (uint16_t)((y << 8) | (x & 255))) return 4;
+        if (ne_s1_0032(x, y) != ((x & 0xff00) | (y >> 8))) return 5;
+        if (ne_s1_003c(x) != (uint16_t)incX) return 6;
+        if (ne_s1_004d(x) != (x >> 8)) return 7;
+    }
+    return 0;
+}
+)C");
+}
+
 TEST_F(X86NEWord, EveryPathNeedsAnOrdinaryFrameAndDefinedValues) {
   struct Example {
     Bytes Code;
@@ -452,6 +670,20 @@ TEST_F(X86NEWord, EveryPathNeedsAnOrdinaryFrameAndDefinedValues) {
       {{0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x02, 0x74, 0x01, 0x40, 0x40, 0xC9, 0xC3},
        "stack adjustment"},
       {{0x85, 0xDB, 0x74, 0x01, 0x40, 0xC3}, "leaves AX undefined"},
+      {{0xB0, 0x33, 0xC3}, "leaves AX undefined"},
+      {{0xB4, 0x55, 0xC3}, "leaves AX undefined"},
+      {{0x39, 0xD8, 0x88, 0xD8, 0x84, 0xFC, 0xC3}, "leaves AX undefined"},
+      {{0x39, 0xD8, 0x88, 0xD8, 0x38, 0xFC, 0xC3}, "leaves AX undefined"},
+      {{0x80, 0xF8, 0, 0x75, 2, 0xB0, 3, 0xB4, 0, 0xC3}, "leaves AX undefined"},
+      {{0xC8, 2, 0, 0, 0x88, 0x46, 0xFF, 0x8B, 0x46, 0xFE, 0xC9, 0xC3},
+       "before it is written"},
+      {{0xC8, 2, 0, 0, 0x88, 0x46, 0xFE, 0x0F, 0xB6, 0x46, 0xFF, 0xC9, 0xC3},
+       "before it is written"},
+      {{0x55, 0x8B, 0xEC, 0x8A, 0x46, 1, 0x98, 0xC9, 0xC3}, "saved state"},
+      {{0x55, 0x8B, 0xEC, 0x8A, 0x46, 5, 0x98, 0xC9, 0xCB}, "return frame"},
+      {{0x55, 0x8B, 0xEC, 0x88, 0x46, 5, 0x40, 0xC9, 0xC3}, "private local"},
+      {{0xB4, 1, 0xC0, 0xE0, 8, 0x19, 0xC0, 0xC3}, "undefined status flag"},
+      {{0xC0, 0xE0, 9, 0x98, 0xC3}, "shift count"},
       {{0x40, 0x72, 0x01, 0x48, 0xC3}, "incoming status flag"},
       {{0x11, 0xD8, 0xC3}, "incoming status flag"},
       {{0xF5, 0x40, 0xC3}, "incoming status flag"},

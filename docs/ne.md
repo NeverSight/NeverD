@@ -47,14 +47,21 @@ access to the same two bytes share one value. Each join must agree on
 the stack depth and the position of the saved BP. A newly allocated
 local needs a write even if an earlier allocation used the same address.
 
-The supported subset includes word moves, exchanges between registers,
+The supported subset includes byte and word moves, register exchanges,
 integer addition and subtraction with or without carry or borrow, `clc`,
-`stc`, `cmc`, `mul`, `imul`, logic, comparisons, `cbw`, `cwd`, direct
+`stc`, `cmc`, `mul`, `imul`, logic, comparisons, `movsx`, `movzx`, `cbw`, `cwd`, direct
 branches, counted loops and private BP-relative locals. Word shifts,
 including `shld` and `shrd`, and rotations, including `rcl` and `rcr`,
-accept constant counts from 1 through 16.
+accept constant counts from 1 through 16. Single shifts and rotations
+on bytes accept constant counts from 1 through 8.
 
-Each return path must establish AX and restore the frame. An instruction
+Byte accesses use the containing word's parameter. For example, BH is
+the high byte of `bx`, and SS:[SP + 3] is the high byte of `sp_2` on a
+near entry. A byte write initializes just that byte. A word load from
+a local needs both bytes, and every returning path must write both AL
+and AH, either together or separately.
+
+Each return path must restore the frame. An instruction
 that needs an incoming or undefined flag stops recovery. For example,
 `mul bx` can feed a carry branch but cannot supply a zero flag for `jz`.
 A read of an uninitialized local, a call, an interrupt, a prefixed

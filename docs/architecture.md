@@ -28427,6 +28427,11 @@ and the saved BP have known depths below entry SP. A push, a pop and a
 BP-relative access therefore agree on word identity, including when
 register saves precede the BP frame. Definitions cannot cross a fresh
 allocation of the same word.
+If an instruction writes either byte separately, the adapter represents
+the two bytes as distinct function temporaries throughout the routine.
+Word reads join the low and high bytes in x86 order. Word writes define
+both bytes. Byte reads alone use a subpiece of the word. The entry binds
+each containing parameter once, even when both bytes are read separately.
 The x86 lifter supplies integer and flag operations. The word adapter
 consults its multiply and shift rules for flags that become undefined.
 Backward propagation along control-flow edges rejects reads of these

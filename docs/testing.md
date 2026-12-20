@@ -25499,6 +25499,10 @@ and local words. Frame cases mix pushes, pops and BP-relative accesses,
 check near and far arguments after register saves and verify that an
 unused save adds no parameter. Reading a newly allocated word before a
 write must fail even when the value is discarded or its address reused.
+Byte cases vary every input word and check high and low register aliases,
+byte extension and multiplication, carry into AH, stack byte order and
+joins that define only part of AX. A write to one local byte cannot
+initialize the other byte.
 Negative cases include a flag left undefined by a multiply
 or shift and a carry read across a stack adjustment. They must produce an
 error with no C on standard output.
