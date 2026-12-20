@@ -458,6 +458,14 @@ TEST(WindowsEHModesCorpus, DirectCxxReservationIsNotAnECXArgument) {
   }
 }
 
+// Skip declarations and call sites in a whole translation unit.
+static StringRef win32CxxBody(StringRef Text, StringRef Name) {
+  auto S = Text.split(Name).second;
+  while (!S.empty() && !S.split('\n').first.ends_with(" {"))
+    S = S.split(Name).second;
+  return S.split("\n}\n").first;
+}
+
 // Both frontends must close the whole parent, including the second
 // continuation of the inner catch and the unwind-only destructor.
 TEST(WindowsEHModesCorpus, Win32CxxNestedReferenceContinuations) {
@@ -477,16 +485,13 @@ TEST(WindowsEHModesCorpus, Win32CxxNestedReferenceContinuations) {
       auto Source = decompileToSource(Input, 120, {}, LLVM, PlainHighC);
       ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
       StringRef Text(*Source);
-      auto Body = [&](StringRef Name) {
-        auto S = Text.split(Name).second;
-        while (!S.empty() && !S.split('\n').first.ends_with(" {"))
-          S = S.split(Name).second;
-        return S.split("\n}\n").first;
-      };
-      auto Nested = Body(Clang ? " sub_401080(" : " sub_4011B0(");
-      auto Rethrow = Body(Clang ? " sub_401210(" : " sub_401340(");
-      auto Buffered = Body(Clang ? " sub_4012C0(" : " sub_4013F0(");
+      auto Nested = win32CxxBody(Text, Clang ? " sub_401080(" : " sub_4011B0(");
+      auto Rethrow =
+          win32CxxBody(Text, Clang ? " sub_401210(" : " sub_401340(");
+      auto Buffered =
+          win32CxxBody(Text, Clang ? " sub_4012C0(" : " sub_4013F0(");
       for (auto B : {Nested, Rethrow, Buffered}) {
+        ASSERT_FALSE(B.empty());
         EXPECT_FALSE(B.contains("no recovered"));
         EXPECT_FALSE(B.contains("__builtin_trap"));
         EXPECT_FALSE(B.contains("/* unwind cleanup */"));
@@ -553,14 +558,27 @@ TEST(WindowsEHModesCorpus, Win32CxxRejectsChangedCleanup) {
     OS << Bytes;
     OS.close();
     ASSERT_FALSE(OS.has_error());
+    // Selecting one HighC function asks for the image view. It must keep
+    // the original callback frame even for an otherwise closed throw.
+    auto Frame = decompileToSource(Path.str().str(), 120, {"--func=0x4011B0"},
+                                   /*LLVMC=*/false, /*PlainHighC=*/true);
+    ASSERT_TRUE(static_cast<bool>(Frame)) << toString(Frame.takeError());
+    EXPECT_TRUE(StringRef(*Frame).contains("L_401252:"));
+    EXPECT_TRUE(StringRef(*Frame).contains("__neverd_x86_callback_esp("));
+    EXPECT_FALSE(StringRef(*Frame).contains("const uint32_t eh_value_"));
+
     for (auto [LLVM, PlainHighC] :
          {std::pair{false, false}, {false, true}, {true, false}}) {
       SCOPED_TRACE(LLVM);
       SCOPED_TRACE(PlainHighC);
-      auto Source = decompileToSource(Path.str().str(), 120,
-                                      {"--func=0x4011B0"}, LLVM, PlainHighC);
+      SmallVector<StringRef, 1> Options;
+      if (!PlainHighC)
+        Options.push_back("--func=0x4011B0");
+      auto Source =
+          decompileToSource(Path.str().str(), 120, Options, LLVM, PlainHighC);
       ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
-      const StringRef Text(*Source);
+      const auto Text = win32CxxBody(*Source, " sub_4011B0(");
+      ASSERT_FALSE(Text.empty());
       if (LLVM || PlainHighC) {
         EXPECT_EQ(Text.contains("const uint32_t eh_value_"), !ChangedCleanup);
         EXPECT_EQ(Text.contains(" = 23u; /* eh_type_"), !ChangedCleanup);
