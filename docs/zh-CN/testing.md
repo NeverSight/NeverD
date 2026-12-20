@@ -763,6 +763,14 @@ personality 保留、生成的 catch 目标，以及重新加载后的 IP-to-sta
 以及缺少调用约定或返回缓冲区的情形。
 `LateSkipThroughAnEarlierBridgeEntersAtItsRealFirstBlock` 检查跳转经过
 位置靠前的空块时 LLVM C 的每个标签只输出一次。
+`ARM64BoundsTheTrailingFrameThroughACopiedSize` 检查经寄存器传递的
+32 位长度能否排除紧邻参数的局部变量。
+`RegistrationsCopyWordsBeforeReusingOutgoingSlots` 在两条 C 路径上运行
+复用槽位的两次登记，覆盖正常返回和从 `panic(nil)` 恢复。
+`ARegistrationNeedsTheEntireRecordAtTheCallSite` 检查布局、长度和不完整写入。
+`GoSupport.RegisteredCallsCaptureArgumentsOnEachIteration` 检查零到两个整字的
+参数、循环登记和逆序执行。`RegistrationRejectsMismatchedClosuresAndSizes`
+检查错误记录能否在执行适配函数前被拒绝。
 
 除 Windows 表模型以外的一切都集中在一个聚焦 target 中。
 `NeverDLanguageEHTests` 覆盖 DWARF 帧链、Itanium 语言特定数据区、ARM EHABI、

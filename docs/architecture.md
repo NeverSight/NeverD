@@ -7267,14 +7267,29 @@ views lower `runtime.gopanic` to
 returns a nil interface. For later or unidentified runtimes both views call
 `neverd_go_panic`, which reports a fatal error for nil because the library
 cannot construct Go 1.21's `*runtime.PanicNilError`.
-The views lower `runtime.deferproc` and `runtime.deferprocStack` to
-`neverd_go_deferproc` with the record's function value
-(`GoDeferFunctionOffset`), `runtime.deferreturn` `neverd_go_deferreturn`,
-`runtime.gorecover` `neverd_go_recover`, which returns the value's type word,
-the one register a call's result holds here, or gives the data word too where
-the call's result keeps both registers, as unoptimized code's does, through
-its out-parameter, and the allocators, throws and register-ABI
-write barriers to their routines. A runtime entry is known by its symbol, from the image
+Under the register ABI both views lower `runtime.deferproc` and
+`runtime.deferprocStack` to `neverd_go_deferproc`. The latter takes its
+function value from the record at `GoDeferFunctionOffset`.
+
+Under the stack ABI `goSourceFlow` checks each registration at its call
+site. The outgoing frame of `deferproc` begins with the byte count and the
+function value. For `deferprocStack` the outgoing word points to a local
+`_defer` whose legacy layout places the arguments at
+`GoLegacyDeferArgumentsOffset`. The count, static function value and up to
+two argument words need complete stores in the same block. The argument
+bytes must agree with the target's frame and both views require its exact
+signature. An unknown write or a call between a store and the registration
+breaks this proof. The support routine `neverd_go_deferproc_words` checks
+the size and closure and copies the arguments on each visit, before the
+caller can reuse the slots. It returns zero on the normal path. Deferred
+calls run newest first. A recovery restores the entry SP too if its saved
+copy is needed to address the result on the return path.
+
+Both views lower `runtime.deferreturn` to `neverd_go_deferreturn` and
+`runtime.gorecover` to `neverd_go_recover`. The latter returns the type word.
+Where the call keeps both result registers, as unoptimized code does, an
+out-parameter receives the data word. Allocators, throws and register-ABI
+write barriers have their own routines. A runtime entry is known by its symbol, from the image
 where a stripped image's single function names a callee by its address. A
 function that defers starts an activation as it is entered
 (`neverd_go_enter`), with its frame, whose memory a recovery resumes with, and
@@ -10741,7 +10756,7 @@ goroutine per thread, by go1.27's rules (src/runtime/panic.go). A function
 that defers starts an activation with its frame's open-coded defer byte and
 closure slots (`neverd_go_enter`), fills its own `jmp_buf` in its own body
 (`neverd_go_resume`), registers what `deferproc` and `deferprocStack` defer
-(`neverd_go_deferproc`), runs its deferred calls on return
+(`neverd_go_deferproc` or `neverd_go_deferproc_words`), runs its deferred calls on return
 (`neverd_go_deferreturn`) and ends the activation (`neverd_go_leave`); the
 library keeps the record, so C need not know a platform's `jmp_buf`.
 The Windows x64 helper clears the saved frame for a register-only restore.

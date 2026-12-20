@@ -23387,6 +23387,16 @@ distinguishes a call from an ordinary store.
 narrow inputs, missing contracts and barriers returning buffer space.
 `LateSkipThroughAnEarlierBridgeEntersAtItsRealFirstBlock` checks that
 LLVM C emits each label once when an empty bridge precedes the skip.
+`ARM64BoundsTheTrailingFrameThroughACopiedSize` checks that the 32-bit
+count passed through a register bounds the outgoing arguments before the
+next local. `RegistrationsCopyWordsBeforeReusingOutgoingSlots` runs both
+C views of two registrations that share storage on normal return and
+after recovering a nil panic. `ARegistrationNeedsTheEntireRecordAtTheCallSite`
+checks inconsistent layouts, sizes and partial writes.
+`GoSupport.RegisteredCallsCaptureArgumentsOnEachIteration` checks zero,
+one and two words, repeated registrations and reverse order.
+`RegistrationRejectsMismatchedClosuresAndSizes` checks that invalid
+records stop before the adapter runs.
 `GoStackArguments.ACalleeWithoutASizeTakesWhatItReads` gives `main.add` a
 record without a size: the call passes `(1, 2)` on the stack. Without any
 record, as a block split off a function's interior has, the call keeps the
