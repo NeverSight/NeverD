@@ -6580,7 +6580,10 @@ ApplicationWindow {
         if (top != visible)
           QVERIFY(
               pane->setProperty("contentY", scroll.toReal() + top - visible));
-        QTRY_VERIFY(pane->contains(pane->mapFromScene(center())));
+        // A fractional center inside the last pixel can round outside it.
+        QTRY_VERIFY2(pane->boundingRect().contains(
+                         button->mapRectToItem(pane, button->boundingRect())),
+                     qPrintable(name));
         break;
       }
       QTRY_VERIFY2(window->contentItem()->contains(center()), qPrintable(name));
@@ -6661,6 +6664,13 @@ ApplicationWindow {
       test("test" + client);
       click("disconnect" + client);
       QCOMPARE(status(client), "missing");
+    }
+    // Simulate wide translations even on a compact desktop. The three
+    // actions must wrap rather than push the next client's button offscreen.
+    for (const auto *id : {"testCodex", "disconnectCodex", "restoreCodex"}) {
+      auto *action = visibleItem(window->contentItem(), id);
+      QVERIFY2(action, id);
+      action->setImplicitWidth(150);
     }
     window->resize(460, 640);
     click("connectClaude");
