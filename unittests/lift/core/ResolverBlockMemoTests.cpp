@@ -51,11 +51,16 @@ TEST(ResolverBlockMemo, RecursiveGrowthKeepsReferencesAndOwnsEveryValue) {
     EXPECT_TRUE(Duplicate == Initial);
     EXPECT_EQ(Duplicate->second.Value, 17);
     EXPECT_EQ(Constructed, 1);
+    const auto [Existing, Added] = Memo.emplace(First, 42, Alive, Constructed);
+    EXPECT_FALSE(Added);
+    EXPECT_TRUE(Existing == Initial);
+    EXPECT_EQ(Existing->second.Value, 17);
+    EXPECT_EQ(Constructed, 2);
+    EXPECT_EQ(Alive, 1);
 
     constexpr int Count = 20000;
     for (int I = 1; I <= Count; ++I) {
-      const auto [Nested, New] =
-          Memo.try_emplace(Key{I, I}, I, Alive, Constructed);
+      const auto [Nested, New] = Memo.emplace(Key{I, I}, I, Alive, Constructed);
       ASSERT_TRUE(New);
       EXPECT_EQ(Nested->second.Value, I);
       // A caller retains its original memo entry across recursive insertions.
