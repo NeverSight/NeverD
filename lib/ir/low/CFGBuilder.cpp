@@ -38,6 +38,7 @@
 #include "neverd/ir/low/InternalNoReturn.h"
 #include "neverd/ir/low/MIPS/MIPSControlTarget.h"
 #include "neverd/ir/low/RegistrationABI.h"
+#include "neverd/ir/low/X86/X86LinuxRetpoline.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
@@ -222,12 +223,15 @@ void detail::retireReplayedI386GOTPCAmbiguities(
 
 namespace {
 
-// A shared ARM64 epilogue still executes in the branching caller's frame.
+// A shared epilogue still executes in the branching caller's frame.
 // Admit only this complete machine shape, retaining every load and SP update
 // in LowIR. This is edge evidence, not a callee ABI or exclusive range owner.
-bool isBackwardSharedEpilogue(const BinaryImage &Image, va_t FunctionEntry,
-                              va_t Source, va_t Target,
-                              const std::set<va_t> *FunctionEntries) {
+bool isSharedEpilogue(const BinaryImage &Image, va_t FunctionEntry, va_t Source,
+                      va_t Target, const std::set<va_t> *FunctionEntries) {
+  if (Image.Arch == Arch::X64) {
+    const auto Thunk = x86LinuxPreemptThunk(Image, FunctionEntry, Source);
+    return Thunk && Thunk->Restore == Target;
+  }
   if (Image.Arch != Arch::AArch64 || Image.Format != BinaryFormat::MachO ||
       Source % 4 || Target % 4 || Target >= FunctionEntry ||
       Image.findImportAt(Target))
@@ -1562,8 +1566,8 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   for (auto &[Addr, Rec] : Insns)
     if (Rec.ScalarBranchInput && Rec.IsBranch && !Rec.IsIndirect &&
         isTailCallTarget(Rec.BranchTarget) &&
-        !isBackwardSharedEpilogue(Img, CurrentFuncEntry, Addr, Rec.BranchTarget,
-                                  KnownFuncEntries)) {
+        !isSharedEpilogue(Img, CurrentFuncEntry, Addr, Rec.BranchTarget,
+                          KnownFuncEntries)) {
       rewriteAsTailCall(Rec);
       Rec.ScalarBranchInput.reset();
       ScalarTailCalls = true;
@@ -2699,8 +2703,8 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
             !isCurrentOwnedFragment(Cur) &&
             (!SourceBranch ||
              (!x86LinuxColdBranch(Img, CurrentFuncEntry, *SourceBranch, Cur) &&
-              !isBackwardSharedEpilogue(Img, CurrentFuncEntry, *SourceBranch,
-                                        Cur, KnownFuncEntries)))))) {
+              !isSharedEpilogue(Img, CurrentFuncEntry, *SourceBranch, Cur,
+                                KnownFuncEntries)))))) {
         // Reaching it is a tail call, whether by a conditional branch or by
         // falling through (see the stubs after this walk).  A disposable
         // proof snapshot keeps its decode-only accounting.
@@ -3129,8 +3133,8 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
           isTailCallTarget(Saved.BranchTarget)) {
         if (x86LinuxColdBranch(Img, CurrentFuncEntry, Saved.Addr,
                                Saved.BranchTarget) ||
-            isBackwardSharedEpilogue(Img, CurrentFuncEntry, Saved.Addr,
-                                     Saved.BranchTarget, KnownFuncEntries)) {
+            isSharedEpilogue(Img, CurrentFuncEntry, Saved.Addr,
+                             Saved.BranchTarget, KnownFuncEntries)) {
           BlockStarts.insert(Saved.BranchTarget);
           if (!ExploredAddrs.count(Saved.BranchTarget))
             Worklist.push({Saved.BranchTarget, Saved.Addr, branchMode(Saved),

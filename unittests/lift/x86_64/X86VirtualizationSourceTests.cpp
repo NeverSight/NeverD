@@ -3626,6 +3626,40 @@ TEST(X86LinuxKernelSource, OptionalNameFormatStillUsesAContextVaList) {
         "kobject_set_name");
 }
 
+TEST(X86LinuxKernelSource, VaListFactoryKeepsIndependentAllocationStores) {
+  for (bool Known : {false, true}) {
+    // cpu_device_create: fixed RDI..RCX, two spills, a call with the
+    // incoming arguments, then a field store and a va_list consumer.
+    // clang-format off
+    auto I = image(Arch::X64, BinaryFormat::ELF, {
+        0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x50,
+        0x4c, 0x89, 0x44, 0x24, 0x40, 0x4c, 0x89, 0x4c, 0x24, 0x48,
+        0x48, 0x8d, 0x45, 0x10, 0x48, 0x89, 0x44, 0x24, 8,
+        0x48, 0x8d, 0x44, 0x24, 0x20, 0xc7, 4, 0x24, 32, 0, 0, 0,
+        0x48, 0x89, 0x44, 0x24, 0x10, 0xe8, 17, 0, 0, 0,
+        0x48, 0xc7, 0x00, 0x2a, 0, 0, 0, 0x48, 0x89, 0xe7,
+        0xe8, 11, 0, 0, 0, 0xc9, 0xc3,
+        0x8b, 1, 0x03, 2, 0x03, 6, 0x03, 7, 0xc3,
+        0x8b, 7, 0xc3});
+    // clang-format on
+    const size_t Size = I.Segments.front().Data.size() - 12;
+    I.Symbols.front().Name = "cpu_device_create";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Symbols.front().Size = Size;
+    I.addSymbol(Known ? "kmalloc_trace" : "other", Entry + Size, 9, true)
+        .Origin = NameOrigin::Stated;
+    I.addSymbol("consume", Entry + Size + 9, 3, true).Origin =
+        NameOrigin::Stated;
+    markLinkedKernel(I);
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      EXPECT_EQ(F.NativeIntegerVaList, Known) << C.str();
+      EXPECT_EQ(C.contains("__builtin_va_start("), Known) << C.str();
+      EXPECT_TRUE(C.contains("0x2A") || C.contains("42")) << C.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, VaListClockAllocationKeepsTheListUpdate) {
   for (bool Known : {false, true}) {
     SCOPED_TRACE(Known);
@@ -7133,6 +7167,33 @@ BinaryImage linkedSiteImage(Arch A, std::vector<uint8_t> Code,
   return I;
 }
 
+TEST(X86LinuxKernelSource, VaListImageStorageCannotReceiveTheSaveArea) {
+  for (bool Escape : {false, true}) {
+    auto Code = sequenceLogger(false);
+    const size_t Store = Code.size() - 7;
+    // Store the unrelated R10, or the address of the register-save area
+    // in RAX. A writable global is disjoint, but storing a frame pointer
+    // into that global still escapes the area.
+    Code.insert(Code.begin() + Store, {uint8_t(Escape ? 0x48 : 0x4c), 0x89,
+                                       uint8_t(Escape ? 5 : 0x15), 0, 0, 0, 0});
+    llvm::support::endian::write32le(Code.data() + Store + 3,
+                                     SiteData - (Entry + Store + 7));
+    const size_t Size = Code.size();
+    Code.insert(Code.end(), {0x8b, 2, 0x03, 6, 0x03, 7, 0xc3});
+    auto I = linkedSiteImage(Arch::X64, std::move(Code), ".data.rel", 8);
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Symbols.front().Name = "seq_printf";
+    I.Symbols.front().Size = Size;
+    I.addSymbol("seq_vprintf", Entry + Size, 7, true).Origin =
+        NameOrigin::Stated;
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      EXPECT_EQ(F.NativeIntegerVaList, !Escape) << C.str();
+      EXPECT_EQ(C.contains("__builtin_va_start("), !Escape) << C.str();
+    });
+  }
+}
+
 void bugRecord(BinaryImage &I, unsigned Offset, va_t PC, bool Verbose,
                uint16_t Flags) {
   using namespace llvm::support::endian;
@@ -8217,7 +8278,7 @@ TEST(X86LinuxKernelSource, InterruptedWordsAreNotMissingOutgoingStores) {
     I.addSymbol("error_entry", Entry + Start, I.Segments.front().Size - Start,
                 false)
         .Origin = NameOrigin::Stated;
-    auto Check = [](BinaryImage &I, bool Matched) {
+    auto Check = [](BinaryImage &I, bool Matched, bool Gap = false) {
       checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
         // HighC can discard the unused call result along with its
         // CallInfo; the arguments must still reach the emitted call.
@@ -8234,7 +8295,17 @@ TEST(X86LinuxKernelSource, InterruptedWordsAreNotMissingOutgoingStores) {
         }
         if (Matched) {
           EXPECT_FALSE(Text.contains("no recovered")) << Text.str();
-          EXPECT_FALSE(Text.contains("var_0")) << Text.str();
+          if (Gap) {
+            EXPECT_EQ(F.Params.size(), 11u);
+            // The user edge still points at the original frame; the
+            // gap edge has copies. Both IP and CS need initialized homes.
+            for (int64_t Offset : {0, 8})
+              EXPECT_TRUE(llvm::any_of(F.MutableStackParamHomes, [=](auto H) {
+                return H.second == Offset;
+              })) << Text.str();
+          } else {
+            EXPECT_FALSE(Text.contains("var_0")) << Text.str();
+          }
           EXPECT_FALSE(Text.contains("return_address")) << Text.str();
           EXPECT_TRUE(Text.contains("arg7")) << Text.str();
         }
@@ -8242,6 +8313,70 @@ TEST(X86LinuxKernelSource, InterruptedWordsAreNotMissingOutgoingStores) {
       });
     };
     Check(I, true);
+    // The user path jumps directly to error_entry. Kernel INT3 pushes
+    // the six words in reverse order to open a gap on the same stack.
+    if (!HasCode) {
+      auto Gap = I;
+      std::vector<uint8_t> Prefix = {0xf6, 0x44, 0x24, 16, 3, 0x75, 24};
+      for (unsigned J = 0; J < 6; ++J)
+        Prefix.insert(Prefix.end(), {0xff, 0x74, 0x24, 40});
+      auto &Segment = Gap.Segments.front();
+      Segment.Data.insert(Segment.Data.begin() + 3, Prefix.begin(),
+                          Prefix.end());
+      Segment.Size = Segment.FileSz = Segment.Data.size();
+      Gap.Symbols.front().Size += Prefix.size();
+      Gap.Symbols.back().Addr += Prefix.size();
+      Check(Gap, true, true);
+      checkKernelProjection(
+          Gap,
+          [](const MedFunc &F, llvm::StringRef C) {
+            EXPECT_EQ(F.Params.size(), 11u) << C.str();
+            EXPECT_FALSE(C.contains("no recovered")) << C.str();
+            EXPECT_TRUE(C.contains("arg8) {")) << C.str();
+          },
+          Gap.Symbols.back().Addr);
+      Segment.Data[3 + Prefix.size() - 1] = 32;
+      Check(Gap, false);
+    }
+    // A split IST entry has a distinct kernel arm. Its exit jump
+    // must reach paranoid_exit, not merely the end of the CS guard.
+    for (bool Match : {true, false}) {
+      auto Split = I;
+      auto &S = Split.Segments.front();
+      const unsigned At = HasCode ? 1 : 3;
+      std::vector<uint8_t> Prefix = {0xf6, 0x44, 0x24, 16, 3, 0x75, 0};
+      auto Transfer = [&](uint8_t Opcode, unsigned Target) {
+        Prefix.insert(Prefix.end(), {Opcode, 0, 0, 0, 0});
+        llvm::support::endian::write32le(Prefix.data() + Prefix.size() - 4,
+                                         Target - At - Prefix.size());
+      };
+      const auto Helpers = S.Data.size() + 7 + (HasCode ? 43 : 18);
+      Transfer(0xe8, Helpers);
+      Prefix.insert(Prefix.end(), {0x48, 0x89, 0xe7});
+      if (HasCode) {
+        Transfer(0xe8, Helpers + 1);
+        Prefix.insert(Prefix.end(), {0x48, 0x89, 0xc4, 0x48, 0x8b, 0x74, 0x24,
+                                     120,  0x48, 0xc7, 0x44, 0x24, 120,  0xff,
+                                     0xff, 0xff, 0xff, 0x48, 0x89, 0xe7});
+      }
+      Transfer(0xe8, Helpers + 2);
+      Transfer(0xe9, Helpers + (Match ? 3 : 2));
+      Prefix[6] = Prefix.size() - 7;
+      S.Data.insert(S.Data.begin() + At, Prefix.begin(), Prefix.end());
+      ASSERT_EQ(S.Data.size(), Helpers);
+      S.Data.insert(S.Data.end(), {0xc3, 0xc3, 0xc3, 0xc3});
+      S.Size = S.FileSz = S.Data.size();
+      Split.Symbols.front().Size += Prefix.size();
+      Split.Symbols.back().Addr += Prefix.size();
+      unsigned Index = 0;
+      for (const auto *Name :
+           {"paranoid_entry", "vc_switch_off_ist", "handler", "paranoid_exit"})
+        Split.addSymbol(Name, Entry + Helpers + Index++, 1, true).Origin =
+            NameOrigin::Stated;
+      auto Calls = x86LinuxCalls(Split);
+      ASSERT_TRUE(Calls);
+      EXPECT_EQ(Calls->ExceptionFrames.contains(Entry), Match);
+    }
     // Xen: pop rcx; pop r11; jmp asm_vector. The restored RCX is
     // incoming word zero and the hardware frame starts two words later.
     auto Xen = I;
@@ -8293,6 +8428,94 @@ TEST(X86LinuxKernelSource, InterruptedWordsAreNotMissingOutgoingStores) {
     I.Segments.front().Data[Start - 6] = 0xc3; // mov rbx,rax, not rsp
     Check(I, false);
   }
+}
+
+TEST(X86LinuxKernelSource, SharedPreemptRestoreIsNotATailCall) {
+  // The restore is a separate symbol. The thunk jumps over a gap to it;
+  // it does not pass the saved GPRs as arguments. Its last JMP reaches RET.
+  for (bool Match : {true, false}) {
+    auto I = image(Arch::X64, BinaryFormat::ELF,
+                   {0x55, 0x48, 0x89, 0xe5, 0x57, 0x56, 0x52, 0x51, 0x50, 0x41,
+                    0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53, 0xe8, 23,   0,
+                    0,    0,    0xeb, 1,    0xcc, 0x41, 0x5b, 0x41, 0x5a, 0x41,
+                    0x59, 0x41, 0x58, 0x58, 0x59, 0x5a, 0x5e, 0x5f, 0x5d, 0xe9,
+                    0,    0,    0,    0,    0xc3, 0xc3});
+    I.Symbols.front().Name = "preempt_schedule_thunk";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Symbols.front().Size = 24;
+    I.addSymbol("restore", Entry + 25, 19, true).Origin = NameOrigin::Stated;
+    I.addSymbol("preempt_schedule", Entry + 45, 1, true).Origin =
+        NameOrigin::Stated;
+    if (!Match)
+      I.Segments.front().Data[33] = 0x59; // pop RCX instead of RAX
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      EXPECT_EQ(C.contains("no_caller_saved_registers"), Match) << C.str();
+      EXPECT_EQ(C.contains("disable_tail_calls"), Match) << C.str();
+      bool HasRestore = false;
+      for (const auto &B : F.Blocks)
+        HasRestore |= B.StartAddr == Entry + 25;
+      EXPECT_EQ(HasRestore, Match);
+      if (!Match)
+        return;
+      EXPECT_TRUE(F.Params.empty()) << C.str();
+      EXPECT_TRUE(F.ReturnsNoValue) << C.str();
+      // HighC can drop the CallInfo for a void call. Check the emitted
+      // statement, not how many unused return records survive.
+      EXPECT_TRUE(C.contains("    preempt_schedule();")) << C.str();
+      EXPECT_FALSE(C.contains("no recovered")) << C.str();
+      EXPECT_FALSE(C.contains("restore(")) << C.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, I386PreemptThunkRestoresEvenTheAccumulator) {
+  auto I =
+      image(Arch::X86, BinaryFormat::ELF,
+            {0x50, 0x51, 0x52, 0xe8, 4, 0, 0, 0, 0x5a, 0x59, 0x58, 0xc3, 0xc3});
+  I.Symbols.front().IsFunc = false;
+  I.Symbols.front().Name = "preempt_schedule_notrace_thunk";
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  I.Symbols.front().Size = 12;
+  I.addSymbol("preempt_schedule_notrace", Entry + 12, 1, true).Origin =
+      NameOrigin::Stated;
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+    EXPECT_TRUE(F.Params.empty()) << C.str();
+    EXPECT_TRUE(F.ReturnsNoValue) << C.str();
+    EXPECT_TRUE(C.contains("no_caller_saved_registers, disable_tail_calls"))
+        << C.str();
+    EXPECT_TRUE(C.contains("    preempt_schedule_notrace();")) << C.str();
+  });
+  I.Segments.front().Data[9] = 0x5a;
+  checkKernelProjection(I, [](const MedFunc &, llvm::StringRef C) {
+    EXPECT_FALSE(C.contains("no_caller_saved_registers")) << C.str();
+  });
+}
+
+TEST(X86LinuxKernelSource, BitmapRetryKeepsTheEntryStartAndTheStackSuffix) {
+  // Only the backedge writes ECX. The first call receives entry ECX.
+  // The three later stack loads must not slide into that register.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x55, 0x89, 0xe5, 0x53, 0x56, 0x89, 0xc3, 0x89, 0xd6,
+                  0xeb, 3,    0x8d, 0x48, 1,    0x89, 0xf2, 0x89, 0xd8,
+                  0xe8, 17,   0,    0,    0,    0x39, 0xf0, 0x72, 0xf0,
+                  0x03, 0x45, 8,    0x03, 0x45, 12,   0x03, 0x45, 16,
+                  0x5e, 0x5b, 0x5d, 0xc3, 0x01, 0xd0, 0x01, 0xc8, 0xc3});
+  I.Symbols.front().Name = "bitmap_find_next_zero_area_off";
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  I.Symbols.front().Size = 40;
+  I.addSymbol("_find_next_zero_bit", Entry + 40, 5, true).Origin =
+      NameOrigin::Stated;
+  for (va_t Also : {InvalidVA, Entry + 40})
+    checkKernelProjection(
+        I,
+        [](const MedFunc &F, llvm::StringRef C) {
+          ASSERT_EQ(F.Params.size(), 6u) << C.str();
+          EXPECT_EQ(F.Params[2].RegOff, x86reg::RCX);
+          ASSERT_EQ(F.CallInfos.size(), 1u);
+          EXPECT_EQ(F.CallInfos.front().Args.size(), 3u);
+          EXPECT_FALSE(C.contains("no recovered")) << C.str();
+        },
+        Also);
 }
 
 TEST(X86LinuxKernelSource, StaticPreemptThunkMustRestoreCallerRegisters) {

@@ -76,11 +76,14 @@ struct X86LinuxCalls {
                                              const LowFunc &Func,
                                              const LowBlock &Block,
                                              size_t Index, size_t &Work) const;
+  std::optional<va_t> ExceptionSave;
   std::optional<va_t> ExceptionReturn;
   // idtentry_body and the Xen pop/pop/jump shim have no return PC.
   struct ExceptionFrame {
     va_t Site;
     va_t Target;
+    // IP and CS, optionally preceded by a hardware error code. The INT3
+    // stack gap copies the entire five-word hardware frame instead.
     unsigned Words;
     bool Tail;
   };
