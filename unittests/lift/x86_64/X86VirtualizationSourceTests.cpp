@@ -9713,6 +9713,36 @@ TEST(X86LinuxKernelSource, StackFormatKeepsTheWholeArgumentList) {
   });
 }
 
+TEST(X86LinuxKernelSource, ColdLoopKeepsUnrelatedPreservedEntryRegisters) {
+  // Only a preserved ESI feeds the message. The synthetic preheader
+  // must not insert a new formal before the inherited frame.
+  auto I = linkedSiteImage(
+      Arch::X86, {0x55, 0x89, 0xe5, 0x56, 0x89, 0xc6, 0xeb, 0,    0x56, 0x68,
+                  0,    0,    0,    0, // push esi; push format
+                  0xe8, 13,   0,    0,    0,    0x83, 0xc4, 8,    0x8b, 0x75,
+                  0xfc, 0x85, 0xc0, 0x75, 0xeb, 0x5e, 0xc9, 0xc3, 0xc3},
+      ".rodata", 8);
+  llvm::support::endian::write32le(I.Segments.front().Data.data() + 10,
+                                   SiteTable);
+  I.Symbols.front().Name = "owner";
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  I.Symbols.front().Size = 8;
+  I.Entry = Entry + 8;
+  I.addSymbol("owner.cold", I.Entry, 24, true).Origin = NameOrigin::Stated;
+  I.addSymbol("_printk", Entry + 32, 1, true).Origin = NameOrigin::Stated;
+  I.Segments.back().Flags = SegmentFlags::Readable;
+  constexpr char Format[] = "%s";
+  std::copy_n(Format, sizeof(Format), I.Segments.back().Data.begin());
+  readX86LinuxPatchSites(I);
+  checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_EQ(F.CallInfos.size(), 1u);
+    ASSERT_EQ(F.CallInfos.front().Args.size(), 2u);
+    EXPECT_FALSE(C.contains("no recovered")) << C.str();
+    ASSERT_EQ(F.Params.size(), 1u) << C.str();
+    EXPECT_EQ(F.Params.back().RegOff, x86reg::RBP);
+  });
+}
+
 TEST(X86LinuxKernelSource, I386LoggerOnlyConsumesProvedIncomingWords) {
   // The wrapper gets three regparm inputs and a stack word. It passes
   // that word, ECX, EDX and a field of *EAX to a cdecl logger. With the

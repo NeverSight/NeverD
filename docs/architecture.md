@@ -18457,6 +18457,8 @@ regparm order before the inherited inputs; do not fill unused positions.
 For a loop back to the i386 cold entry, a consumed argument PHI can
 inherit a register on the synthetic entry edge. Bind only that incoming
 word; the latch still supplies its own definition on subsequent visits.
+The synthetic preheader is not a second machine entry. It cannot promote
+unrelated preserved registers into the inherited parameter order.
 For a proven integer result pair, a propagated RETURN operand of exactly
 one register width can supply the first word. Recover the other word
 independently, including across a branch to a shared return.

@@ -1912,15 +1912,25 @@ void recoverCallAbi(
   const MedBlockIdIndex BlockIds(Func);
   const bool ColdPart = KernelRegparm && x86LinuxColdPart(*Img, Func.Entry);
   const MedBlock *EntryBlock = nullptr;
-  for (const MedBlock &Block : Func.Blocks)
-    if ((ColdPart ? Block.isFunctionEntry(Func.Entry)
-                  : Block.StartAddr == Func.Entry) &&
-        Block.Preds.empty() && Block.ExceptionalPreds.empty())
+  const MedBlock *ColdPreheader = nullptr;
+  for (const MedBlock &Block : Func.Blocks) {
+    const bool Synthetic =
+        ColdPart && Block.Role == MedBlockRole::EntryPreheader;
+    if ((!Synthetic && Block.StartAddr != Func.Entry) || !Block.Preds.empty() ||
+        !Block.ExceptionalPreds.empty())
+      continue;
+    if (Synthetic)
+      ColdPreheader = &Block;
+    else
       EntryBlock = &Block;
-  const bool MayForwardRegparm = KernelRegparm && EntryBlock &&
-                                 !Func.ExactRegisterParameters &&
-                                 !Func.SourceParametersBound &&
-                                 !Func.StackArgumentsOnly && !Func.SkippedSSA;
+  }
+  // A synthetic edge proves only an individual PHI arm. It is not a
+  // machine entry and must not change the inherited register order.
+  const bool MayBindWord = KernelRegparm && (EntryBlock || ColdPreheader) &&
+                           !Func.ExactRegisterParameters &&
+                           !Func.SourceParametersBound &&
+                           !Func.StackArgumentsOnly && !Func.SkippedSSA;
+  const bool MayForwardRegparm = MayBindWord && EntryBlock;
   const auto RegparmInput = [&](const MedVar &V) {
     if (V.Kind != MedVar::Reg || V.SSAVer != 0 ||
         !llvm::is_contained(Convention->AlternateRegisterOrder, V.RegOff))
@@ -1948,15 +1958,14 @@ void recoverCallAbi(
     // an entry copy. SSA version -1 on the preheader edge names the
     // unchanged entry register. Bind only that edge: the call still
     // consumes the PHI, including every backedge definition.
-    if (ColdPart && EntryBlock->Role == MedBlockRole::EntryPreheader &&
-        V.Kind == MedVar::Reg && V.Size == TRI.PointerSize &&
+    if (ColdPreheader && V.Kind == MedVar::Reg && V.Size == TRI.PointerSize &&
         llvm::is_contained(Convention->AlternateRegisterOrder, V.RegOff)) {
       const auto Site = DefSites.find(V);
       if (Site.Phi && !Site.Ambiguous && !Site.Phi->ExceptionalEntry &&
           Site.Block->StartAddr == Func.Entry &&
           llvm::any_of(Site.Phi->Args, [&](const auto &Arm) {
             const auto &[Pred, Word] = Arm;
-            return Pred == EntryBlock->Id && Word.Kind == MedVar::Reg &&
+            return Pred == ColdPreheader->Id && Word.Kind == MedVar::Reg &&
                    Word.SSAVer < 0 && Word.RegOff == V.RegOff &&
                    Word.Size == V.Size;
           })) {
@@ -1964,7 +1973,7 @@ void recoverCallAbi(
         return;
       }
     }
-    if (!RegparmInput(V))
+    if (!MayForwardRegparm || !RegparmInput(V))
       return;
     // A subsequent slot may already have required a positional
     // placeholder. Fill that hole instead of adding a second
@@ -2289,7 +2298,7 @@ void recoverCallAbi(
         // still have its only use in a push, before its register is
         // repurposed for a different outgoing operand. Only the consumed
         // stack words have this evidence, never a nearby padding push.
-        if (MayForwardRegparm && !CI.StackArgumentOffsets.empty())
+        if (MayBindWord && !CI.StackArgumentOffsets.empty())
           for (auto [I, P] :
                llvm::enumerate(Op.IntegerCallSignature->Parameters))
             if (P.Kind == SourceABICarrierKind::Stack &&
@@ -5821,8 +5830,7 @@ void recoverCallAbi(
       // outgoing position. An unused register or a push around a call is
       // not an argument: require a consumed slot or an explicit setup
       // for a call without a summary.
-      if (MayForwardRegparm && FoundFP.empty() &&
-          (LocalRegparm || CompleteLogger)) {
+      if (MayBindWord && FoundFP.empty() && (LocalRegparm || CompleteLogger)) {
         for (size_t I = 0; I < IntPart.size(); ++I) {
           const int Slot = IntPartSlots[I];
           if (Slot < CalleeRegArgs ||
