@@ -61,6 +61,8 @@ struct X86LinuxCall {
   // Bind even a nonvoid definition when the reads alone cannot
   // describe its inputs (weak hooks and stack-passed records).
   bool BindDefinition = false;
+  // EDX:EAX is one argument, not two independent scalar inputs.
+  bool I386FirstArgumentPair = false;
 };
 
 /// One immutable inventory per unchanged image. Only the small set of
@@ -165,6 +167,11 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image);
 /// The bound putuser.S definition, including its inner entry. The result
 /// is a status word, independent of the width of the incoming accumulator.
 bool isX86LinuxBoundUserStore(const MedFunc &Func, Arch TheArch);
+
+/// Register prefix for a direct, fixed i386 Linux call projected as words.
+/// Only needed when the stack starts before the third register is used.
+std::optional<uint8_t> i386LinuxWordRegparm(const BinaryImage *Image,
+                                            const MedOp &Op, size_t Count);
 
 /// A checked linked declaration. This excludes thunks with a separate ABI.
 bool isX86LinuxNullaryHelper(const BinaryImage &Image, va_t Target,

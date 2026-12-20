@@ -421,6 +421,10 @@ forwarderEntryReads(const LocalRegisterEffectRefs &Funcs, Arch TheArch,
 std::map<va_t, GPRFamilyMask>
 proveUnreadCallRegisters(const LocalRegisterEffectRefs &Funcs);
 
+/// Direct calls whose i386 high result in EDX is completely overwritten
+/// on every path before a read, return or further call.
+std::set<va_t> i386UnreadHighResultSites(const LowFunc &F);
+
 /// Incoming x0-x7 never observed by a complete AAPCS64 void function.
 /// The caller must establish the void result independently of this proof.
 GPRFamilyMask unreadAArch64VoidArguments(const BinaryImage &Image,

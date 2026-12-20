@@ -42,6 +42,58 @@ bool unread(const std::map<va_t, GPRFamilyMask> &Proof, va_t Entry) {
   return It != Proof.end() && (It->second & ScratchBit);
 }
 
+TEST(CallRegisterUnread, I386HighResultNeedsAFullWriteOnEveryPath) {
+  // Branch after a call. Both arms write EDX, but neither a DX write nor
+  // a read of the high byte on the other arm proves the incoming word dead.
+  LowFunc F;
+  F.Entry = 0x1000;
+  F.Blocks.resize(3);
+  auto &Entry = F.Blocks[0];
+  Entry.Id = 0;
+  Entry.StartAddr = F.Entry;
+  Entry.Succs = {1, 2};
+  LowOp Call;
+  Call.Addr = F.Entry;
+  Call.Opcode = NdOp::CALL;
+  Call.addInput(NdVar::address(0x2000, 4));
+  LowOp Branch;
+  Branch.Addr = F.Entry + 5;
+  Branch.Opcode = NdOp::COND_BR;
+  Branch.addInput(NdVar::address(0x1020, 4));
+  Branch.addInput(NdVar::reg(x86reg::ZF, 1));
+  Entry.Ops = {Call, Branch};
+  Entry.InstructionBoundaries = {
+      {F.Entry, 5, 0, 1, InstructionMode::Default, LowInstructionControl::Call},
+      {Branch.Addr, 2, 1, 1, InstructionMode::Default,
+       LowInstructionControl::Branch, LowInstructionControlFlag::Conditional}};
+  for (int I : {1, 2}) {
+    auto &Arm = F.Blocks[I];
+    Arm.Id = I;
+    Arm.StartAddr = I == 1 ? F.Entry + 7 : 0x1020;
+    LowOp Copy;
+    Copy.Addr = Arm.StartAddr;
+    Copy.Opcode = NdOp::COPY;
+    Copy.Output = NdVar::reg(x86reg::RDX, 4);
+    Copy.addInput(NdVar::reg(x86reg::RSI, 4));
+    Arm.Ops = {Copy};
+    Arm.InstructionBoundaries = {
+        {Copy.Addr, 2, 0, 1, InstructionMode::Default}};
+  }
+  EXPECT_TRUE(i386UnreadHighResultSites(F).contains(F.Entry));
+  auto &Last = F.Blocks.back().Ops.front();
+  Last.Output.Size = 2;
+  EXPECT_TRUE(i386UnreadHighResultSites(F).empty());
+  Last.Output.Size = 4;
+  Last.Opcode = NdOp::INT_ZEXT;
+  Last.Inputs[0] = NdVar::reg(x86reg::RDX + 1, 1);
+  EXPECT_TRUE(i386UnreadHighResultSites(F).empty());
+  Last = Call;
+  Last.Addr = F.Blocks.back().StartAddr;
+  F.Blocks.back().InstructionBoundaries.front().Control =
+      LowInstructionControl::Call;
+  EXPECT_TRUE(i386UnreadHighResultSites(F).empty());
+}
+
 TEST(CallRegisterUnread, ArmTailsRequireCompleteUnconditionalOverwrites) {
   LowFunc Caller;
   Caller.Entry = 0x1000;

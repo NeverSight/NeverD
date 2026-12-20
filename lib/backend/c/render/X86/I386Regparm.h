@@ -1,0 +1,30 @@
+//===- I386Regparm.h - C register prefix for i386 words -------*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+#ifndef NEVERD_LIB_BACKEND_C_RENDER_X86_I386REGPARM_H
+#define NEVERD_LIB_BACKEND_C_RENDER_X86_I386REGPARM_H
+
+#include "llvm/ADT/StringRef.h"
+
+#include <stdexcept>
+
+namespace neverd {
+
+inline llvm::StringRef i386RegparmAttribute(unsigned Prefix) {
+  switch (Prefix) {
+  case 0:
+    return "__attribute__((regparm(0))) ";
+  case 1:
+    return "__attribute__((regparm(1))) ";
+  case 2:
+    return "__attribute__((regparm(2))) ";
+  default:
+    throw std::invalid_argument("Invalid shortened i386 register prefix");
+  }
+}
+
+} // namespace neverd
+
+#endif // NEVERD_LIB_BACKEND_C_RENDER_X86_I386REGPARM_H

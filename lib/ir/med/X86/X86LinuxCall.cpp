@@ -793,6 +793,13 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
         Call.BindDefinition = true;
         return Call;
       }
+      // pci_get_device takes two unsigned ints. A first call with
+      // a small device ID cannot narrow subsequent IDs to one byte.
+      if (Name == "pci_get_device") {
+        auto Call = registers({RAX, RDX, RCX}, RAX, Volatile);
+        Call.BindDefinition = true;
+        return Call;
+      }
       const unsigned Width =
           llvm::StringSwitch<unsigned>(Name)
               .Case("pci_write_config_byte", 1)
@@ -906,19 +913,31 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     }
     // On regparm(3), a second 64-bit integer cannot fit in the one
     // remaining register. Both words are stacked, not ECX then one slot.
-    if (Name == "ktime_add_safe" || Name == "to_ratio") {
-      Pair = true;
+    // calc_pmtimer_ref consumes three pairs but returns unsigned long.
+    // num_to_str and __inet_hash_connect take two words, a pair and
+    // a stacked word (field width or check_established, respectively).
+    const bool StackedPairAndWord =
+        Name == "num_to_str" || Name == "__inet_hash_connect";
+    if (Name == "ktime_add_safe" || Name == "to_ratio" || Name == "div64_u64" ||
+        Name == "calc_pmtimer_ref" || StackedPairAndWord) {
+      const int Words = Name == "calc_pmtimer_ref" ? 4
+                        : StackedPairAndWord       ? 3
+                                                   : 2;
+      Pair = Name != "calc_pmtimer_ref" && !StackedPairAndWord;
       auto Call = registers({RAX, RDX}, RAX, Volatile);
-      for (int Offset : {4, 8})
+      Call.BindDefinition = true;
+      Call.I386FirstArgumentPair = !StackedPairAndWord;
+      for (int I = 1; I <= Words; ++I)
         Call.Arguments.Parameters.push_back(
-            {SourceABICarrierKind::Stack, 0, Offset, 4});
+            {SourceABICarrierKind::Stack, 0, I * 4, 4});
       return Call;
     }
     if (nullaryWordResult(Name))
       return registers({}, RAX, Volatile);
-    // ACPICA's path and resource walkers take three register arguments
-    // and a stacked flag or context, not a fourth register in EBX.
-    if (Name == "acpi_ns_build_normalized_path" ||
+    // __alloc_pages takes nodemask on the stack, even when a non-NUMA
+    // build ignores preferred_nid in ECX. ACPICA's walkers likewise take
+    // three register arguments and a stacked flag or context.
+    if (Name == "__alloc_pages" || Name == "acpi_ns_build_normalized_path" ||
         Name == "acpi_walk_resources") {
       auto Call = fourRegparmWords();
       Call.BindDefinition = true;
@@ -997,9 +1016,7 @@ bool i386LinuxPairResult(llvm::StringRef Name, bool WidePhysical) {
            Name.find_first_not_of("0123456789") == llvm::StringRef::npos;
   return userWord(Name, "__get_user_") ||
          llvm::StringSwitch<bool>(Name)
-             .Cases(
-                 {"memparse", "simple_strtoull", "simple_strtoll", "div64_u64"},
-                 true)
+             .Cases({"memparse", "simple_strtoull", "simple_strtoll"}, true)
              .Cases({"prb_next_seq", "pvclock_clocksource_read"}, true)
              .Cases({"siphash_1u64", "siphash_2u64", "siphash_3u64",
                      "siphash_4u64", "siphash_1u32", "siphash_3u32"},
@@ -1639,6 +1656,38 @@ bool loadsMember(const LowBlock &Block, size_t Index,
          V.Offset == M.Pointer;
 }
 } // namespace
+
+std::optional<uint8_t> i386LinuxWordRegparm(const BinaryImage *Image,
+                                            const MedOp &Op, size_t Count) {
+  if (!Image || Image->Arch != Arch::X86 || !Op.IntegerCallSignature ||
+      Op.SourceCallHint || !Op.CalleeStackArgs || Op.CalleeRegisterArgs >= 3 ||
+      !Op.NumInputs || !Op.Inputs[0].isConst())
+    return std::nullopt;
+  const auto &Params = Op.IntegerCallSignature->Parameters;
+  using Kind = SourceABICarrierKind;
+  if (Params.size() != Count || Params.empty() ||
+      Params.back().Kind != Kind::Stack)
+    return std::nullopt;
+  // A stacked pair or record that does not fit leaves the remaining
+  // registers unused. Flattening it to C words must not fill that hole.
+  constexpr uint64_t Regs[] = {x86reg::RAX, x86reg::RDX};
+  uint8_t Prefix = 0;
+  int64_t Next = 4;
+  for (const auto &P : Params) {
+    if (P.Bytes != 4)
+      return std::nullopt;
+    if (P.Kind == Kind::Stack && P.StackOffset == Next)
+      Next += 4;
+    else if (Next == 4 && P.Kind == Kind::IntegerRegister &&
+             Prefix < std::size(Regs) && P.Register == Regs[Prefix])
+      ++Prefix;
+    else
+      return std::nullopt;
+  }
+  if (!Image->isELF() || !isLinuxKernelTypeImage(*Image))
+    return std::nullopt;
+  return Prefix;
+}
 
 bool isX86LinuxNullaryHelper(const BinaryImage &Image, va_t Target,
                              bool ReturnsWord) {
