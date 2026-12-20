@@ -2186,6 +2186,23 @@ actual outcome. A failed read, multiple distinct
 reads or a clearly complex task still favor high. Merely mentioning the tool,
 or using a text-only chat, does not qualify for this shortcut.
 
+**Knowing when to finish is separate from choosing a level.** A model
+can search alongside the first read, before any result is available.
+The read tool therefore recommends opening known paths directly. When
+all operations in an ordinary chat request are successful project file
+reads, Harness asks the model to check its work and answer in the chat
+if it has enough information. This uses the existing plain-text path.
+The model can still follow references, find missing facts, perform
+requested checks or use `submit_result` for gaps or material limitations.
+Any caveats it submits remain visible.
+
+This guidance requires no extra model call and does not depend on the
+question's wording, the number of files or the selected effort. A failed
+read or a different tool keeps the usual guidance for the rest of that
+request. Plans, goal rounds, evidence review and structured outputs
+also keep their usual paths. No tools are hidden or silently skipped.
+In particular, `list_objects` lists analysis objects, not project files.
+
 After context admission, [the effort policy](runtime/EffortPolicy.cpp)
 can ask the same model to distinguish mechanical work, routine reasoning
 and interacting constraints. It sends a bounded excerpt of the user task
@@ -4129,6 +4146,32 @@ use the chosen profile via the normal system credential store. Do not pass
 untrusted executables. The script records build and suite hashes and will
 not overwrite prior samples.
 
+To compare **only hybrid Auto** across two trusted builds, add
+`--paired-rounds N` (positive integer) to the live study with a baseline:
+
+```sh
+python3 -IB tools/neverd-harness/tests/ChatEffort.py build-harness/bin/neverd-harness \
+  --live morph --study --baseline-cli /path/to/previous/neverd-harness \
+  --paired-rounds 3 --samples hybrid-pairs.jsonl
+```
+
+This is **billable**. In each round both builds run the same 12 tasks
+plus two new file chains, with a separate project per task and build.
+The builds run next to each other. The starting build alternates by task
+and flips on the next round. Per build and round: 16 user turns, 21
+expected reads, approximately 37 main requests plus effort checks and
+any additional steps. Keep all rounds, including failures. Compare
+file turns separately from text-only controls to detect unrelated
+model and service variation.
+
+Each row's `toolSteps` lists public categories per main request, keeping
+parallel calls together. For example, `[["read","search"],["submit"]]`
+is a search alongside a read. A separate `["objects"]` or `["search"]`
+after the reads instead indicates another round trip. A turn can fail
+the strict check without an extra model request. The trace contains
+no paths, arguments or third-party tool names. The study's prescribed
+chains need no discovery; a search is not inherently wasteful in real use.
+
 The strict score requires both an exact answer and the prescribed reads:
 match the returned file contents to each call ID in order and require a
 separate model step for every dependent read. Extra tools other than result
@@ -4143,7 +4186,7 @@ Session counters are checked by delta so the follow-up is not double charged.
 The CLI exposes reported-model hashes on text-only trials; workspace trials
 verify the requested model and levels, not hidden provider routing.
 
-One Release run against live Morph (`morph-dsv41flash-1214`) used one
+The original Release run against live Morph (`morph-dsv41flash-1214`) used one
 sample per task and policy. Times are per user turn, excluding project
 setup. Tokens are totals across the 14 turns, including checks. Chains
 count eight file turns, including follow-ups.
@@ -4170,6 +4213,24 @@ in the answer field. The table is a **separate** pass after
 clarifying the delivery instructions, not a pool of the two runs.
 Hybrid checks took 9.79 seconds in the second pass. Neither faster
 answers nor equal accuracy on other tasks follow from fewer checks.
+
+**Follow-up on redundant discovery.** New traces reproduced the extra
+object listing and file search after both reads. Asking for faster
+submission alone did not fix the problem: discovery also occurred in
+parallel with reads. The file-only revision above instead favors a
+direct answer when possible, without suppressing calls or notes.
+
+Two later live passes compared this revision with `4f78155ca5` on the
+eight file tasks of the paired suite, alternating the starting build.
+The revision passed all 20 turns with all 42 prescribed reads. One
+baseline turn lacked a valid completion or first-text measurement; it
+was not rerun. On the **19 complete pairs**, strict passes went from
+17 to 19, extra discovery calls from one to zero, and total tokens
+from 78,586 to 74,335 including assessments. The median did not improve.
+In separate positive controls the model still found a missing file by
+search, read a replacement, and listed objects on request. These are
+small samples on one route, not a guarantee of fewer calls or lower
+latency. They do not supersede the six-way study.
 
 `--live morph` accepts only the catalogued `morph-dsv41flash-1214` Responses
 route at `api.morphllm.com`. `--live deepseek` instead requires the selected

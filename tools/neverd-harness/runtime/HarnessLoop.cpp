@@ -1604,6 +1604,19 @@ QString HarnessLoop::resolveEvidence(const QString &reference,
   return {};
 }
 
+// finishText already accepts plain answers without evidence or outstanding
+// work. Recommend that path only after successful file reads throughout
+// this request. An error, mixed batch or other operation keeps the usual
+// submission guidance, even if a later read succeeds.
+bool HarnessLoop::preferDirectFileReply() const {
+  return PlainChat && FileReadsOnly && !CompletedCalls.isEmpty() &&
+         !OutputSchema && !CanReportGoal && ObservedEvidence.isEmpty() &&
+         ActivePlan.isEmpty() && PendingWork.isEmpty() &&
+         BlockedWork.isEmpty() && ReportPaths.isEmpty() &&
+         ImportFacts.isEmpty() && !Notes.hasNotes() &&
+         PendingReview.Reason.isEmpty();
+}
+
 QString HarnessLoop::requestInstructions() const {
   QString instructions = System;
   // A bare number can be a subtotal, but also an identifier or a mistaken
@@ -1628,6 +1641,11 @@ QString HarnessLoop::requestInstructions() const {
       instructions +=
           "\nAnswer ordinary chat directly in the message body, in the "
           "requested format. Only use tools when the request needs them.";
+    else if (preferDirectFileReply())
+      instructions +=
+          "\nCheck your work against the files. If sufficient, reply directly "
+          "in the requested format without calling a tool. Continue only for "
+          "missing facts or requested checks. Read known paths directly.";
     else if (PlainChat && ObservedEvidence.isEmpty())
       instructions +=
           "\nRead known paths directly. Check results before submit_result. "
@@ -1670,6 +1688,10 @@ void HarnessLoop::describeResearchTools() {
     if (tool["name"] != "submit_result")
       continue;
 
+    if (preferDirectFileReply())
+      tool["description"] = "Report gaps or material limitations. Otherwise "
+                            "prefer a direct reply.";
+
     const QJsonObject text{{"type", "string"}};
     const QJsonObject textList{{"type", "array"}, {"items", text}};
     const QJsonObject status{{"type", "string"},
@@ -1704,13 +1726,18 @@ void HarnessLoop::describeResearchTools() {
         {"type", "object"},
         {"properties", fields},
         {"required", QJsonArray{"claim", "evidence_ids"}}};
+    const bool plainAnswer =
+        PlainChat && !OutputSchema && ObservedEvidence.isEmpty();
     const QJsonObject blocker{
         {"type", "string"},
         {"enum", blockerKinds()},
         {"description",
-         "Omit unless work stopped at an obstacle named in unresolved. "
-         "If unresolved is [], omit blocker. Failed checks in a completed "
-         "review are results, not obstacles to completing the review."}};
+         plainAnswer
+             ? "Omit unless blocked by an obstacle in unresolved."
+             : "Omit unless work stopped at an obstacle named in unresolved. "
+               "If unresolved is [], omit blocker. Failed checks in a "
+               "completed review are results, not obstacles to completing "
+               "the review."}};
     // Project files and project-level calculations leave no record. Say where
     // such a result belongs before the model invents a citation for it.
     const QJsonObject findingList{
@@ -1725,8 +1752,6 @@ void HarnessLoop::describeResearchTools() {
     // files it there. Caveats are that other list.
     auto gaps = textList;
     auto caveats = textList;
-    const bool plainAnswer =
-        PlainChat && !OutputSchema && ObservedEvidence.isEmpty();
     if (plainAnswer) {
       // File reads invite the model to put its arithmetic or provenance
       // here, breaking an otherwise exact answer. Notes are not private.
@@ -1763,10 +1788,9 @@ void HarnessLoop::describeResearchTools() {
             {"items", QJsonObject{{"type", "object"}}},
             {"maxItems", 0},
             {"description", "Must be empty. File reads are not records."}};
-        draft["answer"] = QJsonObject{
-            {"type", "string"},
-            {"description", "Final text in the requested format. If the user "
-                            "asks for a value only, output that value alone."}};
+        draft["answer"] =
+            QJsonObject{{"type", "string"},
+                        {"description", "Final text in the requested format."}};
       }
       required.append("answer");
     }
@@ -4567,16 +4591,22 @@ void HarnessLoop::invokeNext() {
   }
   if (FinishedCalls.size() == Calls.size()) {
     auto batch = ToolBatch::None;
-    for (const auto &result : std::as_const(Results)) {
-      if (result["skipped"].toBool() || result["cancelled"].toBool())
+    for (qsizetype i = 0; i < Results.size(); ++i) {
+      const auto &result = Results.at(i);
+      if (result["skipped"].toBool() || result["cancelled"].toBool()) {
+        FileReadsOnly = false;
         continue;
+      }
       if (result.contains("error") || result["isError"].toBool() ||
           result.contains("error_code") || result["exit_code"].toInt() != 0) {
         batch = ToolBatch::Failed;
+        FileReadsOnly = false;
         break;
       }
       batch =
           batch == ToolBatch::None ? ToolBatch::Single : ToolBatch::Multiple;
+      if (Calls.at(i).Name != "read_project_file")
+        FileReadsOnly = false;
     }
     LastBatch = batch;
     ProviderCodec::toolResults(Profile.Protocol, Current, Calls, Results);
@@ -4781,6 +4811,7 @@ bool HarnessLoop::steer(const QString &inputId, const QString &text) {
 bool HarnessLoop::applySteering() {
   while (!PendingSteers.isEmpty()) {
     LastBatch = ToolBatch::None;
+    FileReadsOnly = true;
     RequestedAnswerCorrection = false;
     Scripts = {};
     FirstInput = -1;

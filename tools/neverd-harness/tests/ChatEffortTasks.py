@@ -197,3 +197,52 @@ TASKS = tuple(Task(k, (Turn(q, a),)) for k, q, a in TEXT) + (
         ),
     ),
 )
+
+# Held out of the original six-way comparison. The hybrid-only comparison
+# includes them in both builds, with no substitutions for failed trials.
+PAIRED_TASKS = TASKS + (
+    Task(
+        "balances",
+        (
+            Turn(
+                "With read_project_file start at invoices.tsv. Follow its reference, "
+                "using the same tool. Sum the balances of the non-void invoices "
+                "after payments. Count each payment ID once. Output only the integer.",
+                "89",
+                (
+                    (
+                        "invoices.tsv",
+                        "id\tamount\tvoid\nteal\t84\tno\namber\t117\tyes\nplum\t63\tno\n"
+                        "Payments: river.tsv",
+                    ),
+                    (
+                        "river.tsv",
+                        "payment\tinvoice\tamount\np1\tteal\t34\np2\tamber\t12\n"
+                        "p3\tplum\t24\np1\tteal\t34",
+                    ),
+                ),
+            ),
+        ),
+    ),
+    Task(
+        "sensors",
+        (
+            Turn(
+                "先用 read_project_file 读记录.txt，再用同一工具按顺序读取引用文件。"
+                "按校正规则，连续达标的最长时段有多少分钟？只输出整数。",
+                "15",
+                (
+                    (
+                        "记录.txt",
+                        "读数依时间排序：12,14,16,17,18,8,20。校正规则见松木.txt。",
+                    ),
+                    ("松木.txt", "每个读数减去 2 后再判断。判定和采样说明见竹叶.txt。"),
+                    (
+                        "竹叶.txt",
+                        "校正值不低于 14 即达标。每个读数覆盖独立且连续的 5 分钟。",
+                    ),
+                ),
+            ),
+        ),
+    ),
+)

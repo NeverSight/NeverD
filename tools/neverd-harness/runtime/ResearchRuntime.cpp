@@ -1230,7 +1230,7 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
         reply(call, value);
       });
   add("read_project_file",
-      "Read a UTF-8 text file relative to the project folder.",
+      "Read known project-relative UTF-8 files without listing or searching.",
       {param("path", "Relative file path")}, [this](Call call) {
         const QString relative = argument(this, call, "path");
         // Judge the model's path as text first: resolving a network path
@@ -1412,7 +1412,8 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
     }
   }
   if (!object) {
-    add("list_objects", "List project objects, IDs and hashes.", {},
+    add("list_objects",
+        "List analysis objects (not project files), IDs and hashes.", {},
         [this](Call call) {
           QJsonArray objects;
           for (const auto &o : ProjectValue.Objects)

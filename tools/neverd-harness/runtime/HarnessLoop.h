@@ -246,6 +246,7 @@ private:
   void deliverSubmission();
   QJsonArray withInvestigation(QJsonArray history) const;
   QString requestInstructions() const;
+  bool preferDirectFileReply() const;
   bool applySteering();
   void complete(QString text, QString error = {}, bool interrupted = false,
                 const QString &draft = {});
@@ -260,6 +261,7 @@ private:
   QString EffortVerdict;
   enum class ToolBatch { None, Single, Multiple, Failed };
   ToolBatch LastBatch = ToolBatch::None;
+  bool FileReadsOnly = true;
   std::shared_ptr<RunBudget> Budget;
   ModelClient Client;
   QString StreamedText;
