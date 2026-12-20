@@ -42,8 +42,8 @@
 #include <atomic>
 #include <cctype>
 #include <iterator>
-#include <map>
 #include <optional>
+#include <vector>
 
 // The Windows SDK spells its historical const qualifier with this macro.
 #ifdef CONST
@@ -690,30 +690,49 @@ const char *neverd_function_disasm_json(neverd_session_t Sess,
       !prepareFunctionReferences(*S, Function->Entry))
     return nullptr;
   struct PhysicalInstruction {
+    va_t Address;
     const LowInstructionBoundary *Owner;
     uint16_t Size;
   };
-  std::map<va_t, PhysicalInstruction> Boundaries;
+  llvm::SmallVector<PhysicalInstruction, 32> Boundaries;
   for (const LowBlock &Block : Function->Blocks)
     for (const LowInstructionBoundary &Boundary : Block.InstructionBoundaries) {
       if (isSyntheticTailCall(Block, Boundary))
         continue;
       Boundary.forEachPhysicalInstruction([&](va_t Address, uint16_t Size) {
-        Boundaries.emplace(Address, PhysicalInstruction{&Boundary, Size});
+        if (Address >= FirstAddress)
+          Boundaries.push_back({Address, &Boundary, Size});
       });
     }
+  // Overlapping blocks can name the same physical start. Keep the first
+  // boundary in CFG order, including its decode mode and execution unit.
+  const auto ByAddress = [](const auto &A, const auto &B) {
+    return A.Address < B.Address;
+  };
+  const auto NotIncreasing = [](const auto &A, const auto &B) {
+    return A.Address >= B.Address;
+  };
+  if (std::adjacent_find(Boundaries.begin(), Boundaries.end(), NotIncreasing) !=
+      Boundaries.end()) {
+    llvm::stable_sort(Boundaries, ByAddress);
+    Boundaries.erase(std::unique(Boundaries.begin(), Boundaries.end(),
+                                 [](const auto &A, const auto &B) {
+                                   return A.Address == B.Address;
+                                 }),
+                     Boundaries.end());
+  }
   const size_t Limit = std::clamp(MaxInsns, 1, kMaxFunctionDisasmPage);
   std::string Buf;
   llvm::raw_string_ostream OS(Buf);
   OS.SetBuffered();
   OS << "{\"instructions\":[";
   InstructionFlowScratch Scratch;
-  auto At = Boundaries.lower_bound(FirstAddress);
+  auto At = Boundaries.begin();
   for (size_t Count = 0; At != Boundaries.end() && Count < Limit;
        ++At, ++Count) {
-    const auto &Boundary = *At->second.Owner;
-    const va_t Address = At->first;
-    const uint16_t Size = At->second.Size;
+    const auto &Boundary = *At->Owner;
+    const va_t Address = At->Address;
+    const uint16_t Size = At->Size;
     DecodedInsn DI;
     const auto *Bytes =
         decodeRecoveredInstruction(*S, Address, Size, Boundary.Mode, DI);
@@ -732,7 +751,7 @@ const char *neverd_function_disasm_json(neverd_session_t Sess,
   if (At == Boundaries.end())
     OS << "null";
   else
-    OS << '"' << vaHex(At->first) << '"';
+    OS << '"' << vaHex(At->Address) << '"';
   OS << '}';
   OS.flush();
   S->clearError();
