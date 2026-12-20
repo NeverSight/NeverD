@@ -1918,9 +1918,23 @@ void recoverCallAbi(
                                  !Func.ExactRegisterParameters &&
                                  !Func.SourceParametersBound &&
                                  !Func.StackArgumentsOnly && !Func.SkippedSSA;
+  const auto *ColdPart = KernelRegparm && Img->X86LinuxSites
+                             ? x86LinuxColdPart(*Img, Func.Entry)
+                             : nullptr;
+  // A cold part with an inherited frame already has a private parameter
+  // order. Keep forwarded nonvolatile inputs in it: a generated prologue
+  // can use their registers to load stacked C arguments before inline asm.
+  const bool InheritedRegparm =
+      ColdPart && !Func.IntegerArgumentRegisters.empty() &&
+      Func.IntegerArgumentRegisters.back() == x86reg::RBP &&
+      Func.MaxRegisterArguments < 0;
   const auto RegparmInput = [&](const MedVar &V) {
     if (V.Kind != MedVar::Reg || V.SSAVer != 0 ||
-        !llvm::is_contained(Convention->AlternateRegisterOrder, V.RegOff))
+        (!llvm::is_contained(Convention->AlternateRegisterOrder, V.RegOff) &&
+         !(InheritedRegparm && V.Size == TRI.PointerSize &&
+           llvm::is_contained(
+               med_calling_conv_detail::i386NonstandardArgumentRegisters(),
+               V.RegOff))))
       return false;
     const auto Site = DefSites.find(V);
     return Site.Op && !Site.Ambiguous && Site.Block == EntryBlock &&
@@ -3940,6 +3954,9 @@ void recoverCallAbi(
       // each slot's full 8-byte value from these finer records so it matches
       // what the callee reads (a single i64 it unpacks via trunc/lshr).
       std::map<int64_t, MedVar> IntStackByOff;
+      const bool ColdRegparmStack = ColdPart && LocalRegparm && RegparmStack &&
+                                    !OpenVariadicArity && !PatchedCallee &&
+                                    !Op.IsTailCall;
 
       for (int J = static_cast<int>(OI) - 1; J >= StoreScanStart; --J) {
         auto &Prev = Blk.Ops[J];
@@ -3999,13 +4016,16 @@ void recoverCallAbi(
                                         DefaultIntegerLayout.Registers,
                                         Prev.Inputs[1])))
           continue;
-        // A split i386 caller can push a still-incoming nonvolatile
-        // register as a required cdecl context argument. The declared
-        // prefix proves the slot, not any saves above the argument area.
-        const bool RequiredLoggerWord =
-            Logger && TheArch == Arch::X86 && SlotOff % SlotSize == 0 &&
-            SlotIdx < RequiredWords && Prev.Inputs[1].Size == SlotSize;
-        if (!CI.IsIndirect && !RequiredLoggerWord &&
+        // A cold continuation inherits the parent's nonvolatile GPRs.
+        // An incoming word pushed for a fixed regparm stack parameter
+        // is an argument, just like a required cdecl logger word. Neither
+        // contract justifies consuming saves above the argument area.
+        const bool RequiredKernelWord =
+            ((Logger && TheArch == Arch::X86) ||
+             (ColdRegparmStack && StackArgBase == CalleeRegArgs)) &&
+            SlotOff % SlotSize == 0 && SlotIdx < RequiredWords &&
+            Prev.Inputs[1].Size == SlotSize;
+        if (!CI.IsIndirect && !RequiredKernelWord &&
             isIncomingRegisterSave(TRI, Prev.Inputs[1], &Func)) {
           // A prologue register save spills the callee-save register's
           // *incoming* (live-in, SSA version 0) value, as `push {r11, lr}`
@@ -6200,14 +6220,19 @@ void recoverCallAbi(
       !Func.ExactRegisterParameters && !Func.SourceParametersBound &&
       !Func.StackArgumentsOnly && Func.MaxRegisterArguments < 0) {
     size_t Pos = 0;
-    for (uint64_t Reg : Convention->AlternateRegisterOrder) {
-      if (EntryOrder[Pos] == Reg) {
-        ++Pos;
-      } else if (PromoteParams.count(Reg)) {
-        EntryOrder.insert(EntryOrder.begin() + Pos, Reg);
-        ++Pos;
+    const auto Merge = [&](llvm::ArrayRef<uint64_t> Order) {
+      for (uint64_t Reg : Order) {
+        if (EntryOrder[Pos] == Reg) {
+          ++Pos;
+        } else if (PromoteParams.count(Reg)) {
+          EntryOrder.insert(EntryOrder.begin() + Pos, Reg);
+          ++Pos;
+        }
       }
-    }
+    };
+    Merge(Convention->AlternateRegisterOrder);
+    if (InheritedRegparm)
+      Merge(med_calling_conv_detail::i386NonstandardArgumentRegisters());
   }
 
   // The parameters below are numbered in this function's own register

@@ -117,16 +117,35 @@ stackedVoidParameters(llvm::StringRef Name, Arch TheArch) {
   if (TheArch == Arch::X86) {
     // fs/seq_file.c: a u64 cannot use just ECX under regparm(3).
     // The optional width follows both halves on the stack.
-    static constexpr Param Sequence[] = {
+    static constexpr Param StackedPair[] = {
         {Kind::IntegerRegister, x86reg::RAX, 0, 4},
         {Kind::IntegerRegister, x86reg::RDX, 0, 4},
         {Kind::Stack, 0, 4, 4},
         {Kind::Stack, 0, 8, 4},
-        {Kind::Stack, 0, 12, 4}};
+        {Kind::Stack, 0, 12, 4},
+        {Kind::Stack, 0, 16, 4}};
     if (Name == "seq_put_decimal_ull" || Name == "seq_put_decimal_ll")
-      return llvm::ArrayRef(Sequence).drop_back();
+      return llvm::ArrayRef(StackedPair).take_front(4);
     if (Name == "seq_put_decimal_ull_width" || Name == "seq_put_hex_ll")
-      return Sequence;
+      return llvm::ArrayRef(StackedPair).take_front(5);
+    // kernel/power/hibernate.c: two ktime_t values, page count, message.
+    // kernel/resource.c: device, parent, two wide resource_size_t values.
+    // Only the first two physical words are in registers in either case.
+    if (Name == "swsusp_show_speed" || Name == "__devm_release_region")
+      return StackedPair;
+    static constexpr Param Words[] = {
+        {Kind::IntegerRegister, x86reg::RAX, 0, 4},
+        {Kind::IntegerRegister, x86reg::RDX, 0, 4},
+        {Kind::IntegerRegister, x86reg::RCX, 0, 4},
+        {Kind::Stack, 0, 4, 4},
+        {Kind::Stack, 0, 8, 4},
+        {Kind::Stack, 0, 12, 4}};
+    // kernel/panic.c: file, line, caller, taint, regs, args.
+    if (Name == "__warn")
+      return Words;
+    if (Name == "irq_domain_associate_many" ||
+        Name == "pcpu_memcg_post_alloc_hook")
+      return llvm::ArrayRef(Words).take_front(4);
   } else if (TheArch == Arch::X64 && Name == "ZSTD_customFree")
     return zstdMemoryParameters(Name);
   return {};
@@ -674,6 +693,15 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
       Call.BindDefinition = true;
       return Call;
     }
+    // The buffer stays in ECX even if the unselected sysctl wrapper
+    // forwards it without a local use. lenp and ppos are stacked.
+    if (Name == "proc_dointvec_minmax") {
+      auto Call = fourRegparmWords();
+      Call.Arguments.Parameters.push_back(
+          {SourceABICarrierKind::Stack, 0, 8, 4});
+      Call.BindDefinition = true;
+      return Call;
+    }
     if (Name == "_find_next_zero_bit" || Name == "_find_next_bit")
       return registers({RAX, RDX, RCX}, RAX, Volatile);
     if (rawPciAccess(Name))
@@ -949,6 +977,10 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
       Call.BindDefinition = true;
       return Call;
     }
+    // Without evidence of a wide physical address, a resource may
+    // fit in ECX. Do not apply the six-word layout to that kernel.
+    if (Name == "__devm_release_region" && !WidePhysical)
+      return std::nullopt;
     if (auto Count = x86LinuxVoidParameters(Name, Image.Arch)) {
       if (*Count > 2) {
         const auto Params = stackedVoidParameters(Name, Image.Arch);
@@ -1772,18 +1804,14 @@ std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
                                          const MedFunc &Func,
                                          const X86LinuxCalls *Calls) {
   const bool Wide = Image.Arch == Arch::X64;
-  if ((!Wide && Image.Arch != Arch::X86) || !Image.X86LinuxSites)
+  if (!Wide && Image.Arch != Arch::X86)
     return std::nullopt;
-  const auto &Parts = Image.X86LinuxSites->ColdParts;
-  const auto It = Parts.find(Func.Entry);
-  if (It == Parts.end())
+  const auto *Owner = x86LinuxColdPart(Image, Func.Entry);
+  if (!Owner)
     return std::nullopt;
-  // Reuse the loader's compilation-unit identity and validated code ranges.
-  const auto &Part = It->second;
+  const auto &Part = *Owner;
   if (Part.ParentSize > limits::ir::kSourceFrameAnalysisRemaining ||
-      Part.Size > limits::ir::kSourceFrameAnalysisRemaining - Part.ParentSize ||
-      Image.hasBytePatchIn(Part.Parent, Part.ParentSize) ||
-      Image.hasBytePatchIn(Func.Entry, Part.Size))
+      Part.Size > limits::ir::kSourceFrameAnalysisRemaining - Part.ParentSize)
     return std::nullopt;
   const auto *Bytes = Image.readVA(Part.Parent, Part.ParentSize);
   const auto *Cold = Image.readVA(Func.Entry, Part.Size);
@@ -1888,8 +1916,8 @@ std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
             continue;
           }
           const auto *Sibling = Image.findSymbolAt(Target);
-          if (D != 0 || Parts.contains(Target) || !Sibling ||
-              !Sibling->IsFunc || !Sibling->Size ||
+          if (D != 0 || Image.X86LinuxSites->ColdParts.contains(Target) ||
+              !Sibling || !Sibling->IsFunc || !Sibling->Size ||
               helperName(Image, Target).empty())
             return std::nullopt;
         }
@@ -2060,9 +2088,9 @@ void bindX86LinuxVoidCalls(const BinaryImage &Image,
   // Only an indirect candidate needs the module-wide slot index.
   std::shared_ptr<const X86LinuxCalls> Slots;
   llvm::DenseMap<va_t, const LowFunc *> Bodies;
-  // Physical word counts, including an unsplit i386 double word and
-  // the width of a sequence writer.
-  std::array<TypeRef, 6> Signatures;
+  // Index by physical word count. Two i386 double words and two
+  // scalar arguments need six slots, as does the warning helper.
+  std::array<TypeRef, 7> Signatures;
   TypeRef VectorHandler;
   for (MedFunc &F : Functions) {
     std::optional<MedBlockIdIndex> Blocks;
