@@ -1,6 +1,18 @@
+//===- SourceCallExecution.h - Run generated C calls -----------*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Compile generated C and run source call comparisons with the host tools.
+///
+//===----------------------------------------------------------------------===//
+
 #ifndef NEVERD_TEST_SOURCECALLEXECUTION_H
 #define NEVERD_TEST_SOURCECALLEXECUTION_H
 
+#include "SourceCallLimits.h"
 #include "gtest/gtest.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -110,8 +122,9 @@ inline void compileSource(const std::string &Source,
   if (!Execute)
     Arguments.push_back("-fsyntax-only");
   std::string Error;
-  const int Compiled = compileProgram(Arguments, SourcePath, BinaryPath,
-                                      Redirects, 30, Error, NeedsCallerFrame);
+  const int Compiled =
+      compileProgram(Arguments, SourcePath, BinaryPath, Redirects,
+                     kCompileTimeoutSeconds, Error, NeedsCallerFrame);
   const auto ReadErrors = [&] {
     auto Buffer = llvm::MemoryBuffer::getFile(ErrorPath);
     return Buffer ? (*Buffer)->getBuffer().str() : std::string{};
@@ -119,8 +132,9 @@ inline void compileSource(const std::string &Source,
   ASSERT_EQ(Compiled, 0) << Error << ReadErrors() << '\n' << Source;
   if (!Execute)
     return;
-  const int Ran = llvm::sys::ExecuteAndWait(
-      BinaryPath, {BinaryPath}, std::nullopt, Redirects, 30, 0, &Error);
+  const int Ran =
+      llvm::sys::ExecuteAndWait(BinaryPath, {BinaryPath}, std::nullopt,
+                                Redirects, kRunTimeoutSeconds, 0, &Error);
   ASSERT_EQ(Ran, 0) << Error << ReadErrors() << '\n' << Source;
 }
 
