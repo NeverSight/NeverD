@@ -2498,17 +2498,6 @@ def _verified_host_skips(
             if (
                 reason in _HOST_SKIP_REASONS
                 or reason in _TARGET_SKIP_REASONS.get(target, ())
-                # ProcessFixtures.cmake builds X64-hosted.elf against the
-                # host libc. The other startup fixtures cover both ISAs.
-                or (
-                    profile == "linux-semantic"
-                    and target == "NeverDLinuxProcessTests"
-                    and reason == "the hosted program is x86-64"
-                    and fnmatch.fnmatchcase(
-                        filters[0],
-                        "Backends/LinuxStartup.HostedProgramRunsThroughTheHostInterpreter/*ARM64",
-                    )
-                )
                 or (
                     profile != "linux-semantic"
                     and target in {"NeverDDriverEmulationTests", "NeverDNativeDriverTests"}
