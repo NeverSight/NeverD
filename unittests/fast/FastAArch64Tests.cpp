@@ -406,7 +406,7 @@ TEST(FastAArch64, AFunctionNamesTheStackWordsItReads) {
                        Code.data(), Code.data() + Code.size());
     const std::string Out =
         fasttest::decompile(Image, {{0x401000, "adds"}, {0x401010, "calls"}});
-    EXPECT_NE(Out.find("adds(uint64_t x0, uint64_t x1, uint32_t stack_0)"),
+    EXPECT_NE(Out.find("adds(uint64_t x0, uint32_t x1, uint32_t stack_0)"),
               std::string::npos)
         << Out;
     const std::string Calls = functionText(Out, "calls");
@@ -431,7 +431,7 @@ TEST(FastAArch64, AMachOImageListsNoStackWords) {
   fasttest::setFormat(Image, BinaryFormat::MachO);
   const std::string Out =
       fasttest::decompile(Image, {{0x401000, "adds"}, {0x401010, "calls"}});
-  EXPECT_NE(Out.find("adds(uint64_t x0, uint64_t x1)\n"), std::string::npos)
+  EXPECT_NE(Out.find("adds(uint64_t x0, uint32_t x1)\n"), std::string::npos)
       << Out;
   EXPECT_NE(functionText(Out, "calls").find("adds(1, 2)"), std::string::npos)
       << Out;
@@ -465,7 +465,7 @@ TEST(FastAArch64, AGoImageListsNoStackWords) {
   for (const BinaryImage *Image : {&T.Img, &Restricted}) {
     const std::string Out = fasttest::decompile(
         *Image, {{kTextVA, "adds"}, {kTextVA + 0x10, "calls"}});
-    EXPECT_NE(Out.find("adds(uint64_t x0, uint64_t x1)\n"), std::string::npos)
+    EXPECT_NE(Out.find("adds(uint64_t x0, uint32_t x1)\n"), std::string::npos)
         << Out;
     EXPECT_NE(functionText(Out, "calls").find("adds(1, 2)"), std::string::npos)
         << Out;
@@ -474,10 +474,9 @@ TEST(FastAArch64, AGoImageListsNoStackWords) {
 
 TEST(FastAArch64, ReturnsThroughTheLinkRegister) {
   const std::string Function = functionText(decompile(), "add_one");
-  EXPECT_NE(Function.find("add_one(uint64_t x0)"), std::string::npos)
+  EXPECT_NE(Function.find("add_one(uint32_t x0)"), std::string::npos)
       << Function;
-  EXPECT_NE(Function.find("return (uint32_t)x0 + 1;"), std::string::npos)
-      << Function;
+  EXPECT_NE(Function.find("return x0 + 1;"), std::string::npos) << Function;
 }
 
 TEST(FastAArch64, LeavesTheSignedAndSavedLinkRegisterOut) {
@@ -502,7 +501,7 @@ TEST(FastAArch64, ReadsAnAddressOfTwoRegistersAsMemory) {
       << Function;
   EXPECT_NE(Function.find("uint64_t v1 = x0 + (x1 << 2);"), std::string::npos)
       << Function;
-  EXPECT_NE(Function.find("*(uint32_t *)v1 = (uint32_t)x2;"), std::string::npos)
+  EXPECT_NE(Function.find("*(uint32_t *)v1 = x2;"), std::string::npos)
       << Function;
   EXPECT_NE(Function.find("(int32_t)v3"), std::string::npos) << Function;
   EXPECT_EQ(Function.find("__"), std::string::npos) << Function;
@@ -591,7 +590,7 @@ TEST(FastAArch64, WritesAFunctionTheSameWhateverWasReadBeforeIt) {
       fasttest::decompile(fixtureImage(), {{After, "after"}}), "after");
   setWorkerThreadCount(0);
   EXPECT_EQ(Together, Alone);
-  EXPECT_NE(Alone.find("return (uint32_t)x0 + 2;"), std::string::npos) << Alone;
+  EXPECT_NE(Alone.find("return x0 + 2;"), std::string::npos) << Alone;
   EXPECT_EQ(Together.find("q3"), std::string::npos) << Together;
   // many itself ends where it returns: no register is kept after that.
   const std::string Many = functionText(decompile(), "many");
@@ -657,8 +656,7 @@ TEST(FastAArch64, ReadsTheSameEntryInLinkedImagesAndMappedCode) {
       ASSERT_EQ(Out.Functions.size(), 1u);
       const auto &Fn = Out.Functions.front();
       EXPECT_TRUE(Fn.LeftOut.empty()) << Fn.LeftOut;
-      EXPECT_NE(Fn.Text.find("return (uint32_t)x0 + 1;"), std::string::npos)
-          << Fn.Text;
+      EXPECT_NE(Fn.Text.find("return x0 + 1;"), std::string::npos) << Fn.Text;
       ASSERT_FALSE(Fn.Instructions.empty());
       EXPECT_EQ(Fn.Instructions.front().first, AddOne);
     }

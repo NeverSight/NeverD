@@ -340,6 +340,23 @@ private:
   std::vector<uint8_t> CellAssigned;
   std::vector<uint8_t> CellTaken;
   std::vector<uint32_t> RegistersDeclared;
+  /// By cell: the bytes of an integer argument register the function's
+  /// text reads, where every read in it of what a block was entered with
+  /// in the register is a read of its low bytes; zero for any other cell.
+  /// The heading gives such a parameter that width, and the text reads its
+  /// name at it: `uint32_t rdi`.
+  std::vector<uint8_t> ParameterBytes;
+  /// Scratch of narrowParameters(): by value, how the text reads it, zero
+  /// where it shows none of it; by cell, whether it is read whole or is no
+  /// register to narrow.
+  std::vector<uint8_t> ShownValue;
+  std::vector<uint8_t> ReadWhole;
+  /// Finds ParameterBytes for the function printed.
+  void narrowParameters();
+  /// Whether \p N, what a block was entered with in a cell, is a value
+  /// every landing pad starts with, as the exception's selector is: no read
+  /// of the register the function was entered with, as the flow counts it.
+  bool padValue(const ValueNode &N) const;
   /// Finds them for the function printed.
   void floatTypes();
   /// The text of \p V where a floating value of \p Bytes is wanted: what

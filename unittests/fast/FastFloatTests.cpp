@@ -881,8 +881,8 @@ TEST(FastFloat, ReadsAArch64ConditionsOfAComparisonAsComparisons) {
 // floating: so is an integer register it chooses that nothing else reads.
 TEST(FastFloat, WritesAChoiceOfFloatingValuesAsFloating) {
   expectHas(functionText(aarch64Text(), "pick"),
-            {"pick(uint64_t x0, uint64_t x1, double x2)",
-             "double v1 = (uint32_t)x0 == 0 ? (double)(int32_t)x1 : x2;",
+            {"pick(uint32_t x0, uint32_t x1, double x2)",
+             "double v1 = x0 == 0 ? (double)(int32_t)x1 : x2;",
              "return v1 + v1;"});
 }
 

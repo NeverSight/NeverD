@@ -488,7 +488,7 @@ TEST(FastMIPS, ReadsA64BitJumpTableOfOffsetsFromGP) {
   // The low word of a word a 32-bit operation made, widened with its sign,
   // is that word widened with zeros.
   const std::string Wide = functionText(Text, "f_wide");
-  EXPECT_NE(Wide.find("return (uint32_t)a0 - 4;"), std::string::npos) << Wide;
+  EXPECT_NE(Wide.find("return a0 - 4;"), std::string::npos) << Wide;
 }
 
 // FPXX code means the same under either FR mode, so the route reads it as
@@ -604,7 +604,7 @@ TEST(FastMIPS, ReadsFloatingInstructionsAsCOperationsWhereTheyMeanTheSame) {
         << Function << "\n"
         << Text;
   Has("unknown", "uint64_t u1 = __neverd_mips_unpredictable();");
-  Has("unknown", "(uint64_t)(uint32_t)u1 << 32 | (uint32_t)a0;");
+  Has("unknown", "(uint64_t)(uint32_t)u1 << 32 | a0;");
   // Code of the 2008 NaN encoding saturates, as LowIR's conversions do.
   const std::string NaN2008 = decompileFloating(llvm::ELF::EF_MIPS_NAN2008);
   EXPECT_NE(

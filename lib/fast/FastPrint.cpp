@@ -22,6 +22,7 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/bit.h"
 
 #include <algorithm>
 #include <cmath>
@@ -227,6 +228,12 @@ void FunctionPrinter::cellName(uint32_t Cell) {
 void FunctionPrinter::temp(uint32_t Number) {
   Out->append(Registers.TemporaryPrefix);
   decimal(Number);
+}
+
+bool FunctionPrinter::padValue(const ValueNode &N) const {
+  return N.B < Graph->Blocks.size() && Graph->Blocks[N.B].LandingPad &&
+         Graph->Blocks[N.B].PredCount == 0 &&
+         Registers.sharedAtLandingPads(N.A);
 }
 
 void FunctionPrinter::entryName(const ValueNode &N) {
@@ -785,7 +792,12 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
   }
   case ValueKind::Entry:
     entryName(N);
-    return typed(Registers.cellBytes(N.A), PrecPrimary);
+    // A parameter the heading declares narrower is of that type.
+    return typed(N.A < ParameterBytes.size() && ParameterBytes[N.A] &&
+                         !padValue(N)
+                     ? ParameterBytes[N.A]
+                     : Registers.cellBytes(N.A),
+                 PrecPrimary);
   case ValueKind::Load: {
     const bool Wrapped = PrecUnary < Parent;
     if (Wrapped)
@@ -1141,6 +1153,14 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
   case NdOp::SUBBYTES: {
     const uint64_t Offset = Values.constantBits(N.B);
     if (Offset == 0) {
+      // The low bytes of a parameter declared as wide as they are: the
+      // parameter itself.
+      if (const ValueNode &Whole = Values.node(N.A);
+          Whole.Kind == ValueKind::Entry && Whole.A < ParameterBytes.size() &&
+          ParameterBytes[Whole.A] == N.Size && !padValue(Whole)) {
+        entryName(Whole);
+        return typed(N.Size, PrecPrimary);
+      }
       const size_t At = Out->size();
       const Shown T = value(N.A, Parent);
       // A text of this very width already is its own low bytes.
@@ -5138,6 +5158,147 @@ void FunctionPrinter::returnTypeName(std::string &To) const {
     To.append("void");
 }
 
+void FunctionPrinter::narrowParameters() {
+  ParameterBytes.assign(Registers.CellCount, 0);
+  if (Graph->Entry == NoBlock)
+    return;
+  // Only an argument register the function is entered with a value in,
+  // and something reads the low bytes of, can be a narrower parameter.
+  // The values record each such read: most functions end here. Open counts
+  // the registers still taken for narrower, and OpenMask has the bit the
+  // flow gave each.
+  unsigned Open = 0;
+  uint64_t OpenMask = 0;
+  for (Value Whole : Values.lowEntryReads()) {
+    const ValueNode &N = Values.node(Whole);
+    const unsigned Index = Flow->indexOf(N.A);
+    if (Index >= 64 || ((OpenMask >> Index) & 1) ||
+        !llvm::is_contained(Registers.IntegerArguments, N.A) ||
+        (N.A < CellFloat.size() && CellFloat[N.A]) ||
+        !Flow->liveIn(Graph->Entry, N.A))
+      continue;
+    if (!Open)
+      ReadWhole.assign(Registers.CellCount, 1);
+    ReadWhole[N.A] = 0;
+    OpenMask |= uint64_t(1) << Index;
+    ++Open;
+  }
+  if (!Open)
+    return;
+  const auto Close = [&](uint32_t Cell) {
+    ReadWhole[Cell] = 1;
+    OpenMask &= ~(uint64_t(1) << Flow->indexOf(Cell));
+    --Open;
+  };
+  // What the text can show of those registers: the values its statements
+  // read and the cells its blocks leave for later ones are made of, as far
+  // as they read one. Each is marked with how it is read: whole, or only as
+  // the low one, two or four bytes of it. The flow knows the registers each
+  // value and each block's statements read, so nothing else is walked; what
+  // a landing pad starts with is a read of none there, as it is none here.
+  enum : uint8_t { Whole = 1 };
+  ShownValue.assign(Values.size(), 0);
+  Value Top = 0;
+  const auto Read = [&](Value X) {
+    if (!(Flow->leaves(X) & OpenMask))
+      return;
+    ShownValue[X] |= Whole;
+    Top = std::max(Top, X);
+    // What a statement reads of such a register as it found it ends the
+    // search for it here.
+    if (const ValueNode &N = Values.node(X); N.Kind == ValueKind::Entry)
+      Close(N.A);
+  };
+  for (uint32_t Id : Graph->Order) {
+    if (!Open)
+      return;
+    const BlockBody &B = Body->Blocks[Id];
+    if (Flow->reads(Id) & OpenMask)
+      for (uint32_t I = B.FirstStatement;
+           I != B.FirstStatement + B.StatementCount; ++I) {
+        if (Saves[I])
+          continue;
+        const Statement &S = Body->Statements[I];
+        // A transfer names what its callee takes of the registers and
+        // words set for it, which is asked only where one of them reads
+        // such a register.
+        if (S.Kind == StatementKind::Call ||
+            S.Kind == StatementKind::TailCall ||
+            S.Kind == StatementKind::RunsInto ||
+            (S.Kind == StatementKind::ComputedJump &&
+             S.Jump == JumpKind::Tail)) {
+          uint64_t Reads = Flow->leaves(S.A);
+          for (Value X : Body->operands(S))
+            Reads |= Flow->leaves(X);
+          if (!(Reads & OpenMask))
+            continue;
+        }
+        Flow->forEachUse(*Body, S, Read, /*Written=*/true);
+      }
+    for (const CellValue &Left : Body->outs(B)) {
+      if (!Flow->liveOut(Id, Left.Cell))
+        continue;
+      if (const ValueNode &Held = Values.node(Left.V);
+          Held.Kind == ValueKind::Entry && Held.A == Left.Cell && Held.B == Id)
+        continue;
+      Read(Left.V);
+    }
+  }
+  // Nodes are made after their operands, so one pass back from the last
+  // one marked marks every value a shown one is made of before it comes
+  // to it.
+  const auto Mark = [&](Value X) {
+    if (Flow->leaves(X) & OpenMask)
+      ShownValue[X] |= Whole;
+  };
+  for (Value V = Top + 1; V-- > 1 && Open;) {
+    const uint8_t Marks = ShownValue[V];
+    if (!Marks)
+      continue;
+    const ValueNode &N = Values.node(V);
+    switch (N.Kind) {
+    case ValueKind::Entry:
+      if (ReadWhole[N.A])
+        break;
+      if (Marks & Whole)
+        Close(N.A);
+      else
+        // The widest of the low reads: their marks are twice their bytes.
+        ParameterBytes[N.A] =
+            std::max<uint8_t>(ParameterBytes[N.A], llvm::bit_floor(Marks) >> 1);
+      break;
+    case ValueKind::Operation:
+      // The low bytes of a value are a read of those bytes of it.
+      if (N.Opcode == NdOp::SUBBYTES &&
+          (N.Size == 1 || N.Size == 2 || N.Size == 4) &&
+          Values.asConstant(N.B) == std::optional<uint64_t>(0)) {
+        if (Flow->leaves(N.A) & OpenMask)
+          ShownValue[N.A] |= static_cast<uint8_t>(N.Size << 1);
+        break;
+      }
+      Mark(N.A);
+      Mark(N.B);
+      Mark(N.C);
+      break;
+    case ValueKind::Load:
+      Mark(N.A);
+      break;
+    case ValueKind::Piece:
+      Mark(N.A);
+      Mark(N.B);
+      break;
+    default:
+      break;
+    }
+  }
+  // An integer argument register read only so, at one, two or four bytes
+  // of more, is a parameter of that width.
+  for (uint32_t Cell : Registers.IntegerArguments)
+    if (Cell < ParameterBytes.size() &&
+        (ReadWhole[Cell] || ParameterBytes[Cell] >= Registers.cellBytes(Cell)))
+      ParameterBytes[Cell] = 0;
+}
+
 unsigned FunctionPrinter::narrowResult() {
   const uint32_t Cell = Registers.IntegerResult;
   if (Cell == UINT32_MAX || Flow->returnsNothing())
@@ -5343,6 +5504,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   ResultBytes = narrowResult();
   findProtector();
   floatTypes();
+  narrowParameters();
   // The blocks that write nothing and go on to one block: no statement of
   // theirs is written, no register they change is read later, and one way
   // leads on.
@@ -5412,7 +5574,9 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     else if (Cell < CellFloat.size() && CellFloat[Cell])
       Text.append(floatTypeName(CellFloat[Cell]));
     else
-      type(Registers.cellBytes(Cell));
+      type(Cell < ParameterBytes.size() && ParameterBytes[Cell]
+               ? ParameterBytes[Cell]
+               : Registers.cellBytes(Cell));
     Text.push_back(' ');
     cellName(Cell);
   };
@@ -5484,6 +5648,10 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   }
   Text.append(")\n{\n");
   size_t BodyStart = Text.size();
+  // Only a cell the heading declares has the width it was found to have.
+  for (uint32_t Cell : Registers.IntegerArguments)
+    if (Cell < ParameterBytes.size() && !CellTaken[Cell])
+      ParameterBytes[Cell] = 0;
   if (!F.SharedFailure.empty()) {
     Text.append("    // Could not follow all shared code.\n    // ");
     Text.append(F.SharedFailure);

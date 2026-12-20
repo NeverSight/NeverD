@@ -102,6 +102,10 @@ public:
     WatchSize = Last - First + 1;
   }
   llvm::ArrayRef<Value> watched() const { return Watched; }
+  /// What blocks were entered with in a cell, each once for every width
+  /// its low bytes were first read at: a cell no such value names is read
+  /// whole wherever it is read.
+  llvm::ArrayRef<Value> lowEntryReads() const { return LowEntryReads; }
 
   Value constant(uint64_t Bits, unsigned Size, uint8_t Provenance = 0);
   /// The value the program counter, or the register a call leaves its
@@ -200,6 +204,9 @@ private:
   /// the operand. A scalar bitwise operation can then use that value directly.
   Value bytes(Value V, unsigned Offset, unsigned Size, bool &Exposed,
               unsigned &Budget);
+  /// The slice node itself, for a value no rule reads the bytes of
+  /// through.
+  Value slice(Value V, ValueKind Kind, unsigned Offset, unsigned Size);
   Value simplify(NdOp Opcode, unsigned Size, Value A, Value B, Value C);
   Value intern(ValueNode Node);
   Value make(ValueKind Kind, NdOp Opcode, unsigned Size, uint8_t Aux,
@@ -237,6 +244,7 @@ private:
   uint64_t WatchFirst = 0;
   uint64_t WatchSize = 0;
   std::vector<Value> Watched;
+  std::vector<Value> LowEntryReads;
   /// By value: a constant inside the watched range that only counter()
   /// has made.
   std::vector<uint8_t> OnlyCounted;

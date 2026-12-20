@@ -18105,7 +18105,34 @@ is read and written at. A register the text assigns is declared at the top
 of the body too, with the other registers of its width on one line, unless
 the heading takes it as a parameter: `uint64_t rax, rcx;`. A register the
 text only reads is no variable of the function, and stays undeclared as
-what it was entered with. The address of a frame slot, where arithmetic takes
+what it was entered with.
+
+An integer argument register is a parameter as wide as the function reads
+it. Where every value the text can show reads what a block was entered
+with in the register through its low one, two or four bytes, the heading
+gives the parameter that width and the text reads its name without a
+cast: `uint32_t rdi`, and `rdi + 1` in place of `(uint32_t)rdi + 1`. The
+text may assign such a register, since everything after reads only those
+bytes of it. A read of the whole register, as in an address, a pass to a
+callee or a copy another block reads, or a read of other bytes of it
+keeps the register's width; so does a register the function is not
+entered with a value in, which the heading lists only for its position.
+A register no heading takes, as in a listing whose prototype is unknown,
+is declared nowhere, so each read of its low bytes keeps its cast. What
+the unwinder leaves a landing pad in an argument register has a name of
+its own and is no read of the parameter. This is a width, as a frame
+slot's is, and no claim about the source type beyond it: code compiled
+without optimization stores each parameter to its slot at the width its
+type has, so there the width is the type's.
+
+The search costs little where it finds nothing. The value graph records
+each first read of the low bytes of what a block was entered with, so a
+function with no such read of an argument register it is entered with is
+not walked for this at all. In the others the walk follows only what the
+flow found to read such a register: the blocks whose statements do, the
+transfers one of whose operands does, and the values made of one.
+
+The address of a frame slot, where arithmetic takes
 it, is written as a number as wide as an address, `(uint64_t)&local_20 +
 x`: C would move a pointer to a slot wider than a byte by whole slots, takes
 no bits of a pointer, and a pointer of a 64-bit host does not wrap where a
