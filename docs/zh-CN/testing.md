@@ -756,6 +756,13 @@ personality 保留、生成的 catch 目标，以及重新加载后的 IP-to-sta
 `ADeferredWordCannotComeFromOnlyOneArm` 让一个分支在掩码置位前跳过参数保存，
 要求两条 C 路径都说明缺失的参数。
 `AnEmptyCallbackHasAnExplicitVoidPrototype` 检查 LLVM C 对空帧函数的显式无参声明。
+`AStoringBarrierKeepsItsOwnCallBesidePanic` 在两条 C 路径中执行写屏障，
+同时核对写入的指针和调用次数，避免普通存储代替调用。
+`ABarrierMustBindTheExpectedPairBeforeSSA` 和
+`ABarrierNameAloneProvesNoRegisterCall` 检查参数颠倒、缺失、过窄，
+以及缺少调用约定或返回缓冲区的情形。
+`LateSkipThroughAnEarlierBridgeEntersAtItsRealFirstBlock` 检查跳转经过
+位置靠前的空块时 LLVM C 的每个标签只输出一次。
 
 除 Windows 表模型以外的一切都集中在一个聚焦 target 中。
 `NeverDLanguageEHTests` 覆盖 DWARF 帧链、Itanium 语言特定数据区、ARM EHABI、

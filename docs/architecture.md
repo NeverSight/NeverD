@@ -7238,6 +7238,16 @@ return address. Go's arm64 code saves its frame pointer there. The flow
 also records calls to recover(), compiler-generated wrappers
 (`GoModuleInfo::WrapperEntries`) and the reasons for any refusal.
 
+In a stack-ABI module, a storing write barrier takes the address and
+value in its own registers even when the caller panics or defers. Both
+C views retain this returning call, including its collector effects, and
+lower the surrounding panic and defer calls independently. The register
+contract must identify a barrier, its fixed signature bound before SSA
+must match `goWriteBarrierArguments` in order and width, and each view
+must still pass both words. A symbol alone or a buffer-returning barrier
+cannot establish this call. The support library does not implement a
+collector.
+
 In a register-ABI module, Go assembly can return results in its argument
 words, which the views store (`storeGoStackCallResults`). Calls using Go's
 registers return none there. A flow that reads a
@@ -7263,8 +7273,8 @@ The views lower `runtime.deferproc` and `runtime.deferprocStack` to
 `runtime.gorecover` `neverd_go_recover`, which returns the value's type word,
 the one register a call's result holds here, or gives the data word too where
 the call's result keeps both registers, as unoptimized code's does, through
-its out-parameter, and the allocators, throws and
-write barriers theirs; a runtime entry is known by its symbol, from the image
+its out-parameter, and the allocators, throws and register-ABI
+write barriers to their routines. A runtime entry is known by its symbol, from the image
 where a stripped image's single function names a callee by its address. A
 function that defers starts an activation as it is entered
 (`neverd_go_enter`), with its frame, whose memory a recovery resumes with, and

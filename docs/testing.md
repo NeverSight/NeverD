@@ -23379,6 +23379,14 @@ reads, dispatch order, activation reuse and invalid bindings.
 setting the mask. Both C views must identify the incomplete call.
 `AnEmptyCallbackHasAnExplicitVoidPrototype` checks the LLVM C definition
 for an empty Go frame.
+`AStoringBarrierKeepsItsOwnCallBesidePanic` runs both C views with a
+barrier that counts calls and writes the supplied pointer. The count
+distinguishes a call from an ordinary store.
+`ABarrierMustBindTheExpectedPairBeforeSSA` and
+`ABarrierNameAloneProvesNoRegisterCall` exercise swapped, missing or
+narrow inputs, missing contracts and barriers returning buffer space.
+`LateSkipThroughAnEarlierBridgeEntersAtItsRealFirstBlock` checks that
+LLVM C emits each label once when an empty bridge precedes the skip.
 `GoStackArguments.ACalleeWithoutASizeTakesWhatItReads` gives `main.add` a
 record without a size: the call passes `(1, 2)` on the stack. Without any
 record, as a block split off a function's interior has, the call keeps the
