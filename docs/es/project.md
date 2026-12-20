@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 33685136796e4e96413849191870340a5c8674ee7fabd6df58748d505249a5a7 -->
+<!-- i18n-source: 3c7170b656c6808cdfd302ad554c20de5d7e47469186e194de0e124935797a28 -->
 
 <div align="center">
 
@@ -70,6 +70,7 @@ Los demás objetivos tienen cada uno su propia guía:
 | **SPARC** ELF | Experimental. SPARC32 (V8, V8+) y SPARC64 (V9), big-endian: un subconjunto de instrucciones enteras con ranuras de retardo, ventanas de registros, importaciones PLT y código independiente de la posición de GCC. | [SPARC](../sparc.md) |
 | **Xtensa** ELF, imagen de aplicación ESP | Experimental. Código little-endian de ESP32 y ESP8266 con las ABI de ventanas y CALL0, e imágenes de aplicación de ESP32, ESP32-S2 y ESP32-S3: ventanas de registros, pools de literales, bucles sin sobrecarga, coma flotante de precisión simple, operaciones atómicas y los registros propios del procesador. | [Xtensa](../xtensa.md) |
 | **AVR** ELF | Experimental. Ejecutables para microcontroladores AVR de 8 bits con los núcleos avr2 a avr6, tal como los enlazan avr-gcc y Clang: operaciones de 16 bits sobre pares de registros, el marco de pila, las banderas, las instrucciones de salto condicional y la memoria de programa. | [AVR](../avr.md) |
+| **Motorola 68000** ELF y binarios planos | Conversión experimental de instrucciones de enteros a la representación intermedia y salida en C para objetos big-endian, ejecutables estáticos y cartuchos de Mega Drive con mapeo lineal. | [Análisis del 68000](../architecture.md#motorola-68000) |
 | **EVM** | Los 150 opcodes asignados hasta Fusaka → LLVM `i256`, C23 `_BitInt(256)` y Solidity. | [EVM](evm.md) |
 | **Solana SBF** | Programas ELF v0–v4 → LLVM, C11 portable y Rust seguro. | [Solana SBF](sbf.md) |
 | **Android / iOS** | `neverd mobile` experimental: APK, DEX y smali → Java; IPA, `.app` y Mach-O → C, Objective-C y Swift; informes JSON. | [Resumen](mobile.md), [Android](android.md), [iOS](ios.md) |

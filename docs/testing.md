@@ -31762,6 +31762,28 @@ the completed child's one-unit reuse and the unfinished sibling's remaining work
 
 `HighControlFlowSemantics.UnusedValuesDropReadsOfTheirOwnFrame` keeps unused reads through pointers and past the frame while dropping reads of the private frame, across stack-adjustment chains longer than one address walk. `HighCPointerAddresses.UnusedFieldLoadIsNotARegistersEntryValue` keeps a register's entry value from taking a later unused field load's name. `SymState.AnUnreadRunOfAPartlyKnownWordIsOneInput`, `SymMBARewriteCache.RecoveredWordChoicesStayInTheEvictionOrder` and `SymMBAKnownFacts.ConstantsBesideSeveralTermsStillFold` cover unread byte runs, cache eviction of recovered word choices and masks beside several terms. `HighControlFlowSemantics.UnusedOwnFrameReadsFollowEveryStackAdjustment` proves a read of the private frame through i386's sign-extended stack adjustment and in a function whose locals are all temporaries, so an unused reload no longer keeps its register's save. `HighCPointerAddresses.ImmutableSlotLoadsConvertTheirAddressOnce` converts a read-only GOT slot's address to an integer once. `HighControlFlowSemantics.StoreBetweenNestedTestsKeepsTheInnerTest` keeps an inner test of a slot that a store, or an assignment through it, changed after the outer test, as each block of the bounded graph in `BytecodeCLI.JoinedLoopBackEdgesKeepLabelsAndStateUpdates` does.
 
+## Motorola 68000
+
+Run `NeverDELFIntegerTargetTests` and `NeverDMedStackAlignmentTests`. The
+M68K fixtures cover instruction truncation, flags and partial register
+writes, effective-address updates, shifts, MOVEP and MOVEM, ELF relocations
+and raw cartridge boundaries. Stack checks distinguish a proven slot
+address from the pointer it contains. The declaration tests use different
+values in D0 and A0 to check that the caller and callee agree on a pointer
+result. The source tests verify LLVM IR and exercise both C outputs for
+extended subtraction and D0:D1 results through calls and tail jumps.
+
+For an additional cross-check, build a freestanding integer function with
+`m68k-linux-gnu-gcc -m68000 -msoft-float -fno-pic -O2 -c input.c`.
+Run `neverd decompile input.o -o high.c` and
+`neverd decompile --llvm input.o -o ll.c`. Compile each output for the
+same big-endian ABI with `-fno-strict-aliasing`. On a 68000-compatible
+runtime compare the returned bits and each modified buffer byte with
+the original function for identical inputs. Inspect the emitted machine
+instructions when a condition-code test disagrees. The reference for
+byte stack steps and memory shift flags is the
+[M68000 programmer's reference](https://www.nxp.com/docs/en/reference-manual/M68000PRM.pdf).
+
 ## MIPS ELF analysis and source roundtrips
 
 The optional [Archer C7 V5 handler comparison](firmware/archer-c7-v5.md#reproduce-selected-views)

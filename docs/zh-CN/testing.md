@@ -13,6 +13,12 @@
 
 # 测试 NeverD
 
+## Motorola 68000
+
+运行 `NeverDELFIntegerTargetTests` 和 `NeverDMedStackAlignmentTests`。M68K 样例覆盖截断指令、寄存器部分写入、条件码、有效地址更新、移位、MOVEP、MOVEM、ELF 重定位和裸映像边界。栈测试分别检查槽地址和槽内指针的对齐要求。声明测试让 D0 和 A0 持有不同值，验证调用双方选取同一指针结果。源码测试验证 LLVM IR，并对两种 C 输出检查带扩展位的减法和经调用或尾跳转传递的双字结果。
+
+交叉验证可用 `m68k-linux-gnu-gcc -m68000 -msoft-float -fno-pic -O2 -c input.c` 编译自包含整数函数。分别运行 `neverd decompile input.o -o high.c` 和 `neverd decompile --llvm input.o -o ll.c`，再按相同的大端 ABI 加 `-fno-strict-aliasing` 编译两份输出。给定同一输入，逐位比较返回结果并逐字节检查缓冲区。遇到条件码差异时检查实际机器指令，按 [M68000 编程参考](https://www.nxp.com/docs/en/reference-manual/M68000PRM.pdf)核对字节栈步长和内存移位标志。
+
 ## 入口栈值的源码恢复
 
 `NeverDSourceEntryBindingTests` 编译并执行 x64/ARM64、PE/ELF、HighC/LLVMC 的入口栈参数矩阵，覆盖完整模块、单独调用者、显式浮点位传递、缓存复用和重置。负向测试拒绝不完整写入、未对齐参数、栈地址逃逸和未定义输入；独立被调函数定义检查固定参数声明。主机执行不等于原生 Windows ARM64 驱动验证。 矩阵还覆盖 RBP、x29/x30 栈帧的恢复；覆盖保存字节、SP 恢复但 RBP 改变、把返回地址当参数等反例，并检查 ELF 与 Windows 保留寄存器的差异。

@@ -29745,6 +29745,46 @@ frame. Stack arguments start past the return address, two bytes on most
 cores and three on those with a 22-bit program counter, whose calls push
 three. See the [AVR guide](avr.md).
 
+### Motorola 68000
+
+The experimental `m68k` profile reads big-endian ELF32 relocatable objects,
+static executables and flat images with 32-bit addresses. The ELF loader
+checks CPU flags, segment boundaries and the entry word. Each supported
+relocation must match its instruction field. A PC16 call takes the address
+of its extension word as its base. A GOT load through A5 can name an
+imported function when the loader has bound the entire read-only cell to
+that function with no addend. A writable cell keeps an indirect call.
+Dynamic linkage and native rewriting are outside this profile.
+
+The native decoder reads the original 68000 instruction formats. The
+integer lifter tracks D0 through D7, A0 through A7 and X, N, Z, V and C.
+A byte or word write preserves the rest of a data register. Byte updates
+of A7 step by two. MOVEM predecrement stores the original base when its
+mask includes that register. MOVEP visits alternate bytes in big-endian
+order. Word and long accesses require even addresses. MedIR can prove that
+a stack slot is even without assuming that a pointer loaded from the slot
+is even. See the [M68000 programmer's reference](https://www.nxp.com/docs/en/reference-manual/M68000PRM.pdf).
+Unsupported operations such as privileged instructions and division
+produce explicit diagnostics.
+
+Under System V the first stack slot begins at entry SP + 4. A narrow scalar
+occupies the low bytes of its four-byte slot. A 64-bit integer uses two
+consecutive slots. The high word of an integer result pair goes in D0 and
+the low word in D1. Recovering both words through a wrapper requires a
+definition on every return and a caller that observes both. A fixed
+pointer-returning declaration selects A0. A raw reset vector alone gives
+no evidence for that declaration. See the [M68K ABI](https://m680x0.github.io/doc/abi.html).
+
+For a flat image, run `neverd info --loader=binary --processor=m68k image.bin`.
+Automatic identification checks the [Mega Drive system field and ROM range](https://www.plutiedev.com/rom-header)
+along with the initial stack alignment and reset vector. The supported
+linear layout starts at zero, ends at the last file byte and fits in 4 MiB.
+Program bytes begin at 0x200. A valid reset PC names `Reset_Handler` even
+when the selected entry differs. Only assigned vectors that point at
+complete, aligned program words contribute additional entries. Several
+vectors may share one handler. The loader maps the cartridge bytes for
+static analysis. It does not emulate RAM, peripherals or bank switching.
+
 ### Experimental MIPS ELF analysis
 
 MIPS32/o32, MIPS64/n32 and MIPS64/n64 have separate big- and

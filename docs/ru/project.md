@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 33685136796e4e96413849191870340a5c8674ee7fabd6df58748d505249a5a7 -->
+<!-- i18n-source: 3c7170b656c6808cdfd302ad554c20de5d7e47469186e194de0e124935797a28 -->
 
 <div align="center">
 
@@ -70,6 +70,7 @@ NeverD — движок анализа и декомпиляции нативн
 | **SPARC** ELF | Экспериментально. SPARC32 (V8, V8+) и SPARC64 (V9), big-endian: подмножество целочисленных инструкций со слотами задержки, регистровыми окнами, импортом через PLT и позиционно-независимым кодом GCC. | [SPARC](../sparc.md) |
 | **Xtensa** ELF, образ приложения ESP | Экспериментально. Little-endian-код ESP32 и ESP8266 с оконным ABI и ABI CALL0, а также образы приложений ESP32, ESP32-S2 и ESP32-S3: регистровые окна, пулы литералов, циклы без накладных расходов, вещественная арифметика одинарной точности, атомарные операции и собственные регистры процессора. | [Xtensa](../xtensa.md) |
 | **AVR** ELF | Экспериментально. Исполняемые файлы 8-битных микроконтроллеров AVR с ядрами avr2–avr6 в том виде, в каком их компонуют avr-gcc и Clang: 16-битные операции над парами регистров, кадр стека, флаги, команды пропуска и память программ. | [AVR](../avr.md) |
+| **Motorola 68000** ELF и плоские двоичные файлы | Экспериментальный перевод целочисленных инструкций в IR и вывод на C для объектных файлов с прямым порядком байтов, статически связанных программ и картриджей Mega Drive с линейной адресацией. | [Анализ 68000](../architecture.md#motorola-68000) |
 | **EVM** | Все 150 назначенных опкодов вплоть до Fusaka → LLVM `i256`, C23 `_BitInt(256)` и Solidity. | [EVM](evm.md) |
 | **Solana SBF** | Программы ELF v0–v4 → LLVM, переносимый C11 и безопасный Rust. | [Solana SBF](sbf.md) |
 | **Android / iOS** | Экспериментальная команда `neverd mobile`: APK, DEX и smali → Java; IPA, `.app` и Mach-O → C, Objective-C и Swift; отчёты JSON. | [Обзор](mobile.md), [Android](android.md), [iOS](ios.md) |
