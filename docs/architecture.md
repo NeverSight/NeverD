@@ -16972,6 +16972,10 @@ function. EVM and Solana SBF use their VM instruction semantics and C
 emitters. The route is a separate command beside the
 default decompile pipeline. Neither calls the other and no pipeline option
 selects it. Its text is not recompilable and no patch can be made from it.
+`fast-decompile --func` reads one entry. An address no listing starts a
+function at is read as one the user made for that run, as
+`function-edits --create` makes one, and nothing is saved; an address
+inside a listed function says so first, as `decompile --func` does.
 
 The route shares the loader, the decoder, the LowIR lifters, the scalar
 constant evaluator `lowScalarConstantResult`, the calling-convention register

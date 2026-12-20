@@ -495,6 +495,75 @@ TEST_F(ELFFunctionListingTest, AnInteriorEntryIsDecompiledWithAWarning) {
   EXPECT_FALSE(AtEntry.errContains("lies inside")) << AtEntry.err;
 }
 
+TEST_F(ELFFunctionListingTest, TheFastRouteReadsAnAddressTheUserNames) {
+  // The fast route reads listed entries.  An address the user names with
+  // `--func` is one all the same, as it is for `decompile`: the listing says
+  // whose bytes it reads and starts there, and the function around it still
+  // reads whole.
+  const fs::path Source = tmpFile("fast-named-entry.s");
+  std::ofstream(Source) << R"(.intel_syntax noprefix
+.text
+.globl helper
+.type helper,@function
+helper:
+  lea eax, [rdi + rdi*2]
+  add eax, 7
+  ret
+.size helper, .-helper
+)";
+  const fs::path Library = tmpFile("fast-named-entry.so");
+  const RunResult Built =
+      exec("clang",
+           {"--target=x86_64-linux-gnu",
+#if defined(__APPLE__)
+            "-fuse-ld=lld",
+#endif
+            "-shared", "-nostdlib", Source.string(), "-o", Library.string()});
+  if (!Built.ok())
+    GTEST_SKIP() << "clang cannot link an x86-64 ELF shared object here: "
+                 << Built.err;
+  auto Image = ELFLoader().load(Library);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  const Symbol *Helper = Image->findSymbol("helper");
+  ASSERT_NE(Helper, nullptr);
+  // The `add` after the three-byte `lea`.
+  const va_t Inside = Helper->Addr + 3;
+  const auto Read = [](const fs::path &Path) {
+    std::ifstream In(Path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(In)),
+                       std::istreambuf_iterator<char>());
+  };
+  const fs::path Pseudo = tmpFile("fast-named-entry.c");
+  const RunResult Named =
+      exec(ndBin(), {"fast-decompile", "--func=0x" + llvm::utohexstr(Inside),
+                     "-o", Pseudo.string(), Library.string()});
+  ASSERT_TRUE(Named.ok()) << Named.err;
+  EXPECT_TRUE(Named.errContains("lies inside helper")) << Named.err;
+  const std::string FromInside = Read(Pseudo);
+  EXPECT_NE(FromInside.find("sub_" + llvm::utohexstr(Inside) + "()"),
+            std::string::npos)
+      << FromInside;
+  EXPECT_NE(FromInside.find("rax + 7"), std::string::npos) << FromInside;
+  EXPECT_EQ(FromInside.find("rdi"), std::string::npos) << FromInside;
+
+  const RunResult Whole =
+      exec(ndBin(), {"fast-decompile", "--func=helper", "-o", Pseudo.string(),
+                     Library.string()});
+  ASSERT_TRUE(Whole.ok()) << Whole.err;
+  EXPECT_FALSE(Whole.errContains("lies inside")) << Whole.err;
+  const std::string FromEntry = Read(Pseudo);
+  EXPECT_NE(FromEntry.find("helper(uint64_t rdi)"), std::string::npos)
+      << FromEntry;
+  EXPECT_NE(FromEntry.find("rdi + rdi * 2"), std::string::npos) << FromEntry;
+
+  // The file header's bytes are no code, and naming them makes them none.
+  const RunResult Outside =
+      exec(ndBin(), {"fast-decompile", "--func=0x10", "-o", Pseudo.string(),
+                     Library.string()});
+  EXPECT_FALSE(Outside.ok());
+  EXPECT_TRUE(Outside.errContains("is not in executable code")) << Outside.err;
+}
+
 TEST_F(ELFFunctionListingTest, TheCensusDecompilesTheFunctionsDiscoveryKeeps) {
   // `mov eax,7; ret`, padding, and a prologue byte before a byte that does
   // not decode: the loader guesses a function after the padding, which
