@@ -650,7 +650,8 @@ find() { return 0; }
         for needle in ("fail-fast: false", "persist-credentials: false",
                        "contents: read", "scripts/build.py", "--no-tests=error",
                        "ChatAutomatic", "ChatCompactionQuality", "ChatQuality",
-                       "ChatDiagnostics", "ChatArena", "ChatStudies", "--output-junit"):
+                       "ChatDiagnostics", "ChatArena", "ChatStudies", "--output-junit",
+                       "--test-output-size-passed", "len(set(ids))"):
             self.assertIn(needle, source)
         for needle in ("--live", "secrets.", "continue-on-error:", "pull_request:"):
             self.assertNotIn(needle, source)

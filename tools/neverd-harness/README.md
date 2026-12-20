@@ -3654,9 +3654,12 @@ gh workflow run gui.yml --ref BRANCH -f harness_chat_only=true
 
 Ubuntu, macOS and Windows each build the standalone Release CLI and model
 tests. Each runner must pass all ten named suites and uploads its own
-`chat.xml`. A missing, duplicate or skipped suite fails the job. This is
-a focused native and loopback check, not a live provider run or a replacement
-for the full local regression inventory. Never add provider keys to CI.
+`chat.xml`. A missing, duplicate or skipped suite fails the job, as does
+an incomplete or duplicated set of 86 compaction quality cases. Optional
+engine and unlocked-keyring rows in the model binary are outside this
+standalone job. This is a focused native and loopback check, not a live
+provider run or a replacement for the full local regression inventory.
+Never add provider keys to CI.
 
 ### Reproducible chat comparisons
 

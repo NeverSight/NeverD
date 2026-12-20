@@ -63,7 +63,7 @@ jobs:
         run: |
           suites='CommandLine|Models|ChatQuality|ChatAutomatic|ChatCompactionQuality|ChatDiagnostics|ChatStudies|ChatArena|ChatPreviewPolicy|ChatScoreAccounting'
           ctest --test-dir build-chat -C Release --no-tests=error --output-on-failure \
-            -R "^NeverDHarness[.]($suites)$" --output-junit "$PWD/chat.xml"
+            --test-output-size-passed 65536 -R "^NeverDHarness[.]($suites)$" --output-junit "$PWD/chat.xml"
           # A missing registration or a skip need not make CTest fail.
           python -IB - "$suites" <<'PY'
           import sys
@@ -75,7 +75,11 @@ jobs:
           for row in results:
               if row.get("status") != "run" or any(row.find(k) is not None for k in ("failure", "error", "skipped")):
                   sys.exit(f"Missing pass for {row.get('name')}")
-          print(f"{len(expected)} Harness suites passed")
+          trace = next(t for t in results if t.get("name") == "NeverDHarness.ChatCompactionQuality")
+          ids = [s[4:] for s in (trace.findtext("system-out") or "").splitlines() if s.startswith("RUN ")]
+          if len(ids) != 86 or len(set(ids)) != len(ids):
+              sys.exit("Incomplete or duplicate compaction quality cases")
+          print(f"{len(expected)} Harness suites and {len(ids)} compaction quality cases passed")
           PY
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
