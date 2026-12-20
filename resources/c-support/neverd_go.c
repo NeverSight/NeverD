@@ -46,8 +46,15 @@
 #define NEVERD_GO_LONGJMP _longjmp
 #endif
 
+typedef struct neverd_go_arguments {
+  void (*invoke)(uint64_t, uint64_t);
+  uint64_t first;
+  uint64_t second;
+} neverd_go_arguments;
+
 typedef struct neverd_go_defer {
   void *closure;
+  neverd_go_arguments arguments;
   struct neverd_go_defer *next;
 } neverd_go_defer;
 
@@ -209,21 +216,57 @@ void neverd_go_leave(neverd_go_frame *frame) {
 
 void neverd_go_end(neverd_go_frame **frame) { neverd_go_leave(*frame); }
 
-void neverd_go_deferproc(neverd_go_frame *frame, void *closure) {
+static neverd_go_arguments copy_arguments(void (*invoke)(uint64_t, uint64_t),
+                                          const void *first,
+                                          const void *second) {
+  neverd_go_arguments arguments = {invoke, 0, 0};
+  if (first)
+    memcpy(&arguments.first, first, sizeof arguments.first);
+  if (second)
+    memcpy(&arguments.second, second, sizeof arguments.second);
+  return arguments;
+}
+
+static void register_call(neverd_go_frame *frame, void *closure,
+                          neverd_go_arguments arguments) {
   neverd_go_defer *d = (neverd_go_defer *)malloc(sizeof *d);
   if (!d)
     out_of_memory();
   d->closure = closure;
+  d->arguments = arguments;
   d->next = frame->defers;
   frame->defers = d;
+}
+
+void neverd_go_deferproc(neverd_go_frame *frame, void *closure) {
+  const neverd_go_arguments none = {NULL, 0, 0};
+  register_call(frame, closure, none);
+}
+
+uint64_t neverd_go_deferproc_words(neverd_go_frame *frame, const void *size,
+                                   const void *slot, const void *expected,
+                                   void (*invoke)(uint64_t, uint64_t),
+                                   const void *first, const void *second) {
+  if (!frame || frame != g.top || frame->open_bits || !size || !slot ||
+      !expected || !invoke || (!first && second))
+    invalid_defer();
+  uint32_t bytes;
+  void *closure;
+  memcpy(&bytes, size, sizeof bytes);
+  memcpy(&closure, slot, sizeof closure);
+  if (closure != expected ||
+      bytes != ((first != NULL) + (second != NULL)) * sizeof(uint64_t))
+    invalid_defer();
+  register_call(frame, closure, copy_arguments(invoke, first, second));
+  return 0;
 }
 
 /* Takes the frame's newest pending deferred call off it, before it is
    called. Go defers a function's calls either all open-coded or all
    registered. */
 static void *next_deferred(neverd_go_frame *frame,
-                           const neverd_go_binding **binding) {
-  *binding = NULL;
+                           neverd_go_arguments *arguments) {
+  arguments->invoke = NULL;
   if (frame->open_bits && *frame->open_bits) {
     const unsigned bits = *frame->open_bits;
     unsigned k = 7;
@@ -235,7 +278,7 @@ static void *next_deferred(neverd_go_frame *frame,
       if (!bound->invoke || !frame->open_slot_list[k] ||
           *frame->open_slot_list[k] != bound->expected)
         invalid_defer();
-      *binding = bound;
+      *arguments = copy_arguments(bound->invoke, bound->first, bound->second);
       return (void *)bound->expected;
     }
     return frame->open_slot_list ? *frame->open_slot_list[k]
@@ -244,6 +287,7 @@ static void *next_deferred(neverd_go_frame *frame,
   if (frame->defers) {
     neverd_go_defer *d = frame->defers;
     void *closure = d->closure;
+    *arguments = d->arguments;
     frame->defers = d->next;
     free(d);
     return closure;
@@ -253,15 +297,10 @@ static void *next_deferred(neverd_go_frame *frame,
 
 static void *code_of(void *closure) { return *(void **)closure; }
 
-static void call_closure(void *closure, const neverd_go_binding *binding) {
+static void call_closure(void *closure, const neverd_go_arguments *arguments) {
   g.context = closure;
-  if (binding) {
-    uint64_t first = 0, second = 0;
-    if (binding->first)
-      memcpy(&first, binding->first, sizeof(first));
-    if (binding->second)
-      memcpy(&second, binding->second, sizeof(second));
-    binding->invoke(first, second);
+  if (arguments->invoke) {
+    arguments->invoke(arguments->first, arguments->second);
     return;
   }
   void (*code)(void) = (void (*)(void))code_of(closure);
@@ -270,9 +309,9 @@ static void call_closure(void *closure, const neverd_go_binding *binding) {
 
 void neverd_go_deferreturn(neverd_go_frame *frame) {
   void *closure;
-  const neverd_go_binding *binding;
-  while ((closure = next_deferred(frame, &binding)))
-    call_closure(closure, binding);
+  neverd_go_arguments arguments;
+  while ((closure = next_deferred(frame, &arguments)))
+    call_closure(closure, &arguments);
 }
 
 /* Prints a panic's value as the runtime does for a string, the one kind the
@@ -301,11 +340,11 @@ static _Noreturn void unwind(neverd_go_panic_rec *p) {
   while (g.top) {
     neverd_go_frame *frame = g.top;
     void *closure;
-    const neverd_go_binding *binding;
-    while ((closure = next_deferred(frame, &binding))) {
+    neverd_go_arguments arguments;
+    while ((closure = next_deferred(frame, &arguments))) {
       p->claim = code_of(closure);
       p->claim_live = 1;
-      call_closure(closure, binding);
+      call_closure(closure, &arguments);
       p->claim_live = 0;
       if (p->recovered) {
         while (g.panic && g.panic->start_depth >= frame->depth)

@@ -118,6 +118,14 @@ void neverd_go_end(neverd_go_frame **frame);
    the function value of runtime.deferprocStack's record. */
 void neverd_go_deferproc(neverd_go_frame *frame, void *closure);
 
+/* Older stack calls copy their operands when registered. The size and
+   closure must still match the translated adapter. Normal execution gets
+   zero. Recovery enters the function's deferreturn path via longjmp. */
+uint64_t neverd_go_deferproc_words(neverd_go_frame *frame, const void *size,
+                                   const void *slot, const void *expected,
+                                   void (*invoke)(uint64_t, uint64_t),
+                                   const void *first, const void *second);
+
 /* Runs the frame's pending deferred calls, the newest first:
    runtime.deferreturn. */
 void neverd_go_deferreturn(neverd_go_frame *frame);

@@ -88,6 +88,11 @@ inline const char *goSupportDeclaration(llvm::StringRef Name) {
       {"neverd_go_end", "void neverd_go_end(neverd_go_frame **frame);"},
       {"neverd_go_deferproc",
        "void neverd_go_deferproc(neverd_go_frame *frame, void *closure);"},
+      {"neverd_go_deferproc_words",
+       "uint64_t neverd_go_deferproc_words(neverd_go_frame *frame, const void "
+       "*size, const void *slot, const void *expected, "
+       "void (*invoke)(uint64_t, uint64_t), const void *first, "
+       "const void *second);"},
       {"neverd_go_deferreturn",
        "void neverd_go_deferreturn(neverd_go_frame *frame);"},
       {"neverd_go_panic",
@@ -123,10 +128,12 @@ inline constexpr const char *GoSupportFrameTypedef =
 /// A unit that calls one names the Go files in its neverd.support note.
 inline std::vector<llvm::StringRef> goSupportRoutineNames() {
   std::vector<llvm::StringRef> Names = {
-      "neverd_go_get_context", "neverd_go_set_context", "neverd_go_enter",
-      "neverd_go_enter_slots", "neverd_go_bind_defer",  "neverd_go_resume",
-      "neverd_go_leave",       "neverd_go_end",         "neverd_go_claim",
-      "neverd_go_wrap"};
+      "neverd_go_get_context",    "neverd_go_set_context",
+      "neverd_go_enter",          "neverd_go_enter_slots",
+      "neverd_go_bind_defer",     "neverd_go_resume",
+      "neverd_go_leave",          "neverd_go_end",
+      "neverd_go_claim",          "neverd_go_wrap",
+      "neverd_go_deferproc_words"};
   for (const GoSupportCall Call :
        {GoSupportCall::Panic, GoSupportCall::Recover, GoSupportCall::DeferProc,
         GoSupportCall::DeferReturn, GoSupportCall::Goexit, GoSupportCall::Throw,

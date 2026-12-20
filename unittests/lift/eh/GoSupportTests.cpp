@@ -533,6 +533,83 @@ int main(void) {
 }
 )c";
 
+// A registered call must copy its operands now. A loop reuses the outgoing
+// slots on each iteration. A panic still claims the actual function, and
+// recovery must resume without running the newest call twice.
+constexpr const char *RegisteredWordsProgram = R"c(
+#include <stdlib.h>
+static uint64_t seen;
+static void append(uint64_t x, uint64_t y) {
+  int claim = neverd_go_claim((const void *)append);
+  int recovered = neverd_go_recover(claim, NULL) != NULL;
+  seen = seen * 10 + x + y + recovered;
+}
+static void invoke(uint64_t x, uint64_t y) { append(x, y); }
+static void *const target = (void *)append;
+static void check_short_calls(void) {
+  neverd_go_frame *frame = neverd_go_enter(NULL, NULL, NULL);
+  void *slot = (void *)&target;
+  uint32_t size = 0;
+  neverd_go_deferproc_words(frame, &size, &slot, &target, invoke, NULL, NULL);
+  size = 8;
+  uint64_t x = 5;
+  neverd_go_deferproc_words(frame, &size, &slot, &target, invoke, &x, NULL);
+  x = 1;
+  neverd_go_deferreturn(frame);
+  neverd_go_leave(frame);
+  if (seen != 50)
+    abort();
+}
+static void run(int panic) {
+  seen = 0;
+  neverd_go_frame *frame = neverd_go_enter(NULL, NULL, NULL);
+  if (!_setjmp(*neverd_go_resume(frame))) {
+    void *slot = (void *)&target;
+    for (uint64_t i = 1; i <= 3; ++i) {
+      uint32_t size = 16;
+      uint64_t y = 4;
+      if (neverd_go_deferproc_words(frame, &size, &slot, &target, invoke,
+                                     &i, &y))
+        abort();
+      y = 0;
+    }
+    slot = NULL;
+    if (panic)
+      neverd_go_panic_legacy(string_type, &boom);
+  }
+  neverd_go_deferreturn(frame);
+  neverd_go_leave(frame);
+  printf("%llu\n", (unsigned long long)seen);
+}
+int main(void) {
+  check_short_calls();
+  run(0);
+  run(1);
+  run(0);
+  return 0;
+}
+)c";
+
+constexpr const char *InvalidRegistrationProgram = R"c(
+#include <signal.h>
+#include <stdlib.h>
+static void rejected(int sig) { (void)sig; _Exit(26); }
+static void unexpected(uint64_t a, uint64_t b) { (void)a; (void)b; _Exit(27); }
+int main(void) {
+  if (signal(SIGABRT, rejected) == SIG_ERR) return 1;
+  void *closure = (void *)unexpected;
+  void *slot = which == 0 ? (void *)(uintptr_t)1 : (void *)&closure;
+  uint32_t size = which == 1 ? 3 : 8;
+  uint64_t value = 7;
+  neverd_go_frame *frame = neverd_go_enter(NULL, NULL, NULL);
+  neverd_go_deferproc_words(frame, &size, &slot, &closure, unexpected,
+                             which == 2 ? NULL : &value,
+                             which == 2 ? &value : NULL);
+  neverd_go_deferreturn(frame);
+  return 2;
+}
+)c";
+
 constexpr const char *InvalidStackDeferProgram = R"c(
 #include <signal.h>
 #include <stdlib.h>
@@ -752,6 +829,38 @@ TEST(GoSupport, AStackDeferRequiresOneMatchingBindingBeforeDispatch) {
   }
 }
 
+TEST(GoSupport, RegisteredCallsCaptureArgumentsOnEachIteration) {
+  std::string Why;
+  if (!runsHere(Why))
+    GTEST_SKIP() << Why;
+  Scratch Dir;
+  ASSERT_FALSE(Dir.Path.empty());
+  for (const char *Level : {"-O0", "-O2"}) {
+    SCOPED_TRACE(Level);
+    std::string Output;
+    EXPECT_EQ(buildAndRun(Dir, RegisteredWordsProgram, Level, Output), 0)
+        << Output;
+    EXPECT_EQ(Output, "765\n865\n765\n");
+  }
+}
+
+TEST(GoSupport, RegistrationRejectsMismatchedClosuresAndSizes) {
+  std::string Why;
+  if (!runsHere(Why))
+    GTEST_SKIP() << Why;
+  Scratch Dir;
+  ASSERT_FALSE(Dir.Path.empty());
+  for (unsigned I = 0; I < 3; ++I) {
+    SCOPED_TRACE(I);
+    std::string Output;
+    const std::string Program =
+        "static const int which = " + std::to_string(I) + ";\n" +
+        InvalidRegistrationProgram;
+    EXPECT_EQ(buildAndRun(Dir, Program.c_str(), "-O2", Output), 26) << Output;
+    EXPECT_NE(Output.find("invalid deferred call"), std::string::npos);
+  }
+}
+
 TEST(GoSupport, APanicNothingRecoversEndsTheProcessWithStatusTwo) {
   std::string Why;
   if (!runsHere(Why))
@@ -823,6 +932,19 @@ TEST(GoSupport, TheRuntimeEntriesAreNamedAsEachReleaseSpellsThem) {
   EXPECT_TRUE(neverd::goSupportCallPasses(GoSupportCall::Recover, 1, true));
   EXPECT_FALSE(neverd::goSupportCallPasses(GoSupportCall::Recover, 3, true));
   EXPECT_FALSE(neverd::goSupportCallPasses(GoSupportCall::DeferProc, 1, true));
+  EXPECT_TRUE(neverd::goSupportCallPasses(GoSupportCall::DeferProc, 2, true));
+  EXPECT_TRUE(
+      neverd::goSupportCallPasses(GoSupportCall::DeferProc, 2, true, 2));
+  EXPECT_TRUE(
+      neverd::goSupportCallPasses(GoSupportCall::DeferProc, 4, true, 2));
+  EXPECT_FALSE(
+      neverd::goSupportCallPasses(GoSupportCall::DeferProc, 3, true, 2));
+  EXPECT_FALSE(
+      neverd::goSupportCallPasses(GoSupportCall::DeferProc, 5, true, 2));
+  EXPECT_TRUE(
+      neverd::goSupportCallPasses(GoSupportCall::DeferProcStack, 1, true));
+  EXPECT_FALSE(
+      neverd::goSupportCallPasses(GoSupportCall::DeferProcStack, 2, true));
   EXPECT_FALSE(
       neverd::goSupportCallPasses(GoSupportCall::WriteBarrier, 0, true));
   EXPECT_FALSE(
