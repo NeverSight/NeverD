@@ -102,6 +102,12 @@ jobs:
         id: build_workbench
         shell: bash
         run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            # Cargo needs the MSVC linker next to cl.exe, not Git Bash's /usr/bin/link.
+            msvc=$(dirname "$(command -v cl.exe)")
+            test -x "$msvc/link.exe"
+            export PATH="$msvc:$PATH"
+          fi
           cmake -S tools/neverd-gui -B build-gui -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/Qt/6.12.0/${{ matrix.qt_dir }}" \
