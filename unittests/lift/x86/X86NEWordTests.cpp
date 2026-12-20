@@ -275,6 +275,146 @@ int main(void) {
 )C");
 }
 
+TEST_F(X86NEWord, PushesAndBPRelativeAccessesNameTheSameWords) {
+  Program P;
+  P.Code = {
+      // Add the word pushed before BP to the near argument.
+      0x53,
+      0x55,
+      0x89,
+      0xE5,
+      0x8B,
+      0x46,
+      0x06,
+      0x03,
+      0x46,
+      0x02,
+      0xC9,
+      0x5B,
+      0xC3,
+      // Copy a far argument through a push and a pop into a local.
+      0x56,
+      0xC8,
+      0x02,
+      0x00,
+      0x00,
+      0xFF,
+      0x76,
+      0x08,
+      0x8F,
+      0x46,
+      0xFE,
+      0x8B,
+      0x46,
+      0xFE,
+      0x03,
+      0x46,
+      0x02,
+      0xC9,
+      0x5E,
+      0xCA,
+      0x02,
+      0x00,
+      // Update the saved BX via [bp-2] and pop both words.
+      0x55,
+      0x89,
+      0xE5,
+      0x53,
+      0x83,
+      0xEC,
+      0x02,
+      0x89,
+      0x46,
+      0xFC,
+      0x01,
+      0x46,
+      0xFE,
+      0x58,
+      0x5A,
+      0x01,
+      0xD0,
+      0x5D,
+      0xC3,
+      // Keep the carry from CMP across ENTER, PUSH, POP and LEAVE.
+      0x39,
+      0xD8,
+      0xC8,
+      0x00,
+      0x00,
+      0x00,
+      0x6A,
+      0xFE,
+      0x58,
+      0xC9,
+      0x83,
+      0xD0,
+      0x00,
+      0xC3,
+      // Join two paths with one live word from BX or CX.
+      0x85,
+      0xC0,
+      0x74,
+      0x03,
+      0x53,
+      0xEB,
+      0x01,
+      0x51,
+      0x58,
+      0xC3,
+      // Write the pre-frame word via [bp+2] and pop it into AX.
+      0x53,
+      0xC8,
+      0x00,
+      0x00,
+      0x00,
+      0x01,
+      0x46,
+      0x02,
+      0xC9,
+      0x58,
+      0xC3,
+  };
+  P.Entries = {{0}, {13}, {35}, {54}, {68}, {78}};
+  const auto Near = runNE(P);
+  ASSERT_TRUE(Near.ok()) << Near.err;
+  EXPECT_TRUE(Near.contains("ne_s1_0000(uint16_t bx, uint16_t sp_2)"))
+      << Near.out;
+  const auto Far = runNE(P, {"--c", "--ordinal=2"});
+  ASSERT_TRUE(Far.ok()) << Far.err;
+  EXPECT_TRUE(Far.contains("ne_s1_000d(uint16_t si, uint16_t sp_4)"))
+      << Far.out;
+  checkExports(P, R"C(
+int main(void) {
+    for (unsigned x = 0; x < 65536; ++x) {
+        uint16_t y = (uint16_t)(x * 37u + 71u);
+        if (ne_s1_0000(x, y) != (uint16_t)(x + y)) return 1;
+        if (ne_s1_000d(x, y) != (uint16_t)(x + y)) return 2;
+        if (ne_s1_0023(x, y) != (uint16_t)(2*x + y)) return 3;
+        if (ne_s1_0036(x, y) != 65534u + (x < y)) return 4;
+        if (ne_s1_0044(x, x + 1, y) != (x ? y : 1)) return 5;
+        if (ne_s1_004e(x, y) != (uint16_t)(x + y)) return 6;
+    }
+    return 0;
+}
+)C");
+}
+
+TEST_F(X86NEWord, SavesDoNotAddUnusedArgumentsOrHideInvalidReads) {
+  Program P;
+  P.Code = {0x53, 0x56, 0xC8, 0,   0, 0, // push bx, push si, enter 0,0
+            0x8B, 0x46, 8,               // mov ax,[bp+8]
+            0xC9, 0x5E, 0x5B, 0xC3};     // leave, pop si, pop bx, ret
+  const auto Saved = runNE(P);
+  ASSERT_TRUE(Saved.ok()) << Saved.err;
+  EXPECT_TRUE(Saved.contains("ne_s1_0000(uint16_t sp_2)")) << Saved.out;
+  check(Saved.out + "int main(void) { return ne_s1_0000(42) != 42; }\n");
+
+  P.Code = {0xC8, 2, 0, 0, 0x5B, 0x31, 0xC0, 0xC9, 0xC3};
+  refuse(P, "before it is written");
+  P.Code = {0x11, 0xDB, 0x31, 0xC0, 0xC3}; // adc bx,bx, xor ax,ax, ret
+  refuse(P, "incoming status flag");
+}
+
 TEST_F(X86NEWord, EveryPathNeedsAnOrdinaryFrameAndDefinedValues) {
   struct Example {
     Bytes Code;
@@ -284,6 +424,25 @@ TEST_F(X86NEWord, EveryPathNeedsAnOrdinaryFrameAndDefinedValues) {
       {{0x40, 0x74, 0x01, 0xC3, 0xCB}, "return paths disagree"},
       {{0x40, 0x74, 0x01, 0xC3, 0xC2, 0x04, 0}, "return paths disagree"},
       {{0x55, 0x40, 0xC3}, "BP frame"},
+      {{0x58, 0xC3}, "return frame"},
+      {{0x50, 0x40, 0xC3}, "pushed words"},
+      {{0x53, 0x58, 0xC2, 0xFC, 0xFF}, "stack wraparound"},
+      {{0x54, 0x58, 0xC3}, "BP-relative"},
+      {{0x53, 0x5C, 0x40, 0xC3}, "BP-relative"},
+      {{0x85, 0xC0, 0x74, 1, 0x53, 0x58, 0xC3}, "frame"},
+      {{0x55, 0x89, 0xE5, 0x58, 0xC9, 0xC3}, "saved BP"},
+      {{0x53, 0x55, 0x89, 0xE5, 0x8B, 0x46, 6, 0x5D, 0x5B, 0xCB},
+       "return frame"},
+      {{0x55, 0x89, 0xE5, 0x53, 0x8F, 0x46, 4, 0x40, 0xC9, 0xC3},
+       "private local"},
+      {{0xC8, 0, 0, 1, 0x40, 0xC9, 0xC3}, "ENTER"},
+      {{0xC8, 1, 0, 0, 0x40, 0xC9, 0xC3}, "ENTER"},
+      {{0xC8, 2, 0, 0, 0x58, 0xC9, 0xC3}, "before it is written"},
+      {{0x55, 0x89, 0xE5, 0x83, 0xEC, 2,    0x89, 0x46, 0xFE, 0x83,
+        0xC4, 2,    0x83, 0xEC, 2,    0x8B, 0x46, 0xFE, 0xC9, 0xC3},
+       "before it is written"},
+      {{0x55, 0x89, 0xE5, 0x53, 0x5B, 0x83, 0xEC, 2, 0x58, 0xC9, 0xC3},
+       "before it is written"},
       {{0x85, 0xDB, 0x74, 0x01, 0x55, 0x40, 0xC3}, "BP frame"},
       {{0x55, 0x8B, 0xEC, 0x8B, 0x46, 0x04, 0x5D, 0xCB}, "return frame"},
       {{0x55, 0x8B, 0xEC, 0x89, 0x46, 0x04, 0x40, 0x5D, 0xC3}, "private local"},
