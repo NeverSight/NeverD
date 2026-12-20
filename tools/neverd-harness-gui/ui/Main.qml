@@ -1003,7 +1003,25 @@ ApplicationWindow {
         }
     }
     ToolCenter { id: toolCenter; backend: controller; parent: Overlay.overlay }
-    ModelSettings { id: modelSettingsDialog; backend: controller; parent: Overlay.overlay }
+    // Release the dialog after dismissal while its overlay is still alive.
+    // A shortcut may already have reopened it on the next event turn.
+    Loader {
+        id: modelSettingsDialog
+        active: false
+        function open() {
+            active = true
+            item.open()
+        }
+        function openEffort() {
+            active = true
+            item.openEffort()
+        }
+        sourceComponent: ModelSettings {
+            backend: controller
+            parent: window.Overlay.overlay
+            onClosed: Qt.callLater(() => { if (!visible) modelSettingsDialog.active = false })
+        }
+    }
     GoalEditor { id: goalEditor; objectName: "goalEditor"; backend: controller; parent: Overlay.overlay }
     Sheet {
         id: memoryDialog

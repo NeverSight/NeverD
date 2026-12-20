@@ -1927,25 +1927,30 @@ private:
       QTest::keyClick(window, Qt::Key_Escape);
       QTRY_VERIFY(!find("saveModelSettings"));
 
+      QTRY_VERIFY(!saveButton);
       const auto profile = workspace.modelSettings();
+      // Each opening can create a new form and new controls.
+      const auto inForm = [&](const char *name, bool requireFocus) {
+        auto *pane = find("modelForm");
+        auto *item = find(name);
+        return pane && item && (!requireFocus || item->hasActiveFocus()) &&
+               pane->boundingRect().contains(
+                   item->mapRectToItem(pane, item->boundingRect()));
+      };
       open("/effort");
-      QTRY_VERIFY(effort->hasActiveFocus());
-      QTRY_VERIFY(form->boundingRect().contains(rect(effort)));
+      QTRY_VERIFY(inForm("modelReasoningEffort", true));
       QTest::keyClick(window, Qt::Key_Down);
       QTest::keyClick(window, Qt::Key_Escape);
       QTRY_VERIFY(!find("saveModelSettings"));
       QCOMPARE(workspace.modelSettings(), profile);
       QCOMPARE(quick->property("selection").toString(), "low");
       open("/effort");
-      QTRY_VERIFY(effort->hasActiveFocus());
-      QTRY_VERIFY(form->boundingRect().contains(rect(effort)));
+      QTRY_VERIFY(inForm("modelReasoningEffort", true));
       QTest::keyClick(window, Qt::Key_Escape);
       QTRY_VERIFY(!find("saveModelSettings"));
       open("/model");
-      QTRY_VERIFY(effort->isVisible());
-      auto *protocol = find("modelProtocol");
-      QVERIFY(protocol);
-      QTRY_VERIFY(form->boundingRect().contains(rect(protocol)));
+      QTRY_VERIFY(find("modelReasoningEffort"));
+      QTRY_VERIFY(inForm("modelProtocol", false));
       QTest::keyClick(window, Qt::Key_Escape);
       QTRY_VERIFY(!find("saveModelSettings"));
       QCOMPARE(sends.count(), 0);
