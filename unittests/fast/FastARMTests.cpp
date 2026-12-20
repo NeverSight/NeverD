@@ -546,6 +546,78 @@ TEST(FastARM, WhatAFunctionWasEnteredWithIsNoResultOfIt) {
   EXPECT_EQ(Outer.find("return"), std::string::npos) << Whole;
 }
 
+// ARM code keeps the words its instructions read by an offset from the
+// program counter among them, past a return or a call that does not come
+// back. A call followed by such a word of the function, at once or past
+// the bytes that align it, is one that does not return, whether or not
+// the function called is known for that: nothing is read from the word,
+// and the function is not left out for bytes that decode as nothing.
+//
+//   stops: ldr r0, =0x1234b8b8; cbz r1, 1f; bx lr; 1: bl other;
+//          .balign 4; .word 0x1234b8b8
+//   other: movs r3, #1; str r3, [r0]; bx lr
+//   entry: bx lr
+TEST(FastARM, ACallFollowedByTheFunctionsOwnLiteralDoesNotReturn) {
+  const uint8_t Text[] = {0x02, 0x48, 0x01, 0xb1, 0x70, 0x47, 0x00, 0xf0, 0x03,
+                          0xf8, 0x00, 0x00, 0xb8, 0xb8, 0x34, 0x12, 0x01, 0x23,
+                          0x03, 0x60, 0x70, 0x47, 0x00, 0xbf, 0x00, 0xbf, 0x00,
+                          0xbf, 0x00, 0xbf, 0x00, 0xbf, 0x70, 0x47};
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::Thumb;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401020;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Text), std::end(Text));
+  const std::string Whole = fasttest::decompile(
+      Image, {{0x401000, "stops"}, {0x401010, "other"}, {0x401020, "entry"}});
+  EXPECT_NE(Whole.find("3 functions, 0 left out"), std::string::npos) << Whole;
+  const std::string Stops = functionText(Whole, "stops");
+  EXPECT_NE(Stops.find("other(0x1234b8b8); // does not return"),
+            std::string::npos)
+      << Whole;
+}
+
+// An instruction between a call and the word is no filler: the call comes
+// back to it.
+//
+//   both:  push {r3, lr}; cbnz r0, 1f; ldr r0, =0x1234b8b8; bl other;
+//          2: pop {r3, pc}; 1: ldr r0, =0x1234b8b8; bl other; b 2b;
+//          .word 0x1234b8b8
+//   other: movs r3, #1; str r3, [r0]; bx lr
+//   entry: bx lr
+TEST(FastARM, ACallBeforeAnInstructionAndALiteralReturns) {
+  const uint8_t Text[] = {0x08, 0xb5, 0x18, 0xb9, 0x03, 0x48, 0x00, 0xf0, 0x0b,
+                          0xf8, 0x08, 0xbd, 0x01, 0x48, 0x00, 0xf0, 0x07, 0xf8,
+                          0xfa, 0xe7, 0xb8, 0xb8, 0x34, 0x12, 0x00, 0xbf, 0x00,
+                          0xbf, 0x00, 0xbf, 0x00, 0xbf, 0x01, 0x23, 0x03, 0x60,
+                          0x70, 0x47, 0x00, 0xbf, 0x00, 0xbf, 0x00, 0xbf, 0x00,
+                          0xbf, 0x00, 0xbf, 0x70, 0x47};
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::Thumb;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401030;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Text), std::end(Text));
+  const std::string Whole = fasttest::decompile(
+      Image, {{0x401000, "both"}, {0x401020, "other"}, {0x401030, "entry"}});
+  EXPECT_NE(Whole.find("3 functions, 0 left out"), std::string::npos) << Whole;
+  const std::string Both = functionText(Whole, "both");
+  EXPECT_EQ(Both.find("does not return"), std::string::npos) << Whole;
+  // Both calls are written, and each is followed by the return.
+  const size_t First = Both.find("other(0x1234b8b8);");
+  ASSERT_NE(First, std::string::npos) << Whole;
+  EXPECT_NE(Both.find("other(0x1234b8b8);", First + 1), std::string::npos)
+      << Whole;
+}
+
 // The sign bit is no positive divisor of its width, so the same choice
 // over every bit below it stays the choice it is.
 //

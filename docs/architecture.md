@@ -17086,6 +17086,16 @@ fallthrough when checking for transfers alone. The listing can keep earlier
 instructions and identify the unsupported operation. A relocation field
 that extends beyond an unlifted entry instruction prevents quoting it.
 
+ARM code keeps the words its instructions read by an offset from the
+program counter among them, past a return or a call that does not come
+back. The walk remembers those a function's instructions read, up to
+`kMaxFunctionLiterals`. A call followed by one of them, at once or past the
+bytes that align it, is a call that does not return, whether or not the
+function called is known for that: a compiler puts a function's data after
+such a call and nothing between. The path ends at the call, which the text
+marks `// does not return`; reading on took the data for instructions and
+left the function out when one of its words decoded as nothing.
+
 Everything outside the architecture directories is the same for every
 architecture. An architecture gives the route a register model: the register
 file cut into cells as wide as its registers, four bytes on 32-bit x86,
