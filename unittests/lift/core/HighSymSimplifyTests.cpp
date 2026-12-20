@@ -4123,6 +4123,106 @@ TEST(HighExprSimplify, BitDemandRetainsImplicitAssignmentConversions) {
   EXPECT_TRUE(containsNode(F.Body[0].Val, X));
 }
 
+TEST(HighExprSimplify, BitDemandCollapsesLiteralWordAndKeepsSharedUse) {
+  using P = ConstantAddressProvenance;
+  const auto Word = NdType::makeInt(2, true);
+  const auto X = HighExpr::makeVar(tempOfSize(1, 2), Word);
+  auto Apply = [&](NdOp Op, const ExprPtr &V, uint64_t K) {
+    return HighExpr::makeBinop(Op, V, HighExpr::makeConst(K, 2, P::Scalar));
+  };
+  auto Shared = Apply(NdOp::INT_AND, Apply(NdOp::INT_AND, X, 0xc8d9), 0x2b49);
+  auto Bits = Apply(NdOp::INT_OR, Apply(NdOp::INT_OR, Shared, 0xf7e5), 0x438);
+  auto After = basicSimplified(Apply(NdOp::INT_AND, Bits, 0x8637));
+  ASSERT_EQ(After->Kind, ExprKind::Const) << After->str();
+  EXPECT_EQ(After->ConstVal, 0x8635u);
+  EXPECT_EQ(After->ConstProvenance, P::Scalar);
+  EXPECT_EQ(After->Type, Word);
+  EXPECT_TRUE(containsNode(Shared, X));
+  EXPECT_EQ(Shared->Operands[1]->ConstVal, 0x2b49u);
+}
+
+TEST(HighExprSimplify, LiteralBitwiseFoldingUsesTheDeclaredWidth) {
+  for (uint16_t Bytes : {1, 2, 4, 8})
+    for (bool Signed : {false, true})
+      for (NdOp Op : {NdOp::INT_AND, NdOp::INT_OR, NdOp::INT_XOR}) {
+        SCOPED_TRACE(Bytes);
+        SCOPED_TRACE(Signed);
+        SCOPED_TRACE(static_cast<unsigned>(Op));
+        const uint64_t A = 0x8ab2f7a78c4a10a5ULL, B = 0x562cdc12249bc136ULL;
+        auto Expr = HighExpr::makeBinop(Op, HighExpr::makeConst(A, Bytes),
+                                        HighExpr::makeConst(B, Bytes));
+        Expr->Type = NdType::makeInt(Bytes, Signed);
+        auto After = basicSimplified(Expr);
+        ASSERT_EQ(After->Kind, ExprKind::Const) << After->str();
+        uint64_t Value = Op == NdOp::INT_AND  ? A & B
+                         : Op == NdOp::INT_OR ? A | B
+                                              : A ^ B;
+        EXPECT_EQ(After->ConstVal,
+                  llvm::APInt(Bytes * 8, Value).getZExtValue());
+        EXPECT_EQ(After->Type, Expr->Type);
+        EXPECT_EQ(After->ConstProvenance, ConstantAddressProvenance::Scalar);
+      }
+}
+
+TEST(HighExprSimplify, LiteralFoldingNeedsTwoPlainScalarOperands) {
+  using P = ConstantAddressProvenance;
+  auto Owned = HighExpr::makeConst(0x3451, 4, P::Unknown, 0x3450);
+  auto Typed = HighExpr::makeConst(0x3451, 4);
+  Typed->SourcePointerType = NdType::makePtr();
+  auto Ordered = HighExpr::makeConst(0x3451, 4);
+  Ordered->MemoryOrdering = NdMemoryOrdering::Acquire;
+  auto Load = HighExpr::makeLoad(HighExpr::makeVar(tempOfSize(1, 8)),
+                                 NdType::makeInt(4, false));
+  auto WithRead = HighExpr::makeConst(0x3451, 4);
+  WithRead->Operands = {Load};
+  for (const auto &Leaf : {Owned, Typed, Ordered, WithRead, Load,
+                           HighExpr::makeConst(0x3451, 4, P::AddressFragment),
+                           HighExpr::makeConst(0x3451, 4, P::Address),
+                           HighExpr::makeConst(0x3451, 4, P::CodeAddress),
+                           HighExpr::makeConst(0x3451, 4, P::DataAddress)})
+    for (NdOp Op : {NdOp::INT_AND, NdOp::INT_OR, NdOp::INT_XOR, NdOp::INT_EQUAL,
+                    NdOp::INT_NOTEQUAL, NdOp::INT_LESS, NdOp::INT_SLESS,
+                    NdOp::INT_LESSEQUAL, NdOp::INT_SLESSEQUAL})
+      for (bool Reverse : {false, true}) {
+        auto K = HighExpr::makeConst(0x100, 4, P::Scalar);
+        auto Expr =
+            HighExpr::makeBinop(Op, Reverse ? K : Leaf, Reverse ? Leaf : K);
+        EXPECT_TRUE(containsNode(basicSimplified(Expr), Leaf)) << Expr->str();
+      }
+}
+
+TEST(HighExprSimplify, RelocatableZeroAndOneAreNotArithmeticIdentities) {
+  using P = ConstantAddressProvenance;
+  auto X = HighExpr::makeVar(tempOfSize(1, 4));
+  auto Zero = HighExpr::makeConst(0, 4, P::Address);
+  auto One = HighExpr::makeConst(1, 4, P::CodeAddress, 0);
+  for (NdOp Op : {NdOp::INT_AND, NdOp::INT_MULT, NdOp::INT_LEFT,
+                  NdOp::INT_RIGHT, NdOp::INT_ASHR}) {
+    auto Masked = HighExpr::makeBinop(Op, X, Zero);
+    EXPECT_TRUE(containsNode(basicSimplified(Masked), Zero)) << Masked->str();
+  }
+  auto Product = HighExpr::makeBinop(NdOp::INT_MULT, X, One);
+  EXPECT_TRUE(containsNode(basicSimplified(Product), One));
+  auto Truth =
+      HighExpr::makeBinop(NdOp::INT_EQUAL, X, HighExpr::makeConst(3, 4));
+  auto Select = HighExpr::makeBinop(NdOp::SELECT, Truth, One);
+  Select->Operands.push_back(Zero);
+  Select->Type = X->Type;
+  auto After = basicSimplified(Select);
+  EXPECT_TRUE(containsNode(After, Zero));
+  EXPECT_TRUE(containsNode(After, One));
+}
+
+TEST(HighExprSimplify, BitDemandRejectsWrappingSubpieceOffsets) {
+  auto Input = HighExpr::makeConst(0xabcdef, 4);
+  for (uint64_t Offset : {UINT64_MAX, UINT64_MAX - 1}) {
+    auto Slice = HighExpr::makeBinop(NdOp::SUBBYTES, Input,
+                                     HighExpr::makeConst(Offset, 8));
+    Slice->Type = NdType::makeInt(2, false);
+    EXPECT_EQ(projectHighIntegerBits(Slice, 0x81), Slice);
+  }
+}
+
 TEST(HighExprSimplify, BitDemandRetainsRelocatableConstantIdentity) {
   using P = ConstantAddressProvenance;
   for (P Provenance :

@@ -103,14 +103,25 @@ static bool isEffectFree(const ExprPtr &E) {
   return discardableIntegerValue(E, Budget);
 }
 
-static bool isZeroConst(const ExprPtr &E) {
-  return E && E->Kind == ExprKind::Const && E->ConstVal == 0;
+// Numeric identities apply to ordinary integers. A symbol can have a zero
+// or one image address and still denote a different value after relocation.
+static bool isPlainInteger(const ExprPtr &E) {
+  return E && E->Type && E->Type->Kind == NdTypeKind::Int && E->Type->Size &&
+         E->IntrinsicId == Intrinsic::None && E->IntrinsicOutputs.empty() &&
+         E->MemoryOrdering == NdMemoryOrdering::None &&
+         E->MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+         !E->SourcePointerType && !E->IndirectTarget &&
+         E->AddressOwnerVA == InvalidVA &&
+         !isAddressProvenance(E->ConstProvenance);
 }
 
 static bool isScalarLiteral(const ExprPtr &E) {
   return E && E->Kind == ExprKind::Const && E->Operands.empty() &&
-         E->AddressOwnerVA == InvalidVA &&
-         !isAddressProvenance(E->ConstProvenance);
+         isPlainInteger(E);
+}
+
+static bool isZeroConst(const ExprPtr &E) {
+  return isScalarLiteral(E) && E->ConstVal == 0;
 }
 
 /// Whether \p Op yields a truth value: a comparison, a flag or a boolean
@@ -1481,7 +1492,8 @@ static ExprPtr demandMaskedBits(const ExprPtr &E, uint64_t Demand,
       isScalarLiteral(E->Operands[1]) && E->Operands[0]->Type &&
       E->Operands[0]->Type->Kind == NdTypeKind::Int &&
       E->Operands[0]->Type->Size <= 8 &&
-      E->Operands[1]->ConstVal + E->Type->Size <= E->Operands[0]->Type->Size) {
+      E->Operands[1]->ConstVal <= E->Operands[0]->Type->Size &&
+      E->Type->Size <= E->Operands[0]->Type->Size - E->Operands[1]->ConstVal) {
     const auto &In = E->Operands[0];
     auto Projected = demandMaskedBits(
         In, Demand << (E->Operands[1]->ConstVal * 8), Budget, Discardability);
@@ -2327,11 +2339,7 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
   // that may hold another value selects as `c != 0` does, and stays.
   if (E->Kind == ExprKind::BinOp && E->Op == NdOp::SELECT &&
       E->Operands.size() == 3 && E->Type && E->Type->Kind == NdTypeKind::Int &&
-      E->Operands[1] && E->Operands[2] &&
-      E->Operands[1]->Kind == ExprKind::Const &&
-      E->Operands[1]->Operands.empty() &&
-      E->Operands[2]->Kind == ExprKind::Const &&
-      E->Operands[2]->Operands.empty() &&
+      isScalarLiteral(E->Operands[1]) && isScalarLiteral(E->Operands[2]) &&
       E->Operands[1]->ConstVal + E->Operands[2]->ConstVal == 1 &&
       E->Operands[1]->ConstVal <= 1 && zeroOrOne(E->Operands[0]) &&
       E->Operands[0]->Type->Size <= E->Type->Size) {
@@ -2356,14 +2364,11 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
     return;
   }
 
-  // Two constants compare to a constant, at their width.
-  if (E->Operands[0] && E->Operands[1] &&
-      E->Operands[0]->Kind == ExprKind::Const &&
-      E->Operands[1]->Kind == ExprKind::Const && E->Operands[0]->Type &&
-      E->Operands[1]->Type &&
+  // Mask projection can leave two literals. Compute in the machine word,
+  // retaining the result's signed interpretation even for a set high bit.
+  if (isScalarLiteral(E->Operands[0]) && isScalarLiteral(E->Operands[1]) &&
       E->Operands[0]->Type->Size == E->Operands[1]->Type->Size &&
-      E->Operands[0]->Type->Size >= 1 && E->Operands[0]->Type->Size <= 8 &&
-      E->Type && E->Type->Kind == NdTypeKind::Int) {
+      E->Operands[0]->Type->Size <= sizeof(uint64_t) && isPlainInteger(E)) {
     const unsigned Bits = E->Operands[0]->Type->Size * 8;
     const uint64_t Mask = Bits == 64 ? ~uint64_t{0} : (uint64_t{1} << Bits) - 1;
     const uint64_t A = E->Operands[0]->ConstVal & Mask;
@@ -2372,8 +2377,16 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
       return Bits == 64 ? static_cast<int64_t>(V)
                         : static_cast<int64_t>(V << (64 - Bits)) >> (64 - Bits);
     };
-    std::optional<bool> Result;
+    std::optional<uint64_t> Result;
     switch (E->Op) {
+    case NdOp::INT_AND:
+    case NdOp::INT_OR:
+    case NdOp::INT_XOR:
+      if (E->Type->Size == E->Operands[0]->Type->Size)
+        Result = E->Op == NdOp::INT_AND  ? A & B
+                 : E->Op == NdOp::INT_OR ? A | B
+                                         : A ^ B;
+      break;
     case NdOp::INT_EQUAL:
       Result = A == B;
       break;
@@ -2396,7 +2409,10 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
       break;
     }
     if (Result) {
-      Replace(HighExpr::makeConst(*Result ? 1 : 0, E->Type->Size));
+      auto Literal = HighExpr::makeConst(*Result, E->Type->Size,
+                                         ConstantAddressProvenance::Scalar);
+      Literal->Type = E->Type;
+      Replace(std::move(Literal));
       return;
     }
   }
@@ -2550,8 +2566,7 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
   // w8, #1`).
   if (E->Op == NdOp::INT_AND && E->Type && E->Type->Kind == NdTypeKind::Int)
     for (unsigned I = 0; I < 2; ++I)
-      if (E->Operands[I] && E->Operands[I]->Kind == ExprKind::Const &&
-          E->Operands[I]->Operands.empty() && E->Operands[I]->ConstVal == 1 &&
+      if (isScalarLiteral(E->Operands[I]) && E->Operands[I]->ConstVal == 1 &&
           E->Operands[1 - I] && E->Operands[1 - I]->Type &&
           E->Operands[1 - I]->Type->Kind == NdTypeKind::Int &&
           E->Operands[1 - I]->Type->Size == E->Type->Size &&
@@ -2581,7 +2596,7 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
   else if (E->Op == NdOp::INT_ADD && isScalarLiteral(E->Operands[0]) &&
            E->Operands[0]->ConstVal == 0)
     Replace(E->Operands[1]);
-  else if (E->Op == NdOp::INT_MULT && E->Operands[1]->Kind == ExprKind::Const &&
+  else if (E->Op == NdOp::INT_MULT && isScalarLiteral(E->Operands[1]) &&
            E->Operands[1]->ConstVal == 1)
     Replace(E->Operands[0]);
   // A shift by zero, as AArch64's `tbz x, #0` tests bit 0 as `(x >> 0) & 1`.
@@ -2593,13 +2608,8 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
   else if ((E->Op == NdOp::INT_LEFT || E->Op == NdOp::INT_RIGHT ||
             E->Op == NdOp::INT_ASHR) &&
            isZeroConst(E->Operands[0]) && E->Type && E->Type->Size &&
-           E->Type->Size <= 8 && E->Operands[1]->Kind == ExprKind::Const &&
-           E->Operands[1]->ConstVal < E->Type->Size * 8u &&
-           E->Operands[0]->AddressOwnerVA == InvalidVA &&
-           (E->Operands[0]->ConstProvenance ==
-                ConstantAddressProvenance::Unknown ||
-            E->Operands[0]->ConstProvenance ==
-                ConstantAddressProvenance::Scalar)) {
+           E->Type->Size <= 8 && isScalarLiteral(E->Operands[1]) &&
+           E->Operands[1]->ConstVal < E->Type->Size * 8u) {
     auto Zero = HighExpr::makeConst(0, E->Type->Size);
     Zero->Type = E->Type;
     Replace(std::move(Zero));
