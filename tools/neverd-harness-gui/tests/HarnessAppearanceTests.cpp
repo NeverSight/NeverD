@@ -2817,7 +2817,8 @@ private:
     workspace.setDraft("Only in main");
     QVERIFY(workspace.saveRequest(""));
     if (check == WindowCheck::ModelForm || check == WindowCheck::Caption ||
-        check == WindowCheck::AdvisorAndRewind || check == WindowCheck::Resize) {
+        check == WindowCheck::AdvisorAndRewind ||
+        check == WindowCheck::Resize) {
       auto config = workspace.modelSettings();
       config["model"] = "scroll-test";
       config["url"] = "https://example.invalid/v1";
