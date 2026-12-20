@@ -1,4 +1,4 @@
-//===- Stdio.cpp - Harness command transport ------------------------------===//
+//===- JsonStdio.cpp - Harness command transport --------------------------===//
 //
 // NeverD Decompiler
 //
@@ -7,7 +7,7 @@
 /// Shared framing only. The workspace and MCP keep independent protocols.
 //===----------------------------------------------------------------------===//
 
-#include "Stdio.h"
+#include "JsonStdio.h"
 
 #include "Config.h"
 

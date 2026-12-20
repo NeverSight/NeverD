@@ -104,7 +104,7 @@ if(MSVC)
   target_compile_options(neverd-harness-objects PRIVATE /utf-8 /W4)
 endif()
 qt_add_executable(neverd-harness HarnessCli.cpp bridge/HarnessWorkbench.cpp
-  bridge/HarnessWorkspace.cpp bridge/Stdio.cpp gateway/Gateway.cpp)
+  bridge/HarnessWorkspace.cpp platform/JsonStdio.cpp gateway/Gateway.cpp)
 target_link_libraries(neverd-harness PRIVATE neverd-harness-objects)
 qt_add_resources(neverd-harness harness_client_probes
   PREFIX "/harness" FILES gateway/omp.mjs gateway/opencode.mjs gateway/gemini.mjs

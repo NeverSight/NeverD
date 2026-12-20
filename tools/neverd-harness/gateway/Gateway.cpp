@@ -12,8 +12,9 @@
 #include "ClientListing.h"
 #include "Config.h"
 #include "ToolCommands.h"
-#include "bridge/Stdio.h"
 #include "common/transport/Json.h"
+#include "common/transport/McpProtocol.h"
+#include "platform/JsonStdio.h"
 #include "runtime/NphTools.h"
 
 #include "neverd/plugin/Config.h"
@@ -155,15 +156,12 @@ private:
   void initialize(const Json &id, Json &params) {
     if (Current != State::New)
       return post(failure(id, -32600, "Session already initialized"));
-    if (!params["protocolVersion"].is_string() ||
-        !params["capabilities"].is_object() ||
-        !params["clientInfo"].is_object())
+    const auto *version = mcp::negotiateVersion(params);
+    if (!version)
       return post(failure(id, -32602, "Missing initialization parameters"));
     // The Tool Center's own fresh discovery is never client evidence.
     if (params["clientInfo"]["name"] == "neverd-harness")
       Registration.clear();
-    const auto version =
-        params["protocolVersion"] == "2025-06-18" ? "2025-06-18" : "2025-11-25";
     Current = State::Preparing;
     Tools.prepareHub(Home, true, [this, id, version](QString error) {
       if (Current != State::Preparing)
@@ -239,9 +237,7 @@ private:
   void dispatch(Json request) {
     if (!request.is_object() || request["jsonrpc"] != "2.0")
       return post(failure(nullptr, -32600, "Invalid request"));
-    // The gateway sends no requests of its own. Do not answer a response.
-    if (!request.contains("method") && request.contains("id") &&
-        (request.contains("result") || request.contains("error")))
+    if (mcp::isResponse(request))
       return;
     const auto &method = request["method"];
     const bool notification = !request.contains("id");
@@ -259,6 +255,8 @@ private:
       return post(failure(id, -32602, "Invalid params"));
     if (Pending.contains(id.dump()))
       return post(failure(id, -32600, "Duplicate request id"));
+    if (mcp::notificationMethod(method))
+      return post(failure(id, -32601, "Method not found"));
     if (method == "ping")
       return reply(id, Json::object());
     if (method == "initialize")
