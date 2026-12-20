@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 7633131a56f849a653496e26dfca16eaaa9f89fcc6bc41cdafb85f3a6017ef91 -->
+<!-- i18n-source: 4b1814e3e42c93e02d5fffae1f54e0fea4119d0bd06bf315eee4543a30fa78df -->
 
 <div align="center" dir="rtl">
 
@@ -67,6 +67,8 @@ NeverD محرك لتحليل الشيفرة الأصلية والعقود الذ
 | **MIPS** ELF | التفكيك واستعادة CFG ومخرجات C وLLVM. تُعاد ترجمة الدوال المقبولة إلى ELF قابل لإعادة التموضع، ويعيد `neverd patch --relink` بناء الملفات التنفيذية ذات العنوان الثابت وملفات PIE والمكتبات المشتركة. | [MIPS](mips.md) |
 | **RISC-V** ELF, UEFI PE | تجريبي. يدعم ELF كلاً من RV32 (ILP32 وILP32D) وRV64 (LP64 وLP64D) بترتيب بايتات صغير النهاية، مع امتدادات M وA وC وميزات مختارة هي Zba وZbb وZbs وZbkb وZcb وZicond وZicntr وZihpm وZicsr. تستخدم صور EFI المرتبطة لنمطي RV32 وRV64 واجهة ABI للأعداد الصحيحة مع امتدادات M وA وC وZicsr. | [RISC-V وPowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | تجريبي. PPC32 System V وPPC64 ELFv1 / ELFv2 بالترتيبين كبير النهاية وصغير النهاية: مجموعة جزئية من التعليمات الصحيحة العددية، والتعليمات ذات البادئة في POWER10، وجزء من VMX. | [RISC-V وPowerPC](riscv-powerpc.md) |
+| **Motorola 68000** ملفات ELF والملفات الثنائية المسطحة | دعم تجريبي لرفع تعليمات الأعداد الصحيحة وتوليد شيفرة C للملفات الكائنية ذات ترتيب البايتات الكبير أولاً والبرامج المرتبطة ساكناً وخراطيش Mega Drive ذات التخطيط الخطي. | [تحليل 68000](../architecture.md#motorola-68000) |
+| **x86** وحدات NE ذات 16 بت | عرض المقاطع وعمليات إعادة التموضع. يستعيد `ne --c` إجراءات الأعداد الصحيحة بلغة C عند ثبوت إرجاع النتيجة في AX. | [وحدات NE](../ne.md) |
 | **EVM** | كل رموز العمليات (opcodes) المخصصة وعددها 150 حتى Fusaka → LLVM `i256` وC23 `_BitInt(256)` وSolidity. | [EVM](evm.md) |
 | **Solana SBF** | برامج ELF بالإصدارات v0–v4 → LLVM وC11 المحمول وRust الآمن. | [Solana SBF](sbf.md) |
 | **Android / iOS** | الأمر التجريبي `neverd mobile`: من APK وDEX وsmali إلى Java؛ ومن IPA و`.app` وMach-O إلى C وObjective-C وSwift؛ مع تقارير JSON. | [نظرة عامة](mobile.md) و[Android](android.md) و[iOS](ios.md) |

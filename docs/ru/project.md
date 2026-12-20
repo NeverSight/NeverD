@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 7633131a56f849a653496e26dfca16eaaa9f89fcc6bc41cdafb85f3a6017ef91 -->
+<!-- i18n-source: 4b1814e3e42c93e02d5fffae1f54e0fea4119d0bd06bf315eee4543a30fa78df -->
 
 <div align="center">
 
@@ -67,6 +67,8 @@ NeverD — движок анализа и декомпиляции нативн
 | **MIPS** ELF | Дизассемблирование, восстановление CFG, вывод в C и LLVM. Допущенные функции перекомпилируются в перемещаемый ELF, а `neverd patch --relink` пересобирает исполняемые файлы с фиксированным адресом, PIE и разделяемые библиотеки. | [MIPS](mips.md) |
 | **RISC-V** ELF, UEFI PE | Экспериментально. ELF поддерживает little-endian RV32 (ILP32, ILP32D) и RV64 (LP64, LP64D) с расширениями M, A, C и отдельными возможностями Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm и Zicsr. Скомпонованные образы EFI для RV32 и RV64 используют целочисленный ABI с расширениями M, A, C и Zicsr. | [RISC-V и PowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | Экспериментально. PPC32 System V и PPC64 ELFv1 / ELFv2, big-endian и little-endian: подмножество скалярных целочисленных инструкций, префиксные инструкции POWER10 и часть VMX. | [RISC-V и PowerPC](riscv-powerpc.md) |
+| **Motorola 68000** ELF и плоские двоичные файлы | Экспериментальный перевод целочисленных инструкций в IR и вывод на C для объектных файлов с прямым порядком байтов, статически связанных программ и картриджей Mega Drive с линейной адресацией. | [Анализ 68000](../architecture.md#motorola-68000) |
+| **x86** 16-битные NE | Список сегментов и релокаций. `ne --c` восстанавливает на C целочисленные процедуры, если доказан возврат результата в AX. | [Модули NE](../ne.md) |
 | **EVM** | Все 150 назначенных опкодов вплоть до Fusaka → LLVM `i256`, C23 `_BitInt(256)` и Solidity. | [EVM](evm.md) |
 | **Solana SBF** | Программы ELF v0–v4 → LLVM, переносимый C11 и безопасный Rust. | [Solana SBF](sbf.md) |
 | **Android / iOS** | Экспериментальная команда `neverd mobile`: APK, DEX и smali → Java; IPA, `.app` и Mach-O → C, Objective-C и Swift; отчёты JSON. | [Обзор](mobile.md), [Android](android.md), [iOS](ios.md) |

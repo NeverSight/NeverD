@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 7633131a56f849a653496e26dfca16eaaa9f89fcc6bc41cdafb85f3a6017ef91 -->
+<!-- i18n-source: 4b1814e3e42c93e02d5fffae1f54e0fea4119d0bd06bf315eee4543a30fa78df -->
 
 <div align="center">
 
@@ -67,6 +67,8 @@ Los demás objetivos tienen cada uno su propia guía:
 | **MIPS** ELF | Desensamblado, recuperación del CFG y salida en C y LLVM. Las funciones admitidas se recompilan a ELF reubicable, y `neverd patch --relink` reconstruye ejecutables de dirección fija, PIE y bibliotecas compartidas. | [MIPS](mips.md) |
 | **RISC-V** ELF, UEFI PE | Experimental. ELF admite RV32 (ILP32, ILP32D) y RV64 (LP64, LP64D) little-endian con las extensiones M, A y C, más funciones seleccionadas de Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm y Zicsr. Las imágenes EFI enlazadas para RV32 y RV64 utilizan la ABI de enteros con M, A, C y Zicsr. | [RISC-V y PowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | Experimental. PPC32 System V y PPC64 ELFv1 / ELFv2, big-endian y little-endian: un subconjunto de instrucciones escalares de enteros, instrucciones con prefijo de POWER10 y parte de VMX. | [RISC-V y PowerPC](riscv-powerpc.md) |
+| **Motorola 68000** ELF y binarios planos | Conversión experimental de instrucciones de enteros a la representación intermedia y salida en C para objetos big-endian, ejecutables estáticos y cartuchos de Mega Drive con mapeo lineal. | [Análisis del 68000](../architecture.md#motorola-68000) |
+| **x86** NE de 16 bits | Lista los segmentos y las reubicaciones. `ne --c` recupera en C las rutinas de enteros cuando se demuestra que devuelven el resultado en AX. | [Módulos NE](../ne.md) |
 | **EVM** | Los 150 opcodes asignados hasta Fusaka → LLVM `i256`, C23 `_BitInt(256)` y Solidity. | [EVM](evm.md) |
 | **Solana SBF** | Programas ELF v0–v4 → LLVM, C11 portable y Rust seguro. | [Solana SBF](sbf.md) |
 | **Android / iOS** | `neverd mobile` experimental: APK, DEX y smali → Java; IPA, `.app` y Mach-O → C, Objective-C y Swift; informes JSON. | [Resumen](mobile.md), [Android](android.md), [iOS](ios.md) |

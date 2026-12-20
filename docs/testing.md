@@ -25346,6 +25346,30 @@ The earlier 204-observation translation-profile receipt is historical. Current f
 
 `NormalizationChargesOnlyTheUncachedReadabilityPrefix` / `ReadabilityPrefixInspectionPreservesLazyAndCopiedCaches` checks that cached history is not charged again, appended wide constants still cost admission, short work and node budgets still refuse, and copied readability caches remain independent.
 
+## Motorola 68000
+
+Run `NeverDELFIntegerTargetTests` and `NeverDMedStackAlignmentTests`.
+The M68K fixtures cover truncated instructions, flag and register widths,
+shift counts, MOVEP byte order and stride, effective-address updates, stack
+arguments, ELF relocations and cartridge boundaries. They check the LLVM
+module and both C outputs. Clang runs the recovered comparisons after SUBX
+and the D0:D1 return paths through JSR and JMP. Pointer loads retain their
+alignment checks even when the argument slot itself is aligned.
+
+To check generated code, compile a small freestanding integer function
+with `m68k-linux-gnu-gcc -m68000 -msoft-float -fno-pic -O2 -c input.c`.
+Run `neverd decompile input.o -o high.c` and
+`neverd decompile --llvm input.o -o ll.c`. Compile each result for the
+same big-endian ABI with `-fno-strict-aliasing`. Compare the returned
+bits and every modified byte against the original on identical input
+buffers. Use a 68000-compatible runtime for compiler helpers.
+
+Prefer GCC for this execution check. Local Clang 21 and 23 M68K builds
+have placed a flag-setting move between a comparison or decrement and its
+conditional branch at optimization levels above zero. Check the emitted
+instructions if a loop trips the wrong number of times. A little-endian
+host build alone cannot check the byte order of a pointer load.
+
 ## 16-bit NE routines
 
 Run `NeverDNEModuleTests` for table parsing, code roots and relocation

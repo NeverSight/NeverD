@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 7633131a56f849a653496e26dfca16eaaa9f89fcc6bc41cdafb85f3a6017ef91 -->
+<!-- i18n-source: 4b1814e3e42c93e02d5fffae1f54e0fea4119d0bd06bf315eee4543a30fa78df -->
 
 <div align="center">
 
@@ -67,6 +67,8 @@ NeverD は、**命令レベルの 1:1 リフト**を中核とする、ネイテ�
 | **MIPS** ELF | 逆アセンブル、CFG の復元、C と LLVM の出力に対応します。受け入れ基準を満たした関数は再配置可能 ELF に再コンパイルでき、`neverd patch --relink` で固定アドレスの実行ファイル、PIE、共有ライブラリを再構築できます。 | [MIPS](mips.md) |
 | **RISC-V** ELF, UEFI PE | 実験的。ELF はリトルエンディアンの RV32（ILP32、ILP32D）と RV64（LP64、LP64D）に対応し、M、A、C 拡張と、Zba、Zbb、Zbs、Zbkb、Zcb、Zicond、Zicntr、Zihpm、Zicsr の一部の機能を扱います。 リンク済みの RV32 と RV64 の EFI イメージでは整数 ABI を使用し、M、A、C、Zicsr 拡張を扱います。 | [RISC-V と PowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | 実験的。PPC32 System V と PPC64 ELFv1 / ELFv2 を、ビッグエンディアン・リトルエンディアンの両方で扱います。スカラー整数のサブセット、POWER10 のプレフィックス付き命令、VMX の一部に対応します。 | [RISC-V と PowerPC](riscv-powerpc.md) |
+| **Motorola 68000** ELF とフラットバイナリ | ビッグエンディアンのオブジェクト、静的実行ファイル、リニアマッピングの Mega Drive カートリッジで、整数命令のリフトと C 出力を試験的にサポートします。 | [68000 の解析](../architecture.md#motorola-68000) |
+| **x86** 16 ビット NE | セグメントと再配置を一覧表示します。`ne --c` は AX に結果を返すことが確認できた整数ルーチンを C に復元します。 | [NE モジュール](../ne.md) |
 | **EVM** | Fusaka までに割り当てられた全 150 オペコード → LLVM `i256`、C23 `_BitInt(256)`、Solidity。 | [EVM](evm.md) |
 | **Solana SBF** | v0〜v4 の ELF プログラム → LLVM、ポータブルな C11、安全な Rust。 | [Solana SBF](sbf.md) |
 | **Android / iOS** | 実験的な `neverd mobile`。APK・DEX・smali → Java、IPA・`.app`・Mach-O → C・Objective-C・Swift、JSON レポート。 | [概要](mobile.md)、[Android](android.md)、[iOS](ios.md) |

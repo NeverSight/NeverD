@@ -1,6 +1,6 @@
 **語言**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 7633131a56f849a653496e26dfca16eaaa9f89fcc6bc41cdafb85f3a6017ef91 -->
+<!-- i18n-source: 4b1814e3e42c93e02d5fffae1f54e0fea4119d0bd06bf315eee4543a30fa78df -->
 
 <div align="center">
 
@@ -67,6 +67,8 @@ NeverD 是一款針對原生程式與智慧合約的分析與反編譯引擎，�
 | **MIPS** ELF | 反組譯、CFG 還原，輸出 C 與 LLVM。通過准入檢查的函式可重新編譯為可重定位 ELF，`neverd patch --relink` 可重建固定位址可執行檔、PIE 與共享函式庫。 | [MIPS](mips.md) |
 | **RISC-V** ELF, UEFI PE | 實驗性。ELF 支援小端序 RV32（ILP32、ILP32D）與 RV64（LP64、LP64D），支援 M、A、C 擴充，以及部分 Zba、Zbb、Zbs、Zbkb、Zcb、Zicond、Zicntr、Zihpm 與 Zicsr 功能。 已連結的 RV32 與 RV64 EFI 映像使用整數 ABI，支援 M、A、C 與 Zicsr 擴充。 | [RISC-V 與 PowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | 實驗性。PPC32 System V 與 PPC64 ELFv1 / ELFv2，大小端序皆支援：純量整數子集、POWER10 前綴指令，以及部分 VMX。 | [RISC-V 與 PowerPC](riscv-powerpc.md) |
+| **Motorola 68000** ELF 與純二進位檔 | 實驗性整數指令提升與 C 輸出，適用於大端序目的檔、靜態執行檔與線性映射的 Mega Drive 卡匣。 | [68000 分析](../architecture.md#motorola-68000) |
+| **x86** 16 位元 NE | 列出區段與重定位資訊。若能證明整數常式以 AX 傳回結果，`ne --c` 可還原其 C 原始碼。 | [NE 模組](../ne.md) |
 | **EVM** | 截至 Fusaka 的全部 150 個已指派操作碼 → LLVM `i256`、C23 `_BitInt(256)` 與 Solidity。 | [EVM](evm.md) |
 | **Solana SBF** | v0–v4 ELF 程式 → LLVM、可攜式 C11 與安全的 Rust。 | [Solana SBF](sbf.md) |
 | **Android / iOS** | 實驗性的 `neverd mobile`：APK、DEX 與 smali → Java；IPA、`.app` 與 Mach-O → C、Objective-C 與 Swift；JSON 報告。 | [概覽](mobile.md)、[Android](android.md)、[iOS](ios.md) |

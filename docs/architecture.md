@@ -23980,6 +23980,46 @@ for linked Mach-O, and
 [`PatchFullSubstRTTests.cpp`](../unittests/semantic/probe/patchfull/PatchFullSubstRTTests.cpp)
 for the 12-cell backend grid. See the [testing guide](testing.md) for commands.
 
+### Motorola 68000
+
+The experimental `m68k` profile uses 32-bit addresses and big-endian data.
+The ELF loader accepts ELF32 relocatable objects and static executables.
+It checks the CPU flags, each load range and the entry word. Object fixups
+must match the field and the instruction using it. For instance, a PC16
+call uses the address of its extension word as the base. A GOT load through
+A5 can identify an imported function only when the loader bound the complete
+read-only cell to one function without an addend. A writable cell still
+requires an indirect call. Dynamic linkage and native rewriting are outside
+this profile.
+
+The decoder selects the original 68000. The lifter models D0 through D7,
+A0 through A7 and the X, N, Z, V and C bits. It preserves the upper part
+of a data register on a byte or word write. Byte increments and decrements
+through A7 step by two. MOVEM saves the original base on a predecrement
+store that includes that register. MOVEP transfers the most significant
+byte first, spacing successive bytes two addresses apart. A negative
+byte displacement stays negative at the target pointer width in HighC.
+Word and long accesses require an even address. MedIR can discharge
+a check on a proven even stack slot without
+assuming the pointer read from it is aligned. These rules follow the
+[M68000 family programmer's reference](https://www.nxp.com/docs/en/reference-manual/M68000PRM.pdf).
+The integer calling convention places the first argument four bytes above
+the entry SP and the high half of a two-register result in D0. A wrapper
+can forward D0:D1 when the caller reads both words and the callee defines
+the pair on every return. A tail jump keeps the incoming return address
+below its stack arguments. Unsupported forms, including privileged
+instructions and division, fail explicitly.
+
+For a flat binary, use `neverd info --loader=binary --processor=m68k image.bin`.
+The [Mega Drive ROM header](https://www.plutiedev.com/rom-header) also
+permits automatic loading. NeverD checks the system field at 0x100, the
+initial stack and reset vector, and the inclusive ROM range. A linear ROM
+starts at zero, fits in 4 MiB and ends at the last file byte. The first
+0x200 bytes hold vectors and the header. The executable region starts
+after them and the reset PC names `Reset_Handler`. This maps cartridge
+bytes for static analysis. It does not emulate bank switching, RAM or
+peripherals, or infer a C calling convention from a reset vector.
+
 ### Experimental RISC-V and PowerPC ELF analysis
 
 The ELF loader admits little-endian RISC-V ILP32, LP64, ILP32D and LP64D, classic PPC32
