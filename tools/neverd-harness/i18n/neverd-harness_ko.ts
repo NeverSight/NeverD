@@ -635,6 +635,42 @@
         <translation>압축 횟수: %1</translation>
     </message>
     <message>
+        <source>Retries left (answer / summary / continuation): %1 / %2 / %3</source>
+        <translation>남은 재시도(답변 / 요약 / 계속): %1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>Server delay: %1 ms · Waited: %2 ms</source>
+        <translation>서버 요청 대기: %1ms · 실제 대기: %2ms</translation>
+    </message>
+    <message>
+        <source>Spaces restored from the source: %1</source>
+        <translation>원문에서 복원한 공백: %1개</translation>
+    </message>
+    <message>
+        <source>Summary corrections: %1</source>
+        <translation>요약 수정 횟수: %1</translation>
+    </message>
+    <message>
+        <source>Kept history without a new summary</source>
+        <translation>새 요약 없이 기록 보존</translation>
+    </message>
+    <message>
+        <source>Prepared summary no longer fits</source>
+        <translation>준비된 요약이 더 이상 맞지 않음</translation>
+    </message>
+    <message>
+        <source>Edit invalidated the summary</source>
+        <translation>편집으로 요약이 무효화됨</translation>
+    </message>
+    <message>
+        <source>Parent: %1 · Message: %2</source>
+        <translation>상위 세션: %1 · 메시지: %2</translation>
+    </message>
+    <message>
+        <source>Retained sources: %1</source>
+        <translation>보존된 출처: %1</translation>
+    </message>
+    <message>
         <source>Kept: %1 turns, %2 earlier requests</source>
         <translation>보존: 대화 %1회, 이전 요청 %2개</translation>
     </message>

@@ -255,6 +255,15 @@ QVariantMap HarnessController::previewBranch(const QString &id, bool side) {
   return branchHistory(id, side, kept);
 }
 
+QJsonObject HarnessController::branchOrigin(bool side, const QString &kind,
+                                            const QString &message) const {
+  // Historical reference only. Reopening a branch never requires its parent.
+  return {{"sessionId", side ? sideChat()->id() : activeSession().Id},
+          {"side", side},
+          {"kind", kind},
+          {"messageId", message}};
+}
+
 bool HarnessController::prepareReplyRecovery(const QString &id, bool side,
                                              bool repair) {
   const auto *project = findProject(ActiveId);
@@ -330,6 +339,7 @@ bool HarnessController::prepareReplyRecovery(const QString &id, bool side,
   kept.append(snapshot);
   const QJsonObject seed{
       {"messages", kept},
+      {"branchOrigin", branchOrigin(side, "repair", id)},
       {"recoveryDraft", true},
       {"draft", tr("Repair the unfinished reply and return the complete result "
                    "in the requested format.")}};
@@ -361,6 +371,7 @@ bool HarnessController::rewindSession(const QString &id, bool side,
   const auto question = kept.takeAt(kept.size() - 1).toObject();
   const QJsonObject seed{
       {"messages", kept},
+      {"branchOrigin", branchOrigin(side, "rewind", id)},
       {"draft", question["text"]},
       {"customTitle",
        tr("Rewind · %1")
@@ -383,7 +394,10 @@ bool HarnessController::branchFromMessage(const QString &id, bool side,
         tr("The conversation changed. Preview the branch again."));
     return false;
   }
-  if (!createBranch(*findProject(ActiveId), {{"messages", kept}},
+  const auto origin =
+      branchOrigin(side, "branch", preview["through"].toString());
+  if (!createBranch(*findProject(ActiveId),
+                    {{"messages", kept}, {"branchOrigin", origin}},
                     HarnessLoop::publicHistory(Profile, kept)))
     return false;
   emit sideChatOpened();
@@ -464,7 +478,12 @@ bool HarnessController::createSideChat() {
     groups[i] = group;
     context["groups"] = groups;
   }
-  return createBranch(*project, activeConversation(), context);
+  auto seed = activeConversation();
+  const auto marker = sourceMessages.isEmpty()
+                          ? QString{}
+                          : sourceMessages.last().toObject()["id"].toString();
+  seed["branchOrigin"] = branchOrigin(false, "fork", marker);
+  return createBranch(*project, seed, context);
 }
 bool HarnessController::createBranch(const Project &project,
                                      const QJsonObject &conversation,

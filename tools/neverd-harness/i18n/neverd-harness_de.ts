@@ -635,6 +635,42 @@
         <translation>Komprimierungen: %1</translation>
     </message>
     <message>
+        <source>Retries left (answer / summary / continuation): %1 / %2 / %3</source>
+        <translation>Verbleibende Versuche (Antwort / Zusammenfassung / Fortsetzung): %1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>Server delay: %1 ms · Waited: %2 ms</source>
+        <translation>Servervorgabe: %1 ms · Gewartet: %2 ms</translation>
+    </message>
+    <message>
+        <source>Spaces restored from the source: %1</source>
+        <translation>Aus der Quelle wiederhergestellte Leerzeichen: %1</translation>
+    </message>
+    <message>
+        <source>Summary corrections: %1</source>
+        <translation>Korrekturen der Zusammenfassung: %1</translation>
+    </message>
+    <message>
+        <source>Kept history without a new summary</source>
+        <translation>Verlauf ohne neue Zusammenfassung beibehalten</translation>
+    </message>
+    <message>
+        <source>Prepared summary no longer fits</source>
+        <translation>Vorbereitete Zusammenfassung passt nicht mehr</translation>
+    </message>
+    <message>
+        <source>Edit invalidated the summary</source>
+        <translation>Änderung hat die Zusammenfassung ungültig gemacht</translation>
+    </message>
+    <message>
+        <source>Parent: %1 · Message: %2</source>
+        <translation>Ursprung: %1 · Nachricht: %2</translation>
+    </message>
+    <message>
+        <source>Retained sources: %1</source>
+        <translation>Beibehaltene Quellen: %1</translation>
+    </message>
+    <message>
         <source>Kept: %1 turns, %2 earlier requests</source>
         <translation>Beibehalten: %1 Runden, %2 frühere Anfragen</translation>
     </message>

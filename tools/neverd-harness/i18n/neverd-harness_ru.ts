@@ -635,6 +635,42 @@
         <translation>Сжатий: %1</translation>
     </message>
     <message>
+        <source>Retries left (answer / summary / continuation): %1 / %2 / %3</source>
+        <translation>Осталось попыток (ответ / сводка / продолжение): %1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>Server delay: %1 ms · Waited: %2 ms</source>
+        <translation>Задержка сервера: %1 мс · Ожидание: %2 мс</translation>
+    </message>
+    <message>
+        <source>Spaces restored from the source: %1</source>
+        <translation>Восстановлено пробелов из оригинала: %1</translation>
+    </message>
+    <message>
+        <source>Summary corrections: %1</source>
+        <translation>Исправлений сводки: %1</translation>
+    </message>
+    <message>
+        <source>Kept history without a new summary</source>
+        <translation>История сохранена без новой сводки</translation>
+    </message>
+    <message>
+        <source>Prepared summary no longer fits</source>
+        <translation>Подготовленная сводка больше не подходит</translation>
+    </message>
+    <message>
+        <source>Edit invalidated the summary</source>
+        <translation>Правка сделала сводку недействительной</translation>
+    </message>
+    <message>
+        <source>Parent: %1 · Message: %2</source>
+        <translation>Родительский сеанс: %1 · Сообщение: %2</translation>
+    </message>
+    <message>
+        <source>Retained sources: %1</source>
+        <translation>Сохранённые источники: %1</translation>
+    </message>
+    <message>
         <source>Kept: %1 turns, %2 earlier requests</source>
         <translation>Сохранено реплик: %1, предыдущих запросов: %2</translation>
     </message>

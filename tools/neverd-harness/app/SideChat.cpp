@@ -135,6 +135,7 @@ bool SideChat::load(QString &error) {
 bool SideChat::inherit(const QJsonObject &conversation,
                        const QJsonObject &context, QString &error,
                        bool rewind) {
+  Conversation["branchOrigin"] = conversation.value("branchOrigin");
   if (rewind) {
     Conversation["draft"] = conversation["draft"];
     Conversation["recoveryDraft"] = conversation.value("recoveryDraft");

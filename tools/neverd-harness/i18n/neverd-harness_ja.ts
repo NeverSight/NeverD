@@ -635,6 +635,42 @@
         <translation>圧縮回数：%1</translation>
     </message>
     <message>
+        <source>Retries left (answer / summary / continuation): %1 / %2 / %3</source>
+        <translation>残りの再試行回数（回答 / 要約 / 続き）：%1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>Server delay: %1 ms · Waited: %2 ms</source>
+        <translation>サーバー指定：%1 ミリ秒 · 実際の待機：%2 ミリ秒</translation>
+    </message>
+    <message>
+        <source>Spaces restored from the source: %1</source>
+        <translation>原文から復元したスペース：%1</translation>
+    </message>
+    <message>
+        <source>Summary corrections: %1</source>
+        <translation>要約の修正回数：%1</translation>
+    </message>
+    <message>
+        <source>Kept history without a new summary</source>
+        <translation>新しい要約を作らず履歴を保持</translation>
+    </message>
+    <message>
+        <source>Prepared summary no longer fits</source>
+        <translation>準備済みの要約が合わなくなりました</translation>
+    </message>
+    <message>
+        <source>Edit invalidated the summary</source>
+        <translation>編集により要約が無効になりました</translation>
+    </message>
+    <message>
+        <source>Parent: %1 · Message: %2</source>
+        <translation>親セッション：%1 · メッセージ：%2</translation>
+    </message>
+    <message>
+        <source>Retained sources: %1</source>
+        <translation>保持したソース：%1</translation>
+    </message>
+    <message>
         <source>Kept: %1 turns, %2 earlier requests</source>
         <translation>保持：%1 ターン、以前のリクエスト %2 件</translation>
     </message>

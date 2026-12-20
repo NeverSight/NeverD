@@ -635,6 +635,42 @@
         <translation>مرات الضغط: %1</translation>
     </message>
     <message>
+        <source>Retries left (answer / summary / continuation): %1 / %2 / %3</source>
+        <translation>المحاولات المتبقية (الرد / الملخص / المتابعة): %1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>Server delay: %1 ms · Waited: %2 ms</source>
+        <translation>مهلة الخادم: %1 مللي ثانية · الانتظار: %2 مللي ثانية</translation>
+    </message>
+    <message>
+        <source>Spaces restored from the source: %1</source>
+        <translation>المسافات المستعادة من المصدر: %1</translation>
+    </message>
+    <message>
+        <source>Summary corrections: %1</source>
+        <translation>تصحيحات الملخص: %1</translation>
+    </message>
+    <message>
+        <source>Kept history without a new summary</source>
+        <translation>تم الاحتفاظ بالسجل دون ملخص جديد</translation>
+    </message>
+    <message>
+        <source>Prepared summary no longer fits</source>
+        <translation>لم يعد الملخص المُعدّ مناسبًا</translation>
+    </message>
+    <message>
+        <source>Edit invalidated the summary</source>
+        <translation>أبطل التعديل الملخص</translation>
+    </message>
+    <message>
+        <source>Parent: %1 · Message: %2</source>
+        <translation>الجلسة الأصلية: %1 · الرسالة: %2</translation>
+    </message>
+    <message>
+        <source>Retained sources: %1</source>
+        <translation>المصادر المحتفظ بها: %1</translation>
+    </message>
+    <message>
         <source>Kept: %1 turns, %2 earlier requests</source>
         <translation>المحفوظ: %1 من الجولات و%2 من الطلبات السابقة</translation>
     </message>

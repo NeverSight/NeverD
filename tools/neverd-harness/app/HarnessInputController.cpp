@@ -169,6 +169,9 @@ bool saveMessageEdit(const Project &project, const QString &session,
       return false;
     auto context = previous;
     const bool revised = reviseTurn(context, messages, i, entry);
+    if (revised && previous.value("plainCheckpoint").toBool() &&
+        !context.contains("plainCheckpoint"))
+      entry["summaryRetired"] = true;
     if (revised && !ProjectStore::writeJson(path, context, error))
       return false;
     messages[i] = entry;
@@ -241,7 +244,9 @@ QVariantMap HarnessController::previewNextContext(bool side) {
       }
     }
   }
-  QVariantList entries, sources;
+  QVariantList entries, sources, ranges, recoveries;
+  qsizetype lastKept = 0;
+  QString lastKind;
   QString branch, latest, reason;
   bool retry = false;
   for (qsizetype i = 0; i < messages.size(); ++i) {
@@ -277,6 +282,35 @@ QVariantMap HarnessController::previewNextContext(bool side) {
         kept != retained.cend() && (user || *kept == Kept::Pair);
     const bool edited = entry["edited"].toBool();
     const auto excerpt = entry["text"].toString().left(160);
+    // Only display recorded outcomes. An edit inside a summary's range
+    // alone is not proof that it contradicts a fact in the summary.
+    QVariantMap detail;
+    if (entry["summaryRetired"].toBool())
+      detail["summaryRetired"] = true;
+    if (!user && !entry["inherited"].toBool()) {
+      const auto usage = entry["turnUsage"].toObject();
+      const auto state = entry["retryState"].toString();
+      const bool interrupted = state == "paused" || state == "unknown";
+      const auto data =
+          interrupted ? entry : usage["recoveryDetail"].toObject();
+      if (interrupted)
+        detail["retryState"] = state;
+      for (const auto *key :
+           {"answerRetriesLeft", "summaryRetriesLeft", "continuationsLeft",
+            "summaryCorrections", "serverWaitMs", "copySpaces"})
+        if (data[key].toInt(-1) >= 0)
+          detail[key] = data[key].toInt();
+      for (const auto *key : {"keptHistory", "previewMismatch"})
+        if (data[key].toBool())
+          detail[key] = true;
+      const auto waited = usage["phases"].toObject()["retryWaitMs"].toInteger();
+      if (waited > 0)
+        detail["retryWaitMs"] = waited;
+    }
+    if (!detail.isEmpty()) {
+      detail["number"] = i + 1;
+      recoveries.append(detail);
+    }
     if (!id.isEmpty() && !excerpt.isEmpty()) {
       QString kind = "record";
       if (active)
@@ -287,6 +321,18 @@ QVariantMap HarnessController::previewNextContext(bool side) {
         kind = "unknown";
       else if (!edited && selectable && summary)
         kind = !boundary ? "unknown" : i < boundary ? "range" : "record";
+      if (active) {
+        if (lastKept == i && lastKind == kind) {
+          auto range = ranges.last().toMap();
+          range["last"] = i + 1;
+          ranges.last() = range;
+        } else {
+          ranges.append(
+              QVariantMap{{"first", i + 1}, {"last", i + 1}, {"kind", kind}});
+        }
+        lastKind = kind;
+        lastKept = i + 1;
+      }
       sources.append(QVariantMap{{"id", id},
                                  {"number", i + 1},
                                  {"kind", kind},
@@ -307,6 +353,11 @@ QVariantMap HarnessController::previewNextContext(bool side) {
   }
   return {{"entries", entries},
           {"sources", sources},
+          {"origin", (chat ? chat->branchOrigin()
+                           : activeConversation()["branchOrigin"].toObject())
+                         .toVariantMap()},
+          {"retainedRanges", ranges},
+          {"recoveries", recoveries},
           {"turns", groups.size() - requests},
           {"requests", requests},
           {"summary", summary},

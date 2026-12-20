@@ -748,6 +748,9 @@ ContextMeter {
         function previewNextContext(side) {
             ++meter.reads
             return {through:4, summary:true, stopReason:"stream", manualRetry:true,
+                    origin:{kind:"fork", sessionId:"root", messageId:"first"},
+                    retainedRanges:[{first:1,last:1},{first:5,last:8}],
+                    recoveries:[{number:2,answerRetriesLeft:0,serverWaitMs:5000}],
                     entries:[{kind:"record",number:2,excerpt:"<b>hello</b>"}],
                     sources:meter.reads > 1 ? [{id:"first", number:1, role:"user", edited:true,
                         branchable:true, kind:"excerpt", excerpt:"<b>MAPLE</b>"}] : null,
@@ -781,6 +784,14 @@ ContextMeter {
     auto *stop = visibleItem(window.contentItem(), "lastChatStop");
     QVERIFY(stop);
     QVERIFY(stop->property("text").toString().contains("Send a message"));
+    auto *origin = visibleItem(window.contentItem(), "contextOrigin");
+    QVERIFY(origin);
+    QVERIFY(origin->property("text").toString().contains("Parent: root"));
+    QVERIFY(origin->property("text").toString().contains("#1, #5–8"));
+    auto *item = visibleItem(window.contentItem(), "contextSource2");
+    QVERIFY(item);
+    QVERIFY(item->property("text").toString().contains("0 / — / —"));
+    QVERIFY(item->property("text").toString().contains("5000 ms"));
     QVERIFY(QMetaObject::invokeMethod(
         visibleItem(window.contentItem(), "previewContextBranch"), "click"));
     QCOMPARE(root->property("selected").toString(), "side");

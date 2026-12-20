@@ -45,6 +45,9 @@ public:
   QString title() const { return Title; }
   QString draft() const { return Conversation["draft"].toString(); }
   QJsonArray transcript() const { return Conversation["messages"].toArray(); }
+  QJsonObject branchOrigin() const {
+    return Conversation["branchOrigin"].toObject();
+  }
   QVariantList messages() const;
   QVariantList inheritedMessages() const;
   QString forkedAt() const { return Conversation["forkedAt"].toString(); }

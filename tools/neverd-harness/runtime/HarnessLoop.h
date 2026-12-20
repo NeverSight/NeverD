@@ -120,6 +120,7 @@ public:
   QString RejectedPrompt, StopReason;
   static constexpr QLatin1StringView UnfinishedReply{"Unfinished reply:\n"};
   QString ReplyRecovery;
+  QJsonObject RecoveryDetail;
   qsizetype SavedCharacters = 0;
   bool HandoffBlocked = false;
   // Link a retained turn to its transcript without sending IDs to the model.
@@ -171,7 +172,7 @@ signals:
 private:
   void startTurn();
   void next();
-  void appendText(const QString &text);
+  void appendText(const QString &text, bool final = false);
   QString visibleDraft() const;
   void finishChatTimeout(bool unfinishedText);
   void expirePreflight();
@@ -190,7 +191,8 @@ private:
   bool reserveRequest(ModelProfile &requestProfile, const QJsonObject &request);
   void settleRequest(const ModelTurn &turn);
   void scheduleRetry(const ModelTurn &turn);
-  void waitForRetry(QJsonObject event, int delay, int attempt);
+  void waitForRetry(QJsonObject event, int delay, int attempt,
+                    int serverWaitMs);
   bool startRetry();
   bool endRetry(const QString &outcome);
   void beginCompaction(bool forReplay);
@@ -249,6 +251,8 @@ private:
   int TextFollowups = 0;
   qsizetype MatchingLength = 0, RequestedOverlap = 0;
   QString JoinMarker;
+  QString CompletionMarker;
+  QString AfterCopySpace;
   enum class TextFormat { Plain, Json, Csv };
   TextFormat Format = TextFormat::Plain;
   bool RetryingStructure = false;

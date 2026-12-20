@@ -372,6 +372,8 @@ private:
   void connectSideChat(SideChat *chat, const SessionKey &session);
   QVariantMap branchHistory(const QString &id, bool side,
                             QJsonArray &kept) const;
+  QJsonObject branchOrigin(bool side, const QString &kind,
+                           const QString &message) const;
   bool createBranch(const Project &project, const QJsonObject &conversation,
                     const QJsonObject &context, bool rewind = false);
   bool beginRequest(const SessionKey &session, const QString &prompt,

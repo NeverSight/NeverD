@@ -166,7 +166,11 @@ def sample(cli, pin, model, server, prices, name, delay, prompts, arm):
 
 
 def report(rows):
-    expected = Counter((case, arm) for case, _, _, arm in schedule())
+    return policy_report(rows, ARMS, [(case, arm) for case, _, _, arm in schedule()])
+
+
+def policy_report(rows, policies, trials):
+    expected = Counter(trials)
     actual = Counter((r["case"], r["product"]) for r in rows)
     profiles = {
         (r["source"], r["version"], r["currency"], *(r[k] for k in arena.SETTINGS)) for r in rows
@@ -179,11 +183,11 @@ def report(rows):
         and not any(p.get("reportedModelChanged") for r in rows for p in r["posts"])
         and all(
             len({(r["taskDigest"], r["historyDigest"]) for r in rows if r["case"] == case}) == 1
-            for case, _, _ in TRACES
+            for case in {name for name, _ in expected}
         )
     )
     arms = {}
-    for arm in ARMS:
+    for arm in policies:
         group = [r for r in rows if r["product"] == arm]
         metrics = score.measure(group)
         posts = [p for r in group for p in r["posts"]]
@@ -398,8 +402,8 @@ def run(args, model, server=None, output=None):
     return 0 if result["qualified"] else 1
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(runner=run, description=__doc__):
+    parser = argparse.ArgumentParser(description=description)
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--self-test", action="store_true")
     modes.add_argument("--live", choices=["morph"])
@@ -418,7 +422,7 @@ def main():
         with live.replay.ThreadingHTTPServer(("127.0.0.1", 0), live.replay.Handler) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
-                return run(args, model, server)
+                return runner(args, model, server)
             finally:
                 server.shutdown()
     if not args.samples or not hasattr(signal, "alarm"):
@@ -432,7 +436,7 @@ def main():
         model = json.loads((Path.home() / ".nd_harness/config.json").read_bytes())["model"]
         live.route(model, "morph")
         with args.samples.open("x", encoding="utf-8") as output:
-            return run(args, model, output=output)
+            return runner(args, model, output=output)
     except Exception as exc:
         print("Live study stopped:", type(exc).__name__, file=sys.stderr)
         return 1

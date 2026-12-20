@@ -104,6 +104,197 @@ def tasks():
             ("ask", "再放入七个，只输出现在个数的阿拉伯数字。", "33"),
         ],
     }
+    yield from render(scripts)
+
+
+def regression_tasks():
+    """Independent first-use panel. Never edit a script or drop a failed repeat."""
+    en = "A ferry crosses the bay. The hillside is covered with tall pine trees. " * 146
+    zh = "小船慢慢驶过海湾，岸边的松林倒映在水面上。" * 154
+    ok = " Reply with exactly OK (no punctuation)."
+    ack = "只回复一个字「好」，不要标点。"
+    yield from render(
+        {
+            "shelf-en": [
+                ("ask", "Art is on shelf N3; music is on shelf S8." + ok, "OK"),
+                ("ask", "Move only music to shelf W2." + ok, "OK"),
+                (
+                    "reopen",
+                    "Give the art and music shelf codes in that order, separated by / without spaces.",
+                    "N3/W2",
+                ),
+            ],
+            "shelf-zh": [
+                ("ask", "花茶放在甲柜，红茶放在乙柜。" + ack, "好"),
+                ("ask", "只把花茶移到丙柜。" + ack, "好"),
+                (
+                    "reopen",
+                    "按花茶、红茶的顺序输出两个柜名，各含「柜」字，用半角斜线分隔，不要空格。",
+                    "丙柜/乙柜",
+                ),
+            ],
+            "transfer-en": [
+                ("ask", "The east room has 48 chairs and the west room has 12." + ok, "OK"),
+                ("ask", "Move 8 from east to west. Print only the west count.", "20"),
+                ("ask", "Move 3 back. Print only the east count.", "43"),
+            ],
+            "transfer-zh": [
+                ("ask", "左盒有35枚印章，右盒有18枚。" + ack, "好"),
+                ("ask", "从左盒移7枚到右盒，只写右盒的新数量，用阿拉伯数字。", "25"),
+                ("ask", "从右盒移回2枚，只写左盒的新数量，用阿拉伯数字。", "30"),
+            ],
+            "schedule-en": [
+                (
+                    "ask",
+                    "The 09:10 bus leaves at gate P. "
+                    + en
+                    + "Update: the time is 09:25. The gate is unchanged."
+                    + ok,
+                    "OK",
+                ),
+                (
+                    "compact",
+                    "Give the latest bus time and gate as HH:MM/GATE. Nothing else.",
+                    "09:25/P",
+                ),
+            ],
+            "schedule-zh": [
+                (
+                    "ask",
+                    "讲座安排在西厅，开始时间为14:20。"
+                    + zh
+                    + "最新更正：会场改为南厅，时间不变。"
+                    + ack,
+                    "好",
+                ),
+                ("compact", "只输出最新时间和会场，例如 08:30/北厅，使用半角符号。", "14:20/南厅"),
+            ],
+            "order-en": [
+                ("ask", "Queue in order: lime, plum, pear, fig." + ok, "OK"),
+                ("ask", "Remove plum, then add kiwi at the front." + ok, "OK"),
+                ("ask", "Give only the fruit in third position, lowercase.", "pear"),
+            ],
+            "order-zh": [
+                ("ask", "队列从前到后为小周、小吴、小王、小李。" + ack, "好"),
+                ("ask", "小吴离开，小郑排到最前面。" + ack, "好"),
+                ("ask", "从前往后第三位是谁？仅写两字称呼。", "小王"),
+            ],
+            "archive-en": [
+                (
+                    "ask",
+                    "The year is 2018. The archive code is 0047. Preserve leading zeros." + ok,
+                    "OK",
+                ),
+                ("reopen", "Correct the year to 2019." + ok, "OK"),
+                (
+                    "ask",
+                    "Print only the archive code, then a hyphen, then the updated year.",
+                    "0047-2019",
+                ),
+            ],
+            "archive-zh": [
+                ("ask", "归档年份为2021，档号为0062，保留开头的零。" + ack, "好"),
+                ("reopen", "只把档号更正为0084。" + ack, "好"),
+                ("ask", "只输出年份和最新档号，使用半角连字符连接，不要空格。", "2021-0084"),
+            ],
+            "notice-en": [
+                (
+                    "ask",
+                    "Official exhibit label: HAWK. Draft replacement: SWAN. Drafts are not effective."
+                    + ok,
+                    "OK",
+                ),
+                (
+                    "ask",
+                    "Reject the draft. Print just the current official label in uppercase.",
+                    "HAWK",
+                ),
+            ],
+            "notice-zh": [
+                ("ask", "正式站名是青桥，提议改名为白塔，提议尚未生效。" + ack, "好"),
+                ("ask", "改名提议被否决。请只输出目前正式站名，不要标点。", "青桥"),
+            ],
+        }
+    )
+
+
+def holdout_tasks():
+    """A separate first-use panel. No v3 examples, public answers or identifiers."""
+    en = " Reply only OK, without punctuation."
+    zh = "仅回复一个字「好」，不带标点。"
+    yield from render(
+        {
+            "relay-en": [
+                (
+                    "ask",
+                    "In our story, Mira carries the note and Theo carries the lamp." + en,
+                    "OK",
+                ),
+                ("ask", "Mira and Theo exchange what they carry." + en, "OK"),
+                ("reopen", "Who now carries the note? Just the name.", "Theo"),
+            ],
+            "relay-zh": [
+                ("ask", "故事里阿玲拿着地图，阿星拿着水壶。" + zh, "好"),
+                ("ask", "两人交换手里的物品。" + zh, "好"),
+                ("reopen", "现在谁拿着水壶？只写两字人名。", "阿玲"),
+            ],
+            "time-en": [
+                (
+                    "ask",
+                    "The same-day train was due at 16:50. It is delayed by 35 minutes. Give only its new 24-hour time as HH:MM.",
+                    "17:25",
+                ),
+                (
+                    "ask",
+                    "It recovers 10 minutes of that delay. Give only the revised time as HH:MM.",
+                    "17:15",
+                ),
+            ],
+            "time-zh": [
+                (
+                    "ask",
+                    "演出原定于当日18:45开始，推迟了25分钟。只写新的24小时制时间，格式为HH:MM，使用半角冒号。",
+                    "19:10",
+                ),
+                ("ask", "又比推迟后的时间提前了5分钟。按相同格式只写最终时间。", "19:05"),
+            ],
+            "filter-en": [
+                ("ask", "Read these strings in order: v7, w3, v2, v7, k1." + en, "OK"),
+                (
+                    "reopen",
+                    "Print only the strings that begin with v, in original order including duplicates. Separate them with commas and no spaces.",
+                    "v7,v2,v7",
+                ),
+            ],
+            "filter-zh": [
+                ("ask", "按顺序记下：竹园、松山、竹林、竹园、梅岭。" + zh, "好"),
+                (
+                    "reopen",
+                    "只列出以竹开头的词，保持原顺序，保留重复项，用半角逗号分隔，不要空格。",
+                    "竹园,竹林,竹园",
+                ),
+            ],
+            "bundle-en": [
+                (
+                    "ask",
+                    "The kit contains 4 bundles of 6 cards each plus 3 loose cards. Reply only with the total count.",
+                    "27",
+                ),
+                (
+                    "ask",
+                    "Set aside one whole bundle and one loose card. How many cards remain? Only the number.",
+                    "20",
+                ),
+            ],
+            "bundle-zh": [
+                ("ask", "仓库里有5箱书，每箱8本，另有6本散装。只用阿拉伯数字写总本数。", "46"),
+                ("ask", "运走两整箱和三本散装。只用阿拉伯数字写剩余本数。", "27"),
+            ],
+        }
+    )
+
+
+def render(scripts):
     for name, steps in scripts.items():
         script = [dict(action=a, prompt=q) for a, q, _ in steps]
         answers = [expected for _, _, expected in steps]
@@ -123,11 +314,29 @@ def tasks():
         )
 
 
-def frozen():
-    data = list(tasks())
+REGRESSION = "dialogue-holdout-v3"
+FRESH = "dialogue-holdout-v4"
+PANELS = {
+    SUITE: (tasks, SEED, CORPUS),
+    FRESH: (
+        holdout_tasks,
+        "dialogue-v4/98b240",
+        "e8542ce612e3dee76af6db5e622db47579f2aa0b9753f9152eb64d126715d524",
+    ),
+    REGRESSION: (
+        regression_tasks,
+        "dialogue-v3/594ab7",
+        "7cfdf531f4788121771d95c92fa694b056357bf2537d5c2ac0c31645b03b2943",
+    ),
+}
+
+
+def frozen(suite=SUITE):
+    generate, _, expected = PANELS[suite]
+    data = list(generate())
     digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
-    if digest != CORPUS:
-        raise ValueError("holdout changed: register a new suite rather than editing v2")
+    if digest != expected:
+        raise ValueError("holdout changed: register a new suite rather than editing frozen trials")
     return data
 
 
@@ -136,7 +345,7 @@ def order(row):
     # together but rotate product/track order independently within its block.
     def key(*fields):
         return hashlib.sha256(
-            json.dumps([SEED, row["repeat"], row["case"], *fields]).encode()
+            json.dumps([PANELS[row["suite"]][1], row["repeat"], row["case"], *fields]).encode()
         ).digest()
 
     return row["repeat"], key(), key(row["product"], row["track"])

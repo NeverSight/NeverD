@@ -635,6 +635,42 @@
         <translation>Compattazioni: %1</translation>
     </message>
     <message>
+        <source>Retries left (answer / summary / continuation): %1 / %2 / %3</source>
+        <translation>Tentativi rimasti (risposta / riepilogo / continuazione): %1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>Server delay: %1 ms · Waited: %2 ms</source>
+        <translation>Ritardo del server: %1 ms · Attesa: %2 ms</translation>
+    </message>
+    <message>
+        <source>Spaces restored from the source: %1</source>
+        <translation>Spazi ripristinati dal testo originale: %1</translation>
+    </message>
+    <message>
+        <source>Summary corrections: %1</source>
+        <translation>Correzioni del riepilogo: %1</translation>
+    </message>
+    <message>
+        <source>Kept history without a new summary</source>
+        <translation>Cronologia conservata senza un nuovo riepilogo</translation>
+    </message>
+    <message>
+        <source>Prepared summary no longer fits</source>
+        <translation>Il riepilogo preparato non è più adatto</translation>
+    </message>
+    <message>
+        <source>Edit invalidated the summary</source>
+        <translation>La modifica ha invalidato il riepilogo</translation>
+    </message>
+    <message>
+        <source>Parent: %1 · Message: %2</source>
+        <translation>Origine: %1 · Messaggio: %2</translation>
+    </message>
+    <message>
+        <source>Retained sources: %1</source>
+        <translation>Fonti conservate: %1</translation>
+    </message>
+    <message>
         <source>Kept: %1 turns, %2 earlier requests</source>
         <translation>Conservati: %1 turni, %2 richieste precedenti</translation>
     </message>

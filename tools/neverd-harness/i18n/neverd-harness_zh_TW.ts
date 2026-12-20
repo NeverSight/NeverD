@@ -635,6 +635,42 @@
         <translation>壓縮次數：%1</translation>
     </message>
     <message>
+        <source>Retries left (answer / summary / continuation): %1 / %2 / %3</source>
+        <translation>剩餘重試（回答 / 摘要 / 續寫）：%1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>Server delay: %1 ms · Waited: %2 ms</source>
+        <translation>伺服器要求等待 %1 毫秒 · 實際等待 %2 毫秒</translation>
+    </message>
+    <message>
+        <source>Spaces restored from the source: %1</source>
+        <translation>已從原文還原 %1 個空格</translation>
+    </message>
+    <message>
+        <source>Summary corrections: %1</source>
+        <translation>摘要修正次數：%1</translation>
+    </message>
+    <message>
+        <source>Kept history without a new summary</source>
+        <translation>保留原記錄，未產生新摘要</translation>
+    </message>
+    <message>
+        <source>Prepared summary no longer fits</source>
+        <translation>預先產生的摘要已不適用</translation>
+    </message>
+    <message>
+        <source>Edit invalidated the summary</source>
+        <translation>本次編輯使摘要失效</translation>
+    </message>
+    <message>
+        <source>Parent: %1 · Message: %2</source>
+        <translation>父對話：%1 · 訊息：%2</translation>
+    </message>
+    <message>
+        <source>Retained sources: %1</source>
+        <translation>保留的來源：%1</translation>
+    </message>
+    <message>
         <source>Kept: %1 turns, %2 earlier requests</source>
         <translation>保留 %1 輪對話、%2 筆較早的要求</translation>
     </message>

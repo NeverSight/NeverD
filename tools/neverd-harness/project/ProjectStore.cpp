@@ -675,6 +675,17 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
   }
   if (!value.contains("context"))
     value["context"] = QJsonArray{};
+  if (value.contains("branchOrigin")) {
+    // Provenance isn't required to recover an otherwise usable transcript.
+    const auto origin = value["branchOrigin"].toObject();
+    const auto kind = origin["kind"].toString();
+    if (origin.size() != 4 || !origin["side"].isBool() ||
+        (origin["sessionId"] != "" && !validId(origin["sessionId"])) ||
+        (origin["messageId"] != "" && !validId(origin["messageId"])) ||
+        (kind != "branch" && kind != "fork" && kind != "repair" &&
+         kind != "rewind"))
+      value.remove("branchOrigin");
+  }
   if (!value.contains("pendingInputs"))
     value["pendingInputs"] = QJsonArray{};
   if (!value.contains("queuePaused"))
@@ -787,6 +798,12 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
     if (known) {
       message["retryId"] = retry["id"];
       message["retryDueMs"] = retry["dueMs"];
+      // Not a new usage receipt. A scheduled delay isn't observed wall time.
+      const auto detail = retry["recoveryDetail"].toObject();
+      for (const auto *key :
+           {"answerRetriesLeft", "summaryRetriesLeft", "serverWaitMs"})
+        if (detail[key].toInt(-1) >= 0)
+          message[key] = detail[key];
     }
     messages[i - 1] = message;
     value["messages"] = messages;

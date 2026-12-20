@@ -209,6 +209,29 @@ ToolButton {
         id: review
         property var snapshot: ({})
         property var selected: null
+        readonly property var diagnostics: {
+            const rows = {}
+            for (const d of snapshot.recoveries || []) {
+                const lines = []
+                if (d.answerRetriesLeft !== undefined || d.summaryRetriesLeft !== undefined || d.continuationsLeft !== undefined)
+                    lines.push(qsTr("Retries left (answer / summary / continuation): %1 / %2 / %3")
+                        .arg(d.answerRetriesLeft ?? "—").arg(d.summaryRetriesLeft ?? "—").arg(d.continuationsLeft ?? "—"))
+                if (d.serverWaitMs || d.retryWaitMs)
+                    lines.push(qsTr("Server delay: %1 ms · Waited: %2 ms").arg(d.serverWaitMs ?? "—").arg(d.retryWaitMs ?? "—"))
+                if (d.summaryCorrections)
+                    lines.push(qsTr("Summary corrections: %1").arg(d.summaryCorrections))
+                if (d.copySpaces)
+                    lines.push(qsTr("Spaces restored from the source: %1").arg(d.copySpaces))
+                if (d.keptHistory)
+                    lines.push(qsTr("Kept history without a new summary"))
+                if (d.previewMismatch)
+                    lines.push(qsTr("Prepared summary no longer fits"))
+                if (d.summaryRetired)
+                    lines.push(qsTr("Edit invalidated the summary"))
+                rows[d.number] = lines.join("\n")
+            }
+            return rows
+        }
         readonly property string branchId: selected ? (selected.branchable ? selected.id : "") : (snapshot.branchId || "")
         parent: Overlay.overlay
         anchors.centerIn: parent
@@ -247,10 +270,28 @@ ToolButton {
                 id: edits
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.min(contentHeight, review.parent ? review.parent.height * 0.38 : 240)
-                visible: count > 0
+                visible: count > 0 || !!review.snapshot.origin?.kind
                 clip: true
                 spacing: Theme.spaceMedium
                 model: review.snapshot.sources || review.snapshot.entries || []
+                header: Label {
+                    objectName: "contextOrigin"
+                    width: edits.width - edits.bar.width
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Theme.secondary
+                    text: {
+                        const origin = review.snapshot.origin
+                        const ranges = review.snapshot.retainedRanges || []
+                        const lines = []
+                        if (origin?.kind)
+                            lines.push(qsTr("Parent: %1 · Message: %2").arg(origin.sessionId || "/").arg(origin.messageId || "—"))
+                        if (ranges.length)
+                            lines.push(qsTr("Retained sources: %1").arg(ranges.map(r =>
+                                "#" + r.first + (r.first === r.last ? "" : "–" + r.last)).join(", ")))
+                        return lines.join("\n")
+                    }
+                }
                 delegate: ItemDelegate {
                     id: source
                     required property var modelData
@@ -266,15 +307,17 @@ ToolButton {
                     })[modelData.kind] || qsTr("Transcript only")
                     readonly property string author: !modelData.role ? "" : modelData.role === "user"
                         ? qsTranslate("ChatTranscript", "You") : qsTranslate("TurnUsageLabel", "Answer")
+                    readonly property string recovery: review.diagnostics[modelData.number] || ""
                     text: ["#" + modelData.number, author, kind,
                            modelData.edited ? qsTr("Replaces previous version") : ""].filter(Boolean).join(" · ")
+                        + (recovery ? "\n" + recovery : "")
                         + "\n" + modelData.excerpt
                     contentItem: Label {
                         text: source.text
                         textFormat: Text.PlainText
                         color: source.highlighted ? Theme.rowSelectedText : Theme.text
                         wrapMode: Text.Wrap
-                        maximumLineCount: 4
+                        maximumLineCount: source.recovery ? 12 : 4
                         elide: Text.ElideRight
                     }
                     background: Rectangle {

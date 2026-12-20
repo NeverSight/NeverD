@@ -2459,6 +2459,25 @@ not be linked reliably. The edit indicator marks a version replaced in
 the transcript; a transcript-only edit does not rewrite a summary.
 Harness never infers that two similar requests supersede each other.
 
+The same review shows a copy's parent and source message, the retained
+message ranges, and recorded recovery details on the affected rows:
+
+- `origin` identifies a fork, branch, rewind or repair by session and
+  message ID, not by a path. An empty parent session ID denotes the
+  project's original conversation. Old sessions can lack this reference.
+  It grants no access and is never followed to construct a request.
+- `retainedRanges` groups adjacent sources of the same kind by inclusive
+  message number. Look at the source label: an excerpt is not a full turn.
+  Unlinked entries and summary-only ranges are not counted as retained.
+- `recoveries` records actual events, not model reasoning. A discarded
+  prepared cut, summary corrections, a fallback to history and a summary
+  retired after an edit are distinct. Retry counters are snapshots at
+  scheduling (or at the end of text continuation), not a new allowance.
+  The last server delay and cumulative time spent waiting can differ.
+  An absent value is unknown or not applicable, not zero. Reopening a
+  scheduled retry shows a paused state; an uncertain send stays unknown.
+  Viewing these details neither resends a request nor adds usage.
+
 ### Cross-turn prefix experiment (off by default)
 
 For a DeepSeek Chat Completions text conversation, set `NEVERD_HARNESS_CHAT_PREFIX` to
@@ -2811,17 +2830,36 @@ boundary marker instead. For repetition requests it also identifies the
 current line and a bounded, quoted tail, so earlier copies count toward
 the requested total. For an explicit verbatim copy, when a long draft
 matches a unique position in the question, the marker can be followed
-by up to 24 UTF-16 units from that position as a cursor hint. Only the
-model supplies the continuation. Only an exact marker at the beginning
-is removed. A missing marker leaves the text literal, even if it repeats a
-whole draft or section. The marker is not part of saved public history. For a DeepSeek continuation ending on a
+by up to 24 UTF-16 units from that position as a cursor hint. Only an
+exact marker at the beginning is removed. Without a marker, a repeated
+draft or section is still literal. The marker is never saved as history.
+
+For an explicit verbatim copy, Harness can restore **one ASCII space**
+between digits at that unique source position. The full 23 UTF-16 units
+after the space must match the incoming text. Partial or conflicting
+matches, repeated sources, explicit repetitions, structured data and
+fenced code do not qualify. This is recorded as `copySpaces` in the
+context review. No missing number is filled in.
+
+For a DeepSeek continuation ending on a
 word or digit, a gateway may strip the space at the start of a new message.
 Harness can ask the model to repeat a short tail of the current line so the
 join is internal to the reply. This also works when reasoning leaves only
 a few characters: a single line of up to 24 characters can serve as its own
-anchor. Only the exact prefix is removed; Harness does not synthesize
-whitespace. Fenced code never uses answer text as the anchor. A lone
+anchor. Only the exact prefix is removed. For a cut **after** the space following decimal fields,
+the anchor can include the last two complete fields and that space.
+It is requested before sending, never guessed from a partial echo.
+Fenced code never uses answer text as the anchor. A lone
 opening sign or a repeated short row may also use an independent marker.
+
+A limit can also land exactly on the last token. For a long, single-line
+DeepSeek draft ending in a literal word supplied at a sentence end in
+the current question, the same tail request can offer a separate completion
+marker. It is not offered for numbers or partial identifiers. Only an exact,
+untruncated text-only receipt
+for this draft confirms it without appending more text. A bare tail echo
+is not confirmation. The marker does not become part of the saved answer.
+This uses no extra request and does not raise the output limit.
 
 For DeepSeek chats asking for JSON where the draft begins with an array
 or object, Harness buffers the final suffix and checks the joined JSON
@@ -3506,6 +3544,9 @@ choice checks, 31 repair-chain and live-snapshot cases, 84 per-input
 access checks, 12 stashed repairs and 18 literal cursor and blank retries.
 `ChatStudies` adds 28 dialogue trials, nine preview-policy trials,
 16 history controls and 12 summary-segment checks.
+`ChatDiagnostics` adds 245 recovery and join replays, 40 frozen dialogue
+trials and ten evaluator controls. `ChatAutomatic` adds 16 capacity
+trials, including loopback-only route, model and retained-cut checks.
 CI controls delivery of background replies with events, not by waiting
 for the host to be faster than a timer. The dedicated timing checks below
 also enforce the original queue/body and preflight latency bounds. Run them
@@ -3660,16 +3701,40 @@ in the separate `--source mock` track, never injected into a live endpoint.
 Each trial starts a fresh session. Cache strata are first-request hits,
 zero cached input or unknown, based only on observed receipts, not order.
 
-The original `public-notes-v1` remains the default smoke suite. For the
-separate frozen `dialogue-holdout-v2`, use the following freeze command
-instead. Collect and evaluate with the same commands below; the plan
-carries its suite, corpus digest and order seed.
+Use `public-notes-v1` (default smoke suite), `dialogue-holdout-v2` and
+`dialogue-holdout-v3` for regression. The v3 set covers scoped revisions,
+transfers, schedules after compaction, ordered lists, identifiers across
+restarts and rejected proposals (12 tasks × two repeats).
+
+For a separate first-use panel freeze `dialogue-holdout-v4` **before**
+collection. Its eight English and Chinese tasks cover exchanges,
+rescheduling, ordered filtering with duplicates and grouped counts.
+Two repeats are 16 trials, not 16 independent tasks. Keep the plan with
+its answer key private during collection; give runners the roster only.
+Do not tune on these answers or selectively retry failures. Reuse after
+exposure is regression evidence.
+
+The v3 and v4 plans pin `toolAccess: "chat-only"`. The NeverD runner sets
+this on its disposable workspace so the model receives chat instructions
+rather than instructions for unavailable workbench tools. Every recorded
+POST needs `toolCount: 0`, including summaries. A change of access mode
+requires a new plan, not a replacement score on the original panel.
 
 ```sh
 python3 -IB tools/neverd-harness/tests/ChatArena.py --freeze pins.json --suite dialogue-holdout-v2 --plan holdout.json
+python3 -IB tools/neverd-harness/tests/ChatArena.py --freeze pins.json --suite dialogue-holdout-v3 --plan regression.json
+python3 -IB tools/neverd-harness/tests/ChatArena.py --freeze pins.json --suite dialogue-holdout-v4 --plan panel.json
+python3 -IB tools/neverd-harness/tests/ChatArena.py --plan panel.json --roster > roster.jsonl
 ```
 
-This suite has 14 distinct tasks: English and Chinese versions of a
+Each arm reports observed as well as planned task counts. Its
+`revisionPanels` group whole trials by the reported model hash.
+Missing revision evidence and changes inside a trial have separate
+groups. Each lists failures and manual interventions by case and repeat,
+and counts unpriced POSTs. Incomplete panels are still diagnostic, not
+rankings. Do not pool products, budgets or revisions to fill gaps.
+
+The v2 regression suite has 14 distinct tasks: English and Chinese versions of a
 mid-paragraph correction, withdrawal, punctuation split, two successive
 compactions, restart, cancellation and multi-turn count. Splits and
 cancellations are loopback only. The 20 live trials are two passes over
@@ -3869,6 +3934,28 @@ by unassisted passes. Use `--usd-per-million HIT MISS OUT` only with a
 confirmed tariff. Missing receipts, pending previews and unmatched request
 counts leave total cost unknown. Cancelled previews and measured reuse are
 counted separately. The pilot does not turn on background spending.
+
+For **automatic** compaction use the separate paired experiment:
+
+```sh
+python3 -IB tools/neverd-harness/tests/ChatAutomatic.py --self-test build-harness/bin/neverd-harness
+# Billable, same saved Morph Responses profile; a new output file is required.
+python3 -IB tools/neverd-harness/tests/ChatAutomatic.py build-harness/bin/neverd-harness --live morph --samples automatic.jsonl
+```
+
+Both arms send a normal question after a fixed public transcript, with
+12,288 context tokens and a 1,024 output reserve. Only one arm asks to
+prepare a candidate. No arm requests a manual cut. Check the capacity
+event (or a prepared commit), the actual boundary, answer, corrected
+value, first-text time and foreground summary wait. The four live pairs
+exercise arrival at 3 s, a correction at 250 ms, cancelling preparation
+at 250 ms and a 30 s pause. The observed state at arrival can differ
+from the intended timing. Only loopback changes endpoints or models.
+It also compares two large incoming questions: a single earlier excerpt
+still fits in the reserved user share, but a second earlier exchange
+changes the retained cut and invalidates the preview. Include cancelled attempts in
+usage accounting; unknown charges never mean free. This small pilot is
+descriptive and does not change the default policy.
 
 ### Other checks
 

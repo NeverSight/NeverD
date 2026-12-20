@@ -635,6 +635,42 @@
         <translation>Compactaciones: %1</translation>
     </message>
     <message>
+        <source>Retries left (answer / summary / continuation): %1 / %2 / %3</source>
+        <translation>Reintentos restantes (respuesta / resumen / continuación): %1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>Server delay: %1 ms · Waited: %2 ms</source>
+        <translation>Demora del servidor: %1 ms · Espera real: %2 ms</translation>
+    </message>
+    <message>
+        <source>Spaces restored from the source: %1</source>
+        <translation>Espacios restaurados del original: %1</translation>
+    </message>
+    <message>
+        <source>Summary corrections: %1</source>
+        <translation>Correcciones del resumen: %1</translation>
+    </message>
+    <message>
+        <source>Kept history without a new summary</source>
+        <translation>Se conservó el historial sin un nuevo resumen</translation>
+    </message>
+    <message>
+        <source>Prepared summary no longer fits</source>
+        <translation>El resumen preparado ya no encaja</translation>
+    </message>
+    <message>
+        <source>Edit invalidated the summary</source>
+        <translation>La edición invalidó el resumen</translation>
+    </message>
+    <message>
+        <source>Parent: %1 · Message: %2</source>
+        <translation>Origen: %1 · Mensaje: %2</translation>
+    </message>
+    <message>
+        <source>Retained sources: %1</source>
+        <translation>Fuentes conservadas: %1</translation>
+    </message>
+    <message>
         <source>Kept: %1 turns, %2 earlier requests</source>
         <translation>Se conservan %1 turnos y %2 solicitudes anteriores</translation>
     </message>

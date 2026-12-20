@@ -87,7 +87,7 @@ def tasks():
 
 
 def freeze(pins, source, suite=SUITE):
-    if suite not in (SUITE, holdout.SUITE):
+    if suite not in (SUITE, *holdout.PANELS):
         raise ValueError("unknown suite")
     if set(pins) != set(PRODUCTS):
         raise ValueError("declare all five products, including unavailable ones")
@@ -113,17 +113,22 @@ def freeze(pins, source, suite=SUITE):
         source=source,
         products=pins,
         repeats=list(REPEATS),
-        tasks=list(tasks()) if suite == SUITE else holdout.frozen(),
+        tasks=list(tasks()) if suite == SUITE else holdout.frozen(suite),
     )
-    if suite == holdout.SUITE:
-        plan.update(orderSeed=holdout.SEED, corpus=holdout.CORPUS)
+    if suite in holdout.PANELS:
+        _, seed, corpus = holdout.PANELS[suite]
+        plan.update(orderSeed=seed, corpus=corpus)
+    if suite in (holdout.REGRESSION, holdout.FRESH):
+        # Pin the access mode as well as the budget. Omitting tool schemas
+        # alone still leaves workbench instructions in the system message.
+        plan["toolAccess"] = "chat-only"
     plan["digest"] = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
     return plan
 
 
 def roster(plan):
     rows = scheduled_rows(plan)
-    if plan["suite"] == holdout.SUITE:
+    if plan["suite"] in holdout.PANELS:
         yield from sorted(rows, key=holdout.order)
     else:
         yield from rows
@@ -147,6 +152,7 @@ def scheduled_rows(plan):
                         **pin[track],
                         source=plan["source"],
                         suite=plan["suite"],
+                        **({"toolAccess": plan["toolAccess"]} if "toolAccess" in plan else {}),
                         **({"script": task["script"]} if "script" in task else {}),
                         planDigest=plan["digest"],
                         repeat=i,
@@ -198,7 +204,9 @@ def qualify(plan, samples):
             currency="unpriced",
             correctionKept=exact
             if sample["case"] in ("edition", "platform", "ferry", "park")
-            or sample["case"].startswith(("revision-", "withdraw-", "twice-"))
+            or sample["case"].startswith(
+                ("revision-", "withdraw-", "twice-", "shelf-", "schedule-", "archive-", "notice-")
+            )
             else None,
             draftConsistent=None,
             passed=status == "succeeded" and exact,
@@ -207,6 +215,10 @@ def qualify(plan, samples):
         if "script" in task:
             row["trace"] = sample["trace"]
         score.validate(row)
+        if row.get("toolAccess") == "chat-only" and any(
+            type(p.get("toolCount")) is not int or p["toolCount"] != 0 for p in row["posts"]
+        ):
+            raise ValueError("chat-only panel requires zero advertised tools on every POST")
         if any(
             p["cost"] is not None or type(p.get("receipt", False)) is not bool for p in row["posts"]
         ):
@@ -229,6 +241,43 @@ def cache_band(row):
     return "hit" if post["cached"] else "cold"
 
 
+def revision_panels(rows):
+    """One trial belongs to one observed revision, never split its POSTs."""
+    groups = {}
+    for row in rows:
+        posts = row["posts"]
+        versions = score.reported_models(posts)
+        if len(versions) > 1 or any(p.get("reportedModelChanged") for p in posts):
+            group = "changed"
+        elif not versions or any(not p.get("reportedModelHash") for p in posts):
+            group = "unknown"
+        else:
+            group = versions[0]
+        groups.setdefault(group, []).append(row)
+    return [
+        dict(
+            revision=revision,
+            distinctTasks=len({r["taskDigest"] for r in group}),
+            trials=len(group),
+            qualified=sum(r["passed"] and not r["manual"] for r in group),
+            evidenceGaps=score.evidence_gaps(group),
+            missingCosts=sum(p["cost"] is None for r in group for p in r["posts"]),
+            exceptions=[
+                dict(
+                    case=r["case"],
+                    repeat=r["repeat"],
+                    status=r["status"],
+                    manual=r["manual"],
+                    exact=r["passed"],
+                )
+                for r in group
+                if r["manual"] or not r["passed"]
+            ],
+        )
+        for revision, group in sorted(groups.items())
+    ]
+
+
 def evaluate(plan, samples):
     scheduled, cells = qualify(plan, samples)
     coverage = []
@@ -247,6 +296,8 @@ def evaluate(plan, samples):
             info.update(planned=len(keys), received=len(rows))
             info.update(
                 distinctTasks=len({k[2] for k in keys}),
+                observedTasks=len({r["taskDigest"] for r in rows}),
+                revisionPanels=revision_panels(rows),
                 qualifiedOfScheduled=score.rate(
                     [k in cells and cells[k]["passed"] and not cells[k]["manual"] for k in keys]
                 ),
@@ -268,7 +319,7 @@ def evaluate(plan, samples):
                 },
                 metrics=score.measure(rows),
             )
-            if plan["suite"] == holdout.SUITE:
+            if plan["suite"] in holdout.PANELS:
                 info["dialogue"] = holdout.dialogue_metrics(rows)
             if track == "matched":
                 gaps = score.evidence_gaps(rows)
@@ -297,21 +348,23 @@ def evaluate(plan, samples):
             and any(r["product"] == "neverd" for r in matched)
         ):
             reason = None
-            for info in coverage:
-                if info.get("evidence") == "budget-verified":
-                    info["evidence"] = "rankable"
         else:
             reason = "no-shared-complete-panel"
-    if plan["suite"] == holdout.SUITE and any(
+    if plan["suite"] in holdout.PANELS and any(
         info["track"] == "matched" and info["state"] in ("incomplete", "unmeasured")
         for info in coverage
     ):
         reason = "incomplete-matched-roster"
     if reason:
         board, matched = None, []
+    else:
+        for info in coverage:
+            if info.get("evidence") == "budget-verified":
+                info["evidence"] = "rankable"
     return dict(
         planDigest=plan["digest"],
         source=plan["source"],
+        panel="frozen-v4" if plan["suite"] == holdout.FRESH else "regression",
         coverage=coverage,
         offlineOnly=[t["case"] for t in plan["tasks"] if t["intervention"]],
         comparison=board,
@@ -376,11 +429,14 @@ def record(plan, cli, model, server=None):
             continue
         dialogue = "script" in row
         if server:
-            prefix = "holdout" if dialogue else "arena"
+            prefix = "blind" if "toolAccess" in row else "holdout" if dialogue else "arena"
             print(f"RUN {prefix}_{row['case']}_{row['repeat']}", flush=True)
         else:
             signal.alarm(180 if dialogue else 150)
         with live.project(cli, model, "morph", row["output"], server) as c:
+            if "toolAccess" in row:
+                live.check(c.invoke("updateToolAccess", row["toolAccess"]))
+                live.check(c.state["toolAccess"] == row["toolAccess"])
             settings = c.state["modelSettings"]
             live.check((settings.get("reasoningEffort") or "server-default") == row["effort"])
             # Only the built-in public scripts are runnable. Never export
@@ -388,6 +444,8 @@ def record(plan, cli, model, server=None):
             play = holdout.play if dialogue else smoke
             result = play(c, by_case[row["case"]], server)
             live.check(all(p["cap"] == row["output"] for p in result["posts"]))
+            if "toolAccess" in row:
+                live.check(c.state["toolAccess"] == row["toolAccess"])
         if not server:
             signal.alarm(0)
         yield dict(row, **result)
@@ -458,7 +516,7 @@ def main():
     action.add_argument("--input", type=Path, nargs="+", metavar="SAMPLES")
     action.add_argument("--live", choices=["morph"])
     parser.add_argument(
-        "--suite", choices=(SUITE, holdout.SUITE), default=SUITE, help="task set for --freeze"
+        "--suite", choices=(SUITE, *holdout.PANELS), default=SUITE, help="task set for --freeze"
     )
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--plan", type=Path)
