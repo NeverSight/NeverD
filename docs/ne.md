@@ -60,6 +60,19 @@ The callee can remove it with `ret 2` or leave it for the caller to pop
 or discard with `add sp,2`. A callee must restore its own frame and
 cannot access a return word or reach past the caller's saved BP.
 
+Some Windows routines mark BP with `inc bp` before saving it and undo
+the mark with `dec bp` after restoring it. A carry can cross those two
+instructions. The other arithmetic flags depend on the old BP.
+`lea sp,[bp-6]`, for example, places SP three words below BP without
+changing any flags. The same rules for newly allocated words apply.
+
+A `push cs` immediately before a direct near call builds a four-byte
+return address for a same-segment callee that uses `retf`. Both words
+are protected. A DS save can also pass through word registers or private
+stack words. Every write to DS must copy the original selector on every
+path. If a branch or the returned AX depends on that selector, recovery
+stops.
+
 The supported subset includes byte and word moves, register exchanges,
 integer addition and subtraction with or without carry or borrow, `clc`,
 `stc`, `cmc`, `mul`, `imul`, logic, comparisons, `movsx`, `movzx`, `cbw`, `cwd`, direct
