@@ -10,11 +10,13 @@
 
 #include "neverd/loader/ELF/ELFLoader.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Object/ELFObjectFile.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/JSON.h"
 #include "llvm/Support/Program.h"
 #include "llvm/Support/SHA256.h"
 
@@ -493,6 +495,74 @@ TEST_F(ELFFunctionListingTest, AnInteriorEntryIsDecompiledWithAWarning) {
                                            C.string(), Library.string()});
   ASSERT_TRUE(AtEntry.ok()) << AtEntry.err;
   EXPECT_FALSE(AtEntry.errContains("lies inside")) << AtEntry.err;
+}
+
+// `funcs` lists the functions the decompile commands read: those discovery
+// finds, and not only the ones the image names.  A stripped program names
+// nothing but where it starts; the routine its entry calls has no name.
+TEST_F(ELFFunctionListingTest, FuncsListsWhatDiscoveryFindsInAStrippedImage) {
+  const fs::path Source = tmpFile("stripped-callee.s");
+  std::ofstream(Source) << R"(.intel_syntax noprefix
+.text
+helper:
+  lea eax, [rdi + rdi*2]
+  ret
+.globl entry
+.type entry,@function
+entry:
+  call helper
+  add eax, 1
+  ret
+.size entry, .-entry
+)";
+  const fs::path Program = tmpFile("stripped-callee");
+  const RunResult Built =
+      exec("clang", {"--target=x86_64-linux-gnu",
+#if defined(__APPLE__)
+                     "-fuse-ld=lld",
+#endif
+                     "-nostdlib", "-static", "-Wl,--strip-all", "-Wl,-e,entry",
+                     Source.string(), "-o", Program.string()});
+  if (!Built.ok())
+    GTEST_SKIP() << "clang cannot link an x86-64 ELF program here: "
+                 << Built.err;
+  auto Image = ELFLoader().load(Program);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  ASSERT_NE(Image->Entry, 0u);
+  ASSERT_TRUE(llvm::none_of(Image->Symbols, [&](const Symbol &Sym) {
+    return Sym.IsFunc && Sym.Addr == Image->Entry - 4;
+  }));
+  // The three-byte `lea` and the `ret` before the entry.
+  const std::string Helper = "0x" + llvm::utohexstr(Image->Entry - 4);
+
+  const auto Lists = [&](const std::string &Text) {
+    auto Parsed = llvm::json::parse(Text);
+    if (!Parsed) {
+      llvm::consumeError(Parsed.takeError());
+      return false;
+    }
+    const llvm::json::Array *Functions = Parsed->getAsArray();
+    return Functions &&
+           llvm::any_of(*Functions, [&](const llvm::json::Value &V) {
+             const llvm::json::Object *Function = V.getAsObject();
+             return Function &&
+                    Function->getString("addr").value_or("").equals_insensitive(
+                        Helper);
+           });
+  };
+  const RunResult Listed = exec(ndBin(), {"funcs", "--json", Program.string()});
+  ASSERT_TRUE(Listed.ok()) << Listed.err;
+  EXPECT_TRUE(Lists(Listed.out)) << Listed.out;
+  // `export --format=funcs` lists the same functions.
+  const fs::path Listing = tmpFile("stripped-callee.json");
+  const RunResult Exported =
+      exec(ndBin(), {"export", "--format=funcs", "-o", Listing.string(),
+                     Program.string()});
+  ASSERT_TRUE(Exported.ok()) << Exported.err;
+  std::ifstream In(Listing, std::ios::binary);
+  const std::string Text((std::istreambuf_iterator<char>(In)),
+                         std::istreambuf_iterator<char>());
+  EXPECT_TRUE(Lists(Text)) << Text;
 }
 
 TEST_F(ELFFunctionListingTest, TheFastRouteReadsAnAddressTheUserNames) {

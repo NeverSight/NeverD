@@ -94,6 +94,12 @@ int runExport(neverd_session_t Sess) {
   } else {
     const char *Json = nullptr;
     if (ExportFmt == FmtFuncs) {
+      // The functions `funcs` lists: those discovery finds.
+      if (neverd_session_discover_functions(Sess) < 0) {
+        WithColor::error() << "function discovery failed: "
+                           << takeLastError(Sess) << "\n";
+        return 1;
+      }
       json::Array Funcs;
       for (int I = 0; I < neverd_func_count(Sess); ++I) {
         const char *N = neverd_func_name(Sess, I);

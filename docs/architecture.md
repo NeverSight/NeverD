@@ -14372,7 +14372,11 @@ calls the public API in `include/neverd/sdk/NeverDCAPI.h`. Engine state lives in
 lazily. The `neverd` executable links `neverd_shared`; the component archives
 and their LLVM/Capstone dependencies are private implementation details of
 that shared library. The CLI uses LLVM Support for its command-line UI,
-but it does not bypass the C API to drive the engine.
+but it does not bypass the C API to drive the engine. A session lists what
+the image names until function discovery has run; `funcs` and
+`export --format=funcs` run it first, so they list the functions the
+decompile commands read, which in a stripped image are mostly ones no
+symbol names.
 
 ARM32 ELF code mode is taken from defined executable function symbols,
 ARM/Thumb mapping symbols and an executable entry point, before normalizing

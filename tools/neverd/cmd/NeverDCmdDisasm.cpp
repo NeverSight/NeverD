@@ -105,6 +105,14 @@ int runFuncs(neverd_session_t Sess) {
                        << "\n";
     return 1;
   }
+  // The loader lists what the image names: its symbols and unwind records.
+  // A stripped image names little, and the functions the decompile commands
+  // read are the ones discovery finds, so the listing is theirs.
+  if (neverd_session_discover_functions(Sess) < 0) {
+    WithColor::error() << "function discovery failed: " << takeLastError(Sess)
+                       << "\n";
+    return 1;
+  }
   if (JsonOutput) {
     nd_cli_stream_function_list_json(
         Sess,
