@@ -86,6 +86,8 @@ QJsonObject ChatPhases::toJson() const {
     data["summary"] = Summary.toJson();
   if (Retry.Requests)
     data["retry"] = Retry.toJson();
+  if (Judge.Requests)
+    data["judge"] = Judge.toJson();
   if (FirstTextMs >= 0)
     data["firstTextMs"] = FirstTextMs;
   if (RetryWaitMs)

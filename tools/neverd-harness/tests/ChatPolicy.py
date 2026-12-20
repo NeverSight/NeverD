@@ -129,7 +129,7 @@ def trial(version, model, cache, language, pressure, fault, repeat, arm):
             context=settings["contextTokens"],
             output=settings["outputTokens"],
             timeoutSeconds=settings["timeoutSeconds"],
-            effort=settings.get("reasoningEffort") or "server-default",
+            effort=score.effort_policy(settings),
             case=f"correct-{pressure}",
             repeat=repeat,
             fault=fault,

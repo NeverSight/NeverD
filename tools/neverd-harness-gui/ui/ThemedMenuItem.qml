@@ -1,23 +1,49 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Layouts
 import NeverD.Harness
 
 MenuItem {
     id: item
     // Hidden items collapse instead of leaving an empty row.
     implicitHeight: visible ? Math.max(Theme.rowHeight - 2, contentItem.implicitHeight + 8) : 0
-    leftPadding: 10
-    rightPadding: 24
+    leftPadding: appearance.rightToLeft ? 24 : 10
+    rightPadding: appearance.rightToLeft ? 10 : 24
     topPadding: 4
     bottomPadding: 4
     readonly property bool lit: item.highlighted && item.enabled
-    contentItem: Text {
-        textFormat: Text.PlainText
-        text: item.text
-        font: item.font
-        color: !item.enabled ? Theme.disabledText : item.lit ? Theme.menuSelectionText : Theme.menuText
-        verticalAlignment: Text.AlignVCenter
-        elide: Text.ElideRight
+    property string keyHint: ""
+    property string glyph: ""
+    property color ink: Theme.secondary
+    Accessible.description: keyHint
+    contentItem: RowLayout {
+        LayoutMirroring.enabled: appearance.rightToLeft
+        LayoutMirroring.childrenInherit: true
+        spacing: item.checkable || item.glyph ? Theme.spaceSmall : Theme.spaceMedium
+        Icon {
+            visible: item.checkable || !!item.glyph
+            opacity: !item.checkable || item.checked ? 1 : 0
+            name: item.checkable ? "check" : item.glyph
+            color: !item.enabled ? Theme.disabledText : item.lit ? Theme.menuSelectionText
+                 : item.checkable ? Theme.activityInk : item.ink
+        }
+        Text {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            textFormat: Text.PlainText
+            text: item.text
+            font: item.font
+            color: !item.enabled ? Theme.disabledText : item.lit ? Theme.menuSelectionText : Theme.menuText
+            elide: Text.ElideRight
+            ThemedToolTip { visible: item.hovered && parent.truncated; text: item.text }
+        }
+        Text {
+            visible: item.keyHint.length > 0
+            textFormat: Text.PlainText
+            text: item.keyHint
+            font.pointSize: Theme.smallPointSize
+            color: !item.enabled ? Theme.disabledText : item.lit ? Theme.menuSelectionText : Theme.quiet
+        }
     }
     indicator: null
     arrow: null

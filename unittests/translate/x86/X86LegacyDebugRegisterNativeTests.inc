@@ -22,6 +22,9 @@ TEST_P(X86LegacyDebugRegisterNativeTest, OriginalRegisterWidthsAndAliases) {
               if (!Write && General == 4 && Debug >= 4)
                 continue; // Covered without handler stack use in software.
               for (uint8_t Mod : {0x00, 0x40, 0x80, 0xc0}) {
+                SCOPED_TRACE(testing::Message()
+                             << "dr=" << Debug << " gpr=" << General
+                             << " write=" << Write << " mod=" << unsigned(Mod));
                 RegisterAccess A;
                 A.Bytes = {0x0f, uint8_t(Write ? 0x23 : 0x21),
                            uint8_t(Mod | (Debug << 3) | General)};

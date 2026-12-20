@@ -73,6 +73,9 @@ public:
   const PatchRows &committedPatches() const;
   /// The committed rows of a table kept row by row.
   const PatchRows &committedRows(const std::string &table) const;
+  /// Canonical committed state, cursor and commands, including redo.
+  std::string reviewDocument() const;
+  bool containsReview(const std::string &id) const;
   Json listing(std::size_t offset, std::size_t limit) const;
   /// Navigation/logging uses a patch row's virtual address, not its file key.
   static std::uint64_t displayAddress(const Json &command);

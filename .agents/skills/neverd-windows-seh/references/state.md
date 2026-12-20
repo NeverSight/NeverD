@@ -3,6 +3,32 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Runtime slots in read-only PE backings (2026-12-18)
+
+After `746fa182e9`, the HighC backing fold turned 576 reads in 96 images
+into zero, counting both modes. The PE load configuration identifies each
+word as CastGuardOsDeterminedFailureMode. A zero initializer need not have
+a relocation. `6841920f88` checks the full byte range before folding a
+backing or treating mapped bytes as text. Test the mapped value after a
+write as well as the initial value and an adjacent ordinary constant.
+
+Both C writers now keep live loads even for scalar folds outside the
+mapped backing. In 156 x64 images a complete six-byte leaf jumps through
+GuardCFDispatch. An ordinary C call can overwrite incoming RAX and add a
+return address. Require the exact instruction, leaf unwind record, slot
+and matching tail in the IR before emitting a RIP-relative jump. The
+1,248 whole-program and single-function bodies passed 18,720 Windows
+x64 checks with clang-cl /Od, /O1, /O2, /Os and /Ox. Each test used the
+initial, updated and restored slot and compared register and stack state.
+
+In 48 ARM32 routines the original Thumb sequence calls the check in R3
+before calling the saved target. Preserve the check and the original
+target even if the check changes the memory it came from. Compare the
+ordinary, updated and rejected paths. The 384 emitted sequences passed
+5,760 checks against the original instructions under Unicorn, across
+five Clang optimization levels. This covers Thumb execution only. These
+48 routines are independent of the 48 conditional guards below.
+
 ## LLVM C single-function views of Win32 xcpt4 (2026-12-18)
 
 In the six no-GS x86 xcpt4 views of the nested cleanup, the source

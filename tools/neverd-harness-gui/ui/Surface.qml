@@ -1,13 +1,13 @@
 import QtQuick
 import NeverD.Harness
 
-// A flat card. `glass` marks floating surfaces (dialogs, popups) that sit above
-// the workspace; they get the menu fill and a stronger hairline instead of blur.
+// Keep floating surfaces opaque. Use the same low-contrast edge as a
+// picker, preserving the platform outline in high contrast.
 Rectangle {
     property bool glass: false
     radius: Theme.radius
     color: glass ? Theme.menu : Theme.surface
     border.width: glass ? 1 : 0
-    border.color: glass ? Theme.borderStrong : Theme.border
+    border.color: !glass ? Theme.border : Theme.highContrast ? Theme.borderStrong : Theme.inputLine
     antialiasing: true
 }

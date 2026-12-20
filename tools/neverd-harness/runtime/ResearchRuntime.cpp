@@ -322,7 +322,7 @@ bool readPreviews(const QString &directory, QJsonObject &entries,
   if (!ProjectStore::readJson(path, doc, error))
     return false;
   if (doc["version"] != 1 || !doc["entries"].isObject()) {
-    error = "Invalid summary usage: " + path;
+    error = ResearchRuntime::tr("Invalid summary usage: %1").arg(path);
     return false;
   }
   entries = doc["entries"].toObject();
@@ -340,7 +340,7 @@ bool readPreviews(const QString &directory, QJsonObject &entries,
         (r.contains("cached") &&
          (r["cached"].toInteger(-1) < 0 ||
           r["cached"].toInteger() > r["input"].toInteger()))) {
-      error = "Invalid summary usage: " + path;
+      error = ResearchRuntime::tr("Invalid summary usage: %1").arg(path);
       return false;
     }
   }
@@ -394,8 +394,8 @@ bool ResearchRuntime::recordPreview(const QString &id, const QString &state,
       auto receipt = entries.value(id).toObject();
       if (receipt["state"] != "unused") {
         PreviewTotals = {{"unavailable", true}};
-        emit previewStorageError("Missing summary usage: " +
-                                 previewFile(ContextDirectory));
+        emit previewStorageError(
+            tr("Missing summary usage: %1").arg(previewFile(ContextDirectory)));
         return false;
       }
       receipt["state"] = state;
@@ -596,7 +596,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
                         : savedPreviewTotals(ContextDirectory);
   }
   if (ContextDirectory.isEmpty()) {
-    error = "Invalid analysis conversation identity.";
+    error = tr("Invalid analysis conversation identity.");
     return false;
   }
   SessionId = options.SessionId;
@@ -725,6 +725,8 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
                  {"cacheIncomplete", totals.CacheIncomplete},
                  {"estimated", totals.Estimated},
                  {"incomplete", totals.Incomplete}};
+    if (!Root->answerEffort().isEmpty())
+      TurnUsage["effort"] = Root->answerEffort();
     if (TraceRevision) {
       TurnUsage["executionRows"] = Trace.size();
       TurnUsage["failedTools"] = FailedTools;
@@ -738,6 +740,8 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
     if (totals.Reasoning && !totals.ReasoningIncomplete)
       TurnUsage["reasoningTokens"] = totals.Reasoning;
     if (PlainTurn) {
+      if (!Root->RecoveryDetail.isEmpty())
+        TurnUsage["recoveryDetail"] = Root->RecoveryDetail;
       if (!compactOnly() && (cancelled || !error.isEmpty()))
         TurnUsage["stopReason"] = cancelled ? QString("cancelled")
                                   : Root->StopReason.isEmpty()
@@ -860,7 +864,7 @@ HarnessLoop *ResearchRuntime::node(const AnalysisObject *object, int depth,
                 ? "Use propose_change only when asked to rename, comment or "
                   "retype. Only the user can apply a proposal.\n"
                 : "Read-only workbench. Suggest changes only.\n";
-  if (Access == ToolAccess::Full && ImportObject)
+  if (Access == ToolAccess::Full && ImportObject.Request)
     system += "Respect object approvals. On denial, use available material "
               "and report the gap.\n";
 
@@ -1041,7 +1045,21 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
       plugin::ActionEffect::Read, false,
       [loop] { return loop->canSubmitResult(); });
   configureBuiltins(loop, bound, error);
-  if (ImportObject)
+  if (Access == ToolAccess::Full && ImportObject.Request) {
+    const ObjectImportHost host{
+        loop, SelectedId, [this](const AnalysisObject &added) {
+          if (std::none_of(
+                  ProjectValue.Objects.begin(), ProjectValue.Objects.end(),
+                  [&](const auto &entry) { return entry.Id == added.Id; }))
+            ProjectValue.Objects.append(added);
+          if (!SelectedId.isEmpty())
+            DependencyObjects.insert(added.Id);
+        }};
+    if (depth == 0 && ImportObject.Resume)
+      loop->ResumeImport = [this, host](const QString &id,
+                                        const QString &digest) {
+        ImportObject.Resume(host, id, digest);
+      };
     add(
         "add_analysis_object",
         "Request approval for a dependency relative to the source object or "
@@ -1049,7 +1067,7 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
         {param("path", "Local file or dependency name"),
          param("source_object_id", "Omit for current or unknown source"),
          param("reason", "Why needed and how found")},
-        [this, sourceId = object ? object->Id : QString{}](Call call) {
+        [this, host, sourceId = object ? object->Id : QString{}](Call call) {
           auto source = sourceId;
           if (source.isEmpty()) {
             source = argument(this, call, "source_object_id");
@@ -1062,20 +1080,11 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
                                    "analysis scope."}});
             return;
           }
-          ImportObject(source, argument(this, call, "path"),
-                       argument(this, call, "reason"), call,
-                       [this](const AnalysisObject &added) {
-                         if (std::none_of(ProjectValue.Objects.begin(),
-                                          ProjectValue.Objects.end(),
-                                          [&](const auto &entry) {
-                                            return entry.Id == added.Id;
-                                          }))
-                           ProjectValue.Objects.append(added);
-                         if (!SelectedId.isEmpty())
-                           DependencyObjects.insert(added.Id);
-                       });
+          ImportObject.Request(host, source, argument(this, call, "path"),
+                               argument(this, call, "reason"), call);
         },
         plugin::ActionEffect::ProjectWrite);
+  }
   if (UseMemory) {
     const QString scope = object ? object->Id : SelectedId;
     add("search_memory",
@@ -1175,13 +1184,20 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
             return;
           }
           ++PendingReviews;
-          ChangeReview::propose(ProjectValue, parameters, WorkerPath,
-                                Profile.TimeoutSeconds, this,
-                                [this, call](const auto &result) {
-                                  --PendingReviews;
-                                  emit artifactsChanged();
-                                  reply(call, result);
-                                });
+          ChangeReview::propose(
+              ProjectValue, parameters, WorkerPath, Profile.TimeoutSeconds,
+              this, [this, call](QJsonObject result) {
+                --PendingReviews;
+                emit artifactsChanged();
+                if (result["proposal"].isObject()) {
+                  auto proposal = result["proposal"].toObject();
+                  proposal.remove("analysisProject");
+                  proposal.remove("reviewDigest");
+                  proposal.remove("baseState");
+                  result["proposal"] = proposal;
+                }
+                reply(call, result);
+              });
         },
         plugin::ActionEffect::Artifact);
   add("read_evidence", "Read saved evidence. Continue with nextOffset.",
@@ -1202,6 +1218,9 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
           return;
         }
         value.remove("result");
+        // Routing metadata is local to the desktop, not model context.
+        value.remove("analysisProject");
+        value.remove("location");
         reply(call, value);
       });
   add("read_project_file",
@@ -1667,8 +1686,8 @@ bool ResearchRuntime::steer(const QString &inputId, const QString &text,
   if (accepted)
     UserPrompt += "\n\n" + (userText.isNull() ? text : userText);
   else
-    error =
-        "The current task has already finished; queue a new request instead.";
+    error = tr(
+        "The current task has already finished; queue a new request instead.");
   return accepted;
 }
 void ResearchRuntime::restoreRejectedInput(QJsonObject &conversation) const {
@@ -1725,21 +1744,23 @@ QVariantMap ResearchRuntime::contextUsage() const {
       liveTps += loop->liveTps();
   // Run totals include all participants. They never change the context ring
   // or the history passed to a subsequent request.
-  usage.insert("run",
-               QVariantMap{{"id", RunId},
-                           {"liveTps", liveTps},
-                           {"steps", Budget->Steps},
-                           {"tokens", Budget->Tokens},
-                           {"limit", Budget->TokenLimit},
-                           {"goal", !Goal.isEmpty()},
-                           {"estimated", Budget->Estimated},
-                           {"revision", TraceRevision},
-                           {"activeTools", ActiveTools.size()},
-                           {"tool", ActiveTools.isEmpty() ? LastTool
-                                                          : ActiveTools.last()},
-                           {"finishedTools", FinishedTools},
-                           {"failedTools", FailedTools},
-                           {"evidenceCount", EvidenceCount}});
+  QVariantMap run{
+      {"id", RunId},
+      {"liveTps", liveTps},
+      {"steps", Budget->Steps},
+      {"tokens", Budget->Tokens},
+      {"limit", Budget->TokenLimit},
+      {"goal", !Goal.isEmpty()},
+      {"estimated", Budget->Estimated},
+      {"revision", TraceRevision},
+      {"activeTools", ActiveTools.size()},
+      {"tool", ActiveTools.isEmpty() ? LastTool : ActiveTools.last()},
+      {"finishedTools", FinishedTools},
+      {"failedTools", FailedTools},
+      {"evidenceCount", EvidenceCount}};
+  if (!Root->answerEffort().isEmpty())
+    run["effort"] = Root->answerEffort().toVariantMap();
+  usage.insert("run", run);
   return usage;
 }
 

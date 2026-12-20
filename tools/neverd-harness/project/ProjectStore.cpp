@@ -369,8 +369,9 @@ FingerprintResult ProjectStore::fingerprint(const QString &path) {
   return {absolute, QString::fromLatin1(hash.result().toHex()), {}};
 }
 
-bool ProjectStore::addObject(Project &project, const FingerprintResult &input,
-                             QString &error) {
+bool ProjectStore::addObject(
+    Project &project, const FingerprintResult &input, QString &error,
+    const std::function<bool(const AnalysisObject &, QString &)> &beforeWrite) {
   if (!input.Error.isEmpty()) {
     error = input.Error;
     return false;
@@ -384,6 +385,8 @@ bool ProjectStore::addObject(Project &project, const FingerprintResult &input,
   Project next = project;
   const AnalysisObject object{newId(), QFileInfo(input.Path).fileName(),
                               input.Path, input.Sha256};
+  if (beforeWrite && !beforeWrite(object, error))
+    return false;
   next.Objects.append(object);
   if (!writeJson(QDir(objectDirectory(next, object)).filePath("memory.json"),
                  memoryDocument(object, {}), error) ||
@@ -593,7 +596,7 @@ bool SessionIndex::load(const Project &project, SessionIndex &index,
   if (!ProjectStore::readJson(path, data, error))
     return false;
   const auto invalid = [&] {
-    error = "Invalid project conversation index: " + path;
+    error = Text::tr("Invalid project conversation index: %1").arg(path);
     return false;
   };
   const auto version = data["version"].toInt();
@@ -646,7 +649,7 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
                                     QString &error, const QString &sessionId) {
   const auto directory = sessionDirectory(project, sessionId);
   if (directory.isEmpty()) {
-    error = "Invalid conversation identity.";
+    error = Text::tr("Invalid conversation identity.");
     return false;
   }
   const QString path = QDir(directory).filePath("router/conversation.json");
@@ -672,12 +675,23 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
   }
   if (!value.contains("context"))
     value["context"] = QJsonArray{};
+  if (value.contains("branchOrigin")) {
+    // Provenance isn't required to recover an otherwise usable transcript.
+    const auto origin = value["branchOrigin"].toObject();
+    const auto kind = origin["kind"].toString();
+    if (origin.size() != 4 || !origin["side"].isBool() ||
+        (origin["sessionId"] != "" && !validId(origin["sessionId"])) ||
+        (origin["messageId"] != "" && !validId(origin["messageId"])) ||
+        (kind != "branch" && kind != "fork" && kind != "repair" &&
+         kind != "rewind"))
+      value.remove("branchOrigin");
+  }
   if (!value.contains("pendingInputs"))
     value["pendingInputs"] = QJsonArray{};
   if (!value.contains("queuePaused"))
     value["queuePaused"] = false;
   if (!value["context"].isArray()) {
-    error = "Invalid draft context attachments.";
+    error = Text::tr("Invalid draft context attachments.");
     return false;
   }
   for (const auto &reference : value["context"].toArray())
@@ -702,7 +716,7 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
   }
   if ((value.contains("pendingInputs") && !value["pendingInputs"].isArray()) ||
       (value.contains("queuePaused") && !value["queuePaused"].isBool())) {
-    error = "Invalid pending conversation input state: " + path;
+    error = Text::tr("Invalid pending conversation input state: %1").arg(path);
     return false;
   }
   QSet<QString> pendingIds;
@@ -710,7 +724,7 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
     const auto input = ConversationInput::fromJson(entry.toObject(), error);
     if (!input || pendingIds.contains(input->Id)) {
       if (input)
-        error = "Repeated pending input identity: " + path;
+        error = Text::tr("Repeated pending input identity: %1").arg(path);
       return false;
     }
     pendingIds.insert(input->Id);
@@ -784,6 +798,12 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
     if (known) {
       message["retryId"] = retry["id"];
       message["retryDueMs"] = retry["dueMs"];
+      // Not a new usage receipt. A scheduled delay isn't observed wall time.
+      const auto detail = retry["recoveryDetail"].toObject();
+      for (const auto *key :
+           {"answerRetriesLeft", "summaryRetriesLeft", "serverWaitMs"})
+        if (detail[key].toInt(-1) >= 0)
+          message[key] = detail[key];
     }
     messages[i - 1] = message;
     value["messages"] = messages;
@@ -810,7 +830,7 @@ bool ProjectStore::saveConversation(const Project &project,
                                     const QString &sessionId) {
   const auto directory = sessionDirectory(project, sessionId);
   if (directory.isEmpty()) {
-    error = "Invalid conversation identity.";
+    error = Text::tr("Invalid conversation identity.");
     return false;
   }
   const QDir router(QDir(directory).filePath("router"));

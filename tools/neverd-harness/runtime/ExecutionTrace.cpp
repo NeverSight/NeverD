@@ -112,7 +112,7 @@ QVariantList ExecutionTrace::read(const Project &project, const QString &runId,
                                   QString &error) {
   if (QUuid(runId).isNull() ||
       QUuid(runId).toString(QUuid::WithoutBraces) != runId) {
-    error = "Invalid run identity.";
+    error = Text::tr("Invalid run identity.");
     return {};
   }
   QFile file(QDir(ProjectStore::stateDirectory(project))
@@ -128,7 +128,7 @@ QVariantList ExecutionTrace::read(const Project &project, const QString &runId,
     const auto document = QJsonDocument::fromJson(line, &parse);
     if (line.size() > model_limits::kMaxResponseBytes ||
         parse.error != QJsonParseError::NoError || !document.isObject()) {
-      error = "Invalid or incomplete execution record.";
+      error = Text::tr("Invalid or incomplete execution record.");
       return {};
     }
     trace.observe(document.object());

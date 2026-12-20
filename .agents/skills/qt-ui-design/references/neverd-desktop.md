@@ -2033,6 +2033,12 @@ the workbench.
   literal trailing @. Keep IME input, queue, model requests and other chats
   out of it. The switcher takes a flag for a main draft, never its contents;
   read the active editor's optimistic state when opening the switcher.
+- The current object and the current chat can stay selected together.
+  Use the same `Theme.rowSelected` and `Theme.rowSelectedText` pair for
+  both. In regular themes keep color on the small glyphs, not on two
+  full-width backgrounds. Check the composited fill over the actual
+  sidebar. Keyboard focus gets its own outline. In high contrast preserve
+  theme-defined edges and skip the color transition.
 - Keep switching chats distinct from Find in chat and Jump to question.
   Use the small chevron beside the existing title and Ctrl+K (⌘K in
   the main input on macOS); leave bare caption space draggable. Snapshot
@@ -2056,6 +2062,12 @@ the workbench.
   and the order stable after pinning. When removing a result from Pinned,
   clear a lost highlight; Enter must wait for a new choice. Test both
   a pointer click and key events, including IME composition.
+- Count conversations that need approval by project and session, not by
+  request. Use one clock color for the count and the waiting rows; let the
+  running spinner keep its own color. Hide the count at zero. From the main
+  input, Ctrl+Alt+A (⌘⌥A on Mac) and the count open the same filtered list.
+  With none waiting, give brief feedback and leave the draft alone. Check
+  Enter and Esc separately. Opening a conversation must not grant access.
 - Put activity filters in the switcher, not the caption. Count matches in
   the snapshot without fetching messages. An approval takes precedence over
   a running indicator. Tab and Shift+Tab should leave the query intact.
@@ -2249,6 +2261,20 @@ the workbench.
   while busy and match the composer's send icon and key hint to the actual
   action. In a German side chat, shorten the action to its verb before
   the header can push the row tools out of view. Keep its full hint.
+- Keep shortcut lookup read-only and distinct from command search. Open
+  it with **Ctrl+/** (**⌘/** on macOS) from either draft, or **/help** in
+  an empty composer. Search by translated action, group, native key glyphs
+  or portable key text. Page through results without moving the transcript.
+  Enter must not run an action. Escape returns to the original selection.
+- Align native key hints on the trailing edge of menus. Give action names
+  the remaining space and expose clipped text on hover. On macOS distinguish
+  Command from physical Control. Test the bindings, not only the key names.
+- Use SheetHeading for plain-text dialog titles, with one quiet 16 px
+  glyph on the leading edge and up to two lines of text. Use PaneHint once
+  for an empty panel, not a header and a second copy of the same message.
+  Check populated states, large text and both high-contrast themes. Mirror
+  the actual window root in RTL fixtures so overlays inherit direction;
+  compare a popup with the packaged app, not just the sidebar.
 - A slash menu floats **above** the composer, outside its scroll clip. The
   editor keeps focus during inline completion. A leading blank line or
   whitespace does not count as prose. Recognize both / and ／ in the filter,
@@ -2512,6 +2538,23 @@ dense tool window; a window that holds a conversation takes these instead
   button shows then too. The same quiet fill marks a toggle that is on and the
   panel's current tab, whose accent underline went. High contrast fills
   nothing with `ToolBarHover`, so there these take `ToolButtonChecked`.
+- Paint one quiet selection behind a side tab and its close button, but
+  keep separate hit targets. Measure the full strip **without** the overflow
+  button. When it no longer fits, keep the active tab and offer all open
+  pages by name. Match short labels without printing a second copy beside
+  the full title; keep the number for named documents that need it.
+  Test search, Esc, closing the last tab and resizing back.
+  Left and Right follow the visual order only when a tab has focus. Mirror
+  the floating pane as well as the controls inside it.
+- Preview the proposed reading colors and font sizes in a single sample
+  before saving. Use the same palette as the real view, not approximations.
+  Confirm the settings page itself is still legible when previewing its
+  opposite. Check large fonts and long translations with the footer visible.
+  Size empty tool lists and short forms to their content; let longer forms
+  scroll without moving the actions out of reach.
+- Give related menus one icon column and mirror both text and insets.
+  Keep commands legible when disabled, selected and under keyboard focus.
+  Use the existing file accent for file pickers, not the entire row.
 - Compare the same words at the same device scale, including selected and
   resting rows. Measure glyphs, weight and row pitch separately. A heavy
   selected label can look larger even if the point size never changes.
@@ -2569,8 +2612,21 @@ dense tool window; a window that holds a conversation takes these instead
   Select the final word of a short reply and open Find in a narrow pane.
   Measure after the bar takes its row, so Jump to latest doesn't cover
   a last line that should still be in view.
+- Use a clear action on queries, not on drafts, credentials or output.
+  Clearing returns to the same input, not the editor behind the popup.
+  Check RTL, IME composition and a width too narrow for the clear glyph.
+  In settings, Ctrl/⌘F and ↑/↓ should find and visit matching groups
+  without starting a chat search or saving anything.
+- Preview a long or multiline question before recall, jump or rewind.
+  Reserve the result rows first. Grow the preview away from the draft,
+  keep the query and results still when changing rows, and scroll the
+  plain text separately. Check the final visible line in Chinese and
+  hide the preview when even two lines would crowd the results.
 - Keep the query, count and previous/next/close controls on one surface.
-  Lose the decorative magnifier before squeezing the query in a side pane.
+  Keep speaker and case options in a compact menu (Alt+↓). Test the same
+  words in a question, a reply and code, including a repeated selection.
+  Keep the current occurrence when it still matches. Reset the options on
+  close or conversation change; never pass a filter to the other pane.
   Keep compact hover faces, full targets and explicit contrast outlines.
   Open both panes' searches together. **Ctrl/⌘G** and its Shift variant
   must follow focus even in a draft. Only the search field takes **↑/↓**.

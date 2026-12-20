@@ -144,7 +144,7 @@ void HighCWriter::collectMsvcExceptionReferences(
   MsvcThrowOperands.clear();
   MsvcThrowInfos.clear();
   MsvcFunctionSymbols.clear();
-  MsvcCatchContinuations.clear();
+  MsvcCatchBlocks.clear();
   MsvcRefusals.clear();
   if (!Opts.Image || Opts.StructuredExceptionSyntax ||
       !hasMsvcCExceptionSupport(Opts.TheArch, Opts.Format))
@@ -192,8 +192,10 @@ void HighCWriter::collectMsvcExceptionReferences(
         NoteFunction(Action.ActionVA);
     for (const CxxTryBlock &Try : Cxx.TryBlocks)
       for (const CxxCatchHandler &Handler : Try.Handlers)
-        if (Handler.HandlerVA)
+        if (Handler.HandlerVA) {
+          MsvcCatchBlocks.insert(Handler.HandlerVA);
           NoteFunction(Handler.HandlerVA);
+        }
   }
   // Each throw whose ThrowInfo the image holds: the C states it again, and
   // the functions it names, its destructor and copy constructors.
@@ -388,13 +390,8 @@ void HighCWriter::planMsvcInvokes(const HighFunc &Func, bool Record) {
           // Below the count of the continuations its handler lists, what the
           // block returns is the index of one (neverd_eh_msvc_catch).
           for (va_t Continuation : *Returns)
-            if (Continuation >= Handler.ContinuationVAs.size()) {
+            if (Continuation >= Handler.ContinuationVAs.size())
               Note(Continuation);
-              // Collect before emitting any body: the catch can precede
-              // the parent whose dispatch gives its return this meaning.
-              if (!Record)
-                MsvcCatchContinuations.emplace(Handler.HandlerVA, Continuation);
-            }
         }
         if (Continuations.empty())
           refuse("the catch at " + hex(Handler.HandlerVA) + " of the call at " +

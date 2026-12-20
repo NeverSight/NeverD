@@ -35,6 +35,7 @@
 #include "neverd/ir/NdTypes.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/loader/DataSymbolBinding.h"
+#include "neverd/loader/RelocationProvenance.h"
 #include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/support/IntegerLiterals.h"
 
@@ -776,7 +777,8 @@ std::optional<uint64_t> LLVMCWriter::foldReadonlyScalar(va_t Addr,
               Array && Addr >= *Base && Addr - *Base < Array->getNumElements())
             return std::nullopt;
   // A header byte describes the image that runs, never this file's copy.
-  if (!Img || Img->imageBaseOffset(Addr))
+  if (!Img || Img->imageBaseOffset(Addr) ||
+      overlapsRuntimeCallablePointerSlot(*Img, Addr, Size, Relocations))
     return std::nullopt;
   const Segment *Seg = Img->getSegmentFor(Addr);
   if (!Seg || Seg->isWritable())

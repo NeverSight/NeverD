@@ -15,6 +15,11 @@ Surface {
     signal createRequested()
     signal openRequested()
     signal settingsRequested()
+    property string shortcutHint
+    signal shortcutsRequested()
+    property string approvalHint
+    property bool canBrowseApprovals: true
+    signal approvalsRequested()
     signal addObjectRequested()
     signal menuRequested(string projectId, string objectId, var origin)
     signal sessionMenuRequested(string projectId, string sessionId, string title, bool busy, bool pinned, var origin)
@@ -151,6 +156,7 @@ Surface {
             ActionButton {
                 implicitHeight: Theme.navigationHeight
                 glyph: "folder_new"
+                glyphColor: Theme.activityInk
                 text: qsTr("New project")
                 Layout.fillWidth: true
                 onClicked: sidebar.createRequested()
@@ -158,23 +164,40 @@ Surface {
             ActionButton {
                 implicitHeight: Theme.navigationHeight
                 glyph: "open"
+                glyphColor: Theme.draftInk
                 text: qsTr("Open project…")
                 Layout.fillWidth: true
                 onClicked: sidebar.openRequested()
             }
         }
-        Label {
-            textFormat: Text.PlainText
-            text: qsTr("Projects")
-            color: Theme.quiet
-            font.weight: Font.Medium
-            font.pointSize: Theme.smallPointSize
+        RowLayout {
             Layout.fillWidth: true
             Layout.leftMargin: Theme.spaceMedium
-            Layout.rightMargin: Theme.spaceMedium
-            Layout.topMargin: Theme.spaceMedium
-            Layout.bottomMargin: Theme.spaceTiny
-            elide: Text.ElideRight
+            Layout.rightMargin: Theme.spaceSmall
+            Layout.topMargin: Theme.spaceSmall
+            Layout.preferredHeight: Theme.navigationHeight
+            spacing: Theme.spaceTiny
+            Label {
+                textFormat: Text.PlainText
+                text: qsTr("Projects")
+                color: Theme.quiet
+                font.weight: Font.Medium
+                font.pointSize: Theme.smallPointSize
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+            }
+            ActionButton {
+                objectName: "pendingConversations"
+                visible: sidebar.pending.size > 0
+                enabled: sidebar.canBrowseApprovals
+                implicitHeight: Theme.navigationHeight
+                font.pointSize: Theme.smallPointSize
+                glyph: "clock"
+                glyphColor: Theme.attention
+                text: String(sidebar.pending.size)
+                hint: qsTranslate("ConversationPicker", "Needs approval") + " · " + text + " · " + sidebar.approvalHint
+                onClicked: sidebar.approvalsRequested()
+            }
         }
         ScrollPane {
             id: tree
@@ -349,13 +372,25 @@ Surface {
             Layout.rightMargin: Theme.spaceMedium
             color: Theme.softLine
         }
-        ActionButton {
-            text: qsTr("Workspace settings…")
-            glyph: "settings"
+        RowLayout {
             Layout.fillWidth: true
-            implicitHeight: Theme.navigationHeight
             Layout.margins: Theme.spaceSmall
-            onClicked: sidebar.settingsRequested()
+            spacing: Theme.spaceTiny
+            ActionButton {
+                text: qsTr("Workspace settings…")
+                glyph: "settings"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                implicitHeight: Theme.navigationHeight
+                onClicked: sidebar.settingsRequested()
+            }
+            ActionButton {
+                objectName: "showShortcuts"
+                glyph: "keyboard"
+                hint: qsTranslate("ShortcutGuide", "Keyboard shortcuts") + " · " + sidebar.shortcutHint
+                implicitHeight: Theme.navigationHeight
+                onClicked: sidebar.shortcutsRequested()
+            }
         }
     }
 }

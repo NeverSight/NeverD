@@ -219,6 +219,8 @@ bool InstanceServer::start() {
 
 void InstanceServer::stop() {
   server_.close();
+  for (auto *socket : server_.findChildren<QLocalSocket *>())
+    socket->abort();
   if (!marker_.isEmpty())
     QFile::remove(std::exchange(marker_, {}));
 }
@@ -317,6 +319,8 @@ void InstanceServer::answer(QLocalSocket *socket, const QByteArray &text) {
     raiser_(request.value(QStringLiteral("token")).toString());
     return reply(socket, succeeded());
   }
+  if (command == QLatin1String("handoff") && handoff_)
+    return handoff_(socket, request);
   if (command == QLatin1String("open_link")) {
     const ParsedLink parsed =
         parseDeepLink(request.value(QStringLiteral("uri")).toString());

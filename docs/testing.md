@@ -29005,9 +29005,12 @@ switches after subtraction and after subtraction plus right shift. Run it with
 `CFGLoop2/X86CFGLoopRT.Verify/x86cly_statemachine` in
 `NeverDCFGLoopXformTests`; the latter compares execution of the original and
 recompiled cyclic dispatch. `AArch64_HighCExecution.FMaxAndFMinPropagateANaN`
-uses explicit FMAX/FMIN instructions in the input fixture. Compiling the
-emitted C still requires Clang's `__builtin_elementwise_maximum/minimum` support;
-select a recent fixture compiler when the system Clang lacks those builtins.
+uses explicit FMAX/FMIN instructions in the input fixture. Run it with
+`WasmRecovery.MinAndMaxPropagateNaNsAndOrderBothZeros` in
+`NeverDWasmRecoveryTests`. The latter checks both operand orders at both
+WebAssembly float widths and verifies that a signaling double NaN becomes
+quiet. Exercise the emitted HighC with Clang 18 for the scalar fallback and
+Clang 21 or later for the elementwise builtins.
 
 ### Paged port device progress
 

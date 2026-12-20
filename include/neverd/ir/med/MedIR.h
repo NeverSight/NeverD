@@ -701,6 +701,9 @@ struct MedFunc {
   /// call recovery promotes no register the function passes on beyond them,
   /// and forwarder propagation raises no arity of it.
   bool ExactRegisterParameters = false;
+  /// Number of register words before a proven i386 Linux stack suffix
+  /// that starts early because a complete pair or record did not fit.
+  std::optional<uint8_t> I386Regparm;
   /// The most integer argument registers the function takes, in its order,
   /// where its metadata bounds them (goRegisterArgumentBound), or -1: no
   /// register past them is a parameter, read, passed on or raised.

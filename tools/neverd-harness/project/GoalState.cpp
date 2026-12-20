@@ -10,6 +10,7 @@
 
 #include "Config.h"
 
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
@@ -20,6 +21,12 @@
 #include <cmath>
 
 namespace neverd::harness {
+namespace {
+struct Text {
+  Q_DECLARE_TR_FUNCTIONS(neverd::harness::GoalState)
+};
+} // namespace
+
 // Count a new piece of reported evidence once, even if a later round
 // rearranges lines, changes case or alternates between earlier reports.
 // Summaries, next steps and model call counts are not evidence.
@@ -78,7 +85,7 @@ bool GoalState::load(const Project &project, GoalState &goal, QString &error,
   if (!ProjectStore::readJson(path, value, error))
     return false;
   const auto invalid = [&] {
-    error = "Invalid saved goal: " + path;
+    error = Text::tr("Invalid saved goal: %1").arg(path);
     return false;
   };
   if (value["version"].toInt() != 1)
@@ -143,7 +150,7 @@ bool GoalState::load(const Project &project, GoalState &goal, QString &error,
     candidate.PendingTokens = 0;
     candidate.Status = "interrupted";
     candidate.Error =
-        "Previous goal execution was interrupted; resume explicitly.";
+        Text::tr("Previous goal execution was interrupted; resume explicitly.");
     if (!candidate.save(project, error, sessionId))
       return false;
   }

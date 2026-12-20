@@ -8,6 +8,7 @@
 #include "Config.h"
 #include "platform/AppPaths.h"
 
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
@@ -20,6 +21,10 @@
 
 namespace neverd::harness {
 namespace {
+struct Text {
+  Q_DECLARE_TR_FUNCTIONS(neverd::harness::MemoryStore)
+};
+
 QString uid() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
 QString now() {
   return QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
@@ -73,7 +78,7 @@ bool validate(const QJsonObject &doc, const QString &hash, QString &error) {
       (!hash.isEmpty() && doc["sha256"] != hash) || !doc["records"].isArray() ||
       (doc.contains("forgotten") && !doc["forgotten"].isArray()) ||
       (doc.contains("appliedSources") && !doc["appliedSources"].isArray())) {
-    error = "Unsupported memory format or binary SHA-256 mismatch.";
+    error = Text::tr("Unsupported memory format or binary SHA-256 mismatch.");
     return false;
   }
   QSet<QString> ids;
@@ -94,8 +99,8 @@ bool validate(const QJsonObject &doc, const QString &hash, QString &error) {
         (record.contains("state") && !record["state"].isString()) ||
         (record.contains("category") &&
          !validCategory(record["category"].toString()))) {
-      error =
-          "Invalid or duplicate memory record; existing memory is unchanged.";
+      error = Text::tr(
+          "Invalid or duplicate memory record; existing memory is unchanged.");
       return false;
     }
     if (record["automatic"].toBool()) {
@@ -107,7 +112,7 @@ bool validate(const QJsonObject &doc, const QString &hash, QString &error) {
           !validCategory(record["category"].toString()) ||
           source["quote"].toString().trimmed().isEmpty() ||
           (source["basis"] != "request" && source["basis"] != "answer")) {
-        error = "Automatic memory is missing its source attribution.";
+        error = Text::tr("Automatic memory is missing its source attribution.");
         return false;
       }
       for (const auto &item : source["evidence"].toArray()) {
@@ -117,7 +122,7 @@ bool validate(const QJsonObject &doc, const QString &hash, QString &error) {
             !QRegularExpression("^[a-f0-9]{64}$")
                  .match(evidence["sha256"].toString())
                  .hasMatch()) {
-          error = "Invalid memory evidence attribution.";
+          error = Text::tr("Invalid memory evidence attribution.");
           return false;
         }
       }
@@ -126,12 +131,12 @@ bool validate(const QJsonObject &doc, const QString &hash, QString &error) {
   }
   for (const auto &key : doc["forgotten"].toArray())
     if (!key.isString() || key.toString().isEmpty()) {
-      error = "Invalid forgotten-memory key.";
+      error = Text::tr("Invalid forgotten-memory key.");
       return false;
     }
   for (const auto &id : doc["appliedSources"].toArray())
     if (!identity(id)) {
-      error = "Invalid applied memory-source identity.";
+      error = Text::tr("Invalid applied memory-source identity.");
       return false;
     }
   return true;
@@ -140,7 +145,7 @@ bool load(const Project &project, const QString &id, QJsonObject &doc,
           QString &error) {
   const auto *object = objectFor(project, id);
   if (!id.isEmpty() && !object) {
-    error = "Unknown memory object.";
+    error = Text::tr("Unknown memory object.");
     return false;
   }
   const auto path = pathFor(project, id);
@@ -187,7 +192,7 @@ bool MemoryStore::read(const Project &project, const QString &id,
 bool MemoryStore::append(const Project &project, const QString &id,
                          const QString &text, QString &error) {
   if (text.trimmed().isEmpty()) {
-    error = "Memory text cannot be empty.";
+    error = Text::tr("Memory text cannot be empty.");
     return false;
   }
   QJsonObject doc;
@@ -204,7 +209,7 @@ bool MemoryStore::edit(const Project &project, const QString &id,
   QJsonObject doc;
   if (text.trimmed().isEmpty() || !load(project, id, doc, error)) {
     if (error.isEmpty())
-      error = "Memory text cannot be empty.";
+      error = Text::tr("Memory text cannot be empty.");
     return false;
   }
   auto records = doc["records"].toArray();
@@ -228,7 +233,7 @@ bool MemoryStore::edit(const Project &project, const QString &id,
     doc["records"] = records;
     return save(project, id, doc, error);
   }
-  error = "Memory no longer exists.";
+  error = Text::tr("Memory no longer exists.");
   return false;
 }
 bool MemoryStore::forget(const Project &project, const QString &id,
@@ -250,7 +255,7 @@ bool MemoryStore::forget(const Project &project, const QString &id,
     doc["forgotten"] = forgotten;
     return save(project, id, doc, error);
   }
-  error = "Memory no longer exists.";
+  error = Text::tr("Memory no longer exists.");
   return false;
 }
 bool MemoryStore::exportFile(const Project &project, const QString &id,
@@ -280,8 +285,8 @@ bool MemoryStore::importFile(const Project &project, const QString &id,
     const auto recordId = record["id"].toString();
     if (known.contains(recordId)) {
       if (known.value(recordId) != record) {
-        error =
-            "The same memory ID has conflicting contents; nothing imported.";
+        error = Text::tr(
+            "The same memory ID has conflicting contents; nothing imported.");
         return false;
       }
     } else if (!doc["forgotten"].toArray().contains(topic(record)) &&
@@ -303,7 +308,7 @@ bool MemoryStore::consolidate(const Project &project, const QJsonObject &source,
   if (source["projectId"] != project.Id || !identity(source["runId"]) ||
       !identity(source["agentId"]) ||
       (object && source["sha256"] != object->Sha256)) {
-    error = "Memory source no longer matches its project/object.";
+    error = Text::tr("Memory source no longer matches its project/object.");
     return false;
   }
   QJsonObject doc;
@@ -328,8 +333,8 @@ bool MemoryStore::consolidate(const Project &project, const QJsonObject &source,
         !candidate["evidence_ids"].isArray() ||
         (candidate["category"] == "preference" &&
          (basis != "request" || source["requestOrigin"] != "user"))) {
-      error =
-          "Extracted memory has an unsupported shape or invented source quote.";
+      error = Text::tr("Extracted memory has an unsupported shape or invented "
+                       "source quote.");
       return false;
     }
     QJsonArray evidence;
@@ -346,12 +351,13 @@ bool MemoryStore::consolidate(const Project &project, const QJsonObject &source,
         }
       }
       if (!found) {
-        error = "Extracted memory cites evidence outside the captured work.";
+        error = Text::tr(
+            "Extracted memory cites evidence outside the captured work.");
         return false;
       }
     }
     if (candidate["category"] == "finding" && evidence.isEmpty()) {
-      error = "A binary finding requires captured ND evidence.";
+      error = Text::tr("A binary finding requires captured ND evidence.");
       return false;
     }
     auto record = recordFor(project, id, redact(candidate["text"].toString()));
@@ -414,7 +420,7 @@ bool MemoryStore::collect(const Project &project, const QString &id,
                           QString &error) {
   records = {};
   if (!id.isEmpty() && !objectFor(project, id)) {
-    error = "Unknown memory object.";
+    error = Text::tr("Unknown memory object.");
     return false;
   }
   QSet<QString> seen;

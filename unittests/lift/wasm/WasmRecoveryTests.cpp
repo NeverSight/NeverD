@@ -30,7 +30,7 @@ constexpr uint8_t Get = 0x20, Set = 0x21, Const32 = 0x41;
 
 /// A module of functions, each a type index, locals and code, exported under
 /// \p Names; types are (i32 i32)->i32, (i32)->i32, (f64 f64)->f64,
-/// (f64)->f64, (f64)->i32 and (i32 i32 i32)->i32.
+/// (f64)->f64, (f64)->i32, (i32 i32 i32)->i32 and (f32 f32)->f32.
 Bytes module(const std::vector<std::tuple<uint8_t, Bytes, Bytes>> &Functions,
              const std::vector<std::string> &Names) {
   const Bytes Types = section(
@@ -39,7 +39,8 @@ Bytes module(const std::vector<std::tuple<uint8_t, Bytes, Bytes>> &Functions,
               Bytes{FuncType} + vec({{F64}, {F64}}) + vec({{F64}}),
               Bytes{FuncType} + vec({{F64}}) + vec({{F64}}),
               Bytes{FuncType} + vec({{F64}}) + vec({{I32}}),
-              Bytes{FuncType} + vec({{I32}, {I32}, {I32}}) + vec({{I32}})}));
+              Bytes{FuncType} + vec({{I32}, {I32}, {I32}}) + vec({{I32}}),
+              Bytes{FuncType} + vec({{F32}, {F32}}) + vec({{F32}})}));
   Bytes Declared = unsignedLEB(Functions.size()), Bodies = Declared,
         Exports = unsignedLEB(Names.size());
   for (const auto &[Type, Locals, Code] : Functions) {
@@ -203,6 +204,56 @@ int main(void) {
   if (whole(2.7) != 2.0 || whole(-2.7) != -2.0 || z != 0.0 || !signbit(z) ||
       whole(1e300) != 1e300 || !isinf(whole(-INFINITY)) ||
       !isnan(whole(NAN))) return 12;
+  return 0;
+}
+)";
+  Program P(Compiler);
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    SCOPED_TRACE(Level.str());
+    ASSERT_TRUE(P.build(Result->Source + Driver, Level))
+        << P.Error << Result->Source;
+    EXPECT_EQ(P.run(""), 0) << P.Error << Result->Source;
+  }
+}
+
+TEST(WasmRecovery, MinAndMaxPropagateNaNsAndOrderBothZeros) {
+  const std::string Compiler = clang();
+  if (Compiler.empty())
+    GTEST_SKIP() << "clang is required";
+  auto Result = neverd::recoverWasmSource(
+      module({{6, NoLocals, {Get, 0, Get, 1, 0x96, End}},
+              {6, NoLocals, {Get, 0, Get, 1, 0x97, End}},
+              {2, NoLocals, {Get, 0, Get, 1, 0xA4, End}},
+              {2, NoLocals, {Get, 0, Get, 1, 0xA5, End}}},
+             {"lo32", "hi32", "lo64", "hi64"}));
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  // Unlike fmin and fmax, either NaN reaches the result. The sign of
+  // equal zeros depends on both operands, including when the signs agree.
+  const std::string Driver = R"(
+#include <math.h>
+int main(void) {
+  double values[] = {-INFINITY, -1.0, -0.0, 0.0, 1.0, INFINITY, NAN};
+  for (int i = 0; i < 7; ++i)
+    for (int j = 0; j < 7; ++j) {
+      double x = values[i], y = values[j];
+      double actual[] = {lo32(x,y), hi32(x,y), lo64(x,y), hi64(x,y)};
+      for (int k = 0; k < 4; ++k) {
+        if (isnan(x) || isnan(y)) {
+          if (!isnan(actual[k])) return 1;
+        } else {
+          double want = (k & 1 ? i > j : i < j) ? x : y;
+          if (actual[k] != want || signbit(actual[k]) != signbit(want)) return 2;
+        }
+      }
+    }
+  // A signaling NaN becomes a quiet NaN, even when the host operation
+  // would return the input bits unchanged.
+  volatile uint64_t bits = 0x7ff0000000000001ULL;
+  double snan = __builtin_bit_cast(double, bits);
+  double lo = lo64(snan, 1.0), hi = hi64(1.0, snan);
+  if (!isnan(lo) || !isnan(hi) ||
+      !(__builtin_bit_cast(uint64_t, lo) & (1ULL << 51)) ||
+      !(__builtin_bit_cast(uint64_t, hi) & (1ULL << 51))) return 3;
   return 0;
 }
 )";

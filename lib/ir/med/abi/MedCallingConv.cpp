@@ -2016,6 +2016,9 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
         })) {
       BoundRegisters = Parameters.size();
       BoundStackWords = BoundEntry->Parameters.size() - Parameters.size();
+      if (KernelRegparm && BoundLinuxEntry && BoundStackWords &&
+          Parameters.size() < IntegerRegs.size())
+        Func.I386Regparm = Parameters.size();
       Func.ExactRegisterParameters = true;
     }
   }

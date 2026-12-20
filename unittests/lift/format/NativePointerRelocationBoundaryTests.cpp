@@ -2936,8 +2936,8 @@ __declspec(noinline) int pick(unsigned int *v) {
 int main(void) { unsigned int v; return pick(&v); }
 )c";
   }
-  // FARPROC uses an empty parameter list. In C23 that means (void), so
-  // its debug type would no longer exercise an unprototyped result.
+  // Before C23, FARPROC's empty parameter list leaves the arguments
+  // unspecified. Keep the integer store observable even at -O2.
   const RunResult Built =
       exec("x86_64-w64-mingw32-gcc",
            {"-std=gnu17", "-O2", "-g", "-Wl,--no-insert-timestamp",

@@ -38,12 +38,19 @@ inline llvm::APFloat operand(const llvm::fltSemantics &Format,
   return Value;
 }
 
-inline uint32_t hostMXCSRMask() {
+inline uint32_t hostFXSaveMask() {
 #if defined(__x86_64__) || defined(_M_X64)
   alignas(HostFXAlignment) std::array<uint8_t, HostFXBytes> State{};
   _fxsave64(State.data());
-  const auto Mask =
-      llvm::support::endian::read32le(State.data() + HostMXCSRMaskOffset);
+  return llvm::support::endian::read32le(State.data() + HostMXCSRMaskOffset);
+#else
+  return 0;
+#endif
+}
+
+inline uint32_t hostMXCSRMask() {
+#if defined(__x86_64__) || defined(_M_X64)
+  const auto Mask = hostFXSaveMask();
   return Mask ? Mask : BaselineMXCSRMask;
 #else
   return 0;

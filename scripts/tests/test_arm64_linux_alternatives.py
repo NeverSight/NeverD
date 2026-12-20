@@ -1108,7 +1108,7 @@ def check_returned_address(source, llvm, *, base, offset, section, size):
 def check_flat_sections(neverd, folder):
     """Without EFI, require independent evidence for the ranges and file end."""
     path = folder / "flat.Image"
-    # Make the read-only range larger than one embeddable C object.
+    # Make the read-only range larger than the C initializer limit.
     enable, init = 0x1F00, 0x104000
     mapper, helper = init + 0x100, init + 0x600
     init_data, writable, status, extent = init + 0x1000, init + 0x3000, init + 0x4808, init + 0x7000
@@ -1199,13 +1199,23 @@ def check_flat_sections(neverd, folder):
         assert "__builtin_trap" not in source and "printk(" in source, source
         # LLVMC can refer to the original image object and its byte offset.
         assert r'"\0014kernel message\n"' in source or (index and "0x3800" in source), source
-    # A non-string with no individual object bound keeps its mapped address.
+    # The read-only range has a short initializer and a long zero tail.
+    # HighC can back the entire range and return a pointer into that array.
     struct.pack_into("<3I", stripped, 0x1FC0, adrp(0x1FC0, 0, 0x3900), 0x91240000, RET)
-    path.write_bytes(stripped)
     _, rodata, size, _ = expected[1]
-    for index, source in enumerate(kernel_sources(neverd, [str(path), *raw], 0x1FC0, output)):
-        check_returned_address(source, bool(index), base=0, offset=0x3900,
-                               section=rodata, size=size)
+    for last in (0, 0xA5):
+        # A nonzero final byte takes the initializer over the limit. The
+        # address then has to refer to the original image.
+        stripped[init - 1] = last
+        path.write_bytes(stripped)
+        for index, source in enumerate(kernel_sources(neverd, [str(path), *raw], 0x1FC0, output)):
+            if last and not index:
+                assert "__builtin_trap" not in source, source
+                assert "(uintptr_t)0x3900ULL" in source and "return (uintptr_t)&unk_3900;" in source, source
+            else:
+                check_returned_address(source, bool(index), base=0, offset=0x3900,
+                                       section=rodata, size=size)
+    stripped[init - 1] = 0
     for at, word in ((mapper, RET), (mapper + 16, branch(mapper + 16, helper)),
                      (mapper + 36, branch(mapper + 36, helper + 4) | 0x80000000),
                      (mapper + 48, 0xD2800001), (mapper + 96, RET)):
@@ -1358,6 +1368,10 @@ def check_efi_sections(neverd, folder):
         assert "tpidr_el1" in source, source
         check_returned_address(source, bool(route), base=base, offset=0x3008,
                                section=data_start, size=extent - data_start)
+        # The load and return must name the same byte of the data section.
+        address = (f"(unk_{base:X}) + 0x3008ULL" if route else
+                   f"&g_{base + data_start:X}_bytes[8]")
+        assert source.count(address) == 2, source
 
     # A raw early EFI mapping has the same unknown object extent after the
     # last text symbol as its native COFF counterpart.
@@ -2070,14 +2084,13 @@ def check_register_state(neverd, folder, start, base, *, elf=False):
         assert "__builtin_trap" not in view and re.search(r">> (?:13|0xD)\b", view), view
         view = decompile(caller)
         assert "__list_del_entry_valid_or_report(" in view and "__builtin_trap" not in view, view
-        for entry, name in ((copy, "__memcpy"), (checked, "__fortify_panic")):
+        for entry, target, name in ((copy, move, "__memcpy"), (checked, panic, "__fortify_panic")):
             view = decompile(entry)
             assert "__builtin_trap" not in view, view
-            # A colliding C identifier can carry its original linker name.
-            # Require the exact callee address and binding before using it.
-            if name == "__memcpy" and f'__asm__("{name}")' in view:
-                alias = f"{name}_{base + move:X}"
-                assert re.search(rf'\b{alias}\([^;\n]*\) __asm__\("{name}"\);', view), view
+            # A flat Image can give a helper an address-qualified C name.
+            # It must still link to the original symbol and take three arguments.
+            alias = f"{name}_{base + target:X}"
+            if re.search(rf'\b{alias}\([^;\n]*\) __asm__\("{name}"\);', view):
                 name = alias
             assert re.search(rf"(?m)^ +[^\n;]*\b{name}\([^\n;,]+,[^\n;,]+,[^\n;,]+\);", view), view
         view = decompile(tables)

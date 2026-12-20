@@ -10,6 +10,7 @@ ColumnLayout {
     readonly property bool canLeave: !composer.inputMethodComposing && !messageList.editingId
     required property var backend
     signal contextRequested()
+    property ShortcutGuide shortcutGuide
     signal effortRequested()
     signal exportRequested(string sideChatId)
     signal renameRequested(string sideChatId, string title, string suggestion)
@@ -150,7 +151,8 @@ ColumnLayout {
                     id: composer
                     objectName: "sideChatComposer"
                     commandAnchor: composerBox
-                    persistentSelection: effortMenu.popup.visible
+                    shortcutGuide: view.shortcutGuide
+                    persistentSelection: effortMenu.popup.visible || !!shortcutGuide?.visible
                     transcript: messageList
                     conversationKey: view.chat ? view.chat.id : ""
                     commands: [
@@ -158,7 +160,7 @@ ColumnLayout {
                          run: () => view.backend.createSideChat()},
                         {key: "context", aliases: ["attach"], icon: "link", label: qsTr("Add context…"),
                          run: () => view.contextRequested()},
-                        composer.renameCommand, composer.rewindCommand, composer.advisorCommand, composer.exportCommand, composer.compactCommand, composer.copyCommand,
+                        composer.renameCommand, composer.rewindCommand, composer.advisorCommand, composer.exportCommand, composer.compactCommand, composer.copyCommand, composer.helpCommand,
                         effortMenu.command(() => view.effortRequested()),
                         {key: "prompts", icon: "search", label: qsTranslate("PromptHistory", "Search prompts in this chat"),
                          acceptsText: true, run: query => composer.searchPrompts(query)},

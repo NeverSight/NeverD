@@ -479,9 +479,17 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
       bool LoopCarried = !ReadLo && !ReadHi && !RedefLo && !RedefHi &&
                          succHasRegPhi(ExitId, LoReg) &&
                          succHasRegPhi(ExitId, HiReg);
-      if (LoopCarried && TheArch == Arch::ARM && SourceLow) {
+      // A dead EDX merge at a loop join is not a high return word.
+      // Check the original operations, before propagation can remove
+      // the full overwrite or turn a copy into an apparent register use.
+      if (LoopCarried && SourceLow &&
+          (TheArch == Arch::ARM ||
+           (TheArch == Arch::X86 && Op.Opcode == NdOp::CALL))) {
         if (!UnreadHighResults)
-          UnreadHighResults = armCallsWithUnreadHighResult(*SourceLow, Func);
+          UnreadHighResults =
+              TheArch == Arch::ARM
+                  ? armCallsWithUnreadHighResult(*SourceLow, Func)
+                  : i386UnreadHighResultSites(*SourceLow);
         LoopCarried = !UnreadHighResults->count(Op.Addr);
       }
       bool ForcedI64 = callForced(Op);

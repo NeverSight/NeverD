@@ -463,6 +463,11 @@ private:
   TypeLibrariesView *typeLibraries_ = nullptr;
   PathfinderView *pathfinder_ = nullptr;
   ObjectInspectorView *objectInspector_ = nullptr;
+  void handleHandoff(QLocalSocket *peer, const QJsonObject &request);
+  void previewObservation(const QString &question);
+  QPointer<QLocalSocket> investigation_;
+  QJsonObject destination_;
+  QString instanceGeneration_;
   InstanceServer instances_;
   /// A link to open once the program's addresses are known, and what to
   /// tell its sender then.

@@ -29,13 +29,17 @@
 
 namespace neverd::harness {
 namespace {
+struct Text {
+  Q_DECLARE_TR_FUNCTIONS(neverd::harness::ToolCatalog)
+};
+
 bool validId(const QString &id, QString &error) {
   static const QRegularExpression pattern(
       QStringLiteral("\\A[A-Za-z][A-Za-z0-9_.-]{0,31}\\z"));
   if (pattern.match(id).hasMatch() && !id.contains("__"))
     return true;
-  error = "Expected a tool source ID of 1-32 ASCII letters, digits, '.', "
-          "'-' or '_', starting with a letter and without '__'.";
+  error = Text::tr("Expected a tool source ID of 1-32 ASCII letters, digits, "
+                   "'.', '-' or '_', starting with a letter and without '__'.");
   return false;
 }
 
@@ -47,21 +51,21 @@ bool validPaths(const ToolSource &source, QString &error) {
   if (source.Command.isEmpty()
           ? !local(source.Manifest) || !local(source.Catalog)
           : !local(source.Command)) {
-    error =
-        "Tool commands, manifests and catalogs require absolute local paths.";
+    error = Text::tr(
+        "Tool commands, manifests and catalogs require absolute local paths.");
     return false;
   }
   if (!source.Command.isEmpty() &&
       QFileInfo(source.Command) ==
           QFileInfo(QCoreApplication::applicationFilePath())) {
-    error = "The Harness cannot run itself as an MCP provider.";
+    error = Text::tr("The Harness cannot run itself as an MCP provider.");
     return false;
   }
   if (source.Arguments.size() > plugin::limits::kMaxArguments ||
       std::any_of(
           source.Arguments.begin(), source.Arguments.end(),
           [](const QString &arg) { return arg.contains(QChar::Null); })) {
-    error = "Invalid or excessive MCP arguments.";
+    error = Text::tr("Invalid or excessive MCP arguments.");
     return false;
   }
   return true;
@@ -72,7 +76,8 @@ bool decode(const QJsonObject &record, ToolSource &source, QString &error) {
   if (!validId(source.Id, error))
     return false;
   const auto invalid = [&] {
-    error = "Invalid tool source configuration for " + source.Id + ".";
+    error =
+        Text::tr("Invalid tool source configuration for %1.").arg(source.Id);
     return false;
   };
   for (auto key : {"enabled", "agent", "external"})
@@ -114,7 +119,7 @@ bool readToolCatalog(const QString &home, QList<ToolSource> &sources,
                      QString &error) {
   sources.clear();
   if (!QDir::isAbsolutePath(home)) {
-    error = "The tool catalog requires an absolute Harness home.";
+    error = Text::tr("The tool catalog requires an absolute Harness home.");
     return false;
   }
   const auto path = QDir(home).filePath("tools.json");
@@ -126,7 +131,7 @@ bool readToolCatalog(const QString &home, QList<ToolSource> &sources,
   if (root.size() != 2 || root.value("version") != kStorageVersion ||
       !root.value("providers").isArray() ||
       root.value("providers").toArray().size() > plugin::limits::kMaxPlugins) {
-    error = "Invalid tool catalog: " + path;
+    error = Text::tr("Invalid tool catalog: %1").arg(path);
     return false;
   }
   QList<ToolSource> loaded;
@@ -136,7 +141,7 @@ bool readToolCatalog(const QString &home, QList<ToolSource> &sources,
     if (!decode(entry.toObject(), source, error))
       return false;
     if (ids.contains(source.Id)) {
-      error = "Duplicate tool source ID: " + source.Id;
+      error = Text::tr("Duplicate tool source ID: %1").arg(source.Id);
       return false;
     }
     ids.insert(source.Id);
@@ -152,15 +157,16 @@ bool readProcessSource(const ToolSource &source, plugin::Manifest &manifest,
   auto declaration = plugin::loadManifest(
       QFileInfo(source.Manifest).filesystemFilePath(), why);
   if (!declaration || !declaration->GuiLibrary.empty()) {
-    error = declaration ? QStringLiteral("Expected a process plugin.")
+    error = declaration ? Text::tr("Expected a process plugin.")
                         : QString::fromStdString(why);
     return false;
   }
   QFile file(source.Catalog);
   if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly) ||
       file.size() > plugin::limits::kMaxManifestBytes) {
-    error = "Cannot read plugin tools catalog or file is too large: " +
-            source.Catalog;
+    error =
+        Text::tr("Cannot read plugin tools catalog or file is too large: %1")
+            .arg(source.Catalog);
     return false;
   }
   catalog = plugin::parseJson(
@@ -169,7 +175,7 @@ bool readProcessSource(const ToolSource &source, plugin::Manifest &manifest,
   if (!catalog.is_object() || !catalog.contains("schema") ||
       catalog.at("schema") != "neverd.tools.v1" || !catalog.contains("tools") ||
       !catalog.at("tools").is_array() || catalog.at("tools").empty()) {
-    error = "Invalid plugin tools catalog: " + source.Catalog;
+    error = Text::tr("Invalid plugin tools catalog: %1").arg(source.Catalog);
     return false;
   }
   manifest = std::move(*declaration);
@@ -189,7 +195,8 @@ bool inspectToolSource(ToolSource &source, QString &error) {
   } else {
     const QFileInfo command(source.Command);
     if (!command.isFile() || !command.isExecutable()) {
-      error = "Tool command is not an executable file: " + source.Command;
+      error = Text::tr("Tool command is not an executable file: %1")
+                  .arg(source.Command);
       return false;
     }
   }

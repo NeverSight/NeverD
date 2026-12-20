@@ -2492,7 +2492,7 @@ Double-cliquez pour aller à la déclaration.</translation>
     <message>
         <source>Original source:
 %1</source>
-        <translation>Code source d’origine :
+        <translation>Source d’origine :
 %1</translation>
     </message>
 </context>
@@ -4095,12 +4095,32 @@ Après :
         <translation>Automatique</translation>
     </message>
     <message>
+        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
+        <translation>Uniquement pour le pseudo-code F5. Le mode automatique utilise Intel pour PE/COFF et les images brutes, et AT&amp;T pour ELF et Mach-O. Le désassemblage et l’assemblage des correctifs ne changent pas.</translation>
+    </message>
+    <message>
         <source>x86/x64 inline assembly:</source>
         <translation>Assembleur en ligne x86/x64 :</translation>
     </message>
     <message>
-        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
-        <translation>Uniquement pour le pseudo-code F5. Le mode automatique utilise la syntaxe Intel pour PE/COFF et les images brutes, et AT&amp;T pour ELF et Mach-O. Le désassemblage et l’assemblage des correctifs restent inchangés.</translation>
+        <source>Approve this rename?</source>
+        <translation>Approuver ce renommage ?</translation>
+    </message>
+    <message>
+        <source>Open saved evidence from Harness, finish pending edits, then enter a question at the selected address.</source>
+        <translation>Ouvrez la preuve depuis Harness, terminez les modifications en attente et posez une question sur l’adresse sélectionnée.</translation>
+    </message>
+    <message>
+        <source>Send selection to investigation?</source>
+        <translation>Envoyer la sélection à l’enquête ?</translation>
+    </message>
+    <message>
+        <source>The project, build or revision changed, or there are unsaved edits. Refresh the evidence.</source>
+        <translation>Projet, version ou révision modifiés, ou changements non enregistrés. Actualisez la preuve.</translation>
+    </message>
+    <message>
+        <source>Undo reviewed rename?</source>
+        <translation>Annuler le renommage vérifié ?</translation>
     </message>
 </context>
 <context>

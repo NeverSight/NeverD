@@ -274,16 +274,15 @@ struct LaneSteps {
 };
 
 /// The functions a failed link of a translated program names as undefined,
-/// as link.exe (`unresolved external symbol sym referenced in`, a decorated
-/// name in parentheses after its undecorated one, with no referencing
-/// function for LNK2001) and lld-link (`undefined symbol: sym`) report them.
-/// link.exe spells a symbol the PDB names alone
+/// as link.exe and lld-link report them. After the name, LNK2019 names a
+/// referring function and LNK2001 ends the line. Prefer the decorated name
+/// in parentheses. link.exe spells a symbol the PDB names alone
 /// as that name, spaces and all: Rust's local drop glue
 /// `core::ptr::drop_in_place<alloc::boxed::Box<dyn$<...>,...> >`, which no
 /// object of the rest of the program defines and only its own C supplies.
 std::vector<std::string> undefinedSymbols(const std::string &LinkOutput) {
   static const std::regex Undefined(
-      R"re(unresolved external symbol (?:"[^"\r\n]*" \(([^\s()"]+)\)|(\S(?:[^\r\n]*?\S)?))(?: referenced|(?=[\r\n]|$))|undefined symbol: ([^\s]+))re");
+      R"re(unresolved external symbol (?:"[^"\r\n]*" \(([^\s()"]+)\)|([^"\s](?:[^\r\n]*?\S)?))(?: referenced|[ \t]*(?:[\r\n]|$))|undefined symbol: ([^\s]+))re");
   std::vector<std::string> Symbols;
   for (std::sregex_iterator It(LinkOutput.begin(), LinkOutput.end(), Undefined),
        End;
@@ -306,6 +305,25 @@ TEST(MsvcLinkDiagnostics, ReadsMissingSymbolsWithAndWithoutAReference) {
   EXPECT_EQ(undefinedSymbols(Errors),
             (std::vector<std::string>{"??1Bad@@QEAA@XZ", "cleanup",
                                       "core::drop<item *>", "helper"}));
+}
+
+TEST(MsvcSourceLinker, CollectsTargetsReferencedByCodeAndUnwindTables) {
+  // A reference from the unwind table alone has no referencing function
+  // in link.exe's diagnostic, even when the object contains other calls.
+  const auto Symbols = undefinedSymbols(
+      "lf0.obj : error LNK2001: unresolved external symbol "
+      "\"public: __cdecl Bad::~Bad(void)\" (??1Bad@@QEAA@XZ)\r\n"
+      "hf0.obj : error LNK2019: unresolved external symbol "
+      "\"void __cdecl f(void)\" (?f@@YAXXZ) referenced in function main\n"
+      "hf1.obj : error LNK2019: unresolved external symbol "
+      "core::ptr::drop_in_place<Foo<Bar> > referenced in function main\n"
+      "lld-link: error: undefined symbol: hook\n"
+      "program.exe : fatal error LNK1120: 5 unresolved externals\n"
+      "lf1.obj : error LNK2001: unresolved external symbol cleanup");
+  EXPECT_EQ(Symbols,
+            (std::vector<std::string>{"??1Bad@@QEAA@XZ", "?f@@YAXXZ",
+                                      "core::ptr::drop_in_place<Foo<Bar> >",
+                                      "hook", "cleanup"}));
 }
 
 /// The links a translated program tries, each after translating the
@@ -487,8 +505,8 @@ std::string withoutCarriageReturns(const std::string &Printed) {
                                          "/EHs",
                                          "/MD",
                                          "/Zi",
-                                         "/DNEVERD_TEST_MSVC_RUNTIME",
                                          "/Fd" + Dir.file("fixture.pdb"),
+                                         "/DNEVERD_NATIVE_CRT",
                                          "/DmainCRTStartup=neverd_wine_entry"};
   // printf of the legacy C library, and the C++ library's
   // std::uncaught_exceptions, which the fixtures declare themselves.
@@ -704,15 +722,12 @@ TEST(MsvcSourceEH, AScalarCatchRunsAsTheOriginalDoes) {
 /// translated frame's unwind action, run by the support library, throws
 /// out of it.
 constexpr const char *ThrowingCleanupFixture = R"cpp(
-#ifdef NEVERD_TEST_MSVC_RUNTIME
-#include <exception>
-#include <cstdio>
-#include <cstdlib>
-#else
+#ifdef NEVERD_NATIVE_CRT
+#include <eh.h>
+#endif
 extern "C" int printf(const char *, ...);
 extern "C" int fflush(void *);
 extern "C" void exit(int);
-#endif
 
 struct Bad {
     int id;
@@ -744,12 +759,13 @@ extern "C" __declspec(noinline) int unwind_into(int value) {
 #endif
 
 int main() {
-#ifdef NEVERD_TEST_MSVC_RUNTIME
-    // Make terminate observable independently of the CRT's default abort status.
-    std::set_terminate([] {
-        printf("terminate\n");
-        fflush(nullptr);
-        std::_Exit(3);
+#ifdef NEVERD_NATIVE_CRT
+    // Observe terminate itself. The UCRT's default abort can fail fast
+    // instead of exiting with status 3.
+    set_terminate([] {
+        printf("terminated\n");
+        fflush(0);
+        exit(3);
     });
 #endif
     printf("normal %d\n", unwind_into(0));
@@ -766,7 +782,7 @@ TEST(MsvcSourceEH, ADestructorThrowingDuringUnwindEndsTheProgram) {
       {ThrowingCleanupFixture,
        {"unwind_into"},
        "~bad 0\nnormal 0\n~bad 1\n",
-       "~bad 0\nnormal 0\n~bad 1\nterminate\n",
+       "~bad 0\nnormal 0\n~bad 1\nterminated\n",
        3,
        "Wine's runtime runs the throwing destructor's unwind action again "
        "instead of ending the program"});

@@ -14,14 +14,23 @@ ColumnLayout {
         model: view.backend.sideChat ? [qsTr("Main conversation"), qsTr("Current side chat")] : [qsTr("Main conversation")]
         onActivated: view.refresh()
     }
+    readonly property bool hasGoal: scope.currentIndex === 0 && !!backend.goal.objective
+    readonly property bool empty: !hasGoal && !plan.steps?.length && !plan.questions?.length
     ScrollPane {
+        id: log
         Layout.fillWidth: true; Layout.fillHeight: true; clip: true; contentWidth: availableWidth
         ColumnLayout {
             width: parent.width; spacing: 14
-            Label { textFormat: Text.PlainText; visible: scope.currentIndex === 0 && !!view.backend.goal.objective; text: qsTr("Persistent goal"); color: Theme.secondary }
-            Label { textFormat: Text.PlainText; visible: scope.currentIndex === 0; text: view.backend.goal.objective || ""; color: Theme.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
-            Label { textFormat: Text.PlainText; text: qsTr("Research steps"); color: Theme.secondary }
-            Label { textFormat: Text.PlainText; visible: !(view.plan.steps || []).length; text: qsTr("For a complex analysis, you can ask the assistant to list steps and update them as the analysis proceeds. Steps do not create model requests on their own."); color: Theme.quiet; wrapMode: Text.Wrap; Layout.fillWidth: true }
+            Label { textFormat: Text.PlainText; visible: view.hasGoal; text: qsTr("Persistent goal"); color: Theme.secondary }
+            Label { textFormat: Text.PlainText; visible: view.hasGoal; text: view.backend.goal.objective || ""; color: Theme.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
+            Label { textFormat: Text.PlainText; visible: !view.empty; text: qsTr("Research steps"); color: Theme.secondary }
+            PaneHint {
+                visible: !view.plan.steps?.length
+                Layout.fillWidth: true
+                Layout.topMargin: view.empty ? Math.max(0, (log.availableHeight - implicitHeight) / 2) : 0
+                glyph: "outline"
+                text: qsTr("For a complex analysis, you can ask the assistant to list steps and update them as the analysis proceeds. Steps do not create model requests on their own.")
+            }
             Repeater {
                 model: view.plan.steps || []
                 delegate: Surface {
@@ -36,8 +45,8 @@ ColumnLayout {
                     }
                 }
             }
-            Label { textFormat: Text.PlainText; text: qsTr("Open questions"); color: Theme.secondary }
-            Label { textFormat: Text.PlainText; visible: !(view.plan.questions || []).length; text: qsTr("Nothing recorded yet"); color: Theme.quiet }
+            Label { textFormat: Text.PlainText; visible: !view.empty; text: qsTr("Open questions"); color: Theme.secondary }
+            Label { textFormat: Text.PlainText; visible: !view.empty && !view.plan.questions?.length; text: qsTr("Nothing recorded yet"); color: Theme.quiet }
             Repeater { model: view.plan.questions || []; Label { textFormat: Text.PlainText; required property string modelData; text: "• " + modelData; color: Theme.text; wrapMode: Text.Wrap; Layout.fillWidth: true } }
         }
     }

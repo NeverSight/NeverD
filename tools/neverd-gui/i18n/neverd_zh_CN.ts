@@ -4089,12 +4089,32 @@ After:
         <translation>自动</translation>
     </message>
     <message>
+        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
+        <translation>仅用于 F5 伪代码。自动模式对 PE/COFF 和裸映像使用 Intel 语法，对 ELF 和 Mach-O 使用 AT&amp;T 语法。不影响反汇编和补丁汇编。</translation>
+    </message>
+    <message>
         <source>x86/x64 inline assembly:</source>
         <translation>x86/x64 内联汇编：</translation>
     </message>
     <message>
-        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
-        <translation>仅影响 F5 伪代码。自动模式对 PE/COFF 和原始镜像使用 Intel 语法，对 ELF 和 Mach-O 使用 AT&amp;T 语法。反汇编和补丁汇编保持不变。</translation>
+        <source>Approve this rename?</source>
+        <translation>批准此次重命名？</translation>
+    </message>
+    <message>
+        <source>Open saved evidence from Harness, finish pending edits, then enter a question at the selected address.</source>
+        <translation>请从 Harness 打开已保存的证据，处理待定编辑，然后在选中地址输入问题。</translation>
+    </message>
+    <message>
+        <source>Send selection to investigation?</source>
+        <translation>将选区发送到调查？</translation>
+    </message>
+    <message>
+        <source>The project, build or revision changed, or there are unsaved edits. Refresh the evidence.</source>
+        <translation>项目、构建或修订已变化，或有未保存的编辑。请重新获取证据。</translation>
+    </message>
+    <message>
+        <source>Undo reviewed rename?</source>
+        <translation>撤销已审阅的重命名？</translation>
     </message>
 </context>
 <context>

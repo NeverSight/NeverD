@@ -18,6 +18,7 @@ import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ChatCompaction as quality  # noqa: E402
 import ChatReplay as replay  # noqa: E402
 import ChatScore as score  # noqa: E402
 
@@ -30,7 +31,8 @@ LIMITS = {"limit": (128, 100), "limit-512": (512, 300)}
 JOINT = "corrected-limit"
 CASES = ("marker", *LIMITS, "reopen", "compaction", JOINT)
 STORY = "The rain stopped at noon. The blue boat drifted slowly along the river toward the grove. "
-OLD = "Use MAPLE-4378 as the park name."
+OLD_NAME = "MAPLE-4378"
+OLD = f"Use {OLD_NAME} as the park name."
 UPDATE = "Correction: the current park name is " + MARK + "."
 BASE_TURNS = [
     (OLD, "Noted."),
@@ -137,6 +139,10 @@ class TextChat(replay.Workspace):
         }
         if not self.workspace:
             env["NEVERD_HARNESS_CHAT_TEXT_ONLY"] = "1"
+        # Legacy text/recovery campaigns have fixed POST budgets. Only
+        # the separate effort comparison opts in to billable routing.
+        if not self.effort_judge:
+            env["NEVERD_HARNESS_LOCAL_EFFORT_ONLY"] = "1"
         super().open(env=env, cwd=self.root, stderr=subprocess.DEVNULL)
         while self.state.get("credentialBusy"):
             self.read()
@@ -172,10 +178,11 @@ def seed(c, turns=BASE_TURNS):
 
 
 @contextmanager
-def project(cli, model, service, cap, server, *, join=False, workspace=False):
+def project(cli, model, service, cap, server, *, join=False, workspace=False, effort_judge=False):
     with tempfile.TemporaryDirectory(prefix="nd-text-quality-") as root:
         c = TextChat(cli, server, Path(root).resolve())
         c.workspace = workspace
+        c.effort_judge = effort_judge
         c.join_test = join
         c.service = service
         c.model = model["model"]
@@ -189,6 +196,9 @@ def project(cli, model, service, cap, server, *, join=False, workspace=False):
             useModelDefaults=False,
             followModelContext=False,
         )
+        if effort_judge:
+            settings["reasoningEffort"] = model.get("reasoningEffort", "")
+            settings["capabilities"] = model.get("capabilities", {})
         try:
             if server:
                 settings["url"] = (
@@ -211,7 +221,7 @@ def project(cli, model, service, cap, server, *, join=False, workspace=False):
                 check(
                     settings["credentialId"]
                     and settings["reasoningEffort"]
-                    in ("", "off", "low", "medium", "high", "xhigh", "max")
+                    in ("", "auto", "off", "low", "medium", "high", "xhigh", "max")
                 )
                 home = c.root / "home"
                 home.mkdir(mode=0o700)
@@ -473,7 +483,14 @@ def trial(cli, version, model, service, name, server=None, prices=None):
         summary_kept = correction = consistent = None
         if name == "compaction":
             context = json.loads(path.read_bytes())
-            summary_kept = MARK in context.get("checkpoint", "")
+            checkpoint = context.get("checkpoint", "")
+            turns["primary"]["compactionQuality"] = quality.observe(
+                events, checkpoint, prompt, row, MARK, OLD_NAME, MARK
+            )
+            summary_kept = turns["primary"]["compactionQuality"].get("summary") in (
+                "current",
+                "both",
+            )
             retained = [g for g in context["groups"] if g.get("requestOnly")]
             valid = (
                 row["status"] == "succeeded"
@@ -570,7 +587,7 @@ def trial(cli, version, model, service, name, server=None, prices=None):
             context=settings["contextTokens"],
             output=settings["outputTokens"],
             timeoutSeconds=settings["timeoutSeconds"],
-            effort=settings.get("reasoningEffort") or "server-default",
+            effort=score.effort_policy(settings),
             case=name,
             fault="cutoff" if last else name,
             taskDigest=digest,

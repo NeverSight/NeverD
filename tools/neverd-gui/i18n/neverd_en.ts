@@ -4095,12 +4095,32 @@ After:
         <translation>Auto</translation>
     </message>
     <message>
+        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
+        <translation>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</translation>
+    </message>
+    <message>
         <source>x86/x64 inline assembly:</source>
         <translation>x86/x64 inline assembly:</translation>
     </message>
     <message>
-        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
-        <translation>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</translation>
+        <source>Approve this rename?</source>
+        <translation>Approve this rename?</translation>
+    </message>
+    <message>
+        <source>Open saved evidence from Harness, finish pending edits, then enter a question at the selected address.</source>
+        <translation>Open saved evidence from Harness, finish pending edits, then enter a question at the selected address.</translation>
+    </message>
+    <message>
+        <source>Send selection to investigation?</source>
+        <translation>Send selection to investigation?</translation>
+    </message>
+    <message>
+        <source>The project, build or revision changed, or there are unsaved edits. Refresh the evidence.</source>
+        <translation>The project, build or revision changed, or there are unsaved edits. Refresh the evidence.</translation>
+    </message>
+    <message>
+        <source>Undo reviewed rename?</source>
+        <translation>Undo reviewed rename?</translation>
     </message>
 </context>
 <context>

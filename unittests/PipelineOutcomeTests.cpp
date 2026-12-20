@@ -1674,10 +1674,9 @@ TEST(PipelineOutcome, HighCRefusesTheFunctionKeepingAnUnbackedAddressFirst) {
   Segment Data;
   Data.Name = ".rodata";
   Data.VA = Address;
-  // Its bytes run past any initializer C is given (zeros would need none).
   Data.Size = Data.FileSz = ::neverd::limits::kMaxSingleGlobalEmbedLen + 1;
   Data.Flags = SegmentFlags::Readable;
-  Data.Data.assign(Data.Size, 0x5A);
+  Data.Data.assign(Data.Size, 0);
   Image.Segments.push_back(std::move(Data));
   std::vector<HighFunc> Functions = {
       convertedIdentity(sourceFunction(0x1200, "keeps_address")),
@@ -1697,6 +1696,23 @@ TEST(PipelineOutcome, HighCRefusesTheFunctionKeepingAnUnbackedAddressFirst) {
   Options.UserNames = &Names;
   std::vector<CEmitterOptions::RefusedDefinition> Refused;
   Options.RefusedDefinitions = &Refused;
+  // A zero-filled object still has storage without an initializer. Both
+  // functions must survive while the entire file-backed section is zero.
+  std::string ZeroSource;
+  llvm::raw_string_ostream ZeroOS(ZeroSource);
+  ASSERT_TRUE(HighCEmitter().emit(Functions, ZeroOS, Options));
+  ASSERT_TRUE(Refused.empty()) << ZeroSource;
+  EXPECT_NE(ZeroSource.find("named_data[" +
+                            std::to_string(Image.Segments.front().Size) + "]"),
+            std::string::npos)
+      << ZeroSource;
+  EXPECT_NE(ZeroSource.find("keeps_address(void) {"), std::string::npos)
+      << ZeroSource;
+  EXPECT_NE(ZeroSource.find("unaffected(void) {"), std::string::npos)
+      << ZeroSource;
+
+  // The final byte now requires an initializer one byte past the limit.
+  Image.Segments.front().Data.back() = 0x5A;
   std::string Source;
   llvm::raw_string_ostream OS(Source);
   ASSERT_TRUE(HighCEmitter().emit(Functions, OS, Options));

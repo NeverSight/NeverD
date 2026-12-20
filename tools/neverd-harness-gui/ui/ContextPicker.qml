@@ -17,7 +17,7 @@ Dialog {
     bottomPadding: Theme.dialogPadding
     Overlay.modal: ModalDim {}
     background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
-    header: Label { textFormat: Text.PlainText; text: qsTr("Add analysis context"); color: Theme.text; padding: Theme.dialogPadding; bottomPadding: Theme.spaceSmall; font.pointSize: Theme.titlePointSize; font.weight: Font.Medium }
+    header: SheetHeading { glyph: "link"; ink: Theme.resultInk; text: qsTr("Add analysis context") }
     onOpened: form.scrollToStart()
     contentItem: FormScrollView {
         id: form

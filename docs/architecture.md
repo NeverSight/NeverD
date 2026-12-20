@@ -18432,6 +18432,12 @@ and check every range for conflicts, without granting the same signature
 to separate cold entries.
 
 For amd64, a typed BTF member can be a callback taking no arguments.
+For a complete fixed scalar prototype, place the first six integer
+arguments in registers and the rest in consecutive eight-byte stack
+slots. The parameter supplying the function pointer must itself be in a
+known register. An indirect tail transfer through a proven void member
+does not return its dispatch pointer. Recheck the original call site
+before publishing the void signature, as for an ordinary call.
 One machine displacement can cross embedded structures. Each pointer
 indirection still requires its own load. The containing field must be
 unique, and the argument registers through the starting pointer must
@@ -18642,8 +18648,16 @@ Even small pushed flags remain scalar when a zero-based per-CPU
 template covers their values. Explicit relocations still take precedence.
 A scheduled CR or DR read does not overwrite a pushed argument.
 When a loop branches to the entry address, both C routes capture the
-register live-ins from the one-time preheader, not from the backedge. On both
-architectures the result is independent of that prefix: `_printk`
+register live-ins from the one-time preheader, not from the backedge.
+HighIR keeps the original PC on the register expression. The synthetic
+capture and incoming stack-home stores have no branch-target address;
+otherwise a jump to the machine header can restart the traversal.
+For a native GPR snapshot into memory, declare the source register as an
+asm clobber as well. Otherwise the register allocator can keep a C argument
+in that register across the snapshot, replacing the incoming value before
+the first use. This matters, for example, when a cold i386 continuation
+needs both an argument index and the inherited format string in ESI.
+On both architectures the result is independent of that prefix: `_printk`
 returns an integer but `__warn_printk` returns void, even when its format
 cannot be resolved. A void call clobber reaching a shared return does not
 supply an integer; a later EAX definition does. An unresolved format is
@@ -18680,8 +18694,21 @@ paravirt site or a typed, RIP-relative BTF callback slot can preserve
 stack depth without fixing the mutable call target.
 
 When tracing a callback through a join, track each register separately
-at a predecessor exit. Different copies must still lead to the same
-entry register and sequence of field offsets. In a private i386 entry,
+at a predecessor exit. To infer one receiver, different copies must lead
+to the same entry register and sequence of field offsets. A supplied
+method and a fallback member may instead have independent BTF proofs:
+their fixed argument widths and result must agree on every path. This
+establishes the call ABI, not a shared receiver type.
+
+In linked x86 Linux, `raw_pci_read` and `raw_pci_write` forward domain,
+bus, devfn, register, length and an output pointer or a 32-bit value.
+Bind the six positions before SSA at the direct call, definition and
+operations-table dispatch. On i386 only the first three are registers.
+The indirect target must come from the corresponding member of
+`raw_pci_ops` or `raw_pci_ext_ops` on every arm, even for a retpoline.
+Keep both mutable table loads and the fallback control flow.
+
+In a private i386 entry,
 merge proved forwarded regparm inputs before the nonstandard register
 suffix even when EBP is not an input. Never insert an unused register
 to close a gap in that sparse layout.
@@ -18818,9 +18845,27 @@ for the high word. All return paths must still supply it. Scalar
 `ktime_t` and `time64_t` results from linked timekeeping and RTC helpers
 keep both halves even if the caller only reads EDX. In a regparm(3)
 call to `ktime_add_safe`, the first duration occupies EDX:EAX. The second
-cannot fit in ECX, so both of its words are on the stack. Indirect calls
-through a proved kernel slot keep their runtime target. A wide function
-whose address is taken elsewhere in the selection is not evidence about
+cannot fit in ECX, so both of its words are on the stack. When C expresses
+a pair or record as separate words, both the definition and the external
+declaration carry the proven shorter register prefix (`regparm(0)`,
+`regparm(1)` or `regparm(2)`). Do not compact unused words or use ECX for
+the first stacked word. The number of input pairs says nothing about
+the result width: `calc_pmtimer_ref` takes three pairs and returns a word.
+In `__inet_hash_connect`, both the port offset and the following callback
+are stacked. Check the recompiled caller against the original ABI without
+a register-to-stack adapter.
+An EDX loop phi cannot establish a wide result when every continuation
+overwrites all of EDX before any read, implicit call use or return.
+
+When the ABI proves two full integer return words, copy propagation may
+remove the write to the first return register. Both projections must use
+the complete word reaching `RETURN`, not an unrelated entry register.
+This does not prove a narrow operand, a return address or a second word.
+
+When an indirect result flows directly to a proved first EDX:EAX
+argument, only stack setup may intervene. A write to either half breaks
+the proof. Keep the indirect target. A wide function whose address is
+taken elsewhere in the selection is not evidence about
 the result of an unrelated callback. After copy propagation, check the
 original i386 instruction before interpreting an EDX use as the upper
 half of an indirect result. A saved parameter may still have its incoming
@@ -18872,11 +18917,29 @@ slot remains indirect; only the predicate has a result.
 
 Two consecutive calls to the same i386 helper can share an untouched
 regparm input. In a linked Linux kernel, the register-effect pass can
-inspect a bounded set of small omitted callees reached repeatedly from
-one caller. Decoding the stated byte range only screens out calls; the
-complete in-range CFG and the normal register-write solver establish
-preservation. A write to DL invalidates a whole-word EDX proof. These
+inspect small omitted callees reached repeatedly or followed by an
+immediate read of ECX or EDX. Budget probes per caller and share each
+target's decode across the selection. Neither a read nor the callee's
+prototype proves preservation. Decoding the stated byte range only
+screens out calls; the complete in-range CFG and the normal
+register-write solver establish preservation. A write to DL
+invalidates a whole-word EDX proof. These
 extra bodies never become selected functions or seed a recursive walk.
+
+The initial body of an i386 Linux static-call trampoline is not a
+register-preservation proof, even when selected with its caller. A
+null trampoline may start with a bare return. For the PMU update and
+period methods, check the linked trampoline layout and use the method
+ABI without resolving the mutable destination. Only the update method
+returns a pair.
+
+An indirect call consuming EDX:EAX does not widen an unrelated
+address-taken function in the same linked kernel selection. Require a
+resolved target or independent result evidence. The bounded long-long
+parsers take their base on the stack, and the timer reference reader
+takes two register words. Both return a pair. For `dma_map_page_attrs`
+the six inputs are independent of the result width: a proven 64-bit
+physical address configuration establishes a wide DMA address on x86.
 
 When widening a 32-bit call result to a pair after SSA, keep the low
 word's original identity on the extraction. An explicit operand of the next
@@ -18940,10 +19003,12 @@ it has ordinary call clobbers. A helper name alone proves neither contract.
 For static preemption calls, only a verified save, call and restore
 sequence can keep register saves out of the caller's C parameter list.
 The trampoline still reads and writes those physical registers.
-The i386 APIC ICR callback
-uses the linked table initializer to prove its field and EDX:EAX result;
-both mutable pointer loads remain. Stack argument joins require every
-normal predecessor; an exact forward MOVS
+On i386 the linked APIC table initializer identifies each method's ABI.
+The ICR read has a unique slot and returns EDX:EAX. Memory reads take
+one register number. Writes take two words and return nothing, including
+when EOI and write share a native implementation. Require both mutable
+loads at the call site and keep them indirect, even through a retpoline.
+Stack argument joins require every normal predecessor; an exact forward MOVS
 copy supplies arguments from the completed outgoing area, not stale ECX.
 A call to a known non-returning kernel routine stays in the graph; its
 impossible fallthrough must not supply clobbered values to another path.

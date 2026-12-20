@@ -70,8 +70,8 @@ void SessionUsage::save() {
   if (Totals.contains("unavailable") ||
       !ProjectStore::writeJson(Path, doc, error)) {
     Totals = unavailable();
-    emit storageError(error.isEmpty() ? "Session usage overflow: " + Path
-                                      : error);
+    emit storageError(
+        error.isEmpty() ? tr("Session usage overflow: %1").arg(Path) : error);
   }
   emit changed();
 }

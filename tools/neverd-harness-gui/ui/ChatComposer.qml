@@ -8,6 +8,11 @@ TextArea {
     selectionColor: Theme.passageSelection
     selectedTextColor: Theme.passageSelectionText
     property var commands: []
+    property ShortcutGuide shortcutGuide
+    readonly property var helpCommand: ({
+        key: "help", aliases: ["shortcuts"], icon: "keyboard",
+        label: qsTranslate("ShortcutGuide", "Keyboard shortcuts"), run: () => composer.shortcutGuide.open()
+    })
     property Item commandAnchor: composer
     readonly property var exportCommand: ({
         key: "export", icon: "file_produce", acceptsText: true,
@@ -136,29 +141,33 @@ TextArea {
         ThemedMenuItem {
             objectName: "searchCommands"
             visible: composer.commands.length > 0
-            text: qsTr("Search commands") + (Qt.platform.os === "osx" ? " · ⇧⌘P" : " · Ctrl+Shift+P")
+            text: qsTr("Search commands")
+            keyHint: Qt.platform.os === "osx" ? "⇧⌘P" : "Ctrl+Shift+P"
             onTriggered: commandMenu.browse()
         }
         ThemedMenuItem {
             visible: !!composer.transcript
             enabled: composer.occupied || composer.stashed
-            text: composer.draftHint
+            text: composer.draftAction
+            keyHint: Qt.platform.os === "osx" ? "⌘S" : "Ctrl+S"
             onTriggered: composer.swapDraft()
         }
         ThemedMenuItem {
             visible: !!composer.transcript
-            text: qsTr("Copy latest reply") + (Qt.platform.os === "osx" ? " · ⇧⌘C" : " · Ctrl+Shift+C")
+            text: qsTr("Copy latest reply")
+            keyHint: Qt.platform.os === "osx" ? "⇧⌘C" : "Ctrl+Shift+C"
             onTriggered: composer.copyReply("", true)
         }
         ThemedMenuItem {
             visible: !!composer.transcript && composer.transcript.count > 0 && !composer.length
-            text: qsTr("Restore last prompt") + (Qt.platform.os === "osx" ? " · ⌘↑" : " · Ctrl+↑")
+            text: qsTr("Restore last prompt")
+            keyHint: Qt.platform.os === "osx" ? "⌘↑" : "Ctrl+↑"
             onTriggered: composer.restoreLastPrompt()
         }
         ThemedMenuItem {
             visible: !!composer.transcript
             text: qsTranslate("PromptHistory", "Search prompts in this chat")
-                  + (Qt.platform.os === "osx" ? " · ⌘R" : " · Ctrl+R")
+            keyHint: Qt.platform.os === "osx" ? "⌘R" : "Ctrl+R"
             onTriggered: composer.searchPrompts()
         }
     }

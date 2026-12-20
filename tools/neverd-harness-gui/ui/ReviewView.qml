@@ -7,16 +7,25 @@ ColumnLayout {
     id: view
     required property var backend
     spacing: 10
+    readonly property bool empty: !backend.reviewBusy && backend.changes.length === 0
     Label {
+        visible: !view.empty
         textFormat: Text.PlainText
         Layout.fillWidth: true; wrapMode: Text.Wrap; color: Theme.secondary
         text: view.backend.reviewBusy ? qsTr("Verifying and saving NeverD changes…") : qsTr("Review each change and its evidence before applying it to the NeverD database. The original binary is not modified.")
     }
     ScrollPane {
+        id: records
         Layout.fillWidth: true; Layout.fillHeight: true; clip: true; contentWidth: availableWidth
         ColumnLayout {
             width: parent.width; spacing: 14
-            Label { textFormat: Text.PlainText; visible: view.backend.changes.length === 0; text: qsTr("No change proposals yet.\nDuring analysis, you can ask for renames, comments or refined types."); color: Theme.quiet; wrapMode: Text.Wrap; Layout.fillWidth: true }
+            PaneHint {
+                visible: view.empty
+                Layout.fillWidth: true
+                Layout.topMargin: Math.max(0, (records.availableHeight - implicitHeight) / 2)
+                glyph: "review"
+                text: qsTr("No change proposals yet.\nDuring analysis, you can ask for renames, comments or refined types.")
+            }
             Repeater {
                 model: view.backend.changes
                 delegate: Surface {
@@ -53,7 +62,14 @@ ColumnLayout {
                             Layout.fillWidth: true; spacing: 6
                             ActionButton { visible: card.modelData.status === "pending" || card.modelData.status === "failed"; text: qsTr("Apply change"); enabled: !view.backend.reviewBusy && !view.backend.running; onClicked: view.backend.applyChange(card.modelData.id) }
                             ActionButton { visible: ["pending","failed","conflict"].includes(card.modelData.status); quiet: true; text: qsTr("Dismiss"); enabled: !view.backend.reviewBusy; onClicked: view.backend.dismissChange(card.modelData.id) }
-                            ActionButton { visible: card.modelData.status === "applied"; text: qsTr("Undo this change"); enabled: !view.backend.reviewBusy && !view.backend.running; onClicked: view.backend.applyChange(card.modelData.id, true) }
+                            ActionButton {
+                                objectName: "reviewInGui"
+                                visible: !!card.modelData.reviewDigest && (card.modelData.status === "pending" || (card.modelData.liveWriter === true && ["applied", "uncertain"].includes(card.modelData.status)))
+                                text: card.modelData.status === "uncertain" ? qsTr("Check receipt") : card.modelData.status === "applied" ? qsTr("Undo in workbench") : qsTr("Review in workbench")
+                                enabled: !view.backend.reviewBusy && !view.backend.running
+                                onClicked: view.backend.reviewInGui(card.modelData.id)
+                            }
+                            ActionButton { visible: card.modelData.status === "applied" && !card.modelData.liveWriter; text: qsTr("Undo this change"); enabled: !view.backend.reviewBusy && !view.backend.running; onClicked: view.backend.applyChange(card.modelData.id, true) }
                         }
                     }
                 }

@@ -10022,6 +10022,90 @@ TEST(HighControlFlowSemantics, ARecordFieldTakesItsOwnTypeOfASlicedLocal) {
   }
 }
 
+TEST(HighControlFlowSemantics, COFFGuardDispatchTailRequiresACompleteJump) {
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Segment Code;
+  Code.VA = 0x1000;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Code.Data = {0xff, 0x25, 0xfa, 0x0f, 0x00, 0x00, 0xcc};
+  Code.Size = Code.FileSz = Code.Data.size();
+  Image.Segments.push_back(Code);
+  Segment Data;
+  Data.VA = 0x2000;
+  Data.Flags = SegmentFlags::Readable;
+  Data.Size = Data.FileSz = 16;
+  Data.Data.resize(Data.Size);
+  Image.Segments.push_back(Data);
+  auto &Frame = Image.ExceptionMetadata.Functions.emplace_back();
+  Frame.CodeRange = {0x1000, 0x1006};
+  Frame.Encoding = ExceptionEncoding::X64UnwindV1;
+  Image.ExceptionMetadata.rebuildIndex();
+  CEmitterOptions Options;
+  Options.Format = Image.Format;
+  Options.TheArch = Image.Arch;
+  Options.Image = &Image;
+  HighFunc F;
+  F.Entry = Code.VA;
+  F.Name = "dispatch_word";
+  F.OriginalSize = Frame.CodeRange.size();
+  F.ExceptionMetadata = Frame;
+  F.ReturnType = NdType::makeInt(8);
+  auto Call = HighExpr::makeCall("indirect", F.Entry, {});
+  Call->IsIndirectCall = Call->IsTailCall = true;
+  Call->CallSiteAddr = F.Entry;
+  auto Slot =
+      HighExpr::makeConst(Data.VA, 8, ConstantAddressProvenance::Address);
+  Call->IndirectTarget =
+      HighExpr::makeLoad(Slot, F.ReturnType, NdMemoryOrdering::None,
+                         NdMemoryAddressSpace::Default);
+  Call->Type = F.ReturnType;
+  F.Body = {assign(F.Entry, 1, 0), result(F.Entry, local(1))};
+  F.Body.front().Val = Call;
+  auto Check = [&](bool Expected) {
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    EXPECT_EQ(llvm::StringRef(Source).contains("jmpq *%c0(%%rip)"), Expected)
+        << Source;
+    if (Expected)
+      EXPECT_NE(
+          Source.find("__attribute__((naked)) int64_t dispatch_word(void)"),
+          std::string::npos)
+          << Source;
+  };
+  Check(false);
+  ASSERT_TRUE(Image.recordRuntimeCallablePointerSlot(
+      Data.VA, RuntimeCallablePointerSlotKind::GuardCFDispatch));
+  Check(true);
+  Image.RuntimeCallablePointerSlots.front().Kind =
+      RuntimeCallablePointerSlotKind::GuardCFCheck;
+  Check(false);
+  Image.RuntimeCallablePointerSlots.front().Kind =
+      RuntimeCallablePointerSlotKind::GuardCFDispatch;
+  auto &Bytes = Image.Segments.front().Data;
+  Bytes[1] = 0x15;
+  Check(false);
+  Bytes[1] = 0x25;
+  --Bytes[2];
+  Check(false);
+  ++Bytes[2];
+  ++Frame.CodeRange.End;
+  Check(false);
+  --Frame.CodeRange.End;
+  Frame.UnwindOperations.emplace_back().Kind =
+      UnwindOperationKind::AllocateStack;
+  Check(false);
+  Frame.UnwindOperations.clear();
+  Slot->ConstVal += 8;
+  Check(false);
+  Slot->ConstVal -= 8;
+  Call->IsTailCall = false;
+  Check(false);
+}
+
 TEST(HighControlFlowSemantics, COFFRegisterThunkRequiresExactTailAndFrame) {
   BinaryImage Image;
   Image.Format = BinaryFormat::COFF;

@@ -2487,7 +2487,7 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Original source:
 %1</source>
-        <translation>元のソースコード：
+        <translation>元のソース:
 %1</translation>
     </message>
 </context>
@@ -4089,12 +4089,32 @@ After:
         <translation>自動</translation>
     </message>
     <message>
-        <source>x86/x64 inline assembly:</source>
-        <translation>x86/x64 インラインアセンブリ：</translation>
+        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
+        <translation>F5 の擬似コードのみ。自動では PE/COFF と生イメージに Intel、ELF と Mach-O に AT&amp;T を使います。逆アセンブルとパッチのアセンブルは変わりません。</translation>
     </message>
     <message>
-        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
-        <translation>F5 の疑似コードにのみ適用します。自動モードでは PE/COFF と生イメージには Intel 構文、ELF と Mach-O には AT&amp;T 構文を使用します。逆アセンブルとパッチのアセンブルには影響しません。</translation>
+        <source>x86/x64 inline assembly:</source>
+        <translation>x86/x64 インラインアセンブリ:</translation>
+    </message>
+    <message>
+        <source>Approve this rename?</source>
+        <translation>この名前変更を承認しますか？</translation>
+    </message>
+    <message>
+        <source>Open saved evidence from Harness, finish pending edits, then enter a question at the selected address.</source>
+        <translation>Harness で保存済みの証拠を開き、保留中の編集を終えてから、選択したアドレスで質問を入力してください。</translation>
+    </message>
+    <message>
+        <source>Send selection to investigation?</source>
+        <translation>選択範囲を調査に送信しますか？</translation>
+    </message>
+    <message>
+        <source>The project, build or revision changed, or there are unsaved edits. Refresh the evidence.</source>
+        <translation>プロジェクト、ビルド、リビジョンが変わったか、未保存の編集があります。証拠を再取得してください。</translation>
+    </message>
+    <message>
+        <source>Undo reviewed rename?</source>
+        <translation>レビュー済みの名前変更を元に戻しますか？</translation>
     </message>
 </context>
 <context>

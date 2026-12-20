@@ -171,6 +171,86 @@
         <source>%1 in / %2 out · %3 elapsed</source>
         <translation>Ввод %1 · вывод %2 · время %3</translation>
     </message>
+    <message>
+        <source>Analysis or structured task</source>
+        <translation>Анализ или структурированная задача</translation>
+    </message>
+    <message>
+        <source>Complex or multi-part question</source>
+        <translation>Сложный или составной вопрос</translation>
+    </message>
+    <message>
+        <source>Conversation or longer request</source>
+        <translation>Диалог или длинный запрос</translation>
+    </message>
+    <message>
+        <source>Correction needed</source>
+        <translation>Требуется исправление</translation>
+    </message>
+    <message>
+        <source>Direct text transformation</source>
+        <translation>Простое преобразование текста</translation>
+    </message>
+    <message>
+        <source>First request: %1</source>
+        <translation>Первый запрос: %1</translation>
+    </message>
+    <message>
+        <source>Follow-up to complex or summarized context</source>
+        <translation>Уточнение по сложной задаче или сводке контекста</translation>
+    </message>
+    <message>
+        <source>Manual selection</source>
+        <translation>Ручной выбор</translation>
+    </message>
+    <message>
+        <source>Multiple tool results</source>
+        <translation>Несколько результатов инструментов</translation>
+    </message>
+    <message>
+        <source>No confirmed support for %1</source>
+        <translation>Поддержка уровня «%1» не подтверждена</translation>
+    </message>
+    <message>
+        <source>One tool result</source>
+        <translation>Один результат инструмента</translation>
+    </message>
+    <message>
+        <source>Provider default</source>
+        <translation>По умолчанию у поставщика</translation>
+    </message>
+    <message>
+        <source>Reply recovery</source>
+        <translation>Восстановление ответа</translation>
+    </message>
+    <message>
+        <source>Short opening message</source>
+        <translation>Короткое первое сообщение</translation>
+    </message>
+    <message>
+        <source>Tool failure</source>
+        <translation>Ошибка инструмента</translation>
+    </message>
+    <message>
+        <source>Effort check</source>
+        <translation>Оценка сложности</translation>
+    </message>
+    <message>
+        <source>Model assessment: mechanical task</source>
+        <translation>Оценка модели: механическая задача</translation>
+    </message>
+    <message>
+        <source>Model assessment: routine reasoning</source>
+        <translation>Оценка модели: обычное рассуждение</translation>
+    </message>
+    <message>
+        <source>Model assessment: complex task</source>
+        <translation>Оценка модели: сложная задача</translation>
+    </message>
+    <message>
+        <source>No valid assessment; using local fallback</source>
+        <translation>Нет допустимой оценки; применены локальные правила</translation>
+    </message>
 </context>
 <context>
     <name>ChatComposer</name>
@@ -268,6 +348,26 @@
     <message>
         <source>Close search</source>
         <translation>Закрыть поиск</translation>
+    </message>
+    <message>
+        <source>All messages</source>
+        <translation>Все сообщения</translation>
+    </message>
+    <message>
+        <source>Questions only</source>
+        <translation>Только вопросы</translation>
+    </message>
+    <message>
+        <source>Replies only</source>
+        <translation>Только ответы</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>Учитывать регистр</translation>
+    </message>
+    <message>
+        <source>Search options</source>
+        <translation>Параметры поиска</translation>
     </message>
 </context>
 <context>
@@ -460,6 +560,10 @@
         <source>Create branch</source>
         <translation>Создать ветку</translation>
     </message>
+    <message>
+        <source>Choosing reasoning effort…</source>
+        <translation>Выбор глубины рассуждений…</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -613,6 +717,42 @@
     <message>
         <source>Compactions: %1</source>
         <translation>Сжатий: %1</translation>
+    </message>
+    <message>
+        <source>Retries left (answer / summary / continuation): %1 / %2 / %3</source>
+        <translation>Осталось попыток (ответ / сводка / продолжение): %1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>Server delay: %1 ms · Waited: %2 ms</source>
+        <translation>Задержка сервера: %1 мс · Ожидание: %2 мс</translation>
+    </message>
+    <message>
+        <source>Spaces restored from the source: %1</source>
+        <translation>Восстановлено пробелов из оригинала: %1</translation>
+    </message>
+    <message>
+        <source>Summary corrections: %1</source>
+        <translation>Исправлений сводки: %1</translation>
+    </message>
+    <message>
+        <source>Kept history without a new summary</source>
+        <translation>История сохранена без новой сводки</translation>
+    </message>
+    <message>
+        <source>Prepared summary no longer fits</source>
+        <translation>Подготовленная сводка больше не подходит</translation>
+    </message>
+    <message>
+        <source>Edit invalidated the summary</source>
+        <translation>Правка сделала сводку недействительной</translation>
+    </message>
+    <message>
+        <source>Parent: %1 · Message: %2</source>
+        <translation>Родительский сеанс: %1 · Сообщение: %2</translation>
+    </message>
+    <message>
+        <source>Retained sources: %1</source>
+        <translation>Сохранённые источники: %1</translation>
     </message>
     <message>
         <source>Kept: %1 turns, %2 earlier requests</source>
@@ -941,6 +1081,18 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Next page</source>
         <translation>Следующая страница</translation>
+    </message>
+    <message>
+        <source>Choose the workbench project for this build. The saved evidence stays in its original project.</source>
+        <translation>Выберите проект рабочей среды для этой сборки. Данные останутся в исходном проекте.</translation>
+    </message>
+    <message>
+        <source>New function name</source>
+        <translation>Новое имя функции</translation>
+    </message>
+    <message>
+        <source>Propose rename</source>
+        <translation>Предложить переименование</translation>
     </message>
 </context>
 <context>
@@ -1553,6 +1705,10 @@ Analysis revision %3 · %4</source>
         <source>ARM/Thumb function modes</source>
         <translation>Режимы функций ARM/Thumb</translation>
     </message>
+    <message>
+        <source>No conversations need approval.</source>
+        <translation>Нет чатов, ожидающих подтверждения.</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2085,6 +2241,14 @@ Analysis revision %3 · %4</source>
         <source>Effort: %1</source>
         <translation>Усилие: %1</translation>
     </message>
+    <message>
+        <source>Auto</source>
+        <translation>Авто</translation>
+    </message>
+    <message>
+        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
+        <translation>Сначала применяются локальные правила. Если сложность неясна, возможен один дополнительный платный запрос к той же модели. Если поддержка неизвестна, используется настройка поставщика.</translation>
+    </message>
 </context>
 <context>
     <name>ReviewView</name>
@@ -2193,6 +2357,18 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Refresh</source>
         <translation>Обновить</translation>
+    </message>
+    <message>
+        <source>Check receipt</source>
+        <translation>Проверить квитанцию</translation>
+    </message>
+    <message>
+        <source>Review in workbench</source>
+        <translation>Проверить в рабочей среде</translation>
+    </message>
+    <message>
+        <source>Undo in workbench</source>
+        <translation>Отменить в рабочей среде</translation>
     </message>
 </context>
 <context>
@@ -2454,6 +2630,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Close tab</source>
         <translation>Закрыть вкладку</translation>
+    </message>
+    <message>
+        <source>Search open tabs</source>
+        <translation>Поиск по открытым вкладкам</translation>
     </message>
 </context>
 <context>
@@ -2906,6 +3086,118 @@ Notes, scripts and reports appear here.</source>
         <source>The conversation changed. Preview the branch again.</source>
         <translation>Разговор изменился. Проверьте ветку ещё раз.</translation>
     </message>
+    <message>
+        <source>Historical evidence only: no verified location in a matching workbench project.</source>
+        <translation>Показаны только сохранённые данные: не удалось подтвердить расположение в подходящем проекте.</translation>
+    </message>
+    <message>
+        <source>Proposed from saved evidence.</source>
+        <translation>Предложено на основе сохранённых данных.</translation>
+    </message>
+    <message>
+        <source>Rename proposed. Open Changes to review it.</source>
+        <translation>Предложено переименование. Откройте «Изменения» для проверки.</translation>
+    </message>
+    <message>
+        <source>Selection added to the investigation draft. Nothing was sent to a model.</source>
+        <translation>Выделение добавлено в черновик исследования. Модели ничего не отправлено.</translation>
+    </message>
+    <message>
+        <source>The input is a different build. The saved evidence was not opened.</source>
+        <translation>Это другая сборка. Сохранённые данные не открыты.</translation>
+    </message>
+    <message>
+        <source>Workbench linked. Use the chat panel to send a selection back.</source>
+        <translation>Рабочая среда подключена. Отправьте выделение обратно через панель чата.</translation>
+    </message>
+    <message>
+        <source>Automatic object addition was disabled. Request approval before trying again.</source>
+        <translation>Автоматическое добавление объектов отключено. Запросите разрешение перед повторной попыткой.</translation>
+    </message>
+    <message>
+        <source>Cannot confirm the interrupted registration. Inspect the project before continuing.</source>
+        <translation>Не удалось подтвердить завершение прерванной регистрации. Проверьте проект, прежде чем продолжить.</translation>
+    </message>
+    <message>
+        <source>Continue in a workspace that can show the pending approval.</source>
+        <translation>Продолжите в рабочей области, где можно отобразить ожидающий подтверждения запрос.</translation>
+    </message>
+    <message>
+        <source>Missing or mismatched workspace object approval. Check the original conversation, project and scope.</source>
+        <translation>Разрешение на добавление объекта в рабочей области отсутствует или не совпадает. Проверьте исходный диалог, проект и область действия.</translation>
+    </message>
+    <message>
+        <source>Target project is no longer open.</source>
+        <translation>Целевой проект уже закрыт.</translation>
+    </message>
+    <message>
+        <source>The approved file changed. Request the current path again.</source>
+        <translation>Одобренный файл изменён. Отправьте запрос повторно с текущим путём.</translation>
+    </message>
+    <message>
+        <source>The object or its source changed since the approval request.</source>
+        <translation>После запроса разрешения объект или его источник изменился.</translation>
+    </message>
+    <message>
+        <source>The requested file changed.</source>
+        <translation>Запрошенный файл изменён.</translation>
+    </message>
+    <message>
+        <source>Unknown object approval state.</source>
+        <translation>Неизвестное состояние согласования объекта.</translation>
+    </message>
+    <message>
+        <source>The user declined to add this analysis object. Continue with existing objects.</source>
+        <translation>Пользователь отказался добавлять этот объект анализа. Продолжайте с имеющимися объектами.</translation>
+    </message>
+    <message>
+        <source>The target project or dependency source is no longer available.</source>
+        <translation>Целевой проект или источник зависимости больше недоступен.</translation>
+    </message>
+    <message>
+        <source>Provide the dependency file path and the reason for adding it.</source>
+        <translation>Укажите путь к файлу зависимости и причину добавления.</translation>
+    </message>
+    <message>
+        <source>Network paths cannot be added as analysis objects. Provide a local file path.</source>
+        <translation>Нельзя добавлять сетевые пути как объекты анализа. Укажите путь к локальному файлу.</translation>
+    </message>
+    <message>
+        <source>Several dependencies match this name. Specify the full path.</source>
+        <translation>Найдено несколько зависимостей с таким именем. Укажите полный путь.</translation>
+    </message>
+    <message>
+        <source>Dependency file not found: %1. Provide the full path of an existing file.</source>
+        <translation>Файл зависимости не найден: %1. Укажите полный путь к существующему файлу.</translation>
+    </message>
+    <message>
+        <source>Harness project state files cannot be analysis objects.</source>
+        <translation>Файлы состояния проекта Harness нельзя использовать как объекты анализа.</translation>
+    </message>
+    <message>
+        <source>This session cannot show approval requests. Submit the request in the desktop Harness, or register the object manually first.</source>
+        <translation>В этом сеансе нельзя показать запросы на одобрение. Отправьте запрос в настольном Harness или сначала зарегистрируйте объект вручную.</translation>
+    </message>
+    <message>
+        <source>Analysis object request cancelled.</source>
+        <translation>Запрос объекта анализа отменён.</translation>
+    </message>
+    <message>
+        <source>Invalid side conversation index.</source>
+        <translation>Неверный индекс боковой беседы.</translation>
+    </message>
+    <message>
+        <source>Invalid or repeated side conversation ID.</source>
+        <translation>Неверный или повторяющийся ID боковой беседы.</translation>
+    </message>
+    <message>
+        <source>Active side conversation is missing.</source>
+        <translation>Нет активной боковой беседы.</translation>
+    </message>
+    <message>
+        <source>Desktop request exceeds the instance limit.</source>
+        <translation>Запрос настольного приложения превышает лимит экземпляра.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3081,6 +3373,14 @@ Notes, scripts and reports appear here.</source>
         <source>The model did not return a text reply.</source>
         <translation>Модель не вернула текстовый ответ.</translation>
     </message>
+    <message>
+        <source>Cannot resume this object approval. Continue in the original workspace and model profile.</source>
+        <translation>Не удалось возобновить согласование этого объекта. Продолжите в исходной рабочей области с исходным профилем модели.</translation>
+    </message>
+    <message>
+        <source>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</source>
+        <translation>Текущий вопрос, инструкции и схемы инструментов превышают размер окна контекста. Предыдущего контекста для сжатия нет.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessProcess</name>
@@ -3135,6 +3435,78 @@ Notes, scripts and reports appear here.</source>
         <source>Invalid NeverD Harness CLI input frame.</source>
         <translation>Некорректный входной кадр NeverD Harness CLI.</translation>
     </message>
+    <message>
+        <source>NeverD Harness CLI could not save the session during shutdown.</source>
+        <translation>Не удалось сохранить сеанс при выходе из NeverD Harness CLI.</translation>
+    </message>
+    <message>
+        <source>NeverD Harness headless runtime</source>
+        <translation>Среда выполнения NeverD Harness без интерфейса</translation>
+    </message>
+    <message>
+        <source>serve --stdio or run; tools --help; gateway --stdio</source>
+        <translation>serve --stdio или run; tools --help; gateway --stdio</translation>
+    </message>
+    <message>
+        <source>Serve the Harness protocol on standard streams.</source>
+        <translation>Обслуживать протокол Harness через стандартные потоки.</translation>
+    </message>
+    <message>
+        <source>Harness data directory.</source>
+        <translation>Каталог данных Harness.</translation>
+    </message>
+    <message>
+        <source>Existing Harness project for run.</source>
+        <translation>Существующий проект Harness для run.</translation>
+    </message>
+    <message>
+        <source>Limit run to this analysis object ID.</source>
+        <translation>Ограничить run указанным ID объекта анализа.</translation>
+    </message>
+    <message>
+        <source>Question to analyze with run.</source>
+        <translation>Вопрос для анализа с помощью run.</translation>
+    </message>
+    <message>
+        <source>Interface language for messages (default: the NeverD workbench&apos;s).</source>
+        <translation>Язык сообщений (по умолчанию язык рабочей среды NeverD).</translation>
+    </message>
+    <message>
+        <source>Include all available tool definitions from the start of a headless run.</source>
+        <translation>С начала запуска без интерфейса включить описания всех доступных инструментов.</translation>
+    </message>
+    <message>
+        <source>Also review reported unknowns and gaps with indirect leads once during a headless run.</source>
+        <translation>При запуске без интерфейса также однократно проверить отмеченные пробелы и неизвестные с косвенными зацепками.</translation>
+    </message>
+    <message>
+        <source>Omit role instructions for analysis nodes. Checkpoint instructions remain independent.</source>
+        <translation>Опустить ролевые инструкции для узлов анализа. Инструкции контрольных точек независимы.</translation>
+    </message>
+    <message>
+        <source>Validate the run&apos;s final JSON against a local draft-7 schema.</source>
+        <translation>Проверить итоговый JSON по локальной схеме draft-7.</translation>
+    </message>
+    <message>
+        <source>Invalid output schema: %1</source>
+        <translation>Неверная схема вывода: %1</translation>
+    </message>
+    <message>
+        <source>Resume or remove the paused requests in Harness before running a new prompt.</source>
+        <translation>Перед новым запросом возобновите или удалите приостановленные запросы в Harness.</translation>
+    </message>
+    <message>
+        <source>Partial result. Evidence review interrupted: %1</source>
+        <translation>Частичный результат. Проверка подтверждений прервана: %1</translation>
+    </message>
+    <message>
+        <source>Only JSON Schema draft 7 is supported.</source>
+        <translation>Поддерживается только JSON Schema draft 7.</translation>
+    </message>
+    <message>
+        <source>Output schema exceeds the document size limit.</source>
+        <translation>Схема вывода превышает допустимый размер документа.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkbench</name>
@@ -3179,6 +3551,96 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>%1: not defined yet</source>
         <translation>%1: ещё не определён</translation>
+    </message>
+    <message>
+        <source>Invalid change identity.</source>
+        <translation>Неверный идентификатор изменения.</translation>
+    </message>
+    <message>
+        <source>Invalid saved change or mismatched analysis object.</source>
+        <translation>Некорректное сохранённое изменение или другой объект анализа.</translation>
+    </message>
+    <message>
+        <source>ND history changed. This action will not undo a later or unrelated command.</source>
+        <translation>История ND изменилась. Более поздние и посторонние команды не будут отменены.</translation>
+    </message>
+    <message>
+        <source>The proposed value equals the current one. Supply the new value in after.</source>
+        <translation>Предложенное значение совпадает с текущим. Укажите новое значение в after.</translation>
+    </message>
+    <message>
+        <source>The cited evidence is not from this saved project revision.</source>
+        <translation>Указанные данные не относятся к этой сохранённой версии проекта.</translation>
+    </message>
+    <message>
+        <source>The current ND value differs from the reviewed before-value. Generate a fresh proposal.</source>
+        <translation>Текущее значение ND отличается от проверенного исходного значения. Создайте новое предложение.</translation>
+    </message>
+    <message>
+        <source>ND command failed.</source>
+        <translation>Не удалось выполнить команду ND.</translation>
+    </message>
+    <message>
+        <source>ND did not resolve the target address.</source>
+        <translation>ND не удалось определить целевой адрес.</translation>
+    </message>
+    <message>
+        <source>ND history is unavailable or belongs to another binary.</source>
+        <translation>История ND недоступна или относится к другому бинарному файлу.</translation>
+    </message>
+    <message>
+        <source>Invalid ND history cursor.</source>
+        <translation>Неверный курсор истории ND.</translation>
+    </message>
+    <message>
+        <source>ND did not return the latest applied history entry.</source>
+        <translation>ND не вернул последнюю применённую запись истории.</translation>
+    </message>
+    <message>
+        <source>The configured ND worker lacks %1.</source>
+        <translation>Настроенный рабочий процесс ND не поддерживает %1.</translation>
+    </message>
+    <message>
+        <source>ND rejected the declaration:
+%1</source>
+        <translation>ND отклонил объявление:
+%1</translation>
+    </message>
+    <message>
+        <source>ND did not acknowledge a durable save.</source>
+        <translation>ND не подтвердил сохранение на диске.</translation>
+    </message>
+    <message>
+        <source>Cannot persist the change receipt: %1</source>
+        <translation>Не удалось сохранить квитанцию об изменении: %1</translation>
+    </message>
+    <message>
+        <source>This change is not in an applicable review state.</source>
+        <translation>Текущий статус проверки не позволяет применить изменение.</translation>
+    </message>
+    <message>
+        <source>A verified rename with current evidence is required.</source>
+        <translation>Требуется проверенное переименование с актуальными подтверждениями.</translation>
+    </message>
+    <message>
+        <source>The project, proposal or evidence changed. Refresh the review.</source>
+        <translation>Проект, предложение или подтверждения изменились. Обновите представление проверки.</translation>
+    </message>
+    <message>
+        <source>More than one writer matches this project.</source>
+        <translation>Проекту соответствуют несколько процессов записи.</translation>
+    </message>
+    <message>
+        <source>Open this analysis project in a matching workbench.</source>
+        <translation>Откройте проект анализа в соответствующей рабочей среде.</translation>
+    </message>
+    <message>
+        <source>No confirmed receipt. Check the workbench history; do not retry the write.</source>
+        <translation>Нет подтверждённой квитанции. Проверьте историю рабочей среды, не повторяйте запись.</translation>
+    </message>
+    <message>
+        <source>Only unapplied changes can be dismissed.</source>
+        <translation>Отклонить можно только неприменённые изменения.</translation>
     </message>
 </context>
 <context>
@@ -3229,6 +3691,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Follow-up instruction received</source>
         <translation>Получено дополнительное указание</translation>
+    </message>
+    <message>
+        <source>Invalid run identity.</source>
+        <translation>Неверный ID запуска.</translation>
+    </message>
+    <message>
+        <source>Invalid or incomplete execution record.</source>
+        <translation>Запись выполнения некорректна или неполна.</translation>
     </message>
 </context>
 <context>
@@ -3325,8 +3795,8 @@ Notes, scripts and reports appear here.</source>
         <translation>Некорректное поле вывода для Chat Completions.</translation>
     </message>
     <message>
-        <source>Unsupported reasoning effort. Leave it empty to use the server default.</source>
-        <translation>Неподдерживаемая глубина рассуждений. Оставьте поле пустым, чтобы использовать значение сервера по умолчанию.</translation>
+        <source>Unsupported reasoning effort. Leave it empty for Auto.</source>
+        <translation>Глубина рассуждений не поддерживается. Для автоматического выбора оставьте поле пустым.</translation>
     </message>
     <message>
         <source>Enter the Claude API version as YYYY-MM-DD.</source>
@@ -3451,6 +3921,38 @@ Notes, scripts and reports appear here.</source>
         <source>The retry may have been sent. Its result is unknown. Nothing was sent again.</source>
         <translation>Повторный запрос мог быть отправлен. Результат неизвестен. Новых отправок не было.</translation>
     </message>
+    <message>
+        <source>Invalid saved pending conversation input.</source>
+        <translation>Некорректный сохранённый ввод в очереди беседы.</translation>
+    </message>
+    <message>
+        <source>Invalid project conversation index: %1</source>
+        <translation>Неверный индекс бесед проекта: %1</translation>
+    </message>
+    <message>
+        <source>Invalid conversation identity.</source>
+        <translation>Неверный идентификатор беседы.</translation>
+    </message>
+    <message>
+        <source>Invalid draft context attachments.</source>
+        <translation>Некорректные вложения контекста черновика.</translation>
+    </message>
+    <message>
+        <source>Invalid pending conversation input state: %1</source>
+        <translation>Неверное состояние ввода в очереди беседы: %1</translation>
+    </message>
+    <message>
+        <source>Repeated pending input identity: %1</source>
+        <translation>Повторный ID ввода в очереди: %1</translation>
+    </message>
+    <message>
+        <source>Invalid saved investigation notes.</source>
+        <translation>Некорректные сохранённые заметки расследования.</translation>
+    </message>
+    <message>
+        <source>Expected a regular conversation research plan.</source>
+        <translation>Ожидался план исследования для обычной беседы.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ResearchRuntime</name>
@@ -3485,6 +3987,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Compaction requires an idle text conversation.</source>
         <translation>Сжать можно только текстовую беседу без активных задач.</translation>
+    </message>
+    <message>
+        <source>Invalid analysis conversation identity.</source>
+        <translation>Недопустимый идентификатор диалога анализа.</translation>
+    </message>
+    <message>
+        <source>Invalid summary usage: %1</source>
+        <translation>Некорректные данные о расходе на сводку: %1</translation>
+    </message>
+    <message>
+        <source>Missing summary usage: %1</source>
+        <translation>Нет данных о расходе на сводку: %1</translation>
+    </message>
+    <message>
+        <source>The current task has already finished; queue a new request instead.</source>
+        <translation>Текущая задача уже завершена. Поставьте новый запрос в очередь.</translation>
     </message>
 </context>
 <context>
@@ -4531,6 +5049,684 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>When enabled, the main model can send one question per turn, including relevant context. No advisor tools. Extra tokens apply.</source>
         <translation>Основная модель сможет задавать один вопрос за ход с нужным контекстом. У советника нет инструментов. Расходуются дополнительные токены.</translation>
+    </message>
+</context>
+<context>
+    <name>ShortcutGuide</name>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>Сочетания клавиш</translation>
+    </message>
+    <message>
+        <source>Search actions or keys</source>
+        <translation>Поиск по действию или клавишам</translation>
+    </message>
+    <message>
+        <source>In the composer</source>
+        <translation>В поле ввода</translation>
+    </message>
+    <message>
+        <source>Reading</source>
+        <translation>Чтение</translation>
+    </message>
+    <message>
+        <source>Workspace</source>
+        <translation>Рабочая область</translation>
+    </message>
+    <message>
+        <source>Stash or restore draft</source>
+        <translation>Отложить или восстановить черновик</translation>
+    </message>
+    <message>
+        <source>Larger text</source>
+        <translation>Увеличить текст</translation>
+    </message>
+    <message>
+        <source>Smaller text</source>
+        <translation>Уменьшить текст</translation>
+    </message>
+    <message>
+        <source>Reset text size</source>
+        <translation>Сбросить размер текста</translation>
+    </message>
+    <message>
+        <source>Next conversation</source>
+        <translation>Следующий диалог</translation>
+    </message>
+    <message>
+        <source>Previous conversation</source>
+        <translation>Предыдущий диалог</translation>
+    </message>
+    <message>
+        <source>Toggle projects</source>
+        <translation>Показать или скрыть проекты</translation>
+    </message>
+    <message>
+        <source>Toggle sidebar</source>
+        <translation>Показать или скрыть боковую панель</translation>
+    </message>
+</context>
+<context>
+    <name>QueryField</name>
+    <message>
+        <source>Clear search</source>
+        <translation>Очистить поиск</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::AnalysisSession</name>
+    <message>
+        <source>ND process: %1</source>
+        <translation>Процесс ND: %1</translation>
+    </message>
+    <message>
+        <source>ND process exited (%1).</source>
+        <translation>Процесс ND завершился (%1).</translation>
+    </message>
+    <message>
+        <source>ND worker sent an invalid frame length.</source>
+        <translation>Рабочий процесс ND передал неверную длину кадра.</translation>
+    </message>
+    <message>
+        <source>ND sent malformed analysis JSON.</source>
+        <translation>ND отправил некорректный JSON анализа.</translation>
+    </message>
+    <message>
+        <source>This ND worker does not support native binary tools. Use the worker from the matching NeverD installation.</source>
+        <translation>Этот рабочий процесс ND не поддерживает встроенные инструменты анализа бинарных файлов. Используйте процесс из той же поставки NeverD.</translation>
+    </message>
+    <message>
+        <source>ND worker protocol failure.</source>
+        <translation>Ошибка протокола рабочего процесса ND.</translation>
+    </message>
+    <message>
+        <source>ND request failed.</source>
+        <translation>Ошибка запроса ND.</translation>
+    </message>
+    <message>
+        <source>ND query cancelled.</source>
+        <translation>Запрос ND отменён.</translation>
+    </message>
+    <message>
+        <source>ND returned a non-object result.</source>
+        <translation>Результат ND не является объектом.</translation>
+    </message>
+    <message>
+        <source>ND request timed out; engine computation may still be finishing.</source>
+        <translation>Время ожидания запроса ND истекло. Движок ещё может выполнять расчёты.</translation>
+    </message>
+    <message>
+        <source>Analysis object changed since it was registered. Add the new version as a separate object.</source>
+        <translation>Объект анализа изменился после регистрации. Добавьте новую версию отдельно.</translation>
+    </message>
+    <message>
+        <source>Unable to start the ND analysis provider. Check its executable path and dependencies.</source>
+        <translation>Не удалось запустить службу анализа ND. Проверьте путь к программе и зависимости.</translation>
+    </message>
+    <message>
+        <source>ND returned an invalid tool catalog.</source>
+        <translation>ND вернул неверный каталог инструментов.</translation>
+    </message>
+    <message>
+        <source>ND analysis session is not ready.</source>
+        <translation>Сеанс анализа ND ещё не готов.</translation>
+    </message>
+    <message>
+        <source>ND query cancelled; engine computation may still be finishing.</source>
+        <translation>Запрос ND отменён. Движок ещё может выполнять расчёты.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::EvidenceStore</name>
+    <message>
+        <source>Cannot create the evidence directory.</source>
+        <translation>Не удалось создать каталог подтверждений.</translation>
+    </message>
+    <message>
+        <source>Invalid evidence identity or page.</source>
+        <translation>Неверный идентификатор или страница подтверждения.</translation>
+    </message>
+    <message>
+        <source>No evidence has the ID %1.</source>
+        <translation>Нет подтверждения с ID %1.</translation>
+    </message>
+    <message>
+        <source>Saved evidence %1 cannot be read.</source>
+        <translation>Не удалось прочитать сохранённое подтверждение %1.</translation>
+    </message>
+    <message>
+        <source>Invalid saved evidence.</source>
+        <translation>Некорректное сохранённое подтверждение.</translation>
+    </message>
+    <message>
+        <source>Evidence belongs to a different analysis object/version.</source>
+        <translation>Подтверждение относится к другому объекту анализа или версии.</translation>
+    </message>
+    <message>
+        <source>Cannot read the requested evidence page.</source>
+        <translation>Не удалось прочитать запрошенную страницу подтверждения.</translation>
+    </message>
+    <message>
+        <source>Invalid UTF-8 evidence content.</source>
+        <translation>Содержимое подтверждения не является корректным UTF-8.</translation>
+    </message>
+    <message>
+        <source>Invalid attached context reference.</source>
+        <translation>Неверная прикреплённая ссылка на контекст.</translation>
+    </message>
+    <message>
+        <source>Invalid conversation passage.</source>
+        <translation>Некорректный фрагмент беседы.</translation>
+    </message>
+    <message>
+        <source>Context reference has no valid object identity.</source>
+        <translation>В ссылке на контекст нет корректного ID объекта.</translation>
+    </message>
+    <message>
+        <source>Invalid evidence reference.</source>
+        <translation>Неверная ссылка на подтверждение.</translation>
+    </message>
+    <message>
+        <source>A captured context reference belongs to a changed or removed analysis object.</source>
+        <translation>Сохранённая ссылка на контекст относится к изменённому или удалённому объекту анализа.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::GoalState</name>
+    <message>
+        <source>Invalid saved goal: %1</source>
+        <translation>Некорректная сохранённая цель: %1</translation>
+    </message>
+    <message>
+        <source>Previous goal execution was interrupted; resume explicitly.</source>
+        <translation>Предыдущее выполнение цели прервано. Возобновите его вручную.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::HarnessGui</name>
+    <message>
+        <source>NeverD Harness project workspace</source>
+        <translation>Рабочая область проекта NeverD Harness</translation>
+    </message>
+    <message>
+        <source>Open Tool Center.</source>
+        <translation>Открыть центр инструментов.</translation>
+    </message>
+    <message>
+        <source>Open model and analysis settings.</source>
+        <translation>Открыть настройки модели и анализа.</translation>
+    </message>
+    <message>
+        <source>Open workspace settings.</source>
+        <translation>Открыть настройки рабочей области.</translation>
+    </message>
+    <message>
+        <source>Harness global data directory (default: ~/.nd_harness).</source>
+        <translation>Общий каталог данных Harness (по умолчанию ~/.nd_harness).</translation>
+    </message>
+    <message>
+        <source>Open an existing Harness project directory.</source>
+        <translation>Открыть каталог существующего проекта Harness.</translation>
+    </message>
+    <message>
+        <source>Open files, progress, memory, chat, evidence, review or research in the right sidebar.</source>
+        <translation>Открыть files, progress, memory, chat, evidence, review или research на правой панели.</translation>
+    </message>
+    <message>
+        <source>Save a native Qt window capture and exit (for UI verification).</source>
+        <translation>Сохранить снимок окна Qt и выйти (для проверки интерфейса).</translation>
+    </message>
+    <message>
+        <source>Native capture size in logical pixels, WIDTHxHEIGHT.</source>
+        <translation>Размер снимка в логических пикселях, WIDTHxHEIGHT.</translation>
+    </message>
+    <message>
+        <source>--capture-size must be WIDTHxHEIGHT and at least the window minimum size.</source>
+        <translation>Параметр --capture-size должен иметь формат WIDTHxHEIGHT и быть не меньше минимального размера окна.</translation>
+    </message>
+    <message>
+        <source>Unable to save the native window capture.</source>
+        <translation>Не удалось сохранить снимок окна.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::MemoryStore</name>
+    <message>
+        <source>Unsupported memory format or binary SHA-256 mismatch.</source>
+        <translation>Неподдерживаемый формат памяти или несовпадение SHA-256 бинарного файла.</translation>
+    </message>
+    <message>
+        <source>Invalid or duplicate memory record; existing memory is unchanged.</source>
+        <translation>Некорректная или повторная запись памяти. Существующая память не изменена.</translation>
+    </message>
+    <message>
+        <source>Automatic memory is missing its source attribution.</source>
+        <translation>У автоматической записи памяти не указан источник.</translation>
+    </message>
+    <message>
+        <source>Invalid memory evidence attribution.</source>
+        <translation>Неверная привязка подтверждения к памяти.</translation>
+    </message>
+    <message>
+        <source>Invalid forgotten-memory key.</source>
+        <translation>Неверный ключ забытой записи.</translation>
+    </message>
+    <message>
+        <source>Invalid applied memory-source identity.</source>
+        <translation>Неверный ID применённого источника памяти.</translation>
+    </message>
+    <message>
+        <source>Unknown memory object.</source>
+        <translation>Неизвестный объект памяти.</translation>
+    </message>
+    <message>
+        <source>Memory text cannot be empty.</source>
+        <translation>Текст записи памяти не может быть пустым.</translation>
+    </message>
+    <message>
+        <source>Memory no longer exists.</source>
+        <translation>Запись памяти больше не существует.</translation>
+    </message>
+    <message>
+        <source>The same memory ID has conflicting contents; nothing imported.</source>
+        <translation>Разное содержимое у одного ID памяти. Импорт не выполнен.</translation>
+    </message>
+    <message>
+        <source>Memory source no longer matches its project/object.</source>
+        <translation>Источник памяти больше не соответствует проекту или объекту.</translation>
+    </message>
+    <message>
+        <source>Extracted memory has an unsupported shape or invented source quote.</source>
+        <translation>Извлечённая память имеет неподдерживаемую структуру или содержит вымышленную цитату.</translation>
+    </message>
+    <message>
+        <source>Extracted memory cites evidence outside the captured work.</source>
+        <translation>Извлечённая память ссылается на подтверждения вне собранных материалов.</translation>
+    </message>
+    <message>
+        <source>A binary finding requires captured ND evidence.</source>
+        <translation>Вывод о бинарном файле требует собранных подтверждений ND.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProviderCodec</name>
+    <message>
+        <source>Model stream exceeds %1 bytes.</source>
+        <translation>Поток модели превышает %1 байт.</translation>
+    </message>
+    <message>
+        <source>Inconsistent response stream (%1); no tool calls were executed.</source>
+        <translation>Несогласованный поток ответа (%1). Инструменты не запускались.</translation>
+    </message>
+    <message>
+        <source>Unexpected stream terminator.</source>
+        <translation>Неожиданный признак конца потока.</translation>
+    </message>
+    <message>
+        <source>Malformed model stream JSON.</source>
+        <translation>Некорректный JSON в потоке модели.</translation>
+    </message>
+    <message>
+        <source>Model returned an error.</source>
+        <translation>Модель вернула ошибку.</translation>
+    </message>
+    <message>
+        <source>Model response incomplete (%1); no tool calls were executed.</source>
+        <translation>Неполный ответ модели (%1). Инструменты не запускались.</translation>
+    </message>
+    <message>
+        <source>Model stream error.</source>
+        <translation>Ошибка потока модели.</translation>
+    </message>
+    <message>
+        <source>Missing tool-call index.</source>
+        <translation>Нет индекса вызова инструмента.</translation>
+    </message>
+    <message>
+        <source>Invalid content block index.</source>
+        <translation>Неверный индекс блока содержимого.</translation>
+    </message>
+    <message>
+        <source>Delta precedes content block.</source>
+        <translation>Изменение получено до блока содержимого.</translation>
+    </message>
+    <message>
+        <source>Malformed model response JSON.</source>
+        <translation>Некорректный JSON ответа модели.</translation>
+    </message>
+    <message>
+        <source>Model stream ended without a completion event.</source>
+        <translation>Поток модели закончился без события завершения.</translation>
+    </message>
+    <message>
+        <source>Malformed tool input JSON.</source>
+        <translation>Некорректный JSON на входе инструмента.</translation>
+    </message>
+    <message>
+        <source>Model request failed.</source>
+        <translation>Ошибка запроса к модели.</translation>
+    </message>
+    <message>
+        <source>Inconsistent response status or message; no tool calls were executed.</source>
+        <translation>Несогласованный статус или сообщение ответа. Инструменты не запускались.</translation>
+    </message>
+    <message>
+        <source>Model response did not complete.</source>
+        <translation>Модель не завершила ответ.</translation>
+    </message>
+    <message>
+        <source>Model stopped before completion: %1</source>
+        <translation>Модель остановилась до завершения: %1</translation>
+    </message>
+    <message>
+        <source>Missing model completion choice.</source>
+        <translation>Отсутствует вариант ответа модели.</translation>
+    </message>
+    <message>
+        <source>Inconsistent chat completion (%1); no tool calls were executed.</source>
+        <translation>Несогласованный ответ чата (%1). Инструменты не запускались.</translation>
+    </message>
+    <message>
+        <source>Tool input is not an object.</source>
+        <translation>Входные данные инструмента не являются объектом.</translation>
+    </message>
+    <message>
+        <source>Malformed tool arguments; no tools were executed.</source>
+        <translation>Неверные аргументы инструмента. Инструменты не запускались.</translation>
+    </message>
+    <message>
+        <source>Missing or duplicate tool-call identity.</source>
+        <translation>ID вызова инструмента отсутствует или повторяется.</translation>
+    </message>
+    <message>
+        <source>Tool stop reason has no tool calls.</source>
+        <translation>Причина остановки указывает на вызовы инструментов, но вызовов нет.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::StdioMcpClient</name>
+    <message>
+        <source>MCP startup and tool discovery timed out.</source>
+        <translation>Время запуска MCP и обнаружения инструментов истекло.</translation>
+    </message>
+    <message>
+        <source>MCP process: %1</source>
+        <translation>Процесс MCP: %1</translation>
+    </message>
+    <message>
+        <source>MCP process exited (%1).</source>
+        <translation>Процесс MCP завершился (%1).</translation>
+    </message>
+    <message>
+        <source>Unsupported MCP protocol version.</source>
+        <translation>Неподдерживаемая версия протокола MCP.</translation>
+    </message>
+    <message>
+        <source>Cannot initialize the MCP connection.</source>
+        <translation>Не удалось инициализировать подключение MCP.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP tool list.</source>
+        <translation>Некорректный список инструментов MCP.</translation>
+    </message>
+    <message>
+        <source>Missing or repeated MCP tool name.</source>
+        <translation>Имя инструмента MCP отсутствует или повторяется.</translation>
+    </message>
+    <message>
+        <source>Missing or repeated MCP tool cursor.</source>
+        <translation>Курсор инструментов MCP отсутствует или повторяется.</translation>
+    </message>
+    <message>
+        <source>Unable to queue the MCP request within the transport limit.</source>
+        <translation>Лимит передачи не позволяет поставить запрос MCP в очередь.</translation>
+    </message>
+    <message>
+        <source>MCP response exceeds the size limit.</source>
+        <translation>Ответ MCP превышает допустимый размер.</translation>
+    </message>
+    <message>
+        <source>MCP tool discovery exceeds the size limit.</source>
+        <translation>Список обнаруженных инструментов MCP превышает допустимый размер.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP JSON-RPC message.</source>
+        <translation>Некорректное сообщение JSON-RPC MCP.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP method.</source>
+        <translation>Некорректный метод MCP.</translation>
+    </message>
+    <message>
+        <source>Cannot send MCP client response.</source>
+        <translation>Не удалось отправить ответ клиента MCP.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP response.</source>
+        <translation>Некорректный ответ MCP.</translation>
+    </message>
+    <message>
+        <source>MCP request failed.</source>
+        <translation>Ошибка запроса MCP.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP result object.</source>
+        <translation>Некорректный объект результата MCP.</translation>
+    </message>
+    <message>
+        <source>MCP tool is unavailable.</source>
+        <translation>Инструмент MCP недоступен.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP tool result.</source>
+        <translation>Некорректный результат инструмента MCP.</translation>
+    </message>
+    <message>
+        <source>MCP session is unavailable.</source>
+        <translation>Сеанс MCP недоступен.</translation>
+    </message>
+    <message>
+        <source>MCP request timed out; computation may still be finishing.</source>
+        <translation>Время запроса MCP истекло. Вычисление ещё может продолжаться.</translation>
+    </message>
+    <message>
+        <source>MCP request cancelled; computation may still be finishing.</source>
+        <translation>Запрос MCP отменён. Вычисление ещё может продолжаться.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ToolCatalog</name>
+    <message>
+        <source>Tool catalog exceeds the Harness state size limit.</source>
+        <translation>Каталог инструментов превышает допустимый размер состояния Harness.</translation>
+    </message>
+    <message>
+        <source>Cannot save tool catalog: %1</source>
+        <translation>Не удалось сохранить каталог инструментов: %1</translation>
+    </message>
+    <message>
+        <source>Cannot lock the Harness tool catalog for editing.</source>
+        <translation>Не удалось заблокировать каталог инструментов Harness для изменения.</translation>
+    </message>
+    <message>
+        <source>Duplicate tool source ID: %1</source>
+        <translation>Повторный ID источника инструментов: %1</translation>
+    </message>
+    <message>
+        <source>Tool source limit reached.</source>
+        <translation>Достигнут предел числа источников инструментов.</translation>
+    </message>
+    <message>
+        <source>Unknown tool source ID: %1</source>
+        <translation>Неизвестный ID источника инструментов: %1</translation>
+    </message>
+    <message>
+        <source>Manage Harness tool sources and permissions.</source>
+        <translation>Управление источниками инструментов Harness и правами доступа.</translation>
+    </message>
+    <message>
+        <source>Unsupported gateway client.</source>
+        <translation>Неподдерживаемый клиент шлюза.</translation>
+    </message>
+    <message>
+        <source>Duplicate public tool name: %1</source>
+        <translation>Повторное имя общедоступного инструмента: %1</translation>
+    </message>
+    <message>
+        <source>Expected a tool source ID of 1-32 ASCII letters, digits, &apos;.&apos;, &apos;-&apos; or &apos;_&apos;, starting with a letter and without &apos;__&apos;.</source>
+        <translation>ID источника должен начинаться с буквы и содержать 1–32 символа ASCII: буквы, цифры, «.», «-» или «_», без «__».</translation>
+    </message>
+    <message>
+        <source>Tool commands, manifests and catalogs require absolute local paths.</source>
+        <translation>Для команд инструментов, манифестов и каталогов нужны абсолютные локальные пути.</translation>
+    </message>
+    <message>
+        <source>The Harness cannot run itself as an MCP provider.</source>
+        <translation>Harness не может запустить себя как поставщика MCP.</translation>
+    </message>
+    <message>
+        <source>Invalid or excessive MCP arguments.</source>
+        <translation>Аргументы MCP неверны или их слишком много.</translation>
+    </message>
+    <message>
+        <source>Invalid tool source configuration for %1.</source>
+        <translation>Неверная конфигурация источника инструментов %1.</translation>
+    </message>
+    <message>
+        <source>The tool catalog requires an absolute Harness home.</source>
+        <translation>Каталогу инструментов нужен абсолютный путь к домашнему каталогу Harness.</translation>
+    </message>
+    <message>
+        <source>Invalid tool catalog: %1</source>
+        <translation>Неверный каталог инструментов: %1</translation>
+    </message>
+    <message>
+        <source>Expected a process plugin.</source>
+        <translation>Ожидался плагин отдельного процесса.</translation>
+    </message>
+    <message>
+        <source>Cannot read plugin tools catalog or file is too large: %1</source>
+        <translation>Не удалось прочитать каталог инструментов плагина или файл слишком велик: %1</translation>
+    </message>
+    <message>
+        <source>Invalid plugin tools catalog: %1</source>
+        <translation>Неверный каталог инструментов плагина: %1</translation>
+    </message>
+    <message>
+        <source>Tool command is not an executable file: %1</source>
+        <translation>Команда инструмента не является исполняемым файлом: %1</translation>
+    </message>
+    <message>
+        <source>Expected an object inputSchema for %1</source>
+        <translation>Для %1 ожидается объект inputSchema</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::WorkerSession</name>
+    <message>
+        <source>ND command timed out. A submitted write may already have committed; it was not retried.</source>
+        <translation>Время команды ND истекло. Отправленная запись уже могла завершиться, повторной попытки не было.</translation>
+    </message>
+    <message>
+        <source>ND worker: %1</source>
+        <translation>Рабочий процесс ND: %1</translation>
+    </message>
+    <message>
+        <source>ND worker exited before acknowledging the command.</source>
+        <translation>Рабочий процесс ND завершился до подтверждения команды.</translation>
+    </message>
+    <message>
+        <source>Analysis object no longer matches its registered SHA-256.</source>
+        <translation>Объект анализа больше не соответствует зарегистрированному SHA-256.</translation>
+    </message>
+    <message>
+        <source>Invalid ND worker frame length.</source>
+        <translation>Неверная длина кадра рабочего процесса ND.</translation>
+    </message>
+    <message>
+        <source>Worker frame is not an object.</source>
+        <translation>Кадр рабочего процесса не является объектом.</translation>
+    </message>
+    <message>
+        <source>Unsupported ND worker protocol.</source>
+        <translation>Неподдерживаемый протокол рабочего процесса ND.</translation>
+    </message>
+    <message>
+        <source>ND worker protocol failure.</source>
+        <translation>Ошибка протокола рабочего процесса ND.</translation>
+    </message>
+    <message>
+        <source>ND opened a different binary identity.</source>
+        <translation>ND открыл бинарный файл с другим идентификатором.</translation>
+    </message>
+    <message>
+        <source>ND command session is unavailable or busy.</source>
+        <translation>Сеанс команд ND недоступен или занят.</translation>
+    </message>
+    <message>
+        <source>ND command exceeds the worker frame budget.</source>
+        <translation>Команда ND превышает лимит кадра рабочего процесса.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::EvidenceCapture</name>
+    <message>
+        <source>Cannot save ND evidence: %1</source>
+        <translation>Не удалось сохранить свидетельства ND: %1</translation>
+    </message>
+    <message>
+        <source>Evidence capture cancelled.</source>
+        <translation>Сбор свидетельств отменён.</translation>
+    </message>
+    <message>
+        <source>Evidence capture was interrupted; only captured pages are available.</source>
+        <translation>Сбор свидетельств прерван. Доступны только уже полученные страницы.</translation>
+    </message>
+    <message>
+        <source>ND returned an inconsistent evidence snapshot page.</source>
+        <translation>ND вернул несогласованную страницу снимка свидетельств.</translation>
+    </message>
+    <message>
+        <source>ND snapshot pagination did not advance.</source>
+        <translation>Не удалось перейти к следующей странице снимка ND.</translation>
+    </message>
+    <message>
+        <source>Unsupported ND snapshot identity or size.</source>
+        <translation>Идентификатор или размер снимка ND не поддерживается.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::MemoryLearner</name>
+    <message>
+        <source>Invalid completed-work memory source.</source>
+        <translation>Недопустимый источник памяти для завершённой работы.</translation>
+    </message>
+    <message>
+        <source>Invalid memory maintenance status.</source>
+        <translation>Недопустимое состояние обслуживания памяти.</translation>
+    </message>
+    <message>
+        <source>Memory extraction did not return a valid memories array.</source>
+        <translation>При извлечении записей памяти не получен корректный массив memories.</translation>
+    </message>
+    <message>
+        <source>Memory maintenance is already running.</source>
+        <translation>Обслуживание памяти уже выполняется.</translation>
+    </message>
+    <message>
+        <source>Memory source belongs to another object/version.</source>
+        <translation>Источник памяти относится к другому объекту или другой версии.</translation>
+    </message>
+    <message>
+        <source>The configured context cannot hold the memory extraction schema.</source>
+        <translation>В настроенный контекст не помещается схема извлечения записей памяти.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::SessionUsage</name>
+    <message>
+        <source>Session usage overflow: %1</source>
+        <translation>Переполнение счётчика использования сеанса: %1</translation>
     </message>
 </context>
 </TS>

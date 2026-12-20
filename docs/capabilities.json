@@ -2941,7 +2941,7 @@
         },
         {
           "runner": "python-unittest",
-          "target": "NeverDPythonSDKUnitTests",
+          "target": "NeverDBytePatchPythonIntegration",
           "source": "pluginsdk/python/tests/test_byte_patch_integration.py",
           "filter": "BytePatchIntegrationTests.test_snapshot_distinguishes_unloaded_and_empty_sessions",
           "platforms": [
@@ -2952,7 +2952,7 @@
         },
         {
           "runner": "python-unittest",
-          "target": "NeverDPythonSDKUnitTests",
+          "target": "NeverDBytePatchPythonIntegration",
           "source": "pluginsdk/python/tests/test_byte_patch_integration.py",
           "filter": "BytePatchIntegrationTests.test_snapshots_own_rows_across_edits_reloads_and_session_destruction",
           "platforms": [
@@ -2963,7 +2963,7 @@
         },
         {
           "runner": "python-unittest",
-          "target": "NeverDPythonSDKUnitTests",
+          "target": "NeverDBytePatchPythonIntegration",
           "source": "pluginsdk/python/tests/test_byte_patch_integration.py",
           "filter": "BytePatchIntegrationTests.test_range_snapshots_keep_file_order_with_reverse_virtual_addresses",
           "platforms": [
@@ -8554,7 +8554,7 @@
           "runner": "gtest",
           "target": "NeverDLinuxProcessTests",
           "source": "unittests/emulation/LinuxStartupTests.cpp",
-          "filter": "*/LinuxStartup.HostedProgramRunsThroughTheHostInterpreter/*",
+          "filter": "*/LinuxHostedStartup.HostedProgramRunsThroughTheHostInterpreter/*",
           "platforms": [
             "linux"
           ]

@@ -750,6 +750,9 @@ ContextMeter {
         function previewNextContext(side) {
             ++meter.reads
             return {through:4, summary:true, stopReason:"stream", manualRetry:true,
+                    origin:{kind:"fork", sessionId:"root", messageId:"first"},
+                    retainedRanges:[{first:1,last:1},{first:5,last:8}],
+                    recoveries:[{number:2,answerRetriesLeft:0,serverWaitMs:5000}],
                     entries:[{kind:"record",number:2,excerpt:"<b>hello</b>"}],
                     sources:meter.reads > 1 ? [{id:"first", number:1, role:"user", edited:true,
                         branchable:true, kind:"excerpt", excerpt:"<b>MAPLE</b>"}] : null,
@@ -783,6 +786,14 @@ ContextMeter {
     auto *stop = visibleItem(window.contentItem(), "lastChatStop");
     QVERIFY(stop);
     QVERIFY(stop->property("text").toString().contains("Send a message"));
+    auto *origin = visibleItem(window.contentItem(), "contextOrigin");
+    QVERIFY(origin);
+    QVERIFY(origin->property("text").toString().contains("Parent: root"));
+    QVERIFY(origin->property("text").toString().contains("#1, #5–8"));
+    auto *item = visibleItem(window.contentItem(), "contextSource2");
+    QVERIFY(item);
+    QVERIFY(item->property("text").toString().contains("0 / — / —"));
+    QVERIFY(item->property("text").toString().contains("5000 ms"));
     QVERIFY(QMetaObject::invokeMethod(
         visibleItem(window.contentItem(), "previewContextBranch"), "click"));
     QCOMPARE(root->property("selected").toString(), "side");
@@ -900,6 +911,17 @@ ContextMeter {
     QVERIFY(text().contains("Body 180 ms"));
     QVERIFY(text().contains("Retry wait 2s"));
     QVERIFY(text().contains("Retry ×1 · — in / — out"));
+    auto phases = usage["phases"].toMap();
+    phases["judge"] = QVariantMap{{"requests", 1},
+                                  {"queueMs", 30},
+                                  {"input", 90},
+                                  {"output", 1},
+                                  {"ms", 48}};
+    usage["phases"] = phases;
+    label->setProperty("usage", usage);
+    label->setProperty("expanded", true);
+    QVERIFY(text().contains("Queue 160 ms"));
+    QVERIFY(text().contains("Effort check ×1 · 90 in / 1 out · 48 ms elapsed"));
     label->setProperty("usage", QVariantMap{});
     QVERIFY(text().isEmpty());
   }
@@ -1356,6 +1378,9 @@ ChatComposer {
   void commandSelectionSurvivesProgress() {
     checkMainWindow(WindowCheck::Commands);
   }
+  void shortcutGuidePreservesTheFocusedDraft() {
+    checkMainWindow(WindowCheck::Shortcuts);
+  }
   void addContextWithNoObjects() { checkMainWindow(WindowCheck::Context); }
   void composerMouseSelection() { checkMainWindow(WindowCheck::Selection); }
   void commandKeyRepeat() { checkMainWindow(WindowCheck::Repeat); }
@@ -1384,6 +1409,7 @@ private:
     Names,
     AdvisorAndRewind,
     Commands,
+    Shortcuts,
     Export,
     Find,
     Zoom,
@@ -1688,6 +1714,63 @@ private:
     QVERIFY(QTest::qWaitForWindowExposed(window));
     // Cocoa can expose a window before it starts routing input to it.
     QVERIFY(QTest::qWaitForWindowActive(window));
+    if (check == WindowCheck::Shortcuts) {
+      const auto find = [&](const char *id) {
+        return visibleItem(window->contentItem(), id);
+      };
+      auto *main = find("requestComposer");
+      auto *side = find("sideChatComposer");
+      QVERIFY(main && side);
+      main->setProperty("text", "Main notes");
+      side->setProperty("text", "Side notes");
+      for (auto *editor : {main, side}) {
+        editor->forceActiveFocus();
+        QVERIFY(QMetaObject::invokeMethod(editor, "select", Q_ARG(int, 1),
+                                          Q_ARG(int, 4)));
+        const auto selected = editor->property("selectedText");
+        QVERIFY(!selected.toString().isEmpty());
+        QTest::keyClick(window, Qt::Key_Slash, Qt::ControlModifier);
+        QTRY_VERIFY(find("shortcutSearch"));
+        auto *search = find("shortcutSearch");
+        auto *list = find("shortcutList");
+        QVERIFY(list && search->hasActiveFocus());
+        QVERIFY(search->property("text").toString().isEmpty());
+        QTest::keyClick(window, Qt::Key_PageDown);
+        QTRY_VERIFY(list->property("contentY").toReal() >
+                    list->property("originY").toReal());
+        search->setProperty("text", "no such shortcut");
+        QTRY_COMPARE(list->property("count").toInt(), 0);
+        QVERIFY(find("shortcutEmpty"));
+        search->setProperty("text", "commands");
+        QTRY_COMPARE(list->property("count").toInt(), 1);
+        QTRY_VERIFY(find("shortcut:Ctrl+Shift+P"));
+        search->setProperty("text", workspace.shortcutText("Ctrl+Shift+P"));
+        QTRY_COMPARE(list->property("count").toInt(), 1);
+        search->setProperty("text", "ctrl + shift + p");
+        QTRY_VERIFY(find("shortcut:Ctrl+Shift+P"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QVERIFY(search->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!find("shortcutSearch"));
+        QTRY_VERIFY(editor->hasActiveFocus());
+        QCOMPARE(editor->property("selectedText"), selected);
+        QCOMPARE(workspace.draft(), "Main notes");
+        QCOMPARE(workspace.sideChat()->draft(), "Side notes");
+      }
+      side->setProperty("text", "/help");
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(find("shortcutSearch"));
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(side->hasActiveFocus());
+      QVERIFY(workspace.sideChat()->draft().isEmpty());
+      QVERIFY(workspace.sideChat()->messages().isEmpty());
+      QCOMPARE(workspace.draft(), "Main notes");
+      auto *button = find("showShortcuts");
+      QVERIFY(button && QMetaObject::invokeMethod(button, "click"));
+      QTRY_VERIFY(find("shortcutSearch"));
+      QTest::keyClick(window, Qt::Key_Escape);
+      return;
+    }
     if (check == WindowCheck::Context) {
       // Keep the picker open across import, including in a side chat.
       const auto find = [&](const char *id) {
@@ -1855,6 +1938,8 @@ private:
       open("/effort auto");
       expected["reasoningEffort"] = "";
       QTRY_COMPARE(workspace.modelSettings(), expected);
+      QTRY_COMPARE(quick->property("currentText").toString(), "Auto");
+      QVERIFY(quick->property("defaultHint").toString().contains("model"));
       QTest::keyClick(window, Qt::Key_M, control | Qt::ShiftModifier);
       QTRY_VERIFY(popup->property("opened").toBool());
       QTest::keyClick(window, Qt::Key_Down);
@@ -2257,6 +2342,14 @@ private:
       QTest::keyClick(window, Qt::Key_B,
                       Qt::ControlModifier | Qt::ShiftModifier);
       QTRY_VERIFY(!window->property("projectsVisible").toBool());
+      // No requests: don't open a plain switcher where Return might
+      // select an unrelated conversation, even with the rail collapsed.
+      QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier | Qt::AltModifier);
+      QTRY_COMPARE(window->property("noticeText").toString(),
+                   "No conversations need approval.");
+      QVERIFY(!find("chatSwitchQuery"));
+      QVERIFY(editor->hasActiveFocus());
+      QCOMPARE(editor->property("text").toString(), "Journal draft");
       QTest::keyClick(window, Qt::Key_K, Qt::ControlModifier);
       QTRY_VERIFY(find("chatSwitchQuery"));
       auto *query = find("chatSwitchQuery");
@@ -2705,8 +2798,11 @@ private slots:
                     {"steps", 1},
                     {"finishedTools", 0},
                     {"activeTools", 0}};
+    bool judging = false;
     const auto publish = [&] {
-      const QVariantMap side{{"contextUsage", QVariantMap{{"run", run}}}};
+      const QVariantMap side{
+          {"contextUsage",
+           QVariantMap{{"run", run}, {"judgingEffort", judging}}}};
       auto backend = side;
       backend["progress"] = QVariantList{};
       backend["sideChat"] = side;
@@ -2717,8 +2813,36 @@ private slots:
       auto *label = visibleItem(list, "publicRunProgress");
       return label ? label->property("text").toString() : QString{};
     };
+    const auto effort = [&]() -> QString {
+      auto *label = visibleItem(list, "answerEffort");
+      return label ? label->property("text").toString() : QString{};
+    };
     publish();
     QTRY_COMPARE(progress(), "Waiting for the model…");
+    QVERIFY(effort().isEmpty());
+    judging = true;
+    publish();
+    QTRY_COMPARE(effort(), "Choosing reasoning effort…");
+    judging = false;
+    run["effort"] = QVariantMap{{"level", "high"}, {"reason", "judge"}};
+    publish();
+    QTRY_COMPARE(effort(),
+                 "Effort: Auto → High · Model assessment: complex task");
+    run["effort"] = QVariantMap{{"level", "medium"}, {"reason", "fallback"}};
+    publish();
+    QTRY_VERIFY(effort().contains("No valid assessment"));
+    run["effort"] = QVariantMap{
+        {"level", "default"}, {"reason", "chat"}, {"preferred", "medium"}};
+    publish();
+    QTRY_VERIFY(effort().contains("Auto → Provider default"));
+    QVERIFY(effort().contains("No confirmed support for Medium"));
+    run["effort"] = QVariantMap{{"level", "max"}, {"reason", "manual"}};
+    publish();
+    QTRY_COMPARE(effort(), "Effort: Maximum · Manual selection");
+    const QVariantMap opening{{"level", "low"}, {"reason", "short"}};
+    run["effort"] = opening;
+    publish();
+    QTRY_COMPARE(effort(), "Effort: Auto → Low · Short opening message");
     QVERIFY(!visibleItem(list, "executionToggle"));
     entry["text"] = "Hello";
     publish();
@@ -2734,6 +2858,7 @@ private slots:
       QVERIFY(appearance.save(prefs).isEmpty());
       list->setProperty("sideContext", appearance.light());
       publish();
+      QTRY_COMPARE(effort(), "Effort: Auto → Low · Short opening message");
       QTRY_VERIFY(progress().contains("× 2"));
       QVERIFY(progress().contains("Steps: 1"));
       QTRY_VERIFY(visibleItem(list, "runElapsed") &&
@@ -2756,23 +2881,27 @@ private slots:
     run["finishedTools"] = 2;
     run["failedTools"] = 1;
     run["revision"] = 4;
+    const QVariantMap finalChoice{
+        {"level", "high"}, {"reason", "failure"}, {"first", opening}};
+    run["effort"] = finalChoice;
     publish();
     QTRY_VERIFY(progress().contains("Failed: 1"));
+    QTRY_COMPARE(effort(), "Effort: Auto → High · Tool failure");
     run["id"] = "other";
     publish();
     QTRY_COMPARE(progress(), "Writing reply…");
+    QTRY_VERIFY(effort().isEmpty());
     QVERIFY(!visibleItem(list, "runElapsed"));
     entry["status"] = "succeeded";
     // A finished reply has one compact line of tools when there is room.
     // At side-pane width the timing must wrap rather than cover the log.
     list->setWidth(760);
-    entry["turnUsage"] = QVariantMap{{"hasExecution", true},
-                                     {"executionRows", 9},
-                                     {"input", 120},
-                                     {"output", 32},
-                                     {"elapsedMs", 65000}};
+    entry["turnUsage"] = QVariantMap{
+        {"hasExecution", true}, {"executionRows", 9}, {"effort", finalChoice},
+        {"input", 120},         {"output", 32},       {"elapsedMs", 65000}};
     publish();
     QTRY_VERIFY(progress().isEmpty());
+    QTRY_COMPARE(effort(), "Effort: Auto → High · Tool failure");
     QTRY_VERIFY(visibleItem(list, "usageToggle"));
     auto *usage = visibleItem(list, "usageToggle");
     auto *log = visibleItem(list, "executionToggle");
@@ -2784,11 +2913,25 @@ private slots:
     QVERIFY(usage->mapToItem(log, QPointF{}).x() >= log->width());
     list->setWidth(260);
     QTRY_VERIFY(usage->mapToItem(log, QPointF{}).y() >= log->height());
+    QVERIFY(QMetaObject::invokeMethod(usage, "click"));
+    QTRY_VERIFY(visibleItem(list, "turnUsage"));
+    QTRY_VERIFY(visibleItem(list, "turnUsage")
+                    ->property("text")
+                    .toString()
+                    .contains("First request: Effort: Auto → Low"));
+    QVERIFY(QMetaObject::invokeMethod(usage, "click"));
+    prefs["language"] = "zh-CN";
+    QVERIFY(appearance.save(prefs).isEmpty());
+    engine.retranslate();
+    QTRY_COMPARE(effort(), "推理：自动 → 高 · 工具调用失败");
+    QVERIFY(useEnglish(appearance).isEmpty());
+    engine.retranslate();
     list->setWidth(760);
     QTRY_VERIFY(qAbs(center(log).y() - center(usage).y()) < 1);
     entry["turnUsage"] = QVariantMap{{"hasExecution", false}};
     publish();
     QVERIFY(!visibleItem(list, "executionToggle"));
+    QTRY_VERIFY(effort().isEmpty());
   }
 
   void toolTipFollowsContrastWithoutAWindowFrame() {
@@ -2952,12 +3095,13 @@ Row {
   }
 
   void findInConversation() { checkFind(FindCheck::Literal); }
+  void findBySpeakerAndCase() { checkFind(FindCheck::Filters); }
   void findFromSelectedCode() { checkFind(FindCheck::SelectedCode); }
   void findAndReturnToReading() { checkFind(FindCheck::Return); }
   void findAtEndUsesResizedViewport() { checkFind(FindCheck::Tail); }
 
 private:
-  enum class FindCheck { Literal, SelectedCode, Return, Tail };
+  enum class FindCheck { Literal, Filters, SelectedCode, Return, Tail };
   static void checkFind(FindCheck check) {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
@@ -3098,6 +3242,55 @@ ColumnLayout {
     query()->setProperty("text", "a+b");
     QTRY_COMPARE(item->property("count").toInt(), 3);
     QTRY_COMPARE(item->property("selected").toString(), "A+B");
+    if (check == FindCheck::Filters) {
+      const auto find = [&](const QString &id) {
+        return visibleItem(window.contentItem(), id);
+      };
+      const auto click = [&](const QString &id) {
+        // A menu item is visible a frame before its final position.
+        QSignalSpy frame(&window, &QQuickWindow::frameSwapped);
+        window.update();
+        QVERIFY(frame.wait());
+        auto *button = find(id);
+        QVERIFY2(button, qPrintable(id));
+        const auto center = button->mapToScene(button->boundingRect().center());
+        QTest::mouseClick(&window, Qt::LeftButton, {}, center.toPoint());
+        QCoreApplication::processEvents();
+      };
+      // The same literal occurs in a question, prose and fenced code.
+      QTest::keyClick(&window, Qt::Key_Down, Qt::AltModifier);
+      click("findReplies");
+      QTRY_COMPARE(item->property("count").toInt(), 2);
+      QTRY_COMPARE(item->property("selected").toString(), "a+b");
+      QTRY_VERIFY(query()->hasActiveFocus());
+      QTest::keyClick(&window, Qt::Key_Return);
+      QTRY_COMPARE(item->property("position").toInt(), 1);
+      click("findOptions");
+      click("findMatchCase");
+      // Changing options must not move a still-matching code hit.
+      QTRY_COMPARE(item->property("position").toInt(), 1);
+      item->setProperty("streaming", "A+B a+b");
+      QTRY_COMPARE(item->property("count").toInt(), 3);
+      QCOMPARE(item->property("position").toInt(), 1);
+      click("findOptions");
+      click("findQuestions");
+      QTRY_COMPARE(item->property("count").toInt(), 0);
+      QTRY_VERIFY(item->property("selected").toString().isEmpty());
+      click("clearSearch");
+      QTRY_VERIFY(query()->hasActiveFocus());
+      QVERIFY(query()->property("text").toString().isEmpty());
+      query()->setProperty("text", "A+B");
+      QTRY_COMPARE(item->property("count").toInt(), 1);
+      QTRY_COMPARE(item->property("selected").toString(), "A+B");
+      QTest::keyClick(&window, Qt::Key_Escape);
+      QTRY_VERIFY(!query());
+      QVERIFY(QMetaObject::invokeMethod(item, "start"));
+      QTRY_VERIFY(query() && query()->hasActiveFocus());
+      query()->setProperty("text", "a+b");
+      QTRY_COMPARE(item->property("count").toInt(), 5);
+      QCOMPARE(item->property("draft").toString(), "Keep me");
+      return;
+    }
     QInputMethodEvent preedit("mo", {});
     QCoreApplication::sendEvent(query(), &preedit);
     QVERIFY(query()->property("inputMethodComposing").toBool());
@@ -3147,6 +3340,12 @@ Item {
         backend: ({ activeId: "a", activeProject: {sessionId:""} })
         onChosen: entry => choice = entry.projectId
     }
+    function pending() {
+        picker.browse([
+            {projectId:"a", sessionId:"", project:"Book", title:"Chapter", status:"running"},
+            {projectId:"b", sessionId:"", project:"Notes", title:"Chapter", status:"waiting"}
+        ], "", "waiting")
+    }
     function browse() {
         picker.browse([
             {projectId:"a", sessionId:"", project:"Book", title:"Chapter", status:"running"},
@@ -3195,6 +3394,20 @@ Item {
     QCOMPARE(input->property("text").toString(), "chapt");
     QTest::keyClick(&window, Qt::Key_Return);
     QTRY_COMPARE(root->property("choice").toString(), "b");
+    QTRY_VERIFY(!find("chatSwitchQuery"));
+    root->setProperty("choice", "");
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "pending"));
+    QTRY_VERIFY(find("chatFilter:waiting") &&
+                find("chatFilter:waiting")->property("checked").toBool());
+    QCOMPARE(find("chatSwitchRows")->property("count").toInt(), 1);
+    QCOMPARE(root->property("choice").toString(), "");
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QTRY_VERIFY(!find("chatSwitchQuery"));
+    QCOMPARE(root->property("choice").toString(), "");
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "browse"));
+    QTRY_VERIFY(find("chatFilter:all") &&
+                find("chatFilter:all")->property("checked").toBool());
+    QCOMPARE(find("chatSwitchRows")->property("count").toInt(), 2);
   }
 
   void replyReadingTools() {
@@ -4240,6 +4453,17 @@ Item {
     QTRY_VERIFY(line() && line()->width() > 0);
     QTRY_VERIFY(line()->property("text").toString().contains("<X>"));
     QVERIFY(!line()->property("text").toString().startsWith("First"));
+    const auto preview = [&] {
+      return visibleItem(window.contentItem(), "promptPreview");
+    };
+    QTRY_VERIFY(preview());
+    QCOMPARE(preview()->property("text").toString(), question);
+    QTRY_VERIFY(preview()->mapToScene(QPointF()).y() >= 0);
+    editor->setY(124);
+    QTRY_VERIFY(!preview());
+    QVERIFY(visible());
+    editor->setY(330);
+    QTRY_VERIFY(preview());
     key(Qt::Key_Return);
     QTRY_COMPARE(draft(), question);
     QCOMPARE(sends.count(), 0);
@@ -4575,7 +4799,13 @@ ApplicationWindow {
       QTest::mouseClick(window, Qt::LeftButton, {}, center().toPoint());
       QCoreApplication::processEvents();
     };
+    // An empty list should fit its hint and actions, not reserve the
+    // full height of the client list.
+    QTRY_VERIFY(visibleItem(window->contentItem(), "externalClients"));
+    const auto emptyHeight = dialog->property("height").toReal();
+    QVERIFY(emptyHeight > 0);
     click("externalClients");
+    QTRY_VERIFY(dialog->property("height").toReal() > emptyHeight);
     const auto config = directory.filePath("codex/config.toml");
     QVERIFY(!QFileInfo::exists(config));
     QVERIFY(!QFileInfo::exists(directory.filePath("claude/.claude.json")));
@@ -4961,7 +5191,9 @@ ApplicationWindow {
     component.setData(
         R"(
 import QtQuick
+import NeverD.Harness
 ProjectSidebar {
+    property color activeFill: Theme.rowSelected
     width: 232
     height: 680
     property string action: ""
@@ -4970,7 +5202,7 @@ ProjectSidebar {
     }
     backend: QtObject {
         property string activeId: "p"
-        property string selectedObjectId: ""
+        property string selectedObjectId: "sample"
         property var activeProject: ({sessionId: "second"})
         property var analysisObjectApprovals: []
         property var unavailableProjects: []
@@ -5005,7 +5237,16 @@ ProjectSidebar {
     QVERIFY(find("objects:p"));
     QVERIFY(find("object:sample"));
     QVERIFY(find("session:second"));
-    QVERIFY(find("session:second")->property("selected").toBool());
+    // An object and a conversation can stay active together. Both use
+    // the quiet navigation fill, not the command picker's moving highlight.
+    for (const auto *id : {"object:sample", "session:second"}) {
+      auto *row = find(id);
+      QVERIFY(row->property("selected").toBool());
+      auto *face = visibleItem(row, "sidebarRowFace");
+      QVERIFY(face);
+      QTRY_COMPARE(face->property("color").value<QColor>(),
+                   tree->property("activeFill").value<QColor>());
+    }
     auto *spinner = find("sessionSpinner");
     QVERIFY(spinner);
     QVERIFY(!find("session:second")->property("marked").toBool());
@@ -5151,6 +5392,15 @@ ApplicationWindow {
     QCOMPARE(navFont().pointSizeF(), selected.pointSizeF());
     click("settingsMemory");
     QTRY_VERIFY(!find("harnessLanguage"));
+    QTest::keyClick(view, Qt::Key_F, Qt::ControlModifier);
+    QTRY_VERIFY(find("settingsSearch")->hasActiveFocus());
+    find("settingsSearch")->setProperty("text", "archiv");
+    QTRY_VERIFY(!find("settingsAppearance"));
+    click("clearSearch");
+    QTRY_VERIFY(find("settingsAppearance"));
+    QTRY_VERIFY(find("settingsSearch")->hasActiveFocus());
+    QTest::keyClick(view, Qt::Key_Up);
+    QTRY_VERIFY(find("harnessLanguage"));
     find("settingsSearch")->setProperty("text", "archiv");
     QTRY_VERIFY(!find("settingsAppearance"));
     click("settingsArchive");
@@ -5181,12 +5431,13 @@ ApplicationWindow {
         "  currentView: 0; views: []; width: 520; height: 40\n"
         "  addHint: 'Add'; hideHint: 'Hide'\n"
         "  labelFor: (v, i) => 'Evidence ' + (i + 1)\n"
-        "  titleFor: v => String(v)\n"
+        "  titleFor: v => 'Source ' + v\n"
+        "  onSelected: index => currentView = index\n"
         "  onCloseRequested: visible = false\n"
         "}",
         QUrl::fromLocalFile(QFileInfo(path).absolutePath() + "/TabsTest.qml"));
     QQuickWindow window;
-    window.resize(560, 100);
+    window.resize(560, 480);
     std::unique_ptr<QObject> item(component.create());
     QVERIFY2(item, qPrintable(component.errorString()));
     auto *header = qobject_cast<QQuickItem *>(item.get());
@@ -5215,6 +5466,43 @@ ApplicationWindow {
       QVERIFY(selected.isEmpty());
     }
     QCOMPARE(closed.size(), 4);
+
+    header->setVisible(true);
+    window.requestActivate();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    const auto find = [&](const char *id) {
+      return visibleItem(window.contentItem(), id);
+    };
+    QTRY_VERIFY(find("openSidebarTabs"));
+    auto *more = find("openSidebarTabs");
+    QTest::mouseClick(
+        &window, Qt::LeftButton, {},
+        more->mapToScene(more->boundingRect().center()).toPoint());
+    QTRY_VERIFY(find("sidebarTabQuery") &&
+                find("sidebarTabQuery")->hasActiveFocus());
+    find("sidebarTabQuery")->setProperty("text", "Source 23");
+    QTRY_COMPARE(find("sidebarTabRows")->property("count").toInt(), 1);
+    QVERIFY(selected.isEmpty());
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_COMPARE(selected.size(), 1);
+    QCOMPARE(selected.last().at(0).toInt(), 23);
+    QTRY_VERIFY(find("sidebarTab23"));
+    find("sidebarTab23")->forceActiveFocus();
+    QTest::keyClick(&window, Qt::Key_Right);
+    QTRY_COMPARE(selected.size(), 2);
+    QCOMPARE(selected.last().at(0).toInt(), 24);
+    QTRY_VERIFY(find("sidebarTab24") && find("sidebarTab24")->hasActiveFocus());
+    QTest::keyClick(&window, Qt::Key_Left);
+    QTRY_COMPARE(selected.size(), 3);
+    QCOMPARE(selected.last().at(0).toInt(), 23);
+    QTest::mouseClick(
+        &window, Qt::LeftButton, {},
+        more->mapToScene(more->boundingRect().center()).toPoint());
+    QTRY_VERIFY(find("sidebarTabQuery"));
+    header->setProperty("views", QVariantList{0, 1});
+    header->setProperty("currentView", 0);
+    QTRY_VERIFY(!find("sidebarTabQuery") && !find("openSidebarTabs"));
+    QCOMPARE(selected.size(), 3);
   }
 
   void wheelMovesNestedEditorsThenHandsOffToTheForm() {
@@ -5672,7 +5960,17 @@ FormScrollView {
     QCOMPARE(language->property("currentValue").toString(), "workbench");
     language->setProperty("currentIndex",
                           interfaceLanguages().indexOf("zh-CN") + 2);
-    colors->setProperty("currentIndex", 3);
+    auto *sample = page->findChild<QObject *>("appearancePreview");
+    QVERIFY(sample);
+    const auto originalMode = appearance.themeMode();
+    for (int index : {2, 4, 5, 3}) {
+      colors->setProperty("currentIndex", index);
+      QCOMPARE(sample->property("mode").toInt(), index - 2);
+      QCOMPARE(appearance.themeMode(), originalMode);
+      QCOMPARE(appearance.preferences(), defaults);
+      QCOMPARE(sample->property("accent").value<QColor>(),
+               appearance.chromeColor("IconNavigation", index - 2));
+    }
     QCOMPARE(language->property("currentText").toString(), "简体中文");
     QCOMPARE(appearance.preferences(), defaults);
     QQmlExpression save(qmlContext(page.get()), page.get(),
@@ -5802,6 +6100,11 @@ FormScrollView {
     QVERIFY(directory.isValid());
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 10));
     appearance.refresh();
+    WorkspaceClient workspace(directory.path());
+    QString error;
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    connect(&appearance, &HarnessAppearance::languageChanged, &workspace,
+            [&] { workspace.setLanguage(appearance.language()); });
     QStringList languages;
     for (const auto &entry : appearance.languages()) {
       const auto code = entry.toMap()["id"].toString();
@@ -5814,6 +6117,20 @@ FormScrollView {
       const auto label =
           QCoreApplication::translate("WorkspaceSettings", "Appearance");
       QCOMPARE(label == "Appearance", code == "en");
+      const auto approval =
+          QCoreApplication::translate("neverd::harness::HarnessController",
+                                      "Unknown object approval state.");
+      QCOMPARE(approval == "Unknown object approval state.", code == "en");
+      // The running CLI must use the GUI's new language, including a switch
+      // back to English. An invalid command path never launches a provider.
+      const auto expected =
+          QCoreApplication::translate("neverd::harness::ToolCatalog",
+                                      "Tool commands, manifests and catalogs "
+                                      "require absolute local paths.");
+      QCOMPARE(expected.startsWith("Tool commands,"), code == "en");
+      const auto result =
+          workspace.manageTools({"add-mcp", "sample", "--", "relative-path"});
+      QCOMPARE(result.value("error").toString(), expected);
     }
     QCOMPARE(languages, interfaceLanguages());
     auto values = appearance.preferences();

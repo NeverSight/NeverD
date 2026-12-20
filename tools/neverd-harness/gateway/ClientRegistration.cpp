@@ -1907,7 +1907,9 @@ QVariantMap editGatewayClient(const QString &action, const QString &client,
                               const BeforeWrite &beforeWrite) {
   const auto *target = clientNamed(client);
   if (!target)
-    return {{"error", "Unsupported gateway client."}};
+    return {
+        {"error", QCoreApplication::translate("neverd::harness::ToolCatalog",
+                                              "Unsupported gateway client.")}};
   QString path;
   auto result = [&](const QString &status) {
     return QVariantMap{{"registration", status}, {"path", path}};

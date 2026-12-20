@@ -503,9 +503,9 @@ public:
   std::map<va_t, coff_loader::X64ThrowInfo> MsvcThrowInfos;
   /// The image's symbols of the functions those name outside the unit.
   std::map<va_t, std::string> MsvcFunctionSymbols;
-  /// Each catch funclet and the original code addresses it returns to its
-  /// parent's switch, including funclets with no handler data of their own.
-  std::set<std::pair<va_t, va_t>> MsvcCatchContinuations;
+  /// Catch blocks named by the tables emitted in this unit, including
+  /// FH4 funclets with no exception metadata of their own.
+  std::set<va_t> MsvcCatchBlocks;
   /// Why the tables of a function have no executable C form, for those that
   /// keep their readable form (collectMsvcExceptionReferences).
   std::map<const HighFunc *, std::string> MsvcRefusals;
@@ -1900,6 +1900,8 @@ public:
   /// integral value, ties to even, whatever the rounding mode
   /// (c_float::writeRoundEven), by those bits (16, 32 or 64).
   std::map<unsigned, std::string> RoundEvenHelpers;
+  /// IEEE minimum and maximum by operation and scalar byte width.
+  std::map<std::pair<NdOp, unsigned>, std::string> FloatExtremaHelpers;
   /// The helper counting a zero's leading zeros as its width, by the bits it
   /// counts in (32 or 64).
   std::map<unsigned, std::string> LeadingZeroHelpers;

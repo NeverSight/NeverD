@@ -323,6 +323,7 @@ TEST(ExecutionConfiguration, AutoRunsOnUnicornWithoutTheHostHypervisor) {
   EXPECT_EQ(Fallback.Configuration.Backend, ExecutionBackendKind::Unicorn);
   EXPECT_EQ(Fallback.Configuration.Architecture, Config.Architecture);
   EXPECT_EQ(Fallback.Configuration.Privilege, Native.Configuration.Privilege);
+  EXPECT_EQ(Fallback.Configuration.PageSize, Native.Configuration.PageSize);
   EXPECT_EQ(Fallback.Configuration.VirtualAddressBits,
             Native.Configuration.VirtualAddressBits);
 

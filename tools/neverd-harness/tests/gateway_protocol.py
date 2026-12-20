@@ -65,6 +65,10 @@ def check(program, directory, version):
         call("tools/call", 6, {"name": "missing"}, -32602)
         call("tools/call", 7, {"name": "missing", "arguments": []}, -32602)
         call("not-a-method", 8, error=-32601)
+        for index, name in enumerate(("openEvidenceInGui", "proposeRename", "reviewInGui",
+                                      "handoff", "read_evidence", "propose_change")):
+            call(name, 100 + index, error=-32601)
+            call("tools/call", 200 + index, {"name": name, "arguments": {}}, -32602)
         assert call("tools/list", 9) == {"tools": []}
         remaining, _ = server.communicate(timeout=10)
         assert not remaining and server.returncode == 0, remaining

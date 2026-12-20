@@ -13,6 +13,7 @@
 
 #include "neverd/ir/med/LowToMed.h"
 
+#include "../ARM/WindowsGuardCheck.h"
 #include "../X86/RegistrationEpilogue.h"
 #include "../X86/RegistrationPhysicalFrame.h"
 #include "../X86/RegistrationPrologue.h"
@@ -509,6 +510,14 @@ void LowToMedConverter::neutralizeStackProbeCalls(MedFunc &Func) {
 }
 
 namespace {
+// The argument plan alone doesn't say how much of AX the declaration
+// returns. Keep a known int result the same width at both ends of a
+// linked amd64 call, including a tail transfer to a method.
+bool linkedEAXResult(Arch A, const X86LinuxCall &ABI) {
+  return A == Arch::X64 && ABI.BindDefinition && ABI.Result == x86reg::RAX &&
+         ABI.ResultBytes == 4 && !ABI.Preserved;
+}
+
 /// A LEA can initialize a loop cursor used through FS/GS. Unlike a direct
 /// segmented operand, its displacement may already name a real ELF object.
 /// Keep the original integer only for a per-CPU offset with no flat use.
@@ -866,6 +875,30 @@ void LowToMedConverter::bindScalarCall(MedBlock &Block, MedOp &MOp,
     MOp.Output =
         ndVarToMedVar(NdVar::reg(TRI.IntReturnReg, Signature.ReturnBytes));
   }
+}
+
+// A direct helper consuming a complete first EDX:EAX argument can prove
+// the width of an immediately forwarded callback result. Keep the callback
+// indirect. Only cross the stack setup in this block, never a partial write
+// to either word, another call, or an opaque operation.
+static std::optional<va_t> forwardedI386Pair(const MedBlock &Block) {
+  for (const auto &Op : llvm::reverse(Block.Ops)) {
+    if (Op.Opcode == NdOp::INDIR_CALL && !Op.IsTailCall && !Op.SourceCallHint &&
+        !Op.ScalarCallSignature && !Op.IntegerCallSignature &&
+        !Op.X87ArgumentInput && Op.Output.Kind == MedVar::Reg &&
+        Op.Output.RegOff == x86reg::RAX && Op.Output.Size == 4)
+      return Op.Addr;
+    if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
+        Op.Inputs[0].Kind == MedVar::Reg && Op.Inputs[0].RegOff == x86reg::RSP)
+      continue;
+    if (Op.Opcode != NdOp::INT_SUB || Op.Output.Kind != MedVar::Reg ||
+        Op.Output.RegOff != x86reg::RSP || Op.NumInputs != 2 ||
+        Op.Inputs[0].Kind != MedVar::Reg ||
+        Op.Inputs[0].RegOff != x86reg::RSP || !Op.Inputs[1].isConst() ||
+        Op.Inputs[1].ConstVal != 4)
+      break;
+  }
+  return std::nullopt;
 }
 
 void LowToMedConverter::bindIntegerCall(
@@ -2127,13 +2160,12 @@ MedFunc LowToMedConverter::convertFunction(
           libc::stackProbeEffect(*Image, LOp.Inputs[0].Offset, StackProbes) ==
               libc::StackProbeEffect::Probe)
         continue;
-      // A Control Flow Guard check, a call through the load configuration's
-      // check slot (`call [__guard_check_icall_fptr]`, or of what an earlier
-      // load read from it), takes the target in ECX, RCX, R0 or X15 and
-      // returns only when the target is valid, with every register the call
-      // that follows passes intact (LLVM's CFGuard_Check convention), or ends
-      // the process. On the path that returns it changes nothing the program
-      // observes either.
+      // A check through the loader's check slot normally leaves the
+      // following call's arguments in place. On ARM32 the target is in R0
+      // and R0-R3 may be clobbered. Where the guarded call sets them up
+      // independently, bind the check before SSA so both calls see the
+      // same target and the check address does not become an argument.
+      bool ARMGuardCheck = false;
       if (Image && LOp.Opcode == NdOp::INDIR_CALL && LOp.NumInputs >= 1 &&
           !TailCall) {
         const std::optional<va_t> Slot =
@@ -2141,10 +2173,15 @@ MedFunc LowToMedConverter::convertFunction(
             : CachedTarget && CachedTarget->ThroughSlot
                 ? std::optional<va_t>(CachedTarget->Address)
                 : std::nullopt;
-        if (Slot && (Image->hasRuntimeCallablePointerSlotAt(
-                         *Slot, RuntimeCallablePointerSlotKind::GuardCFCheck) ||
-                     Image->hasRuntimeCallablePointerSlotAt(
-                         *Slot, RuntimeCallablePointerSlotKind::GuardXFGCheck)))
+        if (Slot && Image->hasRuntimeCallablePointerSlotAt(
+                        *Slot, RuntimeCallablePointerSlotKind::GuardCFCheck)) {
+          if (TheArch != Arch::ARM || Fmt != BinaryFormat::COFF ||
+              !arm_guard::hasCheckedCall(LB, LowOpIndex))
+            continue;
+          ARMGuardCheck = true;
+        } else if (Slot &&
+                   Image->hasRuntimeCallablePointerSlotAt(
+                       *Slot, RuntimeCallablePointerSlotKind::GuardXFGCheck))
           continue;
       }
 
@@ -2538,7 +2575,11 @@ MedFunc LowToMedConverter::convertFunction(
                                         : unsigned(LOp.ConsumesX87Argument);
       if (X87Arguments && LOp.NumInputs == X87Arguments + 1)
         MOp.NumInputs = 1;
-      if (LOp.X87ImportArguments) {
+      if (ARMGuardCheck) {
+        bindIntegerCall(MB, MOp, LOp, arm_guard::arguments(), false);
+        MOp.Output = MedVar{};
+        MOp.Output.Id = -1;
+      } else if (LOp.X87ImportArguments) {
         MOp.CalleeRegisterArgs = 0;
         MOp.CalleeStackArgs = 0;
         MOp.CalleeVectorArgs = 0;
@@ -2631,8 +2672,12 @@ MedFunc LowToMedConverter::convertFunction(
         }
       if (LinuxCalls && Image &&
           (LinuxCalls->Callbacks ||
-           (TheArch == Arch::X86 && ResolvedCall && !TailCall &&
-            Physical.Opcode == NdOp::CALL)) &&
+           (TheArch == Arch::X64 && MOp.Opcode == NdOp::INDIR_CALL &&
+            LinuxCalls->Direct.contains(Func.Entry)) ||
+           (TheArch == Arch::X86 && !TailCall &&
+            ((ResolvedCall && Physical.Opcode == NdOp::CALL) ||
+             (Physical.Opcode == NdOp::INDIR_CALL &&
+              !LinuxCalls->ApicMethods.empty())))) &&
           SourceReturnProjectionEnabled &&
           (!CachedTarget ||
            (LinuxCalls->Callbacks && CachedTarget->ThroughSlot &&
@@ -2655,17 +2700,20 @@ MedFunc LowToMedConverter::convertFunction(
         } else
           ABI = LinuxCalls->callback(*Image, Low, LB, LowOpIndex, LOp.Inputs[0],
                                      CallbackWork);
-        if (ABI && (!TailCall || ABI->Result)) {
+        if (ABI && (!TailCall || ABI->Result || TheArch == Arch::X64)) {
           // A sibling transfer still feeds the physical return. As for
-          // direct integer signatures, keep the full AX carrier for the
-          // existing return-use analysis, including narrower reads.
+          // direct integer signatures, keep the full AX carrier for a
+          // result. A typed void callback clobbers AX even on a jump;
+          // bindX86LinuxVoidCalls rechecks the actual indirect site.
           bindIntegerCall(MB, MOp, LOp, ABI->Arguments, TailCall);
           if (TheArch == Arch::X86 && ABI->Result && ABI->ResultBytes == 8)
             LinuxWideSites.push_back(MOp.Addr);
           if (!ABI->Result) {
             MOp.Output = MedVar{};
             MOp.Output.Id = -1;
-          }
+          } else if (linkedEAXResult(TheArch, *ABI))
+            MOp.Output =
+                ndVarToMedVar(NdVar::reg(*ABI->Result, ABI->ResultBytes));
         }
       }
       if (LinuxCalls && TheArch == Arch::X86 && !TailCall &&
@@ -2703,19 +2751,29 @@ MedFunc LowToMedConverter::convertFunction(
         };
         if (MOp.IntegerCallSignature) {
           // An earlier integer carrier plan specifies only the inputs.
-          // A matching linked C declaration still owns the void result
+          // A matching linked C declaration still owns the result
           // when the caller was selected without the definition.
           if (MOp.Opcode == NdOp::CALL && MOp.Output.Size) {
             const auto It = LinuxCalls->Direct.find(Target);
             if (It != LinuxCalls->Direct.end() &&
-                It->second.Arguments == *MOp.IntegerCallSignature &&
-                LinkedVoid(It->second)) {
-              MOp.Output = MedVar{};
-              MOp.Output.Id = -1;
+                It->second.Arguments == *MOp.IntegerCallSignature) {
+              const auto &ABI = It->second;
+              if (LinkedVoid(ABI)) {
+                MOp.Output = MedVar{};
+                MOp.Output.Id = -1;
+              } else if (SourceReturnProjectionEnabled &&
+                         linkedEAXResult(TheArch, ABI) &&
+                         (!SourceEntryTypeHints ||
+                          !SourceEntryTypeHints->contains(Target)))
+                MOp.Output =
+                    ndVarToMedVar(NdVar::reg(*ABI.Result, ABI.ResultBytes));
             }
           }
         } else if (MOp.Opcode == NdOp::CALL) {
           const auto BindKernel = [&](const X86LinuxCall &ABI) {
+            if (ABI.I386FirstArgumentPair)
+              if (auto Producer = forwardedI386Pair(MB))
+                LinuxWideSites.push_back(*Producer);
             MOp.NumInputs = 1;
             bindIntegerCall(MB, MOp, LOp, ABI.Arguments, TailCall);
             MOp.CallPreservedGPRs = ABI.Preserved;
@@ -2738,13 +2796,23 @@ MedFunc LowToMedConverter::convertFunction(
                    Parent->second.UserStore == X86LinuxCall::Store::Checked &&
                    Parent->second.Arguments == Callee.Arguments;
           };
+          // A register-only amd64 C definition uses the same input
+          // carriers on a sibling jump. Stack loads and special result
+          // conventions need separate proofs.
+          const auto RegisterSibling = [&](const X86LinuxCall &Callee) {
+            return TheArch == Arch::X64 && Callee.BindDefinition &&
+                   Callee.Result == x86reg::RAX && !Callee.Preserved &&
+                   llvm::all_of(Callee.Arguments.Parameters, [](const auto &P) {
+                     return P.Kind == SourceABICarrierKind::IntegerRegister;
+                   });
+          };
           // Sibling jumps to linked void or nullary C helpers have the same
           // declaration. Do not apply ordinary call rules to assembly
           // thunks, register-pair results or callee-pop stack arguments.
           if (auto It = LinuxCalls->Direct.find(Target);
               It != LinuxCalls->Direct.end() &&
               (!TailCall || StoreContinuation(It->second) ||
-               LinkedVoid(It->second) ||
+               RegisterSibling(It->second) || LinkedVoid(It->second) ||
                (Image && It->second.Arguments.Parameters.empty() &&
                 isX86LinuxNullaryHelper(*Image, Target,
                                         It->second.Result.has_value())))) {
@@ -3279,7 +3347,38 @@ MedFunc LowToMedConverter::convertFunction(
            It->second.UserStore != X86LinuxCall::Store::None)) {
         const auto &ABI = It->second;
         BoundEntry = &ABI.Arguments;
-        if (!ABI.Result || ABI.ResultBytes == 1 ||
+        // A selected null static-call trampoline executes RET without
+        // writing its result. Preserve the incoming physical lanes, not
+        // a fabricated zero or a void declaration for the patched call.
+        if (TheArch == Arch::X86 && ABI.BindDefinition &&
+            llvm::StringRef(Func.Name).starts_with("__SCT__") &&
+            Func.Blocks.size() == 1 && !Func.Blocks.front().Ops.empty()) {
+          auto &Ops = Func.Blocks.front().Ops;
+          auto &Ret = Ops.back();
+          if (Ret.Opcode == NdOp::RETURN && Ret.Addr == Func.Entry) {
+            auto LowWord = ndVarToMedVar(NdVar::reg(x86reg::RAX, 4));
+            Ret.NumInputs = 0;
+            if (ABI.ResultBytes == 8) {
+              MedOp Join;
+              Join.Opcode = NdOp::CONCAT;
+              Join.Output.Kind = MedVar::Temp;
+              Join.Output.Id = allocVarId();
+              Join.Output.Size = 8;
+              Join.Output.TheArch = TheArch;
+              Join.Addr = Ret.Addr;
+              Join.OriginSeq = Ret.OriginSeq;
+              Join.addInput(ndVarToMedVar(NdVar::reg(x86reg::RDX, 4)));
+              Join.addInput(LowWord);
+              Ret.addInput(Join.Output);
+              Ops.insert(Ops.end() - 1, std::move(Join));
+            } else
+              Ret.addInput(LowWord);
+          }
+        }
+        // The linked C declaration can require EAX even when a sibling
+        // transfer left a physical RAX use at the synthetic return.
+        const bool WordResult = linkedEAXResult(TheArch, ABI);
+        if (!ABI.Result || ABI.ResultBytes == 1 || WordResult ||
             ABI.UserStore != X86LinuxCall::Store::None)
           for (auto &Block : Func.Blocks)
             for (auto &Op : Block.Ops) {
@@ -3294,7 +3393,7 @@ MedFunc LowToMedConverter::convertFunction(
               } else if (Op.NumInputs == 1 &&
                          Op.Inputs[0].Kind == MedVar::Reg &&
                          Op.Inputs[0].RegOff == *ABI.Result &&
-                         Op.Inputs[0].Size == 4)
+                         Op.Inputs[0].Size == (WordResult ? 8 : 4))
                 Op.Inputs[0] =
                     ndVarToMedVar(NdVar::reg(*ABI.Result, ABI.ResultBytes));
             }

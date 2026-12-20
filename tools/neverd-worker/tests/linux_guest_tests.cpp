@@ -81,7 +81,7 @@ struct Root {
     fs::create_symlink("libloop.so.1", Multiarch / "libloop.so.1");
     write(Path / "lib64/ld-text.so.1", "no ELF file");
     write(Path / "lib64/ld-x86.so.1", "32-bit interpreter");
-    write(Path / "srv/test/private.so", "private");
+    write(Path / "srv/user/private.so", "private");
     write(Path / "usr/lib64/libedge.so.1", "");
   }
   ~Root() { fs::remove_all(Path); }
@@ -127,22 +127,22 @@ int main() {
       {"foreign", report("aarch64", "/lib/ld-linux-aarch64.so.1", {})},
 #endif
       // A program names its interpreter and a library path as it likes.
-      {"private interpreter", report("x86_64", "/srv/test/private.so", {})},
+      {"private interpreter", report("x86_64", "/srv/user/private.so", {})},
       {"climbing interpreter",
-       report("x86_64", "/lib64/../srv/test/private.so", {})},
+       report("x86_64", "/lib64/../srv/user/private.so", {})},
       {"text interpreter", report("x86_64", "/lib64/ld-text.so.1", {})},
       {"x86 interpreter", report("x86_64", "/lib64/ld-x86.so.1", {})},
       {"private library", report("x86_64", "/lib64/ld-linux-x86-64.so.2",
-                                 {"/srv/test/private.so"})},
+                                 {"/srv/user/private.so"})},
       {"climbing library", report("x86_64", "/lib64/ld-linux-x86-64.so.2",
-                                  {"/usr/lib64/../../srv/test/private.so"})},
+                                  {"/usr/lib64/../../srv/user/private.so"})},
       {"library path", report("x86_64", "/lib64/ld-linux-x86-64.so.2",
                               {"/usr/lib64/libz.so.1"})},
       {"edge",
        report("x86_64", "/lib64/ld-linux-x86-64.so.2", {"libedge.so.1"})},
       {Multiarch / "ld-linux-x86-64.so.2", report("x86_64", nullptr, {})},
       {R.Path / "lib64/ld-x86.so.1", report("x86", nullptr, {})},
-      {R.Path / "srv/test/private.so", report("x86_64", nullptr, {})},
+      {R.Path / "srv/user/private.so", report("x86_64", nullptr, {})},
       {R.Path / "usr/lib64/libedge.so.1", report("x86_64", nullptr, {})},
       {Multiarch / "libstdc++.so.6.0.33",
        report("x86_64", nullptr, {"libm.so.6", "libc.so.6"})},
@@ -273,7 +273,7 @@ int main() {
            std::string(Program) +
                " is refused with the directories: " + Problem);
   }
-  expect(!Opened.contains(R.Path / "srv/test/private.so"),
+  expect(!Opened.contains(R.Path / "srv/user/private.so"),
          "a file outside the library directories is never read");
   expect(Declare("text interpreter", Refused).find("not an x86_64 ELF") !=
              std::string::npos,

@@ -192,12 +192,22 @@ TEST_P(LinuxStartup, PrivateFileMappingsCopyBytesAndKeepTheTailUnmapped) {
   }
 }
 
-TEST_P(LinuxStartup, HostedProgramRunsThroughTheHostInterpreter) {
+// ProcessFixtures.cmake links the hosted program to the x86-64 interpreter.
+// Keep both ISAs in LinuxStartup for the freestanding programs.
+class LinuxHostedStartup : public LinuxStartup {};
+std::vector<Profile> hostedProfiles() {
+  std::vector<Profile> Result;
+  for (const auto &P : Profiles)
+    if (P.ISA == GuestArchitecture::X64)
+      Result.push_back(P);
+  return Result;
+}
+
+TEST_P(LinuxHostedStartup, HostedProgramRunsThroughTheHostInterpreter) {
 #ifndef NEVERD_PROCESS_HOSTED_FIXTURE
   GTEST_SKIP() << "no hosted x86-64 Linux C library to build against";
 #else
-  if (GetParam().ISA != GuestArchitecture::X64)
-    GTEST_SKIP() << "the hosted program is x86-64";
+  ASSERT_EQ(GetParam().ISA, GuestArchitecture::X64);
   for (const char *Library : {
 #define NEVERD_STARTUP_HOSTED_LIBRARY(Path) Path,
 #include "fixtures/LinuxStartupCases.def"
@@ -244,6 +254,10 @@ TEST_P(LinuxStartup, HostedProgramRunsThroughTheHostInterpreter) {
   EXPECT_EQ(R->StandardOutput, Expected);
 #endif
 }
+
+INSTANTIATE_TEST_SUITE_P(Backends, LinuxHostedStartup,
+                         testing::ValuesIn(hostedProfiles()),
+                         [](const auto &Info) { return Info.param.Name; });
 
 TEST_P(LinuxStartup, InterpreterEntersTheProgramFromItsOwnBase) {
   Options.LinuxFiles->Files[InterpreterPath] =

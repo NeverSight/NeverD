@@ -179,6 +179,8 @@ struct HighExpr {
   int8_t VariadicVectorCount = -1;
   /// A native Win64 word argument and register-pair result, proved in MedIR.
   bool Win64WordPairCall = false;
+  /// Register prefix of a direct i386 Linux call expressed in words.
+  std::optional<uint8_t> I386Regparm;
   std::shared_ptr<const SourceCallTypeHint> SourceCallHint;
   /// Complete scalar C projection of an omitted callee, owned by module call
   /// recovery. Its explicit result-buffer parameter is not a native ABI claim.
@@ -685,6 +687,8 @@ struct HighFunc {
   /// Proven entry-SP PAC/AUT return policy, projected by MedToHigh without
   /// changing machine IR. C emits a branch-protection target attribute.
   std::optional<AArch64ReturnProtection> ReturnProtection;
+  /// MedFunc::I386Regparm, including a zero-length register prefix.
+  std::optional<uint8_t> I386Regparm;
   /// The physical jump out of an authenticated PVH bootstrap. Its source
   /// site owns this transfer; it is neither a label nor a C tail call.
   std::optional<X64LinuxBootJump> LinuxBootJump;

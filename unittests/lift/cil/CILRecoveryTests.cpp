@@ -108,12 +108,11 @@ public:
     auto Printed = llvm::MemoryBuffer::getFile(Output);
     if (!Printed)
       return std::nullopt;
-    // The Windows CRT writes redirected stdout with CRLF line endings.
-    // Preserve standalone carriage returns and the final newline check.
+    // The Windows CRT writes CRLF for each newline in this text stream.
+    // Keep the final newline, empty lines and every other byte significant.
     std::string Text = (*Printed)->getBuffer().str();
-    for (auto At = Text.find("\r\n"); At != std::string::npos;
-         At = Text.find("\r\n", At + 1))
-      Text.erase(At, 1);
+    for (size_t I = 0; (I = Text.find("\r\n", I)) != std::string::npos; ++I)
+      Text.erase(I, 1);
     return Text;
   }
 

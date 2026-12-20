@@ -41,7 +41,7 @@ ComboBox {
         border.width: control.quiet && !control.visualFocus
                       && !(Theme.highContrast && (control.hovered || control.popup.visible)) ? 0 : 1
         border.color: control.quiet ? (control.visualFocus ? Theme.focusBorder : Theme.toolHoverBorder)
-                    : control.activeFocus || control.popup.visible ? Theme.focusBorder : Theme.inputBorder
+                    : Theme.fieldEdge(control.activeFocus || control.popup.visible, control.enabled && control.hovered)
     }
     indicator: Icon {
         name: "chevron_down"
@@ -49,7 +49,8 @@ ComboBox {
         y: Math.round((control.height - height) / 2)
         width: 16
         height: 16
-        color: Theme.quiet
+        color: !control.enabled ? Theme.disabledText
+             : control.popup.visible || (control.hovered && !control.quiet) ? Theme.activityInk : Theme.quiet
     }
     delegate: ItemDelegate {
         required property var modelData

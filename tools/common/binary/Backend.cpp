@@ -345,7 +345,7 @@ AttachBackend::AttachBackend(const std::filesystem::path &Credentials,
 AttachBackend::~AttachBackend() { Session->close(); }
 
 bool AttachBackend::offers(const std::string &Operation) const {
-  if (isFileOnlyRead(Operation))
+  if (isFileOnlyOperation(Operation))
     return false;
   // An older broker has no such field. An explicit empty array, however,
   // means the remote worker does not offer any optional reads.

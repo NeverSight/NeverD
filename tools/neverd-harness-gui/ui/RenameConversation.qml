@@ -39,15 +39,12 @@ Dialog {
     }
     contentItem: ColumnLayout {
         spacing: Theme.spaceSmall
-        Label {
+        SheetHeading {
             id: heading
-            textFormat: Text.PlainText
+            glyph: "edit"
+            padding: 0
             text: qsTranslate("Main", "Rename conversation")
-            color: Theme.text
-            font.weight: Font.Medium
-            font.pointSize: Theme.titlePointSize
             Layout.fillWidth: true
-            wrapMode: Text.Wrap
         }
         RowLayout {
             Layout.fillWidth: true

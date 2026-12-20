@@ -45,7 +45,7 @@ Dialog {
     bottomPadding: Theme.dialogPadding
     topPadding: Theme.spaceSmall
     background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
-    header: Label { textFormat: Text.PlainText; text: qsTr("Model and analysis settings"); color: Theme.text; font.pointSize: Theme.titlePointSize; font.weight: Font.Medium; padding: Theme.dialogPadding; bottomPadding: Theme.spaceSmall }
+    header: SheetHeading { glyph: "options"; text: qsTr("Model and analysis settings") }
     function values() {
         return {protocol: selectedProtocol, url: endpoint.text.trim(), model: modelName.text.trim(),
             contextTokens: Number(contextSize.text), followModelContext: followLimit.checked,

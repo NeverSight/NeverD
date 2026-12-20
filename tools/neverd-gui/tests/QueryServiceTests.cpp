@@ -137,20 +137,17 @@ private slots:
     }
   }
 
-  void everyAttachedProjectToolIsASharedRead() {
+  void sharedReadsMatchTheAttachedProjectCatalog() {
     const auto &reads = neverd::gui::sharedSessionReads();
     for (const auto &tool : neverd::binary_tools::projectTools()) {
       const auto operation = QString::fromStdString(tool.Operation);
-      // File reads need a file backend. Only a standalone session can change
-      // ARM mode assumptions. Neither belongs on the shared read channel.
-      if (neverd::binary_tools::isFileOnlyRead(tool.Operation) ||
-          tool.Operation == neverd::binary_tools::arm_modes::AssumeOperation) {
-        QVERIFY2(!reads.contains(operation), qPrintable(operation));
-        continue;
-      }
-      // The catalog composes the overview from other reads.
-      QVERIFY2(operation == "binary_overview" || reads.contains(operation),
-               qPrintable(operation));
+      // The client composes its overview. File readers and local ARM mode
+      // assumptions must not become shared reads either.
+      const bool shared =
+          tool.Operation != "binary_overview" &&
+          !neverd::binary_tools::isFileOnlyOperation(tool.Operation) &&
+          tool.Operation != neverd::binary_tools::arm_modes::AssumeOperation;
+      QVERIFY2(reads.contains(operation) == shared, qPrintable(operation));
     }
   }
 

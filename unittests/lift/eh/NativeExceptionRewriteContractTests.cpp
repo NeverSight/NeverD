@@ -787,9 +787,68 @@ TEST(ExceptionRewriteContract, OwnedSourceOptimizationKeepsTheFunctionMap) {
   EXPECT_EQ(Module->getFunction("f"), F);
   ASSERT_FALSE(llvm::verifyModule(*Module));
   // Both paths run the same passes, including attributes on a void function.
+  const auto Before = moduleIR(*Reference);
+  const auto Count = Reference->getInstructionCount();
   auto ReferenceResult = Pipeline::optimizeOrPromoteModule(*Reference);
+  EXPECT_TRUE(ReferenceResult.Changed);
+  EXPECT_EQ(Count, Reference->getInstructionCount());
+  EXPECT_NE(Before, moduleIR(*Reference));
   ASSERT_NE(ReferenceResult.Stop, OptimizationStopReason::VerificationFailed);
   EXPECT_EQ(moduleIR(*Module), moduleIR(*Reference));
+}
+
+TEST(ExceptionRewriteContract, OwnedSourceKeepsOnlyTheBlockedDefinition) {
+  using namespace exception_rewrite;
+  llvm::LLVMContext Context;
+  auto Module = makeVoidModule(Context);
+  auto *Blocked = Module->getFunction("f");
+  rewrite_source::setOriginalVA(*Blocked, kMayThrowVA);
+  Blocked->addFnAttr(llvm::Attribute::NoInline);
+  setContract(*Blocked, SourceState::Complete, LoweringState::Complete, 1, 1);
+  llvm::IRBuilder<> Builder(Blocked->getEntryBlock().getTerminator());
+  auto *Slot = Builder.CreateAlloca(Builder.getInt32Ty());
+  Builder.CreateStore(Builder.getInt32(7), Slot);
+  auto *Load = Builder.CreateLoad(Builder.getInt32Ty(), Slot);
+  auto &Other = addVoidFunction(*Module, "other", kFunctionVA);
+  setContract(Other, SourceState::Absent, LoweringState::NotRequired);
+  Builder.SetInsertPoint(Other.getEntryBlock().getTerminator());
+  auto *Unused = Builder.CreateAlloca(Builder.getInt32Ty());
+  LLVMSourceMap Sources;
+  Sources.Functions[kFunctionVA] = &Other;
+  Sources.Functions[kMayThrowVA] = Blocked;
+  Sources.Observations.push_back({kFunctionVA, {}, Unused});
+  Sources.Observations.push_back({kMayThrowVA, {}, Load});
+
+  ASSERT_FALSE(llvm::verifyModule(*Module));
+  expectContractError(validateExceptionRewriteContracts(*Module),
+                      ContractErrorReason::CounterMismatch);
+  // A mapped request must keep its original IR and observations for the
+  // transaction. Compare that output with a private plain-text request.
+  auto Plain = llvm::CloneModule(*Module);
+  const auto Before = moduleIR(*Module);
+  ASSERT_EQ(tryOptimizeOwnedSourceModule(*Module, &Sources, {}),
+            OwnedSourceResult::Unchanged);
+  EXPECT_EQ(moduleIR(*Module), Before);
+  EXPECT_EQ(Sources.Functions.at(kMayThrowVA), Blocked);
+  EXPECT_EQ(Sources.Observations[0].Value, Unused);
+  EXPECT_EQ(Sources.Observations[1].Value, Load);
+  const auto Result = Pipeline::optimizeOrPromoteModule(*Module, &Sources);
+  ASSERT_NE(Result.Stop, OptimizationStopReason::VerificationFailed);
+  ASSERT_NE(Result.Stop, OptimizationStopReason::InputInvalid);
+
+  auto *Kept = Plain->getFunction("f");
+  auto *Optimized = Plain->getFunction("other");
+  ASSERT_EQ(tryOptimizeOwnedSourceModule(*Plain, nullptr, {}),
+            OwnedSourceResult::Optimized);
+  EXPECT_EQ(moduleIR(*Plain), moduleIR(*Module));
+  EXPECT_NE(moduleIR(*Plain), Before);
+  EXPECT_FALSE(llvm::verifyModule(*Plain));
+  EXPECT_EQ(Plain->getFunction("f"), Kept);
+  EXPECT_FALSE(Kept->hasOptNone());
+  EXPECT_TRUE(Kept->hasFnAttribute(llvm::Attribute::NoInline));
+  EXPECT_EQ(Plain->getFunction("other"), Optimized);
+  expectContractError(validateExceptionRewriteContracts(*Plain),
+                      ContractErrorReason::CounterMismatch);
 }
 
 TEST(ExceptionRewriteContract,
@@ -889,6 +948,18 @@ TEST(ExceptionRewriteContract,
   EXPECT_NE(moduleIR(*Blocked), BlockedBefore);
   EXPECT_EQ(moduleIR(*Blocked).find("alloca"), std::string::npos);
   EXPECT_FALSE(llvm::verifyModule(*Blocked));
+
+  // With nothing left to promote the verified module and every surviving
+  // source handle must stay in place.
+  auto *Kept = Blocked->getFunction("f");
+  auto *Return = Kept->getEntryBlock().getTerminator();
+  const auto Again = Pipeline::optimizeOrPromoteModule(*Blocked, &Sources);
+  EXPECT_EQ(Again.Stop, OptimizationStopReason::InputInvalid);
+  EXPECT_FALSE(Again.Changed);
+  EXPECT_EQ(Blocked->getFunction("f"), Kept);
+  EXPECT_EQ(Sources.Functions.at(kFunctionVA), Kept);
+  ASSERT_EQ(Sources.Observations.size(), 3u);
+  EXPECT_EQ(Sources.Observations[2].Value, Return);
 }
 
 TEST(ExceptionRewriteContract,
@@ -937,6 +1008,18 @@ TEST(ExceptionRewriteContract,
   EXPECT_EQ(tryOptimizeOwnedSourceModule(*Owned, nullptr, {}),
             OwnedSourceResult::Rebuild);
   EXPECT_NE(moduleIR(*Owned), OwnedBefore);
+
+  // The protected calls of a second, optimizable definition must still be
+  // checked after a pass, even when another body is held back.
+  auto Mixed = llvm::CloneModule(*Module);
+  auto &Kept = addVoidFunction(*Mixed, "keep", kFunctionVA);
+  exception_rewrite::setContract(Kept, exception_rewrite::SourceState::Complete,
+                                 exception_rewrite::LoweringState::Missing);
+  ASSERT_FALSE(llvm::verifyModule(*Mixed));
+  EXPECT_EQ(tryOptimizeOwnedSourceModule(*Mixed, nullptr, {}),
+            OwnedSourceResult::Rebuild);
+  EXPECT_FALSE(Kept.hasOptNone());
+  EXPECT_FALSE(Kept.hasFnAttribute(llvm::Attribute::NoInline));
 
   // Eliminating the constant-dead invoke changes the strict native counter.
   // The failed optimizer transaction must leave its input intact.

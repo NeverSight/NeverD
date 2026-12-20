@@ -33,6 +33,7 @@
 #include "../pass/LLVMC/LLVMCLoopPhases.h"
 #include "../pass/LLVMC/LLVMCPadValueSlots.h"
 #include "../pass/LLVMC/LLVMCScalarLoopRecovery.h"
+#include "../render/X86/I386Regparm.h"
 #include "../render/X86/I386SegmentPair.h"
 #include "../render/X86/I386WideStackArguments.h"
 #include "../render/X86/Win64CallStackInput.h"
@@ -873,8 +874,17 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
   std::set<std::string> Words;
   if (auto Error =
           csyntax::forEachToken(Plain, [&](const csyntax::Token &Token) {
-            if (Token.Kind == csyntax::TokenKind::Identifier)
-              Words.insert(Token.Text.str());
+            if (Token.Kind != csyntax::TokenKind::Identifier)
+              return;
+            // A function's declarator or direct call does not name a
+            // record (entry() beside POSIX struct entry). Other uses of
+            // the same word can still request the tag.
+            std::string Word = Token.Text.str();
+            const size_t End = Token.Offset + Token.Text.size();
+            if (End < Plain.size() && Plain[End] == '(' &&
+                FunctionIdentifierNames.count(Word))
+              return;
+            Words.insert(std::move(Word));
           }))
     throw std::runtime_error(llvm::toString(std::move(Error)));
   // Whole-parameter typedefs can survive even when no library call
@@ -3416,7 +3426,17 @@ LLVMCWriter::sourceFunctionResultType(const llvm::Function &Function) const {
 
 llvm::StringRef
 LLVMCWriter::definitionConvention(const llvm::Function &Fn) const {
-  if (Opts.TheArch != Arch::X86 || Fn.isDeclaration() || Fn.isVarArg())
+  if (Opts.TheArch != Arch::X86 || Fn.isVarArg())
+    return {};
+  if (const auto Attr = Fn.getFnAttribute(LLVMSourceI386Regparm);
+      Attr.isValid()) {
+    unsigned Prefix;
+    if (Attr.getValueAsString().getAsInteger(10, Prefix) ||
+        Prefix >= Fn.arg_size())
+      throw std::invalid_argument("Invalid i386 register/stack boundary");
+    return i386RegparmAttribute(Prefix);
+  }
+  if (Fn.isDeclaration())
     return {};
   if (Fn.getCallingConv() == llvm::CallingConv::X86_StdCall)
     return "__attribute__((stdcall)) ";
@@ -4416,6 +4436,8 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
   // optimization is disabled; they can otherwise reference unneeded image
   // tables. LLVM DCE retains volatile/atomic accesses and side-effecting calls.
   std::optional<llvm::ValueToValueMapTy> ValueMap(std::in_place);
+  // The projection clones the whole module even for a single selected body.
+  ValueMap->reserve(Mod.getInstructionCount());
   auto Projection = llvm::CloneModule(Mod, *ValueMap);
   // Normalization can remove an otherwise unused frame_end/rsp_init marker.
   // Capture its display context on the private allocation before DCE so

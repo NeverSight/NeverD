@@ -4095,12 +4095,32 @@ Dopo:
         <translation>Automatico</translation>
     </message>
     <message>
-        <source>x86/x64 inline assembly:</source>
-        <translation>Assembly inline x86/x64:</translation>
+        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
+        <translation>Solo per lo pseudocodice F5. La modalità automatica usa Intel per PE/COFF e immagini grezze e AT&amp;T per ELF e Mach-O. Il disassemblaggio e l’assemblaggio delle patch non cambiano.</translation>
     </message>
     <message>
-        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
-        <translation>Solo per lo pseudocodice F5. In modalità automatica si usa la sintassi Intel per PE/COFF e le immagini grezze e AT&amp;T per ELF e Mach-O. Il disassemblaggio e l’assemblaggio delle patch restano invariati.</translation>
+        <source>x86/x64 inline assembly:</source>
+        <translation>Assembly in linea x86/x64:</translation>
+    </message>
+    <message>
+        <source>Approve this rename?</source>
+        <translation>Approvare questa rinomina?</translation>
+    </message>
+    <message>
+        <source>Open saved evidence from Harness, finish pending edits, then enter a question at the selected address.</source>
+        <translation>Apri una prova salvata da Harness, completa le modifiche in sospeso e inserisci una domanda sull’indirizzo selezionato.</translation>
+    </message>
+    <message>
+        <source>Send selection to investigation?</source>
+        <translation>Inviare la selezione all’indagine?</translation>
+    </message>
+    <message>
+        <source>The project, build or revision changed, or there are unsaved edits. Refresh the evidence.</source>
+        <translation>Progetto, build o revisione cambiati oppure modifiche non salvate. Aggiorna la prova.</translation>
+    </message>
+    <message>
+        <source>Undo reviewed rename?</source>
+        <translation>Annullare la rinomina esaminata?</translation>
     </message>
 </context>
 <context>

@@ -594,6 +594,94 @@ TEST(CSourcePresentation, AggregateStorageIsNotAnIntegerVariable) {
   }
 }
 
+TEST(CSourcePresentation, RuntimeCallableRangesStayDistinctFromRelocations) {
+  for (const auto Bits : {Bitness::Bits32, Bitness::Bits64}) {
+    BinaryImage Image;
+    Image.Format = BinaryFormat::COFF;
+    Image.Arch = Bits == Bitness::Bits64 ? Arch::X64 : Arch::X86;
+    Image.Bits = Bits;
+    Segment Data;
+    Data.VA = 0x2000;
+    Data.Flags = SegmentFlags::Readable;
+    Data.Size = Data.FileSz = 64;
+    Data.Data.resize(Data.Size);
+    const std::string Text = "runtime slot";
+    std::copy(Text.begin(), Text.end(), Data.Data.begin() + 12);
+    Image.Segments.push_back(std::move(Data));
+    ASSERT_TRUE(imageStringLiteral(&Image, 0x200c));
+    ASSERT_TRUE(imageCString(&Image, 0x200c));
+    for (const va_t Slot : {0x2020, 0x2010})
+      ASSERT_TRUE(Image.recordRuntimeCallablePointerSlot(
+          Slot, RuntimeCallablePointerSlotKind::GuardCFCheck));
+    const RelocationProvenanceIndex Index(Image);
+    EXPECT_FALSE(imageStringLiteral(&Image, 0x200c));
+    EXPECT_FALSE(imageCString(&Image, 0x200c, &Index));
+    EXPECT_FALSE(imageStringLiteral(&Image, 0x2020, true, false, &Index));
+    ASSERT_FALSE(hasRelocationProvenanceIn(Image, 0x2000, 0x2040, &Index));
+    for (va_t Address = 0x2000; Address < 0x2040; ++Address)
+      for (unsigned Size : {0, 1, 2, 4, 8}) {
+        bool Overlap = false;
+        for (const auto &Slot : Image.RuntimeCallablePointerSlots)
+          for (va_t Byte = Address; Byte < Address + Size; ++Byte)
+            Overlap |= Byte >= Slot.SlotVA &&
+                       Byte < Slot.SlotVA + Image.getPointerSize();
+        EXPECT_EQ(overlapsRuntimeCallablePointerSlot(Image, Address, Size),
+                  Overlap);
+        EXPECT_EQ(
+            overlapsRuntimeCallablePointerSlot(Image, Address, Size, &Index),
+            Overlap);
+      }
+  }
+}
+
+TEST(CSourcePresentation, LLVMReadsTheRuntimeCallableSlotAfterMapping) {
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Segment Data;
+  Data.VA = 0x2000;
+  Data.Flags = SegmentFlags::Readable;
+  Data.Size = Data.FileSz = 24;
+  Data.Data.resize(Data.Size);
+  Image.Segments.push_back(std::move(Data));
+  ASSERT_TRUE(Image.recordRuntimeCallablePointerSlot(
+      0x2008,
+      RuntimeCallablePointerSlotKind::CastGuardOsDeterminedFailureMode));
+  ASSERT_FALSE(Image.hasRelocationProvenanceAt(0x2008));
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64-i64:64-n8:16:32:64-S128"
+    @__nd_data_2008 = external global i64
+    define i64 @slot_address() {
+      %address = ptrtoint ptr @__nd_data_2008 to i64
+      ret i64 %address
+    }
+    define i64 @read_callback() {
+      %value = load i64, ptr @__nd_data_2008, align 8
+      ret i64 %value
+    }
+  )",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  std::string Text;
+  llvm::raw_string_ostream Out(Text);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image));
+  source_call_execution_test::compileAndRun(Text + R"(
+uint64_t qword_2008;
+int main(void) {
+  if (read_callback() || slot_address() != (uintptr_t)&qword_2008) return 1;
+  uint64_t *slot = (uint64_t *)(uintptr_t)slot_address();
+  *slot = 0x12345678;
+  return read_callback() != *slot;
+}
+)");
+}
+
 TEST(CSourcePresentation, GlobalTypesFollowLoadsFromSharedImageStorage) {
   for (const auto Format :
        {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO})
@@ -1135,9 +1223,11 @@ TEST(CSourcePresentation, LLVMRecordInventoryIgnoresCommentsAndLiterals) {
         target datalayout = "e-p:64:64"
         @message = private unnamed_addr constant [15 x i8] c"literal_record\00"
         declare i32 @puts(ptr)
-        define i64 @real_identifier() {
+        @real_identifier = external global i64
+        define i64 @read_value() {
           call i32 @puts(ptr @message)
-          ret i64 42
+          %value = load i64, ptr @real_identifier
+          ret i64 %value
         }
       )",
                                               Diagnostic, Context);
@@ -1147,9 +1237,9 @@ TEST(CSourcePresentation, LLVMRecordInventoryIgnoresCommentsAndLiterals) {
           0x1100, 0x1120, 0x4020, {}, {{0x4000, 0x1000, 0x47}}};
       Value.Bytes.assign(Comment.begin(), Comment.end());
       Value.Bytes.push_back(0);
-      writeSourceImageBytes(*Module->getFunction("real_identifier"),
+      writeSourceImageBytes(*Module->getFunction("read_value"),
                             {{Value}, true});
-      auto *Function = Module->getFunction("real_identifier");
+      auto *Function = Module->getFunction("read_value");
       LLVMSourceMap Sources;
       Sources.Functions[0x1000] = Function;
       Sources.Observations.push_back(
@@ -1163,7 +1253,6 @@ TEST(CSourcePresentation, LLVMRecordInventoryIgnoresCommentsAndLiterals) {
       // evidence for a record. Comments and literals must reach neither step.
       bool SawCodeIdentifier = false;
       Options.RecordSourceName = [&](llvm::StringRef Word) {
-        SawCodeIdentifier |= Word == "real_identifier";
         EXPECT_NE(Word, "comment_record");
         EXPECT_NE(Word, "literal_record");
         EXPECT_NE(Word, "entry");
@@ -1173,7 +1262,8 @@ TEST(CSourcePresentation, LLVMRecordInventoryIgnoresCommentsAndLiterals) {
         for (auto Type : Types) {
           while (Type->Kind == NdTypeKind::Ptr)
             Type = Type->ElemType;
-          EXPECT_NE(Type->SourceName, "real_identifier");
+          SawCodeIdentifier |= Type->SourceName == "real_identifier";
+          EXPECT_NE(Type->SourceName, "read_value");
           EXPECT_NE(Type->SourceName, "comment_record");
           EXPECT_NE(Type->SourceName, "literal_record");
           EXPECT_NE(Type->SourceName, "entry");

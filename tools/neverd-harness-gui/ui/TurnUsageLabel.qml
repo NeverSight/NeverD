@@ -29,6 +29,51 @@ Label {
     font.pointSize: Theme.smallPointSize
     FontMetrics { id: metrics; font: footer.font }
 
+    function levelName(level) {
+        switch (level) {
+        case "default": return qsTr("Provider default")
+        case "off":
+        case "none": return qsTranslate("ModelSettings", "Off")
+        case "low": return qsTranslate("ModelSettings", "Low")
+        case "medium": return qsTranslate("ModelSettings", "Medium")
+        case "high": return qsTranslate("ModelSettings", "High")
+        case "xhigh": return qsTranslate("ModelSettings", "Extra high")
+        case "max": return qsTranslate("ModelSettings", "Maximum")
+        default: return ""
+        }
+    }
+    function effortText(decision) {
+        const level = levelName(decision?.level)
+        if (!level) return ""
+        let reason
+        switch (decision.reason) {
+        case "manual": reason = qsTr("Manual selection"); break
+        case "recovery": reason = qsTr("Reply recovery"); break
+        case "short": reason = qsTr("Short opening message"); break
+        case "direct": reason = qsTr("Direct text transformation"); break
+        case "judge":
+            reason = decision.level === "low" ? qsTr("Model assessment: mechanical task")
+                   : decision.level === "high" ? qsTr("Model assessment: complex task")
+                   : qsTr("Model assessment: routine reasoning")
+            break
+        case "fallback": reason = qsTr("No valid assessment; using local fallback"); break
+        case "chat": reason = qsTr("Conversation or longer request"); break
+        case "complex": reason = qsTr("Complex or multi-part question"); break
+        case "context": reason = qsTr("Follow-up to complex or summarized context"); break
+        case "analysis": reason = qsTr("Analysis or structured task"); break
+        case "correction": reason = qsTr("Correction needed"); break
+        case "tool": reason = qsTr("One tool result"); break
+        case "tools": reason = qsTr("Multiple tool results"); break
+        case "failure": reason = qsTr("Tool failure"); break
+        default: return ""
+        }
+        const autoMode = decision.reason !== "manual" && decision.reason !== "recovery"
+        const selected = autoMode ? qsTranslate("ReasoningChoice", "Auto") + " → " + level : level
+        const preferred = levelName(decision.preferred)
+        return qsTranslate("ReasoningChoice", "Effort: %1").arg(selected) + " · " + reason
+            + (preferred ? " · " + qsTr("No confirmed support for %1").arg(preferred) : "")
+    }
+    readonly property string openingEffort: effortText(usage?.effort?.first)
     function tokens(value) {
         if (usage.incomplete && !value) return "—"
         const prefix = usage.estimated ? "≈" : usage.incomplete ? "≥" : ""
@@ -62,7 +107,7 @@ Label {
     function details() {
         if (!phases) return ""
         const lines = []
-        const parts = [phases.answer, phases.summary, phases.retry].filter(p => !!p)
+        const parts = [phases.judge, phases.answer, phases.summary, phases.retry].filter(p => !!p)
         if (parts.length && usage) {
             const queue = parts.reduce((sum, p) => sum + p.queueMs, 0)
             const streams = [phases.answer, phases.retry].filter(p => Number.isFinite(p?.bodyMs))
@@ -70,6 +115,7 @@ Label {
             lines.push(qsTr("Queue %1 · First text %2 · Body %3 · Retry wait %4")
                 .arg(time(queue)).arg(time(phases.firstTextMs)).arg(time(body)).arg(time(phases.retryWaitMs || 0)))
         }
+        if (phases.judge) lines.push(phaseLine(qsTr("Effort check"), phases.judge))
         if (phases.answer) lines.push(phaseLine(qsTr("Answer"), phases.answer))
         if (phases.summary) lines.push(phaseLine(qsTr("Summary"), phases.summary))
         if (phases.retry) lines.push(phaseLine(qsTr("Retry"), phases.retry))
@@ -91,7 +137,9 @@ Label {
         return compact || (lineWidth > 0 && metrics.advanceWidth(line) > lineWidth)
             ? summary + "\n" + cache : line
     }
-    text: !usage ? details() : !disclosure ? headline
-          : headline + "  " + (expanded ? "▾ " : "▸ ") + qsTr("Timing and usage")
-            + (expanded ? "\n" + details() : "")
+    // Keep the initial choice available even for turns without phase timing.
+    text: !usage ? details() : headline
+          + (openingEffort ? "\n" + qsTr("First request: %1").arg(openingEffort) : "")
+          + (!disclosure ? "" : "  " + (expanded ? "▾ " : "▸ ") + qsTr("Timing and usage")
+              + (expanded ? "\n" + details() : ""))
 }

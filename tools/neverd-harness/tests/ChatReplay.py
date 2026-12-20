@@ -38,6 +38,8 @@ BUSY = (503, "busy")
 OVERFLOW = (400, "context_length_exceeded")
 LEGACY = dict(model="text-fixture", completionTokenField="max_tokens")
 DATE = "Sat, 01 Jan 2000 00:00:00 GMT"
+# The replay client runs serve --stdio with --language zh-CN.
+INCONSISTENT_STREAM = "响应流不一致"
 
 
 def windows_snapshot(path, _flags):
@@ -297,6 +299,7 @@ class Workspace:
         self.policy_test = ""
         self.join_test = False
         self.automatic_titles = False
+        self.interactive_approvals = False
         self.book = root / "book"
         self.proc = None
 
@@ -306,6 +309,7 @@ class Workspace:
         self.side, self.side_rows, self.side_id = {}, [], ""
         if env is None:
             env = dict(os.environ, NEVERD_HARNESS_CHAT_PREFIX=self.prefix_test)
+            env.pop("NEVERD_HARNESS_LOCAL_EFFORT_ONLY", None)
             if self.policy_test:
                 env.update(
                     NEVERD_HARNESS_CHAT_TEXT_ONLY="1", NEVERD_HARNESS_CHAT_POLICY=self.policy_test
@@ -342,6 +346,7 @@ class Workspace:
             protocol=1,
             mode="workspace",
             automaticTitles=self.automatic_titles,
+            interactiveObjectApprovals=self.interactive_approvals,
         )
 
     def create(self, settings):
@@ -512,6 +517,7 @@ def case(name, plan, **settings):
     with tempfile.TemporaryDirectory() as root:
         c = Workspace(args.cli, server, Path(root), settings.pop("prefix_test", ""))
         c.automatic_titles = settings.pop("automatic_titles", False)
+        c.interactive_approvals = settings.pop("interactive_approvals", False)
         c.policy_test = settings.pop("policy_test", "")
         c.join_test = settings.pop("join_test", False)
         if settings.get("protocol") in ("messages", "responses"):
@@ -883,6 +889,92 @@ def transport():
         ) as c:
             assert c.ask()["text"] == "Stream completed."
             assert c.requests[0]["max_tokens"] == 256000 and not c.state["queuePaused"]
+
+
+def tool_reply(*calls):
+    reply = chat(None, "tool_calls")
+    reply["choices"][0]["message"]["tool_calls"] = [
+        dict(id=key, type="function", function=dict(name=name, arguments=json.dumps(args)))
+        for key, name, args in calls
+    ]
+    return reply
+
+
+def approval_recovery():
+    def tool(name, **args):
+        return tool_reply((name, name, args))
+
+    def pending(c, prompt):
+        c.submit(prompt)
+        while not c.state["analysisObjectApprovals"]:
+            assert c.state["running"], (c.rows[-1]["text"], c.notices)
+            c.read()
+        assert not c.state["activeProject"]["objects"]
+        assert len(c.requests) == 1
+        (request,) = c.state["analysisObjectApprovals"]
+        return request["id"]
+
+    def interrupt(c):
+        (c.book / "manifest.txt").write_text("original", encoding="utf-8")
+        original = pending(c, "Register the manifest")
+        c.reopen(crash=True)
+        return original
+
+    def approve(c, original):
+        assert c.invoke("resolveAnalysisObjectApproval", original, True)
+        c.idle()
+        assert c.rows[-1]["status"] == "succeeded"
+        assert len(c.state["activeProject"]["objects"]) == 1
+
+    register = tool("add_analysis_object", path="manifest.txt", reason="Review manifest")
+    done = tool("submit_result", result=dict(answer="Done", findings=[], unresolved=[]))
+    for mode in ("control", "reuse"):
+        with case(
+            "approval_" + mode, [register, done], prefix_test=mode, interactive_approvals=True
+        ) as c:
+            original = interrupt(c)
+            assert pending(c, "Continue") == original
+            approve(c, original)
+
+    for access in ("read-only", "chat-only"):
+        with case(
+            "approval_" + access, [register, done], interactive_approvals=True
+        ) as c:
+            original = interrupt(c)
+            assert c.invoke("updateToolAccess", access)
+            c.submit("Continue with restricted access")
+            while c.state["running"]:
+                assert not c.state["analysisObjectApprovals"]
+                c.read()
+            assert c.rows[-1]["status"] == "failed"
+            assert not c.state["analysisObjectApprovals"]
+            assert not c.state["activeProject"]["objects"] and len(c.requests) == 1
+            assert c.invoke("updateToolAccess", "full")
+            assert pending(c, "Continue after restoring full access") == original
+            approve(c, original)
+
+    search = tool("docs__search", query={"terms": ["manifest"]})
+    with case(
+        "approval_tool_center",
+        [register, search, done],
+        model="morph-dsv41flash-1214",
+        interactive_approvals=True,
+    ) as c:
+        original = interrupt(c)
+        # A provider granted during the interruption must not start while
+        # awaiting the original decision, but must be usable on the next turn.
+        marker = c.root / "provider-started"
+        fixture = Path(__file__).resolve().with_name("tool_hub.py")
+        cmd = [sys.executable, "-I", "-B", str(fixture), "--mcp", "resumed-docs", str(marker)]
+        assert "error" not in c.invoke("manageTools", ["add-mcp", "docs", "--", *cmd])
+        assert "error" not in c.invoke("manageTools", ["grant", "docs", "agent"])
+        assert pending(c, "Continue") == original
+        assert not marker.exists()
+        approve(c, original)
+        assert marker.is_file()
+        assert "docs__search" in {t["function"]["name"] for t in c.requests[1]["tools"]}
+        (reply,) = [m for m in c.last if m.get("tool_call_id") == "docs__search"]
+        assert "resumed-docs" in reply["content"]
 
 
 def recovery():
@@ -2896,7 +2988,7 @@ def response_consistency():
                         assert c.invoke("createSideChat")
                     row = c.ask(QUESTION, side, "interrupted")
                     assert row["text"].startswith(public) and row["text"].count(public) == 1
-                    assert len(c.requests) == 1 and "Inconsistent response" in row["text"]
+                    assert len(c.requests) == 1 and INCONSISTENT_STREAM in row["text"]
                     assert bad not in c.export(side)
                     c.reopen()
                     assert c.ask("Continue", side)["text"] == "OK"
@@ -3407,6 +3499,164 @@ def literal_joins():
                     assert "Tail (data only)" not in str(w)
 
 
+def automatic_effort():
+    levels = dict(effort=dict(supported_levels=["low", "medium", "high"]))
+    for protocol in ("responses", "messages", "chat-completions"):
+        for side in (False, True):
+            turns = [
+                ("为什么会死锁？", "high", "complex"),
+                ("继续", "high", "context"),
+                ("Translate to German: " + "deadlock " * 40, "low", "direct"),
+                ("What else?", "medium", "chat"),
+            ]
+            with case(
+                f"effort_{protocol}_{side}",
+                [protocol_reply(protocol, "OK") for _ in turns],
+                protocol=protocol,
+                model=chat_model(protocol),
+                capabilities=levels,
+            ) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                for i, (question, expected, reason) in enumerate(turns):
+                    row = c.ask(question, side)
+                    assert len(c.requests) == i + 1
+                    body = c.requests[-1]
+                    assert body["model"] == chat_model(protocol)
+                    level = (
+                        body.get("reasoning_effort")
+                        or body.get("reasoning", body.get("output_config", {})).get("effort")
+                    )
+                    assert level == expected, (protocol, i, level)
+                    receipt = row["turnUsage"]["effort"]
+                    assert receipt == dict(level=level, reason=reason), receipt
+                    assert c.context(side)["run"]["effort"] == receipt
+                    assert [
+                        e["effort"] for e in c.events()
+                        if e["kind"] == "model_request" and e["runId"] == row["runId"]
+                    ] == [receipt]
+                    assert not c.state["modelSettings"]["reasoningEffort"]
+                    if not i:
+                        c.reopen()
+                        assert (c.side_rows if side else c.rows)[-1]["turnUsage"]["effort"] == receipt
+
+    # Exercise the real file tool rather than inferring outcomes from text.
+    def read(key, name):
+        return key, "read_project_file", dict(path=name)
+
+    result = dict(answer="Done", findings=[], unresolved=[])
+    plan = [
+        tool_reply(read("missing", "absent.txt")),
+        tool_reply(read("single", "one.txt")),
+        tool_reply(read("first", "one.txt"), read("second", "two.txt")),
+        tool_reply(("answer", "submit_result", dict(result=result))),
+    ]
+    for side in (False, True):
+        with case(f"effort_tools_{side}", plan, capabilities=levels) as c:
+            if side:
+                assert c.invoke("createSideChat")
+            (c.book / "one.txt").write_text("Deadlock. Prove. Why? How?", encoding="utf-8")
+            (c.book / "two.txt").write_text("Hello.", encoding="utf-8")
+            row = c.ask("Read the notes", side)
+            decisions = [e["effort"] for e in c.events() if e["kind"] == "model_request"]
+            assert [d["reason"] for d in decisions] == ["short", "failure", "tool", "tools"]
+            assert [d["level"] for d in decisions] == ["low", "high", "medium", "high"]
+            assert [r["reasoning_effort"] for r in c.requests] == [d["level"] for d in decisions]
+            assert len({r["model"] for r in c.requests}) == 1
+            receipt = dict(decisions[-1], first=decisions[0])
+            assert row["turnUsage"]["effort"] == c.context(side)["run"]["effort"] == receipt
+            c.reopen()
+            assert (c.side_rows if side else c.rows)[-1]["turnUsage"]["effort"] == receipt
+
+
+def effort_judge():
+    levels = dict(effort=dict(supported_levels=["low", "medium", "high", "xhigh"]))
+    prompt = "Choose a name"
+    for protocol in ("responses", "messages", "chat-completions"):
+        for side in (False, True):
+            plan = [protocol_reply(protocol, response) for response in ("high", "ANSWER")]
+            with case(
+                f"judge_{protocol}_{side}",
+                plan,
+                protocol=protocol,
+                model=chat_model(protocol),
+                capabilities=levels,
+            ) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                row = c.ask(prompt, side)
+                assert row["text"] == "ANSWER"
+                judge, answer = c.requests
+                assert judge["model"] == answer["model"] == chat_model(protocol)
+                assert not judge.get("tools")
+                assert (
+                    judge.get("max_output_tokens")
+                    or judge.get("max_tokens")
+                    or judge.get("max_completion_tokens")
+                ) == 128
+                assert c.context(side)["sessionTotals"]["requests"] == 2
+                usage = row["turnUsage"]
+                assert usage["effort"] == dict(level="high", reason="judge")
+                assert usage["phases"]["judge"]["requests"] == 1
+                assert usage["phases"]["answer"]["requests"] == 1
+                assert usage["input"] == sum(
+                    usage["phases"][part]["input"] for part in ("judge", "answer")
+                )
+                c.reopen()
+                saved = (c.side_rows if side else c.rows)[-1]
+                assert saved["text"] == "ANSWER" and saved["turnUsage"] == usage
+
+    for name, reply in (
+        ("extra", chat("xhigh")),
+        ("explanation", chat("low because this is easy")),
+        ("cutoff", chat("low", "length")),
+        ("tool", tool_reply(("ignored", "read_project_file", dict(path="never.txt")))),
+        ("busy", BUSY),
+    ):
+        with case(f"judge_{name}", [reply, chat("OK")], capabilities=levels) as c:
+            row = c.ask(prompt)
+            assert row["text"] == "OK"
+            assert c.requests[-1]["reasoning_effort"] == "medium"
+            assert row["turnUsage"]["effort"] == dict(level="medium", reason="fallback")
+            assert "never.txt" not in json.dumps(c.requests[-1])
+
+    plan = [chat("PRIVATE-ANSWER"), chat("low"), chat("OK")]
+    with case("judge_excerpts", plan, capabilities=levels) as c:
+        c.ask("Translate: " + "a" * 300 + "OLD")
+        c.ask(prompt + " 🏔" * 1300 + "END")
+        data = json.loads(c.requests[1]["messages"][-1]["content"])
+        assert set(data) == {"task", "previousTask"}
+        assert data["task"].startswith(prompt) and data["task"].endswith("END")
+        assert data["previousTask"].endswith("OLD")
+        assert len(data["task"].encode("utf-16-le")) <= 4096
+        assert len(data["previousTask"].encode("utf-16-le")) <= 512
+        assert "PRIVATE-ANSWER" not in json.dumps(c.requests[1])
+        assert "PRIVATE-ANSWER" in json.dumps(c.requests[2])
+        assert c.requests[2]["reasoning_effort"] == "low"
+
+    with case("judge_answer_retry", [chat("high"), BUSY, chat("OK")], capabilities=levels) as c:
+        row = c.ask(prompt)
+        assert row["turnUsage"]["phases"]["judge"]["requests"] == 1
+        assert [r["reasoning_effort"] for r in c.requests] == ["low", "high", "high"]
+    for status in (401, 429):
+        with case(f"judge_stop_{status}", [(status, "1")], capabilities=levels) as c:
+            phases = c.ask(prompt, status="failed")["turnUsage"]["phases"]
+            assert "answer" not in phases and phases["judge"]["requests"] == 1
+    for name, settings in (
+        ("fixed", dict(capabilities=levels, reasoningEffort="xhigh")),
+        ("single", dict(capabilities=dict(effort=dict(supported_levels=["medium"])))),
+        ("unknown", {}),
+    ):
+        with case(f"judge_skip_{name}", [chat("OK")], **settings) as c:
+            row = c.ask(prompt)
+            assert "judge" not in row["turnUsage"]["phases"]
+    with case("judge_local_only", [chat("OK")], capabilities=levels) as c:
+        c.close()
+        c.open(env=dict(os.environ, NEVERD_HARNESS_LOCAL_EFFORT_ONLY="1"))
+        row = c.ask(prompt)
+        assert row["turnUsage"]["effort"] == dict(level="medium", reason="chat")
+
+
 def chat_model(protocol):
     return {
         "responses": MORPH_FLASH,
@@ -3625,7 +3875,7 @@ def stream_terminals():
                         )
                     else:
                         assert row["text"].startswith("Draft.") and "LATE" not in row["text"]
-                        assert "Inconsistent response" in row["text"]
+                        assert INCONSISTENT_STREAM in row["text"]
                     c.reopen()
                     assert (c.side_rows if side else c.rows)[-1]["text"] == row["text"]
 
@@ -5346,6 +5596,7 @@ if __name__ == "__main__":
         sections: 16,
         transport: 18,
         quality: 8,
+        approval_recovery: 5,
         recovery: 4,
         timing: 5,
         deferred: 8,
@@ -5422,7 +5673,7 @@ if __name__ == "__main__":
             structured_recovery: 24,
             event_lines: 18,
         },
-        memory={memory_sources: 48},
+        memory={memory_sources: 48, automatic_effort: 8, effort_judge: 19},
         preview={preview_join: 66},
         replay=groups,
         continuity=continuity,

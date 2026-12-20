@@ -251,7 +251,7 @@ protected:
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <immintrin.h>
+#include <xmmintrin.h>
 extern void native_probe(uintptr_t);
 )";
     if (DeclareProbe)
@@ -324,7 +324,7 @@ int main(void) {
     std::string Text = R"(
 #include <stdint.h>
 #include <string.h>
-#include <immintrin.h>
+#include <xmmintrin.h>
 #if defined(_WIN32)
 #include <windows.h>
 #else
@@ -452,6 +452,32 @@ static int neverd_plain_differ(const void *left, const void *right,
     return Driver;
   }
 
+  /// Clang parses the x86 intrinsic headers for many probes in one test.
+  /// Share only a prefix the generated unit already has, with the same
+  /// feature macros and optimization level. The source still compiles in
+  /// full, so a unit missing its include never inherits it from another.
+  CommandResult compileProbe(llvm::StringRef Source, const char *Optimization,
+                             std::vector<std::string> Arguments) {
+    Arguments.insert(Arguments.begin(), Optimization);
+    auto Rest = Source;
+    const bool GnuSource = Rest.consume_front("#define _GNU_SOURCE 1\n");
+    if (Rest.consume_front("#include <immintrin.h>\n")) {
+      const std::string Stem =
+          std::string(GnuSource ? "gnu-x86" : "x86") + Optimization;
+      const auto PCH = file(Stem + ".pch");
+      if (!llvm::sys::fs::exists(PCH)) {
+        const auto Header = file(Stem + ".h");
+        write(Header, Source.take_front(Source.size() - Rest.size()));
+        auto Built = command(
+            Compiler, {Optimization, "-x", "c-header", Header, "-o", PCH});
+        if (Built.Status != 0)
+          return Built;
+      }
+      Arguments.insert(Arguments.begin(), {"-include-pch", PCH});
+    }
+    return command(Compiler, Arguments);
+  }
+
   /// Run the default source views of \p Bytes as units of their own, as a
   /// user recompiles them, against the instruction under plainDriver's rule
   /// in every rounding mode, with denormals flushed or not.
@@ -462,6 +488,12 @@ static int neverd_plain_differ(const void *left, const void *right,
                               plainFloatingWidth(IsDouble),
                               plainKeepsDenormalsAreZero()));
     retainFile("plain-driver.c", Driver);
+    // All eight links for this instruction use the same -O2 driver. Keep
+    // the generated units separate and compile each at both levels.
+    const auto DriverObject = file("plain-driver.o");
+    const auto Compiled =
+        command(Compiler, {"-O2", "-c", Driver, "-o", DriverObject});
+    ASSERT_EQ(Compiled.Status, 0) << Compiled.Error;
     for (const auto [LLVM, SourceNoOpt] :
          {std::pair{false, false}, std::pair{false, true},
           std::pair{true, false}, std::pair{true, true}}) {
@@ -505,10 +537,10 @@ static int neverd_plain_differ(const void *left, const void *right,
         SCOPED_TRACE(Optimization);
         const auto Object = file(Stem + Optimization + ".o");
         auto Built =
-            command(Compiler, {Optimization, "-c", Unit, "-o", Object});
+            compileProbe(Source, Optimization, {"-c", Unit, "-o", Object});
         ASSERT_EQ(Built.Status, 0) << Built.Error << Source;
         const auto Executable = file(Stem + Optimization + ".exe");
-        std::vector<std::string> Link = {"-O2",  OriginalObject, Driver,
+        std::vector<std::string> Link = {"-O2",  OriginalObject, DriverObject,
                                          Object, "-o",           Executable};
 #ifndef _WIN32
         // C's sqrt and roundeven families.
@@ -552,6 +584,9 @@ static int neverd_plain_differ(const void *left, const void *right,
     const auto Harness = file("driver.c");
     write(Harness, comparisonDriver(IsDouble, true, Fault));
     retainFile("driver.c", Harness);
+    const auto HarnessObject = file("driver.o");
+    Built = command(Compiler, {"-O2", "-c", Harness, "-o", HarnessObject});
+    ASSERT_EQ(Built.Status, 0) << Built.Error;
     for (bool NoOpt : {false, true}) {
       SCOPED_TRACE(NoOpt ? "NoOpt" : "default");
       auto Image = image(Bytes);
@@ -580,8 +615,8 @@ static int neverd_plain_differ(const void *left, const void *right,
                                           Object.ObjectData.size()));
       retainFile(NoOpt ? "noopt.o" : "default.o", LiftedObject);
       const auto Executable = file(NoOpt ? "noopt.exe" : "default.exe");
-      Built = command(Compiler, {"-O2", OriginalObject, LiftedObject, Harness,
-                                 "-o", Executable});
+      Built = command(Compiler, {"-O2", OriginalObject, LiftedObject,
+                                 HarnessObject, "-o", Executable});
       ASSERT_EQ(Built.Status, 0) << Built.Error;
       retainFile(NoOpt ? "noopt.exe" : "default.exe", Executable);
       auto Actual = command(Executable, {});
@@ -668,8 +703,8 @@ static int neverd_plain_differ(const void *left, const void *right,
         SCOPED_TRACE(Optimization);
         const auto Executable =
             file(std::string(LLVM ? "llvm" : "high") + Optimization + ".exe");
-        Built = command(Compiler,
-                        {Optimization, OriginalObject, C, "-o", Executable});
+        Built = compileProbe(Source, Optimization,
+                             {OriginalObject, C, "-o", Executable});
         ASSERT_EQ(Built.Status, 0) << Built.Error << Source;
         retainFile(ArtifactStem + Optimization + ".exe", Executable);
         auto Actual = command(Executable, {});

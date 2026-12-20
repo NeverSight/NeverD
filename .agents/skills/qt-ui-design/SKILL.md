@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.75"
+  version: "1.78"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep eligible reply tools visible at rest. Distinguish log counts from errors and test empty, failed and populated panels across themes."
+  changelog: "Test the approval shortcut, overflowing side tabs, unsaved appearance samples and compact tool dialogs."
 ---
 # Qt UI Design
 
@@ -42,6 +42,23 @@ recalling a prompt separate. In both chats restore the last question,
 undo once, then search for a word near the end of a long question. Cycle
 in both directions without disturbing a selected draft. Check the jump
 arrow in the rendered popup, not just the item tree.
+
+Open two requests for the same conversation. Check that its clock counts
+once and that browsing it grants nothing. With several side tabs open,
+narrow the window, search for a hidden tab and dismiss the picker. Mirror
+the window and check its floating pane. Preview another theme and a large
+font together, then leave without saving. Compare empty and populated
+Tool Center pages at the same size.
+
+Open a project with both an object and a conversation selected. Compare
+the two resting row fills in the rendered sidebar, not just a theme swatch.
+Use neutral gray in light and dark; keep the high contrast foreground,
+outline and focus indicator. Reserve the command highlight for commands.
+
+Select part of a main or side draft, open the shortcut guide, filter by
+translated action and key, then press Enter and Esc. Nothing should run;
+return to the same selection. Check title and key columns in a mirrored
+popup as well as the underlying window.
 
 Select real text with the pointer in both transcripts. Compare quoting it,
 asking in a side chat and copying it with finding the same words.

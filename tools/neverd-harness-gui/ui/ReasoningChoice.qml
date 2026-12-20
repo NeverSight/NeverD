@@ -23,7 +23,7 @@ ChoiceField {
         return ["", "off"].concat(["low", "high", "max"].filter(key =>
             supported.includes(key) || (key === "high" && (supported.includes("medium") || supported.includes("xhigh")))))
     }
-    readonly property var labels: ({"": qsTranslate("ModelSettings", "Default"),
+    readonly property var labels: ({"": qsTr("Auto"),
         off: qsTranslate("ModelSettings", "Off"), low: qsTranslate("ModelSettings", "Low"),
         medium: qsTranslate("ModelSettings", "Medium"), high: qsTranslate("ModelSettings", "High"),
         xhigh: qsTranslate("ModelSettings", "Extra high"), max: qsTranslate("ModelSettings", "Maximum")})
@@ -31,7 +31,8 @@ ChoiceField {
     readonly property string title: qsTranslate("ModelSettings", "Reasoning effort")
     readonly property int selected: Math.max(0, levels.indexOf(nativeDeepSeek && (selection === "medium" || selection === "xhigh") ? "high" : selection))
     model: levels.map(key => labels[key] || key)
-    readonly property string defaultHint: defaultKey ? labels[""] + " · " + (labels[defaultKey] || defaultKey) : labels[""]
+    readonly property string defaultHint: qsTr("Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.")
+        + (defaultKey ? " " + qsTranslate("ModelSettings", "Default") + " · " + (labels[defaultKey] || defaultKey) : "")
     currentIndex: selected
     quiet: !!backend
     // The composer needs room for one translated label and a trailing check,
@@ -68,7 +69,7 @@ ChoiceField {
         highlighted: choice.highlightedIndex === index
         Accessible.selected: index === choice.selected
         ThemedToolTip {
-            visible: row.hovered && row.index === 0 && !!choice.defaultKey
+            visible: row.hovered && row.index === 0
             text: choice.defaultHint
         }
         contentItem: RowLayout {
@@ -137,7 +138,7 @@ ChoiceField {
     }
     ThemedToolTip {
         visible: choice.hovered && !choice.popup.visible &&
-                 (choice.quiet || (choice.currentIndex === 0 && !!choice.defaultKey))
+                 (choice.quiet || choice.currentIndex === 0)
         text: choice.title + " · " + choice.Accessible.description + (choice.quiet ? " · " + shortcut.nativeText : "")
     }
 
@@ -145,7 +146,7 @@ ChoiceField {
         return {key: "effort", icon: "options", label: title, acceptsText: true, run: openSettings,
             options: !visible || !enabled ? [] : levels.map((key, index) => ({
                 key: "effort " + (key || "auto"), token: key || "auto", label: model[index],
-                aliases: key ? [] : ["default"],
+                aliases: key ? [] : ["default", qsTranslate("ModelSettings", "Default")],
                 icon: index === selected ? "check" : "options", run: () => pick(key)
             }))}
     }

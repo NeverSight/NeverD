@@ -361,6 +361,9 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
   CallExpr->CallSiteAddr = CurOp.Addr;
   CallExpr->IsTailCall = CurOp.IsTailCall;
   CallExpr->SourceCallHint = CurOp.SourceCallHint;
+  if (!CallExpr->IsIndirectCall && CurOp.IntegerCallSignature)
+    CallExpr->I386Regparm =
+        i386LinuxWordRegparm(Image, CurOp, CallExpr->Operands.size());
   CallExpr->VariadicVectorCount = CurOp.VariadicVectorCount;
   if (CurMed)
     if (const auto *Info = CurMed->findCall(CurBlock.Id, CallIdx)) {

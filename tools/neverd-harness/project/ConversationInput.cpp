@@ -7,6 +7,7 @@
 
 #include "EvidenceStore.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QUuid>
@@ -64,7 +65,9 @@ ConversationInput::fromJson(const QJsonObject &value, QString &error) {
            .isValid() ||
       !value["context"].isArray() ||
       (value.contains("textRecovery") && !value["textRecovery"].isBool())) {
-    error = "Invalid saved pending conversation input.";
+    error = QCoreApplication::translate(
+        "neverd::harness::ProjectStore",
+        "Invalid saved pending conversation input.");
     return std::nullopt;
   }
   for (const auto &reference : value["context"].toArray())

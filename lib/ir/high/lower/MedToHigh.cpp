@@ -2144,6 +2144,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
       ReturnProtectionAddressReads = std::move(Projection->AddressReads);
     }
   Func.Entry = Med.Entry;
+  Func.I386Regparm = Med.I386Regparm;
   Func.AArch64SVEContextRestore = Med.AArch64SVEContextRestore;
   Func.FrameBytes = Med.FrameBytes;
   Func.ImageBytes = Med.ImageBytes;
@@ -2319,6 +2320,13 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   auto PtrParamIds = detectPtrParamIds(Med);
   const auto &TRI = getTargetRegInfo(TheArch);
 
+  // Address-based loop recovery must target the machine header, not its
+  // one-time initializers. Keep the physical PC on the captured expression.
+  const bool SplitEntry =
+      !Med.Blocks.empty() &&
+      Med.Blocks.front().Role == MedBlockRole::EntryPreheader;
+  const va_t SeedAddr = SplitEntry ? InvalidVA : Med.Entry;
+
   // Snapshot at entry, before instrumentation or calls can change the
   // physical register. A guest exchange is not a C prototype.
   WindowsStartup Startup;
@@ -2332,7 +2340,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
     for (const MedVar &V : Startup.Inputs) {
       HighStmt Capture;
       Capture.Kind = StmtKind::Assign;
-      Capture.Addr = Med.Entry;
+      Capture.Addr = SeedAddr;
       Capture.KeepsName = true;
       auto Type = NdType::makeInt(V.Size, false);
       Capture.Dst = HighExpr::makeVar(V, Type);
@@ -2395,7 +2403,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
         continue;
       HighStmt Seed;
       Seed.Kind = StmtKind::Store;
-      Seed.Addr = Med.Entry;
+      Seed.Addr = SeedAddr;
       Seed.StoreAddr = HighExpr::makeBinop(
           NdOp::INT_ADD, HighExpr::makeVar(*EntrySP),
           HighExpr::makeConst(static_cast<uint64_t>(Offset), EntrySP->Size));

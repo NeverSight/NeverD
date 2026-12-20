@@ -1551,9 +1551,19 @@ std::string HighCWriter::renderUnaryOp(const HighExpr &E, int ParentPrec) {
       std::string LHS;
       if (!Call || SignedAtWidth)
         LHS = exprStr(*Print, 7);
-      if (!Call)
+      if (!Call) {
         if (const auto Certain = printedIntegerType(*Print))
           SignedAtWidth = Certain->first == Sz && Certain->second;
+        else if (const auto *Shown = forwardedExpr(Print);
+                 Shown && (Shown->Kind == ExprKind::Var ||
+                           Shown->Kind == ExprKind::Phi)) {
+          // An integer view of a pointer parameter prints as uintptr_t.
+          // Its unsigned comparison would admit negative error pointers.
+          if (const TypeRef T = declaredParamType(Shown->Var))
+            SignedAtWidth =
+                T->Kind == NdTypeKind::Int && T->Size == Sz && T->IsSigned;
+        }
+      }
       if (!SignedAtWidth)
         LHS = "(" + typeToC(NdType::makeInt(Sz, true)) + ")" +
               exprStr(*Print, 99);
@@ -9586,11 +9596,6 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
   case ExprKind::Const: {
     if (InSegmentOffset)
       return constStr(E.ConstVal, E.Type);
-    // The catch returns the number its parent's switch compares, even
-    // when the Rust unit shares storage for the original image bytes.
-    if (CurrentFunc && !MsvcCatchContinuations.empty() &&
-        MsvcCatchContinuations.contains({CurrentFunc->Entry, E.ConstVal}))
-      return constStr(E.ConstVal, E.Type);
     if (const auto *Page = linuxLinkerAddress(
             Opts.Image, E.ConstVal, E.Type ? E.Type->Size : 0,
             E.ConstProvenance, E.AddressOwnerVA)) {
@@ -10339,6 +10344,14 @@ std::string HighCWriter::collapseHiLo(const HighExpr &Expr) {
 // its expansion need not match where the unit spells an integer otherwise
 // (Windows' LONG in LPTOP_LEVEL_EXCEPTION_FILTER).
 std::string HighCWriter::formatReturnExpr(const HighExpr &Expr) {
+  // The MSVC dispatcher compares the catch result with original image
+  // addresses or table indices. Relocating it into a copy of the image
+  // would change the value compared by the parent's continuation switch.
+  if (Expr.Kind == ExprKind::Const && CurrentFunc &&
+      CurrentFunc->CxxCatchReturns &&
+      MsvcCatchBlocks.count(CurrentFunc->Entry) &&
+      llvm::is_contained(*CurrentFunc->CxxCatchReturns, Expr.ConstVal))
+    return constStr(Expr.ConstVal, Expr.Type);
   if (FuncReturnType && FuncReturnType->Kind == NdTypeKind::Int) {
     const HighExpr *Value = &Expr;
     if (Value->Kind == ExprKind::Var || Value->Kind == ExprKind::Phi) {
@@ -10759,6 +10772,8 @@ std::optional<uint64_t> HighCWriter::foldReadonlyScalar(va_t Addr,
                                                         uint16_t Size) const {
   if (!isImageDataAddress(Addr) || !Opts.Image ||
       DataSymbolBindings->count(Addr) ||
+      overlapsRuntimeCallablePointerSlot(*Opts.Image, Addr, Size,
+                                         SharedRelocations) ||
       Opts.Image->hasMachOAuthenticatedPointerIn(Addr, Size))
     return std::nullopt;
   const Segment *Seg = Opts.Image->getSegmentFor(Addr);

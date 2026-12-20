@@ -76,11 +76,10 @@ ListView {
         }
         contentItem: ColumnLayout {
             spacing: Theme.spaceMedium
-            Label {
-                textFormat: Text.PlainText
+            SheetHeading {
+                glyph: branch.rewinding ? "clock" : "graph"
+                padding: 0
                 Layout.fillWidth: true
-                color: Theme.text; wrapMode: Text.Wrap
-                font.weight: Font.Medium
                 text: branch.rewinding ? qsTranslate("ChatComposer", "Rewind to a question")
                      : branch.selector ? qsTr("Branch from this message")
                                       : qsTr("Branch before last compaction")
@@ -132,28 +131,9 @@ ListView {
     // One menu for the transcript. Keep an ID, not a delegate or index
     // that may be recycled while the user is reading the commands.
     component MessageCommand: ThemedMenuItem {
-        id: command
-        required property string glyph
-        property color ink: Theme.activityInk
+        ink: Theme.activityInk
         font.pointSize: Theme.smallPointSize
         enabled: visible
-        contentItem: RowLayout {
-            LayoutMirroring.enabled: appearance.rightToLeft
-            LayoutMirroring.childrenInherit: true
-            spacing: Theme.spaceSmall
-            Icon {
-                name: command.glyph
-                color: command.lit ? Theme.menuSelectionText : command.ink
-            }
-            Text {
-                Layout.fillWidth: true
-                textFormat: Text.PlainText
-                text: command.text
-                font: command.font
-                color: command.lit ? Theme.menuSelectionText : Theme.menuText
-                elide: Text.ElideRight
-            }
-        }
     }
     ThemedMenu {
         id: messageMenu
@@ -440,6 +420,8 @@ ListView {
                 newReply = true
             if (old.text !== items[i].text || old.edited !== items[i].edited || old.status !== items[i].status || old.runId !== items[i].runId
                     || old.turnUsage?.elapsedMs !== items[i].turnUsage?.elapsedMs
+                    || old.turnUsage?.effort?.level !== items[i].turnUsage?.effort?.level
+                    || old.turnUsage?.effort?.reason !== items[i].turnUsage?.effort?.reason
                     || old.turnUsage?.recovery !== items[i].turnUsage?.recovery
                     || old.turnUsage?.savedCharacters !== items[i].turnUsage?.savedCharacters)
                 messageModel.setProperty(i, "entry", items[i])
@@ -1056,6 +1038,27 @@ ListView {
                         text: qsTr("Repair in a copy")
                         onClicked: messageList.backend.prepareReplyRecovery(messageRow.entry.id, messageList.sideContext, true)
                     }
+                }
+            }
+            // Show the posted request, not the setting for the next message.
+            // A live receipt belongs to just one run in this conversation.
+            Label {
+                objectName: "answerEffort"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                visible: !messageRow.editing && text.length > 0
+                textFormat: Text.PlainText
+                color: Theme.quiet
+                font.pointSize: Theme.smallPointSize
+                wrapMode: Text.Wrap
+                text: {
+                    const entry = messageRow.entry
+                    if (entry.role !== "assistant" || entry.edited || entry.inherited) return ""
+                    if (entry.status !== "running") return stats.effortText(entry.turnUsage?.effort)
+                    const run = messageList.liveRun
+                    if (!run || run.id !== entry.runId) return ""
+                    if (messageList.owner?.contextUsage?.judgingEffort) return qsTr("Choosing reasoning effort…")
+                    return stats.effortText(run.effort)
                 }
             }
             // Keep the log, time and controls together at the reading edge.

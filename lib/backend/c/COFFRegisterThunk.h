@@ -5,7 +5,8 @@
 //===----------------------------------------------------------------------===//
 /// \file
 /// Project a complete COFF function whose only instruction transfers control
-/// through an incoming register. A regular C call would change the return path.
+/// through an incoming register or its CFG dispatch slot. A regular C call
+/// would change the return path and could overwrite the incoming target.
 //===----------------------------------------------------------------------===//
 #ifndef NEVERD_LIB_BACKEND_C_COFFREGISTERTHUNK_H
 #define NEVERD_LIB_BACKEND_C_COFFREGISTERTHUNK_H
@@ -15,6 +16,7 @@
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <cstddef>
@@ -29,10 +31,12 @@ struct COFFRegisterThunk {
   uint64_t Size;
   llvm::StringRef Assembly;
   llvm::StringRef TargetMacro;
+  va_t DispatchSlot = 0;
 
   /// Return the same declarator for callers that precede the definition.
   std::string write(llvm::raw_ostream &OS, llvm::StringRef Name,
-                    llvm::StringRef Result, llvm::StringRef Symbol) const {
+                    llvm::StringRef Result, llvm::StringRef Symbol,
+                    llvm::StringRef SlotAddress) const {
     const std::string Declaration = Result.str() + " " + Name.str() + "(void)";
     if (!Symbol.empty())
       OS << "/* " << Symbol << " */\n";
@@ -45,7 +49,12 @@ struct COFFRegisterThunk {
        << Declaration
        << " {\n"
           "    __asm__(\""
-       << Assembly << "\");\n}\n";
+       << Assembly << "\"";
+    // An ordinary memory constraint may force a GOT load into RAX. Give
+    // the assembler a link-time address and spell the RIP-relative access.
+    if (DispatchSlot)
+      OS << " : : \"i\"(" << SlotAddress << ") : \"memory\"";
+    OS << ");\n}\n";
     return Declaration;
   }
 };
@@ -78,6 +87,27 @@ coffRegisterThunk(const BinaryImage &Image, va_t Entry, Arch Architecture) {
       Matches(ExceptionEncoding::X64UnwindV1, {0xff, 0xe0}))
     return COFFRegisterThunk{x86reg::RAX, Frame->CodeRange.size(), "jmpq *%rax",
                              "__x86_64__"};
+  // FF /4 with RIP-relative addressing. The effective address must be
+  // the dispatch slot itself, irrespective of its on-disk initializer.
+  constexpr size_t IndirectSize = 2 + sizeof(int32_t);
+  if (Architecture == Arch::X64 && Frame->UnwindOperations.empty() &&
+      Frame->Encoding == ExceptionEncoding::X64UnwindV1 &&
+      Frame->CodeRange.size() == IndirectSize &&
+      Image.isCodeRange(Entry, IndirectSize)) {
+    const auto *Data = Image.readVA(Entry, IndirectSize);
+    if (!Data || Data[0] != 0xff || Data[1] != 0x25)
+      return std::nullopt;
+    const int32_t Disp = llvm::support::endian::read32le(Data + 2);
+    const va_t Next = Frame->CodeRange.End;
+    const va_t Slot = Next + Disp;
+    if ((Slot < Next) != (Disp < 0) || !Slot || Slot % sizeof(uint64_t) ||
+        !Image.hasRuntimeCallablePointerSlotAt(
+            Slot, RuntimeCallablePointerSlotKind::GuardCFDispatch) ||
+        !Image.isDataAddress(Slot) || !Image.readVA(Slot, sizeof(uint64_t)))
+      return std::nullopt;
+    return COFFRegisterThunk{x86reg::RAX, IndirectSize, "jmpq *%c0(%%rip)",
+                             "__x86_64__", Slot};
+  }
   if (Architecture == Arch::AArch64 && Frame->UnwindOperations.size() == 1 &&
       Frame->UnwindOperations.front().Kind == UnwindOperationKind::End &&
       Matches(ExceptionEncoding::ARM64Unpacked, {0x20, 0x01, 0x1f, 0xd6}))

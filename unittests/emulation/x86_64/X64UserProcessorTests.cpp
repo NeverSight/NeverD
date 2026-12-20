@@ -83,9 +83,7 @@ Answer expected(uint32_t Leaf, X64BranchModel Model) {
 }
 
 // The instruction names a feature row lists, as its macro spells them.
-// LM has no instructions. MSVC's traditional preprocessor omits the
-// stringized argument entirely for that row.
-std::vector<llvm::StringRef> names(llvm::StringRef Text = {}) {
+std::vector<llvm::StringRef> names(llvm::StringRef Text) {
   llvm::SmallVector<llvm::StringRef, 8> Parts;
   Text.split(Parts, ',', -1, false);
   std::vector<llvm::StringRef> Names;
@@ -342,8 +340,10 @@ TEST(X64UserProcessorFeatures, EveryReportedFeatureIsAdmitted) {
   const auto Has = [&](llvm::StringRef Name) {
     return Publishes(Capabilities, Name);
   };
+  // LM has no instruction names. Keep a string argument even when the
+  // traditional MSVC preprocessor drops the omitted variadic argument.
 #define NEVERD_X64_USER_FEATURE(Number, Register, Bit, Name, ...)              \
-  for (llvm::StringRef Instruction : names(#__VA_ARGS__))                      \
+  for (llvm::StringRef Instruction : names("" #__VA_ARGS__))                   \
     EXPECT_TRUE(Has(Instruction)) << #Name << " states " << Instruction.str();
 #include "arch/x86_64/X64UserProcessor.def"
 #undef NEVERD_X64_USER_FEATURE

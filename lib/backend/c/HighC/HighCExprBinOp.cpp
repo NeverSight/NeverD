@@ -265,14 +265,18 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
   if (E.Op == NdOp::INT_SUB && E.Operands.size() == 2 &&
       IsZeroLike(E.Operands[1]) && E.Operands[0])
     return exprStr(*E.Operands[0], ParentPrec);
-  // IEEE 754-2019 minimum and maximum propagate a NaN and order -0 below +0:
-  // the type-generic Clang builtins are LLVM's llvm.minimum/llvm.maximum.
   if ((E.Op == NdOp::FLOAT_MIN || E.Op == NdOp::FLOAT_MAX) &&
-      E.Operands.size() == 2 && E.Operands[0] && E.Operands[1])
-    return std::string(E.Op == NdOp::FLOAT_MIN
-                           ? "__builtin_elementwise_minimum("
-                           : "__builtin_elementwise_maximum(") +
-           exprStr(*E.Operands[0]) + ", " + exprStr(*E.Operands[1]) + ")";
+      E.Operands.size() == 2 && E.Operands[0] && E.Operands[1]) {
+    std::string Name = E.Op == NdOp::FLOAT_MIN
+                           ? "__builtin_elementwise_minimum"
+                           : "__builtin_elementwise_maximum";
+    if (E.Type && E.Type->Kind == NdTypeKind::Float)
+      if (const auto It = FloatExtremaHelpers.find({E.Op, E.Type->Size});
+          It != FloatExtremaHelpers.end())
+        Name = It->second;
+    return Name + "(" + exprStr(*E.Operands[0]) + ", " +
+           exprStr(*E.Operands[1]) + ")";
+  }
   if ((E.Op == NdOp::FLOAT_MINNUM || E.Op == NdOp::FLOAT_MAXNUM) &&
       E.Operands.size() == 2 && E.Operands[0] && E.Operands[1]) {
     const char *Name = E.Op == NdOp::FLOAT_MINNUM ? "__builtin_elementwise_min"

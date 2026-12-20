@@ -26,7 +26,7 @@ EngineBackend::EngineBackend(std::unique_ptr<worker::Engine> Owned)
 EngineBackend::~EngineBackend() = default;
 
 bool EngineBackend::offers(const std::string &Operation) const {
-  if (isFileOnlyRead(Operation))
+  if (isFileOnlyOperation(Operation))
     return false;
   const auto *Query = findAnalysisQuery(Operation);
   return !Query || worker::Engine::offersAnalysis(*Query);

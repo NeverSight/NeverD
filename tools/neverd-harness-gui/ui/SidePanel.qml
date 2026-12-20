@@ -25,6 +25,7 @@ Surface {
     signal exportRequested(string sideChatId)
     signal renameRequested(string sideChatId, string title, string suggestion)
     signal contextRequested()
+    property ShortcutGuide shortcutGuide
     signal effortRequested()
     signal viewSelected(int index)
     signal viewDismissed(int index)
@@ -154,19 +155,16 @@ Surface {
                     }
                     onClicked: modelData.directory ? panel.backend.toggleDirectory(modelData.path) : panel.backend.previewFile(modelData.path)
                 }
-                Label {
-                    textFormat: Text.PlainText
+                PaneHint {
                     visible: fileList.count === 0
                     anchors.centerIn: parent
-                    width: parent.width - 2 * Theme.spaceMedium
-                    horizontalAlignment: Text.AlignHCenter
+                    width: parent.width
+                    glyph: "folder"
                     text: qsTr("The project folder has no files yet.\nNotes, scripts and reports appear here.")
-                    color: Theme.secondary
-                    wrapMode: Text.Wrap
                 }
             }
             RowLayout {
-                ActionButton { glyph: "open"; text: qsTr("Open folder"); onClicked: panel.backend.showProjectFolder() }
+                ActionButton { glyph: "open"; glyphColor: Theme.draftInk; text: qsTr("Open folder"); onClicked: panel.backend.showProjectFolder() }
                 Item { Layout.fillWidth: true }
                 ActionButton { glyph: "refresh"; hint: qsTr("Refresh files"); onClicked: panel.backend.refreshFiles() }
             }
@@ -266,6 +264,7 @@ Surface {
             }
         }
         SideChatView {
+            shortcutGuide: panel.shortcutGuide
             id: sideConversation
             visible: panel.activeView.kind === "chat"
             Layout.fillWidth: true; Layout.fillHeight: true

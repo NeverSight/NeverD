@@ -66,7 +66,7 @@ public:
   /// share of the run budget.
   ~HarnessLoop() override;
   void start(QString system, QString prompt, QString sessionPath,
-             const QString &toolHome = {});
+             QString toolHome = {});
   void cancel();
   bool steer(const QString &inputId, const QString &text);
   NphTools &tools() { return Tools; }
@@ -76,6 +76,7 @@ public:
   QString status() const { return Status; }
   QString activity() const { return Activity; }
   int steps() const { return Steps; }
+  const QJsonObject &answerEffort() const { return AnswerEffort; }
   bool running() const { return Running; }
   double liveTps() const { return Client.liveTps(); }
   QJsonObject forkContext(const QString &visibleAnswer) const;
@@ -90,12 +91,22 @@ public:
   QString ProjectDirectory;
   bool prepareReport(const QString &reportId, const QByteArray &bytes,
                      QString &error);
+  // The workspace owns approval decisions. Session files contain only a
+  // reference, never an authorization to execute a saved tool call.
+  using SaveImport = std::function<bool(const QString &digest, QString &error)>;
+  bool prepareImport(const QString &id, const SaveImport &save, QString &error);
+  std::function<void(const QString &id, const QString &digest)> ResumeImport;
+  std::function<void(bool cancelled)> CloseImport;
+  bool resumingImport() const {
+    return WaitingImport && Running && !Completing && !Cancelling;
+  }
+  void finishImportRecovery(const QJsonObject &result, QString error = {});
   // A confirmed write in an unfinished session is already a tool turn.
   bool canSubmitResult() const {
     return !AllowTextContinuation ||
            (!Usage.TextOnlyHistory &&
-            (!ReportPaths.isEmpty() || !ActivePlan.isEmpty() ||
-             Notes.hasNotes()));
+            (!ReportPaths.isEmpty() || !ImportFacts.isEmpty() ||
+             !ActivePlan.isEmpty() || Notes.hasNotes()));
   }
   // A failed audit write stops before the next model request/tool effect.
   std::function<bool(const QJsonObject &, QString &)> Audit;
@@ -110,6 +121,7 @@ public:
   QString RejectedPrompt, StopReason;
   static constexpr QLatin1StringView UnfinishedReply{"Unfinished reply:\n"};
   QString ReplyRecovery;
+  QJsonObject RecoveryDetail;
   qsizetype SavedCharacters = 0;
   bool HandoffBlocked = false;
   // Link a retained turn to its transcript without sending IDs to the model.
@@ -159,8 +171,17 @@ signals:
   void finished(const QString &text, const QString &error, bool cancelled);
 
 private:
+  void startTurn();
+  struct TurnProfile {
+    ModelProfile Request;
+    QString Reason, Preferred;
+    bool NeedsJudge = false;
+  };
+  TurnProfile profileForTurn() const;
+  bool startEffortJudge();
+  void finishEffortJudge(const ModelTurn &turn);
   void next();
-  void appendText(const QString &text);
+  void appendText(const QString &text, bool final = false);
   QString visibleDraft() const;
   void finishChatTimeout(bool unfinishedText);
   void expirePreflight();
@@ -171,7 +192,7 @@ private:
   bool needsTextOnlyHistory(const QJsonArray &groups) const;
   bool continueText(const ModelTurn &turn);
   bool acceptContinuation(ModelTurn &turn);
-  void sendTurn(ModelProfile requestProfile, const QString &instructions,
+  void sendTurn(TurnProfile turn, const QString &instructions,
                 const QJsonArray &input, const QJsonArray &tools,
                 const QJsonObject &estimate);
   QJsonArray history(const QString &checkpoint, const QJsonArray &groups,
@@ -179,7 +200,8 @@ private:
   bool reserveRequest(ModelProfile &requestProfile, const QJsonObject &request);
   void settleRequest(const ModelTurn &turn);
   void scheduleRetry(const ModelTurn &turn);
-  void waitForRetry(QJsonObject event, int delay, int attempt);
+  void waitForRetry(QJsonObject event, int delay, int attempt,
+                    int serverWaitMs);
   bool startRetry();
   bool endRetry(const QString &outcome);
   void beginCompaction(bool forReplay);
@@ -192,10 +214,19 @@ private:
                       const QJsonArray &input, const QJsonArray &tools);
   void acceptCompaction(const ModelTurn &turn);
   QList<QJsonObject> interruptedResults() const;
-  bool prepareEffect(QJsonObject pending, QString &error);
+  bool prepareEffect(QJsonObject pending, QString &error,
+                     const SaveImport &save = {});
+  bool saveSnapshot(const QJsonObject &snapshot, QString &error);
   void rememberReport(const QString &path);
+  void rememberImport(const QJsonObject &result);
+  qsizetype observationBytes() const {
+    return FileReadFacts.size() + ReportPaths.size() + ImportFacts.size();
+  }
   bool restoreResearch(const QJsonObject &context, QString &error);
   bool recoverEffect(QJsonObject &group, bool native, QString &error);
+  bool sealEffect(QJsonObject &group, const QJsonObject &pending, bool native,
+                  const QJsonObject &result, QString summary,
+                  const QString &kind, QString &error);
   bool saveToolProgress();
   bool persist(const QString &answer, const QJsonArray &items, QString &error,
                bool commitReply = false);
@@ -216,8 +247,16 @@ private:
   void complete(QString text, QString error = {}, bool interrupted = false,
                 const QString &draft = {});
   bool audit(QJsonObject event);
-  QString Id, Key, System, Prompt, SessionPath, Status, Activity, Answer;
+  QString Id, Key, System, Prompt, SessionPath, ToolHome;
+  QString Status, Activity, Answer;
   ModelProfile Profile;
+  // Only posted answer requests, never estimates or background summaries.
+  QJsonObject AnswerEffort;
+  // The verdict is scoped to this user turn, including transport retries.
+  bool JudgingEffort = false;
+  QString EffortVerdict;
+  enum class ToolBatch { None, Single, Multiple, Failed };
+  ToolBatch LastBatch = ToolBatch::None;
   std::shared_ptr<RunBudget> Budget;
   ModelClient Client;
   QString StreamedText;
@@ -228,6 +267,8 @@ private:
   int TextFollowups = 0;
   qsizetype MatchingLength = 0, RequestedOverlap = 0;
   QString JoinMarker;
+  QString CompletionMarker;
+  QString AfterCopySpace;
   enum class TextFormat { Plain, Json, Csv };
   TextFormat Format = TextFormat::Plain;
   bool RetryingStructure = false;
@@ -237,6 +278,7 @@ private:
   bool AnswerRequested = false, ProviderRejected = false, FormatCut = false;
   bool TextOnlyTrial = false;
   bool RebuiltThinkingReply = false;
+  bool WaitingImport = false;
   NphTools Tools;
   QJsonArray PastGroups, History, Current, VisibleTools;
   QList<ModelToolCall> Calls;
@@ -258,7 +300,7 @@ private:
   QString Checkpoint, CompactSource, CompactSummary, CheckpointPreview;
   // The active task can carry small exact observations independently of
   // the model's prose. Never ask the next summarizer to transcribe them.
-  QByteArray FileReadFacts, ReportPaths;
+  QByteArray FileReadFacts, ReportPaths, ImportFacts;
   QString ModelCheckpoint;
   QString CompactRetryReason;
   QJsonArray RetainedGroups, RetainedCurrent;

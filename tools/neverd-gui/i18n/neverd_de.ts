@@ -4095,12 +4095,32 @@ Nachher:
         <translation>Automatisch</translation>
     </message>
     <message>
+        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
+        <translation>Nur für F5-Pseudocode. Automatisch verwendet Intel für PE/COFF und Rohabbilder sowie AT&amp;T für ELF und Mach-O. Disassemblierung und Patch-Assemblierung bleiben unverändert.</translation>
+    </message>
+    <message>
         <source>x86/x64 inline assembly:</source>
         <translation>x86/x64-Inline-Assembler:</translation>
     </message>
     <message>
-        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
-        <translation>Nur für den F5-Pseudocode. Im Automatikmodus wird für PE/COFF und Rohabbilder die Intel-Syntax verwendet, für ELF und Mach-O die AT&amp;T-Syntax. Die Disassemblierung und die Assemblierung von Patches bleiben unverändert.</translation>
+        <source>Approve this rename?</source>
+        <translation>Diese Umbenennung genehmigen?</translation>
+    </message>
+    <message>
+        <source>Open saved evidence from Harness, finish pending edits, then enter a question at the selected address.</source>
+        <translation>Öffnen Sie einen gespeicherten Beleg in Harness, schließen Sie ausstehende Änderungen ab und stellen Sie eine Frage zur gewählten Adresse.</translation>
+    </message>
+    <message>
+        <source>Send selection to investigation?</source>
+        <translation>Auswahl an Untersuchung senden?</translation>
+    </message>
+    <message>
+        <source>The project, build or revision changed, or there are unsaved edits. Refresh the evidence.</source>
+        <translation>Projekt, Build oder Revision geändert oder Änderungen nicht gespeichert. Aktualisieren Sie den Beleg.</translation>
+    </message>
+    <message>
+        <source>Undo reviewed rename?</source>
+        <translation>Geprüfte Umbenennung rückgängig machen?</translation>
     </message>
 </context>
 <context>

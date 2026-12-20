@@ -69,8 +69,9 @@ snapshot(StringRef Path, std::optional<int> OpenFD = std::nullopt) {
   if (Status.getSize() > neverd::limits::patch::kMaxInputFileBytes)
     return createStringError(errc::file_too_large,
                              "File exceeds the native edit snapshot limit");
-  // LLVM marks a Windows TempFile for deletion until publication. Read from
-  // the same open file at offset zero while the publisher owns its handle.
+  // TempFile is already open for reading and writing. Windows may mark
+  // it delete-pending, which prevents reopening its name. Read the same
+  // file the publisher owns, from offset zero after flushing the writer.
   auto Read = OpenFD ? MemoryBuffer::getOpenFile(
                            sys::fs::convertFDToNativeFile(*OpenFD), Path,
                            Status.getSize(), /*RequiresNullTerminator=*/true,
@@ -173,7 +174,7 @@ json::Object publish(StringRef Source, StringRef Destination, StringRef Input,
     }
   }
 
-  // Reread the bytes actually written. Digest comparison accounts for every
+  // Recheck the bytes actually written. Digest comparison accounts for every
   // byte, including the original padding and every nonselected slice.
   const auto WrittenDigest = toHex(Expected.final(), /*LowerCase=*/true);
   {

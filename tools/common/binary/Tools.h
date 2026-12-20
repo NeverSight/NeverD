@@ -46,8 +46,8 @@ inline constexpr char WasmModuleOperation[] = "wasm_module";
 inline constexpr char PythonCodeOperation[] = "python_code";
 inline constexpr char PythonListOperation[] = "python_code_list";
 
-/// A shared or in-memory image cannot serve these file-format reads.
-inline constexpr bool isFileOnlyRead(std::string_view Operation) {
+/// Only the file backend reads Python code objects and WebAssembly modules.
+inline constexpr bool isFileOnlyOperation(std::string_view Operation) {
   return Operation == WasmSourceOperation || Operation == WasmModuleOperation ||
          Operation == PythonCodeOperation || Operation == PythonListOperation;
 }
@@ -82,7 +82,7 @@ const AnalysisQuery *findAnalysisQuery(std::string_view Operation);
 Json address();
 Json sourceOptionsSchema();
 
-/// The tools of every session.
+/// Input tool catalog. Discovery is filtered by the active backend.
 const std::vector<Tool> &projectTools();
 /// The tools of a workbench's shared session: its selection, and navigation.
 const std::vector<Tool> &workbenchTools();

@@ -309,3 +309,21 @@ with [Claude Code setup diagnostics](https://code.claude.com/docs/en/troubleshoo
 informed the distinction between navigation, counts and error messages.
 The presentation and contextual checks are local to Harness. No outside
 code or assets were added.
+
+The 1.76 review compared [Codex shortcut discovery](https://developers.openai.com/codex/app/commands/)
+and [Claude Code slash commands](https://code.claude.com/docs/en/commands).
+The read-only guide and layout are local to Harness. The keyboard glyph
+reuses the Microsoft Codicon already shipped in
+tools/neverd-gui/resources/icons/keyboard.svg. No new dependency was added.
+
+The 1.77 review compared [Codex find and chat switching](https://learn.chatgpt.com/docs/reference/commands)
+and [Claude Code history preview](https://code.claude.com/docs/en/interactive-mode#reverse-search-with-ctrlr).
+The QML interactions and sidebar colors are local to Harness. Search reuses
+the Microsoft Codicons in tools/neverd-gui/resources/icons/filter.svg and
+tools/neverd-gui/resources/icons/output_clear.svg. No new dependency was added.
+
+The 1.78 review compared the [Codex attention shortcut](https://learn.chatgpt.com/docs/reference/commands)
+and [Claude Code tab navigation](https://code.claude.com/docs/en/interactive-mode).
+The approval filter, side tab picker and appearance sample are local to
+Harness. They reuse the existing theme roles and Microsoft Codicons; no
+external code, assets or dependencies were added.

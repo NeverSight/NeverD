@@ -32,7 +32,7 @@ Dialog {
     bottomPadding: Theme.dialogPadding
     topPadding: Theme.spaceSmall
     background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
-    header: Label { textFormat: Text.PlainText; text: qsTr("Persistent goal"); color: Theme.text; font.pointSize: Theme.titlePointSize; font.weight: Font.Medium; padding: Theme.dialogPadding; bottomPadding: Theme.spaceSmall }
+    header: SheetHeading { glyph: "bookmark"; ink: Theme.draftInk; text: qsTr("Persistent goal") }
     onOpened: {
         form.scrollToStart()
         editing = !!goal.id && goal.status !== "completed" && !goal.reviewLimitReached
@@ -73,7 +73,7 @@ Dialog {
                     placeholderText: qsTr("Describe the expected outcome and when it is complete…")
                     placeholderTextColor: Theme.quiet; color: Theme.text
                     wrapMode: TextEdit.Wrap; selectByMouse: true; padding: 12
-                    background: Rectangle { color: Theme.raised; radius: Theme.controlRadius; border.color: objective.activeFocus ? Theme.focusBorder : Theme.inputBorder }
+                    background: Rectangle { color: Theme.raised; radius: Theme.controlRadius; border.color: Theme.fieldEdge(objective.activeFocus, objective.enabled && objective.hovered) }
                 }
             }
             GridLayout {

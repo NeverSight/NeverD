@@ -2512,7 +2512,7 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Original source:
 %1</source>
-        <translation>الشيفرة المصدرية الأصلية:
+        <translation>المصدر الأصلي:
 %1</translation>
     </message>
 </context>
@@ -4119,12 +4119,32 @@ After:
         <translation>تلقائي</translation>
     </message>
     <message>
-        <source>x86/x64 inline assembly:</source>
-        <translation>التجميع المضمّن لمعمارية x86/x64:</translation>
+        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
+        <translation>للشيفرة الزائفة في F5 فقط. يختار الوضع التلقائي Intel لملفات PE/COFF والصور الخام وAT&amp;T لملفات ELF وMach-O. لا يتغير التفكيك ولا تجميع التصحيحات.</translation>
     </message>
     <message>
-        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
-        <translation>ينطبق هذا الخيار على الشيفرة الزائفة في F5 فقط. يستخدم الوضع التلقائي صيغة Intel لملفات PE/COFF والصور الخام وصيغة AT&amp;T لملفات ELF وMach-O. لا يتغير تفكيك التعليمات أو تجميع التصحيحات.</translation>
+        <source>x86/x64 inline assembly:</source>
+        <translation>التجميع المضمّن x86/x64:</translation>
+    </message>
+    <message>
+        <source>Approve this rename?</source>
+        <translation>هل توافق على إعادة التسمية؟</translation>
+    </message>
+    <message>
+        <source>Open saved evidence from Harness, finish pending edits, then enter a question at the selected address.</source>
+        <translation>افتح الدليل المحفوظ من Harness وأكمل التعديلات المعلقة ثم أدخل سؤالًا عن العنوان المحدد.</translation>
+    </message>
+    <message>
+        <source>Send selection to investigation?</source>
+        <translation>هل تريد إرسال التحديد إلى التحقيق؟</translation>
+    </message>
+    <message>
+        <source>The project, build or revision changed, or there are unsaved edits. Refresh the evidence.</source>
+        <translation>تغير المشروع أو الإصدار أو المراجعة، أو توجد تعديلات غير محفوظة. حدّث الدليل.</translation>
+    </message>
+    <message>
+        <source>Undo reviewed rename?</source>
+        <translation>هل تريد التراجع عن إعادة التسمية التي تمت مراجعتها؟</translation>
     </message>
 </context>
 <context>

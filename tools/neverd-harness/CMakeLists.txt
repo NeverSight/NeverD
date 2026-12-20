@@ -59,13 +59,13 @@ set(NEVERD_HARNESS_SOURCES
   gateway/ClientRegistration.cpp gateway/ClientListing.cpp gateway/GatewayProbe.cpp gateway/BackupCipher.cpp ../neverd-mcp/ClientSetup.cpp
   ToolCommands.cpp runtime/ToolCatalog.cpp runtime/ToolHub.cpp runtime/StdioMcpClient.cpp
   project/ProjectStore.cpp project/MemoryStore.cpp project/GoalState.cpp project/ConversationInput.cpp project/EvidenceStore.cpp
-  runtime/SessionUsage.cpp runtime/GoalReview.cpp runtime/Advisor.cpp
+  runtime/SessionUsage.cpp runtime/GoalReview.cpp runtime/Advisor.cpp runtime/EffortPolicy.cpp
   platform/AppPaths.cpp platform/Translation.cpp platform/WorkbenchSettings.cpp
   models/ModelProfile.cpp models/Credentials.cpp models/ProviderCodec.cpp models/ModelClient.cpp
   models/ModelMetadataLookup.cpp
   runtime/NphTools.cpp runtime/AnalysisSession.cpp runtime/ContextUsage.cpp runtime/HarnessLoop.cpp runtime/ResearchRuntime.cpp runtime/ExecutionTrace.cpp runtime/EvidenceCapture.cpp
   runtime/AnswerSchema.cpp runtime/EvidenceReview.cpp runtime/LiteralCheck.cpp runtime/BuiltinActions.cpp runtime/BuiltinTools.cpp runtime/WorkerSession.cpp runtime/ChangeReview.cpp runtime/ArmFunctionModes.cpp runtime/MemoryLearner.cpp project/ResearchPlan.cpp)
-set(NEVERD_HARNESS_CONTROLLERS app/ConversationTitle.cpp app/HarnessController.cpp app/HarnessModelController.cpp app/HarnessInputController.cpp app/HarnessEvidenceController.cpp app/HarnessContextController.cpp
+set(NEVERD_HARNESS_CONTROLLERS app/ConversationTitle.cpp app/HarnessController.cpp app/HarnessModelController.cpp app/HarnessInputController.cpp app/HarnessEvidenceController.cpp app/WorkbenchHandoff.cpp app/HarnessContextController.cpp
   app/HarnessSideChatController.cpp app/HarnessGoalController.cpp app/SideChat.cpp app/HarnessReviewController.cpp app/HarnessArmModesController.cpp app/HarnessMemoryController.cpp app/HarnessWorkbenchController.cpp)
 # The settings preview and CLI must use the same offline model budgets.
 add_library(neverd-harness-model-defaults STATIC models/ModelDefaults.cpp)
@@ -75,10 +75,11 @@ qt_add_resources(neverd-harness-model-defaults harness_model_defaults
   PREFIX "/harness" FILES models/models.json)
 
 # The CLI owns the runtime. Direct unit tests reuse the private build objects.
+include("${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app/DesktopIpc.cmake")
 add_library(neverd-harness-objects OBJECT ${NEVERD_HARNESS_CONTROLLERS} ${NEVERD_HARNESS_SOURCES})
 target_compile_features(neverd-harness-objects PUBLIC cxx_std_20)
 target_link_libraries(neverd-harness-objects PRIVATE tomlplusplus::tomlplusplus)
-target_link_libraries(neverd-harness-objects PUBLIC neverd-harness-crypto)
+target_link_libraries(neverd-harness-objects PUBLIC neverd-harness-crypto neverd_desktop_ipc)
 target_include_directories(neverd-harness-objects PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 # Languages.def: the workbench's interface languages are the Harness's too.
 target_include_directories(neverd-harness-objects PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app")
@@ -188,14 +189,33 @@ if(BUILD_TESTING)
     set_tests_properties(NeverDHarness.Chat${suite} PROPERTIES
       LABELS "NeverDHarness" TIMEOUT 360)
   endforeach()
+  add_test(NAME NeverDHarness.ChatEffort
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatEffort.py"
+            "$<TARGET_FILE:neverd-harness>" --self-test)
+  set_tests_properties(NeverDHarness.ChatEffort PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
   add_test(NAME NeverDHarness.ChatPreviewPolicy
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatPreview.py"
             "$<TARGET_FILE:neverd-harness>" --self-test)
   set_tests_properties(NeverDHarness.ChatPreviewPolicy PROPERTIES LABELS "NeverDHarness" TIMEOUT 120)
+  add_test(NAME NeverDHarness.HandoffStudy
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/HandoffStudy.py" --self-test)
+  set_tests_properties(NeverDHarness.HandoffStudy PROPERTIES LABELS "NeverDHarness")
   add_test(NAME NeverDHarness.ChatStudies
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatStudies.py"
             --self-test "$<TARGET_FILE:neverd-harness>")
   set_tests_properties(NeverDHarness.ChatStudies PROPERTIES LABELS "NeverDHarness" TIMEOUT 120)
+  add_test(NAME NeverDHarness.ChatDiagnostics
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatDiagnostics.py"
+            "$<TARGET_FILE:neverd-harness>")
+  set_tests_properties(NeverDHarness.ChatDiagnostics PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
+  add_test(NAME NeverDHarness.ChatCompactionQuality
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatCompactionQualityTests.py"
+            "$<TARGET_FILE:neverd-harness>")
+  set_tests_properties(NeverDHarness.ChatCompactionQuality PROPERTIES LABELS "NeverDHarness" TIMEOUT 120)
+  add_test(NAME NeverDHarness.ChatAutomatic
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatAutomatic.py"
+            --self-test "$<TARGET_FILE:neverd-harness>")
+  set_tests_properties(NeverDHarness.ChatAutomatic PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
   add_test(NAME NeverDHarness.ChatArena
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatArena.py"
             --self-test "$<TARGET_FILE:neverd-harness>")
@@ -214,14 +234,15 @@ if(BUILD_TESTING)
             "$<TARGET_FILE:neverd-harness>" --self-test)
   set_tests_properties(NeverDHarness.ChatScore NeverDHarness.ChatScoreAccounting NeverDHarness.ChatQuality
     PROPERTIES LABELS "NeverDHarness" TIMEOUT 120)
-  add_test(NAME NeverDHarness.CommandLine COMMAND neverd-harness --help)
+  add_test(NAME NeverDHarness.CommandLine COMMAND neverd-harness --language en --help)
   set_tests_properties(NeverDHarness.CommandLine PROPERTIES
     LABELS "NeverDHarness" PASS_REGULAR_EXPRESSION "serve --stdio or run")
   qt_add_executable(NeverDHarnessFixtureMcp tests/FixtureMcp.cpp)
   target_link_libraries(NeverDHarnessFixtureMcp PRIVATE Qt6::Core)
   qt_add_executable(NeverDHarnessChangeReviewTests tests/ChangeReviewTests.cpp)
   target_link_libraries(NeverDHarnessChangeReviewTests PRIVATE neverd-harness-objects Qt6::Test)
-  add_test(NAME NeverDHarness.ChangeReview COMMAND NeverDHarnessChangeReviewTests)
+  add_test(NAME NeverDHarness.ChangeReview COMMAND NeverDHarnessChangeReviewTests
+    -o "${CMAKE_BINARY_DIR}/ChangeReview-qtest.txt,txt" -o "-,txt")
   set_tests_properties(NeverDHarness.ChangeReview PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
   qt_add_executable(NeverDHarnessTests tests/ProjectStoreTests.cpp)
   target_compile_features(NeverDHarnessTests PRIVATE cxx_std_20)
@@ -257,6 +278,9 @@ if(BUILD_TESTING)
       target_compile_options(${_target} PRIVATE /utf-8)
     endif()
   endforeach()
+  # Both suites switch interface languages inside the test process.
+  target_link_libraries(NeverDHarnessMemoryTests PRIVATE neverd-harness-translations)
+  target_link_libraries(NeverDHarnessModelTests PRIVATE neverd-harness-translations)
   add_test(NAME NeverDHarness.Models COMMAND NeverDHarnessModelTests)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # On one CPU, Qt's HTTP thread nearly always waits for this thread as a
@@ -278,7 +302,10 @@ if(BUILD_TESTING)
   target_link_libraries(NeverDHarnessInteractionTests PRIVATE Qt6::Gui)
   add_dependencies(NeverDHarnessInteractionTests NeverDHarnessFixtureMcp neverd-harness)
   set_tests_properties(NeverDHarness.Interactions PROPERTIES LABELS "NeverDHarness" TIMEOUT 60)
-  # On macOS the first 320 cases alone took 180 s. Keep the shorter handoff
-  # check above independent of the time budget for the full model suite.
-  set_tests_properties(NeverDHarness.Models PROPERTIES LABELS "NeverDHarness" TIMEOUT 360)
+  set_tests_properties(NeverDHarness.Models PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
+  if(APPLE)
+    # The hosted macOS runner reached row 334 of 439 at 180 s. This is
+    # the whole QtTest process, not a deadline for an individual request.
+    set_property(TEST NeverDHarness.Models PROPERTY TIMEOUT 360)
+  endif()
 endif()

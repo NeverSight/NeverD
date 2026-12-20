@@ -71,7 +71,7 @@ struct ChatPhases {
     void record(const ModelTurn &turn, const ContextUsage &measured,
                 qint64 input, qint64 output);
     QJsonObject toJson() const;
-  } Answer, Summary, Retry;
+  } Answer, Summary, Retry, Judge;
   qint64 FirstTextMs = -1, RetryWaitMs = 0, PreviewJoinMs = -1;
   QJsonObject PrefixExperiment;
   bool Prepared = false;

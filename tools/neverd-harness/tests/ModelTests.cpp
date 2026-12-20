@@ -21,6 +21,7 @@
 #include "runtime/EvidenceReview.h"
 #include "runtime/HarnessLoop.h"
 #include "runtime/LiteralCheck.h"
+#include "runtime/NphTools.h"
 #include "runtime/ResearchRuntime.h"
 
 #include <QCryptographicHash>
@@ -34,6 +35,7 @@
 #include <QTemporaryDir>
 #include <QUuid>
 #include <QtTest>
+#include <optional>
 #ifndef Q_OS_WIN
 #include <sys/stat.h>
 #ifdef Q_OS_LINUX
@@ -5290,13 +5292,17 @@ private slots:
     ModelProfile profile;
     profile.Model = "mock";
     profile.BaseUrl = server.url();
+    profile.Capabilities = {
+        {"effort", QJsonObject{{"supported_levels",
+                                QJsonArray{"low", "medium", "high"}}}}};
     HarnessLoop loop("project", "main", profile, "",
                      std::make_shared<RunBudget>());
     loop.AllowTextContinuation = true;
     loop.TransientRetryDelayMs = 5;
     QSignalSpy done(&loop, &HarnessLoop::finished);
-    loop.start("Test", "Question", path);
+    loop.start("Test", "Hello", path);
     QTRY_COMPARE(server.Requests.size(), 1);
+    QCOMPARE(server.Requests[0]["reasoning"].toObject()["effort"], "low");
     server.respond(0, {{"error", QJsonObject{{"message", "busy"}}}}, 503);
     QTRY_COMPARE(server.Requests.size(), 2);
     QCOMPARE(server.Requests[1], server.Requests[0]);
@@ -5306,7 +5312,7 @@ private slots:
           400);
       QTRY_COMPARE(done.size(), 1);
       QCOMPARE(loop.status(), "interrupted");
-      QCOMPARE(loop.RejectedPrompt, "Question");
+      QCOMPARE(loop.RejectedPrompt, "Hello");
       QCOMPARE(server.Requests.size(), 2);
       return;
     }
@@ -5336,6 +5342,19 @@ private slots:
     QVERIFY(groups.first().toObject()["plainChat"].toBool());
     if (outcome == "output_limit")
       QCOMPARE(groups.first().toObject()["answer"].toString(), "First line.");
+    else {
+      // A retry stays at low. A short follow-up with history is not an opener.
+      HarnessLoop next("project", "main", profile, "",
+                       std::make_shared<RunBudget>());
+      next.AllowTextContinuation = true;
+      QSignalSpy finished(&next, &HarnessLoop::finished);
+      next.start("Test", "Why?", path);
+      QVERIFY(server.waitForRequest(2));
+      QCOMPARE(server.Requests[2]["reasoning"].toObject()["effort"], "medium");
+      server.respond(2, response(answer("Because.")));
+      QTRY_COMPARE(finished.size(), 1);
+      QCOMPARE(server.Requests.size(), 3);
+    }
   }
   void deepSeekContinuationOverlap_data() {
     QTest::addColumn<QString>("opening");
@@ -5754,6 +5773,17 @@ private slots:
     QCOMPARE(done[0][0].toString(), "done");
     QCOMPARE(server.Requests.size(), first + 2);
     QCOMPARE(reads, 1);
+  }
+  void toolCleanupBelongsToTheOriginalSession() {
+    // Start a new run in the same slot before the previous host drains.
+    int oldCompletions = 0, newCompletions = 0;
+    std::optional<NphTools> tools;
+    tools.emplace("project", "old");
+    tools->close([&] { ++oldCompletions; });
+    tools.emplace("project", "new");
+    tools->close([&] { ++newCompletions; });
+    QTRY_COMPARE(newCompletions, 1);
+    QCOMPARE(oldCompletions, 0);
   }
   // A loop destroyed while its tools still close, as a conversation removed
   // right after it was stopped, is not called back afterwards; it only
@@ -6351,6 +6381,167 @@ private slots:
 #endif
     server.respond(1, response(answer("Read the notes.")));
     QTRY_COMPARE(done.size(), 1);
+  }
+  void interruptedObjectApproval_data() {
+    QTest::addColumn<QString>("cut");
+    for (const auto *cut :
+         {"waiting", "approved", "denied", "cancelled", "registered", "changed",
+          "forged", "missing", "unconfirmed"})
+      QTest::newRow(cut) << QString::fromLatin1(cut);
+  }
+  void interruptedObjectApproval() {
+    QFETCH(QString, cut);
+    Server server;
+    QTemporaryDir directory;
+    const auto home = directory.filePath("home");
+    const auto root = directory.filePath("project");
+    const auto context = QDir(ProjectStore::stateDirectory(root))
+                             .filePath("router/context.json");
+    const auto config = QDir(home).filePath("config.json");
+    QString error, id, record;
+    QJsonObject snapshot, decision;
+    const bool committed = cut == "registered" || cut == "unconfirmed";
+    const bool blocked = cut == "changed" || cut == "forged" ||
+                         cut == "missing" || cut == "unconfirmed";
+    QFile file(QDir(root).filePath("manifest.txt"));
+    {
+      HarnessController controller(home);
+      controller.enableInteractiveObjectApprovals();
+      QVERIFY(controller.initialize(error));
+      QVERIFY(controller.createProject("Review", root));
+      QVERIFY(file.open(QIODevice::WriteOnly));
+      file.write("original");
+      file.close();
+      ModelProfile profile;
+      profile.Model = "mock";
+      profile.BaseUrl = server.url();
+      QVERIFY(controller.updateModelSettings(profile.toJson().toVariantMap(),
+                                             "", false, ""));
+      controller.setDraft("Register the manifest");
+      QVERIFY(controller.sendRequest(""));
+      QVERIFY(server.waitForRequest(0));
+      server.respond(0, response({toolCall("add_analysis_object", "import",
+                                           {{"path", "manifest.txt"},
+                                            {"reason", "Review manifest"}})}));
+      QTRY_COMPARE(controller.analysisObjectApprovals().size(), 1);
+      id =
+          controller.analysisObjectApprovals().first().toMap()["id"].toString();
+      record = QDir(home).filePath("object-approvals/" + id + ".json");
+      QVERIFY(ProjectStore::readJson(context, snapshot, error));
+      QVERIFY(ProjectStore::readJson(record, decision, error));
+      QCOMPARE(decision["phase"].toString(), "waiting");
+      if (cut != "waiting" && cut != "cancelled") {
+        if (committed)
+          connect(&controller, &HarnessController::notice, this, [&] {
+            QVERIFY(ProjectStore::readJson(record, decision, error));
+          });
+        QVERIFY(controller.resolveAnalysisObjectApproval(id, cut != "denied"));
+        if (committed)
+          QTRY_COMPARE(decision["phase"].toString(), "executing");
+        else {
+          QVERIFY(ProjectStore::readJson(record, decision, error));
+          QCOMPARE(decision["phase"].toString(),
+                   cut == "denied" ? "denied" : "approved");
+        }
+      }
+      controller.cancelRun();
+      QTRY_VERIFY(!controller.running());
+      QVERIFY(controller.flush(error));
+    }
+    // Restore the actual pre-receipt checkpoint, not a synthesized grant.
+    // The project, including any completed registration, stays on disk.
+    if (cut == "forged")
+      snapshot["checkpoint"] = "different conversation";
+    if (cut == "changed") {
+      QVERIFY(file.open(QIODevice::Append));
+      file.write("changed");
+      file.close();
+    }
+    if (cut == "unconfirmed") {
+      auto project = ProjectStore::open(root, error);
+      QVERIFY(project);
+      QCOMPARE(project->Objects.size(), 1);
+      project->Objects.clear();
+      QVERIFY(ProjectStore::save(*project, error));
+    }
+    if (cut == "waiting") {
+      QJsonObject settings;
+      QVERIFY(ProjectStore::readJson(config, settings, error));
+      settings["autoAddAnalysisObjects"] = true;
+      QVERIFY(ProjectStore::writeJson(config, settings, error));
+    }
+    QVERIFY(ProjectStore::writeJson(context, snapshot, error));
+    if (cut != "missing")
+      QVERIFY(ProjectStore::writeJson(record, decision, error));
+    else
+      QVERIFY(!QFileInfo::exists(record));
+
+    const auto sent = server.Requests.size();
+    HarnessController resumed(home);
+    resumed.enableInteractiveObjectApprovals();
+    QVERIFY(resumed.initialize(error));
+    QVERIFY(resumed.openProject(root));
+    resumed.setDraft("Continue");
+    QVERIFY(resumed.sendRequest(""));
+    if (cut == "waiting" || cut == "cancelled") {
+      QTRY_COMPARE(resumed.analysisObjectApprovals().size(), 1);
+      QCOMPARE(
+          resumed.analysisObjectApprovals().first().toMap()["id"].toString(),
+          id);
+      QCOMPARE(server.Requests.size(), sent);
+      QVERIFY(resumed.resolveAnalysisObjectApproval(id, true));
+      QVERIFY(!resumed.resolveAnalysisObjectApproval(id, true));
+      if (cut == "cancelled") {
+        resumed.cancelRun();
+        QTRY_VERIFY(!resumed.running());
+        QCOMPARE(server.Requests.size(), sent);
+        QVERIFY(ProjectStore::readJson(record, decision, error));
+        QCOMPARE(decision["phase"].toString(), "cancelled");
+        resumed.setDraft("Continue without registering");
+        QVERIFY(resumed.sendRequest(""));
+      }
+    }
+    if (blocked) {
+      QTRY_VERIFY(!resumed.running());
+      QCOMPARE(server.Requests.size(), sent);
+      QJsonObject unchanged;
+      QVERIFY(ProjectStore::readJson(context, unchanged, error));
+      QCOMPARE(unchanged, snapshot);
+    } else {
+      QVERIFY(server.waitForRequest(sent));
+      QJsonArray results;
+      for (const auto &item : server.Requests[sent]["input"].toArray()) {
+        const auto message = item.toObject();
+        if (message["type"] == "function_call_output" &&
+            message["call_id"] == "import")
+          results.append(
+              QJsonDocument::fromJson(message["output"].toString().toUtf8())
+                  .object());
+      }
+      QCOMPARE(results.size(), 1);
+      const auto result = results.first().toObject();
+      if (cut == "denied" || cut == "cancelled")
+        QCOMPARE(result["error_code"].toString(), cut);
+      else {
+        QCOMPARE(result["decision"].toString(), "approved");
+        if (committed)
+          QCOMPARE(result["objectId"], decision["objectId"]);
+        QJsonObject sealed;
+        QVERIFY(ProjectStore::readJson(context, sealed, error));
+        QCOMPARE(
+            QJsonDocument::fromJson(sealed["importFacts"].toString().toUtf8())
+                .object(),
+            result);
+      }
+      QVERIFY(!QFileInfo::exists(record));
+      server.respond(sent, response({submission("done", "Finished", {})}));
+      QTRY_VERIFY(!resumed.running());
+    }
+    QVERIFY(resumed.analysisObjectApprovals().isEmpty());
+    const auto project = ProjectStore::open(root, error);
+    QVERIFY(project);
+    QCOMPARE(project->Objects.size(),
+             blocked || cut == "denied" || cut == "cancelled" ? 0 : 1);
   }
   void chainedFileReadsKeepLiteralAnswers() {
     Server server;
@@ -9696,9 +9887,11 @@ private slots:
       auto summary = original;
       summary.useShortReplyEffort(true);
       QCOMPARE(summary.ReasoningEffort,
-               original.officialDeepSeek() || *effort ? "low" : "");
+               original.officialDeepSeek() || *effort || expected == "none"
+                   ? "low"
+                   : "");
       auto review = original;
-      review.useGoalReviewEffort();
+      review.useReviewEffort();
       if (!*effort && expected == "none" && !original.officialDeepSeek()) {
         const auto verdict = ProviderCodec::request(review, {}, {}, {});
         QCOMPARE(verdict["reasoning"].toObject()["effort"].toString(), "none");
@@ -9796,10 +9989,14 @@ private slots:
                 : wire[responses ? "reasoning" : "output_config"]
                       .toObject()["effort"]
                       .toString();
-        QCOMPARE(effort, off ? QString(responses ? "none" : "")
-                         : disabled
-                             ? QString{}
-                             : QString(phase == "summary" ? "low" : "high"));
+        // The summary selects its own level on both verified routes.
+        // The codec alone must not invent one for an unresolved answer.
+        if (off)
+          QCOMPARE(effort, responses ? "none" : "");
+        else if (phase == "summary")
+          QCOMPARE(effort, "low");
+        else
+          QCOMPARE(effort, base.ReasoningEffort);
         if (!responses)
           QCOMPARE(wire["thinking"].toObject()["type"].toString(),
                    off ? "disabled" : "enabled");
@@ -10658,6 +10855,267 @@ private slots:
         ModelProtocol::Responses,
         R"({"status":"failed","error":{"message":"max_output_tokens"}})");
     QVERIFY(!failure.OutputLimited);
+  }
+  void automaticEffort_data() {
+    QTest::addColumn<bool>("plain");
+    QTest::addColumn<QString>("prompt");
+    QTest::addColumn<QString>("saved");
+    QTest::addColumn<QString>("initial");
+    QTest::newRow("quick") << true << "Hello" << "" << "low";
+    QTest::newRow("multiline") << true << "Compare:\nA\nB" << "" << "judge";
+    QTest::newRow("long") << true
+                          << QString(model_limits::kQuickChatCharacters + 1,
+                                     'x')
+                          << "" << "judge";
+    QTest::newRow("analysis") << false << "Review" << "" << "high";
+    QTest::newRow("manual") << true << "Hello" << "medium" << "medium";
+    QTest::newRow("short-proof") << true << "Prove P ≠ NP" << "" << "high";
+    QTest::newRow("math") << true << "∫ x sin(x) dx" << "" << "high";
+    QTest::newRow("code") << true << "Why?\n```cpp\nf(i++, i);\n```" << ""
+                          << "high";
+    QTest::newRow("several") << true << "How? Why?" << "" << "high";
+    QTest::newRow("question-punctuation")
+        << true << "Really?!" << "" << "judge";
+    QTest::newRow("definition")
+        << true << "What is a deadlock?" << "" << "judge";
+    QTest::newRow("constraints") << true << "A<B, B≤C. A?C" << "" << "high";
+    QTest::newRow("ambiguous-manual")
+        << true << "Choose a name" << "medium" << "medium";
+    QTest::newRow("german") << true << "Beweise die Aussage." << "" << "high";
+    QTest::newRow("translated-code")
+        << true << "Translate to Spanish:\n```\nWhy does it fail?\n```" << ""
+        << "low";
+    QTest::newRow("manual-complex")
+        << true << "Diagnose the race condition" << "low" << "low";
+    QTest::newRow("quoted")
+        << true << "翻译成英文：为什么会死锁？" << "" << "low";
+  }
+  void automaticEffort() {
+    QFETCH(bool, plain);
+    QFETCH(QString, prompt);
+    QFETCH(QString, saved);
+    QFETCH(QString, initial);
+    Server server;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    profile.ReasoningEffort = saved;
+    profile.Capabilities = {
+        {"effort", QJsonObject{{"supported_levels",
+                                QJsonArray{"high", "low", "medium", "max"}}}}};
+    HarnessLoop loop("project", "main", profile, "",
+                     std::make_shared<RunBudget>());
+    loop.AllowTextContinuation = plain;
+    int reads = 0;
+    QString error;
+    QVERIFY(loop.tools().add(
+        "inspect", "Read once", {},
+        [&](auto call) {
+          ++reads;
+          NphTools::succeed(call, {{"value", "observed"}});
+        },
+        error));
+    QSignalSpy done(&loop, &HarnessLoop::finished);
+    loop.start("Test", prompt, {});
+    QVERIFY(server.waitForRequest(0));
+    const auto check = [&](int step, const QString &level) {
+      const auto request = server.Requests[step];
+      QCOMPARE(request["model"].toString(), profile.Model);
+      QCOMPARE(request["reasoning"].toObject()["effort"].toString(), level);
+      QCOMPARE(loop.answerEffort()["level"].toString(), level);
+      QCOMPARE(request["max_output_tokens"].toInt(), profile.OutputTokens);
+    };
+    int step = 0;
+    if (initial == "judge") {
+      QVERIFY(!server.Requests[0].contains("tools"));
+      QVERIFY(loop.answerEffort().isEmpty());
+      server.respond(step++, response(answer("medium")));
+      QVERIFY(server.waitForRequest(step));
+      initial = "medium";
+      QCOMPARE(loop.answerEffort()["reason"], "judge");
+    }
+    check(step, initial);
+    server.respond(step++, response({toolCall("inspect", "one")}));
+    QVERIFY(server.waitForRequest(step));
+    check(step,
+          saved.isEmpty() ? (initial == "high" ? "high" : "medium") : saved);
+    if (!saved.isEmpty())
+      QCOMPARE(loop.answerEffort()["reason"], "manual");
+    else if (initial != "high") {
+      QCOMPARE(loop.answerEffort()["reason"], "tool");
+      QCOMPARE(loop.answerEffort()["first"].toObject()["level"], initial);
+    }
+    server.respond(step++, response(answer("done")));
+    QTRY_COMPARE(done.size(), 1);
+    QCOMPARE(reads, 1);
+    QCOMPARE(server.Requests.size(), step);
+  }
+  void cancellingEffortJudgeSkipsAnswer() {
+    Server server;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    profile.Capabilities = {
+        {"effort", QJsonObject{{"supported_levels",
+                                QJsonArray{"low", "medium", "high"}}}}};
+    auto budget = std::make_shared<RunBudget>();
+    HarnessLoop loop("project", "main", profile, "", budget);
+    loop.AllowTextContinuation = true;
+    QSignalSpy done(&loop, &HarnessLoop::finished);
+    loop.start("Test", "Choose a name", {});
+    QVERIFY(server.waitForRequest(0));
+    QVERIFY(loop.contextUsage()["judgingEffort"].toBool());
+    loop.cancel();
+    QTRY_COMPARE(done.size(), 1);
+    QVERIFY(done[0][2].toBool());
+    QCOMPARE(server.Requests.size(), 1);
+    QVERIFY(loop.answerEffort().isEmpty());
+    QCOMPARE(budget->Active, 0);
+  }
+  void automaticEffortTracksToolOutcomes() {
+    Server server;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    profile.Capabilities = {
+        {"effort", QJsonObject{{"supported_levels",
+                                QJsonArray{"low", "medium", "high"}}}}};
+    HarnessLoop loop("project", "main", profile, "",
+                     std::make_shared<RunBudget>());
+    loop.AllowTextContinuation = true;
+    QString error;
+    int calls = 0;
+    QVERIFY(loop.tools().add(
+        "inspect", "Read", {},
+        [&](auto call) {
+          if (++calls == 1)
+            call->fail({"read_error", "temporary failure"});
+          else
+            NphTools::succeed(call, {{"text", "deadlock: prove this"}});
+        },
+        error));
+    QSignalSpy done(&loop, &HarnessLoop::finished);
+    loop.start("Test", "Hello", {});
+    const auto step = [&](int i, const QString &level, const QString &reason,
+                          QJsonArray output) {
+      QVERIFY(server.waitForRequest(i));
+      QCOMPARE(server.Requests[i]["reasoning"].toObject()["effort"].toString(),
+               level);
+      const auto receipt = loop.answerEffort();
+      QCOMPARE(receipt["level"].toString(), level);
+      QCOMPARE(receipt["reason"].toString(), reason);
+      QVERIFY(!QJsonDocument(receipt).toJson().contains("deadlock"));
+      if (i)
+        QCOMPARE(receipt["first"].toObject()["level"], "low");
+      server.respond(i, response(output));
+    };
+    step(0, "low", "short", {toolCall("inspect", "first")});
+    step(1, "high", "failure", {toolCall("inspect", "retry")});
+    step(2, "medium", "tool",
+         {toolCall("inspect", "a"), toolCall("inspect", "b")});
+    step(3, "high", "tools", answer("done"));
+    QTRY_COMPARE(done.size(), 1);
+    QCOMPARE(calls, 4);
+    QCOMPARE(server.Requests.size(), 4);
+  }
+  void automaticEffortCapabilities() {
+    using Task = ModelProfile::EffortTask;
+    using Protocol = ModelProtocol;
+    ModelProfile profile;
+    profile.Model = "gpt-5.4";
+    auto settings = profile.toJson();
+    settings["reasoningEffort"] = "auto";
+    QString error;
+    const auto loaded = ModelProfile::fromJson(settings, error);
+    QVERIFY2(loaded, qPrintable(error));
+    QCOMPARE(loaded->toJson(), profile.toJson());
+    QString sent;
+    const auto effort = [&](Task task) {
+      auto request = profile;
+      request.useAutomaticEffort(task);
+      const auto body = ProviderCodec::request(request, {}, {}, {}, &sent);
+      if (profile.Protocol == Protocol::ChatCompletions)
+        return body["reasoning_effort"].toString();
+      const auto *field = profile.Protocol == Protocol::Messages
+                              ? "output_config"
+                              : "reasoning";
+      return body[field].toObject()["effort"].toString();
+    };
+    QCOMPARE(effort(Task::Quick), "low");
+    QCOMPARE(effort(Task::Conversation), "medium");
+    QCOMPARE(effort(Task::Analysis), "high");
+    QVERIFY(profile.ReasoningEffort.isEmpty());
+    profile.BaseUrl = "https://api.morphllm.com/v1";
+    profile.Model = "morph-dsv41flash-1214";
+    QCOMPARE(effort(Task::Quick), "low");
+    QCOMPARE(effort(Task::Conversation), "medium");
+    QCOMPARE(effort(Task::Analysis), "high");
+    profile.Capabilities = {
+        {"effort", QJsonObject{{"supported_levels", QJsonArray{"medium"}}}}};
+    QCOMPARE(effort(Task::Analysis), "medium");
+    profile.Capabilities = {};
+    profile.Model += "-fast";
+    QVERIFY(effort(Task::Quick).isEmpty());
+    profile.Model = "morph-dsv41flash-1214";
+    profile.BaseUrl = "https://api.morphllm.com/proxy";
+    QVERIFY(effort(Task::Quick).isEmpty());
+    profile.BaseUrl = "https://api.openai.com/v1";
+    profile.Model = "unknown";
+    QVERIFY(effort(Task::Analysis).isEmpty());
+    QCOMPARE(sent, "default");
+    profile.Model = "gpt-5.4";
+    for (const auto *server :
+         {"https://api.openai.com:8443/v1", "https://api.openai.com/proxy/v1",
+          "https://gateway.example.org/v1"}) {
+      profile.BaseUrl = server;
+      QVERIFY(effort(Task::Quick).isEmpty());
+    }
+    for (auto protocol :
+         {Protocol::Responses, Protocol::Messages, Protocol::ChatCompletions}) {
+      profile.Protocol = protocol;
+      profile.Capabilities = {
+          {"effort",
+           QJsonObject{{"supported_levels", QJsonArray{"medium", "max"}}}}};
+      QCOMPARE(effort(Task::Quick), "medium");
+      QCOMPARE(effort(Task::Analysis), "medium");
+      QCOMPARE(sent, "medium");
+      profile.ReasoningEffort = "max";
+      QCOMPARE(effort(Task::Quick), "max");
+      QCOMPARE(sent, "max");
+      profile.ReasoningEffort.clear();
+      profile.Capabilities = {
+          {"effort", QJsonObject{{"supported_levels", QJsonArray{"max"}}}}};
+      QVERIFY(effort(Task::Analysis).isEmpty());
+      profile.Capabilities = {};
+      QVERIFY(effort(Task::Analysis).isEmpty());
+    }
+    profile.BaseUrl = "https://api.anthropic.com";
+    profile.Model = "claude-sonnet-4-6";
+    QVERIFY(effort(Task::Conversation).isEmpty());
+    profile.Protocol = Protocol::Messages;
+    QCOMPARE(effort(Task::Conversation), "medium");
+    profile.BaseUrl = "https://api.deepseek.com";
+    profile.Model = "deepseek-flash";
+    QCOMPARE(effort(Task::Quick), "low");
+    QCOMPARE(effort(Task::Conversation), "high");
+    profile.Capabilities = {
+        {"effort", QJsonObject{{"supported_levels", QJsonArray{"high"}}}}};
+    QVERIFY(effort(Task::Quick).isEmpty());
+    QCOMPARE(sent, "default");
+    profile.Capabilities = {};
+    profile.ReasoningEffort = "xhigh";
+    QCOMPARE(effort(Task::Analysis), "high");
+    QCOMPARE(sent, "high");
+    profile.ReasoningEffort = "off";
+    auto request = profile;
+    request.useAutomaticEffort(Task::Analysis);
+    const auto wire = ProviderCodec::request(request, {}, {}, {}, &sent);
+    QCOMPARE(wire["thinking"].toObject()["type"].toString(), "disabled");
+    QVERIFY(!wire.contains("output_config"));
+    QCOMPARE(sent, "off");
+    profile.Protocol = Protocol::Responses;
+    QCOMPARE(effort(Task::Analysis), "none");
+    QCOMPARE(sent, "none");
   }
   void extraHighEffortSurvivesModelDiscoveryAndReload() {
     const QJsonObject capabilities{

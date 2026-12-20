@@ -33,7 +33,7 @@ bool validSource(const Project &project, const QJsonObject &source,
        source["requestOrigin"] != "delegated") ||
       !QDateTime::fromString(source["createdAt"].toString(), Qt::ISODateWithMs)
            .isValid()) {
-    error = "Invalid completed-work memory source.";
+    error = MemoryLearner::tr("Invalid completed-work memory source.");
     return false;
   }
   const auto id = source["objectId"].toString();
@@ -42,7 +42,8 @@ bool validSource(const Project &project, const QJsonObject &source,
     for (const auto &object : project.Objects)
       found |= object.Id == id && source["sha256"] == object.Sha256;
     if (!found) {
-      error = "Memory source belongs to another object/version.";
+      error =
+          MemoryLearner::tr("Memory source belongs to another object/version.");
       return false;
     }
   }
@@ -115,7 +116,7 @@ QJsonObject MemoryLearner::pending(const Project &project, QString &error) {
       return source;
     }
     if (source["status"] != "done" && source["status"] != "failed") {
-      error = "Invalid memory maintenance status.";
+      error = tr("Invalid memory maintenance status.");
       return {};
     }
   }
@@ -140,7 +141,7 @@ bool MemoryLearner::retryFailed(const Project &project, QString &error) {
 bool MemoryLearner::start(const Project &project, const QJsonObject &source,
                           ModelProfile profile, QString key, QString &error) {
   if (Running) {
-    error = "Memory maintenance is already running.";
+    error = tr("Memory maintenance is already running.");
     return false;
   }
   if (!validSource(project, source, error) || !profile.validate(error))
@@ -211,8 +212,8 @@ bool MemoryLearner::start(const Project &project, const QJsonObject &source,
       input["evidence"] = evidence;
       input["input_truncated"] = true;
     } else {
-      error =
-          "The configured context cannot hold the memory extraction schema.";
+      error = tr(
+          "The configured context cannot hold the memory extraction schema.");
       Source["status"] = "failed";
       Source["error"] = error;
       QString storageError;
@@ -252,7 +253,7 @@ void MemoryLearner::complete(const ModelTurn &turn) {
         result = json.object();
     }
     if (!result["memories"].isArray())
-      error = "Memory extraction did not return a valid memories array.";
+      error = tr("Memory extraction did not return a valid memories array.");
   }
   int added = 0;
   auto candidates = result["memories"].toArray();

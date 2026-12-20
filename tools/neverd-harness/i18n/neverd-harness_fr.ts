@@ -171,6 +171,86 @@
         <source>%1 in / %2 out · %3 elapsed</source>
         <translation>Entrée %1 · sortie %2 · durée %3</translation>
     </message>
+    <message>
+        <source>Analysis or structured task</source>
+        <translation>Analyse ou tâche structurée</translation>
+    </message>
+    <message>
+        <source>Complex or multi-part question</source>
+        <translation>Question complexe ou en plusieurs parties</translation>
+    </message>
+    <message>
+        <source>Conversation or longer request</source>
+        <translation>Discussion ou demande plus longue</translation>
+    </message>
+    <message>
+        <source>Correction needed</source>
+        <translation>Correction nécessaire</translation>
+    </message>
+    <message>
+        <source>Direct text transformation</source>
+        <translation>Transformation simple du texte</translation>
+    </message>
+    <message>
+        <source>First request: %1</source>
+        <translation>Première demande : %1</translation>
+    </message>
+    <message>
+        <source>Follow-up to complex or summarized context</source>
+        <translation>Suite d’une tâche complexe ou d’un contexte résumé</translation>
+    </message>
+    <message>
+        <source>Manual selection</source>
+        <translation>Sélection manuelle</translation>
+    </message>
+    <message>
+        <source>Multiple tool results</source>
+        <translation>Plusieurs résultats d’outils</translation>
+    </message>
+    <message>
+        <source>No confirmed support for %1</source>
+        <translation>Prise en charge non confirmée : %1</translation>
+    </message>
+    <message>
+        <source>One tool result</source>
+        <translation>Un résultat d’outil</translation>
+    </message>
+    <message>
+        <source>Provider default</source>
+        <translation>Par défaut du fournisseur</translation>
+    </message>
+    <message>
+        <source>Reply recovery</source>
+        <translation>Récupération de la réponse</translation>
+    </message>
+    <message>
+        <source>Short opening message</source>
+        <translation>Premier message court</translation>
+    </message>
+    <message>
+        <source>Tool failure</source>
+        <translation>Échec d’un outil</translation>
+    </message>
+    <message>
+        <source>Effort check</source>
+        <translation>Évaluation de la difficulté</translation>
+    </message>
+    <message>
+        <source>Model assessment: mechanical task</source>
+        <translation>Évaluation du modèle : tâche mécanique</translation>
+    </message>
+    <message>
+        <source>Model assessment: routine reasoning</source>
+        <translation>Évaluation du modèle : raisonnement courant</translation>
+    </message>
+    <message>
+        <source>Model assessment: complex task</source>
+        <translation>Évaluation du modèle : tâche complexe</translation>
+    </message>
+    <message>
+        <source>No valid assessment; using local fallback</source>
+        <translation>Aucune évaluation valide ; retour aux règles locales</translation>
+    </message>
 </context>
 <context>
     <name>ChatComposer</name>
@@ -268,6 +348,26 @@
     <message>
         <source>Close search</source>
         <translation>Fermer la recherche</translation>
+    </message>
+    <message>
+        <source>All messages</source>
+        <translation>Tous les messages</translation>
+    </message>
+    <message>
+        <source>Questions only</source>
+        <translation>Questions uniquement</translation>
+    </message>
+    <message>
+        <source>Replies only</source>
+        <translation>Réponses uniquement</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>Respecter la casse</translation>
+    </message>
+    <message>
+        <source>Search options</source>
+        <translation>Options de recherche</translation>
     </message>
 </context>
 <context>
@@ -460,6 +560,10 @@
         <source>Create branch</source>
         <translation>Créer la branche</translation>
     </message>
+    <message>
+        <source>Choosing reasoning effort…</source>
+        <translation>Choix de l’effort de raisonnement…</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -613,6 +717,42 @@
     <message>
         <source>Compactions: %1</source>
         <translation>Compactages : %1</translation>
+    </message>
+    <message>
+        <source>Retries left (answer / summary / continuation): %1 / %2 / %3</source>
+        <translation>Essais restants (réponse / résumé / suite) : %1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>Server delay: %1 ms · Waited: %2 ms</source>
+        <translation>Délai du serveur : %1 ms · Attente : %2 ms</translation>
+    </message>
+    <message>
+        <source>Spaces restored from the source: %1</source>
+        <translation>Espaces rétablis depuis la source : %1</translation>
+    </message>
+    <message>
+        <source>Summary corrections: %1</source>
+        <translation>Corrections du résumé : %1</translation>
+    </message>
+    <message>
+        <source>Kept history without a new summary</source>
+        <translation>Historique conservé sans nouveau résumé</translation>
+    </message>
+    <message>
+        <source>Prepared summary no longer fits</source>
+        <translation>Le résumé préparé ne convient plus</translation>
+    </message>
+    <message>
+        <source>Edit invalidated the summary</source>
+        <translation>La modification a invalidé le résumé</translation>
+    </message>
+    <message>
+        <source>Parent: %1 · Message: %2</source>
+        <translation>Parent : %1 · Message : %2</translation>
+    </message>
+    <message>
+        <source>Retained sources: %1</source>
+        <translation>Sources conservées : %1</translation>
     </message>
     <message>
         <source>Kept: %1 turns, %2 earlier requests</source>
@@ -941,6 +1081,18 @@ Révision de l’analyse %3 · %4</translation>
     <message>
         <source>Next page</source>
         <translation>Page suivante</translation>
+    </message>
+    <message>
+        <source>Choose the workbench project for this build. The saved evidence stays in its original project.</source>
+        <translation>Choisissez le projet de l’atelier pour cette version. Les preuves restent dans leur projet d’origine.</translation>
+    </message>
+    <message>
+        <source>New function name</source>
+        <translation>Nouveau nom de fonction</translation>
+    </message>
+    <message>
+        <source>Propose rename</source>
+        <translation>Proposer un renommage</translation>
     </message>
 </context>
 <context>
@@ -1553,6 +1705,10 @@ Révision de l’analyse %3 · %4</translation>
         <source>ARM/Thumb function modes</source>
         <translation>Modes de fonction ARM/Thumb</translation>
     </message>
+    <message>
+        <source>No conversations need approval.</source>
+        <translation>Aucune conversation en attente d’approbation.</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2085,6 +2241,14 @@ Révision de l’analyse %3 · %4</translation>
         <source>Effort: %1</source>
         <translation>Effort : %1</translation>
     </message>
+    <message>
+        <source>Auto</source>
+        <translation>Auto</translation>
+    </message>
+    <message>
+        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
+        <translation>Les règles locales s’appliquent en premier. Si la tâche est ambiguë, une requête supplémentaire au même modèle peut être facturée. Si la prise en charge est inconnue, le fournisseur décide.</translation>
+    </message>
 </context>
 <context>
     <name>ReviewView</name>
@@ -2193,6 +2357,18 @@ Pendant l’analyse, vous pouvez demander des renommages, des commentaires ou de
     <message>
         <source>Refresh</source>
         <translation>Actualiser</translation>
+    </message>
+    <message>
+        <source>Check receipt</source>
+        <translation>Vérifier le reçu</translation>
+    </message>
+    <message>
+        <source>Review in workbench</source>
+        <translation>Vérifier dans l’atelier</translation>
+    </message>
+    <message>
+        <source>Undo in workbench</source>
+        <translation>Annuler dans l’atelier</translation>
     </message>
 </context>
 <context>
@@ -2454,6 +2630,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>Close tab</source>
         <translation>Fermer l’onglet</translation>
+    </message>
+    <message>
+        <source>Search open tabs</source>
+        <translation>Rechercher dans les onglets ouverts</translation>
     </message>
 </context>
 <context>
@@ -2906,6 +3086,118 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <source>The conversation changed. Preview the branch again.</source>
         <translation>La conversation a changé. Vérifiez de nouveau l’aperçu.</translation>
     </message>
+    <message>
+        <source>Historical evidence only: no verified location in a matching workbench project.</source>
+        <translation>Preuve historique uniquement : aucun emplacement vérifié dans un projet correspondant.</translation>
+    </message>
+    <message>
+        <source>Proposed from saved evidence.</source>
+        <translation>Proposition basée sur une preuve enregistrée.</translation>
+    </message>
+    <message>
+        <source>Rename proposed. Open Changes to review it.</source>
+        <translation>Renommage proposé. Ouvrez Modifications pour le vérifier.</translation>
+    </message>
+    <message>
+        <source>Selection added to the investigation draft. Nothing was sent to a model.</source>
+        <translation>Sélection ajoutée au brouillon de l’enquête. Rien n’a été envoyé au modèle.</translation>
+    </message>
+    <message>
+        <source>The input is a different build. The saved evidence was not opened.</source>
+        <translation>La version du fichier diffère. La preuve enregistrée n’a pas été ouverte.</translation>
+    </message>
+    <message>
+        <source>Workbench linked. Use the chat panel to send a selection back.</source>
+        <translation>Atelier lié. Renvoyez la sélection depuis le volet de discussion.</translation>
+    </message>
+    <message>
+        <source>Automatic object addition was disabled. Request approval before trying again.</source>
+        <translation>L’ajout automatique d’objets a été désactivé. Demandez une autorisation avant de réessayer.</translation>
+    </message>
+    <message>
+        <source>Cannot confirm the interrupted registration. Inspect the project before continuing.</source>
+        <translation>Impossible de confirmer que l’enregistrement interrompu a abouti. Vérifiez le projet avant de continuer.</translation>
+    </message>
+    <message>
+        <source>Continue in a workspace that can show the pending approval.</source>
+        <translation>Continuez dans un espace de travail qui peut afficher la demande d’autorisation en attente.</translation>
+    </message>
+    <message>
+        <source>Missing or mismatched workspace object approval. Check the original conversation, project and scope.</source>
+        <translation>L’autorisation de l’objet est absente ou ne correspond pas à cet espace de travail. Vérifiez la conversation, le projet et le périmètre d’origine.</translation>
+    </message>
+    <message>
+        <source>Target project is no longer open.</source>
+        <translation>Le projet cible n’est plus ouvert.</translation>
+    </message>
+    <message>
+        <source>The approved file changed. Request the current path again.</source>
+        <translation>Le fichier approuvé a changé. Renouvelez la demande avec le chemin actuel.</translation>
+    </message>
+    <message>
+        <source>The object or its source changed since the approval request.</source>
+        <translation>L’objet ou sa source a changé depuis la demande d’autorisation.</translation>
+    </message>
+    <message>
+        <source>The requested file changed.</source>
+        <translation>Le fichier demandé a changé.</translation>
+    </message>
+    <message>
+        <source>Unknown object approval state.</source>
+        <translation>État d’autorisation de l’objet inconnu.</translation>
+    </message>
+    <message>
+        <source>The user declined to add this analysis object. Continue with existing objects.</source>
+        <translation>L’utilisateur a refusé l’ajout de cet objet d’analyse. Continuez avec les objets existants.</translation>
+    </message>
+    <message>
+        <source>The target project or dependency source is no longer available.</source>
+        <translation>Le projet cible ou la source de la dépendance n’est plus disponible.</translation>
+    </message>
+    <message>
+        <source>Provide the dependency file path and the reason for adding it.</source>
+        <translation>Indiquez le chemin du fichier de dépendance et le motif de l’ajout.</translation>
+    </message>
+    <message>
+        <source>Network paths cannot be added as analysis objects. Provide a local file path.</source>
+        <translation>Les chemins réseau ne peuvent pas servir d’objets d’analyse. Indiquez un fichier local.</translation>
+    </message>
+    <message>
+        <source>Several dependencies match this name. Specify the full path.</source>
+        <translation>Plusieurs dépendances portent ce nom. Précisez le chemin complet.</translation>
+    </message>
+    <message>
+        <source>Dependency file not found: %1. Provide the full path of an existing file.</source>
+        <translation>Dépendance introuvable : %1. Indiquez le chemin complet d’un fichier existant.</translation>
+    </message>
+    <message>
+        <source>Harness project state files cannot be analysis objects.</source>
+        <translation>Les fichiers d’état du projet Harness ne peuvent pas servir d’objets d’analyse.</translation>
+    </message>
+    <message>
+        <source>This session cannot show approval requests. Submit the request in the desktop Harness, or register the object manually first.</source>
+        <translation>Cette session ne peut pas afficher les demandes d’approbation. Utilisez Harness sur ordinateur ou enregistrez d’abord l’objet manuellement.</translation>
+    </message>
+    <message>
+        <source>Analysis object request cancelled.</source>
+        <translation>Demande d’objet d’analyse annulée.</translation>
+    </message>
+    <message>
+        <source>Invalid side conversation index.</source>
+        <translation>Index de conversation latérale non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid or repeated side conversation ID.</source>
+        <translation>Identifiant de conversation latérale non valide ou en double.</translation>
+    </message>
+    <message>
+        <source>Active side conversation is missing.</source>
+        <translation>Conversation latérale active introuvable.</translation>
+    </message>
+    <message>
+        <source>Desktop request exceeds the instance limit.</source>
+        <translation>La requête du bureau dépasse la limite de l’instance.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3081,6 +3373,14 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <source>The model did not return a text reply.</source>
         <translation>Le modèle n’a pas renvoyé de réponse textuelle.</translation>
     </message>
+    <message>
+        <source>Cannot resume this object approval. Continue in the original workspace and model profile.</source>
+        <translation>Impossible de reprendre cette demande d’autorisation. Continuez avec l’espace de travail et le profil de modèle d’origine.</translation>
+    </message>
+    <message>
+        <source>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</source>
+        <translation>La question actuelle, les instructions et les schémas des outils dépassent la fenêtre de contexte. Aucun contexte antérieur à résumer.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessProcess</name>
@@ -3135,6 +3435,78 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <source>Invalid NeverD Harness CLI input frame.</source>
         <translation>Trame d’entrée de NeverD Harness CLI invalide.</translation>
     </message>
+    <message>
+        <source>NeverD Harness CLI could not save the session during shutdown.</source>
+        <translation>NeverD Harness CLI n’a pas pu enregistrer la session à la fermeture.</translation>
+    </message>
+    <message>
+        <source>NeverD Harness headless runtime</source>
+        <translation>Moteur NeverD Harness sans interface graphique</translation>
+    </message>
+    <message>
+        <source>serve --stdio or run; tools --help; gateway --stdio</source>
+        <translation>serve --stdio ou run ; tools --help ; gateway --stdio</translation>
+    </message>
+    <message>
+        <source>Serve the Harness protocol on standard streams.</source>
+        <translation>Servir le protocole Harness sur les flux standard.</translation>
+    </message>
+    <message>
+        <source>Harness data directory.</source>
+        <translation>Dossier de données Harness.</translation>
+    </message>
+    <message>
+        <source>Existing Harness project for run.</source>
+        <translation>Projet Harness existant pour run.</translation>
+    </message>
+    <message>
+        <source>Limit run to this analysis object ID.</source>
+        <translation>Limiter run à cet identifiant d’objet d’analyse.</translation>
+    </message>
+    <message>
+        <source>Question to analyze with run.</source>
+        <translation>Question à analyser avec run.</translation>
+    </message>
+    <message>
+        <source>Interface language for messages (default: the NeverD workbench&apos;s).</source>
+        <translation>Langue des messages (par défaut : celle de l’atelier NeverD).</translation>
+    </message>
+    <message>
+        <source>Include all available tool definitions from the start of a headless run.</source>
+        <translation>Inclure les définitions de tous les outils disponibles dès le début de l’exécution sans interface.</translation>
+    </message>
+    <message>
+        <source>Also review reported unknowns and gaps with indirect leads once during a headless run.</source>
+        <translation>Réexaminer aussi une fois les inconnues et lacunes signalées qui ont des pistes indirectes.</translation>
+    </message>
+    <message>
+        <source>Omit role instructions for analysis nodes. Checkpoint instructions remain independent.</source>
+        <translation>Omettre les instructions de rôle des nœuds d’analyse sans modifier celles des points de contrôle.</translation>
+    </message>
+    <message>
+        <source>Validate the run&apos;s final JSON against a local draft-7 schema.</source>
+        <translation>Valider le JSON final avec un schéma local draft-7.</translation>
+    </message>
+    <message>
+        <source>Invalid output schema: %1</source>
+        <translation>Schéma de sortie non valide : %1</translation>
+    </message>
+    <message>
+        <source>Resume or remove the paused requests in Harness before running a new prompt.</source>
+        <translation>Reprenez ou supprimez les demandes en pause dans Harness avant de lancer une nouvelle invite.</translation>
+    </message>
+    <message>
+        <source>Partial result. Evidence review interrupted: %1</source>
+        <translation>Résultat partiel. Examen des preuves interrompu : %1</translation>
+    </message>
+    <message>
+        <source>Only JSON Schema draft 7 is supported.</source>
+        <translation>Seul JSON Schema draft 7 est pris en charge.</translation>
+    </message>
+    <message>
+        <source>Output schema exceeds the document size limit.</source>
+        <translation>Le schéma de sortie dépasse la taille maximale du document.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkbench</name>
@@ -3179,6 +3551,96 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>%1: not defined yet</source>
         <translation>%1 : pas encore défini</translation>
+    </message>
+    <message>
+        <source>Invalid change identity.</source>
+        <translation>Identifiant de modification non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid saved change or mismatched analysis object.</source>
+        <translation>Modification enregistrée incorrecte ou objet d’analyse différent.</translation>
+    </message>
+    <message>
+        <source>ND history changed. This action will not undo a later or unrelated command.</source>
+        <translation>L’historique ND a changé. Aucune commande ultérieure ou sans rapport ne sera annulée.</translation>
+    </message>
+    <message>
+        <source>The proposed value equals the current one. Supply the new value in after.</source>
+        <translation>La valeur proposée est identique à la valeur actuelle. Indiquez la nouvelle valeur dans after.</translation>
+    </message>
+    <message>
+        <source>The cited evidence is not from this saved project revision.</source>
+        <translation>La preuve citée ne provient pas de cette révision enregistrée du projet.</translation>
+    </message>
+    <message>
+        <source>The current ND value differs from the reviewed before-value. Generate a fresh proposal.</source>
+        <translation>La valeur ND actuelle diffère de la valeur initiale examinée. Créez une nouvelle proposition.</translation>
+    </message>
+    <message>
+        <source>ND command failed.</source>
+        <translation>Échec de la commande ND.</translation>
+    </message>
+    <message>
+        <source>ND did not resolve the target address.</source>
+        <translation>ND n’a pas résolu l’adresse cible.</translation>
+    </message>
+    <message>
+        <source>ND history is unavailable or belongs to another binary.</source>
+        <translation>Historique ND indisponible ou associé à un autre binaire.</translation>
+    </message>
+    <message>
+        <source>Invalid ND history cursor.</source>
+        <translation>Curseur d’historique ND non valide.</translation>
+    </message>
+    <message>
+        <source>ND did not return the latest applied history entry.</source>
+        <translation>ND n’a pas renvoyé la dernière entrée appliquée de l’historique.</translation>
+    </message>
+    <message>
+        <source>The configured ND worker lacks %1.</source>
+        <translation>Le processus de travail ND configuré ne prend pas en charge %1.</translation>
+    </message>
+    <message>
+        <source>ND rejected the declaration:
+%1</source>
+        <translation>ND a refusé la déclaration :
+%1</translation>
+    </message>
+    <message>
+        <source>ND did not acknowledge a durable save.</source>
+        <translation>ND n’a pas confirmé l’enregistrement durable.</translation>
+    </message>
+    <message>
+        <source>Cannot persist the change receipt: %1</source>
+        <translation>Impossible d’enregistrer le reçu de modification : %1</translation>
+    </message>
+    <message>
+        <source>This change is not in an applicable review state.</source>
+        <translation>L’état de la révision ne permet pas d’appliquer cette modification.</translation>
+    </message>
+    <message>
+        <source>A verified rename with current evidence is required.</source>
+        <translation>Un renommage vérifié avec des preuves à jour est requis.</translation>
+    </message>
+    <message>
+        <source>The project, proposal or evidence changed. Refresh the review.</source>
+        <translation>Le projet, la proposition ou les preuves ont changé. Actualisez la révision.</translation>
+    </message>
+    <message>
+        <source>More than one writer matches this project.</source>
+        <translation>Plusieurs instances d’écriture correspondent à ce projet.</translation>
+    </message>
+    <message>
+        <source>Open this analysis project in a matching workbench.</source>
+        <translation>Ouvrez ce projet d’analyse dans un atelier compatible.</translation>
+    </message>
+    <message>
+        <source>No confirmed receipt. Check the workbench history; do not retry the write.</source>
+        <translation>Aucun reçu confirmé. Vérifiez l’historique de l’atelier sans relancer l’écriture.</translation>
+    </message>
+    <message>
+        <source>Only unapplied changes can be dismissed.</source>
+        <translation>Seules les modifications non appliquées peuvent être rejetées.</translation>
     </message>
 </context>
 <context>
@@ -3229,6 +3691,14 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>Follow-up instruction received</source>
         <translation>Instruction complémentaire reçue</translation>
+    </message>
+    <message>
+        <source>Invalid run identity.</source>
+        <translation>Identifiant d’exécution non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid or incomplete execution record.</source>
+        <translation>Journal d’exécution non valide ou incomplet.</translation>
     </message>
 </context>
 <context>
@@ -3325,8 +3795,8 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <translation>Champ de sortie invalide pour Chat Completions.</translation>
     </message>
     <message>
-        <source>Unsupported reasoning effort. Leave it empty to use the server default.</source>
-        <translation>Effort de raisonnement non pris en charge. Laissez vide pour utiliser la valeur par défaut du serveur.</translation>
+        <source>Unsupported reasoning effort. Leave it empty for Auto.</source>
+        <translation>Effort de raisonnement non pris en charge. Laissez le champ vide pour le mode automatique.</translation>
     </message>
     <message>
         <source>Enter the Claude API version as YYYY-MM-DD.</source>
@@ -3451,6 +3921,38 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <source>The retry may have been sent. Its result is unknown. Nothing was sent again.</source>
         <translation>La tentative a peut-être été envoyée. Résultat inconnu. Rien n’a été renvoyé.</translation>
     </message>
+    <message>
+        <source>Invalid saved pending conversation input.</source>
+        <translation>Saisie de conversation en attente enregistrée non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid project conversation index: %1</source>
+        <translation>Index de conversation du projet non valide : %1</translation>
+    </message>
+    <message>
+        <source>Invalid conversation identity.</source>
+        <translation>Identifiant de conversation non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid draft context attachments.</source>
+        <translation>Pièces jointes de contexte du brouillon non valides.</translation>
+    </message>
+    <message>
+        <source>Invalid pending conversation input state: %1</source>
+        <translation>État de saisie de conversation en attente non valide : %1</translation>
+    </message>
+    <message>
+        <source>Repeated pending input identity: %1</source>
+        <translation>Identifiant de saisie en attente en double : %1</translation>
+    </message>
+    <message>
+        <source>Invalid saved investigation notes.</source>
+        <translation>Notes d’investigation enregistrées non valides.</translation>
+    </message>
+    <message>
+        <source>Expected a regular conversation research plan.</source>
+        <translation>Un plan de recherche de conversation ordinaire est attendu.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ResearchRuntime</name>
@@ -3485,6 +3987,22 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>Compaction requires an idle text conversation.</source>
         <translation>Seule une conversation textuelle sans tâche en cours peut être compactée.</translation>
+    </message>
+    <message>
+        <source>Invalid analysis conversation identity.</source>
+        <translation>Identifiant de conversation d’analyse non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid summary usage: %1</source>
+        <translation>Consommation du résumé non valide : %1</translation>
+    </message>
+    <message>
+        <source>Missing summary usage: %1</source>
+        <translation>Consommation du résumé manquante : %1</translation>
+    </message>
+    <message>
+        <source>The current task has already finished; queue a new request instead.</source>
+        <translation>La tâche en cours est déjà terminée. Ajoutez une nouvelle demande à la file d’attente.</translation>
     </message>
 </context>
 <context>
@@ -4531,6 +5049,684 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>When enabled, the main model can send one question per turn, including relevant context. No advisor tools. Extra tokens apply.</source>
         <translation>Le modèle principal peut poser une question par tour avec le contexte utile. Le conseiller n’a pas d’outils. Des jetons supplémentaires sont consommés.</translation>
+    </message>
+</context>
+<context>
+    <name>ShortcutGuide</name>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>Raccourcis clavier</translation>
+    </message>
+    <message>
+        <source>Search actions or keys</source>
+        <translation>Rechercher une action ou une touche</translation>
+    </message>
+    <message>
+        <source>In the composer</source>
+        <translation>Dans la zone de saisie</translation>
+    </message>
+    <message>
+        <source>Reading</source>
+        <translation>Lecture</translation>
+    </message>
+    <message>
+        <source>Workspace</source>
+        <translation>Espace de travail</translation>
+    </message>
+    <message>
+        <source>Stash or restore draft</source>
+        <translation>Mettre le brouillon de côté ou le restaurer</translation>
+    </message>
+    <message>
+        <source>Larger text</source>
+        <translation>Agrandir le texte</translation>
+    </message>
+    <message>
+        <source>Smaller text</source>
+        <translation>Réduire le texte</translation>
+    </message>
+    <message>
+        <source>Reset text size</source>
+        <translation>Rétablir la taille du texte</translation>
+    </message>
+    <message>
+        <source>Next conversation</source>
+        <translation>Conversation suivante</translation>
+    </message>
+    <message>
+        <source>Previous conversation</source>
+        <translation>Conversation précédente</translation>
+    </message>
+    <message>
+        <source>Toggle projects</source>
+        <translation>Afficher ou masquer les projets</translation>
+    </message>
+    <message>
+        <source>Toggle sidebar</source>
+        <translation>Afficher ou masquer le panneau latéral</translation>
+    </message>
+</context>
+<context>
+    <name>QueryField</name>
+    <message>
+        <source>Clear search</source>
+        <translation>Effacer la recherche</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::AnalysisSession</name>
+    <message>
+        <source>ND process: %1</source>
+        <translation>Processus ND : %1</translation>
+    </message>
+    <message>
+        <source>ND process exited (%1).</source>
+        <translation>Processus ND terminé (%1).</translation>
+    </message>
+    <message>
+        <source>ND worker sent an invalid frame length.</source>
+        <translation>Longueur de trame incorrecte reçue du processus de travail ND.</translation>
+    </message>
+    <message>
+        <source>ND sent malformed analysis JSON.</source>
+        <translation>Le JSON d’analyse envoyé par ND est mal formé.</translation>
+    </message>
+    <message>
+        <source>This ND worker does not support native binary tools. Use the worker from the matching NeverD installation.</source>
+        <translation>Ce processus ND ne prend pas en charge les outils binaires natifs. Utilisez celui fourni avec votre version de NeverD.</translation>
+    </message>
+    <message>
+        <source>ND worker protocol failure.</source>
+        <translation>Erreur de protocole du processus de travail ND.</translation>
+    </message>
+    <message>
+        <source>ND request failed.</source>
+        <translation>Échec de la requête ND.</translation>
+    </message>
+    <message>
+        <source>ND query cancelled.</source>
+        <translation>Requête ND annulée.</translation>
+    </message>
+    <message>
+        <source>ND returned a non-object result.</source>
+        <translation>Le résultat de ND n’est pas un objet.</translation>
+    </message>
+    <message>
+        <source>ND request timed out; engine computation may still be finishing.</source>
+        <translation>Délai de requête ND dépassé. Le moteur termine peut-être encore le calcul.</translation>
+    </message>
+    <message>
+        <source>Analysis object changed since it was registered. Add the new version as a separate object.</source>
+        <translation>L’objet d’analyse a changé depuis son enregistrement. Ajoutez la nouvelle version séparément.</translation>
+    </message>
+    <message>
+        <source>Unable to start the ND analysis provider. Check its executable path and dependencies.</source>
+        <translation>Impossible de lancer le fournisseur d’analyse ND. Vérifiez le chemin de l’exécutable et les dépendances.</translation>
+    </message>
+    <message>
+        <source>ND returned an invalid tool catalog.</source>
+        <translation>ND a renvoyé un catalogue d’outils non valide.</translation>
+    </message>
+    <message>
+        <source>ND analysis session is not ready.</source>
+        <translation>La session d’analyse ND n’est pas prête.</translation>
+    </message>
+    <message>
+        <source>ND query cancelled; engine computation may still be finishing.</source>
+        <translation>Requête ND annulée. Le moteur termine peut-être encore le calcul.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::EvidenceStore</name>
+    <message>
+        <source>Cannot create the evidence directory.</source>
+        <translation>Impossible de créer le dossier des preuves.</translation>
+    </message>
+    <message>
+        <source>Invalid evidence identity or page.</source>
+        <translation>Identifiant ou page de preuve non valide.</translation>
+    </message>
+    <message>
+        <source>No evidence has the ID %1.</source>
+        <translation>Aucune preuve ne porte l’identifiant %1.</translation>
+    </message>
+    <message>
+        <source>Saved evidence %1 cannot be read.</source>
+        <translation>Impossible de lire la preuve enregistrée %1.</translation>
+    </message>
+    <message>
+        <source>Invalid saved evidence.</source>
+        <translation>Preuve enregistrée non valide.</translation>
+    </message>
+    <message>
+        <source>Evidence belongs to a different analysis object/version.</source>
+        <translation>La preuve concerne un autre objet d’analyse ou une autre version.</translation>
+    </message>
+    <message>
+        <source>Cannot read the requested evidence page.</source>
+        <translation>Impossible de lire la page de preuve demandée.</translation>
+    </message>
+    <message>
+        <source>Invalid UTF-8 evidence content.</source>
+        <translation>Contenu de preuve UTF-8 non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid attached context reference.</source>
+        <translation>Référence de contexte jointe non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid conversation passage.</source>
+        <translation>Extrait de conversation non valide.</translation>
+    </message>
+    <message>
+        <source>Context reference has no valid object identity.</source>
+        <translation>La référence de contexte n’a pas d’identifiant d’objet valide.</translation>
+    </message>
+    <message>
+        <source>Invalid evidence reference.</source>
+        <translation>Référence de preuve non valide.</translation>
+    </message>
+    <message>
+        <source>A captured context reference belongs to a changed or removed analysis object.</source>
+        <translation>Une référence de contexte capturée concerne un objet d’analyse modifié ou supprimé.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::GoalState</name>
+    <message>
+        <source>Invalid saved goal: %1</source>
+        <translation>Objectif enregistré non valide : %1</translation>
+    </message>
+    <message>
+        <source>Previous goal execution was interrupted; resume explicitly.</source>
+        <translation>L’exécution précédente de l’objectif a été interrompue. Reprenez-la manuellement.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::HarnessGui</name>
+    <message>
+        <source>NeverD Harness project workspace</source>
+        <translation>Espace de travail de projet NeverD Harness</translation>
+    </message>
+    <message>
+        <source>Open Tool Center.</source>
+        <translation>Ouvrir le centre d’outils.</translation>
+    </message>
+    <message>
+        <source>Open model and analysis settings.</source>
+        <translation>Ouvrir les paramètres du modèle et de l’analyse.</translation>
+    </message>
+    <message>
+        <source>Open workspace settings.</source>
+        <translation>Ouvrir les paramètres de l’espace de travail.</translation>
+    </message>
+    <message>
+        <source>Harness global data directory (default: ~/.nd_harness).</source>
+        <translation>Dossier global de données Harness (par défaut : ~/.nd_harness).</translation>
+    </message>
+    <message>
+        <source>Open an existing Harness project directory.</source>
+        <translation>Ouvrir un dossier de projet Harness existant.</translation>
+    </message>
+    <message>
+        <source>Open files, progress, memory, chat, evidence, review or research in the right sidebar.</source>
+        <translation>Ouvrir files, progress, memory, chat, evidence, review ou research dans le volet droit.</translation>
+    </message>
+    <message>
+        <source>Save a native Qt window capture and exit (for UI verification).</source>
+        <translation>Enregistrer une capture native de la fenêtre Qt et quitter (vérification de l’interface).</translation>
+    </message>
+    <message>
+        <source>Native capture size in logical pixels, WIDTHxHEIGHT.</source>
+        <translation>Taille de la capture native en pixels logiques, WIDTHxHEIGHT.</translation>
+    </message>
+    <message>
+        <source>--capture-size must be WIDTHxHEIGHT and at least the window minimum size.</source>
+        <translation>--capture-size doit respecter le format WIDTHxHEIGHT et la taille minimale de la fenêtre.</translation>
+    </message>
+    <message>
+        <source>Unable to save the native window capture.</source>
+        <translation>Impossible d’enregistrer la capture native de la fenêtre.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::MemoryStore</name>
+    <message>
+        <source>Unsupported memory format or binary SHA-256 mismatch.</source>
+        <translation>Format de mémoire non pris en charge ou SHA-256 du binaire différent.</translation>
+    </message>
+    <message>
+        <source>Invalid or duplicate memory record; existing memory is unchanged.</source>
+        <translation>Enregistrement de mémoire incorrect ou en double. La mémoire existante reste intacte.</translation>
+    </message>
+    <message>
+        <source>Automatic memory is missing its source attribution.</source>
+        <translation>La source de la mémoire automatique manque.</translation>
+    </message>
+    <message>
+        <source>Invalid memory evidence attribution.</source>
+        <translation>Attribution de preuve de mémoire non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid forgotten-memory key.</source>
+        <translation>Clé de mémoire oubliée non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid applied memory-source identity.</source>
+        <translation>Identifiant de source de mémoire appliquée non valide.</translation>
+    </message>
+    <message>
+        <source>Unknown memory object.</source>
+        <translation>Objet de mémoire inconnu.</translation>
+    </message>
+    <message>
+        <source>Memory text cannot be empty.</source>
+        <translation>Le texte de la mémoire ne peut pas être vide.</translation>
+    </message>
+    <message>
+        <source>Memory no longer exists.</source>
+        <translation>Cette mémoire n’existe plus.</translation>
+    </message>
+    <message>
+        <source>The same memory ID has conflicting contents; nothing imported.</source>
+        <translation>Contenus incompatibles pour un même identifiant de mémoire. Rien n’a été importé.</translation>
+    </message>
+    <message>
+        <source>Memory source no longer matches its project/object.</source>
+        <translation>La source de mémoire ne correspond plus au projet ou à l’objet.</translation>
+    </message>
+    <message>
+        <source>Extracted memory has an unsupported shape or invented source quote.</source>
+        <translation>Format de mémoire extrait non pris en charge ou citation inventée.</translation>
+    </message>
+    <message>
+        <source>Extracted memory cites evidence outside the captured work.</source>
+        <translation>La mémoire extraite cite des preuves hors du travail capturé.</translation>
+    </message>
+    <message>
+        <source>A binary finding requires captured ND evidence.</source>
+        <translation>Un constat sur le binaire exige des preuves ND capturées.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProviderCodec</name>
+    <message>
+        <source>Model stream exceeds %1 bytes.</source>
+        <translation>Le flux du modèle dépasse %1 octets.</translation>
+    </message>
+    <message>
+        <source>Inconsistent response stream (%1); no tool calls were executed.</source>
+        <translation>Flux de réponse incohérent (%1). Aucun outil exécuté.</translation>
+    </message>
+    <message>
+        <source>Unexpected stream terminator.</source>
+        <translation>Fin de flux inattendue.</translation>
+    </message>
+    <message>
+        <source>Malformed model stream JSON.</source>
+        <translation>JSON du flux du modèle mal formé.</translation>
+    </message>
+    <message>
+        <source>Model returned an error.</source>
+        <translation>Le modèle a renvoyé une erreur.</translation>
+    </message>
+    <message>
+        <source>Model response incomplete (%1); no tool calls were executed.</source>
+        <translation>Réponse du modèle incomplète (%1). Aucun outil exécuté.</translation>
+    </message>
+    <message>
+        <source>Model stream error.</source>
+        <translation>Erreur du flux du modèle.</translation>
+    </message>
+    <message>
+        <source>Missing tool-call index.</source>
+        <translation>Index d’appel d’outil manquant.</translation>
+    </message>
+    <message>
+        <source>Invalid content block index.</source>
+        <translation>Index de bloc de contenu non valide.</translation>
+    </message>
+    <message>
+        <source>Delta precedes content block.</source>
+        <translation>Le delta précède le bloc de contenu.</translation>
+    </message>
+    <message>
+        <source>Malformed model response JSON.</source>
+        <translation>JSON de réponse du modèle mal formé.</translation>
+    </message>
+    <message>
+        <source>Model stream ended without a completion event.</source>
+        <translation>Flux du modèle terminé sans événement de fin.</translation>
+    </message>
+    <message>
+        <source>Malformed tool input JSON.</source>
+        <translation>JSON d’entrée de l’outil mal formé.</translation>
+    </message>
+    <message>
+        <source>Model request failed.</source>
+        <translation>Échec de la requête au modèle.</translation>
+    </message>
+    <message>
+        <source>Inconsistent response status or message; no tool calls were executed.</source>
+        <translation>État ou message de réponse incohérent. Aucun outil exécuté.</translation>
+    </message>
+    <message>
+        <source>Model response did not complete.</source>
+        <translation>Le modèle n’a pas terminé sa réponse.</translation>
+    </message>
+    <message>
+        <source>Model stopped before completion: %1</source>
+        <translation>Arrêt prématuré du modèle : %1</translation>
+    </message>
+    <message>
+        <source>Missing model completion choice.</source>
+        <translation>Choix de complétion du modèle manquant.</translation>
+    </message>
+    <message>
+        <source>Inconsistent chat completion (%1); no tool calls were executed.</source>
+        <translation>Complétion de conversation incohérente (%1). Aucun outil exécuté.</translation>
+    </message>
+    <message>
+        <source>Tool input is not an object.</source>
+        <translation>L’entrée de l’outil n’est pas un objet.</translation>
+    </message>
+    <message>
+        <source>Malformed tool arguments; no tools were executed.</source>
+        <translation>Arguments d’outil incorrects. Aucun outil exécuté.</translation>
+    </message>
+    <message>
+        <source>Missing or duplicate tool-call identity.</source>
+        <translation>Identifiant d’appel d’outil manquant ou en double.</translation>
+    </message>
+    <message>
+        <source>Tool stop reason has no tool calls.</source>
+        <translation>Le motif d’arrêt indique un appel d’outil, mais aucun appel n’est présent.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::StdioMcpClient</name>
+    <message>
+        <source>MCP startup and tool discovery timed out.</source>
+        <translation>Délai de démarrage et de découverte des outils MCP dépassé.</translation>
+    </message>
+    <message>
+        <source>MCP process: %1</source>
+        <translation>Processus MCP : %1</translation>
+    </message>
+    <message>
+        <source>MCP process exited (%1).</source>
+        <translation>Processus MCP terminé (%1).</translation>
+    </message>
+    <message>
+        <source>Unsupported MCP protocol version.</source>
+        <translation>Version du protocole MCP non prise en charge.</translation>
+    </message>
+    <message>
+        <source>Cannot initialize the MCP connection.</source>
+        <translation>Impossible d’initialiser la connexion MCP.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP tool list.</source>
+        <translation>Liste des outils MCP mal formée.</translation>
+    </message>
+    <message>
+        <source>Missing or repeated MCP tool name.</source>
+        <translation>Nom d’outil MCP manquant ou en double.</translation>
+    </message>
+    <message>
+        <source>Missing or repeated MCP tool cursor.</source>
+        <translation>Curseur d’outil MCP manquant ou en double.</translation>
+    </message>
+    <message>
+        <source>Unable to queue the MCP request within the transport limit.</source>
+        <translation>Limite de transport atteinte. Impossible de mettre la requête MCP en file d’attente.</translation>
+    </message>
+    <message>
+        <source>MCP response exceeds the size limit.</source>
+        <translation>La réponse MCP dépasse la taille maximale.</translation>
+    </message>
+    <message>
+        <source>MCP tool discovery exceeds the size limit.</source>
+        <translation>La liste des outils MCP découverts dépasse la taille maximale.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP JSON-RPC message.</source>
+        <translation>Message JSON-RPC MCP mal formé.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP method.</source>
+        <translation>Méthode MCP mal formée.</translation>
+    </message>
+    <message>
+        <source>Cannot send MCP client response.</source>
+        <translation>Impossible d’envoyer la réponse du client MCP.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP response.</source>
+        <translation>Réponse MCP mal formée.</translation>
+    </message>
+    <message>
+        <source>MCP request failed.</source>
+        <translation>Échec de la requête MCP.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP result object.</source>
+        <translation>Objet de résultat MCP mal formé.</translation>
+    </message>
+    <message>
+        <source>MCP tool is unavailable.</source>
+        <translation>Outil MCP indisponible.</translation>
+    </message>
+    <message>
+        <source>Malformed MCP tool result.</source>
+        <translation>Résultat d’outil MCP mal formé.</translation>
+    </message>
+    <message>
+        <source>MCP session is unavailable.</source>
+        <translation>Session MCP indisponible.</translation>
+    </message>
+    <message>
+        <source>MCP request timed out; computation may still be finishing.</source>
+        <translation>Délai de requête MCP dépassé. Le calcul est peut-être encore en cours.</translation>
+    </message>
+    <message>
+        <source>MCP request cancelled; computation may still be finishing.</source>
+        <translation>Requête MCP annulée. Le calcul est peut-être encore en cours.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ToolCatalog</name>
+    <message>
+        <source>Tool catalog exceeds the Harness state size limit.</source>
+        <translation>Le catalogue d’outils dépasse la taille maximale de l’état Harness.</translation>
+    </message>
+    <message>
+        <source>Cannot save tool catalog: %1</source>
+        <translation>Impossible d’enregistrer le catalogue d’outils : %1</translation>
+    </message>
+    <message>
+        <source>Cannot lock the Harness tool catalog for editing.</source>
+        <translation>Impossible de verrouiller le catalogue d’outils Harness pour le modifier.</translation>
+    </message>
+    <message>
+        <source>Duplicate tool source ID: %1</source>
+        <translation>Identifiant de source d’outils en double : %1</translation>
+    </message>
+    <message>
+        <source>Tool source limit reached.</source>
+        <translation>Nombre maximal de sources d’outils atteint.</translation>
+    </message>
+    <message>
+        <source>Unknown tool source ID: %1</source>
+        <translation>Identifiant de source d’outils inconnu : %1</translation>
+    </message>
+    <message>
+        <source>Manage Harness tool sources and permissions.</source>
+        <translation>Gérer les sources d’outils Harness et leurs autorisations.</translation>
+    </message>
+    <message>
+        <source>Unsupported gateway client.</source>
+        <translation>Client de passerelle non pris en charge.</translation>
+    </message>
+    <message>
+        <source>Duplicate public tool name: %1</source>
+        <translation>Nom d’outil public en double : %1</translation>
+    </message>
+    <message>
+        <source>Expected a tool source ID of 1-32 ASCII letters, digits, &apos;.&apos;, &apos;-&apos; or &apos;_&apos;, starting with a letter and without &apos;__&apos;.</source>
+        <translation>L’identifiant de source doit commencer par une lettre et contenir 1 à 32 lettres ou chiffres ASCII, « . », « - » ou « _ », sans « __ ».</translation>
+    </message>
+    <message>
+        <source>Tool commands, manifests and catalogs require absolute local paths.</source>
+        <translation>Les commandes d’outils, manifestes et catalogues exigent des chemins locaux absolus.</translation>
+    </message>
+    <message>
+        <source>The Harness cannot run itself as an MCP provider.</source>
+        <translation>Harness ne peut pas s’exécuter lui-même comme fournisseur MCP.</translation>
+    </message>
+    <message>
+        <source>Invalid or excessive MCP arguments.</source>
+        <translation>Arguments MCP non valides ou trop nombreux.</translation>
+    </message>
+    <message>
+        <source>Invalid tool source configuration for %1.</source>
+        <translation>Configuration de source d’outils non valide pour %1.</translation>
+    </message>
+    <message>
+        <source>The tool catalog requires an absolute Harness home.</source>
+        <translation>Le catalogue d’outils exige un chemin absolu vers le dossier de base Harness.</translation>
+    </message>
+    <message>
+        <source>Invalid tool catalog: %1</source>
+        <translation>Catalogue d’outils non valide : %1</translation>
+    </message>
+    <message>
+        <source>Expected a process plugin.</source>
+        <translation>Un plugin de processus est attendu.</translation>
+    </message>
+    <message>
+        <source>Cannot read plugin tools catalog or file is too large: %1</source>
+        <translation>Catalogue d’outils du plugin illisible ou fichier trop volumineux : %1</translation>
+    </message>
+    <message>
+        <source>Invalid plugin tools catalog: %1</source>
+        <translation>Catalogue d’outils du plugin non valide : %1</translation>
+    </message>
+    <message>
+        <source>Tool command is not an executable file: %1</source>
+        <translation>La commande de l’outil n’est pas un fichier exécutable : %1</translation>
+    </message>
+    <message>
+        <source>Expected an object inputSchema for %1</source>
+        <translation>Un objet inputSchema est attendu pour %1</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::WorkerSession</name>
+    <message>
+        <source>ND command timed out. A submitted write may already have committed; it was not retried.</source>
+        <translation>Délai de commande ND dépassé. Une écriture soumise peut déjà être validée. Aucun nouvel essai.</translation>
+    </message>
+    <message>
+        <source>ND worker: %1</source>
+        <translation>Processus de travail ND : %1</translation>
+    </message>
+    <message>
+        <source>ND worker exited before acknowledging the command.</source>
+        <translation>Le processus ND s’est arrêté avant d’accuser réception de la commande.</translation>
+    </message>
+    <message>
+        <source>Analysis object no longer matches its registered SHA-256.</source>
+        <translation>L’objet d’analyse ne correspond plus au SHA-256 enregistré.</translation>
+    </message>
+    <message>
+        <source>Invalid ND worker frame length.</source>
+        <translation>Longueur de trame du processus ND non valide.</translation>
+    </message>
+    <message>
+        <source>Worker frame is not an object.</source>
+        <translation>La trame du processus de travail n’est pas un objet.</translation>
+    </message>
+    <message>
+        <source>Unsupported ND worker protocol.</source>
+        <translation>Protocole du processus ND non pris en charge.</translation>
+    </message>
+    <message>
+        <source>ND worker protocol failure.</source>
+        <translation>Erreur de protocole du processus de travail ND.</translation>
+    </message>
+    <message>
+        <source>ND opened a different binary identity.</source>
+        <translation>ND a ouvert un binaire d’identité différente.</translation>
+    </message>
+    <message>
+        <source>ND command session is unavailable or busy.</source>
+        <translation>Session de commande ND indisponible ou occupée.</translation>
+    </message>
+    <message>
+        <source>ND command exceeds the worker frame budget.</source>
+        <translation>La commande ND dépasse la taille de trame autorisée par le processus.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::EvidenceCapture</name>
+    <message>
+        <source>Cannot save ND evidence: %1</source>
+        <translation>Impossible d’enregistrer les preuves ND : %1</translation>
+    </message>
+    <message>
+        <source>Evidence capture cancelled.</source>
+        <translation>Collecte des preuves annulée.</translation>
+    </message>
+    <message>
+        <source>Evidence capture was interrupted; only captured pages are available.</source>
+        <translation>Collecte des preuves interrompue. Seules les pages déjà recueillies sont disponibles.</translation>
+    </message>
+    <message>
+        <source>ND returned an inconsistent evidence snapshot page.</source>
+        <translation>ND a renvoyé une page incohérente dans l’instantané des preuves.</translation>
+    </message>
+    <message>
+        <source>ND snapshot pagination did not advance.</source>
+        <translation>La pagination de l’instantané ND n’a pas avancé.</translation>
+    </message>
+    <message>
+        <source>Unsupported ND snapshot identity or size.</source>
+        <translation>Identifiant ou taille de l’instantané ND non pris en charge.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::MemoryLearner</name>
+    <message>
+        <source>Invalid completed-work memory source.</source>
+        <translation>Source de mémoire du travail terminé non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid memory maintenance status.</source>
+        <translation>État de maintenance de la mémoire non valide.</translation>
+    </message>
+    <message>
+        <source>Memory extraction did not return a valid memories array.</source>
+        <translation>L’extraction de la mémoire n’a pas renvoyé de tableau memories valide.</translation>
+    </message>
+    <message>
+        <source>Memory maintenance is already running.</source>
+        <translation>La maintenance de la mémoire est déjà en cours.</translation>
+    </message>
+    <message>
+        <source>Memory source belongs to another object/version.</source>
+        <translation>La source de mémoire appartient à un autre objet ou à une autre version.</translation>
+    </message>
+    <message>
+        <source>The configured context cannot hold the memory extraction schema.</source>
+        <translation>Le contexte configuré est trop petit pour le schéma d’extraction de la mémoire.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::SessionUsage</name>
+    <message>
+        <source>Session usage overflow: %1</source>
+        <translation>Dépassement du compteur d’utilisation de la session : %1</translation>
     </message>
 </context>
 </TS>

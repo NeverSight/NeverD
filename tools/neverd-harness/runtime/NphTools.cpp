@@ -12,6 +12,7 @@
 
 #include <QCoreApplication>
 #include <QJsonDocument>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QTimer>
 #include <algorithm>
@@ -279,7 +280,9 @@ QJsonArray NphTools::resolve(int step, QString &error,
     const auto name =
         Hub ? Hub->name(tool) : QString::fromStdString(tool.Tool.Id);
     if (Tokens.contains(name) || Searchable.contains(name)) {
-      error = "Duplicate public tool name: " + name;
+      error = QCoreApplication::translate("neverd::harness::ToolCatalog",
+                                          "Duplicate public tool name: %1")
+                  .arg(name);
       return {};
     }
     const auto available = Available.constFind(name);
@@ -481,11 +484,17 @@ void NphTools::cancel() {
 void NphTools::close(std::function<void()> done) {
   cancel();
   Set.release();
-  auto retire = [this, done = std::move(done)] {
-    Host.close(Host.root(), [this, done](const auto &) {
+  // The executor drains on the application queue. Either close callback
+  // can run after the owning session has gone away.
+  auto retire = [self = QPointer<NphTools>(this), done = std::move(done)] {
+    if (!self)
+      return;
+    self->Host.close(self->Host.root(), [self, done](const auto &) {
+      if (!self)
+        return;
       // The close callback can run inside the plugin timer's drain.
-      QTimer::singleShot(0, this, [this, done] {
-        Hub.reset();
+      QTimer::singleShot(0, self.data(), [self, done] {
+        self->Hub.reset();
         done();
       });
     });

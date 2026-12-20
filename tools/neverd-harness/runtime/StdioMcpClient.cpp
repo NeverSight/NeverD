@@ -12,6 +12,7 @@
 #include "common/transport/Json.h"
 #include "models/ModelProfile.h"
 
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QPointer>
@@ -22,6 +23,12 @@
 #endif
 
 namespace neverd::harness {
+namespace {
+struct Text {
+  Q_DECLARE_TR_FUNCTIONS(neverd::harness::StdioMcpClient)
+};
+} // namespace
+
 StdioMcpClient::StdioMcpClient(QObject *parent) : QObject(parent) {
 #ifdef Q_OS_WIN
   Process.setCreateProcessArgumentsModifier(
@@ -30,17 +37,19 @@ StdioMcpClient::StdioMcpClient(QObject *parent) : QObject(parent) {
       });
 #endif
   Startup.setSingleShot(true);
-  connect(&Startup, &QTimer::timeout, this,
-          [this] { fail("MCP startup and tool discovery timed out."); });
+  connect(&Startup, &QTimer::timeout, this, [this] {
+    fail(Text::tr("MCP startup and tool discovery timed out."));
+  });
   connect(&Process, &QProcess::readyReadStandardOutput, this,
           &StdioMcpClient::readOutput);
   // Never mix provider diagnostics into the model or gateway response.
   connect(&Process, &QProcess::readyReadStandardError, this,
           [this] { Process.readAllStandardError(); });
-  connect(&Process, &QProcess::errorOccurred, this,
-          [this](auto) { fail("MCP process: " + Process.errorString()); });
+  connect(&Process, &QProcess::errorOccurred, this, [this](auto) {
+    fail(Text::tr("MCP process: %1").arg(Process.errorString()));
+  });
   connect(&Process, &QProcess::finished, this, [this](int code, auto) {
-    fail(QString("MCP process exited (%1).").arg(code));
+    fail(Text::tr("MCP process exited (%1).").arg(code));
   });
 }
 
@@ -77,10 +86,10 @@ void StdioMcpClient::initialize(const QJsonObject &capabilities) {
               return fail(result["error"].toString());
             const auto version = result.value("protocolVersion");
             if (version != "2025-06-18" && version != "2025-11-25")
-              return fail("Unsupported MCP protocol version.");
+              return fail(Text::tr("Unsupported MCP protocol version."));
             if (!send({{"jsonrpc", "2.0"},
                        {"method", "notifications/initialized"}}))
-              return fail("Cannot initialize the MCP connection.");
+              return fail(Text::tr("Cannot initialize the MCP connection."));
             ServerCapabilities = result.value("capabilities").toObject();
             listTools({});
           });
@@ -94,18 +103,18 @@ void StdioMcpClient::listTools(const QString &cursor) {
     if (result.contains("error"))
       return fail(result["error"].toString());
     if (!result["tools"].isArray())
-      return fail("Malformed MCP tool list.");
+      return fail(Text::tr("Malformed MCP tool list."));
     for (const auto &tool : result["tools"].toArray()) {
       const auto name = tool.toObject().value("name").toString();
       if (name.isEmpty() || Names.contains(name))
-        return fail("Missing or repeated MCP tool name.");
+        return fail(Text::tr("Missing or repeated MCP tool name."));
       Names.insert(name);
       Tools.append(tool);
     }
     if (result.contains("nextCursor")) {
       const auto next = result["nextCursor"].toString();
       if (next.isEmpty() || Cursors.contains(next))
-        return fail("Missing or repeated MCP tool cursor.");
+        return fail(Text::tr("Missing or repeated MCP tool cursor."));
       Cursors.insert(next);
       return listTools(next);
     }
@@ -142,7 +151,8 @@ qint64 StdioMcpClient::request(const QString &method, const QJsonObject &params,
              {"id", id},
              {"method", method},
              {"params", params}})) {
-    fail("Unable to queue the MCP request within the transport limit.");
+    fail(Text::tr(
+        "Unable to queue the MCP request within the transport limit."));
     return 0;
   }
   return id;
@@ -154,11 +164,11 @@ void StdioMcpClient::readOutput() {
   while (guard && (Ready || OnReady)) {
     const auto end = Buffer.indexOf('\n');
     if ((end < 0 ? Buffer.size() : end) > model_limits::kMaxResponseBytes)
-      return fail("MCP response exceeds the size limit.");
+      return fail(Text::tr("MCP response exceeds the size limit."));
     if (end < 0)
       return;
     if (!Ready && (DiscoveryBytes += end + 1) > model_limits::kMaxResponseBytes)
-      return fail("MCP tool discovery exceeds the size limit.");
+      return fail(Text::tr("MCP tool discovery exceeds the size limit."));
     const auto line = Buffer.left(end);
     Buffer.remove(0, end + 1);
     if (line.trimmed().isEmpty())
@@ -172,12 +182,12 @@ void StdioMcpClient::readOutput() {
     }
     const auto response = QJsonDocument::fromJson(line).object();
     if (response["jsonrpc"] != "2.0")
-      return fail("Malformed MCP JSON-RPC message.");
+      return fail(Text::tr("Malformed MCP JSON-RPC message."));
     // Server requests have their own ID space. Never consume an outstanding
     // caller's request ID for a ping or an unsupported client capability.
     if (response.contains("method")) {
       if (!response["method"].isString())
-        return fail("Malformed MCP method.");
+        return fail(Text::tr("Malformed MCP method."));
       if (response.contains("id")) {
         QJsonObject reply{{"jsonrpc", "2.0"}, {"id", response["id"]}};
         if (response["method"] == "ping")
@@ -186,14 +196,14 @@ void StdioMcpClient::readOutput() {
           reply["error"] = QJsonObject{
               {"code", -32601}, {"message", "Client capability not supported"}};
         if (!send(reply))
-          return fail("Cannot send MCP client response.");
+          return fail(Text::tr("Cannot send MCP client response."));
       }
       continue;
     }
     const auto id = response["id"].toInteger(-1);
     if (id <= 0 || id > NextId ||
         response.contains("result") == response.contains("error"))
-      return fail("Malformed MCP response.");
+      return fail(Text::tr("Malformed MCP response."));
     auto request = Pending.take(id);
     if (!request.Complete)
       continue; // A reply after cancellation or timeout.
@@ -203,10 +213,11 @@ void StdioMcpClient::readOutput() {
       const auto message =
           response["error"].toObject().value("message").toString();
       request.Complete(
-          {{"error", message.isEmpty() ? "MCP request failed." : message}});
+          {{"error",
+            message.isEmpty() ? Text::tr("MCP request failed.") : message}});
     } else if (!response["result"].isObject() ||
                response["result"].toObject().contains("error"))
-      request.Complete({{"error", "Malformed MCP result object."}});
+      request.Complete({{"error", Text::tr("Malformed MCP result object.")}});
     else
       request.Complete(response["result"].toObject());
   }
@@ -215,7 +226,7 @@ void StdioMcpClient::readOutput() {
 qint64 StdioMcpClient::call(const QString &tool, const QJsonObject &arguments,
                             Done done) {
   if (!Ready || !Names.contains(tool)) {
-    done({{"error", "MCP tool is unavailable."}});
+    done({{"error", Text::tr("MCP tool is unavailable.")}});
     return 0;
   }
   return request(
@@ -226,14 +237,14 @@ qint64 StdioMcpClient::call(const QString &tool, const QJsonObject &arguments,
              (result.contains("structuredContent") &&
               !result["structuredContent"].isObject()) ||
              (result.contains("isError") && !result["isError"].isBool())))
-          return done({{"error", "Malformed MCP tool result."}});
+          return done({{"error", Text::tr("Malformed MCP tool result.")}});
         done(result);
       });
 }
 
 qint64 StdioMcpClient::readResource(const QString &uri, Done done) {
   if (!Ready) {
-    done({{"error", "MCP session is unavailable."}});
+    done({{"error", Text::tr("MCP session is unavailable.")}});
     return 0;
   }
   return request("resources/read", {{"uri", uri}}, std::move(done));
@@ -264,11 +275,13 @@ void StdioMcpClient::cancelRequest(qint64 id, bool timeout) {
   if (timeout)
     request.Complete(
         {{"error",
-          "MCP request timed out; computation may still be finishing."}});
+          Text::tr(
+              "MCP request timed out; computation may still be finishing.")}});
   else
     request.Complete(
         {{"error",
-          "MCP request cancelled; computation may still be finishing."},
+          Text::tr(
+              "MCP request cancelled; computation may still be finishing.")},
          {"cancelled", true}});
 }
 

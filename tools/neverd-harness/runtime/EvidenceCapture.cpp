@@ -8,6 +8,7 @@
 #include "models/ModelProfile.h"
 #include "project/EvidenceStore.h"
 
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QUrlQuery>
 
@@ -18,8 +19,16 @@ EvidenceCapture *EvidenceCapture::captureAndSave(
     AnalysisSession *engine, Project project, AnalysisObject object,
     QString runId, QString tool, QJsonObject arguments, QJsonObject result,
     AnalysisSession::Done done) {
+  const auto location = result.take("desktopLocation").toObject();
   auto evidence = EvidenceStore::descriptor(project, object, runId, tool,
                                             arguments, result);
+  if (!location.isEmpty() && engine->native() &&
+      !location["revision"].toString().isEmpty() &&
+      location["revision"] == evidence["revision"]) {
+    evidence["location"] = location;
+    evidence["address"] = location["address"];
+    evidence["analysisProject"] = QFileInfo(object.Path).canonicalFilePath();
+  }
   evidence["analysisSession"] = engine->identity();
   if (engine->attached())
     evidence["attachedSession"] = true;
@@ -32,7 +41,7 @@ EvidenceCapture *EvidenceCapture::captureAndSave(
         evidence["issue"] = issue;
         QString error;
         if (!EvidenceStore::save(project, evidence, text, error)) {
-          done({{"error", "Cannot save ND evidence: " + error}});
+          done({{"error", tr("Cannot save ND evidence: %1").arg(error)}});
           return;
         }
         result["evidence_id"] = evidence["id"];
@@ -57,16 +66,15 @@ void EvidenceCapture::start(const QJsonObject &result) {
   Total = metadata["total_characters"].toInteger(-1);
   if (!URI.startsWith("neverd://result/") || Total < 0 ||
       Total > model_limits::kMaxResponseBytes) {
-    finish(false, "Unsupported ND snapshot identity or size.");
+    finish(false, tr("Unsupported ND snapshot identity or size."));
     return;
   }
   next();
 }
 void EvidenceCapture::next() {
   if (Cancelled || !Engine) {
-    finish(
-        false,
-        "Evidence capture was interrupted; only captured pages are available.");
+    finish(false, tr("Evidence capture was interrupted; only captured pages "
+                     "are available."));
     return;
   }
   QUrl uri(URI);
@@ -90,7 +98,8 @@ void EvidenceCapture::next() {
             page["total_characters"].toInteger(-1) != Total ||
             (!Revision.isEmpty() && page["revision"] != Revision) ||
             !page["complete"].isBool()) {
-          finish(false, "ND returned an inconsistent evidence snapshot page.");
+          finish(false,
+                 tr("ND returned an inconsistent evidence snapshot page."));
           return;
         }
         Text += page["text"].toString();
@@ -100,7 +109,7 @@ void EvidenceCapture::next() {
         }
         const auto nextOffset = page["next_offset"].toInteger(-1);
         if (nextOffset <= Offset || nextOffset > Total) {
-          finish(false, "ND snapshot pagination did not advance.");
+          finish(false, tr("ND snapshot pagination did not advance."));
           return;
         }
         Offset = nextOffset;
@@ -112,7 +121,7 @@ void EvidenceCapture::cancel() {
   if (Engine && Request)
     Engine->cancel(Request);
   else
-    finish(false, "Evidence capture cancelled.");
+    finish(false, tr("Evidence capture cancelled."));
 }
 void EvidenceCapture::finish(bool complete, const QString &issue) {
   if (Finished)

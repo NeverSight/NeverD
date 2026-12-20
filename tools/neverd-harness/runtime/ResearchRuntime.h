@@ -24,10 +24,20 @@
 #include <optional>
 
 namespace neverd::harness {
-using RequestObjectImport = std::function<void(
-    const QString &sourceId, const QString &path, const QString &reason,
-    std::shared_ptr<plugin::ActionCall> call,
-    std::function<void(const AnalysisObject &)> imported)>;
+struct ObjectImportHost {
+  QPointer<HarnessLoop> Loop;
+  QString Scope;
+  std::function<void(const AnalysisObject &)> Imported;
+};
+struct RequestObjectImport {
+  std::function<void(ObjectImportHost, const QString &sourceId,
+                     const QString &path, const QString &reason,
+                     std::shared_ptr<plugin::ActionCall>)>
+      Request;
+  std::function<void(ObjectImportHost, const QString &id,
+                     const QString &digest)>
+      Resume;
+};
 
 struct ResearchRunOptions {
   QString SessionId;

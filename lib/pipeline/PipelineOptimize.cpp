@@ -38,7 +38,6 @@
 #include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
 
-#include "llvm/ADT/ScopeExit.h"
 #include "llvm/Analysis/CGSCCPassManager.h"
 #include "llvm/Analysis/LoopAnalysisManager.h"
 #include "llvm/IR/Constants.h"
@@ -415,19 +414,41 @@ runCheckedOptimization(llvm::Module &Mod,
   return Result;
 }
 
-// The source observations own their remapped tracking handles. Drop the
-// clone's per-value handles and bucket storage before running the passes.
-static std::unique_ptr<llvm::Module>
-cloneForOptimization(const llvm::Module &Mod, const LLVMSourceMap *Sources,
-                     std::optional<LLVMSourceMap> &CandidateSources) {
-  llvm::ValueToValueMapTy Values;
-  auto Candidate = llvm::CloneModule(Mod, Values);
-  if (Sources) {
-    CandidateSources = *Sources;
-    CandidateSources->remap([&](llvm::Value *V) { return Values.lookup(V); });
+namespace {
+/// The input stays intact until a verified candidate replaces it. Count
+/// instructions once to size the clone map and rule out an unchanged result.
+class OptimizationInput {
+  const llvm::Module &Mod;
+  const unsigned Instructions;
+
+public:
+  explicit OptimizationInput(const llvm::Module &M)
+      : Mod(M), Instructions(M.getInstructionCount()) {}
+
+  std::unique_ptr<llvm::Module>
+  clone(const LLVMSourceMap *Sources,
+        std::optional<LLVMSourceMap> &CandidateSources) const {
+    // The observations own their remapped handles. Drop the map and its
+    // per-value handles before running any passes.
+    llvm::ValueToValueMapTy Values;
+    Values.reserve(Instructions);
+    auto Candidate = llvm::CloneModule(Mod, Values);
+    if (Sources) {
+      CandidateSources = *Sources;
+      CandidateSources->remap([&](llvm::Value *V) { return Values.lookup(V); });
+    }
+    return Candidate;
   }
-  return Candidate;
-}
+
+  bool matches(const llvm::Module &Candidate) const {
+    // Equal counts and hashes can miss changes such as new attributes.
+    return Instructions == Candidate.getInstructionCount() &&
+           llvm::StructuralHash(Mod, /*DetailedHash=*/true) ==
+               llvm::StructuralHash(Candidate, /*DetailedHash=*/true) &&
+           snapshotModule(Candidate) == snapshotModule(Mod);
+  }
+};
+} // namespace
 
 OptimizationResult
 Pipeline::optimizeModule(llvm::Module &Mod,
@@ -457,10 +478,9 @@ Pipeline::optimizeModule(llvm::Module &Mod,
     return Result;
   }
 
-  const auto InputHash = llvm::StructuralHash(Mod, /*DetailedHash=*/true);
+  const OptimizationInput Input(Mod);
   std::optional<LLVMSourceMap> CandidateSources;
-  auto Candidate =
-      cloneForOptimization(Mod, Options.SourceMap, CandidateSources);
+  auto Candidate = Input.clone(Options.SourceMap, CandidateSources);
   auto CandidateOptions = Options;
   CandidateOptions.SourceMap = CandidateSources ? &*CandidateSources : nullptr;
   Result = runCheckedOptimization(*Candidate, CandidateOptions);
@@ -471,8 +491,7 @@ Pipeline::optimizeModule(llvm::Module &Mod,
   // exact change report.  Confirm the final candidate itself before replacing
   // Mod: this both catches metadata-only edits that StructuralHash omits and
   // preserves every caller-held IR handle when the transaction is a no-op.
-  if (llvm::StructuralHash(*Candidate, /*DetailedHash=*/true) == InputHash &&
-      snapshotModule(*Candidate) == snapshotModule(Mod)) {
+  if (Input.matches(*Candidate)) {
     Result.Changed = false;
     return Result;
   }
@@ -519,23 +538,6 @@ sourceOptimizationOptions(LLVMSourceMap *Sources,
     break;
   }
   return Options;
-}
-
-OwnedSourceResult tryOptimizeOwnedSourceModule(llvm::Module &Mod,
-                                               LLVMSourceMap *Sources,
-                                               const SourceViewOptions &View) {
-  auto Input = exception_rewrite::validateExceptionRewriteContracts(Mod);
-  if (!Input) {
-    llvm::consumeError(Input.takeError());
-    return OwnedSourceResult::Unchanged;
-  }
-  // No IR handles have escaped from this emission, so promotion and later
-  // passes can update the source map's tracking handles in place.
-  auto Result =
-      runCheckedOptimization(Mod, sourceOptimizationOptions(Sources, View));
-  return Result.Stop == OptimizationStopReason::VerificationFailed
-             ? OwnedSourceResult::Rebuild
-             : OwnedSourceResult::Optimized;
 }
 
 /// Promotes the scaffolding allocas of \p Function alone, as
@@ -595,24 +597,79 @@ releaseBlockedBodies(llvm::Module &Mod,
     }
 }
 
+namespace {
+/// A source view can leave a definition in its verified form while optimizing
+/// the others. Keep the same bodies and release the same temporary attributes
+/// for private modules and transactional clones.
+class KeptSourceBodies {
+  llvm::Module &Mod;
+  std::vector<std::pair<std::string, bool>> Marked;
+  const std::set<std::string> Kept;
+
+public:
+  KeptSourceBodies(llvm::Module &M, LLVMSourceMap *Sources)
+      : Mod(M), Kept(keepBlockedBodies(Mod, Marked)) {
+    if (!empty() && Sources)
+      Sources->refreshExpressionOrigins();
+  }
+  KeptSourceBodies(const KeptSourceBodies &) = delete;
+  KeptSourceBodies &operator=(const KeptSourceBodies &) = delete;
+  ~KeptSourceBodies() { releaseBlockedBodies(Mod, Marked); }
+  bool empty() const { return Kept.empty(); }
+  bool operator()(const llvm::Function &F) const {
+    return Kept.count(F.getName().str()) != 0;
+  }
+};
+} // namespace
+
+OwnedSourceResult tryOptimizeOwnedSourceModule(llvm::Module &Mod,
+                                               LLVMSourceMap *Sources,
+                                               const SourceViewOptions &View) {
+  auto Input = exception_rewrite::validateExceptionRewriteContracts(Mod);
+  if (Input) {
+    auto Result =
+        runCheckedOptimization(Mod, sourceOptimizationOptions(Sources, View));
+    return Result.Stop == OptimizationStopReason::VerificationFailed
+               ? OwnedSourceResult::Rebuild
+               : OwnedSourceResult::Optimized;
+  }
+  llvm::consumeError(Input.takeError());
+  // A mapped view needs the transaction's explicit remapping of observations
+  // after storage promotion. Only plain text can use the private IR here.
+  if (Sources)
+    return OwnedSourceResult::Unchanged;
+
+  {
+    KeptSourceBodies Kept(Mod, nullptr);
+    if (Kept.empty())
+      return OwnedSourceResult::Unchanged;
+    // Preparing even one definition can promote its stack slots. Any failed
+    // check from here on requires a fresh emission.
+    if (llvm::verifyModule(Mod))
+      return OwnedSourceResult::Rebuild;
+    auto Contracts =
+        exception_rewrite::validateExceptionRewriteContracts(Mod, Kept);
+    if (!Contracts) {
+      llvm::consumeError(Contracts.takeError());
+      return OwnedSourceResult::Rebuild;
+    }
+    auto Options = sourceOptimizationOptions(nullptr, View);
+    Options.KeptBody = Kept;
+    if (runCheckedOptimization(Mod, Options).Stop ==
+        OptimizationStopReason::VerificationFailed)
+      return OwnedSourceResult::Rebuild;
+  }
+  return llvm::verifyModule(Mod) ? OwnedSourceResult::Rebuild
+                                 : OwnedSourceResult::Optimized;
+}
+
 OptimizationResult
 Pipeline::optimizeOrPromoteModule(llvm::Module &Mod, LLVMSourceMap *Sources,
                                   const SourceViewOptions &View) {
+  KeptSourceBodies Kept(Mod, Sources);
   auto Options = sourceOptimizationOptions(Sources, View);
-  std::vector<std::pair<std::string, bool>> Marked;
-  const std::set<std::string> Kept = keepBlockedBodies(Mod, Marked);
-  const auto KeptBody = [&](const llvm::Function &F) {
-    return Kept.count(F.getName().str()) != 0;
-  };
-  if (!Kept.empty()) {
-    Options.KeptBody = KeptBody;
-    if (Sources)
-      Sources->refreshExpressionOrigins();
-  }
-  // Whichever module the request settles on, the attributes the kept bodies
-  // took for it go with it.
-  const auto Release =
-      llvm::make_scope_exit([&] { releaseBlockedBodies(Mod, Marked); });
+  if (!Kept.empty())
+    Options.KeptBody = Kept;
   OptimizationResult Result = optimizeModule(Mod, Options);
   if (Result.Stop == OptimizationStopReason::VerificationFailed) {
     // A source view can still print the verified input of a rejected
@@ -632,9 +689,9 @@ Pipeline::optimizeOrPromoteModule(llvm::Module &Mod, LLVMSourceMap *Sources,
       llvm::verifyModule(Mod))
     return Result;
 
-  const auto InputHash = llvm::StructuralHash(Mod, /*DetailedHash=*/true);
+  const OptimizationInput Input(Mod);
   std::optional<LLVMSourceMap> CandidateSources;
-  auto Candidate = cloneForOptimization(Mod, Sources, CandidateSources);
+  auto Candidate = Input.clone(Sources, CandidateSources);
   promoteScaffoldingAllocas(*Candidate);
   if (CandidateSources)
     CandidateSources->refreshExpressionOrigins();
@@ -647,8 +704,7 @@ Pipeline::optimizeOrPromoteModule(llvm::Module &Mod, LLVMSourceMap *Sources,
       return Result;
     }
   }
-  if (llvm::StructuralHash(*Candidate, /*DetailedHash=*/true) == InputHash &&
-      snapshotModule(*Candidate) == snapshotModule(Mod))
+  if (Input.matches(*Candidate))
     return Result;
 
   if (CandidateSources)

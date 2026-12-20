@@ -42,9 +42,13 @@ struct ModelProfile {
   bool deepSeekChat() const;
   QString chatTokenField() const;
   int chatOutputLimit() const;
+  // Resolve the empty (Auto) setting only on a copy for one model request.
+  enum class EffortTask { Quick, Conversation, Analysis };
+  // Return the preferred level; the request may need a supported alternative.
+  QString useAutomaticEffort(EffortTask task);
   void useShortReplyEffort(bool plainChat);
-  // For the tool-free review request, not the worker's conversation.
-  void useGoalReviewEffort();
+  // For isolated, tool-free goal or difficulty reviews.
+  void useReviewEffort();
   // For a request-local copy only, after a plain text output cutoff.
   void useTextContinuationEffort();
   // Store the last resolved limit as well as the choice to follow the server.
@@ -81,6 +85,12 @@ struct ModelProfile {
 };
 
 namespace model_limits {
+// Bound local shortcuts, not the difficulty of an unrecognized question.
+inline constexpr qsizetype kQuickChatCharacters = 128;
+// One optional classification before an ambiguous answer, not a tool turn.
+inline constexpr qsizetype kEffortJudgeCharacters = 2048;
+inline constexpr int kEffortJudgeOutputTokens = 128;
+inline constexpr int kEffortJudgeSeconds = 8;
 inline constexpr qint64 kMaxResponseBytes = 16 * 1024 * 1024;
 inline constexpr qint64 kMaxEventBytes = 8 * 1024 * 1024;
 // A 256k completion can repeat hundreds of bytes of SSE metadata per token.

@@ -836,6 +836,10 @@ llvm::Function *MedLLVMEmitter::declareFunc(const MedFunc &Func) {
       !(Img && isGoCode(*Img, Func.Entry)))
     LLVMFunc->addFnAttr(kAArch64IndirectResultParam,
                         std::to_string(Func.Params.size() - 1));
+  if (Func.I386Regparm && !Func.IsVariadic && !Func.SourceTypeHint &&
+      ParamTypes.size() == Func.Params.size())
+    LLVMFunc->addFnAttr(LLVMSourceI386Regparm,
+                        std::to_string(*Func.I386Regparm));
   if (PreserveUnknownSourceValues && Func.SourceParametersBound &&
       Func.SourceTypeHint && Func.ReturnType &&
       Func.ReturnType->Kind == NdTypeKind::Int && Func.ReturnType->IsSigned &&

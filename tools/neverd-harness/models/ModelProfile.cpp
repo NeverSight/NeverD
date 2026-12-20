@@ -31,10 +31,6 @@ bool knownEffort(QStringView level) {
   return level == u"low" || level == u"medium" || level == u"high" ||
          level == u"xhigh" || level == u"max";
 }
-bool deepSeekId(const QString &model) {
-  return model.startsWith("deepseek-", Qt::CaseInsensitive) ||
-         model.startsWith("deepseek/deepseek-", Qt::CaseInsensitive);
-}
 bool morphDeepSeekResponses(const ModelProfile &profile) {
   const auto url = profile.endpoint();
   return profile.Protocol == ModelProtocol::Responses &&
@@ -42,6 +38,34 @@ bool morphDeepSeekResponses(const ModelProfile &profile) {
                                   "https://api.morphllm.com") &&
          url.path() == "/v1/responses" &&
          modelDefaults(profile.Model, url).DeepSeekFamily;
+}
+// Some model lists omit effort metadata. Use the common low/medium/high
+// subset only on verified routes, never by model family or alias alone.
+bool knownEffortLevels(const ModelProfile &profile) {
+  const auto url = profile.endpoint();
+  const auto &model = profile.Model;
+  if (model == "morph-dsv41flash-1214" && morphDeepSeekResponses(profile))
+    return true;
+  if (profile.Protocol == ModelProtocol::Messages)
+    return ModelProfile::sameServer(profile.BaseUrl,
+                                    "https://api.anthropic.com") &&
+           url.path() == "/v1/messages" &&
+           (model == "claude-opus-4-6" || model == "claude-sonnet-4-6" ||
+            model == "claude-opus-4-7" || model == "claude-opus-4-8" ||
+            model == "claude-opus-5" || model == "claude-sonnet-5" ||
+            model == "claude-opus-5-5" || model == "claude-haiku-5-5" ||
+            model == "claude-sonnet-5-5");
+  return ModelProfile::sameServer(profile.BaseUrl, "https://api.openai.com") &&
+         (url.path() == "/v1/responses" ||
+          url.path() == "/v1/chat/completions") &&
+         (model == "gpt-5.2" || model == "gpt-5.4" || model == "gpt-5.5" ||
+          model == "gpt-6.3-astra" ||
+          (model == "gpt-5.3-codex" &&
+           profile.Protocol == ModelProtocol::Responses));
+}
+bool deepSeekId(const QString &model) {
+  return model.startsWith("deepseek-", Qt::CaseInsensitive) ||
+         model.startsWith("deepseek/deepseek-", Qt::CaseInsensitive);
 }
 } // namespace
 
@@ -150,19 +174,46 @@ int ModelProfile::chatOutputLimit() const {
                   Capabilities["max_output_tokens"].toInt(OutputTokens));
 }
 
+QString ModelProfile::useAutomaticEffort(EffortTask task) {
+  if (!ReasoningEffort.isEmpty())
+    return ReasoningEffort;
+  const auto levels =
+      Capabilities["effort"].toObject()["supported_levels"].toArray();
+  const bool deepSeek = officialDeepSeek();
+  const QString preferred = task == EffortTask::Quick ? "low"
+                            : task == EffortTask::Analysis || deepSeek
+                                ? "high"
+                                : "medium";
+
+  // Prefer an advertised middle level over forcing an extreme. Native
+  // DeepSeek maps medium and xhigh to high. Max and off are never automatic.
+  if (levels.isEmpty()) {
+    if (deepSeek || knownEffortLevels(*this))
+      ReasoningEffort = preferred;
+  } else if (levels.contains(preferred))
+    ReasoningEffort = preferred;
+  else if (deepSeek && preferred == "high" &&
+           (levels.contains("medium") || levels.contains("xhigh")))
+    ReasoningEffort = "high";
+  else if (levels.contains("medium"))
+    ReasoningEffort = "medium";
+  return preferred;
+}
+
 void ModelProfile::useShortReplyEffort(bool plainChat) {
+  if (ReasoningEffort.isEmpty()) {
+    useAutomaticEffort(EffortTask::Quick);
+    return;
+  }
   if (ReasoningEffort == "off")
     return;
   const auto levels =
       Capabilities["effort"].toObject()["supported_levels"].toArray();
-  const bool configured = !ReasoningEffort.isEmpty();
-  if (plainChat ? (levels.isEmpty() ? officialDeepSeek() || configured
-                                    : levels.contains("low"))
-                : configured)
+  if (!plainChat || levels.isEmpty() || levels.contains("low"))
     ReasoningEffort = "low";
 }
 
-void ModelProfile::useGoalReviewEffort() {
+void ModelProfile::useReviewEffort() {
   // On this route implicit reasoning can exhaust the entire verdict window.
   // Use the existing short-reply policy for explicit settings and other routes.
   if (ReasoningEffort.isEmpty() && morphDeepSeekResponses(*this))
@@ -290,8 +341,7 @@ bool ModelProfile::validate(QString &error, bool requireModel) const {
   }
   if (!ReasoningEffort.isEmpty() && !knownEffort(ReasoningEffort) &&
       !(ReasoningEffort == "off" && officialDeepSeek())) {
-    error = Text::tr("Unsupported reasoning effort. Leave it empty to use the "
-                     "server default.");
+    error = Text::tr("Unsupported reasoning effort. Leave it empty for Auto.");
     return false;
   }
   static const QRegularExpression version("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
@@ -377,6 +427,8 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
       result.endpoint().host() == "api.deepseek.com")
     result.CompletionTokenField = "auto";
   result.ReasoningEffort = value.value("reasoningEffort").toString();
+  if (result.ReasoningEffort == "auto")
+    result.ReasoningEffort.clear();
   if (result.officialDeepSeek())
     result.ReasoningEffort = result.deepSeekEffort();
   result.Capabilities = capabilities(value["capabilities"].toObject());

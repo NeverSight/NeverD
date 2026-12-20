@@ -990,7 +990,7 @@ private slots:
     QVERIFY(workspace.sendRequest(""));
     QTRY_COMPARE(server.Requests.size(), 1);
     QCOMPARE(server.Requests[0]["max_tokens"].toInt(), 2048);
-    QVERIFY(!server.Requests[0].contains("reasoning_effort"));
+    QCOMPARE(server.Requests[0]["reasoning_effort"].toString(), "low");
     auto message = ProviderCodec::message("assistant", "记住了。");
     message["reasoning_content"] = "not-public";
     const QJsonObject usage{
@@ -1006,19 +1006,48 @@ private slots:
     workspace.setDraft("写一首诗");
     QVERIFY(workspace.sendRequest(""));
     QTRY_COMPARE(server.Requests.size(), 2);
-    server.cutOff(1, profile.Protocol, "微风拂过，");
+    // The classifier is isolated from tools and assistant history. The
+    // gateway offers only low and high, so a medium verdict is invalid.
+    QVERIFY(!server.Requests[1].contains("tools"));
+    QVERIFY(!QJsonDocument(server.Requests[1]).toJson().contains("not-public"));
+    server.respond(1, profile.Protocol, "medium");
     QTRY_COMPARE(server.Requests.size(), 3);
-    const auto request = server.Requests[2];
+    QVERIFY(workspace.modelSettings()["reasoningEffort"].toString().isEmpty());
+    QVERIFY(!server.Requests[2].contains("reasoning_effort"));
+    const auto effort = [&] {
+      return workspace.contextUsage()["run"].toMap()["effort"].toMap();
+    };
+    QTRY_COMPARE(effort()["level"].toString(), "default");
+    QCOMPARE(effort()["preferred"].toString(), "medium");
+    QCOMPARE(effort()["reason"].toString(), "fallback");
+    server.cutOff(2, profile.Protocol, "微风拂过，");
+    QTRY_COMPARE(server.Requests.size(), 4);
+    const auto request = server.Requests[3];
     QVERIFY(!request.contains("tools"));
     QCOMPARE(request["max_tokens"].toInt(), 2048);
     QCOMPARE(request["reasoning_effort"].toString(), "low");
+    QTRY_COMPARE(effort()["reason"].toString(), "recovery");
+    QCOMPARE(effort()["level"].toString(), "low");
+    QCOMPARE(effort()["first"].toMap()["level"].toString(), "default");
     const auto bytes = QJsonDocument(request).toJson();
     QVERIFY(bytes.contains("蓝风筝"));
     QVERIFY(!bytes.contains("not-public"));
-    server.respond(2, profile.Protocol, "飞起蓝风筝。");
+    server.respond(3, profile.Protocol, "飞起蓝风筝。");
     QTRY_VERIFY(!workspace.running());
     QCOMPARE(workspace.messages().last().toMap()["text"].toString(),
              "微风拂过，飞起蓝风筝。");
+    const auto phases = workspace.messages()
+                            .last()
+                            .toMap()["turnUsage"]
+                            .toMap()["phases"]
+                            .toMap();
+    QCOMPARE(phases["judge"].toMap()["requests"].toInt(), 1);
+    QCOMPARE(workspace.messages()
+                 .last()
+                 .toMap()["turnUsage"]
+                 .toMap()["effort"]
+                 .toMap(),
+             effort());
     QVERIFY(workspace.prepareClose());
   }
 
@@ -2395,6 +2424,10 @@ private slots:
         << QString("lost_write") << QString("uncertain");
     QTest::newRow("saved-without-history-receipt")
         << QString("history_error") << QString("applied_unverified");
+    QTest::newRow("invalid-history-after-save")
+        << QString("history_invalid") << QString("applied_unverified");
+    QTest::newRow("interrupted-before-history-receipt")
+        << QString("history_wait") << QString("applied_unverified");
   }
   void uncertainWritesAreNotAutomaticallyRetried() {
     QFETCH(QString, mode);
@@ -2436,13 +2469,26 @@ private slots:
              QJsonDocument(result).toJson().constData());
     const auto id = result["proposal"].toObject()["id"].toString();
     done = false;
-    ChangeReview::apply(*project, id, false, executable, 5, this,
+    auto owner = std::make_unique<QObject>();
+    ChangeReview::apply(*project, id, false, executable, 5, owner.get(),
                         [&](auto value) {
                           result = value;
                           done = true;
                         });
-    QTRY_VERIFY_WITH_TIMEOUT(done, 10000);
-    QCOMPARE(result["status"].toString(), state);
+    if (mode == "history_wait") {
+      QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(fixture.fileName() + ".verifying"),
+                               10000);
+      QVERIFY(!done);
+      owner.reset();
+    } else {
+      QTRY_VERIFY_WITH_TIMEOUT(done, 10000);
+      QCOMPARE(result["status"].toString(), state);
+    }
+    project = ProjectStore::open(directory.filePath("project"), error);
+    QVERIFY(project.has_value());
+    const auto saved = ChangeReview::list(*project, error);
+    QCOMPARE(saved.size(), 1);
+    QCOMPARE(saved.first().toMap()["status"].toString(), state);
     QFile marker(fixture.fileName() + ".accepted");
     QVERIFY(marker.open(QIODevice::ReadOnly));
     QCOMPARE(marker.readAll(), QByteArray("accepted\n"));

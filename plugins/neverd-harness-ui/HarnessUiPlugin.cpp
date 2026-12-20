@@ -1,4 +1,5 @@
-//===- HarnessUiPlugin.cpp - Floating Harness conversation --------------------===//
+//===- HarnessUiPlugin.cpp - Floating Harness conversation
+//--------------------===//
 //
 // NeverD Decompiler
 //
@@ -104,9 +105,12 @@ constexpr int CardRadius = 16;
 constexpr int ToolRadius = 9;
 constexpr auto LauncherVisibleKey =
     "guiPlugins/neverd.harness-ui/launcherVisible";
-constexpr auto LauncherHintKey = "guiPlugins/neverd.harness-ui/launcherHintShown";
-constexpr auto LauncherOffsetKey = "guiPlugins/neverd.harness-ui/launcherOffset";
-constexpr auto LauncherDockedKey = "guiPlugins/neverd.harness-ui/launcherDocked";
+constexpr auto LauncherHintKey =
+    "guiPlugins/neverd.harness-ui/launcherHintShown";
+constexpr auto LauncherOffsetKey =
+    "guiPlugins/neverd.harness-ui/launcherOffset";
+constexpr auto LauncherDockedKey =
+    "guiPlugins/neverd.harness-ui/launcherDocked";
 constexpr auto ChatPlaceKey = "guiPlugins/neverd.harness-ui/chatPlace";
 constexpr auto ChatSizeKey = "guiPlugins/neverd.harness-ui/chatSize";
 constexpr auto TeachingKey = "guiPlugins/neverd.harness-ui/teachingShown";
@@ -175,10 +179,9 @@ QString chatStyle(const Colors &color) {
   };
   const auto prose = QApplication::font();
   const int pixels = QFontInfo(prose).pixelSize();
-  const QString promptFont =
-      QStringLiteral("normal %1px \"%2\"")
-          .arg(qRound(pixels * 1.10))
-          .arg(prose.family());
+  const QString promptFont = QStringLiteral("normal %1px \"%2\"")
+                                 .arg(qRound(pixels * 1.10))
+                                 .arg(prose.family());
   const bool graphite = color("ButtonHoverBorder").alpha() == 0 &&
                         color("Text").lightnessF() > 0.5;
   const auto surface = graphite ? color("Menu").darker(132) : color("Menu");
@@ -220,9 +223,8 @@ QPushButton#NeverDHarnessTeachingDone { border-radius: 8px; padding: 4px 12px; }
 )css")
       .arg(surface.name(QColor::HexArgb), hex("FloatingWindowBorder"),
            QString::number(CardRadius), hex("SecondaryText"),
-           bubble.name(QColor::HexArgb),
-           QString::number(BubbleBorderWidth), hex("ToolBarHover"),
-           hex("Focus"), hex("Border"))
+           bubble.name(QColor::HexArgb), QString::number(BubbleBorderWidth),
+           hex("ToolBarHover"), hex("Focus"), hex("Border"))
       .arg(promptFont, QString::number(qRound(pixels * 1.16)),
            QString::number(qRound(pixels * 0.94)), hex("Menu"));
 }
@@ -568,7 +570,7 @@ protected:
         fontMetrics().elidedText(this->text(), Qt::ElideRight, text.width()));
     const QPointF tip(mirrored ? Padding : width() - Padding, height() * 0.5);
     painter.setPen(QPen(Color(underMouse() ? "Text" : "SecondaryText"), 1.4,
-                         Qt::SolidLine, Qt::RoundCap));
+                        Qt::SolidLine, Qt::RoundCap));
     const int dx = mirrored ? 4 : -4;
     painter.drawLine(tip, tip + QPointF(dx, 4));
     painter.drawLine(tip, tip + QPointF(dx, -4));
@@ -1351,6 +1353,16 @@ private:
     NoBinary->setTextFormat(Qt::PlainText);
     commands->addWidget(NoBinary, 1);
     commands->addStretch();
+    if (auto *investigation = dynamic_cast<InvestigationContext *>(&Host)) {
+      Transfer = new QToolButton(composer);
+      Transfer->setObjectName("NeverDHarnessTransfer");
+      Transfer->setText(QString::fromUtf8("↗"));
+      Transfer->setAutoRaise(true);
+      connect(Transfer, &QToolButton::clicked, this, [this, investigation] {
+        investigation->previewObservation(Prompt->toPlainText().trimmed());
+      });
+      commands->addWidget(Transfer);
+    }
     Send = new SendButton(Appearance, composer);
     Send->setObjectName("NeverDHarnessSend");
     connect(Send, &QPushButton::clicked, this, [this] { sendOrStop(); });
@@ -1398,6 +1410,10 @@ private:
     if (LauncherAction)
       LauncherAction->setText(tr("Show Ask Harness button"));
     Title->setText(tr("NeverD Harness"));
+    if (Transfer) {
+      Transfer->setToolTip(tr("Send selection to linked investigation…"));
+      Transfer->setAccessibleName(Transfer->toolTip());
+    }
     SettingsButton->setToolTip(tr("Model settings…"));
     SettingsButton->setAccessibleName(SettingsButton->toolTip());
     CloseButton->setToolTip(tr("Close (Esc)"));
@@ -1410,10 +1426,10 @@ private:
     IncludeContext->setToolTip(tr("Attach current selection"));
     IncludeContext->setAccessibleName(IncludeContext->toolTip());
     WelcomeTitle->setText(tr("Ask about the code you are reading"));
-    WelcomeText->setText(
-        tr("NeverD Harness reads this analysis through the workbench and answers "
-           "with evidence you can open. It proposes changes; it never makes "
-           "them on its own."));
+    WelcomeText->setText(tr(
+        "NeverD Harness reads this analysis through the workbench and answers "
+        "with evidence you can open. It proposes changes; it never makes "
+        "them on its own."));
     const QString suggestions[SuggestionCount] = {
         tr("Explain what this function does"),
         tr("Who calls this function, and with what arguments?"),
@@ -1476,15 +1492,16 @@ private:
                event->type() == QEvent::Resize) {
       applyPlaces();
     } else if (object == Welcome && WelcomeText &&
-               (event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
+               (event->type() == QEvent::Resize ||
+                event->type() == QEvent::Show)) {
       // Keep the shortcuts within reach as the window narrows or the
       // editor grows. Collapse the illustration before the introduction.
       const int measure =
           WelcomeText->fontMetrics().averageCharWidth() * WelcomeMeasure;
       const auto *layout = WelcomeContent->layout();
       const auto margins = layout->contentsMargins();
-      const int width = std::max(1, Welcome->width() - margins.left() -
-                                        margins.right());
+      const int width =
+          std::max(1, Welcome->width() - margins.left() - margins.right());
       const int side = std::max(0, (width - measure) / 2);
       WelcomeText->setContentsMargins(side, 0, side, 0);
       const int gap = layout->spacing();
@@ -2022,6 +2039,7 @@ private:
   QPlainTextEdit *Prompt = nullptr;
   ContextChip *IncludeContext = nullptr;
   QLabel *NoBinary = nullptr;
+  QToolButton *Transfer = nullptr;
   QPushButton *Send = nullptr;
   harness::HarnessProcess Process;
   QJsonObject Binding, Pending;

@@ -108,5 +108,35 @@
       "cdcb6b40fee2f3751f8b0a480673e3f12acaf050c5dbc2e699212381bd18051e",
       "df9c4fc3b4e5ea19ffb61b2679dca06a91b51f383b21986a20311522b0954809"
     ]
+  },
+  {
+    "path": "tools/neverd-mcp/tests/analysis_queries.py",
+    "rule": "private-path",
+    "commits": [
+      "25c50165dd1cd39713f95fbc85317e2e3368d5a5",
+      "dca8ce104523e388386c2d8ae2bbf678445ef215"
+    ],
+    "line": "",
+    "reason": "The synthetic Linux guest interpreter paths name files created under a temporary root. They test rejection outside library directories. Only the original fixture lines and their removal when moving the fixtures to /srv are covered.",
+    "line_sha256": [
+      "182f84a4f6efa27fef7cc8b53678aef10ce7d430ff7b4825ffe758f251cd8d13",
+      "a8630b4c138cd50fd7b20ba0dc0bc88f28466174757b6c4023e9ddb7fde05214"
+    ]
+  },
+  {
+    "path": "tools/neverd-worker/tests/linux_guest_tests.cpp",
+    "rule": "private-path",
+    "commits": [
+      "25c50165dd1cd39713f95fbc85317e2e3368d5a5",
+      "dca8ce104523e388386c2d8ae2bbf678445ef215"
+    ],
+    "line": "",
+    "reason": "The synthetic Linux guest interpreter and shared object paths name files created under a temporary root. They test rejection outside library directories. Only the original fixture lines and their removal when moving the fixtures to /srv are covered.",
+    "line_sha256": [
+      "710e13fe149f0fcfdf46883d55dcd49fce76ad48fa1103c19f7249af6abbecd3",
+      "944ece0a278ac1f855157c45181a1ab99142ab15f03ef602dffc851939af1d0d",
+      "da86c26586fdabb1e8ba252c49829e18af7c95ed64bbaa33c2b39a9ea15a50cb",
+      "ef57ed01da15e51c21e0cd8fee1ee15556af56354cb14b58cae72eca751d72c3"
+    ]
   }
 ]

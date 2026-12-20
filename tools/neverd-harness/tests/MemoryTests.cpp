@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 #include "app/HarnessController.h"
+#include "platform/Translation.h"
 #include "project/MemoryStore.h"
 #include "runtime/MemoryLearner.h"
 
@@ -11,6 +12,7 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
+#include <QScopeGuard>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -141,6 +143,20 @@ public:
 class MemoryTests : public QObject {
   Q_OBJECT
 private slots:
+  void sourceErrorFollowsInterfaceLanguage() {
+    Workspace workspace;
+    QVERIFY2(workspace.Error.isEmpty(), qPrintable(workspace.Error));
+    const auto restore = qScopeGuard(
+        [language = interfaceLanguage()] { installTranslations(language); });
+    for (const auto &code : {"en", "zh-CN", "ar", "en"}) {
+      installTranslations(code);
+      QString error;
+      QVERIFY(!MemoryLearner::enqueue(workspace.Value, {}, {}, error));
+      QVERIFY(!error.isEmpty());
+      QCOMPARE(error == "Invalid completed-work memory source.",
+               interfaceLanguage() == "en");
+    }
+  }
   // Redaction removes keys and local paths without eating the text around
   // them: URLs, evidence links, identifiers and CJK sentences survive.
   void redactionKeepsTheSurroundingText() {

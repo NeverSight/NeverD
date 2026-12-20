@@ -171,6 +171,86 @@
         <source>%1 in / %2 out · %3 elapsed</source>
         <translation>輸入 %1 · 輸出 %2 · 耗時 %3</translation>
     </message>
+    <message>
+        <source>Analysis or structured task</source>
+        <translation>分析或結構化工作</translation>
+    </message>
+    <message>
+        <source>Complex or multi-part question</source>
+        <translation>複雜或包含多個部分的問題</translation>
+    </message>
+    <message>
+        <source>Conversation or longer request</source>
+        <translation>一般對話或較長的要求</translation>
+    </message>
+    <message>
+        <source>Correction needed</source>
+        <translation>需要修正</translation>
+    </message>
+    <message>
+        <source>Direct text transformation</source>
+        <translation>直接轉換文字</translation>
+    </message>
+    <message>
+        <source>First request: %1</source>
+        <translation>首次要求：%1</translation>
+    </message>
+    <message>
+        <source>Follow-up to complex or summarized context</source>
+        <translation>追問涉及複雜工作或已壓縮的上下文</translation>
+    </message>
+    <message>
+        <source>Manual selection</source>
+        <translation>手動選擇</translation>
+    </message>
+    <message>
+        <source>Multiple tool results</source>
+        <translation>多項工具結果</translation>
+    </message>
+    <message>
+        <source>No confirmed support for %1</source>
+        <translation>未確認支援「%1」等級</translation>
+    </message>
+    <message>
+        <source>One tool result</source>
+        <translation>單項工具結果</translation>
+    </message>
+    <message>
+        <source>Provider default</source>
+        <translation>服務端預設</translation>
+    </message>
+    <message>
+        <source>Reply recovery</source>
+        <translation>復原回覆</translation>
+    </message>
+    <message>
+        <source>Short opening message</source>
+        <translation>簡短的開場訊息</translation>
+    </message>
+    <message>
+        <source>Tool failure</source>
+        <translation>工具呼叫失敗</translation>
+    </message>
+    <message>
+        <source>Effort check</source>
+        <translation>難度評估</translation>
+    </message>
+    <message>
+        <source>Model assessment: mechanical task</source>
+        <translation>模型評估：機械式操作</translation>
+    </message>
+    <message>
+        <source>Model assessment: routine reasoning</source>
+        <translation>模型評估：一般推理</translation>
+    </message>
+    <message>
+        <source>Model assessment: complex task</source>
+        <translation>模型評估：複雜工作</translation>
+    </message>
+    <message>
+        <source>No valid assessment; using local fallback</source>
+        <translation>未取得有效評估，已改用本機規則</translation>
+    </message>
 </context>
 <context>
     <name>ChatComposer</name>
@@ -268,6 +348,26 @@
     <message>
         <source>Close search</source>
         <translation>關閉尋找</translation>
+    </message>
+    <message>
+        <source>All messages</source>
+        <translation>所有訊息</translation>
+    </message>
+    <message>
+        <source>Questions only</source>
+        <translation>僅提問</translation>
+    </message>
+    <message>
+        <source>Replies only</source>
+        <translation>僅回覆</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>區分大小寫</translation>
+    </message>
+    <message>
+        <source>Search options</source>
+        <translation>尋找選項</translation>
     </message>
 </context>
 <context>
@@ -460,6 +560,10 @@
         <source>Create branch</source>
         <translation>建立分支</translation>
     </message>
+    <message>
+        <source>Choosing reasoning effort…</source>
+        <translation>正在選擇推理強度…</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -613,6 +717,42 @@
     <message>
         <source>Compactions: %1</source>
         <translation>壓縮次數：%1</translation>
+    </message>
+    <message>
+        <source>Retries left (answer / summary / continuation): %1 / %2 / %3</source>
+        <translation>剩餘重試（回答 / 摘要 / 續寫）：%1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>Server delay: %1 ms · Waited: %2 ms</source>
+        <translation>伺服器要求等待 %1 毫秒 · 實際等待 %2 毫秒</translation>
+    </message>
+    <message>
+        <source>Spaces restored from the source: %1</source>
+        <translation>已從原文還原 %1 個空格</translation>
+    </message>
+    <message>
+        <source>Summary corrections: %1</source>
+        <translation>摘要修正次數：%1</translation>
+    </message>
+    <message>
+        <source>Kept history without a new summary</source>
+        <translation>保留原記錄，未產生新摘要</translation>
+    </message>
+    <message>
+        <source>Prepared summary no longer fits</source>
+        <translation>預先產生的摘要已不適用</translation>
+    </message>
+    <message>
+        <source>Edit invalidated the summary</source>
+        <translation>本次編輯使摘要失效</translation>
+    </message>
+    <message>
+        <source>Parent: %1 · Message: %2</source>
+        <translation>父對話：%1 · 訊息：%2</translation>
+    </message>
+    <message>
+        <source>Retained sources: %1</source>
+        <translation>保留的來源：%1</translation>
     </message>
     <message>
         <source>Kept: %1 turns, %2 earlier requests</source>
@@ -941,6 +1081,18 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Next page</source>
         <translation>下一頁</translation>
+    </message>
+    <message>
+        <source>Choose the workbench project for this build. The saved evidence stays in its original project.</source>
+        <translation>請選擇此組建對應的工作台專案。已儲存的證據仍屬於原專案。</translation>
+    </message>
+    <message>
+        <source>New function name</source>
+        <translation>新函式名稱</translation>
+    </message>
+    <message>
+        <source>Propose rename</source>
+        <translation>提議重新命名</translation>
     </message>
 </context>
 <context>
@@ -1553,6 +1705,10 @@ Analysis revision %3 · %4</source>
         <source>ARM/Thumb function modes</source>
         <translation>ARM/Thumb 函式模式</translation>
     </message>
+    <message>
+        <source>No conversations need approval.</source>
+        <translation>沒有待核准的對話。</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2085,6 +2241,14 @@ Analysis revision %3 · %4</source>
         <source>Effort: %1</source>
         <translation>推理：%1</translation>
     </message>
+    <message>
+        <source>Auto</source>
+        <translation>自動</translation>
+    </message>
+    <message>
+        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
+        <translation>優先使用本機規則。工作難度不明確時，可能額外呼叫同一模型一次並產生費用。無法確認支援時使用服務端預設值。</translation>
+    </message>
 </context>
 <context>
     <name>ReviewView</name>
@@ -2193,6 +2357,18 @@ During analysis, you can ask for renames, comments or refined types.</source>
     <message>
         <source>Refresh</source>
         <translation>重新整理</translation>
+    </message>
+    <message>
+        <source>Check receipt</source>
+        <translation>核對回執</translation>
+    </message>
+    <message>
+        <source>Review in workbench</source>
+        <translation>在工作台審閱</translation>
+    </message>
+    <message>
+        <source>Undo in workbench</source>
+        <translation>在工作台復原</translation>
     </message>
 </context>
 <context>
@@ -2454,6 +2630,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Close tab</source>
         <translation>關閉分頁</translation>
+    </message>
+    <message>
+        <source>Search open tabs</source>
+        <translation>搜尋已開啟的分頁</translation>
     </message>
 </context>
 <context>
@@ -2906,6 +3086,118 @@ Notes, scripts and reports appear here.</source>
         <source>The conversation changed. Preview the branch again.</source>
         <translation>對話已變更，請重新預覽分支。</translation>
     </message>
+    <message>
+        <source>Historical evidence only: no verified location in a matching workbench project.</source>
+        <translation>僅顯示歷史證據：無法在相符的工作台專案中核實位置。</translation>
+    </message>
+    <message>
+        <source>Proposed from saved evidence.</source>
+        <translation>根據已儲存的證據提出。</translation>
+    </message>
+    <message>
+        <source>Rename proposed. Open Changes to review it.</source>
+        <translation>已提議重新命名。請開啟「變更」審閱。</translation>
+    </message>
+    <message>
+        <source>Selection added to the investigation draft. Nothing was sent to a model.</source>
+        <translation>選取內容已加入調查草稿，未傳送給模型。</translation>
+    </message>
+    <message>
+        <source>The input is a different build. The saved evidence was not opened.</source>
+        <translation>輸入屬於不同組建，未開啟已儲存的證據。</translation>
+    </message>
+    <message>
+        <source>Workbench linked. Use the chat panel to send a selection back.</source>
+        <translation>已連結工作台，可從聊天面板傳回選取內容。</translation>
+    </message>
+    <message>
+        <source>Automatic object addition was disabled. Request approval before trying again.</source>
+        <translation>已停用自動新增物件。請先申請核准，再重試。</translation>
+    </message>
+    <message>
+        <source>Cannot confirm the interrupted registration. Inspect the project before continuing.</source>
+        <translation>無法確認中斷的登錄是否完成。請先檢查專案，再繼續。</translation>
+    </message>
+    <message>
+        <source>Continue in a workspace that can show the pending approval.</source>
+        <translation>請在能顯示待核准請求的工作區中繼續。</translation>
+    </message>
+    <message>
+        <source>Missing or mismatched workspace object approval. Check the original conversation, project and scope.</source>
+        <translation>工作區的物件核准記錄遺失或不符。請核對原始對話、專案和範圍。</translation>
+    </message>
+    <message>
+        <source>Target project is no longer open.</source>
+        <translation>目標專案已關閉。</translation>
+    </message>
+    <message>
+        <source>The approved file changed. Request the current path again.</source>
+        <translation>已核准的檔案已變更。請以目前的路徑重新申請。</translation>
+    </message>
+    <message>
+        <source>The object or its source changed since the approval request.</source>
+        <translation>送出核准請求後，物件或其來源已變更。</translation>
+    </message>
+    <message>
+        <source>The requested file changed.</source>
+        <translation>要求的檔案已變更。</translation>
+    </message>
+    <message>
+        <source>Unknown object approval state.</source>
+        <translation>未知的物件核准狀態。</translation>
+    </message>
+    <message>
+        <source>The user declined to add this analysis object. Continue with existing objects.</source>
+        <translation>用戶拒絕新增此分析物件。請繼續使用現有物件。</translation>
+    </message>
+    <message>
+        <source>The target project or dependency source is no longer available.</source>
+        <translation>目標專案或相依項目來源已無法使用。</translation>
+    </message>
+    <message>
+        <source>Provide the dependency file path and the reason for adding it.</source>
+        <translation>請提供相依檔案路徑及新增原因。</translation>
+    </message>
+    <message>
+        <source>Network paths cannot be added as analysis objects. Provide a local file path.</source>
+        <translation>不能將網路路徑新增為分析物件。請提供本機檔案路徑。</translation>
+    </message>
+    <message>
+        <source>Several dependencies match this name. Specify the full path.</source>
+        <translation>多個相依項目符合此名稱。請指定完整路徑。</translation>
+    </message>
+    <message>
+        <source>Dependency file not found: %1. Provide the full path of an existing file.</source>
+        <translation>未找到相依檔案：%1。請提供現有檔案的完整路徑。</translation>
+    </message>
+    <message>
+        <source>Harness project state files cannot be analysis objects.</source>
+        <translation>Harness 專案狀態檔案不能用作分析物件。</translation>
+    </message>
+    <message>
+        <source>This session cannot show approval requests. Submit the request in the desktop Harness, or register the object manually first.</source>
+        <translation>此工作階段無法顯示核准請求。請在桌面版 Harness 中提交請求，或先手動註冊物件。</translation>
+    </message>
+    <message>
+        <source>Analysis object request cancelled.</source>
+        <translation>已取消分析物件請求。</translation>
+    </message>
+    <message>
+        <source>Invalid side conversation index.</source>
+        <translation>側邊聊天索引無效。</translation>
+    </message>
+    <message>
+        <source>Invalid or repeated side conversation ID.</source>
+        <translation>側邊聊天 ID 無效或重複。</translation>
+    </message>
+    <message>
+        <source>Active side conversation is missing.</source>
+        <translation>找不到目前側邊聊天。</translation>
+    </message>
+    <message>
+        <source>Desktop request exceeds the instance limit.</source>
+        <translation>桌面請求超過執行個體大小限制。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3081,6 +3373,14 @@ Notes, scripts and reports appear here.</source>
         <source>The model did not return a text reply.</source>
         <translation>模型未傳回文字回覆。</translation>
     </message>
+    <message>
+        <source>Cannot resume this object approval. Continue in the original workspace and model profile.</source>
+        <translation>無法繼續此物件的核准程序。請使用原本的工作區和模型設定檔繼續。</translation>
+    </message>
+    <message>
+        <source>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</source>
+        <translation>目前的問題、指令和工具定義超出上下文視窗，沒有可供摘要的先前內容。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessProcess</name>
@@ -3135,6 +3435,78 @@ Notes, scripts and reports appear here.</source>
         <source>Invalid NeverD Harness CLI input frame.</source>
         <translation>無效的 NeverD Harness CLI 輸入訊框。</translation>
     </message>
+    <message>
+        <source>NeverD Harness CLI could not save the session during shutdown.</source>
+        <translation>NeverD Harness CLI 結束時無法儲存工作階段。</translation>
+    </message>
+    <message>
+        <source>NeverD Harness headless runtime</source>
+        <translation>NeverD Harness 無介面執行環境</translation>
+    </message>
+    <message>
+        <source>serve --stdio or run; tools --help; gateway --stdio</source>
+        <translation>serve --stdio 或 run；tools --help；gateway --stdio</translation>
+    </message>
+    <message>
+        <source>Serve the Harness protocol on standard streams.</source>
+        <translation>透過標準輸入輸出提供 Harness 通訊協定服務。</translation>
+    </message>
+    <message>
+        <source>Harness data directory.</source>
+        <translation>Harness 資料目錄。</translation>
+    </message>
+    <message>
+        <source>Existing Harness project for run.</source>
+        <translation>供 run 使用的現有 Harness 專案。</translation>
+    </message>
+    <message>
+        <source>Limit run to this analysis object ID.</source>
+        <translation>將 run 限制在此分析物件 ID 範圍內。</translation>
+    </message>
+    <message>
+        <source>Question to analyze with run.</source>
+        <translation>使用 run 分析的問題。</translation>
+    </message>
+    <message>
+        <source>Interface language for messages (default: the NeverD workbench&apos;s).</source>
+        <translation>訊息的介面語言（預設跟隨 NeverD 工作台）。</translation>
+    </message>
+    <message>
+        <source>Include all available tool definitions from the start of a headless run.</source>
+        <translation>無介面執行時，從一開始就包含所有可用的工具定義。</translation>
+    </message>
+    <message>
+        <source>Also review reported unknowns and gaps with indirect leads once during a headless run.</source>
+        <translation>無介面執行期間，額外復核一次有間接線索的未知項和缺口。</translation>
+    </message>
+    <message>
+        <source>Omit role instructions for analysis nodes. Checkpoint instructions remain independent.</source>
+        <translation>省略分析節點的角色指令。檢查點指令不受影響。</translation>
+    </message>
+    <message>
+        <source>Validate the run&apos;s final JSON against a local draft-7 schema.</source>
+        <translation>使用本機 draft-7 架構驗證執行結果的最終 JSON。</translation>
+    </message>
+    <message>
+        <source>Invalid output schema: %1</source>
+        <translation>輸出結構描述無效：%1</translation>
+    </message>
+    <message>
+        <source>Resume or remove the paused requests in Harness before running a new prompt.</source>
+        <translation>請先在 Harness 中繼續或移除暫停的請求，再執行新的提示。</translation>
+    </message>
+    <message>
+        <source>Partial result. Evidence review interrupted: %1</source>
+        <translation>結果不完整。證據復核中斷：%1</translation>
+    </message>
+    <message>
+        <source>Only JSON Schema draft 7 is supported.</source>
+        <translation>僅支援 JSON Schema draft 7。</translation>
+    </message>
+    <message>
+        <source>Output schema exceeds the document size limit.</source>
+        <translation>輸出結構描述超過文件大小限制。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkbench</name>
@@ -3179,6 +3551,96 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>%1: not defined yet</source>
         <translation>%1：尚未定義</translation>
+    </message>
+    <message>
+        <source>Invalid change identity.</source>
+        <translation>變更識別碼無效。</translation>
+    </message>
+    <message>
+        <source>Invalid saved change or mismatched analysis object.</source>
+        <translation>已儲存的變更無效，或分析物件不相符。</translation>
+    </message>
+    <message>
+        <source>ND history changed. This action will not undo a later or unrelated command.</source>
+        <translation>ND 歷史記錄已變更。此操作不會撤銷之後的命令或無關命令。</translation>
+    </message>
+    <message>
+        <source>The proposed value equals the current one. Supply the new value in after.</source>
+        <translation>提議的值與目前值相同。請在 after 中提供新值。</translation>
+    </message>
+    <message>
+        <source>The cited evidence is not from this saved project revision.</source>
+        <translation>引用的證據不屬於此已儲存的專案版本。</translation>
+    </message>
+    <message>
+        <source>The current ND value differs from the reviewed before-value. Generate a fresh proposal.</source>
+        <translation>ND 目前值與審核時的原值不同。請重新生成提案。</translation>
+    </message>
+    <message>
+        <source>ND command failed.</source>
+        <translation>ND 命令執行失敗。</translation>
+    </message>
+    <message>
+        <source>ND did not resolve the target address.</source>
+        <translation>ND 無法解析目標地址。</translation>
+    </message>
+    <message>
+        <source>ND history is unavailable or belongs to another binary.</source>
+        <translation>ND 歷史記錄無法使用或屬於其他二進位檔。</translation>
+    </message>
+    <message>
+        <source>Invalid ND history cursor.</source>
+        <translation>ND 歷史記錄游標無效。</translation>
+    </message>
+    <message>
+        <source>ND did not return the latest applied history entry.</source>
+        <translation>ND 未傳回最近套用的歷史記錄條目。</translation>
+    </message>
+    <message>
+        <source>The configured ND worker lacks %1.</source>
+        <translation>設定的 ND 背景工作程序不支援 %1。</translation>
+    </message>
+    <message>
+        <source>ND rejected the declaration:
+%1</source>
+        <translation>ND 拒絕了該聲明：
+%1</translation>
+    </message>
+    <message>
+        <source>ND did not acknowledge a durable save.</source>
+        <translation>ND 未確認變更已持久儲存。</translation>
+    </message>
+    <message>
+        <source>Cannot persist the change receipt: %1</source>
+        <translation>無法儲存變更回條：%1</translation>
+    </message>
+    <message>
+        <source>This change is not in an applicable review state.</source>
+        <translation>此變更目前的審核狀態不允許套用。</translation>
+    </message>
+    <message>
+        <source>A verified rename with current evidence is required.</source>
+        <translation>需要有最新證據支援且已驗證的重命名操作。</translation>
+    </message>
+    <message>
+        <source>The project, proposal or evidence changed. Refresh the review.</source>
+        <translation>專案、提案或證據已變更。請刷新審核內容。</translation>
+    </message>
+    <message>
+        <source>More than one writer matches this project.</source>
+        <translation>有多個寫入端符合此專案。</translation>
+    </message>
+    <message>
+        <source>Open this analysis project in a matching workbench.</source>
+        <translation>請在相符的工作台中開啟此分析專案。</translation>
+    </message>
+    <message>
+        <source>No confirmed receipt. Check the workbench history; do not retry the write.</source>
+        <translation>未收到確認回條。請檢查工作台歷史記錄，不要重試寫入。</translation>
+    </message>
+    <message>
+        <source>Only unapplied changes can be dismissed.</source>
+        <translation>只能忽略尚未套用的變更。</translation>
     </message>
 </context>
 <context>
@@ -3229,6 +3691,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Follow-up instruction received</source>
         <translation>已收到補充指示</translation>
+    </message>
+    <message>
+        <source>Invalid run identity.</source>
+        <translation>執行識別碼無效。</translation>
+    </message>
+    <message>
+        <source>Invalid or incomplete execution record.</source>
+        <translation>執行記錄無效或不完整。</translation>
     </message>
 </context>
 <context>
@@ -3325,8 +3795,8 @@ Notes, scripts and reports appear here.</source>
         <translation>Chat Completions 的輸出欄位無效。</translation>
     </message>
     <message>
-        <source>Unsupported reasoning effort. Leave it empty to use the server default.</source>
-        <translation>不支援的推理強度。留空即可使用伺服器預設值。</translation>
+        <source>Unsupported reasoning effort. Leave it empty for Auto.</source>
+        <translation>不支援此推理強度。留空即可自動調整。</translation>
     </message>
     <message>
         <source>Enter the Claude API version as YYYY-MM-DD.</source>
@@ -3451,6 +3921,38 @@ Notes, scripts and reports appear here.</source>
         <source>The retry may have been sent. Its result is unknown. Nothing was sent again.</source>
         <translation>重試可能已送出，結果未知。未再次送出。</translation>
     </message>
+    <message>
+        <source>Invalid saved pending conversation input.</source>
+        <translation>已儲存的待處理對話輸入無效。</translation>
+    </message>
+    <message>
+        <source>Invalid project conversation index: %1</source>
+        <translation>專案對話索引無效：%1</translation>
+    </message>
+    <message>
+        <source>Invalid conversation identity.</source>
+        <translation>對話識別碼無效。</translation>
+    </message>
+    <message>
+        <source>Invalid draft context attachments.</source>
+        <translation>草稿的上下文附件無效。</translation>
+    </message>
+    <message>
+        <source>Invalid pending conversation input state: %1</source>
+        <translation>待處理的對話輸入狀態無效：%1</translation>
+    </message>
+    <message>
+        <source>Repeated pending input identity: %1</source>
+        <translation>待處理的輸入識別碼重複：%1</translation>
+    </message>
+    <message>
+        <source>Invalid saved investigation notes.</source>
+        <translation>已儲存的調查筆記無效。</translation>
+    </message>
+    <message>
+        <source>Expected a regular conversation research plan.</source>
+        <translation>需要常規對話的研究計劃。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ResearchRuntime</name>
@@ -3485,6 +3987,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Compaction requires an idle text conversation.</source>
         <translation>只能壓縮閒置的純文字對話。</translation>
+    </message>
+    <message>
+        <source>Invalid analysis conversation identity.</source>
+        <translation>分析對話識別碼無效。</translation>
+    </message>
+    <message>
+        <source>Invalid summary usage: %1</source>
+        <translation>摘要用量記錄無效：%1</translation>
+    </message>
+    <message>
+        <source>Missing summary usage: %1</source>
+        <translation>缺少摘要用量記錄：%1</translation>
+    </message>
+    <message>
+        <source>The current task has already finished; queue a new request instead.</source>
+        <translation>目前的工作已結束，請將新要求加入佇列。</translation>
     </message>
 </context>
 <context>
@@ -4531,6 +5049,684 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>When enabled, the main model can send one question per turn, including relevant context. No advisor tools. Extra tokens apply.</source>
         <translation>啟用後，主模型每回合最多諮詢一次，可附上相關內容。顧問無法使用工具，諮詢會額外消耗 token。</translation>
+    </message>
+</context>
+<context>
+    <name>ShortcutGuide</name>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>鍵盤快速鍵</translation>
+    </message>
+    <message>
+        <source>Search actions or keys</source>
+        <translation>搜尋操作或按鍵</translation>
+    </message>
+    <message>
+        <source>In the composer</source>
+        <translation>輸入框</translation>
+    </message>
+    <message>
+        <source>Reading</source>
+        <translation>閱讀</translation>
+    </message>
+    <message>
+        <source>Workspace</source>
+        <translation>工作區</translation>
+    </message>
+    <message>
+        <source>Stash or restore draft</source>
+        <translation>暫存或還原草稿</translation>
+    </message>
+    <message>
+        <source>Larger text</source>
+        <translation>放大文字</translation>
+    </message>
+    <message>
+        <source>Smaller text</source>
+        <translation>縮小文字</translation>
+    </message>
+    <message>
+        <source>Reset text size</source>
+        <translation>重設字級</translation>
+    </message>
+    <message>
+        <source>Next conversation</source>
+        <translation>下一個對話</translation>
+    </message>
+    <message>
+        <source>Previous conversation</source>
+        <translation>上一個對話</translation>
+    </message>
+    <message>
+        <source>Toggle projects</source>
+        <translation>顯示或隱藏專案清單</translation>
+    </message>
+    <message>
+        <source>Toggle sidebar</source>
+        <translation>顯示或隱藏側邊欄</translation>
+    </message>
+</context>
+<context>
+    <name>QueryField</name>
+    <message>
+        <source>Clear search</source>
+        <translation>清除搜尋文字</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::AnalysisSession</name>
+    <message>
+        <source>ND process: %1</source>
+        <translation>ND 程序：%1</translation>
+    </message>
+    <message>
+        <source>ND process exited (%1).</source>
+        <translation>ND 程序已結束（%1）。</translation>
+    </message>
+    <message>
+        <source>ND worker sent an invalid frame length.</source>
+        <translation>ND 背景工作程序傳送的訊框長度無效。</translation>
+    </message>
+    <message>
+        <source>ND sent malformed analysis JSON.</source>
+        <translation>ND 傳送的分析 JSON 格式有誤。</translation>
+    </message>
+    <message>
+        <source>This ND worker does not support native binary tools. Use the worker from the matching NeverD installation.</source>
+        <translation>此 ND 背景工作程序不支援原生二進位工具。請使用與目前 NeverD 版本相符的背景工作程序。</translation>
+    </message>
+    <message>
+        <source>ND worker protocol failure.</source>
+        <translation>ND 背景工作程序通訊協定錯誤。</translation>
+    </message>
+    <message>
+        <source>ND request failed.</source>
+        <translation>ND 請求失敗。</translation>
+    </message>
+    <message>
+        <source>ND query cancelled.</source>
+        <translation>ND 查詢已取消。</translation>
+    </message>
+    <message>
+        <source>ND returned a non-object result.</source>
+        <translation>ND 傳回的結果不是物件。</translation>
+    </message>
+    <message>
+        <source>ND request timed out; engine computation may still be finishing.</source>
+        <translation>ND 請求逾時，分析引擎可能仍在計算。</translation>
+    </message>
+    <message>
+        <source>Analysis object changed since it was registered. Add the new version as a separate object.</source>
+        <translation>分析物件自註冊後已變更。請將新版本新增為單獨的物件。</translation>
+    </message>
+    <message>
+        <source>Unable to start the ND analysis provider. Check its executable path and dependencies.</source>
+        <translation>無法啓動 ND 分析服務。請檢查執行檔路徑和相依項目。</translation>
+    </message>
+    <message>
+        <source>ND returned an invalid tool catalog.</source>
+        <translation>ND 傳回的工具目錄無效。</translation>
+    </message>
+    <message>
+        <source>ND analysis session is not ready.</source>
+        <translation>ND 分析工作階段尚未就緒。</translation>
+    </message>
+    <message>
+        <source>ND query cancelled; engine computation may still be finishing.</source>
+        <translation>ND 查詢已取消，分析引擎可能仍在計算。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::EvidenceStore</name>
+    <message>
+        <source>Cannot create the evidence directory.</source>
+        <translation>無法創建證據目錄。</translation>
+    </message>
+    <message>
+        <source>Invalid evidence identity or page.</source>
+        <translation>證據識別碼或頁碼無效。</translation>
+    </message>
+    <message>
+        <source>No evidence has the ID %1.</source>
+        <translation>找不到 ID 為 %1 的證據。</translation>
+    </message>
+    <message>
+        <source>Saved evidence %1 cannot be read.</source>
+        <translation>無法讀取已儲存的證據 %1。</translation>
+    </message>
+    <message>
+        <source>Invalid saved evidence.</source>
+        <translation>已儲存的證據無效。</translation>
+    </message>
+    <message>
+        <source>Evidence belongs to a different analysis object/version.</source>
+        <translation>證據屬於其他分析物件或版本。</translation>
+    </message>
+    <message>
+        <source>Cannot read the requested evidence page.</source>
+        <translation>無法讀取請求的證據頁。</translation>
+    </message>
+    <message>
+        <source>Invalid UTF-8 evidence content.</source>
+        <translation>證據內容不是有效的 UTF-8。</translation>
+    </message>
+    <message>
+        <source>Invalid attached context reference.</source>
+        <translation>附加的上下文引用無效。</translation>
+    </message>
+    <message>
+        <source>Invalid conversation passage.</source>
+        <translation>對話片段無效。</translation>
+    </message>
+    <message>
+        <source>Context reference has no valid object identity.</source>
+        <translation>上下文引用缺少有效的物件識別碼。</translation>
+    </message>
+    <message>
+        <source>Invalid evidence reference.</source>
+        <translation>證據引用無效。</translation>
+    </message>
+    <message>
+        <source>A captured context reference belongs to a changed or removed analysis object.</source>
+        <translation>已擷取的上下文引用指向已變更或移除的分析物件。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::GoalState</name>
+    <message>
+        <source>Invalid saved goal: %1</source>
+        <translation>已儲存的目標無效：%1</translation>
+    </message>
+    <message>
+        <source>Previous goal execution was interrupted; resume explicitly.</source>
+        <translation>上次目標執行中斷，請手動繼續。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::HarnessGui</name>
+    <message>
+        <source>NeverD Harness project workspace</source>
+        <translation>NeverD Harness 專案工作區</translation>
+    </message>
+    <message>
+        <source>Open Tool Center.</source>
+        <translation>開啟工具中心。</translation>
+    </message>
+    <message>
+        <source>Open model and analysis settings.</source>
+        <translation>開啟模型與分析設定。</translation>
+    </message>
+    <message>
+        <source>Open workspace settings.</source>
+        <translation>開啟工作區設定。</translation>
+    </message>
+    <message>
+        <source>Harness global data directory (default: ~/.nd_harness).</source>
+        <translation>Harness 全域資料目錄（預設：~/.nd_harness）。</translation>
+    </message>
+    <message>
+        <source>Open an existing Harness project directory.</source>
+        <translation>開啟現有的 Harness 專案目錄。</translation>
+    </message>
+    <message>
+        <source>Open files, progress, memory, chat, evidence, review or research in the right sidebar.</source>
+        <translation>在右側欄開啟 files、progress、memory、chat、evidence、review 或 research。</translation>
+    </message>
+    <message>
+        <source>Save a native Qt window capture and exit (for UI verification).</source>
+        <translation>儲存原生 Qt 視窗擷取畫面並結束（用於介面驗證）。</translation>
+    </message>
+    <message>
+        <source>Native capture size in logical pixels, WIDTHxHEIGHT.</source>
+        <translation>以邏輯像素指定原生擷取畫面尺寸，格式為 WIDTHxHEIGHT。</translation>
+    </message>
+    <message>
+        <source>--capture-size must be WIDTHxHEIGHT and at least the window minimum size.</source>
+        <translation>--capture-size 必須採用 WIDTHxHEIGHT 格式，且不能小於視窗最小尺寸。</translation>
+    </message>
+    <message>
+        <source>Unable to save the native window capture.</source>
+        <translation>無法儲存原生視窗擷取畫面。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::MemoryStore</name>
+    <message>
+        <source>Unsupported memory format or binary SHA-256 mismatch.</source>
+        <translation>不支援的記憶格式或二進位檔的 SHA-256 不相符。</translation>
+    </message>
+    <message>
+        <source>Invalid or duplicate memory record; existing memory is unchanged.</source>
+        <translation>記憶記錄無效或重複，現有記憶未變更。</translation>
+    </message>
+    <message>
+        <source>Automatic memory is missing its source attribution.</source>
+        <translation>自動記憶缺少來源標註。</translation>
+    </message>
+    <message>
+        <source>Invalid memory evidence attribution.</source>
+        <translation>記憶的證據來源無效。</translation>
+    </message>
+    <message>
+        <source>Invalid forgotten-memory key.</source>
+        <translation>已遺忘記憶的鍵無效。</translation>
+    </message>
+    <message>
+        <source>Invalid applied memory-source identity.</source>
+        <translation>已套用的記憶來源識別碼無效。</translation>
+    </message>
+    <message>
+        <source>Unknown memory object.</source>
+        <translation>未知的記憶物件。</translation>
+    </message>
+    <message>
+        <source>Memory text cannot be empty.</source>
+        <translation>記憶內容不能為空。</translation>
+    </message>
+    <message>
+        <source>Memory no longer exists.</source>
+        <translation>記憶已不存在。</translation>
+    </message>
+    <message>
+        <source>The same memory ID has conflicting contents; nothing imported.</source>
+        <translation>同一記憶 ID 對應的內容衝突，未匯入任何記憶。</translation>
+    </message>
+    <message>
+        <source>Memory source no longer matches its project/object.</source>
+        <translation>記憶來源與專案或物件不再相符。</translation>
+    </message>
+    <message>
+        <source>Extracted memory has an unsupported shape or invented source quote.</source>
+        <translation>提取的記憶格式不受支援，或包含虛構的原文引述。</translation>
+    </message>
+    <message>
+        <source>Extracted memory cites evidence outside the captured work.</source>
+        <translation>提取的記憶引用了本次擷取範圍外的證據。</translation>
+    </message>
+    <message>
+        <source>A binary finding requires captured ND evidence.</source>
+        <translation>二進位分析發現必須有已擷取的 ND 證據支援。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ProviderCodec</name>
+    <message>
+        <source>Model stream exceeds %1 bytes.</source>
+        <translation>模型資料串流超過 %1 位元組。</translation>
+    </message>
+    <message>
+        <source>Inconsistent response stream (%1); no tool calls were executed.</source>
+        <translation>回應串流不一致（%1），未執行任何工具呼叫。</translation>
+    </message>
+    <message>
+        <source>Unexpected stream terminator.</source>
+        <translation>意外的串流結束標記。</translation>
+    </message>
+    <message>
+        <source>Malformed model stream JSON.</source>
+        <translation>模型串流中的 JSON 格式有誤。</translation>
+    </message>
+    <message>
+        <source>Model returned an error.</source>
+        <translation>模型傳回錯誤。</translation>
+    </message>
+    <message>
+        <source>Model response incomplete (%1); no tool calls were executed.</source>
+        <translation>模型回應不完整（%1），未執行任何工具呼叫。</translation>
+    </message>
+    <message>
+        <source>Model stream error.</source>
+        <translation>模型資料串流出錯。</translation>
+    </message>
+    <message>
+        <source>Missing tool-call index.</source>
+        <translation>缺少工具呼叫索引。</translation>
+    </message>
+    <message>
+        <source>Invalid content block index.</source>
+        <translation>內容塊索引無效。</translation>
+    </message>
+    <message>
+        <source>Delta precedes content block.</source>
+        <translation>增量資料先於內容塊到達。</translation>
+    </message>
+    <message>
+        <source>Malformed model response JSON.</source>
+        <translation>模型回應的 JSON 格式有誤。</translation>
+    </message>
+    <message>
+        <source>Model stream ended without a completion event.</source>
+        <translation>模型資料串流結束，但未收到完成事件。</translation>
+    </message>
+    <message>
+        <source>Malformed tool input JSON.</source>
+        <translation>工具輸入的 JSON 格式有誤。</translation>
+    </message>
+    <message>
+        <source>Model request failed.</source>
+        <translation>模型請求失敗。</translation>
+    </message>
+    <message>
+        <source>Inconsistent response status or message; no tool calls were executed.</source>
+        <translation>回應狀態或訊息不一致，未執行任何工具呼叫。</translation>
+    </message>
+    <message>
+        <source>Model response did not complete.</source>
+        <translation>模型未完成回應。</translation>
+    </message>
+    <message>
+        <source>Model stopped before completion: %1</source>
+        <translation>模型提前停止：%1</translation>
+    </message>
+    <message>
+        <source>Missing model completion choice.</source>
+        <translation>缺少模型完成選項。</translation>
+    </message>
+    <message>
+        <source>Inconsistent chat completion (%1); no tool calls were executed.</source>
+        <translation>對話完成不一致（%1），未執行任何工具呼叫。</translation>
+    </message>
+    <message>
+        <source>Tool input is not an object.</source>
+        <translation>工具輸入不是物件。</translation>
+    </message>
+    <message>
+        <source>Malformed tool arguments; no tools were executed.</source>
+        <translation>工具參數格式有誤，未執行任何工具。</translation>
+    </message>
+    <message>
+        <source>Missing or duplicate tool-call identity.</source>
+        <translation>工具呼叫識別碼缺失或重複。</translation>
+    </message>
+    <message>
+        <source>Tool stop reason has no tool calls.</source>
+        <translation>停止原因指示工具呼叫，但未提供任何呼叫。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::StdioMcpClient</name>
+    <message>
+        <source>MCP startup and tool discovery timed out.</source>
+        <translation>MCP 啓動和工具發現逾時。</translation>
+    </message>
+    <message>
+        <source>MCP process: %1</source>
+        <translation>MCP 程序：%1</translation>
+    </message>
+    <message>
+        <source>MCP process exited (%1).</source>
+        <translation>MCP 程序已結束（%1）。</translation>
+    </message>
+    <message>
+        <source>Unsupported MCP protocol version.</source>
+        <translation>不支援的 MCP 通訊協定版本。</translation>
+    </message>
+    <message>
+        <source>Cannot initialize the MCP connection.</source>
+        <translation>無法初始化 MCP 連線。</translation>
+    </message>
+    <message>
+        <source>Malformed MCP tool list.</source>
+        <translation>MCP 工具列表格式有誤。</translation>
+    </message>
+    <message>
+        <source>Missing or repeated MCP tool name.</source>
+        <translation>MCP 工具名稱缺失或重複。</translation>
+    </message>
+    <message>
+        <source>Missing or repeated MCP tool cursor.</source>
+        <translation>MCP 工具游標缺失或重複。</translation>
+    </message>
+    <message>
+        <source>Unable to queue the MCP request within the transport limit.</source>
+        <translation>受傳輸限制，無法將 MCP 請求加入佇列。</translation>
+    </message>
+    <message>
+        <source>MCP response exceeds the size limit.</source>
+        <translation>MCP 回應超過大小限制。</translation>
+    </message>
+    <message>
+        <source>MCP tool discovery exceeds the size limit.</source>
+        <translation>MCP 工具發現結果超過大小限制。</translation>
+    </message>
+    <message>
+        <source>Malformed MCP JSON-RPC message.</source>
+        <translation>MCP JSON-RPC 訊息格式有誤。</translation>
+    </message>
+    <message>
+        <source>Malformed MCP method.</source>
+        <translation>MCP 方法格式有誤。</translation>
+    </message>
+    <message>
+        <source>Cannot send MCP client response.</source>
+        <translation>無法傳送 MCP 用戶端回應。</translation>
+    </message>
+    <message>
+        <source>Malformed MCP response.</source>
+        <translation>MCP 回應格式有誤。</translation>
+    </message>
+    <message>
+        <source>MCP request failed.</source>
+        <translation>MCP 請求失敗。</translation>
+    </message>
+    <message>
+        <source>Malformed MCP result object.</source>
+        <translation>MCP 結果物件格式有誤。</translation>
+    </message>
+    <message>
+        <source>MCP tool is unavailable.</source>
+        <translation>MCP 工具無法使用。</translation>
+    </message>
+    <message>
+        <source>Malformed MCP tool result.</source>
+        <translation>MCP 工具結果格式有誤。</translation>
+    </message>
+    <message>
+        <source>MCP session is unavailable.</source>
+        <translation>MCP 工作階段無法使用。</translation>
+    </message>
+    <message>
+        <source>MCP request timed out; computation may still be finishing.</source>
+        <translation>MCP 請求逾時，計算可能仍在進行。</translation>
+    </message>
+    <message>
+        <source>MCP request cancelled; computation may still be finishing.</source>
+        <translation>MCP 請求已取消，計算可能仍在進行。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ToolCatalog</name>
+    <message>
+        <source>Tool catalog exceeds the Harness state size limit.</source>
+        <translation>工具目錄超過 Harness 狀態大小限制。</translation>
+    </message>
+    <message>
+        <source>Cannot save tool catalog: %1</source>
+        <translation>無法儲存工具目錄：%1</translation>
+    </message>
+    <message>
+        <source>Cannot lock the Harness tool catalog for editing.</source>
+        <translation>無法鎖定 Harness 工具目錄進行編輯。</translation>
+    </message>
+    <message>
+        <source>Duplicate tool source ID: %1</source>
+        <translation>工具來源 ID 重複：%1</translation>
+    </message>
+    <message>
+        <source>Tool source limit reached.</source>
+        <translation>工具來源數量已達上限。</translation>
+    </message>
+    <message>
+        <source>Unknown tool source ID: %1</source>
+        <translation>未知工具來源 ID：%1</translation>
+    </message>
+    <message>
+        <source>Manage Harness tool sources and permissions.</source>
+        <translation>管理 Harness 工具來源和權限。</translation>
+    </message>
+    <message>
+        <source>Unsupported gateway client.</source>
+        <translation>不支援此閘道用戶端。</translation>
+    </message>
+    <message>
+        <source>Duplicate public tool name: %1</source>
+        <translation>公開工具名稱重複：%1</translation>
+    </message>
+    <message>
+        <source>Expected a tool source ID of 1-32 ASCII letters, digits, &apos;.&apos;, &apos;-&apos; or &apos;_&apos;, starting with a letter and without &apos;__&apos;.</source>
+        <translation>工具來源 ID 須以字母開頭，由 1 至 32 個 ASCII 字母、數字、點、連字號或下划線組成，且不能包含“__”。</translation>
+    </message>
+    <message>
+        <source>Tool commands, manifests and catalogs require absolute local paths.</source>
+        <translation>工具命令、清單和目錄均需使用本機絕對路徑。</translation>
+    </message>
+    <message>
+        <source>The Harness cannot run itself as an MCP provider.</source>
+        <translation>Harness 不能將自身作為 MCP 提供者執行。</translation>
+    </message>
+    <message>
+        <source>Invalid or excessive MCP arguments.</source>
+        <translation>MCP 參數無效或過多。</translation>
+    </message>
+    <message>
+        <source>Invalid tool source configuration for %1.</source>
+        <translation>%1 的工具來源設定無效。</translation>
+    </message>
+    <message>
+        <source>The tool catalog requires an absolute Harness home.</source>
+        <translation>工具目錄要求 Harness 主目錄使用絕對路徑。</translation>
+    </message>
+    <message>
+        <source>Invalid tool catalog: %1</source>
+        <translation>工具目錄無效：%1</translation>
+    </message>
+    <message>
+        <source>Expected a process plugin.</source>
+        <translation>需要程序外掛程式。</translation>
+    </message>
+    <message>
+        <source>Cannot read plugin tools catalog or file is too large: %1</source>
+        <translation>無法讀取外掛程式工具目錄，或檔案過大：%1</translation>
+    </message>
+    <message>
+        <source>Invalid plugin tools catalog: %1</source>
+        <translation>外掛程式工具目錄無效：%1</translation>
+    </message>
+    <message>
+        <source>Tool command is not an executable file: %1</source>
+        <translation>工具命令不是執行檔：%1</translation>
+    </message>
+    <message>
+        <source>Expected an object inputSchema for %1</source>
+        <translation>%1 的 inputSchema 必須是物件</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::WorkerSession</name>
+    <message>
+        <source>ND command timed out. A submitted write may already have committed; it was not retried.</source>
+        <translation>ND 命令逾時。提交的寫入可能已生效，未重試。</translation>
+    </message>
+    <message>
+        <source>ND worker: %1</source>
+        <translation>ND 背景工作程序：%1</translation>
+    </message>
+    <message>
+        <source>ND worker exited before acknowledging the command.</source>
+        <translation>ND 背景工作程序在確認命令前已結束。</translation>
+    </message>
+    <message>
+        <source>Analysis object no longer matches its registered SHA-256.</source>
+        <translation>分析物件與註冊的 SHA-256 不再相符。</translation>
+    </message>
+    <message>
+        <source>Invalid ND worker frame length.</source>
+        <translation>ND 背景工作程序訊框長度無效。</translation>
+    </message>
+    <message>
+        <source>Worker frame is not an object.</source>
+        <translation>背景工作程序訊框不是物件。</translation>
+    </message>
+    <message>
+        <source>Unsupported ND worker protocol.</source>
+        <translation>不支援的 ND 背景工作程序通訊協定。</translation>
+    </message>
+    <message>
+        <source>ND worker protocol failure.</source>
+        <translation>ND 背景工作程序通訊協定錯誤。</translation>
+    </message>
+    <message>
+        <source>ND opened a different binary identity.</source>
+        <translation>ND 開啟了識別碼不同的二進位檔。</translation>
+    </message>
+    <message>
+        <source>ND command session is unavailable or busy.</source>
+        <translation>ND 命令工作階段無法使用或正忙。</translation>
+    </message>
+    <message>
+        <source>ND command exceeds the worker frame budget.</source>
+        <translation>ND 命令超過背景工作程序的訊框大小限制。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::EvidenceCapture</name>
+    <message>
+        <source>Cannot save ND evidence: %1</source>
+        <translation>無法儲存 ND 證據：%1</translation>
+    </message>
+    <message>
+        <source>Evidence capture cancelled.</source>
+        <translation>已取消擷取證據。</translation>
+    </message>
+    <message>
+        <source>Evidence capture was interrupted; only captured pages are available.</source>
+        <translation>證據擷取中斷，僅能查看已擷取的頁面。</translation>
+    </message>
+    <message>
+        <source>ND returned an inconsistent evidence snapshot page.</source>
+        <translation>ND 傳回的證據快照頁面與預期不符。</translation>
+    </message>
+    <message>
+        <source>ND snapshot pagination did not advance.</source>
+        <translation>ND 快照分頁未前進。</translation>
+    </message>
+    <message>
+        <source>Unsupported ND snapshot identity or size.</source>
+        <translation>不支援此 ND 快照的識別碼或大小。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::MemoryLearner</name>
+    <message>
+        <source>Invalid completed-work memory source.</source>
+        <translation>已完成工作的記憶來源無效。</translation>
+    </message>
+    <message>
+        <source>Invalid memory maintenance status.</source>
+        <translation>記憶整理狀態無效。</translation>
+    </message>
+    <message>
+        <source>Memory extraction did not return a valid memories array.</source>
+        <translation>擷取記憶時未傳回有效的 memories 陣列。</translation>
+    </message>
+    <message>
+        <source>Memory maintenance is already running.</source>
+        <translation>記憶整理已在進行中。</translation>
+    </message>
+    <message>
+        <source>Memory source belongs to another object/version.</source>
+        <translation>記憶來源屬於其他物件或版本。</translation>
+    </message>
+    <message>
+        <source>The configured context cannot hold the memory extraction schema.</source>
+        <translation>設定的上下文視窗不足以容納記憶擷取所需的結構描述。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::SessionUsage</name>
+    <message>
+        <source>Session usage overflow: %1</source>
+        <translation>對話用量溢位：%1</translation>
     </message>
 </context>
 </TS>

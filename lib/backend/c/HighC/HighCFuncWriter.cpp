@@ -13,6 +13,7 @@
 
 #include "../CDeferredValue.h"
 #include "../CExceptionSupport.h"
+#include "../CIdentifier.h"
 #include "../COFFArm64RegisterLeaf.h"
 #include "../COFFRegisterThunk.h"
 #include "../COFFSEHTransfer.h"
@@ -25,6 +26,7 @@
 #include "../X86/X64DispatchFrame.h"
 #include "../X86/X86GetPcThunk.h"
 #include "../render/ARM/AArch64SVEContextRestore.h"
+#include "../render/X86/I386Regparm.h"
 #include "../render/X86/I386WideStackArguments.h"
 #include "../render/X86/Win64CallStackInput.h"
 #include "../render/X86/X86NativeFeatures.h"
@@ -324,6 +326,8 @@ HighCWriter::conventionPrefix(const HighFunc &Func,
                               const std::optional<FunctionSym> &DebugFn) const {
   if (Func.SourceTypeHint)
     return sourceConventionAttribute(Func.SourceTypeHint->Convention).str();
+  if (Func.I386Regparm)
+    return i386RegparmAttribute(*Func.I386Regparm).str();
   if (Opts.TheArch == Arch::X64 && DebugFn) {
     // A Win64 member, an indirect result or a stated fastcall callee takes
     // the Microsoft convention. On System V (ELF and Mach-O) nothing differs
@@ -1526,10 +1530,20 @@ static bool isRegisterTailTransfer(const HighFunc &Func,
   const auto &Call = Assign.Val;
   if (!Call || Call->Kind != ExprKind::Call || !Call->IsIndirectCall ||
       !Call->IsTailCall || Call->CallSiteAddr != Func.Entry ||
-      Call->DoesNotReturn || !Call->Operands.empty() || !Call->IndirectTarget ||
-      Call->IndirectTarget->Kind != ExprKind::Var)
+      Call->DoesNotReturn || !Call->Operands.empty() || !Call->IndirectTarget)
     return false;
-  const MedVar &Reg = Call->IndirectTarget->Var;
+  const auto &Target = *Call->IndirectTarget;
+  if (Thunk.DispatchSlot)
+    return Target.Kind == ExprKind::Load && Target.Type &&
+           Target.Type->Size == sizeof(uint64_t) &&
+           Target.MemoryOrdering == NdMemoryOrdering::None &&
+           Target.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+           Target.Operands.size() == 1 && Target.Operands.front() &&
+           Target.Operands.front()->Kind == ExprKind::Const &&
+           Target.Operands.front()->ConstVal == Thunk.DispatchSlot;
+  if (Target.Kind != ExprKind::Var)
+    return false;
+  const MedVar &Reg = Target.Var;
   return Reg.Kind == MedVar::Reg && Reg.TheArch == Architecture &&
          Reg.Size == sizeof(uint64_t) && Reg.RegOff == Thunk.Register &&
          Reg.SSAVer == 0;
@@ -1806,7 +1820,22 @@ void HighCWriter::writeFunction(const HighFunc &Func) {
         Symbol = symbolComment(It->second, Identifier);
       OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry) << " */\n";
       writeExceptionAnnotation(Func);
-      Thunk->write(OS, Identifier, typeToC(Func.ReturnType), Symbol);
+      std::string SlotAddress;
+      if (const auto Slot = Thunk->DispatchSlot) {
+        if (auto Address = imageBackingAddress(Slot))
+          SlotAddress = *Address;
+        else if (auto Name = imageObjectName(Slot))
+          SlotAddress = "&" + *Name;
+        else {
+          // A standalone function has no backing definition. Bind the
+          // same pointer-sized external object as the LLVM C listing.
+          const auto Object = makeDataName(Slot, true, sizeof(uint64_t));
+          OS << "extern uint64_t " << Object << ";\n";
+          SlotAddress = "&" + Object;
+        }
+      }
+      Thunk->write(OS, Identifier, typeToC(Func.ReturnType), Symbol,
+                   SlotAddress);
       return;
     }
   if (Opts.Image && EmitFunctionWrapper)
@@ -6263,7 +6292,8 @@ HighCWriter::emittedParamIndices(const HighFunc &Func) const {
       EmittedParamIndices[Key] = All;
       return All;
     }
-  } else if (Func.SourceTypeHint) {
+  } else if (Func.SourceTypeHint || Func.I386Regparm) {
+    // Removing even an unread word moves later words to different slots.
     All.resize(N);
     for (size_t I = 0; I < N; ++I)
       All[I] = I;

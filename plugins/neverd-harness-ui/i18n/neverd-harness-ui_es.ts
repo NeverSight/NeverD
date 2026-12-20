@@ -257,6 +257,10 @@
         <source>Suggest names and types for its variables</source>
         <translation>Sugerir nombres y tipos para sus variables</translation>
     </message>
+    <message>
+        <source>Send selection to linked investigation…</source>
+        <translation>Enviar selección a la investigación vinculada…</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::Launcher</name>

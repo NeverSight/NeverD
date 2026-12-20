@@ -4095,12 +4095,32 @@ Después:
         <translation>Automático</translation>
     </message>
     <message>
+        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
+        <translation>Solo para el pseudocódigo de F5. El modo automático usa Intel para PE/COFF e imágenes sin procesar y AT&amp;T para ELF y Mach-O. No cambia el desensamblado ni el ensamblado de parches.</translation>
+    </message>
+    <message>
         <source>x86/x64 inline assembly:</source>
         <translation>Ensamblador en línea x86/x64:</translation>
     </message>
     <message>
-        <source>F5 pseudocode only. Auto uses Intel for PE/COFF and raw images, AT&amp;T for ELF and Mach-O. Disassembly and patch assembly are unchanged.</source>
-        <translation>Solo afecta al pseudocódigo de F5. El modo automático usa la sintaxis Intel para PE/COFF e imágenes sin procesar y AT&amp;T para ELF y Mach-O. El desensamblado y el ensamblado de parches no cambian.</translation>
+        <source>Approve this rename?</source>
+        <translation>¿Aprobar este cambio de nombre?</translation>
+    </message>
+    <message>
+        <source>Open saved evidence from Harness, finish pending edits, then enter a question at the selected address.</source>
+        <translation>Abra la evidencia guardada desde Harness, termine las ediciones pendientes y escriba una pregunta sobre la dirección seleccionada.</translation>
+    </message>
+    <message>
+        <source>Send selection to investigation?</source>
+        <translation>¿Enviar la selección a la investigación?</translation>
+    </message>
+    <message>
+        <source>The project, build or revision changed, or there are unsaved edits. Refresh the evidence.</source>
+        <translation>Cambió el proyecto, la compilación o la revisión, o hay cambios sin guardar. Actualice la evidencia.</translation>
+    </message>
+    <message>
+        <source>Undo reviewed rename?</source>
+        <translation>¿Deshacer el cambio de nombre revisado?</translation>
     </message>
 </context>
 <context>

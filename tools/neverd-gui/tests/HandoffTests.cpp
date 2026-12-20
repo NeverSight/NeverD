@@ -1,0 +1,502 @@
+//===- HandoffTests.cpp - Linked desktop qualification ------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+
+#include "DisassemblyView.h"
+#include "Docking.h"
+#include "ListingView.h"
+#include "MainWindow.h"
+#include "PluginServices.h"
+#include "app/MarkdownDocument.h"
+#include "client/WorkspaceClient.h"
+#include "mcp/GuiSessionBroker.h"
+#include "mcp/McpConnectionManager.h"
+#include "platform/HarnessAppearance.h"
+
+#include <QAbstractButton>
+#include <QApplication>
+#include <QCryptographicHash>
+#include <QFile>
+#include <QJsonDocument>
+#include <QLocalSocket>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QProcess>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickView>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTimer>
+#include <QToolButton>
+
+using namespace neverd::gui;
+using neverd::harness::WorkspaceClient;
+
+namespace {
+QByteArray bytes(const QString &file) {
+  QFile input(file);
+  return input.open(QIODevice::ReadOnly) ? input.readAll() : QByteArray{};
+}
+QMessageBox *dialog(QWidget &window, const QString &name) {
+  for (auto *box : window.findChildren<QMessageBox *>(name))
+    if (box->isVisible())
+      return box;
+  return nullptr;
+}
+// Repeater delegates belong to the visual tree, not the QObject tree.
+QQuickItem *control(QQuickItem *root, const QString &name) {
+  if (root->isVisible() && root->objectName() == name)
+    return root;
+  for (auto *child : root->childItems())
+    if (auto *match = control(child, name))
+      return match;
+  return nullptr;
+}
+bool click(QQuickView &panel, const QString &name) {
+  auto *button = control(panel.rootObject(), name);
+  return button && button->isEnabled() &&
+         QMetaObject::invokeMethod(button, "click");
+}
+} // namespace
+
+class HandoffTests final : public QObject {
+  Q_OBJECT
+  QTemporaryDir root;
+  QString input;
+  QByteArray original;
+
+private slots:
+  void initTestCase() {
+    QVERIFY(root.isValid());
+    QCoreApplication::setOrganizationName("NeverDHandoffTests");
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, root.path());
+    qputenv("NEVERD_HARNESS_HOME", root.path().toUtf8());
+    configureDocking();
+    qmlRegisterSingletonType(QUrl::fromLocalFile(TEST_QML "Theme.qml"),
+                             "NeverD.Harness", 1, 0, "Theme");
+    qmlRegisterType<neverd::harness::MarkdownDocument>("NeverD.Harness", 1, 0,
+                                                       "MarkdownDocument");
+    input = root.filePath("sample.dll");
+    const auto fixture = qEnvironmentVariable("NEVERD_HARNESS_FIXTURE");
+    if (!fixture.isEmpty())
+      QVERIFY(QFile::copy(fixture, input));
+    else {
+      const auto compiler = QStandardPaths::findExecutable("clang");
+      const auto linker = QStandardPaths::findExecutable("lld-link");
+      if (compiler.isEmpty() || linker.isEmpty())
+        QSKIP("Provide NEVERD_HARNESS_FIXTURE or install clang and lld-link.");
+      const auto object = root.filePath("codec.obj");
+      QCOMPARE(
+          QProcess::execute(compiler, {"--target=x86_64-pc-windows-msvc", "-O1",
+                                       "-c", TEST_CODEC, "-o", object}),
+          0);
+      QCOMPARE(QProcess::execute(linker,
+                                 {"/dll", "/noentry", "/out:" + input, object}),
+               0);
+    }
+    original = bytes(input);
+    QVERIFY(!original.isEmpty());
+  }
+
+  void evidenceRouting() {
+    const auto project = root.filePath("routing");
+    const auto file = root.filePath("original.dll");
+    QVERIFY(QFile::copy(input, file));
+    WorkspaceClient client(root.filePath("routing-home"));
+    QString error;
+    connect(&client, &WorkspaceClient::operationError, this,
+            [&](const QString &issue) { error = issue; });
+    QVERIFY2(client.initialize({}, error), qPrintable(error));
+    QVERIFY(client.createProject("Routing", project));
+    client.addObject(file);
+    QTRY_VERIFY_WITH_TIMEOUT(!client.selectedObjectId().isEmpty(), 15000);
+    client.inspectObject(client.selectedObjectId(), "ValidatePacket", "disasm");
+    QTRY_VERIFY_WITH_TIMEOUT(!client.evidence().isEmpty() || !error.isEmpty(),
+                             30000);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    const auto saved = client.evidence();
+    const auto id = saved["id"].toString();
+    const auto rva = addressValue(saved["location"].toMap()["rva"].toString());
+    QVERIFY(rva);
+
+    // Independent instance probes with the same build, but distinct projects.
+    // They receive no link until the analyst selects a destination.
+    InstanceServer first, second;
+    const auto moved = root.filePath("moved.dll");
+    const auto other = root.filePath("copy.dll");
+    QVERIFY(QFile::copy(input, other));
+    QVERIFY(QFile::rename(file, moved));
+    QString opened;
+    auto serve = [&](InstanceServer &server, const QString &path) {
+      server.setInfo([&, path] {
+        return QJsonObject{{"loaded", true},
+                           {"project", path},
+                           {"generation", "1/2"},
+                           {"revision", "6"},
+                           {"sha256", saved["sha256"].toString()}};
+      });
+      server.setHandoffHandler(
+          [&, path](QLocalSocket *peer, const QJsonObject &request) {
+            const auto link = parseDeepLink(request["uri"].toString()).link;
+            QVERIFY(link);
+            QCOMPARE(link->address(0x70000000),
+                     std::optional<Address>(0x70000000 + *rva));
+            QCOMPARE(link->sha256, saved["sha256"].toString());
+            QCOMPARE(link->shownView(), LinkView::Disasm);
+            opened = path;
+            InstanceServer::reply(peer, {{"status", "linked"}});
+          });
+      QVERIFY(server.start());
+    };
+    serve(first, moved);
+    serve(second, other);
+    client.openEvidenceInGui(id);
+    QTRY_COMPARE_WITH_TIMEOUT(client.evidence()["workbenches"].toList().size(),
+                              2, 10000);
+    QVERIFY(opened.isEmpty());
+    const auto options = client.evidence()["workbenches"].toList();
+    client.openEvidenceInGui(
+        id, options.first().toString().startsWith(moved) ? 0 : 1);
+    QTRY_COMPARE(opened, moved);
+    opened.clear();
+    // Replacing the original path while the picker is open must not
+    // authorize a previously discovered destination.
+    client.openEvidenceInGui(id);
+    QTRY_COMPARE_WITH_TIMEOUT(client.evidence()["workbenches"].toList().size(),
+                              2, 10000);
+    QFile replacement(file);
+    QVERIFY(replacement.open(QIODevice::WriteOnly));
+    replacement.write("different build");
+    replacement.close();
+    client.openEvidenceInGui(id, 0);
+    QTRY_VERIFY_WITH_TIMEOUT(!error.isEmpty() || !opened.isEmpty(), 10000);
+    QVERIFY(opened.isEmpty());
+    QVERIFY(!error.isEmpty());
+    error.clear();
+    client.openEvidenceInGui(id);
+    QTRY_VERIFY_WITH_TIMEOUT(!error.isEmpty(), 10000);
+    QVERIFY(!client.evidence().contains("workbenches"));
+    QVERIFY(opened.isEmpty());
+    QVERIFY(QFile::remove(file));
+    QVERIFY(QFile::rename(moved, file));
+    const auto descriptor =
+        project + "/.nd-harness/evidence/" + id + "/evidence.json";
+    const auto record = QJsonDocument::fromJson(bytes(descriptor)).object();
+    for (auto invalid : {"revision", "rva", "state"}) {
+      auto stale = record;
+      auto location = stale["location"].toObject();
+      if (QString(invalid) == "revision")
+        stale["revision"] = "";
+      else
+        location.remove(invalid);
+      stale["location"] = location;
+      stale["address"] = "neverd://result/42";
+      QFile out(descriptor);
+      QVERIFY(out.open(QIODevice::WriteOnly));
+      out.write(QJsonDocument(stale).toJson());
+      out.close();
+      error.clear();
+      QVERIFY(client.openEvidence(id));
+      client.openEvidenceInGui(id);
+      QTRY_VERIFY(!error.isEmpty());
+      QVERIFY(!client.evidence().contains("workbenches"));
+      QVERIFY(opened.isEmpty());
+    }
+    QVERIFY(client.prepareClose());
+  }
+
+  void roundTrip() {
+    const auto project = root.filePath("investigation");
+    const auto worker = QStringLiteral(TEST_WORKER);
+    Session session(worker);
+    McpConnectionManager mcp;
+    GuiSessionBroker broker;
+    MainWindow window(session, mcp, broker, QStringLiteral(TEST_HARNESS_UI));
+    window.setLayoutPath(root.filePath("layout.json"));
+    window.resize(1400, 900);
+    window.initializeLayout();
+    window.show();
+    QVERIFY2(window.instanceServer().listening(),
+             qPrintable(window.instanceServer().errorString()));
+    session.open(input);
+    QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), 30000);
+    auto workspace = std::make_unique<WorkspaceClient>(root.path());
+    QString error;
+    const auto observe = [&] {
+      connect(workspace.get(), &WorkspaceClient::operationError, this,
+              [&](const QString &message) {
+                error = message;
+                qInfo() << message;
+              });
+    };
+    observe();
+    QVERIFY2(workspace->initialize({}, error), qPrintable(error));
+    QVERIFY(workspace->createProject("Codec", project));
+    workspace->addObject(input);
+    QTRY_VERIFY_WITH_TIMEOUT(!workspace->selectedObjectId().isEmpty(), 10000);
+    const auto object = workspace->selectedObjectId();
+    const auto projectId = workspace->activeId();
+    workspace->setDraft("What does ValidatePacket check?");
+    QVERIFY(workspace->saveRequest(object));
+    // Exercise the shipped standalone panels and their QML bindings, as well
+    // as the subprocess protocol, native plugin, dialogs and writer.
+    neverd::harness::HarnessAppearance appearance(root.path(),
+                                                  QApplication::font());
+    auto preferences = appearance.preferences();
+    preferences["language"] = "en";
+    QCOMPARE(appearance.save(preferences), QString{});
+    QQuickView panel;
+    panel.rootContext()->setContextProperty("appearance", &appearance);
+    panel.setResizeMode(QQuickView::SizeRootObjectToView);
+    panel.resize(720, 900);
+    const auto showPanel = [&](const QString &name) {
+      panel.setInitialProperties(
+          {{"backend", QVariant::fromValue(workspace.get())}});
+      panel.setSource(QUrl::fromLocalFile(TEST_QML + name));
+      panel.show();
+      return panel.status() == QQuickView::Ready;
+    };
+    QVERIFY(showPanel("EvidenceView.qml"));
+    auto *query = control(panel.rootObject(), "evidenceQuery");
+    QVERIFY(query);
+    QVERIFY(query->setProperty("text", "ValidatePacket"));
+    QVERIFY(click(panel, "inspect_disasm"));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        !workspace->evidence().isEmpty() || !error.isEmpty(), 30000);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    const auto evidence = workspace->evidence();
+    const auto id = evidence["id"].toString();
+    const auto location = evidence["location"].toMap();
+    QVERIFY2(!location.isEmpty(),
+             qPrintable(evidence["text"].toString().left(300)));
+    const auto address = addressValue(evidence["address"].toString());
+    QVERIFY(address);
+    QCOMPARE(*address, *addressValue(session.metadata()["base_address"]) +
+                           *addressValue(location["rva"].toString()));
+    QCOMPARE(evidence["sha256"].toString(),
+             QString::fromLatin1(
+                 QCryptographicHash::hash(original, QCryptographicHash::Sha256)
+                     .toHex()));
+    bool linked = false;
+    connect(workspace.get(), &WorkspaceClient::notice, this,
+            [&](const QString &notice) {
+              qInfo() << notice;
+              if (notice.contains("linked"))
+                linked = true;
+            });
+    QVERIFY(query->setProperty("text", "not the saved location"));
+    QTRY_VERIFY(control(panel.rootObject(), "openEvidenceInGui"));
+    QVERIFY(click(panel, "openEvidenceInGui"));
+    QTRY_VERIFY_WITH_TIMEOUT(linked || !error.isEmpty(), 30000);
+    QVERIFY2(linked, qPrintable(error));
+    QTRY_VERIFY(window.linkHere() &&
+                window.linkHere()->address(*addressValue(
+                    session.metadata()["base_address"])) == address);
+
+    const auto question = QStringLiteral("Is the length checked before use?");
+    auto *prompt = window.findChild<QPlainTextEdit *>("NeverDHarnessPrompt");
+    auto *transfer = window.findChild<QToolButton *>("NeverDHarnessTransfer");
+    QVERIFY(transfer && prompt);
+    auto *listing = window.disassembly()->listing();
+    listing->setFocus();
+    QTRY_VERIFY(!listing->selectedText().trimmed().isEmpty());
+    QTest::keyClick(listing, Qt::Key_Home);
+    QTest::keyClick(listing, Qt::Key_End, Qt::ShiftModifier);
+    const auto selected = listing->selectedText();
+    QVERIFY(!selected.trimmed().isEmpty());
+    QCOMPARE(
+        session.pluginServices().currentContext()["selection_text"].toString(),
+        selected);
+    QCOMPARE(addressValue(session.pluginServices().currentContext()["address"]),
+             address);
+    prompt->setPlainText(question);
+    const auto preview = [&] {
+      return dialog(window, "InvestigationObservation");
+    };
+    transfer->click();
+    QTRY_VERIFY(preview());
+    QVERIFY(preview()->text().contains(question));
+    QVERIFY(preview()->text().contains(id));
+    QVERIFY(preview()->text().contains(selected));
+    preview()->button(QMessageBox::Cancel)->click();
+    QVERIFY(workspace->draftContext().isEmpty());
+    transfer->click();
+    QTRY_VERIFY(preview());
+    preview()->button(QMessageBox::Yes)->click();
+    QTRY_COMPARE_WITH_TIMEOUT(workspace->draftContext().size(), 1, 10000);
+    QCOMPARE(workspace->draft(), question);
+    const auto observation = workspace->draftContext().first().toMap();
+    QCOMPARE(observation["objectId"].toString(), object);
+    QCOMPARE(workspace->messages().size(), 1);
+    transfer->click();
+    QTRY_VERIFY(preview());
+    QVERIFY(workspace->createProject("Unrelated", root.filePath("elsewhere")));
+    QTRY_VERIFY(!preview());
+    QVERIFY(workspace->draftContext().isEmpty());
+    QVERIFY(workspace->selectProject(projectId));
+    QCOMPARE(workspace->draftContext().size(), 1);
+
+    QVERIFY(workspace->openEvidence(id));
+    // WorkspaceClient returns its cache synchronously; QML receives the
+    // selected project's evidenceChanged on the next event loop turn.
+    QTRY_VERIFY(control(panel.rootObject(), "proposedName"));
+    auto *name = control(panel.rootObject(), "proposedName");
+    QVERIFY(name->setProperty("text", "CheckPacketLength"));
+    QVERIFY(click(panel, "proposeRename"));
+    QTRY_VERIFY_WITH_TIMEOUT(!workspace->changes().isEmpty(), 30000);
+    const auto proposal = workspace->changes().first().toMap()["id"].toString();
+    auto findChange = [&](const QString &id) {
+      for (const auto &item : workspace->changes())
+        if (item.toMap()["id"] == id)
+          return item.toMap();
+      return QVariantMap{};
+    };
+    auto change = [&] { return findChange(proposal); };
+    QVERIFY(!change()["reviewDigest"].toString().isEmpty());
+    const auto approval = [&] { return dialog(window, "InvestigationRename"); };
+    QVERIFY(showPanel("ReviewView.qml"));
+    QTRY_VERIFY(control(panel.rootObject(), "reviewInGui"));
+    QVERIFY(click(panel, "reviewInGui"));
+    QTRY_VERIFY_WITH_TIMEOUT(approval(), 20000);
+    QVERIFY(approval()->text().contains("ValidatePacket"));
+    QVERIFY(approval()->text().contains("CheckPacketLength"));
+    QVERIFY(approval()->text().contains(id));
+    approval()->button(QMessageBox::Cancel)->click();
+    QTRY_VERIFY(!workspace->reviewBusy());
+    QCOMPARE(change()["status"].toString(), "pending");
+    QVERIFY(!session.canUndo());
+
+    // A citation from a different revision must not reach the writer even
+    // when its excerpt, build and persisted state still match.
+    QFile descriptor(project + "/.nd-harness/evidence/" + id +
+                     "/evidence.json");
+    const auto savedRecord = bytes(descriptor.fileName());
+    auto staleRecord = QJsonDocument::fromJson(savedRecord).object();
+    staleRecord["revision"] = "different";
+    QVERIFY(descriptor.open(QIODevice::WriteOnly));
+    QVERIFY(descriptor.write(QJsonDocument(staleRecord).toJson()) > 0);
+    descriptor.close();
+    error.clear();
+    QVERIFY(workspace->reviewInGui(proposal));
+    QTRY_VERIFY(!error.isEmpty() || approval());
+    QVERIFY(!approval());
+    QCOMPARE(change()["status"].toString(), "pending");
+    QVERIFY(descriptor.open(QIODevice::WriteOnly));
+    QCOMPARE(descriptor.write(savedRecord), savedRecord.size());
+    descriptor.close();
+
+    // A duplicate name is a definitive worker refusal, not a missing
+    // receipt. The analyst must be able to dismiss it without a write.
+    workspace->proposeRename(id, "PacketChecksum");
+    QTRY_COMPARE_WITH_TIMEOUT(workspace->changes().size(), 2, 30000);
+    QString duplicate;
+    for (const auto &item : workspace->changes())
+      if (item.toMap()["id"] != proposal)
+        duplicate = item.toMap()["id"].toString();
+    QVERIFY(!duplicate.isEmpty());
+    error.clear();
+    QVERIFY(workspace->reviewInGui(duplicate));
+    QTRY_VERIFY_WITH_TIMEOUT(approval(), 20000);
+    approval()->button(QMessageBox::Yes)->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!workspace->reviewBusy() && !error.isEmpty(),
+                             10000);
+    QCOMPARE(findChange(duplicate)["status"].toString(), "pending");
+    QVERIFY(!findChange(duplicate).contains("receipt"));
+    QVERIFY(!session.canUndo());
+    workspace->dismissChange(duplicate);
+    QCOMPARE(findChange(duplicate)["status"].toString(), "dismissed");
+    error.clear();
+
+    // Drop the real desktop channel after the worker's journal commit, before
+    // readback. Recover after restarting both the client and the worker.
+    QVERIFY(workspace->reviewInGui(proposal));
+    QTRY_VERIFY_WITH_TIMEOUT(approval(), 20000);
+    connect(
+        &session, &Session::renamed, this,
+        [&] { window.instanceServer().stop(); }, Qt::SingleShotConnection);
+    approval()->button(QMessageBox::Yes)->click();
+    QTRY_COMPARE_WITH_TIMEOUT(change()["status"].toString(), "uncertain",
+                              30000);
+    QTRY_VERIFY(session.canUndo());
+    QCOMPARE(bytes(input), original);
+    panel.setSource({});
+    QVERIFY(workspace->prepareClose());
+    workspace.reset();
+    session.closeFile();
+    QTRY_VERIFY_WITH_TIMEOUT(!session.loaded(), 30000);
+    session.open(input);
+    QTRY_VERIFY_WITH_TIMEOUT(session.loaded() && session.canUndo(), 30000);
+    QVERIFY(window.instanceServer().start());
+    workspace = std::make_unique<WorkspaceClient>(root.path());
+    observe();
+    QVERIFY2(workspace->initialize(project, error), qPrintable(error));
+    QCOMPARE(workspace->draft(), question);
+    QCOMPARE(workspace->draftContext().first().toMap(), observation);
+    QVERIFY(workspace->openEvidence(observation["evidenceId"].toString()));
+    QCOMPARE(workspace->evidence()["sourceEvidence"].toString(), id);
+    QVERIFY(workspace->evidence()["text"].toString().contains(selected));
+    QCOMPARE(change()["status"].toString(), "uncertain");
+    QVERIFY(showPanel("ReviewView.qml"));
+    QTRY_VERIFY(control(panel.rootObject(), "reviewInGui"));
+    QVERIFY(click(panel, "reviewInGui"));
+    QTRY_COMPARE_WITH_TIMEOUT(change()["status"].toString(), "applied", 30000);
+    QCOMPARE(change()["receipt"].toMap()["name"].toString(),
+             "CheckPacketLength");
+    QCOMPARE(change()["receipt"].toMap()["cursor"].toInt(), 1);
+    QVERIFY(!approval());
+
+    // Intervention while reviewing must neither flush a staged note nor
+    // undo the wrong command. Discard the note by explicitly reloading.
+    QVERIFY(workspace->reviewInGui(proposal));
+    QTRY_VERIFY_WITH_TIMEOUT(approval(), 20000);
+    session.setComment(*address, "private note");
+    QTRY_VERIFY(session.dirty());
+    approval()->button(QMessageBox::Yes)->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!workspace->reviewBusy(), 10000);
+    QCOMPARE(change()["status"].toString(), "applied");
+    QVERIFY(session.dirty());
+    const auto epoch = session.epoch();
+    QTimer::singleShot(0, &window, [] {
+      auto *box =
+          qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+      QVERIFY(box);
+      auto *discard = box->button(QMessageBox::Discard);
+      if (!discard)
+        box->reject();
+      QVERIFY(discard);
+      discard->click();
+    });
+    session.closeFile();
+    QTRY_VERIFY_WITH_TIMEOUT(!session.loaded() && session.epoch() != epoch,
+                             30000);
+    session.open(input);
+    QTRY_VERIFY_WITH_TIMEOUT(session.loaded() && session.canUndo(), 30000);
+    QCOMPARE(session.history()["cursor"].toInt(), 1);
+    QVERIFY(click(panel, "reviewInGui"));
+    QTRY_VERIFY_WITH_TIMEOUT(approval(), 20000);
+    approval()->button(QMessageBox::Yes)->click();
+    QTRY_COMPARE_WITH_TIMEOUT(change()["status"].toString(), "undone", 30000);
+    QCOMPARE(change()["undoReceipt"].toMap()["name"].toString(),
+             "ValidatePacket");
+    QCOMPARE(bytes(input), original);
+    QTRY_VERIFY(session.canRedo());
+    session.redo();
+    QTRY_VERIFY(session.canUndo());
+    error.clear();
+    QVERIFY(workspace->openEvidence(id));
+    workspace->openEvidenceInGui(id);
+    QTRY_VERIFY_WITH_TIMEOUT(!error.isEmpty(), 10000);
+    QCOMPARE(workspace->evidence()["id"].toString(), id);
+    QVERIFY(workspace->prepareClose());
+    QCOMPARE(bytes(input), original);
+  }
+};
+
+QTEST_MAIN(HandoffTests)
+#include "HandoffTests.moc"
