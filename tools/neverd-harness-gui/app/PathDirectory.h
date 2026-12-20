@@ -19,6 +19,7 @@ namespace neverd::harness {
 class PathDirectory : public QAbstractListModel {
   Q_OBJECT
   Q_PROPERTY(QString location READ location NOTIFY locationChanged)
+  Q_PROPERTY(QVariantList ancestors READ ancestors NOTIFY locationChanged)
   Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
 
 public:
@@ -28,6 +29,7 @@ public:
   QHash<int, QByteArray> roleNames() const override;
 
   QString location() const;
+  QVariantList ancestors() const;
   bool loading() const;
   Q_INVOKABLE QVariantList places() const;
   Q_INVOKABLE QString initial(const QUrl &url) const;

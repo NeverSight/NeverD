@@ -34,9 +34,17 @@ struct Result {
   bool Initial = false;
   bool CanCommit = false;
   bool Committed = false;
+  bool Preview = false;
+  bool CanStageHunk = false;
   QString Problem;
   QString Diff;
 };
+
+const QRegularExpression &hunkHeader() {
+  static const QRegularExpression header(
+      R"(^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@)");
+  return header;
+}
 
 class WorkingTree {
 public:
@@ -169,8 +177,9 @@ public:
       return fail(ProjectGit::tr(
           "The change is unavailable. Refresh and review it again."));
     const bool untracked = selected.value("status") == "?";
-    QStringList args{"diff", "--no-ext-diff", "--no-textconv", "--no-color",
-                     "--no-renames"};
+    QStringList args{
+        "diff",         "--no-ext-diff",   "--no-textconv",   "--no-color",
+        "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3"};
     if (staged)
       args << "--cached";
     if (untracked)
@@ -182,7 +191,34 @@ public:
     if (!Output.isValidUtf8() || Output.contains('\0'))
       return fail(ProjectGit::tr("Only UTF-8 text diffs can be displayed."));
     status.Diff = QString::fromUtf8(Output);
+    status.Preview = true;
+    // An add, deletion, type or mode change is a whole-file action. Never
+    // let a text-only button silently stage unrelated metadata as well.
+    status.CanStageHunk =
+        selected.value("status") == "M" && !Output.contains("\nold mode ");
     return true;
+  }
+
+  bool applyHunk(const Result &status, const QString &path, bool staged,
+                 const QByteArray &snapshot, const QString &expected,
+                 const QByteArray &patch) {
+    // Re-read before writing: Git may apply an old patch at a nearby
+    // offset, even when the file is no longer the one the user reviewed.
+    Result fresh = status;
+    if (status.Snapshot != snapshot || !diff(fresh, path, staged) ||
+        !fresh.CanStageHunk || fresh.Diff != expected)
+      return fail(
+          ProjectGit::tr("The diff changed. Refresh and review it again."));
+    QStringList args{"apply", "--cached", "--whitespace=nowarn"};
+    if (staged)
+      args << "--reverse";
+    args << "-";
+    return invoke(args, false, kMaxEditorBytes, patch);
+  }
+
+  void remaining(Result &status, const QString &path, bool staged) {
+    if (item(status, path, staged).value("available").toBool())
+      diff(status, path, staged);
   }
 
   bool commit(const Result &status, const QByteArray &reviewed,
@@ -219,7 +255,7 @@ private:
   }
 
   bool invoke(const QStringList &args, bool noIndex = false,
-              qint64 limit = kMaxEditorBytes) {
+              qint64 limit = kMaxEditorBytes, const QByteArray &input = {}) {
     QProcess process;
     process.setWorkingDirectory(Root);
     auto environment = QProcessEnvironment::systemEnvironment();
@@ -230,7 +266,8 @@ private:
     environment.insert("GIT_NO_LAZY_FETCH", "1");
     environment.insert("GIT_EDITOR", "false");
     process.setProcessEnvironment(environment);
-    process.setStandardInputFile(QProcess::nullDevice());
+    if (input.isEmpty())
+      process.setStandardInputFile(QProcess::nullDevice());
     QStringList options{"--no-pager",           "--no-optional-locks",
                         "--literal-pathspecs",  "-c",
                         "core.quotePath=false", "-c",
@@ -238,13 +275,18 @@ private:
     process.start(Program, options + args);
     if (!process.waitForStarted())
       return fail(process.errorString());
+    if (!input.isEmpty()) {
+      process.write(input);
+      process.closeWriteChannel();
+    }
     Output.clear();
     QByteArray diagnostics;
     // Status and diff output must be complete to be usable. Stage and
     // commit need only the exit code: don't interrupt a write because
     // a local hook prints a long log.
     const bool writing = args.first() == "add" || args.first() == "rm" ||
-                         args.first() == "restore" || args.first() == "commit";
+                         args.first() == "restore" || args.first() == "apply" ||
+                         args.first() == "commit";
     QElapsedTimer timer;
     timer.start();
     do {
@@ -299,15 +341,44 @@ QPoint ProjectGit::lineNumbers(int row) const {
   return row > 0 ? Lines.value(row - 1) : QPoint{};
 }
 
+bool ProjectGit::canStageHunk() const {
+  return CanStageHunk && !Hunks.isEmpty();
+}
+
+int ProjectGit::hunkAt(int row) const {
+  if (row < 1 || row > Lines.size())
+    return 0;
+  return std::ranges::upper_bound(Hunks, row, {}, &Hunk::Row) - Hunks.begin();
+}
+
+QPoint ProjectGit::changeAt(int line) const { return Markers.value(line); }
+
 int ProjectGit::nextHunk(int row, bool backward) const {
   if (Hunks.isEmpty())
     return 0;
   if (backward) {
-    const auto it = std::lower_bound(Hunks.begin(), Hunks.end(), row);
-    return it == Hunks.begin() ? Hunks.last() : *std::prev(it);
+    const auto it = std::ranges::lower_bound(Hunks, row, {}, &Hunk::Row);
+    return it == Hunks.begin() ? Hunks.last().Row : std::prev(it)->Row;
   }
-  const auto it = std::upper_bound(Hunks.begin(), Hunks.end(), row);
-  return it == Hunks.end() ? Hunks.first() : *it;
+  const auto it = std::ranges::upper_bound(Hunks, row, {}, &Hunk::Row);
+  return it == Hunks.end() ? Hunks.first().Row : it->Row;
+}
+
+QByteArray ProjectGit::selectedPatch(int hunk) const {
+  const auto start = Hunks[hunk - 1].Offset;
+  const auto end = hunk < Hunks.size() ? Hunks[hunk].Offset : Diff.size();
+  auto body = Diff.sliced(start, end - start);
+  if (hunk > 1) {
+    // Without the preceding hunks the destination no longer includes
+    // their line delta. Start the search at the exact reviewed position,
+    // including in files with several copies of the same context.
+    const auto header = hunkHeader().match(body);
+    const int target = DiffStaged ? 1 : 2;
+    const auto origin = header.captured(3 - target);
+    body.replace(header.capturedStart(target), header.capturedLength(target),
+                 origin);
+  }
+  return (Diff.first(Hunks.first().Offset) + body).toUtf8();
 }
 
 void ProjectGit::indexDiff() {
@@ -315,29 +386,38 @@ void ProjectGit::indexDiff() {
   // unnumbered. A deletion occupies no line on the right (and vice versa).
   Lines.clear();
   Hunks.clear();
+  Markers.clear();
   Added = Removed = LastLine = 0;
   if (Diff.isEmpty())
     return;
-  static const QRegularExpression header(
-      R"(^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@)");
-  int before = 0, after = 0;
+  int before = 0, after = 0, removed = 0;
   for (const auto line : QStringView(Diff).tokenize(u'\n')) {
     QPoint numbers;
+    const auto row = int(Lines.size()) + 1;
     if (line.startsWith(u"@@ ")) {
-      const auto match = header.matchView(line);
+      const auto match = hunkHeader().matchView(line);
       if (match.hasMatch()) {
         before = match.capturedView(1).toInt();
         after = match.capturedView(2).toInt();
-        Hunks.append(Lines.size() + 1);
+        Hunks.append(Hunk{row, line.data() - Diff.constData()});
+        removed = 0;
       }
     } else if (!Hunks.isEmpty()) {
       if (line.startsWith(u'+')) {
+        if (!DiffStaged)
+          Markers.insert(after, QPoint(row, removed ? 0 : 1));
+        if (removed)
+          --removed;
         numbers.setY(after++);
         ++Added;
       } else if (line.startsWith(u'-')) {
+        if (!DiffStaged && !removed)
+          Markers.insert(std::max(1, after), QPoint(row, -1));
+        ++removed;
         numbers.setX(before++);
         ++Removed;
       } else if (line.startsWith(u' ')) {
+        removed = 0;
         numbers = QPoint(before++, after++);
       }
       LastLine = std::max({LastLine, numbers.x(), numbers.y()});
@@ -364,19 +444,25 @@ void ProjectGit::stage(const QString &relative, bool stage) {
   run(stage ? Operation::Stage : Operation::Unstage, relative);
 }
 
+void ProjectGit::stageHunk(int row) {
+  const int number = hunkAt(row);
+  if (canStageHunk() && number)
+    run(Operation::Hunk, DiffPath, DiffStaged, {}, number);
+}
+
 void ProjectGit::commit(const QString &message) {
   run(Operation::Commit, {}, false, message);
 }
 
 void ProjectGit::run(Operation operation, const QString &file, bool staged,
-                     const QString &message) {
+                     const QString &message, int hunk) {
   if (Busy || Directory.isEmpty())
     return;
   Busy = true;
   emit busyChanged();
   auto *watcher = new QFutureWatcher<Result>(this);
   connect(watcher, &QFutureWatcherBase::finished, this,
-          [this, watcher, file, staged, operation] {
+          [this, watcher, file, staged] {
             const auto result = watcher->result();
             watcher->deleteLater();
             Branch = result.Branch;
@@ -385,12 +471,12 @@ void ProjectGit::run(Operation operation, const QString &file, bool staged,
             Snapshot = result.Snapshot;
             CanCommit = result.CanCommit;
             Problem = result.Problem;
-            Diff = result.Diff;
-            indexDiff();
-            const bool preview =
-                operation == Operation::Diff && Problem.isEmpty();
+            const bool preview = result.Preview && Problem.isEmpty();
             DiffPath = preview ? file : QString{};
             DiffStaged = preview && staged;
+            CanStageHunk = preview && result.CanStageHunk;
+            Diff = result.Diff;
+            indexDiff();
             Busy = false;
             emit statusChanged();
             emit busyChanged();
@@ -399,33 +485,41 @@ void ProjectGit::run(Operation operation, const QString &file, bool staged,
             if (result.Committed)
               emit committed();
           });
-  watcher->setFuture(QtConcurrent::run([root = Directory, objects = Objects,
-                                        reviewed = Snapshot, operation, file,
-                                        staged, message] {
-    WorkingTree git(root, objects);
-    Result status;
-    if (!git.read(status)) {
-      Result failed;
-      failed.Problem = git.Problem;
-      return failed;
-    }
-    if (operation == Operation::Diff)
-      git.diff(status, file, staged);
-    else if (operation != Operation::Refresh) {
-      const bool committing = operation == Operation::Commit;
-      const bool success =
-          committing ? git.commit(status, reviewed, message)
-                     : git.change(status, file, operation == Operation::Stage);
-      if (success) {
-        status = {};
-        if (!git.read(status))
-          status = {};
-        status.Committed = committing;
-      }
-    }
-    status.Problem = git.Problem;
-    return status;
-  }));
+  watcher->setFuture(QtConcurrent::run(
+      [root = Directory, objects = Objects, reviewed = Snapshot, operation,
+       file, staged, message, expected = hunk ? Diff : QString{},
+       patch = hunk ? selectedPatch(hunk) : QByteArray{}] {
+        WorkingTree git(root, objects);
+        Result status;
+        if (!git.read(status)) {
+          Result failed;
+          failed.Problem = git.Problem;
+          return failed;
+        }
+        if (operation == Operation::Diff)
+          git.diff(status, file, staged);
+        else if (operation != Operation::Refresh) {
+          const bool committing = operation == Operation::Commit;
+          bool success;
+          if (committing)
+            success = git.commit(status, reviewed, message);
+          else if (operation == Operation::Hunk)
+            success =
+                git.applyHunk(status, file, staged, reviewed, expected, patch);
+          else
+            success = git.change(status, file, operation == Operation::Stage);
+          if (success) {
+            status = {};
+            if (!git.read(status))
+              status = {};
+            else if (operation == Operation::Hunk)
+              git.remaining(status, file, staged);
+            status.Committed = committing;
+          }
+        }
+        status.Problem = git.Problem;
+        return status;
+      }));
 }
 
 } // namespace neverd::harness

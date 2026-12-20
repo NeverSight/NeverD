@@ -46,7 +46,7 @@ ChoiceField {
     TextMetrics {
         id: caption
         font: choice.font
-        renderType: Text.QtRendering
+        renderType: Text.NativeRendering
         text: qsTr("Effort: %1").arg(choice.currentText)
     }
     readonly property real captionWidth: Math.ceil(caption.advanceWidth) + leftPadding + rightPadding + 6

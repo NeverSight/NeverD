@@ -99,8 +99,10 @@ inline constexpr qreal kStyledTextGridTolerance = 0.01;
 /// spans it lays out: more than the themes in use color text with.
 inline constexpr int kStyledTextFormatsKept = 64;
 
-// tools/neverd-gui/app/Theme.cpp
+// tools/neverd-gui/app/DesktopFonts.cpp
 inline constexpr int kWindowsMinimumReadingPixels = 13;
+
+// tools/neverd-gui/app/Theme.cpp
 inline constexpr int kThemeMinimumCodePointSize = 6;
 inline constexpr int kThemeMaximumCodePointSize = 48;
 

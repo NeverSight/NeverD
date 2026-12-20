@@ -354,6 +354,7 @@ Surface {
             id: messageList
             sessionKey: composer.conversationKey
             readingInset: parent.anchors.leftMargin
+            navigationDock: composerFooter
             Layout.leftMargin: -readingInset
             Layout.rightMargin: -readingInset
             onReuseRequested: prompt => composer.insertPrompt(prompt)
@@ -570,7 +571,7 @@ Surface {
                             TextMetrics {
                                 id: configureText
                                 font: modelAction.font
-                                renderType: Text.QtRendering
+                                renderType: Text.NativeRendering
                                 text: qsTr("Configure model…")
                             }
                             // Model IDs may elide in the middle. A translated
@@ -654,6 +655,8 @@ Surface {
         Item {
             id: composerFooter
             visible: composerBox.visible
+            readonly property real available: Math.max(0, width - messageList.navigationWidth
+                                                  - (messageList.navigationWidth ? Theme.spaceSmall : 0))
             readonly property bool busy: conversation.approvalVisible
                 || (conversation.backend.running && conversation.backend.contextUsage.run?.revision > 0)
             Layout.fillWidth: true
@@ -666,7 +669,7 @@ Surface {
                 editor: composer
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                width: Math.min(implicitWidth, composerFooter.busy ? parent.width / 2 : parent.width)
+                width: Math.min(implicitWidth, composerFooter.busy ? composerFooter.available / 2 : composerFooter.available)
             }
             Label {
                 id: composerStatus
@@ -674,7 +677,7 @@ Surface {
                 anchors.left: parked.visible ? parked.right : parent.left
                 anchors.leftMargin: Theme.spaceSmall
                 anchors.right: keys.visible ? keys.left : parent.right
-                anchors.rightMargin: keys.visible ? Theme.spaceSmall : 0
+                anchors.rightMargin: keys.visible ? Theme.spaceSmall : parent.width - parent.available
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
                 text: conversation.approvalVisible ? qsTr("Waiting for approval")
@@ -689,7 +692,7 @@ Surface {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
-                visible: !composer.localCommand && (composerStatus.visible ? composerStatus.implicitWidth : 0)
+                visible: !messageList.navigationWidth && !composer.localCommand && (composerStatus.visible ? composerStatus.implicitWidth : 0)
                          + (parked.visible ? parked.implicitWidth : 0) + implicitWidth + 2 * Theme.spaceSmall <= parent.width
                 text: inputQueue.queueing ? qsTranslate("SideChatView", "Enter to queue for the next round · Shift+Enter for a new line")
                                           : qsTr("Enter to send · Shift+Enter for a new line")

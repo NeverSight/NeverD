@@ -2086,8 +2086,12 @@ the workbench.
   multi-selection, punctuation, long paths, folder creation and decline
   of overwrite. A picker returns a path, not permission to replace data.
   Check nested Esc and Ctrl+L against an editor or a settings sheet.
-  Elide an idle long path in the middle. Pasting a file path into the
-  address field should reveal its folder and name, not accept or write.
+  Check the picker title with a real drag, not a direct property write.
+  Keep it reachable through edge resize, maximize, restore and host resize.
+  Share the shell caption controls, including Close's hover and press colors.
+  Collapse earlier folders into a menu before shortening the final name.
+  Pasting a file path into the address field should reveal its folder and
+  name, not accept or write.
   A macOS `.app` is selectable as a unit in the workbench picker only;
   keep ordinary directory traversal in the other pickers.
 - Open manual editing explicitly, not on a preview click. Preserve the
@@ -2102,7 +2106,11 @@ the workbench.
   trusted project, not a side effect of browsing. Show the branch, the
   diff side and the exact staged list before committing. Test a file in
   both lists, refresh after external re-staging, and confirm no automatic
-  push. Keep Git separate from investigation proposals and AI permissions.
+  push. Test moving and duplicating a reverse selection as one undo each.
+  Stage and unstage the second hunk after a line-count change in the first,
+  then inspect the index and working file separately. Never show saved
+  gutter marks on unsaved text or treat a staged line as a working line.
+  Keep Git separate from investigation proposals and AI permissions.
 - Keep switching chats distinct from Find in chat and Jump to question.
   Use the small chevron beside the existing title and Ctrl+K (⌘K in
   the main input on macOS); leave bare caption space draggable. Snapshot
@@ -2503,13 +2511,19 @@ the workbench.
   the reading edge. Decide from the available column and the controls'
   natural widths, including hidden-by-opacity actions, never the grid's
   own allocated width. Test 760 → 260 → 760 and keep the expanded log
-  full width. Keep the live disclosure next to the status. For code headers,
+  full width. Drag either rail across that threshold in both directions;
+  never base the available width on a timestamp that toggles with the result.
+  In a live side chat keep Copy above progress. Dock navigation outside
+  the transcript. Verify that an empty host can reveal the first outline.
+  Keep the live disclosure next to the status. For code headers,
   measure the actual language and translated count; omit the count before
   it reaches Quote or Copy. Use a quiet count and a navigation accent
   only for an explicit language, not every panel.
 - Give a failure one place to speak. Use secondary ink for the folded
-  failure count and chevron, attention for an incomplete answer, and error
-  ink for an actionable failure or a failed row inside the log. Derive the
+  failure count and chevron, attention for an incomplete answer or a failed
+  call, and error ink for an actionable failure. Open the failed subset from
+  the count. Use only the displayed call data for JSON copies, including
+  preview truncation, never the raw event or a replayed tool. Derive the
   two status inks from the workbench warning and error **icon** roles, not
   a disassembly marker. Keep the unblended contrast roles and the literal
   status. Check ink on paper, dialog, raised field and sidebar in all themes.
@@ -2576,13 +2590,17 @@ dense tool window; a window that holds a conversation takes these instead
   Inset leaf highlights, not the project row. Treat a row's icon and title
   as one hit target; the chevron still folds. Scroll the last draft or
   running glyph out past Settings at 1× and 2× in software rendering.
-- Keep the side list and panel a step lighter than the conversation in
-  graphite. Use `Theme.navigationSurface` and `Theme.content`, not hard-coded
-  colors from a screenshot. Keep the light and high-contrast theme roles.
+- Match the **classic** VS Code Dark+ and Light+ workbench, not Dark
+  Modern. Use `Base` for the reading canvas, `Window` for both rails and
+  `Text` for chrome. Read prose in `CodeDefault`. Use `ChatInput` for
+  fields. Check the actual four-theme roles in the settings sample and a
+  conversation with both sidebars open. A small blue admixture over every
+  surface looks like a different theme. Keep the bubble, table header,
+  idle fields, inline code background and current row neutral.
 - Use the workbench icon roles, not hand-picked RGBs. Navigation blue
   marks activity, amber file ink identifies a draft and teal list ink
-  marks a result or copy confirmation. Repeat a restrained navigation tint
-  in the user's bubble, focused composer edge and primary actions. Keep
+  marks a result or copy confirmation. A thin focus edge identifies the
+  active input; don't recolor the entire field. Keep
   Save and Send on the same scale, including hover and press. Preserve
   both high-contrast surface/ink pairs and edges. Mirror the menu content
   explicitly: its overlay is not a child of the mirrored transcript.
@@ -2643,9 +2661,12 @@ dense tool window; a window that holds a conversation takes these instead
   retain keyboard focus and high-contrast cues. At the default reading size
   aim for 30 logical pixels per navigation row, 1 between rows and a 32-high
   search field. Grow with font metrics. Do not shrink toolbar hit areas.
-- Use the desktop reading size (at least 14 logical pixels by default) for
-  controls, conversation and both composers. Start code one logical pixel
-  smaller. Keep all three overrides independent and check that the settings
+- Share the workbench's desktop reading font, script fallback list and
+  metrics, not its process. Use native text rendering and check a mixed
+  CJK/Latin table at 1× and 2×. Use the desktop size for controls; keep
+  a default floor of 14 logical pixels for conversation and both composers.
+  Start code one pixel below the default conversation size. Keep all three
+  overrides independent and check that the settings
   preview agrees with the rendered text. Preserve fractional desktop sizes.
   Keep ordinary Markdown at regular weight so bold, links, code and headings
   remain distinct. Try a short prompt near a line break in English and CJK.

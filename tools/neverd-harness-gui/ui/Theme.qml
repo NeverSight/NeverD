@@ -46,6 +46,8 @@ QtObject {
     readonly property int sidebarNarrowWidth: 232
     readonly property int sidebarMinimumWidth: 200
     readonly property int sidebarMaximumWidth: 520
+    readonly property int detailsMinimumWidth: 312
+    readonly property int detailsMaximumWidth: 760
     readonly property int conversationMinimumWidth: 360
     readonly property int readingWidth: 736
     function duration(ms) {
@@ -56,9 +58,8 @@ QtObject {
         return (hours ? hours + "h " : "") + (hours || minutes ? minutes + "m " : "") + seconds % 60 + "s"
     }
     readonly property int dialogPadding: 24
-    // The side list and the panel take the window's fill and the
-    // conversation the fill of views and lists, a step apart. Only the high
-    // contrast themes, where the two fills are one, part them with a line.
+    // Keep the VS Code canvas and sidebars neutral. A tiny icon tint
+    // across a whole window reads as a different theme.
     readonly property bool graphite: !light && !highContrast
     // A software Shape can bleed through an empty clip, but caching a
     // fully visible glyph in a layer can make it disappear at 2x. Track
@@ -71,9 +72,9 @@ QtObject {
         return start < 0 || start + (across ? item.width : item.height) > (across ? viewport.width : viewport.height)
     }
     function tint(c, opacity) { return Qt.rgba(c.r, c.g, c.b, opacity) }
-    readonly property color background: graphite ? Qt.darker(chrome("Base"), 1.6) : chrome("Window")
-    readonly property color surface: graphite ? Qt.darker(chrome("Base"), 1.45) : chrome("Window")
-    readonly property color navigationSurface: graphite ? chrome("Base") : surface
+    readonly property color background: chrome("Window")
+    readonly property color surface: background
+    readonly property color navigationSurface: background
     readonly property var reading: readingPalette(mode, light, highContrast)
     readonly property color content: reading.content
     readonly property color emphasis: chrome("TabActiveText")
@@ -95,37 +96,34 @@ QtObject {
     // Mix paper and ink rather than stacking tinted workbench selection
     // colors. The same steps recede on white and come forward on graphite.
     function ink(amount) { return Qt.tint(content, tint(emphasis, amount)) }
-    readonly property color raised: highContrast ? chrome("Input") : light ? content : ink(0.055)
+    readonly property color raised: chrome("ChatInput")
     readonly property color composer: raised
-    readonly property color userBubble: highContrast ? chrome("Window")
-                                      : Qt.tint(ink(light ? 0.04 : 0.065), tint(activityInk, light ? 0.055 : 0.085))
+    readonly property color userBubble: highContrast ? chrome("Window") : ink(light ? 0.063 : 0.093)
     readonly property color assistantBubble: "transparent"
     readonly property color bubbleBorder: highContrast ? chrome("Border") : "transparent"
     readonly property color code: reading.code
     readonly property color prose: reading.prose
-    readonly property color inlineCode: highContrast ? content : ink(light ? 0.07 : 0.105)
-    readonly property color proseLink: chrome("Link")
-    readonly property color replyHeader: highContrast ? code : ink(light ? 0.065 : 0.075)
-    readonly property color tableRule: highContrast ? border : Qt.tint(content, tint(text, light ? 0.16 : 0.095))
+    readonly property color inlineCode: highContrast ? content : ink(light ? 0.075 : 0.098)
+    readonly property color proseLink: link
+    readonly property color replyHeader: highContrast ? code : ink(light ? 0.053 : 0.065)
+    readonly property color tableRule: highContrast ? border : ink(light ? 0.122 : 0.095)
 
     // The settings sample must use the same paper, type and syntax as
     // an actual reply without switching the window being edited.
     function readingPalette(column, bright, contrast) {
         const role = name => appearance.chromeColor(name, column)
-        const dark = !bright && !contrast
-        const paper = dark ? Qt.darker(role("Base"), 1.25) : role("Base")
-        const foreground = dark ? Qt.lighter(role("Text"), 1.12) : role("Text")
-        const emphasisColor = role("TabActiveText")
-        const mix = amount => Qt.tint(paper, tint(emphasisColor, amount))
-        const body = contrast ? foreground : mix(0.92)
+        const paper = role("Base")
+        const foreground = role("Text")
+        const body = appearance.themeColor("CodeDefault", column)
+        const mix = amount => Qt.tint(paper, tint(role("TabActiveText"), amount))
         const token = name => Qt.tint(appearance.themeColor(name, column),
                                       tint(foreground, contrast ? 0.34 : bright ? 0.17 : 0.13))
         return {
             content: paper, text: foreground, prose: body,
-            secondary: contrast ? role("SecondaryText") : mix(bright ? 0.80 : 0.75),
-            code: contrast ? role("Window") : mix(0.04),
+            secondary: contrast ? role("SecondaryText") : mix(bright ? 0.78 : 0.72),
+            code: contrast ? role("Window") : role("AlternateBase"),
             syntax: {
-                inlineCode: contrast ? token("CodeConstant") : Qt.tint(token("CodeConstant"), tint(body, 0.58)),
+                inlineCode: contrast ? token("CodeConstant") : Qt.tint(token("CodeConstant"), tint(body, bright ? 0.45 : 0.36)),
                 keyword: bright && !contrast ? Qt.tint(token("CodeKeyword"), tint(role("FieldFocus"), 0.58))
                                              : token("CodeKeyword"),
                 control: token("CodeControl"), type: token("CodeType"), "function": token("CodeFunction"),
@@ -137,17 +135,17 @@ QtObject {
     }
     readonly property var replySyntax: reading.syntax
     readonly property color lineNumber: highContrast ? secondary
-                                       : Qt.tint(content, tint(text, light ? 0.70 : 0.58))
+                                       : Qt.tint(content, tint(text, light ? 0.74 : 0.66))
     readonly property color softLine: highContrast ? border : tint(text, light ? 0.13 : 0.085)
     readonly property color inputLine: highContrast ? chrome("InputBorder") : tint(emphasis, light ? 0.20 : 0.14)
     readonly property color composerFocus: highContrast ? focusBorder : tint(emphasis, light ? 0.56 : 0.43)
-    readonly property color draftFocus: highContrast ? focusBorder
-                                      : Qt.tint(Qt.tint(composer, composerFocus), tint(activityInk, 0.54))
+    readonly property color draftFocus: chrome("Focus")
     readonly property color chip: highContrast ? surface : tint(emphasis, 0.055)
-    readonly property color hover: highContrast ? chrome("Hover") : tint(emphasis, 0.085)
+    readonly property color hover: highContrast ? chrome("Hover") : tint(emphasis, 0.055)
     readonly property color pressed: highContrast ? chrome("ButtonPressed") : tint(emphasis, 0.155)
     // A persistent selection is distinct from a momentary press.
-    readonly property color rowSelected: highContrast ? chrome("ToolButtonChecked") : tint(text, 0.105)
+    readonly property color rowSelected: highContrast ? chrome("ToolButtonChecked")
+                                         : Qt.tint(chrome("Base"), tint(chrome("Text"), light ? 0.126 : 0.124))
     readonly property color commandSelection: highContrast ? rowSelected : selected
     readonly property color commandSelectionText: highContrast ? rowSelectedText : selectedText
     readonly property color rowSelectedText: highContrast ? chrome("ToolButtonCheckedText") : text
@@ -182,19 +180,19 @@ QtObject {
     readonly property color shadow: chrome("Shadow")
     readonly property color text: reading.text
     readonly property color secondary: reading.secondary
-    readonly property color quiet: highContrast ? chrome("PlaceholderText") : ink(light ? 0.71 : 0.60)
+    readonly property color quiet: highContrast ? chrome("PlaceholderText") : ink(light ? 0.70 : 0.63)
     readonly property color disabledText: highContrast ? chrome("DisabledText") : ink(light ? 0.52 : 0.44)
     readonly property color focusBorder: highContrast ? chrome("Focus") : chrome("FieldFocus")
     readonly property color accent: chrome("Accent")
-    readonly property color link: graphite ? Qt.lighter(chrome("Link"), 1.36) : chrome("Link")
+    // A link must also read on a bubble or a selected navigation row.
+    readonly property color link: graphite ? Qt.lighter(chrome("Link"), 1.12) : chrome("Link")
     readonly property color focus: chrome("Focus")
     // Send, Save and other primary actions share one inverse face. Reserve
     // chromatic emphasis for links, focus, selection and meaningful status.
     // Keep Send and Save on the same scale, including hover and press.
-    function primaryInk(amount) { return Qt.tint(ink(amount), tint(activityInk, 0.20)) }
-    readonly property color primary: highContrast ? chrome("ButtonPrimary") : primaryInk(0.96)
-    readonly property color primaryHover: highContrast ? chrome("ButtonPrimaryHover") : primaryInk(0.86)
-    readonly property color primaryPressed: highContrast ? chrome("ButtonPrimaryPressed") : primaryInk(0.77)
+    readonly property color primary: highContrast ? chrome("ButtonPrimary") : ink(0.96)
+    readonly property color primaryHover: highContrast ? chrome("ButtonPrimaryHover") : ink(0.86)
+    readonly property color primaryPressed: highContrast ? chrome("ButtonPrimaryPressed") : ink(0.77)
     readonly property color primaryText: highContrast ? chrome("ButtonPrimaryText") : content
     readonly property color primaryDisabled: highContrast ? chrome("ButtonPrimaryDisabled") : tint(emphasis, 0.08)
     readonly property color primaryDisabledText: highContrast ? chrome("ButtonPrimaryDisabledText") : disabledText

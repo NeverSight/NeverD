@@ -13,6 +13,11 @@ ListView {
     property bool allowQuote: false
     property var backend: null
     property bool sideContext: false
+    // Use the space next to inherited context (side) or keyboard hints
+    // (main). Floating over the last table row can hide a value, or even
+    // intercept clicks on Copy. Neither dock affects the viewport height.
+    property Item navigationDock: null
+    readonly property real navigationWidth: visible ? jumpStrip.implicitWidth : 0
     // Keep unsaved text outside virtualized rows and separate from the composer.
     property string editingId: ""
     onEditingIdChanged: readingWheel.stop()
@@ -575,9 +580,9 @@ ListView {
         id: outlinePicker
         parent: messageList
         x: (parent.width - width) / 2
-        y: parent.height - height - jumpStrip.height - 2 * Theme.spaceSmall
+        y: messageList.sideContext ? Theme.spaceTiny : parent.height - height - Theme.spaceSmall
         width: Math.min(440, parent.width - 2 * Theme.spaceSmall)
-        maximumRows: Math.max(1, Math.min(7, Math.floor((parent.height - jumpStrip.height - 88) / results.rowHeight)))
+        maximumRows: Math.max(1, Math.min(7, Math.floor((parent.height - 88) / results.rowHeight)))
         results.rowHeight: Theme.navigationHeight
         filterName: "replyOutlineSearch"
         listName: "replyOutlineResults"
@@ -613,31 +618,38 @@ ListView {
     }
     Row {
         id: jumpStrip
-        parent: messageList
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: Theme.spaceSmall
+        parent: messageList.navigationDock || messageList
+        visible: messageList.visible
+        anchors.right: parent.right
+        anchors.verticalCenter: messageList.navigationDock ? parent.verticalCenter : undefined
+        anchors.bottom: messageList.navigationDock ? undefined : parent.bottom
         z: 2
-        spacing: Theme.spaceSmall
-        readonly property real available: messageList.width - 2 * spacing - (outlineButton.visible ? outlineButton.width + spacing : 0)
+        spacing: Theme.spaceTiny
+        readonly property bool compact: !!messageList.navigationDock
+                                       && (messageList.sideContext || parent.width < 520)
+        readonly property real available: (compact ? 0 : messageList.navigationDock ? parent.width / 2 : messageList.width)
+                                          - 2 * spacing - (outlineButton.visible ? outlineButton.width + spacing : 0)
         ActionButton {
             id: outlineButton
             objectName: "replyOutline"
             visible: !!messageList.longReply
             glyph: "outline"
+            glyphColor: Theme.activityInk
+            text: jumpStrip.compact || !messageList.navigationDock || backButton.visible || latest.update ? "" : qsTr("Reply outline")
+            font.pointSize: Theme.smallPointSize
+            width: jumpStrip.compact ? height : Math.min(implicitWidth, Math.max(height, jumpStrip.parent.width / 2))
             hint: qsTr("Reply outline") + (Qt.platform.os === "osx" ? " · ⇧⌘J" : " · Ctrl+Shift+J")
-            round: true
+            implicitHeight: Theme.navigationHeight
             focusPolicy: Qt.TabFocus
             onClicked: messageList.openOutline()
-            background: JumpFace {}
         }
         ActionButton {
             id: backButton
             objectName: "returnToReading"
             visible: !messageList.editingId && !!messageList.readingPoint
             glyph: "back"
-            round: true
-            text: messageList.width >= 400 ? qsTr("Back to reading") : ""
+            implicitHeight: Theme.navigationHeight
+            text: !jumpStrip.compact && messageList.width >= 400 ? qsTr("Back to reading") : ""
             hint: qsTr("Back to reading")
             font.pointSize: Theme.smallPointSize
             width: Math.min(implicitWidth, Math.max(height, jumpStrip.available / 2 - Theme.spaceSmall))
@@ -646,14 +658,13 @@ ListView {
                 messageList.returnToReading()
                 messageList.focusComposerRequested()
             }
-            background: JumpFace {}
         }
         ActionButton {
             id: latest
             objectName: "jumpToLatest"
             visible: !messageList.editingId && !messageList.followTail && !messageList.atYEnd && messageList.contentHeight > messageList.height
             glyph: "latest"
-            round: true
+            implicitHeight: Theme.navigationHeight
             font.pointSize: Theme.smallPointSize
             readonly property string activity: {
                 const run = messageList.liveRun
@@ -664,13 +675,14 @@ ListView {
                 if (run.failedTools) parts.push(qsTranslate("ExecutionView", "Failed") + ": " + run.failedTools)
                 return parts.join(" · ")
             }
-            glyphColor: messageList.liveRun ? Theme.activityInk : Theme.secondary
-            text: activity || (messageList.newReply ? qsTr("New reply") : "")
+            glyphColor: messageList.liveRun || messageList.newReply ? Theme.activityInk : Theme.secondary
+            readonly property string update: activity || (messageList.newReply ? qsTr("New reply") : "")
+            text: jumpStrip.compact ? "" : update
             leftPadding: labelled ? Theme.spaceSmall + Theme.spaceTiny : 7
             rightPadding: labelled ? Theme.spaceMedium : 7
             width: Math.min(implicitWidth, Math.max(height, jumpStrip.available - (backButton.visible ? backButton.width + Theme.spaceSmall : 0)))
-            hint: qsTr("Jump to latest")
-            Accessible.description: text
+            hint: jumpStrip.compact && update ? qsTr("Jump to latest") + " · " + update : qsTr("Jump to latest")
+            Accessible.description: update
             onClicked: {
                 messageList.destination = null
                 if (messageList.liveRun) messageList.rememberReading()
@@ -680,15 +692,7 @@ ListView {
                 messageList.positionViewAtEnd()
                 messageList.scheduleFollow()
             }
-            background: JumpFace {}
         }
-    }
-    component JumpFace: Rectangle {
-        radius: height / 2
-        color: parent.down ? Qt.tint(Theme.menu, Theme.pressed)
-             : parent.hovered ? Qt.tint(Theme.menu, Theme.toolHover) : Theme.menu
-        border.color: parent.visualFocus || (parent.hovered && Theme.highContrast) ? Theme.focusBorder
-                    : Theme.highContrast ? Theme.borderStrong : Theme.inputLine
     }
     SelectionActions {
         id: selection
@@ -1019,27 +1023,6 @@ ListView {
                     }
                 }
             }
-            // Show the posted request, not the setting for the next message.
-            // A live receipt belongs to just one run in this conversation.
-            Label {
-                objectName: "answerEffort"
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                visible: !messageRow.editing && text.length > 0
-                textFormat: Text.PlainText
-                color: Theme.quiet
-                font.pointSize: Theme.smallPointSize
-                wrapMode: Text.Wrap
-                text: {
-                    const entry = messageRow.entry
-                    if (entry.role !== "assistant" || entry.edited || entry.inherited) return ""
-                    if (entry.status !== "running") return stats.effortText(entry.turnUsage?.effort)
-                    const run = messageList.liveRun
-                    if (!run || run.id !== entry.runId) return ""
-                    if (messageList.owner?.contextUsage?.judgingEffort) return qsTr("Choosing reasoning effort…")
-                    return stats.effortText(run.effort)
-                }
-            }
             // Keep the log, time and controls together at the reading edge.
             // Measure all actions even before hover: a reveal must not reflow
             // the document or move the target out from under the pointer.
@@ -1051,10 +1034,47 @@ ListView {
                 Layout.rightMargin: messageRow.fromUser ? Theme.spaceSmall : 0
                 columnSpacing: Theme.spaceTiny
                 rowSpacing: Theme.spaceTiny
-                columns: execution.visible && !execution.active && !execution.expanded
-                         && execution.implicitWidth + columnSpacing + actions.implicitWidth <= messageColumn.width ? 2 : 1
+                // A narrow reply owns its tools, not the execution log.
+                // While streaming the only action is Copy, so it can sit
+                // beside the effort receipt without reserving a third row.
+                readonly property bool sideReply: messageList.sideContext && messageRow.entry.role === "assistant"
+                readonly property bool sideLive: sideReply && execution.active
+                readonly property bool beside: execution.visible && !execution.active && !execution.expanded
+                    && execution.implicitWidth + columnSpacing + actions.implicitWidth <= messageColumn.width
+                readonly property bool toolsFirst: sideLive || (sideReply && execution.expanded)
+                readonly property bool alignTools: sideReply && !beside
+                columns: sideLive || beside ? 2 : 1
+                // Show the posted request, not the setting for the next message.
+                // A live receipt belongs to just one run in this conversation.
+                Label {
+                    objectName: "answerEffort"
+                    Layout.row: 0
+                    Layout.column: 0
+                    Layout.columnSpan: footer.sideLive ? 1 : footer.columns
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    visible: !messageRow.editing && text.length > 0
+                    textFormat: Text.PlainText
+                    color: Theme.quiet
+                    font.pointSize: Theme.smallPointSize
+                    wrapMode: Text.Wrap
+                    text: {
+                        const entry = messageRow.entry
+                        if (entry.role !== "assistant" || entry.edited || entry.inherited) return ""
+                        if (entry.status !== "running") return stats.effortText(entry.turnUsage?.effort)
+                        const run = messageList.liveRun
+                        if (!run || run.id !== entry.runId) return ""
+                        if (messageList.owner?.contextUsage?.judgingEffort) return qsTr("Choosing reasoning effort…")
+                        return stats.effortText(run.effort)
+                    }
+                }
                 ExecutionView {
                     id: execution
+                    columnWidth: messageColumn.width
+                    Layout.row: footer.toolsFirst ? 2 : 1
+                    Layout.column: 0
+                    Layout.columnSpan: footer.sideLive ? 2 : 1
+                    onCopyRequested: text => messageText.documentModel.copyText(text)
                     viewport: messageList
                     // Old conversations predate hasExecution. Keep their
                     // logs accessible without opening each one to count it.
@@ -1062,7 +1082,7 @@ ListView {
                              && (active || messageRow.entry.turnUsage?.hasExecution !== false)
                     summary: messageRow.entry.turnUsage || ({})
                     hasReply: messageText.source.length > 0
-                    Layout.fillWidth: footer.columns === 1
+                    Layout.fillWidth: !footer.beside
                     backend: messageList.backend
                     runId: messageRow.entry.runId || ""
                     active: messageRow.entry.status === "running"
@@ -1080,8 +1100,12 @@ ListView {
                 // question actions contextual, without changing the row's size.
                 RowLayout {
                     id: actions
+                    visible: !footer.sideLive || !!messageRow.entry.text
                     readonly property bool clipped: Theme.clipsGlyph(actions, messageList)
-                    Layout.fillWidth: true
+                    Layout.row: footer.sideLive ? 0 : footer.toolsFirst || footer.beside ? 1 : 2
+                    Layout.column: footer.sideLive || footer.beside ? 1 : 0
+                    Layout.alignment: footer.sideLive ? Qt.AlignRight : Qt.AlignLeft
+                    Layout.fillWidth: !footer.sideLive
                     layoutDirection: messageRow.fromUser ? Qt.RightToLeft : Qt.LeftToRight
                     spacing: 2
                     readonly property bool shown: messageHover.hovered || copyButton.activeFocus || quoteButton.activeFocus
@@ -1121,6 +1145,7 @@ ListView {
                         Layout.maximumWidth: messageColumn.width / 3
                         elide: Text.ElideRight
                     }
+                    Item { Layout.fillWidth: true; visible: footer.alignTools && !footer.sideLive }
                     ActionButton {
                         id: copyButton
                         objectName: "copyMessage:" + messageRow.entry.id
@@ -1196,7 +1221,11 @@ ListView {
                     Label {
                         textFormat: Text.PlainText
                         opacity: parent.shown ? 1 : 0
-                        visible: messageColumn.width >= 360 || (!messageRow.entry.edited && !usageToggle.visible)
+                        // A timestamp is part of the row's measured width. Hiding it
+                        // based on "beside" can alternate single/double rows forever
+                        // while the splitter crosses that exact width.
+                        visible: !footer.sideLive && (messageColumn.width >= 360
+                            || (!footer.sideReply && !messageRow.entry.edited && !usageToggle.visible))
                         elide: Text.ElideRight
                         text: new Date(messageRow.entry.createdAt).toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
                         color: Theme.quiet
@@ -1204,7 +1233,7 @@ ListView {
                         Layout.leftMargin: 6
                         Layout.rightMargin: 6
                     }
-                    Item { Layout.fillWidth: true }
+                    Item { Layout.fillWidth: true; visible: !footer.alignTools }
                 }
             }
             TurnUsageLabel {

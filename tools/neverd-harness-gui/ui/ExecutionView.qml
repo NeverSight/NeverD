@@ -7,6 +7,8 @@ ColumnLayout {
     id: trace
     required property var backend
     required property string runId
+    // Width decisions must not depend on a size this layout negotiates.
+    required property real columnWidth
     property Flickable viewport: null
     property bool active: false
     property bool hasReply: false
@@ -14,6 +16,9 @@ ColumnLayout {
     property bool expanded: false
     property var summary: ({})
     property var records: []
+    property bool failedOnly: false
+    readonly property var failedRows: records.filter(entry => entry.state === "failed")
+    onFailedRowsChanged: if (!failedRows.length) failedOnly = false
     property int loadedCount: 0
     property int loadedFailures: 0
     readonly property int recordCount: expanded ? records.length : summary.executionRows ?? loadedCount
@@ -24,7 +29,7 @@ ColumnLayout {
     // the latest four. A new result must not move details to a different call.
     readonly property var recent: records.filter((entry, index) =>
         index >= records.length - 4 || entry.state !== "succeeded" || (!showAll && entry.id === detailId))
-    readonly property var shownRows: showAll ? records : recent
+    readonly property var shownRows: failedOnly ? failedRows : showAll ? records : recent
     property var usage: ({})
     readonly property var run: active && runId && usage.run && usage.run.id === runId ? usage.run : null
     readonly property int revision: run ? run.revision : -1
@@ -34,11 +39,26 @@ ColumnLayout {
     // Opened, the record asks to be shown whole, once it has its rows.
     signal opened()
     property bool revealPending: false
+    // Export the displayed call, never the raw session/event or siblings.
+    // Keep truncation metadata from the runtime's existing result preview.
+    signal copyRequested(string text)
+    property string copied: ""
+    Timer { id: feedback; interval: 1500; onTriggered: trace.copied = "" }
+    function callInfo(entry) {
+        return {name: entry.name || entry.tool, tool: entry.tool, label: entry.label,
+                address: entry.address, state: entry.state, elapsedMs: entry.elapsedMs,
+                arguments: entry.arguments, result: entry.result}
+    }
+    function copyCall(id, payload) {
+        copyRequested(JSON.stringify(payload, null, 2))
+        copied = id
+        feedback.restart()
+    }
     function refresh() {
         if (!expanded || !runId || !backend) return
         records = backend.execution(runId)
         loadedCount = records.length
-        loadedFailures = records.filter(entry => entry.state === "failed").length
+        loadedFailures = failedRows.length
         if (revealPending) { revealPending = false; Qt.callLater(trace.opened) }
     }
     onRunIdChanged: {
@@ -54,6 +74,9 @@ ColumnLayout {
             records = []
             detailId = ""
             showAll = false
+            failedOnly = false
+            copied = ""
+            feedback.stop()
         }
     }
     onActiveChanged: if (!active) refresh()
@@ -125,7 +148,7 @@ ColumnLayout {
             text: trace.elapsed
             font.pointSize: Theme.smallPointSize
             color: Theme.highContrast ? Theme.text : Theme.activityInk
-            Layout.maximumWidth: trace.width / 3
+            Layout.maximumWidth: trace.columnWidth / 3
             elide: Text.ElideLeft
         }
         Rectangle {
@@ -194,21 +217,31 @@ ColumnLayout {
             font.pointSize: Theme.smallPointSize
             onClicked: trace.expanded = !trace.expanded
         }
-        Label {
+        ActionButton {
+            objectName: "openFailedExecutions"
             visible: !trace.active && !trace.expanded && trace.failures > 0
-            textFormat: Text.PlainText
             text: qsTr("Failed") + ": " + trace.failures
-            color: Theme.secondary
+            hint: qsTr("Show failed calls only") + " · " + trace.failures
             font.pointSize: Theme.smallPointSize
+            quiet: true
+            chip: true
+            implicitHeight: Theme.navigationHeight
+            leftPadding: Theme.spaceTiny
+            rightPadding: leftPadding
+            Layout.maximumWidth: trace.columnWidth / 2
+            onClicked: {
+                trace.expanded = true
+                trace.failedOnly = trace.failedRows.length > 0
+            }
         }
         ActionButton {
             id: executionRange
             objectName: "executionRange"
-            visible: trace.expanded && trace.recent.length < trace.records.length
+            visible: trace.expanded && !trace.failedOnly && trace.recent.length < trace.records.length
             text: trace.showAll ? qsTr("Show less") : qsTr("Show all · %1").arg(trace.records.length)
             quiet: true
             implicitHeight: Theme.navigationHeight
-            Layout.maximumWidth: trace.width / 2
+            Layout.maximumWidth: trace.columnWidth / 2
             font.pointSize: Theme.smallPointSize
             onClicked: trace.showAll = !trace.showAll
         }
@@ -220,6 +253,42 @@ ColumnLayout {
         Layout.leftMargin: appearance.rightToLeft ? 0 : Theme.spaceMedium
         Layout.rightMargin: appearance.rightToLeft ? Theme.spaceMedium : 0
         Layout.fillWidth: true; spacing: Theme.spaceTiny
+        RowLayout {
+            visible: trace.failedRows.length > 0
+            Layout.fillWidth: true
+            spacing: Theme.spaceTiny
+            ActionButton {
+                id: failureFilter
+                objectName: "failedExecutions"
+                glyph: "filter"
+                glyphColor: Theme.attention
+                clipGlyph: Theme.clipsGlyph(this, trace.viewport)
+                text: qsTr("Failed") + " · " + trace.failedRows.length
+                font.pointSize: Theme.smallPointSize
+                implicitHeight: Theme.navigationHeight
+                Layout.minimumWidth: Theme.rowHeight
+                Layout.fillWidth: true
+                Layout.maximumWidth: implicitWidth
+                checked: trace.failedOnly
+                hint: checked ? qsTr("Clear filter") : qsTr("Show failed calls only")
+                onClicked: trace.failedOnly = !trace.failedOnly
+            }
+            Item { Layout.fillWidth: true }
+            ActionButton {
+                objectName: "copyFailedExecutions"
+                readonly property bool done: trace.copied === "failures"
+                glyph: done ? "check" : "copy"
+                glyphColor: done ? Theme.resultInk : Theme.secondary
+                clipGlyph: Theme.clipsGlyph(this, trace.viewport)
+                readonly property string label: qsTr("Copy failed calls")
+                hint: done ? qsTranslate("ChatTranscript", "Copied") : label
+                text: failureFilter.implicitWidth + Theme.baseMetrics.advanceWidth(label) + Theme.iconSize
+                      + 2 * Theme.spaceLarge + Theme.spaceMedium <= trace.columnWidth ? label : ""
+                font.pointSize: Theme.smallPointSize
+                implicitHeight: Theme.navigationHeight
+                onClicked: trace.copyCall("failures", trace.failedRows.map(trace.callInfo))
+            }
+        }
         Repeater {
             model: trace.shownRows.length
             ColumnLayout {
@@ -239,9 +308,12 @@ ColumnLayout {
                         implicitHeight: Theme.navigationHeight
                         clipGlyph: Theme.clipsGlyph(this, trace.viewport)
                         glyph: row.detail ? "chevron_down" : "chevron_right"
-                        text: [row.modelData.label, row.advisor ? qsTranslate("AdvisorDialog", "Advisor")
-                                           : row.modelData.name || row.modelData.tool, row.modelData.address].filter(Boolean).join(" · ")
-                        hint: (row.detail ? qsTr("Hide details") : qsTr("Details")) + " · " + text
+                        readonly property string command: row.advisor ? qsTranslate("AdvisorDialog", "Advisor")
+                                                                     : row.modelData.name || row.modelData.tool || ""
+                        readonly property string fullName: [row.modelData.label, command, row.modelData.address]
+                                                              .filter(Boolean).join(" · ")
+                        text: trace.columnWidth < 460 ? command : fullName
+                        hint: (row.detail ? qsTr("Hide details") : qsTr("Details")) + " · " + fullName
                         font.pointSize: Theme.smallPointSize
                         onClicked: trace.detailId = row.detail ? "" : row.modelData.id
                     }
@@ -255,11 +327,54 @@ ColumnLayout {
                     }
                     Label {
                         textFormat: Text.PlainText
-                        Layout.maximumWidth: trace.width * 0.45
+                        Layout.maximumWidth: trace.columnWidth * 0.38
                         elide: Text.ElideRight
-                        text: ({running: qsTr("Running"), succeeded: qsTr("Done"), failed: qsTr("Failed"), cancelled: qsTr("Stopped"), skipped: qsTr("Skipped")}[row.modelData.state] || "") + (row.modelData.elapsedMs ? " · " + qsTr("%1 s").arg(Number(row.modelData.elapsedMs / 1000).toLocaleString(Qt.locale(), "f", 1)) : "")
-                        color: row.modelData.state === "failed" ? Theme.error : Theme.quiet; font.pointSize: Theme.smallPointSize
+                        readonly property string stateText: ({running: qsTr("Running"), succeeded: qsTr("Done"), failed: qsTr("Failed"), cancelled: qsTr("Stopped"), skipped: qsTr("Skipped")}[row.modelData.state] || "")
+                        readonly property string duration: row.modelData.elapsedMs
+                            ? qsTr("%1 s").arg(Number(row.modelData.elapsedMs / 1000).toLocaleString(Qt.locale(), "f", 1)) : ""
+                        readonly property string fullLabel: duration ? stateText + " · " + duration : stateText
+                        text: Theme.baseMetrics.advanceWidth(fullLabel) <= Layout.maximumWidth ? fullLabel : stateText
+                        color: row.modelData.state === "failed" ? Theme.attention : Theme.quiet
+                        font.pointSize: Theme.smallPointSize
+                        HoverHandler { id: stateHover }
+                        ThemedToolTip {
+                            visible: stateHover.hovered && (parent.truncated || parent.text !== parent.fullLabel)
+                            text: parent.fullLabel
+                        }
                     }
+                    ActionButton {
+                        objectName: "copyExecution:" + row.modelData.id
+                        readonly property bool done: trace.copied === "call:" + row.modelData.id
+                        clipGlyph: Theme.clipsGlyph(this, trace.viewport)
+                        glyph: done ? "check" : "copy"
+                        glyphColor: done ? Theme.resultInk : Theme.quiet
+                        hint: done ? qsTranslate("ChatTranscript", "Copied") : qsTr("Copy tool call")
+                        implicitHeight: Theme.navigationHeight
+                        onClicked: trace.copyCall("call:" + row.modelData.id, trace.callInfo(row.modelData))
+                    }
+                }
+                // Keep the normal list compact. When triaging failed calls,
+                // surface the first line of the stored error, not the payload.
+                Label {
+                    objectName: "executionReason:" + row.modelData.id
+                    visible: !!text
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.leftMargin: appearance.rightToLeft ? 0 : Theme.rowHeight
+                    Layout.rightMargin: appearance.rightToLeft ? Theme.rowHeight : 0
+                    textFormat: Text.PlainText
+                    text: {
+                        if (!trace.failedOnly || row.detail) return ""
+                        const result = row.modelData.result
+                        const reason = typeof result?.error === "string"
+                            ? result.error : result?.error?.message || result?.message
+                        return typeof reason === "string" ? reason.trim().split(/[\r\n]/, 1)[0] : ""
+                    }
+                    color: Theme.secondary
+                    font.pointSize: Theme.smallPointSize
+                    elide: Text.ElideRight
+                    HoverHandler { id: reasonHover }
+                    ThemedToolTip { visible: reasonHover.hovered && parent.truncated; text: parent.text }
                 }
                 Loader {
                     objectName: "executionDetail:" + row.modelData.id

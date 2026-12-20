@@ -62,22 +62,34 @@ ColumnLayout {
         }
         ActionButton { glyph: "plus"; hint: qsTr("New side chat from the main conversation"); onClicked: view.backend.createSideChat() }
     }
-    ActionButton {
-        objectName: "toggleInherited"
+    RowLayout {
         Layout.fillWidth: true
-        glyph: view.showInherited ? "chevron_down" : "chevron_right"
-        text: view.chat && view.chat.inheritedMessages.length > 0
-              ? qsTr("Inherited messages: %1").arg(view.chat.inheritedMessages.length)
-              : qsTr("No main conversation history · Starts independently here")
-        enabled: view.chat && view.chat.inheritedMessages.length > 0
-        font.pointSize: Theme.smallPointSize
-        palette.buttonText: Theme.secondary
-        background: Rectangle { radius: Theme.toolRadius; color: parent.hovered ? Theme.toolHover : "transparent" }
-        onClicked: view.showInherited = !view.showInherited
-        ThemedToolTip {
-            visible: parent.hovered
-            text: view.chat && view.chat.forkedAt
-                ? qsTr("Inherited on %1. Both conversations continue separately, and side answers can be quoted back into the main conversation.").arg(new Date(view.chat.forkedAt).toLocaleString(Qt.locale(), Locale.ShortFormat)) : ""
+        spacing: Theme.spaceTiny
+        ActionButton {
+            objectName: "toggleInherited"
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            glyph: view.showInherited ? "chevron_down" : "chevron_right"
+            text: view.chat && view.chat.inheritedMessages.length > 0
+                  ? qsTr("Inherited messages: %1").arg(view.chat.inheritedMessages.length)
+                  : qsTr("No main conversation history · Starts independently here")
+            enabled: view.chat && view.chat.inheritedMessages.length > 0
+            font.pointSize: Theme.smallPointSize
+            palette.buttonText: Theme.secondary
+            background: Rectangle { radius: Theme.toolRadius; color: parent.hovered ? Theme.toolHover : "transparent" }
+            onClicked: view.showInherited = !view.showInherited
+            ThemedToolTip {
+                visible: parent.hovered
+                text: view.chat && view.chat.forkedAt
+                    ? qsTr("Inherited on %1. Both conversations continue separately, and side answers can be quoted back into the main conversation.").arg(new Date(view.chat.forkedAt).toLocaleString(Qt.locale(), Locale.ShortFormat)) : ""
+            }
+        }
+        Item {
+            id: sideNavigation
+            // Do not hide the host when empty: Row measures visible
+            // buttons to reveal the outline as the answer grows.
+            Layout.preferredWidth: messageList.navigationWidth
+            Layout.preferredHeight: Theme.navigationHeight
         }
     }
     ChatFindBar {
@@ -94,6 +106,7 @@ ColumnLayout {
         onFocusComposerRequested: composer.forceActiveFocus()
         backend: view.backend
         sideContext: true
+        navigationDock: sideNavigation
         Layout.fillWidth: true; Layout.fillHeight: true
         compact: true; allowQuote: true
         messages: view.chat ? (view.showInherited ? view.chat.inheritedMessages.concat(view.chat.messages) : view.chat.messages) : []
@@ -102,7 +115,7 @@ ColumnLayout {
         Label {
             textFormat: Text.PlainText
             anchors.centerIn: parent; width: parent.width - 24
-            visible: (!view.chat || view.chat.messages.length === 0) && !view.showInherited
+            visible: messageList.messages.length === 0 && !view.showInherited
             text: qsTr("Ask a question here using the inherited context.")
             horizontalAlignment: Text.AlignHCenter
             color: Theme.secondary; wrapMode: Text.Wrap
@@ -217,7 +230,12 @@ ColumnLayout {
                         onPicked: composer.forceActiveFocus()
                         Layout.maximumWidth: composerColumn.width / 2
                     }
+                    // With a configured model and no live run both the status
+                    // and TPS may disappear. Keep the two groups on opposite
+                    // edges rather than clustering Send beside the input tools.
+                    Item { visible: !runState.visible; Layout.fillWidth: true }
                     Label {
+                        id: runState
                         visible: !view.backend.modelConfigured || !!view.objectApproval || !!view.chat?.running
                         textFormat: Text.PlainText
                         text: view.objectApproval ? qsTr("Waiting for approval")
@@ -255,6 +273,7 @@ ColumnLayout {
                     ActionButton {
                         primary: true
                         round: true
+                        objectName: "sideSend"
                         glyph: inputQueue.queueing ? "clock" : "send"
                         hint: inputQueue.queueing
                               ? qsTr("Enter to queue for the next round · Shift+Enter for a new line")

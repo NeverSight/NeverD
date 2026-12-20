@@ -20,6 +20,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QInputMethodEvent>
 #include <QJSValue>
@@ -1522,6 +1523,104 @@ ChatComposer {
   void shortcutGuidePreservesTheFocusedDraft() {
     checkMainWindow(WindowCheck::Shortcuts);
   }
+  void projectGitHunks() {
+    if (QStandardPaths::findExecutable("git").isEmpty())
+      QSKIP("Git not installed");
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QDir root(directory.path());
+    const GitFixture git{root};
+    git.init();
+    QVERIFY(!QTest::currentTestFailed());
+    const QString name = "-notes [1] #一.txt";
+    const auto write = [&](const QByteArray &bytes) {
+      QFile file(root.filePath(name));
+      return file.open(QIODevice::WriteOnly) &&
+             file.write(bytes) == bytes.size();
+    };
+    const auto disk = [&] {
+      QFile file(root.filePath(name));
+      return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+    };
+    QByteArray original;
+    for (int n = 1; n <= 52; ++n)
+      original += "line " + QByteArray::number(n) + "\n";
+    QVERIFY(write(original));
+    QCOMPARE(git({"add", "--", name}), "");
+    QCOMPARE(git({"commit", "-qm", "Baseline"}), "");
+    // Applying the middle block must not include the insertion before
+    // it or the deleted final newline after it.
+    auto middle = original;
+    middle.replace("line 25\n", "small change\n");
+    auto work = middle;
+    work.replace("line 2\n", "line 2\nextra\n");
+    work.chop(1);
+    QVERIFY(write(work));
+    ProjectGit scm;
+    const auto ready = [&] {
+      QTRY_VERIFY_WITH_TIMEOUT(!scm.busy(), 15000);
+      QVERIFY2(scm.problem().isEmpty(), qPrintable(scm.problem()));
+    };
+    scm.trust(root.path());
+    ready();
+    scm.showDiff(name, false);
+    ready();
+    QVERIFY(scm.canStageHunk());
+    QCOMPARE(scm.hunkCount(), 3);
+    const auto second = scm.nextHunk(scm.nextHunk(1, false), false);
+    QCOMPARE(scm.hunkAt(1), 0);
+    QCOMPARE(scm.hunkAt(second + 3), 2);
+    QCOMPARE(scm.changeAt(3).y(), 1);
+    QCOMPARE(scm.changeAt(26).y(), 0);
+    QVERIFY(scm.changeAt(26).x() > second);
+    QCOMPARE(scm.changeAt(12), QPoint());
+    scm.stageHunk(1); // File metadata is not a change.
+    QVERIFY(!scm.busy());
+    scm.stageHunk(second + 3);
+    ready();
+    QCOMPARE(git({"show", ":" + name}), middle);
+    QCOMPARE(disk(), work);
+    QCOMPARE(scm.diffPath(), name);
+    QCOMPARE(scm.hunkCount(), 2);
+    QVERIFY(!scm.diff().contains("small change"));
+    scm.stageHunk(scm.nextHunk(1, true));
+    ready();
+    middle.chop(1);
+    QCOMPARE(git({"show", ":" + name}), middle);
+    QCOMPARE(disk(), work);
+    scm.showDiff(name, true);
+    ready();
+    QVERIFY(scm.canStageHunk());
+    QCOMPARE(scm.hunkCount(), 2);
+    QCOMPARE(scm.changeAt(25),
+             QPoint()); // Never map index rows onto a working file.
+    scm.stageHunk(scm.nextHunk(1, false));
+    ready();
+    auto expected = original;
+    expected.chop(1);
+    QCOMPARE(git({"show", ":" + name}), expected);
+    QCOMPARE(disk(), work);
+    // Neither a stale working diff nor a stale staged diff may write.
+    scm.showDiff(name, false);
+    ready();
+    QVERIFY(write(work + "\noutside\n"));
+    scm.stageHunk(scm.nextHunk(1, false));
+    QTRY_VERIFY_WITH_TIMEOUT(!scm.busy(), 15000);
+    QVERIFY(!scm.problem().isEmpty());
+    QCOMPARE(git({"show", ":" + name}), expected);
+    scm.showDiff(name, true);
+    ready();
+    QCOMPARE(git({"add", "--", name}), "");
+    scm.stageHunk(scm.nextHunk(1, false));
+    QTRY_VERIFY_WITH_TIMEOUT(!scm.busy(), 15000);
+    QVERIFY(!scm.problem().isEmpty());
+    QCOMPARE(git({"show", ":" + name}), work + "\noutside\n");
+    QVERIFY(QFile::remove(root.filePath(name)));
+    scm.showDiff(name, false);
+    ready();
+    QVERIFY(!scm.canStageHunk());
+  }
+
   void projectGitReview() {
     if (QStandardPaths::findExecutable("git").isEmpty())
       QSKIP("Git not installed");
@@ -1556,6 +1655,7 @@ ChatComposer {
     scm.showDiff(name, false);
     ready();
     QVERIFY(scm.diff().contains("+line one"));
+    QVERIFY(!scm.canStageHunk());
     QCOMPARE(scm.additions(), 1);
     QCOMPARE(scm.deletions(), 0);
     QCOMPARE(scm.hunkCount(), 1);
@@ -1838,6 +1938,12 @@ ChatComposer {
     }
     PathDirectory listing;
     QVERIFY(listing.enter(dir.filePath("notes"), true, false));
+    const auto trail = listing.ancestors();
+    QVERIFY(trail.size() >= 2);
+    QCOMPARE(trail.constLast().toMap()["title"].toString(), "notes");
+    QCOMPARE(trail.constLast().toMap()["path"].toString(), listing.location());
+    QCOMPARE(trail[trail.size() - 2].toMap()["path"].toString(),
+             QDir::toNativeSeparators(root.path()));
     QVERIFY(listing.enter(root.path(), false, false));
     QTRY_VERIFY(!listing.loading());
     QCOMPARE(listing.rowCount(), 4);
@@ -2711,7 +2817,7 @@ private:
     workspace.setDraft("Only in main");
     QVERIFY(workspace.saveRequest(""));
     if (check == WindowCheck::ModelForm || check == WindowCheck::Caption ||
-        check == WindowCheck::AdvisorAndRewind) {
+        check == WindowCheck::AdvisorAndRewind || check == WindowCheck::Resize) {
       auto config = workspace.modelSettings();
       config["model"] = "scroll-test";
       config["url"] = "https://example.invalid/v1";
@@ -2891,6 +2997,22 @@ private:
         QTRY_VERIFY(find("gitDiffText"));
         click("workingDiff:notes.py");
         QTRY_VERIFY_WITH_TIMEOUT(diff().contains("+# Local only"), 15000);
+        click("gitShowStaged");
+        QTRY_VERIFY_WITH_TIMEOUT(diff().contains("+title = 'One'") &&
+                                     !diff().contains("Local only"),
+                                 15000);
+        click("gitShowChanges");
+        QTRY_VERIFY_WITH_TIMEOUT(diff().contains("+# Local only"), 15000);
+        click("gitEditFile");
+        QTRY_COMPARE(find("editorText"), editor);
+        QTRY_VERIFY(find("editorChange:1"));
+        auto *mark = find("editorChange:1");
+        QTest::mouseClick(
+            window, Qt::LeftButton, {},
+            mark->mapToScene(mark->boundingRect().center()).toPoint());
+        QTRY_VERIFY(diff().contains("+# Local only"));
+        QTRY_VERIFY(find("gitDiffText")->property("cursorPosition").toInt() >=
+                    diff().indexOf("@@ "));
         find("commitMessage")->setProperty("text", "Reviewed text");
         click("reviewCommit");
         QTRY_VERIFY(find("commitStaged"));
@@ -2904,8 +3026,36 @@ private:
         QCOMPARE(read(), QByteArray("# Local only\r\n") + lines);
         QVERIFY(find("workingDiff:notes.py"));
         QVERIFY(!find("stagedDiff:notes.py"));
+        click("workingDiff:notes.py");
+        QTRY_VERIFY_WITH_TIMEOUT(diff().contains("+# Local only"), 15000);
+        QTest::keyClick(window, Qt::Key_F7);
+        click("gitStageHunk");
+        ready("stagedDiff:notes.py");
+        QCOMPARE(git({"show", ":notes.py"}), read());
+        click("stagedDiff:notes.py");
+        QTRY_VERIFY_WITH_TIMEOUT(diff().contains("+# Local only"), 15000);
+        QTest::keyClick(window, Qt::Key_F7);
+        click("gitUnstageHunk");
+        ready("workingDiff:notes.py");
+        QCOMPARE(git({"show", ":notes.py"}), lines);
+        QCOMPARE(read(), QByteArray("# Local only\r\n") + lines);
         return;
       }
+      // Whole-line edits preserve the terminal newline and undo as a unit.
+      editor->setProperty("cursorPosition", 3);
+      QTest::keyClick(window, Qt::Key_Down, Qt::AltModifier);
+      QTRY_COMPARE(editor->property("text").toString(),
+                   QString("print(title)\ntitle = 'One'\n"));
+      QCOMPARE(editor->property("cursorPosition").toInt(), 16);
+      QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+      QTRY_VERIFY(!find("editorSave")->isEnabled());
+      editor->setProperty("cursorPosition", 2);
+      QTest::keyClick(window, Qt::Key_Down,
+                      Qt::AltModifier | Qt::ShiftModifier);
+      QTRY_COMPARE(editor->property("text").toString(),
+                   QString("title = 'One'\ntitle = 'One'\nprint(title)\n"));
+      QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+      QTRY_VERIFY(!find("editorSave")->isEnabled());
       // A just-opened document must not undo immediate navigation when
       // layout catches up (the same reset is used on opening a Git diff).
       auto *page = find("editorPage");
@@ -3047,6 +3197,60 @@ private:
             .toVariant()
             .toList();
       };
+      const auto bounds = [&] {
+        return QRect(picker->property("x").toInt(),
+                     picker->property("y").toInt(),
+                     picker->property("width").toInt(),
+                     picker->property("height").toInt());
+      };
+      const auto drag = [&](QPoint from, QPoint delta) {
+        QTest::mousePress(window, Qt::LeftButton, {}, from);
+        QTest::mouseMove(window, from + delta / 2);
+        QTest::mouseMove(window, from + delta);
+        QTest::mouseRelease(window, Qt::LeftButton, {}, from + delta);
+      };
+      // Drag the actual heading, then the lower-right corner. Neither
+      // gesture should move the application window or lose the selection.
+      click("pickerEntry:alpha.txt");
+      QTRY_COMPARE(selected().size(), 1);
+      const auto host = window->geometry();
+      const auto initial = bounds();
+      const auto title = [&] { return bounds().topLeft() + QPoint(90, 18); };
+      drag(title(), QPoint(80, 32));
+      QTRY_COMPARE(bounds().topLeft(), initial.topLeft() + QPoint(80, 32));
+      const auto moved = bounds();
+      drag(moved.bottomRight() - QPoint(2, 2), QPoint(-100, -60));
+      QTRY_COMPARE(bounds().size(), initial.size() - QSize(100, 60));
+      QCOMPARE(bounds().topLeft(), moved.topLeft());
+      const auto smaller = bounds();
+      QTest::mouseDClick(window, Qt::LeftButton, {}, title());
+      QTRY_VERIFY(bounds().width() > initial.width());
+      click("pickerMaximize");
+      QTRY_COMPARE(bounds(), smaller);
+      drag(title(), QPoint(-480, -240));
+      QVERIFY(bounds().left() < smaller.left());
+      QVERIFY(QRect(QPoint(), window->size()).contains(bounds()));
+      QCOMPARE(selected().size(), 1);
+      QCOMPARE(window->geometry(), host);
+      QCOMPARE(accepted.size(), 0);
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("pickerEntries"));
+      QVERIFY(QMetaObject::invokeMethod(picker, "open"));
+      QTRY_VERIFY(find("pickerEntry:gamma.txt"));
+      QCOMPARE(bounds(), initial);
+      auto *close = find("pickerClose");
+      QVERIFY(close);
+      QTest::mouseMove(
+          window, close->mapToScene(close->boundingRect().center()).toPoint());
+      QTRY_COMPARE(
+          close->property("ink").value<QColor>(),
+          appearance.chromeColor("WindowCloseText", appearance.themeMode()));
+      click("pickerClose");
+      QTRY_VERIFY(!find("pickerEntries"));
+      QVERIFY(window->isVisible());
+      QCOMPARE(accepted.size(), 0);
+      QVERIFY(QMetaObject::invokeMethod(picker, "open"));
+      QTRY_VERIFY(find("pickerEntry:gamma.txt"));
       // A pasted file path should land in its folder without importing it.
       const auto pastePath = [&](const QString &path) {
         QTest::keyClick(window, Qt::Key_L, Qt::ControlModifier);
@@ -3057,6 +3261,15 @@ private:
       };
       pastePath(root.filePath("Tabs"));
       QTRY_VERIFY(find("pickerName")->hasActiveFocus());
+      // Clicking a parent should browse, not accept or rewrite the draft.
+      QTRY_VERIFY(find("pickerCrumb:project"));
+      click("pickerCrumb:project");
+      QTRY_VERIFY(find("pickerEntry:beta.txt"));
+      click("pickerPathEdit");
+      QTRY_VERIFY(find("pickerLocation")->hasActiveFocus());
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(find("pickerName")->hasActiveFocus());
+      QCOMPARE(accepted.size(), 0);
       pastePath(root.filePath("beta.txt"));
       QTRY_COMPARE(find("pickerName")->property("text").toString(), "beta.txt");
       QVERIFY(find("pickerAccept")->isEnabled());
@@ -3942,7 +4155,7 @@ private:
       auto *grip = window->findChild<QQuickItem *>("projectSidebarResize");
       auto *sidebar = window->findChild<QQuickItem *>("projectSidebar");
       QVERIFY(grip && sidebar);
-      const auto center = [grip] {
+      const auto center = [&grip] {
         return grip->mapToScene(grip->boundingRect().center()).toPoint();
       };
       const auto drag = [&](int dx) {
@@ -3980,6 +4193,47 @@ private:
       QTest::mouseDClick(window, Qt::LeftButton, {}, center());
       QTRY_COMPARE(sidebar->width(), original);
       QCOMPARE(appearance.preferences()["sidebarWidth"].toInt(), 0);
+
+      // The other edge moves in the opposite direction. Hiding the dock
+      // or temporarily floating it must not reset either stored width.
+      grip = window->findChild<QQuickItem *>("detailsResize");
+      auto *details = window->findChild<QQuickItem *>("detailsPanel");
+      QVERIFY(grip && details && details->isVisible());
+      // The idle, configured composer has neither a status nor a rate.
+      // Send still follows the trailing edge when the dock gets wider.
+      auto *side = visibleItem(details, "sideChatComposer");
+      auto *send = visibleItem(details, "sideSend");
+      QVERIFY(side && send);
+      auto *box = side->property("commandAnchor").value<QQuickItem *>();
+      QVERIFY(box);
+      const auto inset = [&] {
+        return box->width() -
+               send->mapToItem(box, send->boundingRect().topRight()).x();
+      };
+      QTRY_COMPARE(inset(), 10);
+      const auto preferred = details->width();
+      drag(-88);
+      QTRY_COMPARE(details->width(), preferred + 88);
+      QTRY_COMPARE(inset(), 10);
+      QCOMPARE(sidebar->width(), original);
+      HarnessAppearance saved(directory.path(), QFont("Sans Serif", 11));
+      QCOMPARE(saved.preferences()["detailsWidth"].toInt(), preferred + 88);
+      QTest::keyClick(window, Qt::Key_B, Qt::ControlModifier);
+      QTRY_VERIFY(!grip->isVisible());
+      QTest::keyClick(window, Qt::Key_B, Qt::ControlModifier);
+      QTRY_VERIFY(grip->isVisible());
+      QTRY_COMPARE(details->width(), preferred + 88);
+      window->resize(900, 680);
+      QTRY_VERIFY(details->property("floating").toBool());
+      QTRY_COMPARE(details->width(), preferred + 88);
+      drag(40);
+      QTRY_COMPARE(details->width(), preferred + 48);
+      window->resize(1280, 760);
+      QTRY_VERIFY(!details->property("floating").toBool());
+      QTRY_COMPARE(details->width(), preferred + 48);
+      QTest::mouseDClick(window, Qt::LeftButton, {}, center());
+      QTRY_COMPARE(details->width(), preferred);
+      QCOMPARE(appearance.preferences()["detailsWidth"].toInt(), 0);
       return;
     }
     for (const auto *name : {"requestComposer", "sideChatComposer"}) {
@@ -4272,6 +4526,21 @@ private slots:
                       .startsWith("2m "));
       QVERIFY(visibleItem(list, "executionToggle"));
     }
+    // A streaming side answer owns its Copy button. No orphan tools row
+    // below the execution log, even when the effort description wraps.
+    entry["text"] = "A reply in progress";
+    list->setProperty("sideContext", true);
+    publish();
+    QTRY_VERIFY(visibleItem(list, "copyMessage:a"));
+    const auto *copy = visibleItem(list, "copyMessage:a");
+    const auto *effortLabel = visibleItem(list, "answerEffort");
+    QVERIFY(effortLabel && visibleItem(list, "publicRunProgress"));
+    QTRY_VERIFY(copy->mapToItem(effortLabel, QPointF{}).x() >=
+                effortLabel->width());
+    QTRY_VERIFY(
+        copy->mapToItem(visibleItem(list, "publicRunProgress"), QPointF{}).y() <
+        0);
+    QCOMPARE(copy->opacity(), 1.0);
     list->setWidth(760);
     const auto *status = visibleItem(list, "publicRunProgress");
     const auto *details = visibleItem(list, "executionToggle");
@@ -4297,6 +4566,8 @@ private slots:
     QTRY_VERIFY(effort().isEmpty());
     QVERIFY(!visibleItem(list, "runElapsed"));
     entry["status"] = "succeeded";
+    entry["createdAt"] = "2026-01-05T12:32:15Z";
+    list->setProperty("allowQuote", true);
     // A finished reply has one compact line of tools when there is room.
     // At side-pane width the timing must wrap rather than cover the log.
     list->setWidth(760);
@@ -4315,6 +4586,16 @@ private slots:
     };
     QTRY_VERIFY(qAbs(center(log).y() - center(usage).y()) < 1);
     QVERIFY(usage->mapToItem(log, QPointF{}).x() >= log->width());
+    // Crossing the width of a timestamp used to make it alternate between
+    // visible and hidden indefinitely. Exercise the intermediate sizes too.
+    for (const int w : {380, 404, 428, 452, 476}) {
+      list->setWidth(w);
+      QTest::qWait(25);
+      const auto *button = visibleItem(list, "copyMessage:a");
+      QVERIFY(button &&
+              button->mapToItem(list, QPointF{}).x() + button->width() <=
+                  list->width());
+    }
     list->setWidth(260);
     QTRY_VERIFY(usage->mapToItem(log, QPointF{}).y() >= log->height());
     QVERIFY(QMetaObject::invokeMethod(usage, "click"));
@@ -4434,6 +4715,44 @@ Row {
     tool->setProperty("text", "Open folder");
     auto *face = tool->property("background").value<QQuickItem *>();
     QTRY_COMPARE(face->size(), tool->size());
+  }
+
+  void conversationUsesWorkbenchSurfaces() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QVERIFY(useEnglish(appearance).isEmpty());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    auto *theme =
+        engine.singletonInstance<QObject *>("NeverD.Harness", "Theme");
+    QVERIFY(theme);
+    const auto color = [theme](const char *name) {
+      return theme->property(name).value<QColor>();
+    };
+    auto prefs = appearance.preferences();
+    for (const auto *choice : {"dark", "light", "hc-dark", "hc-light"}) {
+      prefs["theme"] = choice;
+      QVERIFY(appearance.save(prefs).isEmpty());
+      const int mode = appearance.themeMode();
+      QCOMPARE(color("content"), appearance.chromeColor("Base", mode));
+      QCOMPARE(color("navigationSurface"),
+               appearance.chromeColor("Window", mode));
+      QCOMPARE(color("composer"), appearance.chromeColor("ChatInput", mode));
+      QCOMPARE(color("text"), appearance.chromeColor("Text", mode));
+      QCOMPARE(color("prose"), appearance.themeColor("CodeDefault", mode));
+      if (appearance.highContrast())
+        continue;
+      // Large fills must not pick up the hue of the activity icon.
+      for (const char *role :
+           {"composer", "raised", "userBubble", "replyHeader", "inlineCode",
+            "tableRule", "primary", "rowSelected"}) {
+        const QColor fill = color(role);
+        QVERIFY2(fill.isValid() && fill.alpha() == 255, role);
+        QVERIFY2(qAbs(fill.blue() - fill.red()) <= 1 &&
+                     qAbs(fill.green() - fill.red()) <= 1,
+                 role);
+      }
+    }
   }
 
   void conversationActionHierarchy() {
@@ -4840,7 +5159,9 @@ ChatTranscript {
             list.reads++
             let rows = []
             for (let i = 0; i < 9; ++i)
-                rows.push({id: "r" + i, name: "tool", state: i === 1 ? "failed" : "succeeded"})
+                rows.push({id: "r" + i, name: "tool", state: i === 1 ? "failed" : "succeeded",
+                    elapsedMs: i * 100, arguments: {query:"item " + i}, extra:"internal",
+                    result: i === 1 ? {error:"Not found"} : {truncated:true, preview:"OK"}})
             return rows
         }
     }
@@ -4887,6 +5208,37 @@ ChatTranscript {
     QTRY_VERIFY(find("executionRow:r1") && find("executionRow:r8"));
     QVERIFY(!find("executionRow:r0"));
     QCOMPARE(list->property("reads").toInt(), 1);
+    // Copy exactly one displayed call or the failed subset, not other
+    // history, non-public fields or a second synchronous read.
+    const auto copied = [] {
+      return QJsonDocument::fromJson(
+                 QGuiApplication::clipboard()->text().toUtf8())
+          .toVariant();
+    };
+    if (hasIsolatedClipboard()) {
+      click("copyExecution:r8");
+      const auto single = copied().toMap();
+      QCOMPARE(single["arguments"].toMap()["query"].toString(), "item 8");
+      QVERIFY(single["result"].toMap()["truncated"].toBool());
+      QCOMPARE(single["elapsedMs"].toInt(), 800);
+      QVERIFY(!single.contains("extra"));
+    }
+    QVERIFY(!find("executionReason:r1"));
+    click("failedExecutions");
+    QTRY_VERIFY(find("executionRow:r1") && !find("executionRow:r8"));
+    QTRY_VERIFY(find("executionReason:r1"));
+    QCOMPARE(find("executionReason:r1")->property("text").toString(),
+             "Not found");
+    if (hasIsolatedClipboard()) {
+      click("copyFailedExecutions");
+      const auto failures = copied().toList();
+      QCOMPARE(failures.size(), 1);
+      QCOMPARE(failures.first().toMap()["state"].toString(), "failed");
+      QCOMPARE(failures.first().toMap()["result"].toMap()["error"].toString(),
+               "Not found");
+    }
+    click("failedExecutions");
+    QTRY_VERIFY(find("executionRow:r8"));
     click("executionRange");
     QTRY_VERIFY(find("executionRow:r0"));
     click("executionRow:r1");
@@ -4894,6 +5246,14 @@ ChatTranscript {
     click("executionToggle");
     QTRY_VERIFY(!find("executionRow:r1"));
     QCOMPARE(list->property("reads").toInt(), 1);
+    // From a collapsed log, the failure count is a direct shortcut. It
+    // does not need to load the whole transcript a second time to filter.
+    QTRY_VERIFY(eval("atYEnd").toBool() && find("openFailedExecutions"));
+    click("openFailedExecutions");
+    QTRY_VERIFY(find("executionReason:r1") && !find("executionRow:r8"));
+    QCOMPARE(list->property("reads").toInt(), 2);
+    click("executionToggle");
+    QTRY_VERIFY(!find("executionRow:r1") && eval("atYEnd").toBool());
 
     click("replyOutline");
     QTRY_VERIFY(window.activeFocusItem() &&
@@ -4919,6 +5279,22 @@ ChatTranscript {
     click("returnToReading");
     QTRY_VERIFY(!find("returnToReading"));
     QTRY_VERIFY(qAbs(list->property("contentY").toReal() - departure) < 1);
+
+    // The live UI docks navigation outside the clipped reading area.
+    // The empty host must be able to grow when the first button appears.
+    QQuickItem dock(window.contentItem());
+    dock.setY(380);
+    dock.setHeight(36);
+    list->setHeight(370);
+    list->setProperty("navigationDock", QVariant::fromValue(&dock));
+    QTRY_VERIFY(visibleItem(&dock, "replyOutline"));
+    QTRY_VERIFY(list->property("navigationWidth").toReal() > 0);
+    dock.setWidth(list->property("navigationWidth").toReal());
+    const auto *outline = visibleItem(&dock, "replyOutline");
+    QTRY_VERIFY(outline->mapToScene(QPointF()).y() >= list->height());
+    QVERIFY(!find("replyOutline"));
+    list->setProperty("navigationDock",
+                      QVariant::fromValue<QQuickItem *>(nullptr));
   }
 
   void actionsForSelectedText() {
@@ -7369,6 +7745,53 @@ FormScrollView {
     QCOMPARE(appearance.language(), "zh-CN");
     QVERIFY(save.evaluate().toString().isEmpty());
     QCOMPARE(appearance.preferences(), defaults);
+  }
+
+  void desktopReadingFacesAndSizing() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const qreal unit =
+        72.0 / QGuiApplication::primaryScreen()->logicalDotsPerInchY();
+    auto font = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
+    font.setPointSizeF(13 * unit);
+    HarnessAppearance appearance(directory.path(), font);
+    appearance.refresh();
+    // A compact workbench UI should not make the actual article smaller.
+    QCOMPARE(appearance.interfaceFont().pointSizeF(), 13 * unit);
+    QCOMPARE(appearance.conversationPoints(), 14 * unit);
+    QCOMPARE(appearance.codePoints(), 13 * unit);
+    QCOMPARE(appearance.defaults()["conversationPx"].toInt(), 14);
+    QCOMPARE(appearance.adjustReadingSize(1), 15);
+    QCOMPARE(appearance.adjustReadingSize(0), 14);
+    auto prefs = appearance.preferences();
+    prefs["conversationPx"] = 12;
+    for (const auto &region : {"JP", "KR", "TC", "SC"}) {
+      const auto lang = QString(region);
+      prefs["language"] = lang == "JP"   ? "ja"
+                          : lang == "KR" ? "ko"
+                          : lang == "TC" ? "zh-TW"
+                                         : "zh-CN";
+      QVERIFY(appearance.save(prefs).isEmpty());
+      const QString cjk = QStringLiteral("Noto Sans CJK ") + lang;
+      const auto ui = appearance.interfaceFont();
+      QCOMPARE(ui.families(),
+               (QStringList{"Noto Sans", cjk, "Noto Sans Arabic",
+                            "Noto Sans Symbols 2", "JetBrains Mono NL"}));
+      QCOMPARE(QFontDatabase::applicationFallbackFontFamilies(QChar::Script_Han)
+                   .value(0),
+               cjk);
+      QCOMPARE(
+          QFontDatabase::applicationFallbackFontFamilies(QChar::Script_Arabic)
+              .value(0),
+          "Noto Sans Arabic");
+#ifdef Q_OS_WIN
+      QCOMPARE(ui.hintingPreference(), QFont::PreferNoHinting);
+#else
+      QCOMPARE(ui.hintingPreference(), QFont::PreferVerticalHinting);
+#endif
+      QCOMPARE(appearance.conversationPoints(), 12 * unit);
+      QCOMPARE(appearance.codePoints(), 13 * unit);
+    }
   }
 
   void automaticReadingSizesStayIndependentOfOverrides() {

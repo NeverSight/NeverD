@@ -116,6 +116,10 @@ struct X86LinuxPatchSites {
   }
 };
 
+/// Linked cold entry and its owner, if both code ranges are unpatched.
+const X86LinuxPatchSites::ColdPart *x86LinuxColdPart(const BinaryImage &Image,
+                                                     va_t Entry);
+
 /// Linker range, also available before construction of the patch index.
 std::pair<va_t, va_t> x86LinuxLogData(const BinaryImage &Image);
 
