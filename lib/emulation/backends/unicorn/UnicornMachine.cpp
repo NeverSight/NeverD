@@ -18,6 +18,7 @@
 #include <unicorn/arm64.h>
 #include <unicorn/unicorn.h>
 #include <unicorn/x86.h>
+#include <utility>
 
 namespace neverd::emulation {
 namespace {
@@ -214,6 +215,59 @@ private:
   std::map<uint64_t, MemoryProjection::Page> Mapped;
   std::optional<std::pair<uint64_t, uint64_t>> DeviceOperand;
 };
+
+/// Bind each register ID to its storage once. Installation and capture use
+/// the same order and borrow only the unpublished copy of the machine state.
+template <int ID> struct X64Field {
+  void *Value;
+};
+template <int... IDs> class X64RegisterPacket {
+  static constexpr int Registers[] = {IDs...};
+  void *Values[sizeof...(IDs)];
+
+public:
+  explicit X64RegisterPacket(X64Field<IDs>... Fields)
+      : Values{Fields.Value...} {}
+  llvm::Error write(uc_engine *Engine) {
+    return check(uc_reg_write_batch(Engine, Registers, Values, sizeof...(IDs)));
+  }
+  llvm::Error read(uc_engine *Engine) {
+    return check(uc_reg_read_batch(Engine, Registers, Values, sizeof...(IDs)));
+  }
+};
+
+constexpr int x64RegisterID(X64Register R) {
+  switch (R) {
+#define NEVERD_X64_REGISTER(Name, Decoder, Backend)                            \
+  case X64Register::Name:                                                      \
+    return Backend;
+#include "neverd/emulation/arch/x86_64/X64Registers.def"
+#undef NEVERD_X64_REGISTER
+  default:
+    return UC_X86_REG_INVALID;
+  }
+}
+
+template <size_t... Xmm, size_t... FP>
+auto x64Registers(X64MachineState &State, uint16_t &Tag,
+                  std::index_sequence<Xmm...>, std::index_sequence<FP...>) {
+  return X64RegisterPacket(
+#define NEVERD_X64_HOST_REGISTER(Name, Field, WHP)                             \
+  X64Field<x64RegisterID(X64Register::Name)>{&State.reg(X64Register::Name)},
+#include "../../arch/x86_64/X64HostRegisters.def"
+#undef NEVERD_X64_HOST_REGISTER
+      X64Field<UC_X86_REG_GS_BASE>{&State.GSBase},
+      X64Field<UC_X86_REG_FS_BASE>{&State.FSBase},
+      X64Field<UC_X86_REG_XMM0 + Xmm>{State.Xmm[Xmm].data()}...,
+      X64Field<UC_X86_REG_MXCSR>{&State.MXCSR},
+#define NEVERD_X64_FP_CONTROL(Name, Member, Type, UC, Offset)                  \
+  X64Field<UC_X86_REG_##UC>{&State.FP.Member},
+#include "../../arch/x86_64/X64FPState.def"
+#undef NEVERD_X64_FP_CONTROL
+      X64Field<UC_X86_REG_FP0 + FP>{State.FP.Registers[FP].data()}...,
+      X64Field<UC_X86_REG_FPTAG>{&Tag});
+}
+
 class UnicornX64Machine final : public X64Machine {
 public:
   uint32_t mxcsrMask() const override {
@@ -327,37 +381,12 @@ private:
       if (auto E = check(uc_reg_write(CPU.Engine, UC_X86_REG_CR0, &CR0)))
         return E;
     }
-#define NEVERD_X64_HOST_REGISTER(Name, Field, WHP)                             \
-  if (auto E = check(uc_reg_write(CPU.Engine, registerID(X64Register::Name),   \
-                                  &State.reg(X64Register::Name))))             \
-    return E;
-#include "../../arch/x86_64/X64HostRegisters.def"
-#undef NEVERD_X64_HOST_REGISTER
-    if (auto E =
-            check(uc_reg_write(CPU.Engine, UC_X86_REG_GS_BASE, &State.GSBase)))
-      return E;
-    if (auto E =
-            check(uc_reg_write(CPU.Engine, UC_X86_REG_FS_BASE, &State.FSBase)))
-      return E;
-    for (unsigned I = 0; I < State.Xmm.size(); ++I)
-      if (auto E = check(uc_reg_write(CPU.Engine, UC_X86_REG_XMM0 + I,
-                                      State.Xmm[I].data())))
-        return E;
-    if (auto E =
-            check(uc_reg_write(CPU.Engine, UC_X86_REG_MXCSR, &State.MXCSR)))
-      return E;
-#define NEVERD_X64_FP_CONTROL(Name, Member, Type, UC, Offset)                  \
-  if (auto E =                                                                 \
-          check(uc_reg_write(CPU.Engine, UC_X86_REG_##UC, &State.FP.Member)))  \
-    return E;
-#include "../../arch/x86_64/X64FPState.def"
-#undef NEVERD_X64_FP_CONTROL
-    for (unsigned I = 0; I < State.FP.Registers.size(); ++I)
-      if (auto E = check(uc_reg_write(CPU.Engine, UC_X86_REG_FP0 + I,
-                                      State.FP.Registers[I].data())))
-        return E;
-    const uint16_t Tag = State.FP.fullTag();
-    if (auto E = check(uc_reg_write(CPU.Engine, UC_X86_REG_FPTAG, &Tag)))
+    auto Next = State;
+    auto Tag = Next.FP.fullTag();
+    auto Packet =
+        x64Registers(Next, Tag, std::make_index_sequence<x64::XmmCount>{},
+                     std::make_index_sequence<x64::fp::RegisterCount>{});
+    if (auto E = Packet.write(CPU.Engine))
       return E;
     PendingException.reset();
     ServicePC.reset();
@@ -407,39 +436,9 @@ private:
       llvm::consumeError(std::move(RunError));
     auto ConsumeRunError =
         llvm::scope_exit([&] { llvm::consumeError(std::move(RunError)); });
-    auto Next = State;
-#define NEVERD_X64_HOST_REGISTER(Name, Field, WHP)                             \
-  if (auto E = check(uc_reg_read(CPU.Engine, registerID(X64Register::Name),    \
-                                 &Next.reg(X64Register::Name))))               \
-    return E;
-#include "../../arch/x86_64/X64HostRegisters.def"
-#undef NEVERD_X64_HOST_REGISTER
-    if (auto E =
-            check(uc_reg_read(CPU.Engine, UC_X86_REG_GS_BASE, &Next.GSBase)))
+    if (auto E = Packet.read(CPU.Engine))
       return E;
-    if (auto E =
-            check(uc_reg_read(CPU.Engine, UC_X86_REG_FS_BASE, &Next.FSBase)))
-      return E;
-    for (unsigned I = 0; I < Next.Xmm.size(); ++I)
-      if (auto E = check(
-              uc_reg_read(CPU.Engine, UC_X86_REG_XMM0 + I, Next.Xmm[I].data())))
-        return E;
-    if (auto E = check(uc_reg_read(CPU.Engine, UC_X86_REG_MXCSR, &Next.MXCSR)))
-      return E;
-#define NEVERD_X64_FP_CONTROL(Name, Member, Type, UC, Offset)                  \
-  if (auto E =                                                                 \
-          check(uc_reg_read(CPU.Engine, UC_X86_REG_##UC, &Next.FP.Member)))    \
-    return E;
-#include "../../arch/x86_64/X64FPState.def"
-#undef NEVERD_X64_FP_CONTROL
-    for (unsigned I = 0; I < Next.FP.Registers.size(); ++I)
-      if (auto E = check(uc_reg_read(CPU.Engine, UC_X86_REG_FP0 + I,
-                                     Next.FP.Registers[I].data())))
-        return E;
-    uint16_t NextTag = 0;
-    if (auto E = check(uc_reg_read(CPU.Engine, UC_X86_REG_FPTAG, &NextTag)))
-      return E;
-    Next.FP.setFullTag(NextTag);
+    Next.FP.setFullTag(Tag);
     if (ServicePC)
       Next.reg(X64Register::PC) = *ServicePC;
     if (Interrupted) {
@@ -487,17 +486,6 @@ private:
   static bool invalid(uc_engine *Engine, void *Opaque) {
     exception(Engine, unsigned(x64::ExceptionVector::InvalidOpcode), Opaque);
     return false;
-  }
-  static int registerID(X64Register R) {
-    switch (R) {
-#define NEVERD_X64_REGISTER(Name, Decoder, Backend)                            \
-  case X64Register::Name:                                                      \
-    return Backend;
-#include "neverd/emulation/arch/x86_64/X64Registers.def"
-#undef NEVERD_X64_REGISTER
-    default:
-      return UC_X86_REG_INVALID;
-    }
   }
 };
 /// Borrow a complete register packet for one transport call. IDs and storage
