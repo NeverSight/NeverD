@@ -26,9 +26,7 @@ EngineBackend::EngineBackend(std::unique_ptr<worker::Engine> Owned)
 EngineBackend::~EngineBackend() = default;
 
 bool EngineBackend::offers(const std::string &Operation) const {
-  // An image the engine loaded is no WebAssembly module.
-  if (Operation == WasmSourceOperation || Operation == WasmModuleOperation ||
-      Operation == PythonCodeOperation || Operation == PythonListOperation)
+  if (isFileOnlyOperation(Operation))
     return false;
   const auto *Query = findAnalysisQuery(Operation);
   return !Query || worker::Engine::offersAnalysis(*Query);

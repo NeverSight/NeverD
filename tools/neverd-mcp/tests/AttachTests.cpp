@@ -272,6 +272,12 @@ MCP_TEST(AttachedOptionalReadsFollowTheServingWorker) {
       });
     };
     require(Has("read_decompilation"), "ordinary reads are unaffected");
+    require(Has("inspect_binary_overview"), "the client composes the overview");
+    require(!Has("list_python_code") && !Has("read_python_code") &&
+                !Has("list_wasm_module") && !Has("read_wasm_source"),
+            "an attached session does not offer file-only tools");
+    require(!Has("assume_arm_modes"),
+            "the client cannot change modes on the workbench image");
     require(Has("solve_constraints") == (Offered.is_null() || !Offered.empty()),
             "only an absent field implies a legacy broker");
     require(Has("emulate_process") == Offered.is_null(),
