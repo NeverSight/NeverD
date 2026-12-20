@@ -331,7 +331,7 @@ enabled. The executable reports availability for its own build.
 | native | dyld-cache / shared-cache | arm64e | cache | Yes | — | — | — | Main cache and subcache coordinates |
 | native | firmware / extracted-members | selected | image | Yes | — | — | — | Select the extracted image or raw mapping |
 | native | firmware / outer-container | selected | container | — | — | — | — | No common outer writer or container reader |
-| native | ne / windows,os2 | x86-16 | image | — | — | — | — | Structure and 16-bit code listed by neverd ne |
+| native | ne / windows,os2 | x86-16 | image | — | — | — | — | [Module listing and AX result recovery](ne.md) with `neverd ne` |
 | native | xbe / retail,debug,chihiro,beta | i386 | image | — | — | — | — | Sections and kernel imports loaded by neverd decompile |
 | native | psx / ps-x-exe | mipsel | image | — | — | — | — | Program and zero-filled region loaded by neverd decompile |
 | native | esp / esp32,esp32-s2,esp32-s3,esp32-c2,esp32-c3,esp32-c6,esp32-h2 | xtensa,riscv32 | image | — | — | — | — | Checked segments loaded by neverd decompile |

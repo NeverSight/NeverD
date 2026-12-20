@@ -14,7 +14,7 @@
 /// limits, fails to read; a part the format does not allow is read as the
 /// file states it, with a problem that says what is wrong, for whoever uses
 /// the part to refuse.  It reads structure only: NECode lists the code
-/// segments' 16-bit x86 code, which no part of NeverD lifts.
+/// segments' 16-bit x86 code for listing and word recovery.
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_LOADER_NE_NEMODULE_H

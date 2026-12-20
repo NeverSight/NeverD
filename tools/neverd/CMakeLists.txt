@@ -158,13 +158,13 @@ if(APPLE)
   # Extract only the archive members missing from the SDK (e.g. NE code
   # listings and signature generation). Transitive LLVM libraries would
   # register a second copy of the command-line options.
-  foreach(_component IN ITEMS NeverDLoader NeverDSigs NeverDBytecodeAnalysis NeverDSymbolic NeverDSolver)
+  foreach(_component IN ITEMS NeverDPipeline NeverDLift NeverDLoader NeverDSigs NeverDBytecodeAnalysis NeverDSymbolic NeverDSolver)
     target_link_libraries(${_neverd_cli} PRIVATE "$<TARGET_FILE:${_component}>")
     add_dependencies(${_neverd_cli} ${_component})
   endforeach()
 else()
-  target_link_libraries(${_neverd_cli} PRIVATE NeverDSigs NeverDBytecodeAnalysis
-    NeverDSymbolic NeverDSolver)
+  target_link_libraries(${_neverd_cli} PRIVATE NeverDPipeline NeverDSigs
+    NeverDBytecodeAnalysis NeverDSymbolic NeverDSolver)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
