@@ -534,7 +534,9 @@ TEST(FastAArch64, LeavesOutAStackProtectorKeptInAVariable) {
 
 TEST(FastAArch64, WritesAStubAsTheImportItJumpsTo) {
   const std::string Function = functionText(decompile(), "fail_stub");
-  EXPECT_NE(Function.find("return __stack_chk_fail(); // jumps there"),
+  // Every caller of the stub is known and none reads what it leaves, so
+  // it hands nothing back from where it jumps.
+  EXPECT_NE(Function.find("    __stack_chk_fail(); // jumps there\n}"),
             std::string::npos)
       << Function;
 }

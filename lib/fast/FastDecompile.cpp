@@ -4569,7 +4569,8 @@ llvm::Error run(const BinaryImage &Image,
 
   // A function returns nothing where no caller reads what it leaves in the
   // result cells, and some way out of it leaves the integer one with
-  // nothing it wrote there to return. Only a function the image calls,
+  // nothing it wrote there to return, or none leaves there anything but
+  // what a callee left. Only a function the image calls,
   // does not export, and whose address nothing in code or data holds is
   // known to have no other callers. One that may have others returns
   // nothing where its own code says so: no way out of it leaves in the
@@ -4701,6 +4702,19 @@ llvm::Error run(const BinaryImage &Image,
     std::vector<size_t> PendingResultSources;
     // Whether every caller is one of the image's own direct calls.
     const auto Closed = [&](size_t I) { return Called[I] && !Held[I]; };
+    // Whether a function that may have callers the image does not show
+    // hands back what this one leaves.
+    std::vector<uint8_t> HandedOn(Count, 0);
+    for (size_t I = 0; I < Count; ++I) {
+      if (Closed(I))
+        continue;
+      for (va_t Target : Summaries[I].ResultFrom)
+        if (const size_t Own_ = Defined(Target); Own_ != NoFunction)
+          HandedOn[Own_] = 1;
+      for (va_t Slot : Summaries[I].SlotResultFrom)
+        if (const auto Found = SlotOwns.find(Slot); Found != SlotOwns.end())
+          HandedOn[Found->second] = 1;
+    }
     for (size_t I = 0; I < Count; ++I) {
       const Summary &S = Summaries[I];
       const va_t Entry = Entries[I];
@@ -4734,10 +4748,17 @@ llvm::Error run(const BinaryImage &Image,
                      return Own_ != NoFunction && Void[Own_];
                    });
           };
-          if (Closed(I)
-                  ? S.ResultUnset ||
-                        (!S.ResultSet && !S.ResultFrom.empty() && FromNothing())
-                  : !S.ResultSet && FromNothing()) {
+          // With every caller known and none reading, what a way out
+          // hands back from a callee is read by nobody: only a value the
+          // function wrote there to return on every way out is a result.
+          // Handed on by a function with callers the image does not show,
+          // it may be read by one of those, and is a result where the
+          // callee's is.
+          if (Closed(I) ? S.ResultUnset ||
+                              (!S.ResultSet &&
+                               (!HandedOn[I] ||
+                                (!S.ResultFrom.empty() && FromNothing())))
+                        : !S.ResultSet && FromNothing()) {
             if (!S.ResultFrom.empty() || !S.SlotResultFrom.empty()) {
               if (Initial)
                 PendingResultSources.push_back(I);

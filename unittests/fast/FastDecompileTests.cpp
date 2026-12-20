@@ -5016,6 +5016,52 @@ TEST(FastDecompile, AFunctionWithOtherCallersReturnsNothingByItsOwnCode) {
   EXPECT_TRUE(returnsAValue(functionText(Text, "helper"))) << Text;
 }
 
+// A function all of whose callers are known, none of which reads what it
+// leaves, returns nothing where it wrote no result of its own: what a way
+// out hands back from a callee is read by nobody, though that callee
+// returns a value another function reads. Handed on by a function a
+// pointer may call, it may be read by a caller the image does not show,
+// and is a result as the callee's is.
+//
+//   entry:  call f; xor %eax, %eax; ret
+//   f:      sub $8, %rsp; call g; add $8, %rsp; ret
+//   g:      mov (%rdi), %eax; ret
+//   reader: call g; add $1, %eax; ret
+//   api:    jmp f2
+//   f2:     sub $8, %rsp; call g; add $8, %rsp; ret
+//   data:   .quad api
+TEST(FastDecompile, WhatACalleeLeftAndNoCallerReadsIsNoResult) {
+  const uint8_t Code[] = {
+      0xe8, 0x0b, 0x00, 0x00, 0x00, 0x31, 0xc0, 0xc3, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x48, 0x83, 0xec, 0x08, 0xe8, 0x07, 0x00, 0x00,
+      0x00, 0x48, 0x83, 0xc4, 0x08, 0xc3, 0x90, 0x90, 0x8b, 0x07, 0xc3, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0xe8, 0xeb, 0xff, 0xff, 0xff, 0x83, 0xc0, 0x01, 0xc3, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0xe9, 0x0b, 0x00, 0x00, 0x00, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x48, 0x83, 0xec, 0x08,
+      0xe8, 0xc7, 0xff, 0xff, 0xff, 0x48, 0x83, 0xc4, 0x08, 0xc3};
+  const uint8_t Data[] = {0x40, 0x10, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00};
+  const std::string Text = decompileCode(Code,
+                                         {{0x401000, "entry"},
+                                          {0x401010, "f"},
+                                          {0x401020, "g"},
+                                          {0x401030, "reader"},
+                                          {0x401040, "api"},
+                                          {0x401050, "f2"}},
+                                         /*Entry=*/0x401000, Data);
+  const std::string F = functionText(Text, "f");
+  EXPECT_NE(F.find("void f(uint64_t rdi)\n"), std::string::npos) << Text;
+  EXPECT_NE(F.find("    g(rdi);\n"), std::string::npos) << Text;
+  EXPECT_EQ(F.find("return"), std::string::npos) << Text;
+  // The callee keeps the result another function reads.
+  EXPECT_TRUE(returnsAValue(functionText(Text, "g"))) << Text;
+  // What the function a pointer may call hands on stays a result.
+  EXPECT_TRUE(returnsAValue(functionText(Text, "f2"))) << Text;
+  EXPECT_NE(functionText(Text, "api").find("return f2(rdi); // jumps there"),
+            std::string::npos)
+      << Text;
+}
+
 // A value a function wrote and then read itself was written for that
 // read: the operand of its comparison is no result, though a pointer may
 // call the function and no caller is known. One that writes a value last,

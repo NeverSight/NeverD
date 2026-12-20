@@ -18239,7 +18239,9 @@ the second register of to return one: it is written returning the first.
 A function returns nothing where no caller reads what it leaves in the
 integer result register, and some way out of it leaves that register as its
 caller had it, which a function that returns a value does on no path, or
-every way out hands back only what functions that return nothing leave there.
+no way out leaves there a value the function wrote to return: what a way
+out hands back from a callee, whether or not that callee returns a value to
+others, is read by nobody where every caller is known and none reads it.
 A register the function wrote and then read was a place it worked in, and
 what a call left there and the function itself then read was called for to
 be read there: neither is a value written to be returned, and a way out

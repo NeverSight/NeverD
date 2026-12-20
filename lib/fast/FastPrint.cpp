@@ -3997,6 +3997,12 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
           if (Flow->returnsNothing()) {
             indent();
             Out->append("return;\n");
+            // As for any `return;` the function's own tree ends with.
+            if (Next == NoBlock && Level == 1 && Around.empty()) {
+              EndingReturnEnd = Out->size();
+              EndingReturnBegin =
+                  EndingReturnEnd - llvm::StringRef("    return;\n").size();
+            }
           }
         } else {
           Out->append("goto *");
