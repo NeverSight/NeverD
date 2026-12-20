@@ -25418,18 +25418,36 @@ TEST(LLVMCodePointerInvariantBoundary,
     UnguardedSlot,
     NotEqual,
     SwappedZero,
-    ReturnFragment
+    ReturnFragment,
+    ReturnedSlot,
+    ShortReturnedSlot,
+    SecondSlotCall
   };
   for (Arch A : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64})
     for (BinaryFormat Format :
          {BinaryFormat::ELF, BinaryFormat::MachO, BinaryFormat::COFF})
-      for (Case C :
-           {Case::Valid, Case::Unguarded, Case::Reversed, Case::OtherSSA,
-            Case::Narrow, Case::Bypass, Case::Exceptional,
-            Case::IndependentRoot, Case::ImageRoot, Case::NonzeroScalar,
-            Case::UnguardedSecondCall, Case::WritableSlot, Case::ReadOnlySlot,
-            Case::NonzeroSlot, Case::DataPointerSlot, Case::UnguardedSlot,
-            Case::NotEqual, Case::SwappedZero, Case::ReturnFragment}) {
+      for (Case C : {Case::Valid,
+                     Case::Unguarded,
+                     Case::Reversed,
+                     Case::OtherSSA,
+                     Case::Narrow,
+                     Case::Bypass,
+                     Case::Exceptional,
+                     Case::IndependentRoot,
+                     Case::ImageRoot,
+                     Case::NonzeroScalar,
+                     Case::UnguardedSecondCall,
+                     Case::WritableSlot,
+                     Case::ReadOnlySlot,
+                     Case::NonzeroSlot,
+                     Case::DataPointerSlot,
+                     Case::UnguardedSlot,
+                     Case::NotEqual,
+                     Case::SwappedZero,
+                     Case::ReturnFragment,
+                     Case::ReturnedSlot,
+                     Case::ShortReturnedSlot,
+                     Case::SecondSlotCall}) {
         SCOPED_TRACE(std::to_string(static_cast<int>(A)) + "/" +
                      formatTraceName(Format) + "/" +
                      std::to_string(static_cast<int>(C)));
@@ -25441,7 +25459,7 @@ TEST(LLVMCodePointerInvariantBoundary,
         // fills: its call needs no guard (ACallThroughAHookNeedsNoGuard).
         const bool Expected = C == Case::Valid || C == Case::WritableSlot ||
                               C == Case::UnguardedSlot || C == Case::NotEqual ||
-                              C == Case::SwappedZero;
+                              C == Case::SwappedZero || C == Case::ReturnedSlot;
         const uint16_t Width = getTargetRegInfo(A).PointerSize;
         BinaryImage Image;
         Image.Arch = A;
@@ -25515,9 +25533,21 @@ TEST(LLVMCodePointerInvariantBoundary,
         } else {
           MedVar Returned =
               C == Case::ReturnFragment ? var(7, Width * 2) : Target;
+          const bool SlotResult = C == Case::ReturnedSlot ||
+                                  C == Case::ShortReturnedSlot ||
+                                  C == Case::SecondSlotCall;
+          if (SlotResult)
+            Returned = var(7, Width);
           append(0, NdOp::CALL, Returned, {number(0x300)});
           if (C == Case::ReturnFragment)
             append(0, NdOp::SUBBYTES, Target, {Returned, number(Width)});
+          if (SlotResult) {
+            MedVar Loaded =
+                C == Case::ShortReturnedSlot ? var(8, Width / 2) : Target;
+            append(0, NdOp::LOAD, Loaded, {Returned});
+            if (C == Case::ShortReturnedSlot)
+              append(0, NdOp::INT_ZEXT, Target, {Loaded});
+          }
           MedCallInfo Factory;
           Factory.TargetAddr = 0x300;
           Factory.BlockId = 0;
@@ -25560,7 +25590,7 @@ TEST(LLVMCodePointerInvariantBoundary,
           F.Blocks[2].Succs = {1};
           F.Blocks[1].Preds.push_back(2);
         } else {
-          if (C == Case::UnguardedSecondCall)
+          if (C == Case::UnguardedSecondCall || C == Case::SecondSlotCall)
             append(2, NdOp::INDIR_CALL, var(6, Width), {Selected});
           append(2, NdOp::RETURN, {}, {number(0)});
         }

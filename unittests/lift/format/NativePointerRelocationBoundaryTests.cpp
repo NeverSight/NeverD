@@ -523,6 +523,261 @@ int main(void) {
 #endif
 }
 
+namespace runtime_pointer {
+MedVar var(int Id, uint16_t Size = 8) {
+  MedVar V;
+  V.Kind = MedVar::Temp;
+  V.TheArch = Arch::X64;
+  V.Id = Id;
+  V.SSAVer = 1;
+  V.Size = Size;
+  return V;
+}
+
+MedVar num(uint64_t N, uint16_t Size = 8) {
+  return MedVar::makeConst(N, Size, ConstantAddressProvenance::Scalar);
+}
+
+MedFunc make(const char *Name, va_t Entry, unsigned Params, unsigned Blocks) {
+  MedFunc F;
+  F.Name = Name;
+  F.Entry = Entry;
+  F.ReturnType = NdType::makeInt(8);
+  for (unsigned I = 0; I != Params; ++I) {
+    MedVar P = var(I);
+    P.Kind = MedVar::Param;
+    P.RegOff = kNoParamReg;
+    F.Params.push_back(P);
+  }
+  F.Blocks.resize(Blocks);
+  for (unsigned I = 0; I != Blocks; ++I) {
+    F.Blocks[I].Id = I;
+    F.Blocks[I].StartAddr = Entry + I * 0x40;
+    F.Blocks[I].EndAddr = Entry + (I + 1) * 0x40;
+  }
+  return F;
+}
+
+void append(MedFunc &F, unsigned B, NdOp Code, MedVar Out,
+            std::initializer_list<MedVar> Inputs) {
+  MedOp Op;
+  Op.Opcode = Code;
+  Op.Output = Out;
+  Op.Addr = F.Blocks[B].StartAddr + F.Blocks[B].Ops.size();
+  for (const MedVar &V : Inputs)
+    Op.addInput(V);
+  F.Blocks[B].Ops.push_back(Op);
+}
+
+MedVar stackPointer() {
+  MedVar SP = var(20);
+  SP.Kind = MedVar::Reg;
+  SP.RegOff = getTargetRegInfo(Arch::X64).StackPointer;
+  SP.SSAVer = 0;
+  return SP;
+}
+
+// Some branches carry a callback and its zero flag through separate
+// PHIs. The flag and target agree by predecessor, even when the inputs
+// are recorded in a different order. The other path skips the load.
+MedFunc nullableSlot(bool Spill) {
+  MedFunc SlotCall = make(Spill ? "spilled_slot" : "nullable_slot",
+                          Spill ? 0x1000 : 0xe80, 1, 6);
+  auto &Blocks = SlotCall.Blocks;
+  append(SlotCall, 0, NdOp::INT_EQUAL, var(10, 1),
+         {SlotCall.Params[0], num(0)});
+  append(SlotCall, 0, NdOp::COND_BR, {},
+         {num(Blocks[2].StartAddr), var(10, 1)});
+  Blocks[0].Succs = {1, 2};
+  append(SlotCall, 1, NdOp::CALL, var(11), {num(0x880)});
+  MedCallInfo GetSlot;
+  GetSlot.BlockId = 1;
+  GetSlot.OpIdx = 0;
+  GetSlot.TargetAddr = 0x880;
+  GetSlot.TargetName = "get_runtime_slot";
+  SlotCall.CallInfos.push_back(GetSlot);
+  append(SlotCall, 1, NdOp::LOAD, var(12), {var(11)});
+  append(SlotCall, 1, NdOp::COPY, var(13), {var(12)});
+  append(SlotCall, 1, NdOp::INT_AND, var(14), {var(12), var(12)});
+  append(SlotCall, 1, NdOp::INT_EQUAL, var(15, 1), {var(14), num(0)});
+  for (int B : {1, 2}) {
+    Blocks[B].Preds = {0};
+    Blocks[B].Succs = {3};
+    append(SlotCall, B, NdOp::BRANCH, {}, {num(Blocks[3].StartAddr)});
+  }
+  Blocks[3].Preds = {1, 2};
+  Blocks[3].Phis = {
+      {var(16), {{1, var(13)}, {2, num(0)}}, std::nullopt},
+      {var(17, 1), {{2, num(1, 1)}, {1, var(15, 1)}}, std::nullopt}};
+  Blocks[3].Succs = {4, 5};
+  MedVar Called = var(16);
+  if (Spill) {
+    SlotCall.FrameSize = 32;
+    append(SlotCall, 3, NdOp::INT_ADD, var(21),
+           {stackPointer(), num(uint64_t(-16))});
+    append(SlotCall, 3, NdOp::STORE, {}, {var(21), Called});
+    append(SlotCall, 4, NdOp::INT_ADD, var(22),
+           {stackPointer(), num(uint64_t(-16))});
+    Called = var(23);
+    append(SlotCall, 4, NdOp::LOAD, Called, {var(22)});
+  }
+  append(SlotCall, 3, NdOp::COND_BR, {},
+         {num(Blocks[5].StartAddr), var(17, 1)});
+  Blocks[4].Preds = Blocks[5].Preds = {3};
+  MedCallInfo Invalidate;
+  Invalidate.TargetAddr = 0x850;
+  Invalidate.TargetName = "invalidate_runtime_callback";
+  Invalidate.BlockId = 4;
+  Invalidate.OpIdx = Blocks[4].Ops.size();
+  SlotCall.CallInfos.push_back(Invalidate);
+  append(SlotCall, 4, NdOp::CALL, var(18), {num(0x850)});
+  append(SlotCall, 4, NdOp::INDIR_CALL, var(19), {Called});
+  append(SlotCall, 4, NdOp::RETURN, {}, {var(19)});
+  append(SlotCall, 5, NdOp::RETURN, {}, {num(0)});
+  return SlotCall;
+}
+
+// An ordinary return can expose either an incoming word or a rebuilt
+// function address. Spilling the selected word must preserve that choice.
+MedFunc storedFallback() {
+  MedFunc Saved = make("stored_fallback", 0x1200, 1, 1);
+  Saved.FrameSize = 32;
+  append(Saved, 0, NdOp::INT_NOTEQUAL, var(10, 1), {Saved.Params[0], num(0)});
+  append(Saved, 0, NdOp::SELECT, var(11),
+         {var(10, 1), Saved.Params[0],
+          MedVar::makeConst(0xa40, 8, ConstantAddressProvenance::CodeAddress)});
+  append(Saved, 0, NdOp::INT_ADD, var(12),
+         {stackPointer(), num(uint64_t(-16))});
+  append(Saved, 0, NdOp::STORE, {}, {var(12), var(11)});
+  append(Saved, 0, NdOp::LOAD, var(13), {var(12)});
+  append(Saved, 0, NdOp::RETURN, {}, {var(13)});
+  return Saved;
+}
+
+} // namespace runtime_pointer
+
+TEST_F(NativePointerRelocationBoundary, ASpilledReturnChoiceIsNotACallTarget) {
+  using namespace runtime_pointer;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Bits = Bitness::Bits64;
+  Image.CodeRefTargets.insert(0xa40);
+  MedFunc Target = make("fallback", 0xa40, 0, 1);
+  append(Target, 0, NdOp::RETURN, {}, {num(1)});
+  for (bool Call : {false, true}) {
+    SCOPED_TRACE(Call);
+    MedFunc F = storedFallback();
+    if (Call) {
+      F.Blocks[0].Ops.pop_back();
+      append(F, 0, NdOp::INDIR_CALL, var(14), {var(13)});
+      append(F, 0, NdOp::RETURN, {}, {var(14)});
+    }
+    llvm::LLVMContext Context;
+    testing::internal::CaptureStderr();
+    auto Module =
+        MedLLVMEmitter().emit({F, Target}, Context, "stored-choice", Arch::X64,
+                              {}, &Image, BinaryFormat::ELF);
+    const auto Diagnostic = testing::internal::GetCapturedStderr();
+    if (Call) {
+      EXPECT_EQ(Module, nullptr);
+      EXPECT_NE(Diagnostic.find("no unique lifted function entry"),
+                std::string::npos)
+          << Diagnostic;
+    } else {
+      ASSERT_NE(Module, nullptr) << Diagnostic;
+      EXPECT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+    }
+  }
+}
+
+TEST_F(NativePointerRelocationBoundary, GuardsMustDescribeEachCallbackArm) {
+  using namespace runtime_pointer;
+  enum class Change {
+    None,
+    AdmitNull,
+    WrongOperand,
+    MaskPart,
+    Reversed,
+    DifferentRead,
+    OtherEntry,
+    ExceptionalEntry,
+    OffsetSlot,
+    NonzeroFallback,
+  };
+  for (bool Spill : {false, true}) {
+    SCOPED_TRACE(Spill);
+    for (auto C : {Change::None, Change::AdmitNull, Change::WrongOperand,
+                   Change::MaskPart, Change::Reversed, Change::DifferentRead,
+                   Change::OtherEntry, Change::ExceptionalEntry,
+                   Change::OffsetSlot, Change::NonzeroFallback}) {
+      SCOPED_TRACE(static_cast<int>(C));
+      BinaryImage Image;
+      Image.Arch = Arch::X64;
+      Image.Format = BinaryFormat::ELF;
+      Image.Bits = Bitness::Bits64;
+      MedFunc F = nullableSlot(Spill);
+      auto &Read = F.Blocks[1].Ops;
+      auto &Join = F.Blocks[3];
+      switch (C) {
+      case Change::None:
+        break;
+      case Change::AdmitNull:
+        Join.Phis[1].Args[0].second = num(0, 1);
+        break;
+      case Change::WrongOperand:
+        Read[3].Inputs[0] = Read[3].Inputs[1] = var(11);
+        break;
+      case Change::MaskPart:
+        Read[3].Inputs[1] = num(0xff);
+        break;
+      case Change::Reversed:
+        Join.Ops.back().Inputs[0] = num(F.Blocks[4].StartAddr);
+        break;
+      case Change::DifferentRead:
+        Read[2].Opcode = NdOp::LOAD;
+        Read[2].Inputs[0] = var(11);
+        break;
+      case Change::OtherEntry:
+        F.ModuleAnalysisRoots.insert(F.Blocks[4].StartAddr);
+        break;
+      case Change::ExceptionalEntry:
+        Join.Phis[1].ExceptionalEntry = num(0, 1);
+        break;
+      case Change::OffsetSlot: {
+        MedOp Adjust;
+        Adjust.Opcode = NdOp::INT_ADD;
+        Adjust.Addr = Read[1].Addr;
+        Adjust.Output = var(24);
+        Adjust.addInput(var(11));
+        Adjust.addInput(num(8));
+        Read[1].Inputs[0] = Adjust.Output;
+        Read.insert(Read.begin() + 1, Adjust);
+        break;
+      }
+      case Change::NonzeroFallback:
+        Join.Phis[0].Args[1].second = num(1);
+        break;
+      }
+      llvm::LLVMContext Context;
+      testing::internal::CaptureStderr();
+      auto Module =
+          MedLLVMEmitter().emit({F}, Context, "nullable-slot", Arch::X64, {},
+                                &Image, BinaryFormat::ELF);
+      const auto Diagnostic = testing::internal::GetCapturedStderr();
+      if (C == Change::None) {
+        ASSERT_NE(Module, nullptr) << Diagnostic;
+        EXPECT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+      } else {
+        EXPECT_EQ(Module, nullptr);
+        EXPECT_NE(Diagnostic.find("no unique lifted function entry"),
+                  std::string::npos)
+            << Diagnostic;
+      }
+    }
+  }
+}
+
 TEST_F(NativePointerRelocationBoundary,
        BoundedRuntimeOffsetsAndNullableCallbacksExecute) {
 #if !defined(__linux__) || !defined(__x86_64__)
@@ -548,48 +803,7 @@ TEST_F(NativePointerRelocationBoundary,
   Image.DataPtrRelocSlots.insert(0x4000);
   Image.DataPtrRelocTargetOwners[0x4000] = 0x4000;
   Image.RelocDataAddrs = {0x4000, 0x4020};
-  auto var = [](int Id, uint16_t Size = 8) {
-    MedVar V;
-    V.Kind = MedVar::Temp;
-    V.TheArch = Arch::X64;
-    V.Id = Id;
-    V.SSAVer = 1;
-    V.Size = Size;
-    return V;
-  };
-  auto num = [](uint64_t N, uint16_t Size = 8) {
-    return MedVar::makeConst(N, Size, ConstantAddressProvenance::Scalar);
-  };
-  auto make = [&](const char *Name, va_t Entry, unsigned Params,
-                  unsigned Blocks) {
-    MedFunc F;
-    F.Name = Name;
-    F.Entry = Entry;
-    F.ReturnType = NdType::makeInt(8);
-    for (unsigned I = 0; I != Params; ++I) {
-      MedVar P = var(I);
-      P.Kind = MedVar::Param;
-      P.RegOff = kNoParamReg;
-      F.Params.push_back(P);
-    }
-    F.Blocks.resize(Blocks);
-    for (unsigned I = 0; I != Blocks; ++I) {
-      F.Blocks[I].Id = I;
-      F.Blocks[I].StartAddr = Entry + I * 0x40;
-      F.Blocks[I].EndAddr = Entry + (I + 1) * 0x40;
-    }
-    return F;
-  };
-  auto append = [&](MedFunc &F, unsigned B, NdOp Code, MedVar Out,
-                    std::initializer_list<MedVar> Inputs) {
-    MedOp Op;
-    Op.Opcode = Code;
-    Op.Output = Out;
-    Op.Addr = F.Blocks[B].StartAddr + F.Blocks[B].Ops.size();
-    for (const MedVar &V : Inputs)
-      Op.addInput(V);
-    F.Blocks[B].Ops.push_back(Op);
-  };
+  using namespace runtime_pointer;
   auto branch = [&](MedFunc &F, MedVar Cond) {
     F.Blocks[0].Succs = {1, 2};
     F.Blocks[1].Preds = F.Blocks[2].Preds = {0};
@@ -661,7 +875,7 @@ TEST_F(NativePointerRelocationBoundary,
   Code.Name = ".text";
   Code.VA = 0x100;
   Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
-  Code.Data.resize(0xf00);
+  Code.Data.resize(0x1300);
   Code.Size = Code.FileSz = Code.Data.size();
   Image.Segments.push_back(Code);
   Segment Table;
@@ -671,6 +885,9 @@ TEST_F(NativePointerRelocationBoundary,
   Table.Data.resize(5 * 8, 0xff);
   Table.Size = Table.FileSz = Table.Data.size();
   std::vector<MedFunc> Functions{Mask, Guard, Select, Callback};
+  Functions.push_back(nullableSlot(false));
+  Functions.push_back(nullableSlot(true));
+  Functions.push_back(storedFallback());
   for (unsigned I = 1; I <= 3; ++I) {
     const uint64_t VA = 0xa00 + I * 0x40;
     std::memcpy(Table.Data.data() + I * 8, &VA, sizeof(VA));
@@ -798,6 +1015,9 @@ extern uint64_t masked_word(const uint64_t *);
 extern uint64_t guarded_word(const uint64_t *);
 extern uint64_t selected_pointer(const unsigned char *, uint64_t);
 extern uint64_t nullable_callback(uint64_t);
+extern uint64_t nullable_slot(uint64_t);
+extern uint64_t spilled_slot(uint64_t);
+extern uintptr_t stored_fallback(uint64_t);
 extern uint64_t countdown_callbacks(void);
 extern uint64_t runtime_or_lifted_callback(uint64_t);
 extern uint64_t exact_signature_callback(uint64_t);
@@ -806,6 +1026,11 @@ extern uint64_t import_zero_args(uint64_t);
 static unsigned calls, checks;
 static uintptr_t current_callback;
 static uint64_t callback(void) { ++calls; return 73; }
+static unsigned slot_reads;
+uint64_t get_runtime_slot(void) {
+  current_callback = (++slot_reads & 1) ? (uintptr_t)&callback : 0;
+  return (uintptr_t)&current_callback;
+}
 uint64_t get_runtime_callback(void) {
   current_callback = (uintptr_t)&callback;
   return current_callback;
@@ -836,6 +1061,18 @@ int main(void) {
   if (countdown_callbacks() != 321) return 6;
   if (runtime_or_lifted_callback(0) != 1 || calls != 768) return 7;
   if (runtime_or_lifted_callback(1) != 73 || calls != 769) return 8;
+  uint64_t (*paths[])(uint64_t) = {nullable_slot, spilled_slot};
+  for (unsigned p = 0; p != 2; ++p) {
+    slot_reads = 0;
+    for (unsigned i = 0; i != 256; ++i) {
+      if (paths[p](0) != 0 || slot_reads != i) return 13;
+      if (paths[p](1) != ((i & 1) ? 0 : 73)) return 14;
+      if (current_callback || slot_reads != i + 1) return 15;
+    }
+  }
+  if (calls != 769 + 256) return 16;
+  if (stored_fallback(123456) != 123456) return 17;
+  if (((uint64_t (*)(void))stored_fallback(0))() != 1) return 18;
   return 0;
 }
 )";

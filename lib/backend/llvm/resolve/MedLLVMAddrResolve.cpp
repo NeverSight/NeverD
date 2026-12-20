@@ -22,6 +22,7 @@
 #include "neverd/ir/X86/X86FPState.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
+#include "neverd/ir/med/MedConstantPropagation.h"
 #include "neverd/ir/med/MedScalarSelection.h"
 #include "neverd/ir/med/X86/X86RepAddresses.h"
 #include "neverd/loader/ReadOnlyBytes.h"
@@ -301,6 +302,70 @@ conditionIndexConstraint(MedVar Condition, bool Truth, LookupDefFn &&LookupDef,
   if (!Left.isConst())
     return LoadIndexConstraint{Left, std::nullopt, Right.ConstVal};
   return std::nullopt;
+}
+
+// A branch can use a PHI of zero flags instead of testing the merged
+// callback itself. Pair the inputs by predecessor, never by vector index.
+// A constant flag is useful only when its edge cannot reach this successor.
+template <typename LookupDefFn, typename NumericFn, typename ConsumeFn>
+bool pairedPhiExcludesNull(const MedBlock &Block, const std::set<int> &Incoming,
+                           const MedVar &Value, const MedVar &Condition,
+                           bool Truth, LookupDefFn &&Lookup,
+                           NumericFn &&IsNumeric, ConsumeFn &&Consume) {
+  if (Condition.isConst() || Condition.Size != 1 || Block.Phis.size() < 2 ||
+      !Consume(Block.Phis.size()))
+    return false;
+  const PhiNode *Target = nullptr;
+  const PhiNode *Flag = nullptr;
+  for (const PhiNode &Phi : Block.Phis) {
+    if (sameIndexValue(Phi.Output, Value))
+      Target = &Phi;
+    if (sameIndexValue(Phi.Output, Condition))
+      Flag = &Phi;
+  }
+  if (!Target || !Flag || Target == Flag ||
+      !Consume(Target->Args.size() + Flag->Args.size()) ||
+      !hasCompleteOrdinaryPhiInputs(Block, *Target, Incoming) ||
+      !hasCompleteOrdinaryPhiInputs(Block, *Flag, Incoming))
+    return false;
+
+  constexpr unsigned DepthLimit = limits::backend::kMaxGuardedScalarOffsetDepth;
+  auto identity = [&](MedVar V) {
+    for (unsigned I = 0; I < DepthLimit && !V.isConst(); ++I) {
+      const MedOp *Op = Lookup(V);
+      if (!Op || !sameIndexValue(Op->Output, V) || Op->NumInputs == 0 ||
+          Op->Inputs[0].Size != V.Size)
+        break;
+      // A full-width TEST x,x sets the same zero flag as a compare to zero.
+      if ((Op->Opcode == NdOp::COPY && Op->NumInputs == 1) ||
+          (Op->Opcode == NdOp::INT_AND && Op->NumInputs == 2 &&
+           sameIndexValue(Op->Inputs[0], Op->Inputs[1])))
+        V = Op->Inputs[0];
+      else
+        break;
+    }
+    return V;
+  };
+  std::map<int, const MedVar *> Targets;
+  for (const auto &[Pred, Arg] : Target->Args)
+    Targets.emplace(Pred, &Arg);
+  bool Checked = false;
+  for (const auto &[Pred, Arg] : Flag->Args) {
+    if (Arg.isConst()) {
+      if (!isConstraintConstant(Arg, IsNumeric) || Arg.ConstVal > 1 ||
+          (Arg.ConstVal != 0) == Truth)
+        return false;
+      continue;
+    }
+    if (!Consume(3 * DepthLimit))
+      return false;
+    const auto Test = conditionIndexConstraint(Arg, Truth, Lookup, IsNumeric);
+    if (!Test || Test->Excluded != uint64_t{0} ||
+        !sameIndexValue(identity(Test->Value), identity(*Targets.at(Pred))))
+      return false;
+    Checked = true;
+  }
+  return Checked;
 }
 
 template <typename LookupDefFn, typename NumericFn>
@@ -2164,10 +2229,27 @@ bool MedLLVMEmitter::valueHasNonNullIndirectCallGuards(
   for (const auto &[Id, Predecessors] : Incoming)
     if (!Blocks.count(Id))
       return false;
+  std::map<int, int> Taken;
   for (const auto &[Id, Block] : Blocks) {
     const std::set<int> Recorded(Block->Preds.begin(), Block->Preds.end());
     if (Recorded.size() != Block->Preds.size() || Recorded != Incoming[Id])
       return false;
+    if (Block->Ops.empty() || Block->Succs.size() != 2)
+      continue;
+    const MedOp &Branch = Block->Ops.back();
+    if (Branch.Dead || Branch.Opcode != NdOp::COND_BR ||
+        Branch.NumInputs != 2 || !Branch.Inputs[0].isConst() ||
+        !Branch.Inputs[0].ConstVal)
+      continue;
+    for (int Successor : Block->Succs) {
+      const auto &Target = *Blocks.at(Successor);
+      const va_t Address = Target.StartAddr || Target.Ops.empty()
+                               ? Target.StartAddr
+                               : Target.Ops.front().Addr;
+      if (Address == Branch.Inputs[0].ConstVal &&
+          !Taken.emplace(Id, Successor).second)
+        return false;
+    }
   }
   auto lookup = [&](const MedVar &V) -> const MedOp * {
     const auto It = Definitions.find(key(V));
@@ -2175,8 +2257,8 @@ bool MedLLVMEmitter::valueHasNonNullIndirectCallGuards(
   };
 
   // The fact belongs to this loaded SSA value, so an intervening call or a
-  // write to its old storage does not change it. A reload has another value;
-  // this query supplies no memory-preservation or reload-equivalence proof.
+  // write to its old storage does not change it. A reload has another value
+  // and needs its own proof from the frame reaching-store analysis below.
   // Keep both incoming truth states. A loop may revisit a definition, which
   // starts a new dynamic value and must lose the earlier iteration's guard.
   const int Entry = CurMedFunc->Blocks.front().Id;
@@ -2202,6 +2284,7 @@ bool MedLLVMEmitter::valueHasNonNullIndirectCallGuards(
     if (Blocks.count(Id) && Visited.emplace(Id, Known).second)
       Pending.emplace_back(Id, Known);
   };
+  std::set<int> IndependentEntries;
   for (const auto &[Id, Block] : Blocks) {
     if (!consume())
       return false;
@@ -2212,9 +2295,45 @@ bool MedLLVMEmitter::valueHasNonNullIndirectCallGuards(
     };
     if (Id == Entry || !Reachable.count(Id) || ExceptionalRoots.count(Id) ||
         contains(CurMedFunc->ModuleAnalysisRoots) ||
-        contains(Img->CodeRefTargets))
+        contains(Img->CodeRefTargets)) {
+      IndependentEntries.insert(Id);
       enqueue(Id, false);
+    }
   }
+  auto numeric = [&](const MedVar &V) {
+    return constantIsStableAddressOffset(V);
+  };
+  // A compiler may save the merged target just before branching on its
+  // flag and call through the frame copy in the sole successor reached
+  // when non-null. Require that very store on this visit as well as the
+  // exact frame proof. A bypass, a different reload or another iteration
+  // cannot inherit a previous guard.
+  auto guardedReload = [&](const MedBlock &Block, const MedOp &Load) {
+    if (Load.Opcode != NdOp::LOAD || Load.NumInputs != 1 ||
+        Block.Preds.size() != 1 || IndependentEntries.count(Block.Id))
+      return false;
+    const int Pred = Block.Preds.front();
+    const auto &Guard = *Blocks.at(Pred);
+    if (!Taken.count(Pred) || IndependentEntries.count(Pred) ||
+        Guard.Ops.size() < 2)
+      return false;
+    const MedOp &Store = Guard.Ops[Guard.Ops.size() - 2];
+    if (Store.Dead || Store.Opcode != NdOp::STORE || Store.NumInputs != 2 ||
+        Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Load.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Store.Inputs[1].Size != Value.Size || Store.Inputs[1].isConst())
+      return false;
+    std::vector<MedVar> Sources;
+    if (!collectFrameReloadSources(Load, Sources) || Sources.size() != 1 ||
+        !sameIndexValue(Sources.front(), Store.Inputs[1]))
+      return false;
+    const auto Slot = canonicalFrameSlotKey(Load.Inputs[0]);
+    return Slot && Slot == canonicalFrameSlotKey(Store.Inputs[0]) &&
+           pairedPhiExcludesNull(Guard, Incoming[Pred], Sources.front(),
+                                 Guard.Ops.back().Inputs[1],
+                                 Taken.at(Pred) == Block.Id, lookup, numeric,
+                                 consume);
+  };
   bool FoundCall = false;
   while (!Pending.empty()) {
     auto [Id, Known] = Pending.back();
@@ -2229,7 +2348,7 @@ bool MedLLVMEmitter::valueHasNonNullIndirectCallGuards(
       if (Op.Dead)
         continue;
       if (sameIndexValue(Op.Output, Value))
-        Known = false;
+        Known = guardedReload(Block, Op);
       if (Op.Opcode == NdOp::INDIR_CALL && Op.NumInputs >= 1 &&
           sameIndexValue(Op.Inputs[0], Value)) {
         FoundCall = true;
@@ -2237,33 +2356,20 @@ bool MedLLVMEmitter::valueHasNonNullIndirectCallGuards(
           return false;
       }
     }
-    const MedOp *Branch = Block.Ops.empty() ? nullptr : &Block.Ops.back();
-    std::optional<int> Taken;
-    if (Branch && !Branch->Dead && Branch->Opcode == NdOp::COND_BR &&
-        Branch->NumInputs == 2 && Branch->Inputs[0].isConst() &&
-        Branch->Inputs[0].ConstVal && Block.Succs.size() == 2) {
-      for (int Successor : Block.Succs) {
-        const auto &Target = *Blocks.at(Successor);
-        const va_t Address = Target.StartAddr || Target.Ops.empty()
-                                 ? Target.StartAddr
-                                 : Target.Ops.front().Addr;
-        if (Address == Branch->Inputs[0].ConstVal) {
-          if (Taken)
-            return false;
-          Taken = Successor;
-        }
-      }
-    }
     for (int Successor : Block.Succs) {
       bool Next = Known;
-      if (Taken) {
+      if (const auto It = Taken.find(Id); It != Taken.end()) {
         if (!consume(::neverd::limits::backend::kMaxGuardedScalarOffsetDepth))
           return false;
-        const auto Constraint = conditionIndexConstraint(
-            Branch->Inputs[1], Successor == *Taken, lookup,
-            [&](const MedVar &V) { return constantIsStableAddressOffset(V); });
+        const auto &Condition = Block.Ops.back().Inputs[1];
+        const bool Truth = Successor == It->second;
+        const auto Constraint =
+            conditionIndexConstraint(Condition, Truth, lookup, numeric);
         Next |= Constraint && Constraint->Excluded == uint64_t{0} &&
                 sameIndexValue(Constraint->Value, Value);
+        if (!Next && !IndependentEntries.count(Id))
+          Next = pairedPhiExcludesNull(Block, Incoming[Id], Value, Condition,
+                                       Truth, lookup, numeric, consume);
       }
       enqueue(Successor, Next);
     }

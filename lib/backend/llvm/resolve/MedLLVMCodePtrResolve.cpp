@@ -3702,6 +3702,15 @@ llvm::Value *MedLLVMEmitter::tryResolveCodeAddressValue(
                                               : std::nullopt;
   };
 
+  // The fact is about calls of V. A value merge can have many runtime arms,
+  // but the complete CFG need only be checked once for this query.
+  std::optional<bool> NonNullAtCalls;
+  auto Guarded = [&]() {
+    if (!NonNullAtCalls)
+      NonNullAtCalls = valueHasNonNullIndirectCallGuards(V);
+    return *NonNullAtCalls;
+  };
+
   // Classify code identity through the SSA value graph without changing the
   // generic getVar policy.  Only pointer-preserving forwarders and value
   // merges can publish a unique identity.  Other operations are scanned for a
@@ -3827,6 +3836,23 @@ llvm::Value *MedLLVMEmitter::tryResolveCodeAddressValue(
     // the intermediate STORE itself stays a local transport. An incomplete or
     // ambiguous reaching-store proof is intentionally unresolved.
     if (Def->Opcode == NdOp::LOAD) {
+      // A runtime can return the address of a callback slot. Keep the
+      // exact pointer read from that address when all calls of the final
+      // value exclude zero. No slot offset, partial load, static cell or
+      // re-read of the slot inherits the call's result or its guard.
+      if (RequireCodeRole && Current.Size == PointerSize &&
+          Def->Output.Size == PointerSize && Def->NumInputs == 1 &&
+          Def->MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+          !Def->Inputs[0].isConst() && Def->Inputs[0].Size == PointerSize) {
+        const MedOp *Slot = lookupDef(Def->Inputs[0]);
+        if (Slot &&
+            (Slot->Opcode == NdOp::CALL || Slot->Opcode == NdOp::INDIR_CALL) &&
+            addressProvenanceVarKey(Slot->Output) ==
+                addressProvenanceVarKey(Def->Inputs[0]) &&
+            !traceValueVA(Def->Inputs[0]) && Guarded())
+          return Finish(completeProof(
+              {.SawRuntimeValue = true, .AllCallableLeaves = true}));
+      }
       std::vector<MedVar> Sources;
       if (!collectFrameReloadSources(*Def, Sources) || Sources.empty())
         return Finish(completeProof({.SawUnresolved = true}));
@@ -4019,7 +4045,7 @@ llvm::Value *MedLLVMEmitter::tryResolveCodeAddressValue(
       !Proof.SawNonCode && !Proof.SawUnresolved && !Proof.SawConflict &&
       !Proof.SawOwnerConflict && !Proof.SawCodeDependency &&
       !Proof.SawUnmaterializableCodeIdentity &&
-      !Proof.SawUnsafeCodeDependency && valueHasNonNullIndirectCallGuards(V))
+      !Proof.SawUnsafeCodeDependency && Guarded())
     return getVar(V, Builder);
 
   if (!Proof.SawCode && !Proof.SawOwnerConflict &&
@@ -4051,15 +4077,23 @@ llvm::Value *MedLLVMEmitter::tryResolveCodeAddressValue(
   // callable, and an interior label or an arm this proof cannot settle keeps
   // the refusal below.
   if (!RequireCodeRole && !V.isConst()) {
-    // The merge may reach the sink through copies that keep the whole
-    // value, as the proof above follows them.
+    // A copy or an exact private spill can carry the selected word to
+    // the sink. Only follow one full-width reaching value, never a slot
+    // with multiple sources or an escaped address.
     MedVar Merged = V;
     std::set<AddressProvenanceVarKey> Forwarded;
     while (!Merged.isConst() && !lookupPhi(Merged) &&
            Forwarded.insert(addressProvenanceVarKey(Merged)).second) {
       const MedOp *Def = lookupDef(Merged);
-      const std::optional<MedVar> Input =
+      std::optional<MedVar> Input =
           Def ? pointerPreservingInput(*Def) : std::nullopt;
+      if (!Input && Def && Def->Opcode == NdOp::LOAD &&
+          Merged.Size == PointerSize && Def->Output.Size == PointerSize) {
+        std::vector<MedVar> Sources;
+        if (collectFrameReloadSources(*Def, Sources) && Sources.size() == 1 &&
+            Sources.front().Size == PointerSize)
+          Input = Sources.front();
+      }
       if (!Input)
         break;
       Merged = *Input;
