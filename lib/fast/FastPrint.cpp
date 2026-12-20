@@ -2596,6 +2596,13 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
   // The tests joined to this block's own are written in its condition.
   // Each is evaluated only where the tests before it send control on, so
   // nothing of it is computed ahead under a name: it is written in full.
+  // The two values a choice gives one register are written in its
+  // conditional expression, each in full: only one of them is computed.
+  if (Selected.Cell != UINT32_MAX && !Chosen.Tests.empty() &&
+      Chosen.Tests.front().Block == Id) {
+    reference(Selected.Holds, Body->Blocks[Selected.HoldsIn].OrderOut);
+    reference(Selected.Fails, Body->Blocks[Selected.FailsIn].OrderOut);
+  }
   // A call one of them reads is written in it too, with its arguments.
   CallsInTests.clear();
   if (!Statements.empty() && !Chosen.Tests.empty() &&
@@ -3388,6 +3395,60 @@ uint32_t FunctionPrinter::callInTest(uint32_t Id) const {
   return Index;
 }
 
+bool FunctionPrinter::onlyAssigns(uint32_t Id, uint32_t From, uint32_t &Cell,
+                                  Value &V, uint32_t &Onward) const {
+  if (Id == NoBlock || Emitted[Id] || Omitted[Id] || Dead[Id] ||
+      Structure->Placed[Id] || Structure->OnlyFrom[Id] != From ||
+      Structure->HeadsLoop[Id] || !Structure->after(Id).empty() ||
+      Survivor[Id] != NoBlock || NeedsLabel[Id])
+    return false;
+  const Block &G = Graph->Blocks[Id];
+  const BlockBody &B = Body->Blocks[Id];
+  if (B.StatementCount != 0 || G.CaseCount != 0 || G.ExceptionEntry ||
+      (G.Taken != NoBlock) == (G.Next != NoBlock))
+    return false;
+  for (uint32_t Left : B.ResultOf)
+    if (Left != NoStatement)
+      return false;
+  Cell = UINT32_MAX;
+  for (const CellValue &Out : Body->outs(B)) {
+    if (!Flow->liveOut(Id, Out.Cell))
+      continue;
+    const ValueNode &Held = Values.node(Out.V);
+    if (Held.Kind == ValueKind::Entry && Held.A == Out.Cell && Held.B == Id)
+      continue;
+    // One register, whole, and no floating one.
+    if (Cell != UINT32_MAX || Held.Size != Registers.cellBytes(Out.Cell) ||
+        (Out.Cell < CellFloat.size() && CellFloat[Out.Cell]) ||
+        (Out.V < FloatOf.size() && FloatOf[Out.V]))
+      return false;
+    Cell = Out.Cell;
+    V = Out.V;
+  }
+  Onward = G.Taken != NoBlock ? G.Taken : G.Next;
+  return Cell != UINT32_MAX;
+}
+
+void FunctionPrinter::select(uint32_t Next) {
+  Selected = {};
+  if (Chosen.Tests.empty() || Next == NoBlock || Chosen.Taken == NoBlock ||
+      Chosen.Else == NoBlock || Chosen.Taken == Chosen.Else ||
+      Level >= limits::kMaxNesting)
+    return;
+  uint32_t HoldsCell = 0, FailsCell = 0, HoldsOn = NoBlock, FailsOn = NoBlock;
+  Value Holds = NoValue, Fails = NoValue;
+  if (!onlyAssigns(Chosen.Taken, Chosen.TakenFrom, HoldsCell, Holds, HoldsOn) ||
+      !onlyAssigns(Chosen.Else, Chosen.ElseFrom, FailsCell, Fails, FailsOn) ||
+      HoldsCell != FailsCell || HoldsOn != Next || FailsOn != Next)
+    return;
+  // A return of what each path set stays each path's own return.
+  if (const uint32_t Tail = returnAt(Next);
+      Tail != NoBlock && HoldsCell == Registers.IntegerResult &&
+      returnsWhatEachPathSet(Tail))
+    return;
+  Selected = {HoldsCell, Holds, Fails, Chosen.Taken, Chosen.Else};
+}
+
 void FunctionPrinter::choose(uint32_t X, const Statement &End) {
   const Block &G = Graph->Blocks[X];
   Chosen.Tests.clear();
@@ -3453,6 +3514,32 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
   const Choice Whole = Chosen;
   for (const JoinedTest &Test : llvm::drop_begin(Whole.Tests))
     Emitted[Test.Block] = 1;
+  // One of two values for one register, both ways going on to what is
+  // written next: `r = c ? a : b;`.
+  if (Selected.Cell != UINT32_MAX) {
+    const Selection Both = Selected;
+    Selected = {};
+    Emitted[Both.HoldsIn] = Emitted[Both.FailsIn] = 1;
+    if (!Dry) {
+      mark(End.Address);
+      for (const JoinedTest &Test : llvm::drop_begin(Whole.Tests))
+        for (const Statement &Joined :
+             Body->statements(Body->Blocks[Test.Block]))
+          mark(Joined.Address);
+      indent();
+      cellName(Both.Cell);
+      Out->append(" = ");
+      tests(Whole, Whole.Tests.size(), /*Negated=*/false, PrecTernary + 1);
+      Out->append(" ? ");
+      value(Both.Holds, PrecTernary + 1);
+      Out->append(" : ");
+      value(Both.Fails, PrecTernary);
+      Out->append(";\n");
+      UseAssigned = false;
+      Assigned.clear();
+    }
+    return true;
+  }
   Arm Then = armOf(Whole.TakenFrom, Whole.Taken, Next);
   // A fallthrough into another function has no local successor.
   Arm Else = Whole.Else == NoBlock ? Arm::None
@@ -3724,10 +3811,13 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
                             : Survivor[X] != NoBlock ? Survivor[X]
                             : G.Taken != NoBlock     ? G.Taken
                                                      : G.Next;
-    if (End && End->Kind == StatementKind::Branch)
+    Selected = {};
+    if (End && End->Kind == StatementKind::Branch) {
       choose(X, *End);
-    else
+      select(Next);
+    } else {
       Chosen.Tests.clear();
+    }
     uint32_t Tail = Onward != NoBlock && Level < limits::kMaxNesting
                         ? returnAt(Onward)
                         : NoBlock;

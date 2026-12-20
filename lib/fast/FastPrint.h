@@ -194,6 +194,26 @@ private:
   /// The branch that is all \p Block does, where only \p From leads to it
   /// and it leaves nothing for later blocks to read; null otherwise.
   const Statement *onlyTests(uint32_t Block, uint32_t From) const;
+  /// A choice both ways of which only give one register a value and go on
+  /// to the same block: that register, the value it gets where the
+  /// condition holds and where it does not, and the two blocks. The source
+  /// wrote it as one conditional expression.
+  struct Selection {
+    uint32_t Cell = UINT32_MAX;
+    Value Holds = NoValue;
+    Value Fails = NoValue;
+    uint32_t HoldsIn = NoBlock;
+    uint32_t FailsIn = NoBlock;
+  };
+  Selection Selected;
+  /// Sets Selected for the choice Chosen holds, where it is one of two
+  /// values and both ways go on to \p Next.
+  void select(uint32_t Next);
+  /// Whether \p Block, which only \p From leads to, writes nothing but
+  /// one integer register a later block reads, \p Cell with \p V, and
+  /// goes on to \p Onward.
+  bool onlyAssigns(uint32_t Block, uint32_t From, uint32_t &Cell, Value &V,
+                   uint32_t &Onward) const;
   /// The branch \p Block ends with where its text is that test alone, or
   /// the call the test reads and the test; null where it writes more.
   const Statement *testOf(uint32_t Block) const;

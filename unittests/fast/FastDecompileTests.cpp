@@ -5007,6 +5007,26 @@ TEST(FastDecompile, WhatABranchInALoopLeavesByIsItsBodyAndABreak) {
   EXPECT_LT(Leaves, Returns) << Fill;
 }
 
+// A choice both ways of which only give one register a value, and go on
+// to the same place, is one of two values: the source's conditional
+// expression, written as one.
+//
+//   pick: test %edi, %edi; je 1f; mov $0x10, %ecx; jmp 2f;
+//         1: mov $0x20, %ecx; 2: mov %ecx, (%rsi); ret
+TEST(FastDecompile, AChoiceOfTwoValuesForARegisterIsOneExpression) {
+  const uint8_t Code[] = {0x85, 0xff, 0x74, 0x07, 0xb9, 0x10, 0x00,
+                          0x00, 0x00, 0xeb, 0x05, 0xb9, 0x20, 0x00,
+                          0x00, 0x00, 0x89, 0x0e, 0xc3};
+  const std::string Pick =
+      functionText(decompileCode(Code, {{0x401000, "pick"}}), "pick");
+  EXPECT_NE(Pick.find("rcx = (uint32_t)rdi == 0 ? 0x20 : 0x10;\n"),
+            std::string::npos)
+      << Pick;
+  EXPECT_EQ(Pick.find("if ("), std::string::npos) << Pick;
+  EXPECT_EQ(Pick.find("else"), std::string::npos) << Pick;
+  EXPECT_NE(Pick.find("*(uint32_t *)rsi = "), std::string::npos) << Pick;
+}
+
 // A loop that holds nothing but tests has one condition, as the source's
 // `while (a && b);` has: the test that repeats it is joined to the one
 // before, which is the loop's head.

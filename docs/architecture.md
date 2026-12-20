@@ -18115,7 +18115,14 @@ it alone leads to is written in that branch, as the body of an `if` that
 ends in `break` or `return` is in the source, and comes first in its `if`
 where it runs on to where the loop leaves; only what the loop's own test
 leads out to, its head's or the one that jumps back to the head, and what
-several ways lead to, is written after the loop. Where the
+several ways lead to, is written after the loop. A choice both ways of
+which only give one integer register a value, and go on to what is written
+next, is one of two values and is written as one conditional expression,
+`r = c ? a : b;`, each value in full since only one is computed. Unoptimized
+code keeps a source `if` that assigns a variable as stores to the variable's
+slot, so what reaches this form is a conditional expression of the source or
+a choice the compiler made of one. A return of what each path set still
+stays each path's own. Where the
 way on that the code keeps right after the test never comes back, ending
 in a call that does not return or being the lone `return;` of a function
 that returns nothing, that way is the body of the `if`, and what the jump
