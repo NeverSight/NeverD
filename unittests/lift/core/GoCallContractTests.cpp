@@ -2682,10 +2682,22 @@ TEST(GoSyscall, AnOrrMovedNumberBoundsTheArguments) {
   EXPECT_TRUE(It->Params.empty()) << It->Params.size();
 }
 
+TEST(GoStackArguments, AnEmptyCallbackHasAnExplicitVoidPrototype) {
+  constexpr va_t Empty = kTextVA + 0x100;
+  auto T = goFunctions({{{Empty, "main.empty"}, {0xc3}}});
+  auto &Module = *T.Img.ExceptionMetadata.GoModule;
+  Module.PclnTabMagic = kGo116Magic;
+  Module.RegisterArguments = false;
+  Module.StackArguments = true;
+  Module.FrameArguments = {{Empty, 0}};
+  const auto Source = sourceUnit(T.Img, true);
+  EXPECT_NE(Source.find("main_empty(void) {"), std::string::npos) << Source;
+}
+
 // A stack-ABI call with two saved words in the opposite order from their
 // copy destinations. apply(n) initializes its named result to three, defers
 // add(&result, n) and panics on n == 1. add recovers and updates the result.
-GoTestImage stackDeferImage() {
+GoTestImage stackDeferImage(bool SkipSave = false) {
   constexpr va_t Apply = kTextVA + 0x100;
   constexpr va_t Add = kTextVA + 0x200;
   constexpr va_t Panic = kTextVA + 0x280;
@@ -2704,10 +2716,14 @@ GoTestImage stackDeferImage() {
       3,    0,    0,    0,    0x48, 0x8d, 0x05, 0,    0,    0,    0};
   const uint32_t Disp = kPayloadVA - (Apply + Body.size());
   std::memcpy(Body.data() + Body.size() - sizeof Disp, &Disp, sizeof Disp);
-  Body.insert(Body.end(), {0x48, 0x89, 0x44, 0x24, 0x28, 0x48, 0x8d, 0x44, 0x24,
-                           0x48, 0x48, 0x89, 0x44, 0x24, 0x20, 0x48, 0x8b, 0x44,
-                           0x24, 0x40, 0x48, 0x89, 0x44, 0x24, 0x18, 0xc6, 0x44,
-                           0x24, 0x17, 1,    0x48, 0x83, 0xf8, 1,    0x74, 0});
+  Body.insert(Body.end(),
+              {0x48, 0x89, 0x44, 0x24, 0x28, 0x48, 0x8d, 0x44, 0x24, 0x48,
+               0x48, 0x89, 0x44, 0x24, 0x20, 0x48, 0x8b, 0x44, 0x24, 0x40});
+  if (SkipSave)
+    Body.insert(Body.end(),
+                {0x48, 0x85, 0xc0, 0x74, 5}); // test rax, rax; je mask
+  Body.insert(Body.end(), {0x48, 0x89, 0x44, 0x24, 0x18, 0xc6, 0x44, 0x24, 0x17,
+                           1, 0x48, 0x83, 0xf8, 1, 0x74, 0});
   const size_t Jump = Body.size();
   Body.insert(Body.end(), {0xc6, 0x44, 0x24, 0x17, 0,    0x48, 0x8b, 0x44,
                            0x24, 0x18, 0x48, 0x8b, 0x4c, 0x24, 0x20, 0x48,
@@ -2742,6 +2758,18 @@ GoTestImage stackDeferImage() {
        {{Resume, "runtime.deferreturn"}, {0xc3}}});
   ByteBuilder Closure;
   Closure.u64(Add);
+  T.Img.LoadsAtLinkAddress = true;
+  // The closure word is file-backed, in a read-only section whose mapping
+  // agrees with its segment. A byte buffer alone proves no static pointer.
+  auto &Data = T.Img.Segments.back();
+  Data.FileSz = Data.Size;
+  auto &RO = T.Img.Sections.emplace_back();
+  RO.Name = ".rodata";
+  RO.VA = Data.VA;
+  RO.Size = Data.Size;
+  RO.FileOff = Data.FileOff;
+  RO.FileSz = Data.FileSz;
+  RO.Flags = Data.Flags;
   EXPECT_EQ(T.addPayload(Closure.data()), kPayloadVA);
   auto &Module = *T.Img.ExceptionMetadata.GoModule;
   Module.PclnTabMagic = kGo116Magic;
@@ -2781,6 +2809,18 @@ int main(void) {
          main_apply(0) != 3 || main_apply(1) != 4;
 }
 )C");
+  }
+}
+
+TEST(GoStackArguments, ADeferredWordCannotComeFromOnlyOneArm) {
+  const auto T = stackDeferImage(/*SkipSave=*/true);
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const auto Source = sourceUnit(T.Img, LLVM);
+    EXPECT_NE(Source.find("a defer bit can be set before its call is saved"),
+              std::string::npos)
+        << Source;
+    EXPECT_EQ(Source.find("neverd_go_bind_defer("), std::string::npos);
   }
 }
 
@@ -2830,6 +2870,50 @@ TEST(GoStackArguments, ADeferredCallRequiresAllOfItsSavedWords) {
   Go.OpenCodedDeferInfo->SlotCountIsExact = false;
   EXPECT_TRUE(Refused());
   Go.OpenCodedDeferInfo->SlotCountIsExact = true;
+  EXPECT_FALSE(Refused());
+  auto &Ops = It->Blocks.front().Ops;
+  const auto InitialMask = llvm::find_if(Ops, [](const MedOp &Op) {
+    return Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
+           Op.Inputs[1].isConst() && Op.Inputs[1].Size == 1;
+  });
+  ASSERT_NE(InitialMask, Ops.end());
+  ASSERT_EQ(InitialMask->Inputs[1].ConstVal, 0u);
+  InitialMask->Inputs[1].ConstVal = 1; // active before any words are saved
+  EXPECT_TRUE(Refused());
+  InitialMask->Inputs[1].ConstVal = 2; // no such closure slot
+  EXPECT_TRUE(Refused());
+  InitialMask->Inputs[1].ConstVal = 0;
+  const auto Value = llvm::find_if(Ops, [](const MedOp &Op) {
+    return Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+           Op.Inputs[0].isConst() && Op.Inputs[0].ConstVal == kPayloadVA;
+  });
+  ASSERT_NE(Value, Ops.end());
+  auto &Intent = Value->Inputs[0].Provenance;
+  const auto Address = Intent;
+  Intent = ConstantAddressProvenance::Scalar;
+  EXPECT_TRUE(Refused());
+  Intent = Address;
+  EXPECT_FALSE(Refused());
+  T.Img.LoadsAtLinkAddress = false;
+  EXPECT_TRUE(Refused());
+  T.Img.LoadsAtLinkAddress = true;
+  const auto Path = llvm::find_if(It->Blocks, [&](const MedBlock &Block) {
+    return Block.Id == Flow->DeferReturnBlock;
+  });
+  ASSERT_NE(Path, It->Blocks.end());
+  const auto Seed = llvm::find_if(Path->Ops, [](const MedOp &Op) {
+    return Op.Opcode == NdOp::COPY && Op.Output.Kind == MedVar::Reg &&
+           Op.Output.RegOff == x86reg::RAX && Op.NumInputs == 1 &&
+           Op.Inputs[0].Kind == MedVar::Reg && Op.Inputs[0].SSAVer == 0;
+  });
+  ASSERT_NE(Seed, Path->Ops.end());
+  auto &Return = Path->Ops.back();
+  ASSERT_EQ(Return.Opcode, NdOp::RETURN);
+  ASSERT_GT(Return.NumInputs, 0u);
+  const auto Reload = Return.Inputs[0];
+  Return.Inputs[0] = Seed->Output;
+  EXPECT_TRUE(Refused());
+  Return.Inputs[0] = Reload;
   EXPECT_FALSE(Refused());
   T.Img.ExceptionMetadata.GoModule->FrameArguments[1].Bytes = 8;
   EXPECT_TRUE(Refused());

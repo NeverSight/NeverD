@@ -12,6 +12,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/med/IndirectCallSlot.h"
+#include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedGoResults.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -22,6 +23,7 @@
 #include "llvm/ADT/StringExtras.h"
 
 #include <algorithm>
+#include <bitset>
 #include <map>
 #include <set>
 #include <tuple>
@@ -90,11 +92,35 @@ stackPointerSeeds(const MedFunc &Func, const MedBlock &Path, Arch A) {
     }
     return std::nullopt;
   };
+  // MedSSA can seed the ABI's former register result at a disconnected
+  // recovery entry. Once returnGoStackResults has replaced the return with
+  // a frame load, a seed with no users needs no value from the body.
+  const auto UnusedResultSeed = [&](const MedOp &Seed) {
+    if (!Func.StackArgumentsOnly || Func.GoStackResults.empty() ||
+        Seed.Addr != Path.StartAddr || Seed.NumInputs != 1 ||
+        !med_calling_conv_detail::isRenamedEntryLiveInCopy(
+            Seed, getTargetRegInfo(A).IntReturnReg))
+      return false;
+    const auto Result = KeyOf(Seed.Output);
+    for (const auto &Block : Func.Blocks) {
+      for (const auto &Phi : Block.Phis)
+        for (const auto &Arg : Phi.Args)
+          if (KeyOf(Arg.second) == Result)
+            return false;
+      for (const auto &User : Block.Ops)
+        for (unsigned I = 0; I < User.NumInputs; ++I)
+          if (KeyOf(User.Inputs[I]) == Result)
+            return false;
+    }
+    return true;
+  };
   // A join where the path begins is no read: one an operation reads has no
   // offset below (readsJoinAt refuses it first).
   std::vector<std::pair<MedVar, int64_t>> Seeds;
   std::set<Key> Defined, Seeded;
   for (const MedOp &Op : Path.Ops) {
+    if (UnusedResultSeed(Op))
+      continue;
     for (unsigned I = 0; I < Op.NumInputs; ++I) {
       const MedVar &Input = Op.Inputs[I];
       if (Input.isConst() || Input.Id < 0 || Defined.count(KeyOf(Input)) ||
@@ -233,14 +259,14 @@ std::string stackRoutineProblem(const BinaryImage &Img, const MedOp &Op,
 // must never become a code pointer.
 std::optional<va_t> savedClosure(MedDefinitionIndex &Defs, MedVar V,
                                  unsigned Word) {
-  for (unsigned I = 0; I < limits::ir::kGoDeferClosureSteps; ++I) {
+  for (unsigned I = 0; I < limits::ir::kGoDeferValueSteps; ++I) {
     if (V.isConst() && !V.ConstVal)
       return 0;
     if (V.Size != Word)
       return std::nullopt;
     if (V.isConst()) {
-      if (V.Provenance == ConstantAddressProvenance::Scalar ||
-          V.Provenance == ConstantAddressProvenance::AddressFragment)
+      if (V.Provenance != ConstantAddressProvenance::Address &&
+          V.Provenance != ConstantAddressProvenance::DataAddress)
         return std::nullopt;
       return V.ConstVal;
     }
@@ -250,6 +276,140 @@ std::optional<va_t> savedClosure(MedDefinitionIndex &Defs, MedVar V,
     V = Op->Inputs[0];
   }
   return std::nullopt;
+}
+
+// Only the low byte reaches the defer mask. The compiler can clear a bit
+// in a wider register before storing its low byte. Keep both bounds so a
+// known out-of-range bit is an error even with an unknown incoming mask.
+struct DeferMask {
+  uint8_t Required = 0;
+  uint8_t Possible = UINT8_MAX;
+};
+
+DeferMask savedMask(MedDefinitionIndex &Defs, const MedVar &Value,
+                    unsigned Remaining = limits::ir::kGoDeferValueSteps) {
+  if (!Value.Size || !Remaining)
+    return {};
+  if (Value.isConst()) {
+    const auto Byte = static_cast<uint8_t>(Value.ConstVal);
+    return {Byte, Byte};
+  }
+  const auto *Op = Defs.find(Value);
+  if (!Op)
+    return {};
+  if ((Op->NumInputs == 1 &&
+       (Op->Opcode == NdOp::COPY || Op->Opcode == NdOp::INT_ZEXT ||
+        Op->Opcode == NdOp::INT_SEXT)) ||
+      (Op->Opcode == NdOp::SUBBYTES && Op->NumInputs == 2 &&
+       Op->Inputs[1].isConst() && Op->Inputs[1].ConstVal == 0))
+    return savedMask(Defs, Op->Inputs[0], Remaining - 1);
+  if (Op->NumInputs != 2 ||
+      (Op->Opcode != NdOp::INT_AND && Op->Opcode != NdOp::INT_OR))
+    return {};
+  const unsigned C = Op->Inputs[1].isConst() ? 1 : 0;
+  if (!Op->Inputs[C].isConst())
+    return {};
+  auto Bits = savedMask(Defs, Op->Inputs[1 - C], Remaining - 1);
+  const auto Byte = static_cast<uint8_t>(Op->Inputs[C].ConstVal);
+  if (Op->Opcode == NdOp::INT_AND) {
+    Bits.Required &= Byte;
+    Bits.Possible &= Byte;
+  } else {
+    Bits.Required |= Byte;
+    Bits.Possible |= Byte;
+  }
+  return Bits;
+}
+
+// Each visible bit promises a complete call. Record the words written on
+// every path to a mask update. A bypass edge cannot borrow a store from
+// the other arm, and a loop cannot initialize its own first iteration.
+std::string checkSavedWords(const MedFunc &Func, const GoSourceFlow &Flow,
+                            MedEntryStackOffsets &Offsets,
+                            MedDefinitionIndex &Defs, unsigned Word) {
+  // Bit zero tracks the mask itself. Each call adds its closure and at
+  // most MaxWords saved arguments. Shared sources need only one bit.
+  constexpr unsigned Registered =
+      1 + GoOpenCodedDeferInfo::MaxSlots * (1 + GoSavedCall::MaxWords);
+  using Written = std::bitset<Registered + GoOpenCodedDeferInfo::MaxSlots>;
+  std::map<int64_t, unsigned> Fields;
+  std::map<int64_t, unsigned> ClosureBits;
+  std::vector<Written> Needed;
+  for (auto [I, Call] : llvm::enumerate(Flow.SavedCalls)) {
+    auto &Required = Needed.emplace_back();
+    const auto Require = [&](int64_t At) {
+      const auto It = Fields.emplace(At, Fields.size() + 1).first;
+      Required.set(It->second);
+    };
+    Require(Flow.OpenSlotList[I]);
+    ClosureBits.emplace(Flow.OpenSlotList[I], Registered + I);
+    for (const auto At : Call.Arguments)
+      Require(At);
+  }
+  const auto Mask = *Flow.OpenBits;
+  std::map<int, const MedBlock *> Blocks;
+  for (const auto &Block : Func.Blocks)
+    Blocks.emplace(Block.Id, &Block);
+  std::map<int, Written> Incoming;
+  std::vector<std::pair<const MedBlock *, Written>> Work{
+      {&Func.Blocks.front(), {}}};
+  while (!Work.empty()) {
+    auto [Block, Have] = Work.back();
+    Work.pop_back();
+    const auto [It, First] = Incoming.emplace(Block->Id, Have);
+    if (!First) {
+      Have &= It->second;
+      if (It->second == Have)
+        continue;
+      It->second = Have;
+    }
+    for (const MedOp &Op : Block->Ops) {
+      if ((Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
+          !Have.test(0))
+        return "a call can unwind before its defer mask is initialized";
+      if (Op.Opcode != NdOp::STORE || Op.NumInputs < 2)
+        continue;
+      const auto At = Offsets.query(Op.Inputs[0]);
+      if (!At)
+        continue;
+      const auto &Value = Op.Inputs[1];
+      if (*At <= Mask && *At > Mask - Value.Size) {
+        const auto Bits = savedMask(Defs, Value);
+        if (*At != Mask || Value.Size != 1 || Bits.Required >> Needed.size())
+          return "a defer mask update has no proven set of slots";
+        // A conditional defer can leave zeroed words on the inactive arm.
+        // Every possibly active bit needs initialized storage. A bit
+        // known to be set also needs a registration on every arm. For a
+        // dynamic bit the activation tests the actual closure before
+        // reading the arguments and rejects an unbound bit or a mismatch.
+        for (auto [Bit, Required] : llvm::enumerate(Needed))
+          if (((Bits.Possible & (1u << Bit)) &&
+               (Required & Have) != Required) ||
+              ((Bits.Required & (1u << Bit)) && !Have.test(Registered + Bit)))
+            return "a defer bit can be set before its call is saved";
+        Have.set(0);
+        continue;
+      }
+      for (const auto &[Offset, Index] : Fields) {
+        if (*At <= Offset - Value.Size || *At >= Offset + Word)
+          continue;
+        // The prologue can zero a pair of pointer slots with one store.
+        Have.set(Index, *At <= Offset && *At >= Offset + Word - Value.Size);
+        if (const auto Closure = ClosureBits.find(Offset);
+            Closure != ClosureBits.end())
+          Have.set(Closure->second,
+                   *At == Offset && Value.Size == Word &&
+                       savedClosure(Defs, Value, Word).value_or(0) != 0);
+      }
+    }
+    for (int ID : Block->Succs) {
+      const auto Succ = Blocks.find(ID);
+      if (Succ == Blocks.end())
+        return "a defer path has no successor block";
+      Work.emplace_back(Succ->second, Have);
+    }
+  }
+  return {};
 }
 
 // Recover only complete word arguments. Gaps can be padding, or results
@@ -325,7 +485,7 @@ std::string bindStackDefers(const BinaryImage &Img, const MedFunc &Func,
     }
     Flow.SavedCalls.push_back(std::move(Call));
   }
-  return {};
+  return checkSavedWords(Func, Flow, Offsets, Defs, Word);
 }
 
 } // namespace

@@ -899,8 +899,8 @@ inline constexpr int kMedABIPassSupportResolveIndirectTargetArgIdxDepthLimit =
 /// How many blocks back from an indirect call goAssemblyCallsPlatformCode
 /// numbers values to find the load that defines the call's target.
 inline constexpr unsigned kGoIndirectCallTargetBlocks = 8;
-/// Copy and constant-address steps from a defer slot to its static closure.
-inline constexpr unsigned kGoDeferClosureSteps = 32;
+/// SSA steps for one saved Go closure or defer mask.
+inline constexpr unsigned kGoDeferValueSteps = 32;
 /// How many bytes of its caller's frame goStackFrameUse follows a Go
 /// stack-ABI function into where its record gives its arguments no size.
 inline constexpr uint32_t kGoUnrecordedFrameBytes = 0x400;

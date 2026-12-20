@@ -1393,7 +1393,17 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
           varIsFrameDerived(Op.Inputs[0]) && HasMatchingSlotReload;
       unsigned PtrSz = getTargetRegInfo(TargetArch).PointerSize;
       llvm::Value *Sym = nullptr;
-      if (!FrameReSymbolized && PtrSz && Op.Inputs[1].Size == PtrSz) {
+      // A translated Go funcval has a C word of its own. The initializer
+      // and the activation must see the same word, even if the original
+      // address also falls in a materializable read-only segment. Follow
+      // only a complete pointer passed through copies.
+      if (StoredAddressRelation && !SourceGoFuncValues.empty() && PtrSz &&
+          Op.Inputs[1].Size == PtrSz)
+        if (const auto Address = traceSSAConst(Op.Inputs[1]))
+          if (const auto Known = SourceGoFuncValues.find(*Address);
+              Known != SourceGoFuncValues.end())
+            Sym = Known->second;
+      if (!Sym && !FrameReSymbolized && PtrSz && Op.Inputs[1].Size == PtrSz) {
         Sym = tryResolveWritableData(Op.Inputs[1], Op.Inputs[1].Size, Builder,
                                      /*IsValueOperand=*/true);
         // Exact relocation ownership outranks the numeric target.  In
