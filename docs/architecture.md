@@ -28433,7 +28433,11 @@ Word reads join the low and high bytes in x86 order. Word writes define
 both bytes. Byte reads alone use a subpiece of the word. The entry binds
 each containing parameter once, even when both bytes are read separately.
 The x86 lifter supplies integer and flag operations. The word adapter
-consults its multiply and shift rules for flags that become undefined.
+consults its logic, multiply and shift rules for flags that become undefined.
+The shared x86 condition decoder supplies branches, SETcc and CMOVcc.
+In 16-bit code SETcc writes one byte directly. CMOVcc reads both inputs
+and propagates the old destination along the false edge. LAHF makes AF
+live along with SF, ZF, PF and CF. SAHF leaves any OF demand intact.
 Backward propagation along control-flow edges rejects reads of these
 flags before a new definition, including carry consumed by arithmetic.
 The same pass identifies the entry words, detects unbound flags and

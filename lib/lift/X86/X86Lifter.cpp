@@ -30,6 +30,7 @@
 #include "X86OpaqueStateAudit.h"
 #include "X86RegisterMoveUndefined.h"
 #include "X86ShiftUndefined.h"
+#include "X86UndefinedFlagAudit.h"
 #include "X86XaddAudit.h"
 
 #include "neverd/decode/Decoder.h"
@@ -1329,8 +1330,7 @@ void X86Lifter::liftImpl(const cs_insn *Insn, std::vector<LowOp> &Ops,
     if (UndefinedEffects)
       EffectsDraft.OperationDigest = lowUndefinedOperationDigest(
           llvm::ArrayRef<LowOp>(Ops).drop_front(S.OpsStart));
-    const bool Logic = Id == X86_INS_AND || Id == X86_INS_OR ||
-                       Id == X86_INS_XOR || Id == X86_INS_TEST;
+    const bool Logic = undefinedflags::logicLeavesAFUndefined(Id);
     const bool HasLogicEffect =
         EffectsDraft.Effects.size() == 1 &&
         EffectsDraft.Effects.front().Output == NdVar::reg(x86reg::AF, 1) &&

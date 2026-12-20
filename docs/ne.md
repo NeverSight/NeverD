@@ -55,6 +55,12 @@ including `shld` and `shrd`, and rotations, including `rcl` and `rcr`,
 accept constant counts from 1 through 16. Single shifts and rotations
 on bytes accept constant counts from 1 through 8.
 
+`setcc` writes a single byte. A word `cmovcc` reads its source even when
+the condition is false. That path keeps the old destination, so a
+conditional move alone cannot initialize AX. `lahf` reads SF, ZF, AF, PF
+and CF into AH. For example, `test` leaves AF undefined, so `lahf` cannot
+follow it directly. `sahf` restores those five flags and leaves OF unchanged.
+
 Byte accesses use the containing word's parameter. For example, BH is
 the high byte of `bx`, and SS:[SP + 3] is the high byte of `sp_2` on a
 near entry. A byte write initializes just that byte. A word load from

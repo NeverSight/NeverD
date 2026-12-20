@@ -25503,6 +25503,10 @@ Byte cases vary every input word and check high and low register aliases,
 byte extension and multiplication, carry into AH, stack byte order and
 joins that define only part of AX. A write to one local byte cannot
 initialize the other byte.
+Condition cases compare signed and unsigned SETcc and CMOVcc results in
+registers and BP-relative memory. They check the LAHF byte after addition,
+carry restored by SAHF, and rejection of an undefined AF, a missing OF or
+a CMOVcc that might leave AX unwritten.
 Negative cases include a flag left undefined by a multiply
 or shift and a carry read across a stack adjustment. They must produce an
 error with no C on standard output.
