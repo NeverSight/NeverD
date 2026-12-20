@@ -181,6 +181,8 @@ private:
   bool startEffortJudge(TurnProfile &turn);
   void finishEffortJudge(const ModelTurn &turn);
   void next();
+  bool tryLocalReduction(const TurnProfile &turn, const QString &instructions,
+                         qint64 before);
   void appendText(const QString &text, bool final = false);
   QString visibleDraft() const;
   void finishChatTimeout(bool unfinishedText);
@@ -305,6 +307,9 @@ private:
   QString ModelCheckpoint;
   QString CompactRetryReason;
   QJsonArray RetainedGroups, RetainedCurrent;
+  // Indices in PastGroups, valid only while planning the current checkpoint.
+  QList<qsizetype> ExcerptSources;
+  QJsonArray ProjectedGroups;
   qsizetype SummarizedGroups = 0;
   QList<qsizetype> ExchangeStarts, RetainedExchangeStarts;
   qsizetype CompactOffset = 0, CompactEnd = 0;

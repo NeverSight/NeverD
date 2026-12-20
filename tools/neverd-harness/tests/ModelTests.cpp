@@ -11084,6 +11084,40 @@ private slots:
     QCOMPARE(effort(Task::Analysis), "none");
     QCOMPARE(sent, "none");
   }
+  void deepSeekDeclaredMessagesCapabilities() {
+    const QJsonObject fields{{"system_prompt_update", "in-history"},
+                             {"tool_update", "addition-only"}};
+    const QJsonObject caps{
+        {"api_capabilities", QJsonObject{{"anthropic_messages", fields}}}};
+    QCOMPARE(ModelProfile::capabilities(caps), caps);
+    const QJsonObject invalid{{"system_prompt_update", "addition-only"},
+                              {"tool_update", 1}};
+    QVERIFY(ModelProfile::capabilities(
+                {{"api_capabilities",
+                  QJsonObject{{"anthropic_messages", invalid}}}})
+                .isEmpty());
+    ModelProfile profile;
+    profile.Model = "deepseek-flash";
+    profile.Capabilities = {
+        {"effort",
+         QJsonObject{{"supported_levels", QJsonArray{"medium", "xhigh"}}}}};
+    for (auto protocol : {ModelProtocol::Responses, ModelProtocol::Messages,
+                          ModelProtocol::ChatCompletions}) {
+      for (auto task : {ModelProfile::EffortTask::Quick,
+                        ModelProfile::EffortTask::Analysis}) {
+        auto native = profile;
+        native.Protocol = protocol;
+        native.BaseUrl = "https://api.deepseek.com";
+        native.useAutomaticEffort(task);
+        QCOMPARE(native.ReasoningEffort, "high");
+        auto gateway = profile;
+        gateway.Protocol = protocol;
+        gateway.BaseUrl = "https://gateway.example.org";
+        gateway.useAutomaticEffort(task);
+        QCOMPARE(gateway.ReasoningEffort, "medium");
+      }
+    }
+  }
   void extraHighEffortSurvivesModelDiscoveryAndReload() {
     const QJsonObject capabilities{
         {"effort",

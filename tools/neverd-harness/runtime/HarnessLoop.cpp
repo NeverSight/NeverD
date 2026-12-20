@@ -97,49 +97,104 @@ qsizetype replayLength(QStringView draft, QStringView reply,
              : 0;
 }
 
-// A cue selects a window of source text, never a replacement value. Keep
-// surrounding context (including negations and quotes) as data. Only select
-// explicit cues at sentence boundaries outside fences and quoted lines.
-QList<qsizetype> revisionOffsets(QStringView text, qsizetype head,
-                                 qsizetype tail) {
+// The checkpoint model selects short verbatim facts, not offsets or
+// replacement text. Resolve them only against unique public source spans.
+// For older/stale checkpoints fall back to uncommon sentences in repetitive
+// pastes. Neither path depends on the language of the UI or a cue dictionary.
+QList<QStringView> excerptSentences(QStringView text, qsizetype head,
+                                    qsizetype tail, const QJsonArray &facts,
+                                    int &verified) {
   constexpr auto limit = model_limits::kChatRevisionExcerpts;
   constexpr auto span = model_limits::kChatExcerptCharacters;
-  static const QRegularExpression cue(
-      QStringLiteral(
-          R"((?m)^\h*(\x60{3,}|~{3,})|^\h*>[^\n]*|(?:^|[.?!;。！？；])\h*)"
-          R"((\b(?:correction|corrected to|update|amendment|change to)\b)"
-          R"(|更正|修正|现改为|改为|更新为|訂正|現改為|改為))"),
-      QRegularExpression::CaseInsensitiveOption);
+  static const QRegularExpression parts(
+      QStringLiteral(R"((?m)^\h*(\x60{3,}|~{3,})[^\r\n]*|^\h*>[^\r\n]*)"
+                     R"(|([^\r\n.?!;。！？；؟؛]+[.?!;。！？；؟؛]*))"));
+  QHash<QStringView, qsizetype> unique;
+  QList<QStringView> selected;
+  for (qsizetype i = 0; i < std::min<qsizetype>(limit, facts.size()); ++i) {
+    const auto quote = facts.at(i).toString().trimmed();
+    if (quote.isEmpty() || quote.size() > span || quote.contains(u'\n') ||
+        quote.contains(u'\r'))
+      continue;
+    const auto offset = text.indexOf(quote);
+    if (offset >= head && offset < tail && offset == text.lastIndexOf(quote))
+      selected.append(text.sliced(offset, quote.size()));
+  }
+
+  QList<QStringView> kept;
+  qsizetype remaining = span;
+  const auto retain = [&](QStringView sentence) {
+    // Include an original separator when possible, but never widen a
+    // selection into a neighbouring example, quotation, or fenced block.
+    const auto end = sentence.end() - text.begin();
+    if (end < tail && sentence.size() < remaining && text[end] == u' ')
+      sentence =
+          text.sliced(sentence.begin() - text.begin(), sentence.size() + 1);
+    if (sentence.size() > remaining || kept.size() == limit ||
+        std::ranges::any_of(kept, [&](auto other) {
+          return other.begin() < sentence.end() &&
+                 sentence.begin() < other.end();
+        }))
+      return;
+    kept.append(sentence);
+    remaining -= sentence.size();
+  };
   QChar fence;
-  QList<qsizetype> offsets;
-  for (auto it = cue.globalMatchView(text); it.hasNext();) {
+  qsizetype fenceWidth = 0;
+  for (auto it = parts.globalMatchView(text); it.hasNext();) {
     const auto match = it.next();
     if (match.hasCaptured(1)) {
-      const auto marker = match.capturedView(1).front();
-      if (fence.isNull())
-        fence = marker;
-      else if (fence == marker)
+      const auto marker = match.capturedView(1);
+      if (fence.isNull()) {
+        fence = marker.front();
+        fenceWidth = marker.size();
+      } else if (marker.front() == fence && marker.size() >= fenceWidth) {
         fence = {};
-    } else if (fence.isNull() && match.hasCaptured(2)) {
-      const auto offset = match.capturedStart(2);
-      if (offset >= tail)
-        break;
-      // The edges are already retained. Nearby cues share a window;
-      // prefer recent revisions if the middle budget is exhausted.
-      if (offset + span / 4 < head ||
-          (!offsets.isEmpty() && offset - offsets.last() < span / limit / 2))
-        continue;
-      if (offsets.size() == limit)
-        offsets.removeFirst();
-      offsets.append(offset);
+      }
+      continue;
     }
+    if (!fence.isNull() || !match.hasCaptured(2))
+      continue;
+    const auto sentence = match.capturedView(2).trimmed();
+    if (sentence.isEmpty())
+      continue;
+    const auto start = sentence.begin() - text.begin();
+    // A substring must not strip a negation from its sentence. Treat
+    // punctuation inside a model-selected version or decimal as source.
+    for (auto quote : selected)
+      if (quote.begin() >= sentence.begin() && quote.begin() < sentence.end())
+        retain(text.sliced(start, std::max(sentence.end(), quote.end()) -
+                                      sentence.begin()));
+    // Bound the fallback index independently of paste length. Model
+    // selections are checked even after this index fills.
+    if (sentence.size() > span / limit)
+      continue;
+    auto found = unique.find(sentence);
+    if (found != unique.end())
+      found.value() = -1;
+    else if (unique.size() < span)
+      unique.insert(sentence, start);
   }
-  return offsets;
+  verified = kept.size();
+  QList<QStringView> other;
+  for (auto it = unique.cbegin(); it != unique.cend(); ++it) {
+    const auto offset = it.value();
+    if (offset >= 0 && offset < tail && offset + it.key().size() > head)
+      other.append(it.key());
+  }
+  const auto earlier = [](auto a, auto b) { return a.begin() < b.begin(); };
+  std::sort(other.begin(), other.end(), earlier);
+  for (auto it = other.crbegin(); it != other.crend() && kept.size() < limit;
+       ++it)
+    retain(*it);
+  std::sort(kept.begin(), kept.end(), earlier);
+  return kept;
 }
 
-// Preserve the edges of a paste and a bounded set of source excerpts. Keep
-// source order, mark gaps, and don't split a UTF-16 surrogate pair.
-QString requestExcerpt(QStringView text) {
+// Preserve the edges of a paste and complete source sentences in source
+// order. Mark gaps without splitting a surrogate pair or duplicating text.
+QString requestExcerpt(QStringView text, const QJsonArray &facts,
+                       int &verified) {
   constexpr qsizetype span = model_limits::kChatExcerptCharacters;
   if (text.size() <= 3 * span)
     return {};
@@ -150,48 +205,20 @@ QString requestExcerpt(QStringView text) {
     ++tail;
   QString result = text.first(head).toString();
   const auto gap = QStringLiteral("\n[… omitted …]\n");
-  const auto offsets = revisionOffsets(text, head, tail);
-  if (!offsets.isEmpty()) {
-    const auto width = span / offsets.size();
-    auto cursor = head;
-    for (auto offset : offsets) {
-      auto start = std::clamp(offset - width / 4, head, tail - width);
-      auto end = start + width;
-      // Merge touching windows, never duplicate source text.
-      start = std::max(start, cursor);
-      if (text[start].isLowSurrogate())
-        ++start;
-      if (text[end].isLowSurrogate())
-        --end;
-      if (start >= end)
-        continue;
-      if (start != cursor)
-        result += gap;
-      result += text.sliced(start, end - start);
-      cursor = end;
-    }
-    if (cursor != tail)
+  auto cursor = head;
+  for (auto part : excerptSentences(text, head, tail, facts, verified)) {
+    const auto start = std::max<qsizetype>(cursor, part.begin() - text.begin());
+    const auto end = std::min<qsizetype>(tail, part.end() - text.begin());
+    if (start >= end)
+      continue;
+    if (start != cursor)
       result += gap;
-    return result + text.sliced(tail);
+    result += text.sliced(start, end - start);
+    cursor = end;
   }
-  // Otherwise work backwards so the latest complete lines get the space.
-  const auto middle = text.sliced(head, tail - head);
-  auto end = middle.lastIndexOf(u'\n');
-  QString lines;
-  while (end > 0 && lines.size() < span) {
-    const auto start = middle.lastIndexOf(u'\n', end - 1);
-    if (start < 0)
-      break;
-    const auto line = middle.sliced(start + 1, end - start - 1);
-    if (line.size() + lines.size() < span && !line.trimmed().isEmpty())
-      lines.prepend(line.toString() + '\n');
-    else if (!lines.isEmpty())
-      break;
-    end = start;
-  }
-  if (!lines.isEmpty())
-    result += gap + lines;
-  return result + gap + text.sliced(tail);
+  if (cursor != tail)
+    result += gap;
+  return result + text.sliced(tail);
 }
 
 // A complete old request next to a newer excerpt can look like the only
@@ -629,6 +656,21 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
       finishChatTimeout(turn.UnfinishedTextStream);
       return;
     }
+    // Keep a receipt even when preflight exits before the ordinary response
+    // event. An unseen HTTP status is not proof of a network or server fault.
+    if (!Cancelling && turn.TimedOut && Usage.Compacting &&
+        (PreflightExpired || PreflightTimer.isActive())) {
+      const auto stage = turn.TimedOutBeforeHeaders ? "before_headers"
+                         : turn.BodyMs < 0          ? "before_text"
+                                                    : "receiving_text";
+      if (!audit({{"kind", "context_preflight_timeout"},
+                  {"stage", stage},
+                  {"deadline", PreflightExpired},
+                  {"budgetMs", PreflightTimer.interval()},
+                  {"requestMs", turn.RequestMs},
+                  {"queueMs", turn.QueueMs}}))
+        return;
+    }
     // Qt may withhold a 401/407 until the entire error body arrives. An
     // expired preflight with no visible status is not permission to send
     // the question. Keep it editable rather than guessing the outcome.
@@ -858,8 +900,8 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
               finishOutputLimit(turn.Text, true);
             return;
           }
-          // Reasoning used the whole allowance. Ask for a shorter reply
-          // once, without adding the temporary instruction to Current.
+          // Reasoning used the whole allowance. Retry once without
+          // adding the temporary instruction to Current.
           ++TextFollowups;
           AllowTextContinuation = true;
           VisibleTools = {};
@@ -898,10 +940,13 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
       for (const auto &item : turn.Output)
         Current.append(item);
     }
+    // Calibrate only against the history that was actually sent. The
+    // complete archived groups remain available to the next user turn.
+    const auto &sent = ProjectedGroups.isEmpty() ? PastGroups : ProjectedGroups;
     const auto nextRequest = ProviderCodec::request(
         Profile, requestInstructions(),
-        withInvestigation(history(Checkpoint, PastGroups, Current)),
-        VisibleTools);
+        withInvestigation(history(Checkpoint, sent, Current)), VisibleTools);
+    ProjectedGroups = {};
     // The isolated completion did not see the full session or tool schemas.
     // Charge both calls, but don't calibrate the next chat to that smaller
     // input.
@@ -1078,23 +1123,18 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
   static const QRegularExpression copy(
       QStringLiteral(R"(\bverbatim\b|逐字|原样|原樣)"),
       QRegularExpression::CaseInsensitiveOption);
-  const bool verbatim =
-      Profile.deepSeekFamily() && copy.match(Prompt).hasMatch();
-  // Empty thinking output is not a request to change the user's format.
-  // "Shorter plain text" can turn an array of arrays into bare rows.
-  if (ContinuationPrefix.isEmpty() && Profile.deepSeekFamily() &&
-      (json.match(Prompt).hasMatch() || csv.match(Prompt).hasMatch())) {
+  // A reasoning-only response says nothing about the requested length or
+  // format. The next window can itself be continued. Never ask DeepSeek to
+  // shorten a complete list, drop delimiters or paraphrase source material.
+  if (ContinuationPrefix.isEmpty() && Profile.deepSeekFamily()) {
     input.append(ProviderCodec::message(
-        "user", "No answer was visible. Answer the original request directly "
-                "in its requested format. Keep every required entry. For JSON "
-                "return one complete document including all outer and inner "
-                "delimiters. For CSV preserve all rows, fields and separators. "
-                "Do not add commentary around the data."));
-  } else if (ContinuationPrefix.isEmpty() && verbatim) {
-    input.append(ProviderCodec::message(
-        "user", "No answer was visible. Respond directly in the original "
-                "format. Preserve all requested text verbatim, without "
-                "abbreviations, omissions or commentary."));
+        "user",
+        "The previous response contained no visible answer. Start the "
+        "answer directly in the requested format. Include every required "
+        "item in full and in order. Do not abbreviate, skip items or "
+        "use ellipses to fit this response. For verbatim text preserve "
+        "spacing and punctuation. For JSON or CSV preserve all nesting, "
+        "fields and delimiters. Add no extra commentary."));
   } else if (RetryingEmpty) {
     input.append(ProviderCodec::message(
         "user", "The previous response contained no visible answer. Give a "
@@ -1104,6 +1144,8 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
         "user", "The previous reply reached the output limit. Reason briefly "
                 "and give a shorter reply in plain text."));
   } else {
+    const bool verbatim =
+        Profile.deepSeekFamily() && copy.match(Prompt).hasMatch();
     input.append(ProviderCodec::message("assistant", ContinuationPrefix));
     // The tail locates the join; it is not the whole task. In long chats
     // a model can finish a list but omit or paraphrase a requested ending.
@@ -2914,6 +2956,88 @@ void HarnessLoop::waitForRetry(QJsonObject event, int delay, int attempt,
                      summary ? &HarnessLoop::compactNext : &HarnessLoop::next);
 }
 
+bool HarnessLoop::tryLocalReduction(const TurnProfile &turn,
+                                    const QString &instructions,
+                                    qint64 before) {
+  if (!AllowTextContinuation || !Profile.deepSeekFamily() || CompactOnly ||
+      RecoveringOverflow || BeforeHandoff || !VisibleTools.isEmpty() ||
+      !PendingSteers.isEmpty() || Current.size() != 1 ||
+      !Prepared.Summary.isEmpty() || PreviewPending ||
+      PastGroups.size() <= model_limits::kFullRecentReplies)
+    return false;
+
+  auto groups = PastGroups;
+  QJsonArray sources;
+  for (qsizetype i = 0; i < groups.size() - model_limits::kFullRecentReplies;
+       ++i) {
+    auto group = groups.at(i).toObject();
+    const auto answer = group["answer"].toString();
+    constexpr auto span = model_limits::kChatExcerptCharacters;
+    if (!group["plainChat"].toBool() || group["edited"].toBool() ||
+        group["requestOnly"].toBool() || group["requiresTextOnly"].toBool() ||
+        answer.size() <= 3 * span || answer.startsWith(UnfinishedReply))
+      continue;
+    // Never splice a native call, signed block or unlinked import. DeepSeek
+    // Chat already omits reasoning_content on the public tool-free wire.
+    const auto run = group["runId"].toString();
+    const auto message = group["messageId"].toString();
+    auto items = group["items"].toArray();
+    if ((run.isEmpty() && message.isEmpty()) || items.size() != 2 ||
+        items.first() !=
+            ProviderCodec::message("user", group["prompt"].toString()))
+      continue;
+    const auto reply = items.last().toObject();
+    auto content = reply["content"];
+    if (content.isArray() && content.toArray().size() == 1) {
+      const auto block = content.toArray().first().toObject();
+      if (block["type"] == "output_text" || block["type"] == "text")
+        content = block["text"];
+    }
+    if (reply["role"] != "assistant" || content != answer ||
+        reply.contains("tool_calls") || reply.contains("function_call") ||
+        (reply.contains("reasoning_content") && !Profile.deepSeekChat()))
+      continue;
+
+    const auto head = span - int(answer.at(span).isLowSurrogate());
+    const auto tail = answer.size() - span +
+                      int(answer.at(answer.size() - span).isLowSurrogate());
+    const auto excerpt =
+        answer.first(head) +
+        QStringLiteral("\n[… earlier reply excerpt; middle omitted, "
+                       "ask for the original if needed …]\n") +
+        answer.sliced(tail);
+    items[1] = ProviderCodec::message("assistant", excerpt);
+    group["items"] = items;
+    groups[i] = group;
+    sources.append(QJsonObject{{"runId", run},
+                               {"messageId", message},
+                               {"omittedCharacters", tail - head}});
+  }
+  if (sources.isEmpty())
+    return false;
+  const auto input = withInvestigation(history(Checkpoint, groups, Current));
+  const auto request =
+      ProviderCodec::request(turn.Request, instructions, input, {});
+  auto measured = Usage;
+  const auto after = measured.prepare(request, true);
+  if (after >= before || measured.Tokens >= Profile.compactionThreshold() ||
+      measured.Tokens + model_limits::kContextEnvelopeTokens >
+          Profile.ContextTokens - Profile.OutputTokens)
+    return false;
+
+  if (!AnswerRequested && EffortVerdict.isEmpty() &&
+      !audit({{"kind", "context_local_reduction"},
+              {"sources", sources},
+              {"beforeEstimate", before},
+              {"afterEstimate", after},
+              {"afterTokens", measured.Tokens}}))
+    return true;
+  ProjectedGroups = groups;
+  History = input;
+  sendTurn(turn, instructions, History, {}, request);
+  return true;
+}
+
 void HarnessLoop::next() {
   if (!Running || Completing)
     return;
@@ -2923,6 +3047,7 @@ void HarnessLoop::next() {
   }
   if (!applySteering())
     return;
+  ProjectedGroups = {};
   const bool shortAnswer = AllowTextContinuation && RequestedShorterReply;
   const auto turn = profileForTurn();
   const auto &requestProfile = turn.Request;
@@ -3068,6 +3193,8 @@ void HarnessLoop::next() {
       return;
     }
   }
+  if (capacity && !repair && tryLocalReduction(turn, instructions, local))
+    return;
   if (capacity || replay) {
     // Keep the rejected draft and its error together for one correction.
     // Only defer proactive compaction with a measured baseline and enough
@@ -3213,6 +3340,12 @@ void HarnessLoop::keepHistory(const QString &reason) {
 QString HarnessLoop::checkpointHint() const {
   auto hint = checkpointGuidance(
       Profile, CompactSummary.isEmpty() ? Checkpoint : CompactSummary);
+  if (std::ranges::any_of(ExcerptSources, [](auto i) { return i >= 0; }))
+    hint += QStringLiteral(
+        " In facts, put up to four decisive user revisions or constraints "
+        "first, one exact short source sentence per string, including "
+        "punctuation and negations, in the original language. Do not select "
+        "examples, quotes, or code. Carry these facts across segments.");
   if (!ReportPaths.isEmpty())
     hint += QString(" Preserve report titles and order. Harness attaches the "
                     "first %1 successful write_report paths for this task. "
@@ -3350,6 +3483,7 @@ void HarnessLoop::beginCompaction(bool forReplay) {
     return;
   }
   QJsonArray requests;
+  ExcerptSources.clear();
   const bool skipLong = PlainChat && Profile.deepSeekFamily();
   // Registration can enable a larger tool catalogue on restart. The fixed
   // request alone may now exceed the native share. Preserve the existing
@@ -3403,6 +3537,7 @@ void HarnessLoop::beginCompaction(bool forReplay) {
       if (cost > requestBudget)
         return false;
       requests.prepend(request);
+      ExcerptSources.prepend(partial && !excerpt ? i - 1 : -1);
       available = requestBudget - cost;
       return true;
     };
@@ -3414,7 +3549,8 @@ void HarnessLoop::beginCompaction(bool forReplay) {
     if (!skipLong || excerpt)
       break;
     if (plain) {
-      const auto edges = requestExcerpt(prompt);
+      int ignored = 0;
+      const auto edges = requestExcerpt(prompt, {}, ignored);
       // If even this newer source won't fit, don't fill the gap with
       // an older instruction which it may have superseded.
       if (edges.isEmpty() || !retain(edges, true))
@@ -3619,8 +3755,42 @@ void HarnessLoop::compactNext() {
                      "Interpret fields using the user's rules and examples, "
                      "without implicit conversions):\n" +
                      QString::fromUtf8(FileReadFacts));
+    // Recheck the exact wire budget after the model has selected source
+    // sentences. Never change the prepared cut or install the model's prose
+    // as a user message. A miss keeps the original source-only projection.
+    const auto planned = RetainedGroups;
+    const auto facts = QJsonDocument::fromJson(modelSummary.toUtf8())
+                           .object()["facts"]
+                           .toArray();
+    int matched = 0;
+    if (!facts.isEmpty()) {
+      for (qsizetype i = 0; i < ExcerptSources.size(); ++i) {
+        const auto index = ExcerptSources.at(i);
+        if (index < 0)
+          continue;
+        const auto source =
+            PastGroups.at(index).toObject()["prompt"].toString();
+        int count = 0;
+        const auto excerpt = requestExcerpt(source, facts, count);
+        if (!count)
+          continue;
+        auto group = RetainedGroups.at(i).toObject();
+        group["prompt"] = excerpt;
+        group["items"] = QJsonArray{ProviderCodec::message(
+            "user",
+            historicalRequest(excerpt, group["edited"].toBool(), true))};
+        RetainedGroups[i] = group;
+        matched += count;
+      }
+    }
     auto request = nextRequest(CompactSummary);
     auto after = ContextUsage::estimate(request);
+    if (matched && after >= std::min(CompactBeforeEstimate, trigger)) {
+      RetainedGroups = planned;
+      matched = 0;
+      request = nextRequest(CompactSummary);
+      after = ContextUsage::estimate(request);
+    }
     if (after >= std::min(CompactBeforeEstimate, trigger) &&
         !FileReadFacts.isEmpty()) {
       CompactSummary = withoutReads;
@@ -3655,6 +3825,7 @@ void HarnessLoop::compactNext() {
       return;
     }
     if (!audit({{"kind", "context_compacted"},
+                {"verbatimSelections", matched},
                 {"prepared", reused},
                 {"checkpoint", CompactSummary},
                 {"checkpointBytes", CompactSummary.toUtf8().size()},

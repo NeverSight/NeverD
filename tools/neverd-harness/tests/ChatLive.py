@@ -96,6 +96,18 @@ def route(model, service):
     return endpoint
 
 
+def effort_bands(service, levels):
+    # Native aliases do not establish two different reasoning levels. A
+    # gateway is a different contract, including when it uses the same ID.
+    return sorted(
+        {
+            "high" if service == "deepseek" and level in ("medium", "xhigh") else level
+            for level in levels
+            if level in ("low", "medium", "high", "xhigh", "max")
+        }
+    )
+
+
 def capabilities(samples=()):
     # Each supplied file is a campaign. Never pool missing cases from
     # different runs, models, routes or builds to qualify a capability.
@@ -116,6 +128,10 @@ def capabilities(samples=()):
                 evidence="verified" if gate and gate["passed"] else "unknown",
                 scope="text-only",
                 workspaceEvidence="unknown",
+                requestedEffortBands=effort_bands(
+                    service, [p.get("requestedEffort") for s in observed for p in s["posts"]]
+                ),
+                effortEvidence="unknown",  # observed requests are not a quality comparison
                 campaign=gate,
                 model=alias,
                 protocol=protocol,
@@ -184,7 +200,19 @@ def seed(c, turns=BASE_TURNS):
 
 
 @contextmanager
-def project(cli, model, service, cap, server, *, join=False, workspace=False, effort_judge=None):
+def project(
+    cli,
+    model,
+    service,
+    cap,
+    server,
+    *,
+    join=False,
+    workspace=False,
+    effort_judge=None,
+    window=WINDOW,
+    timeout=TIMEOUT,
+):
     with tempfile.TemporaryDirectory(prefix="nd-text-quality-") as root:
         c = TextChat(cli, server, Path(root).resolve())
         c.workspace = workspace
@@ -196,9 +224,9 @@ def project(cli, model, service, cap, server, *, join=False, workspace=False, ef
         settings = dict(
             protocol=model["protocol"],
             model=c.model,
-            contextTokens=WINDOW,
+            contextTokens=window,
             outputTokens=cap,
-            timeoutSeconds=TIMEOUT,
+            timeoutSeconds=timeout,
             useModelDefaults=False,
             followModelContext=False,
         )
@@ -408,6 +436,43 @@ def sequence(last):
     return " ".join(map(str, range(1, last + 1))) + " END"
 
 
+def judge_posts(events):
+    """One optional routing call per turn, separate from the answer budget."""
+    requests = [e for e in events if e["kind"] == "effort_judge_request"]
+    replies = [e for e in events if e["kind"] == "effort_judge_response"]
+    check(len(replies) <= len(requests) <= 1)
+    if not requests:
+        return []
+    request = requests[0]
+    reply = replies[0] if replies else {}
+    usage = reply.get("usage", {})
+    check(0 < request["cap"] <= 128)
+    post = dict(
+        kind="judge",
+        toolCount=0,
+        cost=None,
+        cap=request["cap"],
+        reportedModelHash=reply.get("reportedModelHash"),
+        # This identifies a billed phase, not an identical provider body.
+        fingerprint=hashlib.sha256(("judge:" + request["runId"]).encode()).hexdigest(),
+        fingerprintSource="phase",
+        receipt=False,
+    )
+    if usage and not usage["incomplete"] and not usage["estimated"]:
+        check(usage["output"] <= request["cap"] and usage["requests"] == 1)
+        post.update(receipt=True, input=usage["input"], output=usage["output"])
+    return [post]
+
+
+def preflight_trace(events):
+    """Retain the last known phase even when no summary receipt is emitted."""
+    return [
+        {key: event[key] for key in ("stage", "deadline", "budgetMs", "requestMs", "queueMs")}
+        for event in events
+        if event["kind"] == "context_preflight_timeout"
+    ]
+
+
 def summary_wait(events):
     """Whole foreground compaction spans, including corrections and backoff."""
     start, total = None, 0
@@ -463,6 +528,7 @@ def trial(cli, version, model, service, name, server=None, prices=None):
                 elapsedMs=elapsed,
                 firstTextMs=first,
                 summaryWaitMs=summary_wait(events),
+                preflightTimeouts=preflight_trace(events),
                 status=row["status"],
                 answerDigest=answer_digest(row["text"]) if row["status"] == "succeeded" else None,
                 capacityStarts=sum(

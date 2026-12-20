@@ -127,6 +127,19 @@ QJsonObject ModelProfile::capabilities(const QJsonObject &entry) {
   }
   if (limit)
     result["max_output_tokens"] = limit;
+  // A declaration is scoped to this model and protocol. Do not synthesize
+  // native capabilities for a proxy from the name or owner of its model.
+  const auto messages =
+      entry["api_capabilities"].toObject()["anthropic_messages"].toObject();
+  QJsonObject declared;
+  const auto system = messages["system_prompt_update"];
+  const auto tools = messages["tool_update"];
+  if (system == "leading-only" || system == "in-history")
+    declared["system_prompt_update"] = system;
+  if (tools == "leading-only" || tools == "addition-only")
+    declared["tool_update"] = tools;
+  if (!declared.isEmpty())
+    result["api_capabilities"] = QJsonObject{{"anthropic_messages", declared}};
   const auto effort = entry["effort"].toObject();
   QJsonArray levels;
   for (const auto &level : effort["supported_levels"].toArray()) {
@@ -196,7 +209,7 @@ QString ModelProfile::useAutomaticEffort(EffortTask task) {
            (levels.contains("medium") || levels.contains("xhigh")))
     ReasoningEffort = "high";
   else if (levels.contains("medium"))
-    ReasoningEffort = "medium";
+    ReasoningEffort = deepSeek ? "high" : "medium";
   return preferred;
 }
 

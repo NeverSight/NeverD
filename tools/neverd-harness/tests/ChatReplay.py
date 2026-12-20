@@ -1245,9 +1245,10 @@ def public_replies():
         c.ask("Remember this")
         c.ask(QUESTION)
         assert "Prior reply" in str(c.last) and "fixture-private" not in str(c.last)
-        assert "shorter reply" in c.last[-1]["content"]
+        assert "requested format" in c.last[-1]["content"]
+        assert "shorter reply" not in c.last[-1]["content"]
         c.ask("Again")
-        assert "shorter reply" not in str(c.last)
+        assert "no visible answer" not in str(c.last)
     for side in (False, True):
         for name, reply, status in [
             ("ok", chat(TAIL, native=True), "succeeded"),
@@ -1265,7 +1266,8 @@ def public_replies():
                 row = c.ask(QUESTION, side, status)
                 assert TAIL in row["text"] and TAIL in c.export(side)
                 assert len(c.requests) == len(plan) - 1 and not c.requests[1].get("tools")
-                assert "shorter reply" in c.requests[1]["messages"][-1]["content"]
+                retry = c.requests[1]["messages"][-1]["content"]
+                assert "every required item" in retry and "shorter" not in retry
                 if name == "limit":
                     assert row["text"] == TAIL + " Done." and not c.requests[2].get("tools")
                     assert "Continue exactly" in c.last[-1]["content"]
@@ -1280,7 +1282,7 @@ def public_replies():
                 assert c.last[-2]["content"] == (
                     row["text"] if status == "succeeded" else "Unfinished reply:\n" + TAIL
                 )
-                assert "shorter reply" not in str(c.last)
+                assert "no visible answer" not in str(c.last)
         mixed = chat(TAIL, "length", native=True)
         mixed["choices"][0]["message"]["tool_calls"] = [dict(id="cut-off-call")]
         plan = [chat("", "length", native=True), mixed, chat("Next")]

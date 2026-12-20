@@ -2300,8 +2300,19 @@ it. Summary requests don't count as post-compaction samples. A missing or
 inconsistent counter is not a measured zero. The comparison survives reopening
 the chat on the same profile.
 
-At 80% of the remaining input allowance, the loop creates a semantic checkpoint
-using the configured model and protocol. Checkpoint turns cannot execute tools.
+At 80% of the remaining input allowance, the loop checks for a safe reduction.
+In a tool-free DeepSeek chat it first tries a temporary projection of older
+long public answers. The two latest exchanges, user questions, edited or
+unfinished replies and native call batches are not candidates. Only a
+source-linked user/assistant pair can be shortened, with the gap marked.
+Harness re-estimates the actual request with the full output reserve and
+context margin. If that fits below the threshold, no summary is requested.
+The transcript, export and stored turns stay intact. This is not lossless
+model input: a fact in the omitted middle is not visible on that request.
+The audit event `context_local_reduction` records source IDs and size estimates.
+
+Otherwise the loop creates a semantic checkpoint using the configured
+model and protocol. Checkpoint turns cannot execute tools.
 This works with Responses, Messages and Chat Completions without requiring a
 provider-specific compaction endpoint. It runs before a model step, after the
 entire preceding tool batch (including delegated work) has completed.
@@ -2323,12 +2334,21 @@ In DeepSeek chats (including catalogued Morph aliases on Chat Completions,
 Responses and Messages), a public request too large to keep whole can
 contribute bounded, clearly marked excerpts instead: the beginning, the end,
 and a middle selection (up to 256 UTF-16 code units each). The middle
-selection shares its 256 units across up to four recent revision windows.
-Explicit cues like “Correction:” and “更正” must begin a sentence outside
-fenced code and blockquotes. Nearby cues share space. Overlaps are merged,
-source order is preserved and gaps are marked. With no eligible cue, recent
-short standalone lines may be retained instead. This selects text, not
-values: it cannot resolve ambiguity or guarantee recall. To check an
+selection uses the **existing, billable** checkpoint request. In its
+`facts` list, the model is asked for up to four short original sentences
+containing important decisions or constraints, including negations. There
+is no correction vocabulary, separate classification POST or increased cap.
+The extra guidance and selected text do consume tokens.
+
+Only a unique match in that public request can select a middle passage.
+The local resolver excludes Markdown blockquotes and fenced code as
+anchors, keeps source order, and copies from the original, never from
+a model paraphrase. The head and tail are unfiltered source excerpts.
+An older or stale summary can still be supplemented by short non-repeated
+sentences from a bounded source index. The final wire budget is rechecked;
+an oversized substitution falls back to the planned excerpts. The
+`context_compacted.verbatimSelections` count measures verified selections,
+not the correctness of the summary or of the final answer. To check an
 omission, open **Next message context** and choose **Show message**.
 When that retained public prefix includes
 excerpts, the next request and any continuation send the original questions
@@ -2494,6 +2514,11 @@ pauses the queue. The unanswered question goes back to the composer for
 manual retry unless a newer draft, attachment or queued input takes priority.
 If the deadline expires before an HTTP status is available, Harness keeps
 the question for manual retry rather than assuming the server accepted it.
+The `context_preflight_timeout` audit record distinguishes no visible HTTP
+status (`before_headers`), no model body yet (`before_text`) and an
+in-progress stream (`receiving_text`). It includes the shared deadline,
+budget and elapsed request/queue times, not content. This identifies the
+last observable phase, not which upstream component caused a timeout.
 A remaining server cooldown also keeps the draft and shows the wait in seconds.
 
 When a saved v2 conversation moves to a smaller input allowance, even on
@@ -3025,11 +3050,11 @@ do not validate an arbitrary schema, CSV dialect or data values.
 All requests count toward usage. Stop cancels the continuation.
 
 If thinking consumes the output allowance before any answer is visible,
-the first follow-up normally asks for a shorter text answer. For DeepSeek
-questions mentioning JSON, CSV or verbatim copying, an empty-answer or reasoning-only retry
-instead preserves the original format and all required entries. It uses
+the first DeepSeek follow-up asks for the original format and all required
+entries, regardless of language or whether a particular format was named.
+An empty answer is not a request to shorten a list or omit fields. It uses
 the same public history, without a partial assistant message. Neither
-the short-answer instruction nor the continuation instruction becomes a
+the retry instruction nor the continuation instruction becomes a
 user turn in the conversation. On supported DeepSeek routes, this attempt
 and subsequent continuations request no thinking so that even a small
 window can carry public text. The first request, output cap, number of
@@ -3711,6 +3736,12 @@ access checks, 12 stashed repairs and 18 literal cursor and blank retries.
 `ChatDiagnostics` adds 245 recovery and join replays, 40 frozen dialogue
 trials and ten evaluator controls. `ChatAutomatic` adds 16 capacity
 trials, including loopback-only route, model and retained-cut checks.
+`ChatJoinStudy` repeats that design with a third, bounded-wait arm.
+`ChatDeepSeek` checks the shipped languages, synthetic receipt faults,
+projection, a separate frozen panel and the Auto/local-only crossover.
+The crossover runs on the Morph route and each of the three native
+protocols for each configured Flash/Pro alias. These are loopback
+checks, not evidence of provider availability or answer quality.
 CI controls delivery of background replies with events, not by waiting
 for the host to be faster than a timer. The dedicated timing checks below
 also enforce the original queue/body and preflight latency bounds. Run them
@@ -3959,6 +3990,16 @@ Missing matched trials block comparisons. Counts of completed, planned
 and distinct tasks and per-task paired estimates are separate. The offline
 peer slots are **scoring fixtures**, not measurements of those products.
 
+For a new four-task bilingual panel, freeze `--suite dialogue-holdout-v5`
+before collection. V5 can run NeverD on both tracks: pin `defaults` to the
+configured context, output, timeout and effort policy (including the
+optional Auto judge) and `matched` to the standard fixed profile with local
+routing. Both are isolated text-only sessions. With two repeats this yields
+eight scheduled observations per track, not sixteen independent tasks.
+Only matched rows can enter a comparison. Defaults stay descriptive.
+A timeout or manual intervention cannot be replaced by a second submission
+under the same ID. Use a new file and retain both campaigns for a rerun.
+
 Create a local `pins.json` with all five slots. Replace example values
 before freezing. Use the exact CLI SHA-256 for NeverD and the effective
 effort policy (`auto` if unset). A string instead of a settings object
@@ -4122,7 +4163,10 @@ offline, not measured provider limits. Supply a single campaign with
 `--samples` to see verified observations by service, endpoint, protocol,
 configured model, reported model hash, Harness build and contract revision.
 The report separates summary, answer and continuation POSTs by cap and
-requested thinking settings. Counts, measured usage, estimation error and
+requested thinking settings. Native DeepSeek medium and xhigh are aliases of
+high; a gateway's levels stay separate. Requested bands are not proof of
+quality. Discovery preserves explicitly declared Messages system/tool update
+modes without assuming a proxy offers them. Counts, measured usage, estimation error and
 delivered cases apply only to that configuration. A missing counter is not
 measured zero; a requested switch is not proof the service honored it.
 The `deepseek-text-3` contract requires zero tool definitions and explicit
@@ -4213,6 +4257,9 @@ For **automatic** compaction use the separate paired experiment:
 python3 -IB tools/neverd-harness/tests/ChatAutomatic.py --self-test build-harness/bin/neverd-harness
 # Billable, same saved Morph Responses profile; a new output file is required.
 python3 -IB tools/neverd-harness/tests/ChatAutomatic.py build-harness/bin/neverd-harness --live morph --samples automatic.jsonl
+# Separate opt-in campaigns. Each sends billable synthetic public text.
+python3 -IB tools/neverd-harness/tests/ChatAutomatic.py build-harness/bin/neverd-harness --live morph --include-bounded --samples three-arms.jsonl
+python3 -IB tools/neverd-harness/tests/ChatDeepSeek.py build-harness/bin/neverd-harness --live morph --samples crossover.jsonl
 ```
 
 Both arms send a normal question after a fixed public transcript, with
@@ -4228,6 +4275,14 @@ still fits in the reserved user share, but a second earlier exchange
 changes the retained cut and invalidates the preview. Include cancelled attempts in
 usage accounting; unknown charges never mean free. This small pilot is
 descriptive and does not change the default policy.
+
+The optional third arm waits only for a matching in-flight preview and
+uses the existing bounded wait. Cache bands use the first request of
+each trial, not its repeat number. Cancelled and unused preparations
+can overlap; they are not added together as independent charges.
+Incomplete usage never establishes savings. The crossover keeps both
+128 and 512 output caps fixed through automatic compaction, recovery,
+a queued question and reopening. Judge receipts are itemized separately.
 
 ### Tracking a correction across compaction
 

@@ -133,8 +133,12 @@ inline constexpr int kCompactUserPercent = 25;
 // For an oversized public request, bound each edge and the intervening
 // source span separately. The serialized retention budget still wins.
 inline constexpr int kChatExcerptCharacters = 256;
-// Share the middle span, leaving at least 64 code units per revision.
+// Model-selected sentences share the middle span; the local fallback
+// limits each candidate to an equal share.
 inline constexpr int kChatRevisionExcerpts = 4;
+// Keep the latest exchanges intact; only older public replies with a
+// transcript source are candidates for a temporary, tool-free projection.
+inline constexpr int kFullRecentReplies = 2;
 inline constexpr int kTrialUserPercent = 40;
 inline constexpr int kTrialAutoCompactPercent = 70;
 inline constexpr int kCompactOutputTokens = 4096;
