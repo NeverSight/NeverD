@@ -173,6 +173,26 @@ private slots:
     QVERIFY(client.prepareClose());
   }
 
+  void unbundledWorkbenchOffersHandoffs() {
+    Session session(QStringLiteral(TEST_WORKER));
+    McpConnectionManager mcp;
+    GuiSessionBroker broker;
+    MainWindow window(session, mcp, broker);
+    auto &server = window.instanceServer();
+    QVERIFY2(server.listening(), qPrintable(server.errorString()));
+    QLocalSocket reader;
+    reader.connectToServer(server.serverName());
+    QTRY_COMPARE(reader.state(), QLocalSocket::ConnectedState);
+    reader.write("{\"cmd\":\"get_info\"}\n");
+    QTRY_VERIFY(reader.canReadLine());
+    const auto info = QJsonDocument::fromJson(reader.readLine()).object();
+    const auto handoff = info["handoff"].toObject();
+    QCOMPARE(handoff["version"].toInt(), InstanceServer::HandoffVersion);
+    const auto operations = handoff["operations"].toArray();
+    for (auto kind : {"location", "rename", "undo", "receipt"})
+      QVERIFY2(operations.contains(kind), kind);
+  }
+
   void evidenceRouting() {
     const auto project = root.filePath("routing");
     const auto file = root.filePath("original.dll");
@@ -194,6 +214,37 @@ private slots:
     const auto rva = addressValue(saved["location"].toMap()["rva"].toString());
     QVERIFY(rva);
 
+    // An older workbench can advertise the same open project but cannot
+    // receive a review. Discovery must not mark a write as attempted.
+    InstanceServer legacy;
+    legacy.setInfo([&] {
+      return QJsonObject{{"loaded", true},
+                         {"project", file},
+                         {"generation", "original"},
+                         {"revision", "1"},
+                         {"sha256", saved["sha256"].toString()}};
+    });
+    QVERIFY(legacy.start());
+    client.proposeRename(id, "ReviewPacket");
+    QTRY_VERIFY_WITH_TIMEOUT(!client.changes().isEmpty(), 30000);
+    const auto pending = client.changes().first().toMap();
+    QVERIFY(!pending["reviewDigest"].toString().isEmpty());
+    QVERIFY(client.reviewInGui(pending["id"].toString()));
+    QTRY_VERIFY_WITH_TIMEOUT(!client.reviewBusy() && !error.isEmpty(), 15000);
+    QCOMPARE(client.changes().first().toMap()["status"].toString(), "pending");
+    QVERIFY(!client.changes().first().toMap().contains("writeAttempted"));
+    error.clear();
+    int deliveries = 0;
+    legacy.setHandoffHandler({"rename"}, [&](auto *peer, const auto &) {
+      ++deliveries;
+      InstanceServer::reply(peer, {{"status", "rejected"}});
+    });
+    QVERIFY(client.reviewInGui(pending["id"].toString()));
+    QTRY_VERIFY_WITH_TIMEOUT(!client.reviewBusy() && !error.isEmpty(), 15000);
+    QCOMPARE(deliveries, 0); // A rename requires receipt recovery too.
+    QCOMPARE(client.changes().first().toMap()["status"].toString(), "pending");
+    error.clear();
+
     // Independent instance probes with the same build, but distinct projects.
     // They receive no link until the analyst selects a destination.
     InstanceServer first, second;
@@ -211,6 +262,7 @@ private slots:
                            {"sha256", saved["sha256"].toString()}};
       });
       server.setHandoffHandler(
+          {"location"},
           [&, path](QLocalSocket *peer, const QJsonObject &request) {
             const auto link = parseDeepLink(request["uri"].toString()).link;
             QVERIFY(link);
@@ -428,6 +480,19 @@ private slots:
     };
     auto change = [&] { return findChange(proposal); };
     QVERIFY(!change()["reviewDigest"].toString().isEmpty());
+    // The workbench holds the writable project. An offline open rejected
+    // before dispatch must leave the same review available for live approval.
+    const auto digest = change()["reviewDigest"];
+    error.clear();
+    QVERIFY(workspace->applyChange(proposal));
+    QTRY_VERIFY_WITH_TIMEOUT(!workspace->reviewBusy() && !error.isEmpty(),
+                             30000);
+    QCOMPARE(change()["status"].toString(), "pending");
+    QCOMPARE(change()["reviewDigest"], digest);
+    QCOMPARE(change()["liveAction"].toString(), "rename");
+    QVERIFY(!change().contains("writeAttempted"));
+    QVERIFY(!session.canUndo());
+    error.clear();
     const auto approval = [&] { return dialog(window, "InvestigationRename"); };
     QVERIFY(showPanel("ReviewView.qml"));
     QTRY_VERIFY(control(panel.rootObject(), "reviewInGui"));
@@ -493,6 +558,9 @@ private slots:
     QTRY_COMPARE_WITH_TIMEOUT(change()["status"].toString(), "uncertain",
                               30000);
     QTRY_VERIFY(session.canUndo());
+    QCOMPARE(change()["liveAction"].toString(), "receipt");
+    QVERIFY(!change()["canApply"].toBool());
+    QVERIFY(!change()["canDismiss"].toBool());
     QCOMPARE(bytes(input), original);
     panel.setSource({});
     QVERIFY(workspace->prepareClose());

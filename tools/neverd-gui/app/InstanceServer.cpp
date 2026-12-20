@@ -16,6 +16,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QLocalSocket>
 #include <QPointer>
@@ -306,6 +307,10 @@ void InstanceServer::answer(QLocalSocket *socket, const QByteArray &text) {
           socket, {{QStringLiteral("status"), "ok"},
                    {QStringLiteral("analysis_complete"),
                     info.value(QStringLiteral("analysis_complete")).toBool()}});
+    if (handoff_)
+      info["handoff"] = QJsonObject{
+          {"version", HandoffVersion},
+          {"operations", QJsonArray::fromStringList(handoffOperations_)}};
     info.insert(QStringLiteral("status"), "ok");
     info.insert(QStringLiteral("pid"), QCoreApplication::applicationPid());
     info.insert(QStringLiteral("server"), serverName());
@@ -319,7 +324,8 @@ void InstanceServer::answer(QLocalSocket *socket, const QByteArray &text) {
     raiser_(request.value(QStringLiteral("token")).toString());
     return reply(socket, succeeded());
   }
-  if (command == QLatin1String("handoff") && handoff_)
+  if (command == QLatin1String("handoff") && handoff_ &&
+      handoffOperations_.contains(request["kind"].toString()))
     return handoff_(socket, request);
   if (command == QLatin1String("open_link")) {
     const ParsedLink parsed =

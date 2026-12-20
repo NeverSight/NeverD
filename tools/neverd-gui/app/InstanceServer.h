@@ -77,7 +77,11 @@ public:
 
   /// Explicit desktop handoffs have a dedicated, non-MCP channel.
   using Handoff = std::function<void(QLocalSocket *, const QJsonObject &)>;
-  void setHandoffHandler(Handoff handler) { handoff_ = std::move(handler); }
+  static constexpr int HandoffVersion = 1;
+  void setHandoffHandler(QStringList operations, Handoff handler) {
+    handoffOperations_ = std::move(operations);
+    handoff_ = std::move(handler);
+  }
   static void reply(QLocalSocket *socket, const QJsonObject &reply);
 
   /// The directory the servers live in, owner-only; empty when none can be
@@ -112,6 +116,7 @@ private:
   Info info_;
   LinkHandler handler_;
   RaiseHandler raiser_;
+  QStringList handoffOperations_;
   Handoff handoff_;
 };
 

@@ -53,9 +53,28 @@ QJsonArray peers(const QString &hash, qint64 launched) {
   }
   return result;
 }
+
+// A matching project can be open in an older workbench. It is not a
+// handoff destination, and is not a reason to launch another writer.
+QJsonArray capable(const QJsonArray &matches, const QString &operation) {
+  QJsonArray result;
+  for (const auto &entry : matches) {
+    const auto handoff = entry.toObject()["handoff"].toObject();
+    const auto actions = handoff["operations"].toArray();
+    if (handoff["version"] != InstanceServer::HandoffVersion ||
+        !actions.contains(operation))
+      continue;
+    if ((operation == "rename" || operation == "undo") &&
+        !actions.contains("receipt"))
+      continue;
+    result.append(entry);
+  }
+  return result;
+}
 } // namespace
-void find(QObject *owner, const AnalysisObject &object, const QString &launcher,
-          int timeoutSeconds, std::function<void(QJsonArray, QString)> done) {
+void find(QObject *owner, const AnalysisObject &object,
+          const QString &operation, const QString &launcher, int timeoutSeconds,
+          std::function<void(QJsonArray, QString)> done) {
   using Result = std::pair<QJsonArray, QString>;
   auto *watcher = new QFutureWatcher<Result>(owner);
   QObject::connect(watcher, &QFutureWatcher<Result>::finished, owner,
@@ -64,7 +83,7 @@ void find(QObject *owner, const AnalysisObject &object, const QString &launcher,
                      const auto [matches, error] = watcher->result();
                      done(matches, error);
                    });
-  watcher->setFuture(QtConcurrent::run([object, launcher,
+  watcher->setFuture(QtConcurrent::run([object, operation, launcher,
                                         timeoutSeconds]() -> Result {
     const bool present = QFileInfo::exists(object.Path);
     if (present &&
@@ -72,7 +91,7 @@ void find(QObject *owner, const AnalysisObject &object, const QString &launcher,
       return {{}, "mismatch"};
     const auto matches = peers(object.Sha256, 0);
     if (!matches.isEmpty() || launcher.isEmpty() || !present)
-      return {matches, {}};
+      return {capable(matches, operation), {}};
     // Never dispatch an unqualified link on startup. Bind to the exact
     // launched instance after it has loaded, then use the normal verifier.
     qint64 pid = 0;
@@ -84,7 +103,7 @@ void find(QObject *owner, const AnalysisObject &object, const QString &launcher,
     do {
       const auto opened = peers(object.Sha256, pid);
       if (!opened.isEmpty())
-        return {opened, {}};
+        return {capable(opened, operation), {}};
       QThread::msleep(kClientStatusPollMs);
     } while (!deadline.hasExpired());
     return {};
@@ -207,7 +226,7 @@ void HarnessController::openEvidenceInGui(const QString &id, int choice) {
     emit evidenceChanged();
   }
   workbench::find(
-      this, *object,
+      this, *object, "location",
       selected.isEmpty() ? findDesktopExecutable(GuiPath) : QString{},
       Profile.TimeoutSeconds,
       [this, record, session, historical, selected](const QJsonArray &matches,
