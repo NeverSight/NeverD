@@ -148,6 +148,15 @@ struct CEmitterOptions {
   /// explicitly, as the Itanium C projection already does. Platform C
   /// extensions such as MSVC SEH remain C syntax.
   bool StructuredExceptionSyntax = true;
+  /// A plain C source unit can replace a closed PE32 throw and its handlers
+  /// with the proved value transfers and cleanups. A frame analysis needs
+  /// the original stack accesses, continuation labels and cookie checks.
+  bool LowerClosedWin32Catches = false;
+
+  bool projectsWin32Catches() const {
+    return StructuredExceptionSyntax || LowerClosedWin32Catches;
+  }
+
   /// An image view may reference mapped storage by its original address when
   /// no extent can be established for a standalone definition.
   bool AllowMappedImageReferences = false;

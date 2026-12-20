@@ -3286,8 +3286,9 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   // A selected parent need not include the destructor that names its
   // counter. Register that access before choosing shared image storage.
   Win32CxxBodies.clear();
-  if (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF &&
-      EmitFunctionWrapper && Opts.PrecallMemory == Win64PrecallMemory::None)
+  if (Opts.projectsWin32Catches() && Opts.TheArch == Arch::X86 &&
+      Opts.Format == BinaryFormat::COFF && EmitFunctionWrapper &&
+      Opts.PrecallMemory == Win64PrecallMemory::None)
     for (const auto &F : Funcs) {
       if (!F.ExceptionMetadata || !F.ExceptionMetadata->Cxx ||
           F.SourceTypeHint || F.IsVariadic || F.Params.size() > 1 ||

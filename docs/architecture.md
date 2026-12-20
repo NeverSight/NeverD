@@ -10231,6 +10231,11 @@ An incomplete frame, an unrecognized action or an escaping throw precludes
 this projection. It does not change native code generation or remove
 analysis annotations and platform restrictions.
 
+Plain C source export requests this lowering with
+`CEmitterOptions::LowerClosedWin32Catches`. A plain frame inspection
+leaves it off so that stack slots, handler continuations and the original
+cookie checks remain visible. Both views keep their analysis annotations.
+
 C++ spells every exception construct in standard syntax. An object's unwind
 action (an MSVC state's cleanup, an Itanium pad's destructors) is a
 `try { … } catch (...) { cleanup; throw; }` scope over the IPs where the

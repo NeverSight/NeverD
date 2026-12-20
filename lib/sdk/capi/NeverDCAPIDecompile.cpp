@@ -432,6 +432,7 @@ static CEmitterOptions plainLLVMCOptions(const BinaryImage &Img) {
   Opts.TheArch = Img.Arch;
   Opts.Format = Img.abiFormat();
   Opts.StructuredExceptionSyntax = false;
+  Opts.LowerClosedWin32Catches = true;
   return Opts;
 }
 
@@ -1253,6 +1254,7 @@ static const char *decompileHighC(neverd_session_t Sess, neverd_va_t FuncEntry,
   }
   Opts.FrameVariables = &FrameVariables;
   Opts.StructuredExceptionSyntax = !PlainC;
+  Opts.LowerClosedWin32Catches = Route == Session::SourceRoute::PlainC;
   Opts.AllowMappedImageReferences = Route == Session::SourceRoute::ImageViewC;
   Opts.TheArch = S->Img.Arch;
   Opts.Format = S->Img.abiFormat();
@@ -3512,6 +3514,7 @@ static const char *decompileAllImpl(neverd_session_t Sess,
     COpts.AccessWidths = AccessWidths ? &*AccessWidths : nullptr;
     std::vector<CSourceName> Names;
     COpts.StructuredExceptionSyntax = Dialect.has_value();
+    COpts.LowerClosedWin32Catches = !Dialect;
     if (Dialect)
       COpts.SourceNames = &Names;
     recordDefinitions(COpts);

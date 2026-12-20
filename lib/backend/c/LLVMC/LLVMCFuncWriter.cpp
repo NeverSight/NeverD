@@ -12070,8 +12070,8 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     }
     // Only replace the body after preserving the ordinary declaration,
     // linkage and analysis annotation. The C-only bridge stays independent.
-    if (!NativeBody && Img && FunctionEntry && Opts.TheArch == Arch::X86 &&
-        Opts.Format == BinaryFormat::COFF &&
+    if (!NativeBody && Img && FunctionEntry && Opts.projectsWin32Catches() &&
+        Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF &&
         Opts.PrecallMemory == Win64PrecallMemory::None && !DebugFn &&
         !Fn.isVarArg() && !DefinitionTypes.Result.Type &&
         Fn.getCallingConv() == llvm::CallingConv::C &&
