@@ -18258,8 +18258,13 @@ register only where the function has nothing to hand back in it, and keeps
 a result out of the way in another, so a way out that leaves the check's
 difference in the register leaves no result. Where one register carries the
 first argument and the result, as on ARM, a way out that leaves it as the
-function was entered may hand that argument back, as may one that hands back
-what such a function left, so there such a function keeps its result. Each
+function was entered leaves there what the caller passed or had, as on any
+other machine: no result, unless a caller reads it. A function that does
+hand its first argument back unchanged is one a caller reads the result of,
+and then its return reads the register and its heading takes the argument.
+Taking every such way out for a returned argument made a function that
+returns nothing return its first parameter, gave it that parameter, and
+through it gave results and arguments to the functions around it. Each
 return of a function that returns nothing is written `return;`, and a jump
 from it to another function is written as a call of that function followed
 by `return;`. The `return;` a function's text ends with is not written

@@ -504,6 +504,48 @@ TEST(FastARM, WritesASignedRemainderByAPowerOfTwoAsOne) {
   EXPECT_EQ(Wrap.find("?"), std::string::npos) << Wrap;
 }
 
+// One register carries the first argument and the result. A way out that
+// leaves it as the function was entered leaves there what the caller had:
+// no result, though a pointer may call the function. So the function takes
+// no argument for it, and a caller that set the register before the call
+// neither passes it nor hands it back.
+//
+//   outer: push {r4, lr}; movs r0, #5; bl inner; pop {r4, pc}
+//   inner: movw r3, #0x2000; movt r3, #0x40; movs r2, #1; str r2, [r3];
+//          bx lr
+//   entry: bx lr
+//   data:  .word outer + 1, inner + 1
+TEST(FastARM, WhatAFunctionWasEnteredWithIsNoResultOfIt) {
+  const uint8_t Text[] = {0x10, 0xb5, 0x05, 0x20, 0x00, 0xf0, 0x04, 0xf8, 0x10,
+                          0xbd, 0x00, 0xbf, 0x00, 0xbf, 0x00, 0xbf, 0x42, 0xf2,
+                          0x00, 0x03, 0xc0, 0xf2, 0x40, 0x03, 0x01, 0x22, 0x1a,
+                          0x60, 0x70, 0x47, 0x00, 0xbf, 0x70, 0x47};
+  const uint8_t Data[] = {0x01, 0x10, 0x40, 0x00, 0x11, 0x10, 0x40, 0x00,
+                          0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::Thumb;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401020;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Text), std::end(Text));
+  fasttest::mapBytes(Image, ".data", 0x402000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Data), std::end(Data));
+  const std::string Whole = fasttest::decompile(
+      Image, {{0x401000, "outer"}, {0x401010, "inner"}, {0x401020, "entry"}});
+  const std::string Inner = functionText(Whole, "inner");
+  EXPECT_NE(Inner.find("void inner()\n"), std::string::npos) << Whole;
+  EXPECT_EQ(Inner.find("return"), std::string::npos) << Whole;
+  const std::string Outer = functionText(Whole, "outer");
+  EXPECT_NE(Outer.find("void outer()\n"), std::string::npos) << Whole;
+  EXPECT_NE(Outer.find("    inner();\n"), std::string::npos) << Whole;
+  EXPECT_EQ(Outer.find("return"), std::string::npos) << Whole;
+}
+
 // The sign bit is no positive divisor of its width, so the same choice
 // over every bit below it stays the choice it is.
 //

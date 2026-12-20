@@ -166,9 +166,6 @@ struct Summary {
   bool ResultUnknown = false;
   /// A way out leaves in it what the function wrote there to return.
   bool ResultSet = false;
-  /// A way out leaves in it what the function was entered with: nothing,
-  /// or its first argument where one register carries both.
-  bool ResultUntouched = false;
   /// The integer results it passes on in a register to a call or a jump,
   /// as PassedHigh has them: a read where that callee takes the argument.
   llvm::SmallVector<PassedHigh, 0> ResultPassed;
@@ -2084,7 +2081,6 @@ void Worker::resultEvidence(Summary &Out) const {
   Out.ResultFrom.clear();
   Out.SlotResultFrom.clear();
   Out.ResultUnset = Out.ResultUnknown = Out.ResultSet = false;
-  Out.ResultUntouched = false;
   Out.ResultPassed.clear();
   Out.Addresses.clear();
   const auto Unique = [](AddressList &List) {
@@ -2310,7 +2306,7 @@ void Worker::resultEvidence(Summary &Out) const {
     }
     const Block &Node = Graph.Blocks[At];
     if (At == Graph.Entry || Node.ExceptionEntry || Graph.preds(Node).empty()) {
-      Out.ResultUnset = Out.ResultUntouched = true;
+      Out.ResultUnset = true;
       continue;
     }
     for (uint32_t Pred : Graph.preds(Node))
@@ -4705,31 +4701,12 @@ llvm::Error run(const BinaryImage &Image,
     std::vector<size_t> PendingResultSources;
     // Whether every caller is one of the image's own direct calls.
     const auto Closed = [&](size_t I) { return Called[I] && !Held[I]; };
-    // Where one register carries the first argument and the result, a way
-    // out that leaves it as the function was entered may hand that
-    // argument back, and so may one that hands back what such a function
-    // left: only its callers say whether it does.
-    std::vector<uint8_t> Through(Count, 0);
-    if (!Registers.DedicatedIntegerResult) {
-      for (size_t I = 0; I < Count; ++I)
-        Through[I] = Summaries[I].ResultUntouched;
-      for (bool Changed = true; Changed;) {
-        Changed = false;
-        for (size_t I = 0; I < Count; ++I)
-          if (!Through[I] &&
-              llvm::any_of(Summaries[I].ResultFrom, [&](va_t Target) {
-                const size_t Own_ = Defined(Target);
-                return Own_ != NoFunction && Through[Own_];
-              }))
-            Through[I] = Changed = true;
-      }
-    }
     for (size_t I = 0; I < Count; ++I) {
       const Summary &S = Summaries[I];
       const va_t Entry = Entries[I];
       Void[I] = S.Read && !S.ResultUnknown && !ReadBy[I] &&
-                (Closed(I) || (!S.ResultSet && !Through[I])) &&
-                Entry != Image.Entry && !Facts.PairResults.count(Entry) &&
+                (Closed(I) || !S.ResultSet) && Entry != Image.Entry &&
+                !Facts.PairResults.count(Entry) &&
                 !Facts.StackResults.count(Entry);
     }
     for (bool Changed = true; Changed;) {
