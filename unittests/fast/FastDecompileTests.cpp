@@ -4716,6 +4716,36 @@ TEST(FastDecompile, AReturnOfWhatEachPathSetStaysWithItsPath) {
   EXPECT_EQ(Chosen.find("goto"), std::string::npos) << Chosen;
 }
 
+// The test a loop ends with decides whether it goes round again, as the
+// `while` of a `do` does. It is that loop's own, and is not joined to a test
+// before it that leaves the loop.
+//
+//   poll: xor %eax, %eax; 1: add $1, %eax; cmp %esi, %eax; ja 2f;
+//         testl $0x10, (%rdi); jne 1b; 2: ret
+TEST(FastDecompile, ATestThatRepeatsItsLoopIsNotJoinedToTheOneBefore) {
+  const uint8_t Code[] = {0x31, 0xc0, 0x83, 0xc0, 0x01, 0x39, 0xf0, 0x77, 0x08,
+                          0xf7, 0x07, 0x10, 0x00, 0x00, 0x00, 0x75, 0xf1, 0xc3};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const std::string Poll =
+      functionText(fasttest::decompile(Image, {{0x401000, "poll"}}), "poll");
+  EXPECT_EQ(Poll.find("||"), std::string::npos) << Poll;
+  EXPECT_EQ(Poll.find("&&"), std::string::npos) << Poll;
+  EXPECT_EQ(Poll.find("goto"), std::string::npos) << Poll;
+  EXPECT_NE(Poll.find("if ((uint32_t)rsi < v1) break;\n"), std::string::npos)
+      << Poll;
+  EXPECT_NE(Poll.find("if ((*(uint32_t *)rdi & 0x10) == 0) break;\n"),
+            std::string::npos)
+      << Poll;
+}
+
 // One whose result a caller reads, in a later block or around a loop, or
 // that a function that returns something hands back, returns it, though a
 // path leaves the register alone; so does one whose address a word of data

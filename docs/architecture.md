@@ -18050,7 +18050,10 @@ operands of a source `&&` or `||` do. It is written with them: joined by
 `||` where it is reached when the condition so far fails, by `&&` where it
 holds, up to `kMaxJoinedTests` tests. Each joined test is written in full
 where it stands and nothing of it is computed ahead under a name, because
-it is evaluated only where the tests before it send control on. Where the
+it is evaluated only where the tests before it send control on. A test
+that sends control back to the head of its own loop decides whether the
+loop goes round again, as the `while` of a `do` does: it stays that loop's
+own and is not joined to a test before it that leaves the loop. Where the
 way on that the code keeps right after the test never comes back, ending
 in a call that does not return or being the lone `return;` of a function
 that returns nothing, that way is the body of the `if`, and what the jump

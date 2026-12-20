@@ -3157,6 +3157,12 @@ const Statement *FunctionPrinter::onlyTests(uint32_t Id, uint32_t From) const {
   if (G.Taken == NoBlock || G.Next == NoBlock || G.Taken == G.Next ||
       G.CaseCount != 0 || G.ExceptionEntry)
     return nullptr;
+  // A test that decides whether its loop goes round again is the loop's
+  // own condition, as the `while` of a `do` is, not a part of the test
+  // before it that leaves the loop.
+  for (uint32_t To : {G.Taken, G.Next})
+    if (Structure->HeadsLoop[To] && Structure->inLoop(Id, To))
+      return nullptr;
   const BlockBody &B = Body->Blocks[Id];
   const llvm::ArrayRef<Statement> Statements = Body->statements(B);
   if (Statements.size() != 1 ||
