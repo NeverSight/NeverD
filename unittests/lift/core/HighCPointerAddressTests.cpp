@@ -1387,6 +1387,69 @@ TEST(HighCPointerAddresses, BytePointersKeepMachineAddressArithmetic) {
       << Source;
 }
 
+TEST(HighCPointerAddresses, ByteDisplacementsUseTheTargetAddressWidth) {
+  for (Arch Architecture : {Arch::X86, Arch::ARM, Arch::X64, Arch::AArch64}) {
+    SCOPED_TRACE(unsigned(Architecture));
+    const auto Bytes = getTargetRegInfo(Architecture).PointerSize;
+    auto Byte = NdType::makeInt(1, false);
+    auto Ptr = NdType::makePtr(Byte);
+    Ptr->Size = Bytes;
+    auto Address = [&](NdOp Op, ExprPtr Offset, bool Commute = false) {
+      auto Base = parameter(0, Ptr);
+      Base->Var.TheArch = Architecture;
+      Base->Var.Size = Bytes;
+      if (Commute)
+        std::swap(Base, Offset);
+      auto Addr = HighExpr::makeBinop(Op, Base, Offset);
+      Addr->Type = NdType::makeInt(Bytes, false);
+      return Addr;
+    };
+    auto Extended = [&](NdOp Op) {
+      auto Offset = HighExpr::makeUnary(Op, HighExpr::makeConst(0xff, 1));
+      Offset->Type = NdType::makeInt(Bytes, false);
+      return Offset;
+    };
+    HighFunc Func;
+    Func.Name = "nearby";
+    Func.ReturnType = Byte;
+    Func.Params = {{"arg0", Ptr}};
+    HighStmt Store;
+    Store.Kind = StmtKind::Store;
+    Store.StoreAddr = Address(NdOp::INT_ADD, HighExpr::makeConst(-3, Bytes));
+    Store.StoreVal = HighExpr::makeConst(42, 1);
+    Func.Body.push_back(Store);
+    Store.StoreAddr = Address(NdOp::INT_SUB, Extended(NdOp::INT_SEXT));
+    Store.StoreVal = HighExpr::makeConst(23, 1);
+    Func.Body.push_back(Store);
+    Store.StoreAddr = Address(NdOp::INT_ADD, Extended(NdOp::INT_ZEXT));
+    Store.StoreVal = HighExpr::makeConst(76, 1);
+    Func.Body.push_back(Store);
+    auto Prev = Address(NdOp::INT_ADD, Extended(NdOp::INT_SEXT), true);
+    returnValue(Func, HighExpr::makeLoad(Prev, Byte));
+    const std::string Source = emitFunctions({Func}, Architecture);
+    ASSERT_NE(Source.find("arg0 - 3"), std::string::npos) << Source;
+    ASSERT_NE(Source.find("arg0 - 1"), std::string::npos) << Source;
+    ASSERT_NE(Source.find("arg0 + 1"), std::string::npos) << Source;
+    compileAndRunCallOrdering(Source + R"c(
+int main(void) {
+    uint8_t buf[259] = {0};
+    buf[2] = 17;
+    return nearby(buf + 3) != 17 || buf[0] != 42 || buf[4] != 23 ||
+           buf[258] != 76;
+}
+)c",
+                              true);
+    Func.Body.clear();
+    auto Positive =
+        Address(NdOp::INT_ADD, HighExpr::makeConst(UINT32_MAX, Bytes));
+    returnValue(Func, HighExpr::makeLoad(Positive, Byte));
+    const std::string Wide = emitFunctions({Func}, Architecture);
+    EXPECT_NE(Wide.find(Bytes == 4 ? "arg0 - 1" : "arg0 + 0xFFFFFFFF"),
+              std::string::npos)
+        << Wide;
+  }
+}
+
 TEST(HighCPointerAddresses, PointerOffsetAddressOmitsArithmeticWrap) {
   auto Rec = NdType::makeNamedRecord("CAuxData", 16);
   HighFunc Func;

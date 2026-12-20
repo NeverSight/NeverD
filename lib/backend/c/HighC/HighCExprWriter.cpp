@@ -5485,7 +5485,9 @@ std::string HighCWriter::addrStr(const HighExpr &E, int ParentPrec,
       Base = Rhs;
       Off = Lhs;
     }
-    if (Base && Off && Off->Kind == ExprKind::Const) {
+    const auto Displacement =
+        Off ? constAddress(*Inner->Operands[Off == Rhs ? 1 : 0]) : std::nullopt;
+    if (Base && Off && Displacement) {
       // A displacement anchored before its owner's section is that object's
       // address less the distance, which the integer base adds to, whatever
       // object lies at the displacement itself.
@@ -5539,13 +5541,20 @@ std::string HighCWriter::addrStr(const HighExpr &E, int ParentPrec,
                            BaseTy->Pointee &&
                            BaseTy->Pointee->Kind == NdTypeKind::Int &&
                            BaseTy->Pointee->Size == 1;
+      // Evaluate the original offset, including its sign or zero extension.
+      // In a 32-bit address, adding 0xffffffff steps back one byte. Adding
+      // that unsigned literal to a C pointer could leave the object.
+      const uint16_t PointerBytes = getTargetRegInfo(Opts.TheArch).PointerSize;
+      const llvm::APInt Delta(PointerBytes * 8, *Displacement);
+      const std::string Suffix = (Minus != Delta.isNegative() ? " - " : " + ") +
+                                 constStr(Delta.abs().getZExtValue());
       // addrStr gives a pointer variable as the pointer itself.  A void or
       // byte pointer offsets by bytes (GNU C for void *), so the access needs
       // no integer round trip: `*(_QWORD *)(p + 8)`; another pointer type
       // takes its integer view for a byte offset.
       if (ProjectImageBacking && isBarePointerName(*Base, B)) {
         if (BytePtr || pointsToVoid(declaredTypeOf(*Base, B))) {
-          std::string S = B + (Minus ? " - " : " + ") + constStr(Off->ConstVal);
+          std::string S = B + Suffix;
           return ParentPrec >= AddPrec ? "(" + S + ")" : S;
         }
         B = "(uintptr_t)" + B;
@@ -5553,7 +5562,6 @@ std::string HighCWriter::addrStr(const HighExpr &E, int ParentPrec,
       // Byte offsets from an unsigned pointer-width integer already wrap
       // like the machine address: the frame base, or a local or parameter
       // declared that way.
-      const uint16_t PointerBytes = getTargetRegInfo(Opts.TheArch).PointerSize;
       const auto Declared = DeclaredCTypes.find(B);
       const bool UnsignedWord =
           B == "frame_base" ||
@@ -5569,7 +5577,7 @@ std::string HighCWriter::addrStr(const HighExpr &E, int ParentPrec,
       if (!BytePtr && !UnsignedWord &&
           !llvm::StringRef(B).starts_with("(uintptr_t)"))
         B = "(uintptr_t)(" + B + ")";
-      std::string S = B + (Minus ? " - " : " + ") + constStr(Off->ConstVal);
+      std::string S = B + Suffix;
       if (ParentPrec >= AddPrec)
         return "(" + S + ")";
       return S;
