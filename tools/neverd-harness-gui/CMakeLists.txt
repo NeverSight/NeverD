@@ -158,6 +158,8 @@ if(BUILD_TESTING)
   qt_add_executable(NeverDHarnessAppearanceTests tests/HarnessAppearanceTests.cpp
     platform/HarnessAppearance.cpp ${harness_desktop_fonts} ${harness_document_sources} ${harness_contrast}
     ${harness_client_sources} ${harness_editor_sources})
+  # Preserve the QtTest assertion output in CTest on Windows.
+  set_target_properties(NeverDHarnessAppearanceTests PROPERTIES WIN32_EXECUTABLE FALSE)
   add_dependencies(NeverDHarnessAppearanceTests neverd-harness)
   target_compile_features(NeverDHarnessAppearanceTests PRIVATE cxx_std_20)
   qt_add_resources(NeverDHarnessAppearanceTests harness_test_icons PREFIX "/harness/icons" FILES "${_harness_logo}")
