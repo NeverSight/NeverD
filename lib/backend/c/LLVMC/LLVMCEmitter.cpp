@@ -4496,7 +4496,8 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
     for (llvm::Function *Function : WithPads) {
       std::string Why;
       if (llvmc::lowerItaniumExceptions(*Function, Opts.TheArch, Opts.Format,
-                                        Why) == llvmc::ItaniumLowering::Refused)
+                                        Why, Img ? Img : Opts.Image) ==
+          llvmc::ItaniumLowering::Refused)
         Function->addFnAttr(llvmc::ItaniumExceptionRefusal, Why);
     }
     // Landing pads the support library cannot enter, as on a target it has

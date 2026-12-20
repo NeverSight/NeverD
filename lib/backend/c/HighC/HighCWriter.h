@@ -25,6 +25,7 @@
 #include "../X86/Win32Cxx.h"
 #include "../X86/Win32SSE2Math.h"
 
+#include "neverd/backend/DmdCallSites.h"
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/pass/HighC/HighCPasses.h"
@@ -622,6 +623,7 @@ public:
   struct ItaniumInvoke {
     std::string Thunk;
     std::string Pad;
+    unsigned DmdScope = 0;
     va_t Landing = 0;
     /// An operand the argument record carries: the call's operand at
     /// \p Index (an indirect target at the operand count), in \p Field of
@@ -636,6 +638,7 @@ public:
     TypeRef Result;
   };
   std::map<const HighStmt *, ItaniumInvoke> ItaniumInvokes;
+  std::optional<DmdCallSites> DmdSites;
   std::vector<ItaniumPad> ItaniumPads;
   std::set<const HighStmt *> ItaniumInvokesPrinted;
   /// The instructions of those calls, and the first of them rendered other

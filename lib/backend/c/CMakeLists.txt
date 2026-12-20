@@ -3,6 +3,7 @@ add_neverd_component_library(NeverDBackendC
   CSourceEvidence.cpp
   CValueAvailability.cpp
   CAnalysisDispatch.cpp
+  DmdInvoke.cpp
   DebugParamBinding.cpp
   X86/Win32Cxx.cpp
   X86/Win32CxxFrame.cpp

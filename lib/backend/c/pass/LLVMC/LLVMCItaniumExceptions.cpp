@@ -18,9 +18,13 @@
 #include "LLVMCItaniumExceptions.h"
 
 #include "../../CExceptionSupport.h"
+#include "../../DmdInvoke.h"
 
+#include "neverd/backend/DmdCallSites.h"
+#include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/llvm/LLVMSourceBody.h"
 #include "neverd/backend/llvm/LanguageEHMetadata.h"
+#include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/LanguageRuntime.h"
 
 #include "llvm/ADT/SmallVector.h"
@@ -35,10 +39,12 @@
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/Operator.h"
+#include "llvm/Support/Error.h"
 
 #include <cctype>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -53,6 +59,7 @@ constexpr uint64_t RustPersonality = 3;  // NEVERD_EH_RUST_PERSONALITY
 constexpr uint64_t CatchClause = 1;      // NEVERD_EH_CATCH
 constexpr uint64_t FilterClause = 2;     // NEVERD_EH_FILTER
 constexpr uint64_t TerminateClause = 3;  // NEVERD_EH_TERMINATE
+constexpr llvm::StringLiteral DmdFrameAttribute("neverd.llvmc.dmd.frame");
 
 /// One catch clause as the support routine tests it.
 struct Clause {
@@ -76,6 +83,58 @@ struct PadPlan {
     return std::tie(Clauses, Cleanup) < std::tie(Other.Clauses, Other.Cleanup);
   }
 };
+
+std::optional<DmdCallSites> dmdSitesOf(const llvm::Function &F,
+                                       const BinaryImage *Image,
+                                       std::string &Why) {
+  auto Address = rewrite_source::getOriginalVA(F);
+  if (!Address) {
+    llvm::consumeError(Address.takeError());
+    Why = "the DMD function has no unique entry";
+    return std::nullopt;
+  }
+  if (!*Address || !Image || Image->Arch != Arch::X64 ||
+      Image->abiFormat() != BinaryFormat::ELF) {
+    Why = "the DMD function requires an original x86-64 ELF image";
+    return std::nullopt;
+  }
+  const auto *EH = Image->ExceptionMetadata.findFunctionEntry(**Address);
+  if (!EH || EH->CodeRange.Begin != **Address) {
+    Why = "the DMD function has no matching image record";
+    return std::nullopt;
+  }
+  return DmdCallSites::read(*EH, Why);
+}
+
+/// A cleanup does not say which outer handler the search must see. Bind
+/// it to the original instruction and check the immediate pad as well.
+std::optional<unsigned> dmdScopeOf(const DmdCallSites &Sites,
+                                   const llvm::InvokeInst &Call,
+                                   const PadPlan &Pad) {
+  const auto *MD = Call.getMetadata(language_eh_md::DmdCallAttachment);
+  if (!MD || MD->getNumOperands() != 3)
+    return std::nullopt;
+  uint64_t Values[3];
+  for (unsigned I = 0; I != 3; ++I) {
+    const auto *V = llvm::mdconst::dyn_extract_or_null<llvm::ConstantInt>(
+        MD->getOperand(I));
+    if (!V || V->getBitWidth() != 64)
+      return std::nullopt;
+    Values[I] = V->getZExtValue();
+  }
+  const auto Index = Sites.scopeAt(Values[1]);
+  if (Values[0] != Sites.Entry || !Index || !*Index)
+    return std::nullopt;
+  const auto &S = Sites.Scopes[*Index];
+  if (Values[2] != S.Site->LandingPadVA || Pad.Cleanup != S.Filters.empty() ||
+      Pad.Clauses.size() != S.Filters.size())
+    return std::nullopt;
+  for (size_t I = 0; I != S.Filters.size(); ++I)
+    if (Pad.Clauses[I].Filter != S.Filters[I] ||
+        Pad.Clauses[I].Symbol != Sites.Classes.at(S.Filters[I]))
+      return std::nullopt;
+  return Index;
+}
 
 /// The image address \p Value designates where it is image data the lifter
 /// named by address: a `__nd_data_<VA>` or `__nd_codeptr_<VA>` global (the
@@ -176,7 +235,8 @@ std::string padName(const llvm::BasicBlock &Block, unsigned Index) {
 } // namespace
 
 ItaniumLowering lowerItaniumExceptions(llvm::Function &Function, Arch Target,
-                                       BinaryFormat Format, std::string &Why) {
+                                       BinaryFormat Format, std::string &Why,
+                                       const BinaryImage *Image) {
   // Only landing pads the lifter recovered from a call-site table: its type
   // entries say what each clause takes and delivers.
   if (Function.isDeclaration() || !Function.hasPersonalityFn() ||
@@ -213,6 +273,16 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function, Arch Target,
   if (!Terminating.empty() && Profile != GxxPersonalityV0)
     return Refuse("a call outside the call-site table ends the program under "
                   "a personality the support routine does not follow there");
+
+  std::optional<DmdCallSites> Dmd;
+  std::map<const llvm::InvokeInst *, unsigned> DmdScopes;
+  if (Profile == kDmdNativeProfile) {
+    Dmd = dmdSitesOf(Function, Image, Why);
+    if (!Dmd)
+      return ItaniumLowering::Refused;
+    if (Invokes.empty())
+      return Refuse("the DMD frame has no protected call");
+  }
 
   // The type entries the catch clauses name, by the constant a clause
   // names, else by the image address that constant designates.
@@ -269,6 +339,14 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function, Arch Target,
   std::map<const llvm::LandingPadInst *, PadPlan> Plans;
   for (llvm::LandingPadInst *Pad : Pads) {
     PadPlan Plan;
+    if (Dmd) {
+      const auto *Ty = llvm::dyn_cast<llvm::StructType>(Pad->getType());
+      if (!Ty || Ty->getNumElements() != 3 ||
+          !Ty->getElementType(0)->isPointerTy() ||
+          !Ty->getElementType(1)->isIntegerTy(32) ||
+          !Ty->getElementType(2)->isIntegerTy(32))
+        return Refuse("a DMD landing pad has no scope result");
+    }
     Plan.Cleanup = Pad->isCleanup();
     // __gcc_personality_v0 reads no action: it enters every pad as a cleanup,
     // a catch of any exception too, which clang gives a cleanup's own calls.
@@ -328,6 +406,13 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function, Arch Target,
       return Refuse("an invoke with operand bundles");
     if (!Invoke->getUnwindDest()->isLandingPad())
       return Refuse("an invoke unwinds to no landing pad");
+    if (Dmd) {
+      const auto *Pad = Invoke->getUnwindDest()->getLandingPadInst();
+      const auto Index = dmdScopeOf(*Dmd, *Invoke, Plans.at(Pad));
+      if (!Index)
+        return Refuse("a DMD invoke no longer matches its call site");
+      DmdScopes.emplace(Invoke, *Index);
+    }
     for (unsigned I = 0; I < Invoke->arg_size(); ++I)
       if (Invoke->isInAllocaArgument(I) ||
           Invoke->paramHasAttr(I, llvm::Attribute::Preallocated))
@@ -360,9 +445,10 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function, Arch Target,
                           "argument count");
           Resuming.emplace_back(Call, Routine);
         }
-  if (const llvm::GlobalValue *Existing =
-          Module.getNamedValue(ItaniumInvokeRoutine);
-      Existing && !llvm::isa<llvm::Function>(Existing))
+  const std::string InvokeName =
+      Dmd ? dmdInvokeName(Dmd->Entry) : ItaniumInvokeRoutine.str();
+  if (const llvm::GlobalValue *Existing = Module.getNamedValue(InvokeName);
+      Existing && (Dmd || !llvm::isa<llvm::Function>(Existing)))
     return Refuse("the support routine's name is taken");
   // A resume calls _Unwind_Resume as the module already declares it.
   if (const llvm::GlobalValue *Existing =
@@ -386,11 +472,14 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function, Arch Target,
   if (!PadType)
     PadType = llvm::StructType::create(Context, {Word, Pointer, Word, Word},
                                        "neverd_eh_pad");
+  llvm::Type *PadArgument = Dmd ? llvm::Type::getInt32Ty(Context) : Pointer;
   llvm::FunctionCallee Invoker = Module.getOrInsertFunction(
-      ItaniumInvokeRoutine,
+      InvokeName,
       llvm::FunctionType::get(llvm::Type::getInt32Ty(Context),
-                              {Pointer, Pointer, Pointer, Pointer, Pointer},
+                              {Pointer, Pointer, PadArgument, Pointer, Pointer},
                               false));
+  if (Dmd)
+    Function.addFnAttr(DmdFrameAttribute);
 
   llvm::BasicBlock &Entry = Function.getEntryBlock();
   llvm::IRBuilder<> Allocas(&Entry, Entry.getFirstInsertionPt());
@@ -398,6 +487,9 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function, Arch Target,
       Allocas.CreateAlloca(Pointer, nullptr, "eh_exception");
   llvm::AllocaInst *SelectorSlot =
       Allocas.CreateAlloca(Word, nullptr, "eh_selector");
+  llvm::AllocaInst *ScopeSlot =
+      Dmd ? Allocas.CreateAlloca(Allocas.getInt32Ty(), nullptr, "eh_scope")
+          : nullptr;
   // The entry block's first instruction can be an invoke this replaces:
   // the other allocations go before one that stays.
   Allocas.SetInsertPoint(ExceptionSlot);
@@ -583,10 +675,17 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function, Arch Target,
     llvm::BasicBlock *Site = Invoke->getParent();
     llvm::BasicBlock *Normal = Invoke->getNormalDest();
     llvm::BasicBlock *Landing = Invoke->getUnwindDest();
-    const BridgedCall Call =
-        Bridge(*Invoke, Descriptor(Landing->getLandingPadInst()));
+    llvm::Constant *Argument;
+    if (Dmd)
+      Argument = llvm::ConstantInt::get(llvm::Type::getInt32Ty(Context),
+                                        DmdScopes.at(Invoke));
+    else
+      Argument = Descriptor(Landing->getLandingPadInst());
+    const BridgedCall Call = Bridge(*Invoke, Argument);
     // A nonzero return enters the landing pad.
     llvm::IRBuilder<> Builder(Invoke);
+    if (ScopeSlot)
+      Builder.CreateStore(Call.Landed, ScopeSlot);
     auto *After = llvm::BasicBlock::Create(
         Context, Site->getName() + ".eh.returned", &Function, Normal);
     Builder.CreateCondBr(
@@ -621,6 +720,10 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function, Arch Target,
     llvm::Value *Exception =
         Builder.CreateLoad(Pointer, ExceptionSlot, "eh_exception_value");
     llvm::Value *Selector = Builder.CreateLoad(Word, SelectorSlot);
+    llvm::Value *Scope = ScopeSlot
+                             ? Builder.CreateLoad(Builder.getInt32Ty(),
+                                                  ScopeSlot, "eh_scope_value")
+                             : nullptr;
     Selector = Builder.CreateZExtOrTrunc(
         Selector,
         llvm::cast<llvm::StructType>(Pad->getType())->getElementType(1),
@@ -630,9 +733,11 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function, Arch Target,
     for (llvm::User *User : Users) {
       auto *Extract = llvm::dyn_cast<llvm::ExtractValueInst>(User);
       if (Extract && Extract->getNumIndices() == 1 &&
-          Extract->getIndices()[0] <= 1) {
-        llvm::Value *Field =
-            Extract->getIndices()[0] == 0 ? Exception : Selector;
+          Extract->getIndices()[0] <= (Scope ? 2u : 1u)) {
+        const unsigned Index = Extract->getIndices()[0];
+        llvm::Value *Field = Index == 0   ? Exception
+                             : Index == 1 ? Selector
+                                          : Scope;
         if (Field->getType() != Extract->getType())
           Field = convert(Builder, Field, Extract->getType());
         Extract->replaceAllUsesWith(Field);
@@ -647,6 +752,8 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function, Arch Target,
                         ->getElementType(0)),
             0);
         Aggregate = Builder.CreateInsertValue(Aggregate, Selector, 1);
+        if (Scope)
+          Aggregate = Builder.CreateInsertValue(Aggregate, Scope, 2);
       }
       User->replaceUsesOfWith(Pad, Aggregate);
     }
@@ -688,6 +795,17 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function, Arch Target,
   }
   Function.setPersonalityFn(nullptr);
   return ItaniumLowering::Lowered;
+}
+
+void writeDmdFrame(const llvm::Function &Function, const BinaryImage *Image,
+                   llvm::raw_ostream &OS) {
+  if (!Function.hasFnAttribute(DmdFrameAttribute))
+    return;
+  std::string Why;
+  const auto Sites = dmdSitesOf(Function, Image, Why);
+  if (!Sites)
+    throw std::runtime_error("DMD exception flow has no C form: " + Why);
+  writeDmdInvoke(OS, *Sites);
 }
 
 std::string itaniumSupportGap(const llvm::Function &Function, Arch Target,

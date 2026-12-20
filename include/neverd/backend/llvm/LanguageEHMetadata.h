@@ -24,6 +24,12 @@ namespace neverd::language_eh_md {
 /// Attached to a function whose Itanium LSDA became `invoke`/`landingpad`.
 inline constexpr llvm::StringLiteral ItaniumAttachment("neverd.itanium.eh");
 
+/// On a DMD source invocation, the original function entry, instruction
+/// address and landing pad. The C bridge recovers the enclosing scopes from
+/// the image. The innermost landing pad alone does not encode the search.
+inline constexpr llvm::StringLiteral
+    DmdCallAttachment("neverd.itanium.dmd.call");
+
 /// A function attribute on a function whose LSDA names landing pads that did
 /// not become `invoke`/`landingpad` (emitNativeItaniumEH refused the table):
 /// its body keeps no handler, so a C projection would let every exception

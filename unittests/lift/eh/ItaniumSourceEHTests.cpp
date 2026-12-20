@@ -19,6 +19,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/Common.h"
+#include "neverd/backend/DmdCallSites.h"
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
@@ -673,6 +674,63 @@ TEST(ItaniumSourceEH, ACatchOfATypeTheTableLacksLeavesTheFunctionOut) {
   EXPECT_NE(Unit.Refused.front().Reason.find("no type entry"),
             std::string::npos)
       << Unit.Refused.front().Reason;
+}
+
+TEST(ItaniumSourceEH, DmdSearchPreservesEnclosingHandlersAndCleanupOrder) {
+  ExceptionFunction EH;
+  EH.CodeRange = {0x1000, 0x1100};
+  EH.Personality = ExceptionPersonality::DmdPersonalityV0;
+  auto &Table = EH.Itanium.emplace();
+  Table.CallSites = {
+      {{0x1008, 0x10f0}, 0, std::nullopt},      {{0x1010, 0x1080}, 0x1080, 0},
+      {{0x1010, 0x1060}, 0x1060, std::nullopt}, {{0x1010, 0x1030}, 0x1030, 2},
+      {{0x1040, 0x1050}, 0x1050, std::nullopt}, {{0x1090, 0x10a0}, 0x10a0, 2}};
+  Table.TypeTable = {{1, 0x2000, 0, "_D5proof5Alpha7__ClassZ"},
+                     {2, 0x2100, 0, "_D5proof4Beta7__ClassZ"}};
+  Table.Actions = {{0, 1, std::nullopt}, {2, 2, 0}};
+  std::string Why;
+  const auto Plan = DmdCallSites::read(EH, Why);
+  ASSERT_TRUE(Plan) << Why;
+  EXPECT_FALSE(Plan->scopeAt(0x1007));
+  EXPECT_EQ(Plan->scopeAt(0x1008), 0u);
+  EXPECT_EQ(Plan->scopeAt(0x1010), 3u);
+  EXPECT_EQ(Plan->scopeAt(0x1030), 2u);
+  EXPECT_EQ(Plan->scopeAt(0x1042), 4u);
+  EXPECT_EQ(Plan->scopeAt(0x1060), 1u);
+  EXPECT_EQ(Plan->scopeAt(0x1080), 0u);
+  EXPECT_EQ(Plan->scopeAt(0x1092), 5u);
+  EXPECT_FALSE(Plan->scopeAt(0x10f0));
+  ASSERT_EQ(Plan->Scopes.size(), 6u);
+  EXPECT_EQ(Plan->Scopes[1].Last, 4u);
+  EXPECT_EQ(Plan->Scopes[2].Last, 4u);
+  EXPECT_EQ(Plan->Scopes[3].Filters, (std::vector<unsigned>{2, 1}));
+  EXPECT_EQ(Plan->Scopes[3].Destinations, (std::vector<unsigned>{3, 2}));
+  EXPECT_EQ(Plan->Scopes[4].Destinations, (std::vector<unsigned>{4}));
+  EXPECT_EQ(Plan->Scopes[5].Destinations, (std::vector<unsigned>{5}));
+
+  auto Rejects = [&](auto Change) {
+    ExceptionFunction Bad = EH;
+    Change(*Bad.Itanium);
+    std::string Reason;
+    EXPECT_FALSE(DmdCallSites::read(Bad, Reason));
+    EXPECT_FALSE(Reason.empty());
+  };
+  Rejects([](auto &T) { T.CallSites[3].GuardedRange.End = 0x1061; });
+  Rejects([](auto &T) {
+    T.CallSites[2].GuardedRange = T.CallSites[1].GuardedRange;
+  });
+  Rejects([](auto &T) { T.CallSites[0].FirstActionOffset = 0; });
+  Rejects([](auto &T) { T.CallSites[2].LandingPadVA = 0; });
+  Rejects([](auto &T) { T.CallSites[3].LandingPadVA = 0x1100; });
+  Rejects([](auto &T) { T.Actions[0].NextActionOffset = 2; });
+  Rejects([](auto &T) { T.Actions[0].TypeFilter = 0; });
+  Rejects([](auto &T) { T.Actions[0].TypeFilter = -1; });
+  Rejects([](auto &T) { T.TypeTable[0].Index = 2; });
+  Rejects([](auto &T) { T.TypeTable[1].TypeName = "_D5proof\n7__ClassZ"; });
+  Rejects([](auto &T) { T.TypeTable[1].TypeInfoVA = 0; });
+  Rejects([](auto &T) { T.TypeTable[0].IsCatchAll = true; });
+  EH.Personality = ExceptionPersonality::GxxPersonalityV0;
+  EXPECT_FALSE(DmdCallSites::read(EH, Why));
 }
 
 // --- Translated C that runs ------------------------------------------------
@@ -1378,6 +1436,100 @@ void expectTranslatedRunsAsOriginal(const CxxFixture &F) {
         }
       }
     }
+#endif
+}
+
+TEST(ItaniumSourceEH, DmdNestedCatchesAndCleanupsUseTheOriginalRuntime) {
+#if defined(__x86_64__) && defined(__linux__)
+  if (!crossTarget().empty())
+    GTEST_SKIP() << "requires the native x86-64 ELF D runtime";
+  auto Dmd = llvm::sys::findProgramByName("dmd");
+  const std::string Clang = NEVERD_TEST_CLANG;
+  if (!Dmd || Clang.empty() || !llvm::sys::fs::can_execute(Clang))
+    GTEST_SKIP() << "requires dmd and clang";
+  Scratch Dir;
+  ASSERT_FALSE(Dir.Path.empty());
+  const std::string Source = Dir.file("dmdscope.d");
+  // The second build declares the function only. No copy of its original
+  // body can satisfy the link or run in place of the translated C.
+  ASSERT_TRUE(writeFile(Source, R"d(
+module dmdscope;
+import core.stdc.stdio : printf;
+class Base : Exception { this() { super("base"); } }
+class Child : Base { this() { super(); } }
+class Other : Exception { this() { super("other"); } }
+__gshared int order;
+extern(C) void mark(int step) { order = order * 10 + step; }
+extern(C) int attempt(int n) {
+    mark(1);
+    if (n == 1) throw new Child();
+    if (n == 2) throw new Base();
+    if (n == 3) throw new Other();
+    return 70 + n;
+}
+version (Translated) {
+    extern(C) int dispatch(int n);
+} else {
+    extern(C) int dispatch(int n) {
+        try {
+            scope(exit) mark(2);
+            try { return attempt(n); }
+            catch (Child e) { mark(3); return -10; }
+        } catch (Base e) { mark(4); return -20; }
+    }
+}
+void main() {
+    foreach (n; 0 .. 5) {
+        order = 0;
+        int result = -99;
+        try { result = dispatch(n); }
+        catch (Throwable e) { mark(9); }
+        printf("%d %d\n", result, order);
+    }
+}
+)d"));
+  const std::string Original = Dir.file("original");
+  const std::string Host = Dir.file("host.o");
+  std::string Output, Expected;
+  ASSERT_EQ(run(*Dmd, {"-m64", "-of=" + Original, Source}, Dir, Output), 0)
+      << Output;
+  ASSERT_EQ(run(Original, {}, Dir, Expected), 0) << Expected;
+  ASSERT_EQ(Expected, "70 12\n-10 132\n-20 124\n-99 129\n74 12\n");
+  ASSERT_EQ(run(*Dmd,
+                {"-m64", "-c", "-version=Translated", "-of=" + Host, Source},
+                Dir, Output),
+            0)
+      << Output;
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const std::string Stem = LLVM ? "llvm" : "high";
+    const auto C = Dir.file(Stem + ".c");
+    const auto Object = Dir.file(Stem + ".o");
+    const auto Program = Dir.file(Stem);
+    std::vector<std::string> Args{
+        "decompile", "--language=c", "--no-debug", "--func=dispatch", "-o",
+        C,           Original};
+    if (LLVM)
+      Args.push_back("--llvm");
+    ASSERT_EQ(run(NEVERD_BINARY, Args, Dir, Output), 0) << Output;
+    auto Text = llvm::MemoryBuffer::getFile(C);
+    ASSERT_TRUE(static_cast<bool>(Text));
+    EXPECT_FALSE((*Text)->getBuffer().contains("neverd.analysis-only"));
+    EXPECT_TRUE((*Text)->getBuffer().contains("__dmd_personality_v0"));
+    ASSERT_EQ(run(Clang,
+                  {"-O2", "-std=gnu11", "-fPIC", "-fno-strict-aliasing", "-c",
+                   C, "-o", Object},
+                  Dir, Output),
+              0)
+        << Output;
+    ASSERT_EQ(run(*Dmd, {"-m64", "-of=" + Program, Host, Object}, Dir, Output),
+              0)
+        << Output;
+    ASSERT_EQ(run(Program, {}, Dir, Output), 0) << Output;
+    EXPECT_EQ(Output, Expected);
+  }
+#else
+  GTEST_SKIP() << "requires the x86-64 ELF D runtime";
 #endif
 }
 

@@ -10856,6 +10856,8 @@ void LLVMCWriter::writeFunction(llvm::Function &Fn) {
   // Analysis-only EH still emits the same native instruction expressions.
   // Their fallback macros and target attributes belong to every definition.
   if (EmitFunctionWrapper)
+    llvmc::writeDmdFrame(Fn, Img ? Img : Opts.Image, OS.stream());
+  if (EmitFunctionWrapper)
     OS << x86NativeFunctionPreamble(Fn, Opts.TheArch);
   if (GuardAnalysisOnlyFunctions && isAnalysisOnlyFunction(Fn) &&
       (Fn.hasFnAttribute(llvm_analysis_dispatch::FunctionAttribute) ||
@@ -10879,11 +10881,12 @@ void LLVMCWriter::writeAnalysisOnlyFunction(llvm::Function &Fn) {
     if (Fn.hasFnAttribute(llvm_analysis_dispatch::FunctionAttribute))
       OS << "/* neverd.analysis-only: tentative control flow or deferred "
             "native state proof; not binary-output evidence. */\n";
-    else if (Fn.hasFnAttribute(language_eh_md::ItaniumUnloweredAttribute))
-      OS << "/* neverd.analysis-only: recovered C++ exception flow as readable "
-            "C; "
-         << llvmc::itaniumUnloweredReason(Fn) << ". */\n";
-    else if (Fn.hasFnAttribute(GoSourceRefusalAttribute))
+    else if (Fn.hasFnAttribute(language_eh_md::ItaniumUnloweredAttribute)) {
+      const std::string Why = llvmc::itaniumUnloweredReason(Fn);
+      OS << "/* neverd.analysis-only: recovered "
+         << (llvm::StringRef(Why).starts_with("DMD ") ? "DMD" : "C++")
+         << " exception flow as readable C; " << Why << ". */\n";
+    } else if (Fn.hasFnAttribute(GoSourceRefusalAttribute))
       OS << "/* neverd.analysis-only: recovered Go defer, panic and recover as "
             "readable C; "
          << Fn.getFnAttribute(GoSourceRefusalAttribute).getValueAsString()

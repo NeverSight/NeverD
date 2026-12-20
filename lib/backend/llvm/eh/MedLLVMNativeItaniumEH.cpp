@@ -13,6 +13,7 @@
 
 #include "neverd/Common.h"
 #include "neverd/backend/DataSymbolMetadata.h"
+#include "neverd/backend/DmdCallSites.h"
 #include "neverd/backend/ExceptionRewriteContract.h"
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/llvm/LLVMName.h"
@@ -22,6 +23,7 @@
 #include "neverd/libc/LibCUnwind.h"
 #include "neverd/loader/ExceptionInfo.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
@@ -133,23 +135,33 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
     if (!Site.GuardedRange.isValid() || !EH.ownsCode(Site.GuardedRange))
       return false;
 
-  // Address-form LSDA call-site rows partition code.  Overlapping rows do not
-  // have a defined priority in the ABI, so choosing an "innermost" row would
-  // invent semantics.  Equal endpoints are valid adjacent ranges.
-  std::vector<const ItaniumCallSite *> OrderedSites;
-  OrderedSites.reserve(Itanium.CallSites.size());
-  for (const ItaniumCallSite &Site : Itanium.CallSites)
-    OrderedSites.push_back(&Site);
-  std::sort(
-      OrderedSites.begin(), OrderedSites.end(),
-      [](const ItaniumCallSite *Left, const ItaniumCallSite *Right) {
-        return std::tie(Left->GuardedRange.Begin, Left->GuardedRange.End) <
-               std::tie(Right->GuardedRange.Begin, Right->GuardedRange.End);
-      });
-  for (size_t I = 1; I < OrderedSites.size(); ++I)
-    if (OrderedSites[I - 1]->GuardedRange.End >
-        OrderedSites[I]->GuardedRange.Begin)
+  // Only the DMD source bridge reconstructs the nested LSDA. Native LLVM
+  // code generation and other personalities still require a partition.
+  std::optional<DmdCallSites> Dmd;
+  if (AnalysisRecoveryForSource && TargetArch == Arch::X64 &&
+      TargetFormat == BinaryFormat::ELF &&
+      EH.Personality == ExceptionPersonality::DmdPersonalityV0) {
+    std::string Why;
+    Dmd = DmdCallSites::read(EH, Why);
+    if (!Dmd || Dmd->Entry != Func.Entry)
       return false;
+  }
+  if (!Dmd) {
+    std::vector<const ItaniumCallSite *> OrderedSites;
+    OrderedSites.reserve(Itanium.CallSites.size());
+    for (const ItaniumCallSite &Site : Itanium.CallSites)
+      OrderedSites.push_back(&Site);
+    std::sort(
+        OrderedSites.begin(), OrderedSites.end(),
+        [](const ItaniumCallSite *Left, const ItaniumCallSite *Right) {
+          return std::tie(Left->GuardedRange.Begin, Left->GuardedRange.End) <
+                 std::tie(Right->GuardedRange.Begin, Right->GuardedRange.End);
+        });
+    for (size_t I = 1; I < OrderedSites.size(); ++I)
+      if (OrderedSites[I - 1]->GuardedRange.End >
+          OrderedSites[I]->GuardedRange.Begin)
+        return false;
+  }
 
   std::map<uint64_t, const ItaniumAction *> Actions;
   for (const ItaniumAction &Action : Itanium.Actions)
@@ -313,6 +325,11 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
 
   auto InnermostSite = [&](va_t Address,
                            bool &Ambiguous) -> const ItaniumCallSite * {
+    if (Dmd) {
+      const auto I = Dmd->scopeAt(Address);
+      Ambiguous = !I;
+      return I ? Dmd->Scopes[*I].Site : nullptr;
+    }
     const ItaniumCallSite *Best = nullptr;
     uint64_t BestSize = std::numeric_limits<uint64_t>::max();
     Ambiguous = false;
@@ -384,19 +401,23 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
         llvm::MDNode::get(*Ctx, {llvm::MDString::get(*Ctx, PersonalitySymbol),
                                  mdUInt(*Ctx, 0, 32), mdUInt(*Ctx, 0, 32),
                                  mdUInt(*Ctx, 0, 32), mdUInt(*Ctx, 0, 32)}));
-    exception_rewrite::setContract(LLVMFunc,
-                                   exception_rewrite::SourceState::Complete,
-                                   exception_rewrite::LoweringState::Complete);
+    if (!Dmd)
+      exception_rewrite::setContract(
+          LLVMFunc, exception_rewrite::SourceState::Complete,
+          exception_rewrite::LoweringState::Complete);
     return true;
   }
 
   struct PadPlan {
     va_t Address = 0;
     llvm::BasicBlock *Block = nullptr;
-    int BlockId = -1;
+    std::vector<const MedBlock *> PhiTargets;
     PadSemantics Semantics;
     llvm::BasicBlock *UnwindBlock = nullptr;
     std::vector<llvm::Constant *> Clauses;
+    // A DMD catch can fall through to an enclosing catch or cleanup
+    // according to the class of the exception. The personality chooses.
+    std::map<unsigned, llvm::BasicBlock *> OtherLandings;
   };
   struct CallPlan {
     llvm::CallInst *Call = nullptr;
@@ -409,7 +430,7 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
   Calls.reserve(ProtectedCalls.size());
 
   auto ResolveHandler = [&](va_t Address, llvm::BasicBlock *&Block,
-                            int &BlockId) {
+                            PadPlan &Pad) {
     const MedBlock *Match = nullptr;
     for (const MedBlock &Candidate : Func.Blocks) {
       if (Candidate.StartAddr != Address)
@@ -425,7 +446,8 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
         It->second == &LLVMFunc.getEntryBlock() || It->second->isLandingPad())
       return false;
     Block = It->second;
-    BlockId = Match->Id;
+    if (!llvm::is_contained(Pad.PhiTargets, Match))
+      Pad.PhiTargets.push_back(Match);
     return true;
   };
 
@@ -440,7 +462,7 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
         return false;
       PadSemantics Semantics = PlannedSemantics->second;
       for (const std::unique_ptr<PadPlan> &Candidate : Pads)
-        if (Candidate->Address == Protected.Site->LandingPadVA &&
+        if (!Dmd && Candidate->Address == Protected.Site->LandingPadVA &&
             SameSemantics(Candidate->Semantics, Semantics)) {
           Pad = Candidate.get();
           break;
@@ -449,8 +471,21 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
         auto NewPad = std::make_unique<PadPlan>();
         NewPad->Address = Protected.Site->LandingPadVA;
         NewPad->Semantics = std::move(Semantics);
-        if (!ResolveHandler(NewPad->Address, NewPad->Block, NewPad->BlockId))
+        if (!ResolveHandler(NewPad->Address, NewPad->Block, *NewPad))
           return false;
+        if (Dmd) {
+          const auto Index =
+              static_cast<unsigned>(Protected.Site - Itanium.CallSites.data());
+          for (unsigned I : Dmd->Scopes[Index].Destinations) {
+            if (I == Index)
+              continue;
+            llvm::BasicBlock *Other = nullptr;
+            if (!ResolveHandler(Dmd->Scopes[I].Site->LandingPadVA, Other,
+                                *NewPad))
+              return false;
+            NewPad->OtherLandings.emplace(I, Other);
+          }
+        }
         Pad = NewPad.get();
         Pads.push_back(std::move(NewPad));
       }
@@ -460,20 +495,19 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
     if (!Protected.Call->getParent() || !Protected.Call->getNextNode() ||
         !Protected.Call->getParent()->getTerminator())
       return false;
-    const MedBlock *Target = nullptr;
-    for (const MedBlock &Block : Func.Blocks)
-      if (Block.Id == Pad->BlockId) {
-        Target = &Block;
-        break;
-      }
-    if (!Target)
-      return false;
-    for (const PhiNode &Phi : Target->Phis)
-      for (const auto &[IncomingPred, Incoming] : Phi.Args)
-        if (IncomingPred == Protected.PredId &&
-            (Phi.Output.isConst() || Phi.Output.Size == 0 ||
-             Incoming.Size == 0))
-          return false;
+    // Before a DMD invocation the chosen pad is still unknown. All its
+    // alternatives can take parallel copies if the destinations are
+    // distinct SSA slots, keyed as setVar keys them.
+    std::set<std::pair<int, int>> Outputs;
+    for (const MedBlock *Target : Pad->PhiTargets)
+      for (const PhiNode &Phi : Target->Phis)
+        for (const auto &[IncomingPred, Incoming] : Phi.Args)
+          if (IncomingPred == Protected.PredId &&
+              (Phi.Output.isConst() || Phi.Output.Size == 0 ||
+               Incoming.Size == 0 ||
+               (Pad->PhiTargets.size() > 1 &&
+                !Outputs.emplace(Phi.Output.Id, Phi.Output.SSAVer).second)))
+            return false;
     Calls.push_back({Protected.Call, Protected.PredId, Pad});
   }
   if (Calls.size() != RequiredCalls)
@@ -662,6 +696,9 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
   for (const std::unique_ptr<PadPlan> &Pad : Pads) {
     if (CleanedHandlers.insert(Pad->Block).second)
       RemoveNoreturnFallthroughs(Pad->Block);
+    for (const auto &Other : Pad->OtherLandings)
+      if (CleanedHandlers.insert(Other.second).second)
+        RemoveNoreturnFallthroughs(Other.second);
     Pad->UnwindBlock = llvm::BasicBlock::Create(
         *Ctx, "eh.pad." + llvm::utohexstr(Pad->Address), &LLVMFunc, Pad->Block);
     llvm::IRBuilder<> Builder(Pad->UnwindBlock);
@@ -669,22 +706,16 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
   }
 
   auto EmitExceptionalPhiCopies = [&](const CallPlan &Plan) {
-    const MedBlock *Target = nullptr;
-    for (const MedBlock &Block : Func.Blocks)
-      if (Block.Id == Plan.Pad->BlockId) {
-        Target = &Block;
-        break;
-      }
-    assert(Target && "preflight lost the exceptional phi target");
     llvm::IRBuilder<> Builder(Plan.Call);
     std::vector<std::pair<MedVar, llvm::Value *>> Pending;
-    for (const PhiNode &Phi : Target->Phis)
-      for (const auto &[IncomingPred, Incoming] : Phi.Args)
-        if (IncomingPred == Plan.PredId) {
-          llvm::Value *Value =
-              getPhiIncomingValue(Incoming, Phi.Output.Size, Builder);
-          Pending.emplace_back(Phi.Output, Value);
-        }
+    for (const MedBlock *Target : Plan.Pad->PhiTargets)
+      for (const PhiNode &Phi : Target->Phis)
+        for (const auto &[IncomingPred, Incoming] : Phi.Args)
+          if (IncomingPred == Plan.PredId) {
+            llvm::Value *Value =
+                getPhiIncomingValue(Incoming, Phi.Output.Size, Builder);
+            Pending.emplace_back(Phi.Output, Value);
+          }
     for (auto &[Output, Value] : Pending)
       setVar(Output, Value, Builder);
   };
@@ -710,6 +741,13 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
     Invoke->setAttributes(Plan.Call->getAttributes());
     Invoke->setDebugLoc(Plan.Call->getDebugLoc());
     Invoke->copyMetadata(*Plan.Call);
+    if (Dmd)
+      Invoke->setMetadata(
+          language_eh_md::DmdCallAttachment,
+          llvm::MDNode::get(*Ctx,
+                            {mdUInt(*Ctx, Dmd->Entry, 64),
+                             mdUInt(*Ctx, MarkedSourceCalls->at(Plan.Call), 64),
+                             mdUInt(*Ctx, Plan.Pad->Address, 64)}));
     Plan.Call->replaceAllUsesWith(Invoke);
     CallSiteAddrs.erase(Plan.Call);
     Plan.Call->eraseFromParent();
@@ -734,7 +772,10 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
     Call->setMetadata(language_eh_md::ItaniumTerminateAttachment,
                       llvm::MDNode::get(*Ctx, {}));
 
-  auto *ResultTy = llvm::StructType::get(PtrTy, I32Ty);
+  // The source bridge also delivers the chosen scope. The selector is
+  // still the original filter, which need not identify a unique landing.
+  auto *ResultTy = Dmd ? llvm::StructType::get(PtrTy, I32Ty, I32Ty)
+                       : llvm::StructType::get(PtrTy, I32Ty);
   auto &Entry = CurFunc->getEntryBlock();
   llvm::IRBuilder<> AllocBuilder(&Entry, Entry.begin());
   const unsigned PointerSize = getTargetRegInfo(TargetArch).PointerSize;
@@ -759,6 +800,15 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
     Builder.CreateStore(Builder.CreatePtrToInt(Exception, ExceptionTy),
                         EHExceptionAlloca);
     Builder.CreateStore(Selector, EHSelectorAlloca);
+    if (!Pad->OtherLandings.empty()) {
+      auto *Chosen = Builder.CreateExtractValue(LandingPad, 2, "lp.scope");
+      auto *Old = Pad->UnwindBlock->getTerminator();
+      auto *Dispatch =
+          Builder.CreateSwitch(Chosen, Pad->Block, Pad->OtherLandings.size());
+      for (const auto &[Scope, Target] : Pad->OtherLandings)
+        Dispatch->addCase(Builder.getInt32(Scope), Target);
+      Old->eraseFromParent();
+    }
   }
 
   LLVMFunc.setMetadata(
@@ -789,7 +839,9 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
     // `_ZTI` object of that type. One of a type with internal linkage, whose
     // name starts with `*`, has no symbol another object can name.
     std::string Symbol;
-    if (CxxRTTI && (Name.starts_with("_ZTI") || Name.starts_with("__ZTI")))
+    if (Dmd)
+      Symbol = Name.str();
+    else if (CxxRTTI && (Name.starts_with("_ZTI") || Name.starts_with("__ZTI")))
       Symbol = typeInfoNameForLLVM(*Entry);
     else if (CxxRTTI && !Name.empty() && !Name.starts_with("*"))
       Symbol = ("_ZTI" + Name).str();
@@ -805,10 +857,13 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
   if (!TypeEntries.empty())
     LLVMFunc.setMetadata(language_eh_md::ItaniumTypesAttachment,
                          llvm::MDNode::get(*Ctx, TypeEntries));
-  exception_rewrite::setContract(LLVMFunc,
-                                 exception_rewrite::SourceState::Complete,
-                                 exception_rewrite::LoweringState::Complete,
-                                 RequiredCalls, Calls.size(), 0);
+  // Only the C bridge supplies the third landing-pad result (chosen scope).
+  // Keep the native rewrite contract Missing for this source projection.
+  if (!Dmd)
+    exception_rewrite::setContract(LLVMFunc,
+                                   exception_rewrite::SourceState::Complete,
+                                   exception_rewrite::LoweringState::Complete,
+                                   RequiredCalls, Calls.size(), 0);
   return true;
 }
 

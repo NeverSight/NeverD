@@ -17,6 +17,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../CExceptionSupport.h"
+#include "../DmdInvoke.h"
 #include "HighCWriter.h"
 
 #include "neverd/backend/c/pass/HighC/HighCPasses.h"
@@ -153,7 +154,14 @@ bool HighCWriter::lowersItaniumExceptions(const HighFunc &Func) const {
          Func.ExceptionMetadata && Func.ExceptionMetadata->Itanium &&
          Func.ExceptionMetadata->Itanium->IsCallSiteAddressForm &&
          cExceptionPersonalityProfile(Func.ExceptionMetadata->Personality,
-                                      Opts.TheArch, Opts.Format) != 0;
+                                      Opts.TheArch, Opts.Format) != 0 &&
+         (Func.ExceptionMetadata->Personality !=
+              ExceptionPersonality::DmdPersonalityV0 ||
+          (llvm::any_of(Func.ExceptionMetadata->Itanium->CallSites,
+                        [](const ItaniumCallSite &Site) {
+                          return Site.LandingPadVA != 0;
+                        }) &&
+           itaniumSupportGap(Func).empty()));
 }
 
 std::string HighCWriter::itaniumSupportGap(const HighFunc &Func) const {
@@ -163,12 +171,23 @@ std::string HighCWriter::itaniumSupportGap(const HighFunc &Func) const {
           Func.ExceptionMetadata->Itanium->CallSites,
           [](const ItaniumCallSite &Site) { return Site.LandingPadVA != 0; }))
     return {};
-  return cExceptionSupportGap(Func.ExceptionMetadata->Personality, Opts.TheArch,
-                              Opts.Format);
+  auto Gap = cExceptionSupportGap(Func.ExceptionMetadata->Personality,
+                                  Opts.TheArch, Opts.Format);
+  if (Gap.empty() && Func.ExceptionMetadata->Personality ==
+                         ExceptionPersonality::DmdPersonalityV0) {
+    std::string Why;
+    if (Func.ExceptionMetadata->CodeRange.Begin != Func.Entry)
+      return "DMD exception flow has no C form: the frame belongs to another "
+             "function";
+    if (!DmdCallSites::read(*Func.ExceptionMetadata, Why))
+      return "DMD exception flow has no C form: " + Why;
+  }
+  return Gap;
 }
 
 void HighCWriter::collectItaniumInvokes(const HighFunc &Func) {
   ItaniumInvokes.clear();
+  DmdSites.reset();
   ItaniumPads.clear();
   ItaniumInvokesPrinted.clear();
   ItaniumCallSites.clear();
@@ -185,6 +204,12 @@ void HighCWriter::collectItaniumInvokes(const HighFunc &Func) {
       nullptr;
   const ExceptionFunction &EH = *Func.ExceptionMetadata;
   const ItaniumEHInfo &Itanium = *EH.Itanium;
+  if (EH.Personality == ExceptionPersonality::DmdPersonalityV0) {
+    std::string Why;
+    DmdSites = DmdCallSites::read(EH, Why);
+    if (!DmdSites)
+      throw std::invalid_argument("DMD exception flow has no C form: " + Why);
+  }
   if (Itanium.ParseStatus != ExceptionParseStatus::Complete)
     refuse("its call-site table is incomplete");
   std::map<uint64_t, const ItaniumAction *> Actions;
@@ -196,6 +221,14 @@ void HighCWriter::collectItaniumInvokes(const HighFunc &Func) {
 
   // The site that protects a call: the one row of the table that holds it.
   auto SiteOf = [&](va_t Address) -> const ItaniumCallSite * {
+    if (DmdSites) {
+      const auto I = DmdSites->scopeAt(Address);
+      if (!I)
+        throw std::invalid_argument(
+            "DMD exception flow has no C form: an uncovered call at 0x" +
+            llvm::utohexstr(Address));
+      return *I ? DmdSites->Scopes[*I].Site : nullptr;
+    }
     const ItaniumCallSite *Found = nullptr;
     for (const ItaniumCallSite &Site : Itanium.CallSites)
       if (Site.GuardedRange.contains(Address)) {
@@ -373,7 +406,10 @@ void HighCWriter::collectItaniumInvokes(const HighFunc &Func) {
       refuse("the call at 0x" + llvm::utohexstr(Call->CallSiteAddr) +
              " is an intrinsic");
     ItaniumInvoke Invoke;
-    Invoke.Pad = PadOf(*Site);
+    if (DmdSites)
+      Invoke.DmdScope = *DmdSites->scopeAt(Call->CallSiteAddr);
+    else
+      Invoke.Pad = PadOf(*Site);
     Invoke.Landing = Site->LandingPadVA;
     ItaniumInvokes.emplace(&S, std::move(Invoke));
     ItaniumCallSites.insert(Call->CallSiteAddr);
@@ -390,6 +426,16 @@ void HighCWriter::writeItaniumSupport(const HighFunc &Func) {
 }
 
 void HighCWriter::writeItaniumPads(const HighFunc &Func) {
+  if (DmdSites) {
+    const auto Name = dmdInvokeName(DmdSites->Entry);
+    if (Name == Func.Name || isOwnFunctionName(Name, {}))
+      throw std::invalid_argument(
+          "DMD exception flow has no C form: the call frame name is in use");
+    OS << "extern uint32_t " << Name
+       << "(void (*)(void *), void *, uint32_t, void **, intptr_t *);\n";
+    writeDmdInvoke(OS, *DmdSites);
+    return;
+  }
   OS << SupportInterface;
   if (cExceptionResumeRoutine(Opts.TheArch, Opts.Format, "_Unwind_Resume"))
     OS << SupportResumeRoutines;
@@ -551,8 +597,16 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent) {
       OS << "(void)neverd_eh_invoke(" << Invoke.Thunk << ", &neverd_eh_call, &"
          << Invoke.Pad << ", &neverd_eh_exception, &neverd_eh_selector);\n";
     } else {
-      OS << "if (neverd_eh_invoke(" << Invoke.Thunk << ", &neverd_eh_call, &"
-         << Invoke.Pad << ", &neverd_eh_exception, &neverd_eh_selector)) {\n";
+      if (DmdSites) {
+        OS << "uint32_t neverd_eh_landing = " << dmdInvokeName(DmdSites->Entry)
+           << "(" << Invoke.Thunk << ", &neverd_eh_call, " << Invoke.DmdScope
+           << ", &neverd_eh_exception, &neverd_eh_selector);\n";
+        emitIndent(Indent + 1);
+        OS << "if (neverd_eh_landing) {\n";
+      } else {
+        OS << "if (neverd_eh_invoke(" << Invoke.Thunk << ", &neverd_eh_call, &"
+           << Invoke.Pad << ", &neverd_eh_exception, &neverd_eh_selector)) {\n";
+      }
       if (ItaniumException) {
         emitIndent(Indent + 2);
         // The exception's pointer converts to the variable's type as an
@@ -574,6 +628,14 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent) {
         emitIndent(Indent + 2);
         OS << varName(*ItaniumSelector) << " = neverd_eh_selector;\n";
       }
+      if (DmdSites)
+        for (unsigned I : DmdSites->Scopes[Invoke.DmdScope].Destinations)
+          if (I != Invoke.DmdScope) {
+            emitIndent(Indent + 2);
+            OS << "if (neverd_eh_landing == " << I << ") goto L_"
+               << llvm::utohexstr(DmdSites->Scopes[I].Site->LandingPadVA)
+               << ";\n";
+          }
       emitIndent(Indent + 2);
       OS << "goto L_" << llvm::utohexstr(Invoke.Landing) << ";\n";
       emitIndent(Indent + 1);

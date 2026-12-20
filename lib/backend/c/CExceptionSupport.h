@@ -42,10 +42,13 @@ inline bool hasCExceptionSupport(Arch Target, BinaryFormat Format) {
   }
 }
 
-/// The rules neverd_eh_invoke follows for a landing pad of \p Personality in
-/// C built for \p Target in \p Format, as neverd_eh_pad.personality states
-/// them: NEVERD_EH_GXX_PERSONALITY_V0 (1), NEVERD_EH_GCC_PERSONALITY_V0 (2)
-/// or NEVERD_EH_RUST_PERSONALITY (3), or 0 where it enters none. On x64
+/// A separate native frame calls __dmd_personality_v0 directly.
+inline constexpr int kDmdNativeProfile = 4;
+
+/// How C built for \p Target in \p Format enters a \p Personality pad.
+/// Profiles 1-3 name neverd_eh_pad.personality values for neverd_eh_invoke
+/// (GXX, GCC and Rust). DMD uses kDmdNativeProfile.
+/// Zero where the C views have no way to enter the pad. On x64
 /// Windows MinGW-w64's routines reach those rules through SEH
 /// (`__gxx_personality_seh0`, `__gcc_personality_seh0`), as Rust's
 /// windows-gnu std does through rust_eh_personality.
@@ -65,6 +68,10 @@ inline int cExceptionPersonalityProfile(ExceptionPersonality Personality,
     return Windows ? 2 : 0;
   case ExceptionPersonality::RustEhPersonality:
     return 3;
+  case ExceptionPersonality::DmdPersonalityV0:
+    return Target == Arch::X64 && Format == BinaryFormat::ELF
+               ? kDmdNativeProfile
+               : 0;
   default:
     return 0;
   }
@@ -72,9 +79,8 @@ inline int cExceptionPersonalityProfile(ExceptionPersonality Personality,
 
 /// Why the C views cannot enter the landing pads of a function whose
 /// personality is \p Personality, built for \p Target in \p Format, where
-/// that personality is one of the C++, C and Rust routines whose pads
-/// neverd_eh_invoke enters: the support library implements it for no such
-/// target or unwinder. Such a function keeps its readable form, marked
+/// that personality requires neverd_eh_invoke or a native DMD frame that is
+/// unavailable on the target. Such a function keeps its readable form, marked
 /// analysis-only with this reason, as no pad of its C could run. Empty where
 /// the pads lower, and for any other personality.
 inline std::string cExceptionSupportGap(ExceptionPersonality Personality,
@@ -88,6 +94,11 @@ inline std::string cExceptionSupportGap(ExceptionPersonality Personality,
   case ExceptionPersonality::GccPersonalitySJ0:
   case ExceptionPersonality::RustEhPersonality:
     break;
+  case ExceptionPersonality::DmdPersonalityV0:
+    if (!cExceptionPersonalityProfile(Personality, Target, Format))
+      return "DMD exception flow has no C form: its native call frame "
+             "requires x86-64 ELF";
+    return {};
   default:
     return {};
   }

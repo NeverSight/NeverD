@@ -914,6 +914,61 @@ TEST(ItaniumEHEmitter, KeepsOrderedActionChainsDistinctAtOneHandler) {
   EXPECT_EQ(ClauseOrders[0][1], ClauseOrders[1][0]);
 }
 
+TEST(ItaniumEHEmitter, DmdOverlapsBelongToTheSourceViewOnly) {
+  constexpr va_t FunctionVA = 0x401000;
+  constexpr va_t MayThrowVA = 0x402000;
+  MedFunc Func =
+      makeSingleCallCleanupFunction("dmd_source", FunctionVA, MayThrowVA);
+  auto &EH = *Func.ExceptionMetadata;
+  EH.Personality = ExceptionPersonality::DmdPersonalityV0;
+  EH.Itanium->TypeTableEntryKind = ItaniumTypeTableEntryKind::OpaqueDescriptor;
+  ItaniumCallSite Envelope;
+  Envelope.GuardedRange = EH.CodeRange;
+  EH.Itanium->CallSites.insert(EH.Itanium->CallSites.begin(), Envelope);
+
+  for (bool Source : {false, true}) {
+    SCOPED_TRACE(Source);
+    MedLLVMEmitter Emitter;
+    Emitter.setAnalysisRecoveryForSource(Source);
+    llvm::LLVMContext Context;
+    auto Module =
+        Emitter.emit({Func}, Context, "dmd-overlap", Arch::X64,
+                     {{MayThrowVA, "may_throw"}}, nullptr, BinaryFormat::ELF);
+    ASSERT_NE(Module, nullptr);
+    const auto *Fn = Module->getFunction(Func.Name);
+    ASSERT_NE(Fn, nullptr);
+    EXPECT_EQ(Fn->getMetadata(language_eh_md::ItaniumAttachment) != nullptr,
+              Source);
+    const auto *State =
+        metadataInteger(Fn->getMetadata(exception_rewrite::FunctionAttachment),
+                        exception_rewrite::Lowering, 8);
+    ASSERT_NE(State, nullptr);
+    EXPECT_EQ(State->getZExtValue(),
+              static_cast<uint64_t>(exception_rewrite::LoweringState::Missing));
+    unsigned Invokes = 0;
+    for (const auto &Block : *Fn)
+      for (const auto &Inst : Block)
+        if (const auto *Call = llvm::dyn_cast<llvm::InvokeInst>(&Inst)) {
+          ++Invokes;
+          const auto *MD = Call->getMetadata(language_eh_md::DmdCallAttachment);
+          ASSERT_NE(MD, nullptr);
+          ASSERT_EQ(MD->getNumOperands(), 3u);
+          for (unsigned I = 0; I != 3; ++I) {
+            const auto *Value = metadataInteger(MD, I, 64);
+            ASSERT_NE(Value, nullptr);
+            const va_t Expected[] = {FunctionVA, FunctionVA + 4,
+                                     FunctionVA + 0x20};
+            EXPECT_EQ(Value->getZExtValue(), Expected[I]);
+          }
+          const auto *Pad = Call->getLandingPadInst();
+          ASSERT_NE(Pad, nullptr);
+          ASSERT_EQ(Pad->getType()->getStructNumElements(), 3u);
+          EXPECT_TRUE(Pad->getType()->getStructElementType(2)->isIntegerTy(32));
+        }
+    EXPECT_EQ(Invokes, Source ? 1u : 0u);
+  }
+}
+
 TEST(ItaniumEHEmitter, RejectsOverlappingAddressFormCallSites) {
   constexpr va_t FunctionVA = 0x100001000;
   constexpr va_t MayThrowVA = 0x100002000;

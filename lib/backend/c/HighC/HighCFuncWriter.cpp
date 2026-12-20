@@ -1802,9 +1802,12 @@ void HighCWriter::writeAnalysisOnlyFunction(const HighFunc &Func) {
             "as readable C; "
          << Go->second << ". */\n";
     else if (const std::string Gap = itaniumSupportGap(Func); !Gap.empty())
-      OS << "/* neverd.analysis-only: recovered C++ exception flow as readable "
-            "C; "
-         << Gap << ". */\n";
+      OS << "/* neverd.analysis-only: recovered "
+         << (Func.ExceptionMetadata->Personality ==
+                     ExceptionPersonality::DmdPersonalityV0
+                 ? "DMD"
+                 : "C++")
+         << " exception flow as readable C; " << Gap << ". */\n";
     else
       OS << "/* neverd.analysis-only: recovered Windows SEH/C++ as readable C. "
             "*/\n";
@@ -8206,11 +8209,19 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
   // The printed invokes are ordered by where they sit in memory, so name the
   // lowest pad: the reason then depends on the input alone.
   va_t Unlabelled = 0;
-  for (const HighStmt *Printed : ItaniumInvokesPrinted)
-    if (const va_t Landing = ItaniumInvokes.at(Printed).Landing;
-        Landing && !EmittedLabels.count(Landing) &&
+  const auto CheckLanding = [&](va_t Landing) {
+    if (Landing && !EmittedLabels.count(Landing) &&
         (!Unlabelled || Landing < Unlabelled))
       Unlabelled = Landing;
+  };
+  for (const HighStmt *Printed : ItaniumInvokesPrinted) {
+    const auto &Invoke = ItaniumInvokes.at(Printed);
+    if (DmdSites)
+      for (unsigned I : DmdSites->Scopes[Invoke.DmdScope].Destinations)
+        CheckLanding(DmdSites->Scopes[I].Site->LandingPadVA);
+    else
+      CheckLanding(Invoke.Landing);
+  }
   if (Unlabelled)
     throw std::invalid_argument(
         "C++ exception flow has no C form: the landing pad at 0x" +
@@ -8228,7 +8239,8 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
         llvm::utohexstr(Func.GoSource->DeferReturn) + " prints no label");
   // Microsoft C++ invokes print as Itanium ones do, through their own
   // support routine.
-  if (!ItaniumInvokesPrinted.empty() && lowersItaniumExceptions(Func))
+  if (!ItaniumInvokesPrinted.empty() && !DmdSites &&
+      lowersItaniumExceptions(Func))
     noteItaniumCExceptionSupport(Opts);
   if (MsvcSupportWritten)
     noteMsvcCExceptionSupport(Opts);

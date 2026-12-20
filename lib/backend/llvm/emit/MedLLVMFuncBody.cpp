@@ -24,6 +24,7 @@
 #include "neverd/ArchSupport.h"
 #include "neverd/Common.h"
 #include "neverd/Limits.h"
+#include "neverd/backend/DmdCallSites.h"
 #include "neverd/backend/LLVMAnalysisDispatch.h"
 #include "neverd/backend/LLVMControlFlowFailure.h"
 #include "neverd/backend/LLVMSourceUnknownValue.h"
@@ -1499,9 +1500,19 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
       Func.ExceptionMetadata->Itanium &&
       llvm::any_of(
           Func.ExceptionMetadata->Itanium->CallSites,
-          [](const ItaniumCallSite &Site) { return Site.LandingPadVA != 0; }))
+          [](const ItaniumCallSite &Site) { return Site.LandingPadVA != 0; })) {
     // Its landing pads have no IR form: the body keeps no handler.
-    LLVMFunc->addFnAttr(language_eh_md::ItaniumUnloweredAttribute);
+    std::string Reason;
+    if (AnalysisRecoveryForSource &&
+        Func.ExceptionMetadata->Personality ==
+            ExceptionPersonality::DmdPersonalityV0) {
+      std::string Why;
+      if (DmdCallSites::read(*Func.ExceptionMetadata, Why))
+        Why = "its landing pads did not lower";
+      Reason = "DMD exception flow has no C form: " + Why;
+    }
+    LLVMFunc->addFnAttr(language_eh_md::ItaniumUnloweredAttribute, Reason);
+  }
 
   if (AnalysisRecoveryForSource && TargetArch == Arch::X86 &&
       TargetFormat == BinaryFormat::COFF)

@@ -14,6 +14,11 @@
 
 namespace llvm {
 class Function;
+class raw_ostream;
+} // namespace llvm
+
+namespace neverd {
+struct BinaryImage;
 }
 
 namespace neverd::llvmc {
@@ -55,7 +60,12 @@ enum class ItaniumLowering {
 /// which nothing it calls now consults. Nothing changes unless every one of
 /// them can, and \p Why then says what could not.
 ItaniumLowering lowerItaniumExceptions(llvm::Function &Function, Arch Target,
-                                       BinaryFormat Format, std::string &Why);
+                                       BinaryFormat Format, std::string &Why,
+                                       const BinaryImage *Image = nullptr);
+
+/// Emit the native frame for a definition that retained DMD call sites.
+void writeDmdFrame(const llvm::Function &Function, const BinaryImage *Image,
+                   llvm::raw_ostream &OS);
 
 /// Why the C of \p Function, built for \p Target in \p Format, cannot
 /// enter its landing pads of a C++, C or Rust personality: the support
