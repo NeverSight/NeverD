@@ -38,6 +38,14 @@ uint16_t ne_s1_0000(uint16_t sp_2, uint16_t sp_4);
 `sp_2` denotes the word at SS:[SP + 2] **before** the first instruction.
 Offsets are decimal bytes. A far return occupies four bytes, so the first
 argument above it is `sp_4`. Other inputs name registers such as `cx`.
+Saving and restoring a register does not by itself add a parameter.
+
+An ordinary BP frame can start with `push bp` and `mov bp,sp` or with
+`enter size,0` for an even byte count. Word pushes and pops can save
+registers before or inside the frame. A pushed word and a BP-relative
+access to the same two bytes share one value. Each join must agree on
+the stack depth and the position of the saved BP. A newly allocated
+local needs a write even if an earlier allocation used the same address.
 
 The supported subset includes word moves, exchanges between registers,
 integer addition and subtraction with or without carry or borrow, `clc`,

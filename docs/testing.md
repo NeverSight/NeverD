@@ -25495,7 +25495,11 @@ bytes, invoke `ne --c` and compile the resulting functions with Clang at
 loops, implicit sign extensions and a separately selected exported entry.
 Arithmetic cases cover carry chains, both halves of signed and unsigned
 products, full-width double shifts and rotations through carry in registers
-and local words. Negative cases include a flag left undefined by a multiply
+and local words. Frame cases mix pushes, pops and BP-relative accesses,
+check near and far arguments after register saves and verify that an
+unused save adds no parameter. Reading a newly allocated word before a
+write must fail even when the value is discarded or its address reused.
+Negative cases include a flag left undefined by a multiply
 or shift and a carry read across a stack adjustment. They must produce an
 error with no C on standard output.
 

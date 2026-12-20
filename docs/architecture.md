@@ -28422,13 +28422,19 @@ marked output remains intact for the byte-for-byte navigation proof.
 and relocation coverage. `decode/X86/X86WordOpcode.h` resolves the implicit
 widths of accumulator extensions for the listing and the lifter.
 `lift/X86/X86NEWord.cpp` follows the selected entry, checks each frame
-transition and maps private BP-relative words to function temporaries.
+transition and maps private stack words to function temporaries. Both SP
+and the saved BP have known depths below entry SP. A push, a pop and a
+BP-relative access therefore agree on word identity, including when
+register saves precede the BP frame. Definitions cannot cross a fresh
+allocation of the same word.
 The x86 lifter supplies integer and flag operations. The word adapter
 consults its multiply and shift rules for flags that become undefined.
 Backward propagation along control-flow edges rejects reads of these
 flags before a new definition, including carry consumed by arithmetic.
 The same pass identifies the entry words, detects unbound flags and
-local reads, and requires an AX definition on every return path.
+local reads, and requires an AX definition on every return path. After
+validating all reads, a second pass starts from branches and returns.
+Only values that can affect control flow or the result need parameters.
 
 `pipeline/NERecovery.cpp` selects the module entry or an exported ordinal.
 It uses the portable source carrier to pass the proven words through
