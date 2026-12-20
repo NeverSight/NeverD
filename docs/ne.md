@@ -40,10 +40,16 @@ Offsets are decimal bytes. A far return occupies four bytes, so the first
 argument above it is `sp_4`. Other inputs name registers such as `cx`.
 
 The supported subset includes word moves, exchanges between registers,
-integer addition, subtraction, logic, comparisons, `cbw`, `cwd`, direct
-branches, counted loops and private BP-relative locals. Each return path
-must establish AX and restore the frame. A branch that needs incoming
-flags, a read of an uninitialized local, a call, an interrupt, a prefixed
+integer addition and subtraction with or without carry or borrow, `clc`,
+`stc`, `cmc`, `mul`, `imul`, logic, comparisons, `cbw`, `cwd`, direct
+branches, counted loops and private BP-relative locals. Word shifts,
+including `shld` and `shrd`, and rotations, including `rcl` and `rcr`,
+accept constant counts from 1 through 16.
+
+Each return path must establish AX and restore the frame. An instruction
+that needs an incoming or undefined flag stops recovery. For example,
+`mul bx` can feed a carry branch but cannot supply a zero flag for `jz`.
+A read of an uninitialized local, a call, an interrupt, a prefixed
 instruction, a relocation in the routine or an unproved memory access
 stops recovery with a diagnostic. No partial source is printed. Use
 `--code` separately to inspect the instructions. `--c` excludes `--json`
