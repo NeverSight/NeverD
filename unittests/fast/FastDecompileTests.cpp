@@ -4658,6 +4658,116 @@ size_t timesWritten(const std::string &Function, llvm::StringRef Line) {
   return Count;
 }
 
+/// The text of each function of x86-64 code at 0x401000.
+std::string
+decompileCode(llvm::ArrayRef<uint8_t> Code,
+              const std::vector<std::pair<va_t, std::string>> &Functions,
+              va_t Entry = 0x401000, llvm::ArrayRef<uint8_t> Data = {}) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = Entry;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.begin(), Code.end());
+  if (!Data.empty())
+    fasttest::mapBytes(Image, ".data", 0x402000,
+                       SegmentFlags::Readable | SegmentFlags::Writable,
+                       Data.begin(), Data.end());
+  return fasttest::decompile(Image, Functions);
+}
+
+// What a call left that the function itself then read was called for to be
+// read there: with no caller that reads what the function leaves, it hands
+// nothing back.
+//
+//   probe:  push %rbx; mov %rdi, %rbx; call helper; test %eax, %eax; je 1f;
+//           movl $1, (%rbx); 1: pop %rbx; ret
+//   both:   push %rbx; mov %rsi, %rbx; test %edi, %edi; je 1f;
+//           mov %rsi, %rdi; call helper; test %eax, %eax; je 1f;
+//           movl $1, (%rbx); 1: pop %rbx; ret
+//   helper: mov (%rdi), %eax; ret
+//   caller: push %rbx; mov %rdi, %rbx; call probe; mov %rbx, %rsi;
+//           mov $1, %edi; call both; xor %eax, %eax; pop %rbx; ret
+//   reads:  call helper; add $1, %eax; ret
+constexpr uint8_t CallTestCode[] = {
+    0x53, 0x48, 0x89, 0xfb, 0xe8, 0x37, 0x00, 0x00, 0x00, 0x85, 0xc0,
+    0x74, 0x06, 0xc7, 0x03, 0x01, 0x00, 0x00, 0x00, 0x5b, 0xc3, 0x66,
+    0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x53,
+    0x48, 0x89, 0xf3, 0x85, 0xff, 0x74, 0x12, 0x48, 0x89, 0xf7, 0xe8,
+    0x10, 0x00, 0x00, 0x00, 0x85, 0xc0, 0x74, 0x06, 0xc7, 0x03, 0x01,
+    0x00, 0x00, 0x00, 0x5b, 0xc3, 0x0f, 0x1f, 0x40, 0x00, 0x8b, 0x07,
+    0xc3, 0x66, 0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x53, 0x48, 0x89, 0xfb, 0xe8, 0xa7, 0xff, 0xff,
+    0xff, 0x48, 0x89, 0xde, 0xbf, 0x01, 0x00, 0x00, 0x00, 0xe8, 0xba,
+    0xff, 0xff, 0xff, 0x31, 0xc0, 0x5b, 0xc3, 0x66, 0x0f, 0x1f, 0x44,
+    0x00, 0x00, 0xe8, 0xcb, 0xff, 0xff, 0xff, 0x83, 0xc0, 0x01, 0xc3};
+
+std::string decompileCallTest() {
+  return decompileCode(CallTestCode,
+                       {{0x401000, "probe"},
+                        {0x401020, "both"},
+                        {0x401040, "helper"},
+                        {0x401050, "caller"},
+                        {0x401070, "reads"}},
+                       /*Entry=*/0x401050);
+}
+
+TEST(FastDecompile, WhatACallLeftAndTheFunctionReadIsNotHandedBack) {
+  const std::string Text = decompileCallTest();
+  for (const char *Name : {"probe", "both"}) {
+    const std::string Function = functionText(Text, Name);
+    EXPECT_NE(Function.find("helper("), std::string::npos) << Function;
+    EXPECT_EQ(Function.find("return"), std::string::npos) << Function;
+  }
+  // A caller reads helper's result, so helper returns it.
+  EXPECT_TRUE(returnsAValue(functionText(Text, "helper"))) << Text;
+}
+
+// A function a pointer may call has callers the image does not show. It
+// returns nothing where its own code says so: no way out of it leaves a
+// value it wrote, only what a function that returns nothing left there. And
+// handing that back does not make the function it calls return a value.
+//
+//   probe:  push %rbx; mov %rdi, %rbx; call helper; test %eax, %eax; je 1f;
+//           movl $1, (%rbx); 1: pop %rbx; ret
+//   held:   sub $8, %rsp; call probe; add $8, %rsp; ret
+//   helper: mov (%rdi), %eax; ret
+//   entry:  xor %eax, %eax; ret
+//   reads:  call helper; add $1, %eax; ret
+//   data:   .quad held
+TEST(FastDecompile, AFunctionWithOtherCallersReturnsNothingByItsOwnCode) {
+  const uint8_t Code[] = {
+      0x53, 0x48, 0x89, 0xfb, 0xe8, 0x27, 0x00, 0x00, 0x00, 0x85, 0xc0, 0x74,
+      0x06, 0xc7, 0x03, 0x01, 0x00, 0x00, 0x00, 0x5b, 0xc3, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xec, 0x08,
+      0xe8, 0xd7, 0xff, 0xff, 0xff, 0x48, 0x83, 0xc4, 0x08, 0xc3, 0x66, 0x90,
+      0x8b, 0x07, 0xc3, 0x66, 0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x31, 0xc0, 0xc3, 0x66, 0x90, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe8, 0xdb, 0xff, 0xff,
+      0xff, 0x83, 0xc0, 0x01, 0xc3};
+  const uint8_t Data[] = {0x20, 0x10, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00};
+  const std::string Text = decompileCode(Code,
+                                         {{0x401000, "probe"},
+                                          {0x401020, "held"},
+                                          {0x401030, "helper"},
+                                          {0x401040, "entry"},
+                                          {0x401050, "reads"}},
+                                         /*Entry=*/0x401040, Data);
+  const std::string Held = functionText(Text, "held");
+  EXPECT_NE(Held.find("    probe(rdi);\n"), std::string::npos) << Held;
+  EXPECT_EQ(Held.find("return"), std::string::npos) << Held;
+  const std::string Probe = functionText(Text, "probe");
+  EXPECT_NE(Probe.find("helper("), std::string::npos) << Probe;
+  EXPECT_EQ(Probe.find("return"), std::string::npos) << Probe;
+  // The entry's own result stays, and so does what a caller reads.
+  EXPECT_NE(functionText(Text, "entry").find("return 0;"), std::string::npos)
+      << Text;
+  EXPECT_TRUE(returnsAValue(functionText(Text, "helper"))) << Text;
+}
+
 // The return a branch and the path around it both run on to is where they
 // join: it is written once, after the branch, when what it returns is the
 // same whichever way it was reached.

@@ -18142,6 +18142,10 @@ A function returns nothing where no caller reads what it leaves in the
 integer result register, and some way out of it leaves that register as its
 caller had it, which a function that returns a value does on no path, or
 every way out hands back only what functions that return nothing leave there.
+A register the function wrote and then read was a place it worked in, and
+what a call left there and the function itself then read was called for to
+be read there: neither is a value written to be returned, and a way out
+that leaves one leaves nothing.
 A caller reads a result where an instruction reads the register after the
 call, in the call's block or in a later one before anything writes it, or
 where a call or a jump takes the register as an argument while it still
@@ -18155,9 +18159,18 @@ it too. Only a function the image calls, that its dynamic symbol table does
 not name, whose address no word of data, relocation or constant of code
 holds, with the low bits a jump through it clears, and that is not the entry
 is known to have no callers beyond those; a caller left out of the text may
-read the result of anything it calls. Each return of a function that returns
-nothing is written `return;`, and a jump from it to another function is
-written as a call of that function followed by `return;`.
+read the result of anything it calls. A function that may have other callers
+returns nothing only where its own code says so: no way out of it leaves in
+the register a value it wrote or worked with, only what it was entered with
+or what functions that return nothing left. Where one register carries the
+first argument and the result, as on ARM, a way out that leaves it as the
+function was entered may hand that argument back, as may one that hands back
+what such a function left, so there such a function keeps its result. Each
+return of a function that returns nothing is written `return;`, and a jump
+from it to another function is written as a call of that function followed
+by `return;`. The `return;` a function's text ends with is not written
+where the function returns nothing or where no way out of it returns a
+value: the function ends where its text does.
 
 A call that cannot return contributes no registers to its caller's
 transitive write set. This matters for a check that preserves a result

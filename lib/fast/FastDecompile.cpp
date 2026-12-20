@@ -166,6 +166,13 @@ struct Summary {
   bool ResultUnknown = false;
   /// A way out leaves in it what the function wrote there to return.
   bool ResultSet = false;
+  /// A way out leaves in it what the function wrote, or a call of it left,
+  /// and the function then read: a value it worked with, which a caller it
+  /// does not know of may still be meant to read.
+  bool ResultWorked = false;
+  /// A way out leaves in it what the function was entered with: nothing,
+  /// or its first argument where one register carries both.
+  bool ResultUntouched = false;
   /// The integer results it passes on in a register to a call or a jump,
   /// as PassedHigh has them: a read where that callee takes the argument.
   llvm::SmallVector<PassedHigh, 0> ResultPassed;
@@ -2081,6 +2088,7 @@ void Worker::resultEvidence(Summary &Out) const {
   Out.ResultFrom.clear();
   Out.SlotResultFrom.clear();
   Out.ResultUnset = Out.ResultUnknown = Out.ResultSet = false;
+  Out.ResultWorked = Out.ResultUntouched = false;
   Out.ResultPassed.clear();
   Out.Addresses.clear();
   const auto Unique = [](AddressList &List) {
@@ -2261,18 +2269,24 @@ void Worker::resultEvidence(Summary &Out) const {
     if (llvm::any_of(Body.outs(B),
                      [&](const CellValue &C) { return C.Cell == Result; })) {
       if (B.ResultUses[0] & ResultReadSince)
-        Out.ResultUnset = true;
+        Out.ResultUnset = Out.ResultWorked = true;
       else
         Out.ResultSet = true;
       continue;
     }
     if (B.ResultOf[0] != NoStatement) {
-      From(Body.Statements[B.ResultOf[0]]);
+      // What a call left and the block itself then read was called for to
+      // be read there, as a register an instruction wrote and another
+      // read was written for that one: it is left over, not handed back.
+      if (B.ResultUses[0] & ResultReadSince)
+        Out.ResultUnset = Out.ResultWorked = true;
+      else
+        From(Body.Statements[B.ResultOf[0]]);
       continue;
     }
     const Block &Node = Graph.Blocks[At];
     if (At == Graph.Entry || Node.ExceptionEntry || Graph.preds(Node).empty()) {
-      Out.ResultUnset = true;
+      Out.ResultUnset = Out.ResultUntouched = true;
       continue;
     }
     for (uint32_t Pred : Graph.preds(Node))
@@ -4537,19 +4551,25 @@ llvm::Error run(const BinaryImage &Image,
   // result cells, and some way out of it leaves the integer one with
   // nothing it wrote there to return. Only a function the image calls,
   // does not export, and whose address nothing in code or data holds is
-  // known to have no other callers. A single-body reading cannot exclude
-  // result uses in the other listed functions, even for a recursive call.
+  // known to have no other callers. One that may have others returns
+  // nothing where its own code says so: no way out of it leaves in the
+  // cell a value it wrote or worked with, only what its caller had there
+  // or what functions that return nothing left. A single-body reading
+  // cannot exclude result uses in the other listed functions, even for a
+  // recursive call.
   if (!Only && Count != 0) {
     // Only listed entries can lose their result. A call of a stub reads
     // through to its owner, but only a direct call counts for Called.
-    std::vector<uint8_t> Called(Count), ReadBy(Count);
+    // Held are those other callers may reach: by an address, or by name
+    // from another module.
+    std::vector<uint8_t> Called(Count), ReadBy(Count), Held(Count);
     const auto Keep = [&](size_t I) {
       if (I != NoFunction)
         ReadBy[I] = 1;
     };
     const auto KeepEntry = [&](va_t Address) {
       if (auto It = IndexOf.find(Address); It != IndexOf.end())
-        Keep(It->second);
+        Held[It->second] = 1;
     };
     llvm::DenseSet<va_t> SlotRead;
     for (size_t I = 0; I < Count; ++I) {
@@ -4594,7 +4614,7 @@ llvm::Error run(const BinaryImage &Image,
           Pieces.push_back({&Seg, Off,
                             std::min(Seg.Data.size(),
                                      Off + fast::limits::kDataScanPieceBytes)});
-    std::vector<std::vector<size_t>> Held(Pieces.size());
+    std::vector<std::vector<size_t>> InData(Pieces.size());
     parallelForEach(Pieces.size(), [&](auto Claim, size_t Total) {
       for (size_t P = Claim(); P < Total; P = Claim()) {
         const DataPiece &Piece = Pieces[P];
@@ -4616,13 +4636,13 @@ llvm::Error run(const BinaryImage &Image,
           const va_t At = Bits & ~Registers.JumpClears;
           if (At >= Entries.front() && At <= Entries.back())
             if (auto It = IndexOf.find(At); It != IndexOf.end())
-              Held[P].push_back(It->second);
+              InData[P].push_back(It->second);
         }
       }
     });
-    for (const auto &Found : Held)
+    for (const auto &Found : InData)
       for (size_t I : Found)
-        Keep(I);
+        Held[I] = 1;
     for (const RelocationEntry &Entry : Image.Relocations)
       for (const va_t At :
            {va_t(Entry.Addend), va_t(Entry.Addend) + Image.Base})
@@ -4658,12 +4678,35 @@ llvm::Error run(const BinaryImage &Image,
     // hands back from its callees is read.
     std::vector<uint8_t> Void(Count, 0);
     std::vector<size_t> PendingResultSources;
+    // Whether every caller is one of the image's own direct calls.
+    const auto Closed = [&](size_t I) { return Called[I] && !Held[I]; };
+    // Where one register carries the first argument and the result, a way
+    // out that leaves it as the function was entered may hand that
+    // argument back, and so may one that hands back what such a function
+    // left: only its callers say whether it does.
+    std::vector<uint8_t> Through(Count, 0);
+    if (!Registers.DedicatedIntegerResult) {
+      for (size_t I = 0; I < Count; ++I)
+        Through[I] = Summaries[I].ResultUntouched;
+      for (bool Changed = true; Changed;) {
+        Changed = false;
+        for (size_t I = 0; I < Count; ++I)
+          if (!Through[I] &&
+              llvm::any_of(Summaries[I].ResultFrom, [&](va_t Target) {
+                const size_t Own_ = Defined(Target);
+                return Own_ != NoFunction && Through[Own_];
+              }))
+            Through[I] = Changed = true;
+      }
+    }
     for (size_t I = 0; I < Count; ++I) {
       const Summary &S = Summaries[I];
       const va_t Entry = Entries[I];
-      Void[I] = S.Read && !S.ResultUnknown && !ReadBy[I] && Called[I] &&
-                Entry != Image.Entry && !Facts.PairResults.count(Entry) &&
-                !Facts.StackResults.count(Entry);
+      Void[I] =
+          S.Read && !S.ResultUnknown && !ReadBy[I] &&
+          (Closed(I) || (!S.ResultSet && !S.ResultWorked && !Through[I])) &&
+          Entry != Image.Entry && !Facts.PairResults.count(Entry) &&
+          !Facts.StackResults.count(Entry);
     }
     for (bool Changed = true; Changed;) {
       Changed = false;
@@ -4683,12 +4726,17 @@ llvm::Error run(const BinaryImage &Image,
         const size_t I = Initial ? K : PendingResultSources[K];
         const Summary &S = Summaries[I];
         if (Void[I]) {
-          if (S.ResultUnset || (!S.ResultSet && S.SlotResultFrom.empty() &&
-                                !S.ResultFrom.empty() &&
-                                llvm::all_of(S.ResultFrom, [&](va_t Target) {
-                                  const size_t Own_ = Defined(Target);
-                                  return Own_ != NoFunction && Void[Own_];
-                                }))) {
+          const auto FromNothing = [&] {
+            return S.SlotResultFrom.empty() &&
+                   llvm::all_of(S.ResultFrom, [&](va_t Target) {
+                     const size_t Own_ = Defined(Target);
+                     return Own_ != NoFunction && Void[Own_];
+                   });
+          };
+          if (Closed(I)
+                  ? S.ResultUnset ||
+                        (!S.ResultSet && !S.ResultFrom.empty() && FromNothing())
+                  : !S.ResultSet && !S.ResultWorked && FromNothing()) {
             if (!S.ResultFrom.empty() || !S.SlotResultFrom.empty()) {
               if (Initial)
                 PendingResultSources.push_back(I);

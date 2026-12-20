@@ -3546,11 +3546,11 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
       Tail = NoBlock;
     if (!Dry && !blockBody(X, Tail) && Tail != NoBlock)
       copy(X, Tail);
-    // A function that returns nothing ends where its text does, so the
-    // `return;` its own tree ends with says nothing. A label keeps the
-    // statement it names.
-    if (!Dry && Next == NoBlock && Level == 1 && Around.empty() &&
-        Flow->returnsNothing()) {
+    // A function ends where its text does, so a `return;` its own tree
+    // ends with says nothing where the function returns nothing, or where
+    // no way out of it returns a value. A label keeps the statement it
+    // names.
+    if (!Dry && Next == NoBlock && Level == 1 && Around.empty()) {
       constexpr llvm::StringLiteral Line("    return;\n");
       const llvm::StringRef Written(*Out);
       if (Written.ends_with(Line) &&
@@ -4952,7 +4952,11 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
                 "the frame and the\n    // check of it before returning.\n");
   EndingReturnBegin = EndingReturnEnd = 0;
   walk();
-  if (EndingReturnEnd == Text.size() && EndingReturnBegin != EndingReturnEnd)
+  // Where another way out returns a value, the `return;` says that this
+  // one returns none, and stays.
+  if (EndingReturnEnd == Text.size() && EndingReturnBegin != EndingReturnEnd &&
+      (Flow->returnsNothing() || llvm::StringRef(Text).substr(BodyStart).find(
+                                     "return ") == llvm::StringRef::npos))
     Text.resize(EndingReturnBegin);
   Text.append("}\n\n");
   // The frame slots the text names, each declared with the width it is
