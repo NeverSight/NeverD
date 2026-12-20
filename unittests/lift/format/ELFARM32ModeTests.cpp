@@ -11,6 +11,7 @@
 #include "neverd/backend/codegen/BinaryRewriter.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/ir/med/MedNoReturn.h"
@@ -3637,6 +3638,68 @@ leaf:
   const va_t Start = clearThumbBit(Both->Entry);
   ASSERT_NE(Both->ExceptionMetadata.findFunction(Start + 16), nullptr);
   EXPECT_FALSE(Detects(*Both, Start + 16));
+}
+
+// An M-profile image has system instructions of its own.  Its decoders read
+// them, and a critical section that saves PRIMASK, masks interrupts and
+// restores it is read by both routes as the instructions it holds.
+TEST_F(ELFARM32ModeTest, AnMProfileImageReadsItsSystemInstructions) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+
+  // Tag_CPU_arch v7E-M with Tag_CPU_arch_profile 'M'; the words are
+  // `mrs r3, primask` and `msr primask, r3`.
+  auto Image = loadStrippedSharedAssembly("m_system", R"(
+.syntax unified
+.eabi_attribute 6, 13
+.eabi_attribute 7, 77
+.text
+.thumb
+.globl _start
+.type _start,%function
+.thumb_func
+_start:
+  .inst.w 0xf3ef8310
+  cpsid i
+  ldr r2, [r0]
+  adds r2, #1
+  str r2, [r0]
+  .inst.w 0xf3838810
+  bx lr
+)",
+                                          /*StripSections=*/false,
+                                          /*WithStart=*/true);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  ASSERT_TRUE(Image->ARMMicrocontrollerProfile);
+  const va_t Start = clearThumbBit(Image->Entry);
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(*Image));
+  const uint8_t *Bytes = Image->readVA(Start, 4);
+  ASSERT_NE(Bytes, nullptr);
+  DecodedInsn First;
+  ASSERT_EQ(Dec.decodeOneForLift(Bytes, 4, Start, First), 4);
+  std::vector<LowOp> Ops;
+  Dec.liftToLow(First, Ops);
+  EXPECT_TRUE(llvm::any_of(Ops, [](const LowOp &Op) {
+    return Op.Opcode == NdOp::INTRINSIC && Op.NumInputs >= 1 &&
+           static_cast<Intrinsic>(Op.Inputs[0].Offset) == Intrinsic::ArmMrs;
+  }));
+
+  const std::string Library = tmpFile("m_system.so").string();
+  const auto Fast = exec(ndBin(), {"fast-decompile", Library});
+  ASSERT_TRUE(Fast.ok()) << Fast.err;
+  EXPECT_NE(Fast.out.find("__asm__(\"mrs %0, primask\")"), std::string::npos)
+      << Fast.out;
+  EXPECT_NE(Fast.out.find("__asm__(\"cpsid i\")"), std::string::npos)
+      << Fast.out;
+  EXPECT_NE(Fast.out.find("__asm__(\"msr primask, %0\", "), std::string::npos)
+      << Fast.out;
+  EXPECT_EQ(Fast.out.find("left out:"), std::string::npos) << Fast.out;
+
+  const auto Unit = exec(ndBin(), {"decompile", Library});
+  ASSERT_TRUE(Unit.ok()) << Unit.err;
+  EXPECT_NE(Unit.out.find("mrs %0, primask"), std::string::npos) << Unit.out;
+  EXPECT_NE(Unit.out.find("msr primask, %0"), std::string::npos) << Unit.out;
 }
 
 TEST_F(ELFARM32ModeTest, ASharedUnwindRecipeCanCoverTwoThumbCallbacks) {

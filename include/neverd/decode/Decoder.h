@@ -184,6 +184,9 @@ public:
   ~Decoder();
 
   bool init(Arch A, InstructionMode Mode = InstructionMode::Default);
+  /// Decode Thumb code of an M-profile processor, where no image says so:
+  /// with the profile's own system instructions (`mrs r0, primask`).
+  bool initARMMicrocontroller();
 
   /// Start from image evidence, then select the mode at each decoded address.
   bool init(const BinaryImage &Img);
@@ -484,6 +487,9 @@ private:
   uint8_t MIPSISARevision = 2;
   uint8_t MIPSHistoricalISA = 0;
   bool MIPSNeedsDecodeGuard = false;
+  /// The ARM handle reads the M-profile instruction set (BinaryImage's
+  /// ARMMicrocontrollerProfile).
+  bool ARMMicrocontroller = false;
   bool Strict = true;
   bool Detail = true;
   bool MIPSFPXXAsFR1 = false;

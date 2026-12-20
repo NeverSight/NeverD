@@ -395,7 +395,10 @@ verifyARMFunctionModeHints(const BinaryImage &Img,
             "ARM function mode hint has no materialized entry instruction");
       csh Handle = 0;
       const cs_mode DecodeMode =
-          Mode == InstructionMode::Thumb ? CS_MODE_THUMB : CS_MODE_ARM;
+          Mode != InstructionMode::Thumb ? CS_MODE_ARM
+          : Img.ARMMicrocontrollerProfile
+              ? static_cast<cs_mode>(CS_MODE_THUMB | CS_MODE_MCLASS)
+              : CS_MODE_THUMB;
       if (cs_open(CS_ARCH_ARM, DecodeMode, &Handle) != CS_ERR_OK)
         return llvm::createStringError(
             llvm::inconvertibleErrorCode(),
@@ -1158,8 +1161,13 @@ struct ARMModeDiscovery::State {
   }
 
   llvm::Error open() {
+    // An M-profile part's system instructions are its own.
+    const cs_mode Thumb =
+        Img.ARMMicrocontrollerProfile
+            ? static_cast<cs_mode>(CS_MODE_THUMB | CS_MODE_MCLASS)
+            : CS_MODE_THUMB;
     if (cs_open(CS_ARCH_ARM, CS_MODE_ARM, &Dec.ARM) != CS_ERR_OK ||
-        cs_open(CS_ARCH_ARM, CS_MODE_THUMB, &Dec.Thumb) != CS_ERR_OK ||
+        cs_open(CS_ARCH_ARM, Thumb, &Dec.Thumb) != CS_ERR_OK ||
         cs_option(Dec.ARM, CS_OPT_DETAIL, CS_OPT_ON) != CS_ERR_OK ||
         cs_option(Dec.Thumb, CS_OPT_DETAIL, CS_OPT_ON) != CS_ERR_OK ||
         !(Dec.ARMInsn = cs_malloc(Dec.ARM)) ||

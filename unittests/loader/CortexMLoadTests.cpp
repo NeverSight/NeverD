@@ -130,6 +130,7 @@ TEST(CortexMLoad, AnMProfileELFImageHoldsOnlyThumbCode) {
   auto Image = ELFLoader().load(std::string(Input.Path));
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
   EXPECT_EQ(Image->ARMRequiredMode, InstructionMode::Thumb);
+  EXPECT_TRUE(Image->ARMMicrocontrollerProfile);
   EXPECT_EQ(Image->instructionModeAt(0x8004), InstructionMode::Thumb);
 }
 
@@ -140,6 +141,7 @@ TEST(CortexMLoad, AnAProfileELFImageNamesNoStateForUnmarkedCode) {
   auto Image = ELFLoader().load(std::string(Input.Path));
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
   EXPECT_EQ(Image->ARMRequiredMode, InstructionMode::Default);
+  EXPECT_FALSE(Image->ARMMicrocontrollerProfile);
   EXPECT_FALSE(Image->instructionModeAt(0x8004));
 }
 

@@ -222,7 +222,9 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
   // symbol contradicting the processor refuses only the code it marks.
   if (Img.Arch == Arch::ARM)
     if (const auto Required = elf_loader::readARMRequiredMode(Obj)) {
+      // The build attributes require one state only of an M-profile part.
       Img.ARMRequiredMode = *Required;
+      Img.ARMMicrocontrollerProfile = true;
       Img.Mode = *Required;
     }
   if (IsRelocatable)

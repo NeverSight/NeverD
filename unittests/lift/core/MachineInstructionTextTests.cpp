@@ -355,6 +355,128 @@ TEST(MachineInstructionText, ARMKeepsStatusRegisterFields) {
   }
 }
 
+// An M-profile processor has system instructions of its own: the encoding
+// that reads a banked register on another profile reads a special register
+// such as PRIMASK here.  An MRS or MSR keeps the register's SYSm number.
+TEST(MachineInstructionText, ARMMProfileKeepsItsSpecialRegisters) {
+  const auto LiftM = [](std::vector<uint8_t> Bytes) {
+    Decoder Decode;
+    EXPECT_TRUE(Decode.initARMMicrocontroller());
+    DecodedInsn Instruction;
+    EXPECT_EQ(Decode.decodeOneForLift(Bytes.data(), Bytes.size(), 0x1000,
+                                      Instruction),
+              static_cast<int>(Bytes.size()));
+    std::vector<LowOp> Ops;
+    Decode.liftToLow(Instruction, Ops);
+    Lifted Result;
+    for (const LowOp &Op : Ops) {
+      if (Op.Opcode != NdOp::INTRINSIC || Op.NumInputs == 0 ||
+          !Op.Inputs[0].isConst())
+        continue;
+      Result.Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+      if (Op.NumInputs >= 2 && Op.Inputs[1].isConst())
+        Result.Operand = Op.Inputs[1].Offset;
+    }
+    return Result;
+  };
+  const struct {
+    std::vector<uint8_t> Bytes;
+    Intrinsic Id;
+    uint64_t Field;
+    const char *Asm;
+  } Cases[] = {
+      {{0xef, 0xf3, 0x10, 0x80},
+       Intrinsic::ArmMrs,
+       ArmMProfileRegister | 0x10,
+       "mrs $0, primask"},
+      {{0xef, 0xf3, 0x05, 0x80},
+       Intrinsic::ArmMrs,
+       ArmMProfileRegister | 0x05,
+       "mrs $0, ipsr"},
+      {{0xef, 0xf3, 0x13, 0x85},
+       Intrinsic::ArmMrs,
+       ArmMProfileRegister | 0x13,
+       "mrs $0, faultmask"},
+      {{0xef, 0xf3, 0x14, 0x84},
+       Intrinsic::ArmMrs,
+       ArmMProfileRegister | 0x14,
+       "mrs $0, control"},
+      // APSR is the register every profile spells so; the combined
+      // registers that hold it keep their own names.
+      {{0xef, 0xf3, 0x00, 0x81}, Intrinsic::ArmMrs, ArmMrsApsr, "mrs $0, apsr"},
+      {{0xef, 0xf3, 0x03, 0x82},
+       Intrinsic::ArmMrs,
+       ArmMProfileRegister | 0x03,
+       "mrs $0, xpsr"},
+      {{0x80, 0xf3, 0x11, 0x88},
+       Intrinsic::ArmMsr,
+       ArmMProfileRegister | ArmMProfileNzcvq | 0x11,
+       "msr basepri, $0"},
+      {{0x82, 0xf3, 0x12, 0x88},
+       Intrinsic::ArmMsr,
+       ArmMProfileRegister | ArmMProfileNzcvq | 0x12,
+       "msr basepri_max, $0"},
+      // The nzcvq field also writes Q, which the machine keeps.
+      {{0x81, 0xf3, 0x00, 0x88},
+       Intrinsic::ArmMsr,
+       ArmMProfileRegister | ArmMProfileNzcvq,
+       "msr apsr_nzcvq, $0"},
+  };
+  for (const auto &Case : Cases) {
+    SCOPED_TRACE(Case.Asm);
+    const Lifted Result = LiftM(Case.Bytes);
+    EXPECT_EQ(Result.Id, Case.Id);
+    EXPECT_EQ(Result.Operand, Case.Field);
+    EXPECT_EQ(armStatusInstructionAsm(Case.Id, Case.Field), Case.Asm);
+  }
+  // GE is lifted whole: `msr apsr_g, r1` leaves the machine alone.
+  EXPECT_EQ(LiftM({0x81, 0xf3, 0x00, 0x84}).Id, Intrinsic::None);
+  // Fields no such instruction has: a number no register has, an MSR with
+  // no field, the g field of a register that holds no APSR, and a read with
+  // the fields of a write.
+  EXPECT_EQ(armStatusInstructionAsm(Intrinsic::ArmMrs, ArmMProfileRegister | 4),
+            "");
+  EXPECT_EQ(
+      armStatusInstructionAsm(Intrinsic::ArmMsr, ArmMProfileRegister | 0x10),
+      "");
+  EXPECT_EQ(armStatusInstructionAsm(Intrinsic::ArmMsr,
+                                    ArmMProfileRegister | ArmMProfileGe | 0x10),
+            "");
+  EXPECT_EQ(armStatusInstructionAsm(Intrinsic::ArmMrs, ArmMProfileRegister |
+                                                           ArmMProfileNzcvq |
+                                                           0x10),
+            "");
+  EXPECT_EQ(armStatusInstructionAsm(Intrinsic::ArmMsr, ArmMProfileRegister |
+                                                           ArmMProfileNzcvq |
+                                                           ArmMProfileGe | 3),
+            "msr xpsr_nzcvqg, $0");
+
+  // A stack pointer the machine keeps may be the one the code runs on, and
+  // CONTROL chooses between them: `msr msp, r0`, `mrs r3, psp` and
+  // `msr control, r3` have no typed lift.
+  Decoder Decode;
+  ASSERT_TRUE(Decode.initARMMicrocontroller());
+  for (const std::vector<uint8_t> &Bytes :
+       {std::vector<uint8_t>{0x80, 0xf3, 0x08, 0x88},
+        std::vector<uint8_t>{0xef, 0xf3, 0x09, 0x83},
+        std::vector<uint8_t>{0x83, 0xf3, 0x14, 0x88}}) {
+    DecodedInsn Instruction;
+    ASSERT_EQ(Decode.decodeOneForLift(Bytes.data(), Bytes.size(), 0x1000,
+                                      Instruction),
+              4);
+    std::vector<LowOp> Ops;
+    EXPECT_THROW(Decode.liftToLow(Instruction, Ops), UnliftedInstruction);
+  }
+  // Another profile has no such instruction at these bytes.
+  Decoder Other;
+  ASSERT_TRUE(Other.init(Arch::ARM, InstructionMode::Thumb));
+  const std::vector<uint8_t> Primask{0xef, 0xf3, 0x10, 0x80};
+  DecodedInsn Instruction;
+  EXPECT_NE(Other.decodeOneForLift(Primask.data(), Primask.size(), 0x1000,
+                                   Instruction),
+            4);
+}
+
 TEST(MachineInstructionText, X86KeepsTheSanitizerCheckOfUD1) {
   // clang's -fsanitize-trap raises `ud1 eax, [eax + kind]`.
   expectLifted(Arch::X86, InstructionMode::Default, {0x0f, 0xb9, 0x40, 0x15},

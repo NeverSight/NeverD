@@ -14411,6 +14411,20 @@ Thumb code. The entry must exclude ARM by alignment or a failed ARM decode
 on the fallthrough path. A trailing alignment NOP stays outside the decoded
 span. Unresolved gaps keep their unknown mode.
 
+An M-profile processor runs Thumb code only and has system instructions of
+its own, which the build attributes of an ELF image, the CPU subtype of a
+Mach-O image or the vector table of a binary file state
+(`BinaryImage::ARMMicrocontrollerProfile`). Every decoder of such an image
+reads that instruction set: the encodings of `mrs r0, primask` and
+`msr basepri, r0` are no instruction of another profile, and a decoder that
+does not know them loses step at each. An MRS or MSR of a special register
+keeps the register's SYSm number as its field (`ArmMProfileRegister`), and
+the C routes run it as the instruction it is. The registers that hold APSR
+read and write the lifted flags as APSR does on every profile. A stack
+pointer the machine keeps may be the one the code runs on, and CONTROL
+chooses between the two, so a read of MSP or PSP and a write of either, of
+a stack limit or of CONTROL are not lifted, and the function says so.
+
 When recovering AAPCS32 arguments, an unread NZCV result of a Thumb frame
 adjustment does not expose the stack address. A byte saved from an incoming
 register still counts as an input if a load reads it or the frame escapes.

@@ -96,6 +96,36 @@ inline std::optional<uint64_t> msrField(const cs_arm_op &Op) {
   }
 }
 
+/// The M-profile special register \p Op of an MRS or MSR names, as its SYSm
+/// number under ArmMProfileRegister with the mask of an MSR: an M-profile
+/// decode gives each such operand its SYSm, which another profile's
+/// `apsr_nzcvq` leaves unset.  None for any other operand.
+inline std::optional<uint64_t> mProfileRegisterField(const cs_arm_op &Op) {
+  if (Op.type != ARM_OP_SYSREG || Op.sysop.sysm == UINT16_MAX)
+    return std::nullopt;
+  const auto Register = static_cast<uint64_t>(Op.sysop.reg.mclasssysreg);
+  return ArmMProfileRegister |
+         (Register & (ArmMProfileNzcvq | ArmMProfileGe | 0xFF));
+}
+
+/// Whether M-profile register \p SYSm is a stack pointer, its limit, or
+/// CONTROL, whose SPSEL bit chooses the stack pointer in use.  Writing one
+/// can move the stack the instructions after it run on, and a read of a
+/// stack pointer may be the address of the frame they use.
+inline bool isMProfileStackRegister(uint64_t SYSm) {
+  switch (SYSm & 0x7F) {
+  case 0x08: // MSP
+  case 0x09: // PSP
+  case 0x0A: // MSPLIM
+  case 0x0B: // PSPLIM
+  case 0x14: // CONTROL
+  case 0x18: // SP_NS
+    return true;
+  default:
+    return false;
+  }
+}
+
 /// The armCpsField of a CPS: `cpsid i` disables IRQs, `cps #0x13` enters
 /// Supervisor mode.  None for an UNPREDICTABLE form armStatusInstructionAsm
 /// has no text for (`cpsid none, #0x13`).

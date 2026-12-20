@@ -16,6 +16,7 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/FloatConversion.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/loader/BinaryImage.h"
 
@@ -2389,6 +2390,34 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
     indent();
     Assign(S.Size);
     const auto Which = static_cast<Intrinsic>(S.Target);
+    // A status register instruction keeps the register and the fields it
+    // names as a number: it is written as the instruction itself, with the
+    // word an MSR writes after it.
+    if (Which == Intrinsic::ArmMrs || Which == Intrinsic::ArmMsr ||
+        Which == Intrinsic::ArmCps) {
+      const llvm::ArrayRef<Value> Operands = Body->operands(S);
+      std::string Text;
+      if (!Operands.empty())
+        if (const std::optional<uint64_t> Field =
+                Values.asConstant(Operands[0]))
+          Text = armStatusInstructionAsm(Which, *Field);
+      if (!Text.empty() &&
+          Operands.size() == (Which == Intrinsic::ArmMsr ? 2u : 1u)) {
+        if (const size_t Operand = Text.find("$0");
+            Operand != std::string::npos)
+          Text[Operand] = '%';
+        Out->append("__asm__(\"");
+        Out->append(Text);
+        Out->push_back('"');
+        if (Which == Intrinsic::ArmMsr) {
+          Out->append(", ");
+          operand(Operands[1], PrecLowest, Need::Number);
+        }
+        Out->append(");\n");
+        Others();
+        break;
+      }
+    }
     // Spelled by its name, set apart from the program's own functions.
     const char *Name = intrinsicName(Which);
     const std::string Spelling =
