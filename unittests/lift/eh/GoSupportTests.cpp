@@ -825,6 +825,12 @@ TEST(GoSupport, TheRuntimeEntriesAreNamedAsEachReleaseSpellsThem) {
   EXPECT_FALSE(neverd::goSupportCallPasses(GoSupportCall::DeferProc, 1, true));
   EXPECT_FALSE(
       neverd::goSupportCallPasses(GoSupportCall::WriteBarrier, 0, true));
+  EXPECT_FALSE(
+      neverd::goSupportCallPasses(GoSupportCall::WriteBarrier, 1, true));
+  EXPECT_TRUE(
+      neverd::goSupportCallPasses(GoSupportCall::WriteBarrier, 2, true));
+  EXPECT_FALSE(
+      neverd::goSupportCallPasses(GoSupportCall::WriteBarrier, 3, true));
 }
 
 /// Each routine's declaration both C views repeat before a function that

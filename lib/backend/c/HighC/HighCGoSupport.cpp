@@ -350,15 +350,17 @@ HighCWriter::planGoLowering(const HighFunc &Func) const {
         Plan.Wrapped.insert(&S);
       return;
     }
-    if (!goSupportCallPasses(
-            Listed->second, static_cast<unsigned>(Call->Operands.size()),
-            Opts.Image->ExceptionMetadata.GoModule->StackArguments))
+    const bool Stack = Opts.Image->ExceptionMetadata.GoModule->StackArguments;
+    if (!goSupportCallPasses(Listed->second,
+                             static_cast<unsigned>(Call->Operands.size()),
+                             Stack))
       refuse("the call at " + hex(Call->CallSiteAddr) + " passes " +
              std::to_string(Call->Operands.size()) + " arguments");
     if (!routineReturnsValue(Listed->second) && S.Kind == StmtKind::Return &&
         S.RetVal)
       refuse("the call at " + hex(Call->CallSiteAddr) + " is a returned value");
-    Plan.Calls.emplace(&S, Listed->second);
+    if (!goKeepsRuntimeCall(Listed->second, Stack))
+      Plan.Calls.emplace(&S, Listed->second);
   });
   if (!Flow.Defers)
     return Plan;

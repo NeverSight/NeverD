@@ -480,6 +480,9 @@ bool MedLLVMEmitter::emitSourceGo(
   }
 
   for (const auto &[Call, Kind] : Runtime) {
+    if (goKeepsRuntimeCall(Kind,
+                           Img->ExceptionMetadata.GoModule->StackArguments))
+      continue;
     llvm::IRBuilder<> B(Call);
     const std::string Name = goSupportRoutine(Kind, Img);
     llvm::CallInst *New = nullptr;

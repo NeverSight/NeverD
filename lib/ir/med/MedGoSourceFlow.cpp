@@ -238,13 +238,25 @@ bool readsJoinAt(const MedFunc &Func, const MedBlock &Block) {
 // call actually defines. Each C view also checks its final argument count.
 std::string stackRoutineProblem(const BinaryImage &Img, const MedOp &Op,
                                 const std::string &Name, GoSupportCall Kind) {
+  const auto Target = Op.Inputs[0].ConstVal;
+  const unsigned Word = getTargetRegInfo(Img.Arch).PointerSize;
+  if (goKeepsRuntimeCall(Kind, /*StackArguments=*/true)) {
+    // Only a storing barrier binds the destination and value before SSA.
+    // A buffer barrier provides no such pair, even in a mixed image.
+    const auto Expected = goWriteBarrierArguments(Img, Target);
+    if (!isGoWriteBarrierContract(Op.RegisterContract) || !Expected ||
+        !Op.IntegerCallSignature || *Op.IntegerCallSignature != *Expected ||
+        Op.NumInputs != 1 + Expected->Parameters.size() ||
+        !goSupportCallPasses(Kind, Op.NumInputs - 1, /*StackArguments=*/true) ||
+        Op.Inputs[1].Size != Word || Op.Inputs[2].Size != Word)
+      return "its call of " + Name + " has no proven storing barrier arguments";
+    return {};
+  }
   const auto Layout = goStackRoutine(Kind);
   if (!Layout ||
       (Kind == GoSupportCall::Malloc && Name != "runtime.mallocgc") ||
       (Kind == GoSupportCall::Throw && Name != "runtime.throw"))
     return "its call of " + Name + " has no stack-ABI routine";
-  const auto Target = Op.Inputs[0].ConstVal;
-  const unsigned Word = getTargetRegInfo(Img.Arch).PointerSize;
   if (!goTakesStackArguments(Img, Target) ||
       goFrameArgumentBytes(Img, Target) !=
           (Layout->Arguments + Layout->Results + Layout->DummyWords) * Word)

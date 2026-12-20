@@ -105,7 +105,7 @@ std::optional<GoWriteBarrier> writeBarrierAt(Arch A, va_t Entry,
     Barrier.Value = a64reg::X3;
     return Barrier;
   }
-  // Go 1.16-1.20 amd64 also takes the written pointer in another register.
+  // The amd64 storing barrier can take the pointer in another register.
   static constexpr std::pair<llvm::StringLiteral, uint64_t> ValueRegisters[] = {
       {"", x86reg::RAX},   {"CX", x86reg::RCX}, {"DX", x86reg::RDX},
       {"BX", x86reg::RBX}, {"BP", x86reg::RBP}, {"SI", x86reg::RSI},

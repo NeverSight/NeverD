@@ -51,9 +51,10 @@ enum class GoSupportCall : uint8_t {
   /// calls by size class with the same arguments:
   /// neverd_go_malloc(size, typ, needzero).
   Malloc,
-  /// runtime.gcWriteBarrier, gcWriteBarrier1 to 8 and, Go 1.17 to 1.20's on
-  /// x86-64, gcWriteBarrierCX to gcWriteBarrierR9, which code calls only
-  /// while runtime.writeBarrier is enabled: neverd_go_write_barrier().
+  /// runtime.gcWriteBarrier, gcWriteBarrier1 to 8 and the x86-64 storing
+  /// variants gcWriteBarrierCX to gcWriteBarrierR9, which code calls only
+  /// while runtime.writeBarrier is enabled: neverd_go_write_barrier() in
+  /// register-ABI modules. Stack-ABI code retains a proven storing call.
   WriteBarrier,
 };
 
@@ -68,7 +69,7 @@ inline constexpr uint64_t GoDeferFunctionOffset = 24;
 /// reads it on entry (elideGoWrapperPanicHandOff).
 inline constexpr uint64_t GoGoroutinePanicOffset = 32;
 
-/// Whether \p Call ends its caller's path: the routine never returns.
+/// Whether the replacement for \p Call ends its caller's path.
 inline bool goSupportCallEnds(GoSupportCall Call) {
   return Call == GoSupportCall::Panic || Call == GoSupportCall::Goexit ||
          Call == GoSupportCall::Throw || Call == GoSupportCall::WriteBarrier;
@@ -112,7 +113,7 @@ inline std::optional<GoSupportCall> goSupportCallFor(llvm::StringRef Name) {
   if (Name == "mallocgc" || SizeClass("mallocgcSmallScanNoHeaderSC") ||
       SizeClass("mallocgcSmallNoScanSC") || SizeClass("mallocgcTinySC"))
     return GoSupportCall::Malloc;
-  // Go 1.17 to 1.20's x86-64 runtime enters its storing barrier through a
+  // The x86-64 runtime enters its storing barrier through a
   // wrapper for each register that may hold the value written, which swaps
   // it into AX (src/runtime/asm_amd64.s: gcWriteBarrierCX).
   const auto RegisterVariant = [&](llvm::StringRef Family) {
@@ -164,6 +165,13 @@ inline std::optional<GoStackRoutine> goStackRoutine(GoSupportCall Call) {
   return std::nullopt;
 }
 
+/// An older module's storing barrier follows its own register contract.
+/// Check it alongside the support calls but leave the actual call intact:
+/// it performs the store, can update the collector and returns to its caller.
+inline bool goKeepsRuntimeCall(GoSupportCall Call, bool StackArguments) {
+  return StackArguments && Call == GoSupportCall::WriteBarrier;
+}
+
 /// Check the number of arguments against the stack or register ABI.
 /// In the register ABI an interface value and a string take two registers
 /// each. An allocation's size, type and zeroing take three.
@@ -171,12 +179,15 @@ inline std::optional<GoStackRoutine> goStackRoutine(GoSupportCall Call) {
 /// the argument pointer of its caller (`gorecover(argp uintptr)`), which the
 /// runtime compares with the deferred call's to decide whether the caller
 /// may recover. The support library decides that by the caller's claim
-/// (neverd_go_claim) instead, so C passes neither. A write barrier passes
+/// (neverd_go_claim) instead, so C passes neither. A retained storing barrier
+/// passes the address and the value. A register-ABI write barrier passes
 /// any: a buffer barrier passes the bytes it wants in the register it
 /// returns them in, which a call may or may not list.
 inline bool goSupportCallPasses(GoSupportCall Call, unsigned Count,
                                 bool StackArguments = false) {
   if (StackArguments) {
+    if (goKeepsRuntimeCall(Call, StackArguments))
+      return Count == 2;
     const auto Layout = goStackRoutine(Call);
     return Layout && Count == Layout->Arguments;
   }

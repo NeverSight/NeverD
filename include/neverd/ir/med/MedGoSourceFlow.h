@@ -53,8 +53,8 @@ struct GoSourceFlow {
   /// Whether it is a wrapper the toolchain generated
   /// (GoModuleInfo::WrapperEntries): it hands its claim to what it calls.
   bool Wrapper = false;
-  /// The calls of runtime entries the table names, by the address of the
-  /// call instruction: each calls its support routine instead.
+  /// Runtime entries by call instruction address. Each view checks the
+  /// final arguments, including for calls retained by goKeepsRuntimeCall.
   std::map<va_t, GoSupportCall> Calls;
   /// Where a function that defers resumes after a recovery: the first
   /// instruction of its deferreturn path (GoFunctionEH::DeferReturnOffset).

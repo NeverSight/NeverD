@@ -2694,6 +2694,136 @@ TEST(GoStackArguments, AnEmptyCallbackHasAnExplicitVoidPrototype) {
   EXPECT_NE(Source.find("main_empty(void) {"), std::string::npos) << Source;
 }
 
+// assign(dst, p) panics on a nil dst. The barrier takes dst in DI and p in
+// CX. Have it count its stores in the next word to distinguish a real call
+// from either a plain store or a path the support library ends.
+GoTestImage stackBarrierImage() {
+  constexpr va_t Assign = kTextVA + 0x100;
+  constexpr va_t Panic = kTextVA + 0x300;
+  std::vector<uint8_t> Body = {0x48, 0x83, 0xec, 0x18, 0x48, 0x8b, 0x7c,
+                               0x24, 0x20, 0x48, 0x8b, 0x4c, 0x24, 0x28,
+                               0x48, 0x85, 0xff, 0x74, 10};
+  const auto Store = makeCall(Assign + Body.size(), Barrier);
+  Body.insert(Body.end(), Store.begin(), Store.end());
+  Body.insert(Body.end(), {0x48, 0x83, 0xc4, 0x18, 0xc3, 0x31, 0xc0, 0x48, 0x89,
+                           0x04, 0x24, 0x48, 0x89, 0x44, 0x24, 8});
+  const auto Fail = makeCall(Assign + Body.size(), Panic);
+  Body.insert(Body.end(), Fail.begin(), Fail.end());
+  Body.insert(Body.end(), {0x0f, 0x0b});
+  GoTestImage T = goFunctions({{{Assign, "main.assign"}, Body},
+                               {{Barrier, "runtime.gcWriteBarrierCX"},
+                                {0x48, 0x89, 0x0f, 0x48, 0xff, 0x47, 8, 0xc3}},
+                               {{Panic, "runtime.gopanic"},
+                                {0x48, 0x8b, 0x44, 0x24, 8, 0x48, 0x33, 0x44,
+                                 0x24, 0x10, 0x0f, 0x0b}}});
+  auto &Module = *T.Img.ExceptionMetadata.GoModule;
+  Module.PclnTabMagic = kGo116Magic;
+  Module.RegisterArguments = false;
+  Module.StackArguments = true;
+  Module.FrameArguments = {{Assign, 16}, {Barrier, 0}, {Panic, 16}};
+  Module.NoReturnEntries = {Panic};
+  Module.WriteBarriers = {
+      {Barrier, GoWriteBarrierKind::Store, x86reg::RDI, x86reg::RCX}};
+  return T;
+}
+
+TEST(GoStackArguments, AStoringBarrierKeepsItsOwnCallBesidePanic) {
+  const auto T = stackBarrierImage();
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const auto Source = sourceUnit(T.Img, LLVM);
+    const auto Body = definitionBody(Source, "main_assign");
+    ASSERT_NE(Body.find("neverd_go_panic_legacy("), std::string::npos)
+        << Source;
+    ASSERT_NE(Body.find("runtime_gcWriteBarrierCX("), std::string::npos)
+        << Source;
+    EXPECT_EQ(Body.find("neverd_go_write_barrier("), std::string::npos);
+    const char *Destination =
+        LLVM ? "\n#define DEST ((uintptr_t)pair)\n" : "\n#define DEST pair\n";
+    runTranslatedGo(Arch::X64, Source + Destination + R"C(
+int main(void) {
+  uintptr_t pair[2] = {0, 7};
+  main_assign(DEST, (uintptr_t)(pair + 1));
+  if (pair[0] != (uintptr_t)(pair + 1) || pair[1] != 8) return 1;
+  main_assign(DEST, 0);
+  return pair[0] != 0 || pair[1] != 9;
+}
+)C");
+  }
+}
+
+TEST(GoStackArguments, ABarrierMustBindTheExpectedPairBeforeSSA) {
+  auto T = stackBarrierImage();
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  llvm::LLVMContext Context;
+  PipelineResult R = Pipeline().run(T.Img, Context, Options);
+  ASSERT_TRUE(R.Success) << R.Error;
+  const auto It = llvm::find_if(
+      R.MedFuncs, [](const MedFunc &F) { return F.Entry == kTextVA + 0x100; });
+  ASSERT_NE(It, R.MedFuncs.end());
+  const auto Accepted = [&]() {
+    const auto Flow = goSourceFlow(*It, T.Img);
+    return Flow && Flow->Refusal.empty();
+  };
+  ASSERT_TRUE(Accepted());
+  for (auto &Block : It->Blocks)
+    for (auto &Op : Block.Ops) {
+      if (Op.Opcode != NdOp::CALL ||
+          !isGoWriteBarrierContract(Op.RegisterContract))
+        continue;
+      ASSERT_EQ(Op.NumInputs, 3u);
+      ASSERT_TRUE(Op.IntegerCallSignature);
+      const auto Original = Op;
+      Op.IntegerCallSignature.reset();
+      EXPECT_FALSE(Accepted());
+      auto Reversed = std::make_shared<FixedIntegerCallArguments>(
+          *Original.IntegerCallSignature);
+      ASSERT_EQ(Reversed->Parameters.size(), 2u);
+      std::swap(Reversed->Parameters[0], Reversed->Parameters[1]);
+      Op.IntegerCallSignature = Reversed;
+      EXPECT_FALSE(Accepted());
+      Op = Original;
+      Op.Inputs[2].Size = 4;
+      EXPECT_FALSE(Accepted());
+      Op = Original;
+      --Op.NumInputs;
+      EXPECT_FALSE(Accepted());
+      Op = Original;
+      Op.RegisterContract = CallRegisterContract::GoCode;
+      EXPECT_FALSE(Accepted());
+      Op = Original;
+      EXPECT_TRUE(Accepted());
+      return;
+    }
+  FAIL() << "missing barrier call";
+}
+
+TEST(GoStackArguments, ABarrierNameAloneProvesNoRegisterCall) {
+  auto T = stackBarrierImage();
+  auto &Barriers = T.Img.ExceptionMetadata.GoModule->WriteBarriers;
+  for (bool Missing : {false, true}) {
+    SCOPED_TRACE(Missing);
+    if (Missing)
+      Barriers.clear();
+    else
+      Barriers.front().Kind = GoWriteBarrierKind::Buffer;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Context;
+    PipelineResult R = Pipeline().run(T.Img, Context, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    const auto It = llvm::find_if(R.MedFuncs, [](const MedFunc &F) {
+      return F.Entry == kTextVA + 0x100;
+    });
+    ASSERT_NE(It, R.MedFuncs.end());
+    const auto Flow = goSourceFlow(*It, T.Img);
+    ASSERT_TRUE(Flow);
+    EXPECT_NE(Flow->Refusal.find("runtime.gcWriteBarrierCX"),
+              std::string::npos);
+  }
+}
+
 // A stack-ABI call with two saved words in the opposite order from their
 // copy destinations. apply(n) initializes its named result to three, defers
 // add(&result, n) and panics on n == 1. add recovers and updates the result.
