@@ -1658,8 +1658,9 @@ TEST(GoInternalABI, EveryDirectCallOfAFunctionReturnsTheSameResults) {
 /// its address: an image whose compiled code takes Go's register arguments.
 GoTestImage goFunctions(
     const std::vector<
-        std::pair<std::pair<va_t, const char *>, std::vector<uint8_t>>> &Code) {
-  GoTestImage T;
+        std::pair<std::pair<va_t, const char *>, std::vector<uint8_t>>> &Code,
+    Arch A = Arch::X64) {
+  GoTestImage T(A);
   for (const auto &[Function, Bytes] : Code) {
     T.writeText(Function.first, Bytes);
     Symbol Entry = Symbol::makeFunc(Function.first);
@@ -6127,6 +6128,48 @@ TEST(GoStackArguments, ContiguousLocalsAreNotPartOfTheOutgoingFrame) {
       EXPECT_EQ(Info.Args[I].ConstVal,
                 I ? 16 + I : static_cast<uint64_t>(Size));
     }
+  }
+}
+
+TEST(GoStackArguments, ARM64BoundsTheTrailingFrameThroughACopiedSize) {
+  // Go 1.16 writes an int32 from a register at SP+8. A fifth store
+  // immediately after the saved arguments belongs to the caller.
+  constexpr va_t Target = kTextVA + 0x100;
+  constexpr va_t Caller = kTextVA + 0x200;
+  for (uint32_t Size : {0u, 8u, 16u}) {
+    SCOPED_TRACE(Size);
+    const auto Body = words({0xd10103ff,               // sub sp, sp, #64
+                             0xd2800001 | (Size << 5), // mov x1, #Size
+                             0xb9000be1,               // str w1, [sp, #8]
+                             0xf9000be2,               // str x2, [sp, #16]
+                             0xf9000fe3,               // str x3, [sp, #24]
+                             0xf90013e4,               // str x4, [sp, #32]
+                             0xf90017e5,               // str x5, [sp, #40]
+                             0x97ffffb9,               // bl runtime.deferproc
+                             0x910103ff, 0xd65f03c0}); // add sp, sp, #64; ret
+    GoTestImage T =
+        goFunctions({{{Target, "runtime.deferproc"}, words({0xd65f03c0})},
+                     {{Caller, "main.caller"}, Body}},
+                    Arch::AArch64);
+    auto &Module = *T.Img.ExceptionMetadata.GoModule;
+    Module.PclnTabMagic = kGo116Magic;
+    Module.RegisterArguments = false;
+    Module.StackArguments = true;
+    Module.FrameArguments = {{Target, 16}, {Caller, 0}};
+    const std::map<va_t, int> StackCallees{{Target, -1}};
+    std::map<va_t, int> TotalArity{{Target, 2}};
+    auto G = lift(T.Img, Caller);
+    recoverCallAbi(G, T.Img.Arch, {}, &T.Img, nullptr, &TotalArity, nullptr,
+                   nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                   nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                   nullptr, &StackCallees);
+    ASSERT_EQ(G.CallInfos.size(), 1u);
+    const auto &Info = G.CallInfos.front();
+    ASSERT_EQ(Info.Args.size(), 2 + Size / 8);
+    ASSERT_EQ(Info.StackArgumentOffsets.size(), Info.Args.size());
+    // Offsets are relative to the first argument at SP+8.
+    for (unsigned I = 0; I < Info.Args.size(); ++I)
+      EXPECT_EQ(Info.StackArgumentOffsets[I], I * 8);
   }
 }
 

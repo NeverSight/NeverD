@@ -17,6 +17,7 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/GoCallContract.h"
+#include "neverd/ir/med/IndirectCallSlot.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedGoResults.h"
 
@@ -30,6 +31,24 @@
 #include <utility>
 
 namespace neverd {
+
+std::optional<uint32_t> goTrailingFrameBytes(MedDefinitionIndex &Defs,
+                                             MedVar V) {
+  for (unsigned I = 0; I < limits::ir::kGoDeferValueSteps; ++I) {
+    if (V.Size < sizeof(int32_t))
+      break;
+    if (V.isConst()) {
+      if (V.ConstVal > INT32_MAX)
+        break;
+      return static_cast<uint32_t>(V.ConstVal);
+    }
+    const MedOp *Op = Defs.find(V);
+    if (!Op || Op->Opcode != NdOp::COPY || Op->NumInputs != 1)
+      break;
+    V = Op->Inputs[0];
+  }
+  return std::nullopt;
+}
 
 namespace {
 

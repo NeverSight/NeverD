@@ -52,7 +52,13 @@ namespace neverd {
 struct BinaryImage;
 struct RelocationEntry;
 class MedEntryStackOffsets;
+class MedDefinitionIndex;
 class ValuesLeftByCalls;
+
+/// Nonnegative int32 size of a pre-register ABI Go call's trailing frame.
+/// A register holding a copy of a literal is common on arm64.
+std::optional<uint32_t> goTrailingFrameBytes(MedDefinitionIndex &Defs,
+                                             MedVar V);
 
 /// Local ARM printf wrappers whose register save area feeds a verified
 /// UCRT vfprintf call through a local va_list forwarder.

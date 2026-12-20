@@ -5180,11 +5180,11 @@ void recoverCallAbi(
       constexpr int FixedGoWords = 2;
       if (GoTrailingFrame &&
           *GoFrameBytes == FixedGoWords * CallLayout.SlotBytes &&
-          FoundMask[0] && FromStackScan[0] && Found[0].isConst() &&
-          Found[0].Size >= sizeof(int32_t) && Found[0].ConstVal <= INT32_MAX)
-        GoStackBound = FixedGoWords +
-                       static_cast<int>(llvm::divideCeil(Found[0].ConstVal,
-                                                         CallLayout.SlotBytes));
+          FoundMask[0] && FromStackScan[0])
+        if (auto Size = goTrailingFrameBytes(Definitions, Found[0]))
+          GoStackBound =
+              FixedGoWords +
+              static_cast<int>(llvm::divideCeil(*Size, CallLayout.SlotBytes));
       // A contiguous run of stores need not have a gap between the last
       // argument and the caller's locals. The record bounds that run even
       // for an empty frame. An inferred arity alone cannot do so.
