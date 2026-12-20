@@ -18096,7 +18096,12 @@ named first. A way out of a loop that arrives where the loop's `break`
 goes, or where control goes on from there through blocks that write
 nothing, itself passing only such blocks, is written `break;` rather than
 as a copy of the return it leads to; a return each path sets a value for
-still stays with its path. Where the
+still stays with its path. A block outside a loop that one branch inside
+it alone leads to is written in that branch, as the body of an `if` that
+ends in `break` or `return` is in the source, and comes first in its `if`
+where it runs on to where the loop leaves; only what the loop's own test
+leads out to, its head's or the one that jumps back to the head, and what
+several ways lead to, is written after the loop. Where the
 way on that the code keeps right after the test never comes back, ending
 in a call that does not return or being the lone `return;` of a function
 that returns nothing, that way is the body of the `if`, and what the jump

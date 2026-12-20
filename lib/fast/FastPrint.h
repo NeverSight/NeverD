@@ -210,6 +210,9 @@ private:
   bool table(uint32_t X, const Statement &End, uint32_t Next);
   Arm armOf(uint32_t From, uint32_t To, uint32_t Next) const;
   bool arm(Arm Kind, uint32_t From, uint32_t To, uint32_t Next);
+  /// A `break` or `continue` written for the way from \p From to \p To
+  /// also writes the blocks that way only passes.
+  void passTo(Arm Kind, uint32_t From, uint32_t To);
   void jump(Arm Kind, uint32_t To, const Statement *End);
   const Statement *endOf(uint32_t Id) const;
   void condition(Value V, bool Negated, unsigned Parent);

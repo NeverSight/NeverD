@@ -3176,6 +3176,35 @@ void FunctionPrinter::copy(uint32_t From, uint32_t Id) {
   NeedsLabel[Id] = Label;
 }
 
+void FunctionPrinter::passTo(Arm Kind, uint32_t From, uint32_t To) {
+  if ((Kind != Arm::Break && Kind != Arm::Continue) || Around.empty())
+    return;
+  // Where the statement goes: the loop's head, or where its `break` goes
+  // and where control goes on from there through blocks that write nothing.
+  llvm::SmallVector<uint32_t, 4> Goals;
+  if (Kind == Arm::Continue) {
+    for (size_t I = Around.size(); I-- > 0;)
+      if (Around[I].IsLoop) {
+        Goals.push_back(Around[I].Head);
+        break;
+      }
+  } else {
+    for (uint32_t Exit = Around.back().Exit;
+         Exit != NoBlock && Goals.size() < limits::kMaxPassedBlocks;
+         Exit = Forward[Exit])
+      Goals.push_back(Exit);
+  }
+  // The blocks passed on the way that nothing else leads to are written
+  // by the statement.
+  for (unsigned Step = 0; To != NoBlock && Step < limits::kMaxPassedBlocks &&
+                          !llvm::is_contained(Goals, To);
+       From = To, To = Forward[To], ++Step) {
+    if (Structure->OnlyFrom[To] != From || Structure->Placed[To])
+      break;
+    Emitted[To] = 1;
+  }
+}
+
 void FunctionPrinter::jump(Arm Kind, uint32_t To, const Statement *End) {
   switch (Kind) {
   case Arm::Continue:
@@ -3229,6 +3258,7 @@ bool FunctionPrinter::arm(Arm Kind, uint32_t From, uint32_t To, uint32_t Next) {
   }
   if (!Dry)
     indent();
+  passTo(Kind, From, To);
   jump(Kind, To, Kind == Arm::Leaves ? endOf(From) : nullptr);
   if (!Dry)
     Out->push_back('\n');
@@ -3515,6 +3545,7 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
     If(false);
     Done();
     if (Simple(Then)) {
+      passTo(Then, Whole.TakenFrom, Whole.Taken);
       jump(Then, Whole.Taken, EndOf(Whole.TakenFrom));
       if (!Dry)
         Out->push_back('\n');
@@ -3530,6 +3561,7 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
     If(true);
     Done();
     if (Simple(Else)) {
+      passTo(Else, Whole.ElseFrom, Whole.Else);
       jump(Else, Whole.Else, EndOf(Whole.ElseFrom));
       if (!Dry)
         Out->push_back('\n');
@@ -3558,7 +3590,19 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
            (Statements.size() == 1 && Last.Kind == StatementKind::Return &&
             Flow->returnsNothing());
   };
-  if (Else == Arm::Inline && !Simple(Then) && EndsThere(Whole.Else)) {
+  // So is a way on that only runs to where the loop's `break` goes: the
+  // body of an `if` that ends in `break`.
+  const auto Breaks = [&](uint32_t To) {
+    const Block &B = Graph->Blocks[To];
+    if (Around.empty() || endOf(To) || B.CaseCount != 0 ||
+        Structure->HeadsLoop[To] || !Structure->after(To).empty() ||
+        Survivor[To] != NoBlock)
+      return false;
+    const uint32_t Onward = B.Taken != NoBlock ? B.Taken : B.Next;
+    return Onward != NoBlock && armOf(To, Onward, Next) == Arm::Break;
+  };
+  if (Else == Arm::Inline && !Simple(Then) &&
+      (EndsThere(Whole.Else) || Breaks(Whole.Else))) {
     If(true);
     Done();
     Open();
@@ -3569,6 +3613,7 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
   If(false);
   Done();
   if (Simple(Then)) {
+    passTo(Then, Whole.TakenFrom, Whole.Taken);
     jump(Then, Whole.Taken, EndOf(Whole.TakenFrom));
     if (!Dry)
       Out->push_back('\n');
@@ -3691,6 +3736,12 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
     // there. A return of what each path set for it stays each path's own.
     if (Tail != NoBlock && Onward == Next && !returnsWhatEachPathSet(Tail) &&
         !unwrittenResult(X, Onward))
+      Tail = NoBlock;
+    // Likewise where it runs on to where the loop's `break` goes: the
+    // return after the loop is written once, and this way to it is the
+    // `break`.
+    if (Tail != NoBlock && !Around.empty() && !returnsWhatEachPathSet(Tail) &&
+        !unwrittenResult(X, Onward) && armOf(X, Onward, Next) == Arm::Break)
       Tail = NoBlock;
     if (!Dry && !blockBody(X, Tail) && Tail != NoBlock)
       copy(X, Tail);

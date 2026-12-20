@@ -4876,6 +4876,37 @@ TEST(FastDecompile, AWayToWhereALoopLeavesIsItsBreak) {
   EXPECT_EQ(Find.find("goto"), std::string::npos) << Find;
 }
 
+// What one branch inside a loop alone leads to, and that runs on to where
+// the loop leaves, is the body of that branch's `if` and ends in `break`:
+// it is not written after the loop with a copy of the return the loop's
+// other way out leads to.
+//
+//   fill: 1: mov (%rdx), %eax; cmp %esi, %eax; jae 3f;
+//         cmpb $13, (%rdi,%rax); jne 2f; movb $10, (%rdi,%rax);
+//         addl $1, (%rdx); jmp 3f; 2: addl $1, (%rdx); jmp 1b;
+//         3: mov (%rdx), %eax; ret
+//   reader: call fill; add $1, %eax; ret
+TEST(FastDecompile, WhatABranchInALoopLeavesByIsItsBodyAndABreak) {
+  const uint8_t Code[] = {0x8b, 0x02, 0x39, 0xf0, 0x73, 0x14, 0x80, 0x3c, 0x07,
+                          0x0d, 0x75, 0x09, 0xc6, 0x04, 0x07, 0x0a, 0x83, 0x02,
+                          0x01, 0xeb, 0x05, 0x83, 0x02, 0x01, 0xeb, 0xe6, 0x8b,
+                          0x02, 0xc3, 0x0f, 0x1f, 0x00, 0xe8, 0xdb, 0xff, 0xff,
+                          0xff, 0x83, 0xc0, 0x01, 0xc3};
+  const std::string Fill = functionText(
+      decompileCode(Code, {{0x401000, "fill"}, {0x401020, "reader"}}), "fill");
+  EXPECT_EQ(timesWritten(Fill, "return "), 1u) << Fill;
+  EXPECT_EQ(timesWritten(Fill, "break;"), 2u) << Fill;
+  EXPECT_EQ(Fill.find("goto"), std::string::npos) << Fill;
+  // The store of the body comes before the `break` that ends it, in the
+  // loop.
+  const size_t Store = Fill.find("= 0xa;");
+  const size_t Leaves = Fill.rfind("break;");
+  const size_t Returns = Fill.find("return ");
+  ASSERT_NE(Store, std::string::npos) << Fill;
+  EXPECT_LT(Store, Leaves) << Fill;
+  EXPECT_LT(Leaves, Returns) << Fill;
+}
+
 // A loop that holds nothing but tests has one condition, as the source's
 // `while (a && b);` has: the test that repeats it is joined to the one
 // before, which is the loop's head.
