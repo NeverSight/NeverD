@@ -3253,10 +3253,6 @@ Notes, scripts and reports appear here.</translation>
         <translation>This conversation is too short to compact. No model request was sent.</translation>
     </message>
     <message>
-        <source>Model response did not complete.</source>
-        <translation>Model response did not complete.</translation>
-    </message>
-    <message>
         <source>Service busy. Waiting %1 s</source>
         <translation>Service busy. Waiting %1 s</translation>
     </message>

@@ -3253,10 +3253,6 @@ Notes, scripts and reports appear here.</source>
         <translation>Диалог слишком короткий для сжатия. Запрос к модели не отправлен.</translation>
     </message>
     <message>
-        <source>Model response did not complete.</source>
-        <translation>Модель не завершила ответ.</translation>
-    </message>
-    <message>
         <source>Service busy. Waiting %1 s</source>
         <translation>Сервис занят. Ожидание: %1 с</translation>
     </message>

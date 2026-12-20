@@ -3253,10 +3253,6 @@ Notes, scripts and reports appear here.</source>
         <translation>المحادثة قصيرة جدًا ولا تحتاج إلى ضغط. لم يُرسل أي طلب إلى النموذج.</translation>
     </message>
     <message>
-        <source>Model response did not complete.</source>
-        <translation>لم يُكمل النموذج استجابته.</translation>
-    </message>
-    <message>
         <source>Service busy. Waiting %1 s</source>
         <translation>الخدمة مشغولة. انتظار %1 ث</translation>
     </message>

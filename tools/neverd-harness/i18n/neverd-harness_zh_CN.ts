@@ -3253,10 +3253,6 @@ Notes, scripts and reports appear here.</source>
         <translation>当前对话太短，压缩无法节省空间。未发送模型请求。</translation>
     </message>
     <message>
-        <source>Model response did not complete.</source>
-        <translation>模型未完成响应。</translation>
-    </message>
-    <message>
         <source>Service busy. Waiting %1 s</source>
         <translation>服务繁忙，等待 %1 秒</translation>
     </message>

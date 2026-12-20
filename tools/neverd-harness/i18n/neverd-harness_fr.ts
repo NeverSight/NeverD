@@ -3253,10 +3253,6 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <translation>Cette conversation est trop courte pour être condensée. Aucune requête n’a été envoyée au modèle.</translation>
     </message>
     <message>
-        <source>Model response did not complete.</source>
-        <translation>Le modèle n’a pas terminé sa réponse.</translation>
-    </message>
-    <message>
         <source>Service busy. Waiting %1 s</source>
         <translation>Service occupé. Attente de %1 s</translation>
     </message>

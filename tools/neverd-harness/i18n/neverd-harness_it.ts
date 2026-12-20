@@ -3253,10 +3253,6 @@ Qui compaiono note, script e rapporti.</translation>
         <translation>La conversazione è troppo breve per essere compressa. Nessuna richiesta è stata inviata al modello.</translation>
     </message>
     <message>
-        <source>Model response did not complete.</source>
-        <translation>Il modello non ha completato la risposta.</translation>
-    </message>
-    <message>
         <source>Service busy. Waiting %1 s</source>
         <translation>Servizio occupato. Attesa di %1 s</translation>
     </message>
