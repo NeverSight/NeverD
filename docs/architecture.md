@@ -18102,6 +18102,8 @@ loop holds nothing but tests from its head to that one, which are then one
 condition as the source's `while (a && b);` is. A call whose integer
 result only its block's test reads, once and among constants, with no later
 block handed what the call left, is written in the test: `if (f(a) == 0)`.
+The test may read memory through that result, which it can only do after
+the call: `if (*__errno_location() != 2)`.
 Such a block joins the tests before it as one that only tests does, so the
 call runs only where they send control on: `a != 0 && f(b) != 0`. Its
 arguments are read where the call is written, after the registers the

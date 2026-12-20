@@ -3364,6 +3364,11 @@ uint32_t FunctionPrinter::callInTest(uint32_t Id) const {
         if (N.C != NoValue)
           Pending.push_back(N.C);
         break;
+      case ValueKind::Load:
+        // What is read through the result is read after the call, as the
+        // test of `*__errno_location()` is.
+        Pending.push_back(N.A);
+        break;
       default:
         return 2u;
       }

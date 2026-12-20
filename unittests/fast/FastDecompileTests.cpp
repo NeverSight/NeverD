@@ -5027,6 +5027,35 @@ TEST(FastDecompile, AChoiceOfTwoValuesForARegisterIsOneExpression) {
   EXPECT_NE(Pick.find("*(uint32_t *)rsi = "), std::string::npos) << Pick;
 }
 
+// What a test reads through the result of the call before it is read
+// after the call, so that call too is written in the test:
+// `if (*errno_location() != 2)`.
+//
+//   viaptr: push %rbx; mov %rdi, %rbx; call getp; cmpl $2, (%rax); je 1f;
+//           movl $1, (%rbx); 1: pop %rbx; ret
+//   getp:   lea 8(%rdi), %rax; ret
+//   caller: sub $8, %rsp; call viaptr; xor %eax, %eax; add $8, %rsp; ret
+//   reads:  call getp; mov (%rax), %eax; ret
+TEST(FastDecompile, ATestMayReadThroughTheResultOfTheCallWrittenInIt) {
+  const uint8_t Code[] = {
+      0x53, 0x48, 0x89, 0xfb, 0xe8, 0x17, 0x00, 0x00, 0x00, 0x83, 0x38, 0x02,
+      0x74, 0x06, 0xc7, 0x03, 0x01, 0x00, 0x00, 0x00, 0x5b, 0xc3, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8d, 0x47, 0x08,
+      0xc3, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x48, 0x83, 0xec, 0x08, 0xe8, 0xc7, 0xff, 0xff, 0xff, 0x31, 0xc0, 0x48,
+      0x83, 0xc4, 0x08, 0xc3, 0xe8, 0xdb, 0xff, 0xff, 0xff, 0x8b, 0x00, 0xc3};
+  const std::string Text = decompileCode(Code,
+                                         {{0x401000, "viaptr"},
+                                          {0x401020, "getp"},
+                                          {0x401030, "caller"},
+                                          {0x401040, "reads"}},
+                                         /*Entry=*/0x401030);
+  const std::string Via = functionText(Text, "viaptr");
+  EXPECT_NE(Via.find("if (*(uint32_t *)getp(rdi) != 2) {"), std::string::npos)
+      << Via;
+  EXPECT_EQ(Via.find(" = getp("), std::string::npos) << Via;
+}
+
 // Where the tests of one condition all lead when it fails is one block
 // several edges enter, and nothing else leads to it: it is that arm of the
 // `if`, written in it. A choice that so gives a register one or zero is
