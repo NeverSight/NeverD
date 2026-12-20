@@ -18244,8 +18244,14 @@ addresses the function holds, though on ARM the first is the address of
 whatever starts eight bytes after the instruction. A function that may have
 other callers
 returns nothing only where its own code says so: no way out of it leaves in
-the register a value it wrote or worked with, only what it was entered with
-or what functions that return nothing left. What the check of a stack
+the register a value it wrote there to return, only what it was entered
+with, a value it worked with, or what functions that return nothing left. A
+value it worked with is one it wrote, or a call of it left, and the block
+then read itself: it was written for that read, as the operand of a
+comparison or the value of a store is, and a function that means to return
+a value writes it last. Measured against source on whole program sets, a
+function whose every way out leaves such values returns nothing far more
+often than it hands one of them back. What the check of a stack
 protector computes there, the difference between the guard kept in the
 frame and the guard, is neither: a compiler makes that check in the result
 register only where the function has nothing to hand back in it, and keeps

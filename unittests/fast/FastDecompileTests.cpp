@@ -5016,6 +5016,36 @@ TEST(FastDecompile, AFunctionWithOtherCallersReturnsNothingByItsOwnCode) {
   EXPECT_TRUE(returnsAValue(functionText(Text, "helper"))) << Text;
 }
 
+// A value a function wrote and then read itself was written for that
+// read: the operand of its comparison is no result, though a pointer may
+// call the function and no caller is known. One that writes a value last,
+// for nothing in the function to read, returns it.
+//
+//   watch: mov (%rdi), %eax; cmp %esi, %eax; jne 1f; movl $1, (%rdx);
+//          1: ret
+//   keeps: mov (%rdi), %eax; cmp %esi, %eax; jne 1f; movl $1, (%rdx);
+//          1: mov (%rdx), %eax; ret
+//   entry: ret
+//   data:  .quad watch, keeps
+TEST(FastDecompile, AValueAFunctionWroteToReadItselfIsNoResult) {
+  const uint8_t Code[] = {0x8b, 0x07, 0x39, 0xf0, 0x75, 0x06, 0xc7, 0x02, 0x01,
+                          0x00, 0x00, 0x00, 0xc3, 0x90, 0x90, 0x90, 0x8b, 0x07,
+                          0x39, 0xf0, 0x75, 0x06, 0xc7, 0x02, 0x01, 0x00, 0x00,
+                          0x00, 0x8b, 0x02, 0xc3, 0x90, 0xc3};
+  const uint8_t Data[] = {0x00, 0x10, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00,
+                          0x10, 0x10, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00};
+  const std::string Text = decompileCode(
+      Code, {{0x401000, "watch"}, {0x401010, "keeps"}, {0x401020, "entry"}},
+      /*Entry=*/0x401020, Data);
+  const std::string Watch = functionText(Text, "watch");
+  EXPECT_NE(Watch.find("void watch("), std::string::npos) << Watch;
+  EXPECT_EQ(Watch.find("return"), std::string::npos) << Watch;
+  EXPECT_NE(Watch.find("*(uint32_t *)rdx = 1;"), std::string::npos) << Watch;
+  const std::string Keeps = functionText(Text, "keeps");
+  EXPECT_NE(Keeps.find("uint32_t keeps("), std::string::npos) << Keeps;
+  EXPECT_NE(Keeps.find("return *(uint32_t *)rdx;"), std::string::npos) << Keeps;
+}
+
 // The return a branch and the path around it both run on to is where they
 // join: it is written once, after the branch, when what it returns is the
 // same whichever way it was reached.

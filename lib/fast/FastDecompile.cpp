@@ -166,10 +166,6 @@ struct Summary {
   bool ResultUnknown = false;
   /// A way out leaves in it what the function wrote there to return.
   bool ResultSet = false;
-  /// A way out leaves in it what the function wrote, or a call of it left,
-  /// and the function then read: a value it worked with, which a caller it
-  /// does not know of may still be meant to read.
-  bool ResultWorked = false;
   /// A way out leaves in it what the function was entered with: nothing,
   /// or its first argument where one register carries both.
   bool ResultUntouched = false;
@@ -2088,7 +2084,7 @@ void Worker::resultEvidence(Summary &Out) const {
   Out.ResultFrom.clear();
   Out.SlotResultFrom.clear();
   Out.ResultUnset = Out.ResultUnknown = Out.ResultSet = false;
-  Out.ResultWorked = Out.ResultUntouched = false;
+  Out.ResultUntouched = false;
   Out.ResultPassed.clear();
   Out.Addresses.clear();
   const auto Unique = [](AddressList &List) {
@@ -2291,12 +2287,13 @@ void Worker::resultEvidence(Summary &Out) const {
       // The check of a stack protector is computed in a register the
       // function has nothing to hand back in: a compiler keeps a result
       // out of the way of the check. What the check left there is nothing
-      // the function wrote to return, nor a value it worked with.
+      // the function wrote to return; nor is a value the block wrote and
+      // then read itself, which was written for that read.
       if (Registers.isProtectorCheck(
-              Values, Left->V, [&](va_t Slot) { return Names.importAt(Slot); }))
+              Values, Left->V,
+              [&](va_t Slot) { return Names.importAt(Slot); }) ||
+          (B.ResultUses[0] & ResultReadSince) || Scrubbed(B))
         Out.ResultUnset = true;
-      else if ((B.ResultUses[0] & ResultReadSince) || Scrubbed(B))
-        Out.ResultUnset = Out.ResultWorked = true;
       else
         Out.ResultSet = true;
       continue;
@@ -2306,7 +2303,7 @@ void Worker::resultEvidence(Summary &Out) const {
       // be read there, as a register an instruction wrote and another
       // read was written for that one: it is left over, not handed back.
       if (B.ResultUses[0] & ResultReadSince)
-        Out.ResultUnset = Out.ResultWorked = true;
+        Out.ResultUnset = true;
       else
         From(Body.Statements[B.ResultOf[0]]);
       continue;
@@ -4580,10 +4577,11 @@ llvm::Error run(const BinaryImage &Image,
   // does not export, and whose address nothing in code or data holds is
   // known to have no other callers. One that may have others returns
   // nothing where its own code says so: no way out of it leaves in the
-  // cell a value it wrote or worked with, only what its caller had there
-  // or what functions that return nothing left. A single-body reading
-  // cannot exclude result uses in the other listed functions, even for a
-  // recursive call.
+  // cell a value it wrote there to return, only what its caller had
+  // there, a value it wrote and then read itself, which it wrote for
+  // that read, or what functions that return nothing left. A single-body
+  // reading cannot exclude result uses in the other listed functions,
+  // even for a recursive call.
   if (!Only && Count != 0) {
     // Only listed entries can lose their result. A call of a stub reads
     // through to its owner, but only a direct call counts for Called.
@@ -4729,11 +4727,10 @@ llvm::Error run(const BinaryImage &Image,
     for (size_t I = 0; I < Count; ++I) {
       const Summary &S = Summaries[I];
       const va_t Entry = Entries[I];
-      Void[I] =
-          S.Read && !S.ResultUnknown && !ReadBy[I] &&
-          (Closed(I) || (!S.ResultSet && !S.ResultWorked && !Through[I])) &&
-          Entry != Image.Entry && !Facts.PairResults.count(Entry) &&
-          !Facts.StackResults.count(Entry);
+      Void[I] = S.Read && !S.ResultUnknown && !ReadBy[I] &&
+                (Closed(I) || (!S.ResultSet && !Through[I])) &&
+                Entry != Image.Entry && !Facts.PairResults.count(Entry) &&
+                !Facts.StackResults.count(Entry);
     }
     for (bool Changed = true; Changed;) {
       Changed = false;
@@ -4763,7 +4760,7 @@ llvm::Error run(const BinaryImage &Image,
           if (Closed(I)
                   ? S.ResultUnset ||
                         (!S.ResultSet && !S.ResultFrom.empty() && FromNothing())
-                  : !S.ResultSet && !S.ResultWorked && FromNothing()) {
+                  : !S.ResultSet && FromNothing()) {
             if (!S.ResultFrom.empty() || !S.SlotResultFrom.empty()) {
               if (Initial)
                 PendingResultSources.push_back(I);
