@@ -18107,6 +18107,16 @@ the heading takes it as a parameter: `uint64_t rax, rcx;`. A register the
 text only reads is no variable of the function, and stays undeclared as
 what it was entered with.
 
+A conditional move chooses between two values, and the text writes the
+choice as a conditional expression: `rsi != 0 ? rdx : rdi`. Where the
+value it gives when its condition fails is a number and the other is a
+name or a number, the text is instead the two statements a source usually
+has for it, the number assigned and the other value assigned under the
+condition: `uint32_t v1 = 0;` and `if ((int32_t)rsi >= 0) v1 = rsi;`. Both
+say the same; a default that a condition replaces is what such machine
+code is most often compiled from, and a conditional expression what the
+other choices are. A floating choice stays an expression.
+
 An integer argument register is a parameter as wide as the function reads
 it. Where every value the text can show reads what a block was entered
 with in the register through its low one, two or four bytes, the heading

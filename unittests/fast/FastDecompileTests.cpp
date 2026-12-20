@@ -4849,6 +4849,64 @@ TEST(FastDecompile, AHeadingOpensWithTheTypeItsReturnsGive) {
       << Text;
 }
 
+// A conditional move chooses between two values. Where the one it gives
+// when its condition fails is a number and the other is a name or a number,
+// the text is the two statements a source usually has for it: the number
+// assigned, and the other value assigned under the condition. Any other
+// choice stays one conditional expression, as one between two addresses of
+// the image does.
+//
+//   clamp:  xor %eax, %eax; test %esi, %esi; cmovns %esi, %eax; ret
+//   pick:   mov %edi, %eax; test %esi, %esi; cmovne %edx, %eax; ret
+//   next:   xor %eax, %eax; lea 1(%rdi), %ecx; test %esi, %esi;
+//           cmovne %ecx, %eax; ret
+//   either: mov $5, %eax; mov $9, %ecx; test %edi, %edi; cmovne %ecx, %eax;
+//           ret
+//   names:  lea clamp(%rip), %rax; lea pick(%rip), %rdx; test %edi, %edi;
+//           cmovne %rdx, %rax; ret
+TEST(FastDecompile, AChoiceOfANumberWhereItsConditionFailsIsTwoStatements) {
+  const uint8_t Code[] = {
+      0x31, 0xc0, 0x85, 0xf6, 0x0f, 0x49, 0xc6, 0xc3, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x89, 0xf8, 0x85, 0xf6, 0x0f, 0x45,
+      0xc2, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x31,
+      0xc0, 0x8d, 0x4f, 0x01, 0x85, 0xf6, 0x0f, 0x45, 0xc1, 0xc3, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0xb8, 0x05, 0x00, 0x00, 0x00, 0xb9, 0x09,
+      0x00, 0x00, 0x00, 0x85, 0xff, 0x0f, 0x45, 0xc1, 0xc3, 0x48, 0x8d,
+      0x05, 0xb9, 0xff, 0xff, 0xff, 0x48, 0x8d, 0x15, 0xc2, 0xff, 0xff,
+      0xff, 0x85, 0xff, 0x48, 0x0f, 0x45, 0xc2, 0xc3};
+  const std::string Text = decompileCode(Code, {{0x401000, "clamp"},
+                                                {0x401010, "pick"},
+                                                {0x401020, "next"},
+                                                {0x401030, "either"},
+                                                {0x401040, "names"}});
+  const std::string Clamp = functionText(Text, "clamp");
+  EXPECT_NE(Clamp.find("    uint32_t v1 = 0;\n"
+                       "    if ((int32_t)rsi >= 0) v1 = rsi;\n"
+                       "    return v1;\n"),
+            std::string::npos)
+      << Text;
+  const std::string Either = functionText(Text, "either");
+  EXPECT_NE(Either.find("    uint32_t v1 = 5;\n"
+                        "    if (rdi != 0) v1 = 9;\n"
+                        "    return v1;\n"),
+            std::string::npos)
+      << Text;
+  // A register where the condition fails: one expression.
+  const std::string Pick = functionText(Text, "pick");
+  EXPECT_NE(Pick.find("    return rsi != 0 ? rdx : rdi;\n"), std::string::npos)
+      << Text;
+  // A value computed where it holds: one expression.
+  const std::string Next = functionText(Text, "next");
+  EXPECT_NE(Next.find("    return rsi != 0 ? (uint32_t)(rdi + 1) : 0;\n"),
+            std::string::npos)
+      << Text;
+  // An address where the condition fails: one expression.
+  const std::string Names = functionText(Text, "names");
+  EXPECT_NE(Names.find("    return rdi != 0 ? pick : clamp;\n"),
+            std::string::npos)
+      << Text;
+}
+
 // What a landing pad starts with in an argument register, as the selector
 // of the exception, is no read of the parameter: the parameter is as wide
 // as the function reads it, and the selector as wide as its register.

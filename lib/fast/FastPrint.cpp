@@ -106,7 +106,7 @@ bool readsFloat(NdOp Op) {
 namespace {
 
 /// Needs bits.
-enum : uint8_t { NeedsName = 1, StaleRead = 2 };
+enum : uint8_t { NeedsName = 1, StaleRead = 2, InStatements = 4 };
 
 /// What a value is to the stack protector's frame slot: nothing; a read of
 /// it or its address; or the difference between the guard kept there and
@@ -2040,12 +2040,55 @@ FunctionPrinter::Shown FunctionPrinter::floatBody(Value V, unsigned Parent) {
   return T;
 }
 
+bool FunctionPrinter::plainText(Value V) const {
+  const ValueNode &N = Values.node(V);
+  switch (N.Kind) {
+  case ValueKind::Constant:
+  case ValueKind::Entry:
+  case ValueKind::Result:
+  case ValueKind::Clobbered:
+    return true;
+  case ValueKind::Load:
+    // A frame slot.
+    return N.Aux == 0 && Values.isStack(N.A);
+  case ValueKind::Operation:
+    // A parameter read at the width the heading gives it.
+    if (N.Opcode == NdOp::SUBBYTES)
+      if (const ValueNode &Whole = Values.node(N.A);
+          Whole.Kind == ValueKind::Entry && Whole.A < ParameterBytes.size() &&
+          ParameterBytes[Whole.A] == N.Size && !padValue(Whole))
+        return true;
+    break;
+  default:
+    break;
+  }
+  return (Needs[V] & NeedsName) || TempOf[V] != 0;
+}
+
 void FunctionPrinter::define(Value V) {
   if (TempOf[V] != 0)
     return;
   const ValueNode &N = Values.node(V);
   const uint32_t Name = newTemp();
   indent();
+  if (Needs[V] & InStatements) {
+    type(N.Size);
+    Out->push_back(' ');
+    temp(Name);
+    Out->append(" = ");
+    value(N.C, PrecLowest);
+    Out->append(";\n");
+    indent();
+    Out->append("if (");
+    condition(N.A, false, PrecLowest);
+    Out->append(") ");
+    temp(Name);
+    Out->append(" = ");
+    value(N.B, PrecLowest);
+    Out->append(";\n");
+    TempOf[V] = Name;
+    return;
+  }
   if (V < FloatOf.size() && FloatOf[V]) {
     Out->append(floatTypeName(FloatOf[V]));
     Out->push_back(' ');
@@ -2681,6 +2724,13 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
     }
     if (Uses[V] > 1 || Deepest + 1 > limits::kMaxExpressionDepth)
       Needs[V] |= NeedsName;
+    // A choice that gives a number where its condition fails and a plain
+    // value where it holds is two statements: the number, and the value
+    // under the condition.
+    if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::SELECT &&
+        !(V < FloatOf.size() && FloatOf[V]) && Values.isConstant(N.C) &&
+        Values.node(N.C).Aux == ValueGraph::NotAddress && plainText(N.B))
+      Needs[V] |= NeedsName | InStatements;
     Depth[V] = (Needs[V] & NeedsName) ? 0 : static_cast<uint8_t>(Deepest + 1);
   }
   llvm::sort(Stale);

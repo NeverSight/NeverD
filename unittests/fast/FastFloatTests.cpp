@@ -886,6 +886,31 @@ TEST(FastFloat, WritesAChoiceOfFloatingValuesAsFloating) {
              "return v1 + v1;"});
 }
 
+// A choice of floating values stays one expression, also where the one its
+// condition leaves is a number: the two statements an integer choice of a
+// default is written as would declare it an integer.
+//
+//   zero_or: cmp w0, #0; fmov d1, xzr; fcsel d0, d0, d1, ne;
+//            fadd d0, d0, d0; ret
+TEST(FastFloat, AFloatingChoiceOfADefaultStaysOneExpression) {
+  static constexpr uint8_t Code[] = {
+      0x1f, 0x00, 0x00, 0x71, 0xe1, 0x03, 0x67, 0x9e, 0x00, 0x1c,
+      0x61, 0x1e, 0x00, 0x28, 0x60, 0x1e, 0xc0, 0x03, 0x5f, 0xd6,
+  };
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const std::string Text = fasttest::decompile(Image, {{0x401000, "zero_or"}});
+  expectHas(functionText(Text, "zero_or"),
+            {"double v1 = x0 != 0 ? q0_0 : 0.0;", "return v1 + v1;"});
+}
+
 // d8 holds a double where it takes d0's and where it is added, and an
 // integer where one is added to it: it is a double, and its bits are
 // reinterpreted where the integer is read.

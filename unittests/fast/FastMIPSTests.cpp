@@ -689,7 +689,8 @@ TEST(FastMIPS, ReadsAComparisonAsTheConditionCodeItWrites) {
                "__builtin_bit_cast(float, (uint32_t)w12_0))) {");
   Has("f_code", "if (!(w12_0 < w13_0)) {");
   Has("f_un", "if (!__builtin_isnan(w12_0) && !__builtin_isnan(w13_0)) {");
-  Has("f_movt", "return w12_0 == w13_0 ? a0 : 7;");
+  Has("f_movt", "uint64_t u1 = 7;\n    if (w12_0 == w13_0) u1 = a0;\n"
+                "    return u1;");
   Has("f_false", "return 1;");
   // FCCR whole: the code the comparison wrote, and the codes the function
   // was entered with.

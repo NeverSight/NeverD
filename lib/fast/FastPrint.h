@@ -353,6 +353,10 @@ private:
   std::vector<uint8_t> ReadWhole;
   /// Finds ParameterBytes for the function printed.
   void narrowParameters();
+  /// Whether the text of \p V is a name or a number: a register, a frame
+  /// slot, a parameter at its own width, a constant, or a value the block
+  /// being written names.
+  bool plainText(Value V) const;
   /// Whether \p N, what a block was entered with in a cell, is a value
   /// every landing pad starts with, as the exception's selector is: no read
   /// of the register the function was entered with, as the flow counts it.
