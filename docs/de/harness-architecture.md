@@ -32,6 +32,10 @@ Der optionale kostenpflichtige Test [`ChatEffort.py --study`](../../tools/neverd
 
 Bei Paarvergleichen zuerst die angezeigte Antwort und die tatsächliche Lesefolge prüfen, dann die Geschwindigkeit. `judgeMs`, `answerMs` und `toolMs` getrennt betrachten. Eine entfallene Prüfung spart nicht unbedingt Tokens oder Zeit bei den langsamsten Anfragen: Höherer Denkaufwand kann die Antwortphase verlängern.
 
+Neben dem Median auch `p90Ms` und `p95Ms` vergleichen. `atOrAboveP90` umfasst alle Runden ab dem Grenzwert. `answerAfterProgressMs` enthält auch Erzeugung und Übertragung, nicht nur Denkzeit. Bei Paarvergleichen trennt `byWorkload` Text- und Dateiaufgaben. Addieren Sie `p90AnswerQueueMs` und `p90AnswerAfterProgressMs` nicht: Die Werte können aus verschiedenen Runden stammen.
+
+Vergleichen Sie in `auto.vsBaseline` die neu falschen mit den neu richtigen Antworten. Ein positiver Wert für `tokenDelta` bedeutet höheren Verbrauch.
+
 Im Haupt- und im Seitenchat stehen unter der Antwort die zuletzt gesendete Stufe und der Grund. War die erste Wahl anders, lässt sie sich über das Uhrsymbol vergleichen. Die Anbietervorgabe bedeutet, dass keine Stufe ausdrücklich gesendet wurde. Die Anzeige misst nicht den internen Denkaufwand des Modells.
 
 ## Werkzeuge freigeben heißt nicht, Projekte freizugeben

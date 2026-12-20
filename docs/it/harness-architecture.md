@@ -32,6 +32,10 @@ Il test facoltativo a pagamento [`ChatEffort.py --study`](../../tools/neverd-har
 
 Nei confronti a coppie, verifica prima la risposta visualizzata e la sequenza delle letture, poi la velocità. Esamina separatamente `judgeMs`, `answerMs` e `toolMs`. Saltare la valutazione non sempre riduce i token o i tempi delle richieste più lente: uno sforzo maggiore può prolungare la risposta.
 
+Oltre alla mediana, confronta `p90Ms` e `p95Ms`. `atOrAboveP90` include tutti i turni che raggiungono o superano la soglia. `answerAfterProgressMs` include la generazione e la trasmissione, non solo il ragionamento. Nei confronti a coppie `byWorkload` separa le attività di testo e quelle sui file. Non sommare `p90AnswerQueueMs` e `p90AnswerAfterProgressMs`: possono riferirsi a turni diversi.
+
+In `auto.vsBaseline` confronta i nuovi errori e le risposte corrette rispetto a prima. Un valore positivo di `tokenDelta` indica un consumo maggiore.
+
 Nella chat principale e in quella laterale, sotto la risposta compaiono il livello inviato con l’ultima richiesta e il motivo. Se la prima scelta era diversa, fai clic sull’orologio per confrontarle. Il valore predefinito del fornitore indica che non è stato specificato un livello. Non è una misura del ragionamento interno del modello.
 
 ## Condividere gli strumenti non significa condividere il progetto

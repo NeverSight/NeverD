@@ -4341,7 +4341,7 @@ To compare **only hybrid Auto** across two trusted builds, add
 ```sh
 python3 -IB tools/neverd-harness/tests/ChatEffort.py build-harness/bin/neverd-harness \
   --live morph --study --baseline-cli /path/to/previous/neverd-harness \
-  --paired-rounds 3 --samples hybrid-pairs.jsonl
+  --paired-rounds 4 --samples hybrid-pairs.jsonl
 ```
 
 This is **billable**. In each round both builds run the same 12 tasks
@@ -4360,6 +4360,36 @@ or text from the remainder. Each queue figure is part of its phase total; it
 includes network and service delays, not just server scheduling. `toolMs`
 measures the union of tool request-to-result intervals, so parallel calls
 are not double-counted. Do not add overlapping intervals to wall time.
+
+For tail latency, run an even number of paired rounds so each build goes
+first equally often per task. Compare strict and displayed correctness
+before timing. The report uses nearest ranks for `p90Ms`, `p95Ms` and
+`p90FirstTextMs`. `atOrAboveP90` includes **all** turns at or above that
+build's cutoff, including ties, not necessarily the same cases in both
+builds. Use the sample rows to match the same case and repeat. Compare
+the slow turns with the full run and with unchanged tasks. Paired reports
+also compute these measures separately for `byWorkload.text` (reasoning)
+and `byWorkload.files` (workspace turns). Each has its own percentile
+cutoff. Sum input and output for tokens; do not add the judge cost again.
+In `auto.vsBaseline`, turns are matched by repeat and case. Compare
+`lostAnswers` with `gainedAnswers` (visible replies) and `lostCorrect`
+with `gainedCorrect` (including read chains). Equal totals can hide
+different failures. Ties count as neither faster nor slower. A positive
+`tokenDelta` means the new build used more tokens overall.
+
+`answerAfterProgressMs` is answer time minus time waiting for the first
+progress on each answer request. It includes generation and transport;
+it does not measure private thinking time. `answerReasoningTokens` is the
+provider-reported part of answer output, not an additional charge. It is
+null if any contributing answer lacks the breakdown. `p90AnswerQueueMs`
+and `p90AnswerAfterProgressMs` may describe different turns. Never add the
+two percentiles to estimate end-to-end latency.
+
+If a turn fails or never produces visible text, the study stops with
+elapsed time, request counts and any recorded phase times. The samples
+file retains completed turns. Report unfinished pairs separately, not as
+fast successes or zero-cost calls. Do not repeat a paid run to replace
+a failed result.
 
 Each row's `toolSteps` lists public categories per main request, keeping
 parallel calls together. For example, `[["read","search"],["submit"]]`

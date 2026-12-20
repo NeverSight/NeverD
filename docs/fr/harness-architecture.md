@@ -32,6 +32,10 @@ Le test facultatif et payant [`ChatEffort.py --study`](../../tools/neverd-harnes
 
 Pour une comparaison par paires, vérifiez la réponse affichée et la séquence de lectures avant de comparer la vitesse. Examinez séparément `judgeMs`, `answerMs` et `toolMs`. Éviter une évaluation ne réduit pas toujours les jetons ni les délais les plus longs : un effort plus élevé peut allonger la phase de réponse.
 
+Comparez `p90Ms` et `p95Ms` en plus de la médiane. `atOrAboveP90` inclut tous les tours qui atteignent ou dépassent le seuil. `answerAfterProgressMs` comprend la génération et la transmission, pas seulement le raisonnement. Les rapports par paires distinguent les tâches de texte et de fichiers dans `byWorkload`. N’additionnez pas `p90AnswerQueueMs` et `p90AnswerAfterProgressMs` : ces valeurs peuvent provenir de tours différents.
+
+Dans `auto.vsBaseline`, comparez les nouvelles erreurs et les réponses corrigées. Si `tokenDelta` est positif, la consommation a augmenté.
+
 Dans la conversation principale comme dans le volet latéral, le niveau envoyé avec la dernière demande et sa justification figurent sous la réponse. Si le premier choix était différent, cliquez sur l’horloge pour comparer. Le réglage par défaut du fournisseur signifie qu’aucun niveau explicite n’a été envoyé. Il ne s’agit pas d’une mesure du raisonnement interne du modèle.
 
 ## Partager les outils ne partage pas le projet

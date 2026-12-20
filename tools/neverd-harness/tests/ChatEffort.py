@@ -208,6 +208,13 @@ def tool_wall_ms(events):
     return elapsed
 
 
+def complete_sum(rows, key):
+    # A missing provider breakdown is not evidence of zero reasoning.
+    if any(row.get(key) is None for row in rows):
+        return None
+    return sum(row[key] for row in rows)
+
+
 def measure(c, task, turn, index, mode, cap, previous):
     row, elapsed, first, events = live.ask(c, turn.prompt)
     usage = row.get("turnUsage", {})
@@ -222,7 +229,9 @@ def measure(c, task, turn, index, mode, cap, previous):
     if row["status"] != "succeeded" or type(first) is not int:
         raise ValueError(
             f"{task.name} turn {index + 1} ({mode}): "
-            f"success={row['status'] == 'succeeded'}, firstText={type(first) is int}"
+            f"success={row['status'] == 'succeeded'}, firstText={type(first) is int}, "
+            f"elapsedMs={elapsed}, judgeRequests={len(requests)}, answerRequests={len(steps)}, "
+            f"judgeMs={judge.get('ms')}, answerMs={answer_phase.get('ms')}"
         )
     live.check(
         len(ratings)
@@ -287,6 +296,7 @@ def measure(c, task, turn, index, mode, cap, previous):
         firstTextMs=first,
         answerMs=answer_phase["ms"],
         answerQueueMs=answer_phase["queueMs"],
+        answerReasoningTokens=complete_sum(posts, "reasoning"),
         toolMs=tool_wall_ms(events),
         requests=count,
         input=usage["input"],
@@ -328,6 +338,70 @@ def trial(cli, model, task, mode, server=None):
             yield measure(c, task, turn, i, mode, cap, previous)
 
 
+def latency(rows):
+    return dict(
+        cases=len(rows),
+        correct=sum(r["correct"] for r in rows),
+        answersCorrect=sum(r["answerCorrect"] for r in rows),
+        verifiedChains=sum(r["workspace"] and r["verified"] for r in rows),
+        reads=sum(r["reads"] for r in rows),
+        otherTools=sum(r["otherTools"] for r in rows),
+        requests=sum(r["requests"] for r in rows),
+        elapsedMs=sum(r["elapsedMs"] for r in rows),
+        answerMs=sum(r["answerMs"] for r in rows),
+        answerQueueMs=sum(r["answerQueueMs"] for r in rows),
+        answerAfterProgressMs=sum(r["answerMs"] - r["answerQueueMs"] for r in rows),
+        answerReasoningTokens=complete_sum(rows, "answerReasoningTokens"),
+        toolMs=sum(r["toolMs"] for r in rows),
+        judgeMs=sum(r["judge"].get("ms", 0) for r in rows),
+        judgeRequests=sum(bool(r["judge"]) for r in rows),
+        judgeTokens=sum(r["judge"].get(k, 0) for r in rows for k in ("input", "output")),
+        input=sum(r["input"] for r in rows),
+        output=sum(r["output"] for r in rows),
+    )
+
+
+def distribution(rows):
+    times = sorted(r["elapsedMs"] for r in rows)
+    first = sorted(r["firstTextMs"] for r in rows)
+    rank = ceil(len(times) * 0.9) - 1
+    return dict(
+        **latency(rows),
+        medianMs=median(times),
+        p90Ms=times[rank],
+        p95Ms=times[ceil(len(times) * 0.95) - 1],
+        maxMs=times[-1],
+        medianFirstTextMs=median(first),
+        p90FirstTextMs=first[rank],
+        p90AnswerQueueMs=sorted(r["answerQueueMs"] for r in rows)[rank],
+        p90AnswerAfterProgressMs=sorted(
+            r["answerMs"] - r["answerQueueMs"] for r in rows
+        )[rank],
+        atOrAboveP90=latency([r for r in rows if r["elapsedMs"] >= times[rank]]),
+    )
+
+
+def paired_changes(rows):
+    # A correct answer lost on one task can be masked by a gain on another.
+    # Match whole turns, not independently sorted tails or adjacent log lines
+    # (file tasks can include a follow-up before the other build starts).
+    old = {(r.get("repeat", 1), r["case"]): r for r in rows if r["mode"] == "baseline"}
+    pairs = [
+        (old[r.get("repeat", 1), r["case"]], r) for r in rows if r["mode"] == "auto"
+    ]
+    return dict(
+        faster=sum(b["elapsedMs"] < a["elapsedMs"] for a, b in pairs),
+        slower=sum(b["elapsedMs"] > a["elapsedMs"] for a, b in pairs),
+        lostCorrect=sum(a["correct"] and not b["correct"] for a, b in pairs),
+        gainedCorrect=sum(b["correct"] and not a["correct"] for a, b in pairs),
+        lostAnswers=sum(a["answerCorrect"] and not b["answerCorrect"] for a, b in pairs),
+        gainedAnswers=sum(b["answerCorrect"] and not a["answerCorrect"] for a, b in pairs),
+        tokenDelta=sum(
+            b["input"] + b["output"] - a["input"] - a["output"] for a, b in pairs
+        ),
+    )
+
+
 def summarize(rows, study, baseline=False, paired_rounds=0):
     tasks, modes = (TASKS, STUDY_MODES) if study else (BASIC, MODES)
     if baseline:
@@ -346,40 +420,29 @@ def summarize(rows, study, baseline=False, paired_rounds=0):
     for mode in modes:
         group = [r for r in rows if r["mode"] == mode]
         live.check({(r.get("repeat", 1), r["case"]) for r in group} == cases)
-        times = sorted(r["elapsedMs"] for r in group)
         summary[mode] = dict(
-            correct=sum(r["correct"] for r in group),
-            cases=len(group),
+            **distribution(group),
             tasksCorrect=len(tasks) * (paired_rounds or 1)
             - len({(r.get("repeat", 1), r["task"]) for r in group if not r["correct"]}),
-            answersCorrect=sum(r["answerCorrect"] for r in group),
             valuesCorrect=sum(r["valueCorrect"] for r in group),
             turnsWithNotes=sum(bool(r["notes"]) for r in group),
             turnsWithGaps=sum(bool(r["gaps"]) for r in group),
-            verifiedChains=sum(r["workspace"] and r["verified"] for r in group),
-            reads=sum(r["reads"] for r in group),
-            otherTools=sum(r["otherTools"] for r in group),
             toolCalls=Counter(
                 tool for r in group for step in r["toolSteps"] for tool in step
             ),
-            medianMs=median(times),
-            p90Ms=times[ceil(len(times) * 0.9) - 1],
-            medianFirstTextMs=median(r["firstTextMs"] for r in group),
-            elapsedMs=sum(times),
-            answerMs=sum(r["answerMs"] for r in group),
-            answerQueueMs=sum(r["answerQueueMs"] for r in group),
-            toolMs=sum(r["toolMs"] for r in group),
-            input=sum(r["input"] for r in group),
-            output=sum(r["output"] for r in group),
-            requests=sum(r["requests"] for r in group),
             levels=Counter(r["level"] for r in group),
-            judgeRequests=sum(bool(r["judge"]) for r in group),
-            judgeTokens=sum(
-                r["judge"].get(k, 0) for r in group for k in ("input", "output")
-            ),
-            judgeMs=sum(r["judge"].get("ms", 0) for r in group),
             judgeQueueMs=sum(r["judge"].get("queueMs", 0) for r in group),
         )
+        if paired_rounds:
+            # A small number of slow file calls can move the overall cutoff
+            # without changing a single reasoning request, or vice versa.
+            summary[mode]["byWorkload"] = {
+                name: distribution(subset)
+                for name, workspace in (("text", False), ("files", True))
+                if (subset := [r for r in group if r["workspace"] == workspace])
+            }
+    if paired_rounds:
+        summary["auto"]["vsBaseline"] = paired_changes(rows)
     return summary
 
 
@@ -413,6 +476,51 @@ def check_schedule(study, paired=False):
         a, b = ("baseline", "auto") if i % 2 == 0 else ("auto", "baseline")
         assert visits == [(a, 0, 1), (b, 1, 1), (b, 0, 2), (a, 1, 2)]
     return pairs
+
+
+def check_tail(rows):
+    # Nearest rank 29 of 32; keep all three observations tied at the cutoff.
+    planted = []
+    for mode in ("auto", "baseline"):
+        for i, row in enumerate(r for r in rows if r["mode"] == mode):
+            ms = 100 if 27 <= i <= 29 else 100 + i if i > 29 else i + 3
+            planted.append(
+                dict(
+                    row,
+                    elapsedMs=ms,
+                    firstTextMs=ms - 1,
+                    answerMs=ms,
+                    answerQueueMs=2,
+                    answerReasoningTokens=i,
+                )
+            )
+    planted[0]["answerReasoningTokens"] = None
+    result = summarize(planted, True, baseline=True, paired_rounds=2)
+    assert result["auto"]["answerReasoningTokens"] is None
+    assert result["baseline"]["answerReasoningTokens"] == sum(range(32))
+    for group in result.values():
+        assert group["p90Ms"] == 100 and group["p90FirstTextMs"] == 99
+        assert group["p95Ms"] == 130 and group["maxMs"] == 131
+        assert group["p90AnswerQueueMs"] == 2
+        assert group["p90AnswerAfterProgressMs"] == 98
+        text, files = (group["byWorkload"][k] for k in ("text", "files"))
+        assert text["cases"] == 12 and files["cases"] == 20
+        assert files["verifiedChains"] == 20 and files["reads"] == 42
+        assert text["p90Ms"] == 23 and files["p90Ms"] == 100
+        for key in ("correct", "elapsedMs", "input", "output", "requests", "judgeTokens"):
+            assert text[key] + files[key] == group[key]
+        tail = group["atOrAboveP90"]
+        assert tail["cases"] == 5 and tail["elapsedMs"] == 561
+        assert tail["answerAfterProgressMs"] == 551
+        assert tail["answerReasoningTokens"] == sum(range(27, 32))
+    # Aggregate correctness is identical but two different turns failed.
+    planted[0].update(correct=False, answerCorrect=False)
+    planted[-1].update(correct=False, output=planted[-1]["output"] + 7)
+    delta = paired_changes(list(reversed(planted)))
+    assert delta["lostAnswers"] == 1 and delta["gainedAnswers"] == 0
+    assert delta["lostCorrect"] == delta["gainedCorrect"] == 1
+    assert delta["faster"] == delta["slower"] == 0
+    assert delta["tokenDelta"] == -7
 
 
 def self_test(cli):
@@ -474,6 +582,7 @@ def self_test(cli):
                             )
                     rows.extend(dict(r, repeat=repeat) for r in samples)
                 if paired:
+                    check_tail(rows)
                     summary = summarize(rows, study, baseline=True, paired_rounds=2)
                     for group in summary.values():
                         assert group["correct"] == 32 and group["tasksCorrect"] == 28
@@ -682,6 +791,20 @@ def self_test(cli):
                 assert not verify_reads(bad, expected)["verified"]
             events[-1]["result"]["text"] = "stale"
             assert not verify_reads(events, expected)["verified"]
+            # An interrupted run must stay failed. Report where time went
+            # without printing provider messages or inventing a scored row.
+            server.requests, server.times = [], []
+            server.plan = [(401, "fixture-private-detail")]
+            task = Task("unanswered", (Turn("Choose a name", "unused"),))
+            try:
+                list(trial(cli, model, task, "auto", server))
+            except ValueError as error:
+                message = str(error)
+                assert "success=False" in message and "elapsedMs=" in message
+                assert "judgeRequests=1, answerRequests=0" in message
+                assert "fixture-private-detail" not in message
+            else:
+                raise AssertionError("No answer must not count as a completed sample")
         finally:
             server.shutdown()
     print(

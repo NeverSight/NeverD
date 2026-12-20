@@ -30,6 +30,10 @@ The optional, billable [`ChatEffort.py --study`](../tools/neverd-harness/README.
 
 For paired runs, compare the displayed answer and the verified read chain before speed. Inspect `judgeMs`, `answerMs` and `toolMs` separately. Skipping a check need not save tokens or improve tail latency: higher effort can lengthen the answer phase.
 
+Compare `p90Ms` and `p95Ms` as well as the median. `atOrAboveP90` includes all turns tied at the cutoff. `answerAfterProgressMs` includes generation and transmission, not just reasoning. Paired reports split text and file turns under `byWorkload`. Never add `p90AnswerQueueMs` and `p90AnswerAfterProgressMs`: their cutoffs can come from different turns.
+
+In `auto.vsBaseline`, check both lost and gained answers. A positive `tokenDelta` means higher usage.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Tool sharing is not project sharing

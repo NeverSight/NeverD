@@ -32,6 +32,10 @@ La prueba opcional de pago [`ChatEffort.py --study`](../../tools/neverd-harness/
 
 En comparaciones por pares, comprueba la respuesta visible y la secuencia de lecturas antes de medir la velocidad. Examina `judgeMs`, `answerMs` y `toolMs` por separado. Omitir la evaluación no siempre ahorra tokens ni acelera las solicitudes más lentas: un esfuerzo mayor puede prolongar la respuesta.
 
+Compara `p90Ms` y `p95Ms` además de la mediana. `atOrAboveP90` incluye todos los turnos que alcanzan o superan el umbral. `answerAfterProgressMs` incluye generación y transmisión, no solo razonamiento. El informe por pares separa las tareas de texto y de archivos en `byWorkload`. No sumes `p90AnswerQueueMs` y `p90AnswerAfterProgressMs`: pueden proceder de turnos diferentes.
+
+En `auto.vsBaseline`, compara los nuevos errores y los nuevos aciertos. Un `tokenDelta` positivo indica mayor consumo.
+
 En el chat principal y en el lateral, debajo de la respuesta aparecen el nivel enviado en la última solicitud y el motivo. Si la primera elección fue distinta, pulsa el reloj para comparar. El valor predeterminado del proveedor indica que no se envió un nivel explícito. No se mide el razonamiento interno del modelo.
 
 ## Compartir herramientas no implica compartir proyectos
