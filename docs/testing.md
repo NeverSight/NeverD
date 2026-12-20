@@ -17617,6 +17617,14 @@ When LLD is available, selected objects are also linked into executables for
 patch tests. `NeverDLiftTests` depends on the `lift-test-objects` target, so a
 normal build of that test binary refreshes its generated fixtures.
 
+`AArch64_CallAbi` checks Darwin floating-point callbacks, two-word returns,
+variadic argument forwarding and pointer joins. On non-Apple hosts with
+Mach-O LLD, Clang builds the arm64 probes without SDK headers. The tests
+link the real probe provider and use `test_call_abi_libsystem.tbd` for
+four system import names. The arm64e variadic test reads Clang's object
+directly to keep its CPU subtype. Apple builds still link both slices.
+These checks inspect lifted IR and do not execute the Mach-O fixtures.
+
 Most lift tests use `NeverDLiftFixture.h` to invoke the built `neverd` CLI and
 inspect LowIR, MedIR, HighIR, LLVM IR, generated C, or a rewritten binary. The
 `NEVERD` environment variable can override the CLI path for a focused manual

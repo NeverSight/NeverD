@@ -227,7 +227,10 @@ TEST_F(AArch64_CallAbi, DarwinVaListForwarderUsesExactConsumerCertificate) {
 }
 
 TEST_F(AArch64_CallAbi, DarwinVaListWrapperKeepsFixedRegisterPrefix) {
-#if defined(__APPLE__)
+#if !defined(__APPLE__)
+  if (!fs::exists(callAbiObj()))
+    GTEST_SKIP() << kDarwinMachOFixtureUnavailable;
+#endif
   for (const auto &Image :
        {callAbiObj(), fs::path(TEST_OBJ_DIR) / kDarwinArm64eCallAbiImage}) {
     SCOPED_TRACE(Image.string());
@@ -268,9 +271,6 @@ TEST_F(AArch64_CallAbi, DarwinVaListWrapperKeepsFixedRegisterPrefix) {
     EXPECT_EQ(StackArgument->getType(), llvm::Type::getInt64Ty(Context));
     EXPECT_FALSE(llvm::isa<llvm::Constant>(StackArgument));
   }
-#else
-  GTEST_SKIP() << kDarwinMachOFixtureUnavailable;
-#endif
 }
 
 TEST_F(AArch64_CallAbi, FixedPointerArgumentUsesFullWidthPhiAlias) {

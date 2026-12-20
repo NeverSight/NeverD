@@ -23,9 +23,13 @@ CALL_ABI_VALUE(unsigned, kDarwinVaCallArguments, 3)
 CALL_ABI_TEXT(kDarwinVaWrapper, "forward_va_list_with_context")
 CALL_ABI_TEXT(kDarwinVaCaller, "call_forward_va_list_with_context")
 CALL_ABI_TEXT(kDarwinArm64CallAbiImage, "test_call_abi_a64_macho")
+#if defined(__APPLE__)
 CALL_ABI_TEXT(kDarwinArm64eCallAbiImage, "test_call_abi_a64_macho_arm64e")
+#else
+CALL_ABI_TEXT(kDarwinArm64eCallAbiImage, "test_call_abi_a64_macho_arm64e.o")
+#endif
 CALL_ABI_TEXT(kDarwinMachOFixtureUnavailable,
-              "AArch64 Mach-O ABI fixture is only built on Apple hosts")
+              "AArch64 Mach-O ABI fixture requires a Darwin linker or LLD")
 CALL_ABI_TEXT(kCallABIIndirectDouble, "indirect_double_call")
 CALL_ABI_TEXT(kCallABIVectorCall, "call <2 x i64> %")
 CALL_ABI_TEXT(kCallABIVectorArgument, "(<2 x i64>")

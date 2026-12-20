@@ -4019,15 +4019,15 @@ add_custom_command(
   COMMENT "Compiling test_macho_i386.c -> .o (no-PIC i386 Mach-O)")
 list(APPEND TEST_OBJECTS ${macho_i386_obj} ${macho_i386_nopic_obj})
 
+set(call_abi_a64_macho_src
+    "${CMAKE_CURRENT_SOURCE_DIR}/aarch64/test_call_abi_a64_macho.c")
+set(call_abi_a64_macho_provider_src
+    "${CMAKE_CURRENT_SOURCE_DIR}/aarch64/test_call_abi_provider_a64_macho.c")
+set(call_arg_phi_a64_macho_src
+    "${CMAKE_CURRENT_SOURCE_DIR}/aarch64/test_call_arg_phi_a64_macho.s")
+set(call_arg_phi_a64_macho_exe
+    "${CMAKE_CURRENT_BINARY_DIR}/test_call_arg_phi_a64_macho")
 if(APPLE)
-  set(call_abi_a64_macho_src
-      "${CMAKE_CURRENT_SOURCE_DIR}/aarch64/test_call_abi_a64_macho.c")
-  set(call_abi_a64_macho_provider_src
-      "${CMAKE_CURRENT_SOURCE_DIR}/aarch64/test_call_abi_provider_a64_macho.c")
-  set(call_arg_phi_a64_macho_src
-      "${CMAKE_CURRENT_SOURCE_DIR}/aarch64/test_call_arg_phi_a64_macho.s")
-  set(call_arg_phi_a64_macho_exe
-      "${CMAKE_CURRENT_BINARY_DIR}/test_call_arg_phi_a64_macho")
   set(reentrant_feasible_phi_a64_macho_src
       "${CMAKE_CURRENT_SOURCE_DIR}/format/test_reentrant_feasible_phi_a64_macho.s")
   set(reentrant_feasible_phi_a64_macho_exe
@@ -4138,6 +4138,52 @@ endif()
 if(NOT APPLE)
   find_program(MACHO_LLD_EXEC NAMES ld64.lld ld.lld lld)
   if(MACHO_LLD_EXEC)
+    # These call probes exercise dylib imports, including the provider's
+    # two-word return. A text stub supplies only the libSystem link names.
+    set(call_abi_stub "${CMAKE_CURRENT_SOURCE_DIR}/aarch64/test_call_abi_libsystem.tbd")
+    set(call_abi_link ${MACHO_LLD_EXEC} -flavor darwin -arch arm64
+        -platform_version macos 14.0 14.0 -fixup_chains)
+    set(call_abi_name test_call_abi_a64_macho)
+    set(call_abi_exe "${CMAKE_CURRENT_BINARY_DIR}/${call_abi_name}")
+    set(call_abi_dylib "${CMAKE_CURRENT_BINARY_DIR}/lib${call_abi_name}.dylib")
+    add_custom_command(
+      OUTPUT "${call_abi_dylib}"
+      BYPRODUCTS "${call_abi_dylib}.o"
+      COMMAND ${CLANG_EXEC} -target arm64-apple-macos14 -fno-stack-protector
+              -c "${call_abi_a64_macho_provider_src}" -o "${call_abi_dylib}.o"
+      COMMAND ${call_abi_link} -dylib -install_name "@rpath/lib${call_abi_name}.dylib"
+              "${call_abi_dylib}.o" -o "${call_abi_dylib}"
+      DEPENDS "${call_abi_a64_macho_provider_src}"
+      VERBATIM)
+    add_custom_command(
+      OUTPUT "${call_abi_exe}"
+      BYPRODUCTS "${call_abi_exe}.o"
+      COMMAND ${CLANG_EXEC} -target arm64-apple-macos14 -fno-stack-protector
+              -c "${call_abi_a64_macho_src}" -o "${call_abi_exe}.o"
+      COMMAND ${call_abi_link} -e _indirect_double_call "${call_abi_exe}.o"
+              "${call_abi_dylib}" "${call_abi_stub}" -o "${call_abi_exe}"
+      DEPENDS "${call_abi_a64_macho_src}" "${call_abi_dylib}" "${call_abi_stub}"
+      VERBATIM)
+    add_custom_command(
+      OUTPUT "${call_arg_phi_a64_macho_exe}"
+      BYPRODUCTS "${call_arg_phi_a64_macho_exe}.o"
+      COMMAND ${CLANG_EXEC} -target arm64-apple-macos14
+              -c "${call_arg_phi_a64_macho_src}" -o "${call_arg_phi_a64_macho_exe}.o"
+      COMMAND ${call_abi_link} -e _main "${call_arg_phi_a64_macho_exe}.o"
+              "${call_abi_stub}" -o "${call_arg_phi_a64_macho_exe}"
+      DEPENDS "${call_arg_phi_a64_macho_src}" "${call_abi_stub}"
+      VERBATIM)
+    # Keep the ARM64E CPU subtype from Clang. Mach-O LLD may relabel a
+    # linked image as generic arm64. The local variadic call needs no link.
+    add_custom_command(
+      OUTPUT "${call_abi_exe}_arm64e.o"
+      COMMAND ${CLANG_EXEC} -target arm64e-apple-macos14 -fno-stack-protector
+              -c "${call_abi_a64_macho_src}" -o "${call_abi_exe}_arm64e.o"
+      DEPENDS "${call_abi_a64_macho_src}"
+      VERBATIM)
+    list(APPEND TEST_OBJECTS "${call_abi_exe}" "${call_abi_exe}_arm64e.o"
+                             "${call_arg_phi_a64_macho_exe}")
+
     foreach(fixture_name test_bounded_mixed_pointer_table_a64_macho
                          test_scalar_index_cycle_a64_macho
                          test_coalesced_tail_table_a64_macho)

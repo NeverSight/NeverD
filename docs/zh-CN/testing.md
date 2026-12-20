@@ -705,6 +705,12 @@ triple 生成 x86-64、i386、AArch64、ARM32 ELF 对象，PE/COFF 对象和已�
 patch 测试所需的可执行文件。`NeverDLiftTests` 依赖 `lift-test-objects` 目标，
 因此正常构建该测试二进制会刷新生成的 fixture。
 
+`AArch64_CallAbi` 检查 Darwin 浮点回调、双字返回值、可变参数转发和指针合并。
+在有 Mach-O LLD 的非 Apple 主机上，Clang 无需 SDK 头文件即可构建 arm64 用例。
+测试链接实际的提供方动态库，通过 `test_call_abi_libsystem.tbd` 引用四个系统
+导入符号。arm64e 的可变参数测试直接读取 Clang 生成的目标文件，保留 CPU 子类型。
+Apple 主机仍然链接两种架构的镜像。这些测试检查提升后的 IR，不运行 Mach-O 夹具。
+
 多数 lift 测试使用 `NeverDLiftFixture.h` 调用构建出的 `neverd` CLI，并检查
 LowIR、MedIR、HighIR、LLVM IR、生成的 C 或重写后的二进制。聚焦手动实验可用
 `NEVERD` 环境变量覆盖 CLI 路径；普通 CTest 运行使用 CMake 嵌入的可执行文件。
