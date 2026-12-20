@@ -266,6 +266,7 @@ public:
                                  const llvm::Instruction &Sink) const;
   void writeExceptionAnnotation(const llvm::Function &Fn);
   bool functionHasWindowsEHPads(const llvm::Function &Fn) const;
+  bool isOutOfLineEHBlock(const llvm::BasicBlock &BB) const;
   bool functionIsCxxEH(const llvm::Function &Fn) const;
   /// Personality / metadata names a language EH runtime. Unwind-only pdata
   /// (`encoding=unknown` / x64 unwind, empty personality) is not a `try`.
@@ -859,7 +860,8 @@ public:
   void writeCleanupRet(llvm::CleanupReturnInst &CR, int Indent);
   std::string windowsEHFilterExpr(const llvm::CatchSwitchInst &CS);
   std::string SEHParentFrameName;
-  std::string windowsCxxCatchType(const llvm::CatchPadInst &Pad);
+  std::string windowsCxxCatchType(const llvm::CatchPadInst &Pad,
+                                  bool InComment = false);
   void emitIndent(int N);
   const llvm::AllocaInst *asAllocaPointer(const llvm::Value *V) const;
   const llvm::Value *allocaStoredValueBefore(const llvm::LoadInst *Load,
@@ -1494,7 +1496,8 @@ public:
   bool ReturnsNoValue = false;
   bool InferredVoid = false;
   int EHTryDepth = 0;
-  bool EHWrapIsCxx = false;
+  /// C++ funclets without native lowering remain in block order in C.
+  bool PrintCxxPadsInPlace = false;
   /// Blocks whose terminator is `llvm.seh.try.begin` or `llvm.seh.try.end`.
   std::set<const llvm::BasicBlock *> EHBoundaryBlocks;
   /// Handler/dispatch blocks omitted from the main EH block walk.

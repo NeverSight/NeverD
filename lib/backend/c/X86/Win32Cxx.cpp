@@ -37,7 +37,17 @@ using namespace win32_cxx;
 namespace bounds = ::neverd::limits::backend;
 
 struct Value {
-  enum Kind { Unknown, Number, Pointer, Scalar, Index, Byte, Reference, VPtr };
+  enum Kind {
+    Unknown,
+    Number,
+    Pointer,
+    Scalar,
+    Index,
+    Byte,
+    Reference,
+    VPtr,
+    Outgoing
+  };
   Kind K = Unknown;
   int32_t N = 0;
   std::string Text;
@@ -51,12 +61,15 @@ struct Value {
 struct ActiveCatch {
   int Floor;
   bool CanRethrow;
+  std::string RethrowTarget;
 };
 
 struct State {
   std::map<unsigned, Value> Reg;
   std::map<int, Value> Slots;
   std::vector<Value> Pushed;
+  // Displacements in the checked outgoing area, independent of store order.
+  std::map<int, Value> OutgoingWords;
   std::vector<ActiveCatch> Catches;
   int Level = -1;
   int Buffer = 0;
@@ -94,19 +107,21 @@ class Projection {
   const Frame Layout;
   const csh Decoder;
   cs_insn *Insn;
+  const bool Structured;
   unsigned Work = 0;
   unsigned Indent = 1;
   std::set<va_t> Seen;
   std::set<int> Actions;
+  std::set<std::string> RethrowLabels;
   std::map<va_t, va_t> Types;
   Win32CxxBody Result;
   bool NeedsCleanup = false;
 
 public:
   Projection(const BinaryImage &Image, const ExceptionFunction &Function,
-             Frame Layout, csh Decoder, cs_insn *Insn)
+             Frame Layout, csh Decoder, cs_insn *Insn, bool Structured)
       : Image(Image), Function(Function), EH(*Function.Cxx), Layout(Layout),
-        Decoder(Decoder), Insn(Insn) {}
+        Decoder(Decoder), Insn(Insn), Structured(Structured) {}
 
   std::optional<Win32CxxBody> run(unsigned Arguments);
 
@@ -198,6 +213,8 @@ Value Projection::read(const State &S, const cs_x86_op &Op) {
     return Value::number(Op.imm);
   if (Op.type == X86_OP_REG) {
     auto V = reg(S, Op.reg == X86_REG_AL ? X86_REG_EAX : Op.reg);
+    if (V.K == Value::Outgoing)
+      return {};
     if (Op.reg == X86_REG_AL && V.K == Value::Scalar && V.N == 1)
       return {Value::Byte, 0, V.Text};
     if ((general(Op.reg) && Op.size == 4 && V.K != Value::Byte) ||
@@ -215,7 +232,7 @@ Value Projection::read(const State &S, const cs_x86_op &Op) {
     return slot(S, Op.mem.disp);
   const auto Ref = reg(S, Op.mem.base);
   if (Ref.K == Value::Reference && Op.mem.disp == Ref.N)
-    return {Value::Scalar, 0, Ref.Text + ".value"};
+    return {Value::Scalar, 0, Structured ? Ref.Text + ".value" : Ref.Text};
   return {};
 }
 
@@ -233,6 +250,13 @@ bool Projection::assign(State &S, const cs_x86_op &To, Value V) {
   }
   if (To.type != X86_OP_MEM || To.mem.segment)
     return false;
+  if (To.mem.base == X86_REG_EAX && reg(S, X86_REG_EAX).K == Value::Outgoing) {
+    const auto D = To.mem.disp;
+    if (To.size != 4 || To.mem.index || (D != 0 && D != 4) ||
+        (V.K != Value::Number && V.K != Value::Pointer))
+      return false;
+    return S.OutgoingWords.emplace(int(D), std::move(V)).second;
+  }
   if (!To.mem.base && !To.mem.index && To.size == 4 && V.scalar() &&
       bind(uint32_t(To.mem.disp))) {
     line("*eh_word = " + V.Text + ";");
@@ -282,7 +306,10 @@ bool Projection::assign(State &S, const cs_x86_op &To, Value V) {
     S.Slots[At] = {};
     return true;
   }
-  return To.size == 4 && V.scalar() && setSlot(S, At, std::move(V));
+  const bool FramePointer =
+      Layout.ReservedArguments && V.K == Value::Pointer && Layout.local(At, 4);
+  return To.size == 4 && (V.scalar() || FramePointer) &&
+         setSlot(S, At, std::move(V));
 }
 
 bool Projection::instruction(State &S, unsigned Op, const cs_x86 &X) {
@@ -297,6 +324,10 @@ bool Projection::instruction(State &S, unsigned Op, const cs_x86 &X) {
   }
   if (X.op_count != 2)
     return false;
+  if (Layout.ReservedArguments && Op == X86_INS_MOV && A.type == X86_OP_REG &&
+      A.reg == X86_REG_EAX && B.type == X86_OP_REG && B.reg == X86_REG_ESP &&
+      S.Pushed.empty())
+    return assign(S, A, {Value::Outgoing, 0, {}});
   if (Op == X86_INS_XORPS && A.type == X86_OP_REG && B.type == X86_OP_REG &&
       A.reg == X86_REG_XMM0 && B.reg == A.reg) {
     S.ZeroVector = true;
@@ -462,7 +493,12 @@ bool Projection::dispatch(State S, unsigned Depth) {
       })) {
     if (S.Catches.empty() || !S.Catches.back().CanRethrow || S.Level != Floor)
       return false;
-    line("throw;");
+    if (Structured)
+      line("throw;");
+    else {
+      RethrowLabels.insert(S.Catches.back().RethrowTarget);
+      line("goto " + S.Catches.back().RethrowTarget + ";");
+    }
     return true;
   }
 
@@ -492,9 +528,23 @@ bool Projection::dispatch(State S, unsigned Depth) {
   }
   if (Tries.empty() || Depth + Tries.size() > bounds::kMaxWin32CxxSourceDepth)
     return false;
-  for (size_t I = 0; I < Tries.size(); ++I) {
-    line("try {");
-    ++Indent;
+  // Only a closed dispatch reaches this point: one matching handler per
+  // range, a scalar payload, and no escaping throw. C can enter the proved
+  // handlers directly. Capture the payload before the first unwind action.
+  // Work identifies this throw even when two arms share a try range.
+  const auto Id = std::to_string(Work);
+  const auto Payload = "eh_value_" + Id;
+  auto Label = [&](unsigned I) {
+    return "eh_rethrow_" + Id + "_" + std::to_string(I);
+  };
+  if (Structured) {
+    for (size_t I = 0; I < Tries.size(); ++I) {
+      line("try {");
+      ++Indent;
+    }
+  } else {
+    line("const uint32_t " + Payload + " = " + T.Argument + "; /* " +
+         typeName(T.Object) + " */");
   }
   int StateIndex = S.Level;
   for (unsigned I = 0; I < Tries.size(); ++I) {
@@ -521,7 +571,7 @@ bool Projection::dispatch(State S, unsigned Depth) {
     if (StateIndex != Try.TryLow || EH.UnwindMap[StateIndex].ActionVA)
       return false;
     StateIndex = EH.UnwindMap[StateIndex].ToState;
-    if (!I) {
+    if (Structured && !I) {
       for (const auto &[Index, Delta] : llvm::reverse(Deltas)) {
         NeedsCleanup = true;
         line("eh_cleanup eh_local_" + std::to_string(Index) + "{eh_word, " +
@@ -531,15 +581,23 @@ bool Projection::dispatch(State S, unsigned Depth) {
           T.Base ? typeName(T.Base) + "{" + T.Argument + "}" : T.Argument;
       line("throw " + typeName(T.Object) + "{" + Argument + "};");
     }
-    --Indent;
     const auto Name = "caught_" + std::to_string(Try.TryLow);
-    auto Clause = H.TypeDescriptorVA
-                      ? "const " + typeName(H.TypeDescriptorVA) + " &" +
-                            (H.CatchObjectOffset ? Name : "")
-                      : "...";
-    line("} catch (" + Clause + ") {");
+    if (Structured) {
+      --Indent;
+      auto Clause = H.TypeDescriptorVA
+                        ? "const " + typeName(H.TypeDescriptorVA) + " &" +
+                              (H.CatchObjectOffset ? Name : "")
+                        : "...";
+      line("} catch (" + Clause + ") {");
+    } else {
+      if (I && RethrowLabels.erase(Label(I)))
+        line(Label(I) + ":");
+      line("{ /* handler for " +
+           (H.TypeDescriptorVA ? typeName(H.TypeDescriptorVA) : "all types") +
+           " */");
+    }
     ++Indent;
-    if (I)
+    if (I || !Structured)
       for (const auto &D : Deltas)
         line("*eh_word = *eh_word + " + D.second + ";");
     State Handler = S;
@@ -549,12 +607,15 @@ bool Projection::dispatch(State S, unsigned Depth) {
     const auto &Exit = EH.UnwindMap[Handler.Level];
     if (Exit.ActionVA || Exit.ToState != StateIndex)
       return false;
-    Handler.Catches.push_back({Handler.Level, I + 1 < Tries.size()});
+    Handler.Catches.push_back({Handler.Level, I + 1 < Tries.size(),
+                               Structured ? std::string() : Label(I + 1)});
     if (H.CatchObjectOffset) {
       const auto Offset =
           Function.Registration->cxxSourceFrameOffset(H.CatchObjectOffset);
       if (!Offset || !Layout.local(*Offset, 4) ||
-          !setSlot(Handler, *Offset, {Value::Reference, T.Base ? 4 : 0, Name}))
+          !setSlot(
+              Handler, *Offset,
+              {Value::Reference, T.Base ? 4 : 0, Structured ? Name : Payload}))
         return false;
     }
     Code C{Image, H.HandlerVA};
@@ -568,7 +629,7 @@ bool Projection::dispatch(State S, unsigned Depth) {
 }
 
 bool Projection::finish(const State &S, Code C) {
-  if (!S.Catches.empty() || !S.Pushed.empty())
+  if (!S.Catches.empty() || !S.Pushed.empty() || !S.OutgoingWords.empty())
     return false;
   auto Return = reg(S, X86_REG_EAX);
   // MSVC may schedule the return load and two pops before the FS store.
@@ -620,7 +681,8 @@ bool Projection::transfer(State S, va_t PC, unsigned Depth) {
     if (!S.Catches.empty() &&
         (Layout.Bias ? C.take({0x83, 0xc4, 8, 0x5d, 0xc3}) : C.take({0xc3}))) {
       auto Next = reg(S, X86_REG_EAX);
-      if (Next.K != Value::Number || !S.Pushed.empty())
+      if (Next.K != Value::Number || !S.Pushed.empty() ||
+          !S.OutgoingWords.empty())
         return false;
       C.PC = uint32_t(Next.N);
       if (!Layout.resume(C))
@@ -651,7 +713,24 @@ bool Projection::transfer(State S, va_t PC, unsigned Depth) {
         return false;
       const va_t Target = uint32_t(X.operands[0].imm);
       if (Op == X86_INS_CALL) {
-        if (runtimeCall({Image, Target}, true))
+        const bool Throw = runtimeCall({Image, Target}, true);
+        if (!S.OutgoingWords.empty()) {
+          // The only returning call with a fixed argument is a constructor
+          // ending in RET 4. Require its caller to restore ESP immediately.
+          if (!S.Pushed.empty() || !S.OutgoingWords.count(0) ||
+              S.OutgoingWords.size() != (Throw ? 2u : 1u))
+            return false;
+          if (!Throw) {
+            Code After{Image, PC};
+            if (!After.take({0x83, 0xec, 4}))
+              return false;
+            PC = After.PC;
+          }
+          for (const auto &Arg : llvm::reverse(S.OutgoingWords))
+            S.Pushed.push_back(Arg.second);
+          S.OutgoingWords.clear();
+        }
+        if (Throw)
           return dispatch(std::move(S), Depth);
         if (!call(S, Target))
           return false;
@@ -694,7 +773,14 @@ std::optional<Win32CxxBody> Projection::run(unsigned Arguments) {
   State Initial;
   if (Arguments)
     Initial.Slots[8] = {Value::Scalar, 0, "(uint32_t)arg0"};
-  if (!transfer(std::move(Initial), Layout.Body, 0) || Types.empty())
+  if (Layout.LoadsFirstArgument) {
+    if (!Arguments)
+      return std::nullopt;
+    if (!Layout.ReservedArguments)
+      Initial.Reg[X86_REG_EAX] = Initial.Slots.at(8);
+  }
+  if (!transfer(std::move(Initial), Layout.Body, 0) || Types.empty() ||
+      !RethrowLabels.empty())
     return std::nullopt;
   for (const auto &Try : EH.TryBlocks)
     if (!Seen.count(Try.Handlers.front().HandlerVA))
@@ -703,6 +789,8 @@ std::optional<Win32CxxBody> Projection::run(unsigned Arguments) {
     if (EH.UnwindMap[I].ActionVA && !Actions.count(I))
       return std::nullopt;
 
+  if (!Structured)
+    return std::move(Result);
   auto Body = std::move(Result.Text);
   Result.Text.clear();
   if (NeedsCleanup) {
@@ -733,7 +821,7 @@ std::string Win32CxxBody::render(const std::string &Address) const {
 }
 
 std::optional<Win32CxxBody> win32CxxBody(const BinaryImage &Image, va_t Entry,
-                                         unsigned Arguments) {
+                                         unsigned Arguments, bool Structured) {
   if (Image.Format != BinaryFormat::COFF || Image.Arch != Arch::X86 ||
       Image.Bits != Bitness::Bits32 || !Image.Base || Image.IsRelocatable ||
       !Image.BytePatchRanges.empty() || Arguments > 1)
@@ -760,7 +848,8 @@ std::optional<Win32CxxBody> win32CxxBody(const BinaryImage &Image, va_t Entry,
   if (!Insn)
     return std::nullopt;
   auto Free = llvm::scope_exit([&] { cs_free(Insn, 1); });
-  return Projection(Image, *F, *Layout, Decoder, Insn).run(Arguments);
+  return Projection(Image, *F, *Layout, Decoder, Insn, Structured)
+      .run(Arguments);
 }
 
 } // namespace neverd::c_stub

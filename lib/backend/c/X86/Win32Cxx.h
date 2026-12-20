@@ -4,7 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// A whole, checked PE32 C++ body for the two structured source writers.
+/// A whole, checked PE32 C++ body for the two source writers.
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_LIB_BACKEND_C_X86_WIN32CXX_H
@@ -27,7 +27,7 @@ struct Win32CxxBody {
 };
 
 std::optional<Win32CxxBody> win32CxxBody(const BinaryImage &Image, va_t Entry,
-                                         unsigned Arguments);
+                                         unsigned Arguments, bool Structured);
 
 } // namespace c_stub
 } // namespace neverd

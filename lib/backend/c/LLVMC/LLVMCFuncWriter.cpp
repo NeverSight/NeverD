@@ -3384,7 +3384,7 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   ValueTexts.clear();
   AllocaTexts.clear();
   EHTryDepth = 0;
-  EHWrapIsCxx = false;
+  PrintCxxPadsInPlace = false;
   EHBoundaryBlocks.clear();
   EHSkippedMainBlocks.clear();
   EHMainBlock = nullptr;
@@ -6314,6 +6314,10 @@ LLVMCWriter::straightAssignArmJoin(const llvm::BasicBlock *Arm) const {
   return Br->getSuccessor(0);
 }
 
+bool LLVMCWriter::isOutOfLineEHBlock(const llvm::BasicBlock &BB) const {
+  return !PrintCxxPadsInPlace && (isEHDispatchOrPad(BB) || hasCleanupPad(BB));
+}
+
 bool LLVMCWriter::joinPrintsNext(const llvm::BasicBlock *From,
                                  const llvm::BasicBlock *Join) {
   if (!From || !Join || !From->getParent())
@@ -6350,8 +6354,7 @@ bool LLVMCWriter::joinPrintsNext(const llvm::BasicBlock *From,
         continue;
       if (isPrintPassthrough(&BB))
         continue;
-      if (llvm::isa<llvm::CatchSwitchInst>(BB.getTerminator()) ||
-          isCatchPadBlock(BB) || hasCleanupPad(BB))
+      if (isOutOfLineEHBlock(BB))
         continue;
       return &BB;
     }
@@ -7602,9 +7605,7 @@ LLVMCWriter::straightLineFalseSkip(const llvm::BasicBlock *From,
           continue;
         if (&BB != &From->getParent()->getEntryBlock() && llvm::pred_empty(&BB))
           continue;
-        if (isPrintPassthrough(&BB) || isCatchPadBlock(BB) ||
-            hasCleanupPad(BB) ||
-            llvm::isa<llvm::CatchSwitchInst>(BB.getTerminator()))
+        if (isPrintPassthrough(&BB) || isOutOfLineEHBlock(BB))
           continue;
         NextIsThen = &BB == Want || printBranchTarget(&BB) == Want;
         break;
@@ -8662,8 +8663,7 @@ bool LLVMCWriter::exclusiveSkipElseIf(
       continue;
     if (&BB != &From->getParent()->getEntryBlock() && llvm::pred_empty(&BB))
       continue;
-    if (isCatchPadBlock(BB) || hasCleanupPad(BB) ||
-        llvm::isa<llvm::CatchSwitchInst>(BB.getTerminator()))
+    if (isOutOfLineEHBlock(BB))
       continue;
     if (&BB != Done.Tail)
       return false;
@@ -12070,8 +12070,8 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     }
     // Only replace the body after preserving the ordinary declaration,
     // linkage and analysis annotation. The C-only bridge stays independent.
-    if (!NativeBody && Img && FunctionEntry && Opts.StructuredExceptionSyntax &&
-        Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF &&
+    if (!NativeBody && Img && FunctionEntry && Opts.TheArch == Arch::X86 &&
+        Opts.Format == BinaryFormat::COFF &&
         Opts.PrecallMemory == Win64PrecallMemory::None && !DebugFn &&
         !Fn.isVarArg() && !DefinitionTypes.Result.Type &&
         Fn.getCallingConv() == llvm::CallingConv::C &&
@@ -12082,8 +12082,8 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         (Fn.arg_empty() ||
          (Fn.arg_size() == 1 && (Declarator == FName + "(uint32_t arg0)" ||
                                  Declarator == FName + "(int32_t arg0)")))) {
-      if (auto Body =
-              c_stub::win32CxxBody(*Img, *FunctionEntry, Fn.arg_size())) {
+      if (auto Body = c_stub::win32CxxBody(*Img, *FunctionEntry, Fn.arg_size(),
+                                           Opts.StructuredExceptionSyntax)) {
         if (!Body->Word)
           NativeBody = Body->render({});
         else if (isOriginalImageStorageBase(Img->Base))
@@ -12120,6 +12120,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     collectTypedHomes(Fn);
   markSinglePrintedUseCalls(Fn);
   planRawMemoryUpdates(Fn);
+  PrintCxxPadsInPlace = !Opts.StructuredExceptionSyntax && functionIsCxxEH(Fn);
   scanReferencedBlocks(Fn);
   // Layout queries can render a select or address before a frame load has
   // its final spelling. Its temporary name is not a definition in the body.
@@ -12185,7 +12186,7 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
            Wraps.front().Kind == EHWrapClause::Kind::SEHExcept &&
            !Wraps.front().Switch && !Wraps.front().Cleanup;
   };
-  if (functionHasWindowsEHPads(Fn)) {
+  if (functionHasWindowsEHPads(Fn) && !PrintCxxPadsInPlace) {
     EHWraps = collectWindowsEHWraps(Fn);
     // C forbids a jump into a __try, and the lexical form prints each range
     // over the blocks laid out between its markers: a range code outside
@@ -12234,7 +12235,14 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
         return Name->getString().contains("CxxFrame");
       return false;
     }();
-    if (Cxx) {
+    if (Cxx && !Opts.StructuredExceptionSyntax) {
+      // The support library handles lowered functions separately. Leave
+      // the remaining handler blocks in the analysis view, with their
+      // actual calls and labels. An ordinary C block cannot catch.
+      emitIndent(1);
+      OS << "/* neverd.eh: native C++ handlers are not active in this C "
+            "definition. */\n";
+    } else if (Cxx) {
       Fallback.Kind = EHWrapClause::Kind::CxxCleanup;
       EHWraps.push_back(std::move(Fallback));
     } else {
@@ -12264,7 +12272,6 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     OS << "/* neverd.seh: a handler's _local_unwind resumes this function at "
        << Addresses << "; nothing printed here leads to the code there. */\n";
   }
-  EHWrapIsCxx = functionIsCxxEH(Fn);
   EHTryDepth = 0;
 
   // A filter that takes the establisher frame reads the frame captured below
@@ -12308,10 +12315,10 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
   for (const EHWrapClause &Clause : EHWraps)
     for (const llvm::BasicBlock *BB : Clause.Body)
       SkipInTry.insert(BB);
-  for (const llvm::BasicBlock &BB : Fn) {
-    if (isEHDispatchOrPad(BB))
-      SkipInTry.insert(&BB);
-  }
+  if (!PrintCxxPadsInPlace)
+    for (const llvm::BasicBlock &BB : Fn)
+      if (isEHDispatchOrPad(BB))
+        SkipInTry.insert(&BB);
 
   struct SehRangeMarker {
     const llvm::BasicBlock *Begin = nullptr;

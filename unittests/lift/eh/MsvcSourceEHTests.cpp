@@ -4,15 +4,17 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// C++ fixtures built for x64 Windows with Microsoft C++ exceptions
+/// C++ fixtures built for Windows with Microsoft C++ exceptions
 /// (__CxxFrameHandler3), part of which NeverD translates to HighC and to
 /// LLVM C: the program built from that C, NeverD's support library
 /// (neverd_eh_msvc) and the rest of the fixture must print what the original
 /// prints. The lane
 /// cross-builds with clang and lld-link, against import libraries of the C and
 /// C++ runtime DLLs Windows and Wine export, and runs the programs under Wine.
+/// Closed PE32 handlers are also tested as host C, without a Windows runtime.
 //===----------------------------------------------------------------------===//
 
+#include "../core/SourceCallExecution.h"
 #include "gtest/gtest.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -127,6 +129,18 @@ struct Lane {
   std::string Clang, Link, Env, Wine;
 };
 
+std::string findClangTool(llvm::StringRef Clang, llvm::StringRef Name) {
+  llvm::SmallString<256> Real;
+  if (llvm::sys::fs::real_path(Clang, Real))
+    Real = Clang;
+  const llvm::StringRef Beside = llvm::sys::path::parent_path(Real);
+  if (auto Tool = llvm::sys::findProgramByName(Name, {Beside}))
+    return *Tool;
+  if (auto Tool = llvm::sys::findProgramByName(Name))
+    return *Tool;
+  return {};
+}
+
 /// The lane's tools: clang, the lld-link beside it or on the path, and Wine.
 std::optional<Lane> findLane(std::string &Missing) {
   Lane Tools;
@@ -135,14 +149,7 @@ std::optional<Lane> findLane(std::string &Missing) {
     Missing = "no host clang";
     return std::nullopt;
   }
-  llvm::SmallString<256> Real;
-  if (llvm::sys::fs::real_path(Tools.Clang, Real))
-    Real = Tools.Clang;
-  const llvm::StringRef Beside = llvm::sys::path::parent_path(Real);
-  if (auto Link = llvm::sys::findProgramByName("lld-link", {Beside}))
-    Tools.Link = *Link;
-  else if (auto OnPath = llvm::sys::findProgramByName("lld-link"))
-    Tools.Link = *OnPath;
+  Tools.Link = findClangTool(Tools.Clang, "lld-link");
   auto Env = llvm::sys::findProgramByName("env");
   auto Wine = llvm::sys::findProgramByName("wine64");
   if (!Wine)
@@ -154,6 +161,123 @@ std::optional<Lane> findLane(std::string &Missing) {
   Tools.Env = *Env;
   Tools.Wine = *Wine;
   return Tools;
+}
+
+// This image has one observable cleanup and a separate rethrow. At /Od
+// Clang writes the outgoing words into a fixed area. At /O2 the incoming
+// argument can stay in EAX across installation of the registration record.
+TEST(MsvcSourceEH, ClosedWin32HandlersRunInPlainC) {
+  const std::string Clang = NEVERD_TEST_CLANG;
+  if (Clang.empty() || !llvm::sys::fs::can_execute(Clang))
+    GTEST_SKIP() << "no host clang";
+  const auto Link = findClangTool(Clang, "lld-link");
+  const auto DLLTool = findClangTool(Clang, "llvm-dlltool");
+  if (Link.empty() || DLLTool.empty())
+    GTEST_SKIP() << "PE32 fixture needs lld-link and llvm-dlltool";
+  Scratch Dir;
+  ASSERT_FALSE(Dir.Path.empty());
+  ASSERT_TRUE(writeFile(Dir.file("input.cpp"), R"cpp(
+struct Error {
+  unsigned value;
+  explicit Error(unsigned value) : value(value) {}
+};
+extern "C" volatile unsigned sum;
+volatile unsigned sum;
+struct Guard {
+  unsigned value;
+  __declspec(noinline) ~Guard() { sum += value; }
+};
+extern "C" __declspec(noinline) unsigned toy(unsigned flag) {
+  sum = 0;
+  try {
+    Guard g{5};
+    if (flag == 23)
+      throw Error(27);
+    return 99;
+  } catch (const Error &error) {
+    return error.value;
+  }
+}
+extern "C" __declspec(noinline) unsigned again(void) {
+  try {
+    try { throw Error(33); }
+    catch (const Error &) { throw; }
+  } catch (const Error &error) {
+    return error.value;
+  }
+}
+)cpp"));
+  ASSERT_TRUE(writeFile(Dir.file("runtime.def"),
+                        "LIBRARY vcruntime140.dll\nEXPORTS\n"
+                        "_CxxThrowException@8\n__CxxFrameHandler3\n"
+                        "??_7type_info@@6B@\n"));
+  std::string Out;
+  ASSERT_EQ(run(DLLTool,
+                {"-m", "i386", "-k", "-d", Dir.file("runtime.def"), "-l",
+                 Dir.file("runtime.lib")},
+                Dir, Out),
+            0)
+      << Out;
+  for (const std::string Opt : {"/Od", "/O2"}) {
+    SCOPED_TRACE(Opt);
+    ASSERT_EQ(run(Clang,
+                  {"--driver-mode=cl", "--target=i686-pc-windows-msvc",
+                   "/nologo", "/c", "/EHsc", "/GS-", "/GR", "/Zl", Opt,
+                   Dir.file("input.cpp"), "/Fo" + Dir.file("input.obj")},
+                  Dir, Out),
+              0)
+        << Out;
+    ASSERT_EQ(run(Link,
+                  {"/nologo", "/machine:x86", "/nodefaultlib", "/entry:toy",
+                   "/export:toy", "/export:again", "/export:sum,data",
+                   "/subsystem:console", Dir.file("input.obj"),
+                   Dir.file("runtime.lib"), "/out:" + Dir.file("input.exe")},
+                  Dir, Out),
+              0)
+        << Out;
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      ASSERT_EQ(
+          run(NEVERD_BINARY,
+              {"decompile", "--no-debug", LLVM ? "--llvm" : "--language=c",
+               Dir.file("input.exe"), "-o", Dir.file("output.c")},
+              Dir, Out),
+          0)
+          << Out;
+      auto File = llvm::MemoryBuffer::getFile(Dir.file("output.c"));
+      ASSERT_TRUE(File);
+      const auto Text = (*File)->getBuffer();
+      // Keep both definitions intact apart from binding the image's one
+      // counter to host storage. No Windows code runs in this test.
+      std::string Source = "#include <stdint.h>\nstatic uint32_t counter;\n";
+      for (llvm::StringRef Name : {" toy(", " again("}) {
+        auto Lines = Text;
+        while (!Lines.empty()) {
+          const auto [Line, Rest] = Lines.split('\n');
+          if (Line.contains(Name) && Line.ends_with(" {"))
+            break;
+          Lines = Rest;
+        }
+        const auto End = Lines.find("\n}\n");
+        ASSERT_NE(End, llvm::StringRef::npos) << Name.str();
+        Source += Lines.take_front(End + 3).str();
+      }
+      const auto Word = Source.find("volatile uint32_t *eh_word = ");
+      ASSERT_NE(Word, std::string::npos) << Source;
+      const auto End = Source.find(';', Word);
+      ASSERT_NE(End, std::string::npos);
+      Source.replace(Word, End - Word, "volatile uint32_t *eh_word = &counter");
+      Source += R"c(
+int main(void) {
+    if (toy(23) != 27 || counter != 5) return 1;
+    if (toy(24) != 99 || counter != 5) return 2;
+    return again() != 33;
+}
+)c";
+      for (llvm::StringRef Level : {"-O0", "-O2"})
+        source_call_execution_test::compileAndRun(Source, {Level});
+    }
+  }
 }
 
 /// The routines the fixtures and the support library import, by the DLL

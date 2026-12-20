@@ -425,6 +425,16 @@ static std::string emissionFailure(const std::exception &Error) {
   return std::string("C emission failed: ") + Error.what();
 }
 
+/// LLVM C writes a C translation unit. Keep the same exception syntax
+/// when testing native selections, printing one definition or writing all.
+static CEmitterOptions plainLLVMCOptions(const BinaryImage &Img) {
+  CEmitterOptions Opts;
+  Opts.TheArch = Img.Arch;
+  Opts.Format = Img.abiFormat();
+  Opts.StructuredExceptionSyntax = false;
+  return Opts;
+}
+
 /// The NativeSEHSelections of \p R's run whose native lowering took but
 /// whose LLVM C cannot be written: each one the unit leaves out, or all of
 /// them when the unit has no C. Their machine-faithful attempt served that
@@ -434,9 +444,7 @@ static std::set<va_t> unprintedNativeSEHSelections(PipelineRunner &R,
   const std::set<va_t> &Selected = R.Result.NativeSEHSelections;
   if (Selected.empty() || !R.Result.LlvmModule)
     return Selected;
-  CEmitterOptions COpts;
-  COpts.TheArch = R.Img.Arch;
-  COpts.Format = R.Img.abiFormat();
+  auto COpts = plainLLVMCOptions(R.Img);
   std::vector<CEmitterOptions::RefusedDefinition> Refused;
   COpts.RefusedDefinitions = &Refused;
   std::string Text;
@@ -1415,7 +1423,7 @@ static const char *decompileLlvmC(neverd_session_t Sess, neverd_va_t FuncEntry,
 
   std::string Out;
   llvm::raw_string_ostream OS(Out);
-  CEmitterOptions Opts;
+  auto Opts = plainLLVMCOptions(S->Img);
   Opts.PrecallMemory = S->SourceOptions.PrecallMemory;
   Opts.PrecallEntry = FuncEntry;
   std::string VariableIR;
@@ -1458,8 +1466,6 @@ static const char *decompileLlvmC(neverd_session_t Sess, neverd_va_t FuncEntry,
     FrameVariables[V.Offset] = {V.Name, Type};
   }
   Opts.FrameVariables = &FrameVariables;
-  Opts.TheArch = S->Img.Arch;
-  Opts.Format = S->Img.abiFormat();
   Opts.UserNames = &S->Renames;
   Opts.UserNameReads = &S->UserReads;
   std::optional<const DataAccessWidths *> AccessWidths;
@@ -3471,9 +3477,7 @@ static const char *decompileAllImpl(neverd_session_t Sess,
   if (UseLlvmRoute) {
     if (!R.Result.LlvmModule)
       return nullptr;
-    CEmitterOptions COpts;
-    COpts.TheArch = R.Img.Arch;
-    COpts.Format = R.Img.abiFormat();
+    auto COpts = plainLLVMCOptions(R.Img);
     COpts.UserNames = S ? &S->Renames : nullptr;
     COpts.AccessWidths = AccessWidths ? &*AccessWidths : nullptr;
     recordDefinitions(COpts);

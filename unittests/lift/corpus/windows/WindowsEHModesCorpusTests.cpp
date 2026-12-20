@@ -97,7 +97,8 @@ selectUnique(ArrayRef<WindowsEHArtifactExpectation> Expectations,
 Expected<std::string> decompileToSource(const std::filesystem::path &Input,
                                         unsigned TimeoutSeconds = 120,
                                         ArrayRef<StringRef> Options = {},
-                                        bool LLVMC = false) {
+                                        bool LLVMC = false,
+                                        bool PlainHighC = false) {
   SmallString<128> OutputPath;
   if (std::error_code EC = sys::fs::createTemporaryFile(
           "neverd-windows-eh-mode", "c", OutputPath))
@@ -121,6 +122,8 @@ Expected<std::string> decompileToSource(const std::filesystem::path &Input,
   SmallVector<StringRef, 10> Args{NEVERD_BINARY, "decompile", "--no-debug"};
   if (LLVMC)
     Args.push_back("--llvm");
+  else if (PlainHighC)
+    Args.append({"--no-opt", "--language=c"});
   else
     Args.append({"--no-opt", "--language=source"});
   Args.append({"-o", OutputString});
@@ -467,9 +470,11 @@ TEST(WindowsEHModesCorpus, Win32CxxNestedReferenceContinuations) {
                       : "msvc/vs2019/x86/native/gs/o0/abi-probe/"
                         "cxx_eh_probe-msvc-x86-native-gs-o0.exe");
     SCOPED_TRACE(Input.string());
-    for (bool LLVM : {false, true}) {
+    for (auto [LLVM, PlainHighC] :
+         {std::pair{false, false}, {false, true}, {true, false}}) {
       SCOPED_TRACE(LLVM);
-      auto Source = decompileToSource(Input, 120, {}, LLVM);
+      SCOPED_TRACE(PlainHighC);
+      auto Source = decompileToSource(Input, 120, {}, LLVM, PlainHighC);
       ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
       StringRef Text(*Source);
       auto Body = [&](StringRef Name) {
@@ -485,15 +490,37 @@ TEST(WindowsEHModesCorpus, Win32CxxNestedReferenceContinuations) {
         EXPECT_FALSE(B.contains("no recovered"));
         EXPECT_FALSE(B.contains("__builtin_trap"));
         EXPECT_FALSE(B.contains("/* unwind cleanup */"));
-        EXPECT_TRUE(B.contains("throw eh_type_"));
+        if (LLVM || PlainHighC) {
+          EXPECT_FALSE(B.contains("throw "));
+          EXPECT_FALSE(B.contains("try {"));
+          EXPECT_FALSE(B.contains("catch ("));
+          EXPECT_TRUE(B.contains("const uint32_t eh_value_"));
+        } else {
+          EXPECT_TRUE(B.contains("throw eh_type_"));
+        }
       }
-      EXPECT_EQ(Nested.count("catch (const eh_type_"), 2u);
-      EXPECT_TRUE(Nested.contains("catch (...)"));
-      EXPECT_TRUE(Nested.contains("eh_cleanup eh_local_"));
-      EXPECT_TRUE(Nested.contains(" : eh_type_"));
-      EXPECT_EQ(Rethrow.count("catch (const eh_type_"), 2u);
-      EXPECT_TRUE(Rethrow.contains("throw;"));
-      EXPECT_TRUE(Buffered.contains("eh_cleanup eh_local_"));
+      if (LLVM || PlainHighC) {
+        EXPECT_EQ(Nested.count("handler for eh_type_"), 2u);
+        EXPECT_TRUE(Nested.contains("handler for all types"));
+        const auto First = Nested.find(" = 31u;");
+        const auto Cleanup = Nested.find("*eh_word = *eh_word + 10u;");
+        const auto Second = Nested.find(" = 11u;");
+        EXPECT_LT(First, Cleanup);
+        EXPECT_LT(Cleanup, Second);
+        EXPECT_NE(Second, StringRef::npos);
+        EXPECT_EQ(Rethrow.count("handler for eh_type_"), 2u);
+        EXPECT_TRUE(Rethrow.contains("goto eh_rethrow_"));
+        EXPECT_TRUE(Rethrow.contains("return eh_value_"));
+        EXPECT_TRUE(Buffered.contains("*eh_word = *eh_word + 100u;"));
+      } else {
+        EXPECT_EQ(Nested.count("catch (const eh_type_"), 2u);
+        EXPECT_TRUE(Nested.contains("catch (...)"));
+        EXPECT_TRUE(Nested.contains("eh_cleanup eh_local_"));
+        EXPECT_TRUE(Nested.contains(" : eh_type_"));
+        EXPECT_EQ(Rethrow.count("catch (const eh_type_"), 2u);
+        EXPECT_TRUE(Rethrow.contains("throw;"));
+        EXPECT_TRUE(Buffered.contains("eh_cleanup eh_local_"));
+      }
       EXPECT_TRUE(Buffered.contains("volatile uint8_t"));
       EXPECT_TRUE(Buffered.contains("const uint8_t eh_read_"));
     }
@@ -526,13 +553,21 @@ TEST(WindowsEHModesCorpus, Win32CxxRejectsChangedCleanup) {
     OS << Bytes;
     OS.close();
     ASSERT_FALSE(OS.has_error());
-    for (bool LLVM : {false, true}) {
-      auto Source =
-          decompileToSource(Path.str().str(), 120, {"--func=0x4011B0"}, LLVM);
+    for (auto [LLVM, PlainHighC] :
+         {std::pair{false, false}, {false, true}, {true, false}}) {
+      SCOPED_TRACE(LLVM);
+      SCOPED_TRACE(PlainHighC);
+      auto Source = decompileToSource(Path.str().str(), 120,
+                                      {"--func=0x4011B0"}, LLVM, PlainHighC);
       ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
       const StringRef Text(*Source);
-      EXPECT_EQ(Text.contains("eh_cleanup eh_local_"), !ChangedCleanup);
-      EXPECT_EQ(Text.contains("{23u};"), !ChangedCleanup);
+      if (LLVM || PlainHighC) {
+        EXPECT_EQ(Text.contains("const uint32_t eh_value_"), !ChangedCleanup);
+        EXPECT_EQ(Text.contains(" = 23u; /* eh_type_"), !ChangedCleanup);
+      } else {
+        EXPECT_EQ(Text.contains("eh_cleanup eh_local_"), !ChangedCleanup);
+        EXPECT_EQ(Text.contains("{23u};"), !ChangedCleanup);
+      }
     }
   }
 }

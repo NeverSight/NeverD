@@ -36,8 +36,15 @@ struct Frame {
   int Top = 0;
   int Bias = 0;
   bool CheckOnReturn = false;
+  bool LoadsFirstArgument = false;
+  bool ReservedArguments = false;
+  // A Clang frame with fixed outgoing slots reserves two words for the
+  // throw call. Neither word can also serve as a recovered local.
+  static constexpr int OutgoingBytes = 8;
   bool local(int Offset, int Size) const {
-    return Size > 0 && Offset >= Bottom && Offset <= int64_t(Top) - Size;
+    return Size > 0 &&
+           Offset >= Bottom + (ReservedArguments ? OutgoingBytes : 0) &&
+           Offset <= int64_t(Top) - Size;
   }
 
   static std::optional<Frame> read(const BinaryImage &Image,

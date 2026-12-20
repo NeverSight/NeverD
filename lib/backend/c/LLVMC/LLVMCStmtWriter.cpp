@@ -2910,7 +2910,15 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
     return;
   }
 
-  if (llvm::isa<llvm::CatchPadInst, llvm::CleanupPadInst>(&Inst))
+  if (auto *Pad = llvm::dyn_cast<llvm::CatchPadInst>(&Inst)) {
+    if (PrintCxxPadsInPlace && Opts.EmitComments) {
+      emitIndent(Indent);
+      OS << "/* C++ handler for "
+         << windowsCxxCatchType(*Pad, /*InComment=*/true) << " */\n";
+    }
+    return;
+  }
+  if (llvm::isa<llvm::CleanupPadInst>(&Inst))
     return;
 
   if (auto *CR = llvm::dyn_cast<llvm::CatchReturnInst>(&Inst)) {
@@ -6909,8 +6917,8 @@ void LLVMCWriter::writeCallLike(llvm::CallBase &Call, const std::string &Name,
 
   // A throw printed C states again (emitSourceMsvcCxx) is the call it is,
   // in a function whose tables the C lowers, in a thunk the support routine
-  // calls, or with the records neverd_eh_msvc_throw_info builds; elsewhere
-  // it reads as C++ spells it.
+  // calls, or with the records neverd_eh_msvc_throw_info builds. Only the
+  // structured view may spell a remaining runtime call as a C++ throw.
   const auto StatedThrow = [&] {
     const llvm::Function *Caller = Call.getFunction();
     if (Caller->hasFnAttribute(windows_eh_md::MsvcSourceLowered) ||
@@ -6925,7 +6933,8 @@ void LLVMCWriter::writeCallLike(llvm::CallBase &Call, const std::string &Name,
     return Made && Made->getCalledFunction() &&
            Made->getCalledFunction()->getName() == "neverd_eh_msvc_throw_info";
   };
-  if ((isMsvcCxxThrowCallName(CalleeName) ||
+  if (Opts.StructuredExceptionSyntax &&
+      (isMsvcCxxThrowCallName(CalleeName) ||
        (Call.getCalledFunction() &&
         isMsvcCxxThrowCallName(Call.getCalledFunction()->getName()))) &&
       !StatedThrow()) {
@@ -10038,11 +10047,11 @@ void LLVMCWriter::writeInvoke(llvm::InvokeInst &Invoke, const std::string &Name,
       WriteNormalCopy(From, To);
       emitIndent(Indent);
       OS << "goto " << blockLabel(It->second) << ";\n";
-    } else if (Invoke.getUnwindDest()->isLandingPad() &&
+    } else if ((Invoke.getUnwindDest()->isLandingPad() ||
+                PrintCxxPadsInPlace) &&
                !joinPrintsNext(Invoke.getParent(), Invoke.getNormalDest())) {
-      // A landing pad prints as code no C path reaches and opens no C
-      // scope, so the call goes on as a branch does: by a goto, with the
-      // copies of each edge on the way.
+      // A detached handler is still code in the C listing. A successful
+      // call must jump over it, with copies for each normal edge.
       writeGoto(Invoke.getParent(), Invoke.getNormalDest(), Indent, true);
       llvm::SmallPtrSet<const llvm::BasicBlock *, 8> Seen;
       for (const llvm::BasicBlock *To = Invoke.getNormalDest();
@@ -10147,7 +10156,8 @@ std::string LLVMCWriter::windowsEHFilterExpr(const llvm::CatchSwitchInst &CS) {
   return "nd_seh_filter_0x0(GetExceptionInformation())";
 }
 
-std::string LLVMCWriter::windowsCxxCatchType(const llvm::CatchPadInst &Pad) {
+std::string LLVMCWriter::windowsCxxCatchType(const llvm::CatchPadInst &Pad,
+                                             bool InComment) {
   uint32_t Adjectives = 0;
   if (Pad.arg_size() >= 2)
     if (const auto *CI =
@@ -10163,8 +10173,11 @@ std::string LLVMCWriter::windowsCxxCatchType(const llvm::CatchPadInst &Pad) {
         std::string Recovered = cxxTypeFromDescriptor(Img, *VA);
         if (!Recovered.empty() && isCIdentifier(Recovered))
           Type = Recovered;
-        else
-          Type = "/* type @ 0x" + llvm::utohexstr(*VA) + " */";
+        else {
+          Type = "type @ 0x" + llvm::utohexstr(*VA);
+          if (!InComment)
+            Type = "/* " + Type + " */";
+        }
       }
     }
   }
@@ -10181,6 +10194,10 @@ std::string LLVMCWriter::windowsCxxCatchType(const llvm::CatchPadInst &Pad) {
 
 void LLVMCWriter::writeCatchSwitch(llvm::CatchSwitchInst &CS, int Indent) {
   emitIndent(Indent);
+  if (PrintCxxPadsInPlace) {
+    OS << "__builtin_unreachable(); /* C++ dispatch requires unwinding */\n";
+    return;
+  }
   const llvm::BasicBlock *Target = nullptr;
   if (CS.getNumHandlers() != 0) {
     const llvm::BasicBlock *PadBB = *CS.handler_begin();
@@ -10203,7 +10220,8 @@ void LLVMCWriter::writeCatchSwitch(llvm::CatchSwitchInst &CS, int Indent) {
   const auto *Pad = llvm::dyn_cast_or_null<llvm::CatchPadInst>(First);
   const bool Cxx = Pad && Pad->arg_size() >= 2;
   if (Cxx)
-    OS << "/* catch (" << (Pad ? windowsCxxCatchType(*Pad) : "...") << ") */ ";
+    OS << "/* catch (" << windowsCxxCatchType(*Pad, /*InComment=*/true)
+       << ") */ ";
   else
     OS << "/* __except (" << windowsEHFilterExpr(CS) << ") */ ";
   if (Target)
@@ -10214,6 +10232,15 @@ void LLVMCWriter::writeCatchSwitch(llvm::CatchSwitchInst &CS, int Indent) {
 
 void LLVMCWriter::writeCleanupRet(llvm::CleanupReturnInst &CR, int Indent) {
   llvm::BasicBlock *Dest = CR.getUnwindDest();
+  if (PrintCxxPadsInPlace) {
+    if (Dest)
+      writeGoto(CR.getParent(), Dest, Indent);
+    else {
+      emitIndent(Indent);
+      OS << "__builtin_unreachable(); /* unwind to caller */\n";
+    }
+    return;
+  }
   // A lexical `__finally` goes on unwinding where its last block ends; a way
   // out of an earlier block jumps there rather than run into the next one.
   if (InLexicalFinally && CR.getParent() != LexicalFinallyLast &&

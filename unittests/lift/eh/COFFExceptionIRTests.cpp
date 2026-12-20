@@ -250,12 +250,14 @@ std::string emitHighC(llvm::ArrayRef<HighFunc> Funcs,
   return Source;
 }
 
-std::string emitLLVMC(llvm::Module &Module, bool EmitComments = true) {
+std::string emitLLVMC(llvm::Module &Module, bool EmitComments = true,
+                      bool Structured = true) {
   std::string Source;
   llvm::raw_string_ostream OS(Source);
   CEmitterOptions Options;
   Options.EmitIncludes = false;
   Options.EmitComments = EmitComments;
+  Options.StructuredExceptionSyntax = Structured;
   EXPECT_TRUE(LLVMCEmitter().emit(Module, OS, Options));
   OS.flush();
   return Source;
@@ -4490,6 +4492,25 @@ TEST(COFFExceptionIR, LLVMCCxxCleanupWrapContainsDestructor) {
   EXPECT_LT(CleanupAt, CallAt) << Source;
   EXPECT_EQ(Source.find("release_string();"), Source.rfind("release_string();"))
       << Source;
+
+  // Plain C must reach the invoke's normal continuation without running
+  // the adjacent cleanup. Its destructor remains visible for analysis.
+  const auto Plain = emitLLVMC(Module, true, false);
+  EXPECT_EQ(Plain.find("try {"), std::string::npos) << Plain;
+  EXPECT_NE(Plain.find("neverd.analysis-only"), std::string::npos) << Plain;
+  EXPECT_NE(Plain.find("release_string();"), std::string::npos) << Plain;
+  if (!hasHostFixtureCompiler())
+    return;
+  source_call_execution_test::compileAndRun("#include <stdint.h>\n" + Plain +
+                                            R"c(
+static unsigned calls, releases;
+void may_raise(void) { ++calls; }
+void release_string(void) { ++releases; }
+int main(void) {
+    cxx_dtor_fn();
+    return calls != 1 || releases;
+}
+)c");
 }
 
 TEST(COFFExceptionIR, LLVMCUnwindOnlyAttachmentOmitsFakeTryWrap) {
@@ -4548,6 +4569,107 @@ TEST(COFFExceptionIR, LLVMCAnalysisOnlyCxxUsesUnwindCleanupWrap) {
   EXPECT_NE(Source.find("} /* unwind cleanup */"), std::string::npos) << Source;
   EXPECT_EQ(Source.find("__except"), std::string::npos) << Source;
   EXPECT_EQ(Source.find("catch ("), std::string::npos) << Source;
+  const auto Plain = emitLLVMC(Module, true, false);
+  EXPECT_EQ(Plain.find("try {"), std::string::npos) << Plain;
+  EXPECT_EQ(Plain.find("catch ("), std::string::npos) << Plain;
+  EXPECT_NE(Plain.find("neverd.analysis-only"), std::string::npos) << Plain;
+  EXPECT_NE(Plain.find("use_string();"), std::string::npos) << Plain;
+  if (hasHostFixtureCompiler())
+    checkStandaloneSEHSource("#include <stdint.h>\n" + Plain);
+}
+
+TEST(COFFExceptionIR, LLVMCRetainsBothNativeThrowArgumentsInPlainC) {
+  llvm::LLVMContext Context;
+  llvm::Module Module("llvm-c-runtime-throw", Context);
+  Module.setTargetTriple(llvm::Triple("x86_64-pc-windows-msvc"));
+  llvm::IRBuilder<> B(Context);
+  auto *Type = llvm::FunctionType::get(B.getVoidTy(),
+                                       {B.getPtrTy(), B.getPtrTy()}, false);
+  auto *Throw = llvm::Function::Create(Type, llvm::GlobalValue::ExternalLinkage,
+                                       "_CxxThrowException", Module);
+  Throw->addFnAttr(llvm::Attribute::NoReturn);
+  auto *F = llvm::Function::Create(Type, llvm::GlobalValue::ExternalLinkage,
+                                   "raise_pair", Module);
+  B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", F));
+  B.CreateCall(Throw, {F->getArg(0), F->getArg(1)});
+  B.CreateUnreachable();
+
+  const auto Structured = emitLLVMC(Module);
+  EXPECT_NE(Structured.find("throw "), std::string::npos) << Structured;
+  const auto Plain = emitLLVMC(Module, true, false);
+  EXPECT_EQ(Plain.find("throw "), std::string::npos) << Plain;
+  const auto Body = Plain.find("raise_pair(");
+  ASSERT_NE(Body, std::string::npos) << Plain;
+  EXPECT_NE(Plain.find("_CxxThrowException(arg0, arg1);", Body),
+            std::string::npos)
+      << Plain;
+  if (hasHostFixtureCompiler())
+    checkStandaloneSEHSource("#include <stdint.h>\n" + Plain);
+}
+
+TEST(COFFExceptionIR, LLVMCPlainCxxSkipsCatchAndPreservesNormalPhi) {
+  llvm::LLVMContext Context;
+  llvm::Module Module("llvm-c-normal-edge", Context);
+  Module.setTargetTriple(llvm::Triple("x86_64-pc-windows-msvc"));
+  llvm::IRBuilder<> B(Context);
+  auto *Type = llvm::FunctionType::get(B.getInt32Ty(), false);
+  auto *F = llvm::Function::Create(Type, llvm::GlobalValue::ExternalLinkage,
+                                   "normal_result", Module);
+  F->setPersonalityFn(llvm::Function::Create(
+      llvm::FunctionType::get(B.getInt32Ty(), true),
+      llvm::GlobalValue::ExternalLinkage, "__CxxFrameHandler3", Module));
+  auto *Helper = llvm::Function::Create(
+      Type, llvm::GlobalValue::ExternalLinkage, "produce_value", Module);
+  auto *Entry = llvm::BasicBlock::Create(Context, "entry", F);
+  auto *Dispatch = llvm::BasicBlock::Create(Context, "dispatch", F);
+  auto *Handler = llvm::BasicBlock::Create(Context, "handler", F);
+  auto *Normal = llvm::BasicBlock::Create(Context, "normal", F);
+  auto *Exit = llvm::BasicBlock::Create(Context, "exit", F);
+  B.SetInsertPoint(Entry);
+  auto *Result = B.CreateInvoke(Helper, Normal, Dispatch);
+  B.SetInsertPoint(Dispatch);
+  auto *Switch =
+      B.CreateCatchSwitch(llvm::ConstantTokenNone::get(Context), nullptr, 1);
+  Switch->addHandler(Handler);
+  B.SetInsertPoint(Handler);
+  auto *Null = llvm::ConstantPointerNull::get(B.getPtrTy());
+  auto *Descriptor = new llvm::GlobalVariable(
+      Module, B.getInt8Ty(), true, llvm::GlobalValue::ExternalLinkage, nullptr,
+      "__nd_data_403010");
+  auto *Pad = B.CreateCatchPad(Switch, {Descriptor, B.getInt32(8), Null});
+  auto *Observer = llvm::Function::Create(
+      llvm::FunctionType::get(B.getVoidTy(), false),
+      llvm::GlobalValue::ExternalLinkage, "report_handler", Module);
+  llvm::OperandBundleDef Bundle("funclet", llvm::ArrayRef<llvm::Value *>{Pad});
+  B.CreateCall(Observer, {}, {Bundle});
+  B.CreateCatchRet(Pad, Exit);
+  B.SetInsertPoint(Normal);
+  B.CreateBr(Exit);
+  B.SetInsertPoint(Exit);
+  auto *Phi = B.CreatePHI(B.getInt32Ty(), 2);
+  Phi->addIncoming(Result, Normal);
+  Phi->addIncoming(B.getInt32(9), Handler);
+  B.CreateRet(Phi);
+  ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+
+  const auto Source = emitLLVMC(Module, true, false);
+  EXPECT_EQ(Source.find("try {"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("catch ("), std::string::npos) << Source;
+  EXPECT_NE(Source.find("neverd.analysis-only"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("/* C++ handler for type @ 0x403010 & */"),
+            std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("report_handler();"), std::string::npos) << Source;
+  if (hasHostFixtureCompiler())
+    source_call_execution_test::compileAndRun("#include <stdint.h>\n" + Source +
+                                              R"c(
+static unsigned calls, handlers;
+void report_handler(void) { ++handlers; }
+uint32_t produce_value(void) { return ++calls + 37u; }
+int main(void) {
+    return normal_result() != 38u || calls != 1 || handlers;
+}
+)c");
 }
 
 // SEH this view cannot lower prints no __try. A catch-all around the body
