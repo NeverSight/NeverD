@@ -5565,6 +5565,77 @@ TEST(GoStackArguments, ArgumentsAndTheirCallsAreOnTheStack) {
   EXPECT_TRUE(Arguments[1].isConst() && Arguments[1].ConstVal == 2);
 }
 
+TEST(GoStackArguments, ContiguousLocalsAreNotPartOfTheOutgoingFrame) {
+  // Four adjacent stores at SP, SP+8, SP+16 and SP+24 followed by the
+  // call. The local slots include e.g. the saved arguments of an open-coded
+  // defer. A caller that sets all of the first words has no gap to stop
+  // the scan at.
+  constexpr va_t Target = kTextVA + 0x100;
+  constexpr va_t Caller = kTextVA + 0x200;
+  struct Scenario {
+    unsigned FrameWords;
+    int Arguments;
+    const char *Name;
+    unsigned Expected;
+    int8_t Size = 16;
+  };
+  const Scenario Cases[] = {
+      {0, -1, "main.invoke", 0},
+      {1, -1, "main.invoke", 1},
+      {2, -1, "main.invoke", 2},
+      {3, 1, "main.read", 1}, // Two known results at the end of the frame.
+      // The first word gives the byte count of a second frame following
+      // the two fixed words. The outer frame does not bound those stores.
+      {2, -1, "runtime.newproc", 4},
+      {2, -1, "runtime.deferproc", 4},
+      {2, -1, "runtime.newproc", 2, 0},
+      {2, -1, "runtime.deferproc", 3, 8},
+      {2, -1, "runtime.deferproc", 4, -1}, // No valid byte count.
+  };
+  for (auto [FrameWords, Arguments, Name, Expected, Size] : Cases) {
+    SCOPED_TRACE(Name);
+    SCOPED_TRACE(FrameWords);
+    SCOPED_TRACE(static_cast<int>(Size));
+    std::vector<uint8_t> Body = {0x48, 0x83, 0xec, 0x28};
+    for (uint8_t I = 0; I < 4; ++I) {
+      const uint32_t Value = I ? 16 + I : Size;
+      Body.insert(Body.end(),
+                  {0x48, 0xc7, 0x44, 0x24, static_cast<uint8_t>(I * 8),
+                   static_cast<uint8_t>(Value),
+                   static_cast<uint8_t>(Value >> 8),
+                   static_cast<uint8_t>(Value >> 16),
+                   static_cast<uint8_t>(Value >> 24)});
+    }
+    const auto Call = makeCall(Caller + Body.size(), Target);
+    Body.insert(Body.end(), Call.begin(), Call.end());
+    Body.insert(Body.end(), {0x48, 0x83, 0xc4, 0x28, 0xc3});
+    GoTestImage T = goFunctions(
+        {{{Target, Name}, {0xc3}}, {{Caller, "main.caller"}, Body}});
+    auto &Module = *T.Img.ExceptionMetadata.GoModule;
+    Module.PclnTabMagic = 0xFFFFFFFA;
+    Module.RegisterArguments = false;
+    Module.StackArguments = true;
+    Module.FrameArguments = {{Target, FrameWords * 8}, {Caller, 0}};
+    const std::map<va_t, int> StackCallees{{Target, Arguments}};
+    std::map<va_t, int> TotalArity{{Target, static_cast<int>(FrameWords)}};
+    auto G = lift(T.Img, Caller);
+    recoverCallAbi(G, T.Img.Arch, {}, &T.Img, nullptr, &TotalArity, nullptr,
+                   nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                   nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                   nullptr, &StackCallees);
+    ASSERT_EQ(G.CallInfos.size(), 1u);
+    const auto &Info = G.CallInfos.front();
+    ASSERT_EQ(Info.Args.size(), Expected);
+    ASSERT_EQ(Info.StackArgumentOffsets.size(), Expected);
+    for (unsigned I = 0; I < Expected; ++I) {
+      EXPECT_EQ(Info.StackArgumentOffsets[I], I * 8);
+      EXPECT_TRUE(Info.Args[I].isConst());
+      EXPECT_EQ(Info.Args[I].ConstVal,
+                I ? 16 + I : static_cast<uint64_t>(Size));
+    }
+  }
+}
+
 TEST(GoStackArguments, ACalleeWithoutASizeTakesWhatItReads) {
   // ArgumentsAndTheirCallsAreOnTheStack's main.add and its caller, where
   // main.add's pclntab record gives no argument size, as Go assembly declared

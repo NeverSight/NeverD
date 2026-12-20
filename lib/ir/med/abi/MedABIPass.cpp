@@ -53,6 +53,7 @@
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/ObjC/ObjCCallHints.h"
 #include "neverd/loader/ObjC/ObjCFormattedCalls.h"
+#include "neverd/loader/SymbolDecoration.h"
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/ProloguePatterns.h"
 
@@ -2613,6 +2614,8 @@ void recoverCallAbi(
       // recovery reads.  A block split off a function's interior has no
       // record: the frame it reads is its function's own, no argument.
       std::optional<uint32_t> GoFrameBytes;
+      std::optional<int> GoStackBound;
+      bool GoTrailingFrame = false;
       const bool GoStackCallee = !CI.IsIndirect && !CheckedStackCall &&
                                  !RegistrationObjectCall && Img &&
                                  StackArgumentCallees &&
@@ -2631,19 +2634,34 @@ void recoverCallAbi(
         // of the words its record gives are its results.
         // A record of four bytes, one int32, is one word of arguments.
         if (GoFrameBytes) {
-          const int FrameWords =
-              static_cast<int>((*GoFrameBytes + IntegerLayout.SlotBytes - 1) /
-                               IntegerLayout.SlotBytes);
+          const int FrameWords = static_cast<int>(
+              llvm::divideCeil(*GoFrameBytes, IntegerLayout.SlotBytes));
           CalleeArgs =
               CalleeArgs >= 0 ? std::min(CalleeArgs, FrameWords) : FrameWords;
+          if (Img->ExceptionMetadata.GoModule &&
+              Img->ExceptionMetadata.GoModule->StackArguments) {
+            // Before the register ABI, these two runtime calls take a
+            // second frame for the function to run after their own words.
+            const auto *Named = Img->findSymbolAt(CI.TargetAddr);
+            const auto Name =
+                Named ? cNameOfSymbol(Named->Name, Img->Format, TheArch)
+                      : llvm::StringRef();
+            GoTrailingFrame =
+                Name == "runtime.deferproc" || Name == "runtime.newproc";
+            if (!GoTrailingFrame)
+              GoStackBound = FrameWords;
+          }
         }
         // A result is no argument: a callee whose results are known takes
         // the words before them, whatever its own recovery passes on in a
         // jump to the routine that returns them.
         if (const int Arguments = StackArgumentCallees->at(CI.TargetAddr);
-            Arguments >= 0)
+            Arguments >= 0) {
           CalleeArgs =
               CalleeArgs >= 0 ? std::min(CalleeArgs, Arguments) : Arguments;
+          if (GoStackBound)
+            *GoStackBound = std::min(*GoStackBound, Arguments);
+        }
         CI.ArgumentsFromPrototype = true;
         CI.ArgumentsInCalleeRegisterOrder = true;
       }
@@ -5152,9 +5170,26 @@ void recoverCallAbi(
         if (StackSetupIncomplete && !HeaderVariadic && !OpenVariadicArity &&
             CalleeArgs > StackArgBase)
           AssembleEnd = std::max(AssembleEnd, std::min(CalleeArgs, MaxArgs));
-        if (!HeaderVariadic && CalleeArgs > 0 && CalleeArgs < AssembleEnd)
+        if (!HeaderVariadic && !GoTrailingFrame && CalleeArgs > 0 &&
+            CalleeArgs < AssembleEnd)
           AssembleEnd = CalleeArgs;
       }
+      // runtime.deferproc and runtime.newproc take (size int32, fn *funcval)
+      // and then size bytes for fn. Only bound that frame if the two fixed
+      // words agree with the record and the byte count reaches the call.
+      constexpr int FixedGoWords = 2;
+      if (GoTrailingFrame &&
+          *GoFrameBytes == FixedGoWords * CallLayout.SlotBytes &&
+          FoundMask[0] && FromStackScan[0] && Found[0].isConst() &&
+          Found[0].Size >= sizeof(int32_t) && Found[0].ConstVal <= INT32_MAX)
+        GoStackBound = FixedGoWords +
+                       static_cast<int>(llvm::divideCeil(Found[0].ConstVal,
+                                                         CallLayout.SlotBytes));
+      // A contiguous run of stores need not have a gap between the last
+      // argument and the caller's locals. The record bounds that run even
+      // for an empty frame. An inferred arity alone cannot do so.
+      if (GoStackBound)
+        AssembleEnd = std::min(AssembleEnd, *GoStackBound);
       std::vector<MedVar> IntPart, StackPart;
       // The register slot each of IntPart's arguments was found in.
       std::vector<int> IntPartSlots;
