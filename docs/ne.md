@@ -52,6 +52,14 @@ access to the same two bytes share one value. Each join must agree on
 the stack depth and the position of the saved BP. A newly allocated
 local needs a write even if an earlier allocation used the same address.
 
+A direct near `call` can enter a routine in the same segment. The C
+function includes its effects on registers, flags and private stack
+words. For example, after `push bx` and a near call, a callee starting
+with `push bp` and `mov bp,sp` sees the pushed word at `[bp+4]`.
+The callee can remove it with `ret 2` or leave it for the caller to pop
+or discard with `add sp,2`. A callee must restore its own frame and
+cannot access a return word or reach past the caller's saved BP.
+
 The supported subset includes byte and word moves, register exchanges,
 integer addition and subtraction with or without carry or borrow, `clc`,
 `stc`, `cmc`, `mul`, `imul`, logic, comparisons, `movsx`, `movzx`, `cbw`, `cwd`, direct
@@ -75,9 +83,9 @@ and AH, either together or separately.
 Each return path must restore the frame. An instruction
 that needs an incoming or undefined flag stops recovery. For example,
 `mul bx` can feed a carry branch but cannot supply a zero flag for `jz`.
-A read of an uninitialized local, a call, an interrupt, a prefixed
-instruction, a relocation in the routine or an unproved memory access
-stops recovery with a diagnostic. No partial source is printed. Use
+Recovery also stops at uninitialized locals, recursive, indirect or far
+calls, interrupts, instruction prefixes, relocations in the routine and
+unproved memory accesses. The diagnostic identifies the cause. Use
 `--code` separately to inspect the instructions. `--c` excludes `--json`
 and `--code`.
 

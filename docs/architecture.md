@@ -28460,6 +28460,17 @@ and the saved BP have known depths below entry SP. A push, a pop and a
 BP-relative access therefore agree on word identity, including when
 register saves precede the BP frame. Definitions cannot cross a fresh
 allocation of the same word.
+
+For a direct near call the graph keys each instruction by its offset and
+active chain of call sites. Two sites that call the same bytes get distinct
+returns. A loop through one site reuses its graph. A near return checks the
+callee's stack balance, restores the calling frame and removes any complete
+argument words specified by the return. Registers, flags and the caller's
+private words flow along these edges as they do across a branch. Return
+addresses and saved frame pointers have no scalar representation.
+`kMaxNEWordCallDepth` bounds the active chain. The routine's instruction and
+operation limits apply across all calls, including repeated uses of a body.
+
 If an instruction writes either byte separately, the adapter represents
 the two bytes as distinct function temporaries throughout the routine.
 Word reads join the low and high bytes in x86 order. Word writes define
@@ -28474,8 +28485,9 @@ live along with SF, ZF, PF and CF. SAHF leaves any OF demand intact.
 Backward propagation along control-flow edges rejects reads of these
 flags before a new definition, including carry consumed by arithmetic.
 The same pass identifies the entry words, detects unbound flags and
-local reads, and requires an AX definition on every return path. After
-validating all reads, a second pass starts from branches and returns.
+local reads, and requires an AX definition on every path returning from
+the selected entry. After validating all reads, another pass starts from
+branches and returns.
 Only values that can affect control flow or the result need parameters.
 
 `pipeline/NERecovery.cpp` selects the module entry or an exported ordinal.

@@ -12,6 +12,8 @@
 #include "NeverDLiftFixture.h"
 #include "gtest/gtest.h"
 
+#include "neverd/lift/Limits.h"
+
 #include <cstdint>
 #include <fstream>
 #include <string>
@@ -123,6 +125,124 @@ TEST_F(X86NEWord, DescriptorPrivilegeLeavesWordDecodingUnchanged) {
     P.CodeFlags = Flags;
     refuse(P, "no supported 16-bit code");
   }
+}
+
+TEST_F(X86NEWord, NearCallsBindEachReturnToItsCallerAndPrivateArguments) {
+  Program P;
+  P.Code = {0x53, 0xE8, 7,   0, // push bx, call twice
+            0x50, 0xE8, 3,   0, // push ax, call twice
+            0xCA, 4,    0,      // retf 4
+            0xC8, 0,    0,   0, // twice: enter 0,0
+            0x8B, 0x46, 4,      // mov ax,[bp+4]
+            0xE8, 4,    0,      // call more
+            0xC9, 0xC2, 2,   0, // leave, ret 2
+            0x01, 0xD0, 0xC3};  // more: add ax,dx, ret
+  const auto Source = runNE(P);
+  ASSERT_TRUE(Source.ok()) << Source.err;
+  EXPECT_TRUE(Source.contains("far return, popping 4 argument bytes"));
+  EXPECT_TRUE(Source.contains("ne_s1_0000(uint16_t dx, uint16_t bx)"))
+      << Source.out;
+  check(Source.out + R"C(
+int main(void) {
+    for (unsigned x = 0; x < 65536; ++x) {
+        uint16_t y = (uint16_t)(x * 117u + 173u);
+        if (ne_s1_0000(x, y) != (uint16_t)(y + x + x)) return 1;
+    }
+    return 0;
+}
+)C");
+}
+
+TEST_F(X86NEWord, NearCallsShareFlagBytesAndLoopCarriedValues) {
+  Program P;
+  P.Code = {0x50, 0x39, 0xD8, 0xE8, 4,    0, // push ax, cmp ax,bx, call edit
+            0x58, 0x11, 0xD8, 0xC3,          // pop ax, adc ax,bx, ret
+            0x55, 0x89, 0xE5,                // edit: push bp, mov bp,sp
+            0x88, 0x7E, 5,    0xF5,          // mov [bp+5],bh, cmc
+            0xC9, 0xC3,                      // leave, ret
+            0xB9, 3,    0,    0xE8, 3,    0, // mov cx,3, again: call inc
+            0xE2, 0xFB, 0xC3, 0x40, 0xC3,  // loop again, ret, inc: inc ax, ret
+            0xE8, 0,    0,    0x40, 0xC3}; // call next, next: inc ax, ret
+  P.Entries = {{0, true}, {19, true}, {30, true}};
+  checkExports(P, R"C(
+int main(void) {
+    for (unsigned x = 0; x < 65536; ++x) {
+        uint16_t y = (uint16_t)(x * 113u + 173u);
+        unsigned w = (x & 255u) | (y & 65280u);
+        if (ne_s1_0000(x, y) != (uint16_t)(w + y + (x >= y))) return 1;
+        if (ne_s1_0013(x) != (uint16_t)(x + 3)) return 2;
+        if (ne_s1_001e(x) != (uint16_t)(x + 2)) return 3;
+    }
+    return 0;
+}
+)C");
+}
+
+TEST_F(X86NEWord, NearCallersCanRemoveArgumentsWithoutABPFrame) {
+  Program P;
+  P.Code = {0x53, 0xE8, 4,    0,    // push bx, call read
+            0x83, 0xC4, 2,    0xC3, // add sp,2, ret
+            0x55, 0x89, 0xE5,       // read: push bp, mov bp,sp
+            0x8B, 0x46, 4,    0x40,
+            0xC9, 0xC3}; // mov ax,[bp+4], inc ax, leave, ret
+  const auto Source = runNE(P);
+  ASSERT_TRUE(Source.ok()) << Source.err;
+  check(Source.out + R"C(
+int main(void) {
+    for (unsigned x = 0; x < 65536; ++x)
+        if (ne_s1_0000(x) != (uint16_t)(x + 1)) return 1;
+    return 0;
+}
+)C");
+  P.Code[6] = 4;
+  refuse(P, "frame adjustment");
+  P.Code = {0xE8, 1, 0, 0xC3, 0x83, 0xC4, 2, 0x40, 0xC3};
+  refuse(P, "frame adjustment");
+}
+
+TEST_F(X86NEWord, NearCallDepthCountsActiveSites) {
+  Program P;
+  const Bytes CallAndReturn{0xE8, 1, 0, 0xC3};
+  for (size_t I = 0; I < neverd::limits::lift::kMaxNEWordCallDepth; ++I)
+    P.Code.insert(P.Code.end(), CallAndReturn.begin(), CallAndReturn.end());
+  P.Code.insert(P.Code.end(), {0x40, 0xC3});
+  const auto Within = runNE(P);
+  ASSERT_TRUE(Within.ok()) << Within.err;
+  P.Code.insert(P.Code.begin(), CallAndReturn.begin(), CallAndReturn.end());
+  refuse(P, "call depth limit");
+}
+
+TEST_F(X86NEWord, NearCallsPreserveFrameAndDefinednessChecks) {
+  Program P;
+  P.Code = {0xE8, 0xFD, 0xFF, 0xC3};
+  refuse(P, "recursive near call");
+  P.Code = {0xE8, 1, 0, 0xC3, 0x40, 0xCB};
+  refuse(P, "far return");
+  P.Code = {0xE8, 1, 0, 0xC3, 0x40, 0xC2, 2, 0};
+  refuse(P, "caller");
+  P.Code = {0x53, 0xE8, 2, 0, 0x58, 0xC3, 0xC2, 1, 0};
+  refuse(P, "caller");
+  P.Code = {0x53, 0xE8, 2, 0,    0x58, 0xC3, 0x39,
+            0xD8, 0x74, 1, 0xC3, 0xC2, 2,    0};
+  refuse(P, "disagree");
+  P.Code = {0xE8, 1, 0, 0xC3, 0x58, 0xC3};
+  refuse(P, "pop would read");
+  P.Code = {0xE8, 1, 0, 0xC3, 0x53, 0xC3};
+  refuse(P, "pushed words");
+  P.Code = {0xE8, 1, 0, 0xC3, 0xC8, 0, 0, 0, 0x8A, 0x46, 3, 0xC9, 0xC3};
+  refuse(P, "saved state");
+  P.Code = {0xC8, 0, 0, 0, 0xE8, 2,    0, 0xC9, 0xC3,
+            0xC8, 0, 0, 0, 0x89, 0x46, 4, 0xC9, 0xC3};
+  refuse(P, "saved state");
+  P.Code = {0xC8, 2, 0, 0, 0xE8, 2,    0, 0xC9, 0xC3,
+            0xC8, 0, 0, 0, 0x8B, 0x46, 4, 0xC9, 0xC3};
+  refuse(P, "before it is written");
+  P.Code = {0xE8, 3, 0, 0x11, 0xD8, 0xC3, 0xC3};
+  refuse(P, "incoming status flag");
+  P.Code = {0xE8, 4, 0, 0x74, 1, 0x40, 0xC3, 0xF7, 0xE3, 0xC3};
+  refuse(P, "undefined status flag");
+  P.Code = {0xE8, 1, 0, 0xC3, 0xB0, 7, 0xC3};
+  refuse(P, "leaves AX undefined");
 }
 
 TEST_F(X86NEWord, ImplicitSignExtensionsUseOnlyTheSpecifiedRegisterBits) {
@@ -872,7 +992,7 @@ TEST_F(X86NEWord, EveryPathNeedsAnOrdinaryFrameAndDefinedValues) {
       {{0xF3, 0xB8, 0, 0, 0xC3}, "prefix"},
       {{0x66, 0xB8, 1, 2, 3, 4, 0xC3}, "prefix"},
       {{0xFF, 0xE3}, "unresolved transfer"},
-      {{0xE8, 0, 0, 0x40, 0xC3}, "unsupported instruction"},
+      {{0xFF, 0xD0, 0xC3}, "unresolved transfer"},
       {{0xB8, 0x33, 0, 0xEB, 0xFC}, "unambiguous instruction"}};
   for (const Example &Case : Cases) {
     SCOPED_TRACE(Case.Reason);

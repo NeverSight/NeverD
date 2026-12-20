@@ -25511,6 +25511,10 @@ and local words. Frame cases mix pushes, pops and BP-relative accesses,
 check near and far arguments after register saves and verify that an
 unused save adds no parameter. Reading a newly allocated word before a
 write must fail even when the value is discarded or its address reused.
+Near calls exercise shared callees, nested returns, loops, carry across
+calls, byte writes to pushed arguments and cleanup by either party.
+The tests reject recursion, excessive depth, reads of return words,
+unbalanced stacks and disagreement about argument cleanup.
 Byte cases vary every input word and check high and low register aliases,
 byte extension and multiplication, carry into AH, stack byte order and
 joins that define only part of AX. A write to one local byte cannot
