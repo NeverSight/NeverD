@@ -4036,9 +4036,9 @@ TEST(SysVCallContract, AnAndReadsNoByteItsOtherOperandMasks) {
   // parameter where EAX holds EDI over the zero `xor` gave it (unmasked),
   // where the operation is an OR (ored), and where the mask keeps DH
   // (gapped: 0xff00).  entrymask masks EDI as it came, which its definition
-  // types whole: callmask still passes the 0x1234 it sets.  wordmask keeps
-  // DH as it came, which `sete dl` did not write: callword still passes the
-  // whole 0x12345678.
+  // types whole. The call on 0x1234 folds to its low nibble. wordmask
+  // keeps DH as it came, which `sete dl` did not write, so callword
+  // must still supply that byte of 0x12345678.
   constexpr va_t Masked = Text, ConstMask = Text + 0x20, Unmasked = Text + 0x30,
                  Ored = Text + 0x40, Gapped = Text + 0x60, Caller = Text + 0x70,
                  EntryMask = Text + 0x80, CallMask = Text + 0x90,
@@ -4140,13 +4140,20 @@ TEST(SysVCallContract, AnAndReadsNoByteItsOtherOperandMasks) {
     EXPECT_EQ(declaredParameters(Source, "unmasked"), 3u) << Source;
     EXPECT_EQ(declaredParameters(Source, "ored"), 3u) << Source;
     EXPECT_EQ(declaredParameters(Source, "gapped"), 3u) << Source;
-    // LLVM folds the call to the 4 it returns.
-    if (!LLVM) {
-      EXPECT_NE(body(Source, "callmask").find("0x1234"), std::string::npos)
-          << Source;
+    EXPECT_EQ(declaredParameters(Source, "entrymask"), 1u) << Source;
+    EXPECT_EQ(declaredParameters(Source, "callmask"), 0u) << Source;
+    EXPECT_EQ(body(Source, "callmask").find("entrymask("), std::string::npos)
+        << Source;
+    if (!LLVM)
       EXPECT_NE(body(Source, "callword").find("0x12345678"), std::string::npos)
           << Source;
-    }
+    compileAndRun(Source + R"(
+int main(void) {
+    return callmask() != 4 || entrymask(0x1234) != 4 ||
+           entrymask(-1) != 15 || callword(7, 7) != 0x5601 ||
+           callword(7, 8) != 0x5600;
+}
+)");
     // The bytes masked away leave no trace in the body.
     const std::string Body = body(Source, "masked");
     EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Source;
