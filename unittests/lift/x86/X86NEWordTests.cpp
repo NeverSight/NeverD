@@ -44,8 +44,12 @@ protected:
     std::ofstream(File) << Source;
     for (const char *Opt : {"-O0", "-O2"}) {
       SCOPED_TRACE(Opt);
-      const auto Built = exec("clang", {"-std=c11", Opt, "-fno-strict-aliasing",
-                                        File.string(), "-o", Exe.string()});
+      const auto Built =
+          exec("clang", {"-std=c11", Opt, "-fno-strict-aliasing",
+                         "-Werror=tautological-constant-out-of-range-compare",
+                         "-Werror=constant-logical-operand",
+                         "-Werror=logical-not-parentheses", File.string(), "-o",
+                         Exe.string()});
       ASSERT_TRUE(Built.ok()) << Built.err << "\n" << Source;
       const auto Run = exec(Exe.string(), {});
       ASSERT_TRUE(Run.ok()) << Run.exitCode << Run.err << "\n" << Source;
@@ -736,6 +740,36 @@ int main(void) {
         if (ne_s1_003e(x, y) != (x < y ? 65535 : 0)) return 7;
     }
     return 0;
+}
+)C");
+}
+
+TEST_F(X86NEWord, ByteConditionsRemainZeroOrOneInArithmeticAndFlagTests) {
+  Program P;
+  P.Code = {
+      0x39, 0xD8, 0x0F, 0x94, 0xC0,       // cmp ax,bx / sete al
+      0xFE, 0xC0, 0x0F, 0x94, 0xC4, 0xC3, // inc al / sete ah / ret
+      0x39, 0xD8, 0x0F, 0x90, 0xC0,       // cmp ax,bx / seto al
+      0x3C, 0xFF, 0x0F, 0x94, 0xC4, 0xC3, // cmp al,255 / sete ah / ret
+      0x39, 0xD8, 0x0F, 0x9C, 0xC0,       // cmp ax,bx / setl al
+      0x3C, 0xFF, 0x0F, 0x95, 0xC4, 0xC3, // cmp al,255 / setne ah / ret
+      0x29, 0xC0, 0xF9, 0x9F, 0x9E,       // sub ax,ax / stc / lahf / sahf
+      0x0F, 0x96, 0xC0, 0xC3,             // setbe al / ret
+  };
+  P.Entries = {{0}, {11}, {22}, {33}};
+  checkExports(P, R"C(
+int main(void) {
+    for (unsigned x = 0; x < 65536; ++x) {
+        uint16_t y = (uint16_t)(x * 119u + 173u);
+        int sx = (int)x - (x >= 32768 ? 65536 : 0);
+        int sy = (int)y - (y >= 32768 ? 65536 : 0);
+        int diff = sx - sy;
+        if (ne_s1_0000(x, y) != 1 + (x == y)) return 1;
+        if (ne_s1_0000(x, x) != 2) return 2;
+        if (ne_s1_000b(x, y) != (diff < -32768 || diff > 32767)) return 3;
+        if (ne_s1_0016(x, y) != 256 + (sx < sy)) return 4;
+    }
+    return ne_s1_0021() == 0x4701 ? 0 : 5;
 }
 )C");
 }
