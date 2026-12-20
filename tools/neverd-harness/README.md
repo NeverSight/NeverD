@@ -3078,6 +3078,10 @@ and **Change review**, in addition to files, object progress, memory and side ch
   plugin, only a complete, successful read by the same attached worker can
   navigate, and the workbench checks the project, session and revision again.
   Neither a typed address nor a saved conversation is a live location.
+  Code and graph links use the returned function entry. Disassembly needs
+  a decoded row before filtering. For cross-references, the worker checks
+  that it can read one byte at the target at that revision. A function with
+  no incoming references can still be opened; an unmapped address cannot.
 - **Return a selection:** Keep the destination conversation open. After the
   verified jump, select code and type a question in the plugin. Choose **↗**
   instead of Send. Review the destination, address, source evidence ID and

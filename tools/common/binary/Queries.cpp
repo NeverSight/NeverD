@@ -34,6 +34,42 @@ bool succeeded(const Json &Response) {
   return Status == "ok" || Status == "success";
 }
 
+/// An empty page can echo any numeric query, even outside the image. Use
+/// the instruction or function the worker returned, not the input expression.
+Json navigationAddress(Backend &Session, const std::string &Operation,
+                       const Json &Arguments, const Json &Response) {
+  const auto &Payload = member(Response, "payload");
+  if (Operation == "disasm") {
+    const auto &Items = member(Payload, "items");
+    return Items.is_array() && !Items.empty() ? member(Items.front(), "address")
+                                              : Json{};
+  }
+  if (Operation == "cfg")
+    return member(Payload, "entry");
+  if (Operation == "decompile")
+    return member(Payload, "address");
+  if (Operation != "xrefs")
+    return {};
+
+  // Xrefs describe the other ends of references. Even a valid function can
+  // have none. Confirm one byte at the requested end at the same revision.
+  const auto &Revision = member(Response, "revision");
+  if (!Revision.is_string() || Revision.get_ref<const std::string &>().empty())
+    return {};
+  try {
+    const auto Bytes = Session.query(
+        "bytes", {{"address", Arguments.at("address")}, {"size", 1}},
+        Revision.get<std::string>());
+    const auto &Data = member(Bytes, "payload");
+    if (succeeded(Bytes) && member(Bytes, "revision") == Revision &&
+        member(Data, "bytes_read") == 1)
+      return member(Data, "address");
+  } catch (const std::runtime_error &) {
+    // A disconnected provider cannot prove a link. Keep the original page.
+  }
+  return {};
+}
+
 std::string encode(const Json &Value) {
   return Value.dump(-1, ' ', false, Json::error_handler_t::replace);
 }
@@ -254,6 +290,8 @@ Json Queries::assumeModes(const Json &Arguments) {
 }
 
 Json Queries::invoke(const Json &Name, const Json &Arguments, Json *Location) {
+  if (Location)
+    *Location = nullptr;
   const auto *Selected = named(Tools, Name);
   if (!Selected)
     throw QueryError{-32602, "Unknown tool"};
@@ -373,6 +411,10 @@ Json Queries::callTool(const Tool &Selected, Json Arguments, Json *Location) {
             return member(member(Metadata, "payload"), "architecture") == "arm";
           },
           [&] { return offersModeAssumption(); });
+    // Capture the decoded window before optional presentation filters.
+    Json Target;
+    if (Location && succeeded(Response))
+      Target = navigationAddress(Session, Operation, Arguments, Response);
     if (Operation == "disasm" && succeeded(Response) &&
         (!Mnemonic.empty() || !Operand.empty())) {
       auto &Items = Response["payload"]["items"];
@@ -459,10 +501,8 @@ Json Queries::callTool(const Tool &Selected, Json Arguments, Json *Location) {
       Arguments["format"] = "json";
     auto [Text, IsError] =
         compactResult(Operation, Arguments, Response, Numbers);
-    if (Location && !IsError && Arguments.contains("address") &&
-        (Operation == "decompile" || Operation == "disasm" ||
-         Operation == "cfg" || Operation == "xrefs"))
-      *Location = {{"address", Arguments.at("address")},
+    if (Location && !IsError && Target.is_string())
+      *Location = {{"address", std::move(Target)},
                    {"revision", member(Response, "revision")},
                    {"view", Operation == "decompile" ? "pseudocode"
                             : Operation == "cfg"     ? "graph"

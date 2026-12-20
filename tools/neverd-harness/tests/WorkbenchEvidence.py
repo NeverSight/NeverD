@@ -47,10 +47,20 @@ def conversation(cli, home, context):
 
 def run(cli, root, server, context, attachment):
     server.requests, server.times = [], []
-    read = dict(type="function_call", call_id="disasm", name="read_disassembly",
-                arguments=json.dumps(dict(address="ValidatePacket")))
+    # Both an unmapped address and a real function with no incoming references
+    # can give a complete, successful, empty page. Only the latter is a target.
+    reads = [
+        dict(type="function_call", call_id=f"read{i}", name=tool,
+             arguments=json.dumps(dict(address=address)))
+        for i, (tool, address) in enumerate((
+            ("read_disassembly", "ValidatePacket"),
+            ("read_disassembly", "0x100"),
+            ("list_xrefs", "0x180200000"),
+            ("list_xrefs", "ValidatePacket"),
+        ))
+    ]
     server.plan = [dict(status="completed", output=[item])
-                   for item in (read, response_item("Read complete."))]
+                   for item in (*reads, response_item("Read complete."))]
     workspace = Workspace(cli, server, root)
     workspace.create(dict(protocol="responses", model="mock", timeoutSeconds=30,
                           url=f"http://127.0.0.1:{server.server_port}/responses"))
@@ -62,10 +72,23 @@ def run(cli, root, server, context, attachment):
         invoke("send", "Read the disassembly of ValidatePacket.", context)
         while until("state")["running"]:
             pass
-        files = list((home / "workbench").glob("*/.nd-harness/evidence/*/evidence.json"))
-        assert len(files) == 1, (len(files), len(server.requests))
-        path = files[0]
-        evidence = json.loads(path.read_text(encoding="utf-8"))
+        records = {}
+        for path in (home / "workbench").glob("*/.nd-harness/evidence/*/evidence.json"):
+            record = json.loads(path.read_text(encoding="utf-8"))
+            records[record["tool"], record["arguments"]["address"]] = path, record
+        assert len(records) == len(reads), (list(records), len(server.requests))
+        for query in (("read_disassembly", "0x100"), ("list_xrefs", "0x180200000")):
+            _, empty = records[query]
+            assert empty["successful"] and empty["complete"]
+            invoke("evidence", empty["id"])
+            reply = until("navigate", "error")
+            assert reply["type"] == "error", (query, reply)
+            assert "attachedLocation" not in empty and "location" not in empty
+        path, evidence = records["read_disassembly", "ValidatePacket"]
+        _, references = records["list_xrefs", "ValidatePacket"]
+        invoke("evidence", references["id"])
+        target = until("navigate", "error")
+        assert target["type"] == "navigate" and target["address"] == evidence["address"], target
         assert evidence["successful"] and evidence["attachedSession"]
         assert "location" not in evidence  # not a durable desktop/edit proof
         key = evidence["id"]
