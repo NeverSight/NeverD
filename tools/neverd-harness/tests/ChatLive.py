@@ -144,8 +144,14 @@ class TextChat(replay.Workspace):
         if not self.effort_judge:
             env["NEVERD_HARNESS_LOCAL_EFFORT_ONLY"] = "1"
         super().open(env=env, cwd=self.root, stderr=subprocess.DEVNULL)
-        while self.state.get("credentialBusy"):
-            self.read()
+        try:
+            while self.state.get("credentialBusy"):
+                self.read()
+        except TimeoutError:
+            # A pending system dialog also blocks normal stdio shutdown.
+            # Reap only this temporary client; preserve the original cause.
+            self.close(crash=True)
+            raise TimeoutError("Waiting for the system credential store before sending") from None
         if not self.server:
             settings = self.state["modelSettings"]
             check(settings["hasKey"] and not self.state.get("credentialStatus"))
@@ -178,7 +184,7 @@ def seed(c, turns=BASE_TURNS):
 
 
 @contextmanager
-def project(cli, model, service, cap, server, *, join=False, workspace=False, effort_judge=False):
+def project(cli, model, service, cap, server, *, join=False, workspace=False, effort_judge=None):
     with tempfile.TemporaryDirectory(prefix="nd-text-quality-") as root:
         c = TextChat(cli, server, Path(root).resolve())
         c.workspace = workspace
@@ -196,7 +202,9 @@ def project(cli, model, service, cap, server, *, join=False, workspace=False, ef
             useModelDefaults=False,
             followModelContext=False,
         )
-        if effort_judge:
+        # Explicit local-only controls need the very same capability catalog
+        # as hybrid Auto. None retains the legacy campaign's fixed profile.
+        if effort_judge is not None:
             settings["reasoningEffort"] = model.get("reasoningEffort", "")
             settings["capabilities"] = model.get("capabilities", {})
         try:

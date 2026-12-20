@@ -62,6 +62,7 @@ Label {
         case "context": reason = qsTr("Follow-up to complex or summarized context"); break
         case "analysis": reason = qsTr("Analysis or structured task"); break
         case "correction": reason = qsTr("Correction needed"); break
+        case "read": reason = qsTr("Explicit project file read"); break
         case "tool": reason = qsTr("One tool result"); break
         case "tools": reason = qsTr("Multiple tool results"); break
         case "failure": reason = qsTr("Tool failure"); break

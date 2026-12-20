@@ -3085,6 +3085,10 @@ private slots:
     publish();
     QTRY_COMPARE(effort(),
                  "Effort: Auto → High · Model assessment: complex task");
+    run["effort"] = QVariantMap{{"level", "medium"}, {"reason", "read"}};
+    publish();
+    QTRY_COMPARE(effort(),
+                 "Effort: Auto → Medium · Explicit project file read");
     run["effort"] = QVariantMap{{"level", "medium"}, {"reason", "fallback"}};
     publish();
     QTRY_VERIFY(effort().contains("No valid assessment"));

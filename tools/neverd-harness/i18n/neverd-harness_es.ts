@@ -212,6 +212,10 @@
         <translation>Compatibilidad con %1 sin confirmar</translation>
     </message>
     <message>
+        <source>Explicit project file read</source>
+        <translation>Lectura explícita de un archivo del proyecto</translation>
+    </message>
+    <message>
         <source>One tool result</source>
         <translation>Un resultado de herramienta</translation>
     </message>
@@ -3247,6 +3251,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>La conversación es demasiado corta para compactarla. No se envió ninguna solicitud al modelo.</translation>
+    </message>
+    <message>
+        <source>Model response did not complete.</source>
+        <translation>El modelo no completó la respuesta.</translation>
     </message>
     <message>
         <source>Service busy. Waiting %1 s</source>

@@ -212,6 +212,10 @@
         <translation>Prise en charge non confirmée : %1</translation>
     </message>
     <message>
+        <source>Explicit project file read</source>
+        <translation>Lecture explicite d’un fichier du projet</translation>
+    </message>
+    <message>
         <source>One tool result</source>
         <translation>Un résultat d’outil</translation>
     </message>
@@ -3247,6 +3251,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>Cette conversation est trop courte pour être condensée. Aucune requête n’a été envoyée au modèle.</translation>
+    </message>
+    <message>
+        <source>Model response did not complete.</source>
+        <translation>Le modèle n’a pas terminé sa réponse.</translation>
     </message>
     <message>
         <source>Service busy. Waiting %1 s</source>

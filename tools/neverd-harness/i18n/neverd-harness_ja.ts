@@ -212,6 +212,10 @@
         <translation>「%1」への対応は未確認</translation>
     </message>
     <message>
+        <source>Explicit project file read</source>
+        <translation>プロジェクトファイルの明示的な読み取り</translation>
+    </message>
+    <message>
         <source>One tool result</source>
         <translation>ツール結果 1 件</translation>
     </message>
@@ -3247,6 +3251,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>会話が短いため圧縮は不要です。モデルへのリクエストは送信していません。</translation>
+    </message>
+    <message>
+        <source>Model response did not complete.</source>
+        <translation>モデルの応答が完了しませんでした。</translation>
     </message>
     <message>
         <source>Service busy. Waiting %1 s</source>

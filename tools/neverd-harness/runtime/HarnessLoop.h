@@ -178,7 +178,7 @@ private:
     bool NeedsJudge = false;
   };
   TurnProfile profileForTurn() const;
-  bool startEffortJudge();
+  bool startEffortJudge(TurnProfile &turn);
   void finishEffortJudge(const ModelTurn &turn);
   void next();
   void appendText(const QString &text, bool final = false);

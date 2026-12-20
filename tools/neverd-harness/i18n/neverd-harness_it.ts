@@ -212,6 +212,10 @@
         <translation>Supporto per %1 non confermato</translation>
     </message>
     <message>
+        <source>Explicit project file read</source>
+        <translation>Lettura esplicita di un file di progetto</translation>
+    </message>
+    <message>
         <source>One tool result</source>
         <translation>Un risultato dello strumento</translation>
     </message>
@@ -3247,6 +3251,10 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>La conversazione è troppo breve per essere compressa. Nessuna richiesta è stata inviata al modello.</translation>
+    </message>
+    <message>
+        <source>Model response did not complete.</source>
+        <translation>Il modello non ha completato la risposta.</translation>
     </message>
     <message>
         <source>Service busy. Waiting %1 s</source>

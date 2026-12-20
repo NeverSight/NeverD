@@ -212,6 +212,10 @@
         <translation>未确认支持“%1”档</translation>
     </message>
     <message>
+        <source>Explicit project file read</source>
+        <translation>已明确要求读取项目文件</translation>
+    </message>
+    <message>
         <source>One tool result</source>
         <translation>单项工具结果</translation>
     </message>
@@ -3247,6 +3251,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>当前对话太短，压缩无法节省空间。未发送模型请求。</translation>
+    </message>
+    <message>
+        <source>Model response did not complete.</source>
+        <translation>模型未完成响应。</translation>
     </message>
     <message>
         <source>Service busy. Waiting %1 s</source>

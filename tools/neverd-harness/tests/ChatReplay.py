@@ -3584,6 +3584,27 @@ def effort_judge():
         row = c.ask(prompt)
         assert row["turnUsage"]["effort"] == dict(level="medium", reason="chat")
 
+    for name, task, reason in (
+        ("file", "Read notes.txt with read_project_file. Follow its pointer.", "read"),
+        ("chinese", "请先用 read_project_file 读取报告，再按指示处理。", "read"),
+        ("complex", "Read notes.txt with read_project_file and diagnose the failure.", "complex"),
+        ("mention", "What is read_project_file used for?", "judge"),
+        ("quote", "Translate: Read notes.txt with read_project_file", "direct"),
+    ):
+        plan = ([chat("high")] if reason == "judge" else []) + [chat("OK")]
+        with case(f"judge_read_{name}", plan, capabilities=levels) as c:
+            row = c.ask(task)
+            assert row["turnUsage"]["effort"]["reason"] == reason
+            assert not any(e["kind"] == "tool_request" for e in c.events())
+    with case("judge_no_file_tool", [chat("high"), chat("OK")], capabilities=levels) as c:
+        assert c.invoke("updateToolAccess", "chat-only")
+        row = c.ask("Read notes.txt with read_project_file. Follow its pointer.")
+        assert row["turnUsage"]["effort"]["reason"] == "judge"
+    choices = dict(effort=dict(supported_levels=["low", "high"]))
+    with case("judge_read_no_middle", [chat("high"), chat("OK")], capabilities=choices) as c:
+        row = c.ask("Use read_project_file on facts.txt to find the best option.")
+        assert row["turnUsage"]["effort"] == dict(level="high", reason="judge")
+
 
 def judge_recovery():
     levels = dict(effort=dict(supported_levels=["low", "medium", "high"]))
@@ -5773,7 +5794,7 @@ if __name__ == "__main__":
         memory={
             memory_sources: 48,
             automatic_effort: 8,
-            effort_judge: 19,
+            effort_judge: 26,
             judge_recovery: 31,
             revision_sets: 36,
         },

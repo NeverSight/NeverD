@@ -907,9 +907,10 @@ that `unresolved` names, and one sent without an obstacle is refused with
 that instruction. Project files and project-level calculations leave no
 evidence record, so their results belong in the answer. In plain chat with
 no evidence records the tool describes `findings` as an empty array. For a
-value-only request the answer should contain just the requested value. An
-invalid citation requires resubmission, not an explanation in the reply.
-The client does not trim the answer or hide genuine caveats.
+value-only request the model is asked to return only that value and not
+put calculations or file names in `caveats`. An invalid citation requires
+resubmission, not an explanation in the reply. The client does not trim the
+answer or hide genuine caveats.
 
 `--output-schema` adds a local JSON Schema draft 7 document to the same task.
 The submission then requires `value`, `findings` and `unresolved`.
@@ -2165,6 +2166,7 @@ Choose a manual level or start Harness with
 | Recognized greeting or simple one-item request | Low when opening a chat, otherwise medium |
 | Failed tool, multiple results or a chain of distinct successful calls | High |
 | One successful tool result on an otherwise ordinary task | Medium |
+| Explicit first step to read a project file with the available `read_project_file` tool | Usual conversation level (normally medium) when available, without a separate check |
 | Unclear plain chat | Ask the same model once if eligible; otherwise prefer medium |
 
 Length alone never selects a level. For example,
@@ -2174,6 +2176,15 @@ before the colon or line break, not the passage. A request for a short
 answer does not establish a simple task. Neither the number of tools
 offered nor HTTP retries raise effort. Manual choices take precedence for
 normal requests. Recovery and checkpoint rules remain separate.
+
+For example, “Read order.txt with read_project_file. Follow its reference.”
+already specifies the next action. If the tool is in this request's catalog
+and the model supports the ordinary conversation level, Harness starts
+there instead of asking the model to rate unseen data. Selecting a level
+neither runs a tool nor grants permission. The next decision uses the
+actual outcome. A failed read, multiple distinct
+reads or a clearly complex task still favor high. Merely mentioning the tool,
+or using a text-only chat, does not qualify for this shortcut.
 
 After context admission, [the effort policy](runtime/EffortPolicy.cpp)
 can ask the same model to distinguish mechanical work, routine reasoning
@@ -3685,8 +3696,9 @@ classification, usage, fallbacks, rejection, retries and bypasses.
 `judge_recovery` checks 31 cooldown, deadline, rejection and restart cases.
 `revision_sets` checks 36 multi-correction histories, including edits,
 withdrawals, ambiguous changes and repeated compaction.
-`NeverDHarness.ChatEffort` runs the five-way comparison against loopback,
-including a planted wrong answer. `ChatPreview` tests 66 worker races and
+`NeverDHarness.ChatEffort` runs both comparisons against loopback, including
+a planted wrong answer and missing, stale, reordered, duplicate and parallel
+reads. `ChatPreview` tests 66 worker races and
 invalidations. `ChatPreviewPolicy` exercises 12 paired trials. `ChatArena`
 replays 16 public tasks/repeats on the actual NeverD executable and tests
 offline scoring with **simulated** peer rows. None needs a provider account.
@@ -4034,6 +4046,72 @@ Scores use whitespace-normalized exact matches, not another model. Total
 input/output tokens, first text and elapsed time include the effort check.
 One pass tests these tasks and the levels sent, not general model quality
 or a provider's private mapping from level to reasoning budget.
+
+For the larger **billable** study add `--study` and choose a new sample file:
+
+```sh
+python3 -IB tools/neverd-harness/tests/ChatEffort.py build-harness/bin/neverd-harness \
+  --live morph --study --samples effort-study.jsonl
+```
+
+This runs [twelve synthetic tasks](tests/ChatEffortTasks.py) in balanced order:
+six reasoning problems and six read-only file chains, including two follow-up
+corrections in the actual conversation. Each task runs in a new temporary
+project under local-only Auto (`local`), hybrid Auto (`auto`), low, medium,
+high and xhigh. Each mode gets 14 user turns and 16 expected reads. Text
+answers keep the 8,192-token cap; tool requests use 4,096 to leave space for
+schemas and receipts. With one model step per read and one final answer per
+turn, budget for 180 main requests plus up to 14 effort checks. These are
+estimates, not hard limits: extra steps or retries cost more.
+
+Optionally pass `--baseline-cli PATH` to pair the current Auto with an
+older **trusted** build on each task, alternating which goes first. This
+adds another 14 turns plus their reads and effort checks. Both executables
+use the chosen profile via the normal system credential store. Do not pass
+untrusted executables. The script records build and suite hashes and will
+not overwrite prior samples.
+
+The strict score requires both an exact answer and the prescribed reads:
+match the returned file contents to each call ID in order and require a
+separate model step for every dependent read. Extra tools other than result
+submission count against the score. `answersCorrect` compares the **displayed**
+reply, including any notes. `valuesCorrect` compares the accepted answer
+field when present or the visible text otherwise. Notes and unresolved
+items are counted separately; a correct field cannot rescue an incorrect
+reply. The report also separates verified file chains, whole-task passes,
+request count, timing and token usage. The judge is included in totals and
+also broken out separately.
+Session counters are checked by delta so the follow-up is not double charged.
+The CLI exposes reported-model hashes on text-only trials; workspace trials
+verify the requested model and levels, not hidden provider routing.
+
+One Release run against live Morph (`morph-dsv41flash-1214`) used one
+sample per task and policy. Times are per user turn, excluding project
+setup. Tokens are totals across the 14 turns, including checks. Chains
+count eight file turns, including follow-ups.
+
+| Policy | Strict / 14 | Verified chains / 8 | Median (s) | Input | Output | Checks | Check tokens |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Local Auto | 14 | 8 | 4.06 | 30,809 | 12,083 | 0 | 0 |
+| Hybrid Auto | 13 | 7 | 4.15 | 34,178 | 8,570 | 5 | 478 |
+| Low | 14 | 8 | 4.33 | 30,797 | 8,288 | 0 | 0 |
+| Medium | 11 | 6 | 4.17 | 35,225 | 11,787 | 0 | 0 |
+| High | 13 | 7 | 4.97 | 32,138 | 10,304 | 0 | 0 |
+| XHigh | 13 | 7 | 4.13 | 32,070 | 7,291 | 0 | 0 |
+
+Hybrid Auto matched all 14 displayed answers, but made two extra tool
+calls on the weighted mean and failed that strict check. Low used the fewest
+tokens in this sample. Local Auto had the lowest median but a 22.89 s
+90th percentile, compared with 8.50 s for hybrid Auto.
+
+An earlier paired pass compared the hybrid router with `dec0cd1c7a`.
+Across 14 turns, assessments fell from 11 to 5 and from 1,333 to
+478 tokens (30.53 to 17.71 seconds total). Strict passes fell from 10
+to 7. Diagnostics found extra visible notes even with the correct value
+in the answer field. The table is a **separate** pass after
+clarifying the delivery instructions, not a pool of the two runs.
+Hybrid checks took 9.79 seconds in the second pass. Neither faster
+answers nor equal accuracy on other tasks follow from fewer checks.
 
 `--live morph` accepts only the catalogued `morph-dsv41flash-1214` Responses
 route at `api.morphllm.com`. `--live deepseek` instead requires the selected

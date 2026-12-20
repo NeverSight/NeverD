@@ -212,6 +212,10 @@
         <translation>No confirmed support for %1</translation>
     </message>
     <message>
+        <source>Explicit project file read</source>
+        <translation>Explicit project file read</translation>
+    </message>
+    <message>
         <source>One tool result</source>
         <translation>One tool result</translation>
     </message>
@@ -3247,6 +3251,10 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>This conversation is too short to compact. No model request was sent.</translation>
+    </message>
+    <message>
+        <source>Model response did not complete.</source>
+        <translation>Model response did not complete.</translation>
     </message>
     <message>
         <source>Service busy. Waiting %1 s</source>

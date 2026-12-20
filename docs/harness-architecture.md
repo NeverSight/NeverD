@@ -18,7 +18,11 @@ The [desktop package](../tools/neverd-gui/PACKAGING.md) can omit Harness. Both g
 
 **Automatic reasoning effort.** Harness first checks the task, linked questions and tool results locally. A short diagnosis or a failed tool may call for high effort; translating a long passage can use low. Only if the task is unclear and at least two automatic levels are available can Harness make **one extra, potentially billable request** to the same model per turn. Manual levels, retries and tool steps do not trigger another check.
 
-The model sees only excerpts of the current and, when available, preceding user prompt. The check has no tools, at most 128 output tokens and an eight-second deadline. An invalid label falls back to local rules. The clock shows the check’s time and tokens, already included in the totals. Start with `NEVERD_HARNESS_LOCAL_EFFORT_ONLY=1` to keep selection local. `ChatEffort.py` compares Auto with four fixed levels.
+The model sees only excerpts of the current and, when available, preceding user prompt. The check has no tools, at most 128 output tokens and an eight-second deadline. An invalid label falls back to local rules. The clock shows the check’s time and tokens, already included in the totals. Start with `NEVERD_HARNESS_LOCAL_EFFORT_ONLY=1` to keep selection local.
+
+If the first step explicitly names `read_project_file` and both the tool and the usual conversation level are available, an otherwise unclear request starts at the usual conversation level without a separate check. The GUI shows why. The runtime still adjusts to actual results and failures.
+
+The optional, billable [`ChatEffort.py --study`](../tools/neverd-harness/README.md#opt-in-text-quality-trials) comparison runs local-only Auto, hybrid Auto and four fixed levels on reasoning problems and read-only file chains. It verifies answers, file contents and read order, and counts the assessment time and tokens. The score uses the reply as displayed. The model is asked not to append calculations as notes to a value-only answer. Any notes it still supplies remain visible.
 
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 

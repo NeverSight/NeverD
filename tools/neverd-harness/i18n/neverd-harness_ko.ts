@@ -212,6 +212,10 @@
         <translation>%1 지원 미확인</translation>
     </message>
     <message>
+        <source>Explicit project file read</source>
+        <translation>프로젝트 파일 읽기 요청</translation>
+    </message>
+    <message>
         <source>One tool result</source>
         <translation>도구 결과 1개</translation>
     </message>
@@ -3247,6 +3251,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>대화가 너무 짧아 압축할 수 없습니다. 모델에 요청을 보내지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Model response did not complete.</source>
+        <translation>모델이 응답을 완료하지 못했습니다.</translation>
     </message>
     <message>
         <source>Service busy. Waiting %1 s</source>

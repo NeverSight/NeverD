@@ -212,6 +212,10 @@
         <translation>未確認支援「%1」等級</translation>
     </message>
     <message>
+        <source>Explicit project file read</source>
+        <translation>已明確要求讀取專案檔案</translation>
+    </message>
+    <message>
         <source>One tool result</source>
         <translation>單項工具結果</translation>
     </message>
@@ -3247,6 +3251,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>目前對話太短，壓縮無法節省空間。未傳送模型請求。</translation>
+    </message>
+    <message>
+        <source>Model response did not complete.</source>
+        <translation>模型未完成回應。</translation>
     </message>
     <message>
         <source>Service busy. Waiting %1 s</source>

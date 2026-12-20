@@ -212,6 +212,10 @@
         <translation>لم يتأكّد دعم المستوى %1</translation>
     </message>
     <message>
+        <source>Explicit project file read</source>
+        <translation>طلب صريح لقراءة ملف المشروع</translation>
+    </message>
+    <message>
         <source>One tool result</source>
         <translation>نتيجة أداة واحدة</translation>
     </message>
@@ -3247,6 +3251,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>المحادثة قصيرة جدًا ولا تحتاج إلى ضغط. لم يُرسل أي طلب إلى النموذج.</translation>
+    </message>
+    <message>
+        <source>Model response did not complete.</source>
+        <translation>لم يُكمل النموذج استجابته.</translation>
     </message>
     <message>
         <source>Service busy. Waiting %1 s</source>

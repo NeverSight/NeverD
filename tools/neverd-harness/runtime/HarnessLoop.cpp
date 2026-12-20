@@ -1588,10 +1588,10 @@ QString HarnessLoop::requestInstructions() const {
           "requested format. Only use tools when the request needs them.";
     else if (PlainChat && ObservedEvidence.isEmpty())
       instructions +=
-          "\nCheck the tool results before calling submit_result. No source "
-          "records are available to cite: use findings: []. For a literal "
-          "answer return just the requested text in result.answer, with no "
-          "preamble, file names, steps or optional commentary.";
+          "\nRead known paths directly. Check results before submit_result. "
+          "Use findings: [] (no citable records). For a value-only reply, "
+          "put just the value in result.answer and omit caveats. No steps or "
+          "commentary. Report genuine gaps in unresolved.";
     else
       instructions +=
           "\nAnswer chat directly. Verify research, then call submit_result. "
@@ -1682,13 +1682,24 @@ void HarnessLoop::describeResearchTools() {
     // not a missing fact, and a model that has only one list to put doubts in
     // files it there. Caveats are that other list.
     auto gaps = textList;
-    gaps["description"] =
-        "Requested facts that remain unknown. Not having run the sample, or "
-        "any other limit of method, belongs in caveats.";
     auto caveats = textList;
-    caveats["description"] =
-        "Limits of method or confidence that leave the answer complete, such "
-        "as a result derived without running the sample.";
+    const bool plainAnswer =
+        PlainChat && !OutputSchema && ObservedEvidence.isEmpty();
+    if (plainAnswer) {
+      // File reads invite the model to put its arithmetic or provenance
+      // here, breaking an otherwise exact answer. Notes are not private.
+      gaps["description"] = "Missing requested facts only. Use [] if complete.";
+      caveats["description"] =
+          "Optional notes shown to the user. Omit unless a material limitation "
+          "affects confidence. Never put calculations or sources here.";
+    } else {
+      gaps["description"] =
+          "Requested facts that remain unknown. Not having run the sample, or "
+          "any other limit of method, belongs in caveats.";
+      caveats["description"] =
+          "Limits of method or confidence that leave the answer complete, such "
+          "as a result derived without running the sample.";
+    }
     QJsonObject draft{{"blocker", blocker},
                       {"caveats", caveats},
                       {"findings", findingList},
@@ -1701,7 +1712,7 @@ void HarnessLoop::describeResearchTools() {
       required.append("value");
     } else {
       draft["answer"] = text;
-      if (PlainChat && ObservedEvidence.isEmpty()) {
+      if (plainAnswer) {
         // A file path is not an evidence ID. Describe the only valid
         // findings array for this turn instead of inviting a citation
         // and then asking the model to rewrite a correct literal.
@@ -3097,7 +3108,7 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
     emit previewUnused();
   // Only judge after normal admission and compaction. Recompute the actual
   // answer sizing with the selected effort, without consuming a tool step.
-  if (turn.NeedsJudge && startEffortJudge())
+  if (turn.NeedsJudge && startEffortJudge(turn))
     return;
   auto &requestProfile = turn.Request;
   if (!reserveRequest(requestProfile, estimate))

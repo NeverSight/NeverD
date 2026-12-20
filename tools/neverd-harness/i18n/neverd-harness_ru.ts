@@ -212,6 +212,10 @@
         <translation>Поддержка уровня «%1» не подтверждена</translation>
     </message>
     <message>
+        <source>Explicit project file read</source>
+        <translation>Явный запрос на чтение файла проекта</translation>
+    </message>
+    <message>
         <source>One tool result</source>
         <translation>Один результат инструмента</translation>
     </message>
@@ -3247,6 +3251,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>This conversation is too short to compact. No model request was sent.</source>
         <translation>Диалог слишком короткий для сжатия. Запрос к модели не отправлен.</translation>
+    </message>
+    <message>
+        <source>Model response did not complete.</source>
+        <translation>Модель не завершила ответ.</translation>
     </message>
     <message>
         <source>Service busy. Waiting %1 s</source>
