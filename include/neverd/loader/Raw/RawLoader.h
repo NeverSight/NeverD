@@ -52,8 +52,15 @@ struct RawLoadOptions {
   std::string PlatformEvidence;
 };
 
-/// The processor named \p Name in RawLoader.def ("x86", "x86_64", "arm",
-/// "thumb" or "aarch64"), or none.
+/// Keep the command help and the load dialog's diagnostic in sync with
+/// the names accepted by parseRawProcessor.
+inline constexpr llvm::StringLiteral kRawProcessorHelp =
+    "Choose a processor for a binary file (auto"
+#define NEVERD_RAW_PROCESSOR(Spelling, A, M) ", " Spelling
+#include "neverd/loader/Raw/RawLoader.def"
+    "). The default, auto, identifies the processor from the bytes";
+
+/// The processor named \p Name in RawLoader.def, or none.
 std::optional<std::pair<Arch, InstructionMode>>
 parseRawProcessor(llvm::StringRef Name);
 /// The name RawLoader.def gives a processor, empty when a binary file cannot

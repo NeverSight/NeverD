@@ -27,6 +27,7 @@
 #include "neverd/loader/MachO/DyldCacheLoad.h"
 #include "neverd/loader/MachO/UniversalSliceLoad.h"
 #include "neverd/loader/Raw/ISAIdentify.h"
+#include "neverd/loader/Raw/RawLoader.h"
 #include "neverd/sdk/Limits.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/support/ProjectFiles.h"
@@ -1993,8 +1994,7 @@ neverd::sdk::parseLoadOptions(llvm::StringRef Text) {
   if (!Named.empty() && Named != AutomaticLoaderName) {
     const auto Processor = parseRawProcessor(Named);
     if (!Processor)
-      return loadOptionsError("a binary file is read as auto, x86, x86_64, "
-                              "arm, thumb or aarch64");
+      return loadOptionsError(kRawProcessorHelp);
     std::tie(Options.TheArch, Options.Mode) = *Processor;
     Options.ProcessorDetected =
         Object->getString("processor_source") == DetectedPlatformSource;

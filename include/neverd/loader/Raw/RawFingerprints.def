@@ -14,13 +14,37 @@
 // NEVERD_CORTEX_M_LIMIT(Id, Value): the shape of the vector table, and how
 // the image's addresses place it (CortexM.h).
 // NEVERD_CORTEX_M_EXCEPTION(Number, Handler): the names of its handlers.
+// NEVERD_MEGA_DRIVE_FIELD(Id, Value): linear cartridge offsets and bounds.
+// NEVERD_MEGA_DRIVE_VECTOR_RANGE(First, Last): assigned MC68000 handler slots
+// in the cartridge vector table, including reset but excluding the initial SP.
 //
 //===----------------------------------------------------------------------===//
 
 #ifdef NEVERD_RAW_FINGERPRINT
 NEVERD_RAW_FINGERPRINT(LinuxArm64Image, "Linux arm64 Image header", "aarch64")
+NEVERD_RAW_FINGERPRINT(MegaDriveROM, "Mega Drive ROM header and reset vector", "m68k")
 NEVERD_RAW_FINGERPRINT(CortexMVectorTable, "Cortex-M vector table", "thumb")
 #undef NEVERD_RAW_FINGERPRINT
+#endif
+
+// MC68000 User's Manual, Table 6-2. Slot 14 is assigned only on
+// MC68010. Slots 48..63 are reserved and the system header starts at 64.
+#ifdef NEVERD_MEGA_DRIVE_VECTOR_RANGE
+NEVERD_MEGA_DRIVE_VECTOR_RANGE(1, 11)
+NEVERD_MEGA_DRIVE_VECTOR_RANGE(15, 15)
+NEVERD_MEGA_DRIVE_VECTOR_RANGE(24, 47)
+#undef NEVERD_MEGA_DRIVE_VECTOR_RANGE
+#endif
+
+#ifdef NEVERD_MEGA_DRIVE_FIELD
+NEVERD_MEGA_DRIVE_FIELD(ResetVector, 0x04)
+NEVERD_MEGA_DRIVE_FIELD(System, 0x100)
+NEVERD_MEGA_DRIVE_FIELD(SystemBytes, 16)
+NEVERD_MEGA_DRIVE_FIELD(ROMStart, 0x1a0)
+NEVERD_MEGA_DRIVE_FIELD(ROMEnd, 0x1a4)
+NEVERD_MEGA_DRIVE_FIELD(Program, 0x200)
+NEVERD_MEGA_DRIVE_FIELD(LinearBytes, 0x400000)
+#undef NEVERD_MEGA_DRIVE_FIELD
 #endif
 
 #ifdef NEVERD_CORTEX_M_STACK
