@@ -25493,7 +25493,11 @@ the matching CLI. These fixtures build small [NE modules](ne.md) from
 bytes, invoke `ne --c` and compile the resulting functions with Clang at
 `-O0` and `-O2`. They compare AX values for near and far returns, locals,
 loops, implicit sign extensions and a separately selected exported entry.
-Negative cases must produce an error with no C on standard output.
+Arithmetic cases cover carry chains, both halves of signed and unsigned
+products, full-width double shifts and rotations through carry in registers
+and local words. Negative cases include a flag left undefined by a multiply
+or shift and a carry read across a stack adjustment. They must produce an
+error with no C on standard output.
 
 Run `HighExprSimplify.*` in the same binary for the width, shared-use and
 relocation checks on folded mask expressions. The extreme subpiece offsets

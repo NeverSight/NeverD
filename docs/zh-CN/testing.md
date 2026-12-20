@@ -2203,6 +2203,16 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 
 `LowIRReadTrace.*` 检查共享输入、两种字节序、地址/宽度/顺序/次数变化、全部分支、与先前帧写入的部分重叠、未定义值、重复读取的独立性、精确及不足预算和循环拒绝。`OriginalBinaryUndefinedIndependence.OrdinaryReadTracePreservesNativeMemoryInputs` 检查原始机器码独立性、机器码到 LowIR 的精化以及指针改变时的拒绝。运行 `NeverDLowIRRefinementTests`、`NeverDLowIRUndefinedIndependenceTests`、`NeverDOriginalBinaryUndefinedIndependenceTests`、`NeverDPEFixedImageTests` 和 `NeverDInterpreterSpecializationTests`。这些证明本身不认证编译后的 C 或具体 CPU 后端。
 
+## 16 位 NE 例程
+
+把 `NEVERD` 设为本次构建的命令行程序路径，运行
+`NeverDLiftTests --gtest_filter='X86NEWord.*'`。测试构造小型 [NE 模块](ne.md)，
+调用 `ne --c`，用 Clang 分别以 `-O0` 和 `-O2` 编译生成的函数并核对 AX。
+用例覆盖近返回、远返回、局部变量、循环、符号扩展、导出入口、进位链、
+有符号和无符号乘积的高低字、双精度移位，以及寄存器和局部字的带进位循环移位。
+如果读取了乘法或移位后未定义的标志，或使用栈调整产生的进位，命令必须报错，
+标准输出中不能有 C 代码。
+
 ## 原生标量查询回归测试
 
 `NativeQueryTrace.*` 覆盖独立查询结果、四个零扩展、参数/次数/顺序变异、未定义参数、与普通读取交错、全部分支、未受影响状态、严格编码/细节审计、损坏组合、预算、摘要绑定及静态/归纳拒绝。`NativeScalarQueryDescriptor.*` 验证通用描述限制和实际凭据绑定。

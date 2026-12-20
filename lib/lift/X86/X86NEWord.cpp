@@ -12,6 +12,10 @@
 
 #include "neverd/lift/X86/X86NEWord.h"
 
+#include "X86DoubleShiftUndefined.h"
+#include "X86MultiplyUndefined.h"
+#include "X86ShiftUndefined.h"
+
 #include "neverd/decode/Decoder.h"
 #include "neverd/decode/X86/X86WordOpcode.h"
 #include "neverd/ir/Limits.h"
@@ -22,6 +26,7 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/FormatVariadic.h"
 
 #include <algorithm>
@@ -77,7 +82,12 @@ bool isWordOperation(unsigned Id) {
   case X86_INS_MOV:
   case X86_INS_XCHG:
   case X86_INS_ADD:
+  case X86_INS_ADC:
   case X86_INS_SUB:
+  case X86_INS_SBB:
+  case X86_INS_CLC:
+  case X86_INS_STC:
+  case X86_INS_CMC:
   case X86_INS_INC:
   case X86_INS_DEC:
   case X86_INS_NEG:
@@ -124,6 +134,7 @@ struct Step {
   bool AdjustsSP = false;
   bool Returns = false;
   Needs Reads, Writes;
+  llvm::SmallVector<unsigned, 4> UndefinedFlags;
 };
 
 LowOp operation(NdOp Opcode, NdVar Output,
@@ -169,7 +180,8 @@ private:
   llvm::Error decode();
   llvm::Error instruction(const CodeInstruction &Listed, const cs_insn &I,
                           Step &S, Frame &Stack);
-  llvm::Error scalar(const cs_insn &I, Step &S, const Frame &Stack);
+  llvm::Error scalar(const cs_insn &I, Step &S, const Frame &Stack,
+                     std::optional<unsigned> Count = std::nullopt);
   llvm::Error observe(Step &S, unsigned At);
   llvm::Error inputs();
   void blocks();
@@ -318,17 +330,48 @@ llvm::Error Lowering::instruction(const CodeInstruction &Listed,
       return fail(At, "indirect or unresolved transfer");
     S.Target = Listed.NearTarget;
     S.FallsThrough = I.id != X86_INS_JMP;
-  } else if (!isWordOperation(I.id))
-    return fail(At, "unsupported instruction " + llvm::Twine(I.mnemonic));
+  } else if (I.id == X86_INS_MUL || I.id == X86_INS_IMUL) {
+    S.UndefinedFlags.append(multiplyundefined::Flags.begin(),
+                            multiplyundefined::Flags.end());
+  } else if (!isWordOperation(I.id)) {
+    const bool Double = doubleshiftundefined::isDoubleShift(I.id);
+    const bool RotateCarry = I.id == X86_INS_RCL || I.id == X86_INS_RCR;
+    if (!Double && !RotateCarry && !shiftundefined::isSingleShift(I.id) &&
+        !shiftundefined::isRotate(I.id))
+      return fail(At, "unsupported instruction " + llvm::Twine(I.mnemonic));
+    const unsigned Index = Double ? 2 : 1;
+    if (D.op_count != Index + 1 || D.operands[Index].type != X86_OP_IMM ||
+        D.operands[Index].imm < 1 || D.operands[Index].imm > Word * 8)
+      return fail(At, "expected a constant shift count from 1 to 16");
+    // Within one word the count requires no masking or reduction through
+    // carry. Double shifts have a defined result, including at full width.
+    // All four rotations have the same undefined flag for these counts.
+    const auto Record = [&](const shiftundefined::Rule &R) {
+      if (D.operands[Index].imm >= R.MinimumCount)
+        S.UndefinedFlags.push_back(R.Output.Offset);
+    };
+    if (Double)
+      llvm::for_each(doubleshiftundefined::rules(NdVar::tmp(0, Word)), Record);
+    else
+      llvm::for_each(
+          shiftundefined::rules(RotateCarry ? X86_INS_ROL : I.id, Word),
+          Record);
+    return scalar(I, S, Stack, Index);
+  }
   return scalar(I, S, Stack);
 }
 
-llvm::Error Lowering::scalar(const cs_insn &I, Step &S, const Frame &Stack) {
+llvm::Error Lowering::scalar(const cs_insn &I, Step &S, const Frame &Stack,
+                             std::optional<unsigned> Count) {
   const cs_x86 &D = I.detail->x86;
   const unsigned At = static_cast<unsigned>(I.address);
   std::optional<int16_t> Displacement;
   for (unsigned K = 0; K < D.op_count; ++K) {
     const auto &Operand = D.operands[K];
+    // The count was validated as an immediate. It is not a data word.
+    // Capstone leaves the implicit one unsized on RCL word ptr [bp+d].
+    if (K == Count)
+      continue;
     if (Operand.size != Word)
       return fail(At, "expected a word operand");
     if (Operand.type == X86_OP_IMM ||
@@ -490,7 +533,12 @@ llvm::Error Lowering::inputs() {
     for (uint16_t P : S.Predecessors) {
       auto &Prev = Steps.at(P);
       if (Prev.AdjustsSP && (Flags & S.Reads).any())
-        return fail(P, "the flags of a stack adjustment reach a branch");
+        return fail(P, "an instruction reads a stack adjustment flag");
+      for (unsigned Flag : Prev.UndefinedFlags) {
+        const auto It = Slots.find(RegisterBase + Flag);
+        if (It != Slots.end() && S.Reads.test(It->second))
+          return fail(P, "an instruction reads an undefined status flag");
+      }
       const Needs Incoming = S.Reads & ~Prev.Writes;
       if ((Incoming & ~Prev.Reads).any()) {
         Prev.Reads |= Incoming;
@@ -502,7 +550,7 @@ llvm::Error Lowering::inputs() {
   if (Live.test(0))
     return fail(Start, "a return path leaves AX undefined");
   if ((Live & Flags).any())
-    return fail(Start, "an incoming status flag reaches a branch");
+    return fail(Start, "an instruction reads an incoming status flag");
   if (Live.count() > limits::ir::kMaxSourceABIParameters)
     return fail(Start, "word parameter limit exceeded");
 

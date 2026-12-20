@@ -58,6 +58,16 @@ protected:
     EXPECT_TRUE(R.out.empty()) << R.out;
     EXPECT_TRUE(R.errContains(Why)) << R.err;
   }
+
+  void checkExports(const Program &P, const char *Main) {
+    std::string Source;
+    for (size_t I = 0; I < P.Entries.size(); ++I) {
+      const auto R = runNE(P, {"--c", "--ordinal=" + std::to_string(I + 1)});
+      ASSERT_TRUE(R.ok()) << I << R.err;
+      Source += R.out;
+    }
+    check(Source + Main);
+  }
 };
 
 TEST_F(X86NEWord, NearAndFarFramesNameTheRightWords) {
@@ -196,6 +206,75 @@ TEST_F(X86NEWord, OnlyTheRequestedEntryMaySupplyTheBody) {
   EXPECT_TRUE(runNE(P, {"--code"}).contains("retf"));
 }
 
+TEST_F(X86NEWord, CarryBorrowAndBothHalvesOfProducts) {
+  Program P;
+  P.Code = {
+      0xF8, 0xF5, 0x11, 0xD8, 0x83,
+      0xD0, 0,    0xC3,             // clc, cmc, adc ax,bx, adc ax,0
+      0x39, 0xD8, 0x19, 0xC0, 0xC3, // cmp ax,bx, sbb ax,ax
+      0xF7, 0xE3, 0x89, 0xD0, 0xC3, // mul bx, mov ax,dx
+      0xF7, 0xEB, 0x31, 0xD0, 0xC3, // imul bx, xor ax,dx
+      0x6B, 0xC3, 0xFD, 0x71, 0x01,
+      0x40, 0xC3, // imul ax,bx,-3, jno done, inc ax
+      0x0F, 0xAF, 0xC3, 0x19, 0xDB,
+      0x01, 0xD8, 0xC3 // imul ax,bx, sbb bx,bx, add ax,bx
+  };
+  P.Entries = {{0}, {8}, {13}, {18}, {23}, {30}};
+  checkExports(P, R"C(
+int main(void) {
+    for (unsigned x = 0; x < 65536; ++x) {
+        uint16_t y = (uint16_t)(x * 119u + 173u);
+        unsigned sum = x + y + 1;
+        int sx = x < 32768 ? (int)x : (int)x - 65536;
+        int sy = y < 32768 ? (int)y : (int)y - 65536;
+        uint32_t product = (uint32_t)(sx * sy);
+        int overflow = sx * sy < -32768 || sx * sy > 32767;
+        if (ne_s1_0000(x, y) != (uint16_t)(sum + (sum >> 16))) return 1;
+        if (ne_s1_0008(x, y) != (x < y ? 65535 : 0)) return 2;
+        if (ne_s1_000d(x, y) != (x * y >> 16)) return 3;
+        if (ne_s1_0012(x, y) != (uint16_t)(product ^ (product >> 16))) return 4;
+        if (ne_s1_0017(y) != (uint16_t)(-3*sy + (-3*sy < -32768 || -3*sy > 32767))) return 5;
+        if (ne_s1_001e(x, y) != (uint16_t)(product - overflow)) return 6;
+    }
+    return 0;
+}
+)C");
+}
+
+TEST_F(X86NEWord, ShiftsAndRotatesReadOnlyTheFlagsTheyNeed) {
+  Program P;
+  P.Code = {
+      0xD1, 0xE0, 0x71, 0x01, 0x40, 0xC3, // shl ax,1, jno done, inc ax
+      0xC1, 0xF8, 0x0F, 0xC3,             // sar ax,15
+      0xF9, 0xD1, 0xD8, 0xD1, 0xD3, 0x31, 0xD8,
+      0xC3, // stc, rcr ax,1, rcl bx,1, xor ax,bx
+      0xC1, 0xC0, 7,    0xC1, 0xC8, 3,    0xC3, // rol ax,7, ror ax,3
+      0x0F, 0xA4, 0xD8, 5,    0xC3,             // shld ax,bx,5
+      0x0F, 0xAC, 0xD8, 16,   0xC3,             // shrd ax,bx,16
+      0x55, 0x89, 0xE5, 0x83, 0xEC, 2,    0x89,
+      0x46, 0xFE,                               // save ax in a local
+      0xC1, 0x6E, 0xFE, 4,    0xD1, 0x56, 0xFE, // shr [bp-2],4, rcl [bp-2],1
+      0x8B, 0x46, 0xFE, 0xC9, 0xC3              // return the local
+  };
+  P.Entries = {{0}, {6}, {10}, {18}, {25}, {30}, {35}};
+  checkExports(P, R"C(
+int main(void) {
+    for (unsigned x = 0; x < 65536; ++x) {
+        uint16_t y = (uint16_t)(x * 379u + 17u);
+        unsigned overflow = ((x >> 15) ^ (x >> 14)) & 1;
+        if (ne_s1_0000(x) != (uint16_t)(2*x + overflow)) return 1;
+        if (ne_s1_0006(x) != (x < 32768 ? 0 : 65535)) return 2;
+        if (ne_s1_000a(x, y) != (uint16_t)((32768 | x >> 1) ^ (2*y + (x & 1)))) return 3;
+        if (ne_s1_0012(x) != (uint16_t)((x << 4) | (x >> 12))) return 4;
+        if (ne_s1_0019(x, y) != (uint16_t)((x << 5) | (y >> 11))) return 5;
+        if (ne_s1_001e(x, y) != y) return 6;
+        if (ne_s1_0023(x) != x >> 3) return 7;
+    }
+    return 0;
+}
+)C");
+}
+
 TEST_F(X86NEWord, EveryPathNeedsAnOrdinaryFrameAndDefinedValues) {
   struct Example {
     Bytes Code;
@@ -215,6 +294,18 @@ TEST_F(X86NEWord, EveryPathNeedsAnOrdinaryFrameAndDefinedValues) {
        "stack adjustment"},
       {{0x85, 0xDB, 0x74, 0x01, 0x40, 0xC3}, "leaves AX undefined"},
       {{0x40, 0x72, 0x01, 0x48, 0xC3}, "incoming status flag"},
+      {{0x11, 0xD8, 0xC3}, "incoming status flag"},
+      {{0xF5, 0x40, 0xC3}, "incoming status flag"},
+      {{0x55, 0x89, 0xE5, 0x83, 0xEC, 2, 0x11, 0xD8, 0xC9, 0xC3},
+       "stack adjustment"},
+      {{0x31, 0xDB, 0xF7, 0xE3, 0x74, 1, 0x40, 0xC3}, "undefined status flag"},
+      {{0x0F, 0xAF, 0xC3, 0x78, 1, 0x40, 0xC3}, "undefined status flag"},
+      {{0xC1, 0xE0, 2, 0x70, 1, 0x40, 0xC3}, "undefined status flag"},
+      {{0xC1, 0xE8, 16, 0x40, 0x19, 0xC0, 0xC3}, "undefined status flag"},
+      {{0xF9, 0xC1, 0xD0, 2, 0x70, 1, 0x40, 0xC3}, "undefined status flag"},
+      {{0x0F, 0xAC, 0xD8, 17, 0xC3}, "shift count"},
+      {{0xD3, 0xE0, 0xC3}, "shift count"},
+      {{0xC1, 0xE0, 0, 0xC3}, "shift count"},
       {{0x40, 0xC2, 0xFF, 0xFF}, "stack wraparound"},
       {{0xEB, 0xFE}, "no reachable ordinary return"},
       {{0x8B, 0x07, 0xC3}, "BP-relative"},
