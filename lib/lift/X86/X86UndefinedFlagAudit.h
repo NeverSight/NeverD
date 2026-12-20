@@ -14,7 +14,16 @@
 
 #include "llvm/ADT/ArrayRef.h"
 
+#include <capstone/capstone.h>
+
 namespace neverd::undefinedflags {
+
+/// These operations define the other arithmetic flags but leave AF
+/// undefined. Keep the LowIR audit and consumers of AH in agreement.
+inline bool logicLeavesAFUndefined(unsigned Id) {
+  return Id == X86_INS_AND || Id == X86_INS_OR || Id == X86_INS_XOR ||
+         Id == X86_INS_TEST;
+}
 
 inline bool matches(llvm::ArrayRef<unsigned> Flags, llvm::ArrayRef<LowOp> Ops,
                     const LowInstructionUndefinedEffects &Effects) {

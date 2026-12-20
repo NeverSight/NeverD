@@ -15,6 +15,7 @@
 #include "X86DoubleShiftUndefined.h"
 #include "X86MultiplyUndefined.h"
 #include "X86ShiftUndefined.h"
+#include "X86UndefinedFlagAudit.h"
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/decode/X86/X86WordOpcode.h"
@@ -105,6 +106,10 @@ bool isDataRegister(const cs_x86_op &Operand) {
 
 bool isScalarOperation(unsigned Id) {
   switch (Id) {
+#define NEVERD_X86_CONDITION(Suffix, Code) case X86_INS_SET##Suffix:
+#include "X86ConditionCodes.def"
+  case X86_INS_LAHF:
+  case X86_INS_SAHF:
   case X86_INS_CBW:
   case X86_INS_CWD:
   case X86_INS_MOV:
@@ -123,10 +128,16 @@ bool isScalarOperation(unsigned Id) {
   case X86_INS_NEG:
   case X86_INS_NOT:
   case X86_INS_CMP:
-  case X86_INS_TEST:
-  case X86_INS_AND:
-  case X86_INS_OR:
-  case X86_INS_XOR:
+    return true;
+  default:
+    return false;
+  }
+}
+
+bool isConditionalMove(unsigned Id) {
+  switch (Id) {
+#define NEVERD_X86_CONDITION(Suffix, Code) case X86_INS_CMOV##Suffix:
+#include "X86ConditionCodes.def"
     return true;
   default:
     return false;
@@ -165,6 +176,7 @@ struct Step {
   std::optional<uint16_t> Target;
   bool FallsThrough = true;
   bool AdjustsSP = false;
+  bool ConditionalWrite = false;
   bool Returns = false;
   Needs Reads, Writes, Live;
   bool Keep = false;
@@ -392,6 +404,10 @@ llvm::Error Lowering::instruction(const CodeInstruction &Listed,
       return fail(At, "indirect or unresolved transfer");
     S.Target = Listed.NearTarget;
     S.FallsThrough = I.id != X86_INS_JMP;
+  } else if (isConditionalMove(I.id)) {
+    S.ConditionalWrite = true;
+  } else if (undefinedflags::logicLeavesAFUndefined(I.id)) {
+    S.UndefinedFlags.push_back(x86reg::AF);
   } else if (I.id == X86_INS_MUL || I.id == X86_INS_IMUL) {
     S.UndefinedFlags.append(multiplyundefined::Flags.begin(),
                             multiplyundefined::Flags.end());
@@ -434,7 +450,7 @@ llvm::Expected<int16_t> Lowering::frameOffset(const cs_x86_op &Operand,
       Operand.mem.segment != X86_REG_INVALID ||
       Operand.mem.base != X86_REG_BP || Operand.mem.index != X86_REG_INVALID)
     return fail(At,
-                "expected a word register or a private BP-relative operand");
+                "expected a data register or a private BP-relative operand");
   const int64_t Disp = Operand.mem.disp;
   const int64_t Offset = Disp - Stack.BPDepth;
   if ((Disp >= 0 && Disp < Word) || Disp % Operand.size || Disp > INT16_MAX ||
@@ -658,7 +674,9 @@ llvm::Error Lowering::observe(Step &S, unsigned At) {
       Flags.set(Index);
     if (Write) {
       S.Writes.set(Index);
-      if (containingWord(V.Offset) == AX)
+      // CMOV reads its old destination on the false path. It cannot
+      // establish the return value by itself.
+      if (!S.ConditionalWrite && containingWord(V.Offset) == AX)
         for (unsigned K = 0; K < V.Size; ++K)
           S.Writes.set(V.Offset - AX + K);
     } else if (!S.Writes.test(Index))

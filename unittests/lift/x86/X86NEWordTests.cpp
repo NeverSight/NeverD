@@ -633,6 +633,113 @@ int main(void) {
 )C");
 }
 
+TEST_F(X86NEWord, ConditionsAndStatusBytePreserveTheOtherRegisterBytes) {
+  Program P;
+  P.Code = {
+      // Write unsigned and signed comparisons into AL and AH.
+      0x39,
+      0xD8,
+      0x0F,
+      0x92,
+      0xC0,
+      0x0F,
+      0x9C,
+      0xC4,
+      0xC3,
+      // Store the two conditions in adjacent local bytes.
+      0xC8,
+      0x02,
+      0x00,
+      0x00,
+      0x39,
+      0xD8,
+      0x0F,
+      0x92,
+      0x46,
+      0xFE,
+      0x0F,
+      0x9C,
+      0x46,
+      0xFF,
+      0x8B,
+      0x46,
+      0xFE,
+      0xC9,
+      0xC3,
+      // CMOVB selects the larger unsigned word.
+      0x89,
+      0xC8,
+      0x39,
+      0xD8,
+      0x0F,
+      0x42,
+      0xC3,
+      0xC3,
+      // CMOVL reads the second argument and performs a signed comparison.
+      0x55,
+      0x8B,
+      0xEC,
+      0x8B,
+      0x46,
+      0x04,
+      0x3B,
+      0x46,
+      0x06,
+      0x0F,
+      0x4C,
+      0x46,
+      0x06,
+      0xC9,
+      0xC3,
+      // LAHF packs the arithmetic flags after addition.
+      0x01,
+      0xD8,
+      0x9F,
+      0xC3,
+      // SAHF supplies carry from bit zero of AH.
+      0x89,
+      0xD8,
+      0x9E,
+      0x83,
+      0xD0,
+      0x00,
+      0xC3,
+      // Restore flags from AH before a borrow.
+      0x39,
+      0xD8,
+      0x9F,
+      0x9E,
+      0x19,
+      0xC0,
+      0xC3,
+  };
+  P.Entries = {{0}, {9}, {28}, {36}, {51}, {55}, {62}};
+  checkExports(P, R"C(
+int main(void) {
+    for (unsigned x = 0; x < 65536; ++x) {
+        uint16_t y = (uint16_t)(x * 119u + 173u);
+        int sx = (int)x - (x >= 32768 ? 65536 : 0);
+        int sy = (int)y - (y >= 32768 ? 65536 : 0);
+        unsigned pair = (x < y) | ((sx < sy) << 8);
+        unsigned sum = x + y;
+        unsigned parity = 1;
+        for (unsigned i = 0; i < 8; ++i) parity ^= (sum >> i) & 1;
+        unsigned flags = 2 | (sum >> 16) | (parity << 2) |
+                         ((x ^ y ^ sum) & 16) | ((uint16_t)sum == 0 ? 64 : 0) |
+                         ((sum >> 8) & 128);
+        if (ne_s1_0000(x, y) != pair) return 1;
+        if (ne_s1_0009(x, y) != pair) return 2;
+        if (ne_s1_001c(x, y) != (x < y ? y : x)) return 3;
+        if (ne_s1_0024(x, y) != (sx < sy ? y : x)) return 4;
+        if (ne_s1_0033(x, y) != ((flags << 8) | (sum & 255))) return 5;
+        if (ne_s1_0037(y) != (uint16_t)(y + ((y >> 8) & 1))) return 6;
+        if (ne_s1_003e(x, y) != (x < y ? 65535 : 0)) return 7;
+    }
+    return 0;
+}
+)C");
+}
+
 TEST_F(X86NEWord, EveryPathNeedsAnOrdinaryFrameAndDefinedValues) {
   struct Example {
     Bytes Code;
@@ -684,6 +791,16 @@ TEST_F(X86NEWord, EveryPathNeedsAnOrdinaryFrameAndDefinedValues) {
       {{0x55, 0x8B, 0xEC, 0x88, 0x46, 5, 0x40, 0xC9, 0xC3}, "private local"},
       {{0xB4, 1, 0xC0, 0xE0, 8, 0x19, 0xC0, 0xC3}, "undefined status flag"},
       {{0xC0, 0xE0, 9, 0x98, 0xC3}, "shift count"},
+      {{0x0F, 0x94, 0xC0, 0x98, 0xC3}, "incoming status flag"},
+      {{0x39, 0xD8, 0x0F, 0x92, 0xC0, 0xC3}, "leaves AX undefined"},
+      {{0x39, 0xD8, 0x0F, 0x42, 0xC3, 0xC3}, "leaves AX undefined"},
+      {{0x9E, 0x0F, 0x90, 0xC0, 0x98, 0xC3}, "incoming status flag"},
+      {{0x31, 0xC0, 0x9F, 0xC3}, "undefined status flag"},
+      {{0x39, 0xD8, 0x85, 0xC9, 0x9F, 0xB0, 3, 0xC3}, "undefined status flag"},
+      {{0xF7, 0xE3, 0x0F, 0x94, 0xC0, 0xC3}, "undefined status flag"},
+      {{0xC1, 0xE0, 2, 0x0F, 0x90, 0xC4, 0xC3}, "undefined status flag"},
+      {{0xC8, 2, 0, 0, 0x39, 0xDB, 0x0F, 0x45, 0x46, 0xFE, 0xC9, 0xC3},
+       "before it is written"},
       {{0x40, 0x72, 0x01, 0x48, 0xC3}, "incoming status flag"},
       {{0x11, 0xD8, 0xC3}, "incoming status flag"},
       {{0xF5, 0x40, 0xC3}, "incoming status flag"},

@@ -481,6 +481,13 @@ bool liftSetCondition(X86Lifter &L, X86Lifter::LiftState &S, const cs_x86 &X86,
     NdVar WideCondition = S.makeTemp(8);
     S.emit(NdOp::INT_ZEXT, WideCondition, {Cond});
     S.emit(NdOp::COPY, NdVar::reg(DstW.Offset, 8), {WideCondition});
+  } else if (L.targetArch() == Arch::X86 && X86.addr_size == 2 &&
+             S.InsnSize == 3 && !X86.prefix[3]) {
+    // Bare 0F 9x /r in 16-bit mode. The NE word adapter tracks AL and
+    // AH independently. A full-register merge here would introduce a
+    // spurious read of the other byte. An i386 address override has an
+    // extra prefix and continues to use the wide merge below.
+    S.emit(NdOp::COPY, DstW, {Cond});
   } else {
     // SETcc writes exactly ONE byte to the destination register's low byte
     // (AL/BL/.../R15B) or high byte (AH/BH/CH/DH); the enclosing 32/64-bit
