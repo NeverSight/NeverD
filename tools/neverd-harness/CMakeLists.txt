@@ -304,6 +304,9 @@ if(BUILD_TESTING)
   set_tests_properties(NeverDHarness.Interactions PROPERTIES LABELS "NeverDHarness" TIMEOUT 60)
   set_tests_properties(NeverDHarness.Models PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
   if(APPLE)
+    # The previous 83 interaction rows took up to 58.4 s on hosted macOS.
+    # The expanded suite reached 82 of 85 at 60 s. Keep per-request limits.
+    set_property(TEST NeverDHarness.Interactions PROPERTY TIMEOUT 120)
     # The hosted macOS runner reached row 334 of 439 at 180 s. This is
     # the whole QtTest process, not a deadline for an individual request.
     set_property(TEST NeverDHarness.Models PROPERTY TIMEOUT 360)
