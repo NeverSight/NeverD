@@ -15,6 +15,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
+#include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/GuardedZeroSelect.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/LowToMed.h"
@@ -7877,13 +7878,16 @@ TEST(MedABIPass, SysVCallbackDoesNotTakeJoinedEntryScratchAndClobber) {
 TEST(MedABIPass, LoadedSysVCallbackNeedsTheWholeSetupSuffix) {
   constexpr Arch A = Arch::X64;
   const auto &TRI = getTargetRegInfo(A);
-  const auto Layout = TRI.integerArgumentLayout(BinaryFormat::ELF);
-  for (bool LastWritten : {false, true}) {
+  const auto Check = [&](bool Go, bool LastWritten) {
+    SCOPED_TRACE(Go);
     SCOPED_TRACE(LastWritten);
+    const auto Layout = Go ? goRegisterArgumentLayout(A)
+                           : TRI.integerArgumentLayout(BinaryFormat::ELF);
     MedFunc F;
     F.Entry = 0x1000;
-    F.Blocks.resize(5);
-    for (int I = 0; I < 5; ++I) {
+    const int Count = Go ? 7 : 5;
+    F.Blocks.resize(Count);
+    for (int I = 0; I < Count; ++I) {
       F.Blocks[I].Id = I;
       F.Blocks[I].StartAddr = F.Entry + 16 * I;
     }
@@ -7896,6 +7900,8 @@ TEST(MedABIPass, LoadedSysVCallbackNeedsTheWholeSetupSuffix) {
     Prior.Opcode = NdOp::CALL;
     Prior.CallSiteId = 1;
     Prior.addInput(MedVar::makeConst(0x2000, 8));
+    if (Go)
+      Prior.RegisterContract = CallRegisterContract::GoInternal;
     F.Blocks[2].Ops.push_back(Prior);
     F.Blocks[1].Succs.push_back(4);
     F.Blocks[3].Preds = {1, 2};
@@ -7919,28 +7925,50 @@ TEST(MedABIPass, LoadedSysVCallbackNeedsTheWholeSetupSuffix) {
       Phi.Args = {{1, Word(1)}, {3, Word(3)}};
       Join.Phis.push_back(Phi);
     }
-    Join.Ops.push_back(unary(NdOp::COPY, reg(30, 1, 8, Layout.Registers[0], A),
-                             MedVar::makeConst(7, 8)));
+    if (Go) {
+      // A nil check separates the merge from the Go function value load.
+      Join.Succs = {5, 6};
+      F.Blocks[5].Preds = {4};
+      F.Blocks[5].Succs = {6};
+      F.Blocks[6].Preds = {4, 5};
+    }
+    auto &Setup = Go ? F.Blocks[5] : Join;
+    Setup.Ops.push_back(unary(NdOp::COPY, reg(30, 1, 8, Layout.Registers[0], A),
+                              MedVar::makeConst(7, 8)));
     if (LastWritten)
-      Join.Ops.push_back(unary(NdOp::COPY,
-                               reg(31, 1, 8, Layout.Registers[3], A),
-                               MedVar::makeConst(47, 8)));
-    auto Target = reg(90, 1, 8, TRI.IntReturnReg, A);
-    Join.Ops.push_back(unary(NdOp::LOAD, Target, temp(91, 0, 8, A)));
+      Setup.Ops.push_back(unary(NdOp::COPY,
+                                reg(31, 1, 8, Layout.Registers[3], A),
+                                MedVar::makeConst(47, 8)));
+    // Go's fifth register, SI, holds the indirect target. A gap scan
+    // reaching back from it must not promote the intervening PHIs.
+    auto Target = reg(90, 1, 8, Go ? Layout.Registers[4] : TRI.IntReturnReg, A);
+    Setup.Ops.push_back(unary(NdOp::LOAD, Target, temp(91, 0, 8, A)));
     MedOp Call;
     Call.Opcode = NdOp::INDIR_CALL;
     Call.CallSiteId = 2;
     Call.addInput(Target);
-    Join.Ops.push_back(Call);
+    if (Go)
+      Call.RegisterContract = CallRegisterContract::GoInternal;
+    Setup.Ops.push_back(Call);
     BinaryImage Image;
     Image.Arch = A;
     Image.Format = BinaryFormat::ELF;
+    if (Go) {
+      GoModuleInfo Module;
+      Module.RegisterArguments = true;
+      Module.GoCode = {{F.Entry, 0x2100}};
+      Image.ExceptionMetadata.GoModule = std::move(Module);
+    }
     recoverCallAbi(F, A, {}, &Image);
     ASSERT_EQ(F.CallInfos.size(), 2u);
     const auto &CI = F.CallInfos.back();
     ASSERT_TRUE(CI.IsIndirect);
+    EXPECT_EQ(CI.ArgumentsInCalleeRegisterOrder, Go);
     EXPECT_EQ(CI.Args.size(), LastWritten ? 4u : 1u);
-  }
+  };
+  for (bool Go : {false, true})
+    for (bool LastWritten : {false, true})
+      Check(Go, LastWritten);
 }
 
 TEST(MedABIPass, SysVCallbackTableBaseDoesNotProveMissingArguments) {

@@ -18479,6 +18479,12 @@ missing arguments before it. Preserve the pointer when the preceding
 slots are complete, and keep the positions of gaps before a later
 established argument.
 
+On amd64 ELF a Go function value loaded in the call block needs the same
+check for trailing call clobbers, in Go's register order. For example, a
+target in SI can cause a search back through DI. The target does not
+establish a fourth argument on a path where another call clobbered DI.
+The SysV receiver-table and AL rules do not apply to the Go register ABI.
+
 The SysV ELF policy also checks callbacks through an unchanged entry
 pointer. Only for such a stable target can a runtime value in AL
 establish fixed arity at an indirect site. If a loop PHI brings back

@@ -5363,13 +5363,15 @@ void recoverCallAbi(
             ArityBound = Found->second;
         size_t PartialTail = IntPart.size();
         if (Policy && Policy->BoundCallback && UnboundIndirect &&
-            !GoRegisterCall && !IntegerSummary && !Op.SourceCallHint &&
-            !CI.ArgumentsInCalleeRegisterOrder && !CI.ArgumentsFromPrototype &&
-            !CI.SourceCalleeType && !Op.ScalarCallSignature &&
-            !Op.IntegerCallSignature && Op.NumInputs == 1 && !IntPart.empty()) {
+            !IntegerSummary && !Op.SourceCallHint &&
+            (GoRegisterCall || !CI.ArgumentsInCalleeRegisterOrder) &&
+            !CI.ArgumentsFromPrototype && !CI.SourceCalleeType &&
+            !Op.ScalarCallSignature && !Op.IntegerCallSignature &&
+            Op.NumInputs == 1 && !IntPart.empty()) {
           const bool LocalLoad =
-              TargetLoadBase && (TargetLoadedInPredecessor ||
-                                 DefSites.find(Op.Inputs[0]).Block == &Blk);
+              TargetLoadBase &&
+              (DefSites.find(Op.Inputs[0]).Block == &Blk ||
+               (!GoRegisterCall && TargetLoadedInPredecessor));
           const bool SingleStackWord =
               !IndirectSretSetup && !Op.IsTailCall && HaveCallSpDelta &&
               CallSpDelta < 0 && FoundFP.empty() && Op.CalleeStackArgs < 0 &&

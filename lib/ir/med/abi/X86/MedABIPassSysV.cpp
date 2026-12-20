@@ -56,8 +56,9 @@ size_t loadedCallbackPrefix(const AbiCallContext &C,
   if (!Setup.TargetLoadBase)
     return Count;
   const MedOp &Call = C.Blk.Ops[C.CallIdx];
-  const size_t End =
-      Count - (Call.CalleeVariadicFrom < 0 && endsInReceiverTable(Setup));
+  const bool Table = !C.CI.ArgumentsInCalleeRegisterOrder &&
+                     Call.CalleeVariadicFrom < 0 && endsInReceiverTable(Setup);
+  const size_t End = Count - Table;
   size_t Kept = End;
   while (Kept) {
     const int Slot = Setup.Slots[Kept - 1];
@@ -111,7 +112,9 @@ CallbackBounds boundCallback(const AbiCallContext &C,
                              const CallbackSetup &Setup) {
   CallbackBounds Bounds{loadedCallbackPrefix(C, Setup)};
   const MedOp &Call = C.Blk.Ops[C.CallIdx];
-  if (!fixedEntryCallback(Call, Setup))
+  // Go func values use their own register order. A locally loaded target
+  // still needs a complete suffix, but AL carries no vector count there.
+  if (C.CI.ArgumentsInCalleeRegisterOrder || !fixedEntryCallback(Call, Setup))
     return Bounds;
   for (size_t I = 0; I < Bounds.RegisterCount; ++I)
     if (carriesOwnClobber(C, Setup, Call, I))
