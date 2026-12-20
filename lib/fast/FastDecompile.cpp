@@ -2239,6 +2239,25 @@ void Worker::resultEvidence(Summary &Out) const {
     }
     (S.ThroughSlot ? Out.SlotResultFrom : Out.ResultFrom).push_back(S.Target);
   };
+  // A compiler told to clear the registers a call may change before each
+  // return clears the result register of a function that returns nothing
+  // with the argument registers: a zero there beside zeros in two of them
+  // or more, all left by the block that returns, is that clearing and no
+  // value written to return.
+  const auto Scrubbed = [&](const BlockBody &B) {
+    unsigned Cleared = 0;
+    bool Zero = false;
+    for (const CellValue &C : Body.outs(B)) {
+      const std::optional<uint64_t> Bits = Values.asConstant(C.V);
+      if (!Bits || *Bits != 0)
+        continue;
+      if (C.Cell == Result)
+        Zero = true;
+      else if (llvm::is_contained(Registers.IntegerArguments, C.Cell))
+        ++Cleared;
+    }
+    return Zero && Cleared >= fast::limits::kMinScrubbedArguments;
+  };
   // What the ways out hand back is the same whichever return a block is
   // walked back from: one walk from all of them.
   std::vector<uint32_t> &Seen = PairSeen;
@@ -2268,7 +2287,7 @@ void Worker::resultEvidence(Summary &Out) const {
     const BlockBody &B = Body.Blocks[At];
     if (llvm::any_of(Body.outs(B),
                      [&](const CellValue &C) { return C.Cell == Result; })) {
-      if (B.ResultUses[0] & ResultReadSince)
+      if ((B.ResultUses[0] & ResultReadSince) || Scrubbed(B))
         Out.ResultUnset = Out.ResultWorked = true;
       else
         Out.ResultSet = true;

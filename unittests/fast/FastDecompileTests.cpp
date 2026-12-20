@@ -4726,6 +4726,34 @@ TEST(FastDecompile, WhatACallLeftAndTheFunctionReadIsNotHandedBack) {
   EXPECT_TRUE(returnsAValue(functionText(Text, "helper"))) << Text;
 }
 
+// A compiler told to clear the registers a call may change before each
+// return (`-fzero-call-used-regs`) clears the result register of a function
+// that returns nothing with the argument registers. That zero is no value
+// written to return; a zero alone is.
+//
+//   scrub:  movl $1, (%rdi); xor %eax, %eax; xor %edx, %edx; xor %ecx, %ecx;
+//           xor %esi, %esi; xor %edi, %edi; ret
+//   zero:   movl $2, (%rdi); xor %eax, %eax; ret
+//   caller: push %rbx; mov %rdi, %rbx; call scrub; mov %rbx, %rdi;
+//           call zero; mov $1, %eax; pop %rbx; ret
+TEST(FastDecompile, ARegisterClearedWithTheArgumentRegistersReturnsNothing) {
+  const uint8_t Code[] = {
+      0xc7, 0x07, 0x01, 0x00, 0x00, 0x00, 0x31, 0xc0, 0x31, 0xd2, 0x31, 0xc9,
+      0x31, 0xf6, 0x31, 0xff, 0xc3, 0x0f, 0x1f, 0x40, 0x00, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc7, 0x07, 0x02, 0x00,
+      0x00, 0x00, 0x31, 0xc0, 0xc3, 0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00,
+      0x53, 0x48, 0x89, 0xfb, 0xe8, 0xc7, 0xff, 0xff, 0xff, 0x48, 0x89, 0xdf,
+      0xe8, 0xdf, 0xff, 0xff, 0xff, 0xb8, 0x01, 0x00, 0x00, 0x00, 0x5b, 0xc3};
+  const std::string Text = decompileCode(
+      Code, {{0x401000, "scrub"}, {0x401020, "zero"}, {0x401030, "caller"}},
+      /*Entry=*/0x401030);
+  const std::string Scrub = functionText(Text, "scrub");
+  EXPECT_NE(Scrub.find("*(uint32_t *)rdi = 1;"), std::string::npos) << Scrub;
+  EXPECT_EQ(Scrub.find("return"), std::string::npos) << Scrub;
+  EXPECT_NE(functionText(Text, "zero").find("return 0;"), std::string::npos)
+      << Text;
+}
+
 // A function a pointer may call has callers the image does not show. It
 // returns nothing where its own code says so: no way out of it leaves a
 // value it wrote, only what a function that returns nothing left there. And

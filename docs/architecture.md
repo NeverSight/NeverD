@@ -18177,7 +18177,12 @@ every way out hands back only what functions that return nothing leave there.
 A register the function wrote and then read was a place it worked in, and
 what a call left there and the function itself then read was called for to
 be read there: neither is a value written to be returned, and a way out
-that leaves one leaves nothing.
+that leaves one leaves nothing. Nor is the zero a compiler puts in the
+result register when it is told to clear the registers a call may change
+before each return (`-fzero-call-used-regs`), which it does in a function
+that returns nothing: a zero there beside zeros in `kMinScrubbedArguments`
+argument registers or more, all left by the block that returns, is that
+clearing.
 A caller reads a result where an instruction reads the register after the
 call, in the call's block or in a later one before anything writes it, or
 where a call or a jump takes the register as an argument while it still
