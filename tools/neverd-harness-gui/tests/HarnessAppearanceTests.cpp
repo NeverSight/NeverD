@@ -1949,6 +1949,12 @@ private:
       QTest::keyClick(window, Qt::Key_Escape);
       QTRY_VERIFY(!find("saveModelSettings"));
       QCOMPARE(sends.count(), 0);
+      // Exercise Main.qml's close handler while the overlay and the workspace
+      // still exist. The last Escape can leave popup cleanup in the event
+      // queue.
+      QVERIFY(window->close());
+      QTRY_VERIFY(!window->isExposed());
+      QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
       return;
     }
     if (check == WindowCheck::Commands)
