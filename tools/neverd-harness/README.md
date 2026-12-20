@@ -331,7 +331,9 @@ the eleven languages by its native name and a light, dark or high contrast
 theme. Arabic mirrors the window, dialogs and menus.
 
 The interface, conversation and code sizes each accept a desktop-derived
-default or 11–28 logical pixels. **Save settings** applies the choices immediately
+default or 11–28 logical pixels. The preview shows your chosen theme and
+sizes together on a heading, a reply and sample code. Changing the preview
+does not recolor the rest of the app. **Save settings** applies the choices immediately
 and stores them in `appearance.json` in the Harness data directory, shared by
 its projects. **Restore defaults** resets the appearance fields when you save.
 The workbench and its floating panel keep their own settings. **General** holds
@@ -446,6 +448,13 @@ the filters without clearing the search. Counts reflect the search words.
 If unpinning removes the highlighted result, use the arrows before Enter.
 The switcher snapshots titles, activity and order when opened, so a
 background change cannot redirect a click. Reopen it to refresh.
+
+With the main input focused, press **Ctrl+Alt+A** (**⌘⌥A** on macOS)
+to open **Needs approval** directly. The clock next to **Projects** opens
+the same list. Its number counts conversations, not individual requests.
+Choose a conversation to review it; nothing is approved by navigating.
+If none need attention, the clock disappears and the shortcut shows a
+brief notice.
 
 **Drafts** finds main conversations with unsent text, attached context or a
 stashed draft. It can overlap with pinned, running and waiting conversations.
@@ -1590,8 +1599,11 @@ grant; revocation does not undo work that has already started. See the
 5. Use the top-right sidebar button, or a project/object context menu, to open
    files, progress or object memory. The sidebar starts hidden. The × at its
    outer edge hides the entire panel and preserves the open tabs. With several
-   tabs, use the × on the selected tab to close just that page. An earlier
-   navigation request cannot reopen a panel you just dismissed. File views
+   tabs, use the × on the selected tab to close just that page. When a
+   tab label has focus, use **Left** or **Right** to switch tabs. If the
+   labels no longer fit, click the active label or the down arrow to search
+   open tabs. **Enter** selects a result; **Esc** leaves the page unchanged.
+   An earlier navigation request cannot reopen a panel you just dismissed. File views
    always follow the active project; there is no second project selector.
    The speech bubble opens **Side chat**. The bookmark above the main
    conversation opens **Persistent goal** and stays highlighted while active.

@@ -131,28 +131,9 @@ ListView {
     // One menu for the transcript. Keep an ID, not a delegate or index
     // that may be recycled while the user is reading the commands.
     component MessageCommand: ThemedMenuItem {
-        id: command
-        required property string glyph
-        property color ink: Theme.activityInk
+        ink: Theme.activityInk
         font.pointSize: Theme.smallPointSize
         enabled: visible
-        contentItem: RowLayout {
-            LayoutMirroring.enabled: appearance.rightToLeft
-            LayoutMirroring.childrenInherit: true
-            spacing: Theme.spaceSmall
-            Icon {
-                name: command.glyph
-                color: command.lit ? Theme.menuSelectionText : command.ink
-            }
-            Text {
-                Layout.fillWidth: true
-                textFormat: Text.PlainText
-                text: command.text
-                font: command.font
-                color: command.lit ? Theme.menuSelectionText : Theme.menuText
-                elide: Text.ElideRight
-            }
-        }
     }
     ThemedMenu {
         id: messageMenu

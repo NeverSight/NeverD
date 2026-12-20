@@ -91,31 +91,69 @@ ColumnLayout {
         SizeField { id: codeSize; setting: "codePx"; Accessible.name: codeLabel.text }
     }
     Pane {
+        id: sample
+        objectName: "appearancePreview"
         Layout.fillWidth: true
         padding: Theme.spaceMedium
+        readonly property var choice: themePicker.currentValue === appearance.preferences.theme || !themePicker.currentValue
+                                      ? appearance : appearance.previewTheme(themePicker.currentValue)
+        readonly property int mode: choice === appearance ? appearance.themeMode : choice.mode
+        readonly property color accent: appearance.chromeColor("IconNavigation", mode)
+        readonly property var colors: Theme.readingPalette(mode, choice.light, choice.highContrast)
         background: Rectangle {
-            radius: Theme.radius
-            color: Theme.content
-            border.width: 1
-            border.color: Theme.softLine
+            radius: Theme.controlRadius
+            color: sample.colors.content
+            border.color: sample.choice.highContrast || Theme.highContrast
+                          ? appearance.chromeColor("Separator", sample.mode)
+                          : Theme.tint(sample.colors.text, 0.15)
         }
         contentItem: ColumnLayout {
-            spacing: Theme.spaceTiny
-            Caption {
-                text: qsTr("Font preview")
-                font.pixelSize: interfaceSize.pixels || interfaceSize.automatic
-                font.weight: Font.Medium
-                color: Theme.secondary
+            spacing: Theme.spaceSmall
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.spaceSmall
+                Icon { name: "comment"; color: sample.accent }
+                Caption {
+                    text: qsTr("Font preview")
+                    font.pixelSize: interfaceSize.pixels || interfaceSize.automatic
+                    font.weight: Font.Medium
+                    color: sample.colors.secondary
+                }
             }
             Caption {
                 text: qsTr("The project is ready for analysis.")
                 font.pixelSize: conversationSize.pixels || conversationSize.automatic
+                color: sample.colors.prose
             }
-            Caption {
-                text: "int main() { return 0; }"
-                font.family: "JetBrains Mono NL"
-                font.pixelSize: codeSize.pixels || codeSize.automatic
-                font.weight: Font.Medium
+            Pane {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                padding: Theme.spaceSmall
+                background: Rectangle {
+                    color: sample.colors.code
+                    radius: Theme.checkRadius
+                    border.width: sample.choice.highContrast ? 1 : 0
+                    border.color: appearance.chromeColor("Separator", sample.mode)
+                }
+                // Keep the example left to right, including in a mirrored form.
+                contentItem: Flow {
+                    LayoutMirroring.enabled: false
+                    LayoutMirroring.childrenInherit: true
+                    Repeater {
+                        model: ["int", " main() { ", "return", " ", "0", "; }"]
+                        delegate: Label {
+                            required property int index
+                            required property string modelData
+                            textFormat: Text.PlainText
+                            text: modelData
+                            font.family: "JetBrains Mono NL"
+                            font.pixelSize: codeSize.pixels || codeSize.automatic
+                            font.weight: Font.Medium
+                            color: index === 0 || index === 2 ? sample.colors.syntax.keyword
+                                 : index === 4 ? sample.colors.syntax.number : sample.colors.prose
+                        }
+                    }
+                }
             }
         }
     }

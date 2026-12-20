@@ -321,3 +321,9 @@ and [Claude Code history preview](https://code.claude.com/docs/en/interactive-mo
 The QML interactions and sidebar colors are local to Harness. Search reuses
 the Microsoft Codicons in tools/neverd-gui/resources/icons/filter.svg and
 tools/neverd-gui/resources/icons/output_clear.svg. No new dependency was added.
+
+The 1.78 review compared the [Codex attention shortcut](https://learn.chatgpt.com/docs/reference/commands)
+and [Claude Code tab navigation](https://code.claude.com/docs/en/interactive-mode).
+The approval filter, side tab picker and appearance sample are local to
+Harness. They reuse the existing theme roles and Microsoft Codicons; no
+external code, assets or dependencies were added.

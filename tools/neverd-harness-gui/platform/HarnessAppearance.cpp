@@ -280,15 +280,16 @@ void HarnessAppearance::refresh() {
 
 bool HarnessAppearance::rightToLeft() const { return isRightToLeft(Language); }
 
-void HarnessAppearance::showTheme() {
+HarnessAppearance::Mode
+HarnessAppearance::resolveTheme(const QString &choice) const {
   Mode mode = Dark;
-  if (Choice == QLatin1String("light"))
+  if (choice == QLatin1String("light"))
     mode = Light;
-  else if (Choice == QLatin1String("hc-dark"))
+  else if (choice == QLatin1String("hc-dark"))
     mode = HighContrastDark;
-  else if (Choice == QLatin1String("hc-light"))
+  else if (choice == QLatin1String("hc-light"))
     mode = HighContrastLight;
-  else if (Choice == QLatin1String("system")) {
+  else if (choice == QLatin1String("system")) {
     const auto contrast = platform::desktopContrast();
     const auto scheme = QGuiApplication::styleHints()->colorScheme();
     if (contrast == platform::DesktopContrast::HighDark)
@@ -300,6 +301,20 @@ void HarnessAppearance::showTheme() {
     else
       mode = scheme == Qt::ColorScheme::Light ? Light : Dark;
   }
+  return mode;
+}
+
+QVariantMap HarnessAppearance::previewTheme(const QString &choice) const {
+  const auto mode =
+      resolveTheme(choice == "workbench" ? workbenchTheme() : choice);
+  return {
+      {"mode", static_cast<int>(mode)},
+      {"light", mode == Light || mode == HighContrastLight},
+      {"highContrast", mode == HighContrastDark || mode == HighContrastLight}};
+}
+
+void HarnessAppearance::showTheme() {
+  const auto mode = resolveTheme(Choice);
   if (mode == Shown && !Language.isEmpty() && property("shownOnce").toBool())
     return;
   setProperty("shownOnce", true);

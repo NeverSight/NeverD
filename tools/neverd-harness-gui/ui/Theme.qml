@@ -74,7 +74,8 @@ QtObject {
     readonly property color background: graphite ? Qt.darker(chrome("Base"), 1.6) : chrome("Window")
     readonly property color surface: graphite ? Qt.darker(chrome("Base"), 1.45) : chrome("Window")
     readonly property color navigationSurface: graphite ? chrome("Base") : surface
-    readonly property color content: graphite ? Qt.darker(chrome("Base"), 1.25) : chrome("Base")
+    readonly property var reading: readingPalette(mode, light, highContrast)
+    readonly property color content: reading.content
     readonly property color emphasis: chrome("TabActiveText")
     // Give state to the workbench's icon inks, not to full-width fills.
     readonly property color activityInk: chrome("IconNavigation")
@@ -89,25 +90,38 @@ QtObject {
                                       : Qt.tint(ink(light ? 0.04 : 0.065), tint(activityInk, light ? 0.055 : 0.085))
     readonly property color assistantBubble: "transparent"
     readonly property color bubbleBorder: highContrast ? chrome("Border") : "transparent"
-    readonly property color code: highContrast ? chrome("Window") : ink(0.04)
-    readonly property color prose: highContrast ? text : ink(0.92)
+    readonly property color code: reading.code
+    readonly property color prose: reading.prose
     readonly property color inlineCode: highContrast ? content : ink(light ? 0.07 : 0.105)
     readonly property color proseLink: chrome("Link")
     readonly property color replyHeader: highContrast ? code : ink(light ? 0.065 : 0.075)
     readonly property color tableRule: highContrast ? border : Qt.tint(content, tint(text, light ? 0.16 : 0.095))
 
-    // Code uses the workbench token roles. Bring the quieter colors a
-    // little closer to the reading text on the panel, especially in HC.
-    function token(role) {
-        return Qt.tint(appearance.themeColor(role, mode),
-                       tint(text, highContrast ? 0.34 : light ? 0.17 : 0.13))
+    // The settings sample must use the same paper, type and syntax as
+    // an actual reply without switching the window being edited.
+    function readingPalette(column, bright, contrast) {
+        const role = name => appearance.chromeColor(name, column)
+        const dark = !bright && !contrast
+        const paper = dark ? Qt.darker(role("Base"), 1.25) : role("Base")
+        const foreground = dark ? Qt.lighter(role("Text"), 1.12) : role("Text")
+        const emphasisColor = role("TabActiveText")
+        const mix = amount => Qt.tint(paper, tint(emphasisColor, amount))
+        const body = contrast ? foreground : mix(0.92)
+        const token = name => Qt.tint(appearance.themeColor(name, column),
+                                      tint(foreground, contrast ? 0.34 : bright ? 0.17 : 0.13))
+        return {
+            content: paper, text: foreground, prose: body,
+            secondary: contrast ? role("SecondaryText") : mix(bright ? 0.80 : 0.75),
+            code: contrast ? role("Window") : mix(0.04),
+            syntax: {
+                inlineCode: contrast ? token("CodeConstant") : Qt.tint(token("CodeConstant"), tint(body, 0.58)),
+                keyword: bright && !contrast ? Qt.tint(token("CodeKeyword"), tint(role("FieldFocus"), 0.58))
+                                             : token("CodeKeyword"),
+                number: token("CodeNumber"), string: token("CodeString"), comment: token("CodeComment")
+            }
+        }
     }
-    readonly property var replySyntax: ({
-        inlineCode: highContrast ? token("CodeConstant") : Qt.tint(token("CodeConstant"), tint(prose, 0.58)),
-        keyword: light && !highContrast ? Qt.tint(token("CodeKeyword"), tint(focusBorder, 0.58))
-                                        : token("CodeKeyword"),
-        number: token("CodeNumber"), string: token("CodeString"), comment: token("CodeComment")
-    })
+    readonly property var replySyntax: reading.syntax
     readonly property color softLine: highContrast ? border : tint(text, light ? 0.13 : 0.085)
     readonly property color inputLine: highContrast ? chrome("InputBorder") : tint(emphasis, light ? 0.20 : 0.14)
     readonly property color composerFocus: highContrast ? focusBorder : tint(emphasis, light ? 0.56 : 0.43)
@@ -150,8 +164,8 @@ QtObject {
     readonly property color primaryBorder: highContrast ? chrome("ButtonPrimaryBorder") : primary
     readonly property color toolHoverBorder: chrome("ToolBarHoverBorder")
     readonly property color shadow: chrome("Shadow")
-    readonly property color text: graphite ? Qt.lighter(chrome("Text"), 1.12) : chrome("Text")
-    readonly property color secondary: highContrast ? chrome("SecondaryText") : ink(light ? 0.80 : 0.75)
+    readonly property color text: reading.text
+    readonly property color secondary: reading.secondary
     readonly property color quiet: highContrast ? chrome("PlaceholderText") : ink(light ? 0.71 : 0.60)
     readonly property color disabledText: highContrast ? chrome("DisabledText") : ink(light ? 0.52 : 0.44)
     readonly property color focusBorder: highContrast ? chrome("Focus") : chrome("FieldFocus")

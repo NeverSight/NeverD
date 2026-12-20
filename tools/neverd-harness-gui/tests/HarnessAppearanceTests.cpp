@@ -2308,6 +2308,14 @@ private:
       QTest::keyClick(window, Qt::Key_B,
                       Qt::ControlModifier | Qt::ShiftModifier);
       QTRY_VERIFY(!window->property("projectsVisible").toBool());
+      // No requests: don't open a plain switcher where Return might
+      // select an unrelated conversation, even with the rail collapsed.
+      QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier | Qt::AltModifier);
+      QTRY_COMPARE(window->property("noticeText").toString(),
+                   "No conversations need approval.");
+      QVERIFY(!find("chatSwitchQuery"));
+      QVERIFY(editor->hasActiveFocus());
+      QCOMPARE(editor->property("text").toString(), "Journal draft");
       QTest::keyClick(window, Qt::Key_K, Qt::ControlModifier);
       QTRY_VERIFY(find("chatSwitchQuery"));
       auto *query = find("chatSwitchQuery");
@@ -3248,6 +3256,12 @@ Item {
         backend: ({ activeId: "a", activeProject: {sessionId:""} })
         onChosen: entry => choice = entry.projectId
     }
+    function pending() {
+        picker.browse([
+            {projectId:"a", sessionId:"", project:"Book", title:"Chapter", status:"running"},
+            {projectId:"b", sessionId:"", project:"Notes", title:"Chapter", status:"waiting"}
+        ], "", "waiting")
+    }
     function browse() {
         picker.browse([
             {projectId:"a", sessionId:"", project:"Book", title:"Chapter", status:"running"},
@@ -3296,6 +3310,20 @@ Item {
     QCOMPARE(input->property("text").toString(), "chapt");
     QTest::keyClick(&window, Qt::Key_Return);
     QTRY_COMPARE(root->property("choice").toString(), "b");
+    QTRY_VERIFY(!find("chatSwitchQuery"));
+    root->setProperty("choice", "");
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "pending"));
+    QTRY_VERIFY(find("chatFilter:waiting") &&
+                find("chatFilter:waiting")->property("checked").toBool());
+    QCOMPARE(find("chatSwitchRows")->property("count").toInt(), 1);
+    QCOMPARE(root->property("choice").toString(), "");
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QTRY_VERIFY(!find("chatSwitchQuery"));
+    QCOMPARE(root->property("choice").toString(), "");
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "browse"));
+    QTRY_VERIFY(find("chatFilter:all") &&
+                find("chatFilter:all")->property("checked").toBool());
+    QCOMPARE(find("chatSwitchRows")->property("count").toInt(), 2);
   }
 
   void replyReadingTools() {
@@ -4660,7 +4688,13 @@ ApplicationWindow {
       QTest::mouseClick(window, Qt::LeftButton, {}, center().toPoint());
       QCoreApplication::processEvents();
     };
+    // An empty list should fit its hint and actions, not reserve the
+    // full height of the client list.
+    QTRY_VERIFY(visibleItem(window->contentItem(), "externalClients"));
+    const auto emptyHeight = dialog->property("height").toReal();
+    QVERIFY(emptyHeight > 0);
     click("externalClients");
+    QTRY_VERIFY(dialog->property("height").toReal() > emptyHeight);
     const auto config = directory.filePath("codex/config.toml");
     QVERIFY(!QFileInfo::exists(config));
     QVERIFY(!QFileInfo::exists(directory.filePath("claude/.claude.json")));
@@ -5282,12 +5316,13 @@ ApplicationWindow {
         "  currentView: 0; views: []; width: 520; height: 40\n"
         "  addHint: 'Add'; hideHint: 'Hide'\n"
         "  labelFor: (v, i) => 'Evidence ' + (i + 1)\n"
-        "  titleFor: v => String(v)\n"
+        "  titleFor: v => 'Source ' + v\n"
+        "  onSelected: index => currentView = index\n"
         "  onCloseRequested: visible = false\n"
         "}",
         QUrl::fromLocalFile(QFileInfo(path).absolutePath() + "/TabsTest.qml"));
     QQuickWindow window;
-    window.resize(560, 100);
+    window.resize(560, 480);
     std::unique_ptr<QObject> item(component.create());
     QVERIFY2(item, qPrintable(component.errorString()));
     auto *header = qobject_cast<QQuickItem *>(item.get());
@@ -5316,6 +5351,43 @@ ApplicationWindow {
       QVERIFY(selected.isEmpty());
     }
     QCOMPARE(closed.size(), 4);
+
+    header->setVisible(true);
+    window.requestActivate();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    const auto find = [&](const char *id) {
+      return visibleItem(window.contentItem(), id);
+    };
+    QTRY_VERIFY(find("openSidebarTabs"));
+    auto *more = find("openSidebarTabs");
+    QTest::mouseClick(
+        &window, Qt::LeftButton, {},
+        more->mapToScene(more->boundingRect().center()).toPoint());
+    QTRY_VERIFY(find("sidebarTabQuery") &&
+                find("sidebarTabQuery")->hasActiveFocus());
+    find("sidebarTabQuery")->setProperty("text", "Source 23");
+    QTRY_COMPARE(find("sidebarTabRows")->property("count").toInt(), 1);
+    QVERIFY(selected.isEmpty());
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_COMPARE(selected.size(), 1);
+    QCOMPARE(selected.last().at(0).toInt(), 23);
+    QTRY_VERIFY(find("sidebarTab23"));
+    find("sidebarTab23")->forceActiveFocus();
+    QTest::keyClick(&window, Qt::Key_Right);
+    QTRY_COMPARE(selected.size(), 2);
+    QCOMPARE(selected.last().at(0).toInt(), 24);
+    QTRY_VERIFY(find("sidebarTab24") && find("sidebarTab24")->hasActiveFocus());
+    QTest::keyClick(&window, Qt::Key_Left);
+    QTRY_COMPARE(selected.size(), 3);
+    QCOMPARE(selected.last().at(0).toInt(), 23);
+    QTest::mouseClick(
+        &window, Qt::LeftButton, {},
+        more->mapToScene(more->boundingRect().center()).toPoint());
+    QTRY_VERIFY(find("sidebarTabQuery"));
+    header->setProperty("views", QVariantList{0, 1});
+    header->setProperty("currentView", 0);
+    QTRY_VERIFY(!find("sidebarTabQuery") && !find("openSidebarTabs"));
+    QCOMPARE(selected.size(), 3);
   }
 
   void wheelMovesNestedEditorsThenHandsOffToTheForm() {
@@ -5773,7 +5845,17 @@ FormScrollView {
     QCOMPARE(language->property("currentValue").toString(), "workbench");
     language->setProperty("currentIndex",
                           interfaceLanguages().indexOf("zh-CN") + 2);
-    colors->setProperty("currentIndex", 3);
+    auto *sample = page->findChild<QObject *>("appearancePreview");
+    QVERIFY(sample);
+    const auto originalMode = appearance.themeMode();
+    for (int index : {2, 4, 5, 3}) {
+      colors->setProperty("currentIndex", index);
+      QCOMPARE(sample->property("mode").toInt(), index - 2);
+      QCOMPARE(appearance.themeMode(), originalMode);
+      QCOMPARE(appearance.preferences(), defaults);
+      QCOMPARE(sample->property("accent").value<QColor>(),
+               appearance.chromeColor("IconNavigation", index - 2));
+    }
     QCOMPARE(language->property("currentText").toString(), "简体中文");
     QCOMPARE(appearance.preferences(), defaults);
     QQmlExpression save(qmlContext(page.get()), page.get(),

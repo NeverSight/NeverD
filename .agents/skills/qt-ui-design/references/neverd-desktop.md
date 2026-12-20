@@ -2062,6 +2062,12 @@ the workbench.
   and the order stable after pinning. When removing a result from Pinned,
   clear a lost highlight; Enter must wait for a new choice. Test both
   a pointer click and key events, including IME composition.
+- Count conversations that need approval by project and session, not by
+  request. Use one clock color for the count and the waiting rows; let the
+  running spinner keep its own color. Hide the count at zero. From the main
+  input, Ctrl+Alt+A (⌘⌥A on Mac) and the count open the same filtered list.
+  With none waiting, give brief feedback and leave the draft alone. Check
+  Enter and Esc separately. Opening a conversation must not grant access.
 - Put activity filters in the switcher, not the caption. Count matches in
   the snapshot without fetching messages. An approval takes precedence over
   a running indicator. Tab and Shift+Tab should leave the query intact.
@@ -2532,6 +2538,23 @@ dense tool window; a window that holds a conversation takes these instead
   button shows then too. The same quiet fill marks a toggle that is on and the
   panel's current tab, whose accent underline went. High contrast fills
   nothing with `ToolBarHover`, so there these take `ToolButtonChecked`.
+- Paint one quiet selection behind a side tab and its close button, but
+  keep separate hit targets. Measure the full strip **without** the overflow
+  button. When it no longer fits, keep the active tab and offer all open
+  pages by name. Match short labels without printing a second copy beside
+  the full title; keep the number for named documents that need it.
+  Test search, Esc, closing the last tab and resizing back.
+  Left and Right follow the visual order only when a tab has focus. Mirror
+  the floating pane as well as the controls inside it.
+- Preview the proposed reading colors and font sizes in a single sample
+  before saving. Use the same palette as the real view, not approximations.
+  Confirm the settings page itself is still legible when previewing its
+  opposite. Check large fonts and long translations with the footer visible.
+  Size empty tool lists and short forms to their content; let longer forms
+  scroll without moving the actions out of reach.
+- Give related menus one icon column and mirror both text and insets.
+  Keep commands legible when disabled, selected and under keyboard focus.
+  Use the existing file accent for file pickers, not the entire row.
 - Compare the same words at the same device scale, including selected and
   resting rows. Measure glyphs, weight and row pitch separately. A heavy
   selected label can look larger even if the point size never changes.

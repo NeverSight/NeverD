@@ -20,10 +20,10 @@ SearchPicker {
     emptyMessage: qsTranslate("Main", "No matching conversations")
     titleRole: "title"
     detailRole: "project"
-    function browse(entries, initialQuery = "") {
+    function browse(entries, initialQuery = "", initialScope = "all") {
         // Group pins across projects once. Don't move a row under the pointer
         // when pinning it or while a different chat changes status.
-        scope = "all"
+        scope = initialScope
         chats = entries.filter(chat => chat.pinned).concat(entries.filter(chat => !chat.pinned))
         showWithQuery(initialQuery)
     }

@@ -253,7 +253,9 @@ Popup {
                             number: 1
                             glyph: "sun"
                             keywords: [qsTranslate("AppearanceSettings", "Language"), qsTranslate("AppearanceSettings", "Theme"),
-                                       qsTranslate("AppearanceSettings", "Interface font size")].join(" ")
+                                       qsTranslate("AppearanceSettings", "Interface font size"),
+                                       qsTranslate("AppearanceSettings", "Conversation font size"),
+                                       qsTranslate("AppearanceSettings", "Code font size")].join(" ")
                         }
                         Caption {
                             visible: memoryTab.visible || archiveTab.visible
@@ -427,7 +429,7 @@ Popup {
                             RowLayout {
                                 Layout.fillWidth: true
                                 Field { id: guiField; placeholderText: qsTr("Leave empty to search the adjacent directory and PATH"); Layout.fillWidth: true; Layout.minimumWidth: 0 }
-                                ActionButton { glyph: "open"; hint: qsTr("Choose executable…"); onClicked: settings.chooseWorkbench() }
+                                ActionButton { glyph: "open"; glyphColor: Theme.draftInk; hint: qsTr("Choose executable…"); onClicked: settings.chooseWorkbench() }
                             }
                         }
                         Rule {}
@@ -522,23 +524,12 @@ Popup {
                                 }
                             }
                         }
-                        ColumnLayout {
+                        PaneHint {
                             Layout.fillWidth: true
-                            Layout.topMargin: 40
+                            Layout.topMargin: Theme.spaceLarge
                             visible: results.count === 0
-                            spacing: 12
-                            Icon {
-                                name: "archive"
-                                Layout.alignment: Qt.AlignHCenter
-                                Layout.preferredWidth: 32
-                                Layout.preferredHeight: 32
-                                color: Theme.quiet
-                            }
-                            Caption {
-                                horizontalAlignment: Text.AlignHCenter
-                                text: settings.archives.length ? qsTr("No matches") : qsTr("No archived conversations")
-                                font.pointSize: Theme.basePointSize
-                            }
+                            glyph: settings.archives.length ? "search" : "archive"
+                            text: settings.archives.length ? qsTr("No matches") : qsTr("No archived conversations")
                         }
                     }
                     Item { Layout.preferredHeight: Theme.spaceLarge }

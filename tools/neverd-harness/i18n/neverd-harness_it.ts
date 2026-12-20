@@ -1621,6 +1621,10 @@ Revisione dell’analisi %3 · %4</translation>
         <source>ARM/Thumb function modes</source>
         <translation>Modalità di funzione ARM/Thumb</translation>
     </message>
+    <message>
+        <source>No conversations need approval.</source>
+        <translation>Nessuna conversazione in attesa di approvazione.</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2542,6 +2546,10 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>Close tab</source>
         <translation>Chiudi scheda</translation>
+    </message>
+    <message>
+        <source>Search open tabs</source>
+        <translation>Cerca nelle schede aperte</translation>
     </message>
 </context>
 <context>

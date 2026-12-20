@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.77"
+  version: "1.78"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep persistent sidebar selections neutral. Check scoped Find, focus after clearing a search and long prompt previews."
+  changelog: "Test the approval shortcut, overflowing side tabs, unsaved appearance samples and compact tool dialogs."
 ---
 # Qt UI Design
 
@@ -42,6 +42,13 @@ recalling a prompt separate. In both chats restore the last question,
 undo once, then search for a word near the end of a long question. Cycle
 in both directions without disturbing a selected draft. Check the jump
 arrow in the rendered popup, not just the item tree.
+
+Open two requests for the same conversation. Check that its clock counts
+once and that browsing it grants nothing. With several side tabs open,
+narrow the window, search for a hidden tab and dismiss the picker. Mirror
+the window and check its floating pane. Preview another theme and a large
+font together, then leave without saving. Compare empty and populated
+Tool Center pages at the same size.
 
 Open a project with both an object and a conversation selected. Compare
 the two resting row fills in the rendered sidebar, not just a theme swatch.

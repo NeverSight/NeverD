@@ -1621,6 +1621,10 @@ Analysis revision %3 · %4</source>
         <source>ARM/Thumb function modes</source>
         <translation>ARM/Thumb 函式模式</translation>
     </message>
+    <message>
+        <source>No conversations need approval.</source>
+        <translation>沒有待核准的對話。</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2542,6 +2546,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Close tab</source>
         <translation>關閉分頁</translation>
+    </message>
+    <message>
+        <source>Search open tabs</source>
+        <translation>搜尋已開啟的分頁</translation>
     </message>
 </context>
 <context>

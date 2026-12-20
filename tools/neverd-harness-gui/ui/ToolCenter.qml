@@ -32,13 +32,17 @@ Dialog {
     anchors.centerIn: parent
     closePolicy: overview.encryptionRequest ? Popup.NoAutoClose : Popup.CloseOnEscape
     width: Math.min(720, parent.width - 48)
-    height: Math.min(560, parent.height - 48)
+    // Fit empty lists and short forms to their actions. Long lists and argument
+    // editors scroll within the usual cap, leaving the footer accessible.
+    readonly property bool emptyList: page === "list" && !providers.length && !problem
+    height: Math.min(560, parent.height - 48, adding || emptyList ? implicitHeight : 560)
     padding: Theme.dialogPadding
     topPadding: Theme.spaceSmall
     Overlay.modal: ModalDim {}
     background: Surface { glass: true; color: Theme.background }
     header: SheetHeading {
         glyph: dialog.page === "backups" ? "archive" : dialog.page === "history" ? "clock"
+             : dialog.page === "plugin" ? "subviews" : dialog.page === "mcp" ? "options"
              : dialog.page === "probe" ? "sync" : dialog.page === "gateway" ? "link" : "settings"
         text: dialog.page === "mcp" ? qsTr("Add MCP server")
             : dialog.page === "plugin" ? qsTr("Add process plugin")
@@ -377,18 +381,17 @@ Dialog {
         Rectangle {
             visible: dialog.page === "list"
             Layout.fillWidth: true; Layout.fillHeight: true
+            implicitHeight: emptyHint.implicitHeight + 2 * Theme.spaceLarge
             radius: Theme.controlRadius
             color: Theme.content
             border.color: Theme.paneLine
-            Label {
-                textFormat: Text.PlainText
+            PaneHint {
+                id: emptyHint
                 anchors.centerIn: parent
-                width: parent.width - Theme.spaceLarge
-                visible: !sources.count && !dialog.problem
+                width: parent.width
+                visible: dialog.emptyList
+                glyph: "subviews"
                 text: qsTr("No tool sources yet. Add a server or plugin, then choose who can use it.")
-                color: Theme.secondary
-                wrapMode: Text.Wrap
-                horizontalAlignment: Text.AlignHCenter
             }
             ScrollList {
                 id: sources
@@ -467,8 +470,10 @@ Dialog {
         ScrollPane {
             visible: dialog.adding
             Layout.fillWidth: true; Layout.fillHeight: true
+            Layout.preferredHeight: sourceFields.implicitHeight
             clip: true; contentWidth: availableWidth
             ColumnLayout {
+                id: sourceFields
                 width: parent.width
                 spacing: Theme.spaceSmall
                 Label {
@@ -495,7 +500,7 @@ Dialog {
                 RowLayout {
                     Layout.fillWidth: true
                     Field { id: program; Layout.fillWidth: true; Accessible.name: programLabel.text; placeholderText: qsTr("Absolute local path") }
-                    ActionButton { text: qsTr("Browse…"); glyph: "open"; onClicked: picker.choose(program) }
+                    ActionButton { text: qsTr("Browse…"); glyph: "open"; glyphColor: Theme.draftInk; onClicked: picker.choose(program) }
                 }
                 Label {
                     id: catalogLabel
@@ -509,7 +514,7 @@ Dialog {
                     visible: dialog.page === "plugin"
                     Layout.fillWidth: true
                     Field { id: catalog; Layout.fillWidth: true; Accessible.name: catalogLabel.text; placeholderText: qsTr("Absolute local path") }
-                    ActionButton { text: qsTr("Browse…"); glyph: "open"; onClicked: picker.choose(catalog) }
+                    ActionButton { text: qsTr("Browse…"); glyph: "open"; glyphColor: Theme.draftInk; onClicked: picker.choose(catalog) }
                 }
                 Label {
                     textFormat: Text.PlainText
@@ -544,7 +549,7 @@ Dialog {
                 }
                 ActionButton {
                     visible: dialog.page === "mcp"
-                    glyph: "plus"; text: qsTr("Add argument")
+                    glyph: "plus"; glyphColor: Theme.activityInk; text: qsTr("Add argument")
                     onClicked: argumentsList.append({value: ""})
                 }
             }

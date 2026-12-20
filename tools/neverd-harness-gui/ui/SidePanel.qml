@@ -164,7 +164,7 @@ Surface {
                 }
             }
             RowLayout {
-                ActionButton { glyph: "open"; text: qsTr("Open folder"); onClicked: panel.backend.showProjectFolder() }
+                ActionButton { glyph: "open"; glyphColor: Theme.draftInk; text: qsTr("Open folder"); onClicked: panel.backend.showProjectFolder() }
                 Item { Layout.fillWidth: true }
                 ActionButton { glyph: "refresh"; hint: qsTr("Refresh files"); onClicked: panel.backend.refreshFiles() }
             }

@@ -65,6 +65,9 @@ public:
   bool highContrast() const {
     return Shown == HighContrastDark || Shown == HighContrastLight;
   }
+  /// Resolve the sample palette without applying a scheme or writing
+  /// preferences.
+  Q_INVOKABLE QVariantMap previewTheme(const QString &choice) const;
   /// A workbench chrome role (ChromeColors.def) in the shown theme.
   Q_INVOKABLE QColor chromeColor(const QString &name, int mode) const;
   /// A workbench code-view role (ThemeColors.def) in the shown theme.
@@ -78,6 +81,7 @@ signals:
   void fontsChanged();
 
 private:
+  Mode resolveTheme(const QString &choice) const;
   void showTheme();
   void updateFonts();
   qreal defaultCodePoints() const;

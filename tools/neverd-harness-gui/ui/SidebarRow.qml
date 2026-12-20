@@ -20,7 +20,7 @@ Item {
     property bool selected: false
     property bool foldable: false
     property bool expanded: true
-    // A dot for something that waits for the person.
+    // A clock for an approval that waits for the person.
     property bool marked: false
     property bool running: false
     // Quieter text, for something listed that cannot be opened now.
@@ -147,7 +147,7 @@ Item {
                 height: width
                 visible: row.marked
                 layer.enabled: row.clipped && visible
-                color: Theme.link
+                color: Theme.attention
                 name: "clock"
             }
         }

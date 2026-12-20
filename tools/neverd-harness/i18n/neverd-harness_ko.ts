@@ -1621,6 +1621,10 @@ Analysis revision %3 · %4</source>
         <source>ARM/Thumb function modes</source>
         <translation>ARM/Thumb 함수 모드</translation>
     </message>
+    <message>
+        <source>No conversations need approval.</source>
+        <translation>승인 대기 중인 대화가 없습니다.</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2542,6 +2546,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Close tab</source>
         <translation>탭 닫기</translation>
+    </message>
+    <message>
+        <source>Search open tabs</source>
+        <translation>열린 탭 검색</translation>
     </message>
 </context>
 <context>

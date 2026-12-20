@@ -52,6 +52,7 @@ Dialog {
         binding(reading, qsTr("Smaller text"), "Ctrl+-"),
         binding(reading, qsTr("Reset text size"), "Ctrl+0"),
         binding(main, qsTranslate("Main", "Search projects and conversations"), "Ctrl+K"),
+        binding(main, qsTranslate("ConversationPicker", "Needs approval"), "Ctrl+Alt+A"),
         binding(main, qsTranslate("Main", "Pin conversation"), "Ctrl+Alt+P"),
         binding(main, qsTr("Next conversation"), physical + "Tab"),
         binding(main, qsTr("Previous conversation"), physical + "Shift+Tab"),
@@ -116,12 +117,12 @@ Dialog {
             clip: true
             model: guide.matches
             onModelChanged: positionViewAtBeginning()
-            Label {
+            PaneHint {
                 objectName: "shortcutEmpty"
                 anchors.centerIn: parent
-                textFormat: Text.PlainText
+                width: parent.width
+                glyph: "search"
                 text: qsTranslate("WorkspaceSettings", "No matches")
-                color: Theme.secondary
                 visible: !rows.count
             }
             delegate: Column {

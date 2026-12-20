@@ -1621,6 +1621,10 @@ Analysis revision %3 · %4</translation>
         <source>ARM/Thumb function modes</source>
         <translation>ARM/Thumb function modes</translation>
     </message>
+    <message>
+        <source>No conversations need approval.</source>
+        <translation>No conversations need approval.</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2542,6 +2546,10 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Close tab</source>
         <translation>Close tab</translation>
+    </message>
+    <message>
+        <source>Search open tabs</source>
+        <translation>Search open tabs</translation>
     </message>
 </context>
 <context>

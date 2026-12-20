@@ -1621,6 +1621,10 @@ Analysis revision %3 · %4</source>
         <source>ARM/Thumb function modes</source>
         <translation>أوضاع دوال ARM/Thumb</translation>
     </message>
+    <message>
+        <source>No conversations need approval.</source>
+        <translation>لا توجد محادثات بانتظار الموافقة.</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2542,6 +2546,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Close tab</source>
         <translation>إغلاق علامة التبويب</translation>
+    </message>
+    <message>
+        <source>Search open tabs</source>
+        <translation>البحث في علامات التبويب المفتوحة</translation>
     </message>
 </context>
 <context>

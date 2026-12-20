@@ -7,20 +7,25 @@ MenuItem {
     id: item
     // Hidden items collapse instead of leaving an empty row.
     implicitHeight: visible ? Math.max(Theme.rowHeight - 2, contentItem.implicitHeight + 8) : 0
-    leftPadding: 10
-    rightPadding: 24
+    leftPadding: appearance.rightToLeft ? 24 : 10
+    rightPadding: appearance.rightToLeft ? 10 : 24
     topPadding: 4
     bottomPadding: 4
     readonly property bool lit: item.highlighted && item.enabled
     property string keyHint: ""
+    property string glyph: ""
+    property color ink: Theme.secondary
     Accessible.description: keyHint
     contentItem: RowLayout {
-        spacing: item.checkable ? Theme.spaceSmall : Theme.spaceMedium
+        LayoutMirroring.enabled: appearance.rightToLeft
+        LayoutMirroring.childrenInherit: true
+        spacing: item.checkable || item.glyph ? Theme.spaceSmall : Theme.spaceMedium
         Icon {
-            visible: item.checkable
-            opacity: item.checked ? 1 : 0
-            name: "check"
-            color: item.lit ? Theme.menuSelectionText : Theme.activityInk
+            visible: item.checkable || !!item.glyph
+            opacity: !item.checkable || item.checked ? 1 : 0
+            name: item.checkable ? "check" : item.glyph
+            color: !item.enabled ? Theme.disabledText : item.lit ? Theme.menuSelectionText
+                 : item.checkable ? Theme.activityInk : item.ink
         }
         Text {
             Layout.fillWidth: true
