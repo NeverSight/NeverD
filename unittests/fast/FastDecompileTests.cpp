@@ -5486,11 +5486,14 @@ TEST(FastDecompile, PE64FollowsGuardedEntriesThroughTwoTables) {
   Slots[18] = 1;
   Code[4] = 0x2f; // The only path to the table now passes the check.
   const std::string Closed = Render();
-  EXPECT_NE(Closed.find("case 2:\n                return 0x14;"),
+  // The two tests that guard the table are one condition, as `&&` wrote
+  // them: the second only tests, and fails to where the first fails.
+  EXPECT_NE(Closed.find("if ((uint32_t)rdx != 0 && (uint32_t)rcx <= 1) {"),
             std::string::npos)
       << Closed;
-  EXPECT_NE(Closed.find("case 3:\n                return 0xa;"),
-            std::string::npos)
+  EXPECT_NE(Closed.find("case 2:\n            return 0x14;"), std::string::npos)
+      << Closed;
+  EXPECT_NE(Closed.find("case 3:\n            return 0xa;"), std::string::npos)
       << Closed;
   EXPECT_EQ(Closed.find("runtime target"), std::string::npos) << Closed;
   Code[6] = 0xfa; // Testing edx leaves the byte index unbounded.

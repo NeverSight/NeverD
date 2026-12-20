@@ -29,6 +29,7 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 
 #include <cstdint>
@@ -163,6 +164,39 @@ private:
   uint32_t firstWritten(llvm::ArrayRef<uint32_t> Blocks, size_t From,
                         uint32_t Next) const;
   bool branch(uint32_t X, const Statement &End, uint32_t Next);
+  /// One test of a condition several blocks make together.
+  struct JoinedTest {
+    uint32_t Block;
+    Value V;
+    /// The condition takes the test as holding where V does not.
+    bool Negated;
+    /// Joined to the tests before it by `&&`; otherwise by `||`.
+    bool And;
+  };
+  /// The choice that ends the block being written: its own test, then the
+  /// tests of the blocks joined to it, and where the whole condition leads
+  /// when it holds and when it does not, each with the block that way
+  /// leaves from.
+  struct Choice {
+    llvm::SmallVector<JoinedTest, 4> Tests;
+    uint32_t Taken = NoBlock;
+    uint32_t TakenFrom = NoBlock;
+    uint32_t Else = NoBlock;
+    uint32_t ElseFrom = NoBlock;
+  };
+  Choice Chosen;
+  /// Sets Chosen for the branch \p End that ends \p X. A block that
+  /// nothing else leads to, that only tests, and that sends one way to
+  /// where the condition so far already goes extends the condition: with
+  /// `||` when it is reached where the condition fails, with `&&` where it
+  /// holds. The source wrote such tests as one condition.
+  void choose(uint32_t X, const Statement &End);
+  /// The branch that is all \p Block does, where only \p From leads to it
+  /// and it leaves nothing for later blocks to read; null otherwise.
+  const Statement *onlyTests(uint32_t Block, uint32_t From) const;
+  /// Writes the first \p Count tests of \p Whole as one condition, or its
+  /// negation.
+  void tests(const Choice &Whole, size_t Count, bool Negated, unsigned Parent);
   bool table(uint32_t X, const Statement &End, uint32_t Next);
   Arm armOf(uint32_t From, uint32_t To, uint32_t Next) const;
   bool arm(Arm Kind, uint32_t From, uint32_t To, uint32_t Next);

@@ -18036,7 +18036,19 @@ ends where its text does, so the `return;` its own tree ends with is not
 written. A way out of a choice that only
 passes blocks that write nothing, which nothing else leads to, on to where
 the choice goes on is no arm: `if (c) { } else { x(); }` is written
-`if (!c) { x(); }`, and an empty `else` is not written. The text leaves a function's stack
+`if (!c) { x(); }`, and an empty `else` is not written.
+
+A block that nothing else leads to, that only tests, and that sends one way
+to where the tests before it already go belongs to their condition, as the
+operands of a source `&&` or `||` do. It is written with them: joined by
+`||` where it is reached when the condition so far fails, by `&&` where it
+holds, up to `kMaxJoinedTests` tests. Each joined test is written in full
+where it stands and nothing of it is computed ahead under a name, because
+it is evaluated only where the tests before it send control on. Where the
+way on that the code keeps right after the test never comes back, ending
+in a call that does not return or being the lone `return;` of a function
+that returns nothing, that way is the body of the `if`, and what the jump
+skips to follows it. The text leaves a function's stack
 protector out and says so in a note: the guard stored in a frame slot where
 the function starts, the comparisons of that slot with the guard, and the
 calls that report an overwritten guard. It does so only when nothing else

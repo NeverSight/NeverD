@@ -232,6 +232,11 @@ inline constexpr unsigned kMaxReturnChain = 4;
 /// the choice goes on, which make that way no arm of the text.
 inline constexpr unsigned kMaxPassedBlocks = 4;
 
+/// Tests written as one condition: a block's own, and those of the blocks
+/// after it that only test and send one way to where an earlier test of
+/// the condition already goes, as the parts of a source `&&` or `||` do.
+inline constexpr unsigned kMaxJoinedTests = 8;
+
 /// Values looked at in the condition of the branch into a block for the
 /// tests it says hold there: negations, the parts of conjunctions and
 /// disjunctions, and the tests. Compilers test a value's range with two

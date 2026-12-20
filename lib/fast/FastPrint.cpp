@@ -2557,6 +2557,13 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
   for (const Assignment &A : Pending)
     if (A.V != NoValue)
       reference(A.V, sameOrder(B.OrderOut));
+  // The tests joined to this block's own are written in its condition.
+  // Each is evaluated only where the tests before it send control on, so
+  // nothing of it is computed ahead under a name: it is written in full.
+  if (Chosen.Tests.size() > 1 && Chosen.Tests.front().Block == Id)
+    for (const JoinedTest &Test : llvm::drop_begin(Chosen.Tests))
+      reference(Test.V,
+                Body->statements(Body->Blocks[Test.Block]).front().Order);
 
   // Name what is used more than once and what nests too deep. Operands
   // come before their users, so one pass in order sees each depth.
@@ -3140,16 +3147,109 @@ bool FunctionPrinter::arm(Arm Kind, uint32_t From, uint32_t To, uint32_t Next) {
   return false;
 }
 
-bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
+const Statement *FunctionPrinter::onlyTests(uint32_t Id, uint32_t From) const {
+  if (Id == NoBlock || Emitted[Id] || Omitted[Id] || Dead[Id] ||
+      Structure->Placed[Id] || Structure->OnlyFrom[Id] != From ||
+      Structure->HeadsLoop[Id] || !Structure->after(Id).empty() ||
+      Survivor[Id] != NoBlock)
+    return nullptr;
+  const Block &G = Graph->Blocks[Id];
+  if (G.Taken == NoBlock || G.Next == NoBlock || G.Taken == G.Next ||
+      G.CaseCount != 0 || G.ExceptionEntry)
+    return nullptr;
+  const BlockBody &B = Body->Blocks[Id];
+  const llvm::ArrayRef<Statement> Statements = Body->statements(B);
+  if (Statements.size() != 1 ||
+      Statements.front().Kind != StatementKind::Branch)
+    return nullptr;
+  // What it leaves in a register for a later block is text of its own.
+  for (const CellValue &Left : Body->outs(B)) {
+    if (!Flow->liveOut(Id, Left.Cell))
+      continue;
+    const ValueNode &Held = Values.node(Left.V);
+    if (Held.Kind != ValueKind::Entry || Held.A != Left.Cell || Held.B != Id)
+      return nullptr;
+  }
+  for (uint32_t Call : B.ResultOf)
+    if (Call != NoStatement)
+      return nullptr;
+  return &Statements.front();
+}
+
+void FunctionPrinter::choose(uint32_t X, const Statement &End) {
   const Block &G = Graph->Blocks[X];
-  Arm Then = armOf(X, G.Taken, Next);
+  Chosen.Tests.clear();
+  Chosen.Tests.push_back({X, End.A, false, false});
+  Chosen.Taken = G.Taken;
+  Chosen.TakenFrom = X;
+  Chosen.Else = G.Next;
+  Chosen.ElseFrom = X;
+  while (Chosen.Tests.size() < limits::kMaxJoinedTests &&
+         Chosen.Taken != NoBlock && Chosen.Else != NoBlock &&
+         Chosen.Taken != Chosen.Else) {
+    // Reached where the condition so far fails: it holds after all where
+    // this test sends control to where it already led.
+    if (const Statement *Test = onlyTests(Chosen.Else, Chosen.ElseFrom)) {
+      const uint32_t Y = Chosen.Else;
+      const Block &B = Graph->Blocks[Y];
+      if (B.Taken == Chosen.Taken || B.Next == Chosen.Taken) {
+        const bool Negated = B.Taken != Chosen.Taken;
+        Chosen.Tests.push_back({Y, Test->A, Negated, /*And=*/false});
+        Chosen.Else = Negated ? B.Taken : B.Next;
+        Chosen.ElseFrom = Y;
+        continue;
+      }
+    }
+    // Reached where the condition so far holds: it fails after all where
+    // this test sends control to where its failing already led.
+    if (const Statement *Test = onlyTests(Chosen.Taken, Chosen.TakenFrom)) {
+      const uint32_t Y = Chosen.Taken;
+      const Block &B = Graph->Blocks[Y];
+      if (B.Next == Chosen.Else || B.Taken == Chosen.Else) {
+        const bool Negated = B.Next != Chosen.Else;
+        Chosen.Tests.push_back({Y, Test->A, Negated, /*And=*/true});
+        Chosen.Taken = Negated ? B.Next : B.Taken;
+        Chosen.TakenFrom = Y;
+        continue;
+      }
+    }
+    break;
+  }
+}
+
+void FunctionPrinter::tests(const Choice &Whole, size_t Count, bool Negated,
+                            unsigned Parent) {
+  const JoinedTest &Last = Whole.Tests[Count - 1];
+  if (Count == 1) {
+    condition(Last.V, Last.Negated != Negated, Parent);
+    return;
+  }
+  // Not both is either not; not either is neither.
+  const bool And = Last.And != Negated;
+  const unsigned Prec = And ? PrecAnd : PrecOr;
+  if (Prec < Parent)
+    Out->push_back('(');
+  tests(Whole, Count - 1, Negated, Prec);
+  Out->append(And ? " && " : " || ");
+  condition(Last.V, Last.Negated != Negated, Prec + 1);
+  if (Prec < Parent)
+    Out->push_back(')');
+}
+
+bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
+  // The arms written below end in choices of their own.
+  const Choice Whole = Chosen;
+  for (const JoinedTest &Test : llvm::drop_begin(Whole.Tests))
+    Emitted[Test.Block] = 1;
+  Arm Then = armOf(Whole.TakenFrom, Whole.Taken, Next);
   // A fallthrough into another function has no local successor.
-  Arm Else = G.Next == NoBlock ? Arm::None : armOf(X, G.Next, Next);
+  Arm Else = Whole.Else == NoBlock ? Arm::None
+                                   : armOf(Whole.ElseFrom, Whole.Else, Next);
   // A way that only passes blocks that write nothing, which nothing else
   // leads to, on to where the choice goes on is no arm: control runs off
   // the end of what is written, and the blocks passed are written by this.
-  const auto Passes = [&](uint32_t To) {
-    for (uint32_t From = X, Step = 0; Step < limits::kMaxPassedBlocks;
+  const auto Passes = [&](uint32_t From, uint32_t To) {
+    for (uint32_t Step = 0; Step < limits::kMaxPassedBlocks;
          From = To, To = Forward[To], ++Step) {
       if (To == Next)
         return !unwrittenResult(From, To);
@@ -3164,12 +3264,12 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
     for (; To != Next; To = Forward[To])
       Emitted[To] = 1;
   };
-  if (Then == Arm::Inline && Passes(G.Taken)) {
-    Pass(G.Taken);
+  if (Then == Arm::Inline && Passes(Whole.TakenFrom, Whole.Taken)) {
+    Pass(Whole.Taken);
     Then = Arm::Falls;
   }
-  if (Else == Arm::Inline && Passes(G.Next)) {
-    Pass(G.Next);
+  if (Else == Arm::Inline && Passes(Whole.ElseFrom, Whole.Else)) {
+    Pass(Whole.Else);
     Else = Arm::Falls;
   }
   auto Simple = [](Arm Kind) {
@@ -3180,9 +3280,11 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
     if (Dry)
       return;
     mark(End.Address);
+    for (const JoinedTest &Test : llvm::drop_begin(Whole.Tests))
+      mark(Body->statements(Body->Blocks[Test.Block]).front().Address);
     indent();
     Out->append("if (");
-    condition(End.A, Negated, PrecLowest);
+    tests(Whole, Whole.Tests.size(), Negated, PrecLowest);
     Out->append(") ");
   };
   auto Done = [&] {
@@ -3203,6 +3305,10 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
       Out->append("}\n");
     }
   };
+  // The branch each way leaves from: this block's, or a joined test's.
+  const auto EndOf = [&](uint32_t From) {
+    return From == X ? &End : &Body->statements(Body->Blocks[From]).front();
+  };
   if (Else == Arm::None) {
     const Statement &Last = Body->statements(Body->Blocks[X]).back();
     if (Last.Kind == StatementKind::RunsInto ||
@@ -3214,7 +3320,7 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
         if (Simple(Then))
           mark(End.Address);
       }
-      return arm(Then, X, G.Taken, Next);
+      return arm(Then, Whole.TakenFrom, Whole.Taken, Next);
     }
   }
   if (Then == Arm::Falls && (Else == Arm::Falls || Else == Arm::None)) {
@@ -3226,13 +3332,13 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
     If(false);
     Done();
     if (Simple(Then)) {
-      jump(Then, G.Taken, &End);
+      jump(Then, Whole.Taken, EndOf(Whole.TakenFrom));
       if (!Dry)
         Out->push_back('\n');
       return false;
     }
     Open();
-    const bool Falls = arm(Then, X, G.Taken, Next);
+    const bool Falls = arm(Then, Whole.TakenFrom, Whole.Taken, Next);
     Close();
     return Falls;
   }
@@ -3241,37 +3347,63 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
     If(true);
     Done();
     if (Simple(Else)) {
-      jump(Else, G.Next, &End);
+      jump(Else, Whole.Else, EndOf(Whole.ElseFrom));
       if (!Dry)
         Out->push_back('\n');
-      return arm(Then, X, G.Taken, Next);
+      return arm(Then, Whole.TakenFrom, Whole.Taken, Next);
     }
     Open();
-    arm(Else, X, G.Next, Next);
+    arm(Else, Whole.ElseFrom, Whole.Else, Next);
     Close();
     return true;
+  }
+  // The way on that the code keeps right after the test is what the source
+  // put inside its `if` where that way never comes back: it ends in a call
+  // that does not return, or it is the `return;` of a function that returns
+  // nothing. What the jump skips to follows the `if`.
+  const auto EndsThere = [&](uint32_t To) {
+    const Block &B = Graph->Blocks[To];
+    if (B.Taken != NoBlock || B.Next != NoBlock || B.CaseCount != 0 ||
+        Structure->HeadsLoop[To])
+      return false;
+    const llvm::ArrayRef<Statement> Statements =
+        Body->statements(Body->Blocks[To]);
+    if (Statements.empty())
+      return false;
+    const Statement &Last = Statements.back();
+    return (Last.Kind == StatementKind::Call && Last.NeverReturns) ||
+           (Statements.size() == 1 && Last.Kind == StatementKind::Return &&
+            Flow->returnsNothing());
+  };
+  if (Else == Arm::Inline && !Simple(Then) && EndsThere(Whole.Else)) {
+    If(true);
+    Done();
+    Open();
+    arm(Else, Whole.ElseFrom, Whole.Else, Next);
+    Close();
+    return arm(Then, Whole.TakenFrom, Whole.Taken, Next);
   }
   If(false);
   Done();
   if (Simple(Then)) {
-    jump(Then, G.Taken, &End);
+    jump(Then, Whole.Taken, EndOf(Whole.TakenFrom));
     if (!Dry)
       Out->push_back('\n');
-    return arm(Else, X, G.Next, Next);
+    return arm(Else, Whole.ElseFrom, Whole.Else, Next);
   }
   Open();
-  const bool ThenFalls = arm(Then, X, G.Taken, Next);
+  const bool ThenFalls = arm(Then, Whole.TakenFrom, Whole.Taken, Next);
   Close();
   if (Else == Arm::Falls)
     return true;
   if (!ThenFalls)
-    return arm(Else, X, G.Next, Next);
+    return arm(Else, Whole.ElseFrom, Whole.Else, Next);
   if (!Dry) {
     indent();
     Out->append("else ");
   }
   Open();
-  arm(Else, X, G.Next, Next);
+  arm(Else, Whole.ElseFrom, Whole.Else, Next);
   Close();
   return true;
 }
@@ -3364,6 +3496,10 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
                             : Survivor[X] != NoBlock ? Survivor[X]
                             : G.Taken != NoBlock     ? G.Taken
                                                      : G.Next;
+    if (End && End->Kind == StatementKind::Branch)
+      choose(X, *End);
+    else
+      Chosen.Tests.clear();
     uint32_t Tail = Onward != NoBlock && Level < limits::kMaxNesting
                         ? returnAt(Onward)
                         : NoBlock;
