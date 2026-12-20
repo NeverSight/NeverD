@@ -4041,20 +4041,41 @@ void FunctionPrinter::findProtector() {
            Values.asConstant(N.A) ==
                std::optional<uint64_t>(Registers.ProtectorAddress);
   };
-  // The guard stored into the frame where the function starts.
-  const BlockBody &Entry = Body->Blocks[Graph->Entry];
-  uint32_t Kept = NoStatement;
-  for (uint32_t I = Entry.FirstStatement;
-       I != Entry.FirstStatement + Entry.StatementCount; ++I) {
-    const Statement &S = Body->Statements[I];
-    if (S.Kind == StatementKind::Store && S.Space == 0 && S.Size == Guard &&
-        Values.isStack(S.A) && IsGuard(S.B)) {
-      Kept = I;
-      break;
+  // The guard stored into the frame where the function starts: in its
+  // first block, or in the first block after blocks that only store and
+  // test, as the saves of the argument registers for a variable argument
+  // list do, which every later block then comes after.
+  uint32_t Kept = NoStatement, KeptIn = NoBlock;
+  for (uint32_t Id : Graph->Order) {
+    const BlockBody &First = Body->Blocks[Id];
+    bool OnlyStores = true;
+    for (uint32_t I = First.FirstStatement;
+         I != First.FirstStatement + First.StatementCount && OnlyStores; ++I) {
+      const Statement &S = Body->Statements[I];
+      if (S.Kind == StatementKind::Store && S.Space == 0 && S.Size == Guard &&
+          Values.isStack(S.A) && IsGuard(S.B)) {
+        Kept = I;
+        KeptIn = Id;
+        break;
+      }
+      OnlyStores =
+          S.Kind == StatementKind::Store || S.Kind == StatementKind::Branch ||
+          (S.Kind == StatementKind::Intrinsic &&
+           static_cast<Intrinsic>(S.Target) == Intrinsic::RequireAligned);
     }
+    if (Kept != NoStatement || !OnlyStores)
+      break;
   }
   if (Kept == NoStatement)
     return;
+  if (KeptIn != Graph->Entry) {
+    bool After = false;
+    for (uint32_t Id : Graph->Order) {
+      if (After && !Graph->dominates(KeptIn, Id))
+        return;
+      After |= Id == KeptIn;
+    }
+  }
   const int64_t Offset = Values.stackOffset(Body->Statements[Kept].A);
   auto Overlaps = [&](int64_t At, unsigned Size) {
     return At < Offset + int64_t(Guard) && Offset < At + int64_t(Size);
@@ -4178,6 +4199,134 @@ void FunctionPrinter::findProtector() {
       for (uint32_t Pred : Graph->preds(Graph->Blocks[Id]))
         if (Survivor[Pred] == NoBlock)
           Omitted[Id] = 0;
+}
+
+void FunctionPrinter::findArgumentSaves() {
+  // A function that takes a variable argument list stores the argument
+  // registers its named parameters do not use where `va_arg` finds them.
+  // The heading says `...` for all of that: the stores are left out where
+  // nothing reads their slots by their own address.
+  if (Graph->Entry == NoBlock || !Body->Unknowns.empty())
+    return;
+  // The frame slots read by their own address.
+  llvm::SmallVector<std::pair<int64_t, int64_t>, 32> Reads;
+  for (Value V = 1; V < Values.size(); ++V) {
+    const ValueNode &N = Values.node(V);
+    if (N.Kind == ValueKind::Load && N.Aux == 0 && Values.isStack(N.A))
+      Reads.emplace_back(Values.stackOffset(N.A),
+                         Values.stackOffset(N.A) + N.Size);
+  }
+  const auto ReadBack = [&](int64_t Offset, unsigned Size) {
+    return llvm::any_of(Reads, [&](const std::pair<int64_t, int64_t> &Read) {
+      return Read.first < Offset + int64_t(Size) && Offset < Read.second;
+    });
+  };
+  // A value made only of what registers held where the function started.
+  const auto Incoming = [&](Value Root, uint32_t Id) {
+    llvm::SmallVector<Value, 8> Pending{Root};
+    bool Register = false;
+    for (unsigned Seen = 0; !Pending.empty(); ++Seen) {
+      const ValueNode &N = Values.node(Pending.pop_back_val());
+      if (Seen > limits::kMaxCallTestNodes)
+        return false;
+      if (N.Kind == ValueKind::Constant)
+        continue;
+      if (N.Kind == ValueKind::Entry) {
+        if (N.B != Id || N.A == Registers.StackPointer ||
+            Flow->writtenOnEntry(Id, N.A))
+          return false;
+        Register = true;
+        continue;
+      }
+      if (N.Kind != ValueKind::Operation && N.Kind != ValueKind::Piece)
+        return false;
+      Pending.push_back(N.A);
+      if (N.B != NoValue)
+        Pending.push_back(N.B);
+      if (N.Kind == ValueKind::Operation && N.C != NoValue)
+        Pending.push_back(N.C);
+    }
+    return Register;
+  };
+  const auto IsSave = [&](const Statement &S, uint32_t Id) {
+    return S.Kind == StatementKind::Store && S.Space == 0 &&
+           Values.isStack(S.A) && Incoming(S.B, Id) &&
+           !ReadBack(Values.stackOffset(S.A), S.Size);
+  };
+  // The integer registers, whole, in the first block.
+  const BlockBody &Entry = Body->Blocks[Graph->Entry];
+  for (uint32_t I = Entry.FirstStatement;
+       I != Entry.FirstStatement + Entry.StatementCount; ++I) {
+    const Statement &S = Body->Statements[I];
+    if (!IsSave(S, Graph->Entry))
+      continue;
+    const ValueNode &Stored = Values.node(S.B);
+    if (Stored.Kind == ValueKind::Entry &&
+        S.Size == Registers.cellBytes(Stored.A) &&
+        llvm::is_contained(Registers.IntegerArguments, Stored.A))
+      Saves[I] = 1;
+  }
+  // The vector registers, in the block the first block's test of how many
+  // of them the caller used leads to: nothing but their stores, with the
+  // alignment the moves need.
+  const llvm::ArrayRef<Statement> First = Body->statements(Entry);
+  const Statement *Test = First.empty() ? nullptr : &First.back();
+  const Block &G = Graph->Blocks[Graph->Entry];
+  if (!Test || Test->Kind != StatementKind::Branch || Test->A == NoValue ||
+      G.Taken == NoBlock || G.Next == NoBlock || G.Taken == G.Next ||
+      Registers.IntegerResult == UINT32_MAX)
+    return;
+  // The count is the low byte of what the result register came in with.
+  bool Counts = false;
+  {
+    llvm::SmallVector<Value, 8> Pending{Test->A};
+    for (unsigned Seen = 0; !Pending.empty(); ++Seen) {
+      const ValueNode &N = Values.node(Pending.pop_back_val());
+      if (Seen > limits::kMaxCallTestNodes)
+        return;
+      if (N.Kind == ValueKind::Constant)
+        continue;
+      if (N.Kind == ValueKind::Entry) {
+        if (N.A != Registers.IntegerResult || N.B != Graph->Entry ||
+            Flow->writtenOnEntry(Graph->Entry, N.A))
+          return;
+        Counts = true;
+        continue;
+      }
+      if (N.Kind != ValueKind::Operation)
+        return;
+      Pending.push_back(N.A);
+      if (N.B != NoValue)
+        Pending.push_back(N.B);
+      if (N.C != NoValue)
+        Pending.push_back(N.C);
+    }
+  }
+  if (!Counts)
+    return;
+  for (const auto &[Stores, Joins] :
+       {std::pair(G.Next, G.Taken), std::pair(G.Taken, G.Next)}) {
+    const Block &Side = Graph->Blocks[Stores];
+    if (Structure->OnlyFrom[Stores] != Graph->Entry || Side.CaseCount != 0 ||
+        (Side.Taken != NoBlock && Side.Next != NoBlock) ||
+        (Side.Taken != NoBlock ? Side.Taken : Side.Next) != Joins)
+      continue;
+    const BlockBody &B = Body->Blocks[Stores];
+    bool Only = B.StatementCount != 0;
+    for (uint32_t I = B.FirstStatement;
+         I != B.FirstStatement + B.StatementCount && Only; ++I) {
+      const Statement &S = Body->Statements[I];
+      Only = IsSave(S, Stores) ||
+             (S.Kind == StatementKind::Intrinsic &&
+              static_cast<Intrinsic>(S.Target) == Intrinsic::RequireAligned);
+    }
+    if (!Only)
+      continue;
+    for (uint32_t I = B.FirstStatement;
+         I != B.FirstStatement + B.StatementCount; ++I)
+      Saves[I] = 1;
+    return;
+  }
 }
 
 void FunctionPrinter::findSaves(FunctionFlow &Fl) {
@@ -4988,6 +5137,10 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   }
 
   findSaves(Fl);
+  if (const CalleeFacts *Known =
+          Fl.facts() ? Fl.facts()->find(F.Entry, false) : nullptr;
+      Known && Known->Variadic)
+    findArgumentSaves();
   ResultBytes = narrowResult();
   findProtector();
   floatTypes();

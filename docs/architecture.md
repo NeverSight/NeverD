@@ -18124,7 +18124,17 @@ protector out and says so in a note: the guard stored in a frame slot where
 the function starts, the comparisons of that slot with the guard, and the
 calls that report an overwritten guard. It does so only when nothing else
 reads or writes the slot or takes its address and every read of the guard in
-the function is one of those; otherwise the protector stays in the text.
+the function is one of those; otherwise the protector stays in the text. The
+guard is stored in the first block, or in the first block after blocks that
+only store and test, which every later block then comes after: the saves of
+a variable argument list come before it.
+
+A function that takes a variable argument list keeps the argument registers
+its named parameters do not use where `va_arg` finds them. Its heading says
+`...` for that, and the stores are left out where nothing reads their slots
+by their own address: those of the integer argument registers in the first
+block, and the block of vector register stores that the first block's test
+of the register carrying their count leads to, with that test.
 
 A return gives back the integer result register where the function wrote
 it, and otherwise the floating one. Where it wrote both, the floating one is

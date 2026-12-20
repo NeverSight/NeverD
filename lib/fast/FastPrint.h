@@ -355,6 +355,9 @@ private:
   /// from a restore saves the register again, revises the liveness of \p Fl
   /// so those saves read nothing.
   void findSaves(FunctionFlow &Fl);
+  /// Leave out the stores of the argument registers a function that takes
+  /// a variable argument list keeps for it.
+  void findArgumentSaves();
   /// The bytes of the integer result register the function returns where
   /// every way it returns one leaves the register's other bytes as its
   /// caller handed them, as a setcc of its low byte does: the caller's own
