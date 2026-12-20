@@ -1910,9 +1910,7 @@ private:
       return;
     }
     setStatus(tr("Loading saved conversation…"));
-    auto request = harness::wire::initialize("workbench");
-    request["context"] = Binding;
-    if (!Process.send(request))
+    if (!Process.initialize("workbench", {{"context", Binding}}))
       disconnected(tr("Could not initialize NeverD Harness CLI."), true);
   }
 

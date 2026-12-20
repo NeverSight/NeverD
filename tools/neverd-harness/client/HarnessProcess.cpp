@@ -1,4 +1,4 @@
-//===- HarnessProcess.cpp - Harness CLI subprocess client ---------------------===//
+//===- HarnessProcess.cpp - Harness CLI subprocess client -----------------===//
 //
 // NeverD Decompiler
 //
@@ -10,6 +10,7 @@
 
 #include "HarnessProtocol.h"
 #include "platform/AppPaths.h"
+#include "platform/JsonFrame.h"
 
 #include <QDebug>
 #include <QScopedValueRollback>
@@ -51,7 +52,7 @@ HarnessProcess::HarnessProcess(QObject *parent) : QObject(parent) {
 HarnessProcess::~HarnessProcess() { close(); }
 
 bool HarnessProcess::start(const QString &directory, const QString &language,
-                         QString &error) {
+                           QString &error) {
   if (active())
     return false;
   const auto program = findHarnessCliExecutable();
@@ -61,6 +62,7 @@ bool HarnessProcess::start(const QString &directory, const QString &language,
   }
   Failed = false;
   Input.clear();
+  Transcript.clear();
   QStringList arguments{"serve", "--stdio"};
   if (!directory.isEmpty())
     arguments.append({"--data-dir", directory});
@@ -68,6 +70,15 @@ bool HarnessProcess::start(const QString &directory, const QString &language,
     arguments.append({"--language", language});
   Process.start(program, arguments);
   return true;
+}
+
+bool HarnessProcess::initialize(const QString &mode, QJsonObject options) {
+  Workbench = mode == "workbench";
+  options["command"] = "initialize";
+  options["protocol"] = wire::kVersion;
+  options["mode"] = mode;
+  options["transcriptFrames"] = true;
+  return send(options);
 }
 
 bool HarnessProcess::active() const {
@@ -99,7 +110,29 @@ void HarnessProcess::readOutput() {
       fail(tr("Invalid NeverD Harness CLI response."));
       return;
     }
-    emit received(document.object());
+    const auto message = document.object();
+    if (message["type"] != "transcript_part" && Transcript.isEmpty()) {
+      emit received(message);
+      continue;
+    }
+    // No intervening event or partial tail may escape to either client.
+    const auto part =
+        QByteArray::fromBase64(message["data"].toString().toLatin1(),
+                               QByteArray::AbortOnBase64DecodingErrors);
+    if (message["type"] != "transcript_part" || part.isEmpty() ||
+        message["offset"].toInteger(-1) != Transcript.size() ||
+        !message["last"].isBool() ||
+        Transcript.size() + part.size() > wire::kMaxTranscriptUpdateBytes)
+      return fail(tr("Invalid NeverD Harness CLI response."));
+    Transcript += part;
+    if (!message["last"].toBool())
+      continue;
+    const auto whole = QJsonDocument::fromJson(Transcript).object();
+    Transcript.clear();
+    if (!wire::transcriptUpdate(whole["type"], Workbench) &&
+        (Workbench || whole["type"] != "response"))
+      return fail(tr("Invalid NeverD Harness CLI response."));
+    emit received(whole);
   }
 }
 
@@ -120,5 +153,6 @@ void HarnessProcess::close() {
     Process.waitForFinished(kProcessCloseGraceMs);
   }
   Input.clear();
+  Transcript.clear();
 }
 } // namespace neverd::harness

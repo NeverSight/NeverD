@@ -356,7 +356,6 @@ private:
   QJsonValue Reply;
   qint64 RequestId = 0;
   qint64 PendingDraftId = 0;
-  QByteArray Transcript;
   bool Ready = false;
   bool Initialized = false;
   bool ReplyReceived = false;

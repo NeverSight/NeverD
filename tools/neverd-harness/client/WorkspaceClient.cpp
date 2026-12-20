@@ -112,12 +112,9 @@ bool WorkspaceClient::initialize(const QString &project, QString &error,
                                  bool automaticTitles) {
   if (!Process.start(Directory, interfaceLanguage(), error))
     return false;
-  auto request = wire::initialize("workspace");
-  request["transcriptFrames"] = true;
-  request["project"] = project;
-  request["interactiveObjectApprovals"] = true;
-  request["automaticTitles"] = automaticTitles;
-  if (!Process.send(request))
+  if (!Process.initialize("workspace", {{"project", project},
+                                        {"interactiveObjectApprovals", true},
+                                        {"automaticTitles", automaticTitles}}))
     fail(tr("Could not initialize NeverD Harness CLI."));
   if (!waitFor(Ready)) {
     error = TransportError;
@@ -289,32 +286,6 @@ void WorkspaceClient::fail(const QString &error) {
 
 void WorkspaceClient::receive(const QJsonObject &message) {
   const auto type = message.value("type").toString();
-  if (type == "transcript_part" || !Transcript.isEmpty()) {
-    const auto part =
-        QByteArray::fromBase64(message.value("data").toString().toLatin1(),
-                               QByteArray::AbortOnBase64DecodingErrors);
-    if (type != "transcript_part" || part.isEmpty() ||
-        message.value("offset").toInteger(-1) != Transcript.size() ||
-        !message.value("last").isBool() ||
-        Transcript.size() + part.size() >
-            kMaxTranscriptBytes + wire::kMaxFrameBytes) {
-      fail(tr("Invalid workspace transcript update from NeverD Harness CLI."));
-      return;
-    }
-    Transcript += part;
-    if (message.value("last").toBool()) {
-      const auto whole = QJsonDocument::fromJson(Transcript).object();
-      Transcript.clear();
-      const auto kind = whole.value("type");
-      if (kind == "workspace_messages" || kind == "side_chat" ||
-          kind == "response")
-        receive(whole);
-      else
-        fail(
-            tr("Invalid workspace transcript update from NeverD Harness CLI."));
-    }
-    return;
-  }
   if (type == "ready") {
     if (message.value("protocol").toInt() == wire::kVersion)
       Ready = true;

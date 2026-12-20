@@ -10,9 +10,9 @@
 #include "Gateway.h"
 
 #include "ClientListing.h"
+#include "Config.h"
 #include "ToolCommands.h"
 #include "bridge/Stdio.h"
-#include "client/HarnessProtocol.h"
 #include "common/transport/Json.h"
 #include "runtime/NphTools.h"
 

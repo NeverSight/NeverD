@@ -134,21 +134,19 @@ void HarnessWorkbench::publishMessages() {
   const auto messages = Prepared
                             ? QJsonArray::fromVariantList(Controller.messages())
                             : PreviewMessages;
-  qsizetype first = 0;
-  while (first < messages.size() && first < Published.size() &&
-         messages[first] == Published[first])
-    ++first;
-  if (first == messages.size() && first == Published.size())
+  const auto tail = wire::changedTail(Published, messages);
+  if (tail.isEmpty())
     return;
+  // The plugin sees the public projection only, not the stored rows.
   QJsonArray changes;
-  for (auto index = first; index < messages.size(); ++index) {
-    const auto message = messages[index].toObject();
+  for (const auto &entry : tail["entries"].toArray()) {
+    const auto message = entry.toObject();
     changes.append(QJsonObject{{"role", message.value("role")},
                                {"text", message.value("text")},
                                {"status", message.value("status")},
                                {"runId", message.value("runId")}});
   }
-  Publish({{"type", "messages"}, {"from", first}, {"entries", changes}});
+  Publish({{"type", "messages"}, {"from", tail["from"]}, {"entries", changes}});
   Published = messages;
 }
 

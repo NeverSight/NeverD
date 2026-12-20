@@ -9,7 +9,7 @@
 
 #include "Stdio.h"
 
-#include "client/HarnessProtocol.h"
+#include "Config.h"
 
 #include <QCoreApplication>
 #include <cerrno>
