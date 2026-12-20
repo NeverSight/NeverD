@@ -2629,10 +2629,10 @@ MedFunc LowToMedConverter::convertFunction(
                 VariadicVectorCounts->at(LB, LowOpIndex);
             Count && *Count <= ConventionRegs.floatingParamRegs(Fmt).size())
           MOp.VariadicVectorCount = static_cast<int8_t>(*Count);
-        // One call instruction can serve calls through pointers to callees
-        // of different arity, so only a direct call's says its callee's.
-        else if (LOp.Opcode == NdOp::CALL &&
-                 VariadicVectorCounts->holdsRunTimeValue(LB, LowOpIndex))
+        // Preserve the machine fact for either kind of call. An indirect
+        // site may dispatch to different routines, so argument recovery
+        // must also establish that the target stays the same.
+        else if (VariadicVectorCounts->holdsRunTimeValue(LB, LowOpIndex))
           MOp.VariadicVectorCount = MedOp::NoVectorCount;
       }
       // Bind ordinary register arguments first. The checked stack argument

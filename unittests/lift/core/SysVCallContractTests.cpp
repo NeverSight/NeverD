@@ -7264,6 +7264,84 @@ TEST(SysVCallContract, AWayThatLeavesOnlyLeftoversSetsNoPointerArgument) {
   EXPECT_EQ(Kept.find("))();"), std::string::npos) << Source;
 }
 
+TEST(SysVCallContract, RepeatedCallbackDoesNotPassItsOwnClobber) {
+  // Keep the callback from RSI in R12. Each iteration copies an element
+  // through RCX into a local and passes its address in RSI. RDX held the
+  // length only before the first iteration. Its value on the back edge
+  // is a clobber of this same call, and the pointer in RAX sets no AL
+  // count. The scratch RCX cannot prove a third or fourth argument.
+  enum class Setup {
+    Fixed,
+    Full,
+    AddressTaken,
+    Separate,
+    VectorCount,
+    Reloaded
+  };
+  for (const auto Kind :
+       {Setup::Fixed, Setup::Full, Setup::AddressTaken, Setup::Separate,
+        Setup::VectorCount, Setup::Reloaded}) {
+    SCOPED_TRACE(static_cast<int>(Kind));
+    // The initialized word at RSP is the addressed local only when
+    // the pointer names that exact word. A store beside it stays separate.
+    const uint8_t Store =
+        Kind == Setup::AddressTaken || Kind == Setup::Separate ? 0 : 8;
+    const uint8_t Address = Kind == Setup::AddressTaken ? 0 : 8;
+    const bool Full = Kind == Setup::Full || Kind == Setup::AddressTaken ||
+                      Kind == Setup::Separate;
+    std::vector<uint8_t> Code = {
+        // push rbx, r12, r13; sub rsp,16; mov rbx,rdi; mov r12,rsi
+        0x53, 0x41, 0x54, 0x41, 0x55, 0x48, 0x83, 0xec, 0x10, 0x48, 0x89, 0xfb,
+        0x49, 0x89, 0xf4,
+        // mov rdx,[rdi]; test rdx,rdx; je done; xor r13d,r13d
+        0x48, 0x8b, 0x17, 0x48, 0x85, 0xd2, 0x74, 0x2a, 0x45, 0x31, 0xed,
+        // loop: mov rax,[rbx+8]; mov rcx,[rax+r13*8]
+        0x48, 0x8b, 0x43, 8, 0x4a, 0x8b, 0x0c, 0xe8,
+        // mov [rsp+store],rcx; lea rsi,[rsp+address]; mov rdi,rbx
+        0x48, 0x89, 0x4c, 0x24, Store, 0x48, 0x8d, 0x74, 0x24, Address, 0x48,
+        0x89, 0xdf};
+    if (Full)
+      Code.insert(Code.end(), {0x4c, 0x89, 0xea}); // mov rdx,r13
+    else if (Kind == Setup::VectorCount)
+      Code.insert(Code.end(), {0x31, 0xc0, 0x90}); // xor eax,eax; nop
+    else
+      Code.insert(Code.end(), {0x90, 0x90, 0x90});
+    if (Kind == Setup::Reloaded)
+      Code.insert(Code.end(), {0xff, 0x53, 0x10}); // call [rbx+16]
+    else
+      Code.insert(Code.end(), {0x41, 0xff, 0xd4}); // call r12
+    Code.insert(Code.end(),
+                {// test eax,eax; jne out; inc r13; cmp r13,[rbx]; jb loop
+                 0x85, 0xc0, 0x75, 0x0a, 0x49, 0xff, 0xc5, 0x4c, 0x3b, 0x2b,
+                 0x72, 0xd9,
+                 // done: xor eax,eax; out: add rsp,16; pop r13,r12,rbx; ret
+                 0x31, 0xc0, 0x48, 0x83, 0xc4, 0x10, 0x41, 0x5d, 0x41, 0x5c,
+                 0x5b, 0xc3});
+    const auto Img =
+        makeImportImage(std::move(Code), {{Text, "walk_items"}}, {});
+    llvm::LLVMContext Context;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    Opts.OnlyFunctionEntries = {Text};
+    auto Result = Pipeline().run(Img, Context, Opts);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.MedFuncs.size(), 1u);
+    const auto &Calls = Result.MedFuncs.front().CallInfos;
+    ASSERT_EQ(Calls.size(), 1u);
+    ASSERT_TRUE(Calls.front().IsIndirect);
+    EXPECT_EQ(Calls.front().Args.size(), Kind == Setup::Fixed      ? 2u
+                                         : Kind == Setup::Separate ? 5u
+                                                                   : 4u);
+    if (Kind == Setup::Fixed || Full)
+      for (const auto &Source :
+           {liftEntries(Img, {Text}), liftLLVMCEntries(Img, {Text})}) {
+        const auto Body = body(Source, "walk_items");
+        ASSERT_FALSE(Body.empty()) << Source;
+        EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Body;
+      }
+  }
+}
+
 TEST(SysVCallContract, ACallThatLoadsNoVectorCountTakesWhatEveryWaySets) {
   // Each function sets RSI on one way and calls another import on the
   // other, then calls an import nothing describes with RDI set.  fixed()

@@ -63,6 +63,7 @@ add_neverd_component_library(NeverDIRMed
   X86/SEHSourceRoots.cpp
   abi/MedABIPass.cpp
   abi/X86/MedABIPassI386.cpp
+  abi/X86/MedABIPassSysV.cpp
   abi/MedABIPassSupport.cpp
   abi/MedFixedArityBounds.cpp
   abi/X86/MedABIPassWin64.cpp

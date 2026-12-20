@@ -53,6 +53,7 @@ struct BinaryImage;
 struct RelocationEntry;
 class MedEntryStackOffsets;
 class MedDefinitionIndex;
+class MedDefSiteIndex;
 class ValuesLeftByCalls;
 
 /// Nonnegative int32 size of a pre-register ABI Go call's trailing frame.
@@ -245,9 +246,31 @@ bool incomingArgumentReachesCall(const AbiCallContext &C, int ArgIndex,
 /// Go code.
 bool forwardsIndirectly(const MedFunc &Func, const BinaryImage &Img);
 
+/// Evidence for an indirect call with no complete prototype. Slots are the
+/// original integer register positions. Known is their declared prefix.
+struct CallbackSetup {
+  llvm::ArrayRef<MedVar> Arguments;
+  llvm::ArrayRef<int> Slots;
+  const std::vector<bool> &SetInBlock;
+  int Known;
+  const MedBlock *Entry;
+  /// Address used by a target load in the uninterrupted call setup.
+  const MedVar *TargetLoadBase;
+  /// A single untyped word stored at the call SP, if present.
+  const MedVar *StackWord;
+  MedDefSiteIndex &Definitions;
+  const ValuesLeftByCalls &Leftovers;
+};
+
+struct CallbackBounds {
+  size_t RegisterCount;
+  bool StackWordIsLocal = false;
+};
+
 /// The steps of call-ABI recovery that belong to one calling convention,
 /// each optional.  A convention defines its policy in its own file
-/// (MedABIPassWin64.cpp, MedABIPassI386.cpp) and abiCallPolicy() lists it;
+/// (MedABIPassWin64.cpp, MedABIPassI386.cpp, MedABIPassSysV.cpp)
+/// and abiCallPolicy() lists it;
 /// recoverCallAbi runs a step at its point when the policy has one.
 struct AbiCallPolicy {
   Arch TheArch = Arch::Unknown;
@@ -261,6 +284,10 @@ struct AbiCallPolicy {
   /// For a virtual call whose object is the first argument: take the result
   /// buffer the convention passes after it.
   void (*TakeVirtualCallResultBuffer)(AbiCallContext &C) = nullptr;
+  /// Bound inferred register arguments and distinguish an addressed local
+  /// from outgoing stack storage.
+  CallbackBounds (*BoundCallback)(const AbiCallContext &C,
+                                  const CallbackSetup &Setup) = nullptr;
   /// An empty first stack slot below a stored later one is an unused argument
   /// the compiler did not store, not the end of the argument list.
   bool LeadingStackGapIsUnusedArgument = false;

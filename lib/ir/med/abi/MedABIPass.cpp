@@ -1096,6 +1096,7 @@ findReachingStackPtr(const MedFunc &Func, const TargetRegInfo &TRI, int BlockId,
 } // namespace
 
 extern const AbiCallPolicy Win64AbiCallPolicy;
+extern const AbiCallPolicy SysVElfAbiCallPolicy;
 extern const AbiCallPolicy I386AbiCallPolicy;
 
 std::map<const MedOp *, MedVar> sourceCallStackPointers(const MedFunc &Func,
@@ -1595,8 +1596,8 @@ bool promoteFloatCallResult(MedFunc &Func, MedBlock &Blk, size_t OI,
 }
 
 const AbiCallPolicy *abiCallPolicy(Arch A, BinaryFormat F) {
-  static constexpr const AbiCallPolicy *Policies[] = {&Win64AbiCallPolicy,
-                                                      &I386AbiCallPolicy};
+  static constexpr const AbiCallPolicy *Policies[] = {
+      &Win64AbiCallPolicy, &SysVElfAbiCallPolicy, &I386AbiCallPolicy};
   for (BinaryFormat Wanted : {F, BinaryFormat::Unknown})
     for (const AbiCallPolicy *P : Policies)
       if (P->TheArch == A && P->Format == Wanted)
@@ -3391,6 +3392,7 @@ void recoverCallAbi(
       for (const auto &Promoted : PromoteParams)
         PromotedBefore.insert(Promoted.first);
       bool Arg0FromInBlock = FoundMask[0];
+      bool TargetLoadedInPredecessor = false;
       if (IntRegArgsApply) {
         const auto CollectSetup = [&](const MedBlock &Setup,
                                       bool ForwardCallResult) {
@@ -3400,6 +3402,11 @@ void recoverCallAbi(
                 endsCallArgumentSetup(Prev, /*RegistersOnly=*/true);
             if (Barrier && !ForwardCallResult)
               return false;
+            // A guard can separate a callback load from its call. Use
+            // the same uninterrupted setup walk as for register writes.
+            if (!ForwardCallResult && Prev.Opcode == NdOp::LOAD &&
+                Op.NumInputs == 1 && Prev.Output == Op.Inputs[0])
+              TargetLoadedInPredecessor = true;
             if (!ForwardCallResult &&
                 med_calling_conv_detail::isEntryLiveInCopy(Prev,
                                                            Prev.Output.RegOff))
@@ -5354,21 +5361,29 @@ void recoverCallAbi(
                   fixedArityCalleeName(*Img, FuncNames, RelocationSymbols, Op));
               Found != ArityBounds->end())
             ArityBound = Found->second;
-        // For a locally loaded SysV callback, find the entire suffix
-        // lacking setup on some path. A later established argument still
-        // fixes the positions of all preceding slots. Targets selected
-        // on different incoming edges need not have the same signature.
         size_t PartialTail = IntPart.size();
-        if (TheArch == Arch::X64 && Fmt == BinaryFormat::ELF &&
-            TargetLoadBase && Op.NumInputs == 1 &&
-            DefSites.find(Op.Inputs[0]).Block == &Blk) {
-          while (PartialTail) {
-            const int Slot = IntPartSlots[PartialTail - 1];
-            if (Slot <= 0 || Slot < Known || SetInBlock[Slot] ||
-                !PartialCallbackRegister(IntPart[PartialTail - 1],
-                                         IntParamRegs[Slot]))
-              break;
-            --PartialTail;
+        if (Policy && Policy->BoundCallback && UnboundIndirect &&
+            !GoRegisterCall && !IntegerSummary && !Op.SourceCallHint &&
+            !CI.ArgumentsInCalleeRegisterOrder && !CI.ArgumentsFromPrototype &&
+            !CI.SourceCalleeType && !Op.ScalarCallSignature &&
+            !Op.IntegerCallSignature && Op.NumInputs == 1 && !IntPart.empty()) {
+          const bool LocalLoad =
+              TargetLoadBase && (TargetLoadedInPredecessor ||
+                                 DefSites.find(Op.Inputs[0]).Block == &Blk);
+          const bool SingleStackWord =
+              !IndirectSretSetup && !Op.IsTailCall && HaveCallSpDelta &&
+              CallSpDelta < 0 && FoundFP.empty() && Op.CalleeStackArgs < 0 &&
+              StackPart.size() == 1 && StackPartOffsets.size() == 1 &&
+              StackPartOffsets.front() == 0;
+          const CallbackBounds Bounds = Policy->BoundCallback(
+              Ctx, {IntPart, IntPartSlots, SetInBlock, Known, EntryBlock,
+                    LocalLoad ? &*TargetLoadBase : nullptr,
+                    SingleStackWord ? &StackPart.front() : nullptr, DefSites,
+                    callLeftovers()});
+          PartialTail = Bounds.RegisterCount;
+          if (Bounds.StackWordIsLocal) {
+            StackPart.clear();
+            StackPartOffsets.clear();
           }
         }
         for (size_t I = 0; I < IntPart.size(); ++I) {

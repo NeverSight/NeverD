@@ -7943,6 +7943,90 @@ TEST(MedABIPass, LoadedSysVCallbackNeedsTheWholeSetupSuffix) {
   }
 }
 
+TEST(MedABIPass, SysVCallbackTableBaseDoesNotProveMissingArguments) {
+  constexpr Arch A = Arch::X64;
+  const auto Layout =
+      getTargetRegInfo(A).integerArgumentLayout(BinaryFormat::ELF);
+  for (bool Split : {false, true})
+    for (bool Complete : {false, true})
+      for (bool Above : {false, true}) {
+        SCOPED_TRACE(Split);
+        SCOPED_TRACE(Complete);
+        SCOPED_TRACE(Above);
+        MedFunc F;
+        F.Entry = 0x1000;
+        const int Blocks = Split ? 6 : 4;
+        F.Blocks.resize(Blocks);
+        for (int I = 0; I < Blocks; ++I) {
+          F.Blocks[I].Id = I;
+          F.Blocks[I].StartAddr = F.Entry + 16 * I;
+        }
+        F.Blocks[0].Succs = {1, 2};
+        for (int I : {1, 2}) {
+          F.Blocks[I].Preds = {0};
+          F.Blocks[I].Succs = {3};
+        }
+        auto &Join = F.Blocks[3];
+        Join.Preds = {1, 2};
+        auto Word = [&](int Slot, int Version) {
+          return reg(20 + Slot, Version, 8, Layout.Registers[Slot], A);
+        };
+        MedOp Prior;
+        Prior.Opcode = NdOp::CALL;
+        Prior.CallSiteId = 1;
+        Prior.addInput(MedVar::makeConst(0x2000, 8));
+        F.Blocks[2].Ops.push_back(Prior);
+        for (int Slot : {1, 2}) {
+          F.Blocks[1].Ops.push_back(unary(NdOp::COPY, Word(Slot, 1),
+                                          MedVar::makeConst(40 + Slot, 8)));
+          if (Complete)
+            F.Blocks[2].Ops.push_back(unary(NdOp::COPY, Word(Slot, 2),
+                                            MedVar::makeConst(60 + Slot, 8)));
+          else
+            F.CallClobbers.push_back({Word(Slot, 2), 1});
+          PhiNode Phi;
+          Phi.Output = Word(Slot, 3);
+          Phi.Args = {{1, Word(Slot, 1)}, {2, Word(Slot, 2)}};
+          Join.Phis.push_back(Phi);
+        }
+        // mov rdi, [object]; mov rcx, [rdi]; call [rcx + 96].
+        // RCX is necessary to reach the handler on either path. A real R8
+        // argument or complete lower setup must keep all the positions.
+        Join.Ops.push_back(unary(NdOp::LOAD, Word(0, 1), temp(60, 0, 8, A)));
+        Join.Ops.push_back(unary(NdOp::LOAD, Word(3, 1), Word(0, 1)));
+        if (Above)
+          Join.Ops.push_back(
+              unary(NdOp::COPY, Word(4, 1), MedVar::makeConst(9, 8)));
+        const auto Address = temp(61, 1, 8, A);
+        const auto Target = temp(62, 1, 8, A);
+        Join.Ops.push_back(binary(NdOp::INT_ADD, Address, Word(3, 1),
+                                  MedVar::makeConst(96, 8)));
+        Join.Ops.push_back(unary(NdOp::LOAD, Target, Address));
+        if (Split) {
+          Join.Succs = {4, 5};
+          F.Blocks[4].Preds = {3};
+          F.Blocks[4].Succs = {5};
+          F.Blocks[5].Preds = {3, 4};
+        }
+        MedOp Call;
+        Call.Opcode = NdOp::INDIR_CALL;
+        Call.CallSiteId = 2;
+        Call.addInput(Target);
+        F.Blocks[Split ? 4 : 3].Ops.push_back(Call);
+        BinaryImage Image;
+        Image.Arch = A;
+        Image.Format = BinaryFormat::ELF;
+        recoverCallAbi(F, A, {}, &Image);
+        ASSERT_EQ(F.CallInfos.size(), 2u);
+        const auto &CI = F.CallInfos.back();
+        ASSERT_TRUE(CI.IsIndirect);
+        ASSERT_EQ(CI.Args.size(), Above ? 5u : Complete ? 4u : 1u);
+        EXPECT_EQ(CI.Args[0], Word(0, 1));
+        if (Above || Complete)
+          EXPECT_EQ(CI.Args[3], Word(3, 1));
+      }
+}
+
 TEST(MedABIPass, DirectCallUsesWidestEquallySeededArgumentPhi) {
   constexpr Arch TheArch = Arch::AArch64;
   const TargetRegInfo &TRI = getTargetRegInfo(TheArch);
