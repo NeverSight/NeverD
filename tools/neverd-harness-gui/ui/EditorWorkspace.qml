@@ -25,6 +25,7 @@ Popup {
     readonly property bool viewingDiff: !!current && current === patch
     readonly property var dirtyPaths: tabs.filter(tab => tab.dirty).map(tab => tab.title)
     property bool showGit: false
+    property int followChange: 0
     property bool sidebar: true
     property string savedPreview
     property int savedLine: 1
@@ -85,8 +86,11 @@ Popup {
         if (current && !viewingDiff) returnPage = current
         patch.showDiff(path, text)
         showPage(patch)
+        if (followChange) patch.focusChange(gitPanel.git.nextHunk(followChange - 1, false))
+        followChange = 0
     }
     function closeDiff() {
+        followChange = 0
         if (viewingDiff) showPage(returnPage || tabs[tabs.length - 1] || null)
         returnPage = null
         patch.diffTitle = ""
@@ -197,7 +201,35 @@ Popup {
             acceptShortcuts: workspace.ready
             anchors.fill: parent
             visible: workspace.current === page
+            // A staged snapshot has no reliable positions in a working
+            // buffer. Never project it, or a saved diff over unsaved text.
+            reviewed: visible && !dirty && patch.diffTitle === title
+                      && gitPanel.git.diffPath === title && !gitPanel.git.diffStaged ? gitPanel.git : null
+            onRevealChange: row => {
+                workspace.showPage(patch)
+                patch.focusChange(row)
+            }
         }
+    }
+    component DiffSide: ActionButton {
+        required property bool staged
+        readonly property var entry: gitPanel.trusted && workspace.current
+            ? (staged ? gitPanel.git.staged : gitPanel.git.changes).find(item => item.path === workspace.current.title)
+            : null
+        readonly property string label: staged ? qsTranslate("GitPanel", "Staged") : qsTranslate("GitPanel", "Changes")
+        objectName: staged ? "gitShowStaged" : "gitShowChanges"
+        visible: !!entry?.available
+        enabled: !workspace.pending
+        checked: workspace.viewingDiff && gitPanel.git.diffStaged === staged
+        quiet: true
+        glyph: staged ? "check" : "diff"
+        glyphColor: checked ? Theme.activityInk : Theme.secondary
+        hint: label
+        text: editArea.width >= 590 ? label : ""
+        font.pointSize: Theme.smallPointSize
+        Layout.preferredHeight: Theme.navigationHeight
+        Layout.maximumWidth: Math.max(Theme.rowHeight, editArea.width * 0.23)
+        onClicked: gitPanel.git.showDiff(entry.path, staged)
     }
     PathDialog {
         id: files
@@ -408,7 +440,10 @@ Popup {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         onShowDiff: (path, text) => workspace.presentDiff(path, text)
-                        onChanged: if (!git.diffPath && patch.diffTitle) workspace.closeDiff()
+                        onChanged: {
+                            if (!git.diffPath && patch.diffTitle) workspace.closeDiff()
+                            if (!visible && git.problem) workspace.problem = git.problem
+                        }
                     }
                 }
             }
@@ -462,7 +497,13 @@ Popup {
                                         Layout.minimumWidth: 0
                                         glyph: tab.modelData?.diff ? "diff" : Theme.fileGlyph(tab.modelData?.language)
                                         glyphColor: tab.active ? Theme.fileInk(glyph) : Theme.secondary
-                                        text: tab.modelData?.filename ?? ""
+                                        text: {
+                                            const page = tab.modelData
+                                            if (!page) return ""
+                                            if (page.diff || !workspace.tabs.some(t => t !== page && t.filename === page.filename))
+                                                return page.filename
+                                            return page.title
+                                        }
                                         elideMode: Text.ElideMiddle
                                         hint: tab.modelData?.title ?? ""
                                         onClicked: workspace.showPage(tab.modelData)
@@ -506,16 +547,10 @@ Popup {
                                 onScroll: (distance, precise) => tabWheel.advance(distance, precise)
                             }
                         }
-                        Label {
-                            visible: workspace.viewingDiff
-                            textFormat: Text.PlainText
-                            text: gitPanel.git.diffStaged ? qsTranslate("GitPanel", "Staged") : qsTranslate("GitPanel", "Changes")
-                            font.pointSize: Theme.smallPointSize
-                            color: Theme.secondary
-                            elide: Text.ElideRight
-                            Layout.maximumWidth: tabList.width / 2
-                        }
+                        DiffSide { staged: false }
+                        DiffSide { staged: true }
                         ActionButton {
+                            objectName: "gitEditFile"
                             visible: workspace.viewingDiff
                             glyph: "edit"; hint: qsTr("Edit file")
                             onClicked: workspace.revealDiffFile()
@@ -560,6 +595,11 @@ Popup {
                         anchors.fill: parent
                         visible: workspace.viewingDiff
                         revision: gitPanel.git
+                        mayStage: !workspace.pending && (gitPanel.git.diffStaged || !workspace.dirtyPaths.includes(diffTitle))
+                        onApplyChange: row => {
+                            workspace.followChange = revision.nextHunk(row + 1, true)
+                            revision.stageHunk(row)
+                        }
                     }
                     PaneHint {
                         anchors.centerIn: parent

@@ -13,12 +13,12 @@
 #include "HarnessAppearance.h"
 
 #include "DesktopContrast.h"
+#include "DesktopFonts.h"
 #include "platform/Translation.h"
 #include "platform/WorkbenchSettings.h"
 
 #include <QDir>
 #include <QFile>
-#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -42,8 +42,9 @@ const QVariantMap DefaultPreferences{{"language", "workbench"},
                                      {"codePx", 0}};
 
 bool validPreferences(const QJsonObject &values) {
-  if (values.contains("sidebarWidth") && values["sidebarWidth"].toInt(-1) < 0)
-    return false;
+  for (const auto *key : {"sidebarWidth", "detailsWidth"})
+    if (values.contains(key) && values[key].toInt(-1) < 0)
+      return false;
   const auto language = values["language"].toString();
   if (language != "workbench" && language != "system" &&
       !interfaceLanguages().contains(language))
@@ -151,17 +152,24 @@ QString HarnessAppearance::systemLanguage(const QStringList &preferred) {
   return "en";
 }
 
+// Keep controls at the workbench size, but preserve the reading column's
+// 14-pixel minimum (including when coming from a 13-pixel desktop).
+qreal HarnessAppearance::defaultConversationPoints() const {
+  return qMax(DesktopFont.pointSizeF(), 14 * PointsPerPixel);
+}
+
 // Give the wider monospace face one logical pixel less than prose. Derive
 // both from the desktop, never from another role's saved override.
 qreal HarnessAppearance::defaultCodePoints() const {
-  return DesktopFont.pointSizeF() - PointsPerPixel;
+  return defaultConversationPoints() - PointsPerPixel;
 }
 
 QVariantMap HarnessAppearance::defaults() const {
   const auto px = qRound(DesktopFont.pointSizeF() / PointsPerPixel);
-  return {{"interfacePx", px},
-          {"conversationPx", px},
-          {"codePx", qRound(defaultCodePoints() / PointsPerPixel)}};
+  return {
+      {"interfacePx", px},
+      {"conversationPx", qRound(defaultConversationPoints() / PointsPerPixel)},
+      {"codePx", qRound(defaultCodePoints() / PointsPerPixel)}};
 }
 
 qreal HarnessAppearance::points(const QString &key, qreal automatic) const {
@@ -170,8 +178,8 @@ qreal HarnessAppearance::points(const QString &key, qreal automatic) const {
 }
 
 int HarnessAppearance::adjustReadingSize(int step) {
-  const int base = qRound(points("conversationPx", DesktopFont.pointSizeF()) /
-                          PointsPerPixel);
+  const int base = qRound(
+      points("conversationPx", defaultConversationPoints()) / PointsPerPixel);
   const int offset = step ? qBound(FirstPixelSize - base, ReadingOffset + step,
                                    LastPixelSize - base)
                           : 0;
@@ -194,7 +202,7 @@ qreal HarnessAppearance::readingPoints(qreal base) const {
 }
 
 qreal HarnessAppearance::conversationPoints() const {
-  return readingPoints(points("conversationPx", DesktopFont.pointSizeF()));
+  return readingPoints(points("conversationPx", defaultConversationPoints()));
 }
 
 qreal HarnessAppearance::codePoints() const {
@@ -202,15 +210,8 @@ qreal HarnessAppearance::codePoints() const {
 }
 
 void HarnessAppearance::updateFonts() {
-  const QString han = Language == "zh-TW" ? "Noto Sans CJK TC"
-                      : Language == "ja"  ? "Noto Sans CJK JP"
-                      : Language == "ko"  ? "Noto Sans CJK KR"
-                                          : "Noto Sans CJK SC";
-  QFontDatabase::setApplicationFallbackFontFamilies(QChar::Script_Han, {han});
-  QFontDatabase::setApplicationFallbackFontFamilies(QChar::Script_Common,
-                                                    {han});
-  InterfaceFont = DesktopFont;
-  InterfaceFont.setFamilies({"Noto Sans", han, "JetBrains Mono NL"});
+  InterfaceFont = gui::fonts::withDesktopMetrics(DesktopFont);
+  InterfaceFont.setFamilies(gui::fonts::configureFallbacks(Language));
   InterfaceFont.setPointSizeF(points("interfacePx", DesktopFont.pointSizeF()));
   QGuiApplication::setFont(InterfaceFont);
   emit fontsChanged();

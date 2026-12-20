@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.81"
+  version: "1.82"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Check in-window path selection, source navigation, unsaved tabs and staged-only Git review in Harness."
+  changelog: "Match the workbench canvas and fonts; check both grips, movable pickers, call copies and single-block Git review."
 ---
 # Qt UI Design
 
@@ -24,8 +24,9 @@ Apply its desktop density and layout guidance in place of
 the generic sizing defaults below; preserve accessibility requirements and the
 user's current instructions.
 For the standalone Harness, use [the conversation and composer rules](references/neverd-desktop.md#the-harness-window)
-rather than the workbench's dense command colors. Check both chat inputs,
-their keyboard paths, and a rendered answer, not just the welcome page.
+for the same Dark+ or Light+ paper and rails, with quieter chat controls.
+Check the two inputs, their keyboard paths and a rendered answer, not just
+the welcome page. Never blend an icon color into the reading background.
 Compare the same conversation before and after the change. Include a code
 fence, a parked draft and a finished tool call. Check Copy, Edit and More
 before moving the pointer. Include one failed tool in an otherwise successful
@@ -48,7 +49,9 @@ once and that browsing it grants nothing. With several side tabs open,
 narrow the window, search for a hidden tab and dismiss the picker. Hide and
 restore the pane, then close tabs down to zero. Check focus, the view menu
 and the saved side draft. In Progress, copy both truncated file details and
-verify the full values. Mirror the window and check its floating pane.
+verify the full values. Drag both inner edges through the width where
+reply actions change rows. Check the independent saved widths and reset
+one. Mirror the window and check its floating pane.
 Preview another theme and a large font together, then leave without saving.
 Compare empty and populated Tool Center pages at the same size.
 
@@ -59,9 +62,11 @@ check a display name identical to the ID and a genuinely different alias.
 Try an exact path with a line range, a wrapped long line and a horizontal
 scroll. Cancel a jump: the selection and both scroll axes should survive.
 Use the themed picker for Open, Save, folders and overwrites. Check that
-its keys do not reach the editor behind it. Change a file externally while
-a tab is dirty. In a disposable Git project compare the staged and saved
-versions of the same file, then re-stage externally before confirming.
+its keys do not reach the editor behind it. Move and resize it with a
+selection, restore it, then navigate a clipped path. Move and duplicate
+selected lines, undo and change a dirty file externally. In a disposable
+repository, review two separated Git blocks, stage just the later one,
+then re-stage externally before confirming.
 
 Open a project with both an object and a conversation selected. Compare
 the two resting row fills in the rendered sidebar, not just a theme swatch.
@@ -84,8 +89,9 @@ Open a long reply's outline, filter by language and jump to a fence.
 Return to the same line. Quote that block with a different phrase selected:
 the phrase, clipboard and draft must survive. In a tool-heavy reply, check
 the folded counts without loading the trace. Expand once to find an early
-failure and expand again for the full list. Scroll its glyphs off both edges
-in the software renderer, including at 2×.
+failure and expand again for the full list. Check single-call and failed-only
+copies with an isolated clipboard. Scroll the glyphs off both edges at 2×.
+Place the outline and return controls outside both reading columns.
 Select the third occurrence of a word in code and open **Find**. Check the
 highlight as well as the count. With both searches open, step from each
 draft without moving the other pane or taking focus from the composer.

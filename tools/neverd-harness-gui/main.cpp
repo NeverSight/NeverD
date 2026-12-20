@@ -10,6 +10,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "Config.h"
+#include "DesktopFonts.h"
 #include "app/MarkdownDocument.h"
 #include "app/PathDirectory.h"
 #include "app/ProjectDocument.h"
@@ -26,7 +27,7 @@
 #include <QDebug>
 #include <QDir>
 #include <QFile>
-#include <QFontDatabase>
+#include <QFont>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QImage>
@@ -43,7 +44,6 @@
 #include <QStyleHints>
 #include <QTextStream>
 #include <QTimer>
-#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -144,11 +144,12 @@ int main(int argc, char **argv) {
 #endif
   QGuiApplication app(argc, argv);
 #if defined(Q_OS_WIN) && QT_CONFIG(freetype)
-  if (selectFreeType) {
+  if (selectFreeType)
     qunsetenv("QT_QPA_PLATFORM");
-    QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
-  }
 #endif
+  // Match the workbench's native glyph rasterization, including CJK at
+  // small sizes. Set the default before any QML text items are created.
+  QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
   QCoreApplication::setApplicationName("neverd-harness-gui");
   QCoreApplication::setApplicationVersion("0.1.0");
   QCoreApplication::setOrganizationName("NeverSight");
@@ -157,21 +158,12 @@ int main(int argc, char **argv) {
 #endif
   app.setDesktopFileName(QStringLiteral("neverd-harness-gui"));
   app.setWindowIcon(QIcon(":/harness/icons/brand.svg"));
-  for (const char *name :
-       {"NotoSans.ttf", "NotoSansCJK.ttc", "JetBrainsMonoNL-Regular.ttf",
-        "JetBrainsMonoNL-Medium.ttf", "JetBrainsMonoNL-Bold.ttf"})
-    if (QFontDatabase::addApplicationFont(QStringLiteral(":/harness/fonts/") +
-                                          QLatin1String(name)) < 0)
-      qFatal("Unable to load the bundled Harness font %s", name);
-  QFont uiFont = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
-  const auto dpi = app.primaryScreen()->logicalDotsPerInchY();
-  const qreal points = uiFont.pointSizeF() > 0
-                           ? uiFont.pointSizeF()
-                           : uiFont.pixelSize() * 72.0 / dpi;
-  // The desktop font provides the defaults for the three independent sizes.
-  uiFont.setPointSizeF(std::max(points, 14.0 * 72.0 / dpi));
+  neverd::gui::fonts::loadBundled(QStringLiteral(":/harness/fonts/"));
+  QFont uiFont = neverd::gui::fonts::readingFont();
+  if (uiFont.pointSizeF() <= 0)
+    uiFont.setPointSizeF(uiFont.pixelSize() * 72.0 /
+                         app.primaryScreen()->logicalDotsPerInchY());
   uiFont.setStyleName({});
-  uiFont.setHintingPreference(QFont::PreferNoHinting);
 
   // Use the selected data directory's language for Qt's help and errors too.
   QCommandLineParser options;

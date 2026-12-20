@@ -114,6 +114,14 @@
         <source>Ln %1, Col %2</source>
         <translation>行 %1，欄 %2</translation>
     </message>
+    <message>
+        <source>Stage block</source>
+        <translation>暫存此區塊</translation>
+    </message>
+    <message>
+        <source>Unstage block</source>
+        <translation>取消暫存此區塊</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -361,6 +369,14 @@
     <message>
         <source>Create</source>
         <translation>建立</translation>
+    </message>
+    <message>
+        <source>Items: %1</source>
+        <translation>共 %1 項</translation>
+    </message>
+    <message>
+        <source>Locations</source>
+        <translation>位置</translation>
     </message>
 </context>
 <context>
@@ -1532,6 +1548,22 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Read project file</source>
         <translation>讀取專案檔案</translation>
+    </message>
+    <message>
+        <source>Clear filter</source>
+        <translation>清除篩選</translation>
+    </message>
+    <message>
+        <source>Copy failed calls</source>
+        <translation>複製失敗記錄</translation>
+    </message>
+    <message>
+        <source>Copy tool call</source>
+        <translation>複製本次呼叫</translation>
+    </message>
+    <message>
+        <source>Show failed calls only</source>
+        <translation>僅顯示失敗</translation>
     </message>
 </context>
 <context>
@@ -4274,6 +4306,10 @@ Notes, scripts and reports appear here.</source>
         <source>Git timed out. Check the repository before retrying.</source>
         <translation>Git 操作逾時。請先檢查儲存庫狀態再重試。</translation>
     </message>
+    <message>
+        <source>The diff changed. Refresh and review it again.</source>
+        <translation>差異已變更，請重新整理後再次檢查。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -5573,6 +5609,18 @@ Notes, scripts and reports appear here.</source>
         <source>Toggle sidebar</source>
         <translation>顯示或隱藏側邊欄</translation>
     </message>
+    <message>
+        <source>Duplicate line</source>
+        <translation>複製行</translation>
+    </message>
+    <message>
+        <source>Move line</source>
+        <translation>移動行</translation>
+    </message>
+    <message>
+        <source>Stage or unstage block</source>
+        <translation>暫存或取消暫存目前區塊</translation>
+    </message>
 </context>
 <context>
     <name>QueryField</name>
@@ -6249,6 +6297,25 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Alert at reported tokens in this chat (this window only)</source>
         <translation>此對話累計回報多少 token 時提醒（僅此視窗）</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::PathDirectory</name>
+    <message>
+        <source>Desktop</source>
+        <translation>桌面</translation>
+    </message>
+    <message>
+        <source>Documents</source>
+        <translation>文件</translation>
+    </message>
+    <message>
+        <source>Downloads</source>
+        <translation>下載項目</translation>
+    </message>
+    <message>
+        <source>Home</source>
+        <translation>個人資料夾</translation>
     </message>
 </context>
 </TS>

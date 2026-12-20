@@ -138,6 +138,8 @@ ColumnLayout {
     ScrollList {
         id: changes
         objectName: "gitEntries"
+        property bool hideStaged: false
+        property bool hideWorking: false
         visible: panel.trusted
         Layout.fillWidth: true
         Layout.fillHeight: true
@@ -149,7 +151,10 @@ ColumnLayout {
             for (const stage of [true, false]) {
                 const part = stage ? repo.staged : repo.changes
                 if (!part.length) continue
-                result.push({header: (stage ? qsTr("Staged") : qsTr("Changes")) + "  ·  " + part.length})
+                const collapsed = stage ? hideStaged : hideWorking
+                result.push({header: (stage ? qsTr("Staged") : qsTr("Changes")) + "  ·  " + part.length,
+                             staged: stage, collapsed})
+                if (collapsed) continue
                 for (const item of part) result.push({staged: stage, path: item.path, status: item.status, available: item.available})
             }
             return result
@@ -162,18 +167,20 @@ ColumnLayout {
             height: Theme.navigationHeight
             readonly property bool header: !!modelData.header
             readonly property bool active: repo.diffPath === modelData.path && repo.diffStaged === modelData.staged
-            Label {
+            ActionButton {
+                objectName: row.modelData.staged ? "foldStaged" : "foldChanges"
                 visible: row.header
                 anchors.fill: parent
-                verticalAlignment: Text.AlignVCenter
-                leftPadding: Theme.spaceTiny
-                rightPadding: Theme.spaceTiny
+                glyph: row.modelData.collapsed ? "chevron_right" : "chevron_down"
+                glyphColor: Theme.quiet
+                clipGlyph: Theme.clipsGlyph(this, changes)
                 font.pointSize: Theme.smallPointSize
                 font.weight: Font.Medium
-                textFormat: Text.PlainText
                 text: row.modelData.header || ""
-                elide: Text.ElideRight
-                color: Theme.secondary
+                onClicked: {
+                    if (row.modelData.staged) changes.hideStaged = !changes.hideStaged
+                    else changes.hideWorking = !changes.hideWorking
+                }
             }
             Rectangle {
                 anchors.fill: parent

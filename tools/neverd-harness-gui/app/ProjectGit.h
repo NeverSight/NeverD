@@ -10,6 +10,7 @@
 #ifndef NEVERD_TOOLS_HARNESS_APP_PROJECTGIT_H
 #define NEVERD_TOOLS_HARNESS_APP_PROJECTGIT_H
 
+#include <QHash>
 #include <QObject>
 #include <QPoint>
 #include <QVariantList>
@@ -32,6 +33,7 @@ class ProjectGit : public QObject {
   Q_PROPERTY(int deletions READ deletions NOTIFY statusChanged)
   Q_PROPERTY(int lastLine READ lastLine NOTIFY statusChanged)
   Q_PROPERTY(int hunkCount READ hunkCount NOTIFY statusChanged)
+  Q_PROPERTY(bool canStageHunk READ canStageHunk NOTIFY statusChanged)
 
 public:
   using QObject::QObject;
@@ -48,10 +50,16 @@ public:
   int deletions() const;
   int lastLine() const;
   int hunkCount() const;
+  bool canStageHunk() const;
 
   /// One-based patch rows. Zero on either side means there is no line.
   Q_INVOKABLE QPoint lineNumbers(int row) const;
   Q_INVOKABLE int nextHunk(int row, bool backward) const;
+  Q_INVOKABLE int hunkAt(int row) const;
+  /// (patch row, -1 deletion / 0 modification / 1 insertion) for a
+  /// working-file line. A zero row means there is no marker.
+  Q_INVOKABLE QPoint changeAt(int line) const;
+  Q_INVOKABLE void stageHunk(int row);
 
   Q_INVOKABLE void trust(const QString &directory);
   Q_INVOKABLE void refresh();
@@ -66,11 +74,12 @@ signals:
   void diffReady();
 
 private:
-  enum class Operation { Refresh, Diff, Stage, Unstage, Commit };
+  enum class Operation { Refresh, Diff, Stage, Unstage, Hunk, Commit };
   void run(Operation operation, const QString &file = {}, bool staged = false,
-           const QString &message = {});
+           const QString &message = {}, int hunk = 0);
 
   void indexDiff();
+  QByteArray selectedPatch(int hunk) const;
 
   bool Busy = false;
   bool CanCommit = false;
@@ -81,7 +90,13 @@ private:
   QString Problem;
   QString Diff;
   QList<QPoint> Lines;
-  QList<int> Hunks;
+  struct Hunk {
+    int Row;
+    qsizetype Offset;
+  };
+  QList<Hunk> Hunks;
+  QHash<int, QPoint> Markers;
+  bool CanStageHunk = false;
   int Added = 0;
   int Removed = 0;
   int LastLine = 0;

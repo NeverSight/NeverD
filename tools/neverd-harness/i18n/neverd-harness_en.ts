@@ -114,6 +114,14 @@
         <source>Ln %1, Col %2</source>
         <translation>Ln %1, Col %2</translation>
     </message>
+    <message>
+        <source>Stage block</source>
+        <translation>Stage block</translation>
+    </message>
+    <message>
+        <source>Unstage block</source>
+        <translation>Unstage block</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -361,6 +369,14 @@
     <message>
         <source>Create</source>
         <translation>Create</translation>
+    </message>
+    <message>
+        <source>Items: %1</source>
+        <translation>Items: %1</translation>
+    </message>
+    <message>
+        <source>Locations</source>
+        <translation>Locations</translation>
     </message>
 </context>
 <context>
@@ -1532,6 +1548,22 @@ Analysis revision %3 · %4</translation>
     <message>
         <source>Read project file</source>
         <translation>Read project file</translation>
+    </message>
+    <message>
+        <source>Clear filter</source>
+        <translation>Clear filter</translation>
+    </message>
+    <message>
+        <source>Copy failed calls</source>
+        <translation>Copy failed calls</translation>
+    </message>
+    <message>
+        <source>Copy tool call</source>
+        <translation>Copy tool call</translation>
+    </message>
+    <message>
+        <source>Show failed calls only</source>
+        <translation>Show failed calls only</translation>
     </message>
 </context>
 <context>
@@ -4274,6 +4306,10 @@ Notes, scripts and reports appear here.</translation>
         <source>Git timed out. Check the repository before retrying.</source>
         <translation>Git timed out. Check the repository before retrying.</translation>
     </message>
+    <message>
+        <source>The diff changed. Refresh and review it again.</source>
+        <translation>The diff changed. Refresh and review it again.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -5573,6 +5609,18 @@ Notes, scripts and reports appear here.</translation>
         <source>Toggle sidebar</source>
         <translation>Toggle sidebar</translation>
     </message>
+    <message>
+        <source>Duplicate line</source>
+        <translation>Duplicate line</translation>
+    </message>
+    <message>
+        <source>Move line</source>
+        <translation>Move line</translation>
+    </message>
+    <message>
+        <source>Stage or unstage block</source>
+        <translation>Stage or unstage block</translation>
+    </message>
 </context>
 <context>
     <name>QueryField</name>
@@ -6249,6 +6297,25 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Alert at reported tokens in this chat (this window only)</source>
         <translation>Alert at reported tokens in this chat (this window only)</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::PathDirectory</name>
+    <message>
+        <source>Desktop</source>
+        <translation>Desktop</translation>
+    </message>
+    <message>
+        <source>Documents</source>
+        <translation>Documents</translation>
+    </message>
+    <message>
+        <source>Downloads</source>
+        <translation>Downloads</translation>
+    </message>
+    <message>
+        <source>Home</source>
+        <translation>Home</translation>
     </message>
 </context>
 </TS>

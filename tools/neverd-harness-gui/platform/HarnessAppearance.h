@@ -84,6 +84,7 @@ private:
   Mode resolveTheme(const QString &choice) const;
   void showTheme();
   void updateFonts();
+  qreal defaultConversationPoints() const;
   qreal defaultCodePoints() const;
   qreal points(const QString &key, qreal automatic) const;
   qreal readingPoints(qreal base) const;

@@ -114,6 +114,14 @@
         <source>Ln %1, Col %2</source>
         <translation>Riga %1, col. %2</translation>
     </message>
+    <message>
+        <source>Stage block</source>
+        <translation>Prepara blocco</translation>
+    </message>
+    <message>
+        <source>Unstage block</source>
+        <translation>Rimuovi dall’indice</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -361,6 +369,14 @@
     <message>
         <source>Create</source>
         <translation>Crea</translation>
+    </message>
+    <message>
+        <source>Items: %1</source>
+        <translation>Elementi: %1</translation>
+    </message>
+    <message>
+        <source>Locations</source>
+        <translation>Posizioni</translation>
     </message>
 </context>
 <context>
@@ -1532,6 +1548,22 @@ Revisione dell’analisi %3 · %4</translation>
     <message>
         <source>Read project file</source>
         <translation>Lettura del file di progetto</translation>
+    </message>
+    <message>
+        <source>Clear filter</source>
+        <translation>Cancella filtro</translation>
+    </message>
+    <message>
+        <source>Copy failed calls</source>
+        <translation>Copia chiamate fallite</translation>
+    </message>
+    <message>
+        <source>Copy tool call</source>
+        <translation>Copia chiamata strumento</translation>
+    </message>
+    <message>
+        <source>Show failed calls only</source>
+        <translation>Mostra solo chiamate fallite</translation>
     </message>
 </context>
 <context>
@@ -4274,6 +4306,10 @@ Qui compaiono note, script e rapporti.</translation>
         <source>Git timed out. Check the repository before retrying.</source>
         <translation>Tempo scaduto per Git. Controlla il repository prima di riprovare.</translation>
     </message>
+    <message>
+        <source>The diff changed. Refresh and review it again.</source>
+        <translation>Le differenze sono cambiate. Aggiorna e ricontrolla.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -5573,6 +5609,18 @@ Qui compaiono note, script e rapporti.</translation>
         <source>Toggle sidebar</source>
         <translation>Mostra o nascondi barra laterale</translation>
     </message>
+    <message>
+        <source>Duplicate line</source>
+        <translation>Duplica riga</translation>
+    </message>
+    <message>
+        <source>Move line</source>
+        <translation>Sposta riga</translation>
+    </message>
+    <message>
+        <source>Stage or unstage block</source>
+        <translation>Aggiungi o rimuovi blocco dall’indice</translation>
+    </message>
 </context>
 <context>
     <name>QueryField</name>
@@ -6249,6 +6297,25 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>Alert at reported tokens in this chat (this window only)</source>
         <translation>Avviso alla soglia di token segnalati in questa chat (solo questa finestra)</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::PathDirectory</name>
+    <message>
+        <source>Desktop</source>
+        <translation>Scrivania</translation>
+    </message>
+    <message>
+        <source>Documents</source>
+        <translation>Documenti</translation>
+    </message>
+    <message>
+        <source>Downloads</source>
+        <translation>Download</translation>
+    </message>
+    <message>
+        <source>Home</source>
+        <translation>Cartella Inizio</translation>
     </message>
 </context>
 </TS>

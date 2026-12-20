@@ -60,27 +60,55 @@ QString PathDirectory::location() const {
   return QDir::toNativeSeparators(Location);
 }
 
+QVariantList PathDirectory::ancestors() const {
+  // Keep native roots intact. A path component is a label, not a URL;
+  // never decode names, resolve symlinks or enumerate a parent to show it.
+  QVariantList trail;
+  auto path = Location;
+  while (!path.isEmpty()) {
+    const QFileInfo info(path);
+    auto parent = info.absolutePath();
+#ifdef Q_OS_WIN
+    if (path.startsWith("//") && path.count('/') <= 3)
+      parent = path; // UNC share
+#endif
+    const auto native = QDir::toNativeSeparators(path);
+    trail.prepend(
+        QVariantMap{{"path", native},
+                    {"title", path == parent ? native : info.fileName()}});
+    if (path == parent)
+      break;
+    path = parent;
+  }
+  return trail;
+}
+
 bool PathDirectory::loading() const { return Loading; }
 
 QVariantList PathDirectory::places() const {
   QVariantList result;
   QStringList seen;
-  const auto add = [&](const QString &path, const QString &name) {
+  const auto add = [&](const QString &path, const QString &name,
+                       const QString &glyph) {
     if (path.isEmpty() || seen.contains(path) || !QFileInfo(path).isDir())
       return;
     seen.append(path);
-    result.append(
-        QVariantMap{{"path", QDir::toNativeSeparators(path)}, {"title", name}});
+    result.append(QVariantMap{{"path", QDir::toNativeSeparators(path)},
+                              {"title", name},
+                              {"glyph", glyph}});
   };
-  for (const auto type :
-       {QStandardPaths::HomeLocation, QStandardPaths::DesktopLocation,
-        QStandardPaths::DocumentsLocation, QStandardPaths::DownloadLocation})
-    add(QStandardPaths::writableLocation(type),
-        QStandardPaths::displayName(type));
+  add(QStandardPaths::writableLocation(QStandardPaths::HomeLocation),
+      tr("Home"), "home");
+  add(QStandardPaths::writableLocation(QStandardPaths::DesktopLocation),
+      tr("Desktop"), "desktop");
+  add(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation),
+      tr("Documents"), "documents");
+  add(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),
+      tr("Downloads"), "downloads");
   for (const auto &drive : QDir::drives())
-    add(drive.filePath(), QDir::toNativeSeparators(drive.filePath()));
+    add(drive.filePath(), QDir::toNativeSeparators(drive.filePath()), "volume");
 #ifdef Q_OS_MACOS
-  add("/Volumes", "Volumes");
+  add("/Volumes", "Volumes", "volume");
 #endif
   return result;
 }

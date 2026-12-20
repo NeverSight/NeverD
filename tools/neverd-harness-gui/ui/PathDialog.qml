@@ -24,24 +24,134 @@ Dialog {
     parent: Overlay.overlay
     popupType: Popup.Item
     onInitialPathChanged: currentFolder = ""
-    onAboutToShow: selectedFiles = []
-    anchors.centerIn: parent
+    onAboutToShow: {
+        selectedFiles = []
+        expanded = false
+        placement = Qt.rect(0, 0, 0, 0)
+    }
     modal: true
     focus: true
-    padding: Theme.spaceMedium
-    topPadding: Theme.spaceSmall
-    width: Math.min(900, parent.width - 36)
-    height: Math.min(600, parent.height - 36)
+    padding: 1
+    bottomPadding: Theme.spaceSmall + Theme.spaceTiny
+    // Keep the user's rectangle separate from the available space. Shrinking
+    // the host must not strand a corner, or lose the restored position.
+    property rect placement
+    property bool expanded: false
+    readonly property int inset: Theme.spaceSmall
+    readonly property int roomWidth: Math.max(0, parent.width - 2 * inset)
+    readonly property int roomHeight: Math.max(0, parent.height - 2 * inset)
+    readonly property int minWidth: Math.min(roomWidth, Math.max(620, 16 * Theme.rowHeight))
+    readonly property int minHeight: Math.min(roomHeight, Math.max(380, 10 * Theme.rowHeight))
+    function bounded(value, lower, upper) { return Math.max(lower, Math.min(Math.round(value), upper)) }
+    width: expanded ? roomWidth : bounded(placement.width || Math.min(900, parent.width - 36), minWidth, roomWidth)
+    height: expanded ? roomHeight : bounded(placement.height || Math.min(600, parent.height - 36), minHeight, roomHeight)
+    x: bounded(placement.width ? placement.x : (parent.width - width) / 2, inset, parent.width - inset - width)
+    y: bounded(placement.height ? placement.y : (parent.height - height) / 2, inset, parent.height - inset - height)
     closePolicy: browser.item && browser.item.question ? Popup.NoAutoClose : Popup.CloseOnEscape
     Overlay.modal: ModalDim {}
-    background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
-    header: SheetHeading {
-        leftPadding: Theme.spaceMedium + (rtl ? 0 : indent)
-        rightPadding: Theme.spaceMedium + (rtl ? indent : 0)
-        padding: Theme.spaceMedium
-        glyph: dialog.saving ? "save" : dialog.folders ? "folder" : "open"
-        ink: Theme.draftInk
-        text: dialog.title
+    // Use overlay coordinates, not deltas measured on the moving surface.
+    // Zero edges denotes the title. Edge directions are physical even in RTL.
+    component Grip: MouseArea {
+        required property int edges
+        readonly property bool atLeft: (edges & Qt.LeftEdge) !== 0
+        readonly property bool atRight: (edges & Qt.RightEdge) !== 0
+        readonly property bool atTop: (edges & Qt.TopEdge) !== 0
+        readonly property bool atBottom: (edges & Qt.BottomEdge) !== 0
+        property point origin
+        property rect start
+        preventStealing: true
+        cursorShape: !edges ? (pressed && !dialog.expanded ? Qt.ClosedHandCursor : Qt.ArrowCursor)
+                   : !atLeft && !atRight ? Qt.SizeVerCursor : !atTop && !atBottom ? Qt.SizeHorCursor
+                   : atLeft === atTop ? Qt.SizeFDiagCursor : Qt.SizeBDiagCursor
+        onPressed: mouse => {
+            origin = mapToItem(dialog.parent, mouse.x, mouse.y)
+            start = Qt.rect(dialog.x, dialog.y, dialog.width, dialog.height)
+        }
+        onPositionChanged: mouse => {
+            if (!pressed || dialog.expanded) return
+            const point = mapToItem(dialog.parent, mouse.x, mouse.y)
+            const dx = Math.round(point.x - origin.x)
+            const dy = Math.round(point.y - origin.y)
+            if (!edges) {
+                const x = dialog.bounded(start.x + dx, dialog.inset, dialog.parent.width - start.width - dialog.inset)
+                const y = dialog.bounded(start.y + dy, dialog.inset, dialog.parent.height - start.height - dialog.inset)
+                dialog.placement = Qt.rect(x, y, start.width, start.height)
+                return
+            }
+            const endX = start.x + start.width
+            const endY = start.y + start.height
+            const x1 = atLeft ? dialog.bounded(start.x + dx, dialog.inset, endX - dialog.minWidth) : start.x
+            const y1 = atTop ? dialog.bounded(start.y + dy, dialog.inset, endY - dialog.minHeight) : start.y
+            const x2 = atRight ? dialog.bounded(endX + dx, x1 + dialog.minWidth, dialog.parent.width - dialog.inset) : endX
+            const y2 = atBottom ? dialog.bounded(endY + dy, y1 + dialog.minHeight, dialog.parent.height - dialog.inset) : endY
+            dialog.placement = Qt.rect(x1, y1, x2 - x1, y2 - y1)
+        }
+        onDoubleClicked: if (!edges) dialog.expanded = !dialog.expanded
+    }
+    background: Surface {
+        glass: true
+        color: Theme.surface
+        Repeater {
+            model: dialog.expanded ? [] : [Qt.LeftEdge, Qt.RightEdge, Qt.TopEdge, Qt.BottomEdge,
+                   Qt.LeftEdge | Qt.TopEdge, Qt.RightEdge | Qt.TopEdge,
+                   Qt.LeftEdge | Qt.BottomEdge, Qt.RightEdge | Qt.BottomEdge]
+            delegate: Grip {
+                required property int modelData
+                edges: modelData
+                readonly property int extent: (atLeft || atRight) && (atTop || atBottom) ? 10 : 6
+                width: atLeft || atRight ? extent : parent.width
+                height: atTop || atBottom ? extent : parent.height
+                x: atRight ? parent.width - width : 0
+                y: atBottom ? parent.height - height : 0
+            }
+        }
+    }
+    header: RowLayout {
+        spacing: 0
+        SheetHeading {
+            Layout.minimumHeight: Theme.topBarHeight + Theme.spaceSmall
+            verticalAlignment: Text.AlignVCenter
+            font.pointSize: Theme.basePointSize
+            Layout.fillWidth: true
+            leftPadding: (rtl ? 0 : Theme.spaceMedium + indent)
+            rightPadding: (rtl ? Theme.spaceMedium + indent : 0)
+            padding: Theme.spaceMedium
+            topPadding: Theme.spaceSmall + Theme.spaceTiny
+            bottomPadding: Theme.spaceSmall + Theme.spaceTiny
+            glyph: dialog.saving ? "save" : dialog.folders ? "folder" : "open"
+            ink: Theme.draftInk
+            text: dialog.title
+            Grip {
+                objectName: "pickerTitleDrag"
+                anchors.fill: parent
+                anchors.margins: 6
+                edges: 0
+            }
+        }
+        CaptionButton {
+            objectName: "pickerMaximize"
+            kind: "maximize"
+            maximized: dialog.expanded
+            onClicked: dialog.expanded = !dialog.expanded
+        }
+        CaptionButton {
+            objectName: "pickerClose"
+            Layout.rightMargin: Theme.spaceSmall
+            kind: "close"
+            onClicked: dialog.reject()
+        }
+    }
+
+    component PickerButton: ActionButton {
+        implicitHeight: Theme.navigationHeight
+        implicitWidth: Math.max(64, implicitContentWidth + 2 * Theme.spaceSmall + Theme.iconSize)
+        compactFace: false
+        font.pointSize: Theme.smallPointSize
+    }
+    component Rule: Rectangle {
+        Layout.fillWidth: true
+        implicitHeight: 1
+        color: Theme.softLine
     }
 
     // Opening a different picker must not keep earlier directory contents or
@@ -52,7 +162,18 @@ Dialog {
         focus: true
         sourceComponent: ColumnLayout {
             id: form
-            spacing: Theme.spaceSmall
+            spacing: 0
+            readonly property int sideWidth: {
+                const label = bookmarks.reduce((n, p) => Math.max(n, placeMetrics.advanceWidth(p.title)), 0)
+                return Math.min(Math.floor(width * 0.29), Math.max(Math.min(184, Math.round(width / 5)),
+                                Math.ceil(label) + Theme.iconSize + 6 * Theme.spaceSmall))
+            }
+            property bool editingPath: false
+            function editPath() {
+                editingPath = true
+                location.forceActiveFocus()
+                location.selectAll()
+            }
             property var selected: []
             objectName: "pickerForm"
             property int anchorRow: -1
@@ -86,6 +207,7 @@ Dialog {
                 }
                 if (remember && before && before !== directory.location)
                     previous = previous.concat(before)
+                editingPath = false
                 location.text = directory.location
                 location.cursorPosition = location.length
                 dialog.currentFolder = directory.inspect(".", "", "").url
@@ -231,7 +353,7 @@ Dialog {
             Shortcut {
                 enabled: dialog.opened && !form.question
                 sequence: "Ctrl+L"
-                onActivated: { location.forceActiveFocus(); location.selectAll() }
+                onActivated: form.editPath()
             }
             Shortcut {
                 enabled: dialog.opened && !form.question
@@ -258,9 +380,11 @@ Dialog {
                 sequence: "Escape"
                 onActivated: form.dismiss()
             }
+            Rule {}
             RowLayout {
                 Layout.fillWidth: true
-                spacing: Theme.spaceTiny
+                Layout.margins: Theme.spaceSmall
+                spacing: 0
                 enabled: !form.question
                 ActionButton {
                     glyph: "back"; hint: qsTr("Back")
@@ -269,41 +393,43 @@ Dialog {
                 }
                 ActionButton {
                     glyph: "parent_dir"; hint: qsTr("Parent folder")
+                    enabled: directory.ancestors.length > 1
                     onClicked: form.navigate("..")
+                }
+                ActionButton {
+                    glyph: "refresh"; hint: qsTr("Refresh")
+                    onClicked: form.navigate(".")
+                }
+                Rectangle {
+                    Layout.leftMargin: Theme.spaceTiny
+                    Layout.rightMargin: Theme.spaceTiny
+                    implicitWidth: 1
+                    implicitHeight: Theme.iconSize
+                    color: Theme.inputLine
+                }
+                FolderTrail {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 100
+                    visible: !location.visible
+                    parts: directory.ancestors
+                    onBrowse: path => form.navigate(path)
+                    onEditPath: form.editPath()
                 }
                 Field {
                     id: location
                     objectName: "pickerLocation"
                     Layout.fillWidth: true
-                    Layout.minimumWidth: 80
+                    Layout.minimumWidth: 100
+                    visible: form.editingPath || text !== directory.location
+                    onActiveFocusChanged: if (!activeFocus) form.editingPath = false
                     Accessible.name: qsTr("Folder path")
                     onAccepted: form.resolveLocation()
-                    readonly property bool elided: !activeFocus && contentWidth > width - leftPadding - rightPadding
-                    color: elided ? "transparent" : enabled ? Theme.text : Theme.disabledText
-                    Text {
-                        visible: location.elided
-                        Accessible.ignored: true
-                        anchors.verticalCenter: parent.verticalCenter
-                        x: location.leftPadding
-                        width: location.width - location.leftPadding - location.rightPadding
-                        text: location.text
-                        textFormat: Text.PlainText
-                        elide: Text.ElideMiddle
-                        font: location.font
-                        color: location.enabled ? Theme.text : Theme.disabledText
+                    Keys.onEscapePressed: {
+                        text = directory.location
+                        form.problem = ""
+                        form.editingPath = false
+                        fileName.forceActiveFocus()
                     }
-                    ThemedToolTip { visible: location.elided && location.hovered; text: location.text }
-                    Keys.onEscapePressed: event => {
-                        event.accepted = text !== directory.location
-                        if (event.accepted) {
-                            text = directory.location
-                            form.problem = ""
-                        }
-                    }
-                }
-                ActionButton {
-                    glyph: "refresh"; hint: qsTr("Refresh")
-                    onClicked: form.navigate(".")
                 }
                 ActionButton {
                     id: hidden
@@ -325,7 +451,11 @@ Dialog {
                 QueryField {
                     id: search
                     objectName: "pickerFilter"
-                    Layout.preferredWidth: Math.min(form.width * 0.34, Math.max(220, Theme.baseMetrics.advanceWidth(placeholderText) + 52))
+                    Layout.leftMargin: Theme.spaceSmall
+                    Layout.preferredWidth: Math.floor(Math.min(form.width * 0.26, Math.max(184, placeMetrics.advanceWidth(placeholderText) + 52)))
+                    Layout.minimumWidth: 96
+                    font.pointSize: Theme.smallPointSize
+                    implicitHeight: Theme.navigationHeight
                     placeholderText: qsTr("Filter by name")
                     onTextEdited: form.filterRows()
                     onTextChanged: if (text === "") form.filterRows()
@@ -333,40 +463,82 @@ Dialog {
                     Keys.onDownPressed: { rows.forceActiveFocus(); form.pick(0, 0) }
                 }
             }
+            Rule {}
             RowLayout {
                 Layout.fillHeight: true
                 Layout.fillWidth: true
-                spacing: Theme.spaceSmall
+                Layout.minimumHeight: 0
+                spacing: 0
                 enabled: !form.question
-                ScrollList {
+                ColumnLayout {
                     Layout.fillHeight: true
-                    Layout.preferredWidth: {
-                        const label = form.bookmarks.reduce((n, p) => Math.max(n, placeMetrics.advanceWidth(p.title)), 0)
-                        return Math.min(form.width / 3, Math.max(Math.min(206, form.width * 0.24),
-                                                               Math.ceil(label) + Theme.iconSize + 4 * Theme.spaceSmall))
-                    }
-                    clip: true
-                    model: form.bookmarks
-                    delegate: ActionButton {
-                        required property var modelData
-                        width: ListView.view.width - Theme.spaceSmall
-                        clipGlyph: Theme.clipsGlyph(this, ListView.view)
-                        glyph: modelData.project ? "open" : "folder"
-                        glyphColor: modelData.project ? Theme.draftInk : Theme.secondary
-                        text: modelData.title
+                    Layout.fillWidth: false
+                    Layout.preferredWidth: form.sideWidth
+                    Layout.maximumWidth: form.sideWidth
+                    Layout.minimumWidth: 0
+                    Layout.leftMargin: Theme.spaceSmall
+                    Layout.rightMargin: Theme.spaceTiny
+                    spacing: 0
+                    Label {
+                        Layout.leftMargin: Theme.spaceSmall
+                        Layout.preferredHeight: columns.height + Theme.spaceSmall
+                        verticalAlignment: Text.AlignVCenter
+                        text: qsTr("Locations")
+                        textFormat: Text.PlainText
                         font.pointSize: Theme.smallPointSize
-                        hint: modelData.path
-                        checked: directory.location === modelData.path
-                        elideMode: Text.ElideMiddle
-                        onClicked: form.navigate(modelData.path)
+                        font.weight: Font.Medium
+                        color: Theme.quiet
                     }
+                    ScrollList {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        model: form.bookmarks
+                        delegate: Item {
+                            id: place
+                            required property int index
+                            required property var modelData
+                            readonly property bool firstVolume: modelData.glyph === "volume" && index > 0
+                                && form.bookmarks[index - 1].glyph !== "volume"
+                            width: ListView.view.width
+                            height: placeAction.height + (firstVolume ? Theme.spaceMedium : 0)
+                            Rectangle {
+                                visible: place.firstVolume
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.margins: Theme.spaceSmall
+                                y: Theme.spaceSmall
+                                height: 1
+                                color: Theme.softLine
+                            }
+                            ActionButton {
+                                id: placeAction
+                                anchors.bottom: parent.bottom
+                                width: parent.width - Theme.spaceSmall
+                                height: Theme.navigationHeight
+                                clipGlyph: Theme.clipsGlyph(this, place.ListView.view)
+                                glyph: place.modelData.project ? "open" : place.modelData.glyph
+                                glyphColor: place.modelData.project ? Theme.draftInk : Theme.secondary
+                                text: place.modelData.title
+                                font.pointSize: Theme.smallPointSize
+                                hint: place.modelData.path
+                                checked: directory.location === place.modelData.path
+                                elideMode: Text.ElideMiddle
+                                onClicked: form.navigate(place.modelData.path)
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    Layout.fillHeight: true
+                    implicitWidth: 1
+                    color: Theme.softLine
                 }
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     color: Theme.content
-                    radius: Theme.controlRadius
-                    border.color: rows.activeFocus ? Theme.focusBorder : Theme.softLine
+                    border.color: rows.activeFocus && rows.currentIndex < 0 ? Theme.focusBorder : "transparent"
                     Label {
                         anchors.centerIn: parent
                         color: Theme.secondary
@@ -384,6 +556,7 @@ Dialog {
                         spacing: 0
                         ActionButton {
                             objectName: "sortPickerNames"
+                            Layout.leftMargin: Theme.spaceTiny
                             Layout.fillHeight: true
                             quiet: true
                             text: qsTr("Name")
@@ -405,7 +578,7 @@ Dialog {
                             objectName: "sortPickerSizes"
                             visible: !dialog.folders
                             Layout.fillHeight: true
-                            Layout.rightMargin: Theme.spaceSmall
+                            Layout.rightMargin: Theme.spaceMedium
                             quiet: true
                             text: qsTr("Size")
                             font.pointSize: Theme.smallPointSize
@@ -422,6 +595,7 @@ Dialog {
                     ScrollList {
                         id: rows
                         objectName: "pickerEntries"
+                        property bool keyboardSelection: false
                         anchors.top: columns.bottom
                         anchors.bottom: parent.bottom
                         anchors.left: parent.left
@@ -435,7 +609,7 @@ Dialog {
                         highlightMoveDuration: 0
                         Keys.onPressed: event => {
                             let row = currentIndex
-                            const page = Math.max(1, Math.floor(height / Theme.rowHeight) - 1)
+                            const page = Math.max(1, Math.floor(height / Theme.navigationHeight) - 1)
                             switch (event.key) {
                             case Qt.Key_Return: case Qt.Key_Enter:
                                 if (row >= 0) form.activate(row)
@@ -451,6 +625,7 @@ Dialog {
                             default: return
                             }
                             event.accepted = true
+                            keyboardSelection = true
                             if (row !== currentIndex) {
                                 form.pick(Math.min(count - 1, Math.max(row, 0)), event.modifiers)
                                 positionViewAtIndex(currentIndex, ListView.Contain)
@@ -465,13 +640,16 @@ Dialog {
                             required property bool isFolder
                             readonly property bool picked: form.selected.includes(entryName)
                             width: rows.width - Theme.spaceSmall
-                            height: Theme.rowHeight
+                            height: Theme.navigationHeight
+                            leftPadding: Theme.spaceSmall + Theme.spaceTiny
+                            rightPadding: leftPadding
                             padding: Theme.spaceSmall
                             hoverEnabled: true
                             focusPolicy: Qt.NoFocus
                             Accessible.name: entryName
                             Accessible.selected: picked
                             onClicked: {
+                                rows.keyboardSelection = false
                                 rows.forceActiveFocus(Qt.MouseFocusReason)
                                 form.pick(index, pointer.modifiers)
                             }
@@ -503,21 +681,25 @@ Dialog {
                                     textFormat: Text.PlainText
                                     text: entry.entrySize
                                     font.pointSize: Theme.smallPointSize
-                                    color: entry.picked ? Theme.rowSelectedText : Theme.secondary
+                                    color: entry.picked ? Theme.rowSelectedText : Theme.quiet
                                 }
                             }
                             background: Rectangle {
-                                radius: Theme.controlRadius
+                                radius: Theme.iconFaceRadius
                                 color: entry.picked ? Theme.rowSelected : entry.hovered ? Theme.hover : "transparent"
-                                border.color: entry.ListView.isCurrentItem && rows.activeFocus
+                                border.color: entry.ListView.isCurrentItem && rows.activeFocus && (!entry.picked || rows.keyboardSelection || Theme.highContrast)
                                               ? Theme.focusBorder : "transparent"
                             }
                         }
                     }
                 }
             }
+            Rule {}
             Label {
                 visible: !!form.problem
+                Layout.leftMargin: Theme.spaceMedium
+                Layout.rightMargin: Theme.spaceMedium
+                Layout.topMargin: Theme.spaceSmall
                 Layout.fillWidth: true
                 color: Theme.error
                 text: form.problem
@@ -527,9 +709,23 @@ Dialog {
             RowLayout {
                 visible: !form.question
                 Layout.fillWidth: true
+                Layout.topMargin: Theme.spaceSmall + Theme.spaceTiny
+                Layout.leftMargin: Theme.spaceMedium
+                Layout.rightMargin: Theme.spaceMedium
                 spacing: Theme.spaceSmall
+                Label {
+                    visible: form.width >= 820 && !filters.visible
+                    Layout.preferredWidth: form.sideWidth - Theme.spaceSmall
+                    text: form.selected.length > 1 ? qsTr("Selected: %1").arg(form.selected.length)
+                                                  : qsTr("Items: %1").arg(rows.count)
+                    textFormat: Text.PlainText
+                    font.pointSize: Theme.smallPointSize
+                    elide: Text.ElideRight
+                    color: Theme.quiet
+                }
                 Field {
                     id: fileName
+                    implicitHeight: Theme.navigationHeight
                     objectName: "pickerName"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 140
@@ -550,16 +746,14 @@ Dialog {
                     Layout.preferredWidth: Math.min(230, form.width * 0.28)
                     onActivated: form.filterRows()
                 }
-                ActionButton {
+                PickerButton {
                     objectName: "pickerCancel"
                     text: qsTr("Cancel")
-                    compactFace: true
                     onClicked: dialog.reject()
                 }
-                ActionButton {
+                PickerButton {
                     objectName: "pickerAccept"
                     primary: true
-                    compactFace: true
                     enabled: dialog.folders || fileName.length > 0 || form.selected.length > 1
                              || location.text !== directory.location
                     text: dialog.saving ? qsTr("Save") : dialog.folders ? qsTr("Select folder") : qsTr("Open")
@@ -569,6 +763,9 @@ Dialog {
             RowLayout {
                 visible: form.question
                 Layout.fillWidth: true
+                Layout.topMargin: Theme.spaceSmall + Theme.spaceTiny
+                Layout.leftMargin: Theme.spaceMedium
+                Layout.rightMargin: Theme.spaceMedium
                 spacing: Theme.spaceSmall
                 Field {
                     id: folderName
@@ -589,16 +786,14 @@ Dialog {
                     wrapMode: Text.WrapAnywhere
                     color: Theme.text
                 }
-                ActionButton {
+                PickerButton {
                     id: decline
                     objectName: "pickerDecline"
-                    compactFace: true
                     text: qsTr("Cancel")
                     onClicked: form.dismiss()
                 }
-                ActionButton {
+                PickerButton {
                     objectName: "pickerConfirm"
-                    compactFace: true
                     primary: true
                     text: form.creating ? qsTr("Create") : qsTr("Replace")
                     enabled: !form.creating || folderName.length > 0

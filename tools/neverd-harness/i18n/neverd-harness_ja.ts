@@ -114,6 +114,14 @@
         <source>Ln %1, Col %2</source>
         <translation>%1 行 %2 列</translation>
     </message>
+    <message>
+        <source>Stage block</source>
+        <translation>この変更をステージ</translation>
+    </message>
+    <message>
+        <source>Unstage block</source>
+        <translation>この変更をステージから外す</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -361,6 +369,14 @@
     <message>
         <source>Create</source>
         <translation>作成</translation>
+    </message>
+    <message>
+        <source>Items: %1</source>
+        <translation>%1 項目</translation>
+    </message>
+    <message>
+        <source>Locations</source>
+        <translation>場所</translation>
     </message>
 </context>
 <context>
@@ -1532,6 +1548,22 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Read project file</source>
         <translation>プロジェクトファイルの読み取り</translation>
+    </message>
+    <message>
+        <source>Clear filter</source>
+        <translation>フィルターを解除</translation>
+    </message>
+    <message>
+        <source>Copy failed calls</source>
+        <translation>失敗した呼び出しをコピー</translation>
+    </message>
+    <message>
+        <source>Copy tool call</source>
+        <translation>ツール呼び出しをコピー</translation>
+    </message>
+    <message>
+        <source>Show failed calls only</source>
+        <translation>失敗した呼び出しのみ表示</translation>
     </message>
 </context>
 <context>
@@ -4274,6 +4306,10 @@ Notes, scripts and reports appear here.</source>
         <source>Git timed out. Check the repository before retrying.</source>
         <translation>Git がタイムアウトしました。再試行の前にリポジトリを確認してください。</translation>
     </message>
+    <message>
+        <source>The diff changed. Refresh and review it again.</source>
+        <translation>差分が変わりました。更新してもう一度確認してください。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -5573,6 +5609,18 @@ Notes, scripts and reports appear here.</source>
         <source>Toggle sidebar</source>
         <translation>サイドバーの表示切り替え</translation>
     </message>
+    <message>
+        <source>Duplicate line</source>
+        <translation>行を複製</translation>
+    </message>
+    <message>
+        <source>Move line</source>
+        <translation>行を移動</translation>
+    </message>
+    <message>
+        <source>Stage or unstage block</source>
+        <translation>変更のステージと解除</translation>
+    </message>
 </context>
 <context>
     <name>QueryField</name>
@@ -6249,6 +6297,25 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Alert at reported tokens in this chat (this window only)</source>
         <translation>この会話の報告済みトークン数で通知（このウィンドウのみ）</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::PathDirectory</name>
+    <message>
+        <source>Desktop</source>
+        <translation>デスクトップ</translation>
+    </message>
+    <message>
+        <source>Documents</source>
+        <translation>書類</translation>
+    </message>
+    <message>
+        <source>Downloads</source>
+        <translation>ダウンロード</translation>
+    </message>
+    <message>
+        <source>Home</source>
+        <translation>ホーム</translation>
     </message>
 </context>
 </TS>

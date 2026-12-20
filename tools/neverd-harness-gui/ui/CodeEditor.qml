@@ -12,6 +12,11 @@ FocusScope {
     objectName: diff ? "gitDiffPage" : "editorPage"
     required property bool acceptShortcuts
     property var revision: null
+    property var reviewed: null
+    property bool mayStage: false
+    signal revealChange(int row)
+    signal applyChange(int row)
+    readonly property int currentHunk: showHunks ? revision.hunkAt(line) : 0
     readonly property bool diff: !!revision
     readonly property bool showHunks: diff && revision.hunkCount > 0
     property string diffTitle
@@ -166,7 +171,9 @@ FocusScope {
         reveal()
     }
     function change(backward) {
-        const target = revision.nextHunk(line, backward)
+        focusChange(revision.nextHunk(line, backward))
+    }
+    function focusChange(target) {
         if (!target) return
         focusEditor()
         jump(target)
@@ -179,8 +186,48 @@ FocusScope {
         wrapped = !wrapped
         Qt.callLater(reveal)
     }
+    // A selection ending at column one does not include the next line.
+    // Replace one span so the operation has a single native undo step.
+    function arrangeLines(down, duplicate) {
+        const start = editor.selectionStart, end = editor.selectionEnd
+        const backwards = editor.cursorPosition === start
+        const first = buffer.lineAt(start)
+        const last = buffer.lineAt(end > start ? end - 1 : end)
+        const begin = buffer.lineStart(first)
+        const next = buffer.lineStart(last + 1)
+        const stop = next < 0 ? editor.length : next - 1
+        const block = editor.getText(begin, stop)
+        let offset = 0
+        if (duplicate) {
+            buffer.replace(begin, stop, block + "\n" + block)
+            if (down) offset = block.length + 1
+        } else if (down) {
+            if (next < 0 || next === editor.length) return
+            const following = buffer.lineStart(last + 2)
+            const until = following < 0 ? editor.length : following - 1
+            const neighbor = editor.getText(next, until)
+            buffer.replace(begin, until, neighbor + "\n" + block)
+            offset = neighbor.length + 1
+        } else {
+            if (first === 1 || begin === editor.length) return
+            const previous = buffer.lineStart(first - 1)
+            const neighbor = editor.getText(previous, begin - 1)
+            buffer.replace(previous, stop, block + "\n" + neighbor)
+            offset = previous - begin
+        }
+        const left = start + offset, right = Math.min(editor.length, end + offset)
+        editor.select(backwards ? right : left, backwards ? left : right)
+        reveal()
+    }
     function editKey(event) {
-        if (diff || editor.inputMethodComposing || (event.modifiers & ~Qt.ShiftModifier)) return
+        if (diff || editor.inputMethodComposing) return
+        const modifiers = event.modifiers & ~Qt.ShiftModifier
+        if (modifiers === Qt.AltModifier && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
+            event.accepted = true
+            arrangeLines(event.key === Qt.Key_Down, event.modifiers & Qt.ShiftModifier)
+            return
+        }
+        if (modifiers) return
         const start = editor.selectionStart, end = editor.selectionEnd
         const first = buffer.lineStart(buffer.lineAt(start))
         if (event.key === Qt.Key_Enter || event.key === Qt.Key_Return) {
@@ -224,6 +271,12 @@ FocusScope {
     Shortcut { enabled: page.visible && page.acceptShortcuts && page.searching; sequence: "Shift+F3"; onActivated: page.next(true) }
     Shortcut { enabled: page.visible && page.acceptShortcuts && page.showHunks; sequence: "F7"; onActivated: page.change(false) }
     Shortcut { enabled: page.visible && page.acceptShortcuts && page.showHunks; sequence: "Shift+F7"; onActivated: page.change(true) }
+    Shortcut {
+        sequence: "Ctrl+Return"
+        enabled: page.acceptShortcuts && editor.activeFocus && stageBlock.visible && stageBlock.enabled
+        autoRepeat: false
+        onActivated: stageBlock.click()
+    }
     Keys.onEscapePressed: event => {
         event.accepted = searching
         if (searching) closeSearch()
@@ -338,6 +391,7 @@ FocusScope {
                 Repeater {
                     model: page.rows.length
                     delegate: Text {
+                        id: numberCell
                         required property int index
                         readonly property var entry: page.rows[index]
                         readonly property rect rect: editor.positionToRectangle(entry?.position ?? 0)
@@ -347,7 +401,7 @@ FocusScope {
                         readonly property point pair: page.diff && entry ? page.revision.lineNumbers(entry.number) : Qt.point(0, 0)
                         readonly property bool changed: (pair.x === 0) !== (pair.y === 0)
                         readonly property color changeInk: pair.y ? Theme.replySyntax.added : Theme.replySyntax.removed
-                        readonly property real bandHeight: !changed || !page.wrapped ? height
+                        readonly property real bandHeight: !page.wrapped || !entry || (!changed && !page.reviewed) ? height
                             : Math.max(height, editor.positionToRectangle(entry.end).y - rect.y + height)
                         text: page.diff ? (pair.y || "") : entry?.number ?? ""
                         textFormat: Text.PlainText
@@ -385,6 +439,29 @@ FocusScope {
                             onClicked: {
                                 page.focusEditor()
                                 editor.select(parent.entry.position, parent.entry.end)
+                            }
+                        }
+                        MouseArea {
+                            id: changeMark
+                            readonly property point mark: page.reviewed && numberCell.entry
+                                ? page.reviewed.changeAt(numberCell.entry.number) : Qt.point(0, 0)
+                            objectName: visible ? "editorChange:" + numberCell.entry.number : ""
+                            visible: mark.x > 0
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            width: Theme.spaceMedium
+                            height: numberCell.bandHeight
+                            onClicked: page.revealChange(mark.x)
+                            Rectangle {
+                                x: Theme.spaceTiny
+                                width: changeMark.mark.y < 0 ? 9 : changeMark.containsMouse ? 5 : 3
+                                height: changeMark.mark.y < 0 ? 3 : parent.height
+                                color: changeMark.mark.y < 0 ? Theme.replySyntax.removed
+                                     : changeMark.mark.y > 0 ? Theme.replySyntax.added : Theme.activityInk
+                            }
+                            ThemedToolTip {
+                                visible: changeMark.containsMouse
+                                text: qsTranslate("GitPanel", "Changes")
                             }
                         }
                     }
@@ -436,7 +513,7 @@ FocusScope {
                         textFormat: TextEdit.PlainText
                         font.family: "JetBrains Mono NL"
                         font.pointSize: Theme.codePointSize
-                        font.hintingPreference: Font.PreferNoHinting
+                        font.hintingPreference: Theme.baseFont.hintingPreference
                         tabStopDistance: metrics.advanceWidth(buffer.indentation.length === 2 ? "  " : "    ")
                         color: Theme.text
                         wrapMode: page.wrapped ? TextEdit.WrapAnywhere : TextEdit.NoWrap
@@ -508,6 +585,29 @@ FocusScope {
                 objectName: "gitNext"
                 glyph: "latest"; hint: qsTr("Next change") + " · F7"
                 onClicked: page.change(false)
+            }
+            Label {
+                visible: page.showHunks && page.width > 440
+                text: page.currentHunk + " / " + (page.revision?.hunkCount ?? 0)
+                textFormat: Text.PlainText
+                color: Theme.secondary
+                font.pointSize: Theme.smallPointSize
+            }
+            ActionButton {
+                id: stageBlock
+                readonly property bool staged: page.revision?.diffStaged ?? false
+                readonly property string label: staged ? qsTr("Unstage block") : qsTr("Stage block")
+                objectName: staged ? "gitUnstageHunk" : "gitStageHunk"
+                visible: page.showHunks && page.revision.canStageHunk
+                enabled: page.mayStage && page.currentHunk > 0
+                quiet: true
+                glyph: staged ? "remove" : "plus"
+                glyphColor: Theme.activityInk
+                text: page.width > 520 ? label : ""
+                font.pointSize: Theme.smallPointSize
+                Layout.maximumWidth: Math.max(Theme.rowHeight, page.width * 0.37)
+                hint: label + " · " + (Qt.platform.os === "osx" ? "⌘↩" : "Ctrl+Enter")
+                onClicked: page.applyChange(page.line)
             }
             Label {
                 id: noteText

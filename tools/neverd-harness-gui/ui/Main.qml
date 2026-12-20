@@ -366,6 +366,63 @@ ApplicationWindow {
         anchors.fill: shell
         cornerRadius: 0
     }
+    // Both rails use scene coordinates: moving the panel under the pointer
+    // must not feed its displacement into the next drag event. Save only on
+    // release. Resizing the host must never overwrite the preferred width.
+    component SidebarGrip: MouseArea {
+        id: handle
+        required property string preference
+        required property int automaticWidth
+        required property int minimum
+        required property int maximum
+        required property bool panelOnLeft
+        readonly property int panelWidth: bounded(dragWidth || appearance.preferences[preference] || automaticWidth)
+        property int pressWidth
+        property real pressX
+        property int dragWidth: 0
+        width: 11
+        cursorShape: Qt.SplitHCursor
+        hoverEnabled: true
+        preventStealing: true
+        function bounded(value) {
+            return Math.max(minimum, Math.min(maximum, Math.round(value)))
+        }
+        function save(value) {
+            const prefs = Object.assign({}, appearance.preferences)
+            prefs[preference] = value
+            const error = appearance.save(prefs)
+            if (error) {
+                window.noticeText = error
+                noticeTimer.restart()
+            }
+        }
+        onPressed: mouse => {
+            pressX = mapToItem(null, mouse.x, mouse.y).x
+            pressWidth = panelWidth
+        }
+        onPositionChanged: mouse => {
+            if (!pressed) return
+            const dx = mapToItem(null, mouse.x, mouse.y).x - pressX
+            dragWidth = bounded(pressWidth + (panelOnLeft ? dx : -dx))
+        }
+        onReleased: {
+            if (dragWidth && dragWidth !== pressWidth) save(dragWidth)
+            dragWidth = 0
+        }
+        onCanceled: dragWidth = 0
+        onDoubleClicked: {
+            dragWidth = 0
+            save(0)
+        }
+        Rectangle {
+            anchors.centerIn: parent
+            height: parent.height
+            width: handle.pressed ? 2 : 1
+            color: Theme.accent
+            visible: handle.pressed || handle.containsMouse
+        }
+    }
+
     // Two columns: the side list, and the conversation under the strip that
     // carries the project's name, its commands and the window's controls.
     RowLayout {
@@ -413,56 +470,20 @@ ApplicationWindow {
             Layout.fillHeight: true
             Layout.preferredWidth: 1
             z: 1
-            color: grip.pressed || grip.containsMouse ? Theme.accent : Theme.softLine
-            // The saved preference survives temporary constraints, e.g. a
-            // narrower window or a docked side chat.
-            readonly property int automaticWidth: window.width < 1100 ? Theme.sidebarNarrowWidth : Theme.sidebarWidth
-            readonly property int maxWidth: Math.min(Theme.sidebarMaximumWidth,
-                shell.width - width - Theme.conversationMinimumWidth - (sideSlot.visible ? sideSlot.Layout.preferredWidth : 0))
-            readonly property int sidebarWidth: bounded(grip.dragWidth || appearance.preferences.sidebarWidth || automaticWidth)
-            function bounded(value) {
-                return Math.max(Theme.sidebarMinimumWidth, Math.min(maxWidth, Math.round(value)))
-            }
-            function save(value) {
-                const error = appearance.save(Object.assign({}, appearance.preferences, {sidebarWidth: value}))
-                if (error) {
-                    window.noticeText = error
-                    noticeTimer.restart()
-                }
-            }
-            // Keep the hairline, but give the pointer a wider target on both
-            // sides. Track in shell coordinates so moving the grip never
-            // feeds its own displacement back into the drag.
-            MouseArea {
+            color: Theme.softLine
+            readonly property int sidebarWidth: grip.panelWidth
+            SidebarGrip {
                 id: grip
                 objectName: "projectSidebarResize"
                 anchors.centerIn: parent
-                width: 9
                 height: parent.height
-                cursorShape: Qt.SplitHCursor
-                hoverEnabled: true
-                preventStealing: true
-                property real pressX
-                property int pressWidth
-                property int dragWidth: 0
-                onPressed: mouse => {
-                    pressX = mapToItem(shell, mouse.x, mouse.y).x
-                    pressWidth = projectSidebar.width
-                }
-                onPositionChanged: mouse => {
-                    if (!pressed) return
-                    const dx = mapToItem(shell, mouse.x, mouse.y).x - pressX
-                    dragWidth = splitter.bounded(pressWidth + (projectSidebar.x < splitter.x ? dx : -dx))
-                }
-                onReleased: {
-                    if (dragWidth && dragWidth !== pressWidth) splitter.save(dragWidth)
-                    dragWidth = 0
-                }
-                onCanceled: dragWidth = 0
-                onDoubleClicked: {
-                    dragWidth = 0
-                    splitter.save(0)
-                }
+                preference: "sidebarWidth"
+                panelOnLeft: projectSidebar.x < splitter.x
+                automaticWidth: window.width < 1100 ? Theme.sidebarNarrowWidth : Theme.sidebarWidth
+                minimum: Theme.sidebarMinimumWidth
+                maximum: Math.min(Theme.sidebarMaximumWidth,
+                    shell.width - splitter.width - Theme.conversationMinimumWidth
+                    - (sideSlot.visible ? sideSlot.Layout.preferredWidth : 0))
             }
         }
         Rectangle {
@@ -720,7 +741,7 @@ ApplicationWindow {
                     Item {
                         id: sideSlot
                         visible: window.sideOpen && window.width >= 1100
-                        Layout.preferredWidth: (window.sideViews[window.sideIndex] && ["evidence", "review", "research"].includes(window.sideViews[window.sideIndex].kind) ? 520 : window.sideViews[window.sideIndex] && window.sideViews[window.sideIndex].kind === "chat" ? 380 : 324) + Theme.spaceSmall
+                        Layout.preferredWidth: detailsGrip.panelWidth + Theme.spaceSmall
                         Layout.fillHeight: true
                     }
                 }
@@ -749,11 +770,31 @@ ApplicationWindow {
         visible: window.sideOpen
         floating: window.width < 1100
         parent: window.width >= 1100 ? sideSlot : Overlay.overlay
-        width: window.width >= 1100 ? parent.width - Theme.spaceSmall : Math.min(350, window.width - 32)
-        height: window.width >= 1100 ? parent.height - Theme.spaceSmall : window.height - Theme.topBarHeight - 2 * windowFrame.shadowMargin - 16
+        objectName: "detailsPanel"
+        width: floating ? detailsGrip.panelWidth : parent.width - Theme.spaceSmall
+        height: floating ? window.height - Theme.topBarHeight - 2 * windowFrame.shadowMargin - 16
+                         : parent.height - Theme.spaceSmall
         readonly property real edgeInset: windowFrame.shadowMargin + 10
-        x: !floating ? 0 : appearance.rightToLeft ? edgeInset : window.width - width - edgeInset
-        y: window.width >= 1100 ? 0 : windowFrame.shadowMargin + Theme.topBarHeight + 8
+        x: floating ? (appearance.rightToLeft ? edgeInset : window.width - width - edgeInset)
+                    : appearance.rightToLeft ? Theme.spaceSmall : 0
+        y: floating ? windowFrame.shadowMargin + Theme.topBarHeight + 8 : 0
+        SidebarGrip {
+            id: detailsGrip
+            objectName: "detailsResize"
+            preference: "detailsWidth"
+            panelOnLeft: appearance.rightToLeft
+            x: (panelOnLeft ? details.width : 0) - Math.floor(width / 2)
+            height: details.height - 2 * details.radius
+            y: details.radius
+            z: 2
+            automaticWidth: details.floating ? 350
+                          : ["evidence", "review", "research"].includes(details.activeView.kind) ? 520
+                          : details.activeView.kind === "chat" ? 380 : 324
+            minimum: Theme.detailsMinimumWidth
+            maximum: details.floating ? Math.min(Theme.detailsMaximumWidth, shell.width - 32)
+                     : Math.min(Theme.detailsMaximumWidth, shell.width - Theme.spaceSmall
+                         - Theme.conversationMinimumWidth - (window.projectsVisible ? Theme.sidebarMinimumWidth + 1 : 0))
+        }
         backend: controller
         views: window.sideViews
         fileSearchHint: filePicker.placeholder + " · " + quickFiles.nativeText

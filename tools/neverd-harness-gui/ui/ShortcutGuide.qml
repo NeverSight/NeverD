@@ -60,11 +60,14 @@ Dialog {
         binding(editor, qsTranslate("ChatFindBar", "Previous match"), "Shift+F3"),
         binding(editor, qsTranslate("SourceBar", "Go to line"), "Ctrl+L", physical + "G"),
         binding(editor, qsTranslate("SourceBar", "Word wrap"), "Alt+Z"),
+        binding(editor, qsTr("Move line"), "Alt+Up", "Alt+Down"),
+        binding(editor, qsTr("Duplicate line"), "Shift+Alt+Up", "Shift+Alt+Down"),
         binding(workspace, qsTr("Toggle sidebar"), "Ctrl+B"),
         binding(workspace, qsTranslate("SidePanel", "Files"), "Ctrl+Shift+E"),
         binding(workspace, qsTranslate("EditorWorkspace", "Source control"), "Ctrl+Shift+G"),
         binding("Git", qsTranslate("CodeEditor", "Next change"), "F7"),
         binding("Git", qsTranslate("CodeEditor", "Previous change"), "Shift+F7"),
+        binding("Git", qsTr("Stage or unstage block"), "Ctrl+Return"),
         binding(workspace, qsTr("Keyboard shortcuts"), "Ctrl+/")
     ] : [
         binding(composer, qsTranslate("ChatComposer", "Search commands"), "Ctrl+Shift+P"),

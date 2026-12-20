@@ -114,6 +114,14 @@
         <source>Ln %1, Col %2</source>
         <translation>Стр. %1, стлб. %2</translation>
     </message>
+    <message>
+        <source>Stage block</source>
+        <translation>В индекс</translation>
+    </message>
+    <message>
+        <source>Unstage block</source>
+        <translation>Убрать из индекса</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -361,6 +369,14 @@
     <message>
         <source>Create</source>
         <translation>Создать</translation>
+    </message>
+    <message>
+        <source>Items: %1</source>
+        <translation>Элементов: %1</translation>
+    </message>
+    <message>
+        <source>Locations</source>
+        <translation>Расположения</translation>
     </message>
 </context>
 <context>
@@ -1532,6 +1548,22 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Read project file</source>
         <translation>Чтение файла проекта</translation>
+    </message>
+    <message>
+        <source>Clear filter</source>
+        <translation>Сбросить фильтр</translation>
+    </message>
+    <message>
+        <source>Copy failed calls</source>
+        <translation>Копировать сбои</translation>
+    </message>
+    <message>
+        <source>Copy tool call</source>
+        <translation>Копировать вызов инструмента</translation>
+    </message>
+    <message>
+        <source>Show failed calls only</source>
+        <translation>Только неудачные вызовы</translation>
     </message>
 </context>
 <context>
@@ -4274,6 +4306,10 @@ Notes, scripts and reports appear here.</source>
         <source>Git timed out. Check the repository before retrying.</source>
         <translation>Время ожидания Git истекло. Проверьте репозиторий перед повтором.</translation>
     </message>
+    <message>
+        <source>The diff changed. Refresh and review it again.</source>
+        <translation>Изменения обновились. Обновите список и проверьте их ещё раз.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -5573,6 +5609,18 @@ Notes, scripts and reports appear here.</source>
         <source>Toggle sidebar</source>
         <translation>Показать или скрыть боковую панель</translation>
     </message>
+    <message>
+        <source>Duplicate line</source>
+        <translation>Дублировать строку</translation>
+    </message>
+    <message>
+        <source>Move line</source>
+        <translation>Переместить строку</translation>
+    </message>
+    <message>
+        <source>Stage or unstage block</source>
+        <translation>Добавить блок в индекс или убрать</translation>
+    </message>
 </context>
 <context>
     <name>QueryField</name>
@@ -6249,6 +6297,25 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Alert at reported tokens in this chat (this window only)</source>
         <translation>Порог уведомления по учтённым токенам в этом чате (только в этом окне)</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::PathDirectory</name>
+    <message>
+        <source>Desktop</source>
+        <translation>Рабочий стол</translation>
+    </message>
+    <message>
+        <source>Documents</source>
+        <translation>Документы</translation>
+    </message>
+    <message>
+        <source>Downloads</source>
+        <translation>Загрузки</translation>
+    </message>
+    <message>
+        <source>Home</source>
+        <translation>Домашняя папка</translation>
     </message>
 </context>
 </TS>

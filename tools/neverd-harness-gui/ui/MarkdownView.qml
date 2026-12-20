@@ -26,7 +26,7 @@ TextEdit {
     selectionColor: Theme.passageSelection
     readonly property real codePointSize: Theme.codePointSize
     font.pointSize: markdown ? Theme.bodyPointSize : codePointSize
-    font.hintingPreference: Font.PreferNoHinting
+    font.hintingPreference: Theme.baseFont.hintingPreference
     textFormat: TextEdit.RichText
     Accessible.role: Accessible.StaticText
     // Geometry changes continuously during a stream or resize. Keep copy

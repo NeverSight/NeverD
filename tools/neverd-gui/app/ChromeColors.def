@@ -195,6 +195,9 @@ NEVERD_CHROME_COLOR(SecondaryText, "#656C73", "#A1A7AE", "#B2292929",
                     "#B2FFFFFF")
 // Keep the Output command line and progress track independent of selectors.
 NEVERD_CHROME_COLOR(Input, "#FFFFFF", "#303031", "#FFFFFF", "#000000")
+// VS Code input.background for Harness fields. The workbench command line
+// and the quieter TextField and ChoiceField pairing keep their own roles.
+NEVERD_CHROME_COLOR(ChatInput, "#FFFFFF", "#3C3C3C", "#FFFFFF", "#000000")
 // Typing sits below the panel in Dark+ and on white paper in Light+.
 // Choices sit on the other side of the panel tone. In high contrast the
 // chevron and outline identify the choice without tinting the surface.

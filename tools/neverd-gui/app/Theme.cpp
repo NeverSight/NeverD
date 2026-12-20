@@ -10,6 +10,7 @@
 #include "Theme.h"
 
 #include "../Config.h"
+#include "DesktopFonts.h"
 #include "Language.h"
 #include "ThemePalette.h"
 #include "WorkbenchStyle.h"
@@ -18,13 +19,11 @@
 #include <QDialogButtonBox>
 #include <QEvent>
 #include <QFile>
-#include <QFontDatabase>
 #include <QFontInfo>
 #include <QPalette>
 #include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
-#include <QScreen>
 #include <QSettings>
 #include <QStringList>
 #include <QStyle>
@@ -126,79 +125,12 @@ constexpr char HighContrastStyleSheetResource[] =
 constexpr char ModePlaceholder[] = "Mode";
 constexpr char CodeFontPlaceholder[] = "CodeFont";
 
-QFont readingFont() {
-  auto font = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
-#ifdef Q_OS_WIN
-  // A stock Windows UI font resolves to 12 logical pixels. Match the
-  // 13-pixel Cocoa reading size, keeping larger accessibility settings.
-  // Qt already applies the screen's device pixel ratio.
-  constexpr int minimumPixels =
-      ::neverd::limits::gui_config::kWindowsMinimumReadingPixels;
-  if (QFontInfo(font).pixelSize() < minimumPixels) {
-    if (font.pixelSize() > 0)
-      font.setPixelSize(minimumPixels);
-    else {
-      const auto dpi = QGuiApplication::primaryScreen()->logicalDotsPerInchY();
-      font.setPointSize(qCeil(minimumPixels * 72.0 / dpi));
-    }
-  }
-  font.setStyleName({});
-  font.setWeight(std::max(font.weight(), QFont::DemiBold));
-#endif
-  return font;
-}
-
 void loadFonts() {
   static const bool loaded = [] {
-    for (const auto *file :
-         {"NotoSans.ttf", "JetBrainsMonoNL-Regular.ttf",
-          "JetBrainsMonoNL-Medium.ttf", "JetBrainsMonoNL-Bold.ttf",
-          "NotoSansArabic.ttf", "NotoSansSymbols2.ttf", "NotoSansCJK.ttc"})
-      if (QFontDatabase::addApplicationFont(QStringLiteral(":/neverd/fonts/") +
-                                            QLatin1String(file)) < 0)
-        qFatal("Cannot load bundled workbench font %s", file);
+    fonts::loadBundled(QStringLiteral(":/neverd/fonts/"));
     return true;
   }();
   Q_UNUSED(loaded);
-}
-
-QStringList configureFontFallbacks() {
-  loadFonts();
-  const QString language = currentLanguage();
-  const auto cjk = language == QLatin1String("ja")      ? "Noto Sans CJK JP"
-                   : language == QLatin1String("ko")    ? "Noto Sans CJK KR"
-                   : language == QLatin1String("zh-TW") ? "Noto Sans CJK TC"
-                                                        : "Noto Sans CJK SC";
-  // Punctuation and symbols can inherit the adjacent text's script. Keep
-  // their bundled fallbacks on every script, not just Common; otherwise an
-  // arrow after Cyrillic or Arabic can pick up a desktop font.
-  const QStringList symbols{QStringLiteral("Noto Sans Symbols 2"),
-                            QStringLiteral("JetBrains Mono NL"),
-                            QLatin1String(cjk)};
-  const auto fallback = [&](QChar::Script script, const char *family) {
-    QStringList families{QLatin1String(family)};
-    families.append(symbols);
-    families.removeDuplicates();
-    // Qt clears the font cache even when the fallback list is unchanged.
-    if (QFontDatabase::applicationFallbackFontFamilies(script) != families)
-      QFontDatabase::setApplicationFallbackFontFamilies(script, families);
-  };
-  fallback(QChar::Script_Han, cjk);
-  fallback(QChar::Script_Hiragana, "Noto Sans CJK JP");
-  fallback(QChar::Script_Katakana, "Noto Sans CJK JP");
-  fallback(QChar::Script_Hangul, "Noto Sans CJK KR");
-  fallback(QChar::Script_Arabic, "Noto Sans Arabic");
-  fallback(QChar::Script_Cyrillic, "Noto Sans");
-  fallback(QChar::Script_Greek, "Noto Sans");
-  if (QFontDatabase::applicationFallbackFontFamilies(QChar::Script_Common) !=
-      symbols)
-    QFontDatabase::setApplicationFallbackFontFamilies(QChar::Script_Common,
-                                                      symbols);
-  // CoreText shaping can also use the font's own fallback list.
-  return {QStringLiteral("Noto Sans"), QLatin1String(cjk),
-          QStringLiteral("Noto Sans Arabic"),
-          QStringLiteral("Noto Sans Symbols 2"),
-          QStringLiteral("JetBrains Mono NL")};
 }
 
 struct PaletteRole {
@@ -345,13 +277,7 @@ bool Theme::eventFilter(QObject *watched, QEvent *event) {
 }
 
 QFont Theme::withWorkbenchMetrics(QFont font) {
-  // Preserve fractional advances for the listing's fixed-column grid.
-#ifdef Q_OS_WIN
-  font.setHintingPreference(QFont::PreferNoHinting);
-#else
-  font.setHintingPreference(QFont::PreferVerticalHinting);
-#endif
-  return font;
+  return fonts::withDesktopMetrics(font);
 }
 
 void Theme::startWithDefaultCodeFont() { codeFont_ = defaultCodeFont(); }
@@ -361,7 +287,7 @@ QFont Theme::defaultCodeFont() {
   // A point has different logical-pixel sizes on Cocoa and other desktops.
   // Use the platform's normal reading size for code too: Cocoa's FixedFont
   // defaults to 10 pt even when its interface font is 13 pt.
-  QFont font = readingFont();
+  QFont font = fonts::readingFont();
   font.setFamily(QStringLiteral("JetBrains Mono NL"));
 #ifdef Q_OS_WIN
   // Use the actual heavier face for small monospaced glyphs. Keep the
@@ -443,8 +369,9 @@ void Theme::apply() {
       !qobject_cast<WorkbenchStyle *>(style) &&
       !style->findChild<WorkbenchStyle *>(Qt::FindDirectChildrenOnly))
     application->setStyle(new WorkbenchStyle);
-  QFont uiFont = readingFont();
-  uiFont.setFamilies(configureFontFallbacks());
+  loadFonts();
+  QFont uiFont = fonts::readingFont();
+  uiFont.setFamilies(fonts::configureFallbacks(currentLanguage()));
   application->setFont(withWorkbenchMetrics(uiFont));
   QPalette palette;
   for (const auto &entry : PaletteRoles)

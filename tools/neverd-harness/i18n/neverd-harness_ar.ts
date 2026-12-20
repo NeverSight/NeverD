@@ -114,6 +114,14 @@
         <source>Ln %1, Col %2</source>
         <translation>سطر %1، عمود %2</translation>
     </message>
+    <message>
+        <source>Stage block</source>
+        <translation>تجهيز المقطع</translation>
+    </message>
+    <message>
+        <source>Unstage block</source>
+        <translation>إلغاء تجهيز المقطع</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -361,6 +369,14 @@
     <message>
         <source>Create</source>
         <translation>إنشاء</translation>
+    </message>
+    <message>
+        <source>Items: %1</source>
+        <translation>العناصر: %1</translation>
+    </message>
+    <message>
+        <source>Locations</source>
+        <translation>المواقع</translation>
     </message>
 </context>
 <context>
@@ -1532,6 +1548,22 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Read project file</source>
         <translation>قراءة ملف المشروع</translation>
+    </message>
+    <message>
+        <source>Clear filter</source>
+        <translation>مسح عامل التصفية</translation>
+    </message>
+    <message>
+        <source>Copy failed calls</source>
+        <translation>نسخ الاستدعاءات الفاشلة</translation>
+    </message>
+    <message>
+        <source>Copy tool call</source>
+        <translation>نسخ استدعاء الأداة</translation>
+    </message>
+    <message>
+        <source>Show failed calls only</source>
+        <translation>إظهار الاستدعاءات الفاشلة فقط</translation>
     </message>
 </context>
 <context>
@@ -4274,6 +4306,10 @@ Notes, scripts and reports appear here.</source>
         <source>Git timed out. Check the repository before retrying.</source>
         <translation>انتهت مهلة Git. تحقّق من المستودع قبل إعادة المحاولة.</translation>
     </message>
+    <message>
+        <source>The diff changed. Refresh and review it again.</source>
+        <translation>تغيّرت الفروق. حدّثها وراجعها من جديد.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -5573,6 +5609,18 @@ Notes, scripts and reports appear here.</source>
         <source>Toggle sidebar</source>
         <translation>إظهار الشريط الجانبي أو إخفاؤه</translation>
     </message>
+    <message>
+        <source>Duplicate line</source>
+        <translation>تكرار السطر</translation>
+    </message>
+    <message>
+        <source>Move line</source>
+        <translation>نقل السطر</translation>
+    </message>
+    <message>
+        <source>Stage or unstage block</source>
+        <translation>تجهيز المقطع أو إلغاء تجهيزه</translation>
+    </message>
 </context>
 <context>
     <name>QueryField</name>
@@ -6249,6 +6297,25 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Alert at reported tokens in this chat (this window only)</source>
         <translation>تنبيه عند بلوغ عدد الرموز المبلّغ عنها في هذه المحادثة (هذه النافذة فقط)</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::PathDirectory</name>
+    <message>
+        <source>Desktop</source>
+        <translation>سطح المكتب</translation>
+    </message>
+    <message>
+        <source>Documents</source>
+        <translation>المستندات</translation>
+    </message>
+    <message>
+        <source>Downloads</source>
+        <translation>التنزيلات</translation>
+    </message>
+    <message>
+        <source>Home</source>
+        <translation>المجلد الشخصي</translation>
     </message>
 </context>
 </TS>

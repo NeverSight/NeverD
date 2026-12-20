@@ -354,12 +354,13 @@ The desktop and CLI share the catalogs in `i18n/`. From the repository root,
 run `python3 scripts/check_harness_i18n.py --check-sources` with Qt's
 `lupdate` on PATH to compare all locales with the source strings.
 
-The Harness keeps the workbench's colors, window frame and window controls, and
-takes its shapes from a conversation application. Every color in `../neverd-harness-gui/ui/Theme.qml`
-is a role of the workbench's `ChromeColors.def` (Visual Studio Code Dark+,
-Light+ and the high contrast themes), read through
-`HarnessAppearance::chromeColor`. There are no color literals, gradients, blur
-or translucent panels.
+The Harness keeps the workbench's colors and fonts, window frame and
+window controls. It uses the same canvas as the editor, the same background
+on both sidebars, and a neutral field for typing. The active input has a
+focus outline. Links, file icons and status marks carry the accents.
+`../neverd-harness-gui/ui/Theme.qml` reads the Dark+, Light+ and high
+contrast roles from `ChromeColors.def` and `ThemeColors.def`. The sample in
+Appearance uses the same reading palette as the conversation.
 
 The window is two columns. The side list takes the window's fill: the
 application's name on the strip that moves the window, the two ways to begin,
@@ -385,7 +386,7 @@ The copy button above a code block copies only that block. The message's
 copy button preserves the original Markdown. Inline code and recognized code
 fences use the current theme's code colors. Headings sit closer to the text
 they introduce. Paragraph gaps and cell padding follow the reading size.
-Tables have a single header band; code blocks share its tint. A mouse wheel
+Tables have a single header band; code blocks use a separate neutral fill. A mouse wheel
 moves a few lines immediately and eases through the rest of the step,
 scaled to the conversation font and system settings. Forms, lists and
 editors scroll by several controls at a time. Scroll again at the end of a
@@ -547,6 +548,7 @@ macOS, except for tab cycling). **Ctrl+/** lists editor shortcuts.
 | Open or create | **Ctrl+P** searches listed paths and open tabs. **Ctrl+O** opens one or several files. **Ctrl+N** names a new file; it is created on first save. |
 | Navigate | **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through files and the open diff. **Ctrl+L** goes to a line or range. **Alt+Z** toggles wrapping. |
 | Indent | **Tab** indents one level; **Shift+Tab** removes a level. If the selection ends in column one, that line does not change. |
+| Move or duplicate | **Alt+Up/Down** moves the current line or selected lines. Add **Shift** to copy them instead. Each action can be undone in one step. |
 | Edit | **Ctrl+F** finds text. **Ctrl+H** adds replacement controls. **Enter** and **Shift+Enter** step through matches. Replace all is one undo step. |
 | Save or leave | **Ctrl+S** saves a file. **Ctrl+Shift+S** saves modified tabs. **Ctrl+W** closes the current tab. Back returns to chat. Unsaved changes require a choice. |
 | Switch panes | **Ctrl+B** toggles the sidebar. **Ctrl+Shift+E** shows files; **Ctrl+Shift+G** opens source control. |
@@ -570,9 +572,18 @@ Select a path in **Changes** to compare saved contents with the index,
 or in **Staged** to compare the index with HEAD. Use **+** and **−** to
 stage and unstage one path at a time. The diff shows old and new line
 numbers separately. **F7** and **Shift+F7** step through change blocks.
-Use the pencil on a saved change to return to the corresponding working
-line. Review the staged diff of a file
-that has both kinds of edits. Enter a commit message, review the list,
+For a modified text file, put the cursor in a block and choose **Stage
+block** or **Unstage block** (**Ctrl+Enter**, **⌘Return** on macOS). This
+changes just that block in the index, not the working file. If the reviewed
+diff changes, refresh it first. Use the whole-file controls for new,
+deleted or mode-changing files.
+
+The pencil in a saved diff opens the working file at the corresponding
+line. While that buffer is clean, click its gutter marks to jump back to
+the reviewed changes. The editor can open either the saved or staged
+diff directly. Check both if the file appears in both lists.
+
+Enter a commit message, review the list,
 then choose **Commit staged**. The commit includes **all** staged changes,
 including any staged elsewhere, and does not push. A changed branch or
 index requires another review. Finish conflicts and in-progress operations
@@ -799,14 +810,14 @@ are desktop actions, not shell commands or requests to the model.
   Paths such as `/tmp/notes`, a slash inside a sentence, and multi-line
   messages remain ordinary text.
 
-Drag the divider between the project list and the conversation left or
-right to resize the list. The standalone window saves its width on release.
-Opening a side chat or narrowing the window can temporarily limit it.
-Double-click the divider to restore automatic sizing.
+Drag the inside edge of either sidebar to resize it. The standalone window
+remembers the two widths separately on release. Narrowing the window can
+temporarily limit them. Double-click an edge to reset just that sidebar.
 
-By default, controls and chat use the desktop reading size with a minimum
-of 14 logical pixels. Code starts one logical pixel smaller. For example, a
-14 px desktop default gives 14 px controls, 14 px chat and 13 px code.
+By default, the controls use the workbench's desktop font and size. Chat
+and both composers use the same size with a floor of 14 logical pixels.
+Code starts one pixel smaller than chat. For example, a 13 px desktop
+default gives 13 px controls, 14 px chat and 13 px code.
 Changing one size in **Appearance** leaves the other two alone. Mixed Chinese
 and Latin text uses the bundled Noto families even in Markdown. Inline code
 uses bold JetBrains Mono NL on a rounded background that follows line
@@ -1739,7 +1750,10 @@ Command symbols on macOS.
 File and folder selection stays inside the Harness window, including
 projects, analysis objects, executables, editor tabs, conversation export,
 memory transfers, recovery files and backup folders. The picker follows
-the current theme. Use **Ctrl+L** (**⌘L**) for the folder path. In a
+the current theme. Drag its title to move it, drag an edge or corner to
+resize it, or double-click the title to expand or restore it. Click a
+folder in the path to visit it; the ellipsis lists earlier folders.
+Click the last folder or use **Ctrl+L** (**⌘L**) to type a path. In a
 file picker, paste a complete file path here and press Enter to show its
 folder and name before opening or saving. On macOS you can select the
 workbench’s `.app` bundle directly in the executable picker.
@@ -2899,7 +2913,15 @@ A status line distinguishes waiting for the model, writing and tool activity.
 It shows the current or latest tool, concurrent calls, step, results, failures
 and saved evidence when available. Expand the arrow for the execution log and
 token usage. The folded status uses live counters without loading log details.
-While reading earlier messages, **Jump to latest** shows the current
+Click a finished reply's failure count to inspect just those calls. When
+available, the first line of the error appears under each failed call.
+Expand a row to see the request and result. **Copy tool call** copies one
+call as JSON; **Copy failed calls** copies the failed subset as a JSON array.
+The copy keeps the same result preview and truncation marker as the log.
+It may contain file paths or project text. Review it before sharing.
+
+Navigation controls sit below the main composer or above the side chat,
+outside the message text. While reading earlier messages, **Jump to latest** shows the current
 reply's elapsed time and steps. Click it to follow the run, then choose
 **Back to reading** to return. This timer measures the current reply,
 not the duration of a multi-round goal.

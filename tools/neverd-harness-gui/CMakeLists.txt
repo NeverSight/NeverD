@@ -16,12 +16,13 @@ set(harness_document_sources
   "${CMAKE_CURRENT_SOURCE_DIR}/app/MarkdownDocument.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/app/SourceSyntax.cpp")
 set(harness_editor_sources app/PathDirectory.cpp app/ProjectDocument.cpp app/ProjectGit.cpp)
+set(harness_desktop_fonts "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app/DesktopFonts.cpp")
 set(harness_client_sources
   "${harness_dir}/platform/AppPaths.cpp" "${harness_dir}/platform/Translation.cpp"
   "${harness_dir}/platform/WorkbenchSettings.cpp"
   "${harness_dir}/client/HarnessProcess.cpp" "${harness_dir}/client/WorkspaceClient.cpp")
 qt_add_executable(neverd-harness-gui WIN32 MACOSX_BUNDLE
-  main.cpp ${harness_document_sources} platform/HarnessAppearance.cpp
+  main.cpp ${harness_document_sources} platform/HarnessAppearance.cpp ${harness_desktop_fonts}
   platform/HarnessWindowFrame.cpp ${harness_client_sources} ${harness_editor_sources})
 set_property(TARGET neverd-harness-gui PROPERTY NEVERD_CLIENT_SOURCES "${harness_client_sources}")
 set_property(TARGET neverd-harness-gui PROPERTY NEVERD_DOCUMENT_SOURCES "${harness_document_sources}")
@@ -65,12 +66,12 @@ qt_add_qml_module(neverd-harness-gui
   QML_FILES ui/Main.qml ui/Theme.qml ui/ActionButton.qml ui/Icon.qml ui/Codicons.js ui/Surface.qml
     ui/AppearanceSettings.qml ui/WorkspaceSettings.qml ui/ToolCenter.qml ui/Field.qml ui/ProjectSidebar.qml ui/Conversation.qml ui/ChatComposer.qml ui/DraftButton.qml ui/PromptHistory.qml ui/ReplyPicker.qml ui/ToolAccessButton.qml ui/CommandMenu.qml ui/ComposerFocusArea.qml ui/SidePanel.qml ui/SidebarTabs.qml
     ui/VerticalWheel.qml ui/WheelScroll.qml ui/ScrollPane.qml ui/ScrollList.qml ui/PickerList.qml ui/SearchPicker.qml ui/ConversationPicker.qml ui/RenameConversation.qml ui/AdvisorDialog.qml ui/BackupOverview.qml ui/BackupKeys.qml
-    ui/WindowControl.qml ui/ChoiceField.qml ui/ReasoningChoice.qml ui/ModelSettings.qml ui/ModelPicker.qml ui/ContextWindowField.qml
+    ui/CaptionButton.qml ui/WindowControl.qml ui/ChoiceField.qml ui/ReasoningChoice.qml ui/ModelSettings.qml ui/ModelPicker.qml ui/ContextWindowField.qml
     ui/MarkdownView.qml ui/FilePreview.qml ui/SourceBar.qml ui/ContextMeter.qml ui/CostReport.qml ui/CompactSelection.qml ui/OutputRateLabel.qml ui/RunBudgetLabel.qml ui/TurnUsageLabel.qml ui/Backdrop.qml
     ui/ChatTranscript.qml ui/SelectionActions.qml ui/ChatFindBar.qml ui/SideChatView.qml ui/GoalStrip.qml ui/GoalEditor.qml ui/FunctionModesEditor.qml ui/InputQueue.qml ui/ObjectApprovalCard.qml ui/ExecutionView.qml ui/EvidenceView.qml ui/ContextPicker.qml ui/ContextChips.qml ui/ReviewView.qml ui/ResearchView.qml ui/MemoryView.qml ui/CheckField.qml
     ui/ThemedMenu.qml ui/ThemedMenuItem.qml ui/ThemedSeparator.qml ui/ThemedScrollBar.qml ui/FormScrollView.qml ui/ThemedToolTip.qml
     ui/CodeEditor.qml ui/ProjectTree.qml ui/ProjectFilePicker.qml ui/SourceLocation.js ui/GitPanel.qml ui/EditorWorkspace.qml
-    ui/PathDialog.qml ui/SheetHeading.qml ui/ShortcutGuide.qml ui/PaneHint.qml ui/QueryField.qml
+    ui/PathDialog.qml ui/FolderTrail.qml ui/SheetHeading.qml ui/ShortcutGuide.qml ui/PaneHint.qml ui/QueryField.qml
     ui/ModalDim.qml ui/SidebarRow.qml ui/WindowDrag.qml ui/EditMenu.qml)
 
 # Keep attribution alongside the path data, including standalone packages.
@@ -88,11 +89,13 @@ qt_add_resources(neverd-harness-gui harness_icons PREFIX "/harness/icons" FILES 
 set(_harness_font_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/resources/fonts")
 qt_add_resources(neverd-harness-gui harness_fonts PREFIX "/harness/fonts" BASE "${_harness_font_dir}"
   FILES "${_harness_font_dir}/NotoSans.ttf" "${_harness_font_dir}/NotoSansCJK.ttc"
+        "${_harness_font_dir}/NotoSansArabic.ttf" "${_harness_font_dir}/NotoSansSymbols2.ttf"
         "${_harness_font_dir}/JetBrainsMonoNL-Regular.ttf"
         "${_harness_font_dir}/JetBrainsMonoNL-Medium.ttf"
         "${_harness_font_dir}/JetBrainsMonoNL-Bold.ttf")
 set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME NeverDDesktop)
 install(FILES "${_harness_font_dir}/NotoSans-OFL.txt" "${_harness_font_dir}/NotoSansCJK-OFL.txt"
+  "${_harness_font_dir}/NotoSansArabic-OFL.txt" "${_harness_font_dir}/NotoSansSymbols2-OFL.txt"
   "${_harness_font_dir}/JetBrainsMonoNL-OFL.txt" DESTINATION share/neverd-harness-gui/licenses/fonts)
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDCommandAliases.cmake")
@@ -153,7 +156,7 @@ if(BUILD_TESTING)
     set_tests_properties(NeverDHarness.BackupGui PROPERTIES LABELS "NeverDHarness" TIMEOUT 120)
   endif()
   qt_add_executable(NeverDHarnessAppearanceTests tests/HarnessAppearanceTests.cpp
-    platform/HarnessAppearance.cpp ${harness_document_sources} ${harness_contrast}
+    platform/HarnessAppearance.cpp ${harness_desktop_fonts} ${harness_document_sources} ${harness_contrast}
     ${harness_client_sources} ${harness_editor_sources})
   add_dependencies(NeverDHarnessAppearanceTests neverd-harness)
   target_compile_features(NeverDHarnessAppearanceTests PRIVATE cxx_std_20)

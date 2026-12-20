@@ -368,7 +368,7 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
       } else {
         character.setFontFamilies(font.families());
         if (strong)
-          character.setFontWeight(QFont::Bold);
+          character.setFontWeight(tableHeader ? QFont::DemiBold : QFont::Bold);
         else if (character.isAnchor())
           character.setFontWeight(QFont::DemiBold);
         // Preserve the parsed heading level for selection and accessibility.
@@ -417,7 +417,7 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
         format.setTopMargin(qRound(line * 0.5));
         format.setBottomMargin(qRound(line * 0.3));
         format.setBorder(0);
-        format.setCellPadding(std::clamp(qRound(line * 0.4), 6, 12));
+        format.setCellPadding(std::clamp(qRound(line * 0.32), 5, 10));
         format.setHeaderRowCount(1);
         format.setCellSpacing(0);
         format.setWidth(QTextLength(QTextLength::PercentageLength, 100));

@@ -114,6 +114,14 @@
         <source>Ln %1, Col %2</source>
         <translation>%1행, %2열</translation>
     </message>
+    <message>
+        <source>Stage block</source>
+        <translation>이 블록 스테이징</translation>
+    </message>
+    <message>
+        <source>Unstage block</source>
+        <translation>이 블록 스테이징 취소</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -361,6 +369,14 @@
     <message>
         <source>Create</source>
         <translation>만들기</translation>
+    </message>
+    <message>
+        <source>Items: %1</source>
+        <translation>항목 %1개</translation>
+    </message>
+    <message>
+        <source>Locations</source>
+        <translation>위치</translation>
     </message>
 </context>
 <context>
@@ -1532,6 +1548,22 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Read project file</source>
         <translation>프로젝트 파일 읽기</translation>
+    </message>
+    <message>
+        <source>Clear filter</source>
+        <translation>필터 해제</translation>
+    </message>
+    <message>
+        <source>Copy failed calls</source>
+        <translation>실패한 호출 복사</translation>
+    </message>
+    <message>
+        <source>Copy tool call</source>
+        <translation>도구 호출 복사</translation>
+    </message>
+    <message>
+        <source>Show failed calls only</source>
+        <translation>실패한 호출만 표시</translation>
     </message>
 </context>
 <context>
@@ -4274,6 +4306,10 @@ Notes, scripts and reports appear here.</source>
         <source>Git timed out. Check the repository before retrying.</source>
         <translation>Git 작업 시간이 초과되었습니다. 다시 시도하기 전에 저장소를 확인하세요.</translation>
     </message>
+    <message>
+        <source>The diff changed. Refresh and review it again.</source>
+        <translation>차이가 변경되었습니다. 새로 고친 후 다시 검토하세요.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -5573,6 +5609,18 @@ Notes, scripts and reports appear here.</source>
         <source>Toggle sidebar</source>
         <translation>사이드바 표시 전환</translation>
     </message>
+    <message>
+        <source>Duplicate line</source>
+        <translation>줄 복제</translation>
+    </message>
+    <message>
+        <source>Move line</source>
+        <translation>줄 이동</translation>
+    </message>
+    <message>
+        <source>Stage or unstage block</source>
+        <translation>현재 블록 스테이징 또는 취소</translation>
+    </message>
 </context>
 <context>
     <name>QueryField</name>
@@ -6249,6 +6297,25 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Alert at reported tokens in this chat (this window only)</source>
         <translation>이 대화에서 보고된 토큰 수로 알림(현재 창만 해당)</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::PathDirectory</name>
+    <message>
+        <source>Desktop</source>
+        <translation>바탕 화면</translation>
+    </message>
+    <message>
+        <source>Documents</source>
+        <translation>문서</translation>
+    </message>
+    <message>
+        <source>Downloads</source>
+        <translation>다운로드</translation>
+    </message>
+    <message>
+        <source>Home</source>
+        <translation>홈</translation>
     </message>
 </context>
 </TS>
