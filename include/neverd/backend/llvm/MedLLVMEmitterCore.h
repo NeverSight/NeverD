@@ -1169,6 +1169,14 @@ private:
                                          std::vector<MedVar> &Sources,
                                          FrameReloadSourceMode Mode) const;
 
+  /// For an exact, unescaped reload, prove all frame alternatives of an
+  /// indexed store miss the slot even when the buffer also has
+  /// non-frame alternatives.
+  bool indexedStoreAvoidsSlot(const MedVar &Address,
+                              const MedVar *SeparateIndex, uint16_t Width,
+                              const med_llvm::SlotKey &Slot, uint16_t SlotWidth,
+                              size_t &Work) const;
+
   /// Prove a full-width STORE precedes this exact LOAD on every path.
   /// This proves initialization only; intervening writes still require a
   /// separate scalar-domain audit and never establish exact reload sources.
@@ -1292,6 +1300,10 @@ private:
   std::optional<uint64_t>
   traceControlConst(const MedVar &V,
                     const ControlValueBindings *Bindings = nullptr) const;
+  /// The comparison and its required truth value on an ordinary edge.
+  std::pair<const MedOp *, bool>
+  frameEdgeComparison(const MedBlock &Block, int Successor,
+                      const std::map<int, const MedBlock *> &BlocksById) const;
   /// Exact scalar equalities local to one ordinary conditional successor.
   ControlValueBindings frameEdgeEqualityFacts(
       const MedBlock &Block, int Successor,
@@ -2310,6 +2322,7 @@ private:
   };
   struct FrameReloadWrite {
     std::size_t Index = 0;
+    const MedOp *OriginalStore = nullptr;
     MedVar Address;
     MedVar Value;
     uint16_t Size = 0;

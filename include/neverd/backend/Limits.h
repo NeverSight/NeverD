@@ -220,6 +220,10 @@ inline constexpr uint32_t kPointerRecurrenceReachCheckWork = 64;
 inline constexpr size_t kMaxPointerRecurrenceReachNodes = 65536;
 /// Write and edge transfers in an escaped-frame runtime-source query.
 inline constexpr size_t kMaxFrameRuntimeSourceWork = 1048576;
+/// Comparisons and paired pointer/index values in one frame reload query.
+inline constexpr size_t kMaxFrameStoreBoundWork = 8192;
+/// Copies or logical inversions between a frame guard and its branch.
+inline constexpr unsigned kMaxFrameGuardWrappers = 16;
 inline constexpr unsigned
     kMedLLVMAddrResolveMedLLVMEmitterValueIsGuardedScalarOffsetBudget = 256;
 /// Values one certified model-zero join (PHIs and copies of an i386 GOT base

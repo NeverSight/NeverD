@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <functional>
 #include <limits>
+#include <map>
 #include <optional>
 #include <set>
 #include <tuple>
@@ -1183,6 +1184,119 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
   std::set<AddressProvenanceVarKey> ProvenWithoutBase;
   size_t CycleEpoch = 0;
   bool NeedsOriginalStorage = false;
+  // A loop may carry one earlier selection unchanged, with the same
+  // pointer restored from a private spill on a call edge. Count the
+  // selected value once, not once per table named by that selection.
+  // Every route out of the forwarding component must reach the same
+  // full-width, already symbolized selector. Independent initializers,
+  // raw constants and arithmetic on a backedge still need a separate proof.
+  auto forwardsOneSelection = [&](const PhiNode &Root) {
+    const unsigned Width = getTargetRegInfo(TargetArch).PointerSize;
+    if (!Width || !SawSymbolizedBase || SawRawOriginalBase)
+      return false;
+    ensurePhiEdgeIndex();
+    ensureFrameReloadAnalysis();
+    if (!FrameReloadIndex.Valid)
+      return false;
+    auto charge = [&](size_t Cost) {
+      if (Cost > RemainingAuditNodes) {
+        AuditIncomplete = true;
+        RemainingAuditNodes = 0;
+        return false;
+      }
+      RemainingAuditNodes -= Cost;
+      return true;
+    };
+    using Key = AddressProvenanceVarKey;
+    std::vector<MedVar> Work{Root.Output};
+    std::map<Key, std::vector<Key>> Users;
+    std::set<Key> Seen;
+    const PhiNode *Selection = nullptr;
+    while (!Work.empty()) {
+      if (!charge(1))
+        return false;
+      const MedVar V = Work.back();
+      Work.pop_back();
+      if (V.isConst() || V.Size != Width)
+        return false;
+      const Key Output = addressProvenanceVarKey(V);
+      if (!Seen.insert(Output).second)
+        continue;
+      auto forward = [&](const MedVar &Input) {
+        Users[addressProvenanceVarKey(Input)].push_back(Output);
+        Work.push_back(Input);
+      };
+      if (const PhiNode *Phi = findPhi(V)) {
+        const auto Owner = PhiOwnerBlocks.find(Phi);
+        if (Owner == PhiOwnerBlocks.end() ||
+            Owner->second == FrameReloadIndex.EntryBlockId ||
+            addressProvenanceVarKey(Phi->Output) != Output ||
+            Phi->Args.empty() || !charge(Phi->Args.size()))
+          return false;
+        const auto &Block = FrameReloadIndex.Blocks.at(Owner->second);
+        if (!Block.EntryReachable ||
+            Block.StructuralPreds.size() != Phi->Args.size())
+          return false;
+        const bool Selects = Phi->Args.front().second.isConst();
+        if (Selects) {
+          if (Phi == &Root || Selection || Phi->Args.size() < 2)
+            return false;
+          Selection = Phi;
+        }
+        std::set<int> Incoming;
+        for (const auto &[Pred, Input] : Phi->Args) {
+          if (Input.Size != Width || !Incoming.insert(Pred).second ||
+              classifyPhiIncomingEdge(*Phi, Pred) !=
+                  PhiEdgeFeasibility::ProvenFeasible)
+            return false;
+          if (!Selects) {
+            forward(Input);
+            continue;
+          }
+          if (!Input.isConst() ||
+              !readOnlyBaseIdentity(Input, Input.ConstVal) ||
+              !dataOccurrenceSymbolizes(
+                  Input, /*DirectPhiConstantBypassesGetVar=*/true))
+            return false;
+        }
+        if (Incoming != Block.StructuralPreds)
+          return false;
+        continue;
+      }
+      const MedOp *D = findDef(V);
+      if (!D || addressProvenanceVarKey(D->Output) != Output ||
+          D->NumInputs != 1)
+        return false;
+      if (D->Opcode == NdOp::COPY) {
+        forward(D->Inputs[0]);
+        continue;
+      }
+      std::vector<MedVar> Sources;
+      if (D->Opcode != NdOp::LOAD ||
+          D->MemoryOrdering != NdMemoryOrdering::None ||
+          !collectFrameReloadSources(*D, Sources) || Sources.empty() ||
+          !charge(Sources.size()))
+        return false;
+      for (const MedVar &Source : Sources)
+        forward(Source);
+    }
+    if (!Selection)
+      return false;
+    // A second closed cycle could pass every edge check without ever
+    // receiving the selected value. Require a path from it to every use.
+    std::vector<Key> Reached{addressProvenanceVarKey(Selection->Output)};
+    while (!Reached.empty()) {
+      if (!charge(1))
+        return false;
+      const Key V = Reached.back();
+      Reached.pop_back();
+      if (Seen.erase(V))
+        if (auto It = Users.find(V); It != Users.end())
+          Reached.insert(Reached.end(), It->second.begin(), It->second.end());
+    }
+    return Seen.empty();
+  };
+
   auto offsetPreservesAddress = [&](const MedVar &Offset) {
     if (valueIsStableAddressOffset(Offset))
       return true;
@@ -1403,7 +1517,7 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
         size_t DistinctComponentBases = 0;
         for (const ReadOnlyBaseIdentity &Base : Bases)
           DistinctComponentBases += BasesBefore.count(Base) == 0;
-        if (DistinctComponentBases > 1) {
+        if (DistinctComponentBases > 1 && !forwardsOneSelection(*Phi)) {
           markPointerPhi();
           SawInvalidPointerExpression = true;
           return BaseProof::Invalid;

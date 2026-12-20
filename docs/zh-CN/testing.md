@@ -1792,6 +1792,8 @@ bulk-attributes 检查完整组、名称/类型集合、未使用字节保护区
 
 `LLVMFrameSlotProof.RepeatedClosedQueriesDoNotRepeatProofWork` 在 x86、x64、ARM 和 AArch64 上限制重复肯定及否定查询的工作量。上下文测试保留绑定值、入口 SP、位宽和零预算的拒绝，并在临时或重建的可行图及函数切换后丢弃旧答案。
 
+`LLVMFrameSlotProof` 中的 `IndexedStoresNeedTheMatchingUnsignedCapacityOnEachEdge` 和 `InitialBufferIndexUsesOnlyTheSelectingEdge` 检查 PHI 顺序、分支方向、字节重叠、地址环绕、循环上界变化、栈槽逃逸和 AArch64 寄存器偏移存储。首次索引用例还覆盖重读局部指针和 Go 切片数据指针。仅有符号、错误的返回字段、截断的切片、汇编入口或不兼容的函数记录都不能证明目的地址在栈帧外。证明预算耗尽时不得返回部分来源。`OneSymbolizedSelectionCanSurviveAForwardingLoop` 在 x86-64 和 AArch64 上从两个候选表经 volatile 读取追踪到 ABI 返回值，并拒绝独立选择、原始地址、部分覆盖和无初值循环。
+
 `RegistrationState.LocalUnwindRetiresLevelsAfterCheckedFinallyEffects` 还检查低于边界的提前停止、哨兵退出、父层级跳过请求索引，以及不同停止层级的合并。实际经过的 finally 函数体缺失时仍须拒绝；跳过的清理不能提供栈帧写入效果。
 
 `RegistrationState.LocalUnwindRetiresLevelsAfterCheckedFinallyEffects` 还覆盖表外常量上界、无符号高半区和 -2。零步退出保留原层级和帧内存事实；动态上界及无效当前层级仍被拒绝。

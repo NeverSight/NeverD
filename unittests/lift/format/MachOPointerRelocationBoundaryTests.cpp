@@ -16,6 +16,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/MachO/MachOArm64e.h"
@@ -30114,6 +30115,551 @@ TEST(LLVMDataPointerInvariantBoundary,
     EXPECT_LE(Nodes, Depth + 1);
     EXPECT_FALSE(MedLLVMProvenanceTestPeer::indexedBase(Emitter, Value));
     EXPECT_EQ(MedLLVMProvenanceTestPeer::indexedBaseNodes(Emitter), Nodes);
+  }
+}
+
+TEST(LLVMFrameSlotProof,
+     IndexedStoresNeedTheMatchingUnsignedCapacityOnEachEdge) {
+  enum Variant {
+    Guarded,
+    SwappedPhiOrder,
+    ReversedGuard,
+    SlotBefore,
+    Loop,
+    OverlapBefore,
+    ChangingLimit,
+    WrappedEnd,
+    DisplacedIndex,
+    RegisterStore,
+    RegisterOverrun,
+    ScaledRegister,
+    ScaledExternal,
+    ScaledFrameIndex,
+    StoredSlotAddress,
+    Overrun,
+    WiderStore,
+    WrongCapacity,
+    Signed,
+    WrongEdge,
+    WrongIndex,
+    MissingArm,
+    DuplicateArm,
+    Unbounded,
+    Escaped
+  };
+  for (Arch Target : {Arch::X86, Arch::X64, Arch::AArch64}) {
+    for (Variant V : {Guarded,
+                      SwappedPhiOrder,
+                      ReversedGuard,
+                      SlotBefore,
+                      Loop,
+                      OverlapBefore,
+                      ChangingLimit,
+                      WrappedEnd,
+                      Overrun,
+                      WiderStore,
+                      WrongCapacity,
+                      Signed,
+                      WrongEdge,
+                      WrongIndex,
+                      MissingArm,
+                      DuplicateArm,
+                      Unbounded,
+                      Escaped,
+                      DisplacedIndex,
+                      RegisterStore,
+                      RegisterOverrun,
+                      ScaledRegister,
+                      ScaledExternal,
+                      ScaledFrameIndex,
+                      StoredSlotAddress}) {
+      const bool Original = V == RegisterStore || V == RegisterOverrun ||
+                            V == ScaledRegister || V == ScaledExternal ||
+                            V == ScaledFrameIndex || V == StoredSlotAddress;
+      if (Original && Target != Arch::AArch64)
+        continue;
+      SCOPED_TRACE(static_cast<int>(Target));
+      SCOPED_TRACE(V);
+      FrameSlotProofFixture F(Target);
+      F.SP.SSAVer = 0;
+      F.SP.TheArch = Target;
+      auto C = [&](uint64_t Value) {
+        return MedVar::makeConst(Value, F.Width);
+      };
+      auto Param = [&] {
+        MedVar P = F.temp();
+        P.Kind = MedVar::Param;
+        P.SSAVer = 0;
+        F.Func.Params.push_back(P);
+        return P;
+      };
+      auto flag = [&] {
+        MedVar P = F.temp();
+        P.Size = 1;
+        return P;
+      };
+      auto target = [&](int Block) {
+        return C(F.Func.Blocks[Block].StartAddr);
+      };
+      auto join = [&](int Block, int Left, MedVar A, int Right, MedVar B) {
+        PhiNode Phi;
+        Phi.Output = F.temp();
+        Phi.Args = {{Left, A}, {Right, B}};
+        F.Func.Blocks[Block].Phis.push_back(Phi);
+        return Phi.Output;
+      };
+      const int Local = F.addBlock(), Other = F.addBlock(),
+                Check = F.addBlock(), Replace = F.addBlock(),
+                Write = F.addBlock();
+      F.edge(0, Local);
+      F.edge(0, Other);
+      F.edge(Local, Check);
+      F.edge(Other, Check);
+      F.edge(Check, Replace);
+      F.edge(Check, Write);
+      F.edge(Replace, Write);
+
+      const MedVar Slot = F.temp(), Buffer = F.temp(), Length = Param(),
+                   External = Param(), OtherLimit = Param(), Saved = C(0x53);
+      // The smallest possible write is at SP+31. End the earlier
+      // slot just before it, then move its last byte onto the write.
+      const bool Earlier =
+          V == SlotBefore || V == OverlapBefore || V == WrappedEnd;
+      F.op(0, NdOp::INT_ADD, Slot,
+           {F.SP, C(Earlier ? 31 - F.Width + (V == OverlapBefore) : 64)});
+      F.op(0, NdOp::STORE, {}, {Slot, Saved});
+      if (V == Escaped)
+        F.op(0, NdOp::STORE, {}, {External, Slot});
+      const auto Cond = flag();
+      F.op(0, NdOp::INT_NOTEQUAL, Cond, {Param(), C(0)});
+      F.op(0, NdOp::COND_BR, {}, {target(Local), Cond});
+      F.op(Local, NdOp::INT_ADD, Buffer, {F.SP, C(32)});
+      F.op(Local, NdOp::BRANCH, {}, {target(Check)});
+      F.op(Other, NdOp::BRANCH, {}, {target(Check)});
+      const MedVar Base = join(Check, Local, Buffer, Other, External);
+      const MedVar Limit = join(
+          Check, Local,
+          V == Unbounded ? OtherLimit
+                         : C(V == WrappedEnd ? UINT64_MAX
+                                             : (V == WrongCapacity ? 33 : 32)),
+          Other, OtherLimit);
+      auto &Limits = F.Func.Blocks[Check].Phis.back().Args;
+      if (V == SwappedPhiOrder)
+        std::swap(Limits.front(), Limits.back());
+      if (V == MissingArm)
+        Limits.pop_back();
+      if (V == DuplicateArm)
+        Limits.back().first = Local;
+      const MedVar Test = flag();
+      if (V == ReversedGuard)
+        F.op(Check, NdOp::INT_LESS, Test, {Limit, Length});
+      else
+        F.op(Check, V == Signed ? NdOp::INT_SLESSEQUAL : NdOp::INT_LESSEQUAL,
+             Test, {V == WrongIndex ? Param() : Length, Limit});
+      F.op(Check, NdOp::COND_BR, {},
+           {target(V == ReversedGuard || V == WrongEdge ? Replace : Write),
+            Test});
+      F.op(Replace, NdOp::BRANCH, {}, {target(Write)});
+      const MedVar P = join(Write, Check, Base, Replace, External);
+      const MedVar N = join(Write, Check, Length, Replace, OtherLimit);
+      const bool Repeats = V == Loop || V == ChangingLimit;
+      const int Exit = Repeats ? F.addBlock() : Write;
+      if (Repeats) {
+        const MedVar Carried = join(Write, Check, Limit, Replace, OtherLimit);
+        MedVar Next = Carried;
+        if (V == ChangingLimit) {
+          Next = F.temp();
+          F.op(Write, NdOp::INT_ADD, Next, {Carried, C(1)});
+        }
+        F.Func.Blocks[Check].Phis[0].Args.emplace_back(Write, P);
+        F.Func.Blocks[Check].Phis[1].Args.emplace_back(Write, Next);
+        F.edge(Write, Check);
+        F.edge(Write, Exit);
+      }
+      const MedVar End = F.temp(), Byte = F.temp(), Loaded = F.temp();
+      if (Original) {
+        // STRB W0,[X1,X2] or STRH W0,[X1,X2,LSL #1]. The original
+        // store retains the addressing mode and the live index.
+        const bool ExternalBase = V == ScaledExternal ||
+                                  V == ScaledFrameIndex ||
+                                  V == StoredSlotAddress;
+        const bool Scaled = V == ScaledRegister || ExternalBase;
+        // STR X0,[X1,X2,LSL #3] can expose the slot address as data
+        // even if its destination has no frame-derived input.
+        const auto Word = V == StoredSlotAddress ? 0xf8227820u
+                          : Scaled               ? 0x78227820u
+                                                 : 0x38226820u;
+        F.op(Write, NdOp::INT_SUB, Byte,
+             {N, MedVar::makeConst(V == RegisterOverrun ? 0 : 1, 4)});
+        F.op(Write, NdOp::INTRINSIC, {},
+             {MedVar::makeConst(
+                  static_cast<uint64_t>(Intrinsic::A64_StoreRegisterOffset),
+                  kAddressMemoryIdentifierBytes),
+              ExternalBase ? External : P, V == ScaledFrameIndex ? P : Byte,
+              MedVar::makeConst(Word, kAddressMemoryWordBytes),
+              V == StoredSlotAddress ? Slot
+                                     : MedVar::makeConst(42, Scaled ? 2 : 1)});
+        ASSERT_TRUE(aarch64AddressMemoryMedShapeIsValid(
+            F.Func.Blocks[Write].Ops.back()));
+      } else {
+        if (V == DisplacedIndex) {
+          const MedVar Index = F.temp();
+          F.op(Write, NdOp::INT_SUB, Index, {N, MedVar::makeConst(3, 4)});
+          F.op(Write, NdOp::INT_ADD, End, {P, Index});
+          F.op(Write, NdOp::INT_ADD, Byte, {End, C(2)});
+        } else {
+          F.op(Write, NdOp::INT_ADD, End, {N, P});
+          F.op(Write, NdOp::INT_SUB, Byte, {End, C(V == Overrun ? 0 : 1)});
+        }
+        F.op(Write, NdOp::STORE, {},
+             {Byte, MedVar::makeConst(42, V == WiderStore ? 2 : 1)});
+      }
+      if (Repeats)
+        F.op(Write, NdOp::COND_BR, {}, {target(Check), Cond});
+      const auto LoadIndex = F.Func.Blocks[Exit].Ops.size();
+      F.op(Exit, NdOp::LOAD, Loaded, {Slot});
+      F.op(Exit, NdOp::RETURN, {}, {Loaded});
+      MedLLVMEmitter E;
+      std::vector<MedVar> Sources;
+      const bool Complete =
+          MedLLVMProvenanceTestPeer::collectFrameReloadSources(
+              E, F.Func, Target, F.Func.Blocks[Exit].Ops[LoadIndex], Sources);
+      const bool Expected = V == Guarded || V == SwappedPhiOrder ||
+                            V == ReversedGuard || V == SlotBefore ||
+                            V == Loop || V == RegisterStore ||
+                            V == DisplacedIndex || V == ScaledExternal;
+      EXPECT_EQ(Complete, Expected);
+      if (Expected)
+        EXPECT_EQ(Sources, std::vector<MedVar>{Saved});
+      else
+        EXPECT_TRUE(Sources.empty());
+    }
+  }
+}
+
+TEST(LLVMFrameSlotProof, InitialBufferIndexUsesOnlyTheSelectingEdge) {
+  enum Variant {
+    Empty,
+    Full,
+    Reversed,
+    DifferentIndex,
+    ExtraPredecessor,
+    ReloadedBuffer,
+    UninitializedBuffer,
+    Exhausted,
+    SliceResult,
+    SliceLength,
+    TruncatedSlice,
+    WrongEntry,
+    WrongRoutine,
+    OnlySymbol,
+    NoFrameRecord,
+    Assembler,
+    StackABI,
+    BadMetadata
+  };
+  for (Arch Target : {Arch::X86, Arch::X64, Arch::AArch64}) {
+    for (Variant V :
+         {Empty, Full, Reversed, DifferentIndex, ExtraPredecessor,
+          ReloadedBuffer, UninitializedBuffer, Exhausted, SliceResult,
+          SliceLength, TruncatedSlice, WrongEntry, WrongRoutine, OnlySymbol,
+          NoFrameRecord, Assembler, StackABI, BadMetadata}) {
+      SCOPED_TRACE(static_cast<int>(Target));
+      SCOPED_TRACE(V);
+      FrameSlotProofFixture F(Target);
+      F.SP.SSAVer = 0;
+      F.SP.TheArch = Target;
+      auto C = [&](uint64_t X) { return MedVar::makeConst(X, F.Width); };
+      MedVar Initial = F.temp(), External = F.temp(), Test = F.temp();
+      Initial.Kind = External.Kind = MedVar::Param;
+      Initial.SSAVer = External.SSAVer = 0;
+      Test.Size = 1;
+      F.Func.Params = {Initial, External};
+      const auto Local = F.addBlock(), Other = F.addBlock(),
+                 Write = F.addBlock();
+      auto target = [&](int Block) {
+        return C(F.Func.Blocks[Block].StartAddr);
+      };
+      F.edge(0, Local);
+      F.edge(0, Other);
+      F.edge(Local, Write);
+      F.edge(Other, Write);
+      const auto Slot = F.temp(), Buffer = F.temp(), Length = F.temp(),
+                 P = F.temp(), N = F.temp(), End = F.temp(), Byte = F.temp(),
+                 Loaded = F.temp(), Saved = C(42);
+      // The slot immediately follows the one-byte local buffer.
+      F.op(0, NdOp::INT_ADD, Slot, {F.SP, C(33)});
+      F.op(0, NdOp::STORE, {}, {Slot, Saved});
+      F.op(0, NdOp::INT_ADD, Length, {Initial, C(1)});
+      F.op(0, NdOp::INT_NOTEQUAL, Test,
+           {V == DifferentIndex ? External : Initial, C(V == Full ? 1 : 0)});
+      F.op(0, NdOp::COND_BR, {}, {target(V == Reversed ? Local : Other), Test});
+      F.op(Local, NdOp::INT_ADD, Buffer, {F.SP, C(32)});
+      F.op(Local, NdOp::BRANCH, {}, {target(Write)});
+      BinaryImage Image;
+      Image.Arch = Target;
+      Image.Format = BinaryFormat::ELF;
+      MedVar Alternate = External;
+      if (V == ReloadedBuffer) {
+        // A reload can hide a local address. Initial == 2 writes
+        // exactly the first byte of Slot on this path.
+        const auto LocalAddress = F.temp();
+        Alternate = F.temp();
+        F.op(Other, NdOp::INT_ADD, LocalAddress, {F.SP, C(32)});
+        F.op(Other, NdOp::STORE, {}, {External, LocalAddress});
+        F.op(Other, NdOp::LOAD, Alternate, {External});
+      } else if (V == UninitializedBuffer) {
+        Alternate = F.temp();
+        F.op(Other, NdOp::COPY, Alternate, {Alternate});
+      } else if (V >= SliceResult) {
+        constexpr va_t Entry = 0x9000;
+        auto &Info = Image.ExceptionMetadata;
+        auto &Module = Info.GoModule.emplace();
+        Module.RegisterArguments = V != StackABI;
+        Module.StackArguments = V == StackABI;
+        Module.PtrSize = F.Width;
+        Module.GoCode = {{Entry, Entry + 0x20}};
+        if (V == Assembler)
+          Module.GoAssembly = Module.GoCode;
+        if (V != NoFrameRecord)
+          Module.FrameArguments.push_back({Entry, 0, 5, 0});
+        auto &Record = Info.Functions.emplace_back();
+        Record.CodeRange = Module.GoCode.front();
+        if (V == BadMetadata)
+          Record.ParseStatus = ExceptionParseStatus::Malformed;
+        auto Symbol = neverd::Symbol::makeFunc(Entry, 0x20);
+        Symbol.Name = "runtime.growslice";
+        Image.Symbols.push_back(std::move(Symbol));
+        if (V != OnlySymbol) {
+          auto &Go = Record.Go.emplace();
+          Go.EntryVA = Entry;
+          Go.Name = V == WrongRoutine ? "runtime.growsliceOther"
+                                      : "runtime.growslice";
+        }
+        Info.rebuildIndex();
+        MedVar Slice = F.temp();
+        Slice.Size = F.Width * (V == TruncatedSlice ? 2 : 3);
+        Alternate = F.temp();
+        F.op(Other, NdOp::CALL, Slice, {C(Entry + (V == WrongEntry))});
+        F.op(Other, NdOp::SUBBYTES, Alternate,
+             {Slice, C(V == SliceLength ? F.Width : 0)});
+      }
+      if (V == ExtraPredecessor) {
+        MedVar Again = F.temp();
+        Again.Size = 1;
+        F.edge(Other, Local);
+        F.op(Other, NdOp::INT_NOTEQUAL, Again, {External, C(0)});
+        F.op(Other, NdOp::COND_BR, {}, {target(Local), Again});
+      } else {
+        F.op(Other, NdOp::BRANCH, {}, {target(Write)});
+      }
+      for (bool Pointer : {false, true}) {
+        PhiNode Phi;
+        Phi.Output = Pointer ? P : N;
+        Phi.Args = {{Local, Pointer ? Buffer : Length},
+                    {Other, Pointer ? Alternate : Initial}};
+        F.Func.Blocks[Write].Phis.push_back(Phi);
+      }
+      F.op(Write, NdOp::INT_ADD, End, {P, N});
+      F.op(Write, NdOp::INT_SUB, Byte, {End, C(1)});
+      F.op(Write, NdOp::STORE, {}, {Byte, MedVar::makeConst(1, 1)});
+      const auto LoadIndex = F.Func.Blocks[Write].Ops.size();
+      F.op(Write, NdOp::LOAD, Loaded, {Slot});
+      F.op(Write, NdOp::RETURN, {}, {Loaded});
+      MedLLVMEmitter E;
+      MedLLVMProvenanceTestPeer::prepareFreshAnalysis(E, F.Func, Image, Target,
+                                                      Image.Format);
+      if (V == Exhausted)
+        ASSERT_TRUE(MedLLVMProvenanceTestPeer::canonicalFrameSlot(
+            E, F.Func, Target, Slot, /*Budget=*/4));
+      std::vector<MedVar> Sources;
+      const bool Expected =
+          V == Empty || (V == SliceResult && Target != Arch::X86);
+      EXPECT_EQ(
+          MedLLVMProvenanceTestPeer::collectFrameReloadSources(
+              E, F.Func, Target, F.Func.Blocks[Write].Ops[LoadIndex], Sources),
+          Expected);
+      if (Expected)
+        EXPECT_EQ(Sources, std::vector<MedVar>{Saved});
+      else
+        EXPECT_TRUE(Sources.empty());
+    }
+  }
+}
+
+TEST(LLVMFrameSlotProof, OneSymbolizedSelectionCanSurviveAForwardingLoop) {
+  enum Variant {
+    Saved,
+    Reordered,
+    OtherSelection,
+    RawArm,
+    PartialStore,
+    Unseeded
+  };
+  for (Arch Target : {Arch::X64, Arch::AArch64}) {
+    for (Variant V :
+         {Saved, Reordered, OtherSelection, RawArm, PartialStore, Unseeded}) {
+      SCOPED_TRACE(static_cast<int>(Target));
+      SCOPED_TRACE(V);
+      BinaryImage Image = makeSpilledConstTableImage(Target, BinaryFormat::ELF);
+      FrameSlotProofFixture F(Target);
+      F.Func.Name = "forwarded_selection";
+      F.SP.SSAVer = 0;
+      F.SP.TheArch = Target;
+      F.Func.Entry = CallerVA;
+      F.Func.Blocks.front().StartAddr = CallerVA;
+      F.Func.Blocks.front().EndAddr = CallerVA + 0x100;
+      F.Func.ReturnType = NdType::makeInt(F.Width);
+      F.Func.FrameSize = 32;
+      const auto &TRI = getTargetRegInfo(Target);
+      auto param = [&](unsigned I) {
+        auto P = F.temp();
+        P.Kind = MedVar::Param;
+        P.RegOff = TRI.IntParamRegs[I];
+        P.SSAVer = 0;
+        F.Func.Params.push_back(P);
+        return P;
+      };
+      auto C = [&](uint64_t X) { return MedVar::makeConst(X, F.Width); };
+      auto bit = [&] {
+        auto T = F.temp();
+        T.Size = 1;
+        return T;
+      };
+      auto join = [&](int Block, MedVar Out, int A, MedVar X, int B, MedVar Y) {
+        PhiNode P;
+        P.Output = Out;
+        P.Args = {{A, X}, {B, Y}};
+        if (V == Reordered)
+          std::swap(P.Args.front(), P.Args.back());
+        F.Func.Blocks[Block].Phis.push_back(P);
+      };
+      auto branch = [&](int From, int To) {
+        F.edge(From, To);
+        F.op(From, NdOp::BRANCH, {}, {C(F.Func.Blocks[To].StartAddr)});
+      };
+      auto test = [&](int From, MedVar Cond, int Taken, int Other) {
+        F.edge(From, Taken);
+        F.edge(From, Other);
+        F.op(From, NdOp::COND_BR, {},
+             {C(F.Func.Blocks[Taken].StartAddr), Cond});
+      };
+      const int Left = F.addBlock(), Right = F.addBlock(), Init = F.addBlock(),
+                Header = F.addBlock(), Choose = F.addBlock(),
+                Reload = F.addBlock(), Latch = F.addBlock(),
+                Exit = F.addBlock();
+      const MedVar Selector = param(0), Restore = param(1), Input = param(2);
+      const MedVar First = MedVar::makeConst(
+          SpilledConstTableVA, F.Width, ConstantAddressProvenance::DataAddress);
+      const MedVar Second = MedVar::makeConst(
+          OtherSpilledConstTableVA, F.Width,
+          V == RawArm ? ConstantAddressProvenance::Unknown
+                      : ConstantAddressProvenance::DataAddress);
+      const MedVar Root = F.temp(), Slot = F.temp(), P = F.temp(),
+                   Next = F.temp(), Restored = F.temp(), Step = F.temp();
+      const MedVar SelectRight = bit(), TakeReload = bit(), Done = bit();
+      F.op(0, NdOp::INT_NOTEQUAL, SelectRight, {Selector, C(0)});
+      test(0, SelectRight, Right, Left);
+      branch(Left, Init);
+      branch(Right, Init);
+
+      // A table is selected once. The loop can use the live pointer
+      // or restore the exact same value from the frame.
+      join(Init, Root, Left, First, Right, Second);
+      MedVar Spill = Root;
+      if (V == OtherSelection) {
+        Spill = F.temp();
+        join(Init, Spill, Left, Second, Right, First);
+      }
+      F.op(Init, NdOp::INT_SUB, Slot, {F.SP, C(16)});
+      F.op(Init, NdOp::STORE, {}, {Slot, Spill});
+      branch(Init, Header);
+      join(Header, P, Init, Root, Latch, Next);
+      join(Header, Step, Init, C(0), Latch, C(1));
+      F.op(Header, NdOp::INT_NOTEQUAL, Done, {Step, C(0)});
+      test(Header, Done, Exit, Choose);
+      F.op(Choose, NdOp::INT_NOTEQUAL, TakeReload, {Restore, C(0)});
+      test(Choose, TakeReload, Reload, Latch);
+      if (V == PartialStore)
+        F.op(Reload, NdOp::STORE, {}, {Slot, MedVar::makeConst(0, 1)});
+      if (V == Unseeded)
+        F.op(Reload, NdOp::COPY, Restored, {Restored});
+      else
+        F.op(Reload, NdOp::LOAD, Restored, {Slot});
+      branch(Reload, Latch);
+      join(Latch, Next, Choose, P, Reload, Restored);
+      branch(Latch, Header);
+      const MedVar Index = F.temp(), Address = F.temp();
+      MedVar Value = F.temp();
+      Value.Size = 2;
+      F.op(Exit, NdOp::INT_AND, Index, {Input, C(6)});
+      F.op(Exit, NdOp::INT_ADD, Address, {P, Index});
+      F.op(Exit, NdOp::LOAD, Value, {Address});
+      // On AArch64 the operand of RETURN is a control address. Model
+      // the zero-extended result in the ABI register on both targets.
+      MedVar Result = F.temp();
+      Result.Kind = MedVar::Reg;
+      Result.TheArch = Target;
+      Result.RegOff = TRI.IntReturnReg;
+      F.op(Exit, NdOp::INT_ZEXT, Result, {Value});
+      F.op(Exit, NdOp::RETURN, {}, {});
+      llvm::LLVMContext Context;
+      testing::internal::CaptureStderr();
+      auto Module =
+          MedLLVMEmitter().emit({F.Func}, Context, "table-selection", Target,
+                                {}, &Image, BinaryFormat::ELF);
+      const auto Diagnostic = testing::internal::GetCapturedStderr();
+      if (V != Saved && V != Reordered) {
+        EXPECT_EQ(Module, nullptr);
+        EXPECT_NE(Diagnostic.find("refusing stale-address fallback"),
+                  std::string::npos)
+            << Diagnostic;
+        continue;
+      }
+      ASSERT_NE(Module, nullptr) << Diagnostic;
+      expectValidModule(*Module);
+      const llvm::Function *Function = Module->getFunction(F.Func.Name);
+      ASSERT_NE(Function, nullptr);
+      const llvm::LoadInst *Table = nullptr;
+      const llvm::ReturnInst *Return = nullptr;
+      for (const auto &Block : *Function)
+        for (const auto &I : Block) {
+          if (const auto *R = llvm::dyn_cast<llvm::ReturnInst>(&I)) {
+            ASSERT_EQ(Return, nullptr);
+            Return = R;
+          }
+          if (const auto *L = llvm::dyn_cast<llvm::LoadInst>(&I);
+              L && L->getType()->isIntegerTy(16) && L->isVolatile()) {
+            ASSERT_EQ(Table, nullptr);
+            Table = L;
+          }
+        }
+      ASSERT_NE(Table, nullptr);
+      ASSERT_NE(Return, nullptr);
+      ASSERT_TRUE(Function->getReturnType()->isIntegerTy(64));
+      // The lowered PHI loads from an alloca. Follow its incoming stores
+      // and require the actual storage of both selected tables.
+      for (const va_t VA : {SpilledConstTableVA, OtherSpilledConstTableVA}) {
+        const auto *Global = Module->getNamedGlobal(
+            "__nd_data_" + llvm::utohexstr(VA) + ".rodata");
+        ASSERT_NE(Global, nullptr);
+        EXPECT_TRUE(Global->hasInitializer());
+        std::set<const llvm::Value *> Seen;
+        EXPECT_TRUE(valueReferencesSpecificGlobal(Table->getPointerOperand(),
+                                                  Global, Seen));
+        Seen.clear();
+        EXPECT_TRUE(valueReferencesSpecificGlobal(Return->getReturnValue(),
+                                                  Global, Seen));
+      }
+      for (const auto &Block : *Function)
+        for (const auto &I : Block)
+          for (const auto &Operand : I.operands())
+            if (const auto *K =
+                    llvm::dyn_cast<llvm::ConstantInt>(Operand.get())) {
+              EXPECT_FALSE(K->equalsInt(SpilledConstTableVA));
+              EXPECT_FALSE(K->equalsInt(OtherSpilledConstTableVA));
+            }
+    }
   }
 }
 

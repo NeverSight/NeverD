@@ -113,6 +113,13 @@ std::optional<uint64_t> goCallResultRegister(const BinaryImage &Img,
 /// (GoModuleInfo::RegisterArguments).
 bool usesGoRegisterArguments(const BinaryImage &Img, va_t Entry);
 
+/// Whether the specified word of this direct call result points outside
+/// the caller's frame. Only the data word of a complete runtime.growslice
+/// result with a matching compiled Go entry supplies this guarantee.
+bool goReturnsSliceStorage(const BinaryImage &Img, va_t Entry,
+                           unsigned ResultBytes, uint64_t Offset,
+                           unsigned Width);
+
 /// Whether Go assembly at \p Entry takes its arguments in Go's registers,
 /// in Go's order, as `memmove(to, from, n)` takes them in RAX, RBX and RCX.
 /// The image's compiled code must (usesGoRegisterArguments), and the call

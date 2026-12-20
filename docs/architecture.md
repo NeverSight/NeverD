@@ -13838,6 +13838,29 @@ completed top-level failure can mark all visited dependencies as rootless;
 a nested cycle cutoff is never published as a negative fact. Feasible-edge
 publication and function changes retire these answers with their owner.
 
+An indexed store can miss an unescaped spill even when its destination
+sometimes points into the frame. For `p[n - k]`, the LLVM emitter pairs
+the buffer and index by incoming edge. An unsigned guard bounds the index
+by the selected capacity. An equality on the sole incoming edge can also
+fix the first index of a new buffer. Every frame alternative must keep the
+whole write disjoint from the reload, including the zero index and the last
+byte written. Retained AArch64 stores participate in both the write and
+address-escape checks. A frame-relative register offset needs an unscaled
+full-width index for this range proof.
+
+Other buffer arms need an incoming parameter or a call result known to be
+outside the frame. `goReturnsSliceStorage` checks the entry in the Go
+function table, its register ABI and the width and position of the slice
+data word. [Go 1.26.5 runtime.growslice](https://github.com/golang/go/blob/go1.26.5/src/runtime/slice.go#L178-L240)
+returns new storage or the runtime's zero-size base. An unknown call or a
+memory reload can return a local pointer and supplies no such guarantee.
+
+A loop can carry the result of an earlier read-only table selection through
+copies and exact private spills. Each incoming path must preserve the same
+full-width selector. Its alternatives must already denote symbolized data,
+and every forwarding value must be reachable from that selector. An
+independent selection or a cycle without an initializer fails this check.
+
 A loop that walks a table by comparing the address itself with the table's
 end, `for (p = begin; p < end; p++)` as the CRT's initializer walks
 (`_initterm`, `_RTC_Initialize`) do, bounds the slots the role proof reads to

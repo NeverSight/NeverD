@@ -23003,6 +23003,18 @@ recompute the runtime role.
 
 `LLVMFrameSlotProof.RepeatedClosedQueriesDoNotRepeatProofWork` bounds repeated positive and negative query work across x86, x64, ARM and AArch64. `SharedBudgetProofsReplayTheirNodes` checks that a replayed shared-budget proof leaves the same answer and remaining budget as a fresh walk, for an exactly sufficient budget, one node short and half the nodes, and that a walk that ran out replays only for budgets no larger than its own; `BoundQueriesReuseOnlyTheirBindings` keeps answers for different bindings apart. The context tests retain bound-value, entry-SP, width and zero-budget refusals, and discard answers across provisional/rebuilt feasible graphs and function changes.
 
+In `LLVMFrameSlotProof`, `IndexedStoresNeedTheMatchingUnsignedCapacityOnEachEdge`
+and `InitialBufferIndexUsesOnlyTheSelectingEdge` exercise reordered PHIs,
+branch direction, byte overlap, address wrap, changing loop bounds, escaped
+slots and retained AArch64 register-offset stores. They also check that an
+exhausted proof leaves no reaching values. The first index cases include
+a reloaded local pointer and the data word of a Go slice. A symbol alone,
+a different return word, a truncated slice, an assembly entry or an
+incompatible function record cannot prove a non-frame destination.
+`OneSymbolizedSelectionCanSurviveAForwardingLoop` follows both table globals
+through a volatile load to the ABI return on x86-64 and AArch64. It rejects
+an independent selector, a raw arm, a partial overwrite and an unseeded cycle.
+
 `RegistrationState.LocalUnwindRetiresLevelsAfterCheckedFinallyEffects` also checks early stopping below a bound, sentinel exits, enclosing links that skip the requested index and joins with distinct stopping levels. Missing finally bodies must still be rejected when actually traversed; a skipped cleanup must not lend a frame-write effect.
 
 `RegistrationState.LocalUnwindRetiresLevelsAfterCheckedFinallyEffects` also covers constant bounds outside the table, the high unsigned half and -2. No-op exits retain the original level and frame-memory facts; dynamic bounds and invalid current levels still reject.

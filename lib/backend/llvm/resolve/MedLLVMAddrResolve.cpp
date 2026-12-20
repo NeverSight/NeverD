@@ -1650,7 +1650,7 @@ MedLLVMEmitter::traceControlConst(const MedVar &V,
   return Eval(V, 0);
 }
 
-MedLLVMEmitter::ControlValueBindings MedLLVMEmitter::frameEdgeEqualityFacts(
+std::pair<const MedOp *, bool> MedLLVMEmitter::frameEdgeComparison(
     const MedBlock &Block, int Successor,
     const std::map<int, const MedBlock *> &BlocksById) const {
   if (!CurMedFunc || Block.Ops.empty() || Block.Succs.size() != 2 ||
@@ -1686,7 +1686,7 @@ MedLLVMEmitter::ControlValueBindings MedLLVMEmitter::frameEdgeEqualityFacts(
     return {};
   bool Truth = Successor == *Taken;
   MedVar Condition = Branch.Inputs[1];
-  for (unsigned I = 0; I != 16; ++I) {
+  for (unsigned I = 0; I != limits::backend::kMaxFrameGuardWrappers; ++I) {
     const MedOp *Def = lookupDef(Condition);
     if (!Def || Def->NumInputs != 1)
       break;
@@ -1704,11 +1704,22 @@ MedLLVMEmitter::ControlValueBindings MedLLVMEmitter::frameEdgeEqualityFacts(
   }
   const MedOp *Compare = lookupDef(Condition);
   if (!Compare || Compare->NumInputs != 2 || Compare->Output.Size != 1 ||
+      Compare->Inputs[0].Size == 0 ||
+      Compare->Inputs[0].Size > sizeof(uint64_t) ||
+      Compare->Inputs[0].Size != Compare->Inputs[1].Size)
+    return {};
+  return {Compare, Truth};
+}
+
+MedLLVMEmitter::ControlValueBindings MedLLVMEmitter::frameEdgeEqualityFacts(
+    const MedBlock &Block, int Successor,
+    const std::map<int, const MedBlock *> &BlocksById) const {
+  const auto [Compare, Truth] =
+      frameEdgeComparison(Block, Successor, BlocksById);
+  if (!Compare ||
       (Compare->Opcode != NdOp::INT_EQUAL &&
        Compare->Opcode != NdOp::INT_NOTEQUAL) ||
-      Truth != (Compare->Opcode == NdOp::INT_EQUAL) ||
-      Compare->Inputs[0].Size == 0 || Compare->Inputs[0].Size > 8 ||
-      Compare->Inputs[0].Size != Compare->Inputs[1].Size)
+      Truth != (Compare->Opcode == NdOp::INT_EQUAL))
     return {};
   const ControlValueBindings NoBindings;
   auto constantValue = [&](const MedVar &V) {

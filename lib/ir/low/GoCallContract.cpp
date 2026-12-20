@@ -853,6 +853,27 @@ const GoFrameArguments *goFunctionRecord(const BinaryImage &Img, va_t Entry) {
 }
 } // namespace
 
+bool goReturnsSliceStorage(const BinaryImage &Img, va_t Entry,
+                           unsigned ResultBytes, uint64_t Offset,
+                           unsigned Width) {
+  if (Offset || !usesGoRegisterArguments(Img, Entry) ||
+      Img.ExceptionMetadata.GoModule->StackArguments)
+    return false;
+  const unsigned Word = getTargetRegInfo(Img.Arch).PointerSize;
+  if (Width != Word || ResultBytes != limits::ir::kGoSliceResultWords * Word ||
+      Img.ExceptionMetadata.GoModule->PtrSize != Word ||
+      !goFunctionRecord(Img, Entry))
+    return false;
+  // runtime/slice.go returns new storage (or zerobase for zero-sized
+  // elements). Require the exact pclntab record. A symbol or an address
+  // inside the function cannot establish the result contract.
+  const auto *F = Img.ExceptionMetadata.findFunctionEntry(Entry);
+  return F && F->Kind == RuntimeFunctionKind::Primary &&
+         F->ParseStatus != ExceptionParseStatus::Malformed &&
+         F->CodeRange.isValid() && F->Go && F->Go->EntryVA == Entry &&
+         F->Go->Name == "runtime.growslice";
+}
+
 std::optional<uint32_t> goFrameArgumentBytes(const BinaryImage &Img,
                                              va_t Entry) {
   const GoFrameArguments *Record = goFunctionRecord(Img, Entry);

@@ -17,6 +17,8 @@
 #include "neverd/backend/Limits.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/GoCallContract.h"
+#include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/X86/X86RepAddresses.h"
 #include "neverd/object/SectionNames.h"
 
@@ -51,6 +53,13 @@
 #include <vector>
 
 namespace neverd {
+
+static bool isRetainedAddressStore(const MedOp &Op, Arch Target) {
+  return Target == Arch::AArch64 && hasValidMedIntrinsicId(Op) &&
+         Op.Inputs[0].ConstVal < static_cast<uint64_t>(Intrinsic::_Count) &&
+         isAArch64AddressStoreIntrinsic(
+             static_cast<Intrinsic>(Op.Inputs[0].ConstVal));
+}
 
 void MedLLVMEmitter::ensureAddrPredCache() const {
   if (AddrPredCacheFor == CurMedFunc)
@@ -94,10 +103,17 @@ bool MedLLVMEmitter::stackSlotAddressEscapes(const MedVar &SlotAddr) const {
         if (auto K = keyOf(Arg))
           EscapingSlotKeys->insert(*K);
     for (const auto &Blk : CurMedFunc->Blocks)
-      for (const auto &Op : Blk.Ops)
+      for (const auto &Op : Blk.Ops) {
+        const MedVar *Stored = nullptr;
         if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2)
-          if (auto K = keyOf(Op.Inputs[1]))
+          Stored = &Op.Inputs[1];
+        else if (isRetainedAddressStore(Op, TargetArch) &&
+                 aarch64AddressMemoryMedShapeIsValid(Op))
+          Stored = &Op.Inputs[kAddressMemoryDataOperand + 1];
+        if (Stored)
+          if (auto K = keyOf(*Stored))
             EscapingSlotKeys->insert(*K);
+      }
   }
   const bool Result = EscapingSlotKeys->count(*Target) != 0;
   SlotAddressEscapesCache[*Target] = Result;
@@ -1095,6 +1111,12 @@ void MedLLVMEmitter::ensureFrameReloadAnalysis() const {
         Declared.insert(Edge.BlockId);
     for (std::size_t I = 0; I < Block.Ops.size(); ++I) {
       const MedOp &Op = Block.Ops[I];
+      if (isRetainedAddressStore(Op, TargetArch)) {
+        FrameReloadWrite Write;
+        Write.Index = I;
+        Write.OriginalStore = &Op;
+        Indexed.Writes.push_back(std::move(Write));
+      }
       if (isMemoryWrite(Op.Opcode) &&
           Op.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
         FrameReloadWrite Write;
@@ -1382,6 +1404,247 @@ bool MedLLVMEmitter::frameReloadHasAllPathInitializer(const MedOp &Load) const {
   return SawLoad;
 }
 
+bool MedLLVMEmitter::indexedStoreAvoidsSlot(
+    const MedVar &Address, const MedVar *SeparateIndex, uint16_t Width,
+    const med_llvm::SlotKey &Slot, uint16_t SlotWidth, size_t &Work) const {
+  const unsigned Bytes = getTargetRegInfo(TargetArch).PointerSize;
+  if (Bytes == 0 || Bytes > sizeof(uint64_t) || Address.Size != Bytes ||
+      !Width || !SlotWidth || Work == 0)
+    return false;
+  const auto *Blocks = uniqueBlocksById();
+  if (!Blocks || !FrameReloadIndex.Valid)
+    return false;
+  auto charge = [&](size_t Cost = 1) {
+    if (Cost > Work) {
+      Work = 0;
+      return false;
+    }
+    Work -= Cost;
+    AddressProvenanceWork.AliasNodes += Cost;
+    return true;
+  };
+  auto uncopy = [&](MedVar V) {
+    while (!V.isConst() && charge()) {
+      const MedOp *D = lookupDef(V);
+      if (!D || D->Opcode != NdOp::COPY || D->NumInputs != 1 ||
+          D->Inputs[0].Size != Bytes || D->Output.Size != Bytes ||
+          addressProvenanceVarKey(D->Inputs[0]) == addressProvenanceVarKey(V))
+        break;
+      V = D->Inputs[0];
+    }
+    return V;
+  };
+
+  // A store to p[n - k] after selecting a buffer. Keep the full store
+  // width in the proof, including a write that straddles the end.
+  llvm::APInt Offset(Bytes * 8, 0);
+  auto peelConstant = [&](MedVar Value) {
+    const MedOp *Def = lookupDef(Value);
+    if (!Def || Def->NumInputs != 2 || Def->Output.Size != Bytes ||
+        (Def->Opcode != NdOp::INT_ADD && Def->Opcode != NdOp::INT_SUB) ||
+        !Def->Inputs[1].isConst() || !Def->Inputs[1].Size ||
+        Def->Inputs[1].Size > Bytes ||
+        controlConstantMayRelocate(Def->Inputs[1]) ||
+        Def->Inputs[0].Size != Bytes)
+      return Value;
+    // INT_ADD and INT_SUB zero-extend the narrower input. In particular,
+    // AArch64 can subtract an i32 immediate from a full-width index.
+    const auto &C = Def->Inputs[1];
+    llvm::APInt Amount =
+        llvm::APInt(C.Size * 8, C.ConstVal).zextOrTrunc(Bytes * 8);
+    if (Def->Opcode == NdOp::INT_SUB)
+      Amount.negate();
+    Offset += Amount;
+    return Def->Inputs[0];
+  };
+  // x86 usually displaces the sum. AArch64 may displace the index
+  // first, or retain the base and the index as instruction operands.
+  MedVar Base = Address, Index;
+  if (SeparateIndex) {
+    Index = *SeparateIndex;
+  } else {
+    const MedOp *End = lookupDef(peelConstant(Address));
+    if (!End || End->Opcode != NdOp::INT_ADD || End->NumInputs != 2 ||
+        End->Output.Size != Bytes || End->Inputs[0].Size != Bytes ||
+        End->Inputs[1].Size != Bytes)
+      return false;
+    Base = End->Inputs[0];
+    Index = End->Inputs[1];
+    if (!varMayBeFrameAddress(Base))
+      std::swap(Base, Index);
+  }
+  if (!lookupPhi(Base) || Index.Size != Bytes || !varMayBeFrameAddress(Base) ||
+      varMayBeFrameAddress(Index))
+    return false;
+  Index = peelConstant(uncopy(Index));
+  if (!Offset.isNegative())
+    return false;
+
+  // Join the two PHIs by predecessor, never by vector position. The
+  // frame reload index already checked structural predecessors against
+  // successors. No exceptional entry can supply an unrecorded arm.
+  ensurePhiEdgeIndex();
+  auto paired = [&](const MedVar &P, const MedVar &N, auto Visit) {
+    const auto *PP = lookupPhi(P);
+    const auto *NP = lookupPhi(N);
+    if (!PP || !NP || P.Size != Bytes || N.Size != Bytes ||
+        addressProvenanceVarKey(PP->Output) != addressProvenanceVarKey(P) ||
+        addressProvenanceVarKey(NP->Output) != addressProvenanceVarKey(N) ||
+        PP->Args.empty() || PP->Args.size() != NP->Args.size() ||
+        !charge(PP->Args.size()))
+      return false;
+    const auto PI = PhiOwnerBlocks.find(PP), NI = PhiOwnerBlocks.find(NP);
+    if (PI == PhiOwnerBlocks.end() || NI == PhiOwnerBlocks.end() ||
+        PI->second != NI->second || PI->second == FrameReloadIndex.EntryBlockId)
+      return false;
+    const int Join = PI->second;
+    const auto &Block = *Blocks->at(Join);
+    const auto &Info = FrameReloadIndex.Blocks.at(Join);
+    if (!Info.EntryReachable || !Block.ExceptionalPreds.empty() ||
+        Block.Preds.size() != Info.StructuralPreds.size() ||
+        PP->Args.size() != Info.StructuralPreds.size())
+      return false;
+    std::map<int, MedVar> Values;
+    for (const auto &[Pred, V] : NP->Args)
+      if (!Info.StructuralPreds.count(Pred) || V.Size != Bytes ||
+          !Values.emplace(Pred, V).second)
+        return false;
+    for (const auto &[Pred, V] : PP->Args) {
+      auto It = Values.find(Pred);
+      if (It == Values.end() || V.Size != Bytes || !charge() ||
+          !Visit(Pred, Join, uncopy(V), uncopy(It->second)))
+        return false;
+      Values.erase(It);
+    }
+    return Values.empty() && Work;
+  };
+
+  // Use a wider signed coordinate for both ends. No guest-width wrap
+  // can connect these two ranges, even if the first index is zero.
+  constexpr unsigned Wide = 128;
+  const auto Signed = [](int64_t V) { return llvm::APInt(Wide, V, true); };
+  const auto Low = llvm::APInt::getSignedMinValue(Bytes * 8).sext(Wide);
+  const auto High = llvm::APInt::getSignedMaxValue(Bytes * 8).sext(Wide);
+  const auto SlotBegin = Signed(Slot.second);
+  const auto SlotLast = SlotBegin + (SlotWidth - 1);
+  if (SlotBegin.slt(Low) || SlotLast.sgt(High))
+    return false;
+  auto disjoint = [&](const med_llvm::SlotKey &Root, uint64_t Bound) {
+    const auto Begin = Signed(Root.second) + Offset.sext(Wide);
+    const auto Last = Begin + Bound + (Width - 1);
+    return Root.first == Slot.first && Begin.sge(Low) && Last.sle(High) &&
+           (Last.slt(SlotBegin) || Begin.sgt(SlotLast));
+  };
+
+  // The absence of a visible frame root is insufficient on an
+  // alternative path. A load or an arbitrary call may hide it. Accept
+  // only a caller-supplied pointer or a proven non-frame call result.
+  auto externalBuffer = [&](const MedVar &P) {
+    const MedOp *D = lookupDef(P);
+    if (!charge() || lookupPhi(P))
+      return false;
+    if (P.SSAVer == 0 && (P.Kind == MedVar::Param || P.Kind == MedVar::Reg) &&
+        (!D || (D->Opcode == NdOp::COPY && D->NumInputs == 1 &&
+                addressProvenanceVarKey(D->Inputs[0]) ==
+                    addressProvenanceVarKey(P)))) {
+      if (!charge(CurMedFunc->Params.size()))
+        return false;
+      return llvm::any_of(CurMedFunc->Params, [&](const MedVar &Param) {
+        return Param.Id == P.Id && Param.Size == Bytes &&
+               Param.RegOff == P.RegOff;
+      });
+    }
+    if (!Img || Img->Arch != TargetArch || !D || D->Opcode != NdOp::SUBBYTES ||
+        D->NumInputs != 2 ||
+        addressProvenanceVarKey(D->Output) != addressProvenanceVarKey(P) ||
+        !D->Inputs[1].isConst() || !D->Inputs[1].Size ||
+        controlConstantMayRelocate(D->Inputs[1]))
+      return false;
+    const auto *Call = lookupDef(D->Inputs[0]);
+    return Call && Call->Opcode == NdOp::CALL && Call->NumInputs &&
+           Call->Inputs[0].isConst() && Call->Inputs[0].Size == Bytes &&
+           !Call->DoesNotReturn &&
+           addressProvenanceVarKey(Call->Output) ==
+               addressProvenanceVarKey(D->Inputs[0]) &&
+           goReturnsSliceStorage(*Img, Call->Inputs[0].ConstVal,
+                                 Call->Output.Size, D->Inputs[1].ConstVal,
+                                 Bytes);
+  };
+
+  // Follow only paired forwarding edges. A loop can carry the buffer
+  // pointer and its limit unchanged. Advancing either one requires a
+  // new proof. Every external frame seed must supply an exact bound.
+  std::vector<std::pair<MedVar, MedVar>> Pending;
+  bool SawFrame = false;
+  auto guarded = [&](int Pred, int Join, MedVar P, MedVar N) {
+    if (!varMayBeFrameAddress(P))
+      return externalBuffer(P);
+    const auto &From = *Blocks->at(Pred);
+    if (!charge(From.Ops.size()))
+      return false;
+    const auto [Compare, Truth] = frameEdgeComparison(From, Join, *Blocks);
+    if (Compare &&
+        (Compare->Opcode == NdOp::INT_LESS ||
+         Compare->Opcode == NdOp::INT_LESSEQUAL) &&
+        Compare->Inputs[0].Size == Bytes) {
+      const MedVar Length = uncopy(Compare->Inputs[Truth ? 0 : 1]);
+      if (!N.isConst() && !Length.isConst() &&
+          addressProvenanceVarKey(Length) == addressProvenanceVarKey(N)) {
+        Pending.emplace_back(P, uncopy(Compare->Inputs[Truth ? 1 : 0]));
+        return true;
+      }
+    }
+    // A newly chosen stack buffer can have an exact first index. Limit
+    // equality facts to the unique ordinary incoming edge of this arm.
+    if (Pred == FrameReloadIndex.EntryBlockId || From.Preds.size() != 1 ||
+        !From.ExceptionalPreds.empty() || !From.Phis.empty())
+      return false;
+    const auto &Facts =
+        FrameReloadIndex.Blocks.at(From.Preds.front()).EqualityFacts;
+    auto It = Facts.find(Pred);
+    if (It == Facts.end() || It->second.empty())
+      return false;
+    auto Value = traceControlConst(N, &It->second);
+    auto Root = canonicalFrameSlotKey(P, false, nullptr, &Work);
+    if (!Value || !Root || !disjoint(*Root, *Value))
+      return false;
+    SawFrame = true;
+    return true;
+  };
+  if (!paired(Base, uncopy(Index), guarded))
+    return false;
+  std::set<std::pair<AddressProvenanceVarKey, AddressProvenanceVarKey>> Seen;
+  while (!Pending.empty()) {
+    if (!charge())
+      return false;
+    auto [P, Limit] = Pending.back();
+    Pending.pop_back();
+    if (!varMayBeFrameAddress(P)) {
+      if (!externalBuffer(P))
+        return false;
+      continue;
+    }
+    if (Limit.isConst()) {
+      auto Root = canonicalFrameSlotKey(P, false, nullptr, &Work);
+      if (!Root || controlConstantMayRelocate(Limit) ||
+          !disjoint(*Root, Limit.ConstVal))
+        return false;
+      SawFrame = true;
+      continue;
+    }
+    if (!Seen.emplace(addressProvenanceVarKey(P),
+                      addressProvenanceVarKey(Limit))
+             .second)
+      continue;
+    if (!paired(P, Limit, [&](int, int, MedVar Buffer, MedVar Capacity) {
+          Pending.emplace_back(Buffer, Capacity);
+          return true;
+        }))
+      return false;
+  }
+  return SawFrame && Work;
+}
+
 bool MedLLVMEmitter::collectFrameReloadSourcesUncached(
     const MedOp &Load, std::vector<MedVar> &Sources,
     FrameReloadSourceMode Mode) const {
@@ -1487,7 +1750,30 @@ bool MedLLVMEmitter::collectFrameReloadSourcesUncached(
   // footprint does not. Keep this cache within the enclosing immutable CFG
   // transaction; a reentrant or invalidated query cannot publish its result.
   std::map<std::pair<AddressProvenanceVarKey, uint16_t>, bool> DisjointWrites;
+  std::map<const MedOp *, bool> DisjointIndexedWrites;
   size_t RuntimeWork = limits::backend::kMaxFrameRuntimeSourceWork;
+  size_t BoundWork = FrameProofBudgetForTesting.value_or(
+      limits::backend::kMaxFrameStoreBoundWork);
+  auto originalStoreAvoidsSlot = [&](const MedOp &Op) {
+    if (!aarch64AddressMemoryMedShapeIsValid(Op))
+      return false;
+    const auto Instruction = *aarch64AddressMemoryInstruction(
+        Op.Inputs[kAddressMemoryWordOperand + 1].ConstVal);
+    if (Instruction.stackBase())
+      return false;
+    const auto &Base = Op.Inputs[kAddressMemoryBaseOperand + 1];
+    const auto &Index = Op.Inputs[kAddressMemoryIndexOperand + 1];
+    // Apply the ordinary non-frame rule to both inputs before asking
+    // about the address mode. A scale cannot introduce a frame root.
+    if (!varMayBeFrameAddress(Base) && !varMayBeFrameAddress(Index))
+      return true;
+    // Keep checked AArch64 addressing intact. Only its successful
+    // unscaled, full-register store can use the byte-range proof.
+    return Instruction.hasRegisterIndex() && Instruction.usesFullWidthIndex() &&
+           !Instruction.indexShift() &&
+           indexedStoreAvoidsSlot(Base, &Index, Instruction.accessBytes(),
+                                  *Target, Load.Output.Size, BoundWork);
+  };
   bool Exhausted = false;
   auto consume = [&] {
     if (Mode == FrameReloadSourceMode::Exact)
@@ -1511,6 +1797,14 @@ bool MedLLVMEmitter::collectFrameReloadSourcesUncached(
       }
       if (Write.Index >= Boundary)
         break;
+      if (Write.OriginalStore && Mode == FrameReloadSourceMode::Exact) {
+        auto [It, Inserted] =
+            DisjointIndexedWrites.try_emplace(Write.OriginalStore, false);
+        if (Inserted)
+          It->second = originalStoreAvoidsSlot(*Write.OriginalStore);
+        if (It->second)
+          continue;
+      }
       if (!Write.HasAddress) {
         State.Invalid = true;
         State.Values.clear();
@@ -1547,9 +1841,14 @@ bool MedLLVMEmitter::collectFrameReloadSourcesUncached(
           const auto Footprint =
               std::make_pair(addressProvenanceVarKey(WriteAddr), WriteSize);
           auto [It, Inserted] = DisjointWrites.try_emplace(Footprint, false);
-          if (Inserted)
+          if (Inserted) {
             It->second = frameAccessesProvenDisjoint(
                 WriteAddr, WriteSize, Load.Inputs[0], Load.Output.Size);
+            if (!It->second && Mode == FrameReloadSourceMode::Exact)
+              It->second =
+                  indexedStoreAvoidsSlot(WriteAddr, nullptr, WriteSize, *Target,
+                                         Load.Output.Size, BoundWork);
+          }
           ProvenDisjoint = It->second;
         }
         if (ProvenDisjoint)
