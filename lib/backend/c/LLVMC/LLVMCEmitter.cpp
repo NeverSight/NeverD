@@ -4598,6 +4598,18 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
     Modules.invalidate(*Projection, llvm::PreservedAnalyses::none());
     Pipeline.run(*Projection, Modules);
     restoreVectorInvokeResults(ParkedInvokeResults);
+    // Lane extraction and InstSimplify can settle a branch after the
+    // initial reachability check. Drop the untaken edge in the source
+    // clone, including any PHI inputs and traps reachable only from it.
+    for (auto &Function : *Projection)
+      if (ProjectionFunctions.contains(Function) &&
+          llvm::any_of(Function, [](const llvm::BasicBlock &Block) {
+            const auto *Branch =
+                llvm::dyn_cast_or_null<llvm::CondBrInst>(Block.getTerminator());
+            return Branch &&
+                   llvm::isa<llvm::ConstantInt>(Branch->getCondition());
+          }))
+        llvm::removeUnreachableBlocks(Function);
   }
   // DCE can retire every consumer of an architectural EFLAGS snapshot while
   // retaining its side-effecting inline-asm carrier. Drop only the exact

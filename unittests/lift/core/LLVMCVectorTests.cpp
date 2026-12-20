@@ -522,6 +522,63 @@ int main(void) {
 )");
 }
 
+TEST(LLVMCValues, ScalarizedDivideGuardsKeepOnlyReachableTraps) {
+  // DIV faults for a zero divisor or an unsigned high word at least as
+  // large as the divisor. A lane extracted during scalarization can settle
+  // that test after the source clone's initial reachability check.
+  enum Case { Safe, Zero, Overflow, Variable };
+  for (Case Kind : {Safe, Zero, Overflow, Variable}) {
+    SCOPED_TRACE(Kind);
+    llvm::LLVMContext Context;
+    llvm::Module Module("divide-guard", Context);
+    Module.setDataLayout("e-p:64:64");
+    auto *I64 = llvm::Type::getInt64Ty(Context);
+    auto *Vector = llvm::FixedVectorType::get(I64, 2);
+    auto *Function = llvm::Function::Create(
+        llvm::FunctionType::get(I64, {I64}, false),
+        llvm::GlobalValue::ExternalLinkage, "quotient", Module);
+    auto *Entry = llvm::BasicBlock::Create(Context, "entry", Function);
+    auto *Trap = llvm::BasicBlock::Create(Context, "fault", Function);
+    auto *OK = llvm::BasicBlock::Create(Context, "ok", Function);
+    llvm::IRBuilder<> B(Entry);
+    auto *X = Function->getArg(0);
+    llvm::Value *Lanes =
+        B.CreateInsertElement(llvm::PoisonValue::get(Vector), X, B.getInt32(0));
+    llvm::Value *D = Kind == Variable ? static_cast<llvm::Value *>(X)
+                                      : B.getInt64(Kind == Zero ? 0 : 3);
+    Lanes = B.CreateInsertElement(Lanes, D, B.getInt32(1));
+    auto *Divisor = B.CreateExtractElement(Lanes, B.getInt32(1));
+    auto *High = B.getInt64(Kind == Overflow ? 3 : 0);
+    B.CreateCondBr(B.CreateOr(B.CreateICmpEQ(Divisor, B.getInt64(0)),
+                              B.CreateICmpUGE(High, Divisor)),
+                   Trap, OK);
+    B.SetInsertPoint(Trap);
+    B.CreateCall(llvm::Intrinsic::getOrInsertDeclaration(
+        &Module, llvm::Intrinsic::trap));
+    B.CreateUnreachable();
+    B.SetInsertPoint(OK);
+    B.CreateRet(B.CreateUDiv(X, Divisor));
+    ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+    std::string Before, After, Source;
+    llvm::raw_string_ostream BeforeOut(Before), AfterOut(After), Out(Source);
+    Module.print(BeforeOut, nullptr);
+    ASSERT_TRUE(neverd::LLVMCEmitter().emit(Module, Out, {}, nullptr, nullptr,
+                                            Function));
+    Module.print(AfterOut, nullptr);
+    EXPECT_EQ(Before, After);
+    EXPECT_EQ(Source.find("__builtin_trap") != std::string::npos, Kind != Safe)
+        << Source;
+    if (Kind == Safe)
+      compileAndRun(Source + R"(
+int main(void) { return quotient(18) != 6 || quotient(20) != 6; }
+)");
+    if (Kind == Variable)
+      compileAndRun(Source + R"(
+int main(void) { return quotient(7) != 1; }
+)");
+  }
+}
+
 TEST(LLVMCValues, FloatingVectorPackingPreservesBitsAndSourceLaneOrder) {
   for (bool BigEndian : {false, true}) {
     for (bool Double : {false, true}) {
