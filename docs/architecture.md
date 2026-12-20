@@ -18061,6 +18061,13 @@ an address negated. An address moved by a number is an address and two
 addresses subtract and compare to numbers; any other operation on an address
 stays an operation, because its result depends on where the image is loaded.
 
+A choice between the low bits of a number, where its negation is negative,
+and the low bits of that negation, negated, is the remainder of the number's
+signed division by a power of two, which compilers compute so without
+dividing; the value graph keeps it as that remainder, and the text says
+`x % 128`. The most negative number, whose negation is itself, has no low
+bits either way, so the two agree for every number.
+
 Expression text is C. The printer carries, for each text it writes, the type C
 gives that text and whether C reads it as the value zero-extended,
 sign-extended or only in its low bytes. It inserts a cast only where C would

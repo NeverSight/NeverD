@@ -476,6 +476,34 @@ TEST(FastARM, TheProgramCountersValueIsNoAddressTheFunctionKeeps) {
       << Listing;
 }
 
+// The remainder of a signed division by a power of two is computed without
+// dividing: the low bits of the number where it is positive, and otherwise
+// the low bits of its negation, negated. It is written as the remainder.
+//
+//   wrap: rsbs r2, r0, #0; and r0, r0, #127; and r2, r2, #127; it pl;
+//         rsbpl r0, r2, #0; bx lr
+//   user: push {r4, lr}; bl wrap; adds r0, #1; pop {r4, pc}
+TEST(FastARM, WritesASignedRemainderByAPowerOfTwoAsOne) {
+  const uint8_t Text[] = {0x42, 0x42, 0x00, 0xf0, 0x7f, 0x00, 0x02, 0xf0, 0x7f,
+                          0x02, 0x58, 0xbf, 0x50, 0x42, 0x70, 0x47, 0x10, 0xb5,
+                          0xff, 0xf7, 0xf5, 0xff, 0x01, 0x30, 0x10, 0xbd};
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::Thumb;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401010;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Text), std::end(Text));
+  const std::string Wrap = functionText(
+      fasttest::decompile(Image, {{0x401000, "wrap"}, {0x401010, "user"}}),
+      "wrap");
+  EXPECT_NE(Wrap.find("return (int32_t)r0 % 0x80;"), std::string::npos) << Wrap;
+  EXPECT_EQ(Wrap.find("?"), std::string::npos) << Wrap;
+}
+
 TEST(FastARM, ReadsARMAndThumbInEachLinkedImageFormat) {
   for (BinaryFormat Format :
        {BinaryFormat::ELF, BinaryFormat::MachO, BinaryFormat::COFF}) {

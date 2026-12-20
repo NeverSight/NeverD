@@ -1022,6 +1022,60 @@ Value ValueGraph::simplify(NdOp Opcode, unsigned Size, Value A, Value B,
     if (B != NoValue && C != NoValue && ASize == 1 &&
         isOperation(A, NdOp::BOOL_NOT) && isTruthValue(Nodes[Nodes[A].A]))
       return operation(NdOp::SELECT, Size, Nodes[A].A, C, B);
+    // The remainder of a signed division by a power of two, as code makes
+    // it without dividing: the low bits of the number where its negation
+    // is negative, and otherwise the low bits of the negation, negated.
+    // The most negative number, whose negation is itself, has no low bits
+    // either way.
+    if (B != NoValue && C != NoValue && ASize == 1 && Size <= 8 &&
+        Nodes[A].Kind == ValueKind::Operation) {
+      const auto Negated = [&](Value V) {
+        const ValueNode &N = Nodes[V];
+        if (N.Kind != ValueKind::Operation)
+          return NoValue;
+        if (N.Opcode == NdOp::INT_NEG2)
+          return N.A;
+        if (N.Opcode == NdOp::INT_SUB && N.B != NoValue &&
+            asConstant(N.A) == std::optional<uint64_t>(0) &&
+            Nodes[N.A].Aux == NotAddress)
+          return N.B;
+        return NoValue;
+      };
+      const auto LowBits = [&](Value V, uint64_t &Mask) {
+        if (!isOperation(V, NdOp::INT_AND) || Nodes[V].B == NoValue)
+          return NoValue;
+        const std::optional<uint64_t> K = asConstant(Nodes[V].B);
+        if (!K || Nodes[Nodes[V].B].Aux != NotAddress)
+          return NoValue;
+        Mask = *K;
+        return Nodes[V].A;
+      };
+      const auto Remainder = [&](Value OfNegation, Value OfNumber,
+                                 Value Negation) {
+        uint64_t Mask = 0, Other = 0;
+        const Value Number = LowBits(OfNumber, Mask);
+        const Value Inner = Negated(OfNegation);
+        if (Number == NoValue || Inner == NoValue ||
+            LowBits(Inner, Other) != Negation || Mask != Other || Mask == 0 ||
+            !llvm::isPowerOf2_64(Mask + 1) || Negated(Negation) != Number ||
+            Nodes[Number].Size != Size)
+          return NoValue;
+        return operation(NdOp::INT_SREM, Size, Number,
+                         constant(Mask + 1, Size));
+      };
+      const ValueNode &Test = Nodes[A];
+      Value Whole = NoValue;
+      if (Test.Opcode == NdOp::INT_SLESS && Test.B != NoValue &&
+          asConstant(Test.B) == std::optional<uint64_t>(0) &&
+          Nodes[Test.A].Size == Size)
+        Whole = Remainder(C, B, Test.A);
+      else if (Test.Opcode == NdOp::INT_SLESSEQUAL && Test.B != NoValue &&
+               asConstant(Test.A) == std::optional<uint64_t>(0) &&
+               Nodes[Test.B].Size == Size)
+        Whole = Remainder(B, C, Test.B);
+      if (Whole != NoValue)
+        return Whole;
+    }
     // A choice inside it by the same condition is made the same way; one
     // by the condition's negation, the other way.
     if (B != NoValue && C != NoValue) {
