@@ -79,6 +79,25 @@ namespace neverd {
 namespace {
 using EntrySpKey = std::tuple<uint8_t, int, int, uint64_t, uint16_t>;
 
+// Stack forwarding needs the return paired with this jump, even if the
+// native transfer was marked as a tail call. Wide results can have register
+// extracts between the call and return, all at the jump's address.
+bool hasPairedTailReturn(const MedBlock &B, size_t Index) {
+  const auto &Call = B.Ops[Index];
+  for (size_t I = Index + 1; I < B.Ops.size(); ++I) {
+    const auto &Next = B.Ops[I];
+    if (Next.Addr != Call.Addr)
+      return false;
+    if (Next.Opcode == NdOp::RETURN)
+      return true;
+    if (!Call.IsTailCall || Call.Output.Kind != MedVar::Temp ||
+        Next.Opcode != NdOp::SUBBYTES || Next.NumInputs != 2 ||
+        Next.Inputs[0] != Call.Output || Next.Output.Kind != MedVar::Reg)
+      return false;
+  }
+  return false;
+}
+
 // A call through an i386 dispatch thunk normally has no register summary.
 // A complete, explicit regparm prefix ending at the dispatch register (or
 // filling the bank), with a pointer into the current frame, is different:
@@ -2884,12 +2903,8 @@ void recoverCallAbi(
       // A tail jump, which CFG building rewrites as a CALL and a RETURN of
       // the same instruction, enters the callee on this function's own stack:
       // its stack arguments sit where the callee's entry finds them, above
-      // the incoming return address on x86 and M68K. Modeling a wide
-      // return may insert register extracts between the call and return.
-      const bool IsTailJump =
-          Op.IsTailCall ||
-          (OI + 1 < Blk.Ops.size() && Blk.Ops[OI + 1].Opcode == NdOp::RETURN &&
-           Blk.Ops[OI + 1].Addr == Op.Addr);
+      // the incoming return address on x86 and M68K.
+      const bool IsTailJump = hasPairedTailReturn(Blk, OI);
       IntegerArgumentLayout CallLayout = IntegerLayout;
       if (IsTailJump)
         CallLayout.CallStackBase = IntegerLayout.EntryStackBase;

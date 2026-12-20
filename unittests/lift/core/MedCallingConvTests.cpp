@@ -3262,6 +3262,52 @@ TEST(MedABIPass, I386TailJumpPassesItsIncomingStackSlots) {
   }
 }
 
+TEST(MedABIPass, WideTailCallForwardsOnlyAcrossItsOwnResultExtracts) {
+  constexpr Arch A = Arch::X86;
+  constexpr va_t Target = 0x2000;
+  const auto &TRI = getTargetRegInfo(A);
+  enum Shape { Paired, NoReturn, OtherReturn, OtherSource, OtherAddress };
+  for (auto Form : {Paired, NoReturn, OtherReturn, OtherSource, OtherAddress}) {
+    SCOPED_TRACE(Form);
+    MedFunc F;
+    F.Entry = 0x1000;
+    F.Blocks.resize(1);
+    auto &B = F.Blocks.front();
+    B.Id = 0;
+    MedOp Call;
+    Call.Opcode = NdOp::CALL;
+    Call.IsTailCall = true;
+    Call.Addr = F.Entry;
+    Call.Output = temp(1, 0, 8, A);
+    Call.addInput(MedVar::makeConst(Target, 4));
+    B.Ops.push_back(Call);
+    auto Result = reg(2, 1, 4, TRI.IntReturnReg, A);
+    auto Source = Form == OtherSource ? temp(3, 0, 8, A) : Call.Output;
+    auto Extract =
+        binary(NdOp::SUBBYTES, Result, Source, MedVar::makeConst(0, 4));
+    Extract.Addr = F.Entry + (Form == OtherAddress);
+    B.Ops.push_back(Extract);
+    if (Form != NoReturn) {
+      MedOp Return;
+      Return.Opcode = NdOp::RETURN;
+      Return.Addr = F.Entry + (Form == OtherReturn);
+      Return.IsTailCall = true;
+      Return.addInput(Result);
+      B.Ops.push_back(Return);
+    }
+
+    const std::map<va_t, std::string> Names{{Target, "callee"}};
+    std::map<va_t, int> RegArity{{Target, 0}};
+    std::map<va_t, int> TotalArity{{Target, 1}};
+    recoverCallAbi(F, A, Names, nullptr, &RegArity, &TotalArity);
+    ASSERT_EQ(F.CallInfos.size(), 1u);
+    const auto &Args = F.CallInfos.front().Args;
+    EXPECT_EQ(Args.size() == 1 && Args.front().Kind == MedVar::Param,
+              Form == Paired);
+    EXPECT_EQ(F.Params.size(), Form == Paired ? 1u : 0u);
+  }
+}
+
 TEST(HighCallArguments, X87WaitLeavesEarlierCallSetupInPlace) {
   // As in MedABIPass: an argument set up before the wait for pending x87
   // exceptions that FILD, FABS and FCHS make still reaches the call.
