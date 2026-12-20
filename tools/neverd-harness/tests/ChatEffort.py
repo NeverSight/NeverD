@@ -322,7 +322,8 @@ def trial(cli, model, task, mode, server=None):
         previous = {}
         for i, turn in enumerate(task.turns):
             for name, text in turn.reads:
-                with (c.book / name).open("x", encoding="utf-8") as f:
+                # The receipt must match the fixture exactly, including LF on Windows.
+                with (c.book / name).open("x", encoding="utf-8", newline="\n") as f:
                     f.write(text)
             yield measure(c, task, turn, i, mode, cap, previous)
 
@@ -464,8 +465,9 @@ def self_test(cli):
                         == len(server.requests)
                         == len(server.plan)
                     )
-                    assert all(r["verified"] and r["correct"] != wrong for r in samples)
                     for sample in samples:
+                        assert sample["verified"], (sample["case"], mode)
+                        assert sample["correct"] != wrong, (sample["case"], mode)
                         if sample["judge"]:
                             assert sample["steps"][0] == dict(
                                 level="high", reason="judge"
