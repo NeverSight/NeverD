@@ -25024,7 +25024,17 @@ their data declarations. `HighCAddressedRuntimeFunctionPrecedesSEH` checks the
 same ordering through HighC. `LLVMCAddressedImportUsesPrototypeHeadersAndWeakLinkage`
 checks prototype-owned headers, weak linkage and an unknown import control.
 These are compilation checks; native Windows exception execution remains a
-separate gate. The LLVMCValues
+separate gate.
+
+For ELF thread cleanup, `NeverDLibCTests` checks exact symbol spelling,
+library selection, pointer arguments, void results and unwinding through
+the saved callback. In `NeverDLLVMCValueTests`,
+`ThreadCleanupUsesTheTargetBufferAndCallsTheSavedHandler` compiles emitted
+C against independent glibc and musl buffer declarations. It passes extra
+register values in the input IR and checks that pop calls the handler
+only when requested.
+
+The LLVMCValues
 cases it rests on compile and run on the host:
 `ACallerWithUnwindInformationSeesItsCalleeDeclared` declares a callee whose
 caller carries an unwind record;

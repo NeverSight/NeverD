@@ -521,6 +521,12 @@ V9 schema 测试往返验证八种次功能名称，并与生命周期完成共�
 [`unittests/sbf/CMakeLists.txt`](../../unittests/sbf/CMakeLists.txt) 和
 [`unittests/safety/CMakeLists.txt`](../../unittests/safety/CMakeLists.txt)。
 
+`NeverDLibCTests` 检查 ELF 线程清理函数的完整符号名、运行库选择、指针参数、
+无返回值及回调触发的栈展开。`NeverDLLVMCValueTests` 中的
+`ThreadCleanupUsesTheTargetBufferAndCallsTheSavedHandler` 用独立声明的 glibc
+和 musl 缓冲区类型编译生成的 C。输入 IR 含多余的寄存器值。运行测试分别检查
+跳过和执行清理回调的结果。
+
 ### 钉住的二进制 corpus
 
 其它每个测试套件都自己构建被测对象，corpus 不是：它是一个子模块，装的是真实工具链

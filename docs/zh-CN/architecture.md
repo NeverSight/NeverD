@@ -855,6 +855,13 @@ WebAssembly 模块走同一条流水线。`loader/Wasm` 读取模块（`WasmModu
 
 .NET（CLI）程序集走同一条路线。`loader/CIL` 读取程序集的元数据（`CILMetadata`）、签名（`CILSignature`），以及每个方法的 CIL 和其中的栈高度与跳转目标（`CILCode`）。`lift/CIL/CILLowering` 像校验算法那样为每个栈位置确定种类，再把方法降级为 AArch64 载体上的 LowIR，使用显式的源码签名。其中的 `ObjectLayouts` 是对象字段位置的唯一依据：它为程序集中的每个类只排布一次，基类的字段在前。`lib/pipeline/CILRecovery.cpp` 构建程序集的映像（静态字段、字符串字面量和名字），在整个程序集范围内证明哪些方法不会返回，并输出 C。运行时提供的功能（分配、派发、异常）在 C 中是按名字调用的函数。降级无法读取的方法会被略去并注明原因，不做猜测。详见 [.NET（CLI）程序集反编译](cil.md)。
 
+ELF 的线程清理函数由 `LibCPthread.h` 按完整符号名描述。`_pthread_cleanup_push`
+接收缓冲区、处理函数及其参数。`_pthread_cleanup_pop` 接收缓冲区和一个整数，
+后者决定是否调用保存的处理函数。处理函数可能触发栈展开。两者都返回 `void`。
+参数恢复和两条 C 输出路径都按目标库选择缓冲区指针类型。glibc 使用
+`struct _pthread_cleanup_buffer`，musl 使用 `struct __ptcb`。公开宏省略了
+缓冲区参数，因此查找时须保留符号名开头的下划线。
+
 ### 分析与化简的架构归属
 
 | 目录 | 职责 |

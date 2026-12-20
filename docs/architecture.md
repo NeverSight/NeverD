@@ -5124,7 +5124,18 @@ the name `__stat_time64`, which takes its prototype too. The loader records
 the dynamic linker an ELF image asks for and Android's identification note,
 and `linuxLibC` (`ELFOperatingSystem.h`) tells glibc's programs from
 bionic's (Android's linker, or the note an APK's native library carries
-alone) and musl's (musl's linker). `scripts/generate_darwin_types.py`
+alone) and musl's (musl's linker).
+
+On ELF, `LibCPthread.h` describes the exact private symbols
+`_pthread_cleanup_push` and `_pthread_cleanup_pop`. Both return void. Push
+takes a buffer, a handler and its argument. Pop takes the buffer and an
+integer that selects whether to call the saved handler, which may unwind.
+The buffer points to `struct _pthread_cleanup_buffer` on glibc and
+`struct __ptcb` on musl. Argument recovery and both C writers use the
+target library's prototype. The public macros omit the buffer argument,
+so this lookup preserves the leading underscore.
+
+`scripts/generate_darwin_types.py`
 renders what libSystem's headers declare for a program into `MacOSX64.h`,
 `MacOSARM64.h` and `IOSARM64.h`, from the projects whose source Apple
 publishes (Libc, xnu, libpthread, Libinfo, libmalloc, libplatform, dyld and
