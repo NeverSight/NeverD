@@ -1128,8 +1128,7 @@ TEST(GoSourceEH, StackABITargetsSayWhyTheirFlowStaysReadable) {
   const std::string Expected =
       "neverd.analysis-only: recovered Go defer, panic and recover as "
       "readable C; Go defer, panic and recover have no C form: the support "
-      "library states them for Go's register-based internal ABI on x86-64 "
-      "and arm64 only, not for the stack-based ABI this image's Go code uses";
+      "library requires x86-64 or arm64 code";
   for (const char *Arch : {"386", "arm"}) {
     SCOPED_TRACE(Arch);
     std::vector<std::string> Variables;

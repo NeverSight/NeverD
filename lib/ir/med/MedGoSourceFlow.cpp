@@ -203,6 +203,27 @@ bool readsJoinAt(const MedFunc &Func, const MedBlock &Block) {
   });
 }
 
+// A name alone cannot establish the split between the arguments and the
+// results in a Go stack frame. Check the recorded frame and the value the
+// call actually defines. Each C view also checks its final argument count.
+std::string stackRoutineProblem(const BinaryImage &Img, const MedOp &Op,
+                                const std::string &Name, GoSupportCall Kind) {
+  const auto Layout = goStackRoutine(Kind);
+  if (!Layout ||
+      (Kind == GoSupportCall::Malloc && Name != "runtime.mallocgc") ||
+      (Kind == GoSupportCall::Throw && Name != "runtime.throw"))
+    return "its call of " + Name + " has no stack-ABI routine";
+  const auto Target = Op.Inputs[0].ConstVal;
+  const unsigned Word = getTargetRegInfo(Img.Arch).PointerSize;
+  if (!goTakesStackArguments(Img, Target) ||
+      goFrameArgumentBytes(Img, Target) !=
+          (Layout->Arguments + Layout->Results) * Word)
+    return "its call of " + Name + " has no matching stack frame";
+  if (Layout->Results && Op.Output.Size != Layout->Results * Word)
+    return "its call of " + Name + " does not return all its stack words";
+  return {};
+}
+
 } // namespace
 
 std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
@@ -210,12 +231,15 @@ std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
   const auto &Module = Img.ExceptionMetadata.GoModule;
   if (!Module)
     return std::nullopt;
-  // The support library states the runtime's entries for Go's register-based
-  // internal ABI on x86-64 and arm64. Go assembly, which keeps the stack ABI
-  // there, defers and recovers nothing.
-  const bool Stated = (Img.Arch == Arch::X64 || Img.Arch == Arch::AArch64) &&
-                      Module->RegisterArguments;
-  if (Stated && !usesGoRegisterArguments(Img, Func.Entry))
+  // Assembly stubs in a register-ABI module can still use the stack. That
+  // does not make their callers or runtime entries pre-register-ABI code.
+  const bool Supported = Img.Arch == Arch::X64 || Img.Arch == Arch::AArch64;
+  const bool Stack = Supported && Module->StackArguments &&
+                     !Module->RegisterArguments &&
+                     goTakesStackArguments(Img, Func.Entry);
+  const bool Registers =
+      Supported && Module->RegisterArguments && !Module->StackArguments;
+  if (Registers && !usesGoRegisterArguments(Img, Func.Entry))
     return std::nullopt;
   const GoFunctionEH *Go = Func.ExceptionMetadata && Func.ExceptionMetadata->Go
                                ? &*Func.ExceptionMetadata->Go
@@ -226,6 +250,7 @@ std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
   std::vector<std::pair<std::string, GoSupportCall>> Runtime;
   std::map<va_t, GoSupportCall> Calls;
   std::vector<std::string> Others;
+  std::string StackProblem;
   for (const MedBlock &Block : Func.Blocks)
     for (const MedOp &Op : Block.Ops) {
       if (Op.Opcode == NdOp::INDIR_CALL) {
@@ -236,6 +261,8 @@ std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
         continue;
       std::string Symbol = calleeSymbol(Img, Op);
       if (const auto Kind = goSupportCallFor(Symbol)) {
+        if (Stack && StackProblem.empty())
+          StackProblem = stackRoutineProblem(Img, Op, Symbol, *Kind);
         Runtime.emplace_back(std::move(Symbol), *Kind);
         Calls.emplace(Op.Addr, *Kind);
       } else {
@@ -261,16 +288,13 @@ std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
                      });
   // Elsewhere, a function that defers, panics or recovers keeps its readable
   // form, saying why; one that only allocates or throws keeps its calls.
-  if (!Stated) {
+  if (!Registers && !Stack) {
     if (!Flows)
       return std::nullopt;
-    Flow.Refusal = "Go defer, panic and recover have no C form: the support "
-                   "library states them for Go's register-based internal ABI "
-                   "on x86-64 and arm64 only, not for ";
-    Flow.Refusal += Module->RegisterArguments
-                        ? std::string(getArchName(Img.Arch))
-                        : std::string("the stack-based ABI this image's Go "
-                                      "code uses");
+    Flow.Refusal = "Go defer, panic and recover have no C form: ";
+    Flow.Refusal += Supported
+                        ? "the function has no proven Go calling convention"
+                        : "the support library requires x86-64 or arm64 code";
     return Flow;
   }
   Flow.Calls = std::move(Calls);
@@ -287,6 +311,16 @@ std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
     Flow.Refusal = "Go defer, panic and recover have no C form: " + Why;
     return Flow;
   };
+  if (Stack) {
+    if (!Flows)
+      return std::nullopt;
+    if (!Func.StackArgumentsOnly || !goFrameArgumentBytes(Img, Func.Entry))
+      return Refuse("its stack arguments are not modeled");
+    if (Flow.Defers)
+      return Refuse("its stack-ABI deferred calls are not modeled");
+    if (!StackProblem.empty())
+      return Refuse(StackProblem);
+  }
   for (const std::string &Symbol : Others)
     if (llvm::StringRef(Symbol).starts_with("runtime.defer"))
       return Refuse("it calls " + Symbol +
@@ -295,9 +329,9 @@ std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
     if (goSupportCallTakesFrame(Kind) && !Flow.Defers)
       return Refuse("it calls " + Symbol +
                     " but its record names no deferreturn call");
-  // C returns recover()'s type word, the register a call's result holds
-  // here: a read of the data word after the call reads none.
-  if (Flow.Recovers && recoverDataWordRead(Func, Img))
+  // A separate register clobber cannot supply recover()'s data word. The
+  // stack ABI instead returns an explicit two-word result checked above.
+  if (Registers && Flow.Recovers && recoverDataWordRead(Func, Img))
     return Refuse("it reads the data word of recover()'s value");
   // A call of compiled Go code, which takes Go's registers, returns in its
   // argument words only what the view stores there after it: a word its

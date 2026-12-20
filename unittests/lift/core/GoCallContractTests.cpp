@@ -29,6 +29,7 @@
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedGoResults.h"
+#include "neverd/ir/med/MedGoSourceFlow.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -2361,6 +2362,132 @@ TEST(GoInternalABI, RecoverOfGo125TakesItsCallersArgumentPointer) {
     EXPECT_NE(Text.find("neverd_go_recover("), std::string::npos) << Text;
     runTranslatedGo(Arch::X64, Source + R"C(
 int main(void) { return main_r() != 0; }
+)C");
+  }
+}
+
+TEST(GoStackArguments, RecoverNeedsTheRecordedStackFrameAndTheWholeResult) {
+  constexpr va_t Reader = kTextVA + 0x100;
+  constexpr va_t Recover = kTextVA + 0x200;
+  for (const Arch A : {Arch::X64, Arch::AArch64}) {
+    SCOPED_TRACE(static_cast<unsigned>(A));
+    GoTestImage T(A);
+    Symbol Entry = Symbol::makeFunc(Recover);
+    Entry.Name = "runtime.gorecover";
+    T.Img.Symbols.push_back(std::move(Entry));
+    auto &Module = T.Img.ExceptionMetadata.GoModule.emplace();
+    Module.GoCode = {{Reader, Recover + 0x40}};
+    Module.FrameArguments = {{Reader, 8}, {Recover, 24}};
+    Module.StackArguments = true;
+    MedFunc F;
+    F.Entry = Reader;
+    F.StackArgumentsOnly = true;
+    auto &Block = F.Blocks.emplace_back();
+    Block.Id = 0;
+    MedOp &Call = Block.Ops.emplace_back();
+    Call.Opcode = NdOp::CALL;
+    Call.Addr = Reader;
+    Call.addInput(MedVar::makeConst(Recover, 8));
+    Call.Output.Kind = MedVar::Temp;
+    Call.Output.Size = 16;
+    const auto Admitted = [&] {
+      const auto Flow = goSourceFlow(F, T.Img);
+      return Flow && Flow->Refusal.empty() && Flow->Recovers;
+    };
+    EXPECT_TRUE(Admitted());
+    Call.Output.Size = 8;
+    EXPECT_FALSE(Admitted());
+    Call.Output.Size = 16;
+    F.StackArgumentsOnly = false;
+    EXPECT_FALSE(Admitted());
+    F.StackArgumentsOnly = true;
+    Module.RegisterArguments = true;
+    EXPECT_FALSE(Admitted());
+    Module.RegisterArguments = false;
+    Module.FrameArguments.back().Bytes = 16;
+    EXPECT_FALSE(Admitted());
+    Module.FrameArguments.pop_back();
+    EXPECT_FALSE(Admitted());
+  }
+}
+
+TEST(GoStackArguments, PanicAndRecoverKeepBothInterfaceWords) {
+  // Go 1.16 on amd64. raise(t, p) passes the two words of the interface
+  // to gopanic. read() passes its argument pointer to gorecover and
+  // subtracts the data word from the type word written after that pointer.
+  constexpr va_t Raise = kTextVA + 0x100;
+  constexpr va_t Read = kTextVA + 0x180;
+  constexpr va_t Panic = kTextVA + 0x200;
+  constexpr va_t Recover = kTextVA + 0x280;
+  std::vector<uint8_t> Throw = {0x48, 0x83, 0xec, 0x18, 0x48, 0x8b, 0x44, 0x24,
+                                0x20, 0x48, 0x89, 0x04, 0x24, 0x48, 0x8b, 0x44,
+                                0x24, 0x28, 0x48, 0x89, 0x44, 0x24, 0x08};
+  const auto P = makeCall(Raise + Throw.size(), Panic);
+  Throw.insert(Throw.end(), P.begin(), P.end());
+  Throw.insert(Throw.end(), {0x0f, 0x0b});
+  std::vector<uint8_t> Catch = {0x48, 0x83, 0xec, 0x20, 0x48, 0x8d, 0x44,
+                                0x24, 0x28, 0x48, 0x89, 0x04, 0x24};
+  const auto R = makeCall(Read + Catch.size(), Recover);
+  Catch.insert(Catch.end(), R.begin(), R.end());
+  Catch.insert(Catch.end(),
+               {0x48, 0x8b, 0x44, 0x24, 0x08, 0x48, 0x2b, 0x44, 0x24, 0x10,
+                0x48, 0x89, 0x44, 0x24, 0x28, 0x48, 0x83, 0xc4, 0x20, 0xc3});
+  GoTestImage T = goFunctions(
+      {{{Raise, "main.raise"}, Throw},
+       {{Read, "main.read"}, Catch},
+       {{Panic, "runtime.gopanic"},
+        {0x48, 0x8b, 0x44, 0x24, 0x08, 0x48, 0x33, 0x44, 0x24, 0x10, 0x0f,
+         0x0b}},
+       {{Recover, "runtime.gorecover"},
+        {0x48, 0x8b, 0x44, 0x24, 0x08, 0x48, 0x89, 0x44, 0x24, 0x10,
+         0x48, 0xc7, 0x44, 0x24, 0x18, 0x15, 0,    0,    0,    0xc3}}});
+  auto &Module = *T.Img.ExceptionMetadata.GoModule;
+  Module.PclnTabMagic = 0xFFFFFFFAu;
+  Module.RegisterArguments = false;
+  Module.StackArguments = true;
+  Module.FrameArguments = {{Raise, 16}, {Read, 8}, {Panic, 16}, {Recover, 24}};
+  Module.NoReturnEntries = {Panic};
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    auto Source = sourceUnit(T.Img, LLVM);
+    auto Caller = definitionBody(Source, "main_raise");
+    auto Reader = definitionBody(Source, "main_read");
+    ASSERT_NE(Caller.find("neverd_go_panic_legacy("), std::string::npos)
+        << Source;
+    ASSERT_NE(Reader.find("neverd_go_recover("), std::string::npos) << Source;
+    ASSERT_EQ(Source.find("neverd.analysis-only: recovered Go"),
+              std::string::npos)
+        << Source;
+    runTranslatedGo(Arch::X64, Source + R"C(
+#include <setjmp.h>
+typedef struct neverd_go_frame neverd_go_frame;
+neverd_go_frame *neverd_go_enter(void *, volatile uint8_t *, void *const volatile *);
+jmp_buf *neverd_go_resume(neverd_go_frame *);
+void neverd_go_deferproc(neverd_go_frame *, void *);
+void neverd_go_leave(neverd_go_frame *);
+void neverd_go_wrap(const void *, const void *);
+static uint64_t result;
+static void handler(void) {
+  if (main_read() != 0) __builtin_trap();
+  neverd_go_wrap(handler, main_read);
+  result = main_read();
+}
+static void (*closure)(void) = handler;
+static int check(uintptr_t type, uintptr_t data) {
+  neverd_go_frame *frame = neverd_go_enter(0, 0, 0);
+  result = UINT64_MAX;
+  if (!setjmp(*neverd_go_resume(frame))) {
+    neverd_go_deferproc(frame, &closure);
+    main_raise(type, data);
+    return 1;
+  }
+  neverd_go_leave(frame);
+  return result != (type - data) || main_read() != 0;
+}
+int main(void) {
+  static uint64_t words[3];
+  return check((uintptr_t)words, (uintptr_t)(words + 1)) || check(0, 0);
+}
 )C");
   }
 }

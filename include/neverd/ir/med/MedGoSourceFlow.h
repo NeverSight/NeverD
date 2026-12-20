@@ -69,10 +69,9 @@ struct GoSourceFlow {
   std::vector<std::pair<MedVar, int64_t>> Seeds;
 };
 
-/// The flow of \p Func, a function of \p Img, or none where it has none to
-/// state: it is no Go code of x86-64's register ABI, or it calls no runtime
-/// entry the table names (GoRuntimeEntries.h), defers nothing, and is no
-/// wrapper that calls a function.
+/// The runtime calls, defers and wrapper behavior of \p Func in \p Img.
+/// A flow the C support library cannot represent carries a refusal. There
+/// is no flow for functions outside Go or without relevant operations.
 std::optional<GoSourceFlow> goSourceFlow(const MedFunc &Func,
                                          const BinaryImage &Img);
 

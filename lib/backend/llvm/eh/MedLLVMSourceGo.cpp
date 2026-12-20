@@ -182,7 +182,8 @@ bool MedLLVMEmitter::emitSourceGo(
   }
   for (const auto &[Call, Kind] : Runtime) {
     const std::string Symbol = calleeSymbol(*Img, *Call->getCalledFunction());
-    if (!goSupportCallPasses(Kind, Call->arg_size()))
+    if (!goSupportCallPasses(Kind, Call->arg_size(),
+                             Img->ExceptionMetadata.GoModule->StackArguments))
       return Refuse(Symbol + " takes " + std::to_string(Call->arg_size()) +
                     " arguments in its IR");
   }

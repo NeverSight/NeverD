@@ -98,7 +98,7 @@ bool HighCWriter::statesGoRuntime() const {
       (Opts.TheArch != Arch::X64 && Opts.TheArch != Arch::AArch64))
     return false;
   const auto &Module = Opts.Image->ExceptionMetadata.GoModule;
-  return Module && Module->RegisterArguments;
+  return Module && (Module->RegisterArguments || Module->StackArguments);
 }
 
 bool HighCWriter::readsRustOriginalImageStorage() const {
@@ -294,8 +294,9 @@ HighCWriter::planGoLowering(const HighFunc &Func) const {
         Plan.Wrapped.insert(&S);
       return;
     }
-    if (!goSupportCallPasses(Listed->second,
-                             static_cast<unsigned>(Call->Operands.size())))
+    if (!goSupportCallPasses(
+            Listed->second, static_cast<unsigned>(Call->Operands.size()),
+            Opts.Image->ExceptionMetadata.GoModule->StackArguments))
       refuse("the call at " + hex(Call->CallSiteAddr) + " passes " +
              std::to_string(Call->Operands.size()) + " arguments");
     if (!routineReturnsValue(Listed->second) && S.Kind == StmtKind::Return &&
@@ -532,10 +533,9 @@ bool HighCWriter::writeGoStatement(const HighStmt &Stmt, int Indent) {
             castOperandText(exprStr(*Call.Operands[2])) + ")";
     break;
   }
-  // recover()'s value is an interface, two words Go returns in two
-  // registers; where the IR keeps the call's whole result, as unoptimized
-  // code does, the data word comes from the routine's out-parameter, into
-  // the destination's second word.
+  // recover() returns an interface in two registers or two stack slots.
+  // When the IR keeps both words, the routine's out-parameter supplies
+  // the data word in the second slot of the destination.
   const uint16_t PointerBytes = getTargetRegInfo(Opts.TheArch).PointerSize;
   if (Kind == GoSupportCall::Recover && Stmt.Kind == StmtKind::Assign &&
       Stmt.Dst && Stmt.Dst->Type && Stmt.Dst->Type->Size == 2 * PointerBytes &&

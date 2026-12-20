@@ -131,17 +131,51 @@ inline std::optional<GoSupportCall> goSupportCallFor(llvm::StringRef Name) {
   return std::nullopt;
 }
 
-/// Whether a call of the entry \p Call that passes \p Count arguments under
-/// Go's internal ABI is one translated C states: an interface value, a
-/// string and an allocation's size, type and zeroing are two, two and three
-/// registers. runtime.gorecover takes none from Go 1.26 on; before, it takes
+/// In a stack-ABI module the recorded frame includes both the arguments and
+/// the results. The C call consumes the former and returns the latter.
+struct GoStackRoutine {
+  unsigned Arguments;
+  unsigned Results;
+};
+
+inline std::optional<GoStackRoutine> goStackRoutine(GoSupportCall Call) {
+  switch (Call) {
+  case GoSupportCall::Panic:
+  case GoSupportCall::Throw:
+    return GoStackRoutine{2, 0};
+  case GoSupportCall::Recover:
+    return GoStackRoutine{1, 2};
+  case GoSupportCall::Goexit:
+    return GoStackRoutine{0, 0};
+  case GoSupportCall::NewObject:
+    return GoStackRoutine{1, 1};
+  case GoSupportCall::Malloc:
+    return GoStackRoutine{3, 1};
+  case GoSupportCall::WriteBarrier:
+  case GoSupportCall::DeferProc:
+  case GoSupportCall::DeferProcStack:
+  case GoSupportCall::DeferReturn:
+    return std::nullopt;
+  }
+  return std::nullopt;
+}
+
+/// Check the number of arguments against the stack or register ABI.
+/// In the register ABI an interface value and a string take two registers
+/// each. An allocation's size, type and zeroing take three.
+/// runtime.gorecover takes none from Go 1.26 on; before, it takes
 /// the argument pointer of its caller (`gorecover(argp uintptr)`), which the
 /// runtime compares with the deferred call's to decide whether the caller
 /// may recover. The support library decides that by the caller's claim
 /// (neverd_go_claim) instead, so C passes neither. A write barrier passes
 /// any: a buffer barrier passes the bytes it wants in the register it
 /// returns them in, which a call may or may not list.
-inline bool goSupportCallPasses(GoSupportCall Call, unsigned Count) {
+inline bool goSupportCallPasses(GoSupportCall Call, unsigned Count,
+                                bool StackArguments = false) {
+  if (StackArguments) {
+    const auto Layout = goStackRoutine(Call);
+    return Layout && Count == Layout->Arguments;
+  }
   switch (Call) {
   case GoSupportCall::Panic:
   case GoSupportCall::Throw:

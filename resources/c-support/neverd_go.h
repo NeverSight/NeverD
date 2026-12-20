@@ -118,7 +118,7 @@ void neverd_go_deferreturn(neverd_go_frame *frame);
    ends the process with status 2 as a fatal error does. */
 _Noreturn void neverd_go_panic(const void *type, const void *data);
 
-/* Go 1.18 to 1.20: a deferred recover() stops a nil panic and returns nil. */
+/* Through Go 1.20 a deferred recover() stops a nil panic and returns nil. */
 _Noreturn void neverd_go_panic_legacy(const void *type, const void *data);
 
 /* Whether the panic now running made this call of self as its deferred call,

@@ -30,7 +30,7 @@ namespace neverd {
 inline constexpr llvm::StringLiteral GoSourceRefusalAttribute =
     "neverd.go.source-refusal";
 
-/// The panic entry for a Go 1.18 to 1.20 image whose nil panic is recoverable.
+/// A nil panic recovers as nil through Go 1.20, including stack-ABI images.
 inline constexpr const char *GoLegacyPanicRoutine = "neverd_go_panic_legacy";
 
 /// The support routine \p Call names for the runtime in \p Image.
@@ -39,7 +39,8 @@ inline const char *goSupportRoutine(GoSupportCall Call,
   switch (Call) {
   case GoSupportCall::Panic:
     return Image && Image->ExceptionMetadata.GoModule &&
-                   Image->ExceptionMetadata.GoModule->LegacyNilPanic
+                   (Image->ExceptionMetadata.GoModule->LegacyNilPanic ||
+                    Image->ExceptionMetadata.GoModule->StackArguments)
                ? GoLegacyPanicRoutine
                : "neverd_go_panic";
   case GoSupportCall::Recover:
