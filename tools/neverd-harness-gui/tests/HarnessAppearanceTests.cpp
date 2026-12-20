@@ -885,9 +885,17 @@ CompactSelection {
     auto *passage = root->findChild<QObject *>("compactPassage");
     auto *keep = root->findChild<QObject *>("keepPassage");
     QVERIFY(passage && keep);
+    auto *menu =
+        QQmlExpression(qmlContext(passage), passage, "ContextMenu.menu")
+            .evaluate()
+            .value<QObject *>();
+    QVERIFY(menu);
+    QCOMPARE(menu->property("editor").value<QObject *>(), passage);
+    QVERIFY(!menu->property("writable").toBool());
     QCOMPARE(passage->property("text").toString(), "April 19 at the park.");
     QVERIFY(QMetaObject::invokeMethod(passage, "select", Q_ARG(int, 0),
                                       Q_ARG(int, 8)));
+    QVERIFY(menu->property("selection").toBool());
     QVERIFY(QMetaObject::invokeMethod(keep, "click"));
     QCOMPARE(passage->property("text").toString(), "April 19");
     QVERIFY(root->property("customized").toBool());
