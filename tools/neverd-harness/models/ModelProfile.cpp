@@ -187,19 +187,50 @@ int ModelProfile::chatOutputLimit() const {
                   Capabilities["max_output_tokens"].toInt(OutputTokens));
 }
 
+void ModelProfile::useAdvisorModel(const QString &model) {
+  if (model.trimmed() != Model) {
+    Model = model.trimmed();
+    Capabilities = {};
+    ReasoningEffort.clear();
+    const auto defaults = modelDefaults(Model, QUrl(BaseUrl));
+    if (defaults.Known) {
+      ContextTokens = defaults.ContextTokens;
+      OutputTokens = std::min(OutputTokens, defaults.OutputTokens);
+    }
+  }
+  AutomaticAdvisor = false;
+  EffortAdvisor = false;
+  AdvisorModel.clear();
+}
+
 QString ModelProfile::useAutomaticEffort(EffortTask task) {
   if (!ReasoningEffort.isEmpty())
     return ReasoningEffort;
   const auto levels =
       Capabilities["effort"].toObject()["supported_levels"].toArray();
   const bool deepSeek = officialDeepSeek();
+  // Only an explicit user request may reach beyond the ordinary ladder.
+  // Without metadata, stay within the verified route's common subset.
+  if (task == EffortTask::Deep) {
+    if (levels.isEmpty())
+      useAutomaticEffort(EffortTask::Analysis);
+    else
+      for (const auto *level : {"max", "xhigh", "high", "medium", "low"})
+        if (levels.contains(level)) {
+          ReasoningEffort = level;
+          if (deepSeek)
+            ReasoningEffort = deepSeekEffort();
+          break;
+        }
+    return "max";
+  }
   const QString preferred = task == EffortTask::Quick ? "low"
                             : task == EffortTask::Analysis || deepSeek
                                 ? "high"
                                 : "medium";
 
   // Prefer an advertised middle level over forcing an extreme. Native
-  // DeepSeek maps medium and xhigh to high. Max and off are never automatic.
+  // DeepSeek maps medium and xhigh to high.
   if (levels.isEmpty()) {
     if (deepSeek || knownEffortLevels(*this))
       ReasoningEffort = preferred;
@@ -389,6 +420,8 @@ QJsonObject ModelProfile::toJson() const {
   if (!AdvisorModel.isEmpty()) {
     result["advisorModel"] = AdvisorModel;
     result["automaticAdvisor"] = AutomaticAdvisor;
+    if (EffortAdvisor)
+      result["effortAdvisor"] = true;
   }
   if (!Capabilities.isEmpty())
     result["capabilities"] = Capabilities;
@@ -416,7 +449,8 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
                   .arg(QLatin1String(key));
       return std::nullopt;
     }
-  for (const char *key : {"followModelContext", "useModelDefaults"})
+  for (const char *key :
+       {"followModelContext", "useModelDefaults", "effortAdvisor"})
     if (value.contains(key) && !value[key].isBool()) {
       error = Text::tr("Wrong type for model configuration field: %1")
                   .arg(QLatin1String(key));
@@ -426,6 +460,8 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
   result.AdvisorModel = value.value("advisorModel").toString().trimmed();
   result.AutomaticAdvisor = !result.AdvisorModel.isEmpty() &&
                             value.value("automaticAdvisor").toBool();
+  result.EffortAdvisor =
+      !result.AdvisorModel.isEmpty() && value.value("effortAdvisor").toBool();
   result.BaseUrl = value.value("url").toString(result.BaseUrl).trimmed();
   result.Model = value.value("model").toString().trimmed();
   result.CredentialId = value.value("credentialId").toString();

@@ -4,7 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Classify the work of the next answer request. Do not change models,
+/// Classify the work of the next answer request. Do not change answer models,
 /// inspect assistant or tool text, or ask twice about the same turn.
 //===----------------------------------------------------------------------===//
 #include "HarnessLoop.h"
@@ -18,6 +18,22 @@ namespace neverd::harness {
 namespace {
 using Task = ModelProfile::EffortTask;
 enum class Intent { Direct, Complex, Linked, Simple, Unclear };
+
+// An instruction at the start of the user turn, not a keyword anywhere
+// in a quotation, a file name, previous messages or tool results.
+bool requestsDeepThinking(QStringView prompt) {
+  static const QRegularExpression directive(
+      R"(^(?:(?:please\s+)?(?:ultrathink|think (?:very )?(?:carefully|deeply|hard)|)"
+      R"(use (?:maximum|max) (?:reasoning )?effort|réfléchis(?:sez)? bien|)"
+      R"(denke? gründlich nach|piensa detenidamente|pensa attentamente|)"
+      R"(подумай внимательно|فكر بعمق)(?=$|[\s,:;!?，：。！]|\.(?:\s|$)))"
+      R"(|(?:请|請)?先?(?:(?:仔细|仔細|认真|認真|深入|深度)(?:思考|考虑|考慮|分析|推理|检查|檢查)|)"
+      R"(思考一下|思考(?=[:：]))(?!题|題|是什么|是什麼|的意思))"
+      R"(|よく考えて|깊이 생각해))",
+      QRegularExpression::CaseInsensitiveOption |
+          QRegularExpression::UseUnicodePropertiesOption);
+  return directive.matchView(prompt).hasMatch();
+}
 
 // Local signals, not an instruction to the provider. For direct transformations
 // inspect the instruction, not the quoted material after its delimiter.
@@ -56,8 +72,8 @@ Intent promptIntent(QStringView prompt) {
   // A definition is not a diagnosis just because it mentions a fault.
   static const QRegularExpression definition(
       R"(^(?:define |what (?:is|does) |什么是|什麼是|请解释|請解釋))", options);
-  if (!definition.matchView(prompt).hasMatch() &&
-      complex.matchView(prompt).hasMatch())
+  const bool defining = definition.matchView(prompt).hasMatch();
+  if (!defining && complex.matchView(prompt).hasMatch())
     return Intent::Complex;
   if (transform)
     return Intent::Direct;
@@ -65,14 +81,28 @@ Intent promptIntent(QStringView prompt) {
   // only writes "Why?". Do not score the contents of a translation.
   if (prompt.contains(u"```") || prompt.contains(u"\n@@ "))
     return Intent::Complex;
-  // Independent of prose or language: "A < B, B <= C" has linked
-  // constraints. A comparison such as x >= 3 is still only one relation.
+  // Count separate relations, not individual words or operators. A single
+  // comparison (including >= or "at least") is not enough on its own.
+  static const QRegularExpression restriction(
+      R"(\b(?:at (?:least|most)|exactly|(?:less|greater|no more) than|)"
+      R"(precedes?|must (?:precede|follow)|is (?:before|after))\b)"
+      R"(|至少|至多|恰好|不[少多]于|不[少多]於|[大小等][于於]|互不相同|先于|先於)",
+      options);
+  int constraints = 0;
+  if (!defining && !prompt.contains(u'"') && !prompt.contains(u'“') &&
+      !prompt.contains(u'\x60')) {
+    auto matches = restriction.globalMatchView(prompt);
+    while (matches.hasNext()) {
+      matches.next();
+      if (++constraints >= model_limits::kLinkedConstraintCount)
+        return Intent::Complex;
+    }
+  }
   bool question = false, content = false;
   bool operand = false, relation = false;
-  int constraints = 0;
   for (const auto ch : prompt) {
     if (ch.isLetterOrNumber()) {
-      if (relation && ++constraints >= 2)
+      if (relation && ++constraints >= model_limits::kLinkedConstraintCount)
         return Intent::Complex;
       relation = false;
       operand = true;
@@ -119,7 +149,9 @@ bool startsWithProjectRead(QStringView prompt, const QJsonArray &tools) {
   static const QRegularExpression command(
       R"(^(?:(?:please\s+)?(?:first[, :]\s*)?(?:use|call)\s+|)"
       R"((?:please\s+)?read\s+\S+\s+(?:with|using)\s+|)"
-      R"((?:请|請)?(?:先)?(?:用|使用|调用|呼叫)\s*)[`"']?read_project_file\b)",
+      R"((?:请|請)?(?:先)?(?:用|使用|调用|呼叫)\s*)[`"']?read_project_file\b)"
+      R"(|^(?:[^"'“”`\r\n]*[.!?]\s+)?(?:with|using)\s+[`"']?read_project_file)"
+      R"([`"']?,?\s+(?:read|open|load|inspect|start|follow|fetch)\b)",
       QRegularExpression::CaseInsensitiveOption);
   return command.matchView(prompt.trimmed()).hasMatch() &&
          std::any_of(tools.begin(), tools.end(), [](const auto &tool) {
@@ -174,6 +206,9 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
     turn.Preferred = turn.Request.useAutomaticEffort(task);
     return turn;
   };
+  const auto prompt = QStringView(Prompt).trimmed();
+  if (PlainChat && !OutputSchema && requestsDeepThinking(prompt))
+    return choose(Task::Deep, "deep");
   // Only completed tool batches count. Neither HTTP attempts nor the number
   // of tools advertised by the workspace change the difficulty.
   if (LastBatch == ToolBatch::Failed)
@@ -187,7 +222,6 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
   if (!PlainChat || OutputSchema)
     return choose(Task::Analysis, "analysis");
 
-  const auto prompt = QStringView(Prompt).trimmed();
   const auto intent = promptIntent(prompt);
   if (intent == Intent::Complex)
     return choose(Task::Analysis, "complex");
@@ -242,6 +276,17 @@ bool HarnessLoop::startEffortJudge(TurnProfile &turn) {
   if (levels.size() < 2)
     return false;
   auto judge = Profile;
+  if (Profile.EffortAdvisor && !Profile.AdvisorModel.isEmpty() &&
+      Profile.AdvisorModel != Profile.Model) {
+    judge.useAdvisorModel(Profile.AdvisorModel);
+    // A previous turn's advisor cooldown is not a reason to queue a new
+    // question on a different answer model. Do not try another judge.
+    if (chatCooldownMs(judge) > 0) {
+      EffortVerdict = "fallback";
+      turn.Reason = EffortVerdict;
+      return false;
+    }
+  }
   judge.useReviewEffort();
   judge.OutputTokens =
       std::min(judge.chatOutputLimit(), model_limits::kEffortJudgeOutputTokens);
@@ -279,6 +324,8 @@ bool HarnessLoop::startEffortJudge(TurnProfile &turn) {
       !startRetry())
     return true;
   JudgingEffort = true;
+  if (judge.Model != Profile.Model)
+    EffortJudgeModel = judge.Model;
   RequestSent = true;
   ++Budget->Steps;
   Client.startRequest(judge, Key, body);
@@ -333,8 +380,12 @@ void HarnessLoop::finishEffortJudge(const ModelTurn &turn) {
   // The verdict above selects the local fallback. The answer keeps its
   // entire retry allowance but shares the original wall-clock deadline.
   if (turn.RateLimited || turn.RetryAfterSeconds > 0) {
-    recordPreflightCooldown(Profile, turn.RetryAfterSeconds);
-    const int serverWait = chatCooldownMs(Profile);
+    // Attribute the server minimum to the model that actually replied.
+    auto route = Profile;
+    if (!EffortJudgeModel.isEmpty())
+      route.Model = EffortJudgeModel;
+    recordPreflightCooldown(route, turn.RetryAfterSeconds);
+    const int serverWait = chatCooldownMs(route);
     const int delay = serverWait > 0 ? serverWait : TransientRetryDelayMs;
     const int limit =
         std::min({ChatTimer.remainingTime(), Profile.TimeoutSeconds * 1000,

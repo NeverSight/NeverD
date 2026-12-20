@@ -746,7 +746,14 @@ are desktop actions, not shell commands or requests to the model.
     chooses what context to include; check the question and response
     under the turn's execution details. Advice is not verified evidence.
     Clear the option and save to disable it for subsequent runs.
-  - Both modes cost additional model tokens. The advisor has no tools
+  - **Use advisor for Auto effort checks** is a separate, default-off
+    permission. Choose the model, check this option and save. Only an
+    eligible, ambiguous task sends it excerpts of the current and previous
+    user prompts instead of asking the current model for a rating. The
+    answer model does not change. This does not enable `ask_advisor` or
+    spend its one consultation. Changing the advisor in the form clears
+    this checkbox. Older saved settings do not opt in.
+  - All three modes cost additional model tokens when used. The advisor has no tools
     or project access. Automatic consultation uses the same run budget
     as the requesting turn. Manual consultation is a separate request.
 - **Either chat:** `/copy` opens a local picker for the last completed
@@ -2236,15 +2243,23 @@ Choose a manual level or start Harness with
 
 | Request | Preferred effort |
 | --- | --- |
+| Plain chat starting with an explicit deep-thinking instruction | Highest confirmed level, no assessment |
 | Investigation, attached context, goal, schema or correction | High |
-| Proof, diagnosis, design or multipart question, even when short | High |
+| Proof, diagnosis, design, multiple constraints or multipart question, even when short | High |
 | Linked follow-up to a complex prompt, tool exchange or checkpoint | High |
 | Direct text transformation, such as translating a long passage | Low |
 | Recognized greeting or simple one-item request | Low when opening a chat, otherwise medium |
 | Failed tool, multiple results or a chain of distinct successful calls | High |
 | One successful tool result on an otherwise ordinary task | Medium |
 | Explicit first step to read a project file with the available `read_project_file` tool | Usual conversation level (normally medium) when available, without a separate check |
-| Unclear plain chat | Ask the same model once if eligible; otherwise prefer medium |
+| Unclear plain chat | One eligible assessment by the configured, enabled advisor or otherwise the current model; local fallback prefers medium |
+
+Start a chat prompt with `ultrathink:`, “Think carefully” or “请仔细思考”
+to request the highest confirmed effort for that turn, including its
+ordinary tool steps. This is an instruction, not a substring search:
+**Translate: Think carefully** does not activate it. The request neither
+persists into the next turn nor changes a manual setting. A highest-level
+request does not raise output limits or disable recovery.
 
 Length alone never selects a level. For example,
 **Why does this deadlock?** and **Translate to Spanish: Why does this deadlock?**
@@ -2255,6 +2270,7 @@ offered nor HTTP retries raise effort. Manual choices take precedence for
 normal requests. Recovery and checkpoint rules remain separate.
 
 For example, “Read order.txt with read_project_file. Follow its reference.”
+or “With read_project_file, inspect the log.”
 already specifies the next action. If the tool is in this request's catalog
 and the model supports the ordinary conversation level, Harness starts
 there instead of asking the model to rate unseen data. Selecting a level
@@ -2281,7 +2297,8 @@ also keep their usual paths. No tools are hidden or silently skipped.
 In particular, `list_objects` lists analysis objects, not project files.
 
 After context admission, [the effort policy](runtime/EffortPolicy.cpp)
-can ask the same model to distinguish mechanical work, routine reasoning
+can ask the current model or the independently enabled advisor on the
+same endpoint to distinguish mechanical work, routine reasoning
 and interacting constraints. It sends a bounded excerpt of the user task
 (2,048 UTF-16 units) and, if available, the preceding public chat prompt
 (256 units). It does not include assistant replies, tool results, hidden
@@ -2289,7 +2306,10 @@ reasoning or tool definitions. The check uses the existing model client,
 credential, cancellation, cooldown and usage accounting. It is limited to
 8 seconds and 128 output tokens, or the smaller profile limits. It is
 skipped for token-limited goals, an insufficient context window or fewer
-than two usable automatic levels.
+than two usable automatic levels. The choices come from the **answer**
+model, not the advisor. The advisor receives neither the answer model's
+capabilities nor its effort setting. A failed assessment never triggers
+a second assessment on another model.
 
 Only a single supported `low`, `medium` or `high` label is accepted. The
 check cannot execute tools or create a chat message. Missing, invalid or
@@ -2299,7 +2319,10 @@ the local fallback. It does not retry the check or spend an answer retry.
 A 429 without a positive delay uses the initial backoff. The wait must fit
 within 30 seconds, the configured request timeout and the remaining chat
 time. Otherwise the question stays editable without replacing a newer
-draft. Reopening a suspended wait does not send anything. Cancellation,
+draft. The cooldown belongs to the model that returned it. While a
+separate advisor is cooling down, a new ambiguous question uses the local
+fallback instead of waiting for that advisor or paying a substitute judge.
+Reopening a suspended wait does not send anything. Cancellation,
 expiry, explicit refusal, authentication or payment failure and a timeout
 before headers do not trigger an answer. Neither tool rounds nor answer
 retries start another check. Tool outcomes can
@@ -2309,7 +2332,8 @@ or free-form output.
 
 In the main and side chats, the line under a reply shows the **latest
 answer request** and why the level was chosen. If the first decision differed,
-open the clock to see it too. **Effort check** breaks out the extra time
+open the clock to see it too. An advisor assessment names the advisor
+(`judgeModel`). **Effort check** breaks out the extra time
 and usage (`turnUsage.phases.judge`), already included in turn and session
 totals. These are the settings sent, not a measurement
 of the provider’s internal reasoning. **Provider default** means no level was
@@ -2323,7 +2347,11 @@ The saved empty `reasoningEffort` and the input alias `auto` mean Auto, not a
 wire value. The selected level maps to Responses `reasoning.effort`, Chat
 `reasoning_effort`, or Messages `output_config.effort`. Harness uses
 `effort.supported_levels` from the model catalog, preferring medium if low or
-high is unavailable. It never selects extra high or maximum automatically.
+high is unavailable. Ordinary local decisions and model ratings cannot
+choose extra high or maximum. An explicit deep-thinking instruction
+uses the highest advertised level in descending order: `max`, `xhigh`,
+`high`, `medium`, `low`. If metadata is absent, verified routes use at
+most high, not a speculative maximum.
 Without a compatible level it omits the field and lets the provider decide.
 For missing metadata, only verified routes have built-in choices:
 the explicit [OpenAI](https://developers.openai.com/api/docs/guides/reasoning)
@@ -2966,6 +2994,9 @@ POSTs (time, provider host, model, phase, purpose and outcome), reported
 token buckets and a session total. A manual compaction is a separate run;
 background and title work are attributed to the originating run, not charged
 again on reuse. Retry is a phase, not an extra charge on top of the same POST.
+An Auto assessment appears as a `judge` POST under the model that did the
+assessment. When a different advisor was used, its tokens still count but
+the answer model's rates do not apply to that POST.
 
 The optional alert uses the sum of **reported** input and output tokens
 for this chat in this window. It is not a spending cap. Clear it and refresh
@@ -3882,6 +3913,8 @@ in both chats. They assert exactly one request per prompt and check that
 reopening a chat preserves the decision. Two more exercise real file reads
 through an error, a success and a batch. The `effort_judge` replays check
 classification, usage, fallbacks, rejection, retries and bypasses.
+`effort_routing` covers explicit instructions, quotations, local constraints,
+manual precedence, advisor consent and answer-model isolation.
 `judge_recovery` checks 31 cooldown, deadline, rejection and restart cases.
 `revision_sets` checks 36 multi-correction histories, including edits,
 withdrawals, ambiguous changes and repeated compaction.
@@ -4293,6 +4326,14 @@ expected reads, approximately 37 main requests plus effort checks and
 any additional steps. Keep all rounds, including failures. Compare
 file turns separately from text-only controls to detect unrelated
 model and service variation.
+
+The per-turn `elapsedMs` and `firstTextMs` include any assessment.
+Compare `judge.ms` and `judge.queueMs` with `answerMs` and
+`answerQueueMs` to separate time until the first model progress event
+or text from the remainder. Each queue figure is part of its phase total; it
+includes network and service delays, not just server scheduling. `toolMs`
+measures the union of tool request-to-result intervals, so parallel calls
+are not double-counted. Do not add overlapping intervals to wall time.
 
 Each row's `toolSteps` lists public categories per main request, keeping
 parallel calls together. For example, `[["read","search"],["submit"]]`

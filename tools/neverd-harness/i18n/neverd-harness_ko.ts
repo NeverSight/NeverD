@@ -408,6 +408,14 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Explicit request for deep reasoning</source>
+        <translation>심층 추론을 명시적으로 요청함</translation>
+    </message>
+    <message>
+        <source>Advisor: %1</source>
+        <translation>자문 모델: %1</translation>
+    </message>
+    <message>
         <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
         <translation>대기 %1 · 첫 본문 %2 · 본문 전송 %3 · 재시도 대기 %4</translation>
     </message>
@@ -2581,8 +2589,8 @@ Analysis revision %3 · %4</source>
         <translation>자동</translation>
     </message>
     <message>
-        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
-        <translation>로컬 규칙을 먼저 적용합니다. 난이도가 불분명하면 같은 모델에 한 번 더 요청하여 비용이 발생할 수 있습니다. 지원 여부를 모르면 제공자 기본값을 사용합니다.</translation>
+        <source>Local rules first. Unclear tasks may add one request to the current model or an enabled advisor. Start with ultrathink for the highest confirmed level.</source>
+        <translation>먼저 로컬 규칙을 적용합니다. 난이도가 불분명하면 현재 모델 또는 활성화한 자문 모델에 한 번 더 요청할 수 있습니다. 지원이 확인된 최고 단계를 사용하려면 ultrathink로 시작하세요.</translation>
     </message>
 </context>
 <context>
@@ -5458,6 +5466,14 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>AdvisorDialog</name>
+    <message>
+        <source>Use advisor for Auto effort checks</source>
+        <translation>자동 추론 강도 평가에 자문 모델 사용</translation>
+    </message>
+    <message>
+        <source>For unclear tasks, send excerpts of the current and previous user prompts to the advisor instead of the main model for one billable check. The main model still answers.</source>
+        <translation>난이도가 불분명하면 기본 모델 대신 자문 모델에 현재 및 직전 사용자 질문의 발췌문을 보내 한 번 유료로 평가합니다. 답변은 여전히 기본 모델이 작성합니다.</translation>
+    </message>
     <message>
         <source>Advisor</source>
         <translation>자문 모델</translation>

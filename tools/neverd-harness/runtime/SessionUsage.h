@@ -24,8 +24,7 @@ class SessionUsage final : public QObject {
 public:
   static QJsonObject saved(const QString &directory);
   void open(const QString &directory);
-  void track(ModelClient &client, const ModelProfile &profile,
-             const QString &run, const QString &purpose,
+  void track(ModelClient &client, const QString &run, const QString &purpose,
              std::function<QString()> phase = {});
   static QVariantMap report(const QString &directory,
                             const ModelProfile &profile,

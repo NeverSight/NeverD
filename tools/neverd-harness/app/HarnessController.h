@@ -174,6 +174,8 @@ public:
                            bool clearKey, const QString &mcpPath);
   bool configureAdvisor(const QString &server, const QString &model,
                         bool automatic);
+  bool configureAdvisorOptions(const QString &server, const QString &model,
+                               bool automatic, bool effort);
   void askAdvisor(const QString &requestId, const QString &server,
                   const QString &model, const QString &text);
   void cancelAdvisor(const QString &requestId);

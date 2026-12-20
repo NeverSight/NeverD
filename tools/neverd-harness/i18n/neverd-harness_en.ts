@@ -408,6 +408,14 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Explicit request for deep reasoning</source>
+        <translation>Explicit request for deep reasoning</translation>
+    </message>
+    <message>
+        <source>Advisor: %1</source>
+        <translation>Advisor: %1</translation>
+    </message>
+    <message>
         <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
         <translation>Queue %1 · First text %2 · Body %3 · Retry wait %4</translation>
     </message>
@@ -2581,8 +2589,8 @@ Analysis revision %3 · %4</translation>
         <translation>Auto</translation>
     </message>
     <message>
-        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
-        <translation>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</translation>
+        <source>Local rules first. Unclear tasks may add one request to the current model or an enabled advisor. Start with ultrathink for the highest confirmed level.</source>
+        <translation>Local rules first. Unclear tasks may add one request to the current model or an enabled advisor. Start with ultrathink for the highest confirmed level.</translation>
     </message>
 </context>
 <context>
@@ -5458,6 +5466,14 @@ Notes, scripts and reports appear here.</translation>
 </context>
 <context>
     <name>AdvisorDialog</name>
+    <message>
+        <source>Use advisor for Auto effort checks</source>
+        <translation>Use advisor for Auto effort checks</translation>
+    </message>
+    <message>
+        <source>For unclear tasks, send excerpts of the current and previous user prompts to the advisor instead of the main model for one billable check. The main model still answers.</source>
+        <translation>For unclear tasks, send excerpts of the current and previous user prompts to the advisor instead of the main model for one billable check. The main model still answers.</translation>
+    </message>
     <message>
         <source>Advisor</source>
         <translation>Advisor</translation>

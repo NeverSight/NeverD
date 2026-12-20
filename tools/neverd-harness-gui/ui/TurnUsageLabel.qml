@@ -51,6 +51,7 @@ Label {
         case "recovery": reason = qsTr("Reply recovery"); break
         case "short": reason = qsTr("Short opening message"); break
         case "direct": reason = qsTr("Direct text transformation"); break
+        case "deep": reason = qsTr("Explicit request for deep reasoning"); break
         case "judge":
             reason = decision.level === "low" ? qsTr("Model assessment: mechanical task")
                    : decision.level === "high" ? qsTr("Model assessment: complex task")
@@ -69,6 +70,7 @@ Label {
         default: return ""
         }
         const autoMode = decision.reason !== "manual" && decision.reason !== "recovery"
+        if (decision.judgeModel) reason += " · " + qsTr("Advisor: %1").arg(decision.judgeModel)
         const selected = autoMode ? qsTranslate("ReasoningChoice", "Auto") + " → " + level : level
         const preferred = levelName(decision.preferred)
         return qsTranslate("ReasoningChoice", "Effort: %1").arg(selected) + " · " + reason

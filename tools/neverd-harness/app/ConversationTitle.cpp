@@ -55,7 +55,7 @@ void requestConversationTitle(ResearchRuntime &owner, ModelProfile profile,
   else
     profile.ReasoningEffort.clear();
   auto *client = new ModelClient(&owner);
-  owner.sessionUsage().track(*client, profile, owner.runId(), "title");
+  owner.sessionUsage().track(*client, owner.runId(), "title");
   QObject::connect(
       client, &ModelClient::finished, client,
       [client, accept = std::move(accept)](const ModelTurn &turn) {

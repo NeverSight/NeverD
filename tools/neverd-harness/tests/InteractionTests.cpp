@@ -1549,6 +1549,34 @@ private slots:
     QVERIFY(reopened.prepareClose());
   }
 
+  void effortAdvisorConsentIsScoped() {
+    QTemporaryDir directory;
+    ModelServer server;
+    const auto profile = server.profile();
+    QString error;
+    WorkspaceClient workspace(directory.filePath("home"));
+    QVERIFY(workspace.initialize({}, error));
+    auto settings = profile.toJson().toVariantMap();
+    settings["advisorModel"] = "injected";
+    settings["effortAdvisor"] = true;
+    QVERIFY(workspace.updateModelSettings(settings, "", false, ""));
+    QVERIFY(!workspace.modelSettings()["effortAdvisor"].toBool());
+    QVERIFY(
+        !workspace.configureAdvisorOptions("stale", "reviewer", false, true));
+    QVERIFY(
+        !workspace.configureAdvisorOptions(profile.BaseUrl, " ", false, true));
+    QVERIFY(workspace.configureAdvisorOptions(profile.BaseUrl, "reviewer",
+                                              false, true));
+    QVERIFY(workspace.updateModelSettings(profile.toJson().toVariantMap(), "",
+                                          false, ""));
+    QVERIFY(workspace.modelSettings()["effortAdvisor"].toBool());
+    QVERIFY(!workspace.modelSettings()["automaticAdvisor"].toBool());
+    settings["url"] = "https://other.example.org/v1";
+    QVERIFY(workspace.updateModelSettings(settings, "", false, ""));
+    QVERIFY(!workspace.modelSettings()["effortAdvisor"].toBool());
+    QVERIFY(!workspace.modelSettings().contains("advisorModel"));
+  }
+
   void automaticAdvisorIsOptInAndToolFree() {
     QTemporaryDir directory;
     ModelServer server;

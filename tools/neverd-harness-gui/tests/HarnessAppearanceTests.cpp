@@ -2695,7 +2695,8 @@ private:
       QVERIFY(workspace.createSideChat());
     workspace.setDraft("Only in main");
     QVERIFY(workspace.saveRequest(""));
-    if (check == WindowCheck::ModelForm || check == WindowCheck::Caption) {
+    if (check == WindowCheck::ModelForm || check == WindowCheck::Caption ||
+        check == WindowCheck::AdvisorAndRewind) {
       auto config = workspace.modelSettings();
       config["model"] = "scroll-test";
       config["url"] = "https://example.invalid/v1";
@@ -3510,12 +3511,28 @@ private:
                "Review this draft\n\nLast reply.");
       find("advisorModel")->setProperty("text", "Reviewer");
       QVERIFY(find("askAdvisor")->isEnabled());
+      QVERIFY(find("effortAdvisor") && find("effortAdvisor")->isEnabled());
+      QVERIFY(QMetaObject::invokeMethod(find("effortAdvisor"), "click"));
+      QVERIFY(find("effortAdvisor")->property("checked").toBool());
+      find("advisorModel")->setProperty("text", "Other");
+      QVERIFY(!find("effortAdvisor")->property("checked").toBool());
       QTest::keyClick(window, Qt::Key_Escape);
       QTRY_VERIFY(!find("advisorText"));
       QVERIFY(!workspace.modelSettings()["automaticAdvisor"].toBool());
+      QVERIFY(!workspace.modelSettings()["effortAdvisor"].toBool());
       command(main, "/advisor");
       QTRY_VERIFY(find("advisorModel"));
       QVERIFY(!find("askAdvisor")->isEnabled());
+      find("advisorModel")->setProperty("text", "Reviewer");
+      QVERIFY(QMetaObject::invokeMethod(find("effortAdvisor"), "click"));
+      QVERIFY(QMetaObject::invokeMethod(find("saveAdvisor"), "click"));
+      QTRY_VERIFY(workspace.modelSettings()["effortAdvisor"].toBool());
+      QVERIFY(!workspace.modelSettings()["automaticAdvisor"].toBool());
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("advisorModel"));
+      command(main, "/advisor");
+      QTRY_VERIFY(find("effortAdvisor"));
+      QVERIFY(find("effortAdvisor")->property("checked").toBool());
       QTest::keyClick(window, Qt::Key_Escape);
       QTRY_VERIFY(!find("advisorModel"));
       main->forceActiveFocus();
@@ -4187,6 +4204,15 @@ private slots:
     publish();
     QTRY_COMPARE(effort(),
                  "Effort: Auto → High · Model assessment: complex task");
+    run["effort"] = QVariantMap{
+        {"level", "high"}, {"reason", "judge"}, {"judgeModel", "Reviewer"}};
+    publish();
+    QTRY_VERIFY(effort().contains("Advisor: Reviewer"));
+    run["effort"] = QVariantMap{{"level", "max"}, {"reason", "deep"}};
+    publish();
+    QTRY_COMPARE(
+        effort(),
+        "Effort: Auto → Maximum · Explicit request for deep reasoning");
     run["effort"] = QVariantMap{{"level", "medium"}, {"reason", "read"}};
     publish();
     QTRY_COMPARE(effort(),

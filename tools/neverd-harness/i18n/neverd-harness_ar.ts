@@ -408,6 +408,14 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Explicit request for deep reasoning</source>
+        <translation>طلب صريح للاستدلال المتعمّق</translation>
+    </message>
+    <message>
+        <source>Advisor: %1</source>
+        <translation>المستشار: %1</translation>
+    </message>
+    <message>
         <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
         <translation>الانتظار %1 · أول نص %2 · نقل النص %3 · انتظار إعادة المحاولة %4</translation>
     </message>
@@ -2581,8 +2589,8 @@ Analysis revision %3 · %4</source>
         <translation>تلقائي</translation>
     </message>
     <message>
-        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
-        <translation>تُطبَّق القواعد المحلية أولًا. إذا لم تتضح صعوبة المهمة، فقد يُرسل طلب إضافي واحد مدفوع إلى النموذج نفسه. عند تعذّر التحقق من الدعم يُستخدم الإعداد الافتراضي للمزوّد.</translation>
+        <source>Local rules first. Unclear tasks may add one request to the current model or an enabled advisor. Start with ultrathink for the highest confirmed level.</source>
+        <translation>تُطبَّق القواعد المحلية أولًا. عند الغموض، قد يُرسل طلب إضافي واحد إلى النموذج الحالي أو المستشار المفعّل. ابدأ بـ ultrathink لاستخدام أعلى مستوى مؤكد.</translation>
     </message>
 </context>
 <context>
@@ -5458,6 +5466,14 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>AdvisorDialog</name>
+    <message>
+        <source>Use advisor for Auto effort checks</source>
+        <translation>استخدام المستشار لتقييم جهد الاستدلال التلقائي</translation>
+    </message>
+    <message>
+        <source>For unclear tasks, send excerpts of the current and previous user prompts to the advisor instead of the main model for one billable check. The main model still answers.</source>
+        <translation>عند غموض صعوبة المهمة، تُرسل مقتطفات من طلب المستخدم الحالي والسابق إلى المستشار بدلًا من النموذج الرئيسي لإجراء تقييم واحد مدفوع. يظل النموذج الرئيسي مسؤولًا عن الإجابة.</translation>
+    </message>
     <message>
         <source>Advisor</source>
         <translation>المستشار</translation>

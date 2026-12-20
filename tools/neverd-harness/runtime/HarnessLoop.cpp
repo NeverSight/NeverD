@@ -3289,6 +3289,9 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
   const auto request = ProviderCodec::request(requestProfile, instructions,
                                               input, tools, &level);
   QJsonObject receipt{{"level", level}, {"reason", turn.Reason}};
+  if (!EffortJudgeModel.isEmpty() &&
+      (turn.Reason == "judge" || turn.Reason == "fallback"))
+    receipt["judgeModel"] = EffortJudgeModel;
   if (!turn.Preferred.isEmpty() && turn.Preferred != level)
     receipt["preferred"] = turn.Preferred;
   if (!PrefixArm.isEmpty())

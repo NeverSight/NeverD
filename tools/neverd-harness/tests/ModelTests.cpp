@@ -11011,6 +11011,7 @@ private slots:
     QCOMPARE(effort(Task::Quick), "low");
     QCOMPARE(effort(Task::Conversation), "medium");
     QCOMPARE(effort(Task::Analysis), "high");
+    QCOMPARE(effort(Task::Deep), "high");
     QVERIFY(profile.ReasoningEffort.isEmpty());
     profile.BaseUrl = "https://api.morphllm.com/v1";
     profile.Model = "morph-dsv41flash-1214";
@@ -11029,6 +11030,7 @@ private slots:
     profile.BaseUrl = "https://api.openai.com/v1";
     profile.Model = "unknown";
     QVERIFY(effort(Task::Analysis).isEmpty());
+    QVERIFY(effort(Task::Deep).isEmpty());
     QCOMPARE(sent, "default");
     profile.Model = "gpt-5.4";
     for (const auto *server :
@@ -11046,6 +11048,14 @@ private slots:
       QCOMPARE(effort(Task::Quick), "medium");
       QCOMPARE(effort(Task::Analysis), "medium");
       QCOMPARE(sent, "medium");
+      QCOMPARE(effort(Task::Deep), "max");
+      QCOMPARE(sent, "max");
+      profile.Capabilities = {
+          {"effort", QJsonObject{{"supported_levels",
+                                  QJsonArray{"high", "xhigh", "low"}}}}};
+      QCOMPARE(effort(Task::Deep), "xhigh");
+      QCOMPARE(sent, "xhigh");
+      QCOMPARE(effort(Task::Analysis), "high");
       profile.ReasoningEffort = "max";
       QCOMPARE(effort(Task::Quick), "max");
       QCOMPARE(sent, "max");

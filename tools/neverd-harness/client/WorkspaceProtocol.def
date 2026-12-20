@@ -176,6 +176,9 @@ HARNESS_ACTION(bool, updateModelSettings,
 HARNESS_ACTION(bool, configureAdvisor,
                (const QString &server, const QString &model, bool automatic),
                (server, model, automatic))
+HARNESS_ACTION(bool, configureAdvisorOptions,
+               (const QString &server, const QString &model, bool automatic, bool effort),
+               (server, model, automatic, effort))
 HARNESS_ACTION(void, askAdvisor,
                (const QString &requestId, const QString &server,
                 const QString &model, const QString &text),

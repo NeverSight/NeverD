@@ -11,7 +11,6 @@
 
 #include "Config.h"
 #include "ResearchRuntime.h"
-#include "models/ModelDefaults.h"
 
 #include <QCoreApplication>
 #include <algorithm>
@@ -20,19 +19,7 @@
 namespace neverd::harness {
 bool AdvisorRequest::prepare(ModelProfile profile, const QString &model,
                              const QString &question, QString &error) {
-  if (model.trimmed() != profile.Model) {
-    profile.Model = model.trimmed();
-    profile.Capabilities = {};
-    profile.ReasoningEffort.clear();
-    const auto defaults = modelDefaults(profile.Model, QUrl(profile.BaseUrl));
-    if (defaults.Known) {
-      profile.ContextTokens = defaults.ContextTokens;
-      profile.OutputTokens =
-          std::min(profile.OutputTokens, defaults.OutputTokens);
-    }
-  }
-  profile.AutomaticAdvisor = false;
-  profile.AdvisorModel.clear();
+  profile.useAdvisorModel(model);
   profile.OutputTokens = std::min(profile.OutputTokens, kAdvisorOutputTokens);
   if (!profile.validate(error))
     return false;
@@ -92,7 +79,7 @@ void ResearchRuntime::consultAdvisor(Call call, const QString &question) {
     return;
   }
   auto *client = new ModelClient(this);
-  SessionTotals.track(*client, request.Profile, RunId, "advisor");
+  SessionTotals.track(*client, RunId, "advisor");
   ++Budget->Steps;
   connect(client, &ModelClient::finished, this,
           [client, call, budget = Budget, estimate = request.Estimate,

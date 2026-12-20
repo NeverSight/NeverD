@@ -408,6 +408,14 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Explicit request for deep reasoning</source>
+        <translation>深い推論を明示的に指定</translation>
+    </message>
+    <message>
+        <source>Advisor: %1</source>
+        <translation>アドバイザー：%1</translation>
+    </message>
+    <message>
         <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
         <translation>待機 %1 · 最初の本文 %2 · 本文転送 %3 · 再試行待ち %4</translation>
     </message>
@@ -2581,8 +2589,8 @@ Analysis revision %3 · %4</source>
         <translation>自動</translation>
     </message>
     <message>
-        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
-        <translation>まずローカルのルールを使います。難易度が不明な場合は、同じモデルへの追加リクエストが 1 回発生し、課金されることがあります。対応状況が不明な場合はプロバイダーの既定値を使います。</translation>
+        <source>Local rules first. Unclear tasks may add one request to the current model or an enabled advisor. Start with ultrathink for the highest confirmed level.</source>
+        <translation>まずローカルで判定します。判断できない場合、現在のモデルまたは有効にしたアドバイザーに 1 回追加で問い合わせることがあります。先頭に ultrathink と入力すると、対応が確認された最高レベルを使用します。</translation>
     </message>
 </context>
 <context>
@@ -5458,6 +5466,14 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>AdvisorDialog</name>
+    <message>
+        <source>Use advisor for Auto effort checks</source>
+        <translation>自動推論の強度をアドバイザーに判定させる</translation>
+    </message>
+    <message>
+        <source>For unclear tasks, send excerpts of the current and previous user prompts to the advisor instead of the main model for one billable check. The main model still answers.</source>
+        <translation>難易度が不明な場合、今回と前回のユーザー入力の抜粋をメインモデルではなくアドバイザーに送り、有料の判定を 1 回行います。回答は引き続きメインモデルが生成します。</translation>
+    </message>
     <message>
         <source>Advisor</source>
         <translation>アドバイザー</translation>

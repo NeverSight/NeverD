@@ -16,7 +16,9 @@
 
 The [desktop package](../tools/neverd-gui/PACKAGING.md) can omit Harness. Both graphical clients start `neverd-harness serve --stdio` with different session modes. Sharing an executable does not share a conversation, writer lock or authorization.
 
-**Automatic reasoning effort.** Harness first checks the task, linked questions and tool results locally. A short diagnosis or a failed tool may call for high effort; translating a long passage can use low. Only if the task is unclear and at least two automatic levels are available can Harness make **one extra, potentially billable request** to the same model per turn. Manual levels, retries and tool steps do not trigger another check.
+**Automatic reasoning effort.** In Auto, start a chat prompt with `ultrathink` or “Think carefully” to request the highest confirmed level for this turn. A quoted phrase is not a command. Otherwise Harness checks the task, linked context and tool results locally. Multiple constraints can justify high effort without an extra request; even a long translation can use low.
+
+Only unclear tasks with at least two usable levels may incur **one extra, potentially billable check per turn**. The current model judges by default. To use a different model on the same server, open `/advisor`, select **Use advisor for Auto effort checks** and save. This is independent of automatic consultation. The main model still answers. Manual levels skip the check; retries and tools never repeat it.
 
 The model sees only excerpts of the current and, when available, preceding user prompt. The check has no tools, at most 128 output tokens and an eight-second deadline. An invalid label falls back to local rules. The clock shows the check’s time and tokens, already included in the totals. Start with `NEVERD_HARNESS_LOCAL_EFFORT_ONLY=1` to keep selection local.
 
@@ -25,6 +27,8 @@ If the first step explicitly names `read_project_file` and both the tool and the
 For a known file path, Harness recommends reading the file directly rather than searching for it in parallel. In ordinary chat, if all tool calls for the request were successful project file reads, Harness asks the model to answer directly when the results suffice. It can still look up missing facts or perform requested checks. This is guidance, not a call limit: discovery and retries stay available. For a paid comparison of two hybrid Auto builds, add `--baseline-cli PATH --paired-rounds 3` to the live study below. The builds alternate order; `toolSteps` records tool categories by model step, without arguments.
 
 The optional, billable [`ChatEffort.py --study`](../tools/neverd-harness/README.md#opt-in-text-quality-trials) comparison runs local-only Auto, hybrid Auto and four fixed levels on reasoning problems and read-only file chains. It verifies answers, file contents and read order, and counts the assessment time and tokens. The score uses the reply as displayed. The model is asked not to append calculations as notes to a value-only answer. Any notes it still supplies remain visible.
+
+For paired runs, compare the displayed answer and the verified read chain before speed. Inspect `judgeMs`, `answerMs` and `toolMs` separately. Skipping a check need not save tokens or improve tail latency: higher effort can lengthen the answer phase.
 
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 

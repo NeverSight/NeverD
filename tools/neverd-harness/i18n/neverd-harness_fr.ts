@@ -408,6 +408,14 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Explicit request for deep reasoning</source>
+        <translation>Demande explicite de réflexion approfondie</translation>
+    </message>
+    <message>
+        <source>Advisor: %1</source>
+        <translation>Conseiller : %1</translation>
+    </message>
+    <message>
         <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
         <translation>Attente %1 · Premier texte %2 · Transfert %3 · Délai avant nouvel essai %4</translation>
     </message>
@@ -2581,8 +2589,8 @@ Révision de l’analyse %3 · %4</translation>
         <translation>Auto</translation>
     </message>
     <message>
-        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
-        <translation>Les règles locales s’appliquent en premier. Si la tâche est ambiguë, une requête supplémentaire au même modèle peut être facturée. Si la prise en charge est inconnue, le fournisseur décide.</translation>
+        <source>Local rules first. Unclear tasks may add one request to the current model or an enabled advisor. Start with ultrathink for the highest confirmed level.</source>
+        <translation>Les règles locales ont priorité. En cas de doute, le modèle actuel ou le conseiller activé peut recevoir une requête supplémentaire. Commencez par ultrathink pour le niveau confirmé le plus élevé.</translation>
     </message>
 </context>
 <context>
@@ -5458,6 +5466,14 @@ Les notes, scripts et rapports s’affichent ici.</translation>
 </context>
 <context>
     <name>AdvisorDialog</name>
+    <message>
+        <source>Use advisor for Auto effort checks</source>
+        <translation>Confier l’évaluation de l’effort automatique au conseiller</translation>
+    </message>
+    <message>
+        <source>For unclear tasks, send excerpts of the current and previous user prompts to the advisor instead of the main model for one billable check. The main model still answers.</source>
+        <translation>En cas de doute, des extraits de la demande en cours et de la précédente sont envoyés au conseiller au lieu du modèle principal pour une évaluation payante. Le modèle principal répond toujours.</translation>
+    </message>
     <message>
         <source>Advisor</source>
         <translation>Conseiller</translation>

@@ -408,6 +408,14 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Explicit request for deep reasoning</source>
+        <translation>Petición explícita de razonamiento profundo</translation>
+    </message>
+    <message>
+        <source>Advisor: %1</source>
+        <translation>Asesor: %1</translation>
+    </message>
+    <message>
         <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
         <translation>Cola %1 · Primer texto %2 · Transmisión %3 · Espera del reintento %4</translation>
     </message>
@@ -2581,8 +2589,8 @@ Revisión del análisis %3 · %4</translation>
         <translation>Automático</translation>
     </message>
     <message>
-        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
-        <translation>Primero se aplican reglas locales. Si la tarea no está clara, puede haber una solicitud adicional de pago al mismo modelo. Si se desconoce la compatibilidad, decide el proveedor.</translation>
+        <source>Local rules first. Unclear tasks may add one request to the current model or an enabled advisor. Start with ultrathink for the highest confirmed level.</source>
+        <translation>Primero se aplican reglas locales. En caso de duda, puede hacerse una consulta adicional al modelo actual o al asesor habilitado. Empieza con ultrathink para usar el nivel más alto confirmado.</translation>
     </message>
 </context>
 <context>
@@ -5458,6 +5466,14 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
 </context>
 <context>
     <name>AdvisorDialog</name>
+    <message>
+        <source>Use advisor for Auto effort checks</source>
+        <translation>Consultar al asesor para el esfuerzo automático</translation>
+    </message>
+    <message>
+        <source>For unclear tasks, send excerpts of the current and previous user prompts to the advisor instead of the main model for one billable check. The main model still answers.</source>
+        <translation>Si la dificultad no está clara, se envían extractos de la consulta actual y la anterior al asesor en lugar del modelo principal para una evaluación de pago. El modelo principal sigue respondiendo.</translation>
+    </message>
     <message>
         <source>Advisor</source>
         <translation>Asesor</translation>

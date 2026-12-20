@@ -155,9 +155,11 @@ bool HarnessController::commitModelSettings(const ModelProfile &profile,
       old.Protocol == Profile.Protocol) {
     Profile.AdvisorModel = old.AdvisorModel;
     Profile.AutomaticAdvisor = old.AutomaticAdvisor;
+    Profile.EffortAdvisor = old.EffortAdvisor;
   } else {
     Profile.AdvisorModel.clear();
     Profile.AutomaticAdvisor = false;
+    Profile.EffortAdvisor = false;
   }
   McpPath =
       mcpPath.trimmed().isEmpty() ? QString{} : localPath(mcpPath.trimmed());
@@ -427,7 +429,18 @@ void HarnessController::cancelModelContext() {
 
 bool HarnessController::configureAdvisor(const QString &server,
                                          const QString &model, bool automatic) {
-  if (server != Profile.BaseUrl || (automatic && model.trimmed().isEmpty()) ||
+  // Older clients only manage the consultation tool. Never transfer
+  // permission to classify prompts to a replacement advisor.
+  return configureAdvisorOptions(server, model, automatic,
+                                 Profile.EffortAdvisor &&
+                                     model.trimmed() == Profile.AdvisorModel);
+}
+
+bool HarnessController::configureAdvisorOptions(const QString &server,
+                                                const QString &model,
+                                                bool automatic, bool effort) {
+  if (server != Profile.BaseUrl ||
+      ((automatic || effort) && model.trimmed().isEmpty()) ||
       !WorkbenchAttachment.isEmpty()) {
     emit operationError(tr("Check the advisor request and try again."));
     return false;
@@ -435,8 +448,9 @@ bool HarnessController::configureAdvisor(const QString &server,
   const auto previous = Profile;
   Profile.AdvisorModel = model.trimmed();
   Profile.AutomaticAdvisor = automatic;
+  Profile.EffortAdvisor = effort;
   QString error;
-  if (!Profile.validate(error, automatic) || !saveSettings(error)) {
+  if (!Profile.validate(error, automatic || effort) || !saveSettings(error)) {
     Profile = previous;
     emit operationError(error);
     return false;

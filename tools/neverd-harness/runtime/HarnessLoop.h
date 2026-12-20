@@ -261,6 +261,7 @@ private:
   // The verdict is scoped to this user turn, including transport retries.
   bool JudgingEffort = false;
   QString EffortVerdict;
+  QString EffortJudgeModel;
   enum class ToolBatch { None, Single, Multiple, Failed };
   ToolBatch LastBatch = ToolBatch::None;
   bool FileReadsOnly = true;

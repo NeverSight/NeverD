@@ -227,6 +227,9 @@ public:
                                        const QString &mcpPath);
   Q_INVOKABLE bool configureAdvisor(const QString &server, const QString &model,
                                     bool automatic);
+  Q_INVOKABLE bool configureAdvisorOptions(const QString &server,
+                                           const QString &model, bool automatic,
+                                           bool effort);
   Q_INVOKABLE void askAdvisor(const QString &requestId, const QString &server,
                               const QString &model, const QString &text);
   Q_INVOKABLE void cancelAdvisor(const QString &requestId);

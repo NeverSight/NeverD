@@ -106,38 +106,40 @@ void SessionUsage::record(const QJsonObject &line) {
     emit storageError(file.errorString());
 }
 
-void SessionUsage::track(ModelClient &client, const ModelProfile &profile,
-                         const QString &run, const QString &purpose,
+void SessionUsage::track(ModelClient &client, const QString &run,
+                         const QString &purpose,
                          std::function<QString()> phase) {
-  connect(
-      &client, &ModelClient::posted, this,
-      [this, origin = route(profile), run, purpose, phase](const QUuid &id) {
-        if (Totals.contains("unavailable") || Pending.contains(id))
-          return;
-        const auto requests = Totals.value("requests").toInteger();
-        if (requests == std::numeric_limits<qint64>::max()) {
-          Totals = unavailable();
-        } else {
-          Totals["requests"] = requests + 1;
-          Totals["unknown"] = Totals.value("unknown").toInteger() + 1;
-          Totals["titles"] =
-              Totals.value("titles").toInteger() + (purpose == "title");
-          Pending.insert(id, requests + 1);
-          auto row = origin;
-          row["post"] = requests + 1;
-          row["run"] = run;
-          row["purpose"] = purpose;
-          row["phase"] = phase ? phase() : purpose;
-          row["utc"] =
-              QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
-          record(row);
-          if (!requests) {
-            Totals["failed"] = 0;
-            Totals["cutoffs"] = 0;
-          }
-        }
-        save();
-      });
+  connect(&client, &ModelClient::posted, this,
+          [this, run, purpose, phase](const QUuid &id,
+                                      const ModelProfile &profile) {
+            if (Totals.contains("unavailable") || Pending.contains(id))
+              return;
+            const auto requests = Totals.value("requests").toInteger();
+            if (requests == std::numeric_limits<qint64>::max()) {
+              Totals = unavailable();
+            } else {
+              Totals["requests"] = requests + 1;
+              Totals["unknown"] = Totals.value("unknown").toInteger() + 1;
+              Totals["titles"] =
+                  Totals.value("titles").toInteger() + (purpose == "title");
+              Pending.insert(id, requests + 1);
+              // A shared client may post a judgment to a different model.
+              // Never price that request at the answer model's tariff.
+              auto row = route(profile);
+              row["post"] = requests + 1;
+              row["run"] = run;
+              row["purpose"] = purpose;
+              row["phase"] = phase ? phase() : purpose;
+              row["utc"] =
+                  QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+              record(row);
+              if (!requests) {
+                Totals["failed"] = 0;
+                Totals["cutoffs"] = 0;
+              }
+            }
+            save();
+          });
   connect(
       &client, &ModelClient::settled, this,
       [this](const QUuid &id, ModelProtocol protocol, const ModelTurn &turn) {

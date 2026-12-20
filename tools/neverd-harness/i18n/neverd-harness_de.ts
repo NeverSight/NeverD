@@ -408,6 +408,14 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Explicit request for deep reasoning</source>
+        <translation>Ausdrücklicher Wunsch nach gründlichem Nachdenken</translation>
+    </message>
+    <message>
+        <source>Advisor: %1</source>
+        <translation>Berater: %1</translation>
+    </message>
+    <message>
         <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
         <translation>Wartezeit %1 · Erster Text %2 · Übertragung %3 · Wiederholung nach %4</translation>
     </message>
@@ -2581,8 +2589,8 @@ Analyserevision %3 · %4</translation>
         <translation>Automatisch</translation>
     </message>
     <message>
-        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
-        <translation>Zuerst gelten lokale Regeln. Bei unklaren Aufgaben kann eine weitere kostenpflichtige Anfrage an dasselbe Modell erfolgen. Bei unbekannter Unterstützung gilt die Anbietervorgabe.</translation>
+        <source>Local rules first. Unclear tasks may add one request to the current model or an enabled advisor. Start with ultrathink for the highest confirmed level.</source>
+        <translation>Zuerst gelten lokale Regeln. Bei Unklarheit ist eine zusätzliche Anfrage an das aktuelle Modell oder den aktivierten Berater möglich. Für die höchste bestätigte Stufe mit ultrathink beginnen.</translation>
     </message>
 </context>
 <context>
@@ -5458,6 +5466,14 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
 </context>
 <context>
     <name>AdvisorDialog</name>
+    <message>
+        <source>Use advisor for Auto effort checks</source>
+        <translation>Automatischen Denkaufwand vom Berater einschätzen lassen</translation>
+    </message>
+    <message>
+        <source>For unclear tasks, send excerpts of the current and previous user prompts to the advisor instead of the main model for one billable check. The main model still answers.</source>
+        <translation>Bei unklarer Aufgabe erhält der Berater statt des Hauptmodells Auszüge der aktuellen und vorherigen Nutzereingabe für eine kostenpflichtige Einschätzung. Das Hauptmodell antwortet weiterhin.</translation>
+    </message>
     <message>
         <source>Advisor</source>
         <translation>Berater</translation>

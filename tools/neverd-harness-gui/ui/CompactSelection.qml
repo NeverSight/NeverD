@@ -80,6 +80,7 @@ ColumnLayout {
         TextArea {
             id: passage
             objectName: "compactPassage"
+            ContextMenu.menu: EditMenu { editor: passage }
             textFormat: TextEdit.PlainText
             text: picker.pins[picker.key] || picker.original
             readOnly: true

@@ -408,6 +408,14 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Explicit request for deep reasoning</source>
+        <translation>Явный запрос на углублённое рассуждение</translation>
+    </message>
+    <message>
+        <source>Advisor: %1</source>
+        <translation>Советник: %1</translation>
+    </message>
+    <message>
         <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
         <translation>Ожидание %1 · Первый текст %2 · Передача %3 · Пауза до повтора %4</translation>
     </message>
@@ -2581,8 +2589,8 @@ Analysis revision %3 · %4</source>
         <translation>Авто</translation>
     </message>
     <message>
-        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
-        <translation>Сначала применяются локальные правила. Если сложность неясна, возможен один дополнительный платный запрос к той же модели. Если поддержка неизвестна, используется настройка поставщика.</translation>
+        <source>Local rules first. Unclear tasks may add one request to the current model or an enabled advisor. Start with ultrathink for the highest confirmed level.</source>
+        <translation>Сначала действуют локальные правила. При неясной задаче возможен один дополнительный запрос к текущей модели или включённому советнику. Начните с ultrathink для наивысшего подтверждённого уровня.</translation>
     </message>
 </context>
 <context>
@@ -5458,6 +5466,14 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>AdvisorDialog</name>
+    <message>
+        <source>Use advisor for Auto effort checks</source>
+        <translation>Поручить оценку усилий в авторежиме советнику</translation>
+    </message>
+    <message>
+        <source>For unclear tasks, send excerpts of the current and previous user prompts to the advisor instead of the main model for one billable check. The main model still answers.</source>
+        <translation>Если сложность неясна, отрывки из текущего и предыдущего запросов пользователя отправляются советнику вместо основной модели для одной платной оценки. Отвечает по-прежнему основная модель.</translation>
+    </message>
     <message>
         <source>Advisor</source>
         <translation>Советник</translation>

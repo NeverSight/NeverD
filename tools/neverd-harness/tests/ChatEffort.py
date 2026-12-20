@@ -189,17 +189,41 @@ def verify_reads(events, expected):
     )
 
 
+def tool_wall_ms(events):
+    # Wall time, not the sum of tool runtimes: concurrent reads overlap.
+    active = set()
+    elapsed = 0
+    for event in events:
+        if event["kind"] == "tool_request":
+            if not active:
+                start = event["elapsedMs"]
+            key = event["callId"]
+            live.check(key not in active)
+            active.add(key)
+        elif event["kind"] == "tool_result":
+            active.remove(event["callId"])
+            if not active:
+                elapsed += event["elapsedMs"] - start
+    live.check(not active)
+    return elapsed
+
+
 def measure(c, task, turn, index, mode, cap, previous):
     row, elapsed, first, events = live.ask(c, turn.prompt)
     usage = row.get("turnUsage", {})
     decision = usage.get("effort", {})
     judge = usage.get("phases", {}).get("judge", {})
+    answer_phase = usage.get("phases", {}).get("answer", {})
     requests = [e for e in events if e["kind"] == "effort_judge_request"]
     ratings = [e for e in events if e["kind"] == "effort_judge_response"]
     steps = [e["effort"] for e in events if e["kind"] == "model_request"]
     posts = live.posts(events, c.model, None, "responses", workspace=c.workspace)
     totals = c.context()["sessionTotals"]
-    live.check(row["status"] == "succeeded" and type(first) is int)
+    if row["status"] != "succeeded" or type(first) is not int:
+        raise ValueError(
+            f"{task.name} turn {index + 1} ({mode}): "
+            f"success={row['status'] == 'succeeded'}, firstText={type(first) is int}"
+        )
     live.check(
         len(ratings)
         == len(requests)
@@ -261,6 +285,9 @@ def measure(c, task, turn, index, mode, cap, previous):
         answerDigest=digest,
         elapsedMs=elapsed,
         firstTextMs=first,
+        answerMs=answer_phase["ms"],
+        answerQueueMs=answer_phase["queueMs"],
+        toolMs=tool_wall_ms(events),
         requests=count,
         input=usage["input"],
         output=usage["output"],
@@ -337,6 +364,10 @@ def summarize(rows, study, baseline=False, paired_rounds=0):
             medianMs=median(times),
             p90Ms=times[ceil(len(times) * 0.9) - 1],
             medianFirstTextMs=median(r["firstTextMs"] for r in group),
+            elapsedMs=sum(times),
+            answerMs=sum(r["answerMs"] for r in group),
+            answerQueueMs=sum(r["answerQueueMs"] for r in group),
+            toolMs=sum(r["toolMs"] for r in group),
             input=sum(r["input"] for r in group),
             output=sum(r["output"] for r in group),
             requests=sum(r["requests"] for r in group),
@@ -346,6 +377,7 @@ def summarize(rows, study, baseline=False, paired_rounds=0):
                 r["judge"].get(k, 0) for r in group for k in ("input", "output")
             ),
             judgeMs=sum(r["judge"].get("ms", 0) for r in group),
+            judgeQueueMs=sum(r["judge"].get("queueMs", 0) for r in group),
         )
     return summary
 
@@ -383,6 +415,15 @@ def check_schedule(study, paired=False):
 
 
 def self_test(cli):
+    calls = [
+        dict(kind="tool_request", callId="a", elapsedMs=2),
+        dict(kind="tool_request", callId="b", elapsedMs=4),
+        dict(kind="tool_result", callId="b", elapsedMs=5),
+        dict(kind="tool_result", callId="a", elapsedMs=8),
+        dict(kind="tool_request", callId="c", elapsedMs=10),
+        dict(kind="tool_result", callId="c", elapsedMs=11),
+    ]
+    assert tool_wall_ms(calls) == 7
     model = dict(
         protocol="responses",
         url="https://api.morphllm.com",
@@ -436,17 +477,17 @@ def self_test(cli):
                         assert group["correct"] == 32 and group["tasksCorrect"] == 28
                         assert group["toolCalls"] == {"read": 42}
                         assert group["verifiedChains"] == 20
-                        assert group["judgeRequests"] == 12
+                        assert group["judgeRequests"] == 2
                     continue
                 summary = summarize(rows, study)
                 judged = {r["case"] for r in rows if r["judge"]}
                 assert judged == (
-                    {"orders", "digits", "change", "matrix", "weights"}
+                    {"change"}
                     if study
                     else {"carry", "arrangements", "recall", "subsets"}
                 )
                 assert summary["low"]["correct"] == (13 if study else 9)
-                assert summary["auto"]["judgeTokens"] == (5 if study else 4) * (
+                assert summary["auto"]["judgeTokens"] == (1 if study else 4) * (
                     112 + 30
                 )
                 if study:

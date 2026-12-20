@@ -24,9 +24,11 @@ struct ModelProfile {
   QString BaseUrl = "https://api.openai.com/v1";
   QString Model;
   QString CredentialId;
-  // An opt-in tool on the main conversation, not part of the router identity.
+  // Independent opt-ins for consultation and tool-free difficulty checks.
   QString AdvisorModel;
   bool AutomaticAdvisor = false;
+  bool EffortAdvisor = false;
+  void useAdvisorModel(const QString &model);
   QString AnthropicVersion = "2026-10-21";
   QString CompletionTokenField = "auto";
   QString ReasoningEffort;
@@ -43,7 +45,7 @@ struct ModelProfile {
   QString chatTokenField() const;
   int chatOutputLimit() const;
   // Resolve the empty (Auto) setting only on a copy for one model request.
-  enum class EffortTask { Quick, Conversation, Analysis };
+  enum class EffortTask { Quick, Conversation, Analysis, Deep };
   // Return the preferred level; the request may need a supported alternative.
   QString useAutomaticEffort(EffortTask task);
   void useShortReplyEffort(bool plainChat);
@@ -87,6 +89,7 @@ struct ModelProfile {
 namespace model_limits {
 // Bound local shortcuts, not the difficulty of an unrecognized question.
 inline constexpr qsizetype kQuickChatCharacters = 128;
+inline constexpr int kLinkedConstraintCount = 2;
 // One-shot focus is repeated in each summary segment, never the answer.
 inline constexpr int kCompactFocusCharacters = 1024;
 // One optional classification before an ambiguous answer, not a tool turn.

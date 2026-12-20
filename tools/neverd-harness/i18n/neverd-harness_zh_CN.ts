@@ -408,6 +408,14 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Explicit request for deep reasoning</source>
+        <translation>用户明确要求深度推理</translation>
+    </message>
+    <message>
+        <source>Advisor: %1</source>
+        <translation>顾问：%1</translation>
+    </message>
+    <message>
         <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
         <translation>排队 %1 · 首段正文 %2 · 正文传输 %3 · 重试等待 %4</translation>
     </message>
@@ -2581,8 +2589,8 @@ Analysis revision %3 · %4</source>
         <translation>自动</translation>
     </message>
     <message>
-        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
-        <translation>优先使用本地规则。任务难度不明确时，可能额外请求同一模型一次并产生费用。无法确认支持时使用服务端默认值。</translation>
+        <source>Local rules first. Unclear tasks may add one request to the current model or an enabled advisor. Start with ultrathink for the highest confirmed level.</source>
+        <translation>优先本地判断。难度不明时，可能额外请求当前模型或已启用的顾问一次。以 ultrathink 开头可使用已确认支持的最高档。</translation>
     </message>
 </context>
 <context>
@@ -5458,6 +5466,14 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>AdvisorDialog</name>
+    <message>
+        <source>Use advisor for Auto effort checks</source>
+        <translation>让顾问评估自动推理强度</translation>
+    </message>
+    <message>
+        <source>For unclear tasks, send excerpts of the current and previous user prompts to the advisor instead of the main model for one billable check. The main model still answers.</source>
+        <translation>难度不明时，把本轮和上一轮用户提问的摘录发给顾问，由它代替主模型做一次计费评估。回答仍由主模型生成。</translation>
+    </message>
     <message>
         <source>Advisor</source>
         <translation>顾问模型</translation>

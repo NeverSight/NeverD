@@ -457,7 +457,7 @@ bool ResearchRuntime::prepareSummary(const ModelProfile &profile,
   BackgroundUsage = {};
   auto budget = std::make_shared<RunBudget>();
   auto *loop = new HarnessLoop(ProjectValue.Id, id, chat, key, budget, this);
-  SessionTotals.track(loop->modelClient(), chat, RunId, "background",
+  SessionTotals.track(loop->modelClient(), RunId, "background",
                       [loop] { return loop->requestPhase(); });
   Preview = loop;
   loop->CompactOnly = loop->PrepareOnly = true;
@@ -801,7 +801,7 @@ HarnessLoop *ResearchRuntime::node(const AnalysisObject *object, int depth,
   const QString id = uid();
   ++StartingNodes;
   auto *loop = new HarnessLoop(ProjectValue.Id, id, Profile, Key, Budget, this);
-  SessionTotals.track(loop->modelClient(), Profile, RunId,
+  SessionTotals.track(loop->modelClient(), RunId,
                       depth ? "child" : "foreground",
                       [loop] { return loop->requestPhase(); });
   loop->tools().setAccess(Access);

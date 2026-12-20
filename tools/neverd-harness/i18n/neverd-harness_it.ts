@@ -408,6 +408,14 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Explicit request for deep reasoning</source>
+        <translation>Richiesta esplicita di ragionamento approfondito</translation>
+    </message>
+    <message>
+        <source>Advisor: %1</source>
+        <translation>Consulente: %1</translation>
+    </message>
+    <message>
         <source>Queue %1 · First text %2 · Body %3 · Retry wait %4</source>
         <translation>Coda %1 · Primo testo %2 · Trasferimento %3 · Attesa nuovo tentativo %4</translation>
     </message>
@@ -2581,8 +2589,8 @@ Revisione dell’analisi %3 · %4</translation>
         <translation>Auto</translation>
     </message>
     <message>
-        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
-        <translation>Si applicano prima le regole locali. Se il compito non è chiaro, può essere addebitata una richiesta in più allo stesso modello. Se il supporto non è noto, decide il fornitore.</translation>
+        <source>Local rules first. Unclear tasks may add one request to the current model or an enabled advisor. Start with ultrathink for the highest confirmed level.</source>
+        <translation>Prima si applicano le regole locali. Nel dubbio è possibile una richiesta aggiuntiva al modello attuale o al consulente abilitato. Inizia con ultrathink per il livello confermato più alto.</translation>
     </message>
 </context>
 <context>
@@ -5458,6 +5466,14 @@ Qui compaiono note, script e rapporti.</translation>
 </context>
 <context>
     <name>AdvisorDialog</name>
+    <message>
+        <source>Use advisor for Auto effort checks</source>
+        <translation>Usa il consulente per valutare lo sforzo automatico</translation>
+    </message>
+    <message>
+        <source>For unclear tasks, send excerpts of the current and previous user prompts to the advisor instead of the main model for one billable check. The main model still answers.</source>
+        <translation>Se la difficoltà non è chiara, gli estratti della richiesta attuale e di quella precedente vengono inviati al consulente anziché al modello principale per una valutazione a pagamento. Risponde sempre il modello principale.</translation>
+    </message>
     <message>
         <source>Advisor</source>
         <translation>Consulente</translation>
