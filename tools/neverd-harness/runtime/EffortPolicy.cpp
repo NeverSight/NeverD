@@ -9,6 +9,7 @@
 //===----------------------------------------------------------------------===//
 #include "HarnessLoop.h"
 
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QRegularExpression>
@@ -302,7 +303,9 @@ void HarnessLoop::finishEffortJudge(const ModelTurn &turn) {
   // A refusal is final, even if it arrived as a successful HTTP envelope.
   if (turn.Rejected) {
     finishModelFailure({}, turn.Error.isEmpty()
-                               ? tr("Model response did not complete.")
+                               ? QCoreApplication::translate(
+                                     "neverd::harness::ProviderCodec",
+                                     "Model response did not complete.")
                                : turn.Error);
     return;
   }
