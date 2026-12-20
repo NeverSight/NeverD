@@ -2467,7 +2467,7 @@ void printAssemblyLeaf(const ExploredFunction &Function,
   const auto &Leaf = *Function.Assembly;
   Text = "// 0x" + llvm::utohexstr(Function.Entry, /*LowerCase=*/true) +
          "\n// Assembly only, hypervisor ABI unspecified.\n"
-         "__attribute__((naked))\n" +
+         "__attribute__((naked))\nvoid " +
          Name + "()\n{\n    __asm__(\n";
   if (Page) {
     const uint32_t Line = llvm::count(Text, '\n');

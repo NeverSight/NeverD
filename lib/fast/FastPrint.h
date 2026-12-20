@@ -496,6 +496,21 @@ private:
   /// returns nothing ends where its text does.
   size_t EndingReturnBegin = 0;
   size_t EndingReturnEnd = 0;
+  /// What the function's `return` statements give back, as their text
+  /// types it: the widest integer in bytes, the widest floating format in
+  /// bytes, and whether a jump to another function hands back what that
+  /// one returns. Zero and false where no `return` written gives a value:
+  /// the heading then says `void`.
+  unsigned ReturnedBytes = 0;
+  unsigned ReturnedFloatBytes = 0;
+  bool ReturnsCalled = false;
+  /// Records the width of one value a `return` gives back.
+  void returned(unsigned Bytes, bool Float = false) {
+    unsigned &Widest = Float ? ReturnedFloatBytes : ReturnedBytes;
+    Widest = std::max(Widest, Bytes);
+  }
+  /// The type the heading gives the function, from what its returns gave.
+  void returnTypeName(std::string &To) const;
 
   /// By value: the block that last marked it, how often the block's text
   /// refers to it, the latest memory order it was referred to under, its

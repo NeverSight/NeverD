@@ -18251,6 +18251,19 @@ by `return;`. The `return;` a function's text ends with is not written
 where the function returns nothing or where no way out of it returns a
 value: the function ends where its text does.
 
+A function's heading opens with the type it returns, so the text names a
+function as C does and a C parser reads its parameters and declarations.
+The type is what the `return` statements written for it give back: `void`
+where none gives a value; else the widest integer among them as C types
+their text, `uint32_t` for values of four bytes or less and the type of
+the whole result where one is wider; or the floating format where all
+that is returned is floating. A jump to another function that hands back
+what it returns counts as the whole result register, since the text of
+this function does not say what the other returns. The type is a width,
+not a recovered source type, and is written once every return is: it is
+inserted before the name, and the lines recorded for the statements move
+with it.
+
 A call that cannot return contributes no registers to its caller's
 transitive write set. This matters for a check that preserves a result
 on success and calls a failure routine on the other path. Once the write

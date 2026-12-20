@@ -1837,10 +1837,12 @@ void FunctionPrinter::floatResult(Value V) {
       N.Aux != ValueGraph::IsAddress &&
       (N.Size == 4 || (N.Size == 8 && Values.constantBits(V) >> 32)))
     Bytes = N.Size;
-  if (Bytes)
+  if (Bytes) {
+    returned(Bytes, /*Float=*/true);
     floatValue(V, PrecLowest, Bytes);
-  else
-    value(V, PrecLowest);
+  } else {
+    returned(value(V, PrecLowest).Bytes);
+  }
 }
 
 FunctionPrinter::Shown FunctionPrinter::floatBody(Value V, unsigned Parent) {
@@ -2480,8 +2482,10 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
     indent();
     // A function that returns nothing hands back nothing of where it goes,
     // and the jump still ends the path.
-    if (!Flow->returnsNothing())
+    if (!Flow->returnsNothing()) {
+      ReturnsCalled = true;
       Out->append("return ");
+    }
     callee(S);
     arguments(S);
     Out->append("; // jumps there\n");
@@ -2805,9 +2809,14 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
         mark(Return.Address);
         indent();
         Out->append("return ");
-        if (A.V == NoValue)
+        if (A.V == NoValue) {
+          // What a call left in the register: all of it.
+          if (!Integer && A.Cell < CellFloat.size() && CellFloat[A.Cell])
+            returned(CellFloat[A.Cell], /*Float=*/true);
+          else
+            returned(Registers.cellBytes(A.Cell));
           carriedTemp(A);
-        else if (!Integer)
+        } else if (!Integer)
           floatResult(A.V);
         else
           returnedInteger(A.V, Id);
@@ -3976,8 +3985,10 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
         } else if (End->PrintedCleanup == Statement::Cleanup::Symbolic) {
           followingTransfer(*End);
         } else if (End->Jump == JumpKind::Tail) {
-          if (!Flow->returnsNothing())
+          if (!Flow->returnsNothing()) {
+            ReturnsCalled = true;
             Out->append("return ");
+          }
           callee(*End);
           arguments(*End);
           Out->append("; // jumps there\n");
@@ -5111,9 +5122,11 @@ void FunctionPrinter::returnedInteger(Value Returned, uint32_t Block) {
         Values.node(Old).Kind == ValueKind::Entry &&
         Values.node(Old).A == Registers.IntegerResult &&
         Values.node(Old).B == Block) {
+      returned(ResultBytes);
       value(New, PrecLowest);
       return;
     }
+    returned(ResultBytes);
     const size_t At = Out->size();
     const Shown T = value(Returned, PrecLowest);
     cast(At, Out->size(), ResultBytes, false, T);
@@ -5124,8 +5137,27 @@ void FunctionPrinter::returnedInteger(Value Returned, uint32_t Block) {
   const unsigned Size = N.Size;
   const size_t At = Out->size();
   const Shown T = value(Returned, PrecLowest);
-  if (Size > Registers.AddressBytes && T.Bytes < Size)
+  if (Size > Registers.AddressBytes && T.Bytes < Size) {
     cast(At, Out->size(), Size, T.Ext == Extension::Sign, T);
+    returned(Size);
+    return;
+  }
+  returned(T.Bytes);
+}
+
+void FunctionPrinter::returnTypeName(std::string &To) const {
+  // A jump to another function hands back a register of what that one
+  // returns, whose type this function's text does not say.
+  const unsigned Called = ReturnsCalled && Registers.IntegerResult != UINT32_MAX
+                              ? Registers.cellBytes(Registers.IntegerResult)
+                              : 0;
+  const unsigned Bytes = std::max(ReturnedBytes, Called);
+  if (Bytes != 0)
+    typeName(To, Bytes, /*Signed=*/false);
+  else if (ReturnedFloatBytes != 0)
+    To.append(floatTypeName(ReturnedFloatBytes));
+  else
+    To.append("void");
 }
 
 unsigned FunctionPrinter::narrowResult() {
@@ -5380,6 +5412,10 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   Text.append("// 0x");
   hex(F.Entry);
   Text.push_back('\n');
+  // The type it returns goes here once its returns are written.
+  const size_t NameStart = Text.size();
+  ReturnedBytes = ReturnedFloatBytes = 0;
+  ReturnsCalled = false;
   Text.append(Name);
   Text.push_back('(');
   bool First = true;
@@ -5465,7 +5501,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       Text.append(", ...");
   }
   Text.append(")\n{\n");
-  const size_t BodyStart = Text.size();
+  size_t BodyStart = Text.size();
   if (!F.SharedFailure.empty()) {
     Text.append("    // Could not follow all shared code.\n    // ");
     Text.append(F.SharedFailure);
@@ -5500,6 +5536,20 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
                                      "return ") == llvm::StringRef::npos))
     Text.resize(EndingReturnBegin);
   Text.append("}\n\n");
+  // The heading says what the function returns: the widest of what its
+  // `return` statements give back, or `void` where none gives a value.
+  {
+    std::string &Type = InsertionScratch;
+    Type.clear();
+    returnTypeName(Type);
+    Type.push_back(' ');
+    if (LineMarks)
+      for (auto &[Byte, Address] : *LineMarks)
+        if (Byte >= NameStart)
+          Byte += Type.size();
+    Text.insert(NameStart, Type);
+    BodyStart += Type.size();
+  }
   // The frame slots the text names, each declared with the width it is
   // read and written at, lowest first, before the statements.
   Declared.clear();

@@ -1108,7 +1108,12 @@ three:
   ASSERT_EQ(Fast.exitCode, 0) << Fast.err;
   const std::string Text = Read(Pseudo);
   const auto FastBody = [&](llvm::StringRef Name) {
-    const size_t At = Text.find("\n" + Name.str() + "(");
+    // The heading starts a line with the type the function returns; a
+    // call of the function in a statement is indented.
+    const std::string Called = " " + Name.str() + "(";
+    size_t At = Text.find(Called);
+    while (At != std::string::npos && Text[Text.rfind('\n', At) + 1] == ' ')
+      At = Text.find(Called, At + 1);
     const size_t End = At == std::string::npos ? At : Text.find("\n}\n", At);
     return End == std::string::npos ? std::string() : Text.substr(At, End - At);
   };
@@ -1237,7 +1242,12 @@ kept:
   ASSERT_EQ(Fast.exitCode, 0) << Fast.err;
   const std::string Text = Read(Pseudo);
   const auto FastBody = [&](llvm::StringRef Name) {
-    const size_t At = Text.find("\n" + Name.str() + "(");
+    // The heading starts a line with the type the function returns; a
+    // call of the function in a statement is indented.
+    const std::string Called = " " + Name.str() + "(";
+    size_t At = Text.find(Called);
+    while (At != std::string::npos && Text[Text.rfind('\n', At) + 1] == ' ')
+      At = Text.find(Called, At + 1);
     const size_t End = At == std::string::npos ? At : Text.find("\n}\n", At);
     return End == std::string::npos ? std::string() : Text.substr(At, End - At);
   };

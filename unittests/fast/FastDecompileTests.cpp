@@ -4480,9 +4480,11 @@ TEST(FastDecompile, TellsCallersWhatTheTextOfAFunctionTakes) {
 TEST(FastDecompile, WritesAnUnderscoreBeforeANameThatStartsWithADigit) {
   const std::string Text = fasttest::decompile(
       fixtureImage(), {{AddOne, "0add.one"}, {Tail, "tail.cold"}});
-  EXPECT_NE(Text.find("\n_0add.one(uint64_t rdi)\n"), std::string::npos)
+  EXPECT_NE(Text.find("\nuint32_t _0add.one(uint64_t rdi)\n"),
+            std::string::npos)
       << Text;
-  EXPECT_NE(Text.find("\ntail.cold(uint64_t rdi)\n"), std::string::npos)
+  EXPECT_NE(Text.find("\nuint64_t tail.cold(uint64_t rdi)\n"),
+            std::string::npos)
       << Text;
   EXPECT_NE(Text.find("return _0add.one(rdi + 5); // jumps there"),
             std::string::npos)
@@ -4490,9 +4492,10 @@ TEST(FastDecompile, WritesAnUnderscoreBeforeANameThatStartsWithADigit) {
   const std::string Taken = fasttest::decompile(
       fixtureImage(),
       {{AddOne, "0add.one"}, {Die, "_0add.one"}, {Tail, "tail"}});
-  EXPECT_NE(Taken.find("\n_0add.one_401000(uint64_t rdi)\n"), std::string::npos)
+  EXPECT_NE(Taken.find("\nuint32_t _0add.one_401000(uint64_t rdi)\n"),
+            std::string::npos)
       << Taken;
-  EXPECT_NE(Taken.find("\n_0add.one()\n"), std::string::npos) << Taken;
+  EXPECT_NE(Taken.find("\nvoid _0add.one()\n"), std::string::npos) << Taken;
   // Sorting caller-supplied entries keeps the first name for an alias.
   const std::string Unsorted =
       fasttest::decompile(fixtureImage(), {{Tail, "tail"},
@@ -4749,6 +4752,64 @@ decompileCode(llvm::ArrayRef<uint8_t> Code,
                        SegmentFlags::Readable | SegmentFlags::Writable,
                        Data.begin(), Data.end());
   return fasttest::decompile(Image, Functions);
+}
+
+// A function's heading opens with the type its returns give back: `void`
+// where none gives a value, the widest integer among them as their text
+// types it, the floating format where what is returned is floating, and
+// the whole result register where a jump hands back what another function
+// returns.
+//
+//   none:   ret
+//   narrow: mov $7, %eax; ret
+//   wide:   lea 1(%rdi), %rax; ret
+//   real:   movsd (%rdi), %xmm0; ret
+//   jumps:  jmp wide
+TEST(FastDecompile, AHeadingOpensWithTheTypeItsReturnsGive) {
+  const uint8_t Code[] = {0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+                          0xb8, 0x07, 0x00, 0x00, 0x00, 0xc3, 0xcc, 0xcc,
+                          0x48, 0x8d, 0x47, 0x01, 0xc3, 0xcc, 0xcc, 0xcc,
+                          0xf2, 0x0f, 0x10, 0x07, 0xc3, 0xcc, 0xcc, 0xcc,
+                          0xe9, 0xeb, 0xff, 0xff, 0xff, 0xcc, 0xcc, 0xcc};
+  const std::string Text = decompileCode(Code, {{0x401000, "none"},
+                                                {0x401008, "narrow"},
+                                                {0x401010, "wide"},
+                                                {0x401018, "real"},
+                                                {0x401020, "jumps"}});
+  EXPECT_NE(Text.find("\nvoid none()\n{\n}\n"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("\nuint32_t narrow()\n{\n    return 7;\n}\n"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("\nuint64_t wide(uint64_t rdi)\n{\n"), std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("\ndouble real(uint64_t rdi)\n{\n"), std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("\nuint64_t jumps(uint64_t rdi)\n{\n"), std::string::npos)
+      << Text;
+}
+
+// The lines recorded for a function's statements are lines of the text
+// with the type in its heading: each names the statement written there.
+TEST(FastDecompile, TheLinesOfStatementsFollowTheTypeInTheHeading) {
+  // test %edi, %edi; je store; mov $11, %eax; done: ret
+  // store: mov %esi, (%rdi); jmp done
+  const uint8_t Bytes[] = {0x85, 0xff, 0x74, 6,    0xb8, 11,   0,
+                           0,    0,    0xc3, 0x89, 0x37, 0xeb, 0xfb};
+  fast::FastDecompileOutput Out;
+  auto Error = fast::fastDecompileFunctions(sysvCaller(Bytes, "puts"),
+                                            {{0x401000, "f"}}, Out);
+  ASSERT_FALSE(static_cast<bool>(Error)) << llvm::toString(std::move(Error));
+  ASSERT_EQ(Out.Functions.size(), 1u);
+  const auto &F = Out.Functions.front();
+  llvm::SmallVector<llvm::StringRef, 16> Lines;
+  llvm::StringRef(F.Text).split(Lines, '\n');
+  ASSERT_EQ(F.Lines.size(), 4u) << F.Text;
+  ASSERT_LT(F.Lines[2].first, Lines.size()) << F.Text;
+  EXPECT_TRUE(Lines[1].starts_with("uint32_t f(")) << F.Text;
+  EXPECT_TRUE(Lines[F.Lines[0].first].trim().starts_with("if (")) << F.Text;
+  EXPECT_TRUE(Lines[F.Lines[1].first].contains("*(uint32_t *)rdi = "))
+      << F.Text;
+  EXPECT_TRUE(Lines[F.Lines[2].first].trim().starts_with("return")) << F.Text;
 }
 
 // What a call left that the function itself then read was called for to be
