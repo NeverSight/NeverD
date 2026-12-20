@@ -364,6 +364,17 @@ class Scores(unittest.TestCase):
         self.assertIsNone(quality.summary_wait(events))
         self.assertEqual(quality.summary_wait([*events, event("compacted", 100)]), 84)
 
+    def test_summary_wait_includes_setup_before_first_request(self):
+        # The initial estimate and selection ran for 260 ms before the
+        # transcript was ready. A later summary attempt cannot reset the clock.
+        events = [
+            dict(kind="context_compaction_started", elapsedMs=300, preflightSetupMs=260),
+            dict(kind="context_summary_request", elapsedMs=315),
+            dict(kind="context_summary_request", elapsedMs=680),
+            dict(kind="context_compaction_skipped", elapsedMs=1040, reason="preflight_deadline"),
+        ]
+        self.assertEqual(quality.summary_wait(events), 1000)
+
     def test_task_identity_must_match_automatic_and_blind_panels(self):
         task = ["Question", [{"a": 1, "b": 2}], "37", ["cutoff", 128]]
         digest = score.task_digest(*task)

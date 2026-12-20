@@ -1828,6 +1828,11 @@ def empty_replies():
         assert c.last[-2]["content"] == TAIL + "."
 
 
+def compaction_start_ms(event):
+    # Older receipts only recorded when the transcript became available.
+    return event["elapsedMs"] - event.get("preflightSetupMs", 0)
+
+
 def preflight_budget():
     for code in (0, 401, 403, 503):
         with case(
@@ -1874,7 +1879,8 @@ def preflight_budget():
                 (end,) = [e for e in events if e["kind"] == "context_compaction_skipped"]
                 assert start["runId"] == end["runId"] == row["runId"]
                 assert end["reason"] == "preflight_deadline"
-                elapsed = end["elapsedMs"] - start["elapsedMs"]
+                assert 0 <= start["preflightSetupMs"] <= start["elapsedMs"]
+                elapsed = end["elapsedMs"] - compaction_start_ms(start)
                 assert elapsed >= 850, elapsed
                 if args.check_timing:
                     assert elapsed < 3000, elapsed
@@ -5791,7 +5797,10 @@ if __name__ == "__main__":
         action="store_true",
         help="also enforce wall-clock latency bounds on a dedicated runner",
     )
-    groups = {
+    # Keep the direct --suite replay selection intact. CTest schedules these
+    # independent groups separately so one slow process launch cannot use up
+    # the time budget for every later group.
+    workspace = {
         initial: 24,
         summary_failures: 14,
         reopen_cases: 12,
@@ -5804,11 +5813,15 @@ if __name__ == "__main__":
         deferred: 8,
         background: 12,
         public_replies: 22,
+    }
+    envelopes = {
         optional_envelopes: 12,
         saved_replies: 22,
         prefix_experiment: 14,
         queue_protocols: 21,
         empty_replies: 33,
+    }
+    preflight = {
         preflight_budget: 20,
         history_branches: 22,
         preview_charges: 20,
@@ -5884,7 +5897,9 @@ if __name__ == "__main__":
             revision_sets: 36,
         },
         preview={preview_join: 66},
-        replay=groups,
+        replayworkspace=workspace,
+        replayenvelopes=envelopes,
+        replaypreflight=preflight,
         continuity=continuity,
         reliability=reliability,
         recovery=recovery_groups,
@@ -5893,13 +5908,14 @@ if __name__ == "__main__":
     select.add_argument(
         "--group", choices=[fn.__name__ for suite in suites.values() for fn in suite]
     )
-    select.add_argument("--suite", choices=suites)
+    select.add_argument("--suite", choices=(*suites, "replay"))
     args = parser.parse_args()
-    groups = (
-        suites[args.suite]
-        if args.suite
-        else {fn: n for suite in suites.values() for fn, n in suite.items()}
-    )
+    if args.suite == "replay":
+        groups = workspace | envelopes | preflight
+    elif args.suite:
+        groups = suites[args.suite]
+    else:
+        groups = {fn: n for suite in suites.values() for fn, n in suite.items()}
     passed = set()
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()

@@ -3697,7 +3697,14 @@ void HarnessLoop::beginCompaction(bool forReplay) {
               currentFrom > 1 ? range(Current, 0, currentFrom) : QJsonArray{});
   CompactSource = compactionTranscript(Profile.Protocol, older);
   CompactRequests = 0;
+  // The preflight budget also pays for estimation and transcript selection
+  // above. Account for that time without starting a second clock.
+  const int preflightSetupMs =
+      PreflightTimer.isActive()
+          ? PreflightTimer.interval() - PreflightTimer.remainingTime()
+          : 0;
   if (!audit({{"kind", "context_compaction_started"},
+              {"preflightSetupMs", preflightSetupMs},
               {"trigger", CompactOnly          ? "manual"
                           : RecoveringOverflow ? "input_overflow"
                           : forReplay          ? "history_cost"

@@ -2546,14 +2546,21 @@ private:
     QVERIFY(find("sourceGutter"));
     auto *gutter = find("sourceGutter");
     QTRY_COMPARE(gutter->property("count").toInt(), 6);
-    // Visible labels are coalesced on the next layout pass.
-    QTRY_VERIFY(gutter->childItems().size() >= 6);
     QTRY_VERIFY(gutter->width() > 0);
     const auto clickNumber = [&](int position,
                                  Qt::KeyboardModifiers modifiers) {
-      const auto x = gutter->mapToScene(gutter->boundingRect().center()).x();
-      QTest::mouseClick(window, Qt::LeftButton, modifiers,
-                        QPoint(qRound(x), textPoint(body, position).y()));
+      // The document count precedes the viewport's deferred label layout.
+      // Wait for the intended line at the actual hit point, not a child count.
+      QPoint point;
+      const auto lineAtClick = [&] {
+        const auto x = gutter->mapToScene(gutter->boundingRect().center()).x();
+        point = QPoint(qRound(x), textPoint(body, position).y());
+        const auto local = gutter->mapFromScene(point);
+        const auto *label = gutter->childAt(local.x(), local.y());
+        return label ? label->property("text").toInt() : 0;
+      };
+      QTRY_COMPARE(lineAtClick(), renderer->sourceLineNumber(position));
+      QTest::mouseClick(window, Qt::LeftButton, modifiers, point);
     };
     clickNumber(python.indexOf("return"), {});
     QTRY_COMPARE(body->property("selectedText").toString(),
