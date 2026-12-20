@@ -806,6 +806,13 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
     return T;
   }
   case ValueKind::Result:
+    // A call its block's test alone reads is written where it is read.
+    if (N.B == 0 && llvm::is_contained(CallsInTests, N.A)) {
+      const Statement &Call = Body->Statements[N.A];
+      callee(Call);
+      arguments(Call);
+      return typed(N.Size, PrecPrimary);
+    }
     Out->append("__result_");
     decimal(N.A);
     return typed(N.Size, PrecPrimary);
@@ -2589,10 +2596,25 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
   // The tests joined to this block's own are written in its condition.
   // Each is evaluated only where the tests before it send control on, so
   // nothing of it is computed ahead under a name: it is written in full.
-  if (Chosen.Tests.size() > 1 && Chosen.Tests.front().Block == Id)
-    for (const JoinedTest &Test : llvm::drop_begin(Chosen.Tests))
+  // A call one of them reads is written in it too, with its arguments.
+  CallsInTests.clear();
+  if (!Statements.empty() && !Chosen.Tests.empty() &&
+      Chosen.Tests.front().Block == Id) {
+    if (const uint32_t Call = callInTest(Id); Call != NoStatement)
+      CallsInTests.push_back(Call);
+    for (const JoinedTest &Test : llvm::drop_begin(Chosen.Tests)) {
       reference(Test.V,
-                Body->statements(Body->Blocks[Test.Block]).front().Order);
+                Body->statements(Body->Blocks[Test.Block]).back().Order);
+      const uint32_t Call = callInTest(Test.Block);
+      if (Call == NoStatement)
+        continue;
+      CallsInTests.push_back(Call);
+      const Statement &Called = Body->Statements[Call];
+      Flow->forEachUse(
+          *Body, Called, [&](Value V) { reference(V, Called.Order); },
+          /*Written=*/true);
+    }
+  }
 
   // Name what is used more than once and what nests too deep. Operands
   // come before their users, so one pass in order sees each depth.
@@ -2658,6 +2680,11 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
         Statements[I - 1].Kind == StatementKind::Branch &&
         Survivor[Id] == NoBlock)
       continue;
+    // Written in the test that reads it.
+    if (llvm::is_contained(CallsInTests, B.FirstStatement + I)) {
+      mark(S.Address);
+      continue;
+    }
     statement(S, B.FirstStatement + I, NextUsedResult);
   }
 
@@ -2720,6 +2747,14 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
       case ValueKind::Piece:
         Work.push_back(N.A);
         Work.push_back(N.B);
+        break;
+      case ValueKind::Result:
+        // A call written in the test reads its arguments there.
+        if (N.B == 0 && llvm::is_contained(CallsInTests, N.A))
+          Flow->forEachUse(
+              *Body, Body->Statements[N.A],
+              [&](Value Operand) { Work.push_back(Operand); },
+              /*Written=*/true);
         break;
       default:
         break;
@@ -3036,8 +3071,32 @@ FunctionPrinter::Arm FunctionPrinter::armOf(uint32_t From, uint32_t To,
         return Arm::Continue;
       break;
     }
-  if (!Around.empty() && To == Around.back().Exit)
-    return Arm::Break;
+  if (!Around.empty()) {
+    // Where a `break` goes, and where control goes on from there through
+    // blocks that write nothing: a way that arrives at any of them, itself
+    // only passing such blocks, leaves as the `break` does. A return each
+    // path sets a value for stays with its path, as it does where paths
+    // join.
+    llvm::SmallVector<uint32_t, 4> Exits;
+    for (uint32_t Exit = Around.back().Exit;
+         Exit != NoBlock && Exits.size() < limits::kMaxPassedBlocks;
+         Exit = Forward[Exit])
+      Exits.push_back(Exit);
+    uint32_t Before = From;
+    for (uint32_t At = To, Step = 0;
+         At != NoBlock && Step < limits::kMaxPassedBlocks;
+         Before = At, At = Forward[At], ++Step) {
+      if (!llvm::is_contained(Exits, At))
+        continue;
+      if (At == To)
+        return Arm::Break;
+      const uint32_t Tail = returnAt(At);
+      if (Tail == NoBlock ||
+          !(returnsWhatEachPathSet(Tail) || unwrittenResult(Before, At)))
+        return Arm::Break;
+      break;
+    }
+  }
   if (!Emitted[To] && !Structure->Placed[To] &&
       Structure->OnlyFrom[To] == From && Level < limits::kMaxNesting)
     return Arm::Inline;
@@ -3183,19 +3242,31 @@ const Statement *FunctionPrinter::onlyTests(uint32_t Id, uint32_t From) const {
       Survivor[Id] != NoBlock)
     return nullptr;
   const Block &G = Graph->Blocks[Id];
+  // A test that decides whether its loop goes round again is the loop's
+  // own condition, as the `while` of a `do` is, not a part of the test
+  // before it that leaves the loop. Where the loop holds nothing but
+  // tests, from its head to this one, they are one condition:
+  // `while (a && b);`.
+  const uint32_t First = Chosen.Tests.front().Block;
+  for (uint32_t To : {G.Taken, G.Next})
+    if (To != NoBlock && Structure->HeadsLoop[To] &&
+        Structure->inLoop(Id, To) && !(To == First && testOf(First)))
+      return nullptr;
+  return testOf(Id);
+}
+
+const Statement *FunctionPrinter::testOf(uint32_t Id) const {
+  const Block &G = Graph->Blocks[Id];
   if (G.Taken == NoBlock || G.Next == NoBlock || G.Taken == G.Next ||
       G.CaseCount != 0 || G.ExceptionEntry)
     return nullptr;
-  // A test that decides whether its loop goes round again is the loop's
-  // own condition, as the `while` of a `do` is, not a part of the test
-  // before it that leaves the loop.
-  for (uint32_t To : {G.Taken, G.Next})
-    if (Structure->HeadsLoop[To] && Structure->inLoop(Id, To))
-      return nullptr;
   const BlockBody &B = Body->Blocks[Id];
   const llvm::ArrayRef<Statement> Statements = Body->statements(B);
-  if (Statements.size() != 1 ||
-      Statements.front().Kind != StatementKind::Branch)
+  // The test alone, or the call it reads and the test: `a && f(b)`.
+  const uint32_t Call = Statements.size() == 2 ? callInTest(Id) : NoStatement;
+  if (Statements.empty() || Statements.size() > 2 ||
+      (Statements.size() == 2 && Call == NoStatement) ||
+      Statements.back().Kind != StatementKind::Branch)
     return nullptr;
   // What it leaves in a register for a later block is text of its own.
   for (const CellValue &Left : Body->outs(B)) {
@@ -3205,10 +3276,86 @@ const Statement *FunctionPrinter::onlyTests(uint32_t Id, uint32_t From) const {
     if (Held.Kind != ValueKind::Entry || Held.A != Left.Cell || Held.B != Id)
       return nullptr;
   }
-  for (uint32_t Call : B.ResultOf)
-    if (Call != NoStatement)
+  for (uint32_t Left : B.ResultOf)
+    if (Left != NoStatement && Left != Call)
       return nullptr;
-  return &Statements.front();
+  return &Statements.back();
+}
+
+uint32_t FunctionPrinter::callInTest(uint32_t Id) const {
+  const BlockBody &B = Body->Blocks[Id];
+  const llvm::ArrayRef<Statement> Statements = Body->statements(B);
+  if (Statements.size() < 2 || Statements.back().Kind != StatementKind::Branch)
+    return NoStatement;
+  const Statement &Call = Statements[Statements.size() - 2];
+  const auto Index =
+      static_cast<uint32_t>(B.FirstStatement + Statements.size() - 2);
+  if (Call.Kind != StatementKind::Call || Call.NeverReturns ||
+      Registers.IntegerResult == UINT32_MAX ||
+      Call.Size > Registers.cellBytes(Registers.IntegerResult))
+    return NoStatement;
+  // What the call left is no later block's to read.
+  const uint32_t Cells[3] = {Registers.IntegerResult,
+                             Registers.IntegerResultHigh,
+                             Registers.FloatResult};
+  for (unsigned K = 0; K < 3; ++K)
+    if (B.ResultOf[K] == Index && Cells[K] != UINT32_MAX &&
+        Flow->liveOut(Id, Cells[K]))
+      return NoStatement;
+  // How often \p Root reads the call's integer result, among constants
+  // only; more than once for anything else.
+  const auto Reads = [&](Value Root) {
+    unsigned Count = 0, Seen = 0;
+    llvm::SmallVector<Value, 8> Pending{Root};
+    while (!Pending.empty()) {
+      const ValueNode &N = Values.node(Pending.pop_back_val());
+      if (++Seen > limits::kMaxCallTestNodes)
+        return 2u;
+      switch (N.Kind) {
+      case ValueKind::Constant:
+        break;
+      case ValueKind::Result:
+        if (N.A != Index || N.B != 0)
+          return 2u;
+        ++Count;
+        break;
+      case ValueKind::Operation:
+        Pending.push_back(N.A);
+        if (N.B != NoValue)
+          Pending.push_back(N.B);
+        if (N.C != NoValue)
+          Pending.push_back(N.C);
+        break;
+      default:
+        return 2u;
+      }
+    }
+    return Count;
+  };
+  if (Statements.back().A == NoValue || Reads(Statements.back().A) != 1)
+    return NoStatement;
+  // Nor does a register a later block reads hold anything made of it.
+  for (const CellValue &Left : Body->outs(B)) {
+    if (!Flow->liveOut(Id, Left.Cell))
+      continue;
+    llvm::SmallVector<Value, 8> Pending{Left.V};
+    for (unsigned Seen = 0; !Pending.empty(); ++Seen) {
+      const ValueNode &N = Values.node(Pending.pop_back_val());
+      if (Seen > limits::kMaxCallTestNodes ||
+          (N.Kind == ValueKind::Result && N.A == Index))
+        return NoStatement;
+      if (N.Kind == ValueKind::Load) {
+        Pending.push_back(N.A);
+      } else if (N.Kind == ValueKind::Operation || N.Kind == ValueKind::Piece) {
+        Pending.push_back(N.A);
+        if (N.B != NoValue)
+          Pending.push_back(N.B);
+        if (N.Kind == ValueKind::Operation && N.C != NoValue)
+          Pending.push_back(N.C);
+      }
+    }
+  }
+  return Index;
 }
 
 void FunctionPrinter::choose(uint32_t X, const Statement &End) {
@@ -3316,7 +3463,8 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
       return;
     mark(End.Address);
     for (const JoinedTest &Test : llvm::drop_begin(Whole.Tests))
-      mark(Body->statements(Body->Blocks[Test.Block]).front().Address);
+      for (const Statement &Joined : Body->statements(Body->Blocks[Test.Block]))
+        mark(Joined.Address);
     indent();
     Out->append("if (");
     tests(Whole, Whole.Tests.size(), Negated, PrecLowest);
@@ -3342,7 +3490,7 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
   };
   // The branch each way leaves from: this block's, or a joined test's.
   const auto EndOf = [&](uint32_t From) {
-    return From == X ? &End : &Body->statements(Body->Blocks[From]).front();
+    return From == X ? &End : &Body->statements(Body->Blocks[From]).back();
   };
   if (Else == Arm::None) {
     const Statement &Last = Body->statements(Body->Blocks[X]).back();

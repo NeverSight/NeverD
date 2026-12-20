@@ -4856,6 +4856,61 @@ TEST(FastDecompile, ATestThatRepeatsItsLoopIsNotJoinedToTheOneBefore) {
       << Poll;
 }
 
+// A way out of a loop that only passes a block that writes nothing, on to
+// where the loop's `break` goes, is that `break`: the return after the loop
+// is written once, not copied into the branch.
+//
+//   find: 1: cmpl $-1, (%rdi); je 3f; cmp %esi, (%rdi); jne 2f; jmp 3f;
+//         2: add $8, %rdi; jmp 1b; 3: mov 4(%rdi), %eax; ret
+//   reader: call find; add $1, %eax; ret
+TEST(FastDecompile, AWayToWhereALoopLeavesIsItsBreak) {
+  const uint8_t Code[] = {0x83, 0x3f, 0xff, 0x74, 0x0c, 0x39, 0x37, 0x75, 0x02,
+                          0xeb, 0x06, 0x48, 0x83, 0xc7, 0x08, 0xeb, 0xef, 0x8b,
+                          0x47, 0x04, 0xc3, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84,
+                          0x00, 0x00, 0x00, 0x00, 0x00, 0xe8, 0xdb, 0xff, 0xff,
+                          0xff, 0x83, 0xc0, 0x01, 0xc3};
+  const std::string Find = functionText(
+      decompileCode(Code, {{0x401000, "find"}, {0x401020, "reader"}}), "find");
+  EXPECT_EQ(timesWritten(Find, "break;"), 2u) << Find;
+  EXPECT_EQ(timesWritten(Find, "return "), 1u) << Find;
+  EXPECT_EQ(Find.find("goto"), std::string::npos) << Find;
+}
+
+// A loop that holds nothing but tests has one condition, as the source's
+// `while (a && b);` has: the test that repeats it is joined to the one
+// before, which is the loop's head.
+//
+//   wait: 1: test %edi, %edi; je 2f; cmpl $0, (%rsi); je 1b; 2: ret
+TEST(FastDecompile, ALoopOfTestsOnlyHasOneCondition) {
+  const uint8_t Code[] = {0x85, 0xff, 0x74, 0x05, 0x83,
+                          0x3e, 0x00, 0x74, 0xf7, 0xc3};
+  const std::string Wait =
+      functionText(decompileCode(Code, {{0x401000, "wait"}}), "wait");
+  EXPECT_EQ(timesWritten(Wait, "break;"), 1u) << Wait;
+  EXPECT_NE(Wait.find("(uint32_t)rdi == 0 || *(uint32_t *)rsi != 0"),
+            std::string::npos)
+      << Wait;
+}
+
+// A call whose result only its block's test reads, once and among
+// constants, is written in the test, alone or joined to the test before
+// it: `if (f(a))`, `if (a && f(b))`.
+TEST(FastDecompile, ACallOnlyItsTestReadsIsWrittenInTheTest) {
+  const std::string Text = decompileCallTest();
+  const std::string Probe = functionText(Text, "probe");
+  EXPECT_NE(Probe.find("if ((uint32_t)helper(rdi) != 0) {"), std::string::npos)
+      << Probe;
+  EXPECT_EQ(Probe.find(" = helper("), std::string::npos) << Probe;
+  const std::string Both = functionText(Text, "both");
+  EXPECT_NE(
+      Both.find("if ((uint32_t)rdi != 0 && (uint32_t)helper(rsi) != 0) {"),
+      std::string::npos)
+      << Both;
+  // A result a later instruction reads keeps its statement and its name.
+  const std::string Reads = functionText(Text, "reads");
+  EXPECT_NE(Reads.find(" = helper("), std::string::npos) << Reads;
+}
+
 // One whose result a caller reads, in a later block or around a loop, or
 // that a function that returns something hands back, returns it, though a
 // path leaves the register alone; so does one whose address a word of data

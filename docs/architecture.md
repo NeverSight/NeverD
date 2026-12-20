@@ -18083,7 +18083,20 @@ where it stands and nothing of it is computed ahead under a name, because
 it is evaluated only where the tests before it send control on. A test
 that sends control back to the head of its own loop decides whether the
 loop goes round again, as the `while` of a `do` does: it stays that loop's
-own and is not joined to a test before it that leaves the loop. Where the
+own and is not joined to a test before it that leaves the loop, unless the
+loop holds nothing but tests from its head to that one, which are then one
+condition as the source's `while (a && b);` is. A call whose integer
+result only its block's test reads, once and among constants, with no later
+block handed what the call left, is written in the test: `if (f(a) == 0)`.
+Such a block joins the tests before it as one that only tests does, so the
+call runs only where they send control on: `a != 0 && f(b) != 0`. Its
+arguments are read where the call is written, after the registers the
+block assigns, which is why a test that reads a register they change is
+named first. A way out of a loop that arrives where the loop's `break`
+goes, or where control goes on from there through blocks that write
+nothing, itself passing only such blocks, is written `break;` rather than
+as a copy of the return it leads to; a return each path sets a value for
+still stays with its path. Where the
 way on that the code keeps right after the test never comes back, ending
 in a call that does not return or being the lone `return;` of a function
 that returns nothing, that way is the body of the `if`, and what the jump

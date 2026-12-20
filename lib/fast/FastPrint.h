@@ -194,6 +194,16 @@ private:
   /// The branch that is all \p Block does, where only \p From leads to it
   /// and it leaves nothing for later blocks to read; null otherwise.
   const Statement *onlyTests(uint32_t Block, uint32_t From) const;
+  /// The branch \p Block ends with where its text is that test alone, or
+  /// the call the test reads and the test; null where it writes more.
+  const Statement *testOf(uint32_t Block) const;
+  /// The call of \p Block that its test alone reads, once and among
+  /// constants: the statement right before the branch the block ends with,
+  /// whose result no later block is handed. It is written where the test
+  /// reads it. NoStatement for a block with no such call.
+  uint32_t callInTest(uint32_t Block) const;
+  /// The calls written in the tests of the block being written.
+  llvm::SmallVector<uint32_t, 4> CallsInTests;
   /// Writes the first \p Count tests of \p Whole as one condition, or its
   /// negation.
   void tests(const Choice &Whole, size_t Count, bool Negated, unsigned Parent);
