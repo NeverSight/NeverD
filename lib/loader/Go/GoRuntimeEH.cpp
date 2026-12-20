@@ -825,8 +825,8 @@ void parseGoExceptions(BinaryImage &Img) {
           OpenInfo.SlotCountIsExact =
               Record->Layout != GoOpenCodedDeferLayout::Contiguous;
           EH.OpenCodedDeferInfo = OpenInfo;
-          for (uint32_t Slot : Record->Slots)
-            EH.OpenCodedDefers.push_back({-static_cast<int32_t>(Slot)});
+          for (auto &Slot : Record->Slots)
+            EH.OpenCodedDefers.push_back(std::move(Slot));
           if (!Record->SlotsBounded) {
             // The frame is too deep for the bound to be the slot count, so
             // enumerating it would invent slots the function does not have.

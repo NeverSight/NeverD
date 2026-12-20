@@ -102,22 +102,26 @@ readOpenCodedDeferInfo(const ImageReader &R, va_t RecordVA,
       return Record;
     }
     for (uint32_t Slot = 0; Slot < SlotBound; ++Slot)
-      Record.Slots.push_back(*Second - Slot * PtrSize);
+      Record.Slots.emplace_back().ClosureOffset =
+          -static_cast<int32_t>(*Second - Slot * PtrSize);
     return Record;
   }
 
   if (*Second == 0 || *Second > GoOpenCodedDeferInfo::MaxSlots)
     return std::nullopt;
   for (uint32_t I = 0; I < *Second; ++I) {
+    auto &Defer = Record.Slots.emplace_back();
     if (IsLegacy) {
-      std::optional<uint32_t> ArgWidth = R.uvarint(Cursor);
-      if (!ArgWidth || *ArgWidth > MaxArgSize)
+      Defer.ArgumentFrameBytes = R.uvarint(Cursor);
+      if (!Defer.ArgumentFrameBytes || *Defer.ArgumentFrameBytes > MaxArgSize)
         return std::nullopt;
     }
     std::optional<uint32_t> Slot = R.uvarint(Cursor);
     if (!Slot || !namesASlot(*Slot))
       return std::nullopt;
-    Record.Slots.push_back(*Slot);
+    Defer.ClosureOffset = -static_cast<int32_t>(*Slot);
+    if (!I)
+      Record.FirstSlot = *Slot;
     if (!IsLegacy)
       continue;
     std::optional<uint32_t> ArgCount = R.uvarint(Cursor);
@@ -125,16 +129,20 @@ readOpenCodedDeferInfo(const ImageReader &R, va_t RecordVA,
         *ArgCount >
             ::neverd::limits::loader::kGoDeferInfoMaxLegacyDeferArguments)
       return std::nullopt;
-    // Each argument is where it is stored, how wide it is, and where the call
-    // wants it.  None of that describes the frame being unwound, so it is
-    // walked only to reach the next defer.
-    for (uint32_t Word = 0; Word < *ArgCount * 3; ++Word) {
-      std::optional<uint32_t> Skipped = R.uvarint(Cursor);
-      if (!Skipped || *Skipped >= Bound)
+    // The runtime copies from varp - source into the call frame at the
+    // given byte offset. The record can describe narrow and padded values.
+    for (uint32_t Arg = 0; Arg < *ArgCount; ++Arg) {
+      const auto Source = R.uvarint(Cursor);
+      const auto Bytes = R.uvarint(Cursor);
+      const auto Dest = R.uvarint(Cursor);
+      if (!Source || !Bytes || !Dest || *Source >= Bound || *Bytes > *Source ||
+          *Dest > *Defer.ArgumentFrameBytes ||
+          *Bytes > *Defer.ArgumentFrameBytes - *Dest)
         return std::nullopt;
+      Defer.Arguments.push_back(
+          {-static_cast<int32_t>(*Source), *Bytes, *Dest});
     }
   }
-  Record.FirstSlot = Record.Slots.front();
   return Record;
 }
 

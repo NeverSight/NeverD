@@ -149,9 +149,8 @@ TEST(GoOpenCodedDefers, ReadsTheLegacyRecordWrittenBeforeGo118) {
   EXPECT_EQ(F->ParseStatus, ExceptionParseStatus::Complete);
 }
 
-// An argument list is variable-length filler between one defer's closure slot
-// and the next one's, so a reader that does not walk it reads the second
-// defer's fields out of the first defer's arguments.
+// A legacy call has its own frame and a variable-length argument list.
+// Its source slots count down from varp, its destinations up from zero.
 TEST(GoOpenCodedDefers, WalksTheArgumentListSeparatingTwoLegacyDefers) {
   GoTestImage T = buildDeferInfoImage({buildLegacyEnumeratedDeferInfo(
       /*MaxArgSize=*/0x10, /*DeferBits=*/0x28,
@@ -167,6 +166,58 @@ TEST(GoOpenCodedDefers, WalksTheArgumentListSeparatingTwoLegacyDefers) {
   ASSERT_EQ(F->Go->OpenCodedDefers.size(), 2u);
   EXPECT_EQ(F->Go->OpenCodedDefers[0].ClosureOffset, -0x18);
   EXPECT_EQ(F->Go->OpenCodedDefers[1].ClosureOffset, -0x08);
+  const auto &First = F->Go->OpenCodedDefers[0];
+  EXPECT_EQ(First.ArgumentFrameBytes, 0x10u);
+  ASSERT_EQ(First.Arguments.size(), 2u);
+  EXPECT_EQ(First.Arguments[0].SourceOffset, -0x20);
+  EXPECT_EQ(First.Arguments[0].Bytes, 8u);
+  EXPECT_EQ(First.Arguments[0].CallOffset, 0u);
+  EXPECT_EQ(First.Arguments[1].SourceOffset, -0x28);
+  EXPECT_EQ(First.Arguments[1].Bytes, 8u);
+  EXPECT_EQ(First.Arguments[1].CallOffset, 8u);
+  const auto &Last = F->Go->OpenCodedDefers[1];
+  EXPECT_EQ(Last.ArgumentFrameBytes, 0u);
+  EXPECT_TRUE(Last.Arguments.empty());
+}
+
+TEST(GoOpenCodedDefers, ChecksBothEndsOfEveryLegacyArgumentCopy) {
+  // A zero-length copy can name the end of a frame. The loader also
+  // preserves a narrow copy, even if a C view cannot call it yet.
+  const auto Record = [](uint32_t Source, uint32_t Bytes, uint32_t Dest) {
+    return buildLegacyEnumeratedDeferInfo(
+        8, 0x28, {LegacyDefer{8, 0x10, {{Source, Bytes, Dest}}}});
+  };
+  GoTestImage T = buildDeferInfoImage({
+      Record(0x20, 1, 7),
+      Record(0, 0, 8),
+      Record(0x30, 8, 0), // source below the frame
+      Record(4, 8, 0),    // source extends past varp
+      Record(0x20, 1, 8), // destination extends past the call frame
+      Record(0x20, 0, 9),
+      Record(0x20, 8, UINT32_MAX),
+  });
+  parseGoExceptions(T.Img);
+  const auto &Info = T.Img.ExceptionMetadata;
+  ASSERT_TRUE(Info.GoModule);
+  ASSERT_EQ(Info.GoModule->OpenCodedDeferLayout,
+            GoOpenCodedDeferLayout::LegacyEnumerated);
+  for (unsigned I = 0; I < 7; ++I) {
+    SCOPED_TRACE(I);
+    const auto *F = findRecord(Info, kTextVA + 0x100 * (I + 1));
+    ASSERT_NE(F, nullptr);
+    ASSERT_TRUE(F->Go);
+    if (I < 2) {
+      ASSERT_EQ(F->Go->OpenCodedDefers.size(), 1u);
+      const auto &Args = F->Go->OpenCodedDefers.front().Arguments;
+      ASSERT_EQ(Args.size(), 1u);
+      EXPECT_EQ(Args.front().Bytes, I ? 0u : 1u);
+      EXPECT_EQ(Args.front().CallOffset, I ? 8u : 7u);
+      continue;
+    }
+    EXPECT_FALSE(F->Go->OpenCodedDeferInfo);
+    EXPECT_TRUE(F->Go->OpenCodedDefers.empty());
+    EXPECT_EQ(F->ParseStatus, ExceptionParseStatus::Partial);
+  }
 }
 
 // Three images with the same magic and three different records: whichever

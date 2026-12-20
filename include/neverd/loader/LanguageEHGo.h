@@ -50,10 +50,22 @@ struct GoDeferSite {
   std::string TargetName;
 };
 
+/// One copy from the deferring function to the deferred call's frame.
+struct GoDeferArgument {
+  /// Signed byte offset relative to varp in the deferring function.
+  int32_t SourceOffset = 0;
+  uint32_t Bytes = 0;
+  /// Byte offset from the start of the deferred call's argument frame.
+  uint32_t CallOffset = 0;
+};
+
 /// One open-coded defer slot described by `FUNCDATA_OpenCodedDeferInfo`.
 struct GoOpenCodedDefer {
   /// Frame offset of the closure pointer, relative to varp.
   int32_t ClosureOffset = 0;
+  /// Only the legacy format records the call frame. Zero is a valid size.
+  std::optional<uint32_t> ArgumentFrameBytes;
+  std::vector<GoDeferArgument> Arguments;
 };
 
 /// Which of the three spellings Go has given `FUNCDATA_OpenCodedDeferInfo` a

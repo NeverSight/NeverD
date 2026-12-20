@@ -413,7 +413,7 @@ struct OpenCodedDeferRecord {
   /// Frame offset of the closure slot the record names first.
   uint32_t FirstSlot = 0;
   /// Every slot the frame holds, highest offset first.
-  llvm::SmallVector<uint32_t, GoOpenCodedDeferInfo::MaxSlots> Slots;
+  llvm::SmallVector<GoOpenCodedDefer, GoOpenCodedDeferInfo::MaxSlots> Slots;
   /// False when the run of slots starts too far from varp for its length to be
   /// bounded, which loses the count but not where the run begins.
   bool SlotsBounded = true;
