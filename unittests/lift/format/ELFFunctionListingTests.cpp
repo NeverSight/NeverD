@@ -83,7 +83,7 @@ std::vector<uint8_t> makeELFFunctionFixture(bool DynamicFirst,
   using Phdr = typename ELFT::Phdr;
   using Shdr = typename ELFT::Shdr;
   using Sym = typename ELFT::Sym;
-  std::vector<uint8_t> Bytes(SectionOff + 7 * sizeof(Shdr), 0);
+  std::vector<uint8_t> Bytes(SectionOff + 8 * sizeof(Shdr), 0);
   auto Put = [&](size_t Offset, const auto &Record) {
     std::memcpy(Bytes.data() + Offset, &Record, sizeof(Record));
   };
@@ -100,9 +100,9 @@ std::vector<uint8_t> makeELFFunctionFixture(bool DynamicFirst,
   Header.e_shoff = SectionOff;
   Header.e_ehsize = sizeof(Ehdr);
   Header.e_phentsize = sizeof(Phdr);
-  Header.e_phnum = 1;
+  Header.e_phnum = 2;
   Header.e_shentsize = sizeof(Shdr);
-  Header.e_shnum = 7;
+  Header.e_shnum = 8;
   Header.e_shstrndx = 6;
   Put(0, Header);
 
@@ -115,6 +115,17 @@ std::vector<uint8_t> makeELFFunctionFixture(bool DynamicFirst,
   Load.p_memsz = Bytes.size();
   Load.p_align = 0x1000;
   Put(sizeof(Ehdr), Load);
+  constexpr uint32_t TemplateOff = DataOff + 0x20;
+  Phdr TLS{};
+  TLS.p_type = PT_TLS;
+  TLS.p_flags = PF_R;
+  TLS.p_offset = TemplateOff;
+  TLS.p_vaddr = ImageBase + TemplateOff;
+  TLS.p_paddr = TLS.p_vaddr;
+  TLS.p_filesz = 32;
+  TLS.p_memsz = 32;
+  TLS.p_align = 8;
+  Put(sizeof(Ehdr) + sizeof(Phdr), TLS);
   std::fill_n(Bytes.begin() + TextOff, 0x40, 0xc3); // x86 ret
 
   std::string Strings(1, '\0');
@@ -126,10 +137,10 @@ std::vector<uint8_t> makeELFFunctionFixture(bool DynamicFirst,
     Strings.push_back('\0');
     Symbol.setBindingAndType(Binding, Type);
     Symbol.st_shndx = Section;
-    Symbol.st_value = ImageBase + Offset;
+    Symbol.st_value = Type == STT_TLS ? Offset : ImageBase + Offset;
     Symbol.st_size = Size;
   };
-  std::array<Sym, 11> Symbols{};
+  std::array<Sym, 12> Symbols{};
   SetSymbol(Symbols[1], "local", STB_LOCAL, STT_FUNC, 1, TextOff + 0x10, 4);
   SetSymbol(Symbols[2], "local", STB_LOCAL, STT_FUNC, 1, TextOff + 0x18, 4);
   // A local assembler equate has no storage, even when its number falls
@@ -155,7 +166,9 @@ std::vector<uint8_t> makeELFFunctionFixture(bool DynamicFirst,
     SetSymbol(Symbols[9], "primary", STB_GLOBAL, STT_NOTYPE, 1, TextOff, 0);
     SetSymbol(Symbols[10], "primary", STB_GLOBAL, STT_OBJECT, 1, TextOff, 4);
   }
-  std::array<Sym, 5> DynamicSymbols{};
+  // A nonzero offset in the per-thread template is not an image VA.
+  SetSymbol(Symbols[11], "tls_private", STB_GLOBAL, STT_TLS, 7, 16, 8);
+  std::array<Sym, 6> DynamicSymbols{};
   SetSymbol(DynamicSymbols[1], "primary", STB_GLOBAL, STT_FUNC, 1, TextOff,
             DynamicSizeIsZero ? 0 : 4);
   SetSymbol(DynamicSymbols[2], "resolver", STB_GLOBAL, STT_GNU_IFUNC, 1,
@@ -163,11 +176,12 @@ std::vector<uint8_t> makeELFFunctionFixture(bool DynamicFirst,
   SetSymbol(DynamicSymbols[3], "object", STB_GLOBAL, STT_OBJECT, 2, DataOff, 8);
   SetSymbol(DynamicSymbols[4], "imported", STB_GLOBAL, STT_FUNC, SHN_UNDEF,
             TextOff, 0);
+  SetSymbol(DynamicSymbols[5], "tls_export", STB_GLOBAL, STT_TLS, 7, 24, 8);
   Put(SymbolOff, Symbols);
   Put(DynamicSymbolOff, DynamicSymbols);
   std::memcpy(Bytes.data() + StringOff, Strings.data(), Strings.size());
 
-  std::array<Shdr, 7> Sections{};
+  std::array<Shdr, 8> Sections{};
   std::string SectionNames(1, '\0');
   auto SetSection = [&](uint32_t Index, llvm::StringRef Name, uint32_t Type,
                         uint64_t Flags, uint64_t Address, uint32_t Offset,
@@ -200,6 +214,8 @@ std::vector<uint8_t> makeELFFunctionFixture(bool DynamicFirst,
   if (ExerciseIdentity)
     Sections[4].sh_info = 5;
   SetSection(6, ".shstrtab", SHT_STRTAB, 0, 0, SectionNameOff, 0, 1);
+  SetSection(7, ".tdata", SHT_PROGBITS, SHF_ALLOC | SHF_WRITE | SHF_TLS,
+             ImageBase + TemplateOff, TemplateOff, 32, 8);
   Sections[6].sh_size = SectionNames.size();
   if (DynamicFirst)
     std::swap(Sections[4], Sections[5]);
@@ -397,6 +413,8 @@ TEST_F(
       for (const Symbol &Symbol : ImageOrErr->Symbols) {
         EXPECT_NE(Symbol.Name, "imported");
         EXPECT_NE(Symbol.Name, "equate");
+        EXPECT_NE(Symbol.Name, "tls_private");
+        EXPECT_NE(Symbol.Name, "tls_export");
         if (Symbol.Name == "object" || Symbol.Name == "code_data" ||
             Symbol.Name == "label")
           EXPECT_FALSE(Symbol.IsFunc) << Symbol.Name;

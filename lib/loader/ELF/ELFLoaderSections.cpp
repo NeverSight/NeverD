@@ -242,6 +242,13 @@ llvm::Error collectSymbols(const llvm::object::ELFFile<ELFT> &ELF,
 
       const uint8_t Bind = Sym.getBinding();
       const uint8_t Type = Sym.getType();
+      // In a linked ELF file STT_TLS names an offset within each thread's
+      // TLS block. Indexing it as a VA can give unrelated image bytes the
+      // thread-local symbol's link name. Relocations and symbol inspection
+      // still read the original tables. A relocatable object's section
+      // offsets are handled below with its synthesized section bases.
+      if (!IsRelocatable && Type == STT_TLS)
+        continue;
       // A local assembler equate names a number, not an image location.
       // In particular, its value can fall inside a linked kernel's per-CPU
       // template and turn a scalar store into &symbol. Relocations read the

@@ -18664,6 +18664,9 @@ Xenbus errors and `sysfs_emit_at` take a signed error or offset after a
 context pointer. The wait flag in `__request_module` occupies one byte.
 ELF local, untyped absolute equates do not name image storage. A number
 that falls within a zero-based per-CPU template remains a number.
+In a linked ELF file an `STT_TLS` symbol names a per-thread offset.
+Symbol inspection and relocations retain the record, but the offset
+cannot name a global variable at the same numeric image address.
 For ordered LLVM pointer comparisons (including kernel error pointers),
 LLVMC compares full-width address bits as `uintptr_t` or `intptr_t`,
 not as C `unsigned int` or as pointers into unrelated objects.
