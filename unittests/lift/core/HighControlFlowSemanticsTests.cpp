@@ -2202,9 +2202,16 @@ TEST(HighControlFlowSemantics, SharedOrderedComparisonsRemainObservable) {
       EXPECT_EQ(Statement.RetVal->Op, NdOp::INT_LESS);
       EXPECT_TRUE(Statement.RetVal->hasOrderedMemoryAccess());
     }
-    // Effect facts are specific to this invocation, not persistent node
-    // annotations. Removing the ordering permits the next pass to fold.
+    // Removing the ordering does not make an ordinary load safe to drop.
     Memory->MemoryOrdering = NdMemoryOrdering::None;
+    simplifyAllExprs(F.Body);
+    for (const auto &Statement : F.Body) {
+      EXPECT_EQ(Statement.RetVal->Op, NdOp::INT_LESS);
+      EXPECT_FALSE(Statement.RetVal->hasOrderedMemoryAccess());
+    }
+    // Facts are specific to this invocation. Replacing the shared load by a
+    // local makes the entire chain discardable on the next pass.
+    *Memory = *local(0);
     simplifyAllExprs(F.Body);
     for (const auto &Statement : F.Body) {
       EXPECT_EQ(Statement.RetVal->Kind, ExprKind::Const);
