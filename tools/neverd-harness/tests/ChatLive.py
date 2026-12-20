@@ -478,7 +478,7 @@ def summary_wait(events):
     start, total = None, 0
     for event in events:
         if event["kind"] == "context_compaction_started" and start is None:
-            start = event["elapsedMs"]
+            start = replay.compaction_start_ms(event)
         if start is not None and event["kind"] in (
             "context_compacted",
             "context_compaction_skipped",

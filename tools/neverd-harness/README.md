@@ -3911,9 +3911,13 @@ always uses the production CLI.
   credentials stay out of artifacts. The transport wrapping is for this
   test only; it does not change the product's backup format.
 
-`NeverDHarness.ChatReplay` and `NeverDHarness.ChatContinuity` start the built
-CLI and a loopback fixture with Python 3.10+ (standard library only).
-They cover 418 fault and control scenarios and 120 checks for retained
+`ChatReplay.py` starts the built CLI and a loopback fixture with Python 3.10+
+(standard library only). CTest schedules the 418 replay scenarios in three
+independent suites: `NeverDHarness.ChatReplayWorkspace` (148),
+`NeverDHarness.ChatReplayEnvelopes` (102) and
+`NeverDHarness.ChatReplayPreflight` (168). Each keeps the 360-second timeout.
+Use `--suite replay` to run all 418 in one process.
+`NeverDHarness.ChatContinuity` covers 120 checks for retained
 corrections, downshifts, continuation joins, 128-token cutoffs and session totals.
 Continuity also checks 30 recovered inputs, 8 budget boundaries, 36 profile
 changes and legacy repairs, and 10 interrupted transcript commits.
@@ -3994,7 +3998,7 @@ total requests including discarded work. These simulated counters are not
 a tariff or justification for enabling automatic background work.
 
 ```sh
-ctest --test-dir build-harness -C Release -R '^NeverDHarness\.Chat(Replay|Continuity|Reliability)$' --output-on-failure
+ctest --test-dir build-harness -C Release -R '^NeverDHarness\.Chat(Replay.*|Continuity|Reliability)$' --no-tests=error --output-on-failure
 # Focus on one group, for example:
 python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group saved_replies
 python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group prefix_experiment
@@ -4491,7 +4495,11 @@ reported separately. No alias or unreported counter is inferred.
 
 In `text-quality-v3`, `firstTextMs` and `primaryElapsedMs` refer to the main
 question, not setup or a second check. `summaryWaitMs` covers foreground
-compaction including corrections. `verificationMs` is the additional check.
+compaction including corrections. The preflight deadline starts before the
+transcript is ready. The first `context_compaction_started` event records
+the time already spent estimating and selecting that transcript in
+`preflightSetupMs`. Older logs lack this field and retain their original
+timings. `verificationMs` is the additional check.
 `elapsedMs` measures the complete task including setup, restarts and checks;
 only unassisted passes enter qualified P95. All requests contribute to cost.
 With no price, no reliable cache split or separately billed cache writes,
