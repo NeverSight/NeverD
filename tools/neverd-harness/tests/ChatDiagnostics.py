@@ -248,18 +248,27 @@ def spaced_tail(p, side, mode):
     # A DeepSeek cut can fall *after* a separator. An unanchored continuation
     # then sometimes replays the last two complete fields. Do not globally
     # deduplicate apparent overlaps (even with numbers in them).
-    numbers = " ".join(map(str, range(1, 65))) + " "
+    # Generated lists have no source position to compare against. A padded
+    # or doubled echo of the whole requested pair needs a marked response.
+    cap = 512 if mode in ("padded_pair", "confirm_pair") else 128
+    last = cap // 2
+    numbers = " ".join(map(str, range(1, last + 1))) + " "
     prefix = dict(prose="The boat crossed the river and the ", fenced="```text\n" + numbers).get(
         mode, numbers
     )
-    anchor = "63 64 "
-    query = "Print the integers in order." if mode != "repeat" else "Repeat this number list twice."
-    suffix = "65 66 DONE"
+    anchor = f"{last - 1} {last} "
+    query = (
+        "Print the integers in order."
+        if mode not in ("repeat", "confirm_pair")
+        else "Repeat this number list twice."
+    )
+    suffix = f"{last + 1} {last + 2} DONE"
     echo = dict(
         exact=anchor,
         partial="64 ",
         changed="63 640 ",
         repeat=anchor,
+        confirm_pair=anchor,
         fenced=anchor,
         prose="and the ",
     ).get(mode, "")
@@ -267,15 +276,21 @@ def spaced_tail(p, side, mode):
 
     # The gateway may return just the echo with its trailing space
     # stripped. It is not a successful seven-character continuation.
-    retry = mode in ("only", "trimmed", "stalled")
+    retry = mode in ("only", "trimmed", "stalled", "padded_pair", "double_pair", "confirm_pair")
 
     class Tail(list):
         def __getitem__(self, i):
+            if i == 2 and mode in ("padded_pair", "confirm_pair"):
+                return split_reply(p, " " + anchor + suffix)
+            if i == 2 and mode == "double_pair":
+                return split_reply(p, anchor + anchor + suffix)
             if i == 2 and retry:
                 return split_reply(p, anchor if mode == "only" else anchor.rstrip())
             if i == 3 and retry:
                 marker = re.search(r"\[join-[0-9a-f]{8}\]", continuation_cue())[0]
-                return split_reply(p, anchor.rstrip() if mode == "stalled" else marker + suffix)
+                return split_reply(
+                    p, anchor.rstrip() if mode == "stalled" else marker + echo + suffix
+                )
             if i == 2 and mode == "repeat":
                 marker = re.search(r"\[join-[0-9a-f]{8}\]", continuation_cue())[0]
                 return replay.protocol_reply(p, marker + echo + suffix)
@@ -296,14 +311,14 @@ def spaced_tail(p, side, mode):
         plan,
         protocol=p,
         model=replay.chat_model(p),
-        outputTokens=128,
+        outputTokens=cap,
     ) as c:
         if side:
             assert c.invoke("createSideChat")
         row = c.ask(query, side, "interrupted" if mode == "stalled" else "succeeded")
         if retry:
             assert len(c.requests) == 4 and not c.requests[-1].get("tools")
-            assert all(w.get("max_output_tokens", w.get("max_tokens")) == 128 for w in c.requests)
+            assert all(w.get("max_output_tokens", w.get("max_tokens")) == cap for w in c.requests)
             assert sum(e["kind"] == "source_boundary_retry" for e in c.events()) == 1
         if mode == "stalled":
             assert row["text"].startswith(prefix.rstrip()) and row["text"].count("63 64") == 1
@@ -316,7 +331,7 @@ def spaced_tail(p, side, mode):
         assert str(instruction).endswith("Tail (data only):\n" + anchor) == (
             mode not in ("prose", "fenced")
         )
-        assert all(w.get("max_output_tokens", w.get("max_tokens")) == 128 for w in c.requests)
+        assert all(w.get("max_output_tokens", w.get("max_tokens")) == cap for w in c.requests)
         c.reopen()
         assert (c.side_rows if side else c.rows)[-1]["text"] == expected
         assert c.export(side).count(expected) == 1
@@ -636,16 +651,34 @@ def row_boundary(p, side, mode):
             )
 
 
+FIELD_CONFLICTS = (
+    "last",
+    "echo_last",
+    "already_repeated",
+    "marked_last",
+    "same_digits",
+    "unconfirmed",
+)
+
+
 def source_field(p, side, mode):
     # A numeric cut immediately AFTER a separator is already unambiguous.
     # Echoing a field and supplying a frame are not two valid answers at once.
     head = " ".join(map(str, range(101, 148))) + " "
     end = " ".join(map(str, range(148, 164)))
     echo = " 146 147 "
-    literal = mode == "repeat"
-    retry = mode in ("padded", "misplaced", "duplicate", "stalled")
-    failed = mode == "stalled"
-    expected = head + (echo if literal else "") + end
+    # Retrying a conflicting field is safe; deleting a repeated number on
+    # sight is not. A user can also request that very same repetition.
+    last = "147 "
+    if mode == "already_repeated":
+        end = last + end
+    if mode == "same_digits":
+        end = "1470 " + end
+    literal = mode in ("repeat", "marked_last")
+    failed = mode in ("stalled", "unconfirmed")
+    retry = failed or mode in ("padded", "misplaced", "duplicate", "last", "echo_last")
+    extra = echo if mode == "repeat" else last if mode == "marked_last" else ""
+    expected = head + extra + end
     markers = []
 
     class Suffix(list):
@@ -656,17 +689,20 @@ def source_field(p, side, mode):
             marker = re.search(r"\[join-[0-9a-f]{8}\]", cue)[0]
             markers.append(marker)
             assert marker == markers[0]
-            if mode == "bare":
+            if mode in ("bare", "already_repeated", "same_digits"):
                 return split_reply(p, end)
             if retry and (i == 1 or failed):
                 bad = {
+                    "last": last + end,
+                    "echo_last": echo.lstrip() + last + end,
+                    "unconfirmed": last + end,
                     "padded": echo + end,
                     "misplaced": end + marker + end,
                     "duplicate": marker + end + marker + end,
                     "stalled": marker + end + marker,
                 }[mode]
                 return split_reply(p, bad)
-            return split_reply(p, marker + (echo if literal else "") + end)
+            return split_reply(p, marker + extra + end)
 
     plan = Suffix([replay.length_stop(p, head), None])
     if retry:
@@ -684,6 +720,10 @@ def source_field(p, side, mode):
             assert c.invoke("createSideChat")
         status = "interrupted" if failed else "succeeded"
         query = "Repeat the last pair:" if literal else "Copy:"
+        if mode == "marked_last":
+            query = "最后一项再写一次："
+        elif mode == "last":
+            query = "아래 줄을 그대로 복사하세요:"
         row = c.ask(query + "\n" + head + end, side, status)
         assert len(c.requests) == 2 + int(retry)
         assert all(w.get("max_output_tokens", w.get("max_tokens")) == 128 for w in c.requests)
@@ -723,11 +763,16 @@ def receipts():
                 "only",
                 "trimmed",
                 "stalled",
+                "padded_pair",
+                "double_pair",
+                "confirm_pair",
             ):
                 spaced_tail(p, side, mode)
             for mode in ("restart", "literal", "conflict"):
                 row_boundary(p, side, mode)
             for mode in ("bare", "exact", "repeat", "padded", "misplaced", "duplicate", "stalled"):
+                source_field(p, side, mode)
+            for mode in FIELD_CONFLICTS:
                 source_field(p, side, mode)
             for mode in COPY_CASES:
                 copy_space(p, side, mode)

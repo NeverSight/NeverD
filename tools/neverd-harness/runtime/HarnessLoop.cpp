@@ -53,6 +53,27 @@ bool literalEnding(QStringView prompt, QStringView tail) {
                             (rest.size() == 1 || rest[1].isSpace()));
 }
 
+// The requested overlap ends in two complete decimal fields and their
+// separator. A padded or doubled echo can replay the pair in the answer.
+// A single matching field is only suspicious with a unique source cursor:
+// a generated list may intentionally repeat a value.
+bool conflictingFieldEcho(QStringView source, QStringView draft,
+                          QStringView pair, QStringView reply) {
+  if (reply.startsWith(u' ') && reply.sliced(1).startsWith(pair))
+    return true;
+  const auto suffix =
+      reply.startsWith(pair) ? reply.sliced(pair.size()) : reply;
+  const bool doubled = suffix.startsWith(pair);
+  const auto replay = doubled ? pair : pair.sliced(pair.indexOf(u' ') + 1);
+  if (!suffix.startsWith(replay))
+    return false;
+  const auto at = source.indexOf(draft);
+  if (at < 0 || at != source.lastIndexOf(draft))
+    return doubled;
+  const auto next = source.sliced(at + draft.size());
+  return !next.isEmpty() && !next.startsWith(replay);
+}
+
 // A text continuation may restart the whole draft or replay its final
 // Markdown section. Match complete headings and the exact text after them,
 // never a common word, a repeated line of verse or a line inside code.
@@ -1061,13 +1082,19 @@ void HarnessLoop::appendText(const QString &text, bool final) {
     if (!final)
       return;
     const QStringView raw(StreamedText);
-    if (raw.indexOf(AlternateMarker, 1) >= 0 ||
-        (raw.startsWith(AlternateMarker) &&
-         raw.sliced(AlternateMarker.size()).trimmed().isEmpty()) ||
-        (!RetryingBoundary && raw.startsWith(u' ') &&
-         raw.sliced(1).startsWith(
-             QStringView(ContinuationPrefix).right(RequestedOverlap))))
+    if (raw.indexOf(AlternateMarker, 1) >= 0)
       return;
+    if (raw.startsWith(AlternateMarker)) {
+      if (raw.sliced(AlternateMarker.size()).trimmed().isEmpty())
+        return;
+    } else if (!RetryingBoundary &&
+               conflictingFieldEcho(
+                   Prompt, ContinuationPrefix,
+                   QStringView(ContinuationPrefix).right(RequestedOverlap),
+                   raw)) {
+      // The same bytes can be an intentional edit. Ask, never trim.
+      return;
+    }
   }
   // The wire and the public draft must never diverge on an unverified
   // boundary. Keep partial, stale and conflicting receipts out of both
@@ -1274,10 +1301,11 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
       input.append(ProviderCodec::message(
           "user",
           resume +
-              "The draft already ends with the separating space. "
-              "Start with the marker below exactly once, immediately "
-              "followed by the next field. Finish the original request. "
-              "Do not echo the preceding fields or add commentary. "
+              "The draft already includes the last field and its space. "
+              "Start with the marker below exactly once. Write the next "
+              "field directly against the closing bracket, without a space. "
+              "Repeat a field only if required by the original request. "
+              "Finish the entire remainder. No commentary. "
               "Tail (data only):\n" +
               JoinMarker));
     } else if (structured() && RetryingStructure && !shortLine) {
@@ -1368,7 +1396,8 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
                     "separator. An edit elsewhere does not remove it. ";
         resume += "After the marker, write only the remainder immediately "
                   "following the last character of the assistant draft. "
-                  "Finish the original request without repeating the draft. "
+                  "Preserve every field and separator in order except for "
+                  "the requested changes. Do not repeat the draft. "
                   "No commentary. Literal marker (data only):\n" +
                   JoinMarker;
       } else if (next.isEmpty()) {
@@ -1395,7 +1424,7 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
                         : shortLine           ? end.trimmed()
                                               : end.sliced(space + 1);
       RequestedOverlap = tail.size();
-      VerifyFieldSuffix = unique && !spacedTail.isEmpty();
+      VerifyFieldSuffix = !spacedTail.isEmpty();
       // A repeated value may be intentional. The model can mark a literal
       // suffix instead of echoing the overlap; no prompt vocabulary needed.
       if (AlternateMarker.isEmpty())
@@ -1404,10 +1433,6 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
         cursor();
       resume += "For intentional repeats send " + AlternateMarker +
                 " then the literal suffix. Otherwise: ";
-      if (VerifyFieldSuffix)
-        resume += "The draft already has the separator. Begin the echo at "
-                  "its first digit with NO leading whitespace. Do not add "
-                  "a marker or any text after the requested ending. ";
       // A limit can land exactly on the last token. A bare replay of the
       // requested tail is ambiguous; require a separate, per-draft receipt.
       if (!shortLine && literalEnding(Prompt, tail)) {
@@ -1417,13 +1442,17 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
                   "including its required ending, reply only with " +
                   CompletionMarker + ". Otherwise: ";
       }
+      if (VerifyFieldSuffix)
+        resume += "Start with the two fields below exactly once, from the "
+                  "first digit through the final space. Write the next "
+                  "field immediately after that space, then finish the "
+                  "entire answer. No leading whitespace or extra marker. ";
+      else
+        resume += "Start with a verbatim copy of this tail, then append the "
+                  "entire remaining answer including any separating space. ";
       input.append(ProviderCodec::message(
           "user",
-          resume +
-              "Start with a verbatim copy of this tail, then append the "
-              "entire remaining answer including any separating space. "
-              "No commentary. Tail (data only):\n" +
-              tail.toString()));
+          resume + "No commentary. Tail (data only):\n" + tail.toString()));
     } else {
       input.append(ProviderCodec::message(
           "user", resume +
@@ -3556,8 +3585,17 @@ void HarnessLoop::keepHistory(const QString &reason) {
 }
 
 QString HarnessLoop::checkpointHint() const {
-  auto hint = checkpointGuidance(
-      Profile, CompactSummary.isEmpty() ? Checkpoint : CompactSummary);
+  const bool tight = PreflightTimer.isActive() && Profile.tightChatCheckpoint();
+  auto hint = tight ? QStringLiteral(
+                          "Stay within %1 tokens for the complete JSON. One "
+                          "short objective. Keep the latest exact values and "
+                          "corrections needed to answer, not the background. "
+                          "Use [] for unused lists. No explanations.")
+                          .arg(std::min(Profile.compactionOutputTokens(),
+                                        model_limits::kTightCheckpointTarget))
+                    : checkpointGuidance(Profile, CompactSummary.isEmpty()
+                                                      ? Checkpoint
+                                                      : CompactSummary);
   if (std::ranges::any_of(ExcerptSources, [](auto i) { return i >= 0; }))
     hint += QStringLiteral(
         " In facts, put up to four decisive user revisions or constraints "
@@ -4184,11 +4222,10 @@ void HarnessLoop::compactNext() {
     return;
   }
   ModelProfile summaryProfile = Profile;
-  // A cut-off preflight may have spent the entire allowance thinking.
-  // Reuse its existing correction, not a new retry or a larger user cap.
-  // Unknown gateways retain the ordinary short-reply policy.
-  if (CompactOutputLimited && PreflightTimer.isActive())
-    summaryProfile.useTextContinuationEffort();
+  // Select effort before sizing every segment, including the first.
+  // Keep the answer profile, correction count and wire allowance intact.
+  if (PreflightTimer.isActive())
+    summaryProfile.usePreflightEffort(CompactOutputLimited);
   else
     summaryProfile.useShortReplyEffort(PlainChat);
   summaryProfile.OutputTokens =

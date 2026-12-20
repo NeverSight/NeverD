@@ -9857,6 +9857,18 @@ private slots:
                original.officialDeepSeek() || *effort || expected == "none"
                    ? "low"
                    : "");
+      // The tool-free preflight protects the same 128-token window as
+      // a continuation. Only a known route may switch thinking off.
+      auto first = original;
+      first.usePreflightEffort(false);
+      QCOMPARE(ProviderCodec::request(first, {}, {}, {}), wire);
+      auto regular = original;
+      regular.OutputTokens = 512;
+      regular.usePreflightEffort(false);
+      QCOMPARE(regular.ReasoningEffort, summary.ReasoningEffort);
+      regular.usePreflightEffort(true);
+      QCOMPARE(regular.ReasoningEffort, recovery.ReasoningEffort);
+      QCOMPARE(regular.OutputTokens, 512);
       auto review = original;
       review.useReviewEffort();
       if (!*effort && expected == "none" && !original.officialDeepSeek()) {

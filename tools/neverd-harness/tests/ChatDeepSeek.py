@@ -219,6 +219,59 @@ def projected_followups():
                     assert all(g["answer"] in str(g["items"]) for g in groups[:2])
 
 
+def tight_checkpoints():
+    # A reasoning-only limit, a second clipped JSON object, and a normal
+    # window must not be conflated. Use the same public source in each arm.
+    for p in replay.PROTOCOLS:
+        for mode in ("first", "split", "exhausted", "ordinary"):
+            cap = 512 if mode == "ordinary" else 128
+            good = replay.protocol_reply(p, replay.SUMMARY.replace("Keep BLUE-KITE", live.MARK))
+            cut = replay.protocol_reply(p, "", limited=True)
+            if mode == "exhausted":
+                summaries = [cut, replay.protocol_reply(p, '{"facts":["unfinished', limited=True)]
+            elif mode == "split":
+                summaries = [cut, good, good]
+            else:
+                summaries = [good, good]
+            plan = [*summaries, replay.protocol_reply(p, live.MARK)]
+            with replay.case(
+                f"tight_checkpoint_{p}_{mode}",
+                plan,
+                policy_test="control",
+                protocol=p,
+                model=replay.chat_model(p),
+                outputTokens=cap,
+                reasoningEffort="high",
+                contextTokens=live.WINDOW,
+            ) as c:
+                assert c.invoke("updateToolAccess", "chat-only")
+                c.book = c.book.resolve()
+                live.seed(c)
+                c.reopen()
+                row = c.ask(live.QUESTION)
+                assert row["text"] == live.MARK
+                assert c.context()["compactions"] == int(mode != "exhausted")
+                assert all(
+                    w.get("max_output_tokens", w.get("max_tokens")) == cap for w in c.requests
+                )
+                for wire in c.requests[:-1]:
+                    body = wire.get("input", wire.get("messages"))
+                    hint = body[-1]["content"]
+                    assert f"Stay within {64 if cap == 128 else cap} tokens" in hint
+                    # A local gateway is not a verified native endpoint.
+                    assert not wire.get("tools") and "thinking" not in wire
+                    effort = wire.get("reasoning_effort") or wire.get(
+                        "reasoning", wire.get("output_config", {})
+                    ).get("effort")
+                    assert effort == "low"
+                answer = c.requests[-1]
+                assert live.MARK in str(answer) and "unfinished" not in str(answer)
+                assert not c.state["queuePaused"]
+                c.reopen()
+                assert c.rows[-1]["text"] == live.MARK
+                assert len(c.requests) == len(plan)
+
+
 def deadlines():
     for mode, stage in (("slow_error:0", "before_headers"), ("queued_summary", "before_text")):
         plan = replay.capacity() + [mode]
@@ -387,6 +440,7 @@ def run(args, model, server=None, output=None):
         empty_retries()
         reduction()
         projected_followups()
+        tight_checkpoints()
         deadlines()
         panels(cli, model, server)
         assert live.effort_bands("deepseek", ["medium", "xhigh", "high"]) == ["high"]

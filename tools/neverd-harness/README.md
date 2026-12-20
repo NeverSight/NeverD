@@ -2622,9 +2622,16 @@ to correct. This includes `server_error` in Chat and Responses (including
 `response.failed`) and `overloaded_error` in Messages. On an optional
 preflight Harness checks whether it can send the original question directly,
 without another summary request.
-A truncated optional summary can spend its existing correction without
-thinking on native DeepSeek and the supported Morph Responses route. This
-does not raise the configured output cap or change the saved effort.
+
+For a DeepSeek-family preflight with at most 128 output tokens, Harness
+asks for a compact handoff targeting up to 64 tokens, within the actual
+allowance. This leaves room to close the JSON. It still requires the full
+checkpoint schema and never commits an incomplete segment. Native DeepSeek
+and the supported Morph Responses route turn thinking off for these
+summaries from the first segment. Other gateways keep their usual effort
+settings. A larger preflight can still switch thinking off on those verified
+routes after a cutoff. Neither path increases the configured output cap or
+changes the saved effort, answer profile, deadline or retry count.
 
 Fallback normally requires a measured input or prefix baseline. For a
 DeepSeek-family plain chat without either, Harness can instead estimate the
@@ -3212,11 +3219,16 @@ the anchor can include the last two complete fields and that space.
 It is requested before sending, never guessed from a partial echo.
 If the model returns only these two fields, even with the final space
 trimmed off, Harness requests a marked suffix within the same retry
-budget instead of showing the echo as a completed answer. When the draft
-already matches a unique source position after a numeric separator,
-an ordinary unmarked next field is still valid. Harness checks the suffix
-before displaying it: a padded echo or a late or repeated marker needs
-a marked retry. It never trims a field to resolve the conflict.
+budget instead of showing the echo as a completed answer. An ordinary
+unmarked next field is still valid. Before displaying the suffix, Harness
+checks for a padded or doubled echo of the full pair, or a late or repeated
+marker. These need a marked retry even for a generated list with no source
+cursor. A single repeated field is ambiguous in such a list. Harness asks
+for confirmation of that field only if the draft matches a unique source
+position and the field conflicts with the source, even after a valid echo.
+A repetition present in the source or confirmed by a literal marker is
+preserved. Harness never deletes a number to resolve the conflict. A second
+unconfirmed response leaves the earlier draft available.
 Fenced code never uses answer text as the anchor. A lone
 opening sign or a repeated short row may also use an independent marker.
 
@@ -3977,13 +3989,14 @@ choice checks, 31 repair-chain and live-snapshot cases, 84 per-input
 access checks, 12 stashed repairs and 18 literal cursor and blank retries.
 `ChatStudies` adds 28 dialogue trials, nine preview-policy trials,
 16 history controls and 12 summary-segment checks.
-`ChatDiagnostics` adds 371 recovery and join replays, 40 frozen dialogue
+`ChatDiagnostics` adds 425 recovery and join replays, 40 frozen dialogue
 trials and ten evaluator controls. `ChatAutomatic` adds 16 capacity
 trials, including loopback-only route, model and retained-cut checks.
 `ChatJoinStudy` repeats that design with a third, bounded-wait arm.
 `ChatDeepSeek` checks the shipped languages, synthetic receipt faults,
-projection across repeated cutoffs and transient retries, a separate frozen
-panel and the Auto/local-only crossover.
+projection across repeated cutoffs and transient retries, 12 small-budget
+checkpoint and control cases, a separate frozen panel and the Auto/local-only
+crossover.
 The crossover runs on the Morph route and each of the three native
 protocols for each configured Flash/Pro alias. These are loopback
 checks, not evidence of provider availability or answer quality.

@@ -51,8 +51,10 @@ struct ModelProfile {
   void useShortReplyEffort(bool plainChat);
   // For isolated, tool-free goal or difficulty reviews.
   void useReviewEffort();
-  // For a request-local copy only, after a plain text output cutoff.
+  // For request-local, tool-free recovery and optional chat checkpoints.
   void useTextContinuationEffort();
+  bool tightChatCheckpoint() const;
+  void usePreflightEffort(bool afterTruncation);
   // Store the last resolved limit as well as the choice to follow the server.
   static constexpr int kDefaultContextTokens = 128000;
   static constexpr int kDefaultOutputTokens = 8192;
@@ -150,6 +152,10 @@ inline constexpr int kCompactOutputTokens = 4096;
 // Target the visible handoff at half the ordinary completion allowance.
 // Reasoning headroom and truncation retries must not enlarge this target.
 inline constexpr int kCheckpointTargetTokens = kCompactOutputTokens / 2;
+// At this allowance a DeepSeek summary can spend its entire first reply
+// reasoning. Aim below the hard limit so the JSON can close on the wire.
+inline constexpr int kTightCheckpointTokens = 128;
+inline constexpr int kTightCheckpointTarget = kTightCheckpointTokens / 2;
 // Reasoning and checkpoint text share the same completion budget.
 inline constexpr int kReasoningCompactOutputTokens = 16384;
 inline constexpr int kCompactOutputDivisor = 8;
