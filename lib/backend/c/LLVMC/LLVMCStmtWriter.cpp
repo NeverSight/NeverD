@@ -7035,7 +7035,7 @@ bool LLVMCWriter::pairResultCarrier(const llvm::Function &Fn) const {
     return true;
   const std::string Name = functionIdentifier(Fn);
   return !libc::headerFor(Name, Opts.Format) &&
-         !libc::libcPrototype(Name, Opts.Format);
+         !libc::libcPrototype(Name, Opts.Format, Opts.libcVariant());
 }
 
 bool LLVMCWriter::returnsIntegerRegisterPair(const llvm::CallBase &Call) const {

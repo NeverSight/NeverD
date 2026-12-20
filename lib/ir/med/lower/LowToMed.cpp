@@ -818,7 +818,8 @@ unsigned LowToMedConverter::variadicImportFixedCount(va_t Key) const {
   // A Mach-O bind names the symbol; a PE import entry is the C name.
   const std::string Name =
       cNameOfStatedName(Import, Image->Format, Image->Arch).str();
-  if (libc::libcPrototype(Name, Image->abiFormat()) ||
+  if (libc::libcPrototype(Name, Image->abiFormat(),
+                          libc::libcVariantOf(*Image)) ||
       !libc::isKnownFunction(Name))
     return 0;
   return libc::varArgFixedCount(Name, libc::libcVariantOf(*Image));

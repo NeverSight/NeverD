@@ -529,10 +529,10 @@ void LLVMCWriter::prepareFunctionIdentifiers(llvm::Module &Mod) {
           canonicalizeCProjectionIdentifier(CName, "nd_function");
       const bool SpelledCopy =
           Spelled != CName && copiesHeaderRoutine(Spelled, Opts.Format, Img);
-      const bool Copy = copiesHeaderRoutine(CName, Opts.Format, Img) ||
-                        SpelledCopy ||
-                        (libc::libcPrototype(CName, Opts.Format) &&
-                         ImportCNames.count(CName.str()));
+      const bool Copy =
+          copiesHeaderRoutine(CName, Opts.Format, Img) || SpelledCopy ||
+          (libc::libcPrototype(CName, Opts.Format, Opts.libcVariant()) &&
+           ImportCNames.count(CName.str()));
       if (Copy || (!OnlyFunction && CName == "main")) {
         auto VA = rewrite_source::getOriginalVA(Fn);
         if (!VA)
@@ -1393,7 +1393,8 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
         !Opts.PreserveLLVMFunctionTypes) {
       const llvm::StringRef Name = cNameOfGlobal(Fn.getName(), true);
       if (!userDeclaresRoutine(Name))
-        NotePrototype(libc::libcPrototype(Name, Opts.Format));
+        NotePrototype(
+            libc::libcPrototype(Name, Opts.Format, Opts.libcVariant()));
     }
     // Windows exception handling prints as `__try` with the filter
     // dispositions and intrinsics <excpt.h> defines.
@@ -3146,8 +3147,9 @@ const libc::LibCPrototype *LLVMCWriter::addressedImportPrototype(
   if (!data_symbol::isImport(Global))
     return nullptr;
   const auto Name = cNameOfGlobal(Global.getName(), true);
-  return userDeclaresRoutine(Name) ? nullptr
-                                   : libc::libcPrototype(Name, Opts.Format);
+  return userDeclaresRoutine(Name)
+             ? nullptr
+             : libc::libcPrototype(Name, Opts.Format, Opts.libcVariant());
 }
 
 LLVMCWriter::LibraryCallee
@@ -3178,7 +3180,7 @@ LLVMCWriter::libraryCallee(const llvm::CallBase &Call) const {
     // import is (writeForwardDecls, writeImportCalleeDecls).
     if (!Callee->isIntrinsic())
       if (const libc::LibCPrototype *Prototype =
-              libc::libcPrototype(Name, Opts.Format))
+              libc::libcPrototype(Name, Opts.Format, Opts.libcVariant()))
         return {std::move(Name), Prototype};
     return {};
   }
@@ -3205,7 +3207,7 @@ LLVMCWriter::libraryCallee(const llvm::CallBase &Call) const {
       return {};
   }
   if (const libc::LibCPrototype *Prototype =
-          libc::libcPrototype(Name, Opts.Format))
+          libc::libcPrototype(Name, Opts.Format, Opts.libcVariant()))
     return {std::move(Name), Prototype};
   return {};
 }
@@ -3649,7 +3651,7 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
     // calls take their conversions (libraryCallee).
     if (Fn.isDeclaration() && !UserDeclared)
       if (const libc::LibCPrototype *Prototype =
-              libc::libcPrototype(Name, Opts.Format)) {
+              libc::libcPrototype(Name, Opts.Format, Opts.libcVariant())) {
         OS << c_library::externalDeclaration(
             *Prototype, Name, Opts.TheArch, Opts.Format,
             GlobalIdentifierAllocator,

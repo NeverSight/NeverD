@@ -1252,8 +1252,8 @@ class X87CallEffectIndex {
         return -1;
     }
     bool Floating = false, LongDouble = false, Complex = false;
-    if (const auto *Prototype =
-            libc::libcPrototype(Name.str(), Image.abiFormat())) {
+    if (const auto *Prototype = libc::libcPrototype(
+            Name.str(), Image.abiFormat(), libc::libcVariantOf(Image))) {
       Floating = libc::isFloatingType(Prototype->Return);
       LongDouble = Prototype->Return == "long double";
     } else if (const auto Arity =

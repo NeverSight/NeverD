@@ -4326,9 +4326,11 @@ HighCWriter::prototypeForSymbol(llvm::StringRef Symbol) const {
   const llvm::StringRef CName =
       cNameOfSymbol(Symbol, Opts.Format, Opts.TheArch);
   if (const libc::LibCPrototype *Prototype =
-          libc::libcPrototype(CName, Opts.Format))
+          libc::libcPrototype(CName, Opts.Format, Opts.libcVariant()))
     return Prototype;
-  return CName != Symbol ? libc::libcPrototype(Symbol, Opts.Format) : nullptr;
+  return CName != Symbol
+             ? libc::libcPrototype(Symbol, Opts.Format, Opts.libcVariant())
+             : nullptr;
 }
 
 const libc::LibCPrototype *

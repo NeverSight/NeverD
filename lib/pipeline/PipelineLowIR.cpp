@@ -4426,8 +4426,8 @@ ImportPrototypeArguments importPrototypeArguments(
   auto RoutineArguments = [&](const std::string &Name,
                               const std::optional<FunctionSym> &Function)
       -> std::optional<Arguments> {
-    if (const libc::LibCPrototype *Prototype =
-            libc::libcPrototype(Name, Img.abiFormat())) {
+    if (const libc::LibCPrototype *Prototype = libc::libcPrototype(
+            Name, Img.abiFormat(), libc::libcVariantOf(Img))) {
       if (Prototype->Variadic)
         return std::nullopt;
       Arguments Result;
@@ -4540,7 +4540,7 @@ ImportPrototypeArguments importPrototypeArguments(
       [&](const std::string &Name,
           const std::optional<FunctionSym> &Function) -> uint16_t {
     if (const libc::LibCPrototype *Prototype =
-            libc::libcPrototype(Name, Img.Format))
+            libc::libcPrototype(Name, Img.Format, libc::libcVariantOf(Img)))
       return libc::floatReturnBytes(*Prototype);
     const auto Arity =
         importNamesAreCNames(Img.Format)

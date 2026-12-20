@@ -16,6 +16,7 @@
 #include "neverd/loader/BinaryImage.h"
 
 #include <gtest/gtest.h>
+#include <string_view>
 #include <utility>
 
 using namespace neverd;
@@ -993,6 +994,62 @@ TEST(LibCPrototype, WindowsDriverCRTUsesExactFixedParameters) {
   }
   const auto *Wide = libcPrototype("wcscat_s", BinaryFormat::COFF);
   EXPECT_EQ(Wide->Params[1], "size_t");
+}
+
+TEST(LibCPrototype, ThreadCleanupUsesThePrivateElfEntryPoints) {
+  constexpr std::string_view Push = "_pthread_cleanup_push";
+  constexpr std::string_view Pop = "_pthread_cleanup_pop";
+  for (const auto V : {LibCVariant::GNU, LibCVariant::Musl}) {
+    for (const auto Name : {Push, Pop}) {
+      const auto Direct = libcArity(Name, V);
+      const auto Symbol = libcArityForSymbol(Name, V);
+      ASSERT_TRUE(Direct && Symbol) << Name;
+      EXPECT_EQ(Direct->IntArgs, Name == Push ? 3 : 2);
+      EXPECT_EQ(Symbol->IntArgs, Direct->IntArgs);
+      EXPECT_EQ(libcResult(Name, V), LibCResult::Void);
+      EXPECT_TRUE(isObjectPointerParameter(Name, 0, V));
+      EXPECT_FALSE(isObjectPointerParameter(Name, 1, V));
+    }
+    EXPECT_TRUE(isObjectPointerParameter(Push, 2, V));
+    EXPECT_FALSE(isObjectPointerParameter(Pop, 2, V));
+    EXPECT_EQ(functionPointerParameter(Push, 1, V), "void (*)(void *)");
+    EXPECT_FALSE(functionPointerParameter(Pop, 1, V));
+  }
+  const auto *P = libcPrototype(Push, BinaryFormat::ELF);
+  ASSERT_NE(P, nullptr);
+  EXPECT_EQ(P->Header, "pthread.h");
+  EXPECT_EQ(P->Params[0], "struct _pthread_cleanup_buffer *");
+  EXPECT_EQ(P->Params[1], "void (*)(void *)");
+  EXPECT_EQ(P->Params[2], "void *");
+  EXPECT_EQ(headerFor(Push), nullptr);
+  const auto *M = libcPrototype(Pop, BinaryFormat::ELF, LibCVariant::Musl);
+  ASSERT_NE(M, nullptr);
+  EXPECT_EQ(M->Params[0], "struct __ptcb *");
+  EXPECT_EQ(M->Params[1], "int");
+}
+
+TEST(LibCPrototype, ThreadCleanupDoesNotFoldMacrosOrOtherRuntimes) {
+  for (const auto Name : {"pthread_cleanup_push", "pthread_cleanup_pop",
+                          "__pthread_cleanup_push", "__pthread_cleanup_pop"}) {
+    EXPECT_FALSE(libcPrototype(Name, BinaryFormat::ELF));
+    EXPECT_FALSE(libcArityForSymbol(Name, LibCVariant::GNU));
+    EXPECT_FALSE(libcResult(Name, LibCVariant::GNU));
+    EXPECT_FALSE(functionPointerParameter(Name, 1, LibCVariant::GNU));
+    EXPECT_FALSE(isObjectPointerParameter(Name, 0, LibCVariant::GNU));
+  }
+  for (const auto Name : {"_pthread_cleanup_push", "_pthread_cleanup_pop"}) {
+    for (const auto F :
+         {BinaryFormat::COFF, BinaryFormat::MachO, BinaryFormat::Unknown})
+      EXPECT_FALSE(libcPrototype(Name, F));
+    for (const auto V : {LibCVariant::Windows, LibCVariant::Darwin,
+                         LibCVariant::Bionic, LibCVariant::FreeBSD}) {
+      EXPECT_FALSE(libcPrototype(Name, BinaryFormat::ELF, V));
+      EXPECT_FALSE(libcArityForSymbol(Name, V));
+      EXPECT_FALSE(libcResult(Name, V));
+      EXPECT_FALSE(functionPointerParameter(Name, 1, V));
+      EXPECT_FALSE(isObjectPointerParameter(Name, 0, V));
+    }
+  }
 }
 
 TEST(LibCPrototype, PointerTypes) {

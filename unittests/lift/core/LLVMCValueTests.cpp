@@ -6137,6 +6137,69 @@ int main(void) {
   compileAndRun(withRuntimeMocks(Source), "-O0");
 }
 
+TEST(LLVMCValues, ThreadCleanupUsesTheTargetBufferAndCallsTheSavedHandler) {
+  using namespace neverd;
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+declare void @_pthread_cleanup_push(i64, i64, i64, i64)
+declare void @_pthread_cleanup_pop(i64, i64, i64)
+define void @run_cleanup(i64 %buf, i64 %callback, i64 %data, i64 %execute) {
+  call void @_pthread_cleanup_push(i64 %buf, i64 %callback, i64 %data, i64 11)
+  call void @_pthread_cleanup_pop(i64 %buf, i64 %execute, i64 19)
+  ret void
+}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  for (bool Musl : {false, true}) {
+    SCOPED_TRACE(Musl);
+    BinaryImage Image;
+    Image.Format = BinaryFormat::ELF;
+    Image.Arch = Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.ELFMetadata.emplace();
+    Image.ELFMetadata->Interpreter =
+        Musl ? "/lib/ld-musl-x86_64.so.1" : "/lib64/ld-linux-x86-64.so.2";
+    CEmitterOptions Options;
+    Options.TheArch = Image.Arch;
+    Options.Format = Image.Format;
+    Options.EmitIncludes = false;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image));
+    const std::string Record =
+        Musl ? "struct __ptcb" : "struct _pthread_cleanup_buffer";
+    EXPECT_NE(Source.find("_pthread_cleanup_push(" + Record + " *"),
+              std::string::npos)
+        << Source;
+    EXPECT_NE(Source.find("_pthread_cleanup_pop(" + Record + " *"),
+              std::string::npos)
+        << Source;
+    Source = "#include <stdint.h>\ntypedef " + Record +
+             " { void (*handler)(void *); void *data; } Buffer;\n" + Source;
+    Source += R"c(
+void _pthread_cleanup_push(Buffer *b, void (*handler)(void *), void *data) {
+  b->handler = handler;
+  b->data = data;
+}
+void _pthread_cleanup_pop(Buffer *b, int execute) {
+  if (execute) b->handler(b->data);
+}
+static void mark(void *data) { ++*(int *)data; }
+int main(void) {
+  Buffer buffer;
+  int calls = 0;
+  run_cleanup((uintptr_t)&buffer, (uintptr_t)mark, (uintptr_t)&calls, 0);
+  if (calls != 0) return 1;
+  run_cleanup((uintptr_t)&buffer, (uintptr_t)mark, (uintptr_t)&calls, 1);
+  return calls != 1;
+}
+)c";
+    compileAndRun(withRuntimeMocks(Source), "-O2", {}, true);
+  }
+}
+
 TEST(LLVMCValues, COFFRegisterThunkRequiresEntrySeedAndNoOtherEffects) {
   using namespace neverd;
   llvm::LLVMContext Context;

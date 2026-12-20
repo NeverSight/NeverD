@@ -1,5 +1,7 @@
 // Runtime functions modeled by LLVMC source fixtures. Keep their test
-// definitions distinct from symbols supplied by the native Windows CRT.
+// definitions distinct from symbols supplied by the host C runtime.
+LLVMC_FIXTURE_MOCK(_pthread_cleanup_push)
+LLVMC_FIXTURE_MOCK(_pthread_cleanup_pop)
 LLVMC_FIXTURE_MOCK(EnterCriticalSection)
 LLVMC_FIXTURE_MOCK(_onexit)
 LLVMC_FIXTURE_MOCK(_set_app_type)

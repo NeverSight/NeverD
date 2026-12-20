@@ -414,7 +414,7 @@ void promoteFloatReturnsByCallers(const BinaryImage &Img,
     if (Import.empty())
       return false;
     const libc::LibCPrototype *Prototype =
-        libc::libcPrototype(Import, Img.abiFormat());
+        libc::libcPrototype(Import, Img.abiFormat(), libc::libcVariantOf(Img));
     return Prototype && !Prototype->Variadic;
   };
   const auto CertainlyRead = [&](const ValueUses &Uses, const MedVar &Left) {

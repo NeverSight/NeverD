@@ -402,6 +402,8 @@ const char *headerFor(std::string_view Name, BinaryFormat Format) {
 
 std::optional<LibCArity> libcArity(std::string_view Name, LibCVariant Variant,
                                    unsigned WordBytes) {
+  if (const auto *P = pthreadCleanupPrototype(Name, Variant))
+    return LibCArity{P->ParamCount, 0};
   Name = routineOfSymbol(Name, Variant);
   // A large-file routine passing its routine's arguments word for word takes
   // the routine's count of them (LibCLargeFile.def).
@@ -430,6 +432,14 @@ std::optional<LibCArity> libcArity(std::string_view Name, LibCVariant Variant,
 }
 
 const LibCPrototype *libcPrototype(std::string_view Name, BinaryFormat Format) {
+  return libcPrototype(Name, Format, libcVariantOf(Format));
+}
+
+const LibCPrototype *libcPrototype(std::string_view Name, BinaryFormat Format,
+                                   LibCVariant Variant) {
+  if (Format == BinaryFormat::ELF)
+    if (const auto *P = pthreadCleanupPrototype(Name, Variant))
+      return P;
   const auto &Map = getPrototypeRegistry().Map;
   const auto It = Map.find(Name);
   if (It == Map.end())
@@ -447,11 +457,14 @@ std::optional<LibCResult> libcResult(std::string_view Name,
   if (const std::string_view Routine = largeFileRoutine(Name); !Routine.empty())
     return libcResult(Routine, Variant);
   Name = routineOfSymbol(Name, Variant);
-  // A Windows C runtime's own prototypes are COFF's (LibCPrototype::Format).
-  const BinaryFormat Format = Variant == LibCVariant::Windows
-                                  ? BinaryFormat::COFF
-                                  : BinaryFormat::Unknown;
-  if (const LibCPrototype *Prototype = libcPrototype(Name, Format))
+  // A Windows C runtime's own prototypes are COFF's. GNU and musl use
+  // distinct buffer types for the ELF thread cleanup entry points.
+  const BinaryFormat Format =
+      Variant == LibCVariant::Windows ? BinaryFormat::COFF
+      : Variant == LibCVariant::GNU || Variant == LibCVariant::Musl
+          ? BinaryFormat::ELF
+          : BinaryFormat::Unknown;
+  if (const LibCPrototype *Prototype = libcPrototype(Name, Format, Variant))
     return Prototype->Return == "void"        ? LibCResult::Void
            : isPointerType(Prototype->Return) ? LibCResult::Pointer
                                               : LibCResult::Value;
@@ -540,6 +553,8 @@ std::optional<LibCArity> libcArityForSymbol(std::string_view Name,
   // variadic function, while Darwin __error(void) takes no arguments.
   if (Name == "___error")
     return LibCArity{};
+  if (pthreadCleanupPrototype(Name, Variant))
+    return libcArity(Name, Variant, WordBytes);
   while (!Name.empty() && Name.front() == '_')
     Name.remove_prefix(1);
   return libcArity(Name, Variant, WordBytes);

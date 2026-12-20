@@ -195,8 +195,11 @@ constexpr bool takesStringLiteral(std::string_view Type) {
 inline constexpr std::string_view kWinapiMarker = "WINAPI ";
 
 /// The prototype of the routine C name \p Name links to in an image of object
-/// format \p Format, or null.
+/// format \p Format, or null. Without a known C library, use the format's
+/// default (libcVariantOf).
 const LibCPrototype *libcPrototype(std::string_view Name, BinaryFormat Format);
+const LibCPrototype *libcPrototype(std::string_view Name, BinaryFormat Format,
+                                   LibCVariant Variant);
 
 /// Whether the routine C name \p Name links to in a program of C library
 /// \p Variant returns a value, as its C declaration says: the prototype

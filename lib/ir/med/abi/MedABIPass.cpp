@@ -1339,8 +1339,8 @@ static bool variadicLibraryImport(const BinaryImage *Img, va_t Target) {
   const std::string Import = importCalleeCName(*Img, Target);
   if (Import.empty())
     return false;
-  if (const libc::LibCPrototype *Prototype =
-          libc::libcPrototype(Import, Img->abiFormat()))
+  if (const libc::LibCPrototype *Prototype = libc::libcPrototype(
+          Import, Img->abiFormat(), libc::libcVariantOf(*Img)))
     return Prototype->Variadic;
   return libc::isKnownFunction(Import) &&
          libc::varArgFixedCount(Import, libc::libcVariantOf(*Img)) > 0;

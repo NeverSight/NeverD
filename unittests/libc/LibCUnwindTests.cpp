@@ -24,7 +24,8 @@ TEST(LibCUnwind, ExternalRoutinesUnwindAsTheirDeclarationsSay) {
   for (const char *Name :
        {"__cxa_throw", "__cxa_rethrow", "_Unwind_Resume", "__cxa_end_catch",
         "__cxa_bad_cast", "__cxa_guard_acquire", "pthread_exit", "qsort",
-        "bsearch", "_ZN7Thrower3runEv", ""})
+        "bsearch", "_pthread_cleanup_push", "_pthread_cleanup_pop",
+        "_ZN7Thrower3runEv", ""})
     EXPECT_TRUE(externalRoutineMayUnwind(Name, BinaryFormat::ELF)) << Name;
   // Mach-O spells each symbol with an underscore first.
   EXPECT_FALSE(externalRoutineMayUnwind("_printf", BinaryFormat::MachO));

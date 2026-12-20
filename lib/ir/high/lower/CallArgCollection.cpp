@@ -412,7 +412,8 @@ int MedToHighConverter::forwardedParameterCount(
     return 0;
   const std::string Name =
       cNameOfStatedName(Import, Image->Format, Image->Arch).str();
-  if (libc::libcPrototype(Name, Image->abiFormat()) ||
+  if (libc::libcPrototype(Name, Image->abiFormat(),
+                          libc::libcVariantOf(*Image)) ||
       libc::isKnownFunction(Name))
     return 0;
   int Count = 0;
@@ -446,8 +447,8 @@ unsigned MedToHighConverter::importFixedArgCount(size_t CallIdx,
   // A Mach-O bind names the symbol; a PE import entry is the C name.
   const std::string Name =
       cNameOfStatedName(Import, Image->Format, Image->Arch).str();
-  if (const libc::LibCPrototype *Prototype =
-          libc::libcPrototype(Name, Image->abiFormat()))
+  if (const libc::LibCPrototype *Prototype = libc::libcPrototype(
+          Name, Image->abiFormat(), libc::libcVariantOf(*Image)))
     return llvm::any_of(
                llvm::ArrayRef(Prototype->Params.data(), Prototype->ParamCount),
                libc::isFloatingType)

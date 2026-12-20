@@ -1,3 +1,14 @@
+//===- LibCPthread.h - Thread routine declarations ----------*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// POSIX thread names, argument counts and private cleanup prototypes.
+///
+//===----------------------------------------------------------------------===//
+
 #ifndef NEVERD_LIBC_LIBCPTHREAD_H
 #define NEVERD_LIBC_LIBCPTHREAD_H
 
@@ -10,6 +21,34 @@ namespace neverd::libc {
 
 /// POSIX pthread.h — threads, mutexes, conditions, rwlocks, barriers, TLS
 inline constexpr std::string_view kPthreadHeader = "pthread.h";
+
+/// GNU and musl's private cancellation entry points have an explicit buffer
+/// parameter. The public pthread_cleanup_push/pop macros do not. Keep the
+/// exact link names out of the tables keyed without leading underscores.
+constexpr auto pthreadCleanupPrototypes(std::string_view Buffer) {
+  auto Rows = std::to_array<LibCPrototype>({
+      makeLibCPrototype("_pthread_cleanup_push", "void",
+                        {Buffer, "void (*)(void *)", "void *"}, kPthreadHeader),
+      makeLibCPrototype("_pthread_cleanup_pop", "void", {Buffer, "int"},
+                        kPthreadHeader),
+  });
+  for (auto &P : Rows)
+    P.Format = BinaryFormat::ELF;
+  return Rows;
+}
+
+inline const LibCPrototype *pthreadCleanupPrototype(std::string_view Name,
+                                                    LibCVariant Variant) {
+  static constexpr auto GNU =
+      pthreadCleanupPrototypes("struct _pthread_cleanup_buffer *");
+  static constexpr auto Musl = pthreadCleanupPrototypes("struct __ptcb *");
+  if (Variant != LibCVariant::GNU && Variant != LibCVariant::Musl)
+    return nullptr;
+  for (const auto &P : Variant == LibCVariant::GNU ? GNU : Musl)
+    if (P.Name == Name)
+      return &P;
+  return nullptr;
+}
 
 inline constexpr std::array kPthreadFunctions = {
     // lifecycle

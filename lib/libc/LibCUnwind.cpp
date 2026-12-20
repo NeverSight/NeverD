@@ -98,6 +98,8 @@ bool isUnwindingRoutine(llvm::StringRef Name) {
       "Unwind_ForcedUnwind",
       "Unwind_Backtrace",
       "pthread_exit",
+      // A nonzero execute argument calls the cleanup handler saved by push.
+      "pthread_cleanup_pop",
       "thrd_exit",
   };
   return Routines.contains(Name);

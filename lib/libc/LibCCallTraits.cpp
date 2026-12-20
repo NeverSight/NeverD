@@ -14,6 +14,7 @@
 #include "neverd/Common.h"
 #include "neverd/libc/LibCFortify.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/libc/LibCPthread.h"
 #include "neverd/libc/LinuxKernelNoReturn.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
 #include "neverd/libc/StackProbeIndex.h"
@@ -311,6 +312,12 @@ bool isCStringParameter(std::string_view Name, unsigned Index) {
 std::optional<std::string_view> functionPointerParameter(std::string_view Name,
                                                          unsigned Index,
                                                          LibCVariant Variant) {
+  if (const auto *P = pthreadCleanupPrototype(Name, Variant)) {
+    if (Index < P->ParamCount &&
+        P->Params[Index].find("(*") != std::string_view::npos)
+      return P->Params[Index];
+    return std::nullopt;
+  }
   struct FunctionPointerParam {
     std::string_view Name;
     unsigned Index;
@@ -339,6 +346,8 @@ std::optional<std::string_view> functionPointerParameter(std::string_view Name,
 
 bool isObjectPointerParameter(std::string_view Name, unsigned Index,
                               LibCVariant Variant) {
+  if (const auto *P = pthreadCleanupPrototype(Name, Variant))
+    return Index < P->ParamCount && P->Params[Index].ends_with('*');
   // Each function's object pointer parameters, as a mask of positions, by
   // its name without leading underscores: a row names the routine as its
   // header declares it (`__fwriting`), and the lookup strips the query's.
