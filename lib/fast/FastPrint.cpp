@@ -3055,6 +3055,19 @@ bool FunctionPrinter::unwrittenResult(uint32_t From, uint32_t To) const {
   return N.Kind == ValueKind::Entry && N.A == Cell && N.B == Tail;
 }
 
+bool FunctionPrinter::returnsWhatEachPathSet(uint32_t Tail) const {
+  const Statement &Return = Body->statements(Body->Blocks[Tail]).front();
+  const bool Integer = Flow->returnsInteger(Return);
+  if (!Integer && !Flow->returnsFloat(Return))
+    return false;
+  const uint32_t Returned =
+      Integer ? Registers.IntegerResult : Registers.FloatResult;
+  const ValueNode &Operand =
+      Values.node(Body->operands(Return)[Integer ? 0 : 2]);
+  return Operand.Kind == ValueKind::Entry && Operand.A == Returned &&
+         Operand.B == Tail;
+}
+
 void FunctionPrinter::copy(uint32_t From, uint32_t Id) {
   if (unwrittenResult(From, Id)) {
     mark(Body->statements(Body->Blocks[Id]).front().Address);
@@ -3351,11 +3364,30 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
                             : Survivor[X] != NoBlock ? Survivor[X]
                             : G.Taken != NoBlock     ? G.Taken
                                                      : G.Next;
-    const uint32_t Tail = Onward != NoBlock && Level < limits::kMaxNesting
-                              ? returnAt(Onward)
-                              : NoBlock;
+    uint32_t Tail = Onward != NoBlock && Level < limits::kMaxNesting
+                        ? returnAt(Onward)
+                        : NoBlock;
+    // The block runs straight on to what is written next, which is where
+    // the paths to a shared return join: that return is written once,
+    // there. A return of what each path set for it stays each path's own.
+    if (Tail != NoBlock && Onward == Next && !returnsWhatEachPathSet(Tail) &&
+        !unwrittenResult(X, Onward))
+      Tail = NoBlock;
     if (!Dry && !blockBody(X, Tail) && Tail != NoBlock)
       copy(X, Tail);
+    // A function that returns nothing ends where its text does, so the
+    // `return;` its own tree ends with says nothing. A label keeps the
+    // statement it names.
+    if (!Dry && Next == NoBlock && Level == 1 && Around.empty() &&
+        Flow->returnsNothing()) {
+      constexpr llvm::StringLiteral Line("    return;\n");
+      const llvm::StringRef Written(*Out);
+      if (Written.ends_with(Line) &&
+          !Written.drop_back(Line.size()).ends_with(":\n")) {
+        EndingReturnEnd = Out->size();
+        EndingReturnBegin = EndingReturnEnd - Line.size();
+      }
+    }
     if (Tail != NoBlock) {
       // The blocks passed on the way that nothing else leads to are
       // written by this.
@@ -4747,7 +4779,10 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   if (Protected)
     Text.append("    // Its stack protector is left out: the guard kept in "
                 "the frame and the\n    // check of it before returning.\n");
+  EndingReturnBegin = EndingReturnEnd = 0;
   walk();
+  if (EndingReturnEnd == Text.size() && EndingReturnBegin != EndingReturnEnd)
+    Text.resize(EndingReturnBegin);
   Text.append("}\n\n");
   // The frame slots the text names, each declared with the width it is
   // read and written at, lowest first, before the statements.

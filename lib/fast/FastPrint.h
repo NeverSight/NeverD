@@ -297,6 +297,11 @@ private:
   bool unwrittenResult(uint32_t From, uint32_t To) const;
   /// Writes the return reached from \p From again, without a label.
   void copy(uint32_t From, uint32_t Tail);
+  /// Whether the return at \p Tail hands back what each path left in the
+  /// result register for it, so that each path's own `return` says what it
+  /// returns. A return of nothing, or of a value the paths share, is one
+  /// place they join.
+  bool returnsWhatEachPathSet(uint32_t Tail) const;
   /// Finds the stores that only save a register the convention preserves:
   /// the incoming value of such a register put in a frame slot that nothing
   /// else writes and that is read only to put the value back. Where a path
@@ -399,6 +404,11 @@ private:
   llvm::DenseMap<uint64_t, std::string> Quoted;
   unsigned Level = 1;
   bool Dry = false;
+  /// Where the text of a `return;` that ends the function's own tree
+  /// begins and ends, or equal offsets when there is none: a function that
+  /// returns nothing ends where its text does.
+  size_t EndingReturnBegin = 0;
+  size_t EndingReturnEnd = 0;
 
   /// By value: the block that last marked it, how often the block's text
   /// refers to it, the latest memory order it was referred to under, its

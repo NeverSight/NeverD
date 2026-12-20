@@ -1080,8 +1080,9 @@ TEST(FastX86, ReturnsNothingWhereALaterCallSkipsTheResultRegister) {
             std::string::npos)
       << Consume;
   const std::string Produce = functionText(Text, "produce");
-  EXPECT_EQ(Produce.find("return 5"), std::string::npos) << Produce;
-  EXPECT_NE(Produce.find("return;"), std::string::npos) << Produce;
+  ASSERT_FALSE(Produce.empty());
+  // Returning nothing, it ends where its text does.
+  EXPECT_EQ(Produce.find("return"), std::string::npos) << Produce;
 }
 
 } // namespace

@@ -18026,7 +18026,14 @@ no bits of a pointer, and a pointer of a 64-bit host does not wrap where a
 
 A block that only returns is written again wherever a jump would go to it,
 with the returned value itself where the jumping block computes it, and a
-block nothing then reaches is not written. A way out of a choice that only
+block nothing then reaches is not written. A block that runs straight on to
+such a return, which is also the block written next, leaves it there: the
+paths of a branch join at that return, and it is written once, after the
+branch, when it gives back nothing or a value the paths share. A return of
+what each path left in the result register stays that path's own, since
+there the text says what the path returns. A function that returns nothing
+ends where its text does, so the `return;` its own tree ends with is not
+written. A way out of a choice that only
 passes blocks that write nothing, which nothing else leads to, on to where
 the choice goes on is no arm: `if (c) { } else { x(); }` is written
 `if (!c) { x(); }`, and an empty `else` is not written. The text leaves a function's stack

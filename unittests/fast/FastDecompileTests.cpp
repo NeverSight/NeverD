@@ -4632,16 +4632,88 @@ TEST(FastDecompile, ASelectedRecursiveFunctionCannotExcludeUnseenCallers) {
 // A function no caller reads the result of, that leaves the result register
 // as its caller had it, returns nothing; a zeroing of the register after
 // the call reads nothing. A function that only jumps to one that returns
-// nothing returns nothing too, and its jump ends the path.
+// nothing returns nothing too, and its jump ends the path. Returning
+// nothing, each ends where its text does: the store's branch and the path
+// around it join at the end, and no `return` is written there or in the
+// branch.
 TEST(FastDecompile, ReturnsNothingWhereNoCallerReadsWhatItLeaves) {
   const std::string Text = decompileVoid();
   const std::string Setflag = functionText(Text, "setflag");
   EXPECT_FALSE(returnsAValue(Setflag)) << Setflag;
-  EXPECT_NE(Setflag.find("return;"), std::string::npos) << Setflag;
+  EXPECT_NE(Setflag.find("*(uint32_t *)rsi = 1;"), std::string::npos)
+      << Setflag;
+  EXPECT_EQ(Setflag.find("return"), std::string::npos) << Setflag;
   const std::string Forward = functionText(Text, "forward");
   EXPECT_FALSE(returnsAValue(Forward)) << Forward;
   EXPECT_NE(Forward.find("setflag("), std::string::npos) << Forward;
-  EXPECT_NE(Forward.find("return;"), std::string::npos) << Forward;
+  EXPECT_EQ(Forward.find("return"), std::string::npos) << Forward;
+}
+
+/// How many times \p Line is written in \p Function.
+size_t timesWritten(const std::string &Function, llvm::StringRef Line) {
+  size_t Count = 0;
+  for (size_t At = Function.find(Line.str()); At != std::string::npos;
+       At = Function.find(Line.str(), At + 1))
+    ++Count;
+  return Count;
+}
+
+// The return a branch and the path around it both run on to is where they
+// join: it is written once, after the branch, when what it returns is the
+// same whichever way it was reached.
+//
+//   shared: test %edi, %edi; je 1f; movl $1, (%rsi); 1: xor %eax, %eax; ret
+//   reader: call shared; add $1, %eax; ret
+TEST(FastDecompile, AReturnItsPathsShareIsWrittenOnceWhereTheyJoin) {
+  const uint8_t Code[] = {0x85, 0xff, 0x74, 0x06, 0xc7, 0x06, 0x01, 0x00, 0x00,
+                          0x00, 0x31, 0xc0, 0xc3, 0x90, 0x90, 0x90, 0xe8, 0xeb,
+                          0xff, 0xff, 0xff, 0x83, 0xc0, 0x01, 0xc3};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const std::string Shared = functionText(
+      fasttest::decompile(Image, {{0x401000, "shared"}, {0x401010, "reader"}}),
+      "shared");
+  EXPECT_NE(Shared.find("*(uint32_t *)rsi = 1;"), std::string::npos) << Shared;
+  EXPECT_EQ(timesWritten(Shared, "return 0;"), 1u) << Shared;
+  EXPECT_EQ(Shared.find("goto"), std::string::npos) << Shared;
+  // The return follows the branch's closing brace, outside it.
+  EXPECT_NE(Shared.find("    }\n    return 0;\n"), std::string::npos) << Shared;
+}
+
+// A return of what each path left in the result register is each path's
+// own: the text says what that path returns, where it returns it.
+//
+//   chosen: test %edi, %edi; je 1f; mov $1, %eax; jmp 2f;
+//           1: mov $2, %eax; 2: ret
+//   reader: call chosen; add $1, %eax; ret
+TEST(FastDecompile, AReturnOfWhatEachPathSetStaysWithItsPath) {
+  const uint8_t Code[] = {0x85, 0xff, 0x74, 0x07, 0xb8, 0x01, 0x00, 0x00, 0x00,
+                          0xeb, 0x05, 0xb8, 0x02, 0x00, 0x00, 0x00, 0xc3, 0x90,
+                          0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+                          0x90, 0x90, 0x90, 0x90, 0x90, 0xe8, 0xdb, 0xff, 0xff,
+                          0xff, 0x83, 0xc0, 0x01, 0xc3};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const std::string Chosen = functionText(
+      fasttest::decompile(Image, {{0x401000, "chosen"}, {0x401020, "reader"}}),
+      "chosen");
+  EXPECT_EQ(timesWritten(Chosen, "return 1;"), 1u) << Chosen;
+  EXPECT_EQ(timesWritten(Chosen, "return 2;"), 1u) << Chosen;
+  EXPECT_EQ(Chosen.find("goto"), std::string::npos) << Chosen;
 }
 
 // One whose result a caller reads, in a later block or around a loop, or
