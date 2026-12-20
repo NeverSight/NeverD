@@ -117,11 +117,16 @@ QtObject {
                 inlineCode: contrast ? token("CodeConstant") : Qt.tint(token("CodeConstant"), tint(body, 0.58)),
                 keyword: bright && !contrast ? Qt.tint(token("CodeKeyword"), tint(role("FieldFocus"), 0.58))
                                              : token("CodeKeyword"),
-                number: token("CodeNumber"), string: token("CodeString"), comment: token("CodeComment")
+                control: token("CodeControl"), type: token("CodeType"), "function": token("CodeFunction"),
+                variable: token("CodeVariable"), constant: token("CodeConstant"),
+                number: token("CodeNumber"), string: token("CodeString"), comment: token("CodeComment"),
+                added: token("DiffAdded"), removed: token("DiffRemoved")
             }
         }
     }
     readonly property var replySyntax: reading.syntax
+    readonly property color lineNumber: highContrast ? secondary
+                                       : Qt.tint(content, tint(text, light ? 0.70 : 0.58))
     readonly property color softLine: highContrast ? border : tint(text, light ? 0.13 : 0.085)
     readonly property color inputLine: highContrast ? chrome("InputBorder") : tint(emphasis, light ? 0.20 : 0.14)
     readonly property color composerFocus: highContrast ? focusBorder : tint(emphasis, light ? 0.56 : 0.43)

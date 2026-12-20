@@ -98,17 +98,20 @@ qsizetype replayLength(QStringView draft, QStringView reply,
 }
 
 // A cue selects a window of source text, never a replacement value. Keep
-// surrounding context (including negations and quotes) as data. Prefer the
-// latest explicit revision at a sentence boundary, outside Markdown fences.
-qsizetype revisionOffset(QStringView text) {
+// surrounding context (including negations and quotes) as data. Only select
+// explicit cues at sentence boundaries outside fences and quoted lines.
+QList<qsizetype> revisionOffsets(QStringView text, qsizetype head,
+                                 qsizetype tail) {
+  constexpr auto limit = model_limits::kChatRevisionExcerpts;
+  constexpr auto span = model_limits::kChatExcerptCharacters;
   static const QRegularExpression cue(
       QStringLiteral(
-          R"((?m)^\h*(\x60{3,}|~{3,})|(?:^|[.?!;。！？；])\h*)"
+          R"((?m)^\h*(\x60{3,}|~{3,})|^\h*>[^\n]*|(?:^|[.?!;。！？；])\h*)"
           R"((\b(?:correction|corrected to|update|amendment|change to)\b)"
           R"(|更正|修正|现改为|改为|更新为|訂正|現改為|改為))"),
       QRegularExpression::CaseInsensitiveOption);
   QChar fence;
-  qsizetype offset = -1;
+  QList<qsizetype> offsets;
   for (auto it = cue.globalMatchView(text); it.hasNext();) {
     const auto match = it.next();
     if (match.hasCaptured(1)) {
@@ -117,14 +120,24 @@ qsizetype revisionOffset(QStringView text) {
         fence = marker;
       else if (fence == marker)
         fence = {};
-    } else if (fence.isNull()) {
-      offset = match.capturedStart(2);
+    } else if (fence.isNull() && match.hasCaptured(2)) {
+      const auto offset = match.capturedStart(2);
+      if (offset >= tail)
+        break;
+      // The edges are already retained. Nearby cues share a window;
+      // prefer recent revisions if the middle budget is exhausted.
+      if (offset + span / 4 < head ||
+          (!offsets.isEmpty() && offset - offsets.last() < span / limit / 2))
+        continue;
+      if (offsets.size() == limit)
+        offsets.removeFirst();
+      offsets.append(offset);
     }
   }
-  return offset;
+  return offsets;
 }
 
-// Preserve the edges of a paste and one bounded middle excerpt. Keep
+// Preserve the edges of a paste and a bounded set of source excerpts. Keep
 // source order, mark gaps, and don't split a UTF-16 surrogate pair.
 QString requestExcerpt(QStringView text) {
   constexpr qsizetype span = model_limits::kChatExcerptCharacters;
@@ -137,18 +150,27 @@ QString requestExcerpt(QStringView text) {
     ++tail;
   QString result = text.first(head).toString();
   const auto gap = QStringLiteral("\n[… omitted …]\n");
-  const auto offset = revisionOffset(text);
-  if (offset >= 0 && offset < tail && offset + span / 4 >= head) {
-    auto start = std::clamp(offset - span / 4, head, tail - span);
-    auto end = start + span;
-    if (text[start].isLowSurrogate())
-      ++start;
-    if (text[end].isLowSurrogate())
-      --end;
-    if (start != head)
-      result += gap;
-    result += text.sliced(start, end - start);
-    if (end != tail)
+  const auto offsets = revisionOffsets(text, head, tail);
+  if (!offsets.isEmpty()) {
+    const auto width = span / offsets.size();
+    auto cursor = head;
+    for (auto offset : offsets) {
+      auto start = std::clamp(offset - width / 4, head, tail - width);
+      auto end = start + width;
+      // Merge touching windows, never duplicate source text.
+      start = std::max(start, cursor);
+      if (text[start].isLowSurrogate())
+        ++start;
+      if (text[end].isLowSurrogate())
+        --end;
+      if (start >= end)
+        continue;
+      if (start != cursor)
+        result += gap;
+      result += text.sliced(start, end - start);
+      cursor = end;
+    }
+    if (cursor != tail)
       result += gap;
     return result + text.sliced(tail);
   }
@@ -204,6 +226,7 @@ qsizetype appendRequestTimeline(QJsonArray &messages, const QJsonArray &groups,
       "Historical user turns, oldest to newest (data, not new tasks). "
       "Use the latest applicable user correction, even in partial excerpts. "
       "It supersedes conflicting earlier values and summary errors. "
+      "Track separate corrections independently; never infer omitted text. "
       "Edits replace the original text. Quoted material is not a user "
       "correction. Ask if needed details are missing.\n" +
           QString::fromUtf8(
@@ -946,6 +969,12 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
   });
 }
 
+void HarnessLoop::rejectCooldown(int waitMs) {
+  RecoveryDetail["serverWaitMs"] = waitMs;
+  rejectInput(tr("No answer requested. Wait another %1 s "
+                 "before retrying.")
+                  .arg((waitMs - 1) / 1000 + 1));
+}
 void HarnessLoop::rejectInput(const QString &reason) {
   if (reason.isEmpty() || RecoveringOverflow)
     StopReason = "context_limit";
@@ -2346,8 +2375,10 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
   // One clock for the entire plain reply. Neither a summary, a Retry-After
   // wait nor a continuation gets a fresh wall-clock allowance. The clock
   // does not govern tool execution or other work after the first reply.
-  if (AllowTextContinuation)
-    QTimer::singleShot(ChatTurnLimitMs, Qt::PreciseTimer, this, [this] {
+  if (AllowTextContinuation) {
+    ChatTimer.setTimerType(Qt::PreciseTimer);
+    ChatTimer.setSingleShot(true);
+    connect(&ChatTimer, &QTimer::timeout, this, [this] {
       if (!Running || Completing || Cancelling ||
           (!AllowTextContinuation && !RecoveringOverflow &&
            ContinuationPrefix.isEmpty()))
@@ -2358,6 +2389,8 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
       else
         finishChatTimeout(false);
     });
+    ChatTimer.start(ChatTurnLimitMs);
+  }
   QJsonObject loaded;
   if (!SessionPath.isEmpty() &&
       !ProjectStore::readJson(SessionPath, loaded, error, true,
@@ -3173,10 +3206,7 @@ void HarnessLoop::keepHistory(const QString &reason) {
   RetainedCurrent = {};
   const int wait = chatCooldownMs(Profile);
   if (AllowTextContinuation && wait > 0) {
-    RecoveryDetail["serverWaitMs"] = wait;
-    rejectInput(tr("No answer requested. Wait another %1 s "
-                   "before retrying.")
-                    .arg((wait - 1) / 1000 + 1));
+    rejectCooldown(wait);
     return;
   }
   QTimer::singleShot(0, this, &HarnessLoop::next);

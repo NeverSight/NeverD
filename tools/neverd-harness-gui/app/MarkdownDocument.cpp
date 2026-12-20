@@ -9,16 +9,16 @@
 //===----------------------------------------------------------------------===//
 #include "MarkdownDocument.h"
 
+#include "Config.h"
+
 #include <QAbstractTextDocumentLayout>
 #include <QClipboard>
 #include <QFontDatabase>
 #include <QFontMetrics>
 #include <QFontMetricsF>
 #include <QGuiApplication>
-#include <QHash>
 #include <QMap>
 #include <QRegularExpression>
-#include <QSet>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextLayout>
@@ -34,93 +34,35 @@ constexpr int kCodeSpacerProperty = QTextFormat::UserProperty + 1;
 constexpr int kCodeLanguageProperty = QTextFormat::UserProperty + 2;
 constexpr qreal kInlinePadding = 4;
 
-// Highlight only explicit, recognized fences. Share the editor's word
-// lists, not its Widgets theme or its assumptions about a whole source file.
-const QSet<QString> *keywordsFor(const QString &language) {
-  static const auto words = [] {
-    QHash<QString, QSet<QString>> result;
-#define NEVERD_TYPE_SOURCE_KEYWORD(Language, Word)                             \
-  result[Language].insert(Word);
-#define NEVERD_TYPE_SOURCE_BUILTIN(Language, Word)                             \
-  result[Language].insert(Word);
-#include "TypeSourceVocabulary.def"
-#define NEVERD_C_CONTROL(Word) result["c"].insert(Word);
-#define NEVERD_C_KEYWORD(Word) result["c"].insert(Word);
-#define NEVERD_C_TYPE(Word) result["c"].insert(Word);
-#define NEVERD_GO_CONTROL(Word) result["go"].insert(Word);
-#define NEVERD_GO_KEYWORD(Word) result["go"].insert(Word);
-#define NEVERD_RUST_CONTROL(Word) result["rust"].insert(Word);
-#define NEVERD_RUST_KEYWORD(Word) result["rust"].insert(Word);
-#include "CodeVocabulary.def"
-    result["cpp"].unite(result["c"]);
-    result["cpp"].unite({"auto", "namespace", "using", "template", "nullptr",
-                         "public", "private", "new", "delete", "constexpr"});
-    result["python"].unite({"from", "for", "while", "with", "as", "try",
-                            "except", "finally", "raise", "elif", "yield",
-                            "async", "await", "break", "continue"});
-    result["json"] = {"true", "false", "null"};
-    result["javascript"].unite(result["json"]);
-    result["javascript"].unite({"for", "while", "import", "from", "export",
-                                "default", "async", "await", "new"});
-    result["sh"] = {"if",   "then",  "else", "fi",   "for",    "in",      "do",
-                    "done", "while", "case", "esac", "export", "function"};
-    return result;
-  }();
-  const auto it = words.constFind(language);
-  return it == words.cend() ? nullptr : &it.value();
-}
-
-QString fenceLanguage(const QString &label) {
-  static const QHash<QString, QString> aliases{
-      {"py", "python"},     {"python3", "python"}, {"c++", "cpp"},
-      {"js", "javascript"}, {"ts", "javascript"},  {"typescript", "javascript"},
-      {"rs", "rust"},       {"shell", "sh"},       {"bash", "sh"},
-      {"zsh", "sh"}};
-  const auto name = label.section(' ', 0, 0).toLower();
-  return aliases.value(name, name);
-}
-
-void colorCode(const QTextBlock &block, const QString &language,
-               const QVariantMap &syntax) {
-  const auto *keywords = keywordsFor(language);
-  if (!keywords)
-    return;
-  const auto comment = language == "python" || language == "sh" ? "#"
-                       : language == "lua"                      ? "--"
-                                                                : "//";
-  // Consume quoted strings before looking for comment markers. An
-  // unfinished string at the end of a streamed line is still a string.
-  static const QRegularExpression token(QStringLiteral(
-      R"re("(?:[^"\\]|\\.)*+"?|'(?:[^'\\]|\\.)*+'?|//|--|#|\b(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\b|\b[A-Za-z_]\w*)re"));
-  const auto line = block.text();
-  auto matches = token.globalMatch(line);
-  QTextCursor cursor(block);
-  while (matches.hasNext()) {
-    const auto match = matches.next();
-    const auto word = match.capturedView();
-    const bool rest = language != "json" && word == QLatin1String(comment);
-    QString role;
-    if (rest)
-      role = "comment";
-    else if (word.startsWith('"') || word.startsWith('\''))
-      role = "string";
-    else if (word.front().isDigit())
-      role = "number";
-    else if (keywords->contains(word.toString()))
-      role = "keyword";
-    else
-      continue;
-    QTextCharFormat format;
-    format.setForeground(syntax.value(role).value<QColor>());
-    cursor.setPosition(block.position() + match.capturedStart());
-    cursor.setPosition(block.position() +
-                           (rest ? line.size() : match.capturedEnd()),
-                       QTextCursor::KeepAnchor);
-    cursor.mergeCharFormat(format);
-    if (rest)
-      break;
+// Qt can present two consecutive fences as one run of blocks with
+// identical formatting. Walk the source once, matching only lines Qt
+// already classified as code. A new opening marker before the matching
+// line separates the copy targets and resets multiline token state.
+bool beginsFence(QStringView &remaining, const QTextBlock &block,
+                 bool adjacent) {
+  const auto format = block.blockFormat();
+  const auto marker =
+      format.stringProperty(QTextFormat::BlockCodeFence).repeated(3);
+  if (marker.isEmpty())
+    return false;
+  const auto content = block.text();
+  const auto expected = QStringView(content).trimmed();
+  bool followsMarker = false;
+  while (!remaining.isEmpty()) {
+    const auto end = remaining.indexOf(u'\n');
+    auto line = (end < 0 ? remaining : remaining.first(end)).trimmed();
+    remaining = end < 0 ? QStringView() : remaining.sliced(end + 1);
+    for (int n = format.intProperty(QTextFormat::BlockQuoteLevel);
+         n > 0 && line.startsWith('>'); --n)
+      line = line.sliced(1).trimmed();
+    if ((adjacent || followsMarker) && line == expected)
+      return followsMarker;
+    adjacent = false;
+    followsMarker = line.startsWith(marker);
   }
+  return false;
 }
+
 // Qt Quick insets frame geometry by the first cell's padding. Derive
 // both the header band and dividers from the actual laid-out rows.
 qreal rowTop(const QAbstractTextDocumentLayout &layout, const QTextTable &table,
@@ -144,22 +86,98 @@ void MarkdownDocument::setDocument(QQuickTextDocument *document) {
   }
   emit documentChanged();
 }
+QString MarkdownDocument::fileLanguage(const QString &name,
+                                       const QString &source) const {
+  return syntax::detect(name, source);
+}
+
+QVariantList MarkdownDocument::languages() const { return syntax::languages(); }
+
+bool MarkdownDocument::needsCharacterWrap(const QString &source) const {
+  if (source.size() <= kMaxPreviewWordCharacters)
+    return false;
+  qsizetype length = 0;
+  for (const auto ch : source) {
+    if (ch.isSpace())
+      length = 0;
+    else if (++length > kMaxPreviewWordCharacters)
+      return true;
+  }
+  return false;
+}
+
+// Index the original logical lines, not the visual rows created by wrapping.
+// Only supply offsets for the visible portion of a file.
+QVariantList MarkdownDocument::sourceLines(int first, int last) const {
+  QVariantList result;
+  for (auto block = Document.findBlock(first);
+       block.isValid() && block.position() <= last; block = block.next())
+    result.append(QVariantMap{{"number", block.blockNumber() + 1},
+                              {"position", block.position()},
+                              {"end", block.position() + block.length() - 1}});
+  return result;
+}
+
 void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
                               QColor codeText, QColor link, QColor emphasis,
                               const QFont &font, qreal codePointSize,
-                              const QVariantMap &syntax) {
+                              const QVariantMap &syntax,
+                              const QString &sourceLanguage) {
   Document.setDefaultFont(font);
   Source = source;
   CodeBlocks.clear();
   QuotePositions.clear();
   InlineCode.clear();
   TableStarts.clear();
-  if (markdown)
-    Document.setMarkdown(source, QTextDocument::MarkdownFeatures(
-                                     QTextDocument::MarkdownDialectGitHub) |
-                                     QTextDocument::MarkdownNoHTML);
-  else
-    Document.setPlainText(source);
+  const auto mono =
+      QFontDatabase::hasFamily("JetBrains Mono NL")
+          ? QString("JetBrains Mono NL")
+          : QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
+  const auto codeStyle = [&](QTextCharFormat &character) {
+    character.setFontFamilies({mono});
+    character.setFontFixedPitch(true);
+    if (codePointSize > 0)
+      character.setFontPointSize(codePointSize);
+    else if (font.pointSizeF() > 0)
+      character.setFontPointSize(font.pointSizeF() * 0.94);
+    character.setFontWeight(
+        std::max(character.fontWeight(), int(QFont::Medium)));
+    character.clearBackground();
+  };
+  LastCodeLine = {};
+  if (!markdown) {
+    // Keep literal source out of the Markdown parser, including HTML,
+    // angle brackets, tabs, and fence delimiters. Insert and color in a
+    // single edit so the live TextEdit wraps only the final document.
+    Document.clear();
+    QTextCharFormat base;
+    base.setForeground(text);
+    codeStyle(base);
+    auto options = Document.defaultTextOption();
+    options.setTabStopDistance(
+        4 * QFontMetricsF(base.font()).horizontalAdvance(' '));
+    Document.setDefaultTextOption(options);
+    const bool code = !sourceLanguage.isEmpty() && sourceLanguage != "plain";
+    QTextBlockFormat paragraph;
+    paragraph.setLineHeight(120, QTextBlockFormat::ProportionalHeight);
+    if (code)
+      paragraph.setLayoutDirection(Qt::LeftToRight);
+    QTextCursor cursor(&Document);
+    cursor.beginEditBlock();
+    cursor.setBlockFormat(paragraph);
+    cursor.insertText(source, base);
+    if (code) {
+      syntax::State state;
+      for (auto block = Document.begin(); block.isValid(); block = block.next())
+        syntax::highlight(block, sourceLanguage, syntax, state);
+    }
+    cursor.endEditBlock();
+    Document.setModified(false);
+    return;
+  }
+  Document.setMarkdown(source, QTextDocument::MarkdownFeatures(
+                                   QTextDocument::MarkdownDialectGitHub) |
+                                   QTextDocument::MarkdownNoHTML);
   // The document is attached to a live TextEdit. One edit block makes the
   // formatting passes below relayout once instead of once per fragment.
   QTextCursor batch(&Document);
@@ -196,28 +214,25 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
         first.position() < cell.lastCursorPosition().position())
       first.deleteChar();
   }
-  const auto mono =
-      QFontDatabase::hasFamily("JetBrains Mono NL")
-          ? QString("JetBrains Mono NL")
-          : QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
   // Scale the vertical rhythm with the reader's font, not the chrome.
   const qreal line = QFontMetricsF(font).height();
-  const auto isCode = [markdown](const QTextBlockFormat &format) {
-    return markdown && (format.hasProperty(QTextFormat::BlockCodeFence) ||
-                        format.hasProperty(QTextFormat::BlockCodeLanguage) ||
-                        format.nonBreakableLines());
+  const auto isCode = [](const QTextBlockFormat &format) {
+    return format.hasProperty(QTextFormat::BlockCodeFence) ||
+           format.hasProperty(QTextFormat::BlockCodeLanguage) ||
+           format.nonBreakableLines();
   };
   // Keep code selectable in the same document. QML paints a rounded panel
   // for each frame and places a copy action in its top margin.
   QList<QPair<int, int>> codeRanges;
+  QStringView remaining(source);
   for (auto block = Document.begin(); block.isValid(); block = block.next()) {
     if (!isCode(block.blockFormat()))
       continue;
     const int end = block.position() + block.length() - 1;
-    // Consecutive fences can be adjacent in Qt's parsed blocks even
-    // when the source has a blank line between them.
-    if (!codeRanges.isEmpty() &&
-        codeRanges.last().second + 1 == block.position() &&
+    const bool adjacent = !codeRanges.isEmpty() &&
+                          codeRanges.last().second + 1 == block.position();
+    const bool newFence = beginsFence(remaining, block, adjacent);
+    if (adjacent && !newFence &&
         block.previous().blockFormat().property(
             QTextFormat::BlockCodeLanguage) ==
             block.blockFormat().property(QTextFormat::BlockCodeLanguage))
@@ -255,6 +270,8 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
   }
   QList<QTextLayout::FormatRange> formats;
   bool previousCode = false;
+  syntax::State state;
+  QString language;
   for (auto block = Document.begin(); block.isValid(); block = block.next()) {
     auto format = block.blockFormat();
     QTextCursor cursor(block);
@@ -274,13 +291,13 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
                          : block.textList() ? 132
                                             : 140,
                          QTextBlockFormat::ProportionalHeight);
-    if (!markdown) {
-      // Plain text is code or a file: its lines follow one another as in an
-      // editor, not as paragraphs.
-      format.setLineHeight(120, QTextBlockFormat::ProportionalHeight);
-      format.setTopMargin(0);
-      format.setBottomMargin(0);
-    } else if (fenced) {
+    if (fenced) {
+      if (!previousCode) {
+        state = {};
+        language =
+            syntax::fence(cursor.currentFrame()->frameFormat().stringProperty(
+                kCodeLanguageProperty));
+      }
       format.clearBackground();
       format.setLeftMargin(0);
       format.setRightMargin(0);
@@ -329,23 +346,15 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
       if (!fragment.isValid())
         continue;
       auto character = fragment.charFormat();
-      const bool inlined = markdown && !fenced && character.fontFixedPitch();
+      const bool inlined = !fenced && character.fontFixedPitch();
       const bool strong =
           heading || tableHeader || character.fontWeight() >= QFont::Bold;
       character.setForeground(character.isAnchor() ? link
                               : strong || inlined  ? emphasis
                               : fenced             ? codeText
                                                    : text);
-      if (!markdown || fenced || character.fontFixedPitch()) {
-        character.setFontFamilies({mono});
-        character.setFontFixedPitch(true);
-        if (codePointSize > 0)
-          character.setFontPointSize(codePointSize);
-        else if (font.pointSizeF() > 0)
-          character.setFontPointSize(font.pointSizeF() * 0.94);
-        character.setFontWeight(
-            std::max(character.fontWeight(), int(QFont::Medium)));
-        character.clearBackground();
+      if (fenced || character.fontFixedPitch()) {
+        codeStyle(character);
         if (inlined) {
           if (!character.isAnchor() && syntax.contains("inlineCode"))
             character.setForeground(syntax.value("inlineCode").value<QColor>());
@@ -377,12 +386,10 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
       cursor.setCharFormat(range.format);
     }
     formats.clear();
-    if (fenced && !syntax.isEmpty())
-      colorCode(
-          block,
-          fenceLanguage(cursor.currentFrame()->frameFormat().stringProperty(
-              kCodeLanguageProperty)),
-          syntax);
+    if (fenced && !language.isEmpty()) {
+      LastCodeLine = state;
+      syntax::highlight(block, language, syntax, state);
+    }
   }
   // Make room for the rounded ends without inserting spaces into copied text.
   QTextCharFormat gap;
@@ -460,7 +467,7 @@ bool MarkdownDocument::extendStream(const QString &source, QColor codeText,
     cursor.setPosition(code.End - 1);
     const auto line = cursor.block();
     const auto language =
-        fenceLanguage(cursor.currentFrame()->frameFormat().stringProperty(
+        syntax::fence(cursor.currentFrame()->frameFormat().stringProperty(
             kCodeLanguageProperty));
     // A token may be split across writes ("ret" + "urn", for example).
     // Reset only the old last line and recolor it and any new lines.
@@ -475,9 +482,12 @@ bool MarkdownDocument::extendStream(const QString &source, QColor codeText,
       QTextCharFormat ink;
       ink.setForeground(codeText);
       cursor.mergeCharFormat(ink);
+      auto state = LastCodeLine;
       for (auto block = line; block.isValid() && block.position() < code.End;
-           block = block.next())
-        colorCode(block, language, syntax);
+           block = block.next()) {
+        LastCodeLine = state;
+        syntax::highlight(block, language, syntax, state);
+      }
     }
     cursor.endEditBlock();
   }

@@ -6,6 +6,7 @@ import NeverD.Harness
 Dialog {
     id: picker
     required property var backend
+    required property string previewLabel
     property bool side: false
     signal addObjectRequested()
     parent: Overlay.overlay; anchors.centerIn: parent
@@ -18,7 +19,10 @@ Dialog {
     Overlay.modal: ModalDim {}
     background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
     header: SheetHeading { glyph: "link"; ink: Theme.resultInk; text: qsTr("Add analysis context") }
-    onOpened: form.scrollToStart()
+    onOpened: {
+        form.scrollToStart()
+        if (objects.count) address.forceActiveFocus()
+    }
     contentItem: FormScrollView {
         id: form
         ColumnLayout {
@@ -26,6 +30,7 @@ Dialog {
             spacing: Theme.spaceMedium
             Label {
                 textFormat: Text.PlainText
+                visible: objects.count > 0 || (!picker.previewLabel && !picker.backend.evidence.id)
                 text: objects.count ? qsTr("Reference an object, function or address in the current project. You can review and remove references before sending.")
                                     : qsTranslate("SidePanel", "Add an analysis object to the project first.")
                 color: Theme.secondary
@@ -68,14 +73,18 @@ Dialog {
             }
             ActionButton {
                 visible: !!picker.backend.evidence.id
+                glyph: "link"
+                glyphColor: Theme.resultInk
                 text: qsTr("Attach the evidence being viewed")
                 compactFace: true
                 Layout.maximumWidth: form.availableWidth
                 onClicked: { picker.backend.attachEvidence(picker.backend.evidence.id, picker.side); picker.close() }
             }
             ActionButton {
-                visible: picker.backend.previewTitle.length > 0
-                text: qsTr("Attach the current file: %1").arg(picker.backend.previewTitle)
+                visible: !!picker.previewLabel
+                glyph: "file"
+                glyphColor: Theme.activityInk
+                text: qsTr("Attach the current file: %1").arg(picker.previewLabel)
                 compactFace: true
                 Layout.maximumWidth: form.availableWidth
                 elideMode: Text.ElideMiddle

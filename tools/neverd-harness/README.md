@@ -414,10 +414,20 @@ keyboard focus outlines.
 
 Press **Ctrl+Alt+S** (**⌘⌥S** on macOS) to open the side chat and focus
 its input. This creates a side chat only if there isn't one yet. Press it
-again to return to the same draft, not to start another thread. **Ctrl+B**
-(**⌘B**) still shows or hides the right pane. To make more room for a
-conversation, click the projects toggle at the start of the title bar or
-press **Ctrl+Shift+B** (**⇧⌘B**). Toggle it again to restore the same
+again to return to the same draft, not to start another thread.
+
+In the right pane, **×** closes the active tab, even the last one. Closing
+the last tab returns focus to the conversation or file preview. The arrow
+at the edge hides the pane without closing its tabs. **Ctrl+B** (**⌘B**)
+toggles the pane, or opens the view menu if no tabs remain. Closing the
+side chat tab does not delete the chat or discard its draft.
+
+**Analysis progress** lists tasks for the selected object and tasks shared
+by the session. Hover over a shortened path or SHA-256 to read it in full.
+The adjacent copy button always copies the complete value.
+
+For more room, click the projects toggle at the start of the title bar
+or press **Ctrl+Shift+B** (**⇧⌘B**). Toggle it again to restore the same
 project list and width. This leaves the side chat and your draft alone.
 If only the conversation title fits, hover over it to see the project too.
 
@@ -488,6 +498,36 @@ or **F3** works even from the draft in that pane. Hold **Shift** to go back.
 Navigation wraps. **Esc** closes Find and focuses the unchanged draft without
 sending it. If a match took you away from the middle of a reply, choose
 **Back to reading** to return to the line you left.
+
+To preview a project file, press **Ctrl+P** (**⌘P** on macOS) from the
+main input or file preview, or choose the magnifier in **Project files**.
+Search matches words in the relative path in any order. It uses only
+the current file list: expand folders in **Project files** to include
+their contents. Use the arrow keys and **Enter** to open a file.
+If **Project files** is visible, it scrolls the selected file into view
+without taking focus from the preview. The path in the preview and the
+selected row distinguish same-name files. Use the footer of **Project
+files** to copy the folder path or open it.
+
+The preview reads UTF-8 text files up to 256 KiB. It picks a language from
+the file name, or from the beginning of the text for scripts and unfamiliar
+extensions. To change it, choose the language or code icon in the preview
+header, type a language or extension (for example, `.py`) and press **Enter**.
+**Automatic** restores detection. Use **Plain text** to see Markdown source,
+or **Generic code** for another programming language. The choice lasts only
+for that preview. Changing it does not edit, run or attach the file.
+
+Click a line number to select the whole source line, including any wrapped
+rows. **Shift**-click another number to extend the selection. Line numbers
+are not part of the copied text. Very long runs without spaces wrap between
+characters without adding line breaks to the file or clipboard.
+
+**Ctrl+F** (**⌘F**) in a preview finds the displayed text, not Markdown
+markup. Use **Enter** and **Shift+Enter** to step through matches. Close
+Find with **×** to stay there, or press **Esc** to return to the earlier
+scroll position. **Copy original text** includes the markup. **Back to
+conversation** or **Esc** from the document returns to the draft without
+attaching anything. To use the file in a request, choose **Attach file**.
 
 For a finished answer taller than the reading pane, choose **Reply outline**
 at the bottom of the pane, or press **Ctrl+Shift+J** (**⇧⌘J** on macOS)
@@ -2148,9 +2188,16 @@ than two usable automatic levels.
 
 Only a single supported `low`, `medium` or `high` label is accepted. The
 check cannot execute tools or create a chat message. Missing, invalid or
-truncated verdicts fall back locally; cancellation, an expired chat,
-credential or payment rejection and rate limits stop the turn. Neither
-tool rounds nor answer retries start another check. Tool outcomes can
+truncated verdicts fall back locally. After HTTP 429 or a transient error
+with a positive `Retry-After`, the chat records the wait, then answers using
+the local fallback. It does not retry the check or spend an answer retry.
+A 429 without a positive delay uses the initial backoff. The wait must fit
+within 30 seconds, the configured request timeout and the remaining chat
+time. Otherwise the question stays editable without replacing a newer
+draft. Reopening a suspended wait does not send anything. Cancellation,
+expiry, explicit refusal, authentication or payment failure and a timeout
+before headers do not trigger an answer. Neither tool rounds nor answer
+retries start another check. Tool outcomes can
 still change the level. The `effort_judge_request` and
 `effort_judge_response` events record metadata, not the classifier prompt
 or free-form output.
@@ -2265,11 +2312,14 @@ In DeepSeek chats (including catalogued Morph aliases on Chat Completions,
 Responses and Messages), a public request too large to keep whole can
 contribute bounded, clearly marked excerpts instead: the beginning, the end,
 and a middle selection (up to 256 UTF-16 code units each). The middle
-selection prefers a verbatim window around the last explicit revision cue
-at a sentence boundary, such as “Correction:” or “更正”, outside fenced
-code. Otherwise it keeps recent short standalone lines. This is a selection
-hint, not a parser: it neither substitutes a value nor promotes an example
-to an instruction. Implicit or unrecognized revisions can still be missed. When that retained public prefix includes
+selection shares its 256 units across up to four recent revision windows.
+Explicit cues like “Correction:” and “更正” must begin a sentence outside
+fenced code and blockquotes. Nearby cues share space. Overlaps are merged,
+source order is preserved and gaps are marked. With no eligible cue, recent
+short standalone lines may be retained instead. This selects text, not
+values: it cannot resolve ambiguity or guarantee recall. To check an
+omission, open **Next message context** and choose **Show message**.
+When that retained public prefix includes
 excerpts, the next request and any continuation send the original questions
 and excerpts together as an ordered historical record, not separate new
 instructions. Excerpts retain their source identity and edit state. Editing
@@ -3460,12 +3510,15 @@ links, fenced/inline code and tables use Qt's GitHub Markdown parser. In the
 standalone workspace, use the copy icon on a code block to copy just its
 contents. The right-click menu in the workspace also offers selection, code
 block and original Markdown copying. Streaming updates are coalesced within the
-changed message; scrolling back does not intentionally follow the tail. `.md`
-and `.markdown` project files use the same renderer; other text stays plain.
+changed message; scrolling back does not intentionally follow the tail.
+Markdown project files use the same renderer. Other text files remain
+literal, with soft wrapping and a separate margin for line numbers.
 Raw HTML is treated as text; images appear as labels without automatic resource
 loads. Clicked web links open the browser; existing text-file links within the
-current project open in the preview. Code is selectable/wrapped, without syntax
-highlighting in this version.
+current project open in the preview. Standalone file previews and recognized
+Markdown code blocks share local, theme-aware lexical highlighting, including
+scripts and styles inside HTML. This does not start a language server or
+use a model. Unrecognized fences stay plain.
 
 Everything else the window shows is plain text: a project's name comes from a
 file, a path or a function's name from a binary, a summary from a model, and
@@ -3629,6 +3682,9 @@ in both chats. They assert exactly one request per prompt and check that
 reopening a chat preserves the decision. Two more exercise real file reads
 through an error, a success and a batch. The `effort_judge` replays check
 classification, usage, fallbacks, rejection, retries and bypasses.
+`judge_recovery` checks 31 cooldown, deadline, rejection and restart cases.
+`revision_sets` checks 36 multi-correction histories, including edits,
+withdrawals, ambiguous changes and repeated compaction.
 `NeverDHarness.ChatEffort` runs the five-way comparison against loopback,
 including a planted wrong answer. `ChatPreview` tests 66 worker races and
 invalidations. `ChatPreviewPolicy` exercises 12 paired trials. `ChatArena`
@@ -3991,8 +4047,12 @@ The report separates summary, answer and continuation POSTs by cap and
 requested thinking settings. Counts, measured usage, estimation error and
 delivered cases apply only to that configuration. A missing counter is not
 measured zero; a requested switch is not proof the service honored it.
-The `deepseek-text-2` contract also requires zero tool definitions and
-explicit protocol-specific completion or length codes for every POST.
+The `deepseek-text-3` contract requires zero tool definitions and explicit
+protocol-specific completion or length codes for every POST. In addition
+to answer delivery, `checks.compactionQuality` requires a verified primary
+checkpoint, the retained correction and a consistent answer receipt.
+A stale summary is not a transmission failure. Older contracts cannot
+qualify a route under this version.
 A Morph Responses result cannot qualify native DeepSeek or a tool-enabled
 workspace. Unmeasured, incomplete or inconsistent routes stay `unknown`. These checks
 test internally consistent receipts, not the authenticity of imported data.
@@ -4109,6 +4169,12 @@ for line in sys.stdin:
   after that commit, with the intended question last. An abandoned preview
   does not count. Suffix requests have separate history checks. A missing
   receipt, including an old sample, is unknown, not evidence of loss.
+- When scoring a saved campaign or an automatic policy pair, the scorer
+  rechecks the link, digest format, source, answer request count and
+  correction signals. Missing or inconsistent receipts cannot qualify
+  even if the stored answer passed. `compactionEvidence` reports link status
+  separately. Automatic comparisons exclude unqualified samples from the
+  count of correct answers used to compute cost, without editing the input.
 - `origin` distinguishes manual, foreground and reused preparation.
   `summary`, `retained`, `incoming` and `answer` track exact old/new literals
   in different places. `previous` means only the old value occurred;

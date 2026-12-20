@@ -99,7 +99,8 @@ Popup {
             id: list
             readonly property int visibleRows: Math.min(picker.maximumRows, Math.max(1, count))
             Layout.fillWidth: true
-            Layout.preferredHeight: rowHeight * visibleRows
+            Layout.preferredHeight: count ? rowHeight * visibleRows
+                                         : Math.max(rowHeight, empty.implicitHeight + Theme.spaceSmall)
             model: picker.matches
             // A cold fetch resets the index. Highlight only after the view
             // has taken the result, not when the request first finishes.
@@ -136,14 +137,15 @@ Popup {
                         id: detail
                         Layout.maximumWidth: row.availableWidth * 0.4
                         visible: !!text
-                        text: row.modelData[picker.detailRole] || ""
+                        text: row.modelData[picker.detailRole] === row.text ? "" : row.modelData[picker.detailRole] || ""
                         textFormat: Text.PlainText
                         font.pointSize: Theme.smallPointSize
                         color: row.highlighted && Theme.highContrast ? Theme.menuSelectionText : Theme.secondary
-                        elide: Text.ElideRight
+                        elide: Text.ElideMiddle
                     }
                     Icon {
                         name: "check"
+                        visible: picker.checkedIndex >= 0
                         Layout.preferredWidth: Theme.iconSize
                         Layout.preferredHeight: Theme.iconSize
                         opacity: row.index === picker.checkedIndex ? 1 : 0
@@ -164,11 +166,12 @@ Popup {
                 }
             }
             Label {
+                id: empty
                 anchors.centerIn: parent
                 visible: !list.count
                 width: parent.width - Theme.spaceMedium
                 horizontalAlignment: Text.AlignHCenter
-                elide: Text.ElideRight
+                wrapMode: Text.Wrap
                 textFormat: Text.PlainText
                 text: picker.emptyMessage
                 color: Theme.secondary

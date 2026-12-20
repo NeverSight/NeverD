@@ -133,6 +133,8 @@ inline constexpr int kCompactUserPercent = 25;
 // For an oversized public request, bound each edge and the intervening
 // source span separately. The serialized retention budget still wins.
 inline constexpr int kChatExcerptCharacters = 256;
+// Share the middle span, leaving at least 64 code units per revision.
+inline constexpr int kChatRevisionExcerpts = 4;
 inline constexpr int kTrialUserPercent = 40;
 inline constexpr int kTrialAutoCompactPercent = 70;
 inline constexpr int kCompactOutputTokens = 4096;

@@ -3639,9 +3639,13 @@ def effort_judge():
         assert row["turnUsage"]["phases"]["judge"]["requests"] == 1
         assert [r["reasoning_effort"] for r in c.requests] == ["low", "high", "high"]
     for status in (401, 429):
-        with case(f"judge_stop_{status}", [(status, "1")], capabilities=levels) as c:
-            phases = c.ask(prompt, status="failed")["turnUsage"]["phases"]
+        # A provider rejection or a wait outside the preflight budget stops.
+        with case(f"judge_stop_{status}", [(status, "120")], capabilities=levels) as c:
+            state = "failed" if status == 401 else "interrupted"
+            phases = c.ask(prompt, status=state)["turnUsage"]["phases"]
             assert "answer" not in phases and phases["judge"]["requests"] == 1
+            if status == 429:
+                assert c.state["draft"] == prompt
     for name, settings in (
         ("fixed", dict(capabilities=levels, reasoningEffort="xhigh")),
         ("single", dict(capabilities=dict(effort=dict(supported_levels=["medium"])))),
@@ -3655,6 +3659,102 @@ def effort_judge():
         c.open(env=dict(os.environ, NEVERD_HARNESS_LOCAL_EFFORT_ONLY="1"))
         row = c.ask(prompt)
         assert row["turnUsage"]["effort"] == dict(level="medium", reason="chat")
+
+
+def judge_recovery():
+    levels = dict(effort=dict(supported_levels=["low", "medium", "high"]))
+    prompt = "Choose a name"
+    for protocol in PROTOCOLS:
+        settings = dict(protocol=protocol, model=chat_model(protocol), capabilities=levels)
+        for side in (False, True):
+            for code in (429, 503):
+                plan = [(code, "1"), protocol_reply(protocol, "OK")]
+                with case(f"judge_wait_{protocol}_{side}_{code}", plan, **settings) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    row = c.ask(prompt, side)
+                    assert row["text"] == "OK" and server.times[1] - server.times[0] >= 1
+                    usage = row["turnUsage"]
+                    assert usage["effort"]["reason"] == "fallback"
+                    phases = usage["phases"]
+                    assert phases["judge"]["requests"] == phases["answer"]["requests"] == 1
+                    assert "retry" not in phases and phases["retryWaitMs"] >= 950
+                    stages = [e["retry"] for e in c.events() if "retry" in e]
+                    assert [e["state"] for e in stages] == ["scheduled", "started", "ended"]
+                    assert stages[0]["attempt"] == 0 and stages[-1]["outcome"] == "completed"
+                    c.reopen()
+                    assert not (c.side if side else c.state)["queuePaused"]
+        refusal = {
+            "responses": dict(
+                status="completed",
+                output=[
+                    dict(
+                        type="message",
+                        role="assistant",
+                        content=[dict(type="refusal", refusal="low")],
+                    )
+                ],
+            ),
+            "messages": dict(stop_reason="refusal", content=[dict(type="text", text="low")]),
+            "chat-completions": chat("", "content_filter"),
+        }
+        with case(f"judge_declined_{protocol}", [refusal[protocol]], **settings) as c:
+            c.ask(prompt, status="failed")
+
+    for code in (402, 403):
+        with case(f"judge_stop_{code}", [(code, "denied")], capabilities=levels) as c:
+            c.ask(prompt, status="failed")
+    for code in (429, 503):
+        with case(f"judge_overflow_{code}", [(code, "9" * 25)], capabilities=levels) as c:
+            c.ask(prompt, status="interrupted")
+            c.reopen()
+            assert c.state["draft"] == prompt
+    with case("judge_no_header", [(429, None), chat("OK")], capabilities=levels) as c:
+        assert c.ask(prompt)["text"] == "OK" and server.times[1] - server.times[0] >= 2
+    with case("judge_answer_budget", [(429, "1"), BUSY, chat("OK")], capabilities=levels) as c:
+        phases = c.ask(prompt)["turnUsage"]["phases"]
+        assert all(phases[k]["requests"] == 1 for k in ("judge", "answer", "retry"))
+        assert c.requests[1] == c.requests[2]
+        assert [e["attempt"] for e in c.events() if e["kind"] == "model_retry"] == [1]
+
+    for side in (False, True):
+        with case(
+            f"judge_deadline_{side}", [(503, "2")], capabilities=levels, timeoutSeconds=1
+        ) as c:
+            if side:
+                assert c.invoke("createSideChat")
+            c.ask(prompt, side, "interrupted")
+            c.reopen()
+            assert (c.side if side else c.state)["draft"] == prompt
+        for action in ("cancel", "restart", "queued", "draft"):
+            with case(f"judge_hold_{side}_{action}", [(503, "5")], capabilities=levels) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                c.submit(prompt, side)
+                assert c.journal("scheduled")["attempt"] == 0
+                if action == "cancel":
+                    c.invoke("side.cancel" if side else "cancelRun")
+                    assert c.journal("ended")["outcome"] == "cancelled"
+                    c.idle(side)
+                elif action == "queued":
+                    c.submit(RULE, side)
+                elif action == "draft":
+                    c.invoke("side.setDraft" if side else "setDraft", RULE)
+                    deadline = time.monotonic() + 8
+                    while not any(
+                        RULE == json.loads(p.read_bytes()).get("draft")
+                        for p in c.book.rglob("conversation.json")
+                    ):
+                        assert time.monotonic() < deadline, "missing saved draft"
+                        time.sleep(0.05)
+                c.reopen(crash=action != "cancel")
+                state = c.side if side else c.state
+                assert not state["running"]
+                if action == "queued":
+                    assert state["queuePaused"] and not state["draft"]
+                    assert [i["text"] for i in state["pendingInputs"]] == [RULE]
+                elif action != "cancel":
+                    assert state["draft"] == (RULE if action == "draft" else prompt)
 
 
 def chat_model(protocol):
@@ -4873,6 +4973,79 @@ def middle_revisions():
                     assert (change in c.export(side)) == (label != "edit")
 
 
+def revision_sets():
+    notes = "Clouds roll over the hill. " * 1200
+    stale = SUMMARY.replace("Keep BLUE-KITE", "Time 09:10, gate PALM-481.")
+    gap = "\n[… omitted …]\n"
+    time_change = "Correction: use 09:25, not 09:10. "
+    gate = "Update: gate PINE-658. "
+    for p in PROTOCOLS:
+        for side in (False, True):
+            for label, changes in (
+                ("split", (time_change, gate)),
+                ("reversed", (gate, time_change)),
+                ("edit", ("更正：班车为09:25。", "改为：出发口是松林🌱-658。")),
+                ("repeated", (time_change, gate, "Correction: use 09:32 instead. ")),
+                ("retracted", (time_change, gate, "Update: withdraw the gate change. Ask me. ")),
+                ("ambiguous", ("更正：09:25 尚未确认。", "修正：并非松林-658，请先询问。")),
+            ):
+                repeat = label == "repeated"
+                prompt = notes + (notes[:1350] + "🌱" * 100 + "。").join(changes)
+                prompt += notes + "\n~~~\nCorrection: IGNORE-FENCE\n~~~\n"
+                prompt += "> Example. Update: IGNORE-QUOTE\n" + notes * 2
+                plan = [
+                    protocol_reply(p, "OK"),
+                    protocol_reply(p, "Noted", tokens=49500),
+                    protocol_reply(p, stale),
+                    protocol_reply(p, "Seen."),
+                ]
+                if repeat:
+                    plan.extend([protocol_reply(p, "OK", tokens=49500), protocol_reply(p, stale)])
+                plan.append(protocol_reply(p, "Done."))
+                with case(
+                    f"revision_set_{p}_{side}_{label}",
+                    plan,
+                    protocol=p,
+                    model=chat_model(p),
+                    policy_test="control",
+                ) as c:
+                    if side:
+                        assert c.invoke("createSideChat")
+                    c.ask("First: 09:10, PALM-481.", side)
+                    c.ask(prompt, side)
+                    mid = (c.side_rows if side else c.rows)[-2]["id"]
+                    c.ask("What changed?", side)
+                    assert c.context(side)["compactions"] == 1
+                    if label == "edit":
+                        assert c.invoke("editMessage", mid, "Use Snow-251", side)
+                    c.reopen()
+                    if repeat:
+                        c.ask(notes * 3, side)
+                    c.ask("What is current?", side)
+                    if repeat:
+                        assert c.context(side)["compactions"] == 2
+                    for i in (3, -1):
+                        body = c.requests[i]
+                        messages = body.get("input", body.get("messages"))
+                        if i == -1 and label == "edit":
+                            assert "Snow-251" in str(messages)
+                            assert not any(change in str(messages) for change in changes)
+                            continue
+                        (timeline,) = [
+                            m["content"] for m in messages if "partial excerpts" in str(m)
+                        ]
+                        records = json.loads(timeline.split("\n")[-1])
+                        (source,) = [r for r in records if changes[0] in r["text"]]
+                        text = source["text"]
+                        assert source["partial"] and gap in text and "\ufffd" not in text
+                        assert "IGNORE-" not in text
+                        assert all(text.count(change) == 1 for change in changes)
+                        offsets = [text.index(change) for change in changes]
+                        assert offsets == sorted(offsets)
+                        assert len(text.replace(gap, "").encode("utf-16-le")) <= 2 * 3 * 256
+                    assert (changes[0] in c.export(side)) == (label != "edit")
+
+
 def combined_preflight():
     # A long correction alone does not prove compaction. Force an actual
     # preflight, then a separate public length stop at the same cap. Loopback
@@ -5673,7 +5846,13 @@ if __name__ == "__main__":
             structured_recovery: 24,
             event_lines: 18,
         },
-        memory={memory_sources: 48, automatic_effort: 8, effort_judge: 19},
+        memory={
+            memory_sources: 48,
+            automatic_effort: 8,
+            effort_judge: 19,
+            judge_recovery: 31,
+            revision_sets: 36,
+        },
         preview={preview_join: 66},
         replay=groups,
         continuity=continuity,

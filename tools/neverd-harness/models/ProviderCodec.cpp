@@ -1002,8 +1002,10 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
       for (const auto &part : block["content"].toArray()) {
         if (part.toObject()["type"] == "output_text")
           result.Text += part.toObject()["text"].toString();
-        if (part.toObject()["type"] == "refusal")
+        if (part.toObject()["type"] == "refusal") {
+          result.Rejected = true;
           result.Text += part.toObject()["refusal"].toString();
+        }
       }
     }
     if (result.OutputLimited ||

@@ -24,7 +24,7 @@ RowLayout {
         font.family: Theme.baseFont.family
         font.pointSize: Theme.smallPointSize
     }
-    readonly property int closeWidth: views.length > 1 ? Theme.rowHeight - 6 : 0
+    readonly property int closeWidth: Theme.rowHeight - 6
     readonly property var labels: views.map((view, i) => labelFor(view, i))
     readonly property var widths: labels.map(label =>
         Math.max(Theme.rowHeight, Math.ceil(metrics.advanceWidth(label)) + 2 * Theme.spaceSmall))
@@ -87,7 +87,7 @@ RowLayout {
                     }
                     ActionButton {
                         objectName: "closeSidebarTab"
-                        visible: tab.current && tabs.closeWidth > 0
+                        visible: tab.current
                         width: tabs.closeWidth
                         glyph: "close_small"
                         hint: qsTr("Close tab")
@@ -114,7 +114,7 @@ RowLayout {
     ActionButton {
         id: hide
         objectName: "hideSidebar"
-        glyph: "close_small"
+        glyph: "chevron_right"
         hint: tabs.hideHint
         onClicked: tabs.closeRequested()
     }

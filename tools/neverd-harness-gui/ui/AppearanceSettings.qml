@@ -140,7 +140,7 @@ ColumnLayout {
                     LayoutMirroring.enabled: false
                     LayoutMirroring.childrenInherit: true
                     Repeater {
-                        model: ["int", " main() { ", "return", " ", "0", "; }"]
+                        model: ["int", " main", "() { ", "return", " ", "0", "; }"]
                         delegate: Label {
                             required property int index
                             required property string modelData
@@ -149,8 +149,10 @@ ColumnLayout {
                             font.family: "JetBrains Mono NL"
                             font.pixelSize: codeSize.pixels || codeSize.automatic
                             font.weight: Font.Medium
-                            color: index === 0 || index === 2 ? sample.colors.syntax.keyword
-                                 : index === 4 ? sample.colors.syntax.number : sample.colors.prose
+                            color: index === 0 ? sample.colors.syntax.type
+                                 : index === 1 ? sample.colors.syntax["function"]
+                                 : index === 3 ? sample.colors.syntax.control
+                                 : index === 5 ? sample.colors.syntax.number : sample.colors.prose
                         }
                     }
                 }

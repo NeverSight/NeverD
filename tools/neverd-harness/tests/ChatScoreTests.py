@@ -67,6 +67,19 @@ def campaign(spec):
                 capacityStarts=compact,
                 compacted=compact,
             )
+            if compact:
+                turns[stage]["compactionQuality"] = dict(
+                    link="verified",
+                    origin="foreground",
+                    checkpointDigest="e" * 64,
+                    summary="previous",
+                    retained="both",
+                    incoming="neither",
+                    answer="current",
+                    latestInQuestion=False,
+                    answerCorrect=True,
+                    answerRequests=1,
+                )
             if last:
                 turns[stage]["persistedDigest"] = answer
             kinds = ["summary"] * compact + ["answer"] + (["continuation"] if last else [])
@@ -119,6 +132,7 @@ def campaign(spec):
                 status="succeeded",
                 draftRestored=False,
                 summaryWaitMs=10,
+                summaryKept=False if name == "compaction" else None,
                 primaryElapsedMs=50,
                 verificationMs=50 if name == "compaction" else None,
                 elapsedMs=100,
@@ -169,6 +183,34 @@ class Scores(unittest.TestCase):
         self.assertEqual(report["missingReportedModel"], 0)
         self.assertEqual(report["thinkingOffEvidence"], dict(positive=0, zero=0, unknown=3))
         self.assertFalse(gate(rows[:-1])["passed"])
+        self.assertEqual(report["compactionEvidence"], "verified")
+        for change in (
+            None,
+            dict(link="unknown"),
+            dict(link="mismatch"),
+            dict(answerCorrect=False),
+            dict(checkpointDigest=""),
+            dict(checkpointDigest=7),
+            dict(answerRequests=True),
+            dict(answerRequests=2),
+            dict(origin="prepared"),
+            dict(answer="previous"),
+            dict(summary="both"),
+            dict(latestInQuestion=True),
+            dict(retained="neither"),
+        ):
+            altered = campaign(next(quality.capabilities()))
+            primary = next(r for r in altered if r["case"] == "compaction")["turns"]["primary"]
+            if change is None:
+                del primary["compactionQuality"]
+            else:
+                primary["compactionQuality"].update(change)
+            outcome = gate(altered)
+            self.assertTrue(outcome["checks"]["delivery"], change)
+            self.assertFalse(outcome["checks"]["compactionQuality"], change)
+            self.assertFalse(outcome["passed"], change)
+            if change is None:
+                self.assertEqual(outcome["compactionEvidence"], "unknown")
         for bad in (
             dict(manual=True),
             dict(passed=False),

@@ -369,6 +369,10 @@
         <source>Search options</source>
         <translation>検索オプション</translation>
     </message>
+    <message>
+        <source>Find in file</source>
+        <translation>ファイル内を検索</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -852,6 +856,18 @@
 <context>
     <name>Conversation</name>
     <message>
+        <source>Select language mode: %1</source>
+        <translation>言語モードを選択：%1</translation>
+    </message>
+    <message>
+        <source>Search languages or extensions</source>
+        <translation>言語または拡張子を検索</translation>
+    </message>
+    <message>
+        <source>No matching languages</source>
+        <translation>一致する言語がありません</translation>
+    </message>
+    <message>
         <source>Project file preview</source>
         <translation>プロジェクトファイルのプレビュー</translation>
     </message>
@@ -1212,6 +1228,17 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Read project file</source>
         <translation>プロジェクトファイルの読み取り</translation>
+    </message>
+</context>
+<context>
+    <name>FilePreview</name>
+    <message>
+        <source>Plain text</source>
+        <translation>プレーンテキスト</translation>
+    </message>
+    <message>
+        <source>Generic code</source>
+        <translation>汎用コード</translation>
     </message>
 </context>
 <context>
@@ -1708,6 +1735,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>No conversations need approval.</source>
         <translation>承認待ちの会話はありません。</translation>
+    </message>
+    <message>
+        <source>Search listed files</source>
+        <translation>一覧のファイルを検索</translation>
+    </message>
+    <message>
+        <source>No matches. Expand folders in Project files.</source>
+        <translation>一致なし。「プロジェクトファイル」でフォルダーを展開してください。</translation>
     </message>
 </context>
 <context>
@@ -2623,6 +2658,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Refresh memory</source>
         <translation>記憶を更新</translation>
+    </message>
+    <message>
+        <source>No tasks yet</source>
+        <translation>タスクはまだありません</translation>
     </message>
 </context>
 <context>

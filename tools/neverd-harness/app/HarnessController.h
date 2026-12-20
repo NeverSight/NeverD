@@ -79,6 +79,7 @@ public:
   QVariantList analysisObjectApprovals() const;
   bool busy() const { return PendingImports != 0; }
   QString previewTitle() const { return PreviewTitle; }
+  QString previewPath() const { return PreviewPath; }
   QString previewText() const { return PreviewText; }
   QVariantMap modelSettings() const;
   QString mcpPath() const { return McpPath; }

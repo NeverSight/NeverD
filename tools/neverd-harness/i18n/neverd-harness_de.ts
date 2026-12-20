@@ -369,6 +369,10 @@
         <source>Search options</source>
         <translation>Suchoptionen</translation>
     </message>
+    <message>
+        <source>Find in file</source>
+        <translation>In Datei suchen</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -852,6 +856,18 @@
 <context>
     <name>Conversation</name>
     <message>
+        <source>Select language mode: %1</source>
+        <translation>Sprachmodus auswählen: %1</translation>
+    </message>
+    <message>
+        <source>Search languages or extensions</source>
+        <translation>Sprache oder Dateiendung suchen</translation>
+    </message>
+    <message>
+        <source>No matching languages</source>
+        <translation>Keine passenden Sprachen</translation>
+    </message>
+    <message>
         <source>Project file preview</source>
         <translation>Vorschau der Projektdatei</translation>
     </message>
@@ -1212,6 +1228,17 @@ Analyserevision %3 · %4</translation>
     <message>
         <source>Read project file</source>
         <translation>Projektdatei lesen</translation>
+    </message>
+</context>
+<context>
+    <name>FilePreview</name>
+    <message>
+        <source>Plain text</source>
+        <translation>Nur Text</translation>
+    </message>
+    <message>
+        <source>Generic code</source>
+        <translation>Allgemeiner Code</translation>
     </message>
 </context>
 <context>
@@ -1708,6 +1735,14 @@ Analyserevision %3 · %4</translation>
     <message>
         <source>No conversations need approval.</source>
         <translation>Keine Unterhaltung wartet auf Freigabe.</translation>
+    </message>
+    <message>
+        <source>Search listed files</source>
+        <translation>Aufgelistete Dateien suchen</translation>
+    </message>
+    <message>
+        <source>No matches. Expand folders in Project files.</source>
+        <translation>Keine Treffer. Ordner in „Projektdateien“ aufklappen.</translation>
     </message>
 </context>
 <context>
@@ -2623,6 +2658,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Refresh memory</source>
         <translation>Gedächtnis aktualisieren</translation>
+    </message>
+    <message>
+        <source>No tasks yet</source>
+        <translation>Noch keine Aufgaben</translation>
     </message>
 </context>
 <context>

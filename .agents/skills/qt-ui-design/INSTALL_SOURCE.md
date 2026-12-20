@@ -327,3 +327,13 @@ and [Claude Code tab navigation](https://code.claude.com/docs/en/interactive-mod
 The approval filter, side tab picker and appearance sample are local to
 Harness. They reuse the existing theme roles and Microsoft Codicons; no
 external code, assets or dependencies were added.
+
+The 1.79 review compared [Codex file search](https://learn.chatgpt.com/docs/reference/commands)
+and [Claude Code's return after canceling search](https://code.claude.com/docs/en/fullscreen#search-and-review-the-conversation).
+Harness uses its existing file list, picker, Markdown renderer and Codicons.
+No external code, assets or dependencies were added.
+
+The 1.80 review compared [VS Code language modes](https://code.visualstudio.com/docs/languages/overview)
+and the [syntax highlighting guide](https://code.visualstudio.com/api/language-extensions/syntax-highlight-guide).
+Harness uses native Qt text ranges, NeverD's own vocabulary and theme roles.
+No external grammar, extension, icon, code or dependency was added.

@@ -86,6 +86,40 @@ def observe(events, saved, prompt, row, expected, previous, current, *, manual=F
     return result
 
 
+def evidence(receipt, *, origin, requests, updated=False):
+    """Recheck the public correction fixture, including imported observations.
+
+    The summary can be stale. Verify transmission separately from literal
+    recall; an explicit update in the final question is a third value.
+    """
+    if receipt is None:
+        return "unknown"
+    if not isinstance(receipt, dict):
+        return "invalid"
+    link = receipt.get("link")
+    if link in ("unknown", "mismatch", "skipped"):
+        return link
+    digest = receipt.get("checkpointDigest")
+    if (
+        link != "verified"
+        or not isinstance(digest, str)
+        or not re.fullmatch("[0-9a-f]{64}", digest)
+        or receipt.get("origin") != origin
+        or type(receipt.get("answerRequests")) is not int
+        or receipt["answerRequests"] != requests
+        or requests < 1
+        or receipt.get("summary") not in SIGNALS
+        or receipt.get("retained") not in SIGNALS
+        or receipt.get("incoming") != "neither"
+        or receipt.get("latestInQuestion") is not updated
+        or receipt.get("answer") not in SIGNALS
+        or type(receipt.get("answerCorrect")) is not bool
+        or (receipt["answerCorrect"] and receipt["answer"] != ("neither" if updated else "current"))
+    ):
+        return "invalid"
+    return "verified"
+
+
 def report(receipts):
     """Do not infer a cause from a mention, or score an old trial as a failed summary."""
     links = Counter()

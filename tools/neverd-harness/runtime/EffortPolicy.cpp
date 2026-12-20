@@ -284,8 +284,9 @@ void HarnessLoop::finishEffortJudge(const ModelTurn &turn) {
   // No tool dispatch, repair, retries or free-form explanations. Untrusted
   // text can only select an available automatic level for this reply.
   const auto label = turn.Text.trimmed();
-  const bool valid = turn.Error.isEmpty() && !turn.OutputLimited &&
-                     turn.TextOnly && turn.Calls.isEmpty() &&
+  const bool valid = turn.Error.isEmpty() && !turn.Rejected &&
+                     !turn.OutputLimited && turn.TextOnly &&
+                     turn.Calls.isEmpty() &&
                      judgeLevels(Profile).contains(label);
   EffortVerdict = valid ? label : QStringLiteral("fallback");
   QJsonObject receipt{{"kind", "effort_judge_response"},
@@ -298,10 +299,33 @@ void HarnessLoop::finishEffortJudge(const ModelTurn &turn) {
             .toHex());
   if (!audit(receipt))
     return;
-  // A refusal or explicit throttling isn't permission for another POST.
-  if (turn.Rejected || turn.Error.startsWith("HTTP 429:") ||
-      turn.RetryAfterSeconds > 0) {
-    finishModelFailure({}, turn.Error);
+  // A refusal is final, even if it arrived as a successful HTTP envelope.
+  if (turn.Rejected) {
+    finishModelFailure({}, turn.Error.isEmpty()
+                               ? tr("Model response did not complete.")
+                               : turn.Error);
+    return;
+  }
+  if (turn.RetryAfterOverflow || turn.TimedOutBeforeHeaders) {
+    rejectInput(turn.Error);
+    return;
+  }
+  // Wait once for the service, never retry the optional classification.
+  // The verdict above selects the local fallback. The answer keeps its
+  // entire retry allowance but shares the original wall-clock deadline.
+  if (turn.RateLimited || turn.RetryAfterSeconds > 0) {
+    recordPreflightCooldown(Profile, turn.RetryAfterSeconds);
+    const int serverWait = chatCooldownMs(Profile);
+    const int delay = serverWait > 0 ? serverWait : TransientRetryDelayMs;
+    const int limit =
+        std::min({ChatTimer.remainingTime(), Profile.TimeoutSeconds * 1000,
+                  model_limits::kPreflightLimitMs});
+    if (delay >= limit) {
+      rejectCooldown(delay);
+      return;
+    }
+    Activity = tr("Service busy. Waiting %1 s").arg((delay - 1) / 1000 + 1);
+    waitForRetry({{"kind", "chat_rate_limit_wait"}}, delay, 0, serverWait);
     return;
   }
   QTimer::singleShot(0, this, &HarnessLoop::next);

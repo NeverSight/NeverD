@@ -103,6 +103,7 @@ class WorkspaceClient final : public QObject {
                  NOTIFY analysisObjectApprovalsChanged)
   Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
   Q_PROPERTY(QString previewTitle READ previewTitle NOTIFY previewChanged)
+  Q_PROPERTY(QString previewPath READ previewPath NOTIFY previewChanged)
   Q_PROPERTY(QString previewText READ previewText NOTIFY previewChanged)
   Q_PROPERTY(
       QVariantMap modelSettings READ modelSettings NOTIFY settingsChanged)

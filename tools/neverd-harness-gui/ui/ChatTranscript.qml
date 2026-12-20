@@ -260,9 +260,7 @@ ListView {
         for (const row of contentItem.children) {
             const body = row.messageBody
             if (!body || (!body.activeFocus && body !== selection.source)) continue
-            const text = body.selectedText
-            if (!text.trim() || /[\r\n\u2028\u2029]/.test(text)) return null
-            return {row: row.index, start: body.selectionStart, text: text}
+            return body.findSelection(row.index)
         }
         return null
     }
