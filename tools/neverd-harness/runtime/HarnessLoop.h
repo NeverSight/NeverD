@@ -187,6 +187,7 @@ private:
   void expirePreflight();
   void finishOutputLimit(const QString &text, bool plainText);
   void rejectInput(const QString &reason = {});
+  void rejectCooldown(int waitMs);
   QJsonArray continuationInput(const ModelProfile &profile,
                                const QString &instructions, qint64 &estimate);
   bool needsTextOnlyHistory(const QJsonArray &groups) const;
@@ -332,6 +333,7 @@ private:
   bool Running = false, Cancelling = false, Completing = false;
   bool ChatExpired = false;
   QElapsedTimer PreviewWait;
+  QTimer ChatTimer;
   QTimer PreflightTimer;
   bool PreflightExpired = false;
   bool RequestSent = false;

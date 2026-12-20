@@ -59,6 +59,8 @@ struct ModelTurn {
   // of the turn may be used; only a caller that keeps no partial reply may
   // send the request again.
   bool BrokenOff = false;
+  bool RateLimited = false;
+  bool RetryAfterOverflow = false;
   int RetryAfterSeconds = 0;
   // A provider may return a revision, an alias or no model at all.
   QString ReportedModel;

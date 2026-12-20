@@ -59,7 +59,7 @@ ROUTES = {
 # Version the measured contract independently of the configured alias or
 # the server-reported model. Older samples remain descriptive only.
 SUITE = "text-quality-v3"
-CONTRACT = "deepseek-text-2"
+CONTRACT = "deepseek-text-3"
 WINDOW = 12288
 TIMEOUT = 45
 MAX_FOLLOWUPS = 3  # Release expectation, including reasoning-only retries.
@@ -773,6 +773,19 @@ def campaign(samples, model, service, endpoint):
     continuations = [p for p in posts if p.get("kind") == "continuation"]
     disabled = [p for p in posts if p.get("thinkingOff")]
     versions = score.reported_models(posts)
+    compact = next((s for s in samples if s["case"] == "compaction"), None)
+    receipt = (
+        compact.get("turns", {}).get("primary", {}).get("compactionQuality") if compact else None
+    )
+    link = quality.evidence(
+        receipt,
+        origin="foreground",
+        requests=sum(
+            p.get("stage") == "primary" and p.get("kind") == "answer" for p in compact["posts"]
+        )
+        if compact
+        else 0,
+    )
     checks = dict(
         complete=[s["case"] for s in samples] == list(CASES),
         pinned=all(
@@ -811,6 +824,10 @@ def campaign(samples, model, service, endpoint):
             for s in samples
         ),
         delivery=all(verified_turns(s) for s in samples),
+        compactionQuality=link == "verified"
+        and receipt["answerCorrect"]
+        and receipt["retained"] in ("both", "current")
+        and compact.get("summaryKept") is (receipt["summary"] in ("both", "current")),
         continuation=all(s.get("draftConsistent") is True for s in samples if budget(s["case"])[1]),
         thinkingSwitch=bool(continuations)
         and all(p.get("thinkingOff") for p in continuations)
@@ -834,6 +851,7 @@ def campaign(samples, model, service, endpoint):
     return dict(
         passed=passed,
         checks=checks,
+        compactionEvidence=link,
         contract=CONTRACT,
         scope="text-only",
         workspaceEvidence="unknown",

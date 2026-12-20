@@ -14,12 +14,14 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ChatArena as arena  # noqa: E402
+import ChatCompaction as quality  # noqa: E402
 import ChatHoldout as holdout  # noqa: E402
 import ChatLive as live  # noqa: E402
 import ChatPreview as preview  # noqa: E402
 import ChatScore as score  # noqa: E402
 
 ARMS = ("foreground", "ready", "idle")
+AUTOMATIC_POLICIES = ("foreground", "prepare")
 IDLE_MS = 1000
 # Synthetic, not estimates of traffic. Rotate position to distribute warm-cache effects.
 TRACES = (("quick", 250, (135,)), ("reading", 2500, (155, 12)), ("pause", 10000, (175, 12, 16)))
@@ -169,7 +171,42 @@ def report(rows):
     return policy_report(rows, ARMS, [(case, arm) for case, _, _, arm in schedule()])
 
 
+def automatic_evidence(row):
+    # Warmup exchanges precede automatic compaction. They are not attempts
+    # at answering the final question, even when a preview was reused.
+    warmups = 2 if row["case"] == "mismatch" else 1
+    requests = sum(p.get("kind") == "answer" for p in row["posts"]) - warmups
+    return quality.evidence(
+        row.get("compactionQuality"),
+        origin="prepared" if row["reused"] else "foreground",
+        requests=requests,
+        updated=row["case"] == "correction",
+    )
+
+
 def policy_report(rows, policies, trials):
+    # Do not mutate archived results or let a stored pass flag promote an
+    # unverified row into the qualified count or its cost denominator.
+    evidence = {}
+    if tuple(policies) == AUTOMATIC_POLICIES:
+        links = [automatic_evidence(r) for r in rows]
+        certified = [
+            link == "verified"
+            and r["compactionQuality"]["answerCorrect"]
+            and r.get("suite") == "automatic-v1"
+            and r.get("automatic") is True
+            and r.get("correctionKept") is True
+            and r["status"] == "succeeded"
+            and r["manual"] is False
+            and r["prepared"] is (r["product"] == "prepare")
+            and (not r["reused"] or r["prepared"])
+            for r, link in zip(rows, links)
+        ]
+        evidence = dict(
+            compactionEvidence=dict(Counter(links)),
+            compactionVerified=bool(rows) and all(certified),
+        )
+        rows = [dict(r, passed=r["passed"] is True and ok) for r, ok in zip(rows, certified)]
     expected = Counter(trials)
     actual = Counter((r["case"], r["product"]) for r in rows)
     profiles = {
@@ -218,6 +255,7 @@ def policy_report(rows, policies, trials):
         )
     return dict(
         paired=paired,
+        **evidence,
         arms=arms,
         defaultEnabled=False,
         qualified=paired and all(r["passed"] and r["firstTextMs"] is not None for r in rows),

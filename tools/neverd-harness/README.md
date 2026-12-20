@@ -2188,9 +2188,16 @@ than two usable automatic levels.
 
 Only a single supported `low`, `medium` or `high` label is accepted. The
 check cannot execute tools or create a chat message. Missing, invalid or
-truncated verdicts fall back locally; cancellation, an expired chat,
-credential or payment rejection and rate limits stop the turn. Neither
-tool rounds nor answer retries start another check. Tool outcomes can
+truncated verdicts fall back locally. After HTTP 429 or a transient error
+with a positive `Retry-After`, the chat records the wait, then answers using
+the local fallback. It does not retry the check or spend an answer retry.
+A 429 without a positive delay uses the initial backoff. The wait must fit
+within 30 seconds, the configured request timeout and the remaining chat
+time. Otherwise the question stays editable without replacing a newer
+draft. Reopening a suspended wait does not send anything. Cancellation,
+expiry, explicit refusal, authentication or payment failure and a timeout
+before headers do not trigger an answer. Neither tool rounds nor answer
+retries start another check. Tool outcomes can
 still change the level. The `effort_judge_request` and
 `effort_judge_response` events record metadata, not the classifier prompt
 or free-form output.
@@ -2305,11 +2312,14 @@ In DeepSeek chats (including catalogued Morph aliases on Chat Completions,
 Responses and Messages), a public request too large to keep whole can
 contribute bounded, clearly marked excerpts instead: the beginning, the end,
 and a middle selection (up to 256 UTF-16 code units each). The middle
-selection prefers a verbatim window around the last explicit revision cue
-at a sentence boundary, such as “Correction:” or “更正”, outside fenced
-code. Otherwise it keeps recent short standalone lines. This is a selection
-hint, not a parser: it neither substitutes a value nor promotes an example
-to an instruction. Implicit or unrecognized revisions can still be missed. When that retained public prefix includes
+selection shares its 256 units across up to four recent revision windows.
+Explicit cues like “Correction:” and “更正” must begin a sentence outside
+fenced code and blockquotes. Nearby cues share space. Overlaps are merged,
+source order is preserved and gaps are marked. With no eligible cue, recent
+short standalone lines may be retained instead. This selects text, not
+values: it cannot resolve ambiguity or guarantee recall. To check an
+omission, open **Next message context** and choose **Show message**.
+When that retained public prefix includes
 excerpts, the next request and any continuation send the original questions
 and excerpts together as an ordered historical record, not separate new
 instructions. Excerpts retain their source identity and edit state. Editing
@@ -3672,6 +3682,9 @@ in both chats. They assert exactly one request per prompt and check that
 reopening a chat preserves the decision. Two more exercise real file reads
 through an error, a success and a batch. The `effort_judge` replays check
 classification, usage, fallbacks, rejection, retries and bypasses.
+`judge_recovery` checks 31 cooldown, deadline, rejection and restart cases.
+`revision_sets` checks 36 multi-correction histories, including edits,
+withdrawals, ambiguous changes and repeated compaction.
 `NeverDHarness.ChatEffort` runs the five-way comparison against loopback,
 including a planted wrong answer. `ChatPreview` tests 66 worker races and
 invalidations. `ChatPreviewPolicy` exercises 12 paired trials. `ChatArena`
@@ -4034,8 +4047,12 @@ The report separates summary, answer and continuation POSTs by cap and
 requested thinking settings. Counts, measured usage, estimation error and
 delivered cases apply only to that configuration. A missing counter is not
 measured zero; a requested switch is not proof the service honored it.
-The `deepseek-text-2` contract also requires zero tool definitions and
-explicit protocol-specific completion or length codes for every POST.
+The `deepseek-text-3` contract requires zero tool definitions and explicit
+protocol-specific completion or length codes for every POST. In addition
+to answer delivery, `checks.compactionQuality` requires a verified primary
+checkpoint, the retained correction and a consistent answer receipt.
+A stale summary is not a transmission failure. Older contracts cannot
+qualify a route under this version.
 A Morph Responses result cannot qualify native DeepSeek or a tool-enabled
 workspace. Unmeasured, incomplete or inconsistent routes stay `unknown`. These checks
 test internally consistent receipts, not the authenticity of imported data.
@@ -4152,6 +4169,12 @@ for line in sys.stdin:
   after that commit, with the intended question last. An abandoned preview
   does not count. Suffix requests have separate history checks. A missing
   receipt, including an old sample, is unknown, not evidence of loss.
+- When scoring a saved campaign or an automatic policy pair, the scorer
+  rechecks the link, digest format, source, answer request count and
+  correction signals. Missing or inconsistent receipts cannot qualify
+  even if the stored answer passed. `compactionEvidence` reports link status
+  separately. Automatic comparisons exclude unqualified samples from the
+  count of correct answers used to compute cost, without editing the input.
 - `origin` distinguishes manual, foreground and reused preparation.
   `summary`, `retained`, `incoming` and `answer` track exact old/new literals
   in different places. `previous` means only the old value occurred;

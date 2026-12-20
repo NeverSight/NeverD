@@ -16,7 +16,7 @@ import ChatPreview as preview  # noqa: E402
 import ChatScore as score  # noqa: E402
 import ChatStudies as studies  # noqa: E402
 
-POLICIES = ("foreground", "prepare")
+POLICIES = studies.AUTOMATIC_POLICIES
 # Same measured history and output reserve in both arms. No artificial token
 # receipts, edited state files, manual compaction or forced join in live runs.
 WARM = (
@@ -247,6 +247,25 @@ def run(args, model, server=None, output=None):
     if server:
         assert result["qualified"] and result["arms"]["prepare"]["tokensPerQualified"] is None
         assert not studies.policy_report(rows[:-1], POLICIES, trials)["paired"]
+        assert result["compactionVerified"]
+        for change in (
+            None,
+            dict(link="unknown"),
+            dict(link="mismatch"),
+            dict(answerCorrect=False),
+            dict(checkpointDigest="x" * 64),
+            dict(origin="manual"),
+            dict(answerRequests=0),
+        ):
+            first = dict(rows[0])
+            observation = first.pop("compactionQuality")
+            if change is not None:
+                first["compactionQuality"] = dict(observation, **change)
+            rated = studies.policy_report([first, *rows[1:]], POLICIES, trials)
+            assert rated["paired"] and not rated["compactionVerified"] and not rated["qualified"]
+            assert first["passed"] and rows[0]["compactionQuality"] == observation
+            if change is None:
+                assert rated["compactionEvidence"]["unknown"] == 1
     print(json.dumps(result))
     return 0 if result["qualified"] else 1
 
