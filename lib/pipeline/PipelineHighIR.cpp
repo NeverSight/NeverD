@@ -35,6 +35,7 @@
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/ir/med/X86/X86LinuxFormat.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/LinuxKernelTypes.h"
@@ -924,14 +925,14 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
                       Convention->PositionalArgumentSlots));
   // A direct call after split pushes needs the same MedIR stack PHI
   // whether or not another selected function contains an indirect call.
-  const bool KernelStack = !SetupArguments && Img.Arch == Arch::X64 &&
+  const bool KernelSetup = !SetupArguments && Img.Arch == Arch::X64 &&
                            Img.isELF() && isLinuxKernelTypeImage(Img);
   const auto StackPointer = getTargetRegInfo(Img.Arch).StackPointer;
   const bool NeedsCallSetup =
       !SetupArguments && llvm::any_of(Result.MedFuncs, [&](const auto &F) {
         bool Direct = false, JoinedSP = false;
         for (const auto &B : F.Blocks) {
-          if (KernelStack && !JoinedSP && B.Preds.size() > 1)
+          if (KernelSetup && !JoinedSP && B.Preds.size() > 1)
             JoinedSP = llvm::any_of(B.Phis, [&](const auto &Phi) {
               return Phi.Output.Kind == MedVar::Reg &&
                      Phi.Output.RegOff == StackPointer;
@@ -939,7 +940,18 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
           for (const auto &Op : B.Ops) {
             if (Op.Opcode == NdOp::INDIR_CALL)
               return true;
-            Direct |= Op.Opcode == NdOp::CALL;
+            if (Op.Opcode != NdOp::CALL)
+              continue;
+            Direct = true;
+            // A runtime format needs the shared reaching-word proof
+            // even in a direct-only selection. Literal calls already
+            // have their exact operands from lowering.
+            if (KernelSetup && !Op.ExactArguments && !Op.SourceCallHint &&
+                Op.CalleeRegisterArgs > 0 && Op.NumInputs &&
+                Op.Inputs[0].isConst())
+              if (const auto *Log = x86LinuxLogger(&Img, Op.Inputs[0].ConstVal);
+                  Log && Op.CalleeRegisterArgs > Log->FixedCount)
+                return true;
           }
           if (Direct && JoinedSP)
             return true;

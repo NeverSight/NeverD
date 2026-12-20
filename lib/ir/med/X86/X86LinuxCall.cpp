@@ -1481,7 +1481,7 @@ void indexExceptionFrames(const BinaryImage &Image, X86LinuxCalls &Calls,
 void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
   std::optional<va_t> ExceptionEntry;
   const Symbol *Return = nullptr, *Kernel = nullptr, *User = nullptr;
-  bool AmbiguousReturn = false;
+  bool AmbiguousReturn = false, AmbiguousPage = false;
   llvm::SmallVector<const Symbol *, 32> Entries;
   using ABI = X86LinuxCalls::Paravirt::Contract;
   ParavirtIndex PV;
@@ -1490,6 +1490,13 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
     if (S.IsSection || S.IsBoundaryGuess || S.Origin != NameOrigin::Stated)
       continue;
     PV.collect(Image, S);
+    if (!S.IsFunc && S.Name == "hv_hypercall_pg" && S.Size == 8 &&
+        !Image.IsRelocatable && Image.isDataAddress(S.Addr) &&
+        !Image.hasBytePatchIn(S.Addr, S.Size)) {
+      AmbiguousPage |= Calls.HyperVPage && *Calls.HyperVPage != S.Addr;
+      Calls.HyperVPage = S.Addr;
+      continue;
+    }
     if (auto Store = userStore(Image, S)) {
       if (Selected.try_emplace(S.Addr, &S).second)
         Calls.Direct.try_emplace(S.Addr, std::move(*Store));
@@ -1625,6 +1632,8 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
         PV.Helpers.try_emplace(S.Addr, *Contract);
     }
   }
+  if (AmbiguousPage)
+    Calls.HyperVPage.reset();
   if (!AmbiguousReturn && Return && Kernel && User &&
       restoresExceptionFrame(Image, *Return, Kernel->Addr, User->Addr))
     Calls.ExceptionReturn = Return->Addr;
@@ -2554,8 +2563,7 @@ bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
       // A linked i386 absolute address has a single literal copy.
       // A RIP-relative address also adds the instruction displacement.
       const size_t Back = TRI.PointerSize == 4 ? 1 : 2;
-      if (GlobalRoot && !Offsets.empty() && End >= Back &&
-          B.Ops[End - Back].Addr == Op.Addr &&
+      if (GlobalRoot && End >= Back && B.Ops[End - Back].Addr == Op.Addr &&
           B.Ops[End - Back].Opcode == NdOp::COPY &&
           B.Ops[End - Back].NumInputs == 1 &&
           B.Ops[End - Back].Inputs[0].isConst()) {
@@ -2846,6 +2854,43 @@ X86LinuxCalls::efiRuntimeCall(const BinaryImage &Image, const LowFunc &Func,
   if (Slot >= std::size(Payload) || !Payload[Slot])
     return std::nullopt;
   return Bind(Payload[Slot]);
+}
+
+// asm/mshyperv.h: the GPA and fast16 wrappers end with MOV to R8
+// followed by CALL_NOSPEC. The fast8 wrapper has no third input. Do
+// not infer this layout merely from an indirect call using R8.
+std::optional<X86LinuxCall>
+X86LinuxCalls::hyperVPageCall(const BinaryImage &Image, const LowFunc &Func,
+                              const LowBlock &Block, size_t Index,
+                              const NdVar &Target, std::optional<va_t> Slot,
+                              size_t &Work) const {
+  if (!HyperVPage || !Index || !Target.isReg() || Target.Offset == R8 ||
+      Image.functionHasBytePatch(Func.Entry))
+    return std::nullopt;
+  const auto &Move = Block.Ops[Index - 1];
+  if (Move.Opcode != NdOp::COPY || Move.Output != NdVar::reg(R8, 8) ||
+      Move.NumInputs != 1 || !Move.Inputs[0].isReg() ||
+      Move.Inputs[0].Size != 8)
+    return std::nullopt;
+  // A null check can separate the original load and the transfer.
+  // Keep the loaded pointer as the target, not its initial contents.
+  if (!Slot) {
+    const auto Path = parameterPath(Image, *this, Func, Block, Index, Target,
+                                    Work, /*GlobalRoot=*/true);
+    if (Path && Path->Value.isConst() && Path->Offsets.empty())
+      Slot = Path->Value.Offset;
+  }
+  if (Slot != HyperVPage)
+    return std::nullopt;
+  X86LinuxCall Call;
+  Call.Result = RAX;
+  Call.ResultBytes = 8;
+  // The wrapper clobbers AX, CX, DX and R8-R11, not DI or SI.
+  Call.Preserved = family(RDI) | family(RSI);
+  for (const auto Reg : {RCX, RDX, R8})
+    Call.Arguments.Parameters.push_back(
+        {SourceABICarrierKind::IntegerRegister, Reg, 0, 8});
+  return Call;
 }
 
 std::optional<X86LinuxCall>

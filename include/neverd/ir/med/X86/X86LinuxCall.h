@@ -71,6 +71,11 @@ struct X86LinuxCalls {
   llvm::DenseMap<va_t, X86LinuxCall> Direct;
   llvm::DenseSet<va_t> Pairs;
   std::optional<va_t> XenTrampoline;
+  std::optional<va_t> HyperVPage;
+  std::optional<X86LinuxCall>
+  hyperVPageCall(const BinaryImage &Image, const LowFunc &Func,
+                 const LowBlock &Block, size_t Index, const NdVar &Target,
+                 std::optional<va_t> Slot, size_t &Work) const;
   std::optional<va_t> EfiCall;
   std::optional<X86LinuxCall> efiRuntimeCall(const BinaryImage &Image,
                                              const LowFunc &Func,

@@ -7832,7 +7832,9 @@ TEST(MedABIPass, LoadedSysVCallbackNeedsTheWholeSetupSuffix) {
   constexpr Arch A = Arch::X64;
   const auto &TRI = getTargetRegInfo(A);
   const auto Layout = TRI.integerArgumentLayout(BinaryFormat::ELF);
-  for (bool LastWritten : {false, true}) {
+  for (auto [LastWritten, Split] :
+       {std::pair{false, false}, {true, false}, {false, true}, {true, true}}) {
+    SCOPED_TRACE(Split);
     SCOPED_TRACE(LastWritten);
     MedFunc F;
     F.Entry = 0x1000;
@@ -7885,7 +7887,15 @@ TEST(MedABIPass, LoadedSysVCallbackNeedsTheWholeSetupSuffix) {
     Call.Opcode = NdOp::INDIR_CALL;
     Call.CallSiteId = 2;
     Call.addInput(Target);
-    Join.Ops.push_back(Call);
+    // A checked target can fall through to a separate call block.
+    if (Split) {
+      Join.Succs = {5};
+      auto &Continue = F.Blocks.emplace_back();
+      Continue.Id = 5;
+      Continue.StartAddr = F.Entry + 80;
+      Continue.Preds = {4};
+    }
+    F.Blocks.back().Ops.push_back(Call);
     BinaryImage Image;
     Image.Arch = A;
     Image.Format = BinaryFormat::ELF;

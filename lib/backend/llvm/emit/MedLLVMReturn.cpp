@@ -315,15 +315,9 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     for (unsigned I = 0;
          I < CurMedFunc->MultiReturn.size() && I < ST->getNumElements(); ++I) {
       const auto &RR = CurMedFunc->MultiReturn[I];
-      // Copy propagation can remove the write to the primary result
-      // register. A whole integer pair still carries its first word on
-      // RETURN, exactly as on the scalar and HighC paths. A narrow read
-      // or a control operand cannot supply it.
       const bool Forwarded =
-          I == 0 && hasPropagatedIntegerReturnValue(Op, TargetArch, RR.Size) &&
-          Op.Inputs[0].Size == RR.Size &&
-          isWholeIntegerReturnPair(CurMedFunc->MultiReturn,
-                                   getTargetRegInfo(TargetArch));
+          I == 0 &&
+          hasPropagatedFirstPairWord(Op, TargetArch, CurMedFunc->MultiReturn);
       const MedVar *RV = Forwarded ? &Op.Inputs[0] : findRegVar(RR.RegOff);
       auto *FT = ST->getElementType(I);
       llvm::Value *V = nullptr;
