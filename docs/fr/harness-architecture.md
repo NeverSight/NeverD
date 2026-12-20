@@ -30,6 +30,10 @@ Le [Centre d’outils](harness-tools.md) permet d’enregistrer une seule fois l
 
 Les clients externes utilisent `neverd-harness gateway --stdio` sans avoir à ouvrir de fenêtre. Ils partagent un catalogue, mais ni les fournisseurs en cours d’exécution, ni les identifiants d’accès, ni les conversations. Pour examiner une entrée précise ou une session de l’atelier explicitement partagée, utilisez [NeverD MCP](../../tools/neverd-mcp/README.md) avec `--file` ou `--attach`. Les deux méthodes d’enregistrement utilisent par défaut le nom `neverd`. Si vous les combinez dans la configuration d’un même client, attribuez un nom distinct à la connexion directe avec `--name`.
 
+L’inspecteur de preuves utilise le worker ou le fournisseur MCP choisi dès la prochaine lecture. Une lecture en cours conserve sa source. Dans le chat du plugin, une adresse saisie dans la question ne suffit pas pour naviguer. Il faut une lecture complète et réussie, avec une adresse résolue par le worker toujours connecté à la même session. Le poste de travail vérifie à nouveau le projet, la session et la révision. Les anciennes preuves restent consultables.
+
+Même sans le plugin de chat, le poste de travail annonce ses opérations `handoff` dans `get_info`. Harness vérifie que l’opération et la consultation du reçu sont prises en charge avant d’enregistrer une intention d’écriture. Si l’ouverture hors ligne renvoie `project_locked` avant toute écriture, le renommage reste en attente (`pending`) pour examen dans le poste de travail. Si la réponse à une écriture en direct se perd, consultez le reçu sans répéter l’écriture.
+
 ## Passer d’une fenêtre à l’autre sans modèle
 
 1. **Ouvrir une preuve.** Dans [l’inspecteur](../../tools/neverd-harness-gui/ui/EvidenceView.qml), cherchez une fonction par son nom avec le processus natif et ouvrez-la dans l’atelier NeverD. Le [lien](gui.md) utilise l’adresse relative résolue et la vue, pas la requête. Après déplacement ou si plusieurs projets ont les mêmes octets, choisissez la destination. Une autre version est refusée. Si la révision ou la position reste incertaine, seule la preuve historique s’affiche.

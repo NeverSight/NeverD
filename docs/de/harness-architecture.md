@@ -30,6 +30,10 @@ Im [Tool-Center](harness-tools.md) registrieren Sie lokale MCP-Server und geeign
 
 Externe Clients verwenden `neverd-harness gateway --stdio` ohne geöffnetes Fenster. Sie teilen sich einen Katalog, aber keine laufenden Provider, Zugangsdaten oder Gespräche. Um eine bestimmte Eingabe oder eine ausdrücklich freigegebene Sitzung der Arbeitsumgebung zu untersuchen, verwenden Sie [NeverD MCP](../../tools/neverd-mcp/README.md) mit `--file` oder `--attach`. Beide Registrierungswege verwenden standardmäßig den Namen `neverd`. Wenn Sie beide in derselben Clientkonfiguration nutzen, geben Sie der direkten Verbindung mit `--name` einen eigenen Namen.
 
+Der Beleginspektor verwendet den ausgewählten Worker oder MCP-Anbieter ab dem nächsten Lesevorgang. Laufende Abfragen behalten ihre Quelle. Im Plugin-Chat ist eine Adresse aus der Frage kein Sprungziel. Nur ein vollständig und erfolgreich gelesener Beleg mit einer vom selben, noch verbundenen Worker aufgelösten Adresse erlaubt den Sprung. Die Workbench prüft Projekt, Sitzung und Revision erneut. Frühere Belege bleiben lesbar.
+
+Auch ohne Chat-Plugin meldet die Workbench ihre `handoff`-Operationen über `get_info`. Harness prüft vor dem Vermerken der Schreibabsicht, ob die Operation und die Abfrage der Bestätigung unterstützt werden. Meldet das Offline-Öffnen vor dem Schreiben `project_locked`, bleibt die Umbenennung zur Prüfung in der Workbench auf `pending`. Geht die Antwort nach dem Schreiben in der aktiven Sitzung verloren, nur die Bestätigung abfragen, nicht erneut schreiben.
+
 ## Verknüpfte Fenster ohne Modell
 
 1. **Beleg öffnen.** In der [Belegansicht](../../tools/neverd-harness-gui/ui/EvidenceView.qml) mit dem nativen Worker nach einer Funktion suchen und im NeverD-Arbeitsbereich öffnen. Der [Link](gui.md) verwendet aufgelöste relative Adresse und Ansicht statt Suchtext. Nach einem Umzug oder bei mehreren Projekten mit identischen Bytes das Ziel auswählen. Andere Builds werden abgelehnt. Ohne bestätigte Position oder Revision bleibt der historische Beleg sichtbar.

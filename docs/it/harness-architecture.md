@@ -30,6 +30,10 @@ Nel [Centro strumenti](harness-tools.md) registri una sola volta i server MCP lo
 
 I client esterni usano `neverd-harness gateway --stdio` senza dover tenere aperta una finestra. Condividono un catalogo, non i provider in esecuzione, le credenziali o le conversazioni. Per esaminare uno specifico file di input o una sessione dell’ambiente di lavoro condivisa esplicitamente, usa [NeverD MCP](../../tools/neverd-mcp/README.md) con `--file` o `--attach`. Entrambe le modalità di registrazione usano per impostazione predefinita il nome `neverd`. Se le usi entrambe nella configurazione di uno stesso client, assegna alla connessione diretta un nome distinto con `--name`.
 
+L’ispettore delle evidenze usa il worker o il fornitore MCP selezionato dalla lettura successiva. Una lettura in corso mantiene la propria origine. Nella chat del plugin un indirizzo nella domanda non basta per la navigazione. Serve una lettura completa e riuscita con un indirizzo risolto dallo stesso worker ancora collegato. Il banco di lavoro ricontrolla progetto, sessione e revisione. Le evidenze precedenti restano consultabili.
+
+Anche senza il plugin di chat, il banco di lavoro indica in `get_info` le operazioni `handoff` supportate. Prima di registrare l’intenzione di scrivere, Harness verifica che siano supportate l’operazione e la consultazione della ricevuta. Se l’apertura offline restituisce `project_locked` prima della scrittura, la proposta di rinomina resta `pending` per la revisione nel banco di lavoro. Se si perde la risposta a una scrittura nella sessione attiva, consultare la ricevuta senza ripetere la scrittura.
+
 ## Passaggio tra finestre senza modello
 
 1. **Aprire la prova.** Nell’[ispettore](../../tools/neverd-harness-gui/ui/EvidenceView.qml), cercare una funzione per nome con il processo nativo e aprirla nell’area di lavoro NeverD. Il [collegamento](gui.md) usa l’indirizzo relativo risolto e la vista, non la ricerca. Dopo uno spostamento o con progetti dai byte identici, scegliere la destinazione. Una build diversa viene rifiutata. Se posizione o revisione non sono verificabili resta la prova storica.
