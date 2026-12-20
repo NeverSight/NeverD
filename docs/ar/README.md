@@ -1,6 +1,6 @@
 **اللغات**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](README.md)
 
-<!-- i18n-source: 7c261aebc397b5f7497ab11462ea22965c33e01bca20ed09a2326411413228c9 -->
+<!-- i18n-source: 61ad149cdcd4a94b1fcdaa480ee6b3e9c73eab98de805c1a5000bcda904cfda7 -->
 
 [← مشروع NeverD](project.md)
 
@@ -31,7 +31,7 @@
 | [بيئة العمل المكتبية](gui.md) | تخطيط أداة تفكيك كلاسيكي وعامل منفصل وقواعد بيانات المشاريع والتوطين واتصالات MCP |
 | [NeverD Harness](../../tools/neverd-harness/README.md) | محادثات المشاريع وبروتوكولات النماذج والتحليل المفوض والذاكرة القابلة للنقل وإضافة الدردشة الرسومية |
 | [مركز أدوات Harness وبوابة MCP](harness-tools.md) | دليل موحّد لخوادم MCP المحلية وإضافات العمليات، مع أذونات منفصلة لـ Harness والعملاء الخارجيين |
-| [معمارية Harness ومنضدة العمل](harness-architecture.md) | مقترح للتحقيق في عدة عناصر والتحقق من الأدلة ومراجعة التعديلات في المشروع النشط |
+| [معمارية Harness ومنضدة العمل](harness-architecture.md) | التحقيق في عدة عناصر والتحقق من الأدلة ومراجعة التعديلات في المشروع النشط |
 | [أقسام صورة التحليل](analysis-sections.md) | إضافة الشيفرة والبيانات المجسدة عبر C ABI والعامل وCLI وبيئة العمل؛ العروض الأصلية وحفظ المشروع |
 | [التعرّف على المكتبات](library-recognition.md) | هويات STL وATL/MFC وCOM وlibc المدعومة بالأدلة، وملفات التعريف وطي شيفرة C القابل للتراجع |
 | [سجل تحقق سطح المكتب](gui-qualification.md) | أدلة GUI المقاسة وحدود الحزم والتحقق المتبقي للمنصات |
