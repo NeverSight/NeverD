@@ -14423,6 +14423,22 @@ it is read. A linker merges the index rows of consecutive routines that
 unwind alike, so there a call to an address inside a complete row names a
 function candidate as well. It needs a callable exit as the others do, and
 a sized function symbol still owns its interior.
+A call that is the last thing a routine does is compiled into a jump, which
+no table lists and no call names. In such one-state code each routine known
+is read from its start along its own branches, as far as the next start
+known, so the words it keeps among its instructions are never read as
+instructions; a routine is one run of code, so an unconditional jump of it
+to before its start, or past the next start, goes to a routine of its own.
+That target is a candidate like a called one, each one found bounds the
+routine before it and is read in turn, and the bounded decode still judges
+it. A sweep of the bytes cannot do this: a word of a table that holds
+`0x0800E769` reads as a jump.
+The bounded decode of an ARM candidate ends a path at a word the routine's
+own instructions read by an offset from the program counter. Such words
+follow the code that reads them, past a return or a call that does not come
+back, and decode as nothing the routine executes; taking them for code
+refused every routine that ends by calling one the image does not show to
+be without return, and every routine that jumps to one.
 After following landing pads, the loader can establish Thumb at an
 unreferenced compact EHABI entry. One straight-line body must match the
 complete unwind recipe, including the saved register list, any r7-based

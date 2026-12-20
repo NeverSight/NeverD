@@ -3641,6 +3641,108 @@ leaf:
   EXPECT_FALSE(Detects(*Both, Start + 16));
 }
 
+// A call that is the last thing a routine does is compiled into a jump. In
+// code of one instruction state, a jump that leaves the routine it is in,
+// past the start of the next routine known, names a routine as a call
+// does; a routine's own branch names none, and neither does code nothing
+// reaches. A routine whose last call does not come back keeps the words
+// its instructions read right after that call: they are no code of it,
+// whether or not the routine called is known never to return.
+TEST_F(ELFARM32ModeTest, AJumpThatLeavesItsRoutineNamesARoutineOfOneStateCode) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+
+  const std::string Code = R"(
+.text
+.thumb
+.globl _start
+.type _start,%function
+.thumb_func
+_start:
+  push {r4, lr}
+  bl first
+  bl mid
+  bl stops
+  pop {r4, pc}
+.balign 16
+.thumb_func
+first:
+  cbz r0, 1f
+  b.w far
+1:
+  movs r0, #0
+  bx lr
+.balign 16
+.thumb_func
+mid:
+  movs r0, #3
+  b 2f
+2:
+  bx lr
+.balign 16
+.thumb_func
+far:
+  ldr r0, =0x12345678
+  bx lr
+  .ltorg
+.balign 16
+.thumb_func
+never:
+  movs r0, #9
+  bx lr
+.balign 16
+.thumb_func
+stops:
+  ldr r0, =0x1234b8b8
+  cbz r1, 3f
+  bx lr
+3:
+  bl mid
+  .ltorg
+)";
+  // Tag_CPU_arch v7E-M with Tag_CPU_arch_profile 'M'.
+  const std::string OneState = R"(
+.syntax unified
+.eabi_attribute 6, 13
+.eabi_attribute 7, 77
+)" + Code;
+  const std::string TwoStates = ".syntax unified\n" + Code;
+  auto Detects = [&](BinaryImage &Image, va_t Address) {
+    Decoder Dec;
+    if (!Dec.init(Image))
+      return false;
+    return llvm::any_of(FuncDetector().detect(Image, Dec),
+                        [&](const auto &F) { return F.first == Address; });
+  };
+
+  auto Image = loadStrippedSharedAssembly("one_state_jump", OneState,
+                                          /*StripSections=*/false,
+                                          /*WithStart=*/true);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  ASSERT_EQ(Image->ARMRequiredMode, InstructionMode::Thumb);
+  const va_t Start = clearThumbBit(Image->Entry);
+  const va_t First = Start + 0x10, Mid = Start + 0x20, Far = Start + 0x30,
+             Never = Start + 0x40, Stops = Start + 0x50;
+  EXPECT_TRUE(Detects(*Image, First));
+  EXPECT_TRUE(Detects(*Image, Mid));
+  // Only the jump out of `first` names it.
+  EXPECT_TRUE(Detects(*Image, Far));
+  // The branch of `mid` stays inside it.
+  EXPECT_FALSE(Detects(*Image, Mid + 4));
+  EXPECT_FALSE(Detects(*Image, Never));
+  // The word after its last call is read by the routine's first
+  // instruction, and no instruction is read from it.
+  EXPECT_TRUE(Detects(*Image, Stops));
+
+  // With two states the code nothing calls has no known state.
+  auto Both = loadStrippedSharedAssembly("two_state_jump", TwoStates,
+                                         /*StripSections=*/false,
+                                         /*WithStart=*/true);
+  ASSERT_TRUE(static_cast<bool>(Both)) << llvm::toString(Both.takeError());
+  ASSERT_EQ(Both->ARMRequiredMode, InstructionMode::Default);
+  EXPECT_FALSE(Detects(*Both, clearThumbBit(Both->Entry) + 0x30));
+}
+
 // An M-profile image has system instructions of its own.  Its decoders read
 // them, and a critical section that saves PRIMASK, masks interrupts and
 // restores it is read by both routes as the instructions it holds.
