@@ -2554,11 +2554,8 @@ void CodeText::paintEvent(QPaintEvent *event) {
     paintRows(painter, event->region(), true);
   } else {
     QVector<Row> painted(knownRows_.size());
-    for (Row &row : painted)
-      row.number = UnknownRow;
     paintRows(painter, event->region(), false, &painted);
-    if (!viewChanged_ && !rowsKnown(painted))
-      updateView();
+    checkRows(painted, event->region());
   }
   if (PaintCheck::enabled())
     PaintCheck::painted(
@@ -2575,18 +2572,31 @@ void CodeText::updateView() {
   QMetaObject::invokeMethod(this, &CodeText::showChanges, Qt::QueuedConnection);
 }
 
-bool CodeText::rowsKnown(const QVector<Row> &painted) const {
+void CodeText::checkRows(const QVector<Row> &painted, const QRegion &region) {
   const RowFrame frame = rowFrame();
-  if (!(frame == knownFrame_))
-    return false;
-  const RowsContext context = rowsContext();
-  for (qsizetype at = 0; at < knownRows_.size(); ++at) {
-    const bool seen = at < painted.size() && painted[at].number != UnknownRow;
-    if (!((seen ? painted[at] : rowAt(context.first + int(at), context)) ==
-          knownRows_[at]))
-      return false;
+  if (frame != knownFrame_) {
+    // A paint in a different frame can cross the old row boundaries.
+    knownRows_.clear();
+    updateView();
+    return;
   }
-  return true;
+  const RowsContext context = viewChanged_ ? RowsContext{} : rowsContext();
+  for (int at = 0; at < knownRows_.size(); ++at) {
+    Row &known = knownRows_[at];
+    if (region.intersects(
+            QRect(0, at * frame.lineHeight, frame.width, frame.lineHeight))) {
+      if (painted[at] == known)
+        continue;
+      // An exposure can paint only part of a row between two changes.
+      // Even if the second restores the original row before showChanges,
+      // those pixels still need painting. A blank row counts too.
+      known.number = UnknownRow;
+      updateView();
+    } else if (!viewChanged_ && rowAt(context.first + at, context) != known) {
+      // Look for changes outside the exposure that no one announced.
+      updateView();
+    }
+  }
 }
 
 void CodeText::showChanges() {

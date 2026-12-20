@@ -460,11 +460,10 @@ private:
   /// Has the viewport paint the rows whose painting changed since it was last
   /// told what they show, and no other.
   void showChanges();
-  /// Whether every row is painted from what the viewport was last told: not
-  /// so after a change that no one said (updateView), which the view looks
-  /// for as it paints.  \p painted holds what the rows just painted were
-  /// painted from, the others being unknown.
-  bool rowsKnown(const QVector<Row> &painted) const;
+  /// Invalidate rows touched by an intermediate paint and check for changes
+  /// outside it. Within \p region an entry left empty in \p painted means
+  /// that only the background was painted.
+  void checkRows(const QVector<Row> &painted, const QRegion &region);
   int visibleLines() const;
   int lineAt(int y) const;
   int columnAt(int line, int x) const;

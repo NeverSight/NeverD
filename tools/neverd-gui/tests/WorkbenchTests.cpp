@@ -11420,6 +11420,14 @@ private slots:
     rows.change(QStringLiteral("a word under the cursor"), 12,
                 [&] { keys(Qt::Key_Right, 1); });
     QCOMPARE(code->cursorWord(), QStringLiteral("v7"));
+    // An exposure can paint part of a row while a search is active, even
+    // if the search is cleared before the queued comparison sees it.
+    rows.change(QStringLiteral("a search painted then cleared"), 1, [&] {
+      code->setSearchHighlight({QStringLiteral("0"), Qt::CaseInsensitive});
+      viewport->repaint(0, code->cursorViewportRect().top(), viewport->width(),
+                        rowHeight / 2);
+      code->setSearchHighlight({});
+    });
     // A locked word keeps its color in the rows that spell it.
     auto &locks = bench.session.highlightLocks();
     rows.change(QStringLiteral("a locked word"), 4,
