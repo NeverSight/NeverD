@@ -1249,20 +1249,23 @@ TEST(CSourcePresentation, LLVMRecordInventoryIgnoresCommentsAndLiterals) {
       Options.Format = Format;
       Options.PreserveLLVMFunctionTypes = true;
       Options.LLVMSources = &Sources;
-      // Observe token lookup before the emitter rules out a function as
-      // evidence for a record. Comments and literals must reach neither step.
+      // The external object is a code identifier, but its name alone is
+      // not evidence for a record. Comments and literals reach neither step.
       bool SawCodeIdentifier = false;
+      bool CheckedDefinitions = false;
       Options.RecordSourceName = [&](llvm::StringRef Word) {
+        SawCodeIdentifier |= Word == "real_identifier";
         EXPECT_NE(Word, "comment_record");
         EXPECT_NE(Word, "literal_record");
         EXPECT_NE(Word, "entry");
         return std::string{};
       };
       Options.RecordDefinitions = [&](const std::vector<TypeRef> &Types) {
+        CheckedDefinitions = true;
         for (auto Type : Types) {
           while (Type->Kind == NdTypeKind::Ptr)
             Type = Type->ElemType;
-          SawCodeIdentifier |= Type->SourceName == "real_identifier";
+          EXPECT_NE(Type->SourceName, "real_identifier");
           EXPECT_NE(Type->SourceName, "read_value");
           EXPECT_NE(Type->SourceName, "comment_record");
           EXPECT_NE(Type->SourceName, "literal_record");
@@ -1273,7 +1276,9 @@ TEST(CSourcePresentation, LLVMRecordInventoryIgnoresCommentsAndLiterals) {
       std::string Text;
       llvm::raw_string_ostream Stream(Text);
       ASSERT_TRUE(LLVMCEmitter().emit(*Module, Stream, Options));
-      EXPECT_TRUE(SawCodeIdentifier);
+      EXPECT_TRUE(SawCodeIdentifier) << Text;
+      EXPECT_TRUE(CheckedDefinitions);
+      EXPECT_NE(Text.find("real_identifier"), std::string::npos) << Text;
       EXPECT_NE(Text.find("comment_record entry"), std::string::npos) << Text;
       EXPECT_NE(Text.find("\"literal_record\""), std::string::npos) << Text;
       CSourceMap Map;
@@ -1281,8 +1286,10 @@ TEST(CSourcePresentation, LLVMRecordInventoryIgnoresCommentsAndLiterals) {
       std::string Mapped;
       llvm::raw_string_ostream MappedStream(Mapped);
       SawCodeIdentifier = false;
+      CheckedDefinitions = false;
       ASSERT_TRUE(LLVMCEmitter().emit(*Module, MappedStream, Options));
-      EXPECT_TRUE(SawCodeIdentifier);
+      EXPECT_TRUE(SawCodeIdentifier) << Mapped;
+      EXPECT_TRUE(CheckedDefinitions);
       EXPECT_EQ(Mapped, Text);
       bool CallAnchored = false;
       for (const auto &Anchor : Map.Anchors)
