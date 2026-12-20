@@ -29,6 +29,7 @@
 #include "../render/X86/I386Regparm.h"
 #include "../render/X86/I386WideStackArguments.h"
 #include "../render/X86/Win64CallStackInput.h"
+#include "../render/X86/X86LinuxThunk.h"
 #include "../render/X86/X86NativeFeatures.h"
 #include "../render/X86/X86UD0.h"
 #include "HighCWriter.h"
@@ -51,6 +52,7 @@
 #include "neverd/ir/high/HighPointerTypeInference.h"
 #include "neverd/ir/high/HighSourceFlow.h"
 #include "neverd/ir/high/ItaniumHandlers.h"
+#include "neverd/ir/low/X86/X86LinuxRetpoline.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/libc/LibCFloatingArguments.h"
@@ -328,6 +330,9 @@ HighCWriter::conventionPrefix(const HighFunc &Func,
     return sourceConventionAttribute(Func.SourceTypeHint->Convention).str();
   if (Func.I386Regparm)
     return i386RegparmAttribute(*Func.I386Regparm).str();
+  if (Opts.Image &&
+      isX86LinuxPreemptDefinition(*Opts.Image, Func.Entry, Func.Name))
+    return X86LinuxPreemptConvention.str();
   if (Opts.TheArch == Arch::X64 && DebugFn) {
     // A Win64 member, an indirect result or a stated fastcall callee takes
     // the Microsoft convention. On System V (ELF and Mach-O) nothing differs

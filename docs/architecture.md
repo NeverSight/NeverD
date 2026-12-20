@@ -18509,7 +18509,15 @@ agree, the call to `error_entry` consumes the error code or pushed
 sentinel, IP and CS after the six register arguments. A matching Xen
 pop/pop/jump shim first restores RCX and R11. An IRQ shim instead pushes
 the vector. These facts hold whether the jump is expanded or the vector
-is a separate function. At a verified transfer to `error_return`, read
+is a separate function. INT3 may copy the sentinel and the five hardware
+words below the interrupted stack. Verify all six pushes and the CS
+branch over them. Materialize the original words before joining the two
+stack pointers so the user edge reads initialized IP and CS. For an IST
+split, require the kernel-side calls and jump to the paranoid exit before
+binding the user-side save. Neither proof replaces the kernel edge.
+A co-selected save routine needs the same six GPRs and three stacked
+inputs even when a field is only exposed through the saved frame.
+At a verified transfer to `error_return`, read
 the saved words from the current frame after the handler, not from the
 original interrupted stack. This models the transfer, not all effects of
 the eventual exception return.
@@ -18824,6 +18832,19 @@ recover the indirect register operand so that its definition is not dead.
 Do not substitute the caller's stack pointer for the value inside the
 thunk or infer an argument list from the thunk name.
 
+A Linux preemption thunk saves the integer caller-saved registers around
+a call to the scheduler. Check the save sequence, linked scheduler and
+complete restore through the return. On amd64 the jump to the shared
+pops still belongs to the caller's frame. On i386 the entry may be a
+sized code label. Both C writers mark a verified definition as preserving
+the registers and disable sibling calls: restoring the registers *before*
+a tail jump would let the scheduler overwrite them.
+
+For the i386 bitmap zero-area search, the initial start is in ECX even
+though the backedge computes a replacement. Keep map, size and start in
+the three regparm slots and count, alignment mask and offset on the
+stack. Selecting the bit-search helpers must not shift those arguments.
+
 `X86LinuxCall` indexes linked kernel helper contracts before SSA. On both
 x86 ABIs, `putuser.S` takes the pointer in CX and the data in the matching
 view of AX (also EDX for an eight-byte store on i386). The result is the
@@ -18971,6 +18992,10 @@ their first argument as a context. A variadic wrapper can dispatch a
 fixed-prototype callback through a named parameter, as when forwarding
 a prepared `va_list`. Neither the ellipsis nor a variadic callback proves
 such a dispatch. The register-save area does not add named parameters.
+Direct image accesses and field updates on an independent allocation in
+a device factory need not alias the private save area. Continue to check
+the stored value for escape, and do not assume an unknown call returns a
+fresh allocation.
 After proving the frame, bind a missing named input only to its own
 full-width entry copy. In a linked amd64 kernel, a sparse callback
 that reads the sixth integer argument still needs the five preceding

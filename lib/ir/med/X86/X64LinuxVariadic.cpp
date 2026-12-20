@@ -219,6 +219,27 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
            Op.MemoryOrdering == NdMemoryOrdering::None &&
            NamedBase(Op.Inputs[0]) == 0;
   };
+  // RIP-relative memory operands can still have a single address
+  // materialization here, before general copy propagation. A direct
+  // image access (e.g. vmcoreinfo_size in BSS) cannot alias this
+  // activation's private stack. Check the stored value separately.
+  auto ImageAccess = [&](const MedOp &Op, unsigned Bytes) {
+    if (Op.MemoryOrdering != NdMemoryOrdering::None)
+      return false;
+    const auto *Address = &Op.Inputs[0];
+    if (!Address->isConst()) {
+      const auto D = Defs.find(*Address);
+      if (!D.Op || D.Ambiguous || D.Op->Opcode != NdOp::COPY ||
+          !D.Op->Inputs[0].isConst())
+        return false;
+      Address = &D.Op->Inputs[0];
+    }
+    const auto VA = Address->ConstVal;
+    const auto *Segment = Image.getSegmentFor(VA);
+    return Segment && Segment->isReadable() &&
+           Bytes <= Segment->Size - (VA - Segment->VA) &&
+           !Image.isCodeAddress(VA);
+  };
   auto Lists = findKernelVaLists(F, Fixed, Offsets, ContextAccess);
   if (Lists.empty())
     return;
@@ -380,6 +401,18 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
       case NdOp::CALL:
         if (!Op.Inputs[0].isConst() || Op.NumInputs == 1)
           return false;
+        if (Log->Form == Prefix::Factory) {
+          // Only follow the factory's fresh allocation. Do not allow
+          // a generic consumer to return the cursor or a frame alias.
+          // Its arguments are checked by the worklist below.
+          const auto *S = Image.findSymbolAt(Op.Inputs[0].ConstVal);
+          if (!S || S->Name != "kmalloc_trace" || !S->IsFunc ||
+              S->Origin != NameOrigin::Stated || S->IsBoundaryGuess ||
+              S->IsSection || !Image.isCodeAddress(S->Addr) ||
+              Image.functionHasBytePatch(S->Addr))
+            return false;
+          break;
+        }
         // Both consumers return a separately allocated object, never
         // storage from the register save area. clkdev also links the
         // result into the global clock list after formatting the name.
@@ -504,10 +537,10 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
         const auto At = Offsets.offset(Op.Inputs[0]);
         const auto Bytes =
             Op.Opcode == NdOp::STORE ? Op.Inputs[1].Size : Op.Output.Size;
-        // Retain context accesses. An escaping va_list or register
-        // save pointer is not an ordinary field update.
         if (!At && !ContextAccess(Op) && !MessageSlot(Op, Bytes) &&
+            !ImageAccess(Op, Bytes) &&
             !((Repeated || Log->Form == Prefix::Clock ||
+               Log->Form == Prefix::Factory ||
                (Guarded && Op.Opcode == NdOp::LOAD)) &&
               Op.MemoryOrdering == NdMemoryOrdering::None &&
               ExternalValue(Op.Inputs[0])))

@@ -31,11 +31,14 @@
 #include "neverd/libc/NoReturnLoadedTarget.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
+#include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/ISAEncoding.h"
 #include "neverd/support/ProloguePatterns.h"
+
+#include "llvm/ADT/ArrayRef.h"
 
 #include <algorithm>
 #include <iterator>
@@ -331,6 +334,80 @@ bool CFGBuilder::hasFunctionSymbolAtIndexed(const BinaryImage &Img, va_t Addr) {
   return std::binary_search(FunctionSymbolIndex.begin(),
                             FunctionSymbolIndex.end(),
                             normalizeCodeAddress(Addr, Img.Arch, Img.Mode));
+}
+
+std::optional<X86LinuxPreemptThunk>
+x86LinuxPreemptThunk(const BinaryImage &Image, va_t Start, va_t Branch) {
+  constexpr uint8_t Save32[] = {0x50, 0x51, 0x52};
+  constexpr uint8_t Restore32[] = {0x5a, 0x59, 0x58};
+  // arch/x86/entry/thunk_64.S: frame, caller-saves, call, shared
+  // restoration epilogue. The short jump must reach the verified pops.
+  constexpr uint8_t Save64[] = {0x55, 0x48, 0x89, 0xe5, 0x57, 0x56,
+                                0x52, 0x51, 0x50, 0x41, 0x50, 0x41,
+                                0x51, 0x41, 0x52, 0x41, 0x53};
+  constexpr uint8_t Restore64[] = {0x41, 0x5b, 0x41, 0x5a, 0x41, 0x59, 0x41,
+                                   0x58, 0x58, 0x59, 0x5a, 0x5e, 0x5f, 0x5d};
+  const bool Wide = Image.Arch == Arch::X64;
+  constexpr unsigned CallBytes = 5;
+  if ((!Wide && Image.Arch != Arch::X86) || !Image.isELF() ||
+      (Branch != InvalidVA &&
+       (!Wide || Branch - Start != sizeof(Save64) + CallBytes)))
+    return std::nullopt;
+  const auto Save = Wide ? llvm::ArrayRef(Save64) : llvm::ArrayRef(Save32);
+  const auto Restore =
+      Wide ? llvm::ArrayRef(Restore64) : llvm::ArrayRef(Restore32);
+  const size_t Prefix = Save.size() + CallBytes;
+  const size_t Length = Prefix + (Wide ? 2 : 0);
+  const auto *Body = Image.readVA(Start, Length);
+  if (!Body || (Wide && Body[Prefix] != 0xeb) ||
+      !std::equal(Save.begin(), Save.end(), Body) ||
+      !Image.isCodeRange(Start, Length) || Image.hasBytePatchIn(Start, Length))
+    return std::nullopt;
+  const auto Call =
+      decodeDirectBranch(Image.Arch, Image.Mode, Body + Save.size(), CallBytes,
+                         Start + Save.size(), {.Calls = true});
+  if (!Call || !Call->target())
+    return std::nullopt;
+  const auto *S = Image.findSymbolAt(*Call->target());
+  if (!S || !S->IsFunc || S->Origin != NameOrigin::Stated ||
+      S->IsBoundaryGuess || S->IsSection ||
+      (S->Name != "preempt_schedule" &&
+       S->Name != "preempt_schedule_notrace") ||
+      !Image.isCodeAddress(S->Addr) || Image.functionHasBytePatch(S->Addr))
+    return std::nullopt;
+  va_t Exit = Start + Prefix;
+  if (Wide) {
+    const DirectBranch Jump{.Address = Exit,
+                            .Base = Exit + 2,
+                            .Displacement =
+                                static_cast<int8_t>(Body[Prefix + 1])};
+    const auto Target = Jump.target();
+    if (!Target)
+      return std::nullopt;
+    Exit = *Target;
+  }
+  const auto *Tail = Image.readVA(Exit, Restore.size());
+  if (!Tail || !Image.isCodeRange(Exit, Restore.size()) ||
+      Image.hasBytePatchIn(Exit, Restore.size()) ||
+      !std::equal(Restore.begin(), Restore.end(), Tail) ||
+      !isX86LinuxPlainReturn(Image, Exit + Restore.size()))
+    return std::nullopt;
+  return X86LinuxPreemptThunk{S->Name, Exit};
+}
+
+bool isX86LinuxPreemptDefinition(const BinaryImage &Image, va_t Entry,
+                                 llvm::StringRef Name) {
+  if (Name != "preempt_schedule_thunk" &&
+      Name != "preempt_schedule_notrace_thunk")
+    return false;
+  // thunk_32.S uses a code label (STT_NOTYPE), not necessarily STT_FUNC.
+  const auto *S = Image.findSymbolAt(Entry);
+  if (!S || S->Name != Name || S->IsSection || S->IsBoundaryGuess ||
+      S->Origin != NameOrigin::Stated || !S->Size ||
+      !Image.isCodeRange(Entry, S->Size) || Image.functionHasBytePatch(Entry))
+    return false;
+  const auto Thunk = x86LinuxPreemptThunk(Image, Entry);
+  return Thunk && Name.consume_back("_thunk") && Thunk->Scheduler == Name;
 }
 
 // Per-register labels inside a linked Linux retpoline array can be

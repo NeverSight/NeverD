@@ -73,6 +73,7 @@
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
+#include "neverd/ir/low/X86/X86LinuxRetpoline.h"
 #include "neverd/ir/med/IndirectCallSlot.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/MedByteDemand.h"
@@ -2162,6 +2163,8 @@ private:
     // refuses one an alias the linker folded with it contradicts (KeClearEvent
     // and KeResetEvent): the name alone does not choose between them.
     if (!Img.functionHasBytePatch(Func.Entry)) {
+      if (isX86LinuxPreemptDefinition(Img, Func.Entry, Func.Name))
+        return true;
       // The IMA notification hooks return void. A fast path may leave the
       // namespace argument in EAX, while a slow path leaves a helper result.
       // Neither is a selected return value. Do not impose a parameter list:
