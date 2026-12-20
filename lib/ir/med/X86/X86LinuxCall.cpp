@@ -914,16 +914,19 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     // On regparm(3), a second 64-bit integer cannot fit in the one
     // remaining register. Both words are stacked, not ECX then one slot.
     // calc_pmtimer_ref consumes three pairs but returns unsigned long.
-    // num_to_str takes two words, a pair, and a stacked field width.
+    // num_to_str and __inet_hash_connect take two words, a pair and
+    // a stacked word (field width or check_established, respectively).
+    const bool StackedPairAndWord =
+        Name == "num_to_str" || Name == "__inet_hash_connect";
     if (Name == "ktime_add_safe" || Name == "to_ratio" || Name == "div64_u64" ||
-        Name == "calc_pmtimer_ref" || Name == "num_to_str") {
+        Name == "calc_pmtimer_ref" || StackedPairAndWord) {
       const int Words = Name == "calc_pmtimer_ref" ? 4
-                        : Name == "num_to_str"     ? 3
+                        : StackedPairAndWord       ? 3
                                                    : 2;
-      Pair = Name != "calc_pmtimer_ref" && Name != "num_to_str";
+      Pair = Name != "calc_pmtimer_ref" && !StackedPairAndWord;
       auto Call = registers({RAX, RDX}, RAX, Volatile);
       Call.BindDefinition = true;
-      Call.I386FirstArgumentPair = Name != "num_to_str";
+      Call.I386FirstArgumentPair = !StackedPairAndWord;
       for (int I = 1; I <= Words; ++I)
         Call.Arguments.Parameters.push_back(
             {SourceABICarrierKind::Stack, 0, I * 4, 4});

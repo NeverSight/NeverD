@@ -18851,8 +18851,16 @@ declaration carry the proven shorter register prefix (`regparm(0)`,
 `regparm(1)` or `regparm(2)`). Do not compact unused words or use ECX for
 the first stacked word. The number of input pairs says nothing about
 the result width: `calc_pmtimer_ref` takes three pairs and returns a word.
+In `__inet_hash_connect`, both the port offset and the following callback
+are stacked. Check the recompiled caller against the original ABI without
+a register-to-stack adapter.
 An EDX loop phi cannot establish a wide result when every continuation
 overwrites all of EDX before any read, implicit call use or return.
+
+When the ABI proves two full integer return words, copy propagation may
+remove the write to the first return register. Both projections must use
+the complete word reaching `RETURN`, not an unrelated entry register.
+This does not prove a narrow operand, a return address or a second word.
 
 When an indirect result flows directly to a proved first EDX:EAX
 argument, only stack setup may intervene. A write to either half breaks

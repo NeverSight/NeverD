@@ -5603,35 +5603,39 @@ TEST(X86LinuxKernelSource, I386ThreePairsHaveOnlyTwoRegisterWords) {
   EXPECT_FALSE(x86LinuxCalls(I)->Direct.contains(Entry + 27));
 }
 
-TEST(X86LinuxKernelSource, I386StackedNumberKeepsFollowingWidth) {
-  // Push width, high word, low word. The buffer and size stay in AX,DX.
-  auto I = image(Arch::X86, BinaryFormat::ELF,
-                 {0x6a, 13,   0x6a, 8,  0x6a, 9,    0xe8, 4,    0,  0,
-                  0,    0x83, 0xc4, 12, 0xc3, 0x8b, 0x44, 0x24, 12, 0xc3});
-  I.Symbols.front().Size = 15;
-  I.addSymbol("num_to_str", Entry + 15, 5, true).Origin = NameOrigin::Stated;
-  for (va_t Other : {InvalidVA, Entry + 15})
-    checkKernelProjection(
-        I,
-        [](const MedFunc &F, llvm::StringRef C) {
-          ASSERT_EQ(F.CallInfos.size(), 1u);
-          const auto &CI = F.CallInfos.front();
-          ASSERT_EQ(CI.Args.size(), 5u) << C.str();
-          // The trailing push can still be a frame load before promotion.
-          const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
-          ASSERT_TRUE(Op.IntegerCallSignature);
-          const auto &Args = Op.IntegerCallSignature->Parameters;
-          ASSERT_EQ(Args.size(), 5u);
-          for (int J = 2; J < 5; ++J) {
-            EXPECT_EQ(Args[J].Kind, SourceABICarrierKind::Stack);
-            EXPECT_EQ(Args[J].StackOffset, (J - 1) * 4);
-          }
-          EXPECT_EQ(Op.Output.Size, 4u);
-          EXPECT_TRUE(C.contains("13") || C.contains("0xD")) << C.str();
-          EXPECT_TRUE(C.contains("regparm(2)")) << C.str();
-          EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
-        },
-        Other);
+TEST(X86LinuxKernelSource, I386StackedNumberKeepsFollowingWord) {
+  // Both helpers take two register words, a stacked u64 and a final
+  // word (width or callback). No part of the pair can occupy ECX.
+  for (const char *Name : {"num_to_str", "__inet_hash_connect"}) {
+    SCOPED_TRACE(Name);
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0x6a, 13,   0x6a, 8,  0x6a, 9,    0xe8, 4,    0,  0,
+                    0,    0x83, 0xc4, 12, 0xc3, 0x8b, 0x44, 0x24, 12, 0xc3});
+    I.Symbols.front().Size = 15;
+    I.addSymbol(Name, Entry + 15, 5, true).Origin = NameOrigin::Stated;
+    for (va_t Other : {InvalidVA, Entry + 15})
+      checkKernelProjection(
+          I,
+          [](const MedFunc &F, llvm::StringRef C) {
+            ASSERT_EQ(F.CallInfos.size(), 1u);
+            const auto &CI = F.CallInfos.front();
+            ASSERT_EQ(CI.Args.size(), 5u) << C.str();
+            // The trailing push can still be a frame load before promotion.
+            const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+            ASSERT_TRUE(Op.IntegerCallSignature);
+            const auto &Args = Op.IntegerCallSignature->Parameters;
+            ASSERT_EQ(Args.size(), 5u);
+            for (int J = 2; J < 5; ++J) {
+              EXPECT_EQ(Args[J].Kind, SourceABICarrierKind::Stack);
+              EXPECT_EQ(Args[J].StackOffset, (J - 1) * 4);
+            }
+            EXPECT_EQ(Op.Output.Size, 4u);
+            EXPECT_TRUE(C.contains("13") || C.contains("0xD")) << C.str();
+            EXPECT_TRUE(C.contains("regparm(2)")) << C.str();
+            EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+          },
+          Other);
+  }
 }
 
 TEST(X86LinuxKernelSource, I386DeviceLookupTakesFullDeviceID) {

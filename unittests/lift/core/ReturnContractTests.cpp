@@ -3981,6 +3981,54 @@ int main(void) {
   }
 }
 
+TEST(ReturnContract, PropagatedFirstWordSurvivesAnIntegerPairReturn) {
+  // Copy propagation turns mov rax,rdi; xor edx,edx; ret into RETURN RDI.
+  // Do not fall back to the entry RAX, or substitute a partial register.
+  for (bool Narrow : {false, true}) {
+    SCOPED_TRACE(Narrow);
+    MedVar Input = inRegister(x86reg::RDI, 8, 5, 0);
+    const MedVar High = inRegister(x86reg::RDX, 8, 6, 1);
+    MedFunc F =
+        function(CalleeEntry,
+                 {block({operation(NdOp::COPY, High, {MedVar::makeConst(0, 8)}),
+                         returning(sized(Input, Narrow ? 4 : 8))})});
+    F.Name = "make_words";
+    F.MultiReturn = {{x86reg::RAX, 8, false}, {x86reg::RDX, 8, false}};
+    F.Blocks.front().StartAddr = F.Entry;
+    Input.Kind = MedVar::Param;
+    F.Params.push_back(Input);
+    F.TypedParams.push_back({"arg0", NdType::makeInt(8)});
+    llvm::LLVMContext Context;
+    MedLLVMEmitter Emitter;
+    Emitter.setPreserveUnknownSourceValues(true);
+    auto Module = Emitter.emit({F}, Context, "pair", Arch::X64, {}, nullptr,
+                               BinaryFormat::ELF);
+    ASSERT_TRUE(Module);
+    ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::ELF;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options));
+    Out.flush();
+    if (Narrow) {
+      EXPECT_TRUE(llvm::StringRef(Source).contains("__builtin_trap")) << Source;
+      continue;
+    }
+    ASSERT_FALSE(llvm::StringRef(Source).contains("__builtin_trap")) << Source;
+    Source += R"(
+int main(void) {
+  uint64_t value = UINT64_C(0x789ABCDE76543210);
+  __auto_type pair = make_words(value);
+  return pair.field_0 != value || pair.field_1 != 0;
+}
+)";
+    for (const char *Opt : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(Source, {Opt});
+  }
+}
+
 TEST(ReturnContract, MissingPointerResultUsesTheSourceABIPointerWidth) {
   for (Arch Target : {Arch::MIPS64N32EL, Arch::MIPS64EL}) {
     const auto &TRI = getTargetRegInfo(Target);
