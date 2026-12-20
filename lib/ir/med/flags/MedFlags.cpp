@@ -538,6 +538,24 @@ bool condFlagsComeFromCmp(const std::vector<MedOp> &Ops, int ConsumerIdx,
       --J;
     if (J < 0 || Ops[J].Addr != CmpAddr)
       return false;
+    if (TRI.TheArch == Arch::M68K) {
+      // SUBX and NEGX subtract twice at the same instruction address.
+      // Their carry and overflow combine both steps, and their zero flag
+      // also depends on the preceding word. Only fold direct definitions.
+      const auto &Def = Ops[J];
+      if (Def.NumInputs != 2)
+        return false;
+      if (Off == TRI.FlagCF || Off == TRI.FlagVF) {
+        const auto Borrow = Off == TRI.FlagCF ? NdOp::INT_LESS : NdOp::INT_SBOR;
+        if (!Cmp.FromSub || Def.Opcode != Borrow || Def.Inputs[0] != Cmp.A ||
+            Def.Inputs[1] != Cmp.B)
+          return false;
+      } else if (Def.Opcode !=
+                     (Off == TRI.FlagZF ? NdOp::INT_EQUAL : NdOp::INT_SLESS) ||
+                 Def.Inputs[0] != Cmp.Result || !Def.Inputs[1].isConst() ||
+                 Def.Inputs[1].ConstVal != 0)
+        return false;
+    }
     // The instruction itself can restore a flag after computing it: a shift
     // by a zero count keeps the old flags, through a SELECT that folds to a
     // COPY when the count is constant.
@@ -1045,6 +1063,8 @@ void LowToMedConverter::eliminateFlags(MedFunc &Func) {
                 PP.Output.SSAVer == ResVar.SSAVer && PP.NumInputs >= 2) {
               SelCmp.A = PP.Inputs[0];
               SelCmp.B = PP.Inputs[1];
+              SelCmp.Result = PP.Output;
+              SelCmp.FlagOpIndex = J;
               SelAndResult = PP.Output;
               SelIsTst = (PP.Opcode == NdOp::INT_AND);
               SelCmp.Valid = true;
@@ -1067,6 +1087,10 @@ void LowToMedConverter::eliminateFlags(MedFunc &Func) {
         continue;
       if (!carryFlagMatchesCmp(Blk.Ops, static_cast<int>(I) - 1, CC, SelCmp,
                                TRI))
+        continue;
+      if (TRI.TheArch == Arch::M68K &&
+          !condFlagsComeFromCmp(Blk.Ops, static_cast<int>(I) - 1, CC, SelCmp,
+                                TRI))
         continue;
       if (condReadsConditionalFlag(Blk.Ops, static_cast<int>(I) - 1, CC, TRI))
         continue;

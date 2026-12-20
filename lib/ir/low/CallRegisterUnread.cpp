@@ -315,10 +315,11 @@ bool armArgumentEffect(const LowFunc &Func, LocalRegisterEffect &Effect,
   return true;
 }
 
-/// The high result word of an ARM32 call is also the second argument word
-/// of the next call. Prove it overwritten before any read, including a
-/// return that might forward it. An overwrite on just one path is not enough.
-class ARMHighWordFlow {
+/// The second integer result (R1 on ARM, D1 on 68000) may reach a
+/// loop header without ever being read. Prove a full overwrite before
+/// a read or an implicit use such as a return that could forward it.
+class SecondResultFlow {
+  const TargetRegInfo &TRI;
   struct Node {
     unsigned Missing = 0;
     bool Proved = false;
@@ -340,6 +341,7 @@ class ARMHighWordFlow {
   }
 
 public:
+  explicit SecondResultFlow(Arch A) : TRI(getTargetRegInfo(A)) {}
   size_t entry() { return newNode(); }
   bool admit(size_t Count) { return charge(Budget, Count); }
 
@@ -349,10 +351,10 @@ public:
   bool add(const LowFunc &F, size_t Entry,
            llvm::function_ref<size_t(const LowOp &)> Callee,
            llvm::function_ref<void(va_t, size_t)> Record) {
-    const auto &TRI = getTargetRegInfo(Arch::ARM);
     const auto Reg = TRI.IntReturnReg2;
     const auto Bytes = TRI.integerReturnWordBytes();
-    if (F.Blocks.empty() || F.Blocks.front().StartAddr != F.Entry)
+    if (!Reg || !Bytes || F.Blocks.empty() ||
+        F.Blocks.front().StartAddr != F.Entry)
       return true;
     if (!charge(Budget, F.Blocks.size()))
       return false;
@@ -442,7 +444,7 @@ public:
 void addARMHighWordOverwrites(llvm::ArrayRef<LowFunc> Functions,
                               std::map<va_t, GPRFamilyMask> &Unread,
                               llvm::function_ref<LowFunc(va_t)> ReadOmitted) {
-  ARMHighWordFlow Flow;
+  SecondResultFlow Flow(Arch::ARM);
   if (!Flow.admit(Functions.size()))
     return;
   llvm::DenseMap<va_t, size_t> Entries;
@@ -490,10 +492,16 @@ void addARMHighWordOverwrites(llvm::ArrayRef<LowFunc> Functions,
 std::set<va_t>
 armUnreadHighResultSites(const LowFunc &F,
                          llvm::function_ref<bool(const LowOp &)> Overwrites) {
-  ARMHighWordFlow Flow;
+  return overwrittenSecondResultSites(F, Arch::ARM, Overwrites);
+}
+
+std::set<va_t> overwrittenSecondResultSites(
+    const LowFunc &F, Arch A,
+    llvm::function_ref<bool(const LowOp &)> Overwrites) {
+  SecondResultFlow Flow(A);
   std::vector<std::pair<va_t, size_t>> Sites;
   const auto Target = [&](const LowOp &Op) {
-    return ARMHighWordFlow::known(Overwrites(Op));
+    return SecondResultFlow::known(Overwrites && Overwrites(Op));
   };
   const auto Record = [&](va_t At, size_t Id) { Sites.emplace_back(At, Id); };
   if (!Flow.add(F, Flow.entry(), Target, Record))

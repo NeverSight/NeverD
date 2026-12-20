@@ -2884,11 +2884,12 @@ void recoverCallAbi(
       // A tail jump, which CFG building rewrites as a CALL and a RETURN of
       // the same instruction, enters the callee on this function's own stack:
       // its stack arguments sit where the callee's entry finds them, above
-      // the return address this function was entered with on x86, rather
-      // than at the call SP of an ordinary call.
-      const bool IsTailJump = OI + 1 < Blk.Ops.size() &&
-                              Blk.Ops[OI + 1].Opcode == NdOp::RETURN &&
-                              Blk.Ops[OI + 1].Addr == Op.Addr;
+      // the incoming return address on x86 and M68K. Modeling a wide
+      // return may insert register extracts between the call and return.
+      const bool IsTailJump =
+          Op.IsTailCall ||
+          (OI + 1 < Blk.Ops.size() && Blk.Ops[OI + 1].Opcode == NdOp::RETURN &&
+           Blk.Ops[OI + 1].Addr == Op.Addr);
       IntegerArgumentLayout CallLayout = IntegerLayout;
       if (IsTailJump)
         CallLayout.CallStackBase = IntegerLayout.EntryStackBase;

@@ -42,6 +42,10 @@ namespace neverd {
 namespace elf_loader {
 namespace LLVM_LIBRARY_VISIBILITY_NAMESPACE detail {
 
+/// The linker supplies the GOT base. It has no external storage or import.
+inline constexpr llvm::StringLiteral
+    kGlobalOffsetTable("_GLOBAL_OFFSET_TABLE_");
+
 /// Name of \p SH, read out of the section header string table \p ShStrTab.
 /// Empty when the header's `sh_name` does not index into that table.
 template <typename ELFT>

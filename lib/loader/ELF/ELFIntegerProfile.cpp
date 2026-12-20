@@ -12,17 +12,23 @@
 
 #include "ELFIntegerProfile.h"
 
+#include "ELFLoaderDetail.h"
+
 #include "neverd/ArchSupport.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
 
 #include "llvm/ADT/TypeSwitch.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Object/ELFObjectFile.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/RISCVAttributeParser.h"
 #include "llvm/TargetParser/RISCVISAInfo.h"
 
 #include <cstring>
+#include <iterator>
+#include <map>
 #include <optional>
+#include <set>
 
 namespace neverd::elf_loader {
 namespace {
@@ -145,6 +151,172 @@ llvm::Error readPPC64Profile(const llvm::object::ELFFile<ELFT> &File,
   return llvm::Error::success();
 }
 
+// Section headers are optional on an executable. Use the actual load map
+// to rule out dynamic linkage, overlapping memory and a reset into zero fill.
+static llvm::Error checkM68KSegments(const llvm::object::ELF32BEFile &File) {
+  using namespace llvm::ELF;
+  const auto &Header = File.getHeader();
+  if (Header.e_type == ET_DYN || (Header.e_entry & 1))
+    return llvm::createStringError("elf: unsupported M68K entry or image type");
+  auto Segments = File.program_headers();
+  if (!Segments)
+    return Segments.takeError();
+  if (Header.e_type == ET_REL) {
+    if (Header.e_entry || !Segments->empty())
+      return llvm::createStringError(
+          "elf: unexpected M68K object entry or segments");
+    return llvm::Error::success();
+  }
+  std::map<uint64_t, uint64_t> Loaded;
+  bool EntryWord = false;
+  for (const auto &P : *Segments) {
+    if (P.p_type == PT_DYNAMIC || P.p_type == PT_INTERP)
+      return llvm::createStringError(
+          "elf: dynamic M68K linkage is unsupported");
+    if (P.p_type != PT_LOAD || !P.p_memsz)
+      continue;
+    const uint64_t Start = P.p_vaddr, End = Start + P.p_memsz;
+    const auto Next = Loaded.lower_bound(Start);
+    if (End - 1 > UINT32_MAX || (Next != Loaded.end() && Next->first < End) ||
+        (Next != Loaded.begin() && std::prev(Next)->second > Start))
+      return llvm::createStringError(
+          "elf: invalid or overlapping M68K load segments");
+    Loaded.emplace_hint(Next, Start, End);
+    if ((P.p_flags & PF_X) && Header.e_entry >= Start &&
+        rangeInBounds(Header.e_entry - Start, sizeof(uint16_t), P.p_filesz))
+      EntryWord = true;
+  }
+  if (!EntryWord)
+    return llvm::createStringError(
+        "elf: M68K entry has no executable instruction word");
+  return llvm::Error::success();
+}
+
+// An m68k PC16 data reference and a call have the same relocation number.
+// Admit only proved direct transfers in executable sections.
+// The branch-reference table can then assign an undefined callee its own
+// extern identity without treating a data symbol as a function.
+static llvm::Error
+checkM68KObject(const llvm::object::ELF32BEFile &File,
+                llvm::ArrayRef<llvm::object::ELF32BE::Shdr> Sections) {
+  using namespace llvm::ELF;
+  std::map<uint32_t, std::set<uint32_t>> Written;
+  std::set<uint32_t> GOTBases, GOTLoads;
+  for (const auto &S : Sections) {
+    if (S.sh_type == SHT_DYNAMIC ||
+        ((S.sh_flags & SHF_ALLOC) &&
+         (S.sh_type == SHT_REL || S.sh_type == SHT_RELA ||
+          S.sh_type == SHT_RELR)))
+      return llvm::createStringError(
+          "elf: dynamic M68K relocations are unsupported");
+    if (File.getHeader().e_type != ET_REL || !S.sh_size ||
+        (S.sh_type != SHT_REL && S.sh_type != SHT_RELA))
+      continue;
+    if (S.sh_info >= Sections.size() || S.sh_link >= Sections.size())
+      return llvm::createStringError("elf: invalid M68K relocation section");
+    const auto &Target = Sections[S.sh_info];
+    if (!(Target.sh_flags & SHF_ALLOC))
+      continue;
+    const auto &Table = Sections[S.sh_link];
+    if (S.sh_type != SHT_RELA || Table.sh_type != SHT_SYMTAB ||
+        Target.sh_type == SHT_NOBITS)
+      return llvm::createStringError("elf: unsupported M68K relocation table");
+    auto Relocs = File.relas(S);
+    if (!Relocs)
+      return Relocs.takeError();
+    auto Bytes = File.getSectionContents(Target);
+    if (!Bytes)
+      return Bytes.takeError();
+    auto Symbols = File.symbols(&Table);
+    if (!Symbols)
+      return Symbols.takeError();
+    auto Strings = File.getStringTableForSymtab(Table);
+    if (!Strings)
+      return Strings.takeError();
+    auto &Locations = Written[S.sh_info];
+    for (const auto &R : *Relocs) {
+      const uint32_t Kind = R.getType(false);
+      if (Kind == R_68K_NONE)
+        continue;
+      const uint32_t At = R.r_offset, Index = R.getSymbol(false);
+      if (!Index || Index >= Symbols->size())
+        return llvm::createStringError("elf: invalid M68K relocation symbol");
+      const auto &Symbol = (*Symbols)[Index];
+      const bool Base = Kind == R_68K_GOTPCREL16;
+      const bool Cell = Kind == R_68K_GOTOFF16;
+      if ((Base &&
+           (Symbol.st_shndx != SHN_UNDEF || Symbol.getType() != STT_NOTYPE)) ||
+          (Cell && R.r_addend))
+        return llvm::createStringError("elf: unsupported M68K GOT reference");
+      if (Symbol.st_shndx == SHN_UNDEF) {
+        auto Name = Symbol.getName(*Strings);
+        if (!Name)
+          return Name.takeError();
+        if (Name->empty() || R.r_addend != 0 ||
+            Symbol.getBinding() == STB_WEAK ||
+            Base != (*Name == detail::kGlobalOffsetTable))
+          return llvm::createStringError(
+              "elf: unsupported M68K external reference");
+      } else if (Symbol.st_shndx >= Sections.size() ||
+                 !(Sections[Symbol.st_shndx].sh_flags & SHF_ALLOC))
+        return llvm::createStringError(
+            "elf: M68K relocation symbol has no loaded section");
+      const bool Code = Target.sh_flags & SHF_EXECINSTR;
+      if (Code ? !Base && !Cell && !detail::isBranchReference(Arch::M68K, Kind)
+               : (Kind != R_68K_32 && Kind != R_68K_PC32))
+        return llvm::createStringError(
+            "elf: unsupported M68K relocation %u in allocated section", Kind);
+      const unsigned Width =
+          Base || Cell || Kind == R_68K_PC16 || Kind == R_68K_PLT16
+              ? sizeof(uint16_t)
+              : sizeof(uint32_t);
+      if (At > Bytes->size() || Width > Bytes->size() - At)
+        return llvm::createStringError("elf: truncated M68K relocation field");
+      if (Code) {
+        if (At < sizeof(uint16_t) || (At & 1))
+          return llvm::createStringError(
+              "elf: misplaced M68K instruction relocation");
+        const auto Op = llvm::support::endian::read16be(Bytes->data() + At -
+                                                        sizeof(uint16_t));
+        if (Base) {
+          // LEA (d16,PC),A5 materializes the GOT address.
+          if (Op != 0x4bfa)
+            return llvm::createStringError(
+                "elf: unsupported M68K GOT base instruction");
+          GOTBases.insert(S.sh_info);
+        } else if (Cell) {
+          // MOVE.L (d16,A5),Dn or MOVEA.L (d16,A5),An.
+          if ((Op & 0xf1bf) != 0x202d)
+            return llvm::createStringError(
+                "elf: unsupported M68K GOT load instruction");
+          GOTLoads.insert(S.sh_info);
+        } else {
+          if (Symbol.getType() == STT_OBJECT ||
+              (Symbol.st_shndx != SHN_UNDEF &&
+               !(Sections[Symbol.st_shndx].sh_flags & SHF_EXECINSTR)))
+            return llvm::createStringError(
+                "elf: M68K branch names a data symbol");
+          const bool Transfer =
+              Kind == R_68K_32
+                  ? Op == 0x4eb9 || Op == 0x4ef9
+                  : Op == 0x4eba || Op == 0x4efa || (Op & 0xf0ff) == 0x6000;
+          if (!Transfer)
+            return llvm::createStringError(
+                "elf: M68K relocation does not match a direct transfer");
+        }
+      }
+      // Another field must not overwrite the opcode that justified this one.
+      const uint32_t Begin = Code ? At - sizeof(uint16_t) : At;
+      for (uint32_t I = Begin; I < At + Width; ++I)
+        if (!Locations.insert(I).second)
+          return llvm::createStringError("elf: overlapping M68K relocations");
+    }
+  }
+  if (GOTBases != GOTLoads)
+    return llvm::createStringError("elf: incomplete M68K GOT references");
+  return llvm::Error::success();
+}
+
 // Identify and load must agree even when ELF machine, class and flags conflict.
 template <typename ELFT>
 llvm::Error readProfile(const llvm::object::ELFObjectFile<ELFT> &Obj, Arch &A,
@@ -161,7 +333,15 @@ llvm::Error readProfile(const llvm::object::ELFObjectFile<ELFT> &Obj, Arch &A,
       Header.e_ident[EI_OSABI] != ELFOSABI_LINUX)
     return llvm::createStringError("elf: unsupported integer ELF platform ABI");
 
-  if (isRISCV(A)) {
+  if (A == Arch::M68K) {
+    if constexpr (ELFT::Endianness != llvm::endianness::big)
+      return llvm::createStringError("elf: the 68000 requires big-endian ELF");
+    // GNU as -m68000 declares this variant explicitly. LLVM's MC encoder
+    // leaves the variant unspecified. Neither authorizes CPU32 or ColdFire.
+    constexpr uint32_t EF_M68K_M68000 = 0x01000000;
+    if (Header.e_flags && Header.e_flags != EF_M68K_M68000)
+      return llvm::createStringError("elf: unsupported M68K ISA flags");
+  } else if (isRISCV(A)) {
     if constexpr (ELFT::Endianness != llvm::endianness::little)
       return llvm::createStringError("elf: unsupported big-endian RISC-V");
     const uint32_t ABI = Header.e_flags & EF_RISCV_FLOAT_ABI;
@@ -186,6 +366,12 @@ llvm::Error readProfile(const llvm::object::ELFObjectFile<ELFT> &Obj, Arch &A,
   auto Sections = File.sections();
   if (!Sections)
     return Sections.takeError();
+  if constexpr (!ELFT::Is64Bits && ELFT::Endianness == llvm::endianness::big)
+    if (A == Arch::M68K) {
+      if (auto Error = checkM68KSegments(File))
+        return Error;
+      return checkM68KObject(File, *Sections);
+    }
   bool SeenAttributes = false;
   for (const auto &S : *Sections) {
     if (isRISCV(A) && S.sh_type == SHT_RISCV_ATTRIBUTES) {

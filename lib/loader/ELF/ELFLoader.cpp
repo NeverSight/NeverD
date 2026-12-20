@@ -128,7 +128,7 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
     Img.MIPS = *Profile;
     if (Profile->HasMicroMIPS || Profile->HasMIPS16)
       Img.Mode = InstructionMode::MixedMIPS;
-  } else if (isRISCV(Img.Arch) || isPowerPC(Img.Arch)) {
+  } else if (isELFIntegerTarget(Img.Arch)) {
     if (auto E =
             elf_loader::readIntegerProfile(Obj, Img.Arch, Img.RISCV, &Linkage))
       return E;
@@ -668,7 +668,7 @@ void ELFLoader::identify(llvm::MemoryBufferRef Buffer,
       } else {
         Row.TheArch = Profile->architecture(!Row.BigEndian);
       }
-    } else if (isRISCV(Row.TheArch) || isPowerPC(Row.TheArch)) {
+    } else if (isELFIntegerTarget(Row.TheArch)) {
       RISCVProfile Profile;
       auto E = elf_loader::readIntegerProfile(**Obj, Row.TheArch, Profile);
       if (E) {

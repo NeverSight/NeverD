@@ -370,6 +370,11 @@ constexpr bool isPowerPC(Arch A) {
   return A == Arch::PPC32 || A == Arch::PPC32LE || isPowerPC64(A);
 }
 
+/// Architectures using the ELF integer profile and physical decoder.
+constexpr bool isELFIntegerTarget(Arch A) {
+  return isRISCV(A) || isPowerPC(A) || A == Arch::M68K;
+}
+
 constexpr bool isMIPSN32(Arch A) {
   return A == Arch::MIPS64N32 || A == Arch::MIPS64N32EL;
 }

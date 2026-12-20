@@ -1,0 +1,872 @@
+//===- M68KLifter.cpp - Motorola 68000 integer instructions -------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Lift the base integer unit. Effective addresses use 32-bit arithmetic.
+/// A narrow operation on Dn retains the unselected bits. Address-register
+/// arithmetic has full width and leaves the condition codes alone.
+//===----------------------------------------------------------------------===//
+
+#include "neverd/lift/M68K/M68KLifter.h"
+
+#include "../IntegerLiftState.h"
+
+#include "neverd/decode/Decoder.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/lift/M68K/M68KRegisters.h"
+
+#include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/StringRef.h"
+
+#include <bit>
+#include <cstdint>
+#include <optional>
+#include <utility>
+
+namespace neverd::m68k {
+namespace {
+
+using Operand = cs_m68k_op;
+constexpr uint16_t Long = 4;
+constexpr uint16_t Word = 2;
+
+bool isData(m68k_reg R) { return R >= M68K_REG_D0 && R <= M68K_REG_D7; }
+bool isAddress(m68k_reg R) { return R >= M68K_REG_A0 && R <= M68K_REG_A7; }
+
+bool isBitOperation(unsigned Id) {
+  return Id == M68K_INS_BTST || Id == M68K_INS_BCHG || Id == M68K_INS_BCLR ||
+         Id == M68K_INS_BSET;
+}
+
+uint32_t relative(const cs_insn &I, int32_t Displacement) {
+  // The PC base is the extension word, including for a byte branch.
+  return uint32_t(I.address) + Word + uint32_t(Displacement);
+}
+
+std::optional<uint32_t> staticAddress(const cs_insn &I, const Operand &O) {
+  if (O.type != M68K_OP_MEM)
+    return std::nullopt;
+  switch (O.address_mode) {
+  case M68K_AM_PCI_DISP:
+    return relative(I, O.mem.disp);
+  case M68K_AM_ABSOLUTE_DATA_LONG:
+    return uint32_t(O.mem.address);
+  case M68K_AM_ABSOLUTE_DATA_SHORT:
+    return uint32_t(int32_t(int16_t(O.mem.address)));
+  default:
+    return std::nullopt;
+  }
+}
+
+bool isCountedBranch(const cs_insn &I) {
+  return I.size == 4 && (I.bytes[0] & 0xf0) == 0x50 &&
+         (I.bytes[1] & 0xf8) == 0xc8;
+}
+
+} // namespace
+
+IntegerControl control(const cs_insn &I) {
+  if (!I.detail)
+    return {};
+  const auto &D = I.detail->m68k;
+  if (I.id == M68K_INS_RTS)
+    return {NdOp::RETURN};
+  if ((I.bytes[0] & 0xf0) == 0x60 || isCountedBranch(I)) {
+    const bool DB = isCountedBranch(I);
+    if (D.op_count != (DB ? 2 : 1))
+      return {};
+    const auto &Branch = D.operands[D.op_count - 1];
+    if (Branch.type != M68K_OP_BR_DISP)
+      return {};
+    const NdOp Op = I.id == M68K_INS_BRA   ? NdOp::BRANCH
+                    : I.id == M68K_INS_BSR ? NdOp::CALL
+                                           : NdOp::COND_BR;
+    return {Op, relative(I, Branch.br_disp.disp)};
+  }
+  if ((I.id == M68K_INS_JMP || I.id == M68K_INS_JSR) && D.op_count == 1) {
+    const bool Call = I.id == M68K_INS_JSR;
+    if (auto Dest = staticAddress(I, D.operands[0]))
+      return {Call ? NdOp::CALL : NdOp::BRANCH, *Dest};
+    return {Call ? NdOp::INDIR_CALL : NdOp::INDIR_BR};
+  }
+  return {};
+}
+
+namespace {
+
+struct State : IntegerLiftState {
+  const cs_insn &I;
+  const cs_m68k &D;
+
+  explicit State(const cs_insn &I, std::vector<LowOp> &Ops)
+      : IntegerLiftState(I.address, I.size, Ops, Long), I(I),
+        D(I.detail->m68k) {}
+
+  [[noreturn]] void refuse() const {
+    throw UnliftedInstruction(Addr, I.mnemonic, I.op_str);
+  }
+
+  NdVar full(m68k_reg R) const {
+    if (isData(R))
+      return NdVar::reg(data(R - M68K_REG_D0), Long);
+    if (isAddress(R))
+      return NdVar::reg(address(R - M68K_REG_A0), Long);
+    refuse();
+  }
+
+  static NdVar flag(uint64_t Offset) { return NdVar::reg(Offset, 1); }
+  static NdVar literal(uint64_t Value, uint16_t Bytes) {
+    return NdVar::scalar(
+        Value & (UINT64_MAX >> ((sizeof(Value) - Bytes) * kBitsPerByte)),
+        Bytes);
+  }
+
+  void assign(NdVar To, NdVar Value) { emit(NdOp::COPY, To, {Value}); }
+
+  void writeData(m68k_reg R, NdVar Value) {
+    if (!isData(R))
+      refuse();
+    auto Dest = full(R);
+    if (Value.Size == Long) {
+      assign(Dest, Value);
+      return;
+    }
+    const auto High =
+        op(NdOp::INT_AND, Dest, imm(~literal(UINT32_MAX, Value.Size).Offset));
+    emit(NdOp::INT_OR, Dest, {High, resize(Value, Long)});
+  }
+
+  void signs(NdVar Value) {
+    const auto Zero = literal(0, Value.Size);
+    emit(NdOp::INT_EQUAL, flag(Z), {Value, Zero});
+    emit(NdOp::INT_SLESS, flag(N), {Value, Zero});
+  }
+
+  void logic(NdVar Value) {
+    signs(Value);
+    assign(flag(C), literal(0, 1));
+    assign(flag(V), literal(0, 1));
+  }
+
+  NdVar arithmetic(bool Subtract, NdVar L, NdVar R, bool Compare = false) {
+    const auto Result = op(Subtract ? NdOp::INT_SUB : NdOp::INT_ADD, L, R);
+    emit(Subtract ? NdOp::INT_LESS : NdOp::INT_CARRY, flag(C), {L, R});
+    emit(Subtract ? NdOp::INT_SBOR : NdOp::INT_SOVF, flag(V), {L, R});
+    if (!Compare)
+      assign(flag(X), flag(C));
+    signs(Result);
+    return Result;
+  }
+
+  NdVar extendedArithmetic(bool Subtract, NdVar L, NdVar R) {
+    const auto Carry = Subtract ? NdOp::INT_LESS : NdOp::INT_CARRY;
+    const auto Overflow = Subtract ? NdOp::INT_SBOR : NdOp::INT_SOVF;
+    const auto Arith = Subtract ? NdOp::INT_SUB : NdOp::INT_ADD;
+    const auto Extend = resize(flag(X), L.Size);
+    const auto Partial = op(Arith, L, R);
+    const auto Result = op(Arith, Partial, Extend);
+    // Either step can carry. Two signed overflows cancel when the extend
+    // bit brings a result just outside the signed range back into range.
+    emit(NdOp::BOOL_OR, flag(C),
+         {op(Carry, L, R, 1), op(Carry, Partial, Extend, 1)});
+    emit(NdOp::BOOL_XOR, flag(V),
+         {op(Overflow, L, R, 1), op(Overflow, Partial, Extend, 1)});
+    assign(flag(X), flag(C));
+    const auto Zero = literal(0, L.Size);
+    emit(NdOp::INT_SLESS, flag(N), {Result, Zero});
+    // A chain of extended operations preserves Z until one limb is nonzero.
+    emit(NdOp::BOOL_AND, flag(Z),
+         {flag(Z), op(NdOp::INT_EQUAL, Result, Zero, 1)});
+    return Result;
+  }
+
+  // The low bit of the condition code inverts the positive condition.
+  NdVar predicate() {
+    unsigned CC = I.bytes[0] & 15;
+    NdVar Test;
+    switch (CC >> 1) {
+    case 0:
+      return literal(1 - CC, 1);
+    case 1:
+      Test = op(NdOp::BOOL_OR, flag(C), flag(Z));
+      break;
+    case 2:
+      Test = flag(C);
+      break;
+    case 3:
+      Test = flag(Z);
+      break;
+    case 4:
+      Test = flag(V);
+      break;
+    case 5:
+      Test = flag(N);
+      break;
+    case 6:
+      Test = op(NdOp::BOOL_XOR, flag(N), flag(V));
+      break;
+    case 7:
+      Test = op(NdOp::BOOL_OR, flag(Z), op(NdOp::BOOL_XOR, flag(N), flag(V)));
+      break;
+    }
+    return (CC & 1) ? Test : op(NdOp::BOOL_NOT, Test);
+  }
+
+  NdVar add(NdVar Base, int32_t Displacement) {
+    return Displacement ? op(NdOp::INT_ADD, Base, imm(Displacement)) : Base;
+  }
+
+  NdVar addressOf(const Operand &O) {
+    if (const auto A = staticAddress(I, O))
+      return NdVar::dataAddress(*A, Long);
+    if (O.type != M68K_OP_MEM || O.mem.bitfield)
+      refuse();
+    const bool PC = O.address_mode == M68K_AM_PCI_INDEX_8_BIT_DISP;
+    if (!PC && !isAddress(O.mem.base_reg))
+      refuse();
+    switch (O.address_mode) {
+    case M68K_AM_REGI_ADDR:
+    case M68K_AM_REGI_ADDR_POST_INC:
+    case M68K_AM_REGI_ADDR_PRE_DEC:
+      return full(O.mem.base_reg);
+    case M68K_AM_REGI_ADDR_DISP:
+      return add(full(O.mem.base_reg), O.mem.disp);
+    case M68K_AM_PCI_INDEX_8_BIT_DISP:
+    case M68K_AM_AREGI_INDEX_8_BIT_DISP: {
+      if (O.mem.scale > 1)
+        refuse();
+      auto Index = full(O.mem.index_reg);
+      if (!O.mem.index_size)
+        Index = resize(resize(Index, Word), Long, true);
+      const auto Base = PC ? NdVar::dataAddress(relative(I, O.mem.disp), Long)
+                           : add(full(O.mem.base_reg), O.mem.disp);
+      return op(NdOp::INT_ADD, Base, Index);
+    }
+    default:
+      refuse();
+    }
+  }
+
+  // A read-modify-write has a single effective address. Update its base
+  // exactly once, even if a byte operation moves A7 by two bytes.
+  struct Place {
+    const Operand &O;
+    uint16_t Bytes;
+    NdVar EA;
+    uint16_t Increment;
+  };
+
+  void requireEven(NdVar EA) {
+    emitIntrinsic(Intrinsic::RequireAligned, {},
+                  {resize(EA, 8), NdVar::scalar(2, 8)});
+  }
+
+  Place locate(const Operand &O, uint16_t Bytes) {
+    Place P{O, Bytes, {}, 0};
+    if (O.type == M68K_OP_IMM || O.type == M68K_OP_REG)
+      return P;
+    P.EA = addressOf(O);
+    const uint16_t Delta =
+        O.mem.base_reg == M68K_REG_A7 && Bytes == 1 ? Word : Bytes;
+    if (O.address_mode == M68K_AM_REGI_ADDR_PRE_DEC)
+      emit(NdOp::INT_SUB, P.EA, {P.EA, imm(Delta)});
+    if (O.address_mode == M68K_AM_REGI_ADDR_POST_INC)
+      P.Increment = Delta;
+    if (Bytes != 1)
+      requireEven(P.EA);
+    return P;
+  }
+
+  void finish(const Place &P) {
+    if (P.Increment)
+      emit(NdOp::INT_ADD, P.EA, {P.EA, imm(P.Increment)});
+  }
+
+  NdVar read(const Place &P) {
+    if (P.O.type == M68K_OP_REG) {
+      if (P.Bytes == 1 && !isData(P.O.reg))
+        refuse();
+      return resize(full(P.O.reg), P.Bytes);
+    }
+    if (P.O.type == M68K_OP_IMM)
+      return literal(P.O.imm, P.Bytes);
+    return load(P.EA, P.Bytes);
+  }
+
+  NdVar source(const Operand &O, uint16_t Bytes) {
+    Place P = locate(O, Bytes);
+    const auto Value = read(P);
+    finish(P);
+    return Value;
+  }
+
+  void write(const Place &P, NdVar Value) {
+    if (P.O.type == M68K_OP_REG)
+      writeData(P.O.reg, Value);
+    else if (P.O.type == M68K_OP_MEM && P.O.address_mode != M68K_AM_PCI_DISP &&
+             P.O.address_mode != M68K_AM_PCI_INDEX_8_BIT_DISP)
+      emit(NdOp::STORE, {}, {P.EA, Value});
+    else
+      refuse();
+    finish(P);
+  }
+
+  void push(NdVar Value) {
+    const auto Stack = full(M68K_REG_A7);
+    if (Value.isReg() && Value.Offset == SP)
+      Value = op(NdOp::COPY, Value);
+    emit(NdOp::INT_SUB, Stack, {Stack, imm(Long)});
+    requireEven(Stack);
+    emit(NdOp::STORE, {}, {Stack, Value});
+  }
+
+  // MOVEP uses one byte of each successive bus word. Either byte lane
+  // may be selected, so even-address checks for ordinary words do not
+  // apply. Issue high bytes first and leave the condition codes alone.
+  void movePeripheral(uint16_t Bytes) {
+    const bool Store = D.operands[0].type == M68K_OP_REG;
+    const auto &Register = D.operands[Store ? 0 : 1];
+    const auto &Memory = D.operands[Store ? 1 : 0];
+    if ((Bytes != Word && Bytes != Long) || Register.type != M68K_OP_REG ||
+        !isData(Register.reg) || Memory.type != M68K_OP_MEM ||
+        Memory.address_mode != M68K_AM_REGI_ADDR_DISP)
+      refuse();
+    const auto Base = addressOf(Memory);
+    if (Store) {
+      const auto Value = full(Register.reg);
+      for (unsigned I = 0; I < Bytes; ++I) {
+        const auto Byte = op(NdOp::SUBBYTES, Value, imm(Bytes - 1 - I), 1);
+        emit(NdOp::STORE, {}, {add(Base, I * Word), Byte});
+      }
+      return;
+    }
+    const auto ReadPair = [&](unsigned Offset) {
+      const auto High = load(add(Base, Offset), 1);
+      const auto Low = load(add(Base, Offset + Word), 1);
+      return op(NdOp::CONCAT, High, Low, Word);
+    };
+    auto Value = ReadPair(0);
+    if (Bytes == Long)
+      Value = op(NdOp::CONCAT, Value, ReadPair(2 * Word), Long);
+    writeData(Register.reg, Value);
+  }
+
+  void moveMultiple(uint16_t Bytes) {
+    const bool Store = D.operands[0].type == M68K_OP_REG_BITS;
+    const auto &List = D.operands[Store ? 0 : 1];
+    const auto &Memory = D.operands[Store ? 1 : 0];
+    const bool Pre = Memory.address_mode == M68K_AM_REGI_ADDR_PRE_DEC;
+    const bool Post = Memory.address_mode == M68K_AM_REGI_ADDR_POST_INC;
+    if (List.type != M68K_OP_REG_BITS || !List.register_bits ||
+        List.register_bits > UINT16_MAX || (Store && Post) || (!Store && Pre) ||
+        (Bytes != Word && Bytes != Long))
+      refuse();
+    // Capstone normalizes the reversed predecrement mask to D0..A7.
+    // The 68000 and 68010 store the original base if a predecrement
+    // transfer also saves that register (M68000 PRM, MOVEM). The 68020
+    // instead subtracts one operand size before storing the base.
+    auto Base = addressOf(Memory);
+    if (!Store && Base.isReg())
+      Base = op(NdOp::COPY, Base);
+    requireEven(Base);
+    int Offset = 0;
+    for (unsigned K = 0; K < 16; ++K) {
+      const unsigned Index = Pre ? 15 - K : K;
+      if (!(List.register_bits & (1u << Index)))
+        continue;
+      if (Pre)
+        Offset -= Bytes;
+      const auto EA = add(Base, Offset);
+      if (Store)
+        emit(NdOp::STORE, {}, {EA, resize(reg(Index), Bytes)});
+      else
+        assign(reg(Index), resize(load(EA, Bytes), Long, true));
+      if (!Pre)
+        Offset += Bytes;
+    }
+    if (Pre || Post)
+      emit(NdOp::INT_ADD, full(Memory.mem.base_reg), {Base, imm(Offset)});
+  }
+
+  void branch(IntegerControl Flow) {
+    if (Flow.Opcode == NdOp::RETURN) {
+      emit(NdOp::RETURN, {}, {full(M68K_REG_D0)});
+      return;
+    }
+    // Like the other integer targets, a call defines the ABI result
+    // register. The saved PC belongs to the callee's stack frame.
+    const bool Call =
+        Flow.Opcode == NdOp::CALL || Flow.Opcode == NdOp::INDIR_CALL;
+    const auto Result = Call ? full(M68K_REG_D0) : NdVar{};
+    if (Flow.Target == InvalidVA) {
+      auto Dest = addressOf(D.operands[0]);
+      requireEven(Dest);
+      emit(Flow.Opcode, Result, {Dest});
+      return;
+    }
+    if (Flow.Target & 1)
+      refuse();
+    const auto Dest = NdVar::codeAddress(Flow.Target, Long);
+    if (Flow.Opcode != NdOp::COND_BR) {
+      emit(Flow.Opcode, Result, {Dest});
+      return;
+    }
+    NdVar Taken = predicate();
+    if (isCountedBranch(I)) {
+      const auto &Counter = D.operands[0];
+      if (Counter.type != M68K_OP_REG || !isData(Counter.reg))
+        refuse();
+      const auto Original = resize(full(Counter.reg), Word);
+      auto Reduced = op(NdOp::INT_SUB, Original, literal(1, Word));
+      writeData(Counter.reg, select(Taken, Original, Reduced));
+      const auto More =
+          op(NdOp::INT_NOTEQUAL, Reduced, literal(UINT16_MAX, Word), 1);
+      Taken = op(NdOp::BOOL_AND, op(NdOp::BOOL_NOT, Taken), More);
+    }
+    emit(NdOp::COND_BR, {}, {Dest, Taken});
+  }
+
+  void bitOperation() {
+    const auto &Index = D.operands[0], &Target = D.operands[1];
+    if (Index.type != M68K_OP_IMM &&
+        (Index.type != M68K_OP_REG || !isData(Index.reg)))
+      refuse();
+    const bool Register = Target.type == M68K_OP_REG && isData(Target.reg);
+    if (!Register && Target.type != M68K_OP_MEM &&
+        !(I.id == M68K_INS_BTST && Index.type == M68K_OP_REG &&
+          Target.type == M68K_OP_IMM))
+      refuse();
+    const uint16_t Bytes = Register ? Long : 1;
+    const auto Number = op(NdOp::INT_AND, source(Index, Bytes),
+                           literal(Bytes * kBitsPerByte - 1, Bytes));
+    const auto Mask = op(NdOp::INT_LEFT, literal(1, Bytes), Number);
+    const auto Dest = locate(Target, Bytes);
+    const auto Old = read(Dest);
+    emit(NdOp::INT_EQUAL, flag(Z),
+         {op(NdOp::INT_AND, Old, Mask), literal(0, Bytes)});
+    switch (I.id) {
+    case M68K_INS_BTST:
+      finish(Dest);
+      return;
+    case M68K_INS_BCHG:
+      write(Dest, op(NdOp::INT_XOR, Old, Mask));
+      return;
+    case M68K_INS_BCLR:
+      write(Dest, op(NdOp::INT_AND, Old, op(NdOp::INT_NOT, Mask)));
+      return;
+    case M68K_INS_BSET:
+      write(Dest, op(NdOp::INT_OR, Old, Mask));
+      return;
+    default:
+      refuse();
+    }
+  }
+
+  void writeCCR(const Operand &A, uint16_t Bytes) {
+    // MOVE to CCR reads a word. Only its low five bits are implemented
+    // on the 68000. The immediate logical forms operate on a byte.
+    const bool Move = I.id == M68K_INS_MOVE;
+    if (Move ? (Bytes != Word || (A.type == M68K_OP_REG && !isData(A.reg)))
+             : (Bytes != 1 || A.type != M68K_OP_IMM))
+      refuse();
+    const auto Value = resize(source(A, Bytes), 1);
+    unsigned Index = 0;
+    for (const auto Offset : {C, V, Z, N, X}) {
+      const auto Dest = flag(Offset);
+      const auto Mask = literal(1u << Index++, 1);
+      const auto Bit = op(NdOp::INT_NOTEQUAL, op(NdOp::INT_AND, Value, Mask),
+                          literal(0, 1), 1);
+      switch (I.id) {
+      case M68K_INS_MOVE:
+        assign(Dest, Bit);
+        break;
+      case M68K_INS_ANDI:
+        emit(NdOp::BOOL_AND, Dest, {Dest, Bit});
+        break;
+      case M68K_INS_ORI:
+        emit(NdOp::BOOL_OR, Dest, {Dest, Bit});
+        break;
+      case M68K_INS_EORI:
+        emit(NdOp::BOOL_XOR, Dest, {Dest, Bit});
+        break;
+      default:
+        refuse();
+      }
+    }
+  }
+
+  void binary(uint16_t Bytes) {
+    if (isBitOperation(I.id))
+      return bitOperation();
+    const Operand &A = D.operands[0], &B = D.operands[1];
+    if (B.type == M68K_OP_REG && B.reg == M68K_REG_CCR)
+      return writeCCR(A, Bytes);
+    if (I.id == M68K_INS_MOVEP)
+      return movePeripheral(Bytes);
+    if (I.id == M68K_INS_MOVEM) {
+      moveMultiple(Bytes);
+      return;
+    }
+    if (I.id == M68K_INS_MOVEQ) {
+      if (A.type != M68K_OP_IMM || B.type != M68K_OP_REG)
+        refuse();
+      auto Value = imm(int32_t(int8_t(A.imm)));
+      logic(Value);
+      writeData(B.reg, Value);
+      return;
+    }
+    if (I.id == M68K_INS_LINK) {
+      if (Bytes != Word || A.type != M68K_OP_REG || !isAddress(A.reg) ||
+          A.reg == M68K_REG_A7 || B.type != M68K_OP_IMM)
+        refuse();
+      const auto Frame = full(A.reg), Stack = full(M68K_REG_A7);
+      push(Frame);
+      assign(Frame, Stack);
+      emit(NdOp::INT_ADD, Stack, {Stack, imm(int16_t(B.imm))});
+      return;
+    }
+    if (I.id == M68K_INS_EXG) {
+      if (A.type != M68K_OP_REG || B.type != M68K_OP_REG)
+        refuse();
+      const auto Left = full(A.reg), Right = full(B.reg);
+      const auto Old = op(NdOp::COPY, Left);
+      assign(Left, Right);
+      assign(Right, Old);
+      return;
+    }
+    if (I.id == M68K_INS_CMPM) {
+      if (Bytes != Long && Bytes != Word && Bytes != 1)
+        refuse();
+      if (A.type != M68K_OP_MEM || B.type != M68K_OP_MEM ||
+          A.address_mode != M68K_AM_REGI_ADDR_POST_INC ||
+          B.address_mode != M68K_AM_REGI_ADDR_POST_INC)
+        refuse();
+      // Sequence both increments even when Ax == Ay.
+      const auto R = source(A, Bytes);
+      const auto L = source(B, Bytes);
+      arithmetic(true, L, R, true);
+      return;
+    }
+    if (B.type == M68K_OP_REG && isAddress(B.reg)) {
+      const auto Dest = full(B.reg);
+      if (I.id == M68K_INS_LEA) {
+        assign(Dest, addressOf(A));
+        return;
+      }
+      if (Bytes != Word && Bytes != Long)
+        refuse();
+      const auto R = resize(source(A, Bytes), Long, true);
+      switch (I.id) {
+      case M68K_INS_MOVEA:
+        assign(Dest, R);
+        return;
+      case M68K_INS_ADDQ:
+      case M68K_INS_ADDA:
+        emit(NdOp::INT_ADD, Dest, {Dest, R});
+        return;
+      case M68K_INS_SUBQ:
+      case M68K_INS_SUBA:
+        emit(NdOp::INT_SUB, Dest, {Dest, R});
+        return;
+      case M68K_INS_CMPA:
+        arithmetic(true, Dest, R, true);
+        return;
+      default:
+        refuse();
+      }
+    }
+    if (Bytes != Long && Bytes != Word && Bytes != 1)
+      refuse();
+    if (I.id == M68K_INS_MULS || I.id == M68K_INS_MULU) {
+      if (Bytes != Word || B.type != M68K_OP_REG || !isData(B.reg))
+        refuse();
+      const bool Signed = I.id == M68K_INS_MULS;
+      auto R = resize(source(A, Word), Long, Signed);
+      auto L = resize(source(B, Word), Long, Signed);
+      auto Value = op(NdOp::INT_MULT, L, R);
+      logic(Value);
+      assign(full(B.reg), Value);
+      return;
+    }
+    auto R = source(A, Bytes);
+    if (I.id == M68K_INS_MOVE) {
+      // MOVE.L An,-(An) reads the old base. A postincrement source
+      // completes before the destination's effective address is computed.
+      if (R.isReg() && B.type == M68K_OP_MEM &&
+          B.address_mode == M68K_AM_REGI_ADDR_PRE_DEC &&
+          full(B.mem.base_reg).Offset == R.Offset)
+        R = op(NdOp::COPY, R);
+      auto Dest = locate(B, Bytes);
+      logic(R);
+      write(Dest, R);
+      return;
+    }
+    const auto Dest = locate(B, Bytes);
+    const auto L = read(Dest);
+    NdVar Value;
+    switch (I.id) {
+    case M68K_INS_ADDX:
+    case M68K_INS_SUBX:
+      if (!((A.type == M68K_OP_REG && B.type == M68K_OP_REG && isData(A.reg) &&
+             isData(B.reg)) ||
+            (A.type == M68K_OP_MEM && B.type == M68K_OP_MEM &&
+             A.address_mode == M68K_AM_REGI_ADDR_PRE_DEC &&
+             B.address_mode == M68K_AM_REGI_ADDR_PRE_DEC)))
+        refuse();
+      write(Dest, extendedArithmetic(I.id == M68K_INS_SUBX, L, R));
+      return;
+    case M68K_INS_CMP:
+    case M68K_INS_CMPI:
+      arithmetic(true, L, R, true);
+      finish(Dest);
+      return;
+    case M68K_INS_ADD:
+    case M68K_INS_ADDI:
+    case M68K_INS_ADDQ:
+      write(Dest, arithmetic(false, L, R));
+      return;
+    case M68K_INS_SUB:
+    case M68K_INS_SUBI:
+    case M68K_INS_SUBQ:
+      write(Dest, arithmetic(true, L, R));
+      return;
+    case M68K_INS_AND:
+    case M68K_INS_ANDI:
+      Value = op(NdOp::INT_AND, L, R);
+      break;
+    case M68K_INS_OR:
+    case M68K_INS_ORI:
+      Value = op(NdOp::INT_OR, L, R);
+      break;
+    case M68K_INS_EOR:
+    case M68K_INS_EORI:
+      Value = op(NdOp::INT_XOR, L, R);
+      break;
+    default:
+      refuse();
+    }
+    logic(Value);
+    write(Dest, Value);
+  }
+
+  void unary(uint16_t Bytes) {
+    const auto &A = D.operands[0];
+    if (I.id == M68K_INS_UNLK) {
+      if (A.type != M68K_OP_REG || !isAddress(A.reg) || A.reg == M68K_REG_A7)
+        refuse();
+      const auto Frame = full(A.reg), Stack = full(M68K_REG_A7);
+      assign(Stack, Frame);
+      requireEven(Stack);
+      assign(Frame, load(Stack, Long));
+      emit(NdOp::INT_ADD, Stack, {Stack, imm(Long)});
+      return;
+    }
+    if (I.id == M68K_INS_PEA) {
+      push(addressOf(A));
+      return;
+    }
+    if (I.id == M68K_INS_SWAP) {
+      if (A.type != M68K_OP_REG || !isData(A.reg))
+        refuse();
+      auto V = rotate(full(A.reg), imm(16));
+      logic(V);
+      assign(full(A.reg), V);
+      return;
+    }
+    if (Bytes != Long && Bytes != Word && Bytes != 1)
+      refuse();
+    const auto Dest = locate(A, Bytes);
+    NdVar Value;
+    switch (I.id) {
+    case M68K_INS_CLR:
+      // On a 68000 CLR to memory reads the old value before writing.
+      if (A.type == M68K_OP_MEM)
+        (void)read(Dest);
+      Value = literal(0, Bytes);
+      break;
+    case M68K_INS_TST:
+      logic(read(Dest));
+      finish(Dest);
+      return;
+    case M68K_INS_NEG:
+      write(Dest, arithmetic(true, literal(0, Bytes), read(Dest)));
+      return;
+    case M68K_INS_NEGX:
+      write(Dest, extendedArithmetic(true, literal(0, Bytes), read(Dest)));
+      return;
+    case M68K_INS_NOT:
+      Value = op(NdOp::INT_NOT, read(Dest));
+      break;
+    case M68K_INS_EXT:
+      if (A.type != M68K_OP_REG || !isData(A.reg) || Bytes < Word)
+        refuse();
+      Value = resize(resize(full(A.reg), Bytes / 2), Bytes, true);
+      break;
+    default:
+      // Scc writes a byte of all ones on a true condition.
+      if ((I.bytes[0] & 0xf0) == 0x50 && (I.bytes[1] & 0xc0) == 0xc0 &&
+          Bytes == 1 &&
+          (A.type == M68K_OP_MEM || (A.type == M68K_OP_REG && isData(A.reg)))) {
+        // As with CLR, the 68000 reads a memory destination first.
+        if (A.type == M68K_OP_MEM)
+          (void)read(Dest);
+        write(Dest, select(predicate(), literal(255, 1), literal(0, 1)));
+        return;
+      }
+      refuse();
+    }
+    logic(Value);
+    write(Dest, Value);
+  }
+
+  void shift(uint16_t Bytes) {
+    if ((D.op_count != 1 && D.op_count != 2) ||
+        (Bytes != 1 && Bytes != Word && Bytes != Long))
+      refuse();
+    const auto &A = D.operands[0], &B = D.operands[D.op_count - 1];
+    const bool Memory = D.op_count == 1;
+    if (Memory ? (Bytes != Word || B.type != M68K_OP_MEM)
+               : (B.type != M68K_OP_REG || !isData(B.reg)))
+      refuse();
+    // Register counts use the low six bits. Widen before shifting so
+    // counts at and beyond the operand width never become modulo shifts.
+    const unsigned Bits = Bytes * kBitsPerByte;
+    const auto Wide = [](uint64_t V) { return NdVar::scalar(V, 8); };
+    NdVar Count;
+    if (Memory)
+      Count = Wide(1);
+    else if (A.type == M68K_OP_IMM && A.imm && A.imm <= 8)
+      Count = Wide(A.imm);
+    else if (A.type == M68K_OP_REG && isData(A.reg))
+      Count = resize(op(NdOp::INT_AND, full(A.reg), imm(63)), 8);
+    else
+      refuse();
+    const auto Zero = op(NdOp::INT_EQUAL, Count, Wide(0), 1);
+    const auto Dest = locate(B, Bytes);
+    const auto Old = read(Dest);
+    const bool Rotate = I.id == M68K_INS_ROL || I.id == M68K_INS_ROR;
+    const bool ThroughX = I.id == M68K_INS_ROXL || I.id == M68K_INS_ROXR;
+    const bool Right = I.id == M68K_INS_ASR || I.id == M68K_INS_LSR ||
+                       I.id == M68K_INS_ROR || I.id == M68K_INS_ROXR;
+    const bool Signed = I.id == M68K_INS_ASR;
+    const auto Bit = [&](NdVar V, unsigned N) {
+      if (N)
+        V = op(NdOp::INT_RIGHT, V, literal(N, V.Size));
+      return resize(op(NdOp::INT_AND, V, literal(1, V.Size)), 1);
+    };
+    NdVar Value, Carry;
+    if (ThroughX) {
+      // Rotate a 9-, 17- or 33-bit value. Both shifts stay below 64,
+      // even for a multiple of the cycle length. At count zero C takes X.
+      const auto Extension = op(NdOp::INT_LEFT, resize(flag(X), 8), Wide(Bits));
+      const auto Input = op(NdOp::INT_OR, resize(Old, 8), Extension);
+      const auto Cycle = Wide(Bits + 1);
+      const auto N = op(NdOp::INT_REM, Count, Cycle);
+      const auto Inverse = op(NdOp::INT_SUB, Cycle, N);
+      const auto LeftPart = op(NdOp::INT_LEFT, Input, Right ? Inverse : N);
+      const auto RightPart = op(NdOp::INT_RIGHT, Input, Right ? N : Inverse);
+      const auto Rotated = op(NdOp::INT_OR, LeftPart, RightPart);
+      Value = resize(Rotated, Bytes);
+      Carry = Bit(Rotated, Bits);
+      assign(flag(X), Carry);
+    } else if (Rotate) {
+      Value = rotate(Old, resize(Count, Bytes), Right);
+      Carry = Bit(Value, Right ? Bits - 1 : 0);
+    } else {
+      auto Input = resize(Old, 8, Signed);
+      const auto Shift = !Right   ? NdOp::INT_LEFT
+                         : Signed ? NdOp::INT_ASHR
+                                  : NdOp::INT_RIGHT;
+      auto Shifted = op(Shift, Input, Count);
+      Value = resize(Shifted, Bytes);
+      if (Right) {
+        auto Before =
+            op(NdOp::INT_AND, op(NdOp::INT_SUB, Count, Wide(1)), Wide(63));
+        Carry = Bit(op(Shift, Input, Before), 0);
+      } else
+        Carry = Bit(Shifted, Bits);
+      assign(flag(X), Count.isConst() ? Carry : select(Zero, flag(X), Carry));
+    }
+    assign(flag(C), ThroughX || Count.isConst()
+                        ? Carry
+                        : select(Zero, literal(0, 1), Carry));
+    if (I.id == M68K_INS_ASL) {
+      // ASL overflows if any step changed the sign. The surviving value
+      // can reconstruct the original by sign extension exactly otherwise.
+      auto Back = op(NdOp::INT_ASHR, resize(Value, 8, true), Count);
+      emit(NdOp::INT_NOTEQUAL, flag(V), {Back, resize(Old, 8, true)});
+    } else
+      assign(flag(V), literal(0, 1));
+    signs(Value);
+    write(Dest, Value);
+  }
+
+  void run() {
+    if (auto Flow = control(I); Flow.Opcode != NdOp::NOP) {
+      branch(Flow);
+      return;
+    }
+    if (I.id == M68K_INS_NOP && I.size == Word) {
+      emit(NdOp::NOP, {}, {});
+      return;
+    }
+    if (D.op_size.type != M68K_SIZE_TYPE_CPU)
+      refuse();
+    const auto Bytes = static_cast<uint16_t>(D.op_size.cpu_size);
+    if (I.id == M68K_INS_ASL || I.id == M68K_INS_ASR || I.id == M68K_INS_LSL ||
+        I.id == M68K_INS_LSR || I.id == M68K_INS_ROL || I.id == M68K_INS_ROR ||
+        I.id == M68K_INS_ROXL || I.id == M68K_INS_ROXR)
+      return shift(Bytes);
+    if (D.op_count == 2)
+      binary(Bytes);
+    else if (D.op_count == 1)
+      unary(Bytes);
+    else
+      refuse();
+  }
+};
+
+} // namespace
+
+void normalize(cs_insn &I) {
+  if (!I.detail || I.detail->m68k.op_count != 2)
+    return;
+  auto &D = I.detail->m68k;
+  // Capstone reports a byte even for Dn. Bit numbers on a data register
+  // address the full longword, including for an immediate bit number.
+  if (isBitOperation(I.id) && D.operands[1].type == M68K_OP_REG &&
+      isData(D.operands[1].reg)) {
+    D.op_size.cpu_size = M68K_CPU_SIZE_LONG;
+    llvm::StringRef Name(I.mnemonic);
+    if (Name.ends_with(".b"))
+      I.mnemonic[Name.size() - 1] = 'l';
+  }
+  // The paired predecrement and postincrement forms are tagged as
+  // register operands. Keep both addressing side effects visible.
+  if (I.id == M68K_INS_CMPM || I.id == M68K_INS_ADDX || I.id == M68K_INS_SUBX) {
+    for (unsigned K = 0; K != 2; ++K) {
+      auto &O = D.operands[K];
+      if (O.type == M68K_OP_REG && isAddress(O.reg) &&
+          (O.address_mode == M68K_AM_REGI_ADDR_POST_INC ||
+           O.address_mode == M68K_AM_REGI_ADDR_PRE_DEC)) {
+        const auto Base = O.reg;
+        O.type = M68K_OP_MEM;
+        O.mem = {};
+        O.mem.base_reg = Base;
+      }
+    }
+  }
+}
+
+void lift(const cs_insn &I, std::vector<LowOp> &Ops) {
+  if (!I.detail || I.id == M68K_INS_INVALID)
+    throw UnliftedInstruction(I.address, I.mnemonic, I.op_str);
+  State S(I, Ops);
+  llvm::scope_exit Rollback([&] { Ops.resize(S.OpsStart); });
+  S.run();
+  Rollback.release();
+}
+
+} // namespace neverd::m68k

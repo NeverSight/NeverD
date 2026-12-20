@@ -19,6 +19,7 @@
 #include "neverd/Common.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.h"
+#include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/LowInstructionOperations.h"
 #include "neverd/ir/med/ARM/ARMCallObservations.h"
@@ -43,6 +44,7 @@
 #include <optional>
 #include <set>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace neverd {
@@ -264,12 +266,13 @@ bool readsHighOnARMFallthrough(const LowFunc &F, const LowBlock &Block,
   return readsHighAtARMEntry(*Next, Branch.Mode, TRI);
 }
 
-// Require physical reads of both original words to infer a pair. A
-// conditional branch can leave r1 live on its unique fallthrough edge.
-void collectObservedARMPairs(const LowFunc &F, const TargetRegInfo &TRI,
-                             const std::set<va_t> &Candidates,
-                             const std::set<va_t> &HighReaders,
-                             ARMStubObservations &Observed) {
+// Require physical reads of both original words to infer a pair. On ARM a
+// conditional branch can also leave r1 live on its unique fallthrough edge.
+void collectObservedPairs(const LowFunc &F, const TargetRegInfo &TRI,
+                          const std::set<va_t> &Candidates,
+                          const std::set<va_t> &HighReaders,
+                          std::set<va_t> &Pairs,
+                          ARMStubObservations *Stubs = nullptr) {
   const auto Word = TRI.integerReturnWordBytes();
   for (const auto &Block : F.Blocks) {
     const LowOp *Site = nullptr;
@@ -291,13 +294,13 @@ void collectObservedARMPairs(const LowFunc &F, const TargetRegInfo &TRI,
         // The second call can take r1 without a move. It only consumes
         // a pair independently proved elsewhere. Its own instruction
         // must leave r1 intact up to the transfer.
-        if (Previous && !High && Next == Insn.Address &&
+        if (Stubs && Previous && !High && Next == Insn.Address &&
             HighReaders.count(Call.Inputs[0].Offset) &&
             llvm::none_of(*Ops, [&](const LowOp &Op) {
               return Op.Output.isReg() && Op.Output.Offset == TRI.IntReturnReg2;
             }))
-          Observed.HighReads[F.Entry].emplace(Previous->Addr, Previous->Seq,
-                                              Previous->Inputs[0].Offset);
+          Stubs->HighReads[F.Entry].emplace(Previous->Addr, Previous->Seq,
+                                            Previous->Inputs[0].Offset);
         if (!Candidates.count(Call.Inputs[0].Offset))
           continue;
         Site = &Call;
@@ -307,15 +310,15 @@ void collectObservedARMPairs(const LowFunc &F, const TargetRegInfo &TRI,
       }
       if (!Site)
         continue;
-      if (!High && Insn.Address == Next &&
+      if (Stubs && !High && Insn.Address == Next &&
           readsHighOnARMFallthrough(F, Block, Insn, TRI)) {
-        Observed.HighReads[F.Entry].emplace(Site->Addr, Site->Seq,
-                                            Site->Inputs[0].Offset);
+        Stubs->HighReads[F.Entry].emplace(Site->Addr, Site->Seq,
+                                          Site->Inputs[0].Offset);
         // A status check can precede both reads. This site still needs
         // r1 when another caller proves the pair, but seeing only r1 at
         // the fallthrough cannot establish a second result word.
         if (Low)
-          Observed.Pairs.insert(Site->Inputs[0].Offset);
+          Pairs.insert(Site->Inputs[0].Offset);
         Site = nullptr;
         continue;
       }
@@ -334,13 +337,14 @@ void collectObservedARMPairs(const LowFunc &F, const TargetRegInfo &TRI,
             Low |= In.Offset == TRI.IntReturnReg;
             if (!High && In.Offset == TRI.IntReturnReg2) {
               High = true;
-              Observed.HighReads[F.Entry].emplace(Site->Addr, Site->Seq,
+              if (Stubs)
+                Stubs->HighReads[F.Entry].emplace(Site->Addr, Site->Seq,
                                                   Site->Inputs[0].Offset);
             }
           }
         }
         if (Low && High) {
-          Observed.Pairs.insert(Site->Inputs[0].Offset);
+          Pairs.insert(Site->Inputs[0].Offset);
           Site = nullptr;
           break;
         }
@@ -355,7 +359,7 @@ void collectObservedARMPairs(const LowFunc &F, const TargetRegInfo &TRI,
     // A join cannot prove a result width. Once another caller and the
     // definition prove it, the join's first read still needs the original
     // R1 on the incoming fallthrough edge, before SSA creates its phi.
-    if (!Site || High || Block.Succs.size() != 1 ||
+    if (!Stubs || !Site || High || Block.Succs.size() != 1 ||
         !Block.ExceptionalSuccs.empty() || !F.hasCompleteInstructionLift())
       continue;
     const int Id = Block.Succs.front();
@@ -367,8 +371,75 @@ void collectObservedARMPairs(const LowFunc &F, const TargetRegInfo &TRI,
         Join.ExceptionalPreds.empty() && Join.StartAddr == Next &&
         Next > Block.InstructionBoundaries.back().Address &&
         readsHighAtARMEntry(Join, Block.InstructionBoundaries.back().Mode, TRI))
-      Observed.HighReads[F.Entry].emplace(Site->Addr, Site->Seq,
-                                          Site->Inputs[0].Offset);
+      Stubs->HighReads[F.Entry].emplace(Site->Addr, Site->Seq,
+                                        Site->Inputs[0].Offset);
+  }
+}
+
+bool canInferPair(const MedFunc &F) {
+  return !F.SourceTypeHint && !F.SourceParametersBound &&
+         F.MultiReturn.empty() && !F.SkippedSSA &&
+         (!F.ReturnType || F.ReturnType->Kind == NdTypeKind::Int);
+}
+
+// A 68000 caller can consume both words after several JSR/RTS wrappers
+// and tail jumps. Walk only those providers reached from a physical pair
+// read. Each exit must either compute both words or preserve a local call's
+// result intact. A back edge finds an unproved provider and fails closed.
+void proveForwardedPairs(const BinaryImage &Img, const TargetRegInfo &TRI,
+                         const std::map<va_t, const MedFunc *> &ByEntry,
+                         const std::set<va_t> &Roots, std::set<va_t> &Proven) {
+  struct Evidence {
+    std::set<va_t> Providers;
+    bool Valid = false;
+  };
+  std::map<va_t, Evidence> Checked;
+  std::vector<std::pair<va_t, bool>> Work;
+  for (va_t Root : Roots)
+    Work.emplace_back(Root, false);
+  while (!Work.empty()) {
+    const auto [Entry, Finish] = Work.back();
+    Work.pop_back();
+    auto [It, New] = Checked.try_emplace(Entry);
+    Evidence &Node = It->second;
+    if (Finish) {
+      Node.Valid = llvm::all_of(Node.Providers, [&](va_t Target) {
+        return Checked.at(Target).Valid;
+      });
+      continue;
+    }
+    if (!New)
+      continue;
+    const auto F = ByEntry.find(Entry);
+    if (F == ByEntry.end() || !F->second->CompleteLiftCoverage ||
+        !canInferPair(*F->second) || Img.functionHasBytePatch(Entry))
+      continue;
+    auto Forward = [&](const MedOp &Call) {
+      if (Call.Opcode != NdOp::CALL || Call.NumInputs != 1 ||
+          !Call.Inputs[0].isConst() || Call.SourceCallHint ||
+          Call.Output.Kind != MedVar::Reg ||
+          Call.Output.RegOff != TRI.IntReturnReg ||
+          Call.Output.Size != TRI.integerReturnWordBytes())
+        return false;
+      Node.Providers.insert(Call.Inputs[0].ConstVal);
+      return true;
+    };
+    if (!returnsRegisterPairI64(*F->second, TRI, Forward, false, Forward))
+      continue;
+    Work.emplace_back(Entry, true);
+    for (va_t Target : Node.Providers)
+      Work.emplace_back(Target, false);
+  }
+  // Demand on a failed wrapper must not widen a provider reached only
+  // through that wrapper, even when the provider has a valid pair.
+  std::vector<va_t> Pending(Roots.begin(), Roots.end());
+  while (!Pending.empty()) {
+    va_t Entry = Pending.back();
+    Pending.pop_back();
+    const auto &Node = Checked.at(Entry);
+    if (Node.Valid && Proven.insert(Entry).second)
+      Pending.insert(Pending.end(), Node.Providers.begin(),
+                     Node.Providers.end());
   }
 }
 
@@ -676,11 +747,16 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
                                        Call.Output.Id, Call.Output.SSAVer});
         if (PhiBlocks == Index.PhiBlocksByArg.end())
           return false;
-        if (Img.Arch == Arch::ARM && FunctionIndex < Result.LowFuncs.size() &&
+        if ((Img.Arch == Arch::ARM || Img.Arch == Arch::M68K) &&
+            FunctionIndex < Result.LowFuncs.size() &&
             Result.LowFuncs[FunctionIndex].Entry == MF.Entry) {
           if (!Index.UnreadHighResults)
-            Index.UnreadHighResults = armCallsWithUnreadHighResult(
-                Result.LowFuncs[FunctionIndex], MF);
+            Index.UnreadHighResults =
+                Img.Arch == Arch::ARM
+                    ? armCallsWithUnreadHighResult(
+                          Result.LowFuncs[FunctionIndex], MF)
+                    : overwrittenSecondResultSites(
+                          Result.LowFuncs[FunctionIndex], Img.Arch);
           if (Index.UnreadHighResults->count(Call.Addr))
             return false;
         }
@@ -828,11 +904,6 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
             Proven.insert(MF.Entry);
         }
       }
-      const auto canInferPair = [](const MedFunc &F) {
-        return !F.SourceTypeHint && !F.SourceParametersBound &&
-               F.MultiReturn.empty() && !F.SkippedSSA &&
-               (!F.ReturnType || F.ReturnType->Kind == NdTypeKind::Int);
-      };
       // A linked i386 register-pair helper may be selected alone. Require
       // the same checked contract as its direct callers and still verify
       // the actual high word at every exit below.
@@ -877,6 +948,14 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
         }
       }
       std::set<va_t> StoredPairTargets, ObservedPairTargets;
+      if (Img.Arch == Arch::M68K && !WideRetCallees.empty()) {
+        for (const LowFunc &LF : Result.LowFuncs)
+          if (LF.hasCompleteInstructionLift() &&
+              !Img.functionHasBytePatch(LF.Entry))
+            collectObservedPairs(LF, TRI, WideRetCallees, {},
+                                 ObservedPairTargets);
+        proveForwardedPairs(Img, TRI, ByEntry, ObservedPairTargets, Proven);
+      }
       if (Img.Arch == Arch::ARM)
         for (const LowFunc &LF : Result.LowFuncs)
           collectStoredPairResults(LF, TRI, StoredPairTargets);
@@ -913,7 +992,8 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
               HighReaders.insert(F.Entry);
           }
           for (const auto &F : Result.LowFuncs)
-            collectObservedARMPairs(F, TRI, Candidates, HighReaders, Stubs);
+            collectObservedPairs(F, TRI, Candidates, HighReaders, Stubs.Pairs,
+                                 &Stubs);
         }
         for (va_t Target : Stubs.Pairs) {
           const auto Own =

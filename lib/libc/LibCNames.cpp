@@ -239,6 +239,7 @@ struct ArityRegistry {
     registerArity(Map, kTimeArity);
     registerArity(Map, kExceptionRuntimeArity);
     registerArity(Map, kCompilerRuntimeArity);
+    registerArity(Map, kCompilerRuntimeIntegerArity);
     registerArity(Map, kSetjmpArity);
     registerArity(Map, kLibintlArity);
     registerArity(Map, kAssertArity);

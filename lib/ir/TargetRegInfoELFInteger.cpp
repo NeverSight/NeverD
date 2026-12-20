@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// RISC-V ILP32/LP64 and classic PowerPC System V integer carriers.
+/// Integer carriers for the supported ELF System V targets.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -13,6 +13,7 @@
 
 #include "neverd/ArchSupport.h"
 #include "neverd/lift/IntegerRegisters.h"
+#include "neverd/lift/M68K/M68KRegisters.h"
 #include "neverd/lift/PowerPC/PowerPCFloatingRegisters.h"
 #include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
@@ -107,11 +108,51 @@ const char *ppcName(uint64_t Off, uint16_t) {
                                                         : "unknown";
 }
 
+const char *m68kName(uint64_t Off, uint16_t) {
+  static constexpr const char *Names[] = {"d0", "d1", "d2", "d3", "d4", "d5",
+                                          "d6", "d7", "a0", "a1", "a2", "a3",
+                                          "a4", "a5", "a6", "a7"};
+  static constexpr const char *Flags[] = {"c", "v", "z", "n", "x"};
+  if (Off == integerreg::PC)
+    return "pc";
+  if (Off >= m68k::C && Off <= m68k::X)
+    return Flags[Off - m68k::C];
+  if (Off >= m68k::data(0) && Off <= m68k::SP && Off % 8 == 0)
+    return Names[Off / 8 - 1];
+  return "unknown";
+}
+
 TargetRegInfo integerInfo(Arch A) {
   TargetRegInfo Info;
   const bool RV = isRISCV(A);
   Info.TheArch = A;
   Info.FullRegWidth = Info.PointerSize = isRISCV64(A) || isPowerPC64(A) ? 8 : 4;
+  if (A == Arch::M68K) {
+    static constexpr uint64_t Saved[] = {
+        m68k::data(2),    m68k::data(3),    m68k::data(4),    m68k::data(5),
+        m68k::data(6),    m68k::data(7),    m68k::address(2), m68k::address(3),
+        m68k::address(4), m68k::address(5), m68k::FP};
+    Info.MinInsnAlign = 2;
+    Info.GeneralRegs = llvm::ArrayRef(GPRs).take_front(16);
+    Info.IntReturnRegs = Info.GeneralRegs.take_front(2);
+    Info.IntReturnReg = m68k::data(0);
+    Info.IntReturnReg2 = m68k::data(1);
+    Info.IntegerReturnPairHighFirst = true;
+    Info.StackPointer = m68k::SP;
+    Info.FramePointer = m68k::FP;
+    Info.ProgramCounter = integerreg::PC;
+    Info.CallPushesReturnAddress = true;
+    Info.ReturnOperandIsValue = true;
+    Info.ArithmeticWritesFlags = true;
+    Info.CalleeSaveRegs = Saved;
+    Info.GetRegName = m68kName;
+    Info.FlagCF = Info.FlagRangeStart = m68k::C;
+    Info.FlagVF = m68k::V;
+    Info.FlagZF = m68k::Z;
+    Info.FlagNF = m68k::N;
+    Info.FlagRangeEnd = m68k::X;
+    return Info;
+  }
   Info.MinInsnAlign = RV ? 2 : 4;
   Info.IntParamRegs = RV ? llvm::ArrayRef(RVArgs) : llvm::ArrayRef(PPCArgs);
   Info.IntReturnRegs = Info.IntParamRegs.take_front(2);

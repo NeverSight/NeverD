@@ -379,10 +379,13 @@ public:
         if (Op.Output.Kind != MedVar::Reg ||
             Op.Output.RegOff != TRI.IntReturnReg2 || !Op.Output.Size)
           continue;
-        const bool HighSlice = Op.Opcode == NdOp::SUBBYTES &&
-                               Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
-                               Op.Inputs[1].ConstVal == TRI.PointerSize;
-        if (Op.Opcode == NdOp::SUBBYTES && !HighSlice)
+        // D1 holds the low word on a 68000, while EDX holds the high
+        // word on i386. Identify the second ABI carrier by its lane.
+        const bool SecondSlice =
+            Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
+            Op.Inputs[1].isConst() &&
+            Op.Inputs[1].ConstVal == TRI.integerReturnWordOffset(1);
+        if (Op.Opcode == NdOp::SUBBYTES && !SecondSlice)
           continue;
         if (Op.Output.Size < TRI.PointerSize || isEntryIdentity(Op) ||
             popsUnwrittenWord(*Block, I) ||

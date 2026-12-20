@@ -21,6 +21,7 @@
 #include "neverd/ir/intrinsics/MIPS/MIPSHistoricalISA.h"
 #include "neverd/lift/AArch64/AArch64Lifter.h"
 #include "neverd/lift/ARM/ARMLifter.h"
+#include "neverd/lift/M68K/M68KLifter.h"
 #include "neverd/lift/MIPS/MIPSLifter.h"
 #include "neverd/lift/PowerPC/PowerPCLifter.h"
 #include "neverd/lift/PowerPC/PowerPCPrefixed.h"
@@ -35,6 +36,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -52,7 +54,8 @@ va_t mipsInvalidAddressBits(Arch Target, InstructionMode Mode) {
 }
 
 va_t integerInvalidAddressBits(Arch Target, const RISCVProfile &RV) {
-  const bool HalfwordAligned = isRISCV(Target) && RV.hasCompressed();
+  const bool HalfwordAligned =
+      Target == Arch::M68K || (isRISCV(Target) && RV.hasCompressed());
   const va_t Alignment = HalfwordAligned ? sizeof(uint16_t) : sizeof(uint32_t);
   const bool Wide = isRISCV64(Target) || isPowerPC64(Target);
   return (Alignment - 1) | (Wide ? 0 : ~va_t(UINT32_MAX));
@@ -78,6 +81,8 @@ IntegerControl integerControl(Arch A, const RISCVProfile &RV,
     return riscv::control(A, RV, I);
   if (isPowerPC(A))
     return ppc::control(A, I);
+  if (A == Arch::M68K)
+    return m68k::control(I);
   return {};
 }
 
@@ -195,6 +200,12 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
                      CS_MODE_RISCV_ZBA | CS_MODE_RISCV_ZBB | CS_MODE_RISCV_ZBS |
                      CS_MODE_RISCV_ZBKB);
     break;
+  case Arch::M68K:
+    if (Mode != InstructionMode::Default)
+      return false;
+    CsArch = CS_ARCH_M68K;
+    CsMode = cs_mode(CS_MODE_M68K_000 | CS_MODE_BIG_ENDIAN);
+    break;
   case Arch::PPC32:
   case Arch::PPC32LE:
   case Arch::PPC64:
@@ -308,9 +319,8 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
   MIPS = std::move(NewMIPS);
   RISCV = {};
   InvalidInstructionAddressBits =
-      isRISCV(TheArch) || isPowerPC(TheArch)
-          ? integerInvalidAddressBits(TheArch, RISCV)
-          : mipsInvalidAddressBits(TheArch, Mode);
+      isELFIntegerTarget(TheArch) ? integerInvalidAddressBits(TheArch, RISCV)
+                                  : mipsInvalidAddressBits(TheArch, Mode);
   GoModule = nullptr;
   return true;
 }
@@ -436,7 +446,7 @@ LLVM_ATTRIBUTE_NOINLINE bool historicalMIPSWordAvailable(const uint8_t *Bytes,
 }
 } // namespace
 
-// RISC-V and PowerPC consume the physical instruction directly in every
+// ELF integer targets consume the physical instruction directly in every
 // decode mode. The handle and instruction buffer were acquired together when
 // the target was installed.
 int Decoder::decodeIntegerOne(const uint8_t *Bytes, size_t Len, va_t Addr,
@@ -446,10 +456,29 @@ int Decoder::decodeIntegerOne(const uint8_t *Bytes, size_t Len, va_t Addr,
     return 0;
 
   InsnBuf->illegal = false;
+  // The M68K decoder clips the reported size to the available length and
+  // supplies sentinel values for missing extension words. Decode with room
+  // for both long operands, then require all bytes to be present in the input.
+  const size_t Available = Len;
+  std::array<uint8_t, sizeof(uint16_t) + 2 * sizeof(uint32_t)> Window;
+  if (TargetArch == Arch::M68K && Len < Window.size()) {
+    Window.fill(0);
+    std::copy_n(Bytes, Len, Window.data());
+    Bytes = Window.data();
+    Len = Window.size();
+  }
   uint64_t PC = Addr;
   if (!cs_disasm_iter(Handle, &Bytes, &Len, &PC, InsnBuf))
     return 0;
-  if (InsnBuf->size == sizeof(uint16_t) && !RISCV.hasCompressed())
+  if (TargetArch == Arch::M68K &&
+      (InsnBuf->id == M68K_INS_INVALID || InsnBuf->illegal ||
+       InsnBuf->size > Available || InsnBuf->size > Window.size() ||
+       InsnBuf->size % 2 || InsnBuf->size - 1u > UINT32_MAX - Addr))
+    return 0;
+  if (TargetArch == Arch::M68K)
+    m68k::normalize(*InsnBuf);
+  if (isRISCV(TargetArch) && InsnBuf->size == sizeof(uint16_t) &&
+      !RISCV.hasCompressed())
     return 0;
   if (InsnBuf->size == ppc::prefix::InstructionBytes && isPowerPC(TargetArch) &&
       (!isPowerPC64(TargetArch) || !ppc::prefix::fitsFetchBlock(Addr)))
@@ -585,7 +614,7 @@ template <bool X64Lift>
 int Decoder::decodePhysicalOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                                DecodedInsn &Out) {
   if constexpr (!X64Lift) {
-    if (isRISCV(TargetArch) || isPowerPC(TargetArch))
+    if (isELFIntegerTarget(TargetArch))
       return decodeIntegerOne(Bytes, Len, Addr, Out);
   }
   const Arch A = X64Lift ? Arch::X64 : TargetArch;
@@ -628,7 +657,7 @@ int Decoder::decodeOneLight(const uint8_t *Bytes, size_t Len, va_t Addr,
                             DecodedInsn &Out) {
   if (MIPS)
     return decodeMIPSOne(Bytes, Len, Addr, Out);
-  if (isRISCV(TargetArch) || isPowerPC(TargetArch))
+  if (isELFIntegerTarget(TargetArch))
     return decodeIntegerOne(Bytes, Len, Addr, Out);
   if (!beginDecode(Out) || !Handle || !InsnBuf)
     return 0;
@@ -699,6 +728,8 @@ void Decoder::liftToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
     riscv::lift(TargetArch, RISCV, *Insn.Raw, Ops);
   } else if (isPowerPC(TargetArch) && Insn.Raw) {
     ppc::lift(TargetArch, *Insn.Raw, Ops, UndefinedEffects);
+  } else if (TargetArch == Arch::M68K && Insn.Raw) {
+    m68k::lift(*Insn.Raw, Ops);
   } else {
     throw UnliftedInstruction(Insn.Addr, "no active native lifter", nullptr);
   }
@@ -778,7 +809,7 @@ std::optional<bool> Decoder::returnsToCaller(const DecodedInsn &Insn) const {
     return ARMLifter::isReturn(Insn.Raw);
   if (MIPS)
     return MIPS->isReturn(*Insn.Raw);
-  if (isRISCV(TargetArch) || isPowerPC(TargetArch))
+  if (isELFIntegerTarget(TargetArch))
     return integerControl(TargetArch, RISCV, *Insn.Raw).Opcode == NdOp::RETURN;
   return std::nullopt;
 }

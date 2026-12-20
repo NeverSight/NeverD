@@ -197,6 +197,33 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     return Builder.CreateConstGEP1_64(Builder.getInt8Ty(), Base, Offset);
   };
 
+  // A 68000 address is 32 bits even when the generated IR is compiled
+  // on a 64-bit host. Preserve the alloca pointer for a proved, bounded
+  // slot instead of truncating the host pointer to the guest's width.
+  const auto FrameSlotAddress = [&](const MedVar &V,
+                                    unsigned Bytes) -> llvm::Value * {
+    if (TargetArch != Arch::M68K || !FrameAlloca || !Bytes ||
+        V.Size != getTargetRegInfo(TargetArch).PointerSize)
+      return nullptr;
+    auto *Storage =
+        llvm::dyn_cast<llvm::ArrayType>(FrameAlloca->getAllocatedType());
+    if (!Storage || !Storage->getElementType()->isIntegerTy(8))
+      return nullptr;
+    const auto Slot =
+        canonicalFrameSlotKey(V, /*RequireEntryStackPointer=*/true);
+    if (!Slot || FrameEntrySPOffset > Storage->getNumElements())
+      return nullptr;
+    const uint64_t Size = Storage->getNumElements();
+    const int64_t Offset = Slot->second;
+    if (Offset < 0 ? -uint64_t(Offset) > FrameEntrySPOffset
+                   : uint64_t(Offset) > Size - FrameEntrySPOffset)
+      return nullptr;
+    const uint64_t Index = FrameEntrySPOffset + uint64_t(Offset);
+    if (Bytes > Size - Index)
+      return nullptr;
+    return Builder.CreateConstGEP1_64(Builder.getInt8Ty(), FrameAlloca, Index);
+  };
+
   // Only machine instruction outputs write the physical error result. SSA edge
   // copies and call-clobber bookkeeping update the value map independently.
   auto WritesDarwinErrorRegister = [&](const MedVar &Output) {
@@ -1146,6 +1173,8 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     }
     if (!Ptr && !IsSegmentRelative)
       Ptr = VariadicAddress({&AddrVar});
+    if (!Ptr && !IsSegmentRelative)
+      Ptr = FrameSlotAddress(AddrVar, Op.Output.Size);
     if (!Ptr) {
       rejectEscapingAddressFragment(AddrVar, "an unresolved load address");
       auto *Addr = IsSegmentRelative ? getRawSegmentOffset(AddrVar, Builder)
@@ -1291,6 +1320,8 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     }
     if (!Ptr && !IsSegmentRelative)
       Ptr = VariadicAddress({&AddrVar});
+    if (!Ptr && !IsSegmentRelative)
+      Ptr = FrameSlotAddress(AddrVar, Op.Inputs[1].Size);
     if (!Ptr) {
       rejectEscapingAddressFragment(AddrVar, "an unresolved store address");
       auto *Addr = IsSegmentRelative ? getRawSegmentOffset(AddrVar, Builder)

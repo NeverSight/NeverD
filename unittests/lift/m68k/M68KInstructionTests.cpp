@@ -1,0 +1,412 @@
+//===- M68KInstructionTests.cpp - Motorola 68000 integer effects ---------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Check the decoded operation and its state transitions independently of
+/// source recovery. All instruction bytes are assembled here.
+//===----------------------------------------------------------------------===//
+
+#include "gtest/gtest.h"
+
+#include "neverd/ArchSupport.h"
+#include "neverd/decode/Decoder.h"
+#include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/low/NdOpEmulator.h"
+#include "neverd/lift/M68K/M68KLifter.h"
+#include "neverd/lift/M68K/M68KRegisters.h"
+#include "neverd/loader/BinaryImage.h"
+
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/Support/Endian.h"
+
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+using namespace neverd;
+
+namespace {
+
+constexpr va_t PC = 0x1000;
+constexpr va_t Base = 0x2000;
+constexpr auto D0 = m68k::data(0);
+constexpr auto D1 = m68k::data(1);
+constexpr auto A0 = m68k::address(0);
+
+class M68KInstruction : public testing::Test {
+protected:
+  BinaryImage Image;
+  Decoder Dec;
+  NdOpEmulator CPU{Image};
+  std::vector<LowOp> Ops;
+
+  void SetUp() override {
+    Image.Arch = Arch::M68K;
+    Image.Bits = Bitness::Bits32;
+    Image.Format = BinaryFormat::ELF;
+    auto &Data = Image.addSegment(
+        ".data", Base, 64, SegmentFlags::Readable | SegmentFlags::Writable);
+    Data.Data.resize(Data.Size);
+    CPU.setStrictMode(true);
+    ASSERT_TRUE(Dec.init(Image));
+  }
+
+  void lift(llvm::ArrayRef<uint8_t> Bytes) {
+    Ops.clear();
+    DecodedInsn Insn;
+    ASSERT_EQ(Dec.decodeOne(Bytes.data(), Bytes.size(), PC, Insn),
+              Bytes.size());
+    Dec.liftToLow(Insn, Ops);
+    ASSERT_FALSE(Ops.empty());
+  }
+
+  bool execute(llvm::ArrayRef<uint8_t> Bytes) {
+    lift(Bytes);
+    if (Ops.empty())
+      return false;
+    for (const auto &Op : Ops)
+      if (!CPU.step(Op))
+        return false;
+    return true;
+  }
+
+  std::optional<uint64_t> read(NdVar V, unsigned Bytes = 0) {
+    LowOp Op;
+    Op.Opcode = Bytes ? NdOp::LOAD : NdOp::COPY;
+    // Reserve D7 as an observation register outside the instruction's temps.
+    CPU.setRegister(m68k::data(7), 0);
+    Op.Output = NdVar::reg(m68k::data(7), Bytes ? Bytes : V.Size);
+    Op.addInput(V);
+    if (!CPU.step(Op))
+      return std::nullopt;
+    return CPU.getRegister(Op.Output.Offset);
+  }
+
+  std::optional<uint64_t> branchTaken() {
+    for (const auto &Op : Ops) {
+      if (Op.Opcode == NdOp::COND_BR)
+        return read(Op.Inputs[1]);
+      if (!CPU.step(Op))
+        return std::nullopt;
+    }
+    return std::nullopt;
+  }
+};
+
+TEST_F(M68KInstruction, BothDecodersRequireEveryExtensionWord) {
+  DecodedInsn Insn;
+  // MOVE.L #$12345678,$123456.l has two long extension fields.
+  const uint8_t Code[] = {0x23, 0xfc, 0x12, 0x34, 0x56,
+                          0x78, 0,    0x12, 0x34, 0x56};
+  for (bool Light : {false, true}) {
+    const auto Decode = [&](unsigned Length, va_t At) {
+      return Light ? Dec.decodeOneLight(Code, Length, At, Insn)
+                   : Dec.decodeOne(Code, Length, At, Insn);
+    };
+    for (unsigned I = 0; I < sizeof(Code); ++I)
+      EXPECT_EQ(Decode(I, PC), 0) << I;
+    EXPECT_EQ(Decode(sizeof(Code), PC + 1), 0);
+    EXPECT_EQ(Decode(sizeof(Code), UINT32_MAX - 1), 0);
+    EXPECT_EQ(Decode(sizeof(Code), uint64_t{1} << 32), 0);
+    EXPECT_EQ(Decode(sizeof(Code), PC), sizeof(Code));
+  }
+}
+
+TEST_F(M68KInstruction, UnsupportedAndMisalignedTransfersLeaveNoPartialLift) {
+  DecodedInsn Insn;
+  // TRAP requires an exception context. BRA.S +1 names an odd PC.
+  for (const std::vector<uint8_t> Code :
+       {std::vector<uint8_t>{0x4e, 0x40}, std::vector<uint8_t>{0x60, 0x01}}) {
+    ASSERT_EQ(Dec.decodeOne(Code.data(), Code.size(), PC, Insn), 2);
+    Ops.assign(1, LowOp{});
+    Ops.front().Addr = PC - 2;
+    const auto Before = Ops;
+    EXPECT_THROW(Dec.liftToLow(Insn, Ops), UnliftedInstruction);
+    EXPECT_EQ(Ops, Before);
+  }
+}
+
+TEST_F(M68KInstruction, SignedOverflowAndCarryUseTheOperationWidth) {
+  CPU.setRegister(D0, 0xabcd7fff);
+  ASSERT_TRUE(execute({0x52, 0x40})); // ADDQ.W #1,D0
+  EXPECT_EQ(CPU.getRegister(D0), 0xabcd8000u);
+  EXPECT_EQ(CPU.getRegister(m68k::N), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::V), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::C), 0u);
+  EXPECT_EQ(CPU.getRegister(m68k::X), 0u);
+  CPU.setRegister(D0, 0xffffff);
+  ASSERT_TRUE(execute({0x52, 0x00})); // ADDQ.B #1,D0
+  EXPECT_EQ(CPU.getRegister(D0), 0xffff00u);
+  EXPECT_EQ(CPU.getRegister(m68k::Z), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::X), 1u);
+  ASSERT_TRUE(execute({0x70, 0x80})); // MOVEQ #-128,D0
+  EXPECT_EQ(CPU.getRegister(D0), 0xffffff80u);
+  EXPECT_EQ(CPU.getRegister(m68k::C), 0u);
+  EXPECT_EQ(CPU.getRegister(m68k::X), 1u);
+}
+
+TEST_F(M68KInstruction, RegisterShiftMasksCountAndHandlesTheWidthBoundary) {
+  for (unsigned N : {0, 1, 31, 32, 33, 63, 64}) {
+    CPU.setRegister(D0, 1);
+    CPU.setRegister(D1, N);
+    CPU.setRegister(m68k::X, 1);
+    ASSERT_TRUE(execute({0xe3, 0xa8})); // LSL.L D1,D0
+    const auto Count = N & 63u;
+    EXPECT_EQ(CPU.getRegister(D0), Count < 32 ? 1u << Count : 0u) << N;
+    EXPECT_EQ(CPU.getRegister(m68k::C), unsigned(Count == 32)) << N;
+    EXPECT_EQ(CPU.getRegister(m68k::X), unsigned(!Count || Count == 32)) << N;
+  }
+}
+
+TEST_F(M68KInstruction, BitIndexUsesTheDestinationWidthAndTestsTheOldBit) {
+  const uint8_t Code[] = {0x08, 0xc0, 0, 31}; // BSET #31,D0
+  DecodedInsn Insn;
+  ASSERT_EQ(Dec.decodeOne(Code, sizeof(Code), PC, Insn), sizeof(Code));
+  ASSERT_TRUE(Insn.Raw && Insn.Raw->detail);
+  EXPECT_EQ(Insn.Raw->detail->m68k.op_size.cpu_size, M68K_CPU_SIZE_LONG);
+  CPU.setRegister(D0, 0);
+  CPU.setRegister(m68k::X, 1);
+  ASSERT_TRUE(execute(Code));
+  EXPECT_EQ(CPU.getRegister(D0), 0x80000000u);
+  EXPECT_EQ(CPU.getRegister(m68k::Z), 1u);
+  CPU.setRegister(D1, 63);
+  ASSERT_TRUE(execute({0x03, 0x80})); // BCLR D1,D0
+  EXPECT_EQ(CPU.getRegister(D0), 0u);
+  EXPECT_EQ(CPU.getRegister(m68k::Z), 0u);
+  CPU.setRegister(m68k::SP, Base);
+  ASSERT_TRUE(execute({0x03, 0x5f})); // BCHG D1,(A7)+
+  EXPECT_EQ(read(NdVar::cst(Base, 4), 1), 0x80u);
+  EXPECT_EQ(CPU.getRegister(m68k::SP), Base + 2);
+  EXPECT_EQ(CPU.getRegister(m68k::Z), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::X), 1u);
+}
+
+TEST_F(M68KInstruction, ExtendedOperationsChainZeroAndIncludeTheIncomingCarry) {
+  for (unsigned Z : {0, 1}) {
+    CPU.setRegister(D0, 0x1234ff);
+    CPU.setRegister(D1, 0);
+    CPU.setRegister(m68k::Z, Z);
+    CPU.setRegister(m68k::X, 1);
+    ASSERT_TRUE(execute({0xd1, 0x01})); // ADDX.B D1,D0
+    EXPECT_EQ(CPU.getRegister(D0), 0x123400u);
+    EXPECT_EQ(CPU.getRegister(m68k::C), 1u);
+    EXPECT_EQ(CPU.getRegister(m68k::Z), Z);
+    ASSERT_TRUE(execute({0x91, 0x01})); // SUBX.B D1,D0
+    EXPECT_EQ(CPU.getRegister(D0), 0x1234ffu);
+    EXPECT_EQ(CPU.getRegister(m68k::Z), 0u);
+    EXPECT_EQ(CPU.getRegister(m68k::X), 1u);
+  }
+  CPU.setRegister(D0, 0x80);
+  ASSERT_TRUE(execute({0x40, 0x00})); // NEGX.B D0: 0 - (-128) - 1
+  EXPECT_EQ(CPU.getRegister(D0), 0x7fu);
+  EXPECT_EQ(CPU.getRegister(m68k::V), 0u);
+}
+
+TEST_F(M68KInstruction, DualPredecrementStepsTheStackTwice) {
+  auto &Data = Image.Segments.front().Data;
+  Data[2] = 1;
+  Data[0] = 0xfe;
+  CPU.setRegister(m68k::SP, Base + 4);
+  CPU.setRegister(m68k::Z, 1);
+  CPU.setRegister(m68k::X, 1);
+  ASSERT_TRUE(execute({0xdf, 0x0f})); // ADDX.B -(A7),-(A7)
+  EXPECT_EQ(CPU.getRegister(m68k::SP), Base);
+  EXPECT_EQ(read(NdVar::cst(Base, 4), 1), 0u);
+  EXPECT_EQ(read(NdVar::cst(Base + 2, 4), 1), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::X), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::Z), 1u);
+}
+
+TEST_F(M68KInstruction,
+       MoveToCCRDefinesFiveBitsWithoutAffectingTheDataRegister) {
+  CPU.setRegister(D0, 0xffffffe9);
+  ASSERT_TRUE(execute({0x44, 0xc0})); // MOVE.W D0,CCR
+  EXPECT_EQ(CPU.getRegister(D0), 0xffffffe9u);
+  EXPECT_EQ(CPU.getRegister(m68k::X), 0u);
+  EXPECT_EQ(CPU.getRegister(m68k::N), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::Z), 0u);
+  EXPECT_EQ(CPU.getRegister(m68k::V), 0u);
+  EXPECT_EQ(CPU.getRegister(m68k::C), 1u);
+  ASSERT_TRUE(execute({0x0a, 0x3c, 0, 0x1a})); // EORI #$1A,CCR
+  EXPECT_EQ(CPU.getRegister(m68k::N), 0u);
+  EXPECT_EQ(CPU.getRegister(m68k::X), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::V), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::C), 1u);
+}
+
+TEST_F(M68KInstruction, RotateWithExtendHasAnExtraBit) {
+  CPU.setRegister(D0, 0x1202);
+  CPU.setRegister(m68k::X, 1);
+  for (unsigned Count : {0, 9, 63, 64}) {
+    CPU.setRegister(D1, Count);
+    ASSERT_TRUE(execute({0xe2, 0x30})); // ROXR.B D1,D0
+    EXPECT_EQ(CPU.getRegister(D0), 0x1202u);
+    EXPECT_EQ(CPU.getRegister(m68k::C), 1u);
+    EXPECT_EQ(CPU.getRegister(m68k::X), 1u);
+  }
+  CPU.setRegister(D1, 1);
+  ASSERT_TRUE(execute({0xe2, 0x30}));
+  EXPECT_EQ(CPU.getRegister(D0), 0x1281u);
+  EXPECT_EQ(CPU.getRegister(m68k::X), 0u);
+  EXPECT_EQ(CPU.getRegister(m68k::N), 1u);
+}
+
+TEST_F(M68KInstruction, MemoryShiftsUpdateOneWordAndItsFlags) {
+  auto &Data = Image.Segments.front().Data;
+  llvm::support::endian::write16be(Data.data(), 0x4000);
+  llvm::support::endian::write16be(Data.data() + 2, 0x8001);
+  llvm::support::endian::write16be(Data.data() + 4, 0x8001);
+  CPU.setRegister(A0, Base);
+  ASSERT_TRUE(execute({0xe1, 0xd8})); // ASL.W (A0)+
+  EXPECT_EQ(read(NdVar::cst(Base, 4), 2), 0x8000u);
+  EXPECT_EQ(CPU.getRegister(m68k::V), 1u);
+  ASSERT_TRUE(execute({0xe0, 0xd8})); // ASR.W (A0)+
+  EXPECT_EQ(read(NdVar::cst(Base + 2, 4), 2), 0xc000u);
+  EXPECT_EQ(CPU.getRegister(m68k::N), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::X), 1u);
+  ASSERT_TRUE(execute({0xe2, 0xd0})); // LSR.W (A0)
+  EXPECT_EQ(read(NdVar::cst(Base + 4, 4), 2), 0x4000u);
+  EXPECT_EQ(CPU.getRegister(m68k::N), 0u);
+  EXPECT_EQ(CPU.getRegister(m68k::C), 1u);
+  EXPECT_EQ(CPU.getRegister(A0), Base + 4);
+}
+
+TEST_F(M68KInstruction, DataIsBigEndianAndMemoryWordNeedsOnlyEvenAlignment) {
+  auto &Data = Image.Segments.front().Data;
+  llvm::support::endian::write32be(Data.data() + 2, 0xfedcba98);
+  CPU.setRegister(A0, Base + 2);
+  ASSERT_TRUE(execute({0x20, 0x10})); // MOVE.L (A0),D0
+  EXPECT_EQ(CPU.getRegister(D0), 0xfedcba98u);
+  CPU.setRegister(A0, Base + 1);
+  EXPECT_FALSE(execute({0x30, 0x10})); // MOVE.W (A0),D0
+  CPU.setRegister(A0, Base + 3);
+  ASSERT_TRUE(execute({0x10, 0x10})); // MOVE.B (A0),D0
+  EXPECT_EQ(CPU.getRegister(D0), 0xfedcbadcu);
+}
+
+TEST_F(M68KInstruction, PeripheralMovesVisitAlternateBytesInAddressOrder) {
+  auto &Data = Image.Segments.front().Data;
+  llvm::support::endian::write32be(Data.data(), 0x129a34bc);
+  llvm::support::endian::write32be(Data.data() + 4, 0x56de78f0);
+  CPU.setRegister(A0, Base + 2);
+  CPU.setRegister(D0, 0xabcd0000);
+  CPU.setRegister(m68k::C, 1);
+  CPU.setRegister(m68k::V, 0);
+  CPU.setRegister(m68k::N, 0);
+  CPU.setRegister(m68k::X, 1);
+  CPU.setRegister(m68k::Z, 1);
+  ASSERT_TRUE(execute({0x01, 0x08, 0xff, 0xff})); // MOVEP.W -1(A0),D0
+  EXPECT_EQ(CPU.getRegister(D0), 0xabcd9abcu);
+  ASSERT_TRUE(execute({0x01, 0x48, 0xff, 0xfe})); // MOVEP.L -2(A0),D0
+  EXPECT_EQ(CPU.getRegister(D0), 0x12345678u);
+
+  CPU.setRegister(D1, 0x11223344);
+  ASSERT_NO_FATAL_FAILURE(lift({0x03, 0xc8, 0xff, 0xff})); // MOVEP.L D1,-1(A0)
+  va_t Next = Base + 1;
+  for (const auto &Op : Ops) {
+    if (Op.Opcode == NdOp::STORE) {
+      EXPECT_EQ(Op.Inputs[1].Size, 1);
+      EXPECT_EQ(read(Op.Inputs[0]), Next);
+      Next += 2;
+    }
+    ASSERT_TRUE(CPU.step(Op));
+  }
+  EXPECT_EQ(Next, Base + 9);
+  EXPECT_EQ(read(NdVar::cst(Base, 4), 4), 0x12113422u);
+  EXPECT_EQ(read(NdVar::cst(Base + 4, 4), 4), 0x56337844u);
+  ASSERT_TRUE(execute({0x03, 0x88, 0x00, 0x02})); // MOVEP.W D1,2(A0)
+  EXPECT_EQ(read(NdVar::cst(Base + 4, 4), 4), 0x33334444u);
+  EXPECT_EQ(CPU.getRegister(A0), Base + 2);
+  EXPECT_EQ(CPU.getRegister(m68k::C), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::V), 0u);
+  EXPECT_EQ(CPU.getRegister(m68k::X), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::Z), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::N), 0u);
+}
+
+TEST_F(M68KInstruction, EffectiveAddressesAreEvaluatedOnceInOrder) {
+  auto &Data = Image.Segments.front().Data;
+  Data[0] = 0xff;
+  CPU.setRegister(m68k::SP, Base);
+  ASSERT_TRUE(execute({0x52, 0x1f})); // ADDQ.B #1,(A7)+
+  EXPECT_EQ(CPU.getRegister(m68k::SP), Base + 2);
+  EXPECT_EQ(read(NdVar::cst(Base, 4), 1), 0u);
+  llvm::support::endian::write32be(Data.data() + 4, 0x00030001);
+  CPU.setRegister(A0, Base + 4);
+  ASSERT_TRUE(execute({0xb1, 0x48})); // CMPM.W (A0)+,(A0)+
+  EXPECT_EQ(CPU.getRegister(A0), Base + 8);
+  EXPECT_EQ(CPU.getRegister(m68k::C), 1u);
+  EXPECT_EQ(CPU.getRegister(m68k::Z), 0u);
+}
+
+TEST_F(M68KInstruction, MemoryClearAndSetReadBeforeWriting) {
+  for (const uint8_t First : {0x42, 0x50}) {
+    // CLR.B (A0)+ and ST (A0)+ have different size fields.
+    const uint8_t Code[] = {First, uint8_t(First == 0x42 ? 0x18 : 0xd8)};
+    CPU.setRegister(A0, Base);
+    ASSERT_NO_FATAL_FAILURE(lift(Code));
+    bool Loaded = false, Stored = false;
+    for (const auto &Op : Ops) {
+      if (Op.Opcode == NdOp::LOAD)
+        Loaded = true;
+      if (Op.Opcode == NdOp::STORE) {
+        EXPECT_TRUE(Loaded);
+        Stored = true;
+      }
+      ASSERT_TRUE(CPU.step(Op));
+    }
+    EXPECT_TRUE(Stored);
+    EXPECT_EQ(CPU.getRegister(A0), Base + 1);
+    EXPECT_EQ(read(NdVar::cst(Base, 4), 1), First == 0x42 ? 0u : 0xffu);
+  }
+}
+
+TEST_F(M68KInstruction, MoveMultipleUsesThe68000InitialBase) {
+  CPU.setRegister(m68k::SP, Base + 16);
+  CPU.setRegister(D0, 0x87654321);
+  ASSERT_TRUE(execute({0x48, 0xe7, 0x80, 0x01})); // MOVEM.L D0/A7,-(A7)
+  EXPECT_EQ(CPU.getRegister(m68k::SP), Base + 8);
+  EXPECT_EQ(read(NdVar::cst(Base + 8, 4), 4), 0x87654321u);
+  EXPECT_EQ(read(NdVar::cst(Base + 12, 4), 4), Base + 16);
+  CPU.setRegister(D0, 0);
+  ASSERT_TRUE(execute({0x4c, 0xdf, 0x80, 0x01})); // MOVEM.L (A7)+,D0/A7
+  EXPECT_EQ(CPU.getRegister(m68k::SP), Base + 16);
+  EXPECT_EQ(CPU.getRegister(D0), 0x87654321u);
+}
+
+TEST_F(M68KInstruction, ConditionalCounterKeepsUpperHalfAndStopsAtMinusOne) {
+  for (bool Zero : {false, true}) {
+    for (uint32_t Lower : {0u, 1u, 0xffffu}) {
+      CPU.setRegister(D0, 0xabcd0000 | Lower);
+      CPU.setRegister(m68k::Z, Zero);
+      ASSERT_NO_FATAL_FAILURE(lift({0x57, 0xc8, 0xff, 0xfc})); // DBEQ D0,PC-2
+      ASSERT_EQ(Ops.back().Opcode, NdOp::COND_BR);
+      EXPECT_EQ(Ops.back().Inputs[0].Offset, PC - 2);
+      EXPECT_EQ(branchTaken(), unsigned(!Zero && Lower));
+      EXPECT_EQ(CPU.getRegister(D0),
+                0xabcd0000u | uint16_t(Zero ? Lower : Lower - 1));
+      EXPECT_EQ(CPU.getRegister(m68k::Z), unsigned(Zero));
+    }
+  }
+}
+
+TEST_F(M68KInstruction, CallsDefineD0AndBranchesAreRelativeToTheNextWord) {
+  ASSERT_NO_FATAL_FAILURE(lift({0x4e, 0xba, 0xff, 0xfa})); // JSR (-6,PC)
+  ASSERT_EQ(Ops.back().Opcode, NdOp::CALL);
+  EXPECT_EQ(Ops.back().Output, NdVar::reg(D0, 4));
+  EXPECT_EQ(Ops.back().Inputs[0].Offset, PC - 4);
+  ASSERT_NO_FATAL_FAILURE(lift({0x4e, 0x90})); // JSR (A0)
+  ASSERT_EQ(Ops.back().Opcode, NdOp::INDIR_CALL);
+  EXPECT_EQ(Ops.back().Output, NdVar::reg(D0, 4));
+  ASSERT_NO_FATAL_FAILURE(lift({0x66, 0xfc})); // BNE.S -4
+  ASSERT_EQ(Ops.back().Opcode, NdOp::COND_BR);
+  EXPECT_EQ(Ops.back().Inputs[0].Offset, PC - 2);
+  ASSERT_NO_FATAL_FAILURE(lift({0x4e, 0x75})); // RTS
+  ASSERT_EQ(Ops.back().Opcode, NdOp::RETURN);
+  EXPECT_EQ(Ops.back().Inputs[0], NdVar::reg(D0, 4));
+}
+
+} // namespace

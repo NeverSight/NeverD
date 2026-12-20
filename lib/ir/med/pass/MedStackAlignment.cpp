@@ -12,6 +12,7 @@
 #include "neverd/ir/med/MedStackAlignment.h"
 
 #include "../../../safety/StackSlotFlow.h"
+#include "MedAlignmentPrecondition.h"
 #include "MedEntryStackOffsets.h"
 #include "MedScalarBounds.h"
 #include "MedScalarSelectRange.h"
@@ -30,6 +31,7 @@
 #include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/ConstantRange.h"
 #include "llvm/Support/SaveAndRestore.h"
@@ -245,6 +247,34 @@ public:
     Steps = 0;
     llvm::SaveAndRestore Exact(ExactQuery, true);
     return resolve(Value, 0);
+  }
+
+  // 68000 word and long accesses both require even addresses. The
+  // intrinsic carries a zero-extended address. Prove the low bits in
+  // the original address space, before the synthetic frame is allocated.
+  bool satisfiedStackCheck(const MedOp &Op) {
+    if (Architecture != Arch::M68K || Op.Dead || Op.NumInputs != 3 ||
+        !detail::alignmentPrecondition(Op, Architecture) ||
+        !Op.IntrinsicOutputs.empty() ||
+        Op.MemoryOrdering != NdMemoryOrdering::None ||
+        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      return false;
+    const uint64_t Alignment = Op.Inputs[2].ConstVal;
+    if (Alignment > guaranteedEntryStackAlignment(Architecture, Format, Entry))
+      return false;
+    const auto &Address = Op.Inputs[1];
+    const auto It = Definitions.find(key(Address));
+    if (It == Definitions.end() || It->second.Ambiguous)
+      return false;
+    const auto *Ext = It->second.Op;
+    if (!Ext || Ext->Dead || !sameOccurrence(Ext->Output, Address) ||
+        Ext->Opcode != NdOp::INT_ZEXT || Ext->NumInputs != 1 ||
+        Ext->Inputs[0].Size != AddressBytes)
+      return false;
+    const auto Delta = offset(Ext->Inputs[0]);
+    return Delta && ((uint64_t(*Delta) +
+                      syntheticEntryStackResidue(Architecture, Format, Entry)) &
+                     (Alignment - 1)) == 0;
   }
 
   std::optional<int64_t> independentOffset(const MedVar &Value) {
@@ -1969,9 +1999,12 @@ void simplifyProvenStackAlignment(MedFunc &Func, Arch Architecture,
         Proof.simplifyAllocation(First.Ops[I],
                                  llvm::ArrayRef(First.Ops).take_front(I),
                                  Func.FrameSize);
+  llvm::SmallPtrSet<const MedOp *, 8> Satisfied;
   for (MedBlock &Block : Func.Blocks)
     for (MedOp &Op : Block.Ops)
-      if (const auto Aligned = Proof.alignment(Op)) {
+      if (Architecture == Arch::M68K && Proof.satisfiedStackCheck(Op)) {
+        Satisfied.insert(&Op);
+      } else if (const auto Aligned = Proof.alignment(Op)) {
         const MedVar Base = Op.Inputs[Aligned->BaseIndex];
         Op.Inputs[0] = Base;
         if (Aligned->Remainder == 0) {
@@ -1984,6 +2017,16 @@ void simplifyProvenStackAlignment(MedFunc &Func, Arch Architecture,
           Op.NumInputs = 2;
         }
       }
+  // The proof holds pointers into the operation lists. Erase only once
+  // it has finished. A Dead bit alone cannot retire a trapping intrinsic:
+  // the liveness pass correctly treats each remaining check as essential.
+  if (!Satisfied.empty())
+    for (MedBlock &Block : Func.Blocks)
+      Block.Ops.erase(std::remove_if(Block.Ops.begin(), Block.Ops.end(),
+                                     [&](const MedOp &Op) {
+                                       return Satisfied.contains(&Op);
+                                     }),
+                      Block.Ops.end());
 }
 
 } // namespace neverd

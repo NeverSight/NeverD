@@ -17,6 +17,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../../safety/StackSlotFlow.h"
+#include "../pass/MedAlignmentPrecondition.h"
 #include "../pass/MedEntryStackOffsets.h"
 
 #include "neverd/ArchSupport.h"
@@ -1034,7 +1036,10 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
                              : Layout.Registers;
   const int MaxRegArgs = static_cast<int>(ParamRegs.size());
   const int Slot = Layout.SlotBytes;
-  if ((MaxRegArgs <= 0 && !Func.StackArgumentsOnly && !BoundStackWords) ||
+  // The 68000 System V ABI starts directly at the first stack word
+  // after the return PC. There is no register prefix to exhaust.
+  if ((MaxRegArgs <= 0 && TargetArch != Arch::M68K &&
+       !Func.StackArgumentsOnly && !BoundStackWords) ||
       Slot <= 0)
     return;
   // The bound is exact there, and an empty frame reads none (MaxStackOff
@@ -1139,7 +1144,12 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
       return (V.Kind == MedVar::Reg && V.RegOff == SpOff)
                  ? std::optional<int64_t>(0)
                  : std::nullopt;
-    auto constOf = [](const MedVar &X) -> std::optional<int64_t> {
+    auto constOf = [&](const MedVar &X) -> std::optional<int64_t> {
+      // A full-width pointer addition can encode a downward stack step
+      // (e.g. MOVEM.L D2-D4,-(SP) adds 0xfffffff4 to a 32-bit SP).
+      // Narrow immediates in a wider add retain their encoded value.
+      if (X.Size == TRI.PointerSize && Def->Output.Size == TRI.PointerSize)
+        return safety::detail::signedStackConstant(X);
       return X.Kind == MedVar::Const
                  ? std::optional<int64_t>(static_cast<int64_t>(X.ConstVal))
                  : std::nullopt;
@@ -1171,17 +1181,17 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
       if (Def->NumInputs >= 2) {
         if (auto C = constOf(Def->Inputs[1]))
           if (auto B = traceOff(Def->Inputs[0], Depth + 1))
-            return *B + *C;
+            return safety::detail::checkedStackOffset(*B, *C, false);
         if (auto C = constOf(Def->Inputs[0]))
           if (auto B = traceOff(Def->Inputs[1], Depth + 1))
-            return *B + *C;
+            return safety::detail::checkedStackOffset(*B, *C, false);
       }
       return std::nullopt;
     case NdOp::INT_SUB:
       if (Def->NumInputs >= 2)
         if (auto C = constOf(Def->Inputs[1]))
           if (auto B = traceOff(Def->Inputs[0], Depth + 1))
-            return *B - *C;
+            return safety::detail::checkedStackOffset(*B, *C, true);
       return std::nullopt;
     default:
       return std::nullopt;
@@ -1367,6 +1377,11 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
         break;
       }
       for (uint8_t K = 0; K < Op.NumInputs; ++K) {
+        // An alignment precondition inspects the address without exposing
+        // it. Keep the check itself and recover immutable sub-slot loads
+        // from the parameter in the guest's byte order.
+        if (K == 1 && detail::alignmentPrecondition(Op, TargetArch))
+          continue;
         if (((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) && K == 0) ||
             (med_calling_conv_detail::stackMemoryRead(Op) &&
              K == med_calling_conv_detail::stackMemoryRead(Op)->AddressInput))

@@ -265,6 +265,42 @@ TEST(X86ReturnSlot, AWholeSlotItsBlockStoredJumpsUnlessItIsTheReturnAddress) {
   }
 }
 
+TEST(MedStackAlignment, M68KOnlyDischargesEvenStackAddresses) {
+  constexpr Arch A = Arch::M68K;
+  auto F = frameWithEntrySP(A);
+  auto &Ops = F.Blocks.front().Ops;
+  int Next = 2;
+  const auto Check = [&](MedVar Base, int32_t Offset, uint64_t Align) {
+    auto Address = temp(Next++, A);
+    auto Wide = temp(Next++, A);
+    Wide.Size = 8;
+    Ops.push_back(op(NdOp::INT_ADD, Address, Base,
+                     MedVar::makeConst(static_cast<uint32_t>(Offset), 4)));
+    Ops.push_back(op(NdOp::INT_ZEXT, Wide, Address));
+    auto Guard =
+        op(NdOp::INTRINSIC, {},
+           MedVar::makeConst(uint64_t(Intrinsic::RequireAligned), 2), Wide);
+    Guard.addInput(MedVar::makeConst(Align, 8));
+    Ops.push_back(Guard);
+    return Wide.Id;
+  };
+  const auto SP = reg(0, A);
+  Check(SP, 4, 2);
+  const auto Odd = Check(SP, 5, 2);
+  Check(SP, -6, 2);
+  const auto Stronger = Check(SP, 4, 4);
+  const auto Unknown = Check(temp(Next++, A), 4, 2);
+  const auto Invalid = Check(SP, 4, 3);
+  simplifyProvenStackAlignment(F, A, BinaryFormat::ELF);
+  std::vector<int> Kept;
+  for (const auto &Op : Ops)
+    if (Op.Opcode == NdOp::INTRINSIC) {
+      EXPECT_FALSE(Op.Dead);
+      Kept.push_back(Op.Inputs[1].Id);
+    }
+  EXPECT_EQ(Kept, (std::vector<int>{Odd, Stronger, Unknown, Invalid}));
+}
+
 TEST(MedStackAlignment, RegistrationDisplayJoinsRequireTheWholeStackPointer) {
   const auto Entry = reg(0, Arch::X86);
   const auto Recovered = temp(2, Arch::X86);

@@ -474,9 +474,13 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
       bool LoopCarried = !ReadLo && !ReadHi && !RedefLo && !RedefHi &&
                          succHasRegPhi(ExitId, LoReg) &&
                          succHasRegPhi(ExitId, HiReg);
-      if (LoopCarried && TheArch == Arch::ARM && SourceLow) {
+      if (LoopCarried && (TheArch == Arch::ARM || TheArch == Arch::M68K) &&
+          SourceLow) {
         if (!UnreadHighResults)
-          UnreadHighResults = armCallsWithUnreadHighResult(*SourceLow, Func);
+          UnreadHighResults =
+              TheArch == Arch::ARM
+                  ? armCallsWithUnreadHighResult(*SourceLow, Func)
+                  : overwrittenSecondResultSites(*SourceLow, TheArch);
         LoopCarried = !UnreadHighResults->count(Op.Addr);
       }
       bool ForcedI64 = callForced(Op);

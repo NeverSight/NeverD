@@ -20,6 +20,21 @@
 
 namespace neverd::libc {
 
+/// Integer helpers used for operations on 32-bit operands. An ELF object
+/// can refer to a helper through a GOT entry with no STT_FUNC annotation.
+/// As in the other arity tables, the names omit the leading underscores.
+inline constexpr auto kCompilerRuntimeIntegerArity =
+    std::to_array<LibCArityEntry>({
+        {"ashlsi3", {2, 0}},
+        {"ashrsi3", {2, 0}},
+        {"lshrsi3", {2, 0}},
+        {"mulsi3", {2, 0}},
+        {"divsi3", {2, 0}},
+        {"udivsi3", {2, 0}},
+        {"modsi3", {2, 0}},
+        {"umodsi3", {2, 0}},
+    });
+
 /// Arm run-time ABI helpers use the base procedure call standard, including
 /// the floating-point helpers in a VFP build. Count core register words.
 /// Names are canonical, without their leading underscores.

@@ -18,12 +18,12 @@
 
 #include "neverd/Limits.h"
 #include "neverd/object/SectionNames.h"
+#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
-#include <cstring>
 #include <optional>
 
 namespace neverd {
@@ -195,13 +195,17 @@ void addCellSegment(const ExternLayout &Layout, llvm::StringRef Name,
 }
 
 void writeCell(const ExternLayout &Layout, std::vector<uint8_t> &Contents,
-               size_t Index, va_t Address) {
+               size_t Index, va_t Address, bool LittleEndian) {
   const size_t Offset = static_cast<size_t>(Index * Layout.PointerBytes);
   if (Contents.size() < Offset + Layout.PointerBytes)
     Contents.resize(Offset + static_cast<size_t>(Layout.PointerBytes), 0);
-  const uint64_t Value = Address;
-  std::memcpy(Contents.data() + Offset, &Value,
-              static_cast<size_t>(Layout.PointerBytes));
+  writePtr(Contents.data() + Offset, Address,
+           Layout.PointerBytes == sizeof(uint64_t), LittleEndian);
+}
+
+void writeCell(const ExternLayout &Layout, std::vector<uint8_t> &Contents,
+               size_t Index, va_t Address) {
+  writeCell(Layout, Contents, Index, Address, true);
 }
 
 } // namespace object_externs

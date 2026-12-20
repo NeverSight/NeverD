@@ -108,7 +108,11 @@ void addExternSegment(
 void addCellSegment(const ExternLayout &Layout, llvm::StringRef Name,
                     std::vector<uint8_t> Contents, BinaryImage &Img);
 
-/// Store \p Address in cell \p Index of \p Contents.
+/// Store \p Address in cell \p Index of \p Contents in target byte order.
+void writeCell(const ExternLayout &Layout, std::vector<uint8_t> &Contents,
+               size_t Index, va_t Address, bool LittleEndian);
+
+/// Little-endian cells used by the supported COFF and Mach-O objects.
 void writeCell(const ExternLayout &Layout, std::vector<uint8_t> &Contents,
                size_t Index, va_t Address);
 

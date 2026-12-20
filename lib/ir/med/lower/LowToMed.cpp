@@ -26,6 +26,7 @@
 #include "GoWrapperHandOff.h"
 #include "I386LinuxStackCall.h"
 #include "LowToMedCallReturnDetail.h"
+#include "M68K/ELFCalls.h"
 #include "MIPS/PICGlobalPointer.h"
 #include "PowerPC/ELFCalls.h"
 #include "X64LinuxStackCall.h"
@@ -2086,6 +2087,16 @@ MedFunc LowToMedConverter::convertFunction(
       // read before SSA and use the same slot and argument proofs as a
       // native indirect call. SP inside the stub is not the caller's SP.
       const auto &Physical = LB.Ops[LowOpIndex];
+      if (TheArch == Arch::M68K && Image && Image->IsRelocatable)
+        if (const auto *Address = m68k::checkedAddress(LB, LowOpIndex)) {
+          const auto Target =
+              CallTargets.resolve(MB, ndVarToMedVar(*Address), &CallTargetWork);
+          if (Target &&
+              ((!Target->ThroughSlot && Target->addressesImage(true) &&
+                !(Target->Address & 1)) ||
+               m68k::immutableImportSlot(*Image, *Target)))
+            continue;
+        }
       if (LinuxCalls && SourceReturnProjectionEnabled && Image &&
           Physical.Opcode == NdOp::CALL && Physical.NumInputs == 1 &&
           Physical.Inputs[0].isConst()) {
@@ -2139,6 +2150,13 @@ MedFunc LowToMedConverter::convertFunction(
           ResolvedCall->Opcode = NdOp::CALL;
           ResolvedCall->Inputs[0] =
               NdVar::cst(CachedTarget->Address, Call.Inputs[0].Size);
+        } else if (TheArch == Arch::M68K && CachedTarget && !AnalystSite &&
+                   m68k::immutableImportSlot(*Image, *CachedTarget)) {
+          // Constant INDIR_CALL operands name import storage. Retain its
+          // binding without exposing the object's synthetic address.
+          ResolvedCall = Call;
+          ResolvedCall->Inputs[0] =
+              NdVar::dataAddress(CachedTarget->Address, Call.Inputs[0].Size);
         }
       }
       if (const LowOp &Call = LB.Ops[LowOpIndex];

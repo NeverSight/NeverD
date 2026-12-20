@@ -26,6 +26,7 @@
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Object/ELF.h"
 #include "llvm/Object/ELFObjectFile.h"
+#include "llvm/Support/Endian.h"
 
 #include <algorithm>
 #include <cstring>
@@ -751,6 +752,9 @@ llvm::Error applyRelocations(const llvm::object::ELFFile<ELFT> &ELF,
         RSym = R.getSymbol(ELF.isMips64EL());
       }
 
+      const auto FieldType = RType;
+      const bool M68KCode =
+          Img.Arch == Arch::M68K && (ApplySH->sh_flags & SHF_EXECINSTR);
       va_t SymVal = 0;
       va_t SymOwnerVA = InvalidVA;
       bool SymIsFunction = false;
@@ -788,7 +792,8 @@ llvm::Error applyRelocations(const llvm::object::ELFFile<ELFT> &ELF,
             if (auto NameOr = Sym.getName(SymStrTab)) {
               if (auto It = Slots.find(NameOr->str()); It != Slots.end()) {
                 SymVal = It->second;
-                if (!isBranchReference(Img.Arch, RType))
+                if (!isBranchReference(Img.Arch, RType) ||
+                    (Img.Arch == Arch::M68K && !M68KCode))
                   SymOwnerVA = Externs.ExternBase;
                 if (Sym.st_shndx == SHN_UNDEF &&
                     Externs.CalledSymbols.count(It->first)) {
@@ -825,6 +830,11 @@ llvm::Error applyRelocations(const llvm::object::ELFFile<ELFT> &ELF,
           RType = *Direct;
         }
 
+      if (Img.Arch == Arch::M68K && RType != R_68K_NONE &&
+          !rangeInBounds(
+              RAddr, objectRelocationWriterFootprint(Img.Arch, FieldType).Width,
+              ApplySeg->Data.size()))
+        return llvm::createStringError("elf: unmapped M68K relocation field");
       if (RAddr >= ApplySeg->Data.size())
         continue;
 
@@ -1026,6 +1036,57 @@ llvm::Error applyRelocations(const llvm::object::ELFFile<ELFT> &ELF,
           Img.UnappliedCodeRelocations.emplace(*Field, RType);
       };
 
+      // M68K RELA uses the address of the extension word itself as P.
+      // The profile checked the owning opcode and non-overlapping widths.
+      // Never pass a clipped displacement or a linker placeholder to decode.
+      if (Img.Arch == Arch::M68K) {
+        if (RType == R_68K_NONE)
+          continue;
+        if (FieldType == R_68K_GOTPCREL16 || FieldType == R_68K_GOTOFF16) {
+          const bool Base = FieldType == R_68K_GOTPCREL16;
+          if (!Externs.CellSize || Externs.CellBase > UINT32_MAX ||
+              P > UINT32_MAX ||
+              (!Base && (RType != R_68K_16 || S > UINT32_MAX ||
+                         SymOwnerVA != Externs.CellBase)))
+            return llvm::createStringError("elf: unmapped M68K GOT reference");
+          const int64_t Offset = Base ? int64_t(Externs.CellBase) - int64_t(P)
+                                      : int64_t(S) - int64_t(Externs.CellBase);
+          if (!llvm::isInt<16>(Offset))
+            return llvm::createStringError(
+                "elf: M68K GOT displacement is out of range");
+          llvm::support::endian::write16be(ApplySeg->Data.data() + RAddr,
+                                           static_cast<uint16_t>(Offset));
+          continue;
+        }
+        const auto Target = addSignedOffsetBias(S, RAddend);
+        if ((!CalledExtern && SymOwnerVA == InvalidVA) || !Target ||
+            *Target > UINT32_MAX || P > UINT32_MAX)
+          return llvm::createStringError("elf: unresolved M68K relocation");
+        auto *Bytes = ApplySeg->Data.data() + RAddr;
+        const int64_t Delta = int64_t(*Target) - int64_t(P);
+        if (M68KCode) {
+          if ((*Target & 1) ||
+              (!CalledExtern && !Img.hasExecutableCodeOwnerAt(*Target)) ||
+              (RType != R_68K_32 && !llvm::isInt<16>(Delta)))
+            return llvm::createStringError(
+                "elf: M68K branch is unaligned or out of range");
+          if (RType == R_68K_32)
+            llvm::support::endian::write32be(Bytes,
+                                             static_cast<uint32_t>(*Target));
+          else
+            llvm::support::endian::write16be(Bytes,
+                                             static_cast<uint16_t>(Delta));
+          RecordCodeRef(*Target);
+        } else if (RType == R_68K_PC32) {
+          llvm::support::endian::write32be(Bytes, static_cast<uint32_t>(Delta));
+          RecordRelDataPtr(S);
+        } else {
+          llvm::support::endian::write32be(Bytes,
+                                           static_cast<uint32_t>(*Target));
+          RecordAbsoluteField(*Target, *Target, SymOwnerVA, sizeof(uint32_t));
+        }
+        continue;
+      }
       if constexpr (ELFT::Is64Bits) {
         if (RType == R_X86_64_PC32 || RType == R_X86_64_PLT32 ||
             RType == R_X86_64_GOTPCREL || RType == R_AARCH64_PREL32) {

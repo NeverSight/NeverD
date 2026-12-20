@@ -1,4 +1,4 @@
-//===- ELFIntegerTargets.def - RISC-V and PowerPC ELF targets ---------===//
+//===- ELFIntegerTargets.def - Native integer ELF targets --------------===//
 //
 // NeverD Decompiler
 //
@@ -24,5 +24,7 @@ NEVERD_ELF_INTEGER_ABI_TARGET(PPC64ELFv1, ppc64, "powerpc64", "-elfv1")
 NEVERD_ELF_INTEGER_ABI_TARGET(PPC64LEELFv1, ppc64le, "powerpc64le", "-elfv1")
 NEVERD_ELF_INTEGER_ABI_TARGET(RISCV32D, riscv32, "riscv32", "-ilp32d")
 NEVERD_ELF_INTEGER_ABI_TARGET(RISCV64D, riscv64, "riscv64", "-lp64d")
+// Append new targets to preserve the existing Arch values.
+NEVERD_ELF_INTEGER_TARGET(M68K, m68k, "m68k")
 #undef NEVERD_ELF_INTEGER_ABI_TARGET
 #undef NEVERD_ELF_INTEGER_TARGET

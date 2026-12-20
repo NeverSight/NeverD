@@ -20,7 +20,8 @@
 
 namespace neverd::detail {
 inline bool alignmentPrecondition(const MedOp &Op, Arch Architecture) {
-  if (Architecture != Arch::X64 || Op.Opcode != NdOp::INTRINSIC ||
+  if ((Architecture != Arch::X64 && Architecture != Arch::M68K) ||
+      Op.Opcode != NdOp::INTRINSIC ||
       (Op.NumInputs != 3 && Op.NumInputs != 4) || Op.Output.Size ||
       Op.NumInputs > Op.Inputs.size() || !Op.Inputs[0].isConst() ||
       Op.Inputs[0].Size != 2 ||

@@ -70,7 +70,12 @@ struct LinkedImage {
     Bytes[EI_VERSION] = EV_CURRENT;
     unsigned Ptr = Wide ? 8 : 4, Header = Wide ? 64 : 52;
     put(16, ET_EXEC, 2);
-    put(18, isRISCV(A) ? EM_RISCV : Wide ? EM_PPC64 : EM_PPC, 2);
+    put(18,
+        A == Arch::M68K ? EM_68K
+        : isRISCV(A)    ? EM_RISCV
+        : Wide          ? EM_PPC64
+                        : EM_PPC,
+        2);
     put(20, EV_CURRENT, 4);
     put(24, Entry, Ptr);
     put(24 + Ptr, Header, Ptr);
@@ -91,6 +96,10 @@ struct LinkedImage {
     put(Header + (Wide ? 32 : 16), 8, Ptr);
     put(Header + (Wide ? 40 : 20), 8, Ptr);
     put(Header + (Wide ? 48 : 28), 0x100, Ptr);
+    if (A == Arch::M68K) {
+      setWords({0x202f0004, 0x52804e75}); // MOVE.L 4(SP),D0; ADDQ.L #1,D0; RTS
+      return;
+    }
     put(0x100, isRISCV(A) ? 0x00b50533 : 0x7c632214,
         4); // add a0,a0,a1 / add r3,r3,r4
     put(0x104, isRISCV(A) ? 0x00008067 : 0x4e800020, 4); // ret / blr
@@ -161,6 +170,56 @@ struct LinkedImage {
 };
 
 class ELFIntegerTarget : public ::testing::TestWithParam<Arch> {};
+
+TEST(M68KProfile, RequiresAnUnambiguousFileBackedExecutableEntry) {
+  using namespace llvm::ELF;
+  const LinkedImage Original(Arch::M68K);
+  auto Loaded = ELFLoader().loadBuffer(Original.buffer());
+  ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+  EXPECT_EQ(Loaded->Arch, Arch::M68K);
+  EXPECT_EQ(Loaded->Entry, LinkedImage::Entry);
+  auto Explicit = Original;
+  Explicit.put(36, 0x01000000, 4); // GNU EF_M68K_M68000
+  auto GNU = ELFLoader().loadBuffer(Explicit.buffer());
+  ASSERT_TRUE(bool(GNU)) << llvm::toString(GNU.takeError());
+  auto Reject = [](const LinkedImage &Bad) {
+    auto Result = ELFLoader().loadBuffer(Bad.buffer());
+    EXPECT_FALSE(bool(Result));
+    llvm::consumeError(Result.takeError());
+  };
+  const unsigned PH = 52, Next = PH + 32;
+  for (uint32_t Entry : {0x10101u, 0x10108u, 0x100feu}) {
+    auto Bad = Original;
+    Bad.put(24, Entry, 4);
+    Reject(Bad);
+  }
+  for (uint32_t Type : {PT_DYNAMIC, PT_INTERP, PT_LOAD}) {
+    auto Bad = Original;
+    Bad.put(44, 2, 2);
+    Bad.put(Next, Type, 4);
+    Bad.put(Next + 8, LinkedImage::Entry + 4, 4);
+    Bad.put(Next + 20, 4, 4);
+    Bad.put(Next + 24, PF_R, 4);
+    Reject(Bad);
+  }
+  auto Bad = Original;
+  Bad.put(PH + 24, PF_R, 4);
+  Reject(Bad);
+  Bad = Original;
+  Bad.put(PH + 16, 1, 4);
+  Reject(Bad);
+  Bad = Original;
+  Bad.put(PH + 20, UINT32_MAX, 4);
+  Reject(Bad);
+  Bad = Original;
+  Bad.put(16, ET_DYN, 2);
+  Reject(Bad);
+  for (auto Flags : {1u, 0x00810000u, 0x00008000u, 0x01000001u}) {
+    Bad = Original;
+    Bad.put(36, Flags, 4);
+    Reject(Bad);
+  }
+}
 
 TEST(RegisterPairShift, OnlyTheZeroCountEdgeCanForwardTheInputPair) {
   for (Arch A : {Arch::RISCV32, Arch::PPC32, Arch::PPC32LE}) {

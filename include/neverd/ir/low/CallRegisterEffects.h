@@ -28,6 +28,7 @@
 #include "neverd/ir/low/CallRegisterBody.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <array>
 #include <cstdint>
@@ -420,6 +421,13 @@ forwarderEntryReads(const LocalRegisterEffectRefs &Funcs, Arch TheArch,
 /// counts and pointer-variable initializer hints cannot establish this fact.
 std::map<va_t, GPRFamilyMask>
 proveUnreadCallRegisters(const LocalRegisterEffectRefs &Funcs);
+
+/// Direct calls whose second integer result register is overwritten before
+/// any possible use on every path. Overwrites can prove an implicit overwrite
+/// by another direct call. A register merge alone is not a read.
+std::set<va_t> overwrittenSecondResultSites(
+    const LowFunc &F, Arch A,
+    llvm::function_ref<bool(const LowOp &)> Overwrites = nullptr);
 
 /// Incoming x0-x7 never observed by a complete AAPCS64 void function.
 /// The caller must establish the void result independently of this proof.
