@@ -30,7 +30,9 @@ llvm::Error check(uc_err Status) {
 }
 /// The architecture owns admission and observations. This transport executes
 /// checked steps or bounded direct runs over the same authoritative RAM pages.
-class UnicornStepper {
+template <uc_arch Arch> class UnicornStepper {
+  static_assert(Arch == UC_ARCH_X86 || Arch == UC_ARCH_ARM64);
+
 public:
   uc_engine *Engine = nullptr;
   MemoryProjection &Memory;
@@ -41,7 +43,7 @@ public:
     if (Engine)
       uc_close(Engine);
   }
-  llvm::Error initialize(uc_arch Arch, uc_mode Mode) {
+  llvm::Error initialize(uc_mode Mode) {
     if (auto E = check(uc_open(Arch, Mode, &Engine)))
       return E;
     if (auto E = check(
@@ -94,7 +96,7 @@ public:
   }
   llvm::Error run(uint64_t PC, size_t Count = 1,
                   const MachineRunControl *Control = nullptr,
-                  bool FixedAArch64Step = false) {
+                  bool Checked = false) {
     ActiveControl = Control;
     Cancelled = false;
     auto Release = llvm::scope_exit([&] { ActiveControl = nullptr; });
@@ -105,12 +107,14 @@ public:
     // Host backing writes bypass Unicorn's code-write invalidation. A checked
     // step can execute only the instruction at PC: invalidating its first
     // byte retires every block covering that entry, including an instruction
-    // whose operands cross into another physical page. A fixed-width checked
-    // ARM64 step may retain that block only after revalidating all its bytes.
+    // whose operands cross into another physical page. Reuse a checked
+    // translation only after revalidating its entire possible footprint.
     // Direct runs and multi-instruction maintenance can visit other cached
     // entries and still need a full flush. Avoid wrapping the exclusive end.
-    auto Bytes = checkedBytes(PC, Count, FixedAArch64Step);
-    auto &Cached = Instructions[(PC >> 2) % Instructions.size()];
+    auto Bytes = checkedBytes(PC, Count, Checked);
+    const auto Slot = Arch == UC_ARCH_X86 ? PC ^ (PC / memory::PageSize)
+                                          : PC / aarch64::InstructionBytes;
+    auto &Cached = Instructions[Slot % Instructions.size()];
     const bool Reuse =
         Bytes && Cached.Valid && Cached.PC == PC && Cached.Bytes == *Bytes;
     bool Completed = false;
@@ -146,11 +150,15 @@ public:
 
 private:
   // The pinned Unicorn bounded-step mode translates exactly one instruction.
-  // Only aligned AArch64 instructions have this fixed four-byte footprint.
+  // Use the full architectural maximum for variable-length x64 instructions
+  // without decoding them here. Never probe an adjacent page speculatively.
   // Re-read authoritative executable RAM under the checked execution lease;
   // a host/guest alias write cannot be hidden by an unchanged mapping epoch.
   // This is transport reuse, never instruction admission or decoded semantics.
-  using InstructionBytes = std::array<uint8_t, 4>;
+  static constexpr size_t Width = Arch == UC_ARCH_X86
+                                      ? x64::MaxInstructionBytes
+                                      : aarch64::InstructionBytes;
+  using InstructionBytes = std::array<uint8_t, Width>;
   struct Instruction {
     uint64_t PC = 0;
     InstructionBytes Bytes{};
@@ -169,12 +177,16 @@ private:
     InstructionsActive = false;
   }
   std::optional<InstructionBytes> checkedBytes(uint64_t PC, size_t Count,
-                                               bool FixedAArch64Step) {
+                                               bool Checked) {
     // Parallel execution can release the physical lease during transport.
-    // Maintenance/direct runs and staged device operands keep full retirement.
-    if (!FixedAArch64Step || Count != 1 || (PC & 3) ||
-        PC > std::numeric_limits<uint64_t>::max() - 3 ||
-        Memory.parallelEnabled() || Memory.deviceOperand()) {
+    // Watch overlays can change the user page tables without a new mapping
+    // generation. Reuse only ordinary checked runs on the current projection.
+    if (!Checked || Count != 1 ||
+        (Arch == UC_ARCH_ARM64 && PC % aarch64::InstructionBytes) ||
+        PC % memory::PageSize > memory::PageSize - Width ||
+        Memory.parallelEnabled() || Memory.deviceOperand() ||
+        (Arch == UC_ARCH_X86 && UserMode &&
+         Memory.needsProjection(GuestArchitecture::X64, true))) {
       clearInstructions();
       return std::nullopt;
     }
@@ -273,11 +285,11 @@ public:
   uint32_t mxcsrMask() const override {
     return x64::fp::ArchitecturalMXCSRMask;
   }
-  UnicornStepper CPU;
+  UnicornStepper<UC_ARCH_X86> CPU;
   explicit UnicornX64Machine(MemoryProjection &Memory, bool UserMode)
       : CPU(Memory, UserMode) {}
   llvm::Error initialize() {
-    if (auto E = CPU.initialize(UC_ARCH_X86, UC_MODE_64))
+    if (auto E = CPU.initialize(UC_MODE_64))
       return E;
     uc_hook Hook;
     if (auto E =
@@ -415,7 +427,13 @@ private:
         return llvm::joinErrors(std::move(E), RemoveStops());
       StopHooks.push_back(Hook);
     }
-    auto RunError = CPU.run(State.reg(X64Register::PC), Count, &Control);
+    const bool Checked =
+        Single &&
+        (!CPU.UserMode ||
+         Root == CPU.Memory.transportPhysical(
+                     CPU.Memory.projectionRoot(GuestArchitecture::X64)));
+    auto RunError =
+        CPU.run(State.reg(X64Register::PC), Count, &Control, Checked);
     if (auto E = RemoveStops()) {
       llvm::consumeError(std::move(RunError));
       return E;
@@ -545,7 +563,7 @@ private:
 };
 class UnicornAArch64Machine final : public AArch64Machine {
 public:
-  UnicornStepper CPU;
+  UnicornStepper<UC_ARCH_ARM64> CPU;
   explicit UnicornAArch64Machine(MemoryProjection &Memory, bool UserMode)
       : CPU(Memory, UserMode) {}
   UnicornAArch64Machine(const UnicornAArch64Machine &) = delete;
@@ -652,7 +670,7 @@ createUnicornX64Machine(MemoryProjection &Memory, bool UserMode) {
 llvm::Expected<std::unique_ptr<AArch64Machine>>
 createUnicornAArch64Machine(MemoryProjection &Memory, bool UserMode) {
   auto M = std::make_unique<UnicornAArch64Machine>(Memory, UserMode);
-  if (auto E = M->CPU.initialize(UC_ARCH_ARM64, UC_MODE_ARM))
+  if (auto E = M->CPU.initialize(UC_MODE_ARM))
     return E;
   return std::unique_ptr<AArch64Machine>(std::move(M));
 }
