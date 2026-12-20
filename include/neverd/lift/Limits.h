@@ -20,6 +20,10 @@ namespace neverd::limits::lift {
 inline constexpr size_t kMaxNEWordOperations = 65536;
 inline constexpr size_t kMaxNEWordSlots = 256;
 
+/// Bound the active chain of same-segment calls. Each call site also
+/// spends the routine's shared instruction and operation budgets.
+inline constexpr size_t kMaxNEWordCallDepth = 32;
+
 } // namespace neverd::limits::lift
 
 #endif // NEVERD_LIFT_LIMITS_H
