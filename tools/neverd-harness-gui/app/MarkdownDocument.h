@@ -9,6 +9,8 @@
 #ifndef NEVERD_TOOLS_HARNESS_APP_MARKDOWNDOCUMENT_H
 #define NEVERD_TOOLS_HARNESS_APP_MARKDOWNDOCUMENT_H
 
+#include "SourceSyntax.h"
+
 #include <QColor>
 #include <QPointer>
 #include <QQuickTextDocument>
@@ -27,7 +29,14 @@ public:
   Q_INVOKABLE void render(const QString &source, bool markdown, QColor text,
                           QColor codeText, QColor link, QColor emphasis,
                           const QFont &font = QFont(), qreal codePointSize = 0,
-                          const QVariantMap &syntax = {});
+                          const QVariantMap &syntax = {},
+                          const QString &sourceLanguage = {});
+  Q_INVOKABLE QString fileLanguage(const QString &name,
+                                   const QString &source) const;
+  Q_INVOKABLE QVariantList languages() const;
+  Q_INVOKABLE bool needsCharacterWrap(const QString &source) const;
+  Q_INVOKABLE int sourceLineCount() const { return Document.blockCount(); }
+  Q_INVOKABLE QVariantList sourceLines(int first, int last) const;
   // Same theme and font, growing Markdown only. False asks the caller
   // for a normal Qt parse (including on every structural change).
   Q_INVOKABLE bool extendStream(const QString &source, QColor codeText,
@@ -61,6 +70,7 @@ private:
   TextDocument Document;
   QPointer<QQuickTextDocument> Target;
   QString Source;
+  syntax::State LastCodeLine;
   QList<CodeBlock> CodeBlocks;
   QList<int> QuotePositions;
   QList<QPair<int, int>> InlineCode;

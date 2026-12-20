@@ -369,6 +369,10 @@
         <source>Search options</source>
         <translation>尋找選項</translation>
     </message>
+    <message>
+        <source>Find in file</source>
+        <translation>在檔案中尋找</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -852,6 +856,18 @@
 <context>
     <name>Conversation</name>
     <message>
+        <source>Select language mode: %1</source>
+        <translation>選擇語言模式：%1</translation>
+    </message>
+    <message>
+        <source>Search languages or extensions</source>
+        <translation>搜尋語言或副檔名</translation>
+    </message>
+    <message>
+        <source>No matching languages</source>
+        <translation>沒有相符的語言</translation>
+    </message>
+    <message>
         <source>Project file preview</source>
         <translation>專案檔案預覽</translation>
     </message>
@@ -1212,6 +1228,17 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Read project file</source>
         <translation>讀取專案檔案</translation>
+    </message>
+</context>
+<context>
+    <name>FilePreview</name>
+    <message>
+        <source>Plain text</source>
+        <translation>純文字</translation>
+    </message>
+    <message>
+        <source>Generic code</source>
+        <translation>通用程式碼</translation>
     </message>
 </context>
 <context>
@@ -1708,6 +1735,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>No conversations need approval.</source>
         <translation>沒有待核准的對話。</translation>
+    </message>
+    <message>
+        <source>Search listed files</source>
+        <translation>搜尋已列出的檔案</translation>
+    </message>
+    <message>
+        <source>No matches. Expand folders in Project files.</source>
+        <translation>無相符結果。請在「專案檔案」中展開資料夾。</translation>
     </message>
 </context>
 <context>
@@ -2623,6 +2658,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Refresh memory</source>
         <translation>重新整理記憶</translation>
+    </message>
+    <message>
+        <source>No tasks yet</source>
+        <translation>尚無工作</translation>
     </message>
 </context>
 <context>

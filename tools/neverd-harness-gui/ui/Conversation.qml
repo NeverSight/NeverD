@@ -6,10 +6,16 @@ import NeverD.Harness
 Surface {
     id: conversation
     readonly property alias canFind: findBar.available
+    readonly property bool readingFile: previewBody.activeFocus || (findBar.inFile && findBar.activeFocus)
     function findInChat() { findBar.open() }
+    required property string previewLabel
     readonly property bool canLeave: !composer.inputMethodComposing && !messageList.editingId
     readonly property alias canSwitchByKey: nextChat.enabled
     function focusComposer() { composer.forceActiveFocus() }
+    function focusContent() {
+        if (previewBody.visible) previewBody.forceActiveFocus()
+        else if (canLeave) focusComposer()
+    }
     required property var backend
     readonly property var objectApproval: backend.analysisObjectApprovals.find(
         request => request.projectId === backend.activeId && request.sessionId === backend.activeProject.sessionId && !request.sideChatId) || null
@@ -59,42 +65,111 @@ Surface {
         anchors.fill: parent
         anchors.topMargin: Theme.spaceMedium
         anchors.bottomMargin: Theme.spaceSmall
-        // One reading column, in the middle of the pane.
-        anchors.leftMargin: Math.max(Theme.spaceLarge, (parent.width - Theme.readingWidth) / 2)
-        anchors.rightMargin: Math.max(Theme.spaceLarge, (parent.width - Theme.readingWidth) / 2)
+        // Prose keeps a comfortable measure; source can use the full pane.
+        anchors.leftMargin: previewBody.numbered ? Theme.spaceMedium
+                            : Math.max(Theme.spaceLarge, (parent.width - Theme.readingWidth) / 2)
+        anchors.rightMargin: anchors.leftMargin
         spacing: Theme.spaceMedium
         RowLayout {
-            // The window's top strip names the project; a file being read
-            // names itself here, with the ways back.
-            visible: conversation.backend.previewTitle.length > 0
+            id: fileHeading
+            visible: !!conversation.backend.previewTitle
             Layout.fillWidth: true
-            spacing: Theme.spaceSmall
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 2
-                Label {
-                    text: conversation.backend.previewTitle
-                    textFormat: Text.PlainText
-                    color: Theme.text
-                    font.weight: Font.Medium
-                    font.pointSize: Theme.titlePointSize
-                    Layout.fillWidth: true
-                    elide: Text.ElideMiddle
-                }
-                Label {
-                    textFormat: Text.PlainText
-                    text: qsTr("Project file preview")
-                    color: Theme.quiet
-                    font.pointSize: Theme.smallPointSize
-                }
-            }
+            spacing: Theme.spaceTiny
             ActionButton {
-                text: qsTr("Attach file")
-                onClicked: conversation.backend.attachPreview()
-            }
-            ActionButton {
-                text: qsTr("Back to conversation")
+                objectName: "backFromPreview"
+                glyph: "back"
+                hint: qsTr("Back to conversation")
                 onClicked: conversation.backend.closePreview()
+            }
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                objectName: "previewLocation"
+                text: conversation.previewLabel
+                horizontalAlignment: Text.AlignLeft
+                textFormat: Text.PlainText
+                color: Theme.text
+                font.weight: Font.Medium
+                elide: Text.ElideMiddle
+                Accessible.description: qsTr("Project file preview")
+                HoverHandler { id: titleHover }
+                ThemedToolTip { visible: titleHover.hovered && parent.truncated; text: parent.text }
+            }
+            ActionButton {
+                objectName: "previewLanguage"
+                readonly property string modeName: previewBody.modeName(previewBody.sourceLanguage)
+                hint: qsTr("Select language mode: %1").arg(modeName)
+                glyph: "code"
+                glyphColor: Theme.activityInk
+                text: Theme.baseMetrics.advanceWidth(modeName) + Theme.iconSize + 24 < fileHeading.width / 3
+                      && fileHeading.width >= 390 ? modeName : ""
+                font.pointSize: Theme.smallPointSize
+                Layout.maximumWidth: Math.max(implicitHeight, fileHeading.width / 3)
+                focusPolicy: Qt.TabFocus
+                onClicked: languages.show()
+
+                SearchPicker {
+                    id: languages
+                    filterName: "languageModeFilter"
+                    listName: "languageModeResults"
+                    width: Math.min(conversation.width - 2 * margins,
+                                    Math.max(312, Theme.baseMetrics.advanceWidth(placeholder) + 80))
+                    x: Math.round((parent.width - width) / 2)
+                    maximumRows: Math.max(2, Math.min(8, Math.floor((conversation.height - 140) / Theme.rowHeight)))
+                    placeholder: qsTr("Search languages or extensions")
+                    emptyMessage: qsTr("No matching languages")
+                    titleRole: "name"
+                    detailRole: "detail"
+                    matches: {
+                        const automatic = {id: "", name: qsTranslate("ModelSettings", "Automatic"),
+                                           aliases: "auto", detail: previewBody.modeName(previewBody.detected)}
+                        const modes = [automatic].concat(previewBody.modes)
+                        if (!query) return modes
+                        const key = query.replace(/^\./, "")
+                        const direct = [], partial = []
+                        for (const mode of modes) {
+                            const aliases = (mode.aliases || "").trim().split(" ")
+                            const name = mode.name.toLowerCase()
+                            if (mode.id === key || name === key || aliases.includes(key))
+                                direct.push(mode)
+                            else if (name.includes(key) || aliases.some(alias => alias.startsWith(key)))
+                                partial.push(mode)
+                        }
+                        return direct.concat(partial)
+                    }
+                    checkedIndex: matches.findIndex(mode => mode.id === previewBody.overrideId)
+                    onChosen: mode => {
+                        if (findBar.opened) findBar.dismiss()
+                        if (previewBody.markdown !== ((mode.id || previewBody.detected) === "markdown")) {
+                            previewBody.deselect()
+                            previewPane.scrollToStart()
+                        }
+                        previewBody.overrideId = mode.id
+                        previewBody.forceActiveFocus()
+                    }
+                }
+            }
+            ActionButton {
+                objectName: "copyPreview"
+                glyph: copyTimer.running ? "check" : "copy"
+                glyphColor: copyTimer.running ? Theme.resultInk : Theme.secondary
+                hint: copyTimer.running ? qsTranslate("ChatTranscript", "Copied")
+                                        : qsTranslate("MarkdownView", "Copy original text")
+                focusPolicy: Qt.TabFocus
+                onClicked: {
+                    previewBody.copyMessage()
+                    copyTimer.restart()
+                    if (!findBar.opened) previewBody.forceActiveFocus()
+                }
+                Timer { id: copyTimer; interval: 1500 }
+            }
+            ActionButton {
+                glyph: "link"
+                glyphColor: Theme.resultInk
+                hint: qsTr("Attach file")
+                text: Theme.baseMetrics.advanceWidth(hint) + Theme.iconSize + 24 < fileHeading.width / 3 ? hint : ""
+                Layout.maximumWidth: Math.max(implicitHeight, fileHeading.width / 3)
+                onClicked: conversation.backend.attachPreview()
             }
         }
         GoalStrip {
@@ -103,6 +178,15 @@ Surface {
             backend: conversation.backend
             onEditRequested: conversation.goalRequested("")
         }
+        ChatFindBar {
+            id: findBar
+            Layout.fillWidth: true
+            transcript: messageList
+            preview: previewBody
+            editor: inFile ? previewBody : composer
+            onSeekingFile: previewPane.stopWheel()
+            sessionKey: composer.conversationKey
+        }
         ScrollPane {
             id: previewPane
             visible: conversation.backend.previewTitle.length > 0
@@ -110,11 +194,20 @@ Surface {
             Layout.fillHeight: true
             clip: true
             contentWidth: availableWidth
-            MarkdownView {
+            // A second file can change the document height without
+            // replacing the TextEdit. Track it even with the pane open.
+            contentHeight: previewBody.height
+            FilePreview {
+                id: previewBody
+                objectName: "previewDocument"
                 viewport: previewPane.contentItem
+                Keys.onEscapePressed: {
+                    if (findBar.opened) findBar.dismiss(true)
+                    else conversation.backend.closePreview()
+                }
                 width: parent.width
                 source: conversation.backend.previewText
-                markdown: /\.(md|markdown)$/i.test(conversation.backend.previewTitle)
+                fileName: conversation.backend.previewTitle
                 onLinkRequested: link => conversation.backend.openTextLink(link)
                 canReference: true; canAskSide: true
                 onReferenceRequested: text => conversation.backend.attachSelection(text, conversation.backend.previewTitle)
@@ -175,13 +268,6 @@ Surface {
                     }
                 }
             }
-        }
-        ChatFindBar {
-            id: findBar
-            Layout.fillWidth: true
-            transcript: messageList
-            editor: composer
-            sessionKey: composer.conversationKey
         }
         ChatTranscript {
             id: messageList
@@ -322,20 +408,24 @@ Surface {
                     id: composerActions
                     objectName: "requestActions"
                     Layout.fillWidth: true
-                    // Wrap whole groups, not individual actions. At maximum
-                    // text size even the two left groups may need separate rows.
-                    // Show as much of the model ID as survives between the two
-                    // fixed groups. Shrink its name before adding another row.
-                    readonly property real modelSpace: composerColumn.width - inputTools.implicitWidth
-                        - sendTools.implicitWidth - 3 * columnSpacing
-                        - (effortMenu.visible ? effortMenu.implicitWidth + columnSpacing : 0)
-                    readonly property real leftWidth: inputTools.implicitWidth + columnSpacing + analysisTools.implicitWidth
-                    columns: leftWidth > composerColumn.width ? 1
-                           : leftWidth + columnSpacing + sendTools.implicitWidth > composerColumn.width ? 2 : 3
+                    // Keep Send with the model and effort. If the icon no
+                    // longer fits, give the context tools their own row
+                    // and measure the model name again on the second row.
+                    readonly property int modelMinimum: 128
+                    readonly property real groupSpace: composerColumn.width - inputTools.implicitWidth
+                                                       - sendTools.implicitWidth - 3 * columnSpacing
+                    readonly property real effortWidth: effortMenu.visible ? effortMenu.implicitWidth + columnSpacing : 0
+                    readonly property real secondLineSpace: composerColumn.width - sendTools.implicitWidth
+                                                            - effortWidth - 2 * columnSpacing
+                    readonly property real modelSpace: columns === 3 ? groupSpace - effortWidth
+                        : columns === 2 ? secondLineSpace : composerColumn.width - effortWidth - columnSpacing
+                    columns: groupSpace >= Theme.rowHeight + effortWidth ? 3
+                           : secondLineSpace >= Theme.rowHeight ? 2 : 1
                     columnSpacing: Theme.spaceTiny
                     rowSpacing: Theme.spaceTiny
                     RowLayout {
                         id: inputTools
+                        Layout.columnSpan: composerActions.columns === 2 ? 2 : 1
                         spacing: composerActions.columnSpacing
                         ActionButton { glyph: "plus"; hint: qsTr("Add context… · @"); onClicked: conversation.contextRequested() }
                         ActionButton {
@@ -353,9 +443,12 @@ Surface {
                             font.pointSize: Theme.smallPointSize
                             // Allow more room on a narrow pane where model and send
                             // actions can wrap onto their own row.
-                            TextMetrics { id: scopeText; font: scope.font; text: scope.displayText }
-                            Layout.preferredWidth: Math.min(Math.ceil(scopeText.advanceWidth) + scope.leftPadding + scope.rightPadding + 6,
-                                                            composerColumn.width * (composerColumn.width < 480 ? 0.60 : 1 / 3))
+                            Layout.preferredWidth: Math.min(Math.ceil(implicitContentWidth) + leftPadding + rightPadding + Theme.spaceTiny,
+                                                            composerColumn.width * (currentIndex === 0 || composerColumn.width < 480 ? 0.60 : 1 / 3))
+                            ThemedToolTip {
+                                visible: scope.contentItem.truncated && scope.hovered && !scope.popup.visible
+                                text: scope.displayText
+                            }
                             popup.y: -popup.height - Theme.spaceTiny
                             textRole: "name"
                             valueRole: "id"
@@ -386,16 +479,28 @@ Surface {
                         id: analysisTools
                         Layout.fillWidth: true
                         spacing: composerActions.columnSpacing
-                        Item { Layout.fillWidth: true }
+                        Item { Layout.fillWidth: true; visible: composerActions.columns === 3 }
                         ActionButton {
+                            id: modelAction
                             objectName: "composerModel"
                             chip: text.length > 0
                             font.pointSize: Theme.smallPointSize
                             elideMode: Text.ElideMiddle
-                            text: composerActions.modelSpace >= 128 ? (conversation.backend.modelConfigured ? conversation.backend.modelSettings.model : qsTr("Configure model…")) : ""
+                            TextMetrics {
+                                id: configureText
+                                font: modelAction.font
+                                renderType: Text.QtRendering
+                                text: qsTr("Configure model…")
+                            }
+                            // Model IDs may elide in the middle. A translated
+                            // command ending in an ellipsis must fit as a whole.
+                            text: conversation.backend.modelConfigured
+                                ? (composerActions.modelSpace >= composerActions.modelMinimum ? conversation.backend.modelSettings.model : "")
+                                : (configureText.advanceWidth + Theme.iconSize + 28 <= composerActions.modelSpace
+                                   ? configureText.text : "")
                             glyph: "options"
                             hint: qsTr("Model settings… · %1").arg(conversation.backend.modelSettings.model || qsTr("Not configured"))
-                            Layout.maximumWidth: text ? Math.min(200, composerActions.modelSpace) : implicitWidth
+                            Layout.maximumWidth: text ? composerActions.modelSpace : implicitWidth
                             onClicked: conversation.modelSettingsRequested()
                         }
                         ReasoningChoice {
@@ -403,13 +508,16 @@ Surface {
                             objectName: "quickEffort"
                             editor: composer
                             backend: conversation.backend
-                            compact: composerColumn.width < 585
+                            compact: composerActions.groupSpace < captionWidth + composerActions.modelMinimum
+                                                                     + composerActions.columnSpacing
+                            triggerLimit: Math.max(160, composerColumn.width - sendTools.implicitWidth
+                                                   - Theme.rowHeight - 3 * composerActions.columnSpacing)
                             onPicked: composer.forceActiveFocus()
                         }
+                        Item { Layout.fillWidth: true; visible: composerActions.columns < 3 }
                     }
                     RowLayout {
                         id: sendTools
-                        Layout.columnSpan: composerActions.columns === 2 ? 2 : 1
                         Layout.alignment: Qt.AlignRight
                         Layout.fillWidth: false
                         Layout.maximumWidth: composerColumn.width
@@ -511,5 +619,15 @@ Surface {
     Connections {
         target: conversation.backend
         function onConversationChanged() { composer.restoreDraft(conversation.backend.draft) }
+        function onPreviewChanged() {
+            findBar.opened = false
+            copyTimer.stop()
+            languages.close()
+            previewBody.overrideId = ""
+            previewBody.deselect()
+            previewPane.scrollToStart()
+            if (conversation.backend.previewTitle) previewBody.forceActiveFocus()
+            else composer.forceActiveFocus()
+        }
     }
 }

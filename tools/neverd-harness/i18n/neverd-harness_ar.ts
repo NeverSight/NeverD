@@ -369,6 +369,10 @@
         <source>Search options</source>
         <translation>خيارات البحث</translation>
     </message>
+    <message>
+        <source>Find in file</source>
+        <translation>بحث في الملف</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -852,6 +856,18 @@
 <context>
     <name>Conversation</name>
     <message>
+        <source>Select language mode: %1</source>
+        <translation>اختيار وضع اللغة: %1</translation>
+    </message>
+    <message>
+        <source>Search languages or extensions</source>
+        <translation>ابحث عن لغة أو امتداد ملف</translation>
+    </message>
+    <message>
+        <source>No matching languages</source>
+        <translation>لا توجد لغات مطابقة</translation>
+    </message>
+    <message>
         <source>Project file preview</source>
         <translation>معاينة ملف المشروع</translation>
     </message>
@@ -1212,6 +1228,17 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Read project file</source>
         <translation>قراءة ملف المشروع</translation>
+    </message>
+</context>
+<context>
+    <name>FilePreview</name>
+    <message>
+        <source>Plain text</source>
+        <translation>نص عادي</translation>
+    </message>
+    <message>
+        <source>Generic code</source>
+        <translation>شيفرة عامة</translation>
     </message>
 </context>
 <context>
@@ -1708,6 +1735,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>No conversations need approval.</source>
         <translation>لا توجد محادثات بانتظار الموافقة.</translation>
+    </message>
+    <message>
+        <source>Search listed files</source>
+        <translation>البحث في قائمة الملفات</translation>
+    </message>
+    <message>
+        <source>No matches. Expand folders in Project files.</source>
+        <translation>لا نتائج. وسّع المجلدات في ملفات المشروع.</translation>
     </message>
 </context>
 <context>
@@ -2623,6 +2658,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Refresh memory</source>
         <translation>تحديث الذاكرة</translation>
+    </message>
+    <message>
+        <source>No tasks yet</source>
+        <translation>لا توجد مهام بعد</translation>
     </message>
 </context>
 <context>

@@ -55,7 +55,11 @@ ToolButton {
     property bool hintAnswered: false
     onHoveredChanged: if (!hovered) hintAnswered = false
     onPressed: hintAnswered = true
-    ThemedToolTip { visible: control.hovered && !control.hintAnswered && control.hint.length > 0 && control.hint !== control.text; text: control.hint }
+    ThemedToolTip {
+        visible: control.hovered && !control.hintAnswered && !!control.hint
+                 && (control.hint !== control.text || caption.truncated)
+        text: control.hint
+    }
     contentItem: RowLayout {
         spacing: 8
         Icon {
@@ -70,6 +74,7 @@ ToolButton {
             Layout.alignment: Qt.AlignCenter
         }
         Text {
+            id: caption
             visible: control.text.length > 0
             text: control.text
             textFormat: Text.PlainText

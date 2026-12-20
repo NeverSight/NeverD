@@ -369,6 +369,10 @@
         <source>Search options</source>
         <translation>검색 옵션</translation>
     </message>
+    <message>
+        <source>Find in file</source>
+        <translation>파일에서 찾기</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -852,6 +856,18 @@
 <context>
     <name>Conversation</name>
     <message>
+        <source>Select language mode: %1</source>
+        <translation>언어 모드 선택: %1</translation>
+    </message>
+    <message>
+        <source>Search languages or extensions</source>
+        <translation>언어 또는 확장자 검색</translation>
+    </message>
+    <message>
+        <source>No matching languages</source>
+        <translation>일치하는 언어 없음</translation>
+    </message>
+    <message>
         <source>Project file preview</source>
         <translation>프로젝트 파일 미리 보기</translation>
     </message>
@@ -1212,6 +1228,17 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Read project file</source>
         <translation>프로젝트 파일 읽기</translation>
+    </message>
+</context>
+<context>
+    <name>FilePreview</name>
+    <message>
+        <source>Plain text</source>
+        <translation>일반 텍스트</translation>
+    </message>
+    <message>
+        <source>Generic code</source>
+        <translation>일반 코드</translation>
     </message>
 </context>
 <context>
@@ -1708,6 +1735,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>No conversations need approval.</source>
         <translation>승인 대기 중인 대화가 없습니다.</translation>
+    </message>
+    <message>
+        <source>Search listed files</source>
+        <translation>목록에서 파일 검색</translation>
+    </message>
+    <message>
+        <source>No matches. Expand folders in Project files.</source>
+        <translation>일치 항목이 없습니다. 프로젝트 파일에서 폴더를 펼치세요.</translation>
     </message>
 </context>
 <context>
@@ -2623,6 +2658,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Refresh memory</source>
         <translation>메모리 새로 고침</translation>
+    </message>
+    <message>
+        <source>No tasks yet</source>
+        <translation>아직 작업이 없습니다</translation>
     </message>
 </context>
 <context>

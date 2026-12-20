@@ -34,6 +34,7 @@ HARNESS_PROPERTY(QVariantList, analysisObjectApprovals,
                  analysisObjectApprovalsChanged)
 HARNESS_PROPERTY(bool, busy, busyChanged)
 HARNESS_PROPERTY(QString, previewTitle, previewChanged)
+HARNESS_PROPERTY(QString, previewPath, previewChanged)
 HARNESS_PROPERTY(QString, previewText, previewChanged)
 HARNESS_PROPERTY(QVariantMap, modelSettings, settingsChanged)
 HARNESS_PROPERTY(QString, mcpPath, settingsChanged)

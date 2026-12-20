@@ -13,8 +13,10 @@ Field {
     property int inset: 10
     readonly property int leading: inset + (mark.visible ? mark.width + Theme.spaceSmall : 0)
     readonly property int trailing: reset.visible ? reset.width + Theme.spaceTiny : inset
-    leftPadding: mirrored ? trailing : leading
-    rightPadding: mirrored ? leading : trailing
+    // Use the same mirror as the anchored icons, even with a Latin query
+    // in an RTL window. TextField is a TextInput, not a Control.
+    leftPadding: LayoutMirroring.enabled ? trailing : leading
+    rightPadding: LayoutMirroring.enabled ? leading : trailing
     Accessible.name: placeholderText
     Icon {
         id: mark

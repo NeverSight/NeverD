@@ -369,6 +369,10 @@
         <source>Search options</source>
         <translation>Options de recherche</translation>
     </message>
+    <message>
+        <source>Find in file</source>
+        <translation>Rechercher dans le fichier</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -852,6 +856,18 @@
 <context>
     <name>Conversation</name>
     <message>
+        <source>Select language mode: %1</source>
+        <translation>Choisir le mode de langage : %1</translation>
+    </message>
+    <message>
+        <source>Search languages or extensions</source>
+        <translation>Rechercher un langage ou une extension</translation>
+    </message>
+    <message>
+        <source>No matching languages</source>
+        <translation>Aucun langage correspondant</translation>
+    </message>
+    <message>
         <source>Project file preview</source>
         <translation>Aperçu du fichier du projet</translation>
     </message>
@@ -1212,6 +1228,17 @@ Révision de l’analyse %3 · %4</translation>
     <message>
         <source>Read project file</source>
         <translation>Lire un fichier du projet</translation>
+    </message>
+</context>
+<context>
+    <name>FilePreview</name>
+    <message>
+        <source>Plain text</source>
+        <translation>Texte brut</translation>
+    </message>
+    <message>
+        <source>Generic code</source>
+        <translation>Code générique</translation>
     </message>
 </context>
 <context>
@@ -1708,6 +1735,14 @@ Révision de l’analyse %3 · %4</translation>
     <message>
         <source>No conversations need approval.</source>
         <translation>Aucune conversation en attente d’approbation.</translation>
+    </message>
+    <message>
+        <source>Search listed files</source>
+        <translation>Rechercher les fichiers listés</translation>
+    </message>
+    <message>
+        <source>No matches. Expand folders in Project files.</source>
+        <translation>Aucun résultat. Dépliez les dossiers dans Fichiers du projet.</translation>
     </message>
 </context>
 <context>
@@ -2623,6 +2658,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>Refresh memory</source>
         <translation>Actualiser la mémoire</translation>
+    </message>
+    <message>
+        <source>No tasks yet</source>
+        <translation>Aucune tâche pour le moment</translation>
     </message>
 </context>
 <context>

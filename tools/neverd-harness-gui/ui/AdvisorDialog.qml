@@ -121,8 +121,8 @@ Dialog {
                 placeholderText: qsTranslate("ModelSettings", "Choose a model")
                 Accessible.name: qsTranslate("ModelSettings", "Model name")
                 readOnly: dialog.waiting || dialog.answered
-                rightPadding: mirrored ? 10 : openPicker.width + 4
-                leftPadding: mirrored ? openPicker.width + 4 : 10
+                rightPadding: LayoutMirroring.enabled ? 10 : openPicker.width + 4
+                leftPadding: LayoutMirroring.enabled ? openPicker.width + 4 : 10
                 Keys.onDownPressed: event => {
                     event.accepted = openPicker.enabled
                     if (event.accepted) dialog.chooseModel()

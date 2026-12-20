@@ -2039,6 +2039,41 @@ the workbench.
   full-width backgrounds. Check the composited fill over the actual
   sidebar. Keyboard focus gets its own outline. In high contrast preserve
   theme-defined edges and skip the color transition.
+- Keep project files distinct from conversations. Ctrl+P (⌘P on Mac)
+  searches a snapshot of listed paths, including expanded folders. Match
+  the exact path, not the visible basename. Keep the folder legible next
+  to duplicate names and the selected row neutral. Reveal a newly opened
+  file in a visible tree without taking focus from the text. Afterward,
+  let the reader scroll away. Test a keyboard choice beyond the visible rows.
+  Don't repeat identical display names or reserve a check column when
+  there is no checked result.
+  Wrap long empty-state instructions. A button with an elided caption
+  needs the full tooltip even when the hint and caption are identical.
+- Give file previews a single heading. Keep Back at the leading edge;
+  preserve the filename before the Attach caption. Copy the original
+  source but find words in the visible document. Never show speaker
+  filters for a file. Esc cancels Find and returns to the previous scroll
+  position. Esc again returns to the draft, without attaching or sending.
+  Check a long file, a narrow floating files pane, RTL, both high contrast
+  themes and a side draft. Do not mirror a directional Codicon twice.
+- Color file previews and known reply fences with the same lexical roles.
+  Detect from the listed name only in the tree; inspect the prefix of the
+  already-opened text in the preview. Keep an explicit, searchable language
+  mode beside Copy, collapsing to the code icon before crowding the path.
+  Unknown extensions get generic code; offer plain text and return to
+  automatic detection on the next file. Never execute a file to classify it.
+  Inspect multiline strings and comments, mixed HTML/CSS/script, and Qt
+  translation XML versus TypeScript (both use .ts). For a minified run,
+  allow character wrapping before layout and until the old document has
+  been replaced. Read to the end, copy, switch to a normal file, then close.
+  A fast tokenizer does not prove the wrapped Qt Quick view is responsive.
+- Number logical lines outside the document. Use laid-out block positions
+  for the visible range only. Click a number to select the source, not
+  its label or its trailing line break. Shift-click in both directions.
+  Check a short file followed by a long one, a wrapped line, a scrolled
+  selection, a font or theme change, and literal markup. Switching between
+  code languages must not move the reader. Switching between rendered
+  Markdown and raw source changes the coordinate system; clear old hits.
 - Keep switching chats distinct from Find in chat and Jump to question.
   Use the small chevron beside the existing title and Ctrl+K (⌘K in
   the main input on macOS); leave bare caption space draggable. Snapshot
@@ -2469,7 +2504,10 @@ the workbench.
   the document. Check adjacent fenced languages, partial streams, table
   cells, original Markdown copy and per-block copy. Color recognized fences
   and inline code using the workbench's token roles. Leave unrecognized
-  languages plain. Keep selection and copy controls alive through reflow.
+  languages plain. Carry string and comment state across lines and stream
+  chunks, never between fences. Test two adjacent fences of the same
+  language with separate copy targets and a comment left open in the first.
+  Keep selection and copy controls alive through reflow.
   Leave more space above a heading than below it. Scale paragraph spacing
   and cell insets from the reading font and keep list siblings close.
   Keep headings on the page ground. A table gets one quiet header surface,
@@ -2543,9 +2581,21 @@ dense tool window; a window that holds a conversation takes these instead
   button. When it no longer fits, keep the active tab and offer all open
   pages by name. Match short labels without printing a second copy beside
   the full title; keep the number for named documents that need it.
-  Test search, Esc, closing the last tab and resizing back.
-  Left and Right follow the visual order only when a tab has focus. Mirror
-  the floating pane as well as the controls inside it.
+  Keep the active tab's × even for one tab. A separate outward chevron
+  hides the pane and keeps its tabs. After closing the last tab return focus
+  to the main draft or file. Both the title button and the shortcut must
+  offer the view menu, not an untracked Files pane. Reopen a side chat to
+  check the draft. Test search, Esc and resizing back. Left and Right follow
+  visual order only when a tab has focus. Mirror the floating pane as well
+  as its controls.
+- In Progress put the selected object's tasks and session-wide work before
+  file details. Derive the heading and empty state from the displayed rows,
+  not global activity. Elide paths and digests in the middle, expose their
+  full text on hover and copy the original values. Check clipboard contents
+  and temporary feedback, including a switch to another object.
+- In a mirrored TextField, reserve the clear or reveal button's space on
+  its physical side. Check both Arabic and a Latin query. Read the field's
+  LayoutMirroring.enabled, not an incidental ancestor's mirrored property.
 - Preview the proposed reading colors and font sizes in a single sample
   before saving. Use the same palette as the real view, not approximations.
   Confirm the settings page itself is still legible when previewing its
@@ -2592,8 +2642,12 @@ dense tool window; a window that holds a conversation takes these instead
   Fit the label to the available pane; never size the pane from this
   reminder. Start at 800 × 560 with a stored draft and German 28 px UI.
   Confirm Send is inside the window and check the QML layout log.
-  Scope and model pickers sit flat until hovered. Send (both panes) and
-  Save reverse ink and paper. Ordinary buttons, including Cancel paired
+  Scope and model pickers sit flat until hovered. Measure their actual
+  rendered captions. Shorten the effort label before hiding a model ID;
+  if the row still cannot fit, move the model and effort together with
+  Send. Never middle-elide a translated command that already ends in an
+  ellipsis. Check widths on both sides of the wrap point.
+  Send (both panes) and Save reverse ink and paper. Ordinary buttons, including Cancel paired
   with Save, have a fine edge. Standalone row tools stay flat until hovered.
   Check the icon on each face, not just its fill. Hover and press progress in the same
   direction; disabled actions must not look like hovered ones. In both

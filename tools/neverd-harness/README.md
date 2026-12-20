@@ -414,10 +414,20 @@ keyboard focus outlines.
 
 Press **Ctrl+Alt+S** (**⌘⌥S** on macOS) to open the side chat and focus
 its input. This creates a side chat only if there isn't one yet. Press it
-again to return to the same draft, not to start another thread. **Ctrl+B**
-(**⌘B**) still shows or hides the right pane. To make more room for a
-conversation, click the projects toggle at the start of the title bar or
-press **Ctrl+Shift+B** (**⇧⌘B**). Toggle it again to restore the same
+again to return to the same draft, not to start another thread.
+
+In the right pane, **×** closes the active tab, even the last one. Closing
+the last tab returns focus to the conversation or file preview. The arrow
+at the edge hides the pane without closing its tabs. **Ctrl+B** (**⌘B**)
+toggles the pane, or opens the view menu if no tabs remain. Closing the
+side chat tab does not delete the chat or discard its draft.
+
+**Analysis progress** lists tasks for the selected object and tasks shared
+by the session. Hover over a shortened path or SHA-256 to read it in full.
+The adjacent copy button always copies the complete value.
+
+For more room, click the projects toggle at the start of the title bar
+or press **Ctrl+Shift+B** (**⇧⌘B**). Toggle it again to restore the same
 project list and width. This leaves the side chat and your draft alone.
 If only the conversation title fits, hover over it to see the project too.
 
@@ -488,6 +498,36 @@ or **F3** works even from the draft in that pane. Hold **Shift** to go back.
 Navigation wraps. **Esc** closes Find and focuses the unchanged draft without
 sending it. If a match took you away from the middle of a reply, choose
 **Back to reading** to return to the line you left.
+
+To preview a project file, press **Ctrl+P** (**⌘P** on macOS) from the
+main input or file preview, or choose the magnifier in **Project files**.
+Search matches words in the relative path in any order. It uses only
+the current file list: expand folders in **Project files** to include
+their contents. Use the arrow keys and **Enter** to open a file.
+If **Project files** is visible, it scrolls the selected file into view
+without taking focus from the preview. The path in the preview and the
+selected row distinguish same-name files. Use the footer of **Project
+files** to copy the folder path or open it.
+
+The preview reads UTF-8 text files up to 256 KiB. It picks a language from
+the file name, or from the beginning of the text for scripts and unfamiliar
+extensions. To change it, choose the language or code icon in the preview
+header, type a language or extension (for example, `.py`) and press **Enter**.
+**Automatic** restores detection. Use **Plain text** to see Markdown source,
+or **Generic code** for another programming language. The choice lasts only
+for that preview. Changing it does not edit, run or attach the file.
+
+Click a line number to select the whole source line, including any wrapped
+rows. **Shift**-click another number to extend the selection. Line numbers
+are not part of the copied text. Very long runs without spaces wrap between
+characters without adding line breaks to the file or clipboard.
+
+**Ctrl+F** (**⌘F**) in a preview finds the displayed text, not Markdown
+markup. Use **Enter** and **Shift+Enter** to step through matches. Close
+Find with **×** to stay there, or press **Esc** to return to the earlier
+scroll position. **Copy original text** includes the markup. **Back to
+conversation** or **Esc** from the document returns to the draft without
+attaching anything. To use the file in a request, choose **Attach file**.
 
 For a finished answer taller than the reading pane, choose **Reply outline**
 at the bottom of the pane, or press **Ctrl+Shift+J** (**⇧⌘J** on macOS)
@@ -3477,12 +3517,15 @@ links, fenced/inline code and tables use Qt's GitHub Markdown parser. In the
 standalone workspace, use the copy icon on a code block to copy just its
 contents. The right-click menu in the workspace also offers selection, code
 block and original Markdown copying. Streaming updates are coalesced within the
-changed message; scrolling back does not intentionally follow the tail. `.md`
-and `.markdown` project files use the same renderer; other text stays plain.
+changed message; scrolling back does not intentionally follow the tail.
+Markdown project files use the same renderer. Other text files remain
+literal, with soft wrapping and a separate margin for line numbers.
 Raw HTML is treated as text; images appear as labels without automatic resource
 loads. Clicked web links open the browser; existing text-file links within the
-current project open in the preview. Code is selectable/wrapped, without syntax
-highlighting in this version.
+current project open in the preview. Standalone file previews and recognized
+Markdown code blocks share local, theme-aware lexical highlighting, including
+scripts and styles inside HTML. This does not start a language server or
+use a model. Unrecognized fences stay plain.
 
 Everything else the window shows is plain text: a project's name comes from a
 file, a path or a function's name from a binary, a summary from a model, and
