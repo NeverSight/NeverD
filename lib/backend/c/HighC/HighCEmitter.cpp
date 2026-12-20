@@ -6225,7 +6225,7 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
   writeRegistrationEntryDeclarations(Funcs);
   writeForwardDecls(Funcs);
   writeImageObjects();
-  writeGoStaticClosures();
+  writeGoStaticClosures(Funcs);
 
   // Every identifier a call can take is declared: the definitions, and each
   // copy of this writer that prints some of them, reuse callIdentifier's

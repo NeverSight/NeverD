@@ -29,6 +29,17 @@
 namespace neverd {
 struct BinaryImage;
 
+/// An open-coded call with an immutable function value in a pre-register
+/// ABI image. Arguments are whole words, in call order, saved at offsets
+/// from the deferring function's entry stack pointer.
+struct GoSavedCall {
+  /// The two word operands of neverd_go_bind_defer.
+  static constexpr unsigned MaxWords = 2;
+  va_t Closure = InvalidVA;
+  va_t Entry = InvalidVA;
+  std::vector<int64_t> Arguments;
+};
+
 /// A Go function's defer, panic and recover flow, as C states it.
 struct GoSourceFlow {
   /// Why C cannot state the flow; empty where it can. The view then keeps
@@ -57,10 +68,13 @@ struct GoSourceFlow {
   /// offsets from the entry stack pointer: Go 1.22's contiguous layout below
   /// varp, the saved frame pointer's word below the return address.
   std::optional<int64_t> OpenBits, OpenSlots;
-  /// Where Go 1.18 to 1.21 keeps each open-coded deferred call's closure in
+  /// Where Go through 1.21 keeps each open-coded deferred call's closure in
   /// a slot of its own, bit k's at OpenSlotList[k], from the entry stack
   /// pointer: empty where OpenSlots names the slots' run.
   std::vector<int64_t> OpenSlotList;
+  /// One binding per bit, in the same order as OpenSlotList. Empty for
+  /// layouts where the runtime invokes argumentless closures directly.
+  std::vector<GoSavedCall> SavedCalls;
   /// What the deferreturn path reads of the body's values, each the entry
   /// stack pointer plus an offset: runtime.recovery resumes the frame on its
   /// own stack pointer, and the addresses in it follow from that. A view

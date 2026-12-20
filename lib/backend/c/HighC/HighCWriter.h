@@ -550,10 +550,13 @@ public:
   struct GoStaticClosure {
     va_t Function = 0;
     std::string Name;
+    // An adapter calls this translated function with its own C prototype.
+    std::string Adapter;
+    unsigned Words = 0;
   };
   std::map<va_t, GoStaticClosure> GoStaticClosures;
   void collectGoStaticClosures(const std::vector<HighFunc> &Funcs);
-  void writeGoStaticClosures();
+  void writeGoStaticClosures(const std::vector<HighFunc> &Funcs);
   /// Whether the C lowers \p Func's Go defer, panic and recover flow
   /// (HighFunc::GoSource) through the support library.
   bool lowersGoExceptions(const HighFunc &Func) const;

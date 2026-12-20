@@ -26,6 +26,8 @@
 #include "neverd/Common.h"
 #include "neverd/backend/GoSupportRoutines.h"
 #include "neverd/backend/LLVMSourceUnknownValue.h"
+#include "neverd/backend/RewriteSourceIdentity.h"
+#include "neverd/backend/llvm/LLVMSourceBody.h"
 #include "neverd/backend/llvm/MedLLVMEmitterCore.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/med/MedGoSourceFlow.h"
@@ -33,6 +35,7 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/IR/CFG.h"
 #include "llvm/IR/Constants.h"
@@ -90,6 +93,72 @@ llvm::Function *routine(llvm::Module &Module, llvm::StringRef Name,
                         llvm::FunctionType *Type) {
   return llvm::cast<llvm::Function>(
       Module.getOrInsertFunction(Name, Type).getCallee());
+}
+
+struct SavedDefer {
+  llvm::GlobalVariable *Closure;
+  llvm::Function *Target;
+  llvm::SmallVector<uint64_t, GoSavedCall::MaxWords> Arguments;
+};
+
+/// A function value can precede the declaration for the normal call.
+/// An address-only declaration is no evidence for an argument list.
+/// Match a definition or a direct call by image address, never spelling.
+llvm::Function *savedDeferTarget(const GoSavedCall &Saved,
+                                 llvm::Function *Lifted,
+                                 llvm::GlobalVariable &Closure,
+                                 llvm::ArrayRef<llvm::CallInst *> Calls) {
+  llvm::Function *Target = Lifted;
+  for (const auto *Call : Calls) {
+    auto *Callee = Call->getCalledFunction();
+    if (!Callee || Callee == Target)
+      continue;
+    auto Address = rewrite_source::getOriginalVA(*Callee);
+    if (!Address) {
+      llvm::consumeError(Address.takeError());
+      return nullptr;
+    }
+    if (*Address != Saved.Entry)
+      continue;
+    if (Target || Call->getFunctionType() != Callee->getFunctionType())
+      return nullptr;
+    Target = Callee;
+  }
+  // With a recorded empty frame even a panic-only path needs no arguments.
+  if (!Target && Saved.Arguments.empty() && Closure.hasInitializer())
+    Target = llvm::dyn_cast<llvm::Function>(Closure.getInitializer());
+  if (!Target || Target->isVarArg() ||
+      Target->arg_size() != Saved.Arguments.size() ||
+      llvm::any_of(Target->args(), [](const llvm::Argument &Arg) {
+        return !Arg.getType()->isIntegerTy(64) && !Arg.getType()->isPointerTy();
+      }))
+    return nullptr;
+  return Target;
+}
+
+/// The support library passes two words to one fixed callback type. Give
+/// the actual Go routine its own prototype and identity for recover().
+llvm::Function *savedDeferAdapter(llvm::Module &Module,
+                                  llvm::Function &Target) {
+  auto &Context = Module.getContext();
+  auto *Word = llvm::Type::getInt64Ty(Context);
+  auto *Type = llvm::FunctionType::get(llvm::Type::getVoidTy(Context),
+                                       {Word, Word}, false);
+  auto *Thunk =
+      llvm::Function::Create(Type, llvm::GlobalValue::InternalLinkage,
+                             "neverd_go_invoke_" + Target.getName(), Module);
+  Thunk->addFnAttr(LLVMSourceBody);
+  llvm::IRBuilder<> B(llvm::BasicBlock::Create(Context, "entry", Thunk));
+  llvm::SmallVector<llvm::Value *, GoSavedCall::MaxWords> Args;
+  for (const auto &Param : Target.args()) {
+    llvm::Value *WordValue = Thunk->getArg(Param.getArgNo());
+    if (Param.getType()->isPointerTy())
+      WordValue = B.CreateIntToPtr(WordValue, Param.getType());
+    Args.push_back(WordValue);
+  }
+  B.CreateCall(&Target, Args)->setCallingConv(Target.getCallingConv());
+  B.CreateRetVoid();
+  return Thunk;
 }
 
 } // namespace
@@ -200,6 +269,7 @@ bool MedLLVMEmitter::emitSourceGo(
   std::vector<std::pair<llvm::AllocaInst *, int64_t>> RecoverySeeds;
   int64_t BitsAt = -1, SlotsAt = -1;
   std::vector<uint64_t> SlotList;
+  std::vector<SavedDefer> Bindings;
   if (Defers) {
     const va_t Resume = Flow->DeferReturn;
     // A recovery enters the path by an exceptional edge from each block that
@@ -271,6 +341,28 @@ bool MedLLVMEmitter::emitSourceGo(
         if (At < 0 || static_cast<uint64_t>(At) + 8 > FrameBytes)
           return Refuse("its open-coded deferred calls lie outside its frame");
         SlotList.push_back(static_cast<uint64_t>(At));
+      }
+    }
+    if (!Flow->SavedCalls.empty() && Flow->SavedCalls.size() != SlotList.size())
+      return Refuse("its saved calls have no matching list of closure slots");
+    for (const auto &Saved : Flow->SavedCalls) {
+      const auto Known = SourceGoFuncValues.find(Saved.Closure);
+      auto *Closure =
+          Known == SourceGoFuncValues.end()
+              ? nullptr
+              : llvm::dyn_cast_or_null<llvm::GlobalVariable>(Known->second);
+      if (!Closure)
+        return Refuse("a deferred function value has no IR binding");
+      auto *Target = savedDeferTarget(
+          Saved, resolveLiftedFunctionEntry(Saved.Entry), *Closure, Others);
+      if (!Target)
+        return Refuse("a deferred function has no matching IR signature");
+      auto &Binding = Bindings.emplace_back(SavedDefer{Closure, Target, {}});
+      for (const int64_t Word : Saved.Arguments) {
+        const int64_t At = static_cast<int64_t>(FrameEntrySPOffset) + Word;
+        if (At < 0 || static_cast<uint64_t>(At) + sizeof(uint64_t) > FrameBytes)
+          return Refuse("a deferred argument lies outside its frame");
+        Binding.Arguments.push_back(static_cast<uint64_t>(At));
       }
     }
   }
@@ -351,6 +443,21 @@ bool MedLLVMEmitter::emitSourceGo(
                 SlotList.empty() ? "neverd_go_enter" : "neverd_go_enter_slots",
                 llvm::FunctionType::get(Ptr, {Ptr, Ptr, Ptr}, false)),
         {FrameAlloca, Bits, Slots}, "go.frame");
+    for (auto [Bit, Binding] : llvm::enumerate(Bindings)) {
+      Binding.Closure->setInitializer(Binding.Target);
+      auto *Adapter = savedDeferAdapter(*Mod, *Binding.Target);
+      auto Slot = [&](unsigned I) -> llvm::Value * {
+        if (I >= Binding.Arguments.size())
+          return llvm::ConstantPointerNull::get(Ptr);
+        return B.CreateConstInBoundsGEP1_64(B.getInt8Ty(), FrameAlloca,
+                                            Binding.Arguments[I]);
+      };
+      B.CreateCall(
+          routine(*Mod, "neverd_go_bind_defer",
+                  llvm::FunctionType::get(Void, {Ptr, I32, Ptr, Ptr, Ptr, Ptr},
+                                          false)),
+          {Frame, B.getInt32(Bit), Binding.Closure, Adapter, Slot(0), Slot(1)});
+    }
     llvm::Value *Buffer =
         B.CreateCall(routine(*Mod, "neverd_go_resume",
                              llvm::FunctionType::get(Ptr, {Ptr}, false)),

@@ -136,6 +136,7 @@ inline std::optional<GoSupportCall> goSupportCallFor(llvm::StringRef Name) {
 struct GoStackRoutine {
   unsigned Arguments;
   unsigned Results;
+  unsigned DummyWords = 0;
 };
 
 inline std::optional<GoStackRoutine> goStackRoutine(GoSupportCall Call) {
@@ -151,10 +152,13 @@ inline std::optional<GoStackRoutine> goStackRoutine(GoSupportCall Call) {
     return GoStackRoutine{1, 1};
   case GoSupportCall::Malloc:
     return GoStackRoutine{3, 1};
+  case GoSupportCall::DeferReturn:
+    // The runtime uses the address of a dummy uintptr to find the frame.
+    // Its value is neither an argument to the C routine nor a result.
+    return GoStackRoutine{0, 0, 1};
   case GoSupportCall::WriteBarrier:
   case GoSupportCall::DeferProc:
   case GoSupportCall::DeferProcStack:
-  case GoSupportCall::DeferReturn:
     return std::nullopt;
   }
   return std::nullopt;

@@ -2682,6 +2682,159 @@ TEST(GoSyscall, AnOrrMovedNumberBoundsTheArguments) {
   EXPECT_TRUE(It->Params.empty()) << It->Params.size();
 }
 
+// A stack-ABI call with two saved words in the opposite order from their
+// copy destinations. apply(n) initializes its named result to three, defers
+// add(&result, n) and panics on n == 1. add recovers and updates the result.
+GoTestImage stackDeferImage() {
+  constexpr va_t Apply = kTextVA + 0x100;
+  constexpr va_t Add = kTextVA + 0x200;
+  constexpr va_t Panic = kTextVA + 0x280;
+  constexpr va_t Recover = kTextVA + 0x300;
+  constexpr va_t Resume = kTextVA + 0x380;
+  const auto AppendCall = [](std::vector<uint8_t> &Code, va_t Base,
+                             va_t Target) {
+    const auto Call = makeCall(Base + Code.size(), Target);
+    Code.insert(Code.end(), Call.begin(), Call.end());
+  };
+  // Entry SP - 8 is varp. At the bottom of the frame are two outgoing
+  // words, then the mask, the saved n, &result, the funcval and saved BP.
+  std::vector<uint8_t> Body = {
+      0x48, 0x83, 0xec, 0x38, 0x48, 0x89, 0x6c, 0x24, 0x30, 0x48, 0x8d, 0x6c,
+      0x24, 0x30, 0xc6, 0x44, 0x24, 0x17, 0,    0x48, 0xc7, 0x44, 0x24, 0x48,
+      3,    0,    0,    0,    0x48, 0x8d, 0x05, 0,    0,    0,    0};
+  const uint32_t Disp = kPayloadVA - (Apply + Body.size());
+  std::memcpy(Body.data() + Body.size() - sizeof Disp, &Disp, sizeof Disp);
+  Body.insert(Body.end(), {0x48, 0x89, 0x44, 0x24, 0x28, 0x48, 0x8d, 0x44, 0x24,
+                           0x48, 0x48, 0x89, 0x44, 0x24, 0x20, 0x48, 0x8b, 0x44,
+                           0x24, 0x40, 0x48, 0x89, 0x44, 0x24, 0x18, 0xc6, 0x44,
+                           0x24, 0x17, 1,    0x48, 0x83, 0xf8, 1,    0x74, 0});
+  const size_t Jump = Body.size();
+  Body.insert(Body.end(), {0xc6, 0x44, 0x24, 0x17, 0,    0x48, 0x8b, 0x44,
+                           0x24, 0x18, 0x48, 0x8b, 0x4c, 0x24, 0x20, 0x48,
+                           0x89, 0x0c, 0x24, 0x48, 0x89, 0x44, 0x24, 8});
+  AppendCall(Body, Apply, Add);
+  const std::vector<uint8_t> Return = {0x48, 0x8b, 0x6c, 0x24, 0x30,
+                                       0x48, 0x83, 0xc4, 0x38, 0xc3};
+  Body.insert(Body.end(), Return.begin(), Return.end());
+  Body[Jump - 1] = static_cast<uint8_t>(Body.size() - Jump);
+  Body.insert(Body.end(),
+              {0x31, 0xc0, 0x48, 0x89, 0x04, 0x24, 0x48, 0x89, 0x44, 0x24, 8});
+  AppendCall(Body, Apply, Panic);
+  Body.insert(Body.end(), {0x0f, 0x0b});
+  const auto DeferReturn = Body.size();
+  AppendCall(Body, Apply, Resume);
+  Body.insert(Body.end(), Return.begin(), Return.end());
+
+  std::vector<uint8_t> Handler = {0x48, 0x83, 0xec, 0x20, 0x48, 0x8d, 0x44,
+                                  0x24, 0x28, 0x48, 0x89, 0x04, 0x24};
+  AppendCall(Handler, Add, Recover);
+  Handler.insert(Handler.end(),
+                 {0x48, 0x8b, 0x44, 0x24, 0x30, 0x48, 0x8b, 0x4c, 0x24, 0x28,
+                  0x48, 0x01, 0x01, 0x48, 0x83, 0xc4, 0x20, 0xc3});
+  GoTestImage T = goFunctions(
+      {{{Apply, "main.apply"}, Body},
+       {{Add, "main.add"}, Handler},
+       {{Panic, "runtime.gopanic"},
+        {0x48, 0x8b, 0x44, 0x24, 8, 0x48, 0x33, 0x44, 0x24, 0x10, 0x0f, 0x0b}},
+       {{Recover, "runtime.gorecover"},
+        {0x48, 0x8b, 0x44, 0x24, 8,    0x48, 0x89, 0x44, 0x24, 0x10,
+         0x48, 0xc7, 0x44, 0x24, 0x18, 1,    0,    0,    0,    0xc3}},
+       {{Resume, "runtime.deferreturn"}, {0xc3}}});
+  ByteBuilder Closure;
+  Closure.u64(Add);
+  EXPECT_EQ(T.addPayload(Closure.data()), kPayloadVA);
+  auto &Module = *T.Img.ExceptionMetadata.GoModule;
+  Module.PclnTabMagic = kGo116Magic;
+  Module.RegisterArguments = false;
+  Module.StackArguments = true;
+  Module.FrameArguments = {
+      {Apply, 16}, {Add, 16}, {Panic, 16}, {Recover, 24}, {Resume, 8}};
+  Module.NoReturnEntries = {Panic};
+  Module.OpenCodedDeferLayout = GoOpenCodedDeferLayout::LegacyEnumerated;
+  auto &EH = T.Img.ExceptionMetadata.Functions.emplace_back();
+  EH.CodeRange = {Apply, Apply + Body.size()};
+  EH.Kind = RuntimeFunctionKind::Primary;
+  EH.Encoding = ExceptionEncoding::GoFuncTable;
+  auto &Go = EH.Go.emplace();
+  Go.EntryVA = Apply;
+  Go.DeferReturnOffset = DeferReturn;
+  Go.FrameSize = 0x38;
+  Go.UsesOpenCodedDefers = true;
+  Go.OpenCodedDeferInfo = GoOpenCodedDeferInfo{
+      GoOpenCodedDeferLayout::LegacyEnumerated, 0x19, 8, true};
+  Go.OpenCodedDefers.push_back({-8, 16, {{-0x18, 8, 8}, {-0x10, 8, 0}}});
+  T.Img.ExceptionMetadata.rebuildIndex();
+  return T;
+}
+
+TEST(GoStackArguments, DeferredWordsReachTheActualRecoveringFunction) {
+  auto T = stackDeferImage();
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const auto Source = sourceUnit(T.Img, LLVM);
+    const auto Body = definitionBody(Source, "main_apply");
+    ASSERT_NE(Body.find("neverd_go_bind_defer("), std::string::npos) << Source;
+    EXPECT_NE(Body.find("neverd_go_deferreturn("), std::string::npos) << Body;
+    runTranslatedGo(Arch::X64, Source + R"C(
+int main(void) {
+  return main_apply(9) != 12 || main_apply(1) != 4 ||
+         main_apply(0) != 3 || main_apply(1) != 4;
+}
+)C");
+  }
+}
+
+TEST(GoStackArguments, ADeferredCallRequiresAllOfItsSavedWords) {
+  auto T = stackDeferImage();
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  llvm::LLVMContext Context;
+  PipelineResult R = Pipeline().run(T.Img, Context, Options);
+  ASSERT_TRUE(R.Success) << R.Error;
+  const auto It = llvm::find_if(
+      R.MedFuncs, [](const MedFunc &F) { return F.Entry == kTextVA + 0x100; });
+  ASSERT_NE(It, R.MedFuncs.end());
+  const auto Flow = goSourceFlow(*It, T.Img);
+  ASSERT_TRUE(Flow);
+  ASSERT_TRUE(Flow->Refusal.empty()) << Flow->Refusal;
+  ASSERT_EQ(Flow->SavedCalls.size(), 1u);
+  const auto &Saved = Flow->SavedCalls.front();
+  EXPECT_EQ(Saved.Entry, kTextVA + 0x200);
+  EXPECT_EQ(Saved.Closure, kPayloadVA);
+  EXPECT_EQ(Saved.Arguments, (std::vector<int64_t>{-0x18, -0x20}));
+  const auto Refused = [&] {
+    const auto Attempt = goSourceFlow(*It, T.Img);
+    return Attempt && !Attempt->Refusal.empty();
+  };
+  auto &Go = *It->ExceptionMetadata->Go;
+  auto &Slot = Go.OpenCodedDefers.front();
+  const auto Original = Slot;
+  Slot.Arguments.front().Bytes = 4;
+  EXPECT_TRUE(Refused());
+  Slot = Original;
+  Slot.Arguments.front().CallOffset = 0;
+  EXPECT_TRUE(Refused());
+  Slot = Original;
+  Slot.Arguments.back().SourceOffset = Slot.ClosureOffset;
+  EXPECT_TRUE(Refused());
+  Slot = Original;
+  Slot.Arguments.back().SourceOffset = -0x20; // includes the mask
+  EXPECT_TRUE(Refused());
+  Slot = Original;
+  Slot.ArgumentFrameBytes = 24; // uncovered result or padding
+  EXPECT_TRUE(Refused());
+  Slot = Original;
+  Slot.ClosureOffset = -0x38;
+  EXPECT_TRUE(Refused());
+  Slot = Original;
+  Go.OpenCodedDeferInfo->SlotCountIsExact = false;
+  EXPECT_TRUE(Refused());
+  Go.OpenCodedDeferInfo->SlotCountIsExact = true;
+  EXPECT_FALSE(Refused());
+  T.Img.ExceptionMetadata.GoModule->FrameArguments[1].Bytes = 8;
+  EXPECT_TRUE(Refused());
+}
+
 TEST(GoDefer, DeferReturnResumesOnTheFrame) {
   // Go's runtime resumes a frame that deferred at its `deferreturn` call on
   // the frame's own stack pointer, from where the code reloads the named

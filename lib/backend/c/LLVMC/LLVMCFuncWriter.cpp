@@ -71,6 +71,7 @@
 #include "neverd/backend/llvm/X86/X64GuestEntryAsm.h"
 #include "neverd/debug/UserPrototype.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCRecordArguments.h"
@@ -11910,8 +11911,17 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       if (ParamIdx)
         DeclaratorOS << ", ";
       DeclaratorOS << win64PrecallParameters(Opts.PrecallMemory);
-    } else if (ParamIdx == 0 && !Convention.empty())
+    } else if (ParamIdx == 0 &&
+               (!Convention.empty() ||
+                (!Fn.isVarArg() && Img && FunctionEntry &&
+                 isGoCode(*Img, *FunctionEntry) &&
+                 goFrameArgumentBytes(*Img, *FunctionEntry) == 0))) {
+      // A recorded empty frame fixes a Go callback's parameter list.
+      // The runtime calls a deferred function through void (*)(void).
+      // Clang's function sanitizer distinguishes that from an old-style
+      // unprototyped definition, even if neither reads an argument.
       DeclaratorOS << "void";
+    }
     if (Fn.isVarArg() && ParamIdx != 0) {
       if (ParamIdx > 0)
         DeclaratorOS << ", ";

@@ -187,7 +187,7 @@ bool isGoCode(const BinaryImage &Img, va_t Address) {
 std::optional<va_t> goStaticClosureFunction(const BinaryImage &Img,
                                             va_t Address) {
   const auto &Module = Img.ExceptionMetadata.GoModule;
-  if (!Module || !Module->RegisterArguments ||
+  if (!Module || Module->RegisterArguments == Module->StackArguments ||
       (Img.Arch != Arch::X64 && Img.Arch != Arch::AArch64))
     return std::nullopt;
   // The word keeps what loading left in it: it lies in read-only data, or in
@@ -214,6 +214,8 @@ std::optional<va_t> goStaticClosureFunction(const BinaryImage &Img,
     Word = normalizedRelocatedCodeTarget(Img, Address);
   if (!Word || !isGoCode(Img, *Word) ||
       !Img.hasAuthenticatedFunctionEntryAt(*Word))
+    return std::nullopt;
+  if (Module->StackArguments && !goFrameArgumentBytes(Img, *Word))
     return std::nullopt;
   return *Word;
 }

@@ -188,20 +188,76 @@ void HighCWriter::collectGoStaticClosures(const std::vector<HighFunc> &Funcs) {
         GoStaticClosure{*Function,
                         GlobalIdentifierAllocator.allocate(
                             "neverd_go_funcval_" + llvm::utohexstr(E->ConstVal),
-                            "neverd_go_funcval")});
+                            "neverd_go_funcval"),
+                        {}});
   };
   for (const HighFunc &Func : Funcs)
     walkStmts(Func.Body, [&](const HighStmt &S) { forEachExpr(S, Visit); });
 }
 
-void HighCWriter::writeGoStaticClosures() {
+void HighCWriter::writeGoStaticClosures(const std::vector<HighFunc> &Funcs) {
+  // Declaration allocation decides whether the target is callable or only
+  // an address alias. The latter is never a prototype for an indirect call.
+  for (const HighFunc &Func : Funcs) {
+    if (!lowersGoExceptions(Func))
+      continue;
+    for (const GoSavedCall &Call : Func.GoSource->SavedCalls) {
+      const auto It = GoStaticClosures.find(Call.Closure);
+      if (It == GoStaticClosures.end() || It->second.Function != Call.Entry) {
+        GoRefusals.emplace(&Func, "Go defer, panic and recover have no C form: "
+                                  "a deferred function value has no C binding");
+        break;
+      }
+      auto &Closure = It->second;
+      const auto &Target = FunctionAddressNames.at(Closure.Function);
+      const auto *Def = Target.Definition;
+      if ((!Def && FunctionAddressAliases.count(Target.Symbol)) ||
+          (Def &&
+           (Def->IsVariadic || Def->Params.size() != Call.Arguments.size() ||
+            llvm::any_of(Def->Params, [](const HighParam &P) {
+              return !P.Type || P.Type->Size != sizeof(uint64_t) ||
+                     (P.Type->Kind != NdTypeKind::Int &&
+                      P.Type->Kind != NdTypeKind::Ptr);
+            })))) {
+        GoRefusals.emplace(&Func,
+                           "Go defer, panic and recover have no C form: "
+                           "a deferred function has no matching C signature");
+        break;
+      }
+      if (Closure.Adapter.empty()) {
+        Closure.Adapter = GlobalIdentifierAllocator.allocate(
+            "neverd_go_invoke_" + llvm::utohexstr(Call.Closure),
+            "neverd_go_invoke");
+        Closure.Words = static_cast<unsigned>(Call.Arguments.size());
+      }
+    }
+  }
   for (const auto &[Address, Closure] : GoStaticClosures) {
     if (Opts.EmitComments)
       OS << "/* neverd.go.closure: " << hex(Address)
          << " holds the translated function */\n";
-    OS << "static void *const " << Closure.Name << " = (void *)"
-       << functionAddressIdentifier(FunctionAddressNames.at(Closure.Function))
+    const auto &Target = FunctionAddressNames.at(Closure.Function);
+    const auto Name = functionAddressIdentifier(Target);
+    OS << "static void *const " << Closure.Name << " = (void *)" << Name
        << ";\n";
+    if (Closure.Adapter.empty())
+      continue;
+    OS << "static void " << Closure.Adapter
+       << "(uint64_t first, uint64_t second) {\n";
+    if (!Closure.Words)
+      OS << "    (void)first;\n";
+    if (Closure.Words < GoSavedCall::MaxWords)
+      OS << "    (void)second;\n";
+    OS << "    " << Name << "(";
+    for (unsigned I = 0; I < Closure.Words; ++I) {
+      if (I)
+        OS << ", ";
+      if (Target.Definition &&
+          Target.Definition->Params[I].Type->Kind == NdTypeKind::Ptr)
+        OS << "(void *)(uintptr_t)";
+      OS << (I ? "second" : "first");
+    }
+    OS << ");\n}\n";
   }
 }
 
@@ -461,6 +517,16 @@ void HighCWriter::writeGoEntry(const HighFunc &Func,
      << (Flow.OpenSlotList.empty() ? "neverd_go_enter("
                                    : "neverd_go_enter_slots(")
      << Locals << ", " << Bits << ", " << Slots << ");\n";
+  for (size_t K = 0; K < Flow.SavedCalls.size(); ++K) {
+    const auto &Call = Flow.SavedCalls[K];
+    const auto &Closure = GoStaticClosures.at(Call.Closure);
+    emitIndent(1);
+    OS << "neverd_go_bind_defer(" << Activation << ", " << K << ", &"
+       << Closure.Name << ", " << Closure.Adapter;
+    for (unsigned I = 0; I < GoSavedCall::MaxWords; ++I)
+      OS << ", " << (I < Call.Arguments.size() ? At(Call.Arguments[I]) : "0");
+    OS << ");\n";
+  }
   // _setjmp keeps no signal mask, which the support library's _longjmp
   // restores none of; Windows's setjmp passes the frame its longjmp unwinds
   // to, as MinGW's two-argument _setjmp takes it.
@@ -644,6 +710,8 @@ void HighCWriter::writeGoSupport(const HighFunc &Func) {
                        "neverd_go_resume", "neverd_go_end"});
     if (Func.GoSource->Recovers)
       Routines.insert("neverd_go_claim");
+    if (!Func.GoSource->SavedCalls.empty())
+      Routines.insert("neverd_go_bind_defer");
     if (!GoLowered->Wrapped.empty())
       Routines.insert("neverd_go_wrap");
   }

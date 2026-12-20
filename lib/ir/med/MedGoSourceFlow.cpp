@@ -6,8 +6,12 @@
 
 #include "neverd/ir/med/MedGoSourceFlow.h"
 
+#include "pass/MedEntryStackOffsets.h"
+
+#include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/GoCallContract.h"
+#include "neverd/ir/med/IndirectCallSlot.h"
 #include "neverd/ir/med/MedGoResults.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -217,10 +221,110 @@ std::string stackRoutineProblem(const BinaryImage &Img, const MedOp &Op,
   const unsigned Word = getTargetRegInfo(Img.Arch).PointerSize;
   if (!goTakesStackArguments(Img, Target) ||
       goFrameArgumentBytes(Img, Target) !=
-          (Layout->Arguments + Layout->Results) * Word)
+          (Layout->Arguments + Layout->Results + Layout->DummyWords) * Word)
     return "its call of " + Name + " has no matching stack frame";
   if (Layout->Results && Op.Output.Size != Layout->Results * Word)
     return "its call of " + Name + " does not return all its stack words";
+  return {};
+}
+
+// The legacy record gives the copy layout, not the callable. Follow a
+// saved funcval through full-word copies only. A scalar with the same bits
+// must never become a code pointer.
+std::optional<va_t> savedClosure(MedDefinitionIndex &Defs, MedVar V,
+                                 unsigned Word) {
+  for (unsigned I = 0; I < limits::ir::kGoDeferClosureSteps; ++I) {
+    if (V.isConst() && !V.ConstVal)
+      return 0;
+    if (V.Size != Word)
+      return std::nullopt;
+    if (V.isConst()) {
+      if (V.Provenance == ConstantAddressProvenance::Scalar ||
+          V.Provenance == ConstantAddressProvenance::AddressFragment)
+        return std::nullopt;
+      return V.ConstVal;
+    }
+    const MedOp *Op = Defs.find(V);
+    if (!Op || Op->Opcode != NdOp::COPY || Op->NumInputs != 1)
+      return std::nullopt;
+    V = Op->Inputs[0];
+  }
+  return std::nullopt;
+}
+
+// Recover only complete word arguments. Gaps can be padding, or results
+// that the deferred call writes. Neither can be treated as an argument.
+std::string bindStackDefers(const BinaryImage &Img, const MedFunc &Func,
+                            const GoFunctionEH &Go, GoSourceFlow &Flow,
+                            int64_t VarP) {
+  const unsigned Word = getTargetRegInfo(Img.Arch).PointerSize;
+  if (!Go.FrameSize || *Go.FrameSize <= 0 || Func.FrameSize <= 0)
+    return "its deferred calls have no proven local frame";
+  const auto Bottom = -std::min<int64_t>(*Go.FrameSize, Func.FrameSize);
+  const auto Bits = *Flow.OpenBits;
+  if (Bits < Bottom || Bits >= VarP || Flow.OpenSlotList.empty())
+    return "its defer mask lies outside its local frame";
+  const auto ValidWord = [&](int64_t At) {
+    return At >= Bottom && At <= VarP - Word && At % Word == 0 &&
+           !(At <= Bits && Bits < At + Word);
+  };
+  std::map<int64_t, va_t> Closures;
+  for (const int64_t Slot : Flow.OpenSlotList)
+    if (!ValidWord(Slot) || !Closures.emplace(Slot, InvalidVA).second)
+      return "its deferred closure slots overlap or lie outside the frame";
+
+  std::set<int64_t> SavedWords;
+  MedEntryStackOffsets Offsets(Func, Img.Arch, Img.abiFormat());
+  MedDefinitionIndex Defs(Func);
+  for (const MedBlock &Block : Func.Blocks)
+    for (const MedOp &Op : Block.Ops) {
+      if (Op.Opcode != NdOp::STORE || Op.NumInputs < 2)
+        continue;
+      const auto At = Offsets.query(Op.Inputs[0]);
+      if (!At || !ValidWord(*At) || Op.Inputs[1].Size != Word)
+        continue;
+      SavedWords.insert(*At);
+      const auto Slot = Closures.find(*At);
+      if (Slot == Closures.end())
+        continue;
+      const auto Address = savedClosure(Defs, Op.Inputs[1], Word);
+      if (!Address)
+        return "a deferred closure has no static function value";
+      if (!*Address)
+        continue;
+      if (Slot->second != InvalidVA && Slot->second != *Address)
+        return "a deferred closure names different functions";
+      Slot->second = *Address;
+    }
+
+  for (auto I = Go.OpenCodedDefers.rbegin(); I != Go.OpenCodedDefers.rend();
+       ++I) {
+    const auto &Slot = *I;
+    if (!Slot.ArgumentFrameBytes ||
+        Slot.Arguments.size() > GoSavedCall::MaxWords ||
+        *Slot.ArgumentFrameBytes != Slot.Arguments.size() * Word)
+      return "a deferred call has no complete word layout";
+    const va_t Closure = Closures.at(VarP + Slot.ClosureOffset);
+    const auto Entry = Closure == InvalidVA
+                           ? std::nullopt
+                           : goStaticClosureFunction(Img, Closure);
+    if (!Entry || goFrameArgumentBytes(Img, *Entry) != Slot.ArgumentFrameBytes)
+      return "a deferred call has no matching static function";
+    GoSavedCall Call;
+    Call.Closure = Closure;
+    Call.Entry = *Entry;
+    Call.Arguments.resize(Slot.Arguments.size());
+    for (const auto &Arg : Slot.Arguments) {
+      const int64_t At = VarP + Arg.SourceOffset;
+      if (Arg.Bytes != Word || Arg.CallOffset % Word ||
+          Arg.CallOffset >= *Slot.ArgumentFrameBytes ||
+          Call.Arguments[Arg.CallOffset / Word] || !SavedWords.count(At) ||
+          Closures.count(At))
+        return "a deferred argument has no distinct full-word slot";
+      Call.Arguments[Arg.CallOffset / Word] = At;
+    }
+    Flow.SavedCalls.push_back(std::move(Call));
+  }
   return {};
 }
 
@@ -316,8 +420,11 @@ std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
       return std::nullopt;
     if (!Func.StackArgumentsOnly || !goFrameArgumentBytes(Img, Func.Entry))
       return Refuse("its stack arguments are not modeled");
-    if (Flow.Defers)
-      return Refuse("its stack-ABI deferred calls are not modeled");
+    if (Flow.Defers &&
+        (!Go->OpenCodedDeferInfo || !Go->OpenCodedDeferInfo->SlotCountIsExact ||
+         Go->OpenCodedDeferInfo->Layout !=
+             GoOpenCodedDeferLayout::LegacyEnumerated))
+      return Refuse("its stack-ABI deferred calls have no exact slot list");
     if (!StackProblem.empty())
       return Refuse(StackProblem);
   }
@@ -402,7 +509,7 @@ std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
   Flow.Seeds = std::move(*Seeds);
   if (Go->OpenCodedDeferInfo) {
     const GoOpenCodedDeferInfo &Info = *Go->OpenCodedDeferInfo;
-    if (Info.Layout == GoOpenCodedDeferLayout::LegacyEnumerated)
+    if (!Stack && Info.Layout == GoOpenCodedDeferLayout::LegacyEnumerated)
       return Refuse("its open-coded deferred calls take arguments, as before "
                     "Go 1.18");
     // The record measures from varp, the word below the entry stack pointer:
@@ -415,7 +522,7 @@ std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
     if (Info.Layout == GoOpenCodedDeferLayout::Contiguous) {
       Flow.OpenSlots = VarP - static_cast<int64_t>(Info.SlotsOffset);
     } else {
-      // Go 1.18 to 1.21 names each slot, the last deferred call's first
+      // Go through 1.21 names each slot, the last deferred call's first
       // (cmd/compile's emitOpenDeferInfo writes them in reverse, for
       // runtime.runOpenDeferFrame to run them in that order).
       const std::vector<GoOpenCodedDefer> &Slots = Go->OpenCodedDefers;
@@ -424,6 +531,11 @@ std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
                       std::to_string(Slots.size()) + " slots");
       for (auto Slot = Slots.rbegin(); Slot != Slots.rend(); ++Slot)
         Flow.OpenSlotList.push_back(VarP + Slot->ClosureOffset);
+      if (Stack) {
+        auto Problem = bindStackDefers(Img, Func, *Go, Flow, VarP);
+        if (!Problem.empty())
+          return Refuse(Problem);
+      }
     }
   }
   return Flow;
