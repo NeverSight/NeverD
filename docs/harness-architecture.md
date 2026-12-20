@@ -16,7 +16,9 @@
 
 The [desktop package](../tools/neverd-gui/PACKAGING.md) can omit Harness. Both graphical clients start `neverd-harness serve --stdio` with different session modes. Sharing an executable does not share a conversation, writer lock or authorization.
 
-**Automatic reasoning effort.** Before each answer request, Harness chooses a level locally for the selected model. It makes no extra model call. A short diagnostic question can merit high effort, while translating a long passage can use low effort. A follow-up can inherit the difficulty of the previous question. A failed tool or several results in one batch favor high effort; a single success on a routine task favors medium. Manual settings take precedence on normal requests.
+**Automatic reasoning effort.** Harness first checks the task, linked questions and tool results locally. A short diagnosis or a failed tool may call for high effort; translating a long passage can use low. Only if the task is unclear and at least two automatic levels are available can Harness make **one extra, potentially billable request** to the same model per turn. Manual levels, retries and tool steps do not trigger another check.
+
+The model sees only excerpts of the current and, when available, preceding user prompt. The check has no tools, at most 128 output tokens and an eight-second deadline. An invalid label falls back to local rules. The clock shows the check’s time and tokens, already included in the totals. Start with `NEVERD_HARNESS_LOCAL_EFFORT_ONLY=1` to keep selection local. `ChatEffort.py` compares Auto with four fixed levels.
 
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 

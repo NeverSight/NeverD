@@ -139,6 +139,10 @@ class TextChat(replay.Workspace):
         }
         if not self.workspace:
             env["NEVERD_HARNESS_CHAT_TEXT_ONLY"] = "1"
+        # Legacy text/recovery campaigns have fixed POST budgets. Only
+        # the separate effort comparison opts in to billable routing.
+        if not self.effort_judge:
+            env["NEVERD_HARNESS_LOCAL_EFFORT_ONLY"] = "1"
         super().open(env=env, cwd=self.root, stderr=subprocess.DEVNULL)
         while self.state.get("credentialBusy"):
             self.read()
@@ -174,10 +178,11 @@ def seed(c, turns=BASE_TURNS):
 
 
 @contextmanager
-def project(cli, model, service, cap, server, *, join=False, workspace=False):
+def project(cli, model, service, cap, server, *, join=False, workspace=False, effort_judge=False):
     with tempfile.TemporaryDirectory(prefix="nd-text-quality-") as root:
         c = TextChat(cli, server, Path(root).resolve())
         c.workspace = workspace
+        c.effort_judge = effort_judge
         c.join_test = join
         c.service = service
         c.model = model["model"]
@@ -191,6 +196,9 @@ def project(cli, model, service, cap, server, *, join=False, workspace=False):
             useModelDefaults=False,
             followModelContext=False,
         )
+        if effort_judge:
+            settings["reasoningEffort"] = model.get("reasoningEffort", "")
+            settings["capabilities"] = model.get("capabilities", {})
         try:
             if server:
                 settings["url"] = (

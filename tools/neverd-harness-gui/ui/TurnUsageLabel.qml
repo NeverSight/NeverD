@@ -51,6 +51,12 @@ Label {
         case "recovery": reason = qsTr("Reply recovery"); break
         case "short": reason = qsTr("Short opening message"); break
         case "direct": reason = qsTr("Direct text transformation"); break
+        case "judge":
+            reason = decision.level === "low" ? qsTr("Model assessment: mechanical task")
+                   : decision.level === "high" ? qsTr("Model assessment: complex task")
+                   : qsTr("Model assessment: routine reasoning")
+            break
+        case "fallback": reason = qsTr("No valid assessment; using local fallback"); break
         case "chat": reason = qsTr("Conversation or longer request"); break
         case "complex": reason = qsTr("Complex or multi-part question"); break
         case "context": reason = qsTr("Follow-up to complex or summarized context"); break
@@ -101,7 +107,7 @@ Label {
     function details() {
         if (!phases) return ""
         const lines = []
-        const parts = [phases.answer, phases.summary, phases.retry].filter(p => !!p)
+        const parts = [phases.judge, phases.answer, phases.summary, phases.retry].filter(p => !!p)
         if (parts.length && usage) {
             const queue = parts.reduce((sum, p) => sum + p.queueMs, 0)
             const streams = [phases.answer, phases.retry].filter(p => Number.isFinite(p?.bodyMs))
@@ -109,6 +115,7 @@ Label {
             lines.push(qsTr("Queue %1 · First text %2 · Body %3 · Retry wait %4")
                 .arg(time(queue)).arg(time(phases.firstTextMs)).arg(time(body)).arg(time(phases.retryWaitMs || 0)))
         }
+        if (phases.judge) lines.push(phaseLine(qsTr("Effort check"), phases.judge))
         if (phases.answer) lines.push(phaseLine(qsTr("Answer"), phases.answer))
         if (phases.summary) lines.push(phaseLine(qsTr("Summary"), phases.summary))
         if (phases.retry) lines.push(phaseLine(qsTr("Retry"), phases.retry))

@@ -2110,32 +2110,56 @@ confirmed number. A new limit applies to subsequent runs. Running tasks retain
 their original budgets.
 
 **Auto** is the default reasoning effort in the model form and both chats.
-It keeps the selected model, endpoint, tool permissions and output cap.
-It makes no classifier request. The CLI chooses a level locally before sizing
-and sending each request:
+It keeps the selected model, endpoint, permissions and answer output cap.
+Before each answer request the CLI checks the following local signals.
+**Only an ambiguous chat turn can incur a separate, billable effort check.**
+Choose a manual level or start Harness with
+`NEVERD_HARNESS_LOCAL_EFFORT_ONLY=1` to prevent that check.
 
 | Request | Preferred effort |
 | --- | --- |
 | Investigation, attached context, goal, schema or correction | High |
 | Proof, diagnosis, design or multipart question, even when short | High |
-| Short follow-up after a complex prompt or a context checkpoint | High |
+| Linked follow-up to a complex prompt, tool exchange or checkpoint | High |
 | Direct text transformation, such as translating a long passage | Low |
-| Other plain chat | Medium; low for a single-line opener up to 128 UTF-16 code units |
-| Last tool batch failed or returned multiple results | High |
+| Recognized greeting or simple one-item request | Low when opening a chat, otherwise medium |
+| Failed tool, multiple results or a chain of distinct successful calls | High |
 | One successful tool result on an otherwise ordinary task | Medium |
+| Unclear plain chat | Ask the same model once if eligible; otherwise prefer medium |
 
-The rules are local heuristics, not a semantic classifier. For example,
+Length alone never selects a level. For example,
 **Why does this deadlock?** and **Translate to Spanish: Why does this deadlock?**
 ask for different work. A direct transformation considers the instruction
-before the colon or line break, not the passage. A successful single call
-can lower effort after an error. The algorithm does not scan tool output or
-assistant text for difficulty cues. HTTP retries and merely offering tools
-do not raise effort. Manual levels take precedence for ordinary requests.
-The existing short-answer recovery and checkpoint rules remain separate.
+before the colon or line break, not the passage. A request for a short
+answer does not establish a simple task. Neither the number of tools
+offered nor HTTP retries raise effort. Manual choices take precedence for
+normal requests. Recovery and checkpoint rules remain separate.
+
+After context admission, [the effort policy](runtime/EffortPolicy.cpp)
+can ask the same model to distinguish mechanical work, routine reasoning
+and interacting constraints. It sends a bounded excerpt of the user task
+(2,048 UTF-16 units) and, if available, the preceding public chat prompt
+(256 units). It does not include assistant replies, tool results, hidden
+reasoning or tool definitions. The check uses the existing model client,
+credential, cancellation, cooldown and usage accounting. It is limited to
+8 seconds and 128 output tokens, or the smaller profile limits. It is
+skipped for token-limited goals, an insufficient context window or fewer
+than two usable automatic levels.
+
+Only a single supported `low`, `medium` or `high` label is accepted. The
+check cannot execute tools or create a chat message. Missing, invalid or
+truncated verdicts fall back locally; cancellation, an expired chat,
+credential or payment rejection and rate limits stop the turn. Neither
+tool rounds nor answer retries start another check. Tool outcomes can
+still change the level. The `effort_judge_request` and
+`effort_judge_response` events record metadata, not the classifier prompt
+or free-form output.
 
 In the main and side chats, the line under a reply shows the **latest
 answer request** and why the level was chosen. If the first decision differed,
-open the clock to see it too. These are the settings sent, not a measurement
+open the clock to see it too. **Effort check** breaks out the extra time
+and usage (`turnUsage.phases.judge`), already included in turn and session
+totals. These are the settings sent, not a measurement
 of the provider’s internal reasoning. **Provider default** means no level was
 specified; an unsupported preference is shown separately. Older replies
 without a record do not inherit today’s settings. The live run and saved
@@ -2149,11 +2173,13 @@ wire value. The selected level maps to Responses `reasoning.effort`, Chat
 `effort.supported_levels` from the model catalog, preferring medium if low or
 high is unavailable. It never selects extra high or maximum automatically.
 Without a compatible level it omits the field and lets the provider decide.
-For missing metadata, only known first-party routes have built-in choices:
+For missing metadata, only verified routes have built-in choices:
 the explicit [OpenAI](https://developers.openai.com/api/docs/guides/reasoning)
 and [Claude](https://platform.claude.com/docs/en/build-with-claude/effort)
-model IDs in [ModelProfile.cpp](models/ModelProfile.cpp), and native DeepSeek.
-Proxies do not inherit support based on a model name. The request record
+model IDs in [ModelProfile.cpp](models/ModelProfile.cpp), native DeepSeek,
+and exactly `morph-dsv41flash-1214` on
+`https://api.morphllm.com/v1/responses`. Proxies and aliases do not inherit
+support based on a model name. The request record
 shows the actual wire fields; selecting Auto does not rewrite saved profiles.
 
 Ordinary chat reserves the smaller of the configured output
@@ -3601,7 +3627,10 @@ forks, restarts and summaries. Six `automatic_effort` replays compare
 the HTTP body, request log, live run and saved reply across three protocols
 in both chats. They assert exactly one request per prompt and check that
 reopening a chat preserves the decision. Two more exercise real file reads
-through an error, a success and a batch. `ChatPreview` tests 66 worker races and
+through an error, a success and a batch. The `effort_judge` replays check
+classification, usage, fallbacks, rejection, retries and bypasses.
+`NeverDHarness.ChatEffort` runs the five-way comparison against loopback,
+including a planted wrong answer. `ChatPreview` tests 66 worker races and
 invalidations. `ChatPreviewPolicy` exercises 12 paired trials. `ChatArena`
 replays 16 public tasks/repeats on the actual NeverD executable and tests
 offline scoring with **simulated** peer rows. None needs a provider account.
@@ -3675,7 +3704,8 @@ gh workflow run gui.yml --ref BRANCH -f harness_chat_only=true
 ```
 
 Ubuntu, macOS and Windows each build the standalone Release CLI and model
-tests. Each runner must pass all ten named suites and uploads its own
+tests. Each runner must pass all twelve named suites, including
+`ChatMemory` and the loopback `ChatEffort` comparison, and uploads its own
 `chat.xml`. A missing, duplicate or skipped suite fails the job, as does
 an incomplete or duplicated set of 86 compaction quality cases. Optional
 engine and unlocked-keyring rows in the model binary are outside this
@@ -3933,6 +3963,21 @@ python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --live morph -
 python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --capabilities --samples morph.jsonl
 python3 -IB "$tests/ChatScore.py" --input morph.jsonl --report morph-scores.json
 ```
+
+The fixed-request `ChatLive.py` campaigns disable extra effort checks.
+For a separate **billable** comparison on the selected Morph profile, run
+`python3 -IB tools/neverd-harness/tests/ChatEffort.py build-harness/bin/neverd-harness --live morph --samples effort.jsonl`.
+Use `--self-test` in place of `--live morph --samples effort.jsonl` for loopback.
+The comparison uses temporary workspaces, synthetic history and ten fixed
+prompts, each tried once on Auto, low, medium, high and xhigh in balanced
+order. Allow for **50 answer trials plus up to ten effort checks**, excluding
+transport retries or recovery. The runner requires one completed answer
+request per trial, a stable reported model, matching usage receipts and
+an 8,192-token answer cap. It refuses to overwrite an existing sample file.
+Scores use whitespace-normalized exact matches, not another model. Total
+input/output tokens, first text and elapsed time include the effort check.
+One pass tests these tasks and the levels sent, not general model quality
+or a provider's private mapping from level to reasoning budget.
 
 `--live morph` accepts only the catalogued `morph-dsv41flash-1214` Responses
 route at `api.morphllm.com`. `--live deepseek` instead requires the selected

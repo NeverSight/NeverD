@@ -1006,18 +1006,23 @@ private slots:
     workspace.setDraft("写一首诗");
     QVERIFY(workspace.sendRequest(""));
     QTRY_COMPARE(server.Requests.size(), 2);
-    // Auto is still selected. This follow-up would use medium, but the
-    // gateway only offers low and high. Do not pin the opener's level.
+    // The classifier is isolated from tools and assistant history. The
+    // gateway offers only low and high, so a medium verdict is invalid.
+    QVERIFY(!server.Requests[1].contains("tools"));
+    QVERIFY(!QJsonDocument(server.Requests[1]).toJson().contains("not-public"));
+    server.respond(1, profile.Protocol, "medium");
+    QTRY_COMPARE(server.Requests.size(), 3);
     QVERIFY(workspace.modelSettings()["reasoningEffort"].toString().isEmpty());
-    QVERIFY(!server.Requests[1].contains("reasoning_effort"));
+    QVERIFY(!server.Requests[2].contains("reasoning_effort"));
     const auto effort = [&] {
       return workspace.contextUsage()["run"].toMap()["effort"].toMap();
     };
     QTRY_COMPARE(effort()["level"].toString(), "default");
     QCOMPARE(effort()["preferred"].toString(), "medium");
-    server.cutOff(1, profile.Protocol, "微风拂过，");
-    QTRY_COMPARE(server.Requests.size(), 3);
-    const auto request = server.Requests[2];
+    QCOMPARE(effort()["reason"].toString(), "fallback");
+    server.cutOff(2, profile.Protocol, "微风拂过，");
+    QTRY_COMPARE(server.Requests.size(), 4);
+    const auto request = server.Requests[3];
     QVERIFY(!request.contains("tools"));
     QCOMPARE(request["max_tokens"].toInt(), 2048);
     QCOMPARE(request["reasoning_effort"].toString(), "low");
@@ -1027,10 +1032,16 @@ private slots:
     const auto bytes = QJsonDocument(request).toJson();
     QVERIFY(bytes.contains("蓝风筝"));
     QVERIFY(!bytes.contains("not-public"));
-    server.respond(2, profile.Protocol, "飞起蓝风筝。");
+    server.respond(3, profile.Protocol, "飞起蓝风筝。");
     QTRY_VERIFY(!workspace.running());
     QCOMPARE(workspace.messages().last().toMap()["text"].toString(),
              "微风拂过，飞起蓝风筝。");
+    const auto phases = workspace.messages()
+                            .last()
+                            .toMap()["turnUsage"]
+                            .toMap()["phases"]
+                            .toMap();
+    QCOMPARE(phases["judge"].toMap()["requests"].toInt(), 1);
     QCOMPARE(workspace.messages()
                  .last()
                  .toMap()["turnUsage"]

@@ -31,11 +31,21 @@ bool knownEffort(QStringView level) {
   return level == u"low" || level == u"medium" || level == u"high" ||
          level == u"xhigh" || level == u"max";
 }
-// Some first-party model lists omit effort metadata. Only use the common
-// low/medium/high subset on verified routes, never for a proxy or an alias.
-bool nativeEffortLevels(const ModelProfile &profile) {
+bool morphDeepSeekResponses(const ModelProfile &profile) {
+  const auto url = profile.endpoint();
+  return profile.Protocol == ModelProtocol::Responses &&
+         ModelProfile::sameServer(profile.BaseUrl,
+                                  "https://api.morphllm.com") &&
+         url.path() == "/v1/responses" &&
+         modelDefaults(profile.Model, url).DeepSeekFamily;
+}
+// Some model lists omit effort metadata. Use the common low/medium/high
+// subset only on verified routes, never by model family or alias alone.
+bool knownEffortLevels(const ModelProfile &profile) {
   const auto url = profile.endpoint();
   const auto &model = profile.Model;
+  if (model == "morph-dsv41flash-1214" && morphDeepSeekResponses(profile))
+    return true;
   if (profile.Protocol == ModelProtocol::Messages)
     return ModelProfile::sameServer(profile.BaseUrl,
                                     "https://api.anthropic.com") &&
@@ -56,14 +66,6 @@ bool nativeEffortLevels(const ModelProfile &profile) {
 bool deepSeekId(const QString &model) {
   return model.startsWith("deepseek-", Qt::CaseInsensitive) ||
          model.startsWith("deepseek/deepseek-", Qt::CaseInsensitive);
-}
-bool morphDeepSeekResponses(const ModelProfile &profile) {
-  const auto url = profile.endpoint();
-  return profile.Protocol == ModelProtocol::Responses &&
-         ModelProfile::sameServer(profile.BaseUrl,
-                                  "https://api.morphllm.com") &&
-         url.path() == "/v1/responses" &&
-         modelDefaults(profile.Model, url).DeepSeekFamily;
 }
 } // namespace
 
@@ -186,7 +188,7 @@ QString ModelProfile::useAutomaticEffort(EffortTask task) {
   // Prefer an advertised middle level over forcing an extreme. Native
   // DeepSeek maps medium and xhigh to high. Max and off are never automatic.
   if (levels.isEmpty()) {
-    if (deepSeek || nativeEffortLevels(*this))
+    if (deepSeek || knownEffortLevels(*this))
       ReasoningEffort = preferred;
   } else if (levels.contains(preferred))
     ReasoningEffort = preferred;
@@ -211,7 +213,7 @@ void ModelProfile::useShortReplyEffort(bool plainChat) {
     ReasoningEffort = "low";
 }
 
-void ModelProfile::useGoalReviewEffort() {
+void ModelProfile::useReviewEffort() {
   // On this route implicit reasoning can exhaust the entire verdict window.
   // Use the existing short-reply policy for explicit settings and other routes.
   if (ReasoningEffort.isEmpty() && morphDeepSeekResponses(*this))

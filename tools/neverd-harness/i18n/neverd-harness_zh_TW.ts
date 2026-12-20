@@ -231,6 +231,26 @@
         <source>Tool failure</source>
         <translation>工具呼叫失敗</translation>
     </message>
+    <message>
+        <source>Effort check</source>
+        <translation>難度評估</translation>
+    </message>
+    <message>
+        <source>Model assessment: mechanical task</source>
+        <translation>模型評估：機械式操作</translation>
+    </message>
+    <message>
+        <source>Model assessment: routine reasoning</source>
+        <translation>模型評估：一般推理</translation>
+    </message>
+    <message>
+        <source>Model assessment: complex task</source>
+        <translation>模型評估：複雜工作</translation>
+    </message>
+    <message>
+        <source>No valid assessment; using local fallback</source>
+        <translation>未取得有效評估，已改用本機規則</translation>
+    </message>
 </context>
 <context>
     <name>ChatComposer</name>
@@ -539,6 +559,10 @@
     <message>
         <source>Create branch</source>
         <translation>建立分支</translation>
+    </message>
+    <message>
+        <source>Choosing reasoning effort…</source>
+        <translation>正在選擇推理強度…</translation>
     </message>
 </context>
 <context>
@@ -2222,8 +2246,8 @@ Analysis revision %3 · %4</source>
         <translation>自動</translation>
     </message>
     <message>
-        <source>Adjusts reasoning to the task without changing models. Uses the provider default if support is unknown.</source>
-        <translation>依工作自動調整推理強度，不切換模型。若無法確認支援的等級，則沿用服務端預設值。</translation>
+        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
+        <translation>優先使用本機規則。工作難度不明確時，可能額外呼叫同一模型一次並產生費用。無法確認支援時使用服務端預設值。</translation>
     </message>
 </context>
 <context>

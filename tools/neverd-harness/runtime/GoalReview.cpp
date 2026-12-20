@@ -130,7 +130,7 @@ Write any reason concisely in %1.)")
       "user",
       QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)))};
   auto profile = Profile;
-  profile.useGoalReviewEffort();
+  profile.useReviewEffort();
   profile.OutputTokens =
       std::min(profile.OutputTokens, kGoalReviewOutputTokens);
   const auto estimate = ContextUsage::estimate(

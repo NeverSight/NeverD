@@ -231,6 +231,26 @@
         <source>Tool failure</source>
         <translation>فشل استدعاء الأداة</translation>
     </message>
+    <message>
+        <source>Effort check</source>
+        <translation>تقييم الصعوبة</translation>
+    </message>
+    <message>
+        <source>Model assessment: mechanical task</source>
+        <translation>تقييم النموذج: مهمة آلية</translation>
+    </message>
+    <message>
+        <source>Model assessment: routine reasoning</source>
+        <translation>تقييم النموذج: استدلال اعتيادي</translation>
+    </message>
+    <message>
+        <source>Model assessment: complex task</source>
+        <translation>تقييم النموذج: مهمة معقّدة</translation>
+    </message>
+    <message>
+        <source>No valid assessment; using local fallback</source>
+        <translation>لا يوجد تقييم صالح؛ استُخدمت القواعد المحلية</translation>
+    </message>
 </context>
 <context>
     <name>ChatComposer</name>
@@ -539,6 +559,10 @@
     <message>
         <source>Create branch</source>
         <translation>إنشاء فرع</translation>
+    </message>
+    <message>
+        <source>Choosing reasoning effort…</source>
+        <translation>جارٍ اختيار جهد الاستدلال…</translation>
     </message>
 </context>
 <context>
@@ -2222,8 +2246,8 @@ Analysis revision %3 · %4</source>
         <translation>تلقائي</translation>
     </message>
     <message>
-        <source>Adjusts reasoning to the task without changing models. Uses the provider default if support is unknown.</source>
-        <translation>يضبط جهد الاستدلال حسب المهمة دون تبديل النموذج. يستخدم إعداد المزوّد الافتراضي عند غياب معلومات الدعم.</translation>
+        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
+        <translation>تُطبَّق القواعد المحلية أولًا. إذا لم تتضح صعوبة المهمة، فقد يُرسل طلب إضافي واحد مدفوع إلى النموذج نفسه. عند تعذّر التحقق من الدعم يُستخدم الإعداد الافتراضي للمزوّد.</translation>
     </message>
 </context>
 <context>

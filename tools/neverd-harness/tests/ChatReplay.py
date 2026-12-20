@@ -266,6 +266,7 @@ class Workspace:
         self.side, self.side_rows, self.side_id = {}, [], ""
         if env is None:
             env = dict(os.environ, NEVERD_HARNESS_CHAT_PREFIX=self.prefix_test)
+            env.pop("NEVERD_HARNESS_LOCAL_EFFORT_ONLY", None)
             if self.policy_test:
                 env.update(
                     NEVERD_HARNESS_CHAT_TEXT_ONLY="1", NEVERD_HARNESS_CHAT_POLICY=self.policy_test
@@ -3492,6 +3493,94 @@ def automatic_effort():
             assert (c.side_rows if side else c.rows)[-1]["turnUsage"]["effort"] == receipt
 
 
+def effort_judge():
+    levels = dict(effort=dict(supported_levels=["low", "medium", "high", "xhigh"]))
+    prompt = "Choose a name"
+    for protocol in ("responses", "messages", "chat-completions"):
+        for side in (False, True):
+            plan = [protocol_reply(protocol, response) for response in ("high", "ANSWER")]
+            with case(
+                f"judge_{protocol}_{side}",
+                plan,
+                protocol=protocol,
+                model=chat_model(protocol),
+                capabilities=levels,
+            ) as c:
+                if side:
+                    assert c.invoke("createSideChat")
+                row = c.ask(prompt, side)
+                assert row["text"] == "ANSWER"
+                judge, answer = c.requests
+                assert judge["model"] == answer["model"] == chat_model(protocol)
+                assert not judge.get("tools")
+                assert (
+                    judge.get("max_output_tokens")
+                    or judge.get("max_tokens")
+                    or judge.get("max_completion_tokens")
+                ) == 128
+                assert c.context(side)["sessionTotals"]["requests"] == 2
+                usage = row["turnUsage"]
+                assert usage["effort"] == dict(level="high", reason="judge")
+                assert usage["phases"]["judge"]["requests"] == 1
+                assert usage["phases"]["answer"]["requests"] == 1
+                assert usage["input"] == sum(
+                    usage["phases"][part]["input"] for part in ("judge", "answer")
+                )
+                c.reopen()
+                saved = (c.side_rows if side else c.rows)[-1]
+                assert saved["text"] == "ANSWER" and saved["turnUsage"] == usage
+
+    for name, reply in (
+        ("extra", chat("xhigh")),
+        ("explanation", chat("low because this is easy")),
+        ("cutoff", chat("low", "length")),
+        ("tool", tool_reply(("ignored", "read_project_file", dict(path="never.txt")))),
+        ("busy", BUSY),
+    ):
+        with case(f"judge_{name}", [reply, chat("OK")], capabilities=levels) as c:
+            row = c.ask(prompt)
+            assert row["text"] == "OK"
+            assert c.requests[-1]["reasoning_effort"] == "medium"
+            assert row["turnUsage"]["effort"] == dict(level="medium", reason="fallback")
+            assert "never.txt" not in json.dumps(c.requests[-1])
+
+    plan = [chat("PRIVATE-ANSWER"), chat("low"), chat("OK")]
+    with case("judge_excerpts", plan, capabilities=levels) as c:
+        c.ask("Translate: " + "a" * 300 + "OLD")
+        c.ask(prompt + " 🏔" * 1300 + "END")
+        data = json.loads(c.requests[1]["messages"][-1]["content"])
+        assert set(data) == {"task", "previousTask"}
+        assert data["task"].startswith(prompt) and data["task"].endswith("END")
+        assert data["previousTask"].endswith("OLD")
+        assert len(data["task"].encode("utf-16-le")) <= 4096
+        assert len(data["previousTask"].encode("utf-16-le")) <= 512
+        assert "PRIVATE-ANSWER" not in json.dumps(c.requests[1])
+        assert "PRIVATE-ANSWER" in json.dumps(c.requests[2])
+        assert c.requests[2]["reasoning_effort"] == "low"
+
+    with case("judge_answer_retry", [chat("high"), BUSY, chat("OK")], capabilities=levels) as c:
+        row = c.ask(prompt)
+        assert row["turnUsage"]["phases"]["judge"]["requests"] == 1
+        assert [r["reasoning_effort"] for r in c.requests] == ["low", "high", "high"]
+    for status in (401, 429):
+        with case(f"judge_stop_{status}", [(status, "1")], capabilities=levels) as c:
+            phases = c.ask(prompt, status="failed")["turnUsage"]["phases"]
+            assert "answer" not in phases and phases["judge"]["requests"] == 1
+    for name, settings in (
+        ("fixed", dict(capabilities=levels, reasoningEffort="xhigh")),
+        ("single", dict(capabilities=dict(effort=dict(supported_levels=["medium"])))),
+        ("unknown", {}),
+    ):
+        with case(f"judge_skip_{name}", [chat("OK")], **settings) as c:
+            row = c.ask(prompt)
+            assert "judge" not in row["turnUsage"]["phases"]
+    with case("judge_local_only", [chat("OK")], capabilities=levels) as c:
+        c.close()
+        c.open(env=dict(os.environ, NEVERD_HARNESS_LOCAL_EFFORT_ONLY="1"))
+        row = c.ask(prompt)
+        assert row["turnUsage"]["effort"] == dict(level="medium", reason="chat")
+
+
 def chat_model(protocol):
     return {
         "responses": MORPH_FLASH,
@@ -5508,7 +5597,7 @@ if __name__ == "__main__":
             structured_recovery: 24,
             event_lines: 18,
         },
-        memory={memory_sources: 48, automatic_effort: 8},
+        memory={memory_sources: 48, automatic_effort: 8, effort_judge: 19},
         preview={preview_join: 66},
         replay=groups,
         continuity=continuity,

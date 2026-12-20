@@ -175,8 +175,11 @@ private:
   struct TurnProfile {
     ModelProfile Request;
     QString Reason, Preferred;
+    bool NeedsJudge = false;
   };
   TurnProfile profileForTurn() const;
+  bool startEffortJudge();
+  void finishEffortJudge(const ModelTurn &turn);
   void next();
   void appendText(const QString &text, bool final = false);
   QString visibleDraft() const;
@@ -249,6 +252,9 @@ private:
   ModelProfile Profile;
   // Only posted answer requests, never estimates or background summaries.
   QJsonObject AnswerEffort;
+  // The verdict is scoped to this user turn, including transport retries.
+  bool JudgingEffort = false;
+  QString EffortVerdict;
   enum class ToolBatch { None, Single, Multiple, Failed };
   ToolBatch LastBatch = ToolBatch::None;
   std::shared_ptr<RunBudget> Budget;

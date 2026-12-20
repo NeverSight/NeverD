@@ -231,6 +231,26 @@
         <source>Tool failure</source>
         <translation>도구 호출 실패</translation>
     </message>
+    <message>
+        <source>Effort check</source>
+        <translation>난이도 평가</translation>
+    </message>
+    <message>
+        <source>Model assessment: mechanical task</source>
+        <translation>모델 평가: 단순 작업</translation>
+    </message>
+    <message>
+        <source>Model assessment: routine reasoning</source>
+        <translation>모델 평가: 일반 추론</translation>
+    </message>
+    <message>
+        <source>Model assessment: complex task</source>
+        <translation>모델 평가: 복잡한 작업</translation>
+    </message>
+    <message>
+        <source>No valid assessment; using local fallback</source>
+        <translation>유효한 평가가 없어 로컬 규칙 사용</translation>
+    </message>
 </context>
 <context>
     <name>ChatComposer</name>
@@ -539,6 +559,10 @@
     <message>
         <source>Create branch</source>
         <translation>분기 만들기</translation>
+    </message>
+    <message>
+        <source>Choosing reasoning effort…</source>
+        <translation>추론 강도 선택 중…</translation>
     </message>
 </context>
 <context>
@@ -2222,8 +2246,8 @@ Analysis revision %3 · %4</source>
         <translation>자동</translation>
     </message>
     <message>
-        <source>Adjusts reasoning to the task without changing models. Uses the provider default if support is unknown.</source>
-        <translation>모델을 바꾸지 않고 작업에 맞춰 추론 강도를 조절합니다. 지원 여부가 불분명하면 공급자 기본값을 사용합니다.</translation>
+        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
+        <translation>로컬 규칙을 먼저 적용합니다. 난이도가 불분명하면 같은 모델에 한 번 더 요청하여 비용이 발생할 수 있습니다. 지원 여부를 모르면 제공자 기본값을 사용합니다.</translation>
     </message>
 </context>
 <context>

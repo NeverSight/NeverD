@@ -1037,7 +1037,9 @@ ListView {
                     if (entry.role !== "assistant" || entry.edited || entry.inherited) return ""
                     if (entry.status !== "running") return stats.effortText(entry.turnUsage?.effort)
                     const run = messageList.liveRun
-                    return run && run.id === entry.runId ? stats.effortText(run.effort) : ""
+                    if (!run || run.id !== entry.runId) return ""
+                    if (messageList.owner?.contextUsage?.judgingEffort) return qsTr("Choosing reasoning effort…")
+                    return stats.effortText(run.effort)
                 }
             }
             // Keep the log, time and controls together at the reading edge.

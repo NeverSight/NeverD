@@ -231,6 +231,26 @@
         <source>Tool failure</source>
         <translation>Ошибка инструмента</translation>
     </message>
+    <message>
+        <source>Effort check</source>
+        <translation>Оценка сложности</translation>
+    </message>
+    <message>
+        <source>Model assessment: mechanical task</source>
+        <translation>Оценка модели: механическая задача</translation>
+    </message>
+    <message>
+        <source>Model assessment: routine reasoning</source>
+        <translation>Оценка модели: обычное рассуждение</translation>
+    </message>
+    <message>
+        <source>Model assessment: complex task</source>
+        <translation>Оценка модели: сложная задача</translation>
+    </message>
+    <message>
+        <source>No valid assessment; using local fallback</source>
+        <translation>Нет допустимой оценки; применены локальные правила</translation>
+    </message>
 </context>
 <context>
     <name>ChatComposer</name>
@@ -539,6 +559,10 @@
     <message>
         <source>Create branch</source>
         <translation>Создать ветку</translation>
+    </message>
+    <message>
+        <source>Choosing reasoning effort…</source>
+        <translation>Выбор глубины рассуждений…</translation>
     </message>
 </context>
 <context>
@@ -2222,8 +2246,8 @@ Analysis revision %3 · %4</source>
         <translation>Авто</translation>
     </message>
     <message>
-        <source>Adjusts reasoning to the task without changing models. Uses the provider default if support is unknown.</source>
-        <translation>Подбирает глубину рассуждений под задачу без смены модели. Если поддержка неизвестна, используется настройка поставщика по умолчанию.</translation>
+        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
+        <translation>Сначала применяются локальные правила. Если сложность неясна, возможен один дополнительный платный запрос к той же модели. Если поддержка неизвестна, используется настройка поставщика.</translation>
     </message>
 </context>
 <context>

@@ -231,6 +231,26 @@
         <source>Tool failure</source>
         <translation>ツール呼び出し失敗</translation>
     </message>
+    <message>
+        <source>Effort check</source>
+        <translation>難易度の判定</translation>
+    </message>
+    <message>
+        <source>Model assessment: mechanical task</source>
+        <translation>モデルの判定：単純作業</translation>
+    </message>
+    <message>
+        <source>Model assessment: routine reasoning</source>
+        <translation>モデルの判定：通常の推論</translation>
+    </message>
+    <message>
+        <source>Model assessment: complex task</source>
+        <translation>モデルの判定：複雑な作業</translation>
+    </message>
+    <message>
+        <source>No valid assessment; using local fallback</source>
+        <translation>有効な判定が得られなかったためローカルのルールを使用</translation>
+    </message>
 </context>
 <context>
     <name>ChatComposer</name>
@@ -539,6 +559,10 @@
     <message>
         <source>Create branch</source>
         <translation>分岐を作成</translation>
+    </message>
+    <message>
+        <source>Choosing reasoning effort…</source>
+        <translation>推論の強度を選択中…</translation>
     </message>
 </context>
 <context>
@@ -2222,8 +2246,8 @@ Analysis revision %3 · %4</source>
         <translation>自動</translation>
     </message>
     <message>
-        <source>Adjusts reasoning to the task without changing models. Uses the provider default if support is unknown.</source>
-        <translation>モデルを切り替えずにタスクに応じて推論強度を調整します。対応状況が不明な場合はプロバイダーの既定値を使います。</translation>
+        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
+        <translation>まずローカルのルールを使います。難易度が不明な場合は、同じモデルへの追加リクエストが 1 回発生し、課金されることがあります。対応状況が不明な場合はプロバイダーの既定値を使います。</translation>
     </message>
 </context>
 <context>

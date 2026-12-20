@@ -231,6 +231,26 @@
         <source>Tool failure</source>
         <translation>Werkzeugaufruf fehlgeschlagen</translation>
     </message>
+    <message>
+        <source>Effort check</source>
+        <translation>Aufwandsprüfung</translation>
+    </message>
+    <message>
+        <source>Model assessment: mechanical task</source>
+        <translation>Modelleinschätzung: mechanische Aufgabe</translation>
+    </message>
+    <message>
+        <source>Model assessment: routine reasoning</source>
+        <translation>Modelleinschätzung: gewöhnlicher Denkaufwand</translation>
+    </message>
+    <message>
+        <source>Model assessment: complex task</source>
+        <translation>Modelleinschätzung: komplexe Aufgabe</translation>
+    </message>
+    <message>
+        <source>No valid assessment; using local fallback</source>
+        <translation>Keine gültige Einschätzung; lokale Regeln werden verwendet</translation>
+    </message>
 </context>
 <context>
     <name>ChatComposer</name>
@@ -539,6 +559,10 @@
     <message>
         <source>Create branch</source>
         <translation>Zweig erstellen</translation>
+    </message>
+    <message>
+        <source>Choosing reasoning effort…</source>
+        <translation>Denkaufwand wird gewählt…</translation>
     </message>
 </context>
 <context>
@@ -2222,8 +2246,8 @@ Analyserevision %3 · %4</translation>
         <translation>Automatisch</translation>
     </message>
     <message>
-        <source>Adjusts reasoning to the task without changing models. Uses the provider default if support is unknown.</source>
-        <translation>Passt die Denktiefe ohne Modellwechsel an die Aufgabe an. Bei unbekannter Unterstützung gilt der Anbieterstandard.</translation>
+        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
+        <translation>Zuerst gelten lokale Regeln. Bei unklaren Aufgaben kann eine weitere kostenpflichtige Anfrage an dasselbe Modell erfolgen. Bei unbekannter Unterstützung gilt die Anbietervorgabe.</translation>
     </message>
 </context>
 <context>

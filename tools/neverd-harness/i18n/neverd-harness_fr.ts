@@ -231,6 +231,26 @@
         <source>Tool failure</source>
         <translation>Échec d’un outil</translation>
     </message>
+    <message>
+        <source>Effort check</source>
+        <translation>Évaluation de la difficulté</translation>
+    </message>
+    <message>
+        <source>Model assessment: mechanical task</source>
+        <translation>Évaluation du modèle : tâche mécanique</translation>
+    </message>
+    <message>
+        <source>Model assessment: routine reasoning</source>
+        <translation>Évaluation du modèle : raisonnement courant</translation>
+    </message>
+    <message>
+        <source>Model assessment: complex task</source>
+        <translation>Évaluation du modèle : tâche complexe</translation>
+    </message>
+    <message>
+        <source>No valid assessment; using local fallback</source>
+        <translation>Aucune évaluation valide ; retour aux règles locales</translation>
+    </message>
 </context>
 <context>
     <name>ChatComposer</name>
@@ -539,6 +559,10 @@
     <message>
         <source>Create branch</source>
         <translation>Créer la branche</translation>
+    </message>
+    <message>
+        <source>Choosing reasoning effort…</source>
+        <translation>Choix de l’effort de raisonnement…</translation>
     </message>
 </context>
 <context>
@@ -2222,8 +2246,8 @@ Révision de l’analyse %3 · %4</translation>
         <translation>Auto</translation>
     </message>
     <message>
-        <source>Adjusts reasoning to the task without changing models. Uses the provider default if support is unknown.</source>
-        <translation>Adapte le raisonnement à la tâche sans changer de modèle. Si les niveaux pris en charge sont inconnus, utilise le réglage par défaut du fournisseur.</translation>
+        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
+        <translation>Les règles locales s’appliquent en premier. Si la tâche est ambiguë, une requête supplémentaire au même modèle peut être facturée. Si la prise en charge est inconnue, le fournisseur décide.</translation>
     </message>
 </context>
 <context>

@@ -59,7 +59,7 @@ set(NEVERD_HARNESS_SOURCES
   gateway/ClientRegistration.cpp gateway/ClientListing.cpp gateway/GatewayProbe.cpp gateway/BackupCipher.cpp ../neverd-mcp/ClientSetup.cpp
   ToolCommands.cpp runtime/ToolCatalog.cpp runtime/ToolHub.cpp runtime/StdioMcpClient.cpp
   project/ProjectStore.cpp project/MemoryStore.cpp project/GoalState.cpp project/ConversationInput.cpp project/EvidenceStore.cpp
-  runtime/SessionUsage.cpp runtime/GoalReview.cpp runtime/Advisor.cpp
+  runtime/SessionUsage.cpp runtime/GoalReview.cpp runtime/Advisor.cpp runtime/EffortPolicy.cpp
   platform/AppPaths.cpp platform/Translation.cpp platform/WorkbenchSettings.cpp
   models/ModelProfile.cpp models/Credentials.cpp models/ProviderCodec.cpp models/ModelClient.cpp
   models/ModelMetadataLookup.cpp
@@ -183,6 +183,10 @@ if(BUILD_TESTING)
     set_tests_properties(NeverDHarness.Chat${suite} PROPERTIES
       LABELS "NeverDHarness" TIMEOUT 360)
   endforeach()
+  add_test(NAME NeverDHarness.ChatEffort
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatEffort.py"
+            "$<TARGET_FILE:neverd-harness>" --self-test)
+  set_tests_properties(NeverDHarness.ChatEffort PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
   add_test(NAME NeverDHarness.ChatPreviewPolicy
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatPreview.py"
             "$<TARGET_FILE:neverd-harness>" --self-test)

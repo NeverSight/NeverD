@@ -231,6 +231,26 @@
         <source>Tool failure</source>
         <translation>Tool failure</translation>
     </message>
+    <message>
+        <source>Effort check</source>
+        <translation>Effort check</translation>
+    </message>
+    <message>
+        <source>Model assessment: mechanical task</source>
+        <translation>Model assessment: mechanical task</translation>
+    </message>
+    <message>
+        <source>Model assessment: routine reasoning</source>
+        <translation>Model assessment: routine reasoning</translation>
+    </message>
+    <message>
+        <source>Model assessment: complex task</source>
+        <translation>Model assessment: complex task</translation>
+    </message>
+    <message>
+        <source>No valid assessment; using local fallback</source>
+        <translation>No valid assessment; using local fallback</translation>
+    </message>
 </context>
 <context>
     <name>ChatComposer</name>
@@ -539,6 +559,10 @@
     <message>
         <source>Create branch</source>
         <translation>Create branch</translation>
+    </message>
+    <message>
+        <source>Choosing reasoning effort…</source>
+        <translation>Choosing reasoning effort…</translation>
     </message>
 </context>
 <context>
@@ -2222,8 +2246,8 @@ Analysis revision %3 · %4</translation>
         <translation>Auto</translation>
     </message>
     <message>
-        <source>Adjusts reasoning to the task without changing models. Uses the provider default if support is unknown.</source>
-        <translation>Adjusts reasoning to the task without changing models. Uses the provider default if support is unknown.</translation>
+        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
+        <translation>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</translation>
     </message>
 </context>
 <context>

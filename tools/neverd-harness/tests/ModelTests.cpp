@@ -5265,7 +5265,7 @@ private slots:
     loop.AllowTextContinuation = true;
     loop.TransientRetryDelayMs = 5;
     QSignalSpy done(&loop, &HarnessLoop::finished);
-    loop.start("Test", "Question", path);
+    loop.start("Test", "Hello", path);
     QTRY_COMPARE(server.Requests.size(), 1);
     QCOMPARE(server.Requests[0]["reasoning"].toObject()["effort"], "low");
     server.respond(0, {{"error", QJsonObject{{"message", "busy"}}}}, 503);
@@ -5277,7 +5277,7 @@ private slots:
           400);
       QTRY_COMPARE(done.size(), 1);
       QCOMPARE(loop.status(), "interrupted");
-      QCOMPARE(loop.RejectedPrompt, "Question");
+      QCOMPARE(loop.RejectedPrompt, "Hello");
       QCOMPARE(server.Requests.size(), 2);
       return;
     }
@@ -9841,9 +9841,11 @@ private slots:
       auto summary = original;
       summary.useShortReplyEffort(true);
       QCOMPARE(summary.ReasoningEffort,
-               original.officialDeepSeek() || *effort ? "low" : "");
+               original.officialDeepSeek() || *effort || expected == "none"
+                   ? "low"
+                   : "");
       auto review = original;
-      review.useGoalReviewEffort();
+      review.useReviewEffort();
       if (!*effort && expected == "none" && !original.officialDeepSeek()) {
         const auto verdict = ProviderCodec::request(review, {}, {}, {});
         QCOMPARE(verdict["reasoning"].toObject()["effort"].toString(), "none");
@@ -9941,10 +9943,14 @@ private slots:
                 : wire[responses ? "reasoning" : "output_config"]
                       .toObject()["effort"]
                       .toString();
-        QCOMPARE(effort, off ? QString(responses ? "none" : "")
-                         : disabled
-                             ? QString{}
-                             : QString(phase == "summary" ? "low" : "high"));
+        // The summary selects its own level on both verified routes.
+        // The codec alone must not invent one for an unresolved answer.
+        if (off)
+          QCOMPARE(effort, responses ? "none" : "");
+        else if (phase == "summary")
+          QCOMPARE(effort, "low");
+        else
+          QCOMPARE(effort, base.ReasoningEffort);
         if (!responses)
           QCOMPARE(wire["thinking"].toObject()["type"].toString(),
                    off ? "disabled" : "enabled");
@@ -10810,11 +10816,11 @@ private slots:
     QTest::addColumn<QString>("saved");
     QTest::addColumn<QString>("initial");
     QTest::newRow("quick") << true << "Hello" << "" << "low";
-    QTest::newRow("multiline") << true << "Compare:\nA\nB" << "" << "medium";
+    QTest::newRow("multiline") << true << "Compare:\nA\nB" << "" << "judge";
     QTest::newRow("long") << true
                           << QString(model_limits::kQuickChatCharacters + 1,
                                      'x')
-                          << "" << "medium";
+                          << "" << "judge";
     QTest::newRow("analysis") << false << "Review" << "" << "high";
     QTest::newRow("manual") << true << "Hello" << "medium" << "medium";
     QTest::newRow("short-proof") << true << "Prove P ≠ NP" << "" << "high";
@@ -10822,7 +10828,13 @@ private slots:
     QTest::newRow("code") << true << "Why?\n```cpp\nf(i++, i);\n```" << ""
                           << "high";
     QTest::newRow("several") << true << "How? Why?" << "" << "high";
-    QTest::newRow("question-punctuation") << true << "Really?!" << "" << "low";
+    QTest::newRow("question-punctuation")
+        << true << "Really?!" << "" << "judge";
+    QTest::newRow("definition")
+        << true << "What is a deadlock?" << "" << "judge";
+    QTest::newRow("constraints") << true << "A<B, B≤C. A?C" << "" << "high";
+    QTest::newRow("ambiguous-manual")
+        << true << "Choose a name" << "medium" << "medium";
     QTest::newRow("german") << true << "Beweise die Aussage." << "" << "high";
     QTest::newRow("translated-code")
         << true << "Translate to Spanish:\n```\nWhy does it fail?\n```" << ""
@@ -10867,20 +10879,52 @@ private slots:
       QCOMPARE(loop.answerEffort()["level"].toString(), level);
       QCOMPARE(request["max_output_tokens"].toInt(), profile.OutputTokens);
     };
-    check(0, initial);
-    server.respond(0, response({toolCall("inspect", "one")}));
-    QVERIFY(server.waitForRequest(1));
-    check(1, saved.isEmpty() ? (initial == "high" ? "high" : "medium") : saved);
+    int step = 0;
+    if (initial == "judge") {
+      QVERIFY(!server.Requests[0].contains("tools"));
+      QVERIFY(loop.answerEffort().isEmpty());
+      server.respond(step++, response(answer("medium")));
+      QVERIFY(server.waitForRequest(step));
+      initial = "medium";
+      QCOMPARE(loop.answerEffort()["reason"], "judge");
+    }
+    check(step, initial);
+    server.respond(step++, response({toolCall("inspect", "one")}));
+    QVERIFY(server.waitForRequest(step));
+    check(step,
+          saved.isEmpty() ? (initial == "high" ? "high" : "medium") : saved);
     if (!saved.isEmpty())
       QCOMPARE(loop.answerEffort()["reason"], "manual");
     else if (initial != "high") {
       QCOMPARE(loop.answerEffort()["reason"], "tool");
       QCOMPARE(loop.answerEffort()["first"].toObject()["level"], initial);
     }
-    server.respond(1, response(answer("done")));
+    server.respond(step++, response(answer("done")));
     QTRY_COMPARE(done.size(), 1);
     QCOMPARE(reads, 1);
-    QCOMPARE(server.Requests.size(), 2);
+    QCOMPARE(server.Requests.size(), step);
+  }
+  void cancellingEffortJudgeSkipsAnswer() {
+    Server server;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    profile.Capabilities = {
+        {"effort", QJsonObject{{"supported_levels",
+                                QJsonArray{"low", "medium", "high"}}}}};
+    auto budget = std::make_shared<RunBudget>();
+    HarnessLoop loop("project", "main", profile, "", budget);
+    loop.AllowTextContinuation = true;
+    QSignalSpy done(&loop, &HarnessLoop::finished);
+    loop.start("Test", "Choose a name", {});
+    QVERIFY(server.waitForRequest(0));
+    QVERIFY(loop.contextUsage()["judgingEffort"].toBool());
+    loop.cancel();
+    QTRY_COMPARE(done.size(), 1);
+    QVERIFY(done[0][2].toBool());
+    QCOMPARE(server.Requests.size(), 1);
+    QVERIFY(loop.answerEffort().isEmpty());
+    QCOMPARE(budget->Active, 0);
   }
   void automaticEffortTracksToolOutcomes() {
     Server server;
@@ -10955,6 +10999,21 @@ private slots:
     QCOMPARE(effort(Task::Conversation), "medium");
     QCOMPARE(effort(Task::Analysis), "high");
     QVERIFY(profile.ReasoningEffort.isEmpty());
+    profile.BaseUrl = "https://api.morphllm.com/v1";
+    profile.Model = "morph-dsv41flash-1214";
+    QCOMPARE(effort(Task::Quick), "low");
+    QCOMPARE(effort(Task::Conversation), "medium");
+    QCOMPARE(effort(Task::Analysis), "high");
+    profile.Capabilities = {
+        {"effort", QJsonObject{{"supported_levels", QJsonArray{"medium"}}}}};
+    QCOMPARE(effort(Task::Analysis), "medium");
+    profile.Capabilities = {};
+    profile.Model += "-fast";
+    QVERIFY(effort(Task::Quick).isEmpty());
+    profile.Model = "morph-dsv41flash-1214";
+    profile.BaseUrl = "https://api.morphllm.com/proxy";
+    QVERIFY(effort(Task::Quick).isEmpty());
+    profile.BaseUrl = "https://api.openai.com/v1";
     profile.Model = "unknown";
     QVERIFY(effort(Task::Analysis).isEmpty());
     QCOMPARE(sent, "default");

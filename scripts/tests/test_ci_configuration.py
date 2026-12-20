@@ -649,7 +649,8 @@ find() { return 0; }
             self.assertIn("runner: " + runner, source)
         for needle in ("fail-fast: false", "persist-credentials: false",
                        "contents: read", "scripts/build.py", "--no-tests=error",
-                       "ChatAutomatic", "ChatCompactionQuality", "ChatQuality",
+                       "ChatAutomatic", "ChatMemory", "ChatEffort",
+                       "ChatCompactionQuality", "ChatQuality",
                        "ChatDiagnostics", "ChatArena", "ChatStudies", "--output-junit",
                        "--test-output-size-passed", "len(set(ids))"):
             self.assertIn(needle, source)

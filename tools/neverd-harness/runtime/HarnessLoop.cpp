@@ -585,7 +585,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
   connect(&Client, &ModelClient::awaitingOutputChanged, this,
           &HarnessLoop::changed);
   connect(&Client, &ModelClient::textDelta, this, [this](const QString &text) {
-    if (!Usage.Compacting && !OutputSchema)
+    if (!JudgingEffort && !Usage.Compacting && !OutputSchema)
       appendText(text);
   });
   connect(&Client, &ModelClient::finished, this, [this](ModelTurn turn) {
@@ -598,6 +598,10 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
                   : turn.Error.isEmpty()          ? "completed"
                                                   : "failed"))
       return;
+    if (JudgingEffort) {
+      finishEffortJudge(turn);
+      return;
+    }
     if (ChatExpired && !Cancelling) {
       finishChatTimeout(turn.UnfinishedTextStream);
       return;
@@ -2676,6 +2680,8 @@ QVariantMap HarnessLoop::contextUsage() const {
     const auto &totals = Budget->Turn;
     if (Client.awaitingOutput())
       value["awaitingOutput"] = true;
+    if (JudgingEffort)
+      value["judgingEffort"] = true;
     if (!CheckpointPreview.isEmpty())
       value["checkpointPreview"] = CheckpointPreview;
     if (totals.Summaries && !totals.SummaryIncomplete) {
@@ -2724,9 +2730,10 @@ void HarnessLoop::settleRequest(const ModelTurn &turn) {
     return;
   ContextUsage measured;
   measured.observe(Profile.Protocol, turn.Usage, {});
-  if ((AllowTextContinuation || RecoveringOverflow) && !RequestedShorterReply &&
-      !Usage.Compacting && (turn.OutputLimited || turn.EmptyReply) &&
-      !turn.UsageIncomplete && measured.Measured && measured.Input > 0 &&
+  if (!JudgingEffort && (AllowTextContinuation || RecoveringOverflow) &&
+      !RequestedShorterReply && !Usage.Compacting &&
+      (turn.OutputLimited || turn.EmptyReply) && !turn.UsageIncomplete &&
+      measured.Measured && measured.Input > 0 &&
       measured.Input <= Profile.ContextTokens - Profile.OutputTokens)
     FullChatInput = measured.Input;
   auto &totals = Budget->Turn;
@@ -2757,7 +2764,8 @@ void HarnessLoop::settleRequest(const ModelTurn &turn) {
     const bool retry = Retry.value("attempt").toInt() > 0 ||
                        (Usage.Compacting ? !CompactRetryReason.isEmpty()
                                          : RequestedShorterReply);
-    auto &phase = retry              ? phases.Retry
+    auto &phase = JudgingEffort      ? phases.Judge
+                  : retry            ? phases.Retry
                   : Usage.Compacting ? phases.Summary
                                      : phases.Answer;
     phase.record(turn, measured, totals.Input - beforeInput,
@@ -2860,123 +2868,6 @@ void HarnessLoop::waitForRetry(QJsonObject event, int delay, int attempt,
     return;
   QTimer::singleShot(delay, Qt::PreciseTimer, this,
                      summary ? &HarnessLoop::compactNext : &HarnessLoop::next);
-}
-
-namespace {
-enum class Intent { Direct, Complex, Ordinary };
-
-// Local signals, not an instruction to the provider. For direct transformations
-// inspect the instruction, not the quoted material after its delimiter.
-Intent promptIntent(QStringView prompt) {
-  static const auto options = QRegularExpression::CaseInsensitiveOption |
-                              QRegularExpression::UseUnicodePropertiesOption;
-  static const QRegularExpression direct(
-      R"(^(?:(?:please\s+)?(?:translate|rephrase|uppercase|lowercase|)"
-      R"(repeat exactly|reply only|traduire|traduis|traduisez|übersetze|traduce|)"
-      R"(traduci|переведи|ترجم)\b|(?:请|請)?(?:翻译|翻譯|译成|譯成|)"
-      R"(改写|改寫|只回复|只回覆|原样输出|原樣輸出)|翻訳|번역))",
-      options);
-  static const QRegularExpression separator(R"([:：\r\n])");
-  static const QRegularExpression complex(
-      R"(\b(?:prove|disprove|derive|proof|diagnose|debug|deadlock|race condition|)"
-      R"(root cause|trade[ -]?offs?|optimi[sz]e|design|refactor|step by step|)"
-      R"(and then|without (?:breaking|changing)|stack trace|memory leak|)"
-      R"(analy[sz]e|implement|traceback|segfault|regression|invariant|)"
-      R"(time complexity|space complexity|counterexample|fails?|failing|)"
-      R"(crash(?:es|ing)?|démontre[rz]?|prouve[rz]?|diagnostique[rz]?|)"
-      R"(beweise[ns]?|beweis|analysiere|demuestra|demostrar|diagnostica|)"
-      R"(dimostra|докажи|доказать|тупик|أثبت|برهن)\b)"
-      R"(|证明|證明|推导|推導|死锁|死鎖|竞态|競態|排查|根因|定位原因|)"
-      R"(分析|反例|复杂度|複雜度|并发|併發|推理|调试|除錯|修复|修復|)"
-      R"(报错|報錯|不变量|不變量|为什么会失败|為什麼會失敗|)"
-      R"(诊断|診斷|权衡|權衡|设计|設計|重构|重構|优化|優化|崩溃|崩潰|)"
-      R"(内存泄漏|記憶體洩漏|逐步|分步骤|分步驟|并验证|並驗證|証明|)"
-      R"(導出|デッドロック|原因究明|증명|교착 상태|원인 분석|[∫∀∃∑])",
-      options);
-  const bool transform = direct.matchView(prompt).hasMatch();
-  if (transform) {
-    const auto end = separator.matchView(prompt).capturedStart();
-    if (end >= 0)
-      prompt = prompt.first(end);
-  }
-  if (complex.matchView(prompt).hasMatch())
-    return Intent::Complex;
-  if (transform)
-    return Intent::Direct;
-  // A fenced example or patch adds technical context even when the user
-  // only writes "Why?". Do not score the contents of a translation.
-  if (prompt.contains(u"```") || prompt.contains(u"\n@@ "))
-    return Intent::Complex;
-  // Multiple questions in a single request are independent of its language.
-  bool question = false, content = false;
-  for (const auto ch : prompt) {
-    if (ch == u'?' || ch == u'？' || ch == u'؟') {
-      if (question && content)
-        return Intent::Complex;
-      question |= content;
-      content = false;
-    } else if (ch.isLetterOrNumber())
-      content = true;
-  }
-  return Intent::Ordinary;
-}
-} // namespace
-
-HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
-  TurnProfile turn{Profile, {}, {}};
-  if (TextFollowups || RequestedShorterReply) {
-    if (TextFollowups)
-      turn.Request.useTextContinuationEffort();
-    else
-      turn.Request.useShortReplyEffort(PlainChat);
-    turn.Reason = "recovery";
-    return turn;
-  }
-  if (!Profile.ReasoningEffort.isEmpty()) {
-    turn.Reason = "manual";
-    return turn;
-  }
-
-  using Task = ModelProfile::EffortTask;
-  const auto choose = [&](Task task, const QString &reason) {
-    turn.Reason = reason;
-    turn.Preferred = turn.Request.useAutomaticEffort(task);
-    return turn;
-  };
-  // Only completed tool batches count. Neither HTTP attempts nor the number
-  // of tools advertised by the workspace change the difficulty.
-  if (LastBatch == ToolBatch::Failed)
-    return choose(Task::Analysis, "failure");
-  if (RequestedArgumentCorrection || RequestedAnswerCorrection ||
-      (LastBatch == ToolBatch::None && Current.size() > 1))
-    return choose(Task::Analysis, "correction");
-  if (LastBatch == ToolBatch::Multiple)
-    return choose(Task::Analysis, "tools");
-  if (!PlainChat || OutputSchema)
-    return choose(Task::Analysis, "analysis");
-
-  const auto prompt = QStringView(Prompt).trimmed();
-  const auto intent = promptIntent(prompt);
-  if (intent == Intent::Complex)
-    return choose(Task::Analysis, "complex");
-  if (LastBatch == ToolBatch::Single)
-    return choose(Task::Conversation, "tool");
-  if (intent == Intent::Direct)
-    return choose(Task::Quick, "direct");
-  const bool shortLine = prompt.size() <= model_limits::kQuickChatCharacters &&
-                         !prompt.contains(u'\n') && !prompt.contains(u'\r');
-  if (shortLine && !Checkpoint.isEmpty())
-    return choose(Task::Analysis, "context");
-  if (shortLine && !PastGroups.isEmpty()) {
-    // Look only at the previous user request. Never match keywords in
-    // assistant output, private reasoning, tool arguments or tool results.
-    const auto prior = PastGroups.last().toObject().value("prompt").toString();
-    if (promptIntent(QStringView(prior).trimmed()) == Intent::Complex)
-      return choose(Task::Analysis, "context");
-  }
-  if (shortLine && PastGroups.isEmpty())
-    return choose(Task::Quick, "short");
-  return choose(Task::Conversation, "chat");
 }
 
 void HarnessLoop::next() {
@@ -3103,7 +2994,7 @@ void HarnessLoop::next() {
     if (capacity && !repair && !RecoveringOverflow && !BeforeHandoff &&
         Prepared.Summary.isEmpty() && canKeepHistory && base > 0 &&
         local >= base && local - base <= model_limits::kContextEnvelopeTokens) {
-      if (!Steps) {
+      if (!Steps && EffortVerdict.isEmpty()) {
         const int remaining = CheckpointBackoff.value("remaining").toInt() - 1;
         CheckpointBackoff["remaining"] = remaining;
         if (!audit({{"kind", "context_compaction_skipped"},
@@ -3171,6 +3062,10 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
   // Below the threshold (or on a checkpoint backoff), never wait.
   if (PreviewPending)
     emit previewUnused();
+  // Only judge after normal admission and compaction. Recompute the actual
+  // answer sizing with the selected effort, without consuming a tool step.
+  if (turn.NeedsJudge && startEffortJudge())
+    return;
   auto &requestProfile = turn.Request;
   if (!reserveRequest(requestProfile, estimate))
     return;
@@ -4383,6 +4278,7 @@ bool HarnessLoop::saveSnapshot(const QJsonObject &snapshot, QString &error) {
 }
 std::optional<QByteArray> HarnessLoop::streamingChatBase() const {
   if (!PlainChat || Completing || Cancelling || Usage.Compacting ||
+      JudgingEffort ||
       (!AllowTextContinuation && !RecoveringOverflow &&
        ContinuationPrefix.isEmpty()) ||
       Current.size() != 1 || !PendingSteers.isEmpty() ||

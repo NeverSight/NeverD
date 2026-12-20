@@ -61,7 +61,7 @@ jobs:
           python scripts/build.py build-chat --target neverd-harness NeverDHarnessModelTests --parallel 3
       - name: Check native model policy and offline chat against loopback providers
         run: |
-          suites='CommandLine|Models|ChatQuality|ChatAutomatic|ChatCompactionQuality|ChatDiagnostics|ChatStudies|ChatArena|ChatPreviewPolicy|ChatScoreAccounting'
+          suites='CommandLine|Models|ChatQuality|ChatAutomatic|ChatMemory|ChatEffort|ChatCompactionQuality|ChatDiagnostics|ChatStudies|ChatArena|ChatPreviewPolicy|ChatScoreAccounting'
           ctest --test-dir build-chat -C Release --no-tests=error --output-on-failure \
             --test-output-size-passed 65536 -R "^NeverDHarness[.]($suites)$" --output-junit "$PWD/chat.xml"
           # A missing registration or a skip need not make CTest fail.

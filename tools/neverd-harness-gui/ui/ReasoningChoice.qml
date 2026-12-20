@@ -31,7 +31,7 @@ ChoiceField {
     readonly property string title: qsTranslate("ModelSettings", "Reasoning effort")
     readonly property int selected: Math.max(0, levels.indexOf(nativeDeepSeek && (selection === "medium" || selection === "xhigh") ? "high" : selection))
     model: levels.map(key => labels[key] || key)
-    readonly property string defaultHint: qsTr("Adjusts reasoning to the task without changing models. Uses the provider default if support is unknown.")
+    readonly property string defaultHint: qsTr("Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.")
         + (defaultKey ? " " + qsTranslate("ModelSettings", "Default") + " · " + (labels[defaultKey] || defaultKey) : "")
     currentIndex: selected
     quiet: !!backend

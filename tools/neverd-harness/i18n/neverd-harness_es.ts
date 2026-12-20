@@ -231,6 +231,26 @@
         <source>Tool failure</source>
         <translation>Error de herramienta</translation>
     </message>
+    <message>
+        <source>Effort check</source>
+        <translation>Evaluación de dificultad</translation>
+    </message>
+    <message>
+        <source>Model assessment: mechanical task</source>
+        <translation>Evaluación del modelo: tarea mecánica</translation>
+    </message>
+    <message>
+        <source>Model assessment: routine reasoning</source>
+        <translation>Evaluación del modelo: razonamiento habitual</translation>
+    </message>
+    <message>
+        <source>Model assessment: complex task</source>
+        <translation>Evaluación del modelo: tarea compleja</translation>
+    </message>
+    <message>
+        <source>No valid assessment; using local fallback</source>
+        <translation>Sin evaluación válida; se usan las reglas locales</translation>
+    </message>
 </context>
 <context>
     <name>ChatComposer</name>
@@ -539,6 +559,10 @@
     <message>
         <source>Create branch</source>
         <translation>Crear rama</translation>
+    </message>
+    <message>
+        <source>Choosing reasoning effort…</source>
+        <translation>Eligiendo esfuerzo de razonamiento…</translation>
     </message>
 </context>
 <context>
@@ -2222,8 +2246,8 @@ Revisión del análisis %3 · %4</translation>
         <translation>Automático</translation>
     </message>
     <message>
-        <source>Adjusts reasoning to the task without changing models. Uses the provider default if support is unknown.</source>
-        <translation>Ajusta el razonamiento a la tarea sin cambiar de modelo. Si se desconocen los niveles admitidos, usa el valor predeterminado del proveedor.</translation>
+        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
+        <translation>Primero se aplican reglas locales. Si la tarea no está clara, puede haber una solicitud adicional de pago al mismo modelo. Si se desconoce la compatibilidad, decide el proveedor.</translation>
     </message>
 </context>
 <context>

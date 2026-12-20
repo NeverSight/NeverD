@@ -231,6 +231,26 @@
         <source>Tool failure</source>
         <translation>Errore dello strumento</translation>
     </message>
+    <message>
+        <source>Effort check</source>
+        <translation>Valutazione della difficoltà</translation>
+    </message>
+    <message>
+        <source>Model assessment: mechanical task</source>
+        <translation>Valutazione del modello: compito meccanico</translation>
+    </message>
+    <message>
+        <source>Model assessment: routine reasoning</source>
+        <translation>Valutazione del modello: ragionamento ordinario</translation>
+    </message>
+    <message>
+        <source>Model assessment: complex task</source>
+        <translation>Valutazione del modello: compito complesso</translation>
+    </message>
+    <message>
+        <source>No valid assessment; using local fallback</source>
+        <translation>Nessuna valutazione valida; si applicano le regole locali</translation>
+    </message>
 </context>
 <context>
     <name>ChatComposer</name>
@@ -539,6 +559,10 @@
     <message>
         <source>Create branch</source>
         <translation>Crea ramo</translation>
+    </message>
+    <message>
+        <source>Choosing reasoning effort…</source>
+        <translation>Scelta dello sforzo di ragionamento…</translation>
     </message>
 </context>
 <context>
@@ -2222,8 +2246,8 @@ Revisione dell’analisi %3 · %4</translation>
         <translation>Auto</translation>
     </message>
     <message>
-        <source>Adjusts reasoning to the task without changing models. Uses the provider default if support is unknown.</source>
-        <translation>Adatta il ragionamento al compito senza cambiare modello. Se i livelli supportati non sono noti, usa il valore predefinito del fornitore.</translation>
+        <source>Uses local rules first. Unclear tasks may incur one extra request to the same model. Unknown support uses the provider default.</source>
+        <translation>Si applicano prima le regole locali. Se il compito non è chiaro, può essere addebitata una richiesta in più allo stesso modello. Se il supporto non è noto, decide il fornitore.</translation>
     </message>
 </context>
 <context>

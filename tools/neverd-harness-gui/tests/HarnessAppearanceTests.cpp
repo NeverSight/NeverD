@@ -909,6 +909,17 @@ ContextMeter {
     QVERIFY(text().contains("Body 180 ms"));
     QVERIFY(text().contains("Retry wait 2s"));
     QVERIFY(text().contains("Retry ×1 · — in / — out"));
+    auto phases = usage["phases"].toMap();
+    phases["judge"] = QVariantMap{{"requests", 1},
+                                  {"queueMs", 30},
+                                  {"input", 90},
+                                  {"output", 1},
+                                  {"ms", 48}};
+    usage["phases"] = phases;
+    label->setProperty("usage", usage);
+    label->setProperty("expanded", true);
+    QVERIFY(text().contains("Queue 160 ms"));
+    QVERIFY(text().contains("Effort check ×1 · 90 in / 1 out · 48 ms elapsed"));
     label->setProperty("usage", QVariantMap{});
     QVERIFY(text().isEmpty());
   }
@@ -2764,8 +2775,11 @@ private slots:
                     {"steps", 1},
                     {"finishedTools", 0},
                     {"activeTools", 0}};
+    bool judging = false;
     const auto publish = [&] {
-      const QVariantMap side{{"contextUsage", QVariantMap{{"run", run}}}};
+      const QVariantMap side{
+          {"contextUsage",
+           QVariantMap{{"run", run}, {"judgingEffort", judging}}}};
       auto backend = side;
       backend["progress"] = QVariantList{};
       backend["sideChat"] = side;
@@ -2783,6 +2797,17 @@ private slots:
     publish();
     QTRY_COMPARE(progress(), "Waiting for the model…");
     QVERIFY(effort().isEmpty());
+    judging = true;
+    publish();
+    QTRY_COMPARE(effort(), "Choosing reasoning effort…");
+    judging = false;
+    run["effort"] = QVariantMap{{"level", "high"}, {"reason", "judge"}};
+    publish();
+    QTRY_COMPARE(effort(),
+                 "Effort: Auto → High · Model assessment: complex task");
+    run["effort"] = QVariantMap{{"level", "medium"}, {"reason", "fallback"}};
+    publish();
+    QTRY_VERIFY(effort().contains("No valid assessment"));
     run["effort"] = QVariantMap{
         {"level", "default"}, {"reason", "chat"}, {"preferred", "medium"}};
     publish();
