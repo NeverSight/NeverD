@@ -1098,6 +1098,14 @@
         <source>Unknown usage: %1</source>
         <translation>Utilizzo sconosciuto: %1</translation>
     </message>
+    <message>
+        <source>Session costs and alerts</source>
+        <translation>Costi e avvisi della sessione</translation>
+    </message>
+    <message>
+        <source>Reported usage reached %1 tokens.</source>
+        <translation>Il consumo segnalato ha raggiunto %1 token.</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -3552,6 +3560,10 @@ Qui compaiono note, script e rapporti.</translation>
         <source>Desktop request exceeds the instance limit.</source>
         <translation>La richiesta desktop supera il limite dell’istanza.</translation>
     </message>
+    <message>
+        <source>Check the selection and reopen the compaction preview.</source>
+        <translation>Controlla la selezione e riapri l’anteprima della compressione.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3738,6 +3750,14 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</source>
         <translation>La domanda attuale, le istruzioni e gli schemi degli strumenti superano la finestra di contesto. Non c’è contesto precedente da riassumere.</translation>
+    </message>
+    <message>
+        <source>The conversation changed. Reopen the compaction preview.</source>
+        <translation>La conversazione è cambiata. Riapri l’anteprima della compressione.</translation>
+    </message>
+    <message>
+        <source>The selected text cannot fit. Keep a shorter passage.</source>
+        <translation>Il testo selezionato è troppo lungo. Mantieni un passaggio più breve.</translation>
     </message>
 </context>
 <context>
@@ -6159,6 +6179,60 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>Session usage overflow: %1</source>
         <translation>Overflow del contatore di utilizzo della sessione: %1</translation>
+    </message>
+</context>
+<context>
+    <name>CompactSelection</name>
+    <message>
+        <source>Summary focus (optional)</source>
+        <translation>Priorità del riepilogo (facoltativa)</translation>
+    </message>
+    <message>
+        <source>Keep selection</source>
+        <translation>Mantieni selezione</translation>
+    </message>
+    <message>
+        <source>Keep message</source>
+        <translation>Mantieni messaggio</translation>
+    </message>
+    <message>
+        <source>Selected for this summary: %1 · ≈%2 tokens</source>
+        <translation>Selezione per questo riepilogo: %1 · ≈ %2 token</translation>
+    </message>
+</context>
+<context>
+    <name>CostReport</name>
+    <message>
+        <source>Check the date, prices and alert threshold.</source>
+        <translation>Controlla la data, i prezzi e la soglia di avviso.</translation>
+    </message>
+    <message>
+        <source>Hit / miss / output: %1 / %2 / %3</source>
+        <translation>In cache / fuori cache / uscita: %1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>USD ≥ %1 · Unknown cost: %2 of %3 requests</source>
+        <translation>USD ≥ %1 · Costo ignoto: %2 richieste su %3</translation>
+    </message>
+    <message>
+        <source>USD per million tokens · Effective from (UTC) · Blank = unknown</source>
+        <translation>USD per milione di token · Dal (UTC) · Vuoto = sconosciuto</translation>
+    </message>
+    <message>
+        <source>Hit</source>
+        <translation>In cache</translation>
+    </message>
+    <message>
+        <source>Miss</source>
+        <translation>Fuori cache</translation>
+    </message>
+    <message>
+        <source>Output</source>
+        <translation>Uscita</translation>
+    </message>
+    <message>
+        <source>Alert at reported tokens in this chat (this window only)</source>
+        <translation>Avviso alla soglia di token segnalati in questa chat (solo questa finestra)</translation>
     </message>
 </context>
 </TS>

@@ -1098,6 +1098,14 @@
         <source>Unknown usage: %1</source>
         <translation>用量未知：%1 次</translation>
     </message>
+    <message>
+        <source>Session costs and alerts</source>
+        <translation>会话费用与提醒</translation>
+    </message>
+    <message>
+        <source>Reported usage reached %1 tokens.</source>
+        <translation>已报告用量达到 %1 个 token。</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -3552,6 +3560,10 @@ Notes, scripts and reports appear here.</source>
         <source>Desktop request exceeds the instance limit.</source>
         <translation>桌面请求超过实例大小限制。</translation>
     </message>
+    <message>
+        <source>Check the selection and reopen the compaction preview.</source>
+        <translation>请检查选段，重新打开压缩预览。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3738,6 +3750,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</source>
         <translation>当前问题、指令和工具定义超出了上下文窗口，没有可供压缩的历史上下文。</translation>
+    </message>
+    <message>
+        <source>The conversation changed. Reopen the compaction preview.</source>
+        <translation>会话已更改，请重新打开压缩预览。</translation>
+    </message>
+    <message>
+        <source>The selected text cannot fit. Keep a shorter passage.</source>
+        <translation>所选原文超出预算，请缩短选段。</translation>
     </message>
 </context>
 <context>
@@ -6159,6 +6179,60 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Session usage overflow: %1</source>
         <translation>会话用量溢出：%1</translation>
+    </message>
+</context>
+<context>
+    <name>CompactSelection</name>
+    <message>
+        <source>Summary focus (optional)</source>
+        <translation>摘要重点（可选）</translation>
+    </message>
+    <message>
+        <source>Keep selection</source>
+        <translation>保留选段</translation>
+    </message>
+    <message>
+        <source>Keep message</source>
+        <translation>保留整条</translation>
+    </message>
+    <message>
+        <source>Selected for this summary: %1 · ≈%2 tokens</source>
+        <translation>本次保留 %1 处 · 约 %2 个 token</translation>
+    </message>
+</context>
+<context>
+    <name>CostReport</name>
+    <message>
+        <source>Check the date, prices and alert threshold.</source>
+        <translation>请检查日期、单价和提醒阈值。</translation>
+    </message>
+    <message>
+        <source>Hit / miss / output: %1 / %2 / %3</source>
+        <translation>命中 / 未命中 / 输出：%1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>USD ≥ %1 · Unknown cost: %2 of %3 requests</source>
+        <translation>费用下界 %1 美元 · %3 次请求中有 %2 次费用不明</translation>
+    </message>
+    <message>
+        <source>USD per million tokens · Effective from (UTC) · Blank = unknown</source>
+        <translation>每百万 token 的美元单价 · 生效日期（UTC）· 留空表示未知</translation>
+    </message>
+    <message>
+        <source>Hit</source>
+        <translation>命中</translation>
+    </message>
+    <message>
+        <source>Miss</source>
+        <translation>未命中</translation>
+    </message>
+    <message>
+        <source>Output</source>
+        <translation>输出</translation>
+    </message>
+    <message>
+        <source>Alert at reported tokens in this chat (this window only)</source>
+        <translation>本会话累计报告多少 token 时提醒（仅当前窗口）</translation>
     </message>
 </context>
 </TS>

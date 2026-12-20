@@ -858,6 +858,99 @@ ContextMeter {
     QCOMPARE(root->property("selected").toString(), "first");
   }
 
+  void compactSelectionsAreReversible() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+CompactSelection {
+    width: 400
+    transcript: ({messages:[{id:"q",text:"April 19 at the park."}]})
+    Component.onCompleted: reset({revision:"saved", session:"root", focusLimit:100,
+        bytesPerToken:3, sources:[{role:"user", id:"q", number:1, kind:"full",
+            pinKey:"turn", excerpt:"April"}]})
+}
+)",
+        QUrl::fromLocalFile(QFINDTESTDATA("../ui/CompactSelection.qml"))
+            .resolved(QUrl("PickerTest.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *passage = root->findChild<QObject *>("compactPassage");
+    auto *keep = root->findChild<QObject *>("keepPassage");
+    QVERIFY(passage && keep);
+    QCOMPARE(passage->property("text").toString(), "April 19 at the park.");
+    QVERIFY(QMetaObject::invokeMethod(passage, "select", Q_ARG(int, 0),
+                                      Q_ARG(int, 8)));
+    QVERIFY(QMetaObject::invokeMethod(keep, "click"));
+    QCOMPARE(passage->property("text").toString(), "April 19");
+    QVERIFY(root->property("customized").toBool());
+    QVERIFY(QMetaObject::invokeMethod(keep, "click"));
+    QVERIFY(!root->property("customized").toBool());
+    QCOMPARE(passage->property("text").toString(), "April 19 at the park.");
+  }
+
+  void receiptAlertUsesReportedSessionTokens() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+ContextMeter {
+    sessionBackend: QtObject {
+        property string activeId: "p"
+        property var activeProject: ({sessionId:"one"})
+        function usageReport(side, tariff) {
+            return {active:{provider:"fixture",model:"test",route:"r"},
+                    session:{requests:1,unknown:1},turns:[],posts:[]}
+        }
+    }
+    usage: ({tokens:3000,sessionTotals:{input:80,output:19}})
+}
+)",
+        QUrl::fromLocalFile(QFINDTESTDATA("../ui/ContextMeter.qml"))
+            .resolved(QUrl("AlertTest.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *meter = qobject_cast<QQuickItem *>(root.get());
+    QQuickWindow window;
+    window.resize(500, 640);
+    meter->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QVERIFY(QMetaObject::invokeMethod(meter, "click"));
+    QTRY_VERIFY(visibleItem(window.contentItem(), "reviewCosts"));
+    QVERIFY(QMetaObject::invokeMethod(
+        visibleItem(window.contentItem(), "reviewCosts"), "click"));
+    QTRY_VERIFY(visibleItem(window.contentItem(), "tokenThreshold"));
+    visibleItem(window.contentItem(), "tokenThreshold")
+        ->setProperty("text", "100");
+    auto *refresh = visibleItem(window.contentItem(), "priceReceipts");
+    QVERIFY(refresh && QMetaObject::invokeMethod(refresh, "click"));
+    QCOMPARE(meter->property("threshold").toInt(), 100);
+    QVERIFY(!meter->property("reached").toBool());
+    meter->setProperty(
+        "usage", QVariantMap{{"sessionTotals",
+                              QVariantMap{{"input", 80}, {"output", 20}}}});
+    QVERIFY(meter->property("reached").toBool());
+    auto *backend = qvariant_cast<QObject *>(meter->property("sessionBackend"));
+    QVERIFY(backend);
+    backend->setProperty("activeProject", QVariantMap{{"sessionId", "two"}});
+    QVERIFY(!meter->property("reached").toBool());
+  }
+
   void sessionTotalsDoNotInventUsage() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));

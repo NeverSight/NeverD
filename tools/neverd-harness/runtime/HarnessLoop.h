@@ -113,6 +113,8 @@ public:
   std::shared_ptr<const AnswerSchema> OutputSchema;
   bool AllowTextContinuation = false;
   bool CompactOnly = false;
+  QString requestPhase() const;
+  QJsonObject CompactSelection;
   bool PrepareOnly = false;
   PreparedChat Prepared;
   bool PreviewPending = false;

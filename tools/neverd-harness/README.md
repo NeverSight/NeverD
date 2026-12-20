@@ -771,6 +771,23 @@ are desktop actions, not shell commands or requests to the model.
   valid checkpoint with the retained turns cannot reduce the request estimate,
   Harness shows a notice without calling the model. A cancelled, invalid or
   non-reducing summary leaves the prior context in place.
+  - In the confirmation dialog, enter an optional **Summary focus** or
+    select an earlier user message and choose **Keep message** or
+    **Keep selection**. Pick one passage per message. **Undo** removes
+    that choice. The indicator estimates only the selected JSON text,
+    not the whole next request, the summary output or the eventual bill.
+    The selector describes the *current* source: original, partial,
+    covered by a summary range (not proof of a fact), transcript only,
+    or unknown. Inspect **Next message context** again after compaction.
+  - These choices apply once to this conversation. Only public user text
+    matching an intact source is selectable. No attachment, assistant turn
+    or retired part of a message can be reinstated this way. Selection
+    replaces automatic excerpt choices for the summarized prefix; recent
+    intact turns can still be kept. A changed context or an oversized
+    selection is rejected before sending a summary request. A customized
+    summary does not reuse a background candidate; this can cost extra.
+    Focus goes into the user-level summary request only. Historical text
+    remains data in the original order, never a new system instruction.
 - **While running:** `/stop` stops the current task and pauses that chat's queue.
   Paths such as `/tmp/notes`, a slash inside a sentence, and multi-line
   messages remain ordinary text.
@@ -2934,9 +2951,34 @@ usage. Only its matching completion can add reported input and output.
 Incomplete receipts contribute only the reported part and remain unknown;
 pending or lost receipts are never treated as free. `requests`, `titles`,
 `cutoffs`, `failed` and `unknown` are counts, not extra tokens. Only totals
-are persisted, not prompts, keys or a growing ID list. Counting starts with
-this version; older turns are not retrospectively estimated. Connection tests
-and project-wide memory learning are not conversation requests.
+are stored in this aggregate. Connection tests and project-wide memory
+learning are not conversation requests.
+
+Open **Session costs and alerts** from the context ring in either chat.
+This is a local snapshot, not an invoice. Enter the three USD prices per
+million tokens (cache hit, ordinary miss and output) for the current route,
+the effective start date in UTC, then **Refresh**. Use the gateway's actual
+contract, not a guessed native DeepSeek price. Blank rates leave dollars
+unknown. Explicit zero is a rate. The rate card is local to the open window,
+not applied to other accounts, providers, models, protocols or earlier dates.
+Refresh before copying the JSON snapshot. It includes each run, chronological
+POSTs (time, provider host, model, phase, purpose and outcome), reported
+token buckets and a session total. A manual compaction is a separate run;
+background and title work are attributed to the originating run, not charged
+again on reuse. Retry is a phase, not an extra charge on top of the same POST.
+
+The optional alert uses the sum of **reported** input and output tokens
+for this chat in this window. It is not a spending cap. Clear it and refresh
+to disable. It neither changes request limits nor stops an answer. The
+append-only local detail in `router/usage-receipts.jsonl` contains no prompt,
+response content, API key or full URL. It is read only on inspection. Older
+aggregate-only calls remain unassigned. Failed or cancelled calls without a
+receipt stay unknown. If the cache split is missing or inconsistent, the
+lower bound uses the cheaper input rate; exact pricing requires a known
+split or identical rates. Cache writes are reported separately and not
+priced as misses. Incomplete pricing contributes only a lower bound and a
+count of affected calls. A damaged or oversized ledger is unavailable, not
+a zero bill. This report does not modify the provider transcript.
 
 A model request that times out before any body or after only queue comments,
 loses its connection before generation, or gets HTTP 408, 429, 500, 502,
@@ -3318,6 +3360,36 @@ cited location and last decision. Leave missing cost or next-day fields
 blank. The report separates both task classes, sums human time per trial,
 shows medians and counts, and does not turn missing measurements into zero.
 Keep raw ledgers out of the repository. No human observations are bundled.
+
+For a prospective comparison, generate a new directory outside the checkout
+and **save the printed plan digest separately before starting**:
+
+```sh
+study="$HOME/handoff-trials"
+frozen_digest=$(python3 -IB tools/neverd-harness/tests/HandoffTrials.py --prepare "$study" --blocks 4)
+printf "%s\n" "$frozen_digest"  # record outside the study directory
+python3 -IB tools/neverd-harness/tests/HandoffTrials.py --report "$study" --digest "$frozen_digest"
+```
+
+One anonymous numeric block per analyst; use multiples of four to balance
+starting routes. Follow the frozen order in `plan.csv` and record ISO dates,
+analysis seconds and measured USD in `analysis.csv`. Give the independent
+reviewer only the shuffled `review.csv` and anonymized work keyed by trial,
+not the plan, costs or routes. Use the same anonymous participant numbering
+for reviewers; self-review is rejected. Enter verdict, review seconds and
+wrong acceptances. Record next-day recovery separately in `resume.csv`,
+including across month and year boundaries. Use decimal points. Do not
+substitute a lower-bound estimate for measured spend.
+
+Keep every assigned ID in each sheet, leaving unobserved stages blank. The
+report checks roster, order, stage completeness and calendar dates. It
+separates planned, analyzed, independently reviewed, resumed, costed and
+fully paired counts by task and route. Accuracy uses reviewed observations;
+USD per correct result includes errors and requires complete costs and reviews
+for the cell. Missing measurements print as null. The coordinator still has
+to verify blinding, distinct people and equivalent variants. A self-test,
+empty plan or synthetic benchmark is not a human outcome and never changes
+the default desktop entry point.
 
 ### Reviewed ND changes
 

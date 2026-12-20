@@ -1098,6 +1098,14 @@
         <source>Unknown usage: %1</source>
         <translation>사용량 미확인: %1개</translation>
     </message>
+    <message>
+        <source>Session costs and alerts</source>
+        <translation>대화 비용 및 알림</translation>
+    </message>
+    <message>
+        <source>Reported usage reached %1 tokens.</source>
+        <translation>보고된 사용량이 %1토큰에 도달했습니다.</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -3552,6 +3560,10 @@ Notes, scripts and reports appear here.</source>
         <source>Desktop request exceeds the instance limit.</source>
         <translation>데스크톱 요청이 인스턴스 한도를 초과합니다.</translation>
     </message>
+    <message>
+        <source>Check the selection and reopen the compaction preview.</source>
+        <translation>선택 영역을 확인하고 압축 미리보기를 다시 여세요.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3738,6 +3750,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</source>
         <translation>현재 질문, 지침, 도구 스키마가 컨텍스트 창을 초과합니다. 요약할 이전 컨텍스트가 없습니다.</translation>
+    </message>
+    <message>
+        <source>The conversation changed. Reopen the compaction preview.</source>
+        <translation>대화가 변경되었습니다. 압축 미리보기를 다시 여세요.</translation>
+    </message>
+    <message>
+        <source>The selected text cannot fit. Keep a shorter passage.</source>
+        <translation>선택한 텍스트가 너무 깁니다. 더 짧게 선택하세요.</translation>
     </message>
 </context>
 <context>
@@ -6159,6 +6179,60 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Session usage overflow: %1</source>
         <translation>세션 사용량 오버플로: %1</translation>
+    </message>
+</context>
+<context>
+    <name>CompactSelection</name>
+    <message>
+        <source>Summary focus (optional)</source>
+        <translation>요약 중점 사항(선택)</translation>
+    </message>
+    <message>
+        <source>Keep selection</source>
+        <translation>선택 영역 유지</translation>
+    </message>
+    <message>
+        <source>Keep message</source>
+        <translation>메시지 유지</translation>
+    </message>
+    <message>
+        <source>Selected for this summary: %1 · ≈%2 tokens</source>
+        <translation>이번 요약에서 유지: %1개 · 약 %2토큰</translation>
+    </message>
+</context>
+<context>
+    <name>CostReport</name>
+    <message>
+        <source>Check the date, prices and alert threshold.</source>
+        <translation>날짜, 단가 및 알림 기준을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Hit / miss / output: %1 / %2 / %3</source>
+        <translation>적중 / 미적중 / 출력: %1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>USD ≥ %1 · Unknown cost: %2 of %3 requests</source>
+        <translation>최소 비용 %1달러 · 요청 %3건 중 %2건 비용 미상</translation>
+    </message>
+    <message>
+        <source>USD per million tokens · Effective from (UTC) · Blank = unknown</source>
+        <translation>백만 토큰당 달러 단가 · 적용 시작일(UTC) · 빈칸은 알 수 없음</translation>
+    </message>
+    <message>
+        <source>Hit</source>
+        <translation>적중</translation>
+    </message>
+    <message>
+        <source>Miss</source>
+        <translation>미적중</translation>
+    </message>
+    <message>
+        <source>Output</source>
+        <translation>출력</translation>
+    </message>
+    <message>
+        <source>Alert at reported tokens in this chat (this window only)</source>
+        <translation>이 대화에서 보고된 토큰 수로 알림(현재 창만 해당)</translation>
     </message>
 </context>
 </TS>

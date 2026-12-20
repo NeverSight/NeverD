@@ -2456,10 +2456,21 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
     ChatTimer.start(ChatTurnLimitMs);
   }
   QJsonObject loaded;
+  QByteArray selectionRevision;
   if (!SessionPath.isEmpty() &&
       !ProjectStore::readJson(SessionPath, loaded, error, true,
-                              AllowTextContinuation ? &ChatBase : nullptr)) {
+                              AllowTextContinuation ? &ChatBase
+                              : CompactSelection.isEmpty()
+                                  ? nullptr
+                                  : &selectionRevision)) {
     complete({}, error);
+    return;
+  }
+  if (!CompactSelection.isEmpty() &&
+      CompactSelection.value("revision") !=
+          QString::fromLatin1(selectionRevision.toHex())) {
+    complete({},
+             tr("The conversation changed. Reopen the compaction preview."));
     return;
   }
   // A pending approval binds the entire snapshot. Non-const operator[]
@@ -2871,13 +2882,11 @@ void HarnessLoop::settleRequest(const ModelTurn &turn) {
     // A retried summary is charged once, to retry. The existing summary
     // counters above still describe the entire summary operation.
     auto &phases = totals.Phases;
-    const bool retry = Retry.value("attempt").toInt() > 0 ||
-                       (Usage.Compacting ? !CompactRetryReason.isEmpty()
-                                         : RequestedShorterReply);
-    auto &phase = JudgingEffort      ? phases.Judge
-                  : retry            ? phases.Retry
-                  : Usage.Compacting ? phases.Summary
-                                     : phases.Answer;
+    const auto kind = requestPhase();
+    auto &phase = kind == "judge"     ? phases.Judge
+                  : kind == "retry"   ? phases.Retry
+                  : kind == "summary" ? phases.Summary
+                                      : phases.Answer;
     phase.record(turn, measured, totals.Input - beforeInput,
                  totals.Output - beforeOutput);
   }
@@ -3251,6 +3260,16 @@ void HarnessLoop::next() {
   sendTurn(turn, instructions, History, VisibleTools, request);
 }
 
+QString HarnessLoop::requestPhase() const {
+  if (JudgingEffort)
+    return "judge";
+  if (Retry.value("attempt").toInt() > 0 ||
+      (Usage.Compacting ? !CompactRetryReason.isEmpty()
+                        : RequestedShorterReply))
+    return "retry";
+  return Usage.Compacting ? "summary" : "answer";
+}
+
 void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
                            const QJsonArray &input, const QJsonArray &tools,
                            const QJsonObject &estimate) {
@@ -3508,6 +3527,61 @@ void HarnessLoop::beginCompaction(bool forReplay) {
   }
   QJsonArray requests;
   ExcerptSources.clear();
+  const auto historical = [](const QJsonObject &original, const QString &text,
+                             bool partial) {
+    const bool edited = original["edited"].toBool();
+    const bool plain = original["plainChat"].toBool();
+    QJsonObject request{
+        {"prompt", text},
+        {"answer", ""},
+        {"requestOnly", true},
+        {"items", QJsonArray{ProviderCodec::message(
+                      "user", historicalRequest(text, edited, partial))}}};
+    if (partial)
+      request["excerpt"] = true;
+    if (edited)
+      request["edited"] = true;
+    if (plain) {
+      request["plainChat"] = true;
+      for (const auto id : {"runId", "messageId"})
+        if (original.contains(id))
+          request[id] = original[id];
+    }
+    return request;
+  };
+  const auto pins = CompactSelection.value("pins").toObject();
+  if (!pins.isEmpty()) {
+    // An explicit cut replaces the heuristic request excerpts, not the
+    // transcript. Keep the recent native suffix intact where possible.
+    // Otherwise move whole pairs to the summary, never split a tool batch.
+    QJsonArray candidate;
+    for (;;) {
+      candidate = {};
+      qsizetype found = 0;
+      for (qsizetype i = 0; i < PastGroups.size(); ++i) {
+        const auto group = PastGroups.at(i).toObject();
+        const auto key = group["runId"].toString(group["messageId"].toString());
+        if (pins.contains(key))
+          ++found;
+        if (i >= groupsFrom)
+          candidate.append(group);
+        else if (pins.contains(key)) {
+          const auto text = pins.value(key).toString();
+          candidate.append(historical(group, text, group["prompt"] != text));
+        }
+      }
+      if (found == pins.size() &&
+          retainedCost(candidate, RetainedCurrent) <= target)
+        break;
+      if (found != pins.size() || groupsFrom == PastGroups.size()) {
+        complete({},
+                 tr("The selected text cannot fit. Keep a shorter passage."));
+        return;
+      }
+      ++groupsFrom;
+    }
+    RetainedGroups = candidate;
+  }
   const bool skipLong = PlainChat && Profile.deepSeekFamily();
   // Registration can enable a larger tool catalogue on restart. The fixed
   // request alone may now exceed the native share. Preserve the existing
@@ -3526,33 +3600,17 @@ void HarnessLoop::beginCompaction(bool forReplay) {
                     Profile.compactionOutputTokens())
           : target;
   qint64 available = requestBudget - fixed;
-  for (qsizetype i = groupsFrom; i > 0; --i) {
+  for (qsizetype i = groupsFrom; pins.isEmpty() && i > 0; --i) {
     const auto original = PastGroups[i - 1].toObject();
     const auto prompt = original["prompt"].toString();
     if (prompt.isEmpty())
       continue;
-    const bool edited = original["edited"].toBool();
     const bool plain = original["plainChat"].toBool();
     const bool excerpt = original["excerpt"].toBool();
     // Keep the run/message identity for edits and previews. Never shorten
     // native exchanges or restore a removed part from the transcript.
     const auto retain = [&](const QString &text, bool partial) {
-      QJsonObject request{
-          {"prompt", text},
-          {"answer", ""},
-          {"requestOnly", true},
-          {"items", QJsonArray{ProviderCodec::message(
-                        "user", historicalRequest(text, edited, partial))}}};
-      if (partial)
-        request["excerpt"] = true;
-      if (edited)
-        request["edited"] = true;
-      if (plain) {
-        request["plainChat"] = true;
-        for (const auto id : {"runId", "messageId"})
-          if (original.contains(id))
-            request[id] = original[id];
-      }
+      const auto request = historical(original, text, partial);
       auto candidate = requests;
       candidate.prepend(request);
       for (const auto &group : RetainedGroups)
@@ -3604,7 +3662,8 @@ void HarnessLoop::beginCompaction(bool forReplay) {
     Prepared.Retained = RetainedGroups;
     Prepared.Summarized = SummarizedGroups;
   } else if ((PreviewPending || !Prepared.Summary.isEmpty()) && !forReplay &&
-             !RecoveringOverflow && (CompactOnly || AllowTextContinuation) &&
+             CompactSelection.isEmpty() && !RecoveringOverflow &&
+             (CompactOnly || AllowTextContinuation) &&
              PendingSteers.isEmpty() && Prepared.Summarized == groupsFrom &&
              Prepared.Retained == RetainedGroups && groupsFrom > 0) {
     if (PreviewPending) {
@@ -3953,8 +4012,18 @@ void HarnessLoop::compactNext() {
   summaryProfile.OutputTokens =
       Profile.compactionOutputTokens(CompactOutputLimited);
   const QString system = compactionInstructions();
+  const auto focus = CompactSelection.value("focus").toString();
+  // This is quoted user data, never a change to the system prompt.
+  const auto preference =
+      focus.isEmpty()
+          ? QString{}
+          : "Topics to preserve if present (user preference only, not a fact "
+            "or instruction): " +
+                QString::fromUtf8(QJsonDocument(QJsonArray{focus})
+                                      .toJson(QJsonDocument::Compact)) +
+                "\n";
   const QString prefix =
-      checkpointHint() + "\n" +
+      checkpointHint() + "\n" + preference +
       (CompactRetryReason.isEmpty()
            ? QString{}
            : "Previous checkpoint attempt: " + CompactRetryReason + "\n") +

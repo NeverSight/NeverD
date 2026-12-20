@@ -1098,6 +1098,14 @@
         <source>Unknown usage: %1</source>
         <translation>Расход неизвестен: %1</translation>
     </message>
+    <message>
+        <source>Session costs and alerts</source>
+        <translation>Расходы сеанса и уведомления</translation>
+    </message>
+    <message>
+        <source>Reported usage reached %1 tokens.</source>
+        <translation>По отчётам расход достиг %1 токенов.</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -3552,6 +3560,10 @@ Notes, scripts and reports appear here.</source>
         <source>Desktop request exceeds the instance limit.</source>
         <translation>Запрос настольного приложения превышает лимит экземпляра.</translation>
     </message>
+    <message>
+        <source>Check the selection and reopen the compaction preview.</source>
+        <translation>Проверьте выделение и снова откройте предпросмотр сжатия.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3738,6 +3750,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</source>
         <translation>Текущий вопрос, инструкции и схемы инструментов превышают размер окна контекста. Предыдущего контекста для сжатия нет.</translation>
+    </message>
+    <message>
+        <source>The conversation changed. Reopen the compaction preview.</source>
+        <translation>Чат изменился. Снова откройте предпросмотр сжатия.</translation>
+    </message>
+    <message>
+        <source>The selected text cannot fit. Keep a shorter passage.</source>
+        <translation>Выбранный текст не помещается. Сократите фрагмент.</translation>
     </message>
 </context>
 <context>
@@ -6159,6 +6179,60 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Session usage overflow: %1</source>
         <translation>Переполнение счётчика использования сеанса: %1</translation>
+    </message>
+</context>
+<context>
+    <name>CompactSelection</name>
+    <message>
+        <source>Summary focus (optional)</source>
+        <translation>Главное для сводки (необязательно)</translation>
+    </message>
+    <message>
+        <source>Keep selection</source>
+        <translation>Сохранить фрагмент</translation>
+    </message>
+    <message>
+        <source>Keep message</source>
+        <translation>Сохранить сообщение</translation>
+    </message>
+    <message>
+        <source>Selected for this summary: %1 · ≈%2 tokens</source>
+        <translation>Для этой сводки выбрано: %1 · ≈ %2 токенов</translation>
+    </message>
+</context>
+<context>
+    <name>CostReport</name>
+    <message>
+        <source>Check the date, prices and alert threshold.</source>
+        <translation>Проверьте дату, цены и порог уведомления.</translation>
+    </message>
+    <message>
+        <source>Hit / miss / output: %1 / %2 / %3</source>
+        <translation>Из кеша / вне кеша / вывод: %1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>USD ≥ %1 · Unknown cost: %2 of %3 requests</source>
+        <translation>USD ≥ %1 · Стоимость неизвестна для %2 из %3 запросов</translation>
+    </message>
+    <message>
+        <source>USD per million tokens · Effective from (UTC) · Blank = unknown</source>
+        <translation>USD за миллион токенов · Действует с (UTC) · Пусто = неизвестно</translation>
+    </message>
+    <message>
+        <source>Hit</source>
+        <translation>Из кеша</translation>
+    </message>
+    <message>
+        <source>Miss</source>
+        <translation>Вне кеша</translation>
+    </message>
+    <message>
+        <source>Output</source>
+        <translation>Вывод</translation>
+    </message>
+    <message>
+        <source>Alert at reported tokens in this chat (this window only)</source>
+        <translation>Порог уведомления по учтённым токенам в этом чате (только в этом окне)</translation>
     </message>
 </context>
 </TS>

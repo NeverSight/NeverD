@@ -202,7 +202,8 @@ QVariantMap HarnessController::previewNextContext(bool side) {
                         .filePath("router/context.json");
   QJsonObject context;
   QString error;
-  if (!ProjectStore::readJson(path, context, error, true)) {
+  QByteArray revision;
+  if (!ProjectStore::readJson(path, context, error, true, &revision)) {
     emit operationError(error);
     return {};
   }
@@ -210,6 +211,7 @@ QVariantMap HarnessController::previewNextContext(bool side) {
   // return transcript excerpts, not provider items or attachment contents.
   enum class Kept { Pair, Request, Excerpt };
   QHash<QString, Kept> retained;
+  QHash<QString, QString> originals;
   bool unlinked = false;
   const auto groups = context["groups"].toArray();
   qsizetype requests = 0;
@@ -219,6 +221,9 @@ QVariantMap HarnessController::previewNextContext(bool side) {
     const bool requestOnly = group["requestOnly"].toBool();
     if (requestOnly)
       ++requests;
+    if (!id.isEmpty() && group["plainChat"].toBool() &&
+        !group["excerpt"].toBool())
+      originals.insert(id, group["prompt"].toString());
     if (!id.isEmpty())
       retained.insert(id, !requestOnly                ? Kept::Pair
                           : group["excerpt"].toBool() ? Kept::Excerpt
@@ -333,13 +338,19 @@ QVariantMap HarnessController::previewNextContext(bool side) {
         lastKind = kind;
         lastKept = i + 1;
       }
-      sources.append(QVariantMap{{"id", id},
-                                 {"number", i + 1},
-                                 {"kind", kind},
-                                 {"role", entry["role"].toString()},
-                                 {"branchable", selectable},
-                                 {"edited", edited},
-                                 {"excerpt", excerpt}});
+      QVariantMap source{{"id", id},
+                         {"number", i + 1},
+                         {"kind", kind},
+                         {"role", entry["role"].toString()},
+                         {"branchable", selectable},
+                         {"edited", edited},
+                         {"excerpt", excerpt}};
+      // A source can be pinned only if it still matches the entire public
+      // user message. Never expose hidden context, or revive retired text.
+      if (user && selectable && !key.isEmpty() &&
+          originals.value(key) == entry["text"].toString())
+        source["pinKey"] = key;
+      sources.append(source);
     }
     if (!edited && !(user && active))
       continue;
@@ -352,6 +363,10 @@ QVariantMap HarnessController::previewNextContext(bool side) {
       branch = id;
   }
   return {{"entries", entries},
+          {"session", session},
+          {"revision", QString::fromLatin1(revision.toHex())},
+          {"focusLimit", model_limits::kCompactFocusCharacters},
+          {"bytesPerToken", model_limits::kEstimatedBytesPerToken},
           {"sources", sources},
           {"origin", (chat ? chat->branchOrigin()
                            : activeConversation()["branchOrigin"].toObject())
@@ -365,6 +380,67 @@ QVariantMap HarnessController::previewNextContext(bool side) {
           {"stopReason", reason},
           {"manualRetry", retry},
           {"branchId", branch.isEmpty() ? latest : branch}};
+}
+
+bool HarnessController::compactSelected(bool side,
+                                        const QVariantMap &selection) {
+  const auto snapshot = previewNextContext(side);
+  const auto focus = selection.value("focus").toString().trimmed();
+  const auto pins = selection.value("pins").toMap();
+  auto *runtime = chatRuntime(side);
+  const bool deferred = runtime && runtime->awaitingConfirmation();
+  const auto confirm = selection.value("confirm").toString();
+  const auto invalid = [this] {
+    emit operationError(
+        tr("Check the selection and reopen the compaction preview."));
+    return false;
+  };
+  if (snapshot.value("revision").toString().isEmpty() ||
+      selection.value("revision") != snapshot.value("revision") ||
+      selection.value("session") != snapshot.value("session") ||
+      (deferred ? confirm != runtime->runId() : !confirm.isEmpty()) ||
+      focus.size() > model_limits::kCompactFocusCharacters ||
+      (pins.isEmpty() && focus.isEmpty()) ||
+      (selection.contains("pins") &&
+       selection.value("pins").typeId() != QMetaType::QVariantMap))
+    return invalid();
+
+  const auto messages = side ? sideChat()->transcript()
+                             : activeConversation()["messages"].toArray();
+  QJsonObject selected;
+  for (const auto &entry : snapshot.value("sources").toList()) {
+    const auto row = entry.toMap();
+    const auto key = row.value("pinKey").toString();
+    if (key.isEmpty() || !pins.contains(key))
+      continue;
+    const auto text = pins.value(key).toString();
+    const auto original = messages.at(row.value("number").toInt() - 1)
+                              .toObject()["text"]
+                              .toString();
+    if (selected.contains(key) || text.trimmed().isEmpty() ||
+        !text.isValidUtf16() || !original.contains(text))
+      return invalid();
+    selected[key] = text;
+  }
+  if (selected.size() != pins.size())
+    return invalid();
+  if (deferred)
+    runtime->discardCompaction();
+  return startCompaction(side,
+                         {{"revision", snapshot.value("revision").toString()},
+                          {"pins", selected},
+                          {"focus", focus}});
+}
+
+QVariantMap HarnessController::usageReport(bool side,
+                                           const QVariantMap &tariff) {
+  const auto *project = findProject(ActiveId);
+  const auto *chat = side ? sideChat() : nullptr;
+  if (!project || (side && !chat))
+    return {};
+  const auto id = chat ? chat->id() : activeSession().Id;
+  return SessionUsage::report(ProjectStore::sessionDirectory(*project, id),
+                              Profile, tariff);
 }
 
 bool HarnessController::editMessage(const QString &id, const QString &text,

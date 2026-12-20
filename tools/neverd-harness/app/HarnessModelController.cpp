@@ -602,6 +602,11 @@ bool HarnessController::manageCompaction(bool side, const QString &runId,
 }
 
 bool HarnessController::compactSession(bool side) {
+  return startCompaction(side, {});
+}
+
+bool HarnessController::startCompaction(bool side,
+                                        const QJsonObject &selection) {
   const auto session = activeSession();
   const auto *project = findProject(session.ProjectId);
   auto *chat = side ? sideChat() : nullptr;
@@ -614,7 +619,8 @@ bool HarnessController::compactSession(bool side) {
   const bool eligible =
       project && project->Objects.isEmpty() && WorkbenchAttachment.isEmpty() &&
       !WritingProjects.contains(session.ProjectId) && !busy() && !unavailable;
-  if (eligible && runtime && runtime->running() && runtime->deferCompaction())
+  if (selection.isEmpty() && eligible && runtime && runtime->running() &&
+      runtime->deferCompaction())
     return true;
   if (!eligible ||
       (runtime && (runtime->running() || runtime->awaitingConfirmation()))) {
@@ -630,7 +636,7 @@ bool HarnessController::compactSession(bool side) {
   }
   foregroundStarted();
   if (chat) {
-    if (chat->compact(Profile, key, error))
+    if (chat->compact(Profile, key, error, selection))
       return true;
   } else {
     // No synthetic user turn or assistant placeholder: only context.json
@@ -658,7 +664,8 @@ bool HarnessController::compactSession(bool side) {
               QTimer::singleShot(
                   0, this, [this, session] { dispatchQueuedInput(session); });
             });
-    if (runtime->compact(*project, Profile, key, session.Id, false, error)) {
+    if (runtime->compact(*project, Profile, key, session.Id, false, error,
+                         selection)) {
       emit workspaceChanged();
       return true;
     }

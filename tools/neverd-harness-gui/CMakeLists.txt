@@ -66,7 +66,7 @@ qt_add_qml_module(neverd-harness-gui
     ui/AppearanceSettings.qml ui/WorkspaceSettings.qml ui/ToolCenter.qml ui/Field.qml ui/ProjectSidebar.qml ui/Conversation.qml ui/ChatComposer.qml ui/DraftButton.qml ui/PromptHistory.qml ui/ReplyPicker.qml ui/ToolAccessButton.qml ui/CommandMenu.qml ui/ComposerFocusArea.qml ui/SidePanel.qml ui/SidebarTabs.qml
     ui/VerticalWheel.qml ui/WheelScroll.qml ui/ScrollPane.qml ui/ScrollList.qml ui/PickerList.qml ui/SearchPicker.qml ui/ConversationPicker.qml ui/RenameConversation.qml ui/AdvisorDialog.qml ui/BackupOverview.qml ui/BackupKeys.qml
     ui/WindowControl.qml ui/ChoiceField.qml ui/ReasoningChoice.qml ui/ModelSettings.qml ui/ModelPicker.qml ui/ContextWindowField.qml
-    ui/MarkdownView.qml ui/FilePreview.qml ui/SourceBar.qml ui/ContextMeter.qml ui/OutputRateLabel.qml ui/RunBudgetLabel.qml ui/TurnUsageLabel.qml ui/Backdrop.qml
+    ui/MarkdownView.qml ui/FilePreview.qml ui/SourceBar.qml ui/ContextMeter.qml ui/CostReport.qml ui/CompactSelection.qml ui/OutputRateLabel.qml ui/RunBudgetLabel.qml ui/TurnUsageLabel.qml ui/Backdrop.qml
     ui/ChatTranscript.qml ui/SelectionActions.qml ui/ChatFindBar.qml ui/SideChatView.qml ui/GoalStrip.qml ui/GoalEditor.qml ui/FunctionModesEditor.qml ui/InputQueue.qml ui/ObjectApprovalCard.qml ui/ExecutionView.qml ui/EvidenceView.qml ui/ContextPicker.qml ui/ContextChips.qml ui/ReviewView.qml ui/ResearchView.qml ui/MemoryView.qml ui/CheckField.qml
     ui/ThemedMenu.qml ui/ThemedMenuItem.qml ui/ThemedSeparator.qml ui/ThemedScrollBar.qml ui/FormScrollView.qml ui/ThemedToolTip.qml
     ui/CodeEditor.qml ui/ProjectTree.qml ui/ProjectFilePicker.qml ui/SourceLocation.js ui/GitPanel.qml ui/EditorWorkspace.qml

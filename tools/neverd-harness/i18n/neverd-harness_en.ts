@@ -1098,6 +1098,14 @@
         <source>Unknown usage: %1</source>
         <translation>Unknown usage: %1</translation>
     </message>
+    <message>
+        <source>Session costs and alerts</source>
+        <translation>Session costs and alerts</translation>
+    </message>
+    <message>
+        <source>Reported usage reached %1 tokens.</source>
+        <translation>Reported usage reached %1 tokens.</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -3552,6 +3560,10 @@ Notes, scripts and reports appear here.</translation>
         <source>Desktop request exceeds the instance limit.</source>
         <translation>Desktop request exceeds the instance limit.</translation>
     </message>
+    <message>
+        <source>Check the selection and reopen the compaction preview.</source>
+        <translation>Check the selection and reopen the compaction preview.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3738,6 +3750,14 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</source>
         <translation>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</translation>
+    </message>
+    <message>
+        <source>The conversation changed. Reopen the compaction preview.</source>
+        <translation>The conversation changed. Reopen the compaction preview.</translation>
+    </message>
+    <message>
+        <source>The selected text cannot fit. Keep a shorter passage.</source>
+        <translation>The selected text cannot fit. Keep a shorter passage.</translation>
     </message>
 </context>
 <context>
@@ -6159,6 +6179,60 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Session usage overflow: %1</source>
         <translation>Session usage overflow: %1</translation>
+    </message>
+</context>
+<context>
+    <name>CompactSelection</name>
+    <message>
+        <source>Summary focus (optional)</source>
+        <translation>Summary focus (optional)</translation>
+    </message>
+    <message>
+        <source>Keep selection</source>
+        <translation>Keep selection</translation>
+    </message>
+    <message>
+        <source>Keep message</source>
+        <translation>Keep message</translation>
+    </message>
+    <message>
+        <source>Selected for this summary: %1 · ≈%2 tokens</source>
+        <translation>Selected for this summary: %1 · ≈%2 tokens</translation>
+    </message>
+</context>
+<context>
+    <name>CostReport</name>
+    <message>
+        <source>Check the date, prices and alert threshold.</source>
+        <translation>Check the date, prices and alert threshold.</translation>
+    </message>
+    <message>
+        <source>Hit / miss / output: %1 / %2 / %3</source>
+        <translation>Hit / miss / output: %1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>USD ≥ %1 · Unknown cost: %2 of %3 requests</source>
+        <translation>USD ≥ %1 · Unknown cost: %2 of %3 requests</translation>
+    </message>
+    <message>
+        <source>USD per million tokens · Effective from (UTC) · Blank = unknown</source>
+        <translation>USD per million tokens · Effective from (UTC) · Blank = unknown</translation>
+    </message>
+    <message>
+        <source>Hit</source>
+        <translation>Hit</translation>
+    </message>
+    <message>
+        <source>Miss</source>
+        <translation>Miss</translation>
+    </message>
+    <message>
+        <source>Output</source>
+        <translation>Output</translation>
+    </message>
+    <message>
+        <source>Alert at reported tokens in this chat (this window only)</source>
+        <translation>Alert at reported tokens in this chat (this window only)</translation>
     </message>
 </context>
 </TS>

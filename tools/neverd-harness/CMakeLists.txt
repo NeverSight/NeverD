@@ -199,9 +199,16 @@ if(BUILD_TESTING)
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatPreview.py"
             "$<TARGET_FILE:neverd-harness>" --self-test)
   set_tests_properties(NeverDHarness.ChatPreviewPolicy PROPERTIES LABELS "NeverDHarness" TIMEOUT 120)
+  add_test(NAME NeverDHarness.ChatRetention
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatRetention.py"
+            "$<TARGET_FILE:neverd-harness>" --self-test)
+  set_tests_properties(NeverDHarness.ChatRetention PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
   add_test(NAME NeverDHarness.HandoffStudy
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/HandoffStudy.py" --self-test)
   set_tests_properties(NeverDHarness.HandoffStudy PROPERTIES LABELS "NeverDHarness")
+  add_test(NAME NeverDHarness.HandoffTrials
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/HandoffTrials.py" --self-test)
+  set_tests_properties(NeverDHarness.HandoffTrials PROPERTIES LABELS "NeverDHarness")
   add_test(NAME NeverDHarness.ChatStudies
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatStudies.py"
             --self-test "$<TARGET_FILE:neverd-harness>")

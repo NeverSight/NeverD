@@ -92,7 +92,7 @@ void ResearchRuntime::consultAdvisor(Call call, const QString &question) {
     return;
   }
   auto *client = new ModelClient(this);
-  SessionTotals.track(*client);
+  SessionTotals.track(*client, request.Profile, RunId, "advisor");
   ++Budget->Steps;
   connect(client, &ModelClient::finished, this,
           [client, call, budget = Budget, estimate = request.Estimate,

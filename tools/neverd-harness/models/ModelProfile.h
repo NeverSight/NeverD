@@ -87,6 +87,8 @@ struct ModelProfile {
 namespace model_limits {
 // Bound local shortcuts, not the difficulty of an unrecognized question.
 inline constexpr qsizetype kQuickChatCharacters = 128;
+// One-shot focus is repeated in each summary segment, never the answer.
+inline constexpr int kCompactFocusCharacters = 1024;
 // One optional classification before an ambiguous answer, not a tool turn.
 inline constexpr qsizetype kEffortJudgeCharacters = 2048;
 inline constexpr int kEffortJudgeOutputTokens = 128;

@@ -457,7 +457,8 @@ bool ResearchRuntime::prepareSummary(const ModelProfile &profile,
   BackgroundUsage = {};
   auto budget = std::make_shared<RunBudget>();
   auto *loop = new HarnessLoop(ProjectValue.Id, id, chat, key, budget, this);
-  SessionTotals.track(loop->modelClient());
+  SessionTotals.track(loop->modelClient(), chat, RunId, "background",
+                      [loop] { return loop->requestPhase(); });
   Preview = loop;
   loop->CompactOnly = loop->PrepareOnly = true;
   connect(loop, &HarnessLoop::finished, this,
@@ -536,13 +537,14 @@ bool ResearchRuntime::discardCompaction() {
 
 bool ResearchRuntime::compact(const Project &project,
                               const ModelProfile &profile, const QString &key,
-                              const QString &session, bool side,
-                              QString &error) {
+                              const QString &session, bool side, QString &error,
+                              const QJsonObject &selection) {
   ResearchRunOptions options;
   options.SessionId = session;
   options.SideConversation = side;
   options.UserPrompt = QStringLiteral("");
   options.CompactOnly = true;
+  options.CompactSelection = selection;
   options.UseMemory = options.UseAnalysisRole = false;
   return start(project, profile, key, {}, {}, {}, {}, error, options);
 }
@@ -680,6 +682,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   Root->ProjectDirectory = project.Directory;
   Root->OutputSchema = std::move(options.OutputSchema);
   Root->CompactOnly = options.CompactOnly;
+  Root->CompactSelection = std::move(options.CompactSelection);
   Root->Prepared = std::move(ready);
   if (join) {
     Root->PreviewPending = true;
@@ -798,7 +801,9 @@ HarnessLoop *ResearchRuntime::node(const AnalysisObject *object, int depth,
   const QString id = uid();
   ++StartingNodes;
   auto *loop = new HarnessLoop(ProjectValue.Id, id, Profile, Key, Budget, this);
-  SessionTotals.track(loop->modelClient());
+  SessionTotals.track(loop->modelClient(), Profile, RunId,
+                      depth ? "child" : "foreground",
+                      [loop] { return loop->requestPhase(); });
   loop->tools().setAccess(Access);
   loop->tools().setEager(EagerTools);
   loop->ReviewAllGaps = ReviewAllGaps;

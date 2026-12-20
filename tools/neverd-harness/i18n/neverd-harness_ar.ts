@@ -1098,6 +1098,14 @@
         <source>Unknown usage: %1</source>
         <translation>استهلاك غير معروف: %1</translation>
     </message>
+    <message>
+        <source>Session costs and alerts</source>
+        <translation>تكاليف الجلسة والتنبيهات</translation>
+    </message>
+    <message>
+        <source>Reported usage reached %1 tokens.</source>
+        <translation>بلغ الاستخدام المبلّغ عنه %1 رمزًا.</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -3552,6 +3560,10 @@ Notes, scripts and reports appear here.</source>
         <source>Desktop request exceeds the instance limit.</source>
         <translation>طلب سطح المكتب يتجاوز حد النسخة العاملة.</translation>
     </message>
+    <message>
+        <source>Check the selection and reopen the compaction preview.</source>
+        <translation>تحقق من التحديد وأعد فتح معاينة الضغط.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3738,6 +3750,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</source>
         <translation>يتجاوز السؤال الحالي والتعليمات ومخططات الأدوات نافذة السياق. لا يوجد سياق سابق لتلخيصه.</translation>
+    </message>
+    <message>
+        <source>The conversation changed. Reopen the compaction preview.</source>
+        <translation>تغيّرت المحادثة. أعد فتح معاينة الضغط.</translation>
+    </message>
+    <message>
+        <source>The selected text cannot fit. Keep a shorter passage.</source>
+        <translation>النص المحدد أطول من المساحة المتاحة. اختر مقطعًا أقصر.</translation>
     </message>
 </context>
 <context>
@@ -6159,6 +6179,60 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Session usage overflow: %1</source>
         <translation>تجاوز سعة عدّاد استخدام الجلسة: %1</translation>
+    </message>
+</context>
+<context>
+    <name>CompactSelection</name>
+    <message>
+        <source>Summary focus (optional)</source>
+        <translation>محور الملخص (اختياري)</translation>
+    </message>
+    <message>
+        <source>Keep selection</source>
+        <translation>الاحتفاظ بالتحديد</translation>
+    </message>
+    <message>
+        <source>Keep message</source>
+        <translation>الاحتفاظ بالرسالة</translation>
+    </message>
+    <message>
+        <source>Selected for this summary: %1 · ≈%2 tokens</source>
+        <translation>المحدد لهذا الملخص: %1 · نحو %2 رمز</translation>
+    </message>
+</context>
+<context>
+    <name>CostReport</name>
+    <message>
+        <source>Check the date, prices and alert threshold.</source>
+        <translation>تحقق من التاريخ والأسعار وحد التنبيه.</translation>
+    </message>
+    <message>
+        <source>Hit / miss / output: %1 / %2 / %3</source>
+        <translation>إصابة / إخفاق / إخراج: %1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>USD ≥ %1 · Unknown cost: %2 of %3 requests</source>
+        <translation>التكلفة الدنيا %1 دولار · التكلفة مجهولة لـ %2 من %3 طلبات</translation>
+    </message>
+    <message>
+        <source>USD per million tokens · Effective from (UTC) · Blank = unknown</source>
+        <translation>دولار لكل مليون رمز · يسري من (UTC) · فارغ = مجهول</translation>
+    </message>
+    <message>
+        <source>Hit</source>
+        <translation>إصابة</translation>
+    </message>
+    <message>
+        <source>Miss</source>
+        <translation>إخفاق</translation>
+    </message>
+    <message>
+        <source>Output</source>
+        <translation>إخراج</translation>
+    </message>
+    <message>
+        <source>Alert at reported tokens in this chat (this window only)</source>
+        <translation>تنبيه عند بلوغ عدد الرموز المبلّغ عنها في هذه المحادثة (هذه النافذة فقط)</translation>
     </message>
 </context>
 </TS>

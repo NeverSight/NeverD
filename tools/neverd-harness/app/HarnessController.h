@@ -188,6 +188,8 @@ public:
   void cancelModelList();
   bool sendRequest(const QString &objectId);
   bool compactSession(bool side);
+  bool compactSelected(bool side, const QVariantMap &selection);
+  QVariantMap usageReport(bool side, const QVariantMap &tariff);
   bool manageCompaction(bool side, const QString &runId, const QString &action);
   bool editMessage(const QString &id, const QString &text, bool side);
   void setHeadlessOutputSchema(std::shared_ptr<const AnswerSchema> schema) {
@@ -378,6 +380,7 @@ private:
                            const QString &message) const;
   bool createBranch(const Project &project, const QJsonObject &conversation,
                     const QJsonObject &context, bool rewind = false);
+  bool startCompaction(bool side, const QJsonObject &selection);
   bool beginRequest(const SessionKey &session, const QString &prompt,
                     const QString &objectId, bool goalRound,
                     const QJsonObject &input = {});

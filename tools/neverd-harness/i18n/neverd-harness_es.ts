@@ -1098,6 +1098,14 @@
         <source>Unknown usage: %1</source>
         <translation>Uso desconocido: %1</translation>
     </message>
+    <message>
+        <source>Session costs and alerts</source>
+        <translation>Costes y avisos de la sesión</translation>
+    </message>
+    <message>
+        <source>Reported usage reached %1 tokens.</source>
+        <translation>El uso notificado alcanzó %1 tokens.</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -3552,6 +3560,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <source>Desktop request exceeds the instance limit.</source>
         <translation>La solicitud de escritorio supera el límite de la instancia.</translation>
     </message>
+    <message>
+        <source>Check the selection and reopen the compaction preview.</source>
+        <translation>Comprueba la selección y vuelve a abrir la vista previa de la compresión.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3738,6 +3750,14 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</source>
         <translation>La pregunta actual, las instrucciones y los esquemas de herramientas superan la ventana de contexto. No hay contexto anterior que resumir.</translation>
+    </message>
+    <message>
+        <source>The conversation changed. Reopen the compaction preview.</source>
+        <translation>La conversación ha cambiado. Vuelve a abrir la vista previa de la compresión.</translation>
+    </message>
+    <message>
+        <source>The selected text cannot fit. Keep a shorter passage.</source>
+        <translation>El texto seleccionado no cabe. Conserva un fragmento más corto.</translation>
     </message>
 </context>
 <context>
@@ -6159,6 +6179,60 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Session usage overflow: %1</source>
         <translation>Desbordamiento del contador de uso de la sesión: %1</translation>
+    </message>
+</context>
+<context>
+    <name>CompactSelection</name>
+    <message>
+        <source>Summary focus (optional)</source>
+        <translation>Prioridad del resumen (opcional)</translation>
+    </message>
+    <message>
+        <source>Keep selection</source>
+        <translation>Conservar selección</translation>
+    </message>
+    <message>
+        <source>Keep message</source>
+        <translation>Conservar mensaje</translation>
+    </message>
+    <message>
+        <source>Selected for this summary: %1 · ≈%2 tokens</source>
+        <translation>Selección para este resumen: %1 · ≈ %2 tokens</translation>
+    </message>
+</context>
+<context>
+    <name>CostReport</name>
+    <message>
+        <source>Check the date, prices and alert threshold.</source>
+        <translation>Comprueba la fecha, los precios y el umbral de aviso.</translation>
+    </message>
+    <message>
+        <source>Hit / miss / output: %1 / %2 / %3</source>
+        <translation>Aciertos / fallos / salida: %1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>USD ≥ %1 · Unknown cost: %2 of %3 requests</source>
+        <translation>USD ≥ %1 · Coste desconocido: %2 de %3 solicitudes</translation>
+    </message>
+    <message>
+        <source>USD per million tokens · Effective from (UTC) · Blank = unknown</source>
+        <translation>USD por millón de tokens · Desde (UTC) · Vacío = desconocido</translation>
+    </message>
+    <message>
+        <source>Hit</source>
+        <translation>Aciertos</translation>
+    </message>
+    <message>
+        <source>Miss</source>
+        <translation>Fallos</translation>
+    </message>
+    <message>
+        <source>Output</source>
+        <translation>Salida</translation>
+    </message>
+    <message>
+        <source>Alert at reported tokens in this chat (this window only)</source>
+        <translation>Avisar al alcanzar los tokens notificados en este chat (solo esta ventana)</translation>
     </message>
 </context>
 </TS>

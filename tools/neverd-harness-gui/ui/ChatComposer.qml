@@ -80,6 +80,9 @@ TextArea {
     function showCompaction() {
         compactDialog.run = runId
         compactDialog.stage = intent
+        const backend = transcript?.backend
+        compactSelection.reset(intent === "waiting" || typeof backend?.compactSelected !== "function"
+                               ? null : backend.previewNextContext(transcript.sideContext))
         compactDialog.open()
     }
     onIntentChanged: {
@@ -178,7 +181,7 @@ TextArea {
     signal compactRequested()
     signal branchBeforeRequested()
     signal compactionAction(string run, string action)
-    onConversationKeyChanged: { commandMenu.searching = false; history.close(); replyPicker.close(); compactDialog.close(); advisor.close(); escapePair.stop() }
+    onConversationKeyChanged: { compactSelection.reset(null); commandMenu.searching = false; history.close(); replyPicker.close(); compactDialog.close(); advisor.close(); escapePair.stop() }
     onVisibleChanged: {
         if (!visible) { history.close(); replyPicker.close(); compactDialog.close(); advisor.close(); escapePair.stop() }
         else if (intent === "confirm") showCompaction()
@@ -191,14 +194,17 @@ TextArea {
         objectName: "compactConversationDialog"
         parent: Overlay.overlay
         anchors.centerIn: parent
-        width: Math.min(460, parent ? parent.width - 48 : 460)
+        width: Math.min(550, parent ? parent.width - 48 : 550)
         modal: true
         focus: true
         padding: Theme.dialogPadding
         Overlay.modal: ModalDim {}
         background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
         onAccepted: {
-            if (stage === "confirm") composer.compactionAction(run, "confirm")
+            if (compactSelection.customized) {
+                const transcript = composer.transcript
+                transcript.backend.compactSelected(transcript.sideContext, compactSelection.options(stage === "confirm" ? run : ""))
+            } else if (stage === "confirm") composer.compactionAction(run, "confirm")
             else composer.compactRequested()
         }
         onRejected: if (stage === "confirm") composer.compactionAction(run, "cancel")
@@ -226,6 +232,11 @@ TextArea {
                 Layout.fillWidth: true
                 color: Theme.secondary
             }
+            CompactSelection {
+                id: compactSelection
+                Layout.fillWidth: true
+                transcript: composer.transcript
+            }
             ActionButton {
                 objectName: "branchBeforeCompaction"
                 visible: !!composer.contextUsage.beforeTurnId && !composer.intent
@@ -237,7 +248,7 @@ TextArea {
                 }
             }
             ActionButton {
-                visible: !!composer.contextUsage.canPrepare && !composer.intent
+                visible: !compactSelection.customized && !!composer.contextUsage.canPrepare && !composer.intent
                     && (!composer.preview || composer.preview === "failed")
                 text: qsTr("Prepare in background (experimental)")
                 onClicked: {
@@ -249,13 +260,13 @@ TextArea {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
                 ActionButton {
-                    visible: composer.preview !== "ready"
+                    visible: compactSelection.customized || composer.preview !== "ready"
                     text: compactDialog.stage === "waiting" || composer.preview === "preparing"
                         ? qsTranslate("WindowControl", "Close") : qsTranslate("Main", "Cancel")
                     onClicked: compactDialog.reject()
                 }
                 ActionButton {
-                    visible: compactDialog.stage === "waiting" || composer.preview === "preparing" || composer.preview === "ready"
+                    visible: compactDialog.stage === "waiting" || composer.preview === "preparing" || (!compactSelection.customized && composer.preview === "ready")
                     text: qsTr("Cancel request")
                     onClicked: {
                         compactDialog.close()

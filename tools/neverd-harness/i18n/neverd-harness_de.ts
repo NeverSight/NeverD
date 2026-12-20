@@ -1098,6 +1098,14 @@
         <source>Unknown usage: %1</source>
         <translation>Verbrauch unbekannt: %1</translation>
     </message>
+    <message>
+        <source>Session costs and alerts</source>
+        <translation>Sitzungskosten und Hinweise</translation>
+    </message>
+    <message>
+        <source>Reported usage reached %1 tokens.</source>
+        <translation>Die gemeldete Nutzung hat %1 Token erreicht.</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -3552,6 +3560,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <source>Desktop request exceeds the instance limit.</source>
         <translation>Desktopanfrage überschreitet das Instanzlimit.</translation>
     </message>
+    <message>
+        <source>Check the selection and reopen the compaction preview.</source>
+        <translation>Auswahl prüfen und Komprimierungsvorschau erneut öffnen.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3738,6 +3750,14 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</source>
         <translation>Die aktuelle Frage, die Anweisungen und die Werkzeugschemata überschreiten das Kontextfenster. Es gibt keinen älteren Kontext zum Zusammenfassen.</translation>
+    </message>
+    <message>
+        <source>The conversation changed. Reopen the compaction preview.</source>
+        <translation>Der Chat hat sich geändert. Komprimierungsvorschau erneut öffnen.</translation>
+    </message>
+    <message>
+        <source>The selected text cannot fit. Keep a shorter passage.</source>
+        <translation>Die Auswahl ist zu lang. Kürzeren Abschnitt auswählen.</translation>
     </message>
 </context>
 <context>
@@ -6159,6 +6179,60 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Session usage overflow: %1</source>
         <translation>Überlauf des Sitzungszählers: %1</translation>
+    </message>
+</context>
+<context>
+    <name>CompactSelection</name>
+    <message>
+        <source>Summary focus (optional)</source>
+        <translation>Schwerpunkt der Zusammenfassung (optional)</translation>
+    </message>
+    <message>
+        <source>Keep selection</source>
+        <translation>Auswahl behalten</translation>
+    </message>
+    <message>
+        <source>Keep message</source>
+        <translation>Nachricht behalten</translation>
+    </message>
+    <message>
+        <source>Selected for this summary: %1 · ≈%2 tokens</source>
+        <translation>Für diese Zusammenfassung ausgewählt: %1 · ≈ %2 Token</translation>
+    </message>
+</context>
+<context>
+    <name>CostReport</name>
+    <message>
+        <source>Check the date, prices and alert threshold.</source>
+        <translation>Datum, Preise und Warnschwelle prüfen.</translation>
+    </message>
+    <message>
+        <source>Hit / miss / output: %1 / %2 / %3</source>
+        <translation>Treffer / Fehlschläge / Ausgabe: %1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>USD ≥ %1 · Unknown cost: %2 of %3 requests</source>
+        <translation>USD ≥ %1 · Kosten für %2 von %3 Anfragen unbekannt</translation>
+    </message>
+    <message>
+        <source>USD per million tokens · Effective from (UTC) · Blank = unknown</source>
+        <translation>USD pro Million Token · Gültig ab (UTC) · Leer = unbekannt</translation>
+    </message>
+    <message>
+        <source>Hit</source>
+        <translation>Treffer</translation>
+    </message>
+    <message>
+        <source>Miss</source>
+        <translation>Fehlschlag</translation>
+    </message>
+    <message>
+        <source>Output</source>
+        <translation>Ausgabe</translation>
+    </message>
+    <message>
+        <source>Alert at reported tokens in this chat (this window only)</source>
+        <translation>Hinweis ab gemeldeter Tokenzahl in diesem Chat (nur dieses Fenster)</translation>
     </message>
 </context>
 </TS>

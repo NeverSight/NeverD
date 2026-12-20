@@ -1098,6 +1098,14 @@
         <source>Unknown usage: %1</source>
         <translation>使用量不明: %1 件</translation>
     </message>
+    <message>
+        <source>Session costs and alerts</source>
+        <translation>会話の費用と通知</translation>
+    </message>
+    <message>
+        <source>Reported usage reached %1 tokens.</source>
+        <translation>報告された使用量が %1 トークンに達しました。</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -3552,6 +3560,10 @@ Notes, scripts and reports appear here.</source>
         <source>Desktop request exceeds the instance limit.</source>
         <translation>デスクトップ要求がインスタンスの上限を超えています。</translation>
     </message>
+    <message>
+        <source>Check the selection and reopen the compaction preview.</source>
+        <translation>選択範囲を確認して圧縮プレビューを開き直してください。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3738,6 +3750,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</source>
         <translation>現在の質問、指示、ツール定義がコンテキストウィンドウを超えています。要約できる過去のコンテキストはありません。</translation>
+    </message>
+    <message>
+        <source>The conversation changed. Reopen the compaction preview.</source>
+        <translation>会話が変更されました。圧縮プレビューを開き直してください。</translation>
+    </message>
+    <message>
+        <source>The selected text cannot fit. Keep a shorter passage.</source>
+        <translation>選択したテキストが収まりません。範囲を短くしてください。</translation>
     </message>
 </context>
 <context>
@@ -6159,6 +6179,60 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Session usage overflow: %1</source>
         <translation>セッションの使用量がオーバーフローしました：%1</translation>
+    </message>
+</context>
+<context>
+    <name>CompactSelection</name>
+    <message>
+        <source>Summary focus (optional)</source>
+        <translation>要約の重点（任意）</translation>
+    </message>
+    <message>
+        <source>Keep selection</source>
+        <translation>選択範囲を保持</translation>
+    </message>
+    <message>
+        <source>Keep message</source>
+        <translation>メッセージを保持</translation>
+    </message>
+    <message>
+        <source>Selected for this summary: %1 · ≈%2 tokens</source>
+        <translation>今回の保持：%1 件 · 約 %2 トークン</translation>
+    </message>
+</context>
+<context>
+    <name>CostReport</name>
+    <message>
+        <source>Check the date, prices and alert threshold.</source>
+        <translation>日付、単価、通知基準を確認してください。</translation>
+    </message>
+    <message>
+        <source>Hit / miss / output: %1 / %2 / %3</source>
+        <translation>ヒット / ミス / 出力：%1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>USD ≥ %1 · Unknown cost: %2 of %3 requests</source>
+        <translation>費用の下限 %1 米ドル · %3 件中 %2 件の費用が不明</translation>
+    </message>
+    <message>
+        <source>USD per million tokens · Effective from (UTC) · Blank = unknown</source>
+        <translation>100万トークンあたりの米ドル単価 · 適用開始日（UTC）· 空欄は不明</translation>
+    </message>
+    <message>
+        <source>Hit</source>
+        <translation>ヒット</translation>
+    </message>
+    <message>
+        <source>Miss</source>
+        <translation>ミス</translation>
+    </message>
+    <message>
+        <source>Output</source>
+        <translation>出力</translation>
+    </message>
+    <message>
+        <source>Alert at reported tokens in this chat (this window only)</source>
+        <translation>この会話の報告済みトークン数で通知（このウィンドウのみ）</translation>
     </message>
 </context>
 </TS>

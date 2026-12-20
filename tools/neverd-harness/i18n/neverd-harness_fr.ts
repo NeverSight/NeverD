@@ -1098,6 +1098,14 @@
         <source>Unknown usage: %1</source>
         <translation>Consommation inconnue : %1</translation>
     </message>
+    <message>
+        <source>Session costs and alerts</source>
+        <translation>Coûts et alertes de la session</translation>
+    </message>
+    <message>
+        <source>Reported usage reached %1 tokens.</source>
+        <translation>Consommation signalée : %1 jetons atteints.</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -3552,6 +3560,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <source>Desktop request exceeds the instance limit.</source>
         <translation>La requête du bureau dépasse la limite de l’instance.</translation>
     </message>
+    <message>
+        <source>Check the selection and reopen the compaction preview.</source>
+        <translation>Vérifiez la sélection et rouvrez l’aperçu de la compression.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -3738,6 +3750,14 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>The current question, instructions and tool schemas exceed the context window. There is no older context to summarize.</source>
         <translation>La question actuelle, les instructions et les schémas des outils dépassent la fenêtre de contexte. Aucun contexte antérieur à résumer.</translation>
+    </message>
+    <message>
+        <source>The conversation changed. Reopen the compaction preview.</source>
+        <translation>La conversation a changé. Rouvrez l’aperçu de la compression.</translation>
+    </message>
+    <message>
+        <source>The selected text cannot fit. Keep a shorter passage.</source>
+        <translation>Le texte sélectionné est trop long. Gardez un extrait plus court.</translation>
     </message>
 </context>
 <context>
@@ -6159,6 +6179,60 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>Session usage overflow: %1</source>
         <translation>Dépassement du compteur d’utilisation de la session : %1</translation>
+    </message>
+</context>
+<context>
+    <name>CompactSelection</name>
+    <message>
+        <source>Summary focus (optional)</source>
+        <translation>Priorité du résumé (facultatif)</translation>
+    </message>
+    <message>
+        <source>Keep selection</source>
+        <translation>Garder la sélection</translation>
+    </message>
+    <message>
+        <source>Keep message</source>
+        <translation>Garder le message</translation>
+    </message>
+    <message>
+        <source>Selected for this summary: %1 · ≈%2 tokens</source>
+        <translation>Sélection pour ce résumé : %1 · ≈ %2 jetons</translation>
+    </message>
+</context>
+<context>
+    <name>CostReport</name>
+    <message>
+        <source>Check the date, prices and alert threshold.</source>
+        <translation>Vérifiez la date, les prix et le seuil d’alerte.</translation>
+    </message>
+    <message>
+        <source>Hit / miss / output: %1 / %2 / %3</source>
+        <translation>En cache / hors cache / sortie : %1 / %2 / %3</translation>
+    </message>
+    <message>
+        <source>USD ≥ %1 · Unknown cost: %2 of %3 requests</source>
+        <translation>USD ≥ %1 · Coût inconnu : %2 requêtes sur %3</translation>
+    </message>
+    <message>
+        <source>USD per million tokens · Effective from (UTC) · Blank = unknown</source>
+        <translation>USD par million de jetons · À partir du (UTC) · Vide = inconnu</translation>
+    </message>
+    <message>
+        <source>Hit</source>
+        <translation>En cache</translation>
+    </message>
+    <message>
+        <source>Miss</source>
+        <translation>Hors cache</translation>
+    </message>
+    <message>
+        <source>Output</source>
+        <translation>Sortie</translation>
+    </message>
+    <message>
+        <source>Alert at reported tokens in this chat (this window only)</source>
+        <translation>Seuil d’alerte en jetons signalés dans ce chat (cette fenêtre uniquement)</translation>
     </message>
 </context>
 </TS>
