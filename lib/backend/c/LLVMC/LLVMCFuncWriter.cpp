@@ -8939,15 +8939,17 @@ bool LLVMCWriter::regionBeforeSkipTarget(
   };
   llvm::SmallPtrSet<const llvm::BasicBlock *, 32> In;
   llvm::SmallVector<const llvm::BasicBlock *, 16> Work{RegionStart};
+  const llvm::BasicBlock *FirstPrinted = printBranchTarget(RegionStart);
   while (!Work.empty()) {
     const llvm::BasicBlock *Cur = Work.pop_back_val();
     if (!Cur || Cur == SkipTarget || Cur == From || In.count(Cur) ||
         SkipChain.count(Cur))
       continue;
-    // This region is printed in function layout, starting at RegionStart.
-    // An earlier target has already been printed or would precede the region's
-    // entry. Moving it here duplicates labels and can execute the wrong block.
-    if (Cur != RegionStart && !precedesInLayout(RegionStart, Cur))
+    // The entry can be an empty jump laid out before the guard. The first
+    // statement inside the braces must be its printed destination. A block
+    // before that destination would run out of order or be printed twice.
+    if (!isPrintPassthrough(Cur) && Cur != FirstPrinted &&
+        !precedesInLayout(FirstPrinted, Cur))
       return false;
     // An empty hop, or a single-entry block with real instructions, may be
     // laid out after the shared exit and still fall into a block before it.

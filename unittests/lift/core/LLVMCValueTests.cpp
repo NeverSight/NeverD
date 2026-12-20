@@ -1209,6 +1209,59 @@ int main(void) {
     compileAndRun(Source, Opt);
 }
 
+TEST(LLVMCValues, LateSkipThroughAnEarlierBridgeEntersAtItsRealFirstBlock) {
+  // The bridge prints nothing. The first statement after guard is in
+  // dispatch, which can jump back to blocks already printed above guard.
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+declare void @probe(i32)
+define i32 @select_work(i32 %mode, ptr %out) {
+entry:
+  %fast = icmp eq i32 %mode, 0
+  br i1 %fast, label %other, label %guard
+bridge:
+  br label %dispatch
+work:
+  call void @probe(i32 7)
+  store volatile i32 17, ptr %out
+  br label %read
+read:
+  %value = load volatile i32, ptr %out
+  ret i32 %value
+other:
+  ret i32 91
+guard:
+  %skip = icmp eq i32 %mode, 1
+  br i1 %skip, label %exit, label %bridge
+dispatch:
+  %direct = icmp eq i32 %mode, 2
+  br i1 %direct, label %read, label %work
+exit:
+  ret i32 42
+}
+)ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, {}));
+  Source += R"c(
+static unsigned visits;
+void probe(uint32_t value) { visits += value; }
+int main(void) {
+  uint32_t x = 3;
+  if (select_work(0, &x) != 91 || select_work(1, &x) != 42) return 1;
+  if (select_work(2, &x) != 3 || x != 3 || visits) return 2;
+  if (select_work(3, &x) != 17 || x != 17 || visits != 7) return 3;
+  return 0;
+}
+)c";
+  for (const char *Opt : {"-O0", "-O2"})
+    compileAndRun(Source, Opt);
+}
+
 TEST(LLVMCValues, OrderedPointerComparisonsUseAllAddressBits) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;
