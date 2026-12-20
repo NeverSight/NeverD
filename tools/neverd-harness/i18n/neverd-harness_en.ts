@@ -269,6 +269,26 @@
         <source>Close search</source>
         <translation>Close search</translation>
     </message>
+    <message>
+        <source>All messages</source>
+        <translation>All messages</translation>
+    </message>
+    <message>
+        <source>Questions only</source>
+        <translation>Questions only</translation>
+    </message>
+    <message>
+        <source>Replies only</source>
+        <translation>Replies only</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>Match case</translation>
+    </message>
+    <message>
+        <source>Search options</source>
+        <translation>Search options</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -4674,6 +4694,13 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Toggle sidebar</source>
         <translation>Toggle sidebar</translation>
+    </message>
+</context>
+<context>
+    <name>QueryField</name>
+    <message>
+        <source>Clear search</source>
+        <translation>Clear search</translation>
     </message>
 </context>
 </TS>

@@ -118,8 +118,8 @@ QtObject {
     readonly property color pressed: highContrast ? chrome("ButtonPressed") : tint(emphasis, 0.155)
     // A persistent selection is distinct from a momentary press.
     readonly property color rowSelected: highContrast ? chrome("ToolButtonChecked") : tint(text, 0.105)
-    readonly property color currentChat: highContrast ? rowSelected : selected
-    readonly property color currentChatText: highContrast ? rowSelectedText : selectedText
+    readonly property color commandSelection: highContrast ? rowSelected : selected
+    readonly property color commandSelectionText: highContrast ? rowSelectedText : selectedText
     readonly property color rowSelectedText: highContrast ? chrome("ToolButtonCheckedText") : text
     readonly property color pickerTitle: highContrast ? rowSelectedText : emphasis
     readonly property color pickerEdge: highContrast ? focusBorder : Qt.tint(menu, inputLine)
@@ -139,6 +139,13 @@ QtObject {
     readonly property color border: chrome("Separator")
     readonly property color borderStrong: chrome("FloatingWindowBorder")
     readonly property color inputBorder: inputLine
+    // A pointer over a field hints at its focus ring, without filling the
+    // field like a selected row. Contrast modes keep their solid edges.
+    readonly property color fieldHover: highContrast ? toolHoverBorder
+                                         : Qt.tint(inputLine, tint(focusBorder, 0.38))
+    function fieldEdge(focused, hovered) {
+        return focused ? focusBorder : hovered ? fieldHover : inputBorder
+    }
     // High contrast outlines what the other themes fill.
     readonly property color primaryBorder: highContrast ? chrome("ButtonPrimaryBorder") : primary
     readonly property color toolHoverBorder: chrome("ToolBarHoverBorder")

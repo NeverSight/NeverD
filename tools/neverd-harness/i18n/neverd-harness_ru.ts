@@ -269,6 +269,26 @@
         <source>Close search</source>
         <translation>Закрыть поиск</translation>
     </message>
+    <message>
+        <source>All messages</source>
+        <translation>Все сообщения</translation>
+    </message>
+    <message>
+        <source>Questions only</source>
+        <translation>Только вопросы</translation>
+    </message>
+    <message>
+        <source>Replies only</source>
+        <translation>Только ответы</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>Учитывать регистр</translation>
+    </message>
+    <message>
+        <source>Search options</source>
+        <translation>Параметры поиска</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -4674,6 +4694,13 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Toggle sidebar</source>
         <translation>Показать или скрыть боковую панель</translation>
+    </message>
+</context>
+<context>
+    <name>QueryField</name>
+    <message>
+        <source>Clear search</source>
+        <translation>Очистить поиск</translation>
     </message>
 </context>
 </TS>

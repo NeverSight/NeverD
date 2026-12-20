@@ -269,6 +269,26 @@
         <source>Close search</source>
         <translation>Cerrar búsqueda</translation>
     </message>
+    <message>
+        <source>All messages</source>
+        <translation>Todos los mensajes</translation>
+    </message>
+    <message>
+        <source>Questions only</source>
+        <translation>Solo preguntas</translation>
+    </message>
+    <message>
+        <source>Replies only</source>
+        <translation>Solo respuestas</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>Distinguir mayúsculas y minúsculas</translation>
+    </message>
+    <message>
+        <source>Search options</source>
+        <translation>Opciones de búsqueda</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -4674,6 +4694,13 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Toggle sidebar</source>
         <translation>Mostrar u ocultar la barra lateral</translation>
+    </message>
+</context>
+<context>
+    <name>QueryField</name>
+    <message>
+        <source>Clear search</source>
+        <translation>Borrar búsqueda</translation>
     </message>
 </context>
 </TS>

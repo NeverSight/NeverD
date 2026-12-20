@@ -1039,7 +1039,7 @@ ApplicationWindow {
                     placeholderText: qsTr("e.g. key functions, call relationships, addresses and how they were verified…")
                     selectByMouse: true
                     wrapMode: TextEdit.Wrap
-                    background: Rectangle { color: Theme.raised; radius: Theme.controlRadius; border.width: 1; border.color: memoryText.activeFocus ? Theme.focusBorder : Theme.inputBorder }
+                    background: Rectangle { color: Theme.raised; radius: Theme.controlRadius; border.width: 1; border.color: Theme.fieldEdge(memoryText.activeFocus, memoryText.enabled && memoryText.hovered) }
                 }
             }
             RowLayout {

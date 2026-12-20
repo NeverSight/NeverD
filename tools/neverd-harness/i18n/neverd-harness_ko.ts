@@ -269,6 +269,26 @@
         <source>Close search</source>
         <translation>검색 닫기</translation>
     </message>
+    <message>
+        <source>All messages</source>
+        <translation>모든 메시지</translation>
+    </message>
+    <message>
+        <source>Questions only</source>
+        <translation>질문만</translation>
+    </message>
+    <message>
+        <source>Replies only</source>
+        <translation>답변만</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>대소문자 구분</translation>
+    </message>
+    <message>
+        <source>Search options</source>
+        <translation>검색 옵션</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -4674,6 +4694,13 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Toggle sidebar</source>
         <translation>사이드바 표시 전환</translation>
+    </message>
+</context>
+<context>
+    <name>QueryField</name>
+    <message>
+        <source>Clear search</source>
+        <translation>검색어 지우기</translation>
     </message>
 </context>
 </TS>

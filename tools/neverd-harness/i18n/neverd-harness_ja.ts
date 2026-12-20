@@ -269,6 +269,26 @@
         <source>Close search</source>
         <translation>検索を閉じる</translation>
     </message>
+    <message>
+        <source>All messages</source>
+        <translation>すべてのメッセージ</translation>
+    </message>
+    <message>
+        <source>Questions only</source>
+        <translation>質問のみ</translation>
+    </message>
+    <message>
+        <source>Replies only</source>
+        <translation>回答のみ</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>大文字と小文字を区別</translation>
+    </message>
+    <message>
+        <source>Search options</source>
+        <translation>検索オプション</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -4674,6 +4694,13 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Toggle sidebar</source>
         <translation>サイドバーの表示切り替え</translation>
+    </message>
+</context>
+<context>
+    <name>QueryField</name>
+    <message>
+        <source>Clear search</source>
+        <translation>検索語をクリア</translation>
     </message>
 </context>
 </TS>

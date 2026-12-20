@@ -15,7 +15,13 @@ MenuItem {
     property string keyHint: ""
     Accessible.description: keyHint
     contentItem: RowLayout {
-        spacing: Theme.spaceMedium
+        spacing: item.checkable ? Theme.spaceSmall : Theme.spaceMedium
+        Icon {
+            visible: item.checkable
+            opacity: item.checked ? 1 : 0
+            name: "check"
+            color: item.lit ? Theme.menuSelectionText : Theme.activityInk
+        }
         Text {
             Layout.fillWidth: true
             Layout.minimumWidth: 0

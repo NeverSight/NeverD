@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.76"
+  version: "1.77"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Separate shortcut lookup from command execution. Align dialog headings and empty states. Test mirrored overlays and both drafts."
+  changelog: "Keep persistent sidebar selections neutral. Check scoped Find, focus after clearing a search and long prompt previews."
 ---
 # Qt UI Design
 
@@ -42,6 +42,11 @@ recalling a prompt separate. In both chats restore the last question,
 undo once, then search for a word near the end of a long question. Cycle
 in both directions without disturbing a selected draft. Check the jump
 arrow in the rendered popup, not just the item tree.
+
+Open a project with both an object and a conversation selected. Compare
+the two resting row fills in the rendered sidebar, not just a theme swatch.
+Use neutral gray in light and dark; keep the high contrast foreground,
+outline and focus indicator. Reserve the command highlight for commands.
 
 Select part of a main or side draft, open the shortcut guide, filter by
 translated action and key, then press Enter and Esc. Nothing should run;

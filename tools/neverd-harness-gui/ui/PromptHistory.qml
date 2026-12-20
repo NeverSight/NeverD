@@ -20,12 +20,16 @@ Popup {
     readonly property int chromeHeight: 2 * padding + header.implicitHeight + 1
                                         + 2 * Theme.spaceTiny
                                         + (hint.visible ? hint.implicitHeight + 1 + 3 * Theme.spaceTiny : 0)
-    readonly property int visibleRows: {
-        const top = parent.parent?.mapToItem(null, parent.x, parent.y).y ?? parent.y
-        const room = top - chromeHeight - 2 * margins
-        return Math.max(1, Math.min(5, matchCount, Math.floor(room / rows.rowHeight)))
-    }
+    readonly property real room: (parent.parent?.mapToItem(null, parent.x, parent.y).y ?? parent.y)
+                                 - chromeHeight - 2 * margins
+    readonly property int visibleRows: Math.max(1, Math.min(5, matchCount, Math.floor(room / rows.rowHeight)))
+    // Grow away from the editor. Preview only with the space left after
+    // allocating whole rows, so cycling never moves the results or query.
+    readonly property int spare: Math.floor(room - visibleRows * rows.rowHeight) - 2 * Theme.spaceTiny - 1
+    readonly property int lineHeight: Math.ceil(Theme.baseMetrics.height * 1.25)
+    readonly property int previewLines: Math.min(4, Math.floor(spare / lineHeight))
     height: chromeHeight + visibleRows * rows.rowHeight
+            + (preview.visible ? preview.Layout.preferredHeight + 2 * Theme.spaceTiny + 1 : 0)
     // Recall is deduplicated and inserts. The index lists occurrences and
     // treats the whole row, including Enter, as a jump.
     property bool navigating: false
@@ -93,22 +97,57 @@ Popup {
         LayoutMirroring.childrenInherit: true
         spacing: Theme.spaceTiny
         RowLayout {
+            id: preview
+            visible: history.previewLines >= 2 && !!rows.currentItem?.needsPreview
+            Layout.fillWidth: true
+            Layout.leftMargin: Theme.spaceSmall
+            Layout.preferredHeight: Math.min(history.previewLines * history.lineHeight, previewText.implicitHeight)
+            Layout.maximumHeight: Layout.preferredHeight
+            spacing: Theme.spaceSmall
+            Icon {
+                name: "quote"
+                color: Theme.activityInk
+                Layout.alignment: Qt.AlignTop
+            }
+            ScrollPane {
+                id: passage
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.minimumWidth: 0
+                Layout.minimumHeight: 0
+                contentWidth: availableWidth
+                ScrollBar.vertical.policy: previewText.implicitHeight > height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
+                Label {
+                    id: previewText
+                    objectName: "promptPreview"
+                    width: passage.availableWidth
+                    textFormat: Text.PlainText
+                    lineHeightMode: Text.FixedHeight
+                    lineHeight: history.lineHeight
+                    text: preview.visible ? rows.currentItem?.modelData.text ?? "" : ""
+                    color: Theme.secondary
+                    wrapMode: Text.Wrap
+                    onTextChanged: passage.scrollToStart()
+                }
+            }
+        }
+        Rectangle { visible: preview.visible; Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
+        RowLayout {
             id: header
             spacing: Theme.spaceSmall
             Layout.leftMargin: Theme.spaceSmall
             Layout.rightMargin: Theme.spaceTiny
-            Icon { name: history.rewinding ? "clock" : "search" }
-            Field {
+            QueryField {
                 id: search
                 objectName: "promptQuery"
+                glyph: history.rewinding ? "clock" : "search"
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                leftPadding: 0; rightPadding: 0
+                inset: 0
                 background: null
                 horizontalAlignment: TextInput.AlignLeft
                 placeholderText: history.rewinding ? qsTranslate("ChatComposer", "Rewind to a question")
                                : history.navigating ? qsTr("Jump to question") : qsTr("Search prompts in this chat")
-                Accessible.name: placeholderText
                 Keys.onPressed: event => {
                     if (inputMethodComposing) return
                     const modifiers = event.modifiers & ~Qt.KeypadModifier
@@ -173,7 +212,9 @@ Popup {
             delegate: ItemDelegate {
                 id: row
                 required property var modelData
-                width: rows.width - (rows.contentHeight > rows.height ? Theme.spaceSmall : 0)
+                readonly property bool needsPreview: title.truncated || title.text !== title.line
+                                                     || modelData.text.includes("\n")
+                width: rows.width - (history.matchCount > history.visibleRows ? Theme.spaceSmall : 0)
                 height: rows.rowHeight
                 padding: 0; horizontalPadding: Theme.spaceSmall
                 focusPolicy: Qt.NoFocus
@@ -214,7 +255,8 @@ Popup {
                         elide: Text.ElideRight
                         color: row.highlighted ? Theme.pickerTitle : Theme.menuText
                         ThemedToolTip {
-                            visible: row.hovered && !jumpButton.hovered && (title.truncated || title.text !== title.line)
+                            visible: row.hovered && !jumpButton.hovered && row.needsPreview
+                                     && !(row.highlighted && preview.visible)
                             text: row.modelData.text
                         }
                     }

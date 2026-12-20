@@ -2033,6 +2033,12 @@ the workbench.
   literal trailing @. Keep IME input, queue, model requests and other chats
   out of it. The switcher takes a flag for a main draft, never its contents;
   read the active editor's optimistic state when opening the switcher.
+- The current object and the current chat can stay selected together.
+  Use the same `Theme.rowSelected` and `Theme.rowSelectedText` pair for
+  both. In regular themes keep color on the small glyphs, not on two
+  full-width backgrounds. Check the composited fill over the actual
+  sidebar. Keyboard focus gets its own outline. In high contrast preserve
+  theme-defined edges and skip the color transition.
 - Keep switching chats distinct from Find in chat and Jump to question.
   Use the small chevron beside the existing title and Ctrl+K (⌘K in
   the main input on macOS); leave bare caption space draggable. Snapshot
@@ -2583,8 +2589,21 @@ dense tool window; a window that holds a conversation takes these instead
   Select the final word of a short reply and open Find in a narrow pane.
   Measure after the bar takes its row, so Jump to latest doesn't cover
   a last line that should still be in view.
+- Use a clear action on queries, not on drafts, credentials or output.
+  Clearing returns to the same input, not the editor behind the popup.
+  Check RTL, IME composition and a width too narrow for the clear glyph.
+  In settings, Ctrl/⌘F and ↑/↓ should find and visit matching groups
+  without starting a chat search or saving anything.
+- Preview a long or multiline question before recall, jump or rewind.
+  Reserve the result rows first. Grow the preview away from the draft,
+  keep the query and results still when changing rows, and scroll the
+  plain text separately. Check the final visible line in Chinese and
+  hide the preview when even two lines would crowd the results.
 - Keep the query, count and previous/next/close controls on one surface.
-  Lose the decorative magnifier before squeezing the query in a side pane.
+  Keep speaker and case options in a compact menu (Alt+↓). Test the same
+  words in a question, a reply and code, including a repeated selection.
+  Keep the current occurrence when it still matches. Reset the options on
+  close or conversation change; never pass a filter to the other pane.
   Keep compact hover faces, full targets and explicit contrast outlines.
   Open both panes' searches together. **Ctrl/⌘G** and its Shift variant
   must follow focus even in a draft. Only the search field takes **↑/↓**.

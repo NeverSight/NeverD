@@ -73,7 +73,7 @@ Dialog {
                     placeholderText: qsTr("Describe the expected outcome and when it is complete…")
                     placeholderTextColor: Theme.quiet; color: Theme.text
                     wrapMode: TextEdit.Wrap; selectByMouse: true; padding: 12
-                    background: Rectangle { color: Theme.raised; radius: Theme.controlRadius; border.color: objective.activeFocus ? Theme.focusBorder : Theme.inputBorder }
+                    background: Rectangle { color: Theme.raised; radius: Theme.controlRadius; border.color: Theme.fieldEdge(objective.activeFocus, objective.enabled && objective.hovered) }
                 }
             }
             GridLayout {

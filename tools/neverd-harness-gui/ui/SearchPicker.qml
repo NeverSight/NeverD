@@ -66,16 +66,14 @@ Popup {
             Layout.leftMargin: Theme.spaceSmall
             Layout.rightMargin: Theme.spaceSmall
             spacing: Theme.spaceSmall
-            Icon { name: "search" }
-            Field {
+            QueryField {
                 id: filter
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                leftPadding: 0; rightPadding: 0
+                inset: 0
                 background: null
                 horizontalAlignment: TextInput.AlignLeft
                 placeholderText: picker.placeholder
-                Accessible.name: placeholderText
                 Keys.onPressed: event => {
                     if (!inputMethodComposing && !(event.modifiers & ~Qt.KeypadModifier))
                         event.accepted = list.navigate(event.key)

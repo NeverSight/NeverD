@@ -269,6 +269,26 @@
         <source>Close search</source>
         <translation>Fermer la recherche</translation>
     </message>
+    <message>
+        <source>All messages</source>
+        <translation>Tous les messages</translation>
+    </message>
+    <message>
+        <source>Questions only</source>
+        <translation>Questions uniquement</translation>
+    </message>
+    <message>
+        <source>Replies only</source>
+        <translation>Réponses uniquement</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>Respecter la casse</translation>
+    </message>
+    <message>
+        <source>Search options</source>
+        <translation>Options de recherche</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -4674,6 +4694,13 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>Toggle sidebar</source>
         <translation>Afficher ou masquer le panneau latéral</translation>
+    </message>
+</context>
+<context>
+    <name>QueryField</name>
+    <message>
+        <source>Clear search</source>
+        <translation>Effacer la recherche</translation>
     </message>
 </context>
 </TS>

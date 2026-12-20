@@ -76,6 +76,14 @@ Popup {
         content.scrollToStart()
     }
     onPageChanged: content.scrollToStart()
+    Shortcut {
+        sequence: "Ctrl+F"
+        enabled: settings.visible && !search.Window.activeFocusItem?.inputMethodComposing
+        onActivated: {
+            search.forceActiveFocus(Qt.ShortcutFocusReason)
+            search.selectAll()
+        }
+    }
     function save() {
         if (pendingAccess && pendingAccess !== backend.toolAccess && !backend.updateToolAccess(pendingAccess))
             return
@@ -108,26 +116,15 @@ Popup {
         Layout.fillWidth: true
         color: Theme.softLine
     }
-    component SearchBox: Field {
+    component SearchBox: QueryField {
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         implicitHeight: Theme.navigationHeight + 2
         font.pointSize: Theme.smallPointSize
-        leftPadding: mirrored ? 12 : 34
-        rightPadding: mirrored ? 34 : 12
-        Accessible.name: placeholderText
         background: Rectangle {
             radius: height / 2
             color: "transparent"
-            border.width: 1
-            border.color: parent.activeFocus ? Theme.focusBorder : Theme.inputBorder
-        }
-        Icon {
-            name: "search"
-            color: Theme.secondary
-            width: 16; height: 16
-            anchors.left: parent.left
-            anchors.leftMargin: 11
-            anchors.verticalCenter: parent.verticalCenter
+            border.color: Theme.fieldEdge(parent.activeFocus, parent.hovered)
         }
     }
     component SectionButton: ActionButton {
@@ -209,9 +206,22 @@ Popup {
                     id: search
                     objectName: "settingsSearch"
                     placeholderText: qsTr("Search settings")
+                    readonly property var sections: [generalTab, appearanceTab, memoryTab, archiveTab]
+                        .filter(tab => tab.visible)
+                    Keys.onPressed: event => {
+                        if (inputMethodComposing || event.modifiers !== Qt.NoModifier
+                                || (event.key !== Qt.Key_Up && event.key !== Qt.Key_Down)) return
+                        event.accepted = true
+                        const n = sections.length
+                        if (!n) return
+                        const down = event.key === Qt.Key_Down
+                        const current = sections.findIndex(tab => tab.number === settings.page)
+                        const i = current < 0 ? (down ? 0 : n - 1) : (current + (down ? 1 : -1) + n) % n
+                        settings.page = sections[i].number
+                    }
                     onAccepted: {
-                        for (const button of [generalTab, appearanceTab, memoryTab, archiveTab])
-                            if (button.visible) { button.click(); break }
+                        const chosen = sections.find(tab => tab.number === settings.page) ?? sections[0]
+                        if (chosen) chosen.click()
                     }
                 }
                 ScrollPane {
@@ -460,6 +470,7 @@ Popup {
                         spacing: 14
                         SearchBox {
                             id: archiveFilter
+                            objectName: "archiveSearch"
                             visible: settings.archives.length > 0
                             placeholderText: qsTr("Search by conversation or project")
                         }

@@ -269,6 +269,26 @@
         <source>Close search</source>
         <translation>إغلاق البحث</translation>
     </message>
+    <message>
+        <source>All messages</source>
+        <translation>كل الرسائل</translation>
+    </message>
+    <message>
+        <source>Questions only</source>
+        <translation>الأسئلة فقط</translation>
+    </message>
+    <message>
+        <source>Replies only</source>
+        <translation>الردود فقط</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>مطابقة حالة الأحرف</translation>
+    </message>
+    <message>
+        <source>Search options</source>
+        <translation>خيارات البحث</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -4674,6 +4694,13 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Toggle sidebar</source>
         <translation>إظهار الشريط الجانبي أو إخفاؤه</translation>
+    </message>
+</context>
+<context>
+    <name>QueryField</name>
+    <message>
+        <source>Clear search</source>
+        <translation>مسح نص البحث</translation>
     </message>
 </context>
 </TS>

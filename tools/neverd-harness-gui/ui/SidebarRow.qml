@@ -42,12 +42,13 @@ Item {
     HoverHandler { id: pointer; onHoveredChanged: if (!hovered) row.hintAnswered = false }
     Rectangle {
         anchors.fill: parent
+        objectName: "sidebarRowFace"
         // Inset only the highlight so leaf rows read as a group.
         anchors.leftMargin: row.indent
         radius: Theme.spaceSmall
-        color: row.selected ? Theme.currentChat : nameButton.down ? Theme.pressed
+        color: row.selected ? Theme.rowSelected : nameButton.down ? Theme.pressed
              : pointer.hovered ? Theme.chip : "transparent"
-        Behavior on color { ColorAnimation { duration: 105 } }
+        Behavior on color { enabled: !Theme.highContrast; ColorAnimation { duration: 105 } }
         border.width: nameButton.visualFocus || (Theme.highContrast && (row.selected || pointer.hovered)) ? 1 : 0
         border.color: nameButton.visualFocus ? Theme.focusBorder : Theme.toolHoverBorder
     }
@@ -87,7 +88,7 @@ Item {
                 name: row.glyph
                 layer.enabled: row.clipped
                 color: row.selected && !Theme.highContrast ? Theme.link
-                     : row.selected ? Theme.currentChatText : row.dimmed ? Theme.quiet
+                     : row.selected ? Theme.rowSelectedText : row.dimmed ? Theme.quiet
                      : pointer.hovered ? Theme.text : row.glyphColor
             }
             Accessible.name: row.text
@@ -97,7 +98,7 @@ Item {
             contentItem: Text {
                 text: row.text
                 textFormat: Text.PlainText
-                color: row.selected ? Theme.currentChatText : row.dimmed ? Theme.quiet
+                color: row.selected ? Theme.rowSelectedText : row.dimmed ? Theme.quiet
                      : row.foldable || row.engaged ? Theme.text : Theme.secondary
                 font.family: nameButton.font.family
                 font.pointSize: row.foldable ? Theme.basePointSize : Theme.smallPointSize

@@ -246,7 +246,7 @@ Dialog {
         ContextMenu.menu: EditMenu { editor: gatewayText }
         background: Rectangle {
             color: Theme.content; radius: Theme.controlRadius
-            border.color: gatewayText.activeFocus ? Theme.focusBorder : Theme.inputBorder
+            border.color: Theme.fieldEdge(gatewayText.activeFocus, gatewayText.enabled && gatewayText.hovered)
         }
     }
 

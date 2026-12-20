@@ -2990,12 +2990,13 @@ Row {
   }
 
   void findInConversation() { checkFind(FindCheck::Literal); }
+  void findBySpeakerAndCase() { checkFind(FindCheck::Filters); }
   void findFromSelectedCode() { checkFind(FindCheck::SelectedCode); }
   void findAndReturnToReading() { checkFind(FindCheck::Return); }
   void findAtEndUsesResizedViewport() { checkFind(FindCheck::Tail); }
 
 private:
-  enum class FindCheck { Literal, SelectedCode, Return, Tail };
+  enum class FindCheck { Literal, Filters, SelectedCode, Return, Tail };
   static void checkFind(FindCheck check) {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
@@ -3136,6 +3137,55 @@ ColumnLayout {
     query()->setProperty("text", "a+b");
     QTRY_COMPARE(item->property("count").toInt(), 3);
     QTRY_COMPARE(item->property("selected").toString(), "A+B");
+    if (check == FindCheck::Filters) {
+      const auto find = [&](const QString &id) {
+        return visibleItem(window.contentItem(), id);
+      };
+      const auto click = [&](const QString &id) {
+        // A menu item is visible a frame before its final position.
+        QSignalSpy frame(&window, &QQuickWindow::frameSwapped);
+        window.update();
+        QVERIFY(frame.wait());
+        auto *button = find(id);
+        QVERIFY2(button, qPrintable(id));
+        const auto center = button->mapToScene(button->boundingRect().center());
+        QTest::mouseClick(&window, Qt::LeftButton, {}, center.toPoint());
+        QCoreApplication::processEvents();
+      };
+      // The same literal occurs in a question, prose and fenced code.
+      QTest::keyClick(&window, Qt::Key_Down, Qt::AltModifier);
+      click("findReplies");
+      QTRY_COMPARE(item->property("count").toInt(), 2);
+      QTRY_COMPARE(item->property("selected").toString(), "a+b");
+      QTRY_VERIFY(query()->hasActiveFocus());
+      QTest::keyClick(&window, Qt::Key_Return);
+      QTRY_COMPARE(item->property("position").toInt(), 1);
+      click("findOptions");
+      click("findMatchCase");
+      // Changing options must not move a still-matching code hit.
+      QTRY_COMPARE(item->property("position").toInt(), 1);
+      item->setProperty("streaming", "A+B a+b");
+      QTRY_COMPARE(item->property("count").toInt(), 3);
+      QCOMPARE(item->property("position").toInt(), 1);
+      click("findOptions");
+      click("findQuestions");
+      QTRY_COMPARE(item->property("count").toInt(), 0);
+      QTRY_VERIFY(item->property("selected").toString().isEmpty());
+      click("clearSearch");
+      QTRY_VERIFY(query()->hasActiveFocus());
+      QVERIFY(query()->property("text").toString().isEmpty());
+      query()->setProperty("text", "A+B");
+      QTRY_COMPARE(item->property("count").toInt(), 1);
+      QTRY_COMPARE(item->property("selected").toString(), "A+B");
+      QTest::keyClick(&window, Qt::Key_Escape);
+      QTRY_VERIFY(!query());
+      QVERIFY(QMetaObject::invokeMethod(item, "start"));
+      QTRY_VERIFY(query() && query()->hasActiveFocus());
+      query()->setProperty("text", "a+b");
+      QTRY_COMPARE(item->property("count").toInt(), 5);
+      QCOMPARE(item->property("draft").toString(), "Keep me");
+      return;
+    }
     QInputMethodEvent preedit("mo", {});
     QCoreApplication::sendEvent(query(), &preedit);
     QVERIFY(query()->property("inputMethodComposing").toBool());
@@ -4272,6 +4322,17 @@ Item {
     QTRY_VERIFY(line() && line()->width() > 0);
     QTRY_VERIFY(line()->property("text").toString().contains("<X>"));
     QVERIFY(!line()->property("text").toString().startsWith("First"));
+    const auto preview = [&] {
+      return visibleItem(window.contentItem(), "promptPreview");
+    };
+    QTRY_VERIFY(preview());
+    QCOMPARE(preview()->property("text").toString(), question);
+    QTRY_VERIFY(preview()->mapToScene(QPointF()).y() >= 0);
+    editor->setY(124);
+    QTRY_VERIFY(!preview());
+    QVERIFY(visible());
+    editor->setY(330);
+    QTRY_VERIFY(preview());
     key(Qt::Key_Return);
     QTRY_COMPARE(draft(), question);
     QCOMPARE(sends.count(), 0);
@@ -4968,7 +5029,9 @@ ApplicationWindow {
     component.setData(
         R"(
 import QtQuick
+import NeverD.Harness
 ProjectSidebar {
+    property color activeFill: Theme.rowSelected
     width: 232
     height: 680
     property string action: ""
@@ -4977,7 +5040,7 @@ ProjectSidebar {
     }
     backend: QtObject {
         property string activeId: "p"
-        property string selectedObjectId: ""
+        property string selectedObjectId: "sample"
         property var activeProject: ({sessionId: "second"})
         property var analysisObjectApprovals: []
         property var unavailableProjects: []
@@ -5012,7 +5075,16 @@ ProjectSidebar {
     QVERIFY(find("objects:p"));
     QVERIFY(find("object:sample"));
     QVERIFY(find("session:second"));
-    QVERIFY(find("session:second")->property("selected").toBool());
+    // An object and a conversation can stay active together. Both use
+    // the quiet navigation fill, not the command picker's moving highlight.
+    for (const auto *id : {"object:sample", "session:second"}) {
+      auto *row = find(id);
+      QVERIFY(row->property("selected").toBool());
+      auto *face = visibleItem(row, "sidebarRowFace");
+      QVERIFY(face);
+      QTRY_COMPARE(face->property("color").value<QColor>(),
+                   tree->property("activeFill").value<QColor>());
+    }
     auto *spinner = find("sessionSpinner");
     QVERIFY(spinner);
     QVERIFY(!find("session:second")->property("marked").toBool());
@@ -5158,6 +5230,15 @@ ApplicationWindow {
     QCOMPARE(navFont().pointSizeF(), selected.pointSizeF());
     click("settingsMemory");
     QTRY_VERIFY(!find("harnessLanguage"));
+    QTest::keyClick(view, Qt::Key_F, Qt::ControlModifier);
+    QTRY_VERIFY(find("settingsSearch")->hasActiveFocus());
+    find("settingsSearch")->setProperty("text", "archiv");
+    QTRY_VERIFY(!find("settingsAppearance"));
+    click("clearSearch");
+    QTRY_VERIFY(find("settingsAppearance"));
+    QTRY_VERIFY(find("settingsSearch")->hasActiveFocus());
+    QTest::keyClick(view, Qt::Key_Up);
+    QTRY_VERIFY(find("harnessLanguage"));
     find("settingsSearch")->setProperty("text", "archiv");
     QTRY_VERIFY(!find("settingsAppearance"));
     click("settingsArchive");

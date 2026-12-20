@@ -243,7 +243,7 @@ Dialog {
                     background: Rectangle {
                         radius: Theme.controlRadius
                         color: Theme.raised
-                        border.color: body.activeFocus ? Theme.focusBorder : Theme.inputBorder
+                        border.color: Theme.fieldEdge(body.activeFocus, body.enabled && body.hovered)
                     }
                 }
             }

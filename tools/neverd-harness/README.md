@@ -319,8 +319,10 @@ and under `share/neverd-harness-gui/licenses/icons`. No external agent source
 code or runtime is embedded.
 
 Open **Workspace settings** with **Ctrl+,** or launch
-`neverd-harness-gui --show-workspace-settings`. Use the search box to filter the
-left navigation and select **Appearance**. Language and theme each default
+`neverd-harness-gui --show-workspace-settings`. Press **Ctrl+F** (**⌘F** on macOS)
+to focus the settings search. Type to filter the left navigation and use
+**↑/↓** to visit the matching groups. Select **Appearance** to change
+the language or theme. Language and theme each default
 to **Follow NeverD**. The desktop app reads the workbench's `ui/language` and
 `appearance/theme` at startup and when its window becomes active. Choose
 **Follow system** to use the desktop's preferred supported language (English
@@ -357,8 +359,9 @@ window icon stays compact on hover and keyboard focus. The full button
 remains clickable, including the space around the highlight. Tooltips use
 the workbench's hint colors and have a border only in high contrast.
 The right pane is a card in the conversation's ground and starts hidden. Project
-rows have separate disclosure arrows and folder icons. A shaded row marks
-the current conversation.
+rows have separate disclosure arrows and folder icons. The current object
+and conversation can both be selected. Their rows use the same neutral
+gray in light and dark themes. An outline marks keyboard focus.
 
 Messages share a reading column up to 800 logical pixels wide. Questions sit
 in a bubble on the trailing edge and replies use the full column. Available
@@ -455,7 +458,10 @@ generated one, including a suggestion still in flight.
 Choose the magnifier or press **Ctrl+F** (**⌘F** on macOS) in the main or
 side chat to find text in the displayed questions, replies and code. Select
 a word or a single-line phrase first to start at **that occurrence**. The
-search is literal and case-insensitive. Inherited messages are searchable
+search is literal and ignores case by default. Use **Search options**
+(**Alt+↓** in the field) to search **Questions only** or **Replies only**
+or turn on **Match case**. Each pane has its own filters. Closing Find
+or switching conversations resets them. Inherited messages are searchable
 when expanded. Searching is unavailable during inline editing.
 
 Use **↑/↓** in the search field, or press **Enter** for the next match and
@@ -490,8 +496,11 @@ menu. Undo removes the insertion in one step. Main and side chats each
 use only their own questions.
 
 To **search earlier prompts**, press **↑** with an empty draft or **Ctrl+R**
-(**⌘R** on macOS) with any draft. Type words in any order. A long preview
-shows the area around the last word you typed. Repeat **Ctrl+R** to move
+(**⌘R** on macOS) with any draft. Type words in any order. Each row shows
+an excerpt around the last word you typed. When space permits, a long or
+multiline question opens in a scrollable preview above the results. Move
+between rows to preview questions without editing the draft.
+Repeat **Ctrl+R** to move
 to older matches; add **Shift** to go back toward newer ones. **↑/↓** and
 **Page Up/Down** also work. **Enter**, **Tab** or a click appends the full
 original text for editing. To read the answer instead, click the arrow at the

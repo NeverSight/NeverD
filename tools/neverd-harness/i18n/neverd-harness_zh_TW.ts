@@ -269,6 +269,26 @@
         <source>Close search</source>
         <translation>關閉尋找</translation>
     </message>
+    <message>
+        <source>All messages</source>
+        <translation>所有訊息</translation>
+    </message>
+    <message>
+        <source>Questions only</source>
+        <translation>僅提問</translation>
+    </message>
+    <message>
+        <source>Replies only</source>
+        <translation>僅回覆</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>區分大小寫</translation>
+    </message>
+    <message>
+        <source>Search options</source>
+        <translation>尋找選項</translation>
+    </message>
 </context>
 <context>
     <name>ChatTranscript</name>
@@ -4674,6 +4694,13 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Toggle sidebar</source>
         <translation>顯示或隱藏側邊欄</translation>
+    </message>
+</context>
+<context>
+    <name>QueryField</name>
+    <message>
+        <source>Clear search</source>
+        <translation>清除搜尋文字</translation>
     </message>
 </context>
 </TS>

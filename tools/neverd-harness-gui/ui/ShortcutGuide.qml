@@ -89,13 +89,12 @@ Dialog {
                 onClicked: guide.close()
             }
         }
-        Field {
+        QueryField {
             id: query
             objectName: "shortcutSearch"
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             placeholderText: qsTr("Search actions or keys")
-            Accessible.name: placeholderText
             Keys.onPressed: event => {
                 if (inputMethodComposing || event.modifiers !== Qt.NoModifier) return
                 const step = event.key === Qt.Key_Up ? -Theme.navigationHeight

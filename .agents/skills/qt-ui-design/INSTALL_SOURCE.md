@@ -315,3 +315,9 @@ and [Claude Code slash commands](https://code.claude.com/docs/en/commands).
 The read-only guide and layout are local to Harness. The keyboard glyph
 reuses the Microsoft Codicon already shipped in
 tools/neverd-gui/resources/icons/keyboard.svg. No new dependency was added.
+
+The 1.77 review compared [Codex find and chat switching](https://learn.chatgpt.com/docs/reference/commands)
+and [Claude Code history preview](https://code.claude.com/docs/en/interactive-mode#reverse-search-with-ctrlr).
+The QML interactions and sidebar colors are local to Harness. Search reuses
+the Microsoft Codicons in tools/neverd-gui/resources/icons/filter.svg and
+tools/neverd-gui/resources/icons/output_clear.svg. No new dependency was added.

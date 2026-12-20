@@ -19,6 +19,13 @@ FocusScope {
     property int current: -1
     property bool jumped: false
     property bool opening: false
+    readonly property string role: questions.checked ? "user" : replies.checked ? "assistant" : ""
+    readonly property bool filtered: !!role || matchCase.checked
+
+    function resetOptions() {
+        all.checked = true
+        matchCase.checked = false
+    }
     visible: opened
     implicitHeight: Theme.controlHeight
     Layout.maximumWidth: 440
@@ -30,6 +37,11 @@ FocusScope {
         opened = true
         query.forceActiveFocus()
         if (selection) {
+            // A new selection takes precedence over a previous speaker filter.
+            if (role && transcript.messages[selection.row].role !== role) {
+                all.checked = true
+                if (query.text === selection.text) search(false)
+            }
             query.text = selection.text
             // Keep the occurrence the reader chose, even when the same
             // literal appears earlier in the same reply or its code.
@@ -53,6 +65,8 @@ FocusScope {
         opening = opened
         if (opened) return
         refresh.stop()
+        options.close()
+        resetOptions()
         clearHighlight()
         jumped = false
         pages = []
@@ -73,16 +87,17 @@ FocusScope {
     // Delegates outside the ListView cache may not exist. Only then use
     // a spare renderer; its document has the same Markdown/fence offsets.
     Component { id: spare; MarkdownView { visible: false } }
-    function search(updating) {
+    function search(updating, keepOccurrence = false) {
         if (!opened) return
         if (!updating) clearHighlight()
         const hits = []
         const nextPages = []
         if (query.text) {
-            const pattern = new RegExp(query.text.replace(/[.*+?^{}()|[\]\\$]/g, "\\$&"), "gi")
+            const pattern = new RegExp(query.text.replace(/[.*+?^{}()|[\]\\$]/g, "\\$&"), matchCase.checked ? "g" : "gi")
             const entries = transcript.messages
             let reader = null
             for (let i = 0; i < entries.length; ++i) {
+                if (role && entries[i].role !== role) continue
                 const source = entries[i].text
                 let page = pages[i]
                 if (!page || page.source !== source) {
@@ -94,7 +109,7 @@ FocusScope {
                     }
                     page = {source: source, text: body.getText(0, body.length)}
                 }
-                nextPages.push(page)
+                nextPages[i] = page
                 let match
                 while ((match = pattern.exec(page.text)) !== null)
                     hits.push({row: i, start: match.index, end: pattern.lastIndex})
@@ -109,7 +124,11 @@ FocusScope {
         const hit = matches[current]
         if (updating && hit && old && hit.row === old.row && hit.start === old.start) return
         if (updating) clearHighlight()
-        current = hits.length ? 0 : -1
+        // Filtering may renumber the same occurrence. Stay at that exact
+        // location when possible, not at its old ordinal in the new list.
+        const kept = keepOccurrence && old
+                   ? hits.findIndex(h => h.row === old.row && h.start === old.start) : -1
+        current = kept >= 0 ? kept : hits.length ? 0 : -1
         if (current >= 0) Qt.callLater(reveal)
     }
     Connections {
@@ -205,40 +224,88 @@ FocusScope {
         event.accepted = !query.inputMethodComposing
         if (event.accepted) dismiss()
     }
+    ButtonGroup { id: speakers }
+    ThemedMenu {
+        id: options
+        parent: filterButton
+        y: filterButton.height + Theme.spaceTiny
+        function apply() {
+            bar.search(false, true)
+            query.forceActiveFocus()
+        }
+        ThemedMenuItem {
+            id: all
+            objectName: "findEveryone"
+            checkable: true
+            checked: true
+            ButtonGroup.group: speakers
+            text: qsTr("All messages")
+            onTriggered: options.apply()
+        }
+        ThemedMenuItem {
+            id: questions
+            objectName: "findQuestions"
+            checkable: true
+            ButtonGroup.group: speakers
+            text: qsTr("Questions only")
+            onTriggered: options.apply()
+        }
+        ThemedMenuItem {
+            id: replies
+            objectName: "findReplies"
+            checkable: true
+            ButtonGroup.group: speakers
+            text: qsTr("Replies only")
+            onTriggered: options.apply()
+        }
+        ThemedSeparator {}
+        ThemedMenuItem {
+            id: matchCase
+            objectName: "findMatchCase"
+            checkable: true
+            text: qsTr("Match case")
+            onTriggered: options.apply()
+        }
+    }
     Rectangle {
         anchors.fill: parent
         radius: Theme.controlRadius
         color: Theme.raised
-        border.color: bar.activeFocus ? Theme.focusBorder : Theme.inputBorder
+        border.color: Theme.fieldEdge(bar.activeFocus || options.visible, query.hovered)
     }
     RowLayout {
         anchors.fill: parent
-        anchors.leftMargin: Theme.spaceMedium
+        anchors.leftMargin: Theme.spaceTiny
         anchors.rightMargin: Theme.spaceTiny
         spacing: 0
-        Icon {
-            name: "search"
-            visible: bar.width >= 10 * Theme.rowHeight
-            Layout.rightMargin: Theme.spaceSmall
+        ActionButton {
+            id: filterButton
+            objectName: "findOptions"
+            glyph: "filter"
+            checked: bar.filtered || options.visible
+            hint: qsTr("Search options") + (bar.filtered ? " · " + speakers.checkedButton.text : "")
+                  + (matchCase.checked ? " · " + matchCase.text : "")
+            onClicked: options.open()
         }
-        Field {
+        QueryField {
             id: query
             objectName: "findInChat"
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            Layout.rightMargin: Theme.spaceSmall
-            leftPadding: 0
-            rightPadding: 0
+            Layout.rightMargin: Theme.spaceTiny
+            glyph: ""
+            inset: 0
             background: null
             selectionColor: Theme.passageSelection
             selectedTextColor: Theme.passageSelectionText
             placeholderText: qsTr("Find in chat")
-            Accessible.name: placeholderText
             Accessible.description: !text ? "" : bar.matchCount ? counter.text : noResults.text
             Keys.onPressed: event => {
                 if (inputMethodComposing) return
                 const mods = event.modifiers & ~Qt.KeypadModifier
-                if (mods === Qt.NoModifier && (event.key === Qt.Key_Up || event.key === Qt.Key_Down))
+                if (mods === Qt.AltModifier && event.key === Qt.Key_Down)
+                    options.open()
+                else if (mods === Qt.NoModifier && (event.key === Qt.Key_Up || event.key === Qt.Key_Down))
                     bar.moveBy(event.key === Qt.Key_Up ? -1 : 1)
                 else if ((mods === Qt.NoModifier || mods === Qt.ShiftModifier)
                          && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter))
@@ -265,7 +332,7 @@ FocusScope {
             // Use 0 / 0 rather than clipping a translation or the query.
             text: !query.text ? "" : !bar.matchCount && noResults.advanceWidth <= limit
                   ? noResults.text : (bar.current + 1) + " / " + bar.matchCount
-            color: Theme.secondary
+            color: bar.matchCount ? Theme.activityInk : Theme.secondary
             font.pointSize: Theme.smallPointSize
         }
         Rectangle {

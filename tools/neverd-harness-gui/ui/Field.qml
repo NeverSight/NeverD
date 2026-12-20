@@ -8,6 +8,7 @@ TextField {
     id: control
     color: enabled ? Theme.text : Theme.disabledText
     placeholderTextColor: Theme.quiet
+    hoverEnabled: true
     selectByMouse: true
     padding: 4
     leftPadding: 10
@@ -20,6 +21,6 @@ TextField {
         radius: Theme.controlRadius
         color: control.enabled ? Theme.raised : Theme.controlDisabled
         border.width: 1
-        border.color: control.activeFocus ? Theme.focusBorder : Theme.inputBorder
+        border.color: Theme.fieldEdge(control.activeFocus, control.enabled && control.hovered)
     }
 }
