@@ -39,6 +39,7 @@
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/ir/med/X86/Win64CallStackInput.h"
+#include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/ir/med/X86/X86LinuxFormat.h"
 #include "neverd/ir/med/X86/X86RegistrationCall.h"
@@ -1918,23 +1919,10 @@ void recoverCallAbi(
                                  !Func.ExactRegisterParameters &&
                                  !Func.SourceParametersBound &&
                                  !Func.StackArgumentsOnly && !Func.SkippedSSA;
-  const auto *ColdPart = KernelRegparm && Img->X86LinuxSites
-                             ? x86LinuxColdPart(*Img, Func.Entry)
-                             : nullptr;
-  // A cold part with an inherited frame already has a private parameter
-  // order. Keep forwarded nonvolatile inputs in it: a generated prologue
-  // can use their registers to load stacked C arguments before inline asm.
-  const bool InheritedRegparm =
-      ColdPart && !Func.IntegerArgumentRegisters.empty() &&
-      Func.IntegerArgumentRegisters.back() == x86reg::RBP &&
-      Func.MaxRegisterArguments < 0;
+  const bool ColdPart = KernelRegparm && x86LinuxColdPart(*Img, Func.Entry);
   const auto RegparmInput = [&](const MedVar &V) {
     if (V.Kind != MedVar::Reg || V.SSAVer != 0 ||
-        (!llvm::is_contained(Convention->AlternateRegisterOrder, V.RegOff) &&
-         !(InheritedRegparm && V.Size == TRI.PointerSize &&
-           llvm::is_contained(
-               med_calling_conv_detail::i386NonstandardArgumentRegisters(),
-               V.RegOff))))
+        !llvm::is_contained(Convention->AlternateRegisterOrder, V.RegOff))
       return false;
     const auto Site = DefSites.find(V);
     return Site.Op && !Site.Ambiguous && Site.Block == EntryBlock &&
@@ -6212,6 +6200,23 @@ void recoverCallAbi(
   // A word forwarded untouched can first become visible at call binding.
   // Merge only those proved words, without filling unused EAX/EDX slots.
   auto &EntryOrder = Func.IntegerArgumentRegisters;
+  // The generated C prologue can reuse a preserved register for a
+  // stacked argument before any inline asm executes. A continuation
+  // with an inherited frame already has a private input order. Use
+  // the same observed entry words as the two writers, including a
+  // pushed word reloaded through a temporary by a fixed signature.
+  const bool InheritedRegparm =
+      ColdPart && MayForwardRegparm && !EntryOrder.empty() &&
+      EntryOrder.back() == x86reg::RBP && Func.MaxRegisterArguments < 0;
+  if (InheritedRegparm)
+    for (auto V : x86LinuxEntryRegisters(*Img, Func))
+      if (V.Size == TRI.PointerSize &&
+          llvm::is_contained(
+              med_calling_conv_detail::i386NonstandardArgumentRegisters(),
+              V.RegOff)) {
+        V.Kind = MedVar::Param;
+        PromoteParams.insert_or_assign(V.RegOff, V);
+      }
   if (KernelRegparm && !PromoteParams.empty() && !EntryOrder.empty() &&
       (EntryOrder.back() == x86reg::RBP ||
        llvm::is_contained(

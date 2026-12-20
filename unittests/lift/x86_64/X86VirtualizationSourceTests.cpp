@@ -4038,31 +4038,43 @@ TEST(X86LinuxKernelSource, ColdFrameReturnsTheParentsSavedWordOnI386) {
 TEST(X86LinuxKernelSource, ColdFrameBindsForwardedWordsBeforeInheritedEbp) {
   // A private continuation uses the old frame and forwards ESI only
   // through a stack argument. Its C prologue may reuse ESI for arg3.
-  auto I = image(Arch::X86, BinaryFormat::ELF,
-                 {0x55, 0x89, 0xe5, 0x56, 0x89, 0xc6, 0xeb, 0,    0x89, 0x45,
-                  0xf0, 0x56, 0x89, 0xf8, 0x89, 0xda, 0x8b, 0x4d, 0xf0, 0xe8,
-                  4,    0,    0,    0,    0x58, 0x5e, 0xc9, 0xc3, 0x01, 0xd0,
-                  0x01, 0xc8, 0x03, 0x44, 0x24, 4,    0xc3});
-  I.Symbols.front().Name = "sample";
-  I.Symbols.front().Origin = NameOrigin::Stated;
-  I.Symbols.front().Size = 8;
-  I.Entry = Entry + 8;
-  I.addSymbol("sample.cold", I.Entry, 20, true).Origin = NameOrigin::Stated;
-  I.addSymbol("consumer", Entry + 28, 9, true).Origin = NameOrigin::Stated;
-  markLinkedKernel(I);
-  readX86LinuxPatchSites(I);
-  checkKernelProjection(
-      I,
-      [](const MedFunc &F, llvm::StringRef C) {
-        ASSERT_EQ(F.CallInfos.size(), 1u);
-        ASSERT_EQ(F.CallInfos.front().Args.size(), 4u);
-        ASSERT_EQ(F.Params.size(), 5u) << C.str();
-        EXPECT_EQ(F.Params[2].RegOff, x86reg::RSI);
-        EXPECT_EQ(F.Params.back().RegOff, x86reg::RBP);
-        EXPECT_FALSE(C.contains("%%esi")) << C.str();
-        EXPECT_FALSE(C.contains("no recovered")) << C.str();
-      },
-      Entry + 28);
+  // Exercise both a direct operand and a reload of the second word.
+  for (bool Reload : {false, true}) {
+    std::vector<uint8_t> Code = {0x55, 0x89, 0xe5, 0x56, 0x89, 0xc6, 0xeb,
+                                 0,    0x89, 0x45, 0xf0, 0x56, 0x89, 0xf8,
+                                 0x89, 0xda, 0x8b, 0x4d, 0xf0};
+    if (Reload)
+      Code.push_back(0x53); // push ebx
+    Code.insert(Code.end(), {0xe8, 6, 0, 0, 0, 0x83, 0xc4,
+                             uint8_t(Reload ? 8 : 4), 0x5e, 0xc9, 0xc3});
+    const unsigned Target = Code.size();
+    Code.insert(Code.end(), {0x01, 0xd0, 0x01, 0xc8, 0x03, 0x44, 0x24,
+                             uint8_t(Reload ? 8 : 4), 0xc3});
+    auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Name = "sample";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Symbols.front().Size = 8;
+    I.Entry = Entry + 8;
+    I.addSymbol("sample.cold", I.Entry, Target - 8, true).Origin =
+        NameOrigin::Stated;
+    I.addSymbol(Reload ? "proc_dointvec_minmax" : "consumer", Entry + Target, 9,
+                true)
+        .Origin = NameOrigin::Stated;
+    markLinkedKernel(I);
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(
+        I,
+        [&](const MedFunc &F, llvm::StringRef C) {
+          ASSERT_EQ(F.CallInfos.size(), 1u);
+          ASSERT_EQ(F.CallInfos.front().Args.size(), Reload ? 5u : 4u);
+          ASSERT_EQ(F.Params.size(), 5u) << C.str();
+          EXPECT_EQ(F.Params[2].RegOff, x86reg::RSI);
+          EXPECT_EQ(F.Params.back().RegOff, x86reg::RBP);
+          EXPECT_FALSE(C.contains("%%esi")) << C.str();
+          EXPECT_FALSE(C.contains("no recovered")) << C.str();
+        },
+        Entry + Target);
+  }
 }
 
 TEST(X86LinuxKernelSource, ColdFrameFollowsInternalColdEdgesOnI386) {
