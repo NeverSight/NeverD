@@ -18106,7 +18106,12 @@ that sends control back to the head of its own loop decides whether the
 loop goes round again, as the `while` of a `do` does: it stays that loop's
 own and is not joined to a test before it that leaves the loop, unless the
 loop holds nothing but tests from its head to that one, which are then one
-condition as the source's `while (a && b);` is. A call whose integer
+condition as the source's `while (a && b);` is. A loop whose head's test,
+with the tests joined to it, sends one way round again and the other to
+where the loop's `break` goes, and that writes nothing else, is written as
+that statement: `while (c);`, with no body. A loop that computes something
+for its test under a name computes it each time round and keeps the body
+that holds the name: `while (1) { v = ...; if (...) break; }`. A call whose integer
 result only its block's test reads, once and among constants, with no later
 block handed what the call left, is written in the test: `if (f(a) == 0)`.
 The test may read memory through that result, which it can only do after

@@ -5098,10 +5098,53 @@ TEST(FastDecompile, ALoopOfTestsOnlyHasOneCondition) {
                           0x3e, 0x00, 0x74, 0xf7, 0xc3};
   const std::string Wait =
       functionText(decompileCode(Code, {{0x401000, "wait"}}), "wait");
-  EXPECT_EQ(timesWritten(Wait, "break;"), 1u) << Wait;
-  EXPECT_NE(Wait.find("(uint32_t)rdi == 0 || *(uint32_t *)rsi != 0"),
-            std::string::npos)
+  EXPECT_NE(
+      Wait.find("    while ((uint32_t)rdi != 0 && *(uint32_t *)rsi == 0);\n"),
+      std::string::npos)
       << Wait;
+  EXPECT_EQ(Wait.find("break;"), std::string::npos) << Wait;
+  EXPECT_EQ(Wait.find("while (1)"), std::string::npos) << Wait;
+}
+
+// A loop that holds nothing but its test waits for it: the test is the
+// condition of a `while` with no body, and a call only the test reads is
+// written in it. What the loop computes for its test under a name is
+// computed each time round, so that loop keeps its body.
+//
+//   spin:   1: cmpl $0, (%rdi); je 1b; ret
+//   poll:   push %rbx; mov %rdi, %rbx; 1: mov %rbx, %rdi; call ready;
+//           test %eax, %eax; je 1b; xor %eax, %eax; pop %rbx; ret
+//   ready:  mov (%rdi), %eax; ret
+//   square: 1: mov (%rdi), %eax; imul %eax, %eax; test %eax, %eax; je 1b;
+//           xor %eax, %eax; ret
+TEST(FastDecompile, ALoopThatOnlyTestsIsAWhileWithNoBody) {
+  const uint8_t Code[] = {
+      // spin
+      0x83, 0x3f, 0x00, 0x74, 0xfb, 0xc3, 0xcc, 0xcc,
+      // poll
+      0x53, 0x48, 0x89, 0xfb, 0x48, 0x89, 0xdf, 0xe8, 0x08, 0x00, 0x00, 0x00,
+      0x85, 0xc0, 0x74, 0xf4, 0x31, 0xc0, 0x5b, 0xc3,
+      // ready
+      0x8b, 0x07, 0xc3, 0xcc,
+      // square
+      0x8b, 0x07, 0x0f, 0xaf, 0xc0, 0x85, 0xc0, 0x74, 0xf7, 0x31, 0xc0, 0xc3};
+  const std::string Text = decompileCode(Code, {{0x401000, "spin"},
+                                                {0x401008, "poll"},
+                                                {0x40101c, "ready"},
+                                                {0x401020, "square"}});
+  const std::string Spin = functionText(Text, "spin");
+  EXPECT_NE(Spin.find("    while (*(uint32_t *)rdi == 0);\n"),
+            std::string::npos)
+      << Spin;
+  EXPECT_EQ(Spin.find("break;"), std::string::npos) << Spin;
+  const std::string Poll = functionText(Text, "poll");
+  EXPECT_NE(Poll.find("    while ((uint32_t)ready(rbx) == 0);\n"),
+            std::string::npos)
+      << Poll;
+  EXPECT_EQ(Poll.find(" = ready("), std::string::npos) << Poll;
+  const std::string Square = functionText(Text, "square");
+  EXPECT_NE(Square.find("    while (1) {\n"), std::string::npos) << Square;
+  EXPECT_EQ(timesWritten(Square, "break;"), 1u) << Square;
 }
 
 // A call whose result only its block's test reads, once and among

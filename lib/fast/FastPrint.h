@@ -452,6 +452,13 @@ private:
     /// Where a break out of it arrives.
     uint32_t Exit;
     bool BreakUsed;
+    /// For a loop: where the line that opens it begins and ends in the
+    /// text, and whether the loop held nothing but the tests of one
+    /// condition and was written whole, as `while (c);`, in that line's
+    /// place.
+    size_t LineBegin = 0;
+    size_t LineEnd = 0;
+    bool Waits = false;
   };
   std::vector<Enclosing> Around;
   std::vector<uint8_t> Emitted;

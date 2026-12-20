@@ -3621,6 +3621,40 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
       Out->append("}\n");
     }
   };
+  // A loop that holds nothing but the tests of one condition waits until
+  // the condition fails: `while (a && b);`. One way leaves as the loop's
+  // `break` does and the other goes round again, and nothing was written
+  // for the loop before its head's test, which would be computed each
+  // time round: the line that opened the loop is this line instead.
+  if (!Dry && !Around.empty() && Around.back().IsLoop &&
+      Around.back().Head == X && Next == X && !Around.back().Waits &&
+      Out->size() == Around.back().LineEnd &&
+      ((Then == Arm::Falls && Else == Arm::Break) ||
+       (Then == Arm::Break && Else == Arm::Falls))) {
+    const bool Repeats = Then == Arm::Falls;
+    Enclosing &Loop = Around.back();
+    Out->resize(Loop.LineBegin);
+    if (LineMarks)
+      for (auto &Mark : llvm::reverse(*LineMarks)) {
+        if (Mark.first <= Loop.LineBegin)
+          break;
+        Mark.first = Loop.LineBegin;
+      }
+    mark(End.Address);
+    for (const JoinedTest &Test : llvm::drop_begin(Whole.Tests))
+      for (const Statement &Joined : Body->statements(Body->Blocks[Test.Block]))
+        mark(Joined.Address);
+    Out->append(4 * (Level - 1), ' ');
+    Out->append("while (");
+    tests(Whole, Whole.Tests.size(), /*Negated=*/!Repeats, PrecLowest);
+    Out->append(");\n");
+    Done();
+    passTo(Arm::Break, Repeats ? Whole.ElseFrom : Whole.TakenFrom,
+           Repeats ? Whole.Else : Whole.Taken);
+    Loop.BreakUsed = true;
+    Loop.Waits = true;
+    return true;
+  }
   // The branch each way leaves from: this block's, or a joined test's.
   const auto EndOf = [&](uint32_t From) {
     return From == X ? &End : &Body->statements(Body->Blocks[From]).back();
@@ -4089,16 +4123,21 @@ bool FunctionPrinter::tree(uint32_t X, uint32_t Next) {
       Out->append(":\n");
       NeedsLabel[X] = 2;
     }
+  }
+  Around.push_back({true, X, firstWritten(Exits, 0, Next), false});
+  if (!Dry) {
+    Around.back().LineBegin = Out->size();
     indent();
     Out->append("while (1) {\n");
+    Around.back().LineEnd = Out->size();
   }
   ++Level;
-  Around.push_back({true, X, firstWritten(Exits, 0, Next), false});
   sequence(X, X);
   bool Falls = Around.back().BreakUsed;
+  const bool Waits = Around.back().Waits;
   Around.pop_back();
   --Level;
-  if (!Dry) {
+  if (!Dry && !Waits) {
     indent();
     Out->append("}\n");
   }
