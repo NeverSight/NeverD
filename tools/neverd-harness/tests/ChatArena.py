@@ -381,7 +381,7 @@ def profile(cli, model):
             context=live.WINDOW,
             output=1024,
             timeoutSeconds=live.TIMEOUT,
-            effort=model.get("reasoningEffort") or "server-default",
+            effort=score.effort_policy(model),
         ),
         defaults="No default-track recordings",
     )
@@ -438,7 +438,7 @@ def record(plan, cli, model, server=None):
                 live.check(c.invoke("updateToolAccess", row["toolAccess"]))
                 live.check(c.state["toolAccess"] == row["toolAccess"])
             settings = c.state["modelSettings"]
-            live.check((settings.get("reasoningEffort") or "server-default") == row["effort"])
+            live.check(score.effort_policy(settings) == row["effort"])
             # Only the built-in public scripts are runnable. Never export
             # error bodies, request headers or private state.
             play = holdout.play if dialogue else smoke

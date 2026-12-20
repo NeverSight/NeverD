@@ -2153,6 +2153,14 @@ Analysis revision %3 · %4</source>
         <source>Effort: %1</source>
         <translation>الجهد: %1</translation>
     </message>
+    <message>
+        <source>Auto</source>
+        <translation>تلقائي</translation>
+    </message>
+    <message>
+        <source>Adjusts reasoning to the task without changing models. Uses the provider default if support is unknown.</source>
+        <translation>يضبط جهد الاستدلال حسب المهمة دون تبديل النموذج. يستخدم إعداد المزوّد الافتراضي عند غياب معلومات الدعم.</translation>
+    </message>
 </context>
 <context>
     <name>ReviewView</name>
@@ -3695,8 +3703,8 @@ Notes, scripts and reports appear here.</source>
         <translation>حقل إخراج غير صالح لـ Chat Completions.</translation>
     </message>
     <message>
-        <source>Unsupported reasoning effort. Leave it empty to use the server default.</source>
-        <translation>جهد الاستدلال غير مدعوم. اتركه فارغًا لاستخدام الإعداد الافتراضي للخادم.</translation>
+        <source>Unsupported reasoning effort. Leave it empty for Auto.</source>
+        <translation>جهد الاستدلال غير مدعوم. اترك الحقل فارغًا للضبط التلقائي.</translation>
     </message>
     <message>
         <source>Enter the Claude API version as YYYY-MM-DD.</source>

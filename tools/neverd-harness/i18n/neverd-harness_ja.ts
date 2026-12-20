@@ -2153,6 +2153,14 @@ Analysis revision %3 · %4</source>
         <source>Effort: %1</source>
         <translation>推論: %1</translation>
     </message>
+    <message>
+        <source>Auto</source>
+        <translation>自動</translation>
+    </message>
+    <message>
+        <source>Adjusts reasoning to the task without changing models. Uses the provider default if support is unknown.</source>
+        <translation>モデルを切り替えずにタスクに応じて推論強度を調整します。対応状況が不明な場合はプロバイダーの既定値を使います。</translation>
+    </message>
 </context>
 <context>
     <name>ReviewView</name>
@@ -3695,8 +3703,8 @@ Notes, scripts and reports appear here.</source>
         <translation>Chat Completions の出力フィールドが無効です。</translation>
     </message>
     <message>
-        <source>Unsupported reasoning effort. Leave it empty to use the server default.</source>
-        <translation>未対応の推論の強度です。サーバーの既定値を使用するには空欄にしてください。</translation>
+        <source>Unsupported reasoning effort. Leave it empty for Auto.</source>
+        <translation>未対応の推論強度です。自動にするには空欄にしてください。</translation>
     </message>
     <message>
         <source>Enter the Claude API version as YYYY-MM-DD.</source>

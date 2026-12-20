@@ -2861,6 +2861,31 @@ void HarnessLoop::waitForRetry(QJsonObject event, int delay, int attempt,
   QTimer::singleShot(delay, Qt::PreciseTimer, this,
                      summary ? &HarnessLoop::compactNext : &HarnessLoop::next);
 }
+ModelProfile HarnessLoop::profileForTurn() const {
+  auto requestProfile = Profile;
+  // Only a plain text length stop spends a follow-up. Empty-answer retries,
+  // summaries and tool turns keep their own effort policy.
+  if (TextFollowups)
+    requestProfile.useTextContinuationEffort();
+  else if (RequestedShorterReply)
+    requestProfile.useShortReplyEffort(PlainChat);
+  else if (Profile.ReasoningEffort.isEmpty()) {
+    // Use the task contract and actual exchanges, not language-specific
+    // keywords or the number of HTTP attempts. A retry is not a harder task.
+    using Task = ModelProfile::EffortTask;
+    auto task = Task::Conversation;
+    if (!PlainChat || OutputSchema || Current.size() > 1 ||
+        RequestedArgumentCorrection || RequestedAnswerCorrection)
+      task = Task::Analysis;
+    else if (PastGroups.isEmpty() && Checkpoint.isEmpty() &&
+             Prompt.size() <= model_limits::kQuickChatCharacters &&
+             !Prompt.contains('\n') && !Prompt.contains('\r'))
+      task = Task::Quick;
+    requestProfile.useAutomaticEffort(task);
+  }
+  return requestProfile;
+}
+
 void HarnessLoop::next() {
   if (!Running || Completing)
     return;
@@ -2871,13 +2896,7 @@ void HarnessLoop::next() {
   if (!applySteering())
     return;
   const bool shortAnswer = AllowTextContinuation && RequestedShorterReply;
-  auto requestProfile = Profile;
-  // Only a plain text length stop spends a follow-up. Empty-answer retries,
-  // summaries and tool turns keep their own effort policy.
-  if (TextFollowups)
-    requestProfile.useTextContinuationEffort();
-  else if (RequestedShorterReply)
-    requestProfile.useShortReplyEffort(PlainChat);
+  const auto requestProfile = profileForTurn();
   if (!ContinuationPrefix.isEmpty() || RecoveringOverflow || shortAnswer) {
     const auto instructions = requestInstructions();
     qint64 estimate = 0;
@@ -3012,7 +3031,7 @@ void HarnessLoop::next() {
                              ? history(minimumCheckpoint(), {}, Current)
                              : Current;
     const auto floor = ContextUsage::estimate(
-        ProviderCodec::request(Profile, instructions, minimum,
+        ProviderCodec::request(requestProfile, instructions, minimum,
                                BeforeHandoff ? VisibleTools : QJsonArray{}));
     if (floor > allowance || (BeforeHandoff && !PastGroups.isEmpty() &&
                               floor >= Profile.compactionThreshold())) {
@@ -3195,8 +3214,9 @@ void HarnessLoop::beginCompaction(bool forReplay) {
     PreflightTimer.start(std::min(model_limits::kPreflightLimitMs,
                                   Profile.TimeoutSeconds * 1000));
   SummaryRetries = 0;
+  const auto turnProfile = profileForTurn();
   CompactBeforeEstimate = ContextUsage::estimate(ProviderCodec::request(
-      Profile, requestInstructions(), History, VisibleTools));
+      turnProfile, requestInstructions(), History, VisibleTools));
   CompactSummary.clear();
   CompactRetryReason.clear();
   CompactRetryAfterLimit = false;
@@ -3235,7 +3255,7 @@ void HarnessLoop::beginCompaction(bool forReplay) {
                                 const QJsonArray &current,
                                 const QString &summary = {}) {
     return ContextUsage::estimate(ProviderCodec::request(
-        Profile, requestInstructions(),
+        turnProfile, requestInstructions(),
         withInvestigation(history(summary, groups, current)), VisibleTools));
   };
   // A cached system prompt alone says nothing about reuse of the transcript.
@@ -3436,7 +3456,7 @@ void HarnessLoop::beginCompaction(bool forReplay) {
     older.append(ProviderCodec::message("user", task));
     // Changing tool choice or reasoning effort can invalidate the entire
     // cached prefix. acceptCompaction rejects calls before any dispatch.
-    auto profile = Profile;
+    auto profile = turnProfile;
     profile.OutputTokens = CompactOutputLimited
                                ? checkpointHeadroom(Profile)
                                : Profile.compactionOutputTokens();
@@ -3471,7 +3491,8 @@ bool HarnessLoop::tryChatPrefix(const QJsonArray &older) {
   auto prior = history(Checkpoint, PastGroups, {});
   prior.removeLast(); // Last assistant answer was not in the previous POST.
   const auto system = requestInstructions();
-  const auto wire = ProviderCodec::request(Profile, system, prior, {});
+  auto profile = profileForTurn();
+  const auto wire = ProviderCodec::request(profile, system, prior, {});
   if (stateHash(wire) != PreviousChatInput)
     return false;
 
@@ -3480,7 +3501,6 @@ bool HarnessLoop::tryChatPrefix(const QJsonArray &older) {
       "user", compactionInstructions() + "\n" + checkpointHint() +
                   "\nCurrent user request (retain exactly in intent):\n" +
                   Prompt));
-  auto profile = Profile;
   profile.OutputTokens = Profile.compactionOutputTokens();
   const auto request = ProviderCodec::request(profile, system, input, {});
   if (ContextUsage::estimate(request) > profile.compactionThreshold())
@@ -3520,11 +3540,12 @@ void HarnessLoop::compactNext() {
     const bool reused = !PrepareOnly && !Prepared.Summary.isEmpty();
     if (reused)
       Prepared = {};
+    const auto requestProfile = profileForTurn();
     const auto nextRequest = [&](const QString &summary) {
       const auto candidate =
           withInvestigation(history(summary, RetainedGroups, RetainedCurrent));
-      return ProviderCodec::request(Profile, requestInstructions(), candidate,
-                                    VisibleTools);
+      return ProviderCodec::request(requestProfile, requestInstructions(),
+                                    candidate, VisibleTools);
     };
     const auto trigger = Profile.compactionThreshold();
     // Attach originals only to the final handoff. Never drop a report path

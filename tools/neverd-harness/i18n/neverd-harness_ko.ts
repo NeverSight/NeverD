@@ -2153,6 +2153,14 @@ Analysis revision %3 · %4</source>
         <source>Effort: %1</source>
         <translation>추론: %1</translation>
     </message>
+    <message>
+        <source>Auto</source>
+        <translation>자동</translation>
+    </message>
+    <message>
+        <source>Adjusts reasoning to the task without changing models. Uses the provider default if support is unknown.</source>
+        <translation>모델을 바꾸지 않고 작업에 맞춰 추론 강도를 조절합니다. 지원 여부가 불분명하면 공급자 기본값을 사용합니다.</translation>
+    </message>
 </context>
 <context>
     <name>ReviewView</name>
@@ -3695,8 +3703,8 @@ Notes, scripts and reports appear here.</source>
         <translation>Chat Completions의 출력 필드가 잘못되었습니다.</translation>
     </message>
     <message>
-        <source>Unsupported reasoning effort. Leave it empty to use the server default.</source>
-        <translation>지원되지 않는 추론 강도입니다. 서버 기본값을 사용하려면 비워 두세요.</translation>
+        <source>Unsupported reasoning effort. Leave it empty for Auto.</source>
+        <translation>지원하지 않는 추론 강도입니다. 자동으로 설정하려면 비워 두세요.</translation>
     </message>
     <message>
         <source>Enter the Claude API version as YYYY-MM-DD.</source>

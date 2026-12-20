@@ -1919,6 +1919,8 @@ private:
       open("/effort auto");
       expected["reasoningEffort"] = "";
       QTRY_COMPARE(workspace.modelSettings(), expected);
+      QTRY_COMPARE(quick->property("currentText").toString(), "Auto");
+      QVERIFY(quick->property("defaultHint").toString().contains("model"));
       QTest::keyClick(window, Qt::Key_M, control | Qt::ShiftModifier);
       QTRY_VERIFY(popup->property("opened").toBool());
       QTest::keyClick(window, Qt::Key_Down);

@@ -2153,6 +2153,14 @@ Analysis revision %3 · %4</source>
         <source>Effort: %1</source>
         <translation>推理：%1</translation>
     </message>
+    <message>
+        <source>Auto</source>
+        <translation>自动</translation>
+    </message>
+    <message>
+        <source>Adjusts reasoning to the task without changing models. Uses the provider default if support is unknown.</source>
+        <translation>根据任务自动调整推理强度，不切换模型。无法确认支持的档位时，沿用服务端默认值。</translation>
+    </message>
 </context>
 <context>
     <name>ReviewView</name>
@@ -3695,8 +3703,8 @@ Notes, scripts and reports appear here.</source>
         <translation>Chat Completions 的输出字段无效。</translation>
     </message>
     <message>
-        <source>Unsupported reasoning effort. Leave it empty to use the server default.</source>
-        <translation>不支持的思考强度。留空使用服务端默认值。</translation>
+        <source>Unsupported reasoning effort. Leave it empty for Auto.</source>
+        <translation>不支持此推理强度。留空以自动调整。</translation>
     </message>
     <message>
         <source>Enter the Claude API version as YYYY-MM-DD.</source>

@@ -2153,6 +2153,14 @@ Révision de l’analyse %3 · %4</translation>
         <source>Effort: %1</source>
         <translation>Effort : %1</translation>
     </message>
+    <message>
+        <source>Auto</source>
+        <translation>Auto</translation>
+    </message>
+    <message>
+        <source>Adjusts reasoning to the task without changing models. Uses the provider default if support is unknown.</source>
+        <translation>Adapte le raisonnement à la tâche sans changer de modèle. Si les niveaux pris en charge sont inconnus, utilise le réglage par défaut du fournisseur.</translation>
+    </message>
 </context>
 <context>
     <name>ReviewView</name>
@@ -3695,8 +3703,8 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <translation>Champ de sortie invalide pour Chat Completions.</translation>
     </message>
     <message>
-        <source>Unsupported reasoning effort. Leave it empty to use the server default.</source>
-        <translation>Effort de raisonnement non pris en charge. Laissez vide pour utiliser la valeur par défaut du serveur.</translation>
+        <source>Unsupported reasoning effort. Leave it empty for Auto.</source>
+        <translation>Effort de raisonnement non pris en charge. Laissez le champ vide pour le mode automatique.</translation>
     </message>
     <message>
         <source>Enter the Claude API version as YYYY-MM-DD.</source>

@@ -621,7 +621,8 @@ are desktop actions, not shell commands or requests to the model.
   the full label in your interface language. For example, `/effort xhigh`
   and, in English, `/effort Extra high` both pick **Extra high**, distinct
   from **Maximum** (`max`). `/effort default` and `/effort auto` both
-  select **Default**. Hover to see the server's level when known.
+  select **Auto**. Hover for the automatic policy and the provider's
+  default level when known.
   These changes apply to future requests in both chats.
   An unknown level stays in the editor and is never sent to the model.
 - **Either chat:** `/rewind` (also `/undo`) searches saved questions by
@@ -2096,19 +2097,44 @@ the profile loads. While waiting or offline, runs can still use the last
 confirmed number. A new limit applies to subsequent runs. Running tasks retain
 their original budgets.
 
-Optional reasoning effort maps to Responses `reasoning.effort`, Chat
-`reasoning_effort`, or Messages `output_config.effort`. When the model catalog
-reports `effort.supported_levels` and `effort.default_level`, the picker shows
-the supported choices and keeps the advertised level in the **Default**
-tooltip. Ordinary chat reserves the smaller of the configured output
+**Auto** is the default reasoning effort in the model form and both chats.
+It keeps the selected model, endpoint, tool permissions and output cap.
+It makes no classifier request. The CLI chooses a level locally before sizing
+and sending each request:
+
+| Request | Preferred effort |
+| --- | --- |
+| First plain chat message, one line up to 128 UTF-16 code units, no history or checkpoint | Low |
+| Longer, multiline or follow-up chat | Medium |
+| Investigation, attached context, goal, schema, tool results or corrections | High |
+
+This is a heuristic, not a semantic assessment of the question. Choose a
+manual level for a difficult short question. Retries alone do not raise
+effort. A manual selection takes precedence for normal turns. The existing
+short-answer recovery and checkpoint rules below remain separate.
+
+The saved empty `reasoningEffort` and the input alias `auto` mean Auto, not a
+wire value. The selected level maps to Responses `reasoning.effort`, Chat
+`reasoning_effort`, or Messages `output_config.effort`. Harness uses
+`effort.supported_levels` from the model catalog, preferring medium if low or
+high is unavailable. It never selects extra high or maximum automatically.
+Without a compatible level it omits the field and lets the provider decide.
+For missing metadata, only known first-party routes have built-in choices:
+the explicit [OpenAI](https://developers.openai.com/api/docs/guides/reasoning)
+and [Claude](https://platform.claude.com/docs/en/build-with-claude/effort)
+model IDs in [ModelProfile.cpp](models/ModelProfile.cpp), and native DeepSeek.
+Proxies do not inherit support based on a model name. The request record
+shows the actual wire fields; selecting Auto does not rewrite saved profiles.
+
+Ordinary chat reserves the smaller of the configured output
 allowance and the advertised
 `max_output_tokens`; discovering a large maximum never raises the user's cap.
 At `https://api.deepseek.com` (default HTTPS port), **Off** sends
 `thinking.type=disabled` without an effort on Chat Completions and Messages.
 Responses instead uses `reasoning.effort=none`. Otherwise Harness follows
 the [protocol-specific thinking settings](https://api-docs.deepseek.com/guides/thinking_mode/)
-and either leaves the main answer at the server default (high) or sends
-low, high or max. On this endpoint only, saved `medium` and `xhigh` map
+and uses low for quick requests and high for normal chat and analysis in
+Auto. On this endpoint only, saved `medium` and `xhigh` map
 to `high`. A gateway does not inherit this mapping from the model name.
 Independent chat summaries, empty-answer retries and generated titles prefer
 low, even with no effort metadata, unless thinking is off. After an output
@@ -2118,10 +2144,8 @@ route. These requests do not change the main answer setting.
 On Morph's HTTPS `api.morphllm.com/v1/responses` endpoint, the same text
 follow-ups request `reasoning.effort=none` for catalogued DeepSeek models.
 An alias or owner string alone does not opt a gateway into this behavior.
-On other routes, an empty effort leaves normal replies at the server default.
-Text recovery and independent chat summaries request low effort only if the
-service lists it or, without a list, an effort was configured. The native
-`thinking` switch is not sent to proxies.
+On other routes, Auto prefers low for text recovery and independent summaries
+when supported. The native `thinking` switch is not sent to proxies.
 
 Windows keys are encrypted with current-user DPAPI. macOS uses
 [Keychain generic-password items](https://developer.apple.com/documentation/security/adding-a-password-to-the-keychain);
@@ -3783,7 +3807,7 @@ peer slots are **scoring fixtures**, not measurements of those products.
 
 Create a local `pins.json` with all five slots. Replace example values
 before freezing. Use the exact CLI SHA-256 for NeverD and the effective
-effort (`server-default` if unset). A string instead of a settings object
+effort policy (`auto` if unset). A string instead of a settings object
 records a reason for unavailability. Do not include credentials or private
 URLs. Each peer may use the same schema for both tracks.
 
@@ -3791,7 +3815,7 @@ URLs. Each peer may use the same schema for both tracks.
 {
   "neverd": {
     "version": "CLI-SHA256",
-    "matched": {"model":"morph-dsv41flash-1214","route":"https://api.morphllm.com/v1/responses","context":12288,"output":1024,"timeoutSeconds":45,"effort":"server-default"},
+    "matched": {"model":"morph-dsv41flash-1214","route":"https://api.morphllm.com/v1/responses","context":12288,"output":1024,"timeoutSeconds":45,"effort":"auto"},
     "defaults": "not measured"
   },
   "deepseek-harness": {"version":null,"matched":"no common route","defaults":"not measured"},

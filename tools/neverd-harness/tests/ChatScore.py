@@ -23,6 +23,11 @@ STRATA = ("source", "suite", "track", "model", "currency", *DIMENSIONS)
 PROFILE = ("product", "version", "route", "context", "output", "timeoutSeconds", "effort")
 
 
+def effort_policy(settings):
+    """Keep Auto trials separate from historical server-default samples."""
+    return settings.get("reasoningEffort") or "auto"
+
+
 def task_digest(prompt, initial_context, expected, fault_plan):
     """Hash the planned task, never the product's answer, settings or random trial ID."""
     plan = ["chat-task-v1", prompt, initial_context, expected, fault_plan]
@@ -517,7 +522,7 @@ def fixture(cli):
                             context=actual[0],
                             output=actual[1],
                             timeoutSeconds=settings["timeoutSeconds"],
-                            effort=settings.get("reasoningEffort") or "server-default",
+                            effort=effort_policy(settings),
                             case="correct-and-continue",
                             repeat=repeat,
                             fault=fault,

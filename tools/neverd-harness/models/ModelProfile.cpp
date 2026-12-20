@@ -31,6 +31,28 @@ bool knownEffort(QStringView level) {
   return level == u"low" || level == u"medium" || level == u"high" ||
          level == u"xhigh" || level == u"max";
 }
+// Some first-party model lists omit effort metadata. Only use the common
+// low/medium/high subset on verified routes, never for a proxy or an alias.
+bool nativeEffortLevels(const ModelProfile &profile) {
+  const auto url = profile.endpoint();
+  const auto &model = profile.Model;
+  if (profile.Protocol == ModelProtocol::Messages)
+    return ModelProfile::sameServer(profile.BaseUrl,
+                                    "https://api.anthropic.com") &&
+           url.path() == "/v1/messages" &&
+           (model == "claude-opus-4-6" || model == "claude-sonnet-4-6" ||
+            model == "claude-opus-4-7" || model == "claude-opus-4-8" ||
+            model == "claude-opus-5" || model == "claude-sonnet-5" ||
+            model == "claude-opus-5-5" || model == "claude-haiku-5-5" ||
+            model == "claude-sonnet-5-5");
+  return ModelProfile::sameServer(profile.BaseUrl, "https://api.openai.com") &&
+         (url.path() == "/v1/responses" ||
+          url.path() == "/v1/chat/completions") &&
+         (model == "gpt-5.2" || model == "gpt-5.4" || model == "gpt-5.5" ||
+          model == "gpt-6.3-astra" ||
+          (model == "gpt-5.3-codex" &&
+           profile.Protocol == ModelProtocol::Responses));
+}
 bool deepSeekId(const QString &model) {
   return model.startsWith("deepseek-", Qt::CaseInsensitive) ||
          model.startsWith("deepseek/deepseek-", Qt::CaseInsensitive);
@@ -150,15 +172,36 @@ int ModelProfile::chatOutputLimit() const {
                   Capabilities["max_output_tokens"].toInt(OutputTokens));
 }
 
+void ModelProfile::useAutomaticEffort(EffortTask task) {
+  if (!ReasoningEffort.isEmpty())
+    return;
+  const auto levels =
+      Capabilities["effort"].toObject()["supported_levels"].toArray();
+  const bool deepSeek = officialDeepSeek();
+  if (levels.isEmpty() && !deepSeek && !nativeEffortLevels(*this))
+    return;
+
+  // Prefer an advertised middle level over forcing an extreme. Native
+  // DeepSeek maps medium and xhigh to high. Max and off are never automatic.
+  if (task == EffortTask::Quick && (levels.isEmpty() || levels.contains("low")))
+    ReasoningEffort = "low";
+  else if ((task == EffortTask::Analysis || deepSeek) &&
+           (levels.isEmpty() || levels.contains("high") ||
+            (deepSeek &&
+             (levels.contains("medium") || levels.contains("xhigh")))))
+    ReasoningEffort = "high";
+  else if (levels.isEmpty() || levels.contains("medium"))
+    ReasoningEffort = "medium";
+}
+
 void ModelProfile::useShortReplyEffort(bool plainChat) {
+  if (ReasoningEffort.isEmpty())
+    return useAutomaticEffort(EffortTask::Quick);
   if (ReasoningEffort == "off")
     return;
   const auto levels =
       Capabilities["effort"].toObject()["supported_levels"].toArray();
-  const bool configured = !ReasoningEffort.isEmpty();
-  if (plainChat ? (levels.isEmpty() ? officialDeepSeek() || configured
-                                    : levels.contains("low"))
-                : configured)
+  if (!plainChat || levels.isEmpty() || levels.contains("low"))
     ReasoningEffort = "low";
 }
 
@@ -290,8 +333,7 @@ bool ModelProfile::validate(QString &error, bool requireModel) const {
   }
   if (!ReasoningEffort.isEmpty() && !knownEffort(ReasoningEffort) &&
       !(ReasoningEffort == "off" && officialDeepSeek())) {
-    error = Text::tr("Unsupported reasoning effort. Leave it empty to use the "
-                     "server default.");
+    error = Text::tr("Unsupported reasoning effort. Leave it empty for Auto.");
     return false;
   }
   static const QRegularExpression version("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
@@ -377,6 +419,8 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
       result.endpoint().host() == "api.deepseek.com")
     result.CompletionTokenField = "auto";
   result.ReasoningEffort = value.value("reasoningEffort").toString();
+  if (result.ReasoningEffort == "auto")
+    result.ReasoningEffort.clear();
   if (result.officialDeepSeek())
     result.ReasoningEffort = result.deepSeekEffort();
   result.Capabilities = capabilities(value["capabilities"].toObject());

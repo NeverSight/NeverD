@@ -211,7 +211,7 @@ def project(cli, model, service, cap, server, *, join=False, workspace=False):
                 check(
                     settings["credentialId"]
                     and settings["reasoningEffort"]
-                    in ("", "off", "low", "medium", "high", "xhigh", "max")
+                    in ("", "auto", "off", "low", "medium", "high", "xhigh", "max")
                 )
                 home = c.root / "home"
                 home.mkdir(mode=0o700)
@@ -570,7 +570,7 @@ def trial(cli, version, model, service, name, server=None, prices=None):
             context=settings["contextTokens"],
             output=settings["outputTokens"],
             timeoutSeconds=settings["timeoutSeconds"],
-            effort=settings.get("reasoningEffort") or "server-default",
+            effort=score.effort_policy(settings),
             case=name,
             fault="cutoff" if last else name,
             taskDigest=digest,

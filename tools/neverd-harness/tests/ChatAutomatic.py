@@ -80,10 +80,7 @@ def trial(cli, pin, model, server, prices, name, delay, policy):
 
     budget = pin["matched"]
     with live.project(cli, model, "morph", budget["output"], server) as c:
-        live.check(
-            (c.state["modelSettings"].get("reasoningEffort") or "server-default")
-            == budget["effort"]
-        )
+        live.check(score.effort_policy(c.state["modelSettings"]) == budget["effort"])
         posts, history = [], []
         for question in warmups:
             warm, _, _, events = live.ask(c, question)

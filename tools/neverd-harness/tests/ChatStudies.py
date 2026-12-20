@@ -60,7 +60,7 @@ def sample(cli, pin, model, server, prices, name, delay, prompts, arm):
 
     with live.project(cli, model, "morph", pin["matched"]["output"], server) as c:
         live.check(
-            (c.state["modelSettings"].get("reasoningEffort") or "server-default")
+            score.effort_policy(c.state["modelSettings"])
             == pin["matched"]["effort"]
         )
         posts, warm_ids, answers = [], set(), []

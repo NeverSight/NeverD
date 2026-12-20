@@ -137,7 +137,7 @@ def sample(cli, version, model, server, prices, repeat, delay, join):
             context=live.WINDOW,
             output=1024,
             timeoutSeconds=live.TIMEOUT,
-            effort=c.state["modelSettings"].get("reasoningEffort") or "server-default",
+            effort=score.effort_policy(c.state["modelSettings"]),
             case=f"confirm-{delay}",
             repeat=repeat,
             delayMs=delay,

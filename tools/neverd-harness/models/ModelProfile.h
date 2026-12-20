@@ -42,6 +42,9 @@ struct ModelProfile {
   bool deepSeekChat() const;
   QString chatTokenField() const;
   int chatOutputLimit() const;
+  // Resolve the empty (Auto) setting only on a copy for one model request.
+  enum class EffortTask { Quick, Conversation, Analysis };
+  void useAutomaticEffort(EffortTask task);
   void useShortReplyEffort(bool plainChat);
   // For the tool-free review request, not the worker's conversation.
   void useGoalReviewEffort();
@@ -81,6 +84,9 @@ struct ModelProfile {
 };
 
 namespace model_limits {
+// Only a short, single-line opener without prior context takes the quick
+// chat path. Longer requests get the normal conversation allowance.
+inline constexpr qsizetype kQuickChatCharacters = 128;
 inline constexpr qint64 kMaxResponseBytes = 16 * 1024 * 1024;
 inline constexpr qint64 kMaxEventBytes = 8 * 1024 * 1024;
 // A 256k completion can repeat hundreds of bytes of SSE metadata per token.

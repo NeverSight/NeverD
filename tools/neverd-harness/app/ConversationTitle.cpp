@@ -50,7 +50,7 @@ void requestConversationTitle(ResearchRuntime &owner, ModelProfile profile,
   profile.OutputTokens = std::min(profile.OutputTokens, kTitleOutputTokens);
   profile.TimeoutSeconds =
       std::min(profile.TimeoutSeconds, kTitleTimeoutSeconds);
-  if (profile.officialDeepSeek())
+  if (profile.officialDeepSeek() || profile.ReasoningEffort.isEmpty())
     profile.useShortReplyEffort(true);
   else
     profile.ReasoningEffort.clear();

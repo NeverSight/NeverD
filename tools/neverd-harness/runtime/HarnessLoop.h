@@ -171,6 +171,7 @@ signals:
 
 private:
   void startTurn();
+  ModelProfile profileForTurn() const;
   void next();
   void appendText(const QString &text, bool final = false);
   QString visibleDraft() const;

@@ -990,7 +990,7 @@ private slots:
     QVERIFY(workspace.sendRequest(""));
     QTRY_COMPARE(server.Requests.size(), 1);
     QCOMPARE(server.Requests[0]["max_tokens"].toInt(), 2048);
-    QVERIFY(!server.Requests[0].contains("reasoning_effort"));
+    QCOMPARE(server.Requests[0]["reasoning_effort"].toString(), "low");
     auto message = ProviderCodec::message("assistant", "记住了。");
     message["reasoning_content"] = "not-public";
     const QJsonObject usage{
@@ -1006,6 +1006,10 @@ private slots:
     workspace.setDraft("写一首诗");
     QVERIFY(workspace.sendRequest(""));
     QTRY_COMPARE(server.Requests.size(), 2);
+    // Auto is still selected. This follow-up would use medium, but the
+    // gateway only offers low and high. Do not pin the opener's level.
+    QVERIFY(workspace.modelSettings()["reasoningEffort"].toString().isEmpty());
+    QVERIFY(!server.Requests[1].contains("reasoning_effort"));
     server.cutOff(1, profile.Protocol, "微风拂过，");
     QTRY_COMPARE(server.Requests.size(), 3);
     const auto request = server.Requests[2];
