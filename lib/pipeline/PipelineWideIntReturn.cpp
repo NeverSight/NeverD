@@ -19,6 +19,7 @@
 #include "neverd/Common.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.h"
+#include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/LowInstructionOperations.h"
 #include "neverd/ir/med/ARM/ARMCallObservations.h"
@@ -680,11 +681,16 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
                                        Call.Output.Id, Call.Output.SSAVer});
         if (PhiBlocks == Index.PhiBlocksByArg.end())
           return false;
-        if (Img.Arch == Arch::ARM && FunctionIndex < Result.LowFuncs.size() &&
+        if ((Img.Arch == Arch::ARM ||
+             (Img.Arch == Arch::X86 && Call.Opcode == NdOp::CALL)) &&
+            FunctionIndex < Result.LowFuncs.size() &&
             Result.LowFuncs[FunctionIndex].Entry == MF.Entry) {
-          if (!Index.UnreadHighResults)
-            Index.UnreadHighResults = armCallsWithUnreadHighResult(
-                Result.LowFuncs[FunctionIndex], MF);
+          if (!Index.UnreadHighResults) {
+            const auto &Low = Result.LowFuncs[FunctionIndex];
+            Index.UnreadHighResults =
+                Img.Arch == Arch::ARM ? armCallsWithUnreadHighResult(Low, MF)
+                                      : i386UnreadHighResultSites(Low);
+          }
           if (Index.UnreadHighResults->count(Call.Addr))
             return false;
         }

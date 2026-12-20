@@ -2144,6 +2144,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
       ReturnProtectionAddressReads = std::move(Projection->AddressReads);
     }
   Func.Entry = Med.Entry;
+  Func.I386Regparm = Med.I386Regparm;
   Func.AArch64SVEContextRestore = Med.AArch64SVEContextRestore;
   Func.FrameBytes = Med.FrameBytes;
   Func.ImageBytes = Med.ImageBytes;

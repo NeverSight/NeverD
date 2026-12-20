@@ -25,6 +25,7 @@
 #include "../X86/X64DispatchFrame.h"
 #include "../X86/X86GetPcThunk.h"
 #include "../render/ARM/AArch64SVEContextRestore.h"
+#include "../render/X86/I386Regparm.h"
 #include "../render/X86/I386WideStackArguments.h"
 #include "../render/X86/Win64CallStackInput.h"
 #include "../render/X86/X86NativeFeatures.h"
@@ -324,6 +325,8 @@ HighCWriter::conventionPrefix(const HighFunc &Func,
                               const std::optional<FunctionSym> &DebugFn) const {
   if (Func.SourceTypeHint)
     return sourceConventionAttribute(Func.SourceTypeHint->Convention).str();
+  if (Func.I386Regparm)
+    return i386RegparmAttribute(*Func.I386Regparm).str();
   if (Opts.TheArch == Arch::X64 && DebugFn) {
     // A Win64 member, an indirect result or a stated fastcall callee takes
     // the Microsoft convention. On System V (ELF and Mach-O) nothing differs
@@ -6263,7 +6266,8 @@ HighCWriter::emittedParamIndices(const HighFunc &Func) const {
       EmittedParamIndices[Key] = All;
       return All;
     }
-  } else if (Func.SourceTypeHint) {
+  } else if (Func.SourceTypeHint || Func.I386Regparm) {
+    // Removing even an unread word moves later words to different slots.
     All.resize(N);
     for (size_t I = 0; I < N; ++I)
       All[I] = I;

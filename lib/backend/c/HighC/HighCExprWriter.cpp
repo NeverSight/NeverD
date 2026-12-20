@@ -1551,9 +1551,19 @@ std::string HighCWriter::renderUnaryOp(const HighExpr &E, int ParentPrec) {
       std::string LHS;
       if (!Call || SignedAtWidth)
         LHS = exprStr(*Print, 7);
-      if (!Call)
+      if (!Call) {
         if (const auto Certain = printedIntegerType(*Print))
           SignedAtWidth = Certain->first == Sz && Certain->second;
+        else if (const auto *Shown = forwardedExpr(Print);
+                 Shown && (Shown->Kind == ExprKind::Var ||
+                           Shown->Kind == ExprKind::Phi)) {
+          // An integer view of a pointer parameter prints as uintptr_t.
+          // Its unsigned comparison would admit negative error pointers.
+          if (const TypeRef T = declaredParamType(Shown->Var))
+            SignedAtWidth =
+                T->Kind == NdTypeKind::Int && T->Size == Sz && T->IsSigned;
+        }
+      }
       if (!SignedAtWidth)
         LHS = "(" + typeToC(NdType::makeInt(Sz, true)) + ")" +
               exprStr(*Print, 99);

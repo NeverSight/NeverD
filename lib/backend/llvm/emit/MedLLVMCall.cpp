@@ -40,6 +40,7 @@
 #include "neverd/ir/low/X86/X87ImportCall.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedReturnValue.h"
+#include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/libc/LibCFloatingArguments.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCVariadicArguments.h"
@@ -2314,6 +2315,10 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         CalleeTy, Callable, CoercedArgs, AuthenticationBundles,
         CalleeTy->getReturnType()->isVoidTy() ? "" : "call");
     Call->setCallingConv(Callee->getCallingConv());
+    if (Callee->isDeclaration() && Callable == Callee && !Callee->isVarArg() &&
+        Op.IntegerCallSignature)
+      if (auto Prefix = i386LinuxWordRegparm(Img, Op, Callee->arg_size()))
+        Callee->addFnAttr(LLVMSourceI386Regparm, std::to_string(*Prefix));
     if (Callee->isDeclaration() &&
         isWin64WordPairCall(Op, TargetArch, TargetFormat))
       Call->addFnAttr(llvm::Attribute::get(*Ctx, LLVMWin64WordPairCall));

@@ -24,6 +24,7 @@
 #include "../UnalignedMemory.h"
 #include "../VariadicImportStub.h"
 #include "../render/MIPS/MIPSScalar.h"
+#include "../render/X86/I386Regparm.h"
 #include "../render/X86/Win64CallStackInput.h"
 #include "../render/X86/X86AtomicRmw.h"
 #include "../render/X86/X86Bound.h"
@@ -2283,6 +2284,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     uint16_t ResultBytes = 0;
     bool IntegerCallsOnly = true;
     bool Win64WordPairCallsOnly = true;
+    std::optional<uint8_t> I386Regparm;
     bool Win32MathCallsOnly = true;
   };
   std::map<std::string, CallUse> CallUses;
@@ -2344,7 +2346,12 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
                 throw std::invalid_argument(
                     "HighC callees disagree on MIPS instruction mode");
             }
-          CallUse &Use = CallUses[Name];
+          auto [UseIt, First] = CallUses.try_emplace(Name);
+          CallUse &Use = UseIt->second;
+          if (First)
+            Use.I386Regparm = E.I386Regparm;
+          else if (Use.I386Regparm != E.I386Regparm)
+            Use.I386Regparm.reset();
           Use.Win64WordPairCallsOnly &= E.Win64WordPairCall;
           if (Win32 && Use.Win32MathCallsOnly &&
               c_stub::isWin32SSE2MathName(Name)) {
@@ -2858,6 +2865,10 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     if (const auto Mode = MIPSCallModes.find(Name);
         Mode != MIPSCallModes.end() && !ImportSlot)
       OS << mips::instructionModeCAttribute(Mode->second, /*HasBody=*/false);
+    if (Opts.TheArch == Arch::X86 && !ImportSlot)
+      if (const auto It = CallUses.find(Name);
+          It != CallUses.end() && It->second.I386Regparm)
+        OS << i386RegparmAttribute(*It->second.I386Regparm);
     auto SourceSignature = SourceNativeSignatures.find(Name);
     if (SourceSignature != SourceNativeSignatures.end() &&
         !ConflictingSourceNativeSignatures.count(Name)) {

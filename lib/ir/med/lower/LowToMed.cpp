@@ -876,6 +876,30 @@ void LowToMedConverter::bindScalarCall(MedBlock &Block, MedOp &MOp,
   }
 }
 
+// A direct helper consuming a complete first EDX:EAX argument can prove
+// the width of an immediately forwarded callback result. Keep the callback
+// indirect. Only cross the stack setup in this block, never a partial write
+// to either word, another call, or an opaque operation.
+static std::optional<va_t> forwardedI386Pair(const MedBlock &Block) {
+  for (const auto &Op : llvm::reverse(Block.Ops)) {
+    if (Op.Opcode == NdOp::INDIR_CALL && !Op.IsTailCall && !Op.SourceCallHint &&
+        !Op.ScalarCallSignature && !Op.IntegerCallSignature &&
+        !Op.X87ArgumentInput && Op.Output.Kind == MedVar::Reg &&
+        Op.Output.RegOff == x86reg::RAX && Op.Output.Size == 4)
+      return Op.Addr;
+    if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
+        Op.Inputs[0].Kind == MedVar::Reg && Op.Inputs[0].RegOff == x86reg::RSP)
+      continue;
+    if (Op.Opcode != NdOp::INT_SUB || Op.Output.Kind != MedVar::Reg ||
+        Op.Output.RegOff != x86reg::RSP || Op.NumInputs != 2 ||
+        Op.Inputs[0].Kind != MedVar::Reg ||
+        Op.Inputs[0].RegOff != x86reg::RSP || !Op.Inputs[1].isConst() ||
+        Op.Inputs[1].ConstVal != 4)
+      break;
+  }
+  return std::nullopt;
+}
+
 void LowToMedConverter::bindIntegerCall(
     MedBlock &Block, MedOp &MOp, const LowOp &LOp,
     const FixedIntegerCallArguments &Signature, bool TailCall) {
@@ -2738,6 +2762,9 @@ MedFunc LowToMedConverter::convertFunction(
           }
         } else if (MOp.Opcode == NdOp::CALL) {
           const auto BindKernel = [&](const X86LinuxCall &ABI) {
+            if (ABI.I386FirstArgumentPair)
+              if (auto Producer = forwardedI386Pair(MB))
+                LinuxWideSites.push_back(*Producer);
             MOp.NumInputs = 1;
             bindIntegerCall(MB, MOp, LOp, ABI.Arguments, TailCall);
             MOp.CallPreservedGPRs = ABI.Preserved;

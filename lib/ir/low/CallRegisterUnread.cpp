@@ -315,10 +315,11 @@ bool armArgumentEffect(const LowFunc &Func, LocalRegisterEffect &Effect,
   return true;
 }
 
-/// The high result word of an ARM32 call is also the second argument word
+/// The high result word (ARM R1 or i386 EDX) can be an implicit argument
 /// of the next call. Prove it overwritten before any read, including a
 /// return that might forward it. An overwrite on just one path is not enough.
-class ARMHighWordFlow {
+class HighWordFlow {
+  const TargetRegInfo &TRI;
   struct Node {
     unsigned Missing = 0;
     bool Proved = false;
@@ -340,6 +341,8 @@ class ARMHighWordFlow {
   }
 
 public:
+  explicit HighWordFlow(Arch A) : TRI(getTargetRegInfo(A)) {}
+
   size_t entry() { return newNode(); }
   bool admit(size_t Count) { return charge(Budget, Count); }
 
@@ -349,7 +352,6 @@ public:
   bool add(const LowFunc &F, size_t Entry,
            llvm::function_ref<size_t(const LowOp &)> Callee,
            llvm::function_ref<void(va_t, size_t)> Record) {
-    const auto &TRI = getTargetRegInfo(Arch::ARM);
     const auto Reg = TRI.IntReturnReg2;
     const auto Bytes = TRI.integerReturnWordBytes();
     if (F.Blocks.empty() || F.Blocks.front().StartAddr != F.Entry)
@@ -442,7 +444,7 @@ public:
 void addARMHighWordOverwrites(llvm::ArrayRef<LowFunc> Functions,
                               std::map<va_t, GPRFamilyMask> &Unread,
                               llvm::function_ref<LowFunc(va_t)> ReadOmitted) {
-  ARMHighWordFlow Flow;
+  HighWordFlow Flow(Arch::ARM);
   if (!Flow.admit(Functions.size()))
     return;
   llvm::DenseMap<va_t, size_t> Entries;
@@ -487,13 +489,13 @@ void addARMHighWordOverwrites(llvm::ArrayRef<LowFunc> Functions,
       Unread[Entry] |= kARMHighWordArgument;
 }
 
-std::set<va_t>
-armUnreadHighResultSites(const LowFunc &F,
-                         llvm::function_ref<bool(const LowOp &)> Overwrites) {
-  ARMHighWordFlow Flow;
+static std::set<va_t>
+unreadHighResultSites(Arch A, const LowFunc &F,
+                      llvm::function_ref<bool(const LowOp &)> Overwrites) {
+  HighWordFlow Flow(A);
   std::vector<std::pair<va_t, size_t>> Sites;
   const auto Target = [&](const LowOp &Op) {
-    return ARMHighWordFlow::known(Overwrites(Op));
+    return HighWordFlow::known(Overwrites(Op));
   };
   const auto Record = [&](va_t At, size_t Id) { Sites.emplace_back(At, Id); };
   if (!Flow.add(F, Flow.entry(), Target, Record))
@@ -504,6 +506,17 @@ armUnreadHighResultSites(const LowFunc &F,
     if (Flow.proved(Id))
       Unread.insert(At);
   return Unread;
+}
+
+std::set<va_t>
+armUnreadHighResultSites(const LowFunc &F,
+                         llvm::function_ref<bool(const LowOp &)> Overwrites) {
+  return unreadHighResultSites(Arch::ARM, F, Overwrites);
+}
+
+std::set<va_t> i386UnreadHighResultSites(const LowFunc &F) {
+  return unreadHighResultSites(Arch::X86, F,
+                               [](const LowOp &) { return false; });
 }
 
 GPRFamilyMask unreadAArch64VoidArguments(const BinaryImage &Image,

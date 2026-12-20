@@ -33,6 +33,7 @@
 #include "../pass/LLVMC/LLVMCLoopPhases.h"
 #include "../pass/LLVMC/LLVMCPadValueSlots.h"
 #include "../pass/LLVMC/LLVMCScalarLoopRecovery.h"
+#include "../render/X86/I386Regparm.h"
 #include "../render/X86/I386SegmentPair.h"
 #include "../render/X86/I386WideStackArguments.h"
 #include "../render/X86/Win64CallStackInput.h"
@@ -3416,7 +3417,17 @@ LLVMCWriter::sourceFunctionResultType(const llvm::Function &Function) const {
 
 llvm::StringRef
 LLVMCWriter::definitionConvention(const llvm::Function &Fn) const {
-  if (Opts.TheArch != Arch::X86 || Fn.isDeclaration() || Fn.isVarArg())
+  if (Opts.TheArch != Arch::X86 || Fn.isVarArg())
+    return {};
+  if (const auto Attr = Fn.getFnAttribute(LLVMSourceI386Regparm);
+      Attr.isValid()) {
+    unsigned Prefix;
+    if (Attr.getValueAsString().getAsInteger(10, Prefix) ||
+        Prefix >= Fn.arg_size())
+      throw std::invalid_argument("Invalid i386 register/stack boundary");
+    return i386RegparmAttribute(Prefix);
+  }
+  if (Fn.isDeclaration())
     return {};
   if (Fn.getCallingConv() == llvm::CallingConv::X86_StdCall)
     return "__attribute__((stdcall)) ";

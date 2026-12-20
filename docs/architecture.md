@@ -18845,9 +18845,19 @@ for the high word. All return paths must still supply it. Scalar
 `ktime_t` and `time64_t` results from linked timekeeping and RTC helpers
 keep both halves even if the caller only reads EDX. In a regparm(3)
 call to `ktime_add_safe`, the first duration occupies EDX:EAX. The second
-cannot fit in ECX, so both of its words are on the stack. Indirect calls
-through a proved kernel slot keep their runtime target. A wide function
-whose address is taken elsewhere in the selection is not evidence about
+cannot fit in ECX, so both of its words are on the stack. When C expresses
+a pair or record as separate words, both the definition and the external
+declaration carry the proven shorter register prefix (`regparm(0)`,
+`regparm(1)` or `regparm(2)`). Do not compact unused words or use ECX for
+the first stacked word. The number of input pairs says nothing about
+the result width: `calc_pmtimer_ref` takes three pairs and returns a word.
+An EDX loop phi cannot establish a wide result when every continuation
+overwrites all of EDX before any read, implicit call use or return.
+
+When an indirect result flows directly to a proved first EDX:EAX
+argument, only stack setup may intervene. A write to either half breaks
+the proof. Keep the indirect target. A wide function whose address is
+taken elsewhere in the selection is not evidence about
 the result of an unrelated callback. After copy propagation, check the
 original i386 instruction before interpreting an EDX use as the upper
 half of an indirect result. A saved parameter may still have its incoming
