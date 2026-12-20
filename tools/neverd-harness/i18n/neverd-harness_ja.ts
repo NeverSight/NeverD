@@ -3616,10 +3616,6 @@ Notes, scripts and reports appear here.</source>
         <translation>会話が短いため圧縮は不要です。モデルへのリクエストは送信していません。</translation>
     </message>
     <message>
-        <source>Model response did not complete.</source>
-        <translation>モデルの応答が完了しませんでした。</translation>
-    </message>
-    <message>
         <source>Service busy. Waiting %1 s</source>
         <translation>サービスが混雑しています。%1 秒待機します</translation>
     </message>

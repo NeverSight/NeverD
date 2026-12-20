@@ -3616,10 +3616,6 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Diese Unterhaltung ist zu kurz zum Komprimieren. Es wurde keine Anfrage an das Modell gesendet.</translation>
     </message>
     <message>
-        <source>Model response did not complete.</source>
-        <translation>Modellantwort nicht abgeschlossen.</translation>
-    </message>
-    <message>
         <source>Service busy. Waiting %1 s</source>
         <translation>Dienst ausgelastet. %1 s warten</translation>
     </message>

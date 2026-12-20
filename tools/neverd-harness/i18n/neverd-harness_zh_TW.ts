@@ -3616,10 +3616,6 @@ Notes, scripts and reports appear here.</source>
         <translation>目前對話太短，壓縮無法節省空間。未傳送模型請求。</translation>
     </message>
     <message>
-        <source>Model response did not complete.</source>
-        <translation>模型未完成回應。</translation>
-    </message>
-    <message>
         <source>Service busy. Waiting %1 s</source>
         <translation>服務忙碌，等待 %1 秒</translation>
     </message>

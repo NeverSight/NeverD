@@ -3616,10 +3616,6 @@ Notes, scripts and reports appear here.</source>
         <translation>대화가 너무 짧아 압축할 수 없습니다. 모델에 요청을 보내지 않았습니다.</translation>
     </message>
     <message>
-        <source>Model response did not complete.</source>
-        <translation>모델이 응답을 완료하지 못했습니다.</translation>
-    </message>
-    <message>
         <source>Service busy. Waiting %1 s</source>
         <translation>서비스 사용량이 많습니다. %1초 대기 중</translation>
     </message>

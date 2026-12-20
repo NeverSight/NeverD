@@ -3616,10 +3616,6 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <translation>La conversación es demasiado corta para compactarla. No se envió ninguna solicitud al modelo.</translation>
     </message>
     <message>
-        <source>Model response did not complete.</source>
-        <translation>El modelo no completó la respuesta.</translation>
-    </message>
-    <message>
         <source>Service busy. Waiting %1 s</source>
         <translation>Servicio ocupado. Esperando %1 s</translation>
     </message>

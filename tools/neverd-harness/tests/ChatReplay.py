@@ -39,6 +39,7 @@ LEGACY = dict(model="text-fixture", completionTokenField="max_tokens")
 DATE = "Sat, 01 Jan 2000 00:00:00 GMT"
 # The replay client runs serve --stdio with --language zh-CN.
 INCONSISTENT_STREAM = "响应流不一致"
+INCOMPLETE_RESPONSE = "模型未完成响应。"
 
 
 def chat(text, stop="stop", *, native=False, tokens=112, cached=90):
@@ -3728,7 +3729,9 @@ def judge_recovery():
             "chat-completions": chat("", "content_filter"),
         }
         with case(f"judge_declined_{protocol}", [refusal[protocol]], **settings) as c:
-            c.ask(prompt, status="failed")
+            row = c.ask(prompt, status="failed")
+            if protocol == "responses":
+                assert INCOMPLETE_RESPONSE in row["text"], row["text"]
 
     for code in (402, 403):
         with case(f"judge_stop_{code}", [(code, "denied")], capabilities=levels) as c:
