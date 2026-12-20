@@ -27,6 +27,11 @@ far return and the number of argument bytes popped. Other registers and
 flags are outside this result. The C function assumes a valid stack with
 no wraparound.
 
+An executable segment can specify a descriptor privilege level or be
+discardable. Recovery follows its resident instructions. A flag that
+could select 32-bit code, an iterated segment or an unknown segment
+type stops recovery.
+
 The parameter names describe the entry state. For example, a near routine
 at `1:0000` that saves BP, establishes BP from SP and adds the words at
 `[bp+4]` and `[bp+6]` has this declaration.

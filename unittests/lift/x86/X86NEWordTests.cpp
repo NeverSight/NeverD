@@ -107,6 +107,24 @@ int main(void) {
 )C");
 }
 
+TEST_F(X86NEWord, DescriptorPrivilegeLeavesWordDecodingUnchanged) {
+  Program P;
+  P.Code = {0xB8, 0x34, 0x12, 0xC3};
+  // Include the descriptor levels used by Windows and OS/2 modules.
+  for (uint16_t Flags : {0x0C40, 0x0810, 0x0400, 0x1C70}) {
+    SCOPED_TRACE(Flags);
+    P.CodeFlags = Flags;
+    const auto Source = runNE(P);
+    ASSERT_TRUE(Source.ok()) << Source.err;
+    check(Source.out + "int main(void) { return ne_s1_0000() != 0x1234; }\n");
+  }
+  for (uint16_t Flags : {0x0C42, 0x2C40, 0x4C40, 0x8C40}) {
+    SCOPED_TRACE(Flags);
+    P.CodeFlags = Flags;
+    refuse(P, "no supported 16-bit code");
+  }
+}
+
 TEST_F(X86NEWord, ImplicitSignExtensionsUseOnlyTheSpecifiedRegisterBits) {
   Program P;
   P.Code = {0x98, 0xC3,              // cbw, ret

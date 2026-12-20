@@ -925,9 +925,12 @@ llvm::Expected<WordRoutine> lowerWordRoutine(const Segment &Image,
                                              const SegmentCode &Code,
                                              llvm::ArrayRef<uint8_t> File,
                                              uint16_t Start) {
+  // The descriptor level and discard policy do not change the bytes or
+  // the operand width of a resident code segment.
   constexpr uint16_t SupportedFlags =
       segment_flags::Movable | segment_flags::Shared | segment_flags::Preload |
-      segment_flags::ExecuteOrReadOnly | segment_flags::Relocations;
+      segment_flags::ExecuteOrReadOnly | segment_flags::Relocations |
+      segment_flags::PrivilegeLevelMask | segment_flags::Discardable;
   if (!Code.Skipped.empty() || !Image.Problem.empty() ||
       Image.Flags & ~SupportedFlags || !Image.FileOffset ||
       Image.FileOffset > File.size() ||
