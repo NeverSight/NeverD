@@ -4788,6 +4788,28 @@ TEST(FastDecompile, AHeadingOpensWithTheTypeItsReturnsGive) {
       << Text;
 }
 
+// A register the text assigns is a variable of the function: it is
+// declared at the top of the body, with the registers of its width on one
+// line. A register the heading takes is declared there already.
+//
+//   two: mov (%rdi), %eax; mov (%rsi), %ecx; test %eax, %eax; je 1f;
+//        add %eax, %ecx; 1: lea 1(%rcx), %eax; ret
+//   own: test %esi, %esi; je 1f; add $1, %rdi; 1: mov %rdi, %rax; ret
+TEST(FastDecompile, DeclaresTheRegistersItAssigns) {
+  const uint8_t Code[] = {0x8b, 0x07, 0x8b, 0x0e, 0x85, 0xc0, 0x74,
+                          0x02, 0x01, 0xc1, 0x8d, 0x41, 0x01, 0xc3,
+                          0xcc, 0xcc, 0x85, 0xf6, 0x74, 0x04, 0x48,
+                          0x83, 0xc7, 0x01, 0x48, 0x89, 0xf8, 0xc3};
+  const std::string Text =
+      decompileCode(Code, {{0x401000, "two"}, {0x401010, "own"}});
+  const std::string Two = functionText(Text, "two");
+  EXPECT_NE(Two.find("{\n    uint64_t rax, rcx;\n"), std::string::npos) << Two;
+  EXPECT_EQ(timesWritten(Two, "uint64_t rax"), 1u) << Two;
+  const std::string Own = functionText(Text, "own");
+  EXPECT_NE(Own.find("rdi = rdi + 1;"), std::string::npos) << Own;
+  EXPECT_EQ(Own.find("    uint64_t rdi"), std::string::npos) << Own;
+}
+
 // The lines recorded for a function's statements are lines of the text
 // with the type in its heading: each names the statement written there.
 TEST(FastDecompile, TheLinesOfStatementsFollowTheTypeInTheHeading) {

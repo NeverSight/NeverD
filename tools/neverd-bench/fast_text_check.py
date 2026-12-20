@@ -708,6 +708,12 @@ def transform(f, names, imports, machine, import_slots, takes,
     body = re.sub(
         r"^    (u?int\d+_t|long double|double|float) (local_[0-9a-f]+)"
         r"(\[\d+\])?;$", declared, body, flags=re.M)
+    # The registers the text assigns, which it declares at the top of the
+    # body, those of one width on a line: the rewrite declares every
+    # register the body names.
+    body = re.sub(
+        r"^    u?int\d+_t [A-Za-z_][A-Za-z_0-9]*"
+        r"(?:, [A-Za-z_][A-Za-z_0-9]*)*;$", "", body, flags=re.M)
     # The registers the text says hold floating values: those it declares,
     # and the parameters its heading gives a floating type.
     floating = {}

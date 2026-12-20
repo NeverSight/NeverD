@@ -333,6 +333,13 @@ private:
   std::vector<uint8_t> CellNamed;
   std::vector<uint8_t> Parameters;
   std::vector<uint32_t> FloatDeclared;
+  /// By cell, for every function: whether its text assigns the register,
+  /// and whether its heading takes it. A register the text assigns and the
+  /// heading does not take is a variable of the function, declared at the
+  /// top of its body with the registers of its width.
+  std::vector<uint8_t> CellAssigned;
+  std::vector<uint8_t> CellTaken;
+  std::vector<uint32_t> RegistersDeclared;
   /// Finds them for the function printed.
   void floatTypes();
   /// The text of \p V where a floating value of \p Bytes is wanted: what

@@ -18075,7 +18075,11 @@ otherwise compute something else: a 64-bit operation on two narrower texts, a
 comparison that needs the other signedness, or a value narrower than `int`
 whose carry C would keep. Registers are variables under their own names and
 are assigned where a block ends; a frame slot is declared with the width it
-is read and written at. The address of a frame slot, where arithmetic takes
+is read and written at. A register the text assigns is declared at the top
+of the body too, with the other registers of its width on one line, unless
+the heading takes it as a parameter: `uint64_t rax, rcx;`. A register the
+text only reads is no variable of the function, and stays undeclared as
+what it was entered with. The address of a frame slot, where arithmetic takes
 it, is written as a number as wide as an address, `(uint64_t)&local_20 +
 x`: C would move a pointer to a slot wider than a byte by whole slots, takes
 no bits of a pointer, and a pointer of a 64-bit host does not wrap where a

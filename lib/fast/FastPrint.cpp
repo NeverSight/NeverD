@@ -2854,6 +2854,7 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
         if (const ValueNode &O = Values.node(Old);
             O.Kind != ValueKind::Entry || O.A != A.Cell || O.B != Id)
           Low = NoValue;
+      CellAssigned[A.Cell] = 1;
       if (Low != NoValue) {
         Out->append("*(");
         type(Values.node(Low).Size);
@@ -3543,6 +3544,7 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
              Body->statements(Body->Blocks[Test.Block]))
           mark(Joined.Address);
       indent();
+      CellAssigned[Both.Cell] = 1;
       cellName(Both.Cell);
       Out->append(" = ");
       // One and zero are what the condition itself is worth.
@@ -5409,6 +5411,8 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   }
   Dry = false;
   std::fill(CellNamed.begin(), CellNamed.end(), 0);
+  CellAssigned.assign(Registers.CellCount, 0);
+  CellTaken.assign(Registers.CellCount, 0);
   Text.append("// 0x");
   hex(F.Entry);
   Text.push_back('\n');
@@ -5422,6 +5426,8 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   auto Parameter = [&](uint32_t Cell) {
     if (Cell < Parameters.size())
       Parameters[Cell] = 1;
+    if (Cell < CellTaken.size())
+      CellTaken[Cell] = 1;
     if (!First)
       Text.append(", ");
     First = false;
@@ -5563,7 +5569,14 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   for (uint32_t Cell = 0; Cell < CellFloat.size(); ++Cell)
     if (CellFloat[Cell] && CellNamed[Cell] && !Parameters[Cell])
       FloatDeclared.push_back(Cell);
-  if (Declared.empty() && FloatDeclared.empty())
+  // And the registers it assigns, which are its variables: all but those
+  // its heading takes and the floating ones.
+  RegistersDeclared.clear();
+  for (uint32_t Cell = 0; Cell < CellAssigned.size(); ++Cell)
+    if (CellAssigned[Cell] && !CellTaken[Cell] &&
+        !(Cell < CellFloat.size() && CellFloat[Cell]))
+      RegistersDeclared.push_back(Cell);
+  if (Declared.empty() && FloatDeclared.empty() && RegistersDeclared.empty())
     return;
   llvm::sort(Declared);
   // Compose only the declarations. Inserting them moves the body once
@@ -5571,6 +5584,28 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   std::string &Declarations = InsertionScratch;
   Declarations.clear();
   Out = &Declarations;
+  // The registers of one width share a line, in the order of the first of
+  // each width.
+  for (size_t I = 0; I < RegistersDeclared.size(); ++I) {
+    const unsigned Bytes = Registers.cellBytes(RegistersDeclared[I]);
+    const auto SameWidth = [&](uint32_t Cell) {
+      return Registers.cellBytes(Cell) == Bytes;
+    };
+    if (llvm::any_of(llvm::ArrayRef(RegistersDeclared).take_front(I),
+                     SameWidth))
+      continue;
+    Declarations.append("    ");
+    typeName(Declarations, Bytes, /*Signed=*/false);
+    bool First = true;
+    for (uint32_t Cell : llvm::ArrayRef(RegistersDeclared).drop_front(I)) {
+      if (!SameWidth(Cell))
+        continue;
+      Declarations.append(First ? " " : ", ");
+      First = false;
+      Declarations.append(CellNames[Cell]);
+    }
+    Declarations.append(";\n");
+  }
   for (uint32_t Cell : FloatDeclared) {
     Declarations.append("    ");
     Declarations.append(floatTypeName(CellFloat[Cell]));
