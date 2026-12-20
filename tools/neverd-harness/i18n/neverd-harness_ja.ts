@@ -488,6 +488,10 @@
         <translation>複雑な質問または複数の問い</translation>
     </message>
     <message>
+        <source>Historical task feedback</source>
+        <translation>過去のタスクの評価</translation>
+    </message>
+    <message>
         <source>Conversation or longer request</source>
         <translation>通常の会話または長いリクエスト</translation>
     </message>

@@ -556,14 +556,16 @@ TEST(FastX86, PassesItsOwnStackArgumentsOnAtAJump) {
 // where an earlier one is not passed.
 TEST(FastX86, PassesArgumentsInTheRegistersAFunctionReads) {
   const std::string Text = decompile();
-  EXPECT_NE(Text.find("\ntakes_registers(uint32_t eax, uint32_t edx)\n"),
-            std::string::npos)
+  EXPECT_NE(
+      Text.find("\nuint32_t takes_registers(uint32_t eax, uint32_t edx)\n"),
+      std::string::npos)
       << Text;
   EXPECT_NE(functionText(Text, "calls_registers")
                 .find("uint32_t v1 = takes_registers(3, 4);"),
             std::string::npos)
       << Text;
-  EXPECT_NE(Text.find("\ntakes_ecx(uint32_t ecx)\n"), std::string::npos)
+  EXPECT_NE(Text.find("\nuint32_t takes_ecx(uint32_t ecx)\n"),
+            std::string::npos)
       << Text;
   EXPECT_NE(functionText(Text, "calls_ecx")
                 .find("uint32_t v1 = takes_ecx(/* ecx */ 7);"),
@@ -1080,8 +1082,9 @@ TEST(FastX86, ReturnsNothingWhereALaterCallSkipsTheResultRegister) {
             std::string::npos)
       << Consume;
   const std::string Produce = functionText(Text, "produce");
-  EXPECT_EQ(Produce.find("return 5"), std::string::npos) << Produce;
-  EXPECT_NE(Produce.find("return;"), std::string::npos) << Produce;
+  ASSERT_FALSE(Produce.empty());
+  // Returning nothing, it ends where its text does.
+  EXPECT_EQ(Produce.find("return"), std::string::npos) << Produce;
 }
 
 } // namespace

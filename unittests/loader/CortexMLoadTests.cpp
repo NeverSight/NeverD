@@ -11,6 +11,8 @@
 #include "neverd/loader/Raw/CortexM.h"
 #include "neverd/loader/Raw/ISAIdentify.h"
 
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Object/ELFObjectFile.h"
 #include "llvm/Support/Endian.h"
@@ -18,6 +20,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -49,9 +52,11 @@ struct InputFile {
   ~InputFile() { llvm::sys::fs::remove(Path); }
 };
 
-/// A stripped AArch32 executable: Thumb returns in .text at 0x8000 and a
-/// build attribute table naming the processor's profile.
-std::vector<uint8_t> armExecutable(char Profile) {
+/// A stripped AArch32 executable: Thumb returns in .text at 0x8000, or
+/// \p Text where given, and a build attribute table naming the processor's
+/// profile.  \p EntryBit is bit 0 of the entry address its header states.
+std::vector<uint8_t> armExecutable(char Profile, uint32_t EntryBit = 1,
+                                   llvm::ArrayRef<uint8_t> Text = {}) {
   using namespace llvm::ELF;
   using ELFT = llvm::object::ELF32LE;
   constexpr uint32_t TextOff = 0x100, AttrOff = 0x200, NamesOff = 0x240,
@@ -68,7 +73,7 @@ std::vector<uint8_t> armExecutable(char Profile) {
   Header.e_type = ET_EXEC;
   Header.e_machine = EM_ARM;
   Header.e_version = EV_CURRENT;
-  Header.e_entry = TextVA | 1;
+  Header.e_entry = TextVA | EntryBit;
   Header.e_flags = EF_ARM_EABI_VER5;
   Header.e_phoff = sizeof(ELFT::Ehdr);
   Header.e_shoff = SectionsOff;
@@ -85,12 +90,17 @@ std::vector<uint8_t> armExecutable(char Profile) {
   Load.p_offset = TextOff;
   Load.p_vaddr = TextVA;
   Load.p_paddr = TextVA;
-  Load.p_filesz = 0x10;
-  Load.p_memsz = 0x10;
+  const uint32_t TextSize = Text.empty() ? 0x10 : Text.size();
+  assert(TextSize <= AttrOff - TextOff && "the code fits before the table");
+  Load.p_filesz = TextSize;
+  Load.p_memsz = TextSize;
   Load.p_align = 4;
   Put(sizeof(ELFT::Ehdr), Load);
-  for (uint32_t At = 0; At < 0x10; At += 2)
-    put16(Bytes, TextOff + At, ThumbReturn);
+  if (Text.empty())
+    for (uint32_t At = 0; At < 0x10; At += 2)
+      put16(Bytes, TextOff + At, ThumbReturn);
+  else
+    std::copy(Text.begin(), Text.end(), Bytes.begin() + TextOff);
   // Format version 'A', then one "aeabi" subsection with a file tag:
   // Tag_CPU_arch v7, Tag_CPU_arch_profile.
   const uint8_t Attributes[] = {
@@ -106,7 +116,7 @@ std::vector<uint8_t> armExecutable(char Profile) {
   Sections[1].sh_flags = SHF_ALLOC | SHF_EXECINSTR;
   Sections[1].sh_addr = TextVA;
   Sections[1].sh_offset = TextOff;
-  Sections[1].sh_size = 0x10;
+  Sections[1].sh_size = TextSize;
   Sections[1].sh_addralign = 2;
   Sections[2].sh_name = 7;
   Sections[2].sh_type = SHT_ARM_ATTRIBUTES;
@@ -129,6 +139,7 @@ TEST(CortexMLoad, AnMProfileELFImageHoldsOnlyThumbCode) {
   auto Image = ELFLoader().load(std::string(Input.Path));
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
   EXPECT_EQ(Image->ARMRequiredMode, InstructionMode::Thumb);
+  EXPECT_TRUE(Image->ARMMicrocontrollerProfile);
   EXPECT_EQ(Image->instructionModeAt(0x8004), InstructionMode::Thumb);
 }
 
@@ -139,7 +150,89 @@ TEST(CortexMLoad, AnAProfileELFImageNamesNoStateForUnmarkedCode) {
   auto Image = ELFLoader().load(std::string(Input.Path));
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
   EXPECT_EQ(Image->ARMRequiredMode, InstructionMode::Default);
+  EXPECT_FALSE(Image->ARMMicrocontrollerProfile);
   EXPECT_FALSE(Image->instructionModeAt(0x8004));
+}
+
+TEST(CortexMLoad, AnMProfileEntryWithItsStateBitClearIsThumb) {
+  // Firmware whose reset routine is not marked as a Thumb function gets an
+  // entry address with bit 0 clear.  The processor has no ARM state to enter,
+  // so the image loads and its entry decodes as Thumb.
+  InputFile Input(armExecutable('M', /*EntryBit=*/0), "elf");
+  auto Image = ELFLoader().load(std::string(Input.Path));
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  EXPECT_EQ(Image->Entry, 0x8000u);
+  EXPECT_EQ(Image->ARMRequiredMode, InstructionMode::Thumb);
+  EXPECT_EQ(Image->instructionModeAt(0x8000), InstructionMode::Thumb);
+  EXPECT_EQ(Image->instructionModeAt(0x8004), InstructionMode::Thumb);
+}
+
+TEST(CortexMLoad, AnAProfileEntryWithItsStateBitClearIsARM) {
+  // A processor with both states enters the image in the state its entry
+  // address names.
+  InputFile Input(armExecutable('A', /*EntryBit=*/0), "elf");
+  auto Image = ELFLoader().load(std::string(Input.Path));
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  EXPECT_EQ(Image->ARMRequiredMode, InstructionMode::Default);
+  EXPECT_EQ(Image->instructionModeAt(0x8000), InstructionMode::ARM);
+}
+
+// Firmware is linked where it runs, so no relocation marks the routines it
+// reaches through tables and literals.  An M-profile image's words that hold
+// a Thumb address of its code name function starts for discovery to decode,
+// where a table of them or a literal an instruction loads holds the word; a
+// lone word, and the table of an indexed load of the PC, name none.
+TEST(CortexMLoad, AnMProfileELFImageNamesTheCodeItsWordsPointAt) {
+  // 0x00 _start: bx lr; nop
+  // 0x04 a table of two handlers, ended by a word that is no address
+  // 0x10 a lone word that holds an address, then zero
+  // 0x18 ldr r0, [pc, #0]; bx lr; the literal: an address
+  // 0x20, 0x24, 0x28, 0x2c: four routines (movs r0, #n; bx lr)
+  // 0x30 ldr.w pc, [r1, r2, lsl #2]; its table of two; the two cases
+  std::vector<uint8_t> Text(0x44, 0);
+  const auto Routine = [&](size_t At, uint8_t Value) {
+    put16(Text, At, 0x2000 | Value);
+    put16(Text, At + 2, ThumbReturn);
+  };
+  put16(Text, 0x00, ThumbReturn);
+  put16(Text, 0x02, 0xbf00);
+  put32(Text, 0x04, 0x8021);
+  put32(Text, 0x08, 0x8025);
+  put32(Text, 0x0c, 0x12345678);
+  put32(Text, 0x10, 0x8029);
+  put16(Text, 0x18, 0x4800);
+  put16(Text, 0x1a, ThumbReturn);
+  put32(Text, 0x1c, 0x802d);
+  Routine(0x20, 2);
+  Routine(0x24, 3);
+  Routine(0x28, 5);
+  Routine(0x2c, 4);
+  put16(Text, 0x30, 0xf851);
+  put16(Text, 0x32, 0xf022);
+  put32(Text, 0x34, 0x803d);
+  put32(Text, 0x38, 0x8041);
+  Routine(0x3c, 6);
+  Routine(0x40, 7);
+  const auto Guessed = [](const BinaryImage &Image) {
+    std::vector<va_t> Starts;
+    for (const Symbol &Sym : Image.Symbols)
+      if (Sym.IsFunc && Sym.IsBoundaryGuess)
+        Starts.push_back(Sym.Addr);
+    llvm::sort(Starts);
+    return Starts;
+  };
+  InputFile Input(armExecutable('M', /*EntryBit=*/1, Text), "elf");
+  auto Image = ELFLoader().load(std::string(Input.Path));
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  ASSERT_TRUE(Image->ARMMicrocontrollerProfile);
+  EXPECT_EQ(Guessed(*Image), (std::vector<va_t>{0x8020, 0x8024, 0x802c}));
+
+  // A processor with both states says nothing of the kind: an address with
+  // bit 0 set is Thumb code only if the word is an address at all.
+  InputFile Other(armExecutable('A', /*EntryBit=*/1, Text), "elf");
+  auto Both = ELFLoader().load(std::string(Other.Path));
+  ASSERT_TRUE(static_cast<bool>(Both)) << llvm::toString(Both.takeError());
+  EXPECT_TRUE(Guessed(*Both).empty());
 }
 
 /// A flash image for a part at \p Base: a vector table, Thumb returns for

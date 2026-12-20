@@ -4490,6 +4490,9 @@ private slots:
     run["effort"] = QVariantMap{{"level", "medium"}, {"reason", "fallback"}};
     publish();
     QTRY_VERIFY(effort().contains("No valid assessment"));
+    run["effort"] = QVariantMap{{"level", "high"}, {"reason", "history"}};
+    publish();
+    QTRY_COMPARE(effort(), "Effort: Auto → High · Historical task feedback");
     run["effort"] = QVariantMap{
         {"level", "default"}, {"reason", "chat"}, {"preferred", "medium"}};
     publish();

@@ -98,6 +98,17 @@ void FunctionStructure::build(const FunctionGraph &Graph) {
          L = Outer[L])
       Left = L;
     if (Left != NoBlock) {
+      // What a loop leads out to is written after it, where its `break`
+      // goes. A block that one branch inside the loop alone leads to is
+      // that branch's own, as the body of an `if` that ends in `break` or
+      // `return` is in the source, unless the branch is the test the loop
+      // goes round by: its head's, or one that jumps back to the head.
+      const uint32_t From = OnlyFrom[Id];
+      const uint32_t Inner = From == NoBlock ? NoBlock : Loop[From];
+      if (Inner != NoBlock && From != Inner && !HeadsLoop[Id] &&
+          Graph.Blocks[From].Taken != Inner &&
+          Graph.Blocks[From].Next != Inner && Graph.Blocks[From].CaseCount == 0)
+        continue;
       ExitPairs.emplace_back(Left, Id);
       Placed[Id] = 1;
     } else if (OnlyFrom[Id] == NoBlock) {

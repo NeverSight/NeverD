@@ -233,9 +233,11 @@ TEST(FastAArch64, ExactViewLeavesCallerInferredVoidToTheWholeImage) {
   auto Page = fast::fastDecompileViewFunction(Image, Listed, Callee);
   ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
   EXPECT_FALSE(Page->has_value());
-  EXPECT_NE(functionText(fasttest::decompile(Image, Listed), "ignored")
-                .find("return;"),
-            std::string::npos);
+  // It returns nothing, so its text ends without a `return`.
+  const std::string Ignored =
+      functionText(fasttest::decompile(Image, Listed), "ignored");
+  ASSERT_FALSE(Ignored.empty());
+  EXPECT_EQ(Ignored.find("return"), std::string::npos) << Ignored;
 }
 
 TEST(FastAArch64, ExactViewUsesTheTransitiveCalleeArgumentShape) {

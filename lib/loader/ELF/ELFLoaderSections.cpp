@@ -150,11 +150,20 @@ llvm::Error collectSymbols(const llvm::object::ELFFile<ELFT> &ELF,
     return llvm::Error::success();
   };
   if (Img.Arch == Arch::ARM && !IsRelocatable && ELF.getHeader().e_entry != 0 &&
-      Img.hasExecutableCodeOwnerAt(Img.Entry))
-    if (auto Error = RecordARMMode(Img.Entry, (ELF.getHeader().e_entry & 1u)
-                                                  ? InstructionMode::Thumb
-                                                  : InstructionMode::ARM))
+      Img.hasExecutableCodeOwnerAt(Img.Entry)) {
+    // The entry address carries its state in bit 0 only where the processor
+    // has two.  A linker copies the entry symbol's value, and firmware whose
+    // reset routine no directive marked as a Thumb function leaves the bit
+    // clear; a processor with no ARM state runs that routine as Thumb.
+    const InstructionMode Stated = (ELF.getHeader().e_entry & 1u)
+                                       ? InstructionMode::Thumb
+                                       : InstructionMode::ARM;
+    if (auto Error = RecordARMMode(Img.Entry, Img.ARMRequiredMode !=
+                                                      InstructionMode::Default
+                                                  ? Img.ARMRequiredMode
+                                                  : Stated))
       return Error;
+  }
 
   // --- Symbol tables ---
   auto AddSymbolsFrom = [&](const Elf_Shdr &SH) -> llvm::Error {

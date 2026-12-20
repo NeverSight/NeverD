@@ -29,6 +29,7 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 
 #include <cstdint>
@@ -163,9 +164,85 @@ private:
   uint32_t firstWritten(llvm::ArrayRef<uint32_t> Blocks, size_t From,
                         uint32_t Next) const;
   bool branch(uint32_t X, const Statement &End, uint32_t Next);
+  /// One test of a condition several blocks make together.
+  struct JoinedTest {
+    uint32_t Block;
+    Value V;
+    /// The condition takes the test as holding where V does not.
+    bool Negated;
+    /// Joined to the tests before it by `&&`; otherwise by `||`.
+    bool And;
+  };
+  /// The choice that ends the block being written: its own test, then the
+  /// tests of the blocks joined to it, and where the whole condition leads
+  /// when it holds and when it does not, each with the block that way
+  /// leaves from.
+  struct Choice {
+    llvm::SmallVector<JoinedTest, 4> Tests;
+    uint32_t Taken = NoBlock;
+    uint32_t TakenFrom = NoBlock;
+    uint32_t Else = NoBlock;
+    uint32_t ElseFrom = NoBlock;
+  };
+  Choice Chosen;
+  /// Sets Chosen for the branch \p End that ends \p X. A block that
+  /// nothing else leads to, that only tests, and that sends one way to
+  /// where the condition so far already goes extends the condition: with
+  /// `||` when it is reached where the condition fails, with `&&` where it
+  /// holds. The source wrote such tests as one condition.
+  void choose(uint32_t X, const Statement &End);
+  /// The branch that is all \p Block does, where only \p From leads to it
+  /// and it leaves nothing for later blocks to read; null otherwise.
+  const Statement *onlyTests(uint32_t Block, uint32_t From) const;
+  /// A choice both ways of which only give one register a value and go on
+  /// to the same block: that register, the value it gets where the
+  /// condition holds and where it does not, and the two blocks. The source
+  /// wrote it as one conditional expression.
+  struct Selection {
+    uint32_t Cell = UINT32_MAX;
+    Value Holds = NoValue;
+    Value Fails = NoValue;
+    uint32_t HoldsIn = NoBlock;
+    uint32_t FailsIn = NoBlock;
+  };
+  Selection Selected;
+  /// The block the tests of the condition being written all lead to where
+  /// it fails, or all where it holds, and nothing else leads to: that arm
+  /// of its `if`, though several edges enter it. NoBlock for none.
+  uint32_t JoinArm = NoBlock;
+  /// The block Chosen was just set for, by sharedArm: its own text takes
+  /// the choice as it is.
+  uint32_t ChosenFor = NoBlock;
+  /// The block \p X's condition, with the tests joined to it, leads to by
+  /// more than one of its tests and that nothing else leads to.
+  uint32_t sharedArm(uint32_t X);
+  /// Sets Selected for the choice Chosen holds, where it is one of two
+  /// values and both ways go on to \p Next.
+  void select(uint32_t Next);
+  /// Whether \p Block, which only \p From leads to, writes nothing but
+  /// one integer register a later block reads, \p Cell with \p V, and
+  /// goes on to \p Onward.
+  bool onlyAssigns(uint32_t Block, uint32_t From, uint32_t &Cell, Value &V,
+                   uint32_t &Onward) const;
+  /// The branch \p Block ends with where its text is that test alone, or
+  /// the call the test reads and the test; null where it writes more.
+  const Statement *testOf(uint32_t Block) const;
+  /// The call of \p Block that its test alone reads, once and among
+  /// constants: the statement right before the branch the block ends with,
+  /// whose result no later block is handed. It is written where the test
+  /// reads it. NoStatement for a block with no such call.
+  uint32_t callInTest(uint32_t Block) const;
+  /// The calls written in the tests of the block being written.
+  llvm::SmallVector<uint32_t, 4> CallsInTests;
+  /// Writes the first \p Count tests of \p Whole as one condition, or its
+  /// negation.
+  void tests(const Choice &Whole, size_t Count, bool Negated, unsigned Parent);
   bool table(uint32_t X, const Statement &End, uint32_t Next);
   Arm armOf(uint32_t From, uint32_t To, uint32_t Next) const;
   bool arm(Arm Kind, uint32_t From, uint32_t To, uint32_t Next);
+  /// A `break` or `continue` written for the way from \p From to \p To
+  /// also writes the blocks that way only passes.
+  void passTo(Arm Kind, uint32_t From, uint32_t To);
   void jump(Arm Kind, uint32_t To, const Statement *End);
   const Statement *endOf(uint32_t Id) const;
   void condition(Value V, bool Negated, unsigned Parent);
@@ -256,6 +333,13 @@ private:
   std::vector<uint8_t> CellNamed;
   std::vector<uint8_t> Parameters;
   std::vector<uint32_t> FloatDeclared;
+  /// By cell, for every function: whether its text assigns the register,
+  /// and whether its heading takes it. A register the text assigns and the
+  /// heading does not take is a variable of the function, declared at the
+  /// top of its body with the registers of its width.
+  std::vector<uint8_t> CellAssigned;
+  std::vector<uint8_t> CellTaken;
+  std::vector<uint32_t> RegistersDeclared;
   /// Finds them for the function printed.
   void floatTypes();
   /// The text of \p V where a floating value of \p Bytes is wanted: what
@@ -297,12 +381,20 @@ private:
   bool unwrittenResult(uint32_t From, uint32_t To) const;
   /// Writes the return reached from \p From again, without a label.
   void copy(uint32_t From, uint32_t Tail);
+  /// Whether the return at \p Tail hands back what each path left in the
+  /// result register for it, so that each path's own `return` says what it
+  /// returns. A return of nothing, or of a value the paths share, is one
+  /// place they join.
+  bool returnsWhatEachPathSet(uint32_t Tail) const;
   /// Finds the stores that only save a register the convention preserves:
   /// the incoming value of such a register put in a frame slot that nothing
   /// else writes and that is read only to put the value back. Where a path
   /// from a restore saves the register again, revises the liveness of \p Fl
   /// so those saves read nothing.
   void findSaves(FunctionFlow &Fl);
+  /// Leave out the stores of the argument registers a function that takes
+  /// a variable argument list keeps for it.
+  void findArgumentSaves();
   /// The bytes of the integer result register the function returns where
   /// every way it returns one leaves the register's other bytes as its
   /// caller handed them, as a setcc of its low byte does: the caller's own
@@ -367,6 +459,13 @@ private:
     /// Where a break out of it arrives.
     uint32_t Exit;
     bool BreakUsed;
+    /// For a loop: where the line that opens it begins and ends in the
+    /// text, and whether the loop held nothing but the tests of one
+    /// condition and was written whole, as `while (c);`, in that line's
+    /// place.
+    size_t LineBegin = 0;
+    size_t LineEnd = 0;
+    bool Waits = false;
   };
   std::vector<Enclosing> Around;
   std::vector<uint8_t> Emitted;
@@ -399,6 +498,26 @@ private:
   llvm::DenseMap<uint64_t, std::string> Quoted;
   unsigned Level = 1;
   bool Dry = false;
+  /// Where the text of a `return;` that ends the function's own tree
+  /// begins and ends, or equal offsets when there is none: a function that
+  /// returns nothing ends where its text does.
+  size_t EndingReturnBegin = 0;
+  size_t EndingReturnEnd = 0;
+  /// What the function's `return` statements give back, as their text
+  /// types it: the widest integer in bytes, the widest floating format in
+  /// bytes, and whether a jump to another function hands back what that
+  /// one returns. Zero and false where no `return` written gives a value:
+  /// the heading then says `void`.
+  unsigned ReturnedBytes = 0;
+  unsigned ReturnedFloatBytes = 0;
+  bool ReturnsCalled = false;
+  /// Records the width of one value a `return` gives back.
+  void returned(unsigned Bytes, bool Float = false) {
+    unsigned &Widest = Float ? ReturnedFloatBytes : ReturnedBytes;
+    Widest = std::max(Widest, Bytes);
+  }
+  /// The type the heading gives the function, from what its returns gave.
+  void returnTypeName(std::string &To) const;
 
   /// By value: the block that last marked it, how often the block's text
   /// refers to it, the latest memory order it was referred to under, its

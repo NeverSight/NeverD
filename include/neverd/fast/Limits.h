@@ -232,6 +232,20 @@ inline constexpr unsigned kMaxReturnChain = 4;
 /// the choice goes on, which make that way no arm of the text.
 inline constexpr unsigned kMaxPassedBlocks = 4;
 
+/// Tests written as one condition: a block's own, and those of the blocks
+/// after it that only test and send one way to where an earlier test of
+/// the condition already goes, as the parts of a source `&&` or `||` do.
+inline constexpr unsigned kMaxJoinedTests = 8;
+
+/// Argument registers a returning block leaves zero beside a zero result
+/// register for the zeros to be a clearing of the registers a call may
+/// change, as a compiler option adds before each return.
+inline constexpr unsigned kMinScrubbedArguments = 2;
+
+/// Values of a test looked at for the one read of a call's result that lets
+/// the call be written in the test.
+inline constexpr unsigned kMaxCallTestNodes = 16;
+
 /// Values looked at in the condition of the branch into a block for the
 /// tests it says hold there: negations, the parts of conjunctions and
 /// disjunctions, and the tests. Compilers test a value's range with two

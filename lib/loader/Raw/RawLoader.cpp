@@ -315,6 +315,7 @@ RawLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
                        isCortexMVectorTable(Bytes);
   if (CortexM) {
     Img.ARMRequiredMode = InstructionMode::Thumb;
+    Img.ARMMicrocontrollerProfile = true;
     for (const CortexMVector &Vector : readCortexMVectors(Bytes, Img.Base))
       Handlers.try_emplace(Vector.Handler, Vector.Exception);
     if (Options.ProcessorDetected)

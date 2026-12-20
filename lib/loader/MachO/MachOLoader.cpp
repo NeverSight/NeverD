@@ -238,6 +238,9 @@ llvm::Expected<BinaryImage> MachOLoader::loadBufferImpl(
       return ModeInfo.takeError();
     Img.Mode = ModeInfo->UniformMode;
     Img.ARMRequiredMode = ModeInfo->RequiredMode;
+    // Only the M-profile CPU subtypes require a state.
+    Img.ARMMicrocontrollerProfile =
+        ModeInfo->RequiredMode == InstructionMode::Thumb;
     Img.ARMCodeModeEntries = std::move(ModeInfo->CodeSymbolModes);
   }
 

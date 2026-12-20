@@ -770,6 +770,20 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
               EH->CodeRange.Begin != Region.Start)
             ARMUnwindCandidates.insert(Region.Start);
         }
+      // A processor with one instruction state decodes every byte of its
+      // code one way, so the scan above read every direct call there is.
+      // Consecutive routines share an unwind recipe, and a linker merges
+      // their index rows: a call to an address inside a row names a routine
+      // of its own. The bounded decode below still requires a callable exit.
+      if (Img.isELF() && !Img.IsRelocatable &&
+          Img.ARMRequiredMode != InstructionMode::Default)
+        for (va_t Target : DirectCallTargets) {
+          const auto *EH = Img.ExceptionMetadata.findFunction(Target);
+          if (EH && EH->ARMEHABI &&
+              EH->ParseStatus == ExceptionParseStatus::Complete &&
+              EH->CodeRange.Begin != Target)
+            ARMUnwindCandidates.insert(Target);
+        }
       Entries.insert(Img.ARMVeneerTargets.begin(), Img.ARMVeneerTargets.end());
       for (va_t Start : Img.ARMVeneerTargets) {
         if (Img.isELF() && Img.ExceptionMetadata.findFunction(Start))

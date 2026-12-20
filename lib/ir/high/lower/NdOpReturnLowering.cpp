@@ -497,7 +497,11 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
   if (!RetVal && !UsesFPReturnReg && !Med.FPReturnViaX87 && Func.ReturnType &&
       (Func.ReturnType->Kind == NdTypeKind::Int ||
        Func.ReturnType->Kind == NdTypeKind::Ptr) &&
-      hasPropagatedIntegerReturnValue(CurOp, TargetArch, Func.ReturnType->Size))
+      (hasPropagatedIntegerReturnValue(CurOp, TargetArch,
+                                       Func.ReturnType->Size) ||
+       (Func.ReturnType->Kind == NdTypeKind::Int &&
+        Func.ReturnType->Size == 2 * TRI.integerReturnWordBytes() &&
+        hasPropagatedFirstPairWord(CurOp, TargetArch, Med.MultiReturn))))
     RetVal = medvarToExpr(CurOp.Inputs[0]);
 
   if (!RetVal && CurOp.NumInputs >= 1 && CurOp.Inputs[0].Id >= 0 &&

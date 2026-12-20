@@ -441,6 +441,93 @@ TEST(FastARM, ReadsAReturnUnderACondition) {
   EXPECT_EQ(Function.find("z = "), std::string::npos) << Function;
 }
 
+// The lifter gives the program counter, before each instruction, the value
+// it holds while that instruction runs: the address two instructions on.
+// That constant is no address the function keeps, though it is the address
+// of the function that starts there: a function another one ends eight
+// bytes before still has only the callers the image shows, and returns
+// nothing where none of them reads what it leaves.
+//
+//   first:  mov r0, #1; bx lr
+//   second: ldr r0, [r1]; cmp r0, #0; strne r0, [r2]; bx lr
+//   caller: push {r4, lr}; bl second; bl first; mov r0, #0; pop {r4, pc}
+TEST(FastARM, TheProgramCountersValueIsNoAddressTheFunctionKeeps) {
+  const uint8_t Text[] = {0x01, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1, 0x00,
+                          0x00, 0x91, 0xe5, 0x00, 0x00, 0x50, 0xe3, 0x00, 0x00,
+                          0x82, 0x15, 0x1e, 0xff, 0x2f, 0xe1, 0x10, 0x40, 0x2d,
+                          0xe9, 0xf9, 0xff, 0xff, 0xeb, 0xf6, 0xff, 0xff, 0xeb,
+                          0x00, 0x00, 0xa0, 0xe3, 0x10, 0x80, 0xbd, 0xe8};
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::ARM;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401018;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Text), std::end(Text));
+  const std::string Listing = fasttest::decompile(
+      Image, {{0x401000, "first"}, {0x401008, "second"}, {0x401018, "caller"}});
+  const std::string Second = functionText(Listing, "second");
+  EXPECT_NE(Second.find("*(uint32_t *)r2 = "), std::string::npos) << Second;
+  EXPECT_EQ(Second.find("return"), std::string::npos) << Second;
+  EXPECT_NE(functionText(Listing, "first").find("return 1;"), std::string::npos)
+      << Listing;
+}
+
+// The remainder of a signed division by a power of two is computed without
+// dividing: the low bits of the number where it is positive, and otherwise
+// the low bits of its negation, negated. It is written as the remainder.
+//
+//   wrap: rsbs r2, r0, #0; and r0, r0, #127; and r2, r2, #127; it pl;
+//         rsbpl r0, r2, #0; bx lr
+//   user: push {r4, lr}; bl wrap; adds r0, #1; pop {r4, pc}
+TEST(FastARM, WritesASignedRemainderByAPowerOfTwoAsOne) {
+  const uint8_t Text[] = {0x42, 0x42, 0x00, 0xf0, 0x7f, 0x00, 0x02, 0xf0, 0x7f,
+                          0x02, 0x58, 0xbf, 0x50, 0x42, 0x70, 0x47, 0x10, 0xb5,
+                          0xff, 0xf7, 0xf5, 0xff, 0x01, 0x30, 0x10, 0xbd};
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::Thumb;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401010;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Text), std::end(Text));
+  const std::string Wrap = functionText(
+      fasttest::decompile(Image, {{0x401000, "wrap"}, {0x401010, "user"}}),
+      "wrap");
+  EXPECT_NE(Wrap.find("return (int32_t)r0 % 0x80;"), std::string::npos) << Wrap;
+  EXPECT_EQ(Wrap.find("?"), std::string::npos) << Wrap;
+}
+
+// The sign bit is no positive divisor of its width, so the same choice
+// over every bit below it stays the choice it is.
+//
+//   wide: rsbs r2, r0, #0; bic r0, r0, #0x80000000;
+//         bic r2, r2, #0x80000000; it pl; rsbpl r0, r2, #0; bx lr
+TEST(FastARM, KeepsAChoiceOverEveryBitBelowTheSignAsAChoice) {
+  const uint8_t Text[] = {0x42, 0x42, 0x20, 0xf0, 0x00, 0x40, 0x22, 0xf0,
+                          0x00, 0x42, 0x58, 0xbf, 0x50, 0x42, 0x70, 0x47};
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::Thumb;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Text), std::end(Text));
+  const std::string Wide =
+      functionText(fasttest::decompile(Image, {{0x401000, "wide"}}), "wide");
+  EXPECT_EQ(Wide.find('%'), std::string::npos) << Wide;
+  EXPECT_NE(Wide.find(" ? "), std::string::npos) << Wide;
+}
+
 TEST(FastARM, ReadsARMAndThumbInEachLinkedImageFormat) {
   for (BinaryFormat Format :
        {BinaryFormat::ELF, BinaryFormat::MachO, BinaryFormat::COFF}) {

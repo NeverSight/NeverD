@@ -38,6 +38,10 @@ Compara `p90Ms` y `p95Ms` además de la mediana. `atOrAboveP90` incluye todos lo
 
 En `auto.vsBaseline`, compara los nuevos errores y los nuevos aciertos. Un `tokenDelta` positivo indica mayor consumo.
 
+**Presupuesto de razonamiento basado en el historial (desactivado por defecto).** [`EffortBudget.py`](../../tools/neverd-harness/README.md#historical-effort-budget) compara mediciones calificadas sin conexión y no lee chats privados. Solo en una primera pregunta ambigua sin herramientas se puede sustituir la evaluación del modelo por `medium` o `high`. Deben coincidir el modelo, el endpoint y el límite de salida. Se conservan el nivel manual, el asesor activado, las solicitudes explícitas de razonamiento profundo y las cadenas de herramientas. La aplicación muestra el nivel y el motivo. La comparación por pares con `--history-budget` tiene coste. Descarte la propuesta si falla alguna respuesta o lectura obligatoria, o si no bajan tanto la latencia P90 como el total de tokens. Para probarla, asigne el contenido JSON validado a `NEVERD_HARNESS_EFFORT_BUDGET` solo para ese proceso. Reinicie sin la variable para desactivarla.
+
+En cuatro rondas emparejadas con `morph-dsv41flash-1214`, ambas variantes lograron 20/20 en los turnos cuya decisión cambió. En ellos la latencia P90 bajó un 20,1 % y los tokens un 16,2 %. En los 80 pares, el consumo bajó un 4,1 %, pero la P90 subió un 7,4 %. Las dos diferencias en la puntuación estricta (78/80 frente a 80/80) ocurrieron en turnos con herramientas sin cambios de política. El experimento sigue desactivado.
+
 En el chat principal y en el lateral, debajo de la respuesta aparecen el nivel enviado en la última solicitud y el motivo. Si la primera elección fue distinta, pulsa el reloj para comparar. El valor predeterminado del proveedor indica que no se envió un nivel explícito. No se mide el razonamiento interno del modelo.
 
 ## Compartir herramientas no implica compartir proyectos

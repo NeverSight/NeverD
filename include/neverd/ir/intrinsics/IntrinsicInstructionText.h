@@ -145,6 +145,15 @@ constexpr uint64_t ArmMrsSpsr = 1;
 /// s 4, f 8), with ArmMsrSpsr for an SPSR.
 constexpr uint64_t ArmMsrSpsr = 0x10;
 
+/// The field of an MRS or MSR of an M-profile special register: this with
+/// the register's SYSm number (IPSR 5, PRIMASK 0x10, BASEPRI 0x11, CONTROL
+/// 0x14), and for an MSR the fields of its mask: ArmMProfileNzcvq, or for an
+/// APSR ArmMProfileGe or both.  An MRS of APSR itself keeps ArmMrsApsr, the
+/// register every profile spells so.
+constexpr uint64_t ArmMProfileRegister = 0x1000;
+constexpr uint64_t ArmMProfileNzcvq = 0x800;
+constexpr uint64_t ArmMProfileGe = 0x400;
+
 /// The field an ARM CPS (`ArmCps`) keeps: its imod (2 enables the masks, 3
 /// disables them, 0 changes only the mode), the A, I and F masks it changes
 /// (4, 2, 1) and, when \p ChangesMode, the mode it enters (`cpsid i` is
@@ -158,6 +167,7 @@ constexpr uint64_t armCpsField(unsigned Imod, unsigned Masks, bool ChangesMode,
 /// The assembly of the ARM status register instruction \p Id (ArmMrs,
 /// ArmMsr or ArmCps) with \p Field, with `$0` for its register:
 /// `mrs $0, apsr`, `mrs $0, spsr`, `msr cpsr_fc, $0`, `msr spsr_fsxc, $0`,
+/// `mrs $0, primask`, `msr basepri, $0`, `msr apsr_nzcvq, $0`,
 /// `cpsid if`, `cpsie i, #0x13`, `cps #0x13`.  Empty for a field no such
 /// instruction has.
 std::string armStatusInstructionAsm(Intrinsic Id, uint64_t Field);

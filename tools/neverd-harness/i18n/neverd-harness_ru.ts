@@ -488,6 +488,10 @@
         <translation>Сложный или составной вопрос</translation>
     </message>
     <message>
+        <source>Historical task feedback</source>
+        <translation>Оценки прошлых задач</translation>
+    </message>
+    <message>
         <source>Conversation or longer request</source>
         <translation>Диалог или длинный запрос</translation>
     </message>

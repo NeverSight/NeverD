@@ -488,6 +488,10 @@
         <translation>复杂或多部分问题</translation>
     </message>
     <message>
+        <source>Historical task feedback</source>
+        <translation>历史任务反馈</translation>
+    </message>
+    <message>
         <source>Conversation or longer request</source>
         <translation>常规对话或较长请求</translation>
     </message>

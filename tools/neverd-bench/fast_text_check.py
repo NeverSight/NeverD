@@ -525,7 +525,10 @@ def parse(text):
         j = i + 3
         while j < len(lines) and lines[j] != "}":
             j += 1
-        funcs.append(Function(int(m.group(1), 16), header[:cut],
+        # The heading opens with the type the function returns, which may
+        # be more than one word; its name is the last word before the list.
+        name = header[:cut].rpartition(" ")[2]
+        funcs.append(Function(int(m.group(1), 16), name,
                               header[cut + 1:-1], lines[i + 3:j]))
         i = j + 1
     return funcs
@@ -705,6 +708,12 @@ def transform(f, names, imports, machine, import_slots, takes,
     body = re.sub(
         r"^    (u?int\d+_t|long double|double|float) (local_[0-9a-f]+)"
         r"(\[\d+\])?;$", declared, body, flags=re.M)
+    # The registers the text assigns, which it declares at the top of the
+    # body, those of one width on a line: the rewrite declares every
+    # register the body names.
+    body = re.sub(
+        r"^    u?int\d+_t [A-Za-z_][A-Za-z_0-9]*"
+        r"(?:, [A-Za-z_][A-Za-z_0-9]*)*;$", "", body, flags=re.M)
     # The registers the text says hold floating values: those it declares,
     # and the parameters its heading gives a floating type.
     floating = {}

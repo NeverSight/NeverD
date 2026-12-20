@@ -58,6 +58,7 @@ Label {
                    : qsTr("Model assessment: routine reasoning")
             break
         case "fallback": reason = qsTr("No valid assessment; using local fallback"); break
+        case "history": reason = qsTr("Historical task feedback"); break
         case "chat": reason = qsTr("Conversation or longer request"); break
         case "complex": reason = qsTr("Complex or multi-part question"); break
         case "context": reason = qsTr("Follow-up to complex or summarized context"); break

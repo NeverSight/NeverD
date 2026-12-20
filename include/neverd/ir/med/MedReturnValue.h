@@ -134,6 +134,18 @@ inline bool hasPropagatedIntegerReturnValue(const MedOp &Return, Arch TheArch,
             !TRI.isReturnControlReg(Value.RegOff))));
 }
 
+/// A front end can fold away the first register write of an integer
+/// pair while keeping its value as the single RETURN operand. This
+/// operand must cover exactly one carrier, not a subregister or a whole
+/// aggregate. The other register still needs its own reaching definition.
+inline bool hasPropagatedFirstPairWord(const MedOp &Return, Arch TheArch,
+                                       llvm::ArrayRef<MedReturnReg> Fields) {
+  return isWholeIntegerReturnPair(Fields, getTargetRegInfo(TheArch)) &&
+         hasPropagatedIntegerReturnValue(Return, TheArch,
+                                         Fields.front().Size) &&
+         Return.Inputs[0].Size == Fields.front().Size;
+}
+
 } // namespace neverd
 
 #endif

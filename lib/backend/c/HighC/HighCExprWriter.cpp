@@ -9638,6 +9638,14 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
     if (E.ConstProvenance == ConstantAddressProvenance::Scalar ||
         E.ConstProvenance == ConstantAddressProvenance::AddressFragment)
       return constStr(E.ConstVal, E.Type);
+    // An indexed section can start at zero (e.g. Linux per-CPU data).
+    // Another function collecting that backing must not turn a null
+    // argument or arithmetic zero into its address. An explicit address
+    // or relocation owner still follows the normal object rules below.
+    if (!E.ConstVal &&
+        E.ConstProvenance == ConstantAddressProvenance::Unknown &&
+        E.AddressOwnerVA == InvalidVA)
+      return constStr(E.ConstVal, E.Type);
     // A narrow integer occurrence is not a complete machine pointer. Its
     // bits may coincide with an image string, including after a register
     // slice feeds a byte/halfword store. Preserve the integer unless this

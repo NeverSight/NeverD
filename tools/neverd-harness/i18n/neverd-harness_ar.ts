@@ -488,6 +488,10 @@
         <translation>سؤال معقّد أو متعدّد الأجزاء</translation>
     </message>
     <message>
+        <source>Historical task feedback</source>
+        <translation>ملاحظات المهام السابقة</translation>
+    </message>
+    <message>
         <source>Conversation or longer request</source>
         <translation>محادثة أو طلب أطول</translation>
     </message>

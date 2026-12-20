@@ -1910,16 +1910,27 @@ void recoverCallAbi(
   MedDefSiteIndex &DefSites = StackDeltas.definitions();
   // The loop adds no blocks, so one index serves every call's walks.
   const MedBlockIdIndex BlockIds(Func);
-  const MedBlock *EntryBlock = nullptr;
-  for (const MedBlock &Block : Func.Blocks)
-    if (Block.StartAddr == Func.Entry && Block.Preds.empty() &&
-        Block.ExceptionalPreds.empty())
-      EntryBlock = &Block;
-  const bool MayForwardRegparm = KernelRegparm && EntryBlock &&
-                                 !Func.ExactRegisterParameters &&
-                                 !Func.SourceParametersBound &&
-                                 !Func.StackArgumentsOnly && !Func.SkippedSSA;
   const bool ColdPart = KernelRegparm && x86LinuxColdPart(*Img, Func.Entry);
+  const MedBlock *EntryBlock = nullptr;
+  const MedBlock *ColdPreheader = nullptr;
+  for (const MedBlock &Block : Func.Blocks) {
+    const bool Synthetic =
+        ColdPart && Block.Role == MedBlockRole::EntryPreheader;
+    if ((!Synthetic && Block.StartAddr != Func.Entry) || !Block.Preds.empty() ||
+        !Block.ExceptionalPreds.empty())
+      continue;
+    if (Synthetic)
+      ColdPreheader = &Block;
+    else
+      EntryBlock = &Block;
+  }
+  // A synthetic edge proves only an individual PHI arm. It is not a
+  // machine entry and must not change the inherited register order.
+  const bool MayBindWord = KernelRegparm && (EntryBlock || ColdPreheader) &&
+                           !Func.ExactRegisterParameters &&
+                           !Func.SourceParametersBound &&
+                           !Func.StackArgumentsOnly && !Func.SkippedSSA;
+  const bool MayForwardRegparm = MayBindWord && EntryBlock;
   const auto RegparmInput = [&](const MedVar &V) {
     if (V.Kind != MedVar::Reg || V.SSAVer != 0 ||
         !llvm::is_contained(Convention->AlternateRegisterOrder, V.RegOff))
@@ -1943,7 +1954,26 @@ void recoverCallAbi(
       if (V.Size != 1 && V.Size != 2)
         return;
     }
-    if (!RegparmInput(V))
+    // A backedge to the cold entry gives this word a PHI rather than
+    // an entry copy. SSA version -1 on the preheader edge names the
+    // unchanged entry register. Bind only that edge: the call still
+    // consumes the PHI, including every backedge definition.
+    if (ColdPreheader && V.Kind == MedVar::Reg && V.Size == TRI.PointerSize &&
+        llvm::is_contained(Convention->AlternateRegisterOrder, V.RegOff)) {
+      const auto Site = DefSites.find(V);
+      if (Site.Phi && !Site.Ambiguous && !Site.Phi->ExceptionalEntry &&
+          Site.Block->StartAddr == Func.Entry &&
+          llvm::any_of(Site.Phi->Args, [&](const auto &Arm) {
+            const auto &[Pred, Word] = Arm;
+            return Pred == ColdPreheader->Id && Word.Kind == MedVar::Reg &&
+                   Word.SSAVer < 0 && Word.RegOff == V.RegOff &&
+                   Word.Size == V.Size;
+          })) {
+        PromoteParams.emplace(V.RegOff, V);
+        return;
+      }
+    }
+    if (!MayForwardRegparm || !RegparmInput(V))
       return;
     // A subsequent slot may already have required a positional
     // placeholder. Fill that hole instead of adding a second
@@ -2268,7 +2298,7 @@ void recoverCallAbi(
         // still have its only use in a push, before its register is
         // repurposed for a different outgoing operand. Only the consumed
         // stack words have this evidence, never a nearby padding push.
-        if (MayForwardRegparm && !CI.StackArgumentOffsets.empty())
+        if (MayBindWord && !CI.StackArgumentOffsets.empty())
           for (auto [I, P] :
                llvm::enumerate(Op.IntegerCallSignature->Parameters))
             if (P.Kind == SourceABICarrierKind::Stack &&
@@ -5355,6 +5385,20 @@ void recoverCallAbi(
           Known = std::max(CalleeRegArgs, 0);
         if (CI.IsIndirect)
           Known = std::max<int>(Known, Op.CalleeRegisterArgs);
+        // An amd64 kernel logger spills the entire anonymous register
+        // bank, even for a runtime format consuming no words. Only the
+        // named prefix is mandatory. A kill on *every* path cannot be
+        // an anonymous operand; retain mixed PHIs and literal contracts.
+        const bool LoggerBank =
+            Logger && TheArch == Arch::X64 && SummarizedIntegerOperands &&
+            !CI.ArgumentsInCalleeRegisterOrder && !Op.IntegerCallSignature &&
+            !Op.CalleeVectorSlots && Op.CalleeVectorArgs <= 0 &&
+            Op.CalleeStackArgs <= 0 && FoundFP.empty() && StackPart.empty() &&
+            Known > Logger->FixedCount && Op.NumInputs == 1u + Known &&
+            IntPart.size() == static_cast<size_t>(Known) &&
+            !constantsHeld(IntPart[Logger->formatIndex()], DefSites);
+        if (LoggerBank)
+          Known = Logger->FixedCount;
         // The most a callee of fixed arity takes at any of the run's calls.
         std::optional<int> ArityBound;
         if (ArityBounds && Img && !CI.IsIndirect)
@@ -5366,10 +5410,18 @@ void recoverCallAbi(
         // lacking setup on some path. A later established argument still
         // fixes the positions of all preceding slots. Targets selected
         // on different incoming edges need not have the same signature.
+        // A null check can separate the load from its use. A single
+        // normal predecessor still gives that call a single target load.
+        const auto LocalTarget = [&] {
+          const auto *Load = DefSites.find(Op.Inputs[0]).Block;
+          return Load == &Blk ||
+                 (BlockIds.unique() && Blk.ExceptionalPreds.empty() &&
+                  Blk.Preds.size() == 1 &&
+                  BlockIds.first(Blk.Preds.front()) == Load);
+        };
         size_t PartialTail = IntPart.size();
         if (TheArch == Arch::X64 && Fmt == BinaryFormat::ELF &&
-            TargetLoadBase && Op.NumInputs == 1 &&
-            DefSites.find(Op.Inputs[0]).Block == &Blk) {
+            TargetLoadBase && Op.NumInputs == 1 && LocalTarget()) {
           while (PartialTail) {
             const int Slot = IntPartSlots[PartialTail - 1];
             if (Slot <= 0 || Slot < Known || SetInBlock[Slot] ||
@@ -5396,7 +5448,8 @@ void recoverCallAbi(
                PartialCallbackRegister(Argument, Register));
           const bool LeftByCall =
               PartialSetup ||
-              callLeftovers().containsForRegister(Argument, Register);
+              callLeftovers().containsForRegister(Argument, Register) ||
+              (LoggerBank && leftOnlyGarbage(Argument, Register));
           // A compiler sets each argument of a call on every way to it, so a
           // direct callee nothing describes reads no register that every way
           // into the call leaves holding only what an earlier call left
@@ -5777,8 +5830,7 @@ void recoverCallAbi(
       // outgoing position. An unused register or a push around a call is
       // not an argument: require a consumed slot or an explicit setup
       // for a call without a summary.
-      if (MayForwardRegparm && FoundFP.empty() &&
-          (LocalRegparm || CompleteLogger)) {
+      if (MayBindWord && FoundFP.empty() && (LocalRegparm || CompleteLogger)) {
         for (size_t I = 0; I < IntPart.size(); ++I) {
           const int Slot = IntPartSlots[I];
           if (Slot < CalleeRegArgs ||

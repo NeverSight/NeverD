@@ -21,10 +21,14 @@
 namespace neverd {
 namespace decoder_detail {
 
-cs_mode armHandleMode(InstructionMode Mode) {
+cs_mode armHandleMode(InstructionMode Mode, bool Microcontroller) {
+  // An M-profile part has its own system instructions: the encodings of
+  // `mrs r0, primask` and `msr basepri, r0` are no instruction of another
+  // profile, and a decoder that does not know them loses step at each.
   return static_cast<cs_mode>(
       (Mode == InstructionMode::Thumb ? CS_MODE_THUMB : CS_MODE_ARM) |
-      CS_MODE_V8);
+      CS_MODE_V8 |
+      (Microcontroller && Mode == InstructionMode::Thumb ? CS_MODE_MCLASS : 0));
 }
 
 bool isARMInstructionAligned(va_t Addr, InstructionMode Mode) {
@@ -38,13 +42,13 @@ bool Decoder::initARMImageMode(const BinaryImage &Img) {
     return false;
   if (Img.Entry != 0)
     if (const auto EntryMode = Img.instructionModeAt(Img.Entry))
-      return init(Img.Arch, *EntryMode);
+      return initWithMIPSRevision(Img.Arch, *EntryMode, 2);
   for (const auto &[Addr, Mode] : Img.ARMCodeModeEntries)
     if (Img.instructionModeAt(Addr) == Mode)
-      return init(Img.Arch, Mode);
+      return initWithMIPSRevision(Img.Arch, Mode, 2);
   for (const ARMCodeRegion &Region : Img.ARMCodeRegions)
     if (const auto Mode = Img.instructionModeAt(Region.Start))
-      return init(Img.Arch, *Mode);
+      return initWithMIPSRevision(Img.Arch, *Mode, 2);
   syncError() << "mixed ARM/Thumb image has no authenticated code mode\n";
   return false;
 }

@@ -170,8 +170,33 @@ bool ARMLifter::liftControl(LiftState &S, const cs_insn *Insn,
   // interrupt masks (`mrs r0, cpsr` before `cpsid i`).  An SPSR is the
   // machine's.  A banked register has no typed contract.
   case ARM_INS_MRS: {
-    if (ARM.op_count != 2 || !isTransferRegister(ARM.operands[0]) ||
-        ARM.operands[1].type != ARM_OP_REG)
+    if (ARM.op_count != 2 || !isTransferRegister(ARM.operands[0]))
+      return false;
+    // An M-profile special register.  The four that hold APSR read the
+    // lifted flags as APSR itself does, with the machine's other bits: Q,
+    // and the exception number of IPSR.  The interrupt masks, IPSR, EPSR and
+    // CONTROL are the machine's.  A stack pointer the machine keeps may be
+    // the address of the frame this very code uses, which no typed contract
+    // carries, so its read is not lifted.
+    if (const std::optional<uint64_t> Register =
+            mProfileRegisterField(ARM.operands[1])) {
+      const uint64_t SYSm = *Register & 0xFF;
+      const uint64_t Field = ArmMProfileRegister | SYSm;
+      if (armStatusInstructionAsm(Intrinsic::ArmMrs, Field).empty() ||
+          (isMProfileStackRegister(SYSm) && (SYSm & 0x7F) != 0x14))
+        return false;
+      if (SYSm > 0x03) {
+        S.emitIntrinsic(Intrinsic::ArmMrs, operandWrite(ARM.operands[0]),
+                        {NdVar::scalar(Field, 4)});
+        break;
+      }
+      NdVar Machine = S.makeTemp(4);
+      S.emitIntrinsic(Intrinsic::ArmMrs, Machine,
+                      {NdVar::scalar(SYSm == 0 ? ArmMrsApsr : Field, 4)});
+      emitMrsApsr(S, operandWrite(ARM.operands[0]), Machine);
+      break;
+    }
+    if (ARM.operands[1].type != ARM_OP_REG)
       return false;
     const auto Source = static_cast<arm_reg>(ARM.operands[1].reg);
     if (Source == ARM_REG_SPSR) {
@@ -194,6 +219,35 @@ bool ARMLifter::liftControl(LiftState &S, const cs_insn *Insn,
   case ARM_INS_MSR: {
     if (ARM.op_count != 2)
       return false;
+    // An M-profile special register.  The nzcvq field of one that holds
+    // APSR writes the lifted N, Z, C and V and the machine's Q, its g field
+    // the lifted GE; the IPSR and EPSR bits of a combined register ignore
+    // writes.  An interrupt mask is the machine's.  A write of a stack
+    // pointer, of its limit or of CONTROL can move the stack the next
+    // instruction runs on, and is not lifted.
+    if (const std::optional<uint64_t> Register =
+            mProfileRegisterField(ARM.operands[0])) {
+      const uint64_t SYSm = *Register & 0xFF;
+      if (armStatusInstructionAsm(Intrinsic::ArmMsr, *Register).empty() ||
+          isMProfileStackRegister(SYSm) || !isTransferRegister(ARM.operands[1]))
+        return false;
+      const NdVar Value = operandRead(S, ARM.operands[1]);
+      if (SYSm > 0x03) {
+        S.emitVoidIntrinsic(Intrinsic::ArmMsr,
+                            {NdVar::scalar(*Register, 4), Value});
+        break;
+      }
+      if (*Register & ArmMProfileNzcvq)
+        emitMsrNzcv(S, Value);
+      if (*Register & ArmMProfileGe)
+        emitMsrGe(S, Value);
+      if (*Register & ArmMProfileNzcvq)
+        S.emitVoidIntrinsic(
+            Intrinsic::ArmMsr,
+            {NdVar::scalar(ArmMProfileRegister | ArmMProfileNzcvq | SYSm, 4),
+             Value});
+      break;
+    }
     const std::optional<uint64_t> Field = msrField(ARM.operands[0]);
     if (!Field || (ARM.operands[1].type != ARM_OP_IMM &&
                    !isTransferRegister(ARM.operands[1])))

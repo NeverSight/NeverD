@@ -107,6 +107,12 @@ enum class ARMCodePointerUse : uint8_t {
   /// The ABI requires bit 0 on a Thumb function pointer, even when the
   /// linker merges adjacent functions with the same unwind recipe.
   StoredAtFunctionStart,
+  /// A rebased word of an image with no exception index, kept in a section
+  /// that holds no code and naming a word-aligned address in a section of
+  /// code that is never written, where what the address holds reads as the
+  /// start of an ARM routine.  A branch through a pointer takes its state
+  /// from bit 0, so the routine such a word names is ARM code.
+  StoredInDataWithoutIndex,
 };
 
 /// Record the instruction set that \p Pointer, an AArch32 code pointer of a
@@ -122,6 +128,17 @@ void recordARMCodePointerMode(BinaryImage &Img, uint64_t Pointer,
 /// the values of its relocated pointer slots and GOT entries (BaseRelocations)
 /// once every symbol has stated its own.
 void recordARMStoredCodePointerModes(BinaryImage &Img);
+
+/// For an M-profile image: the Thumb code it takes the address of, added as
+/// function starts discovery still has to decode (Symbol::IsBoundaryGuess).
+/// They are the targets of aligned words that hold a Thumb address of the
+/// image's code, where an instruction loads the word as a literal or a
+/// table of such words holds it, and where the target follows the end of
+/// other code, a literal pool or padding, as a function does.  The words
+/// after an indexed load of the PC are that jump's table: they name places
+/// inside a function.  Such an address may still be data that only looks
+/// like one; discovery decides.
+void addCortexMStoredCodePointers(BinaryImage &Img);
 
 /// Reachable ARM/Thumb mode discovery for one image, which keeps what it
 /// decoded: evidence read later, the landing pads of the exception tables,

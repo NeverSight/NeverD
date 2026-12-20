@@ -85,15 +85,25 @@ decompile(const BinaryImage &Image,
   return Text;
 }
 
-/// The text of the function \p Name: from its heading to its closing brace.
+/// The text of the function \p Name: from its heading, which starts a line
+/// with the type the function returns, to its closing brace.
 inline std::string functionText(const std::string &Text,
                                 const std::string &Name) {
-  const size_t Start = Text.find("\n" + Name + "(");
-  if (Start == std::string::npos)
-    return {};
-  const size_t End = Text.find("\n}\n", Start);
-  return Text.substr(Start + 1,
-                     End == std::string::npos ? End : End - Start + 2);
+  const std::string Called = " " + Name + "(";
+  for (size_t At = Text.find(Called); At != std::string::npos;
+       At = Text.find(Called, At + 1)) {
+    const size_t Line = Text.rfind('\n', At);
+    const size_t Start = Line == std::string::npos ? 0 : Line + 1;
+    // Only the words of a type stand before the name, from the first
+    // column: a call in a statement is indented.
+    if (Text[Start] == ' ' ||
+        Text.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_ ",
+                               Start) < At)
+      continue;
+    const size_t End = Text.find("\n}\n", Start);
+    return Text.substr(Start, End == std::string::npos ? End : End - Start + 3);
+  }
+  return {};
 }
 
 } // namespace fasttest

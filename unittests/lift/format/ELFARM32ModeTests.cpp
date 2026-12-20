@@ -11,6 +11,7 @@
 #include "neverd/backend/codegen/BinaryRewriter.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/ir/med/MedNoReturn.h"
@@ -2557,8 +2558,9 @@ arm_side:
 // A stripped library keeps no symbol for its own routines, but the code
 // pointers it stores still carry bit 0: the dynamic linker calls the init
 // array's entries as `blx` does, and a relocated slot with bit 0 set holds
-// a Thumb code address.  What they address is decoded in that mode; what an
-// untagged slot addresses may be data and stays without one.
+// a Thumb code address.  What they address is decoded in that mode.  No
+// exception index lists this library's routines, so an untagged slot of its
+// data that names what reads as the start of an ARM routine names one.
 TEST_F(ELFARM32ModeTest, StoredCodePointersStateTheModeOfStrippedRoutines) {
   if (!hasCrossTargetClang())
     GTEST_SKIP() << "ARM fixture requires cross-target clang";
@@ -2626,7 +2628,7 @@ untagged:
   EXPECT_EQ(Image->instructionModeAt(ThumbConstructor), InstructionMode::Thumb);
   EXPECT_EQ(Image->instructionModeAt(ARMConstructor), InstructionMode::ARM);
   EXPECT_EQ(Image->instructionModeAt(ARMConstructor + 4), InstructionMode::ARM);
-  EXPECT_FALSE(Image->instructionModeAt(UntaggedSlot));
+  EXPECT_EQ(Image->instructionModeAt(UntaggedSlot), InstructionMode::ARM);
 }
 
 TEST_F(ELFARM32ModeTest, AnUntaggedLiteralNeedsACallThroughItsRegister) {
@@ -3562,6 +3564,145 @@ leaf:
   EXPECT_FALSE(DetectsLeaf());
 }
 
+// A processor with one instruction state reads all its code one way, so
+// every direct call in it is read. A linker merges the index rows of
+// consecutive routines that unwind alike: the routine a call names inside
+// such a row is still a function. With two states, code nothing reaches has
+// no known state, and a call in it names nothing.
+TEST_F(ELFARM32ModeTest, AMergedUnwindRowKeepsADirectCalleeOfOneStateCode) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+
+  const std::string Code = R"(
+.text
+.thumb
+.globl _start
+.type _start,%function
+.thumb_func
+_start:
+  .fnstart
+  movs r0, #1
+  bx lr
+.type task,%function
+.thumb_func
+task:
+  push {r4, lr}
+  bl leaf
+  pop {r4, pc}
+  .word 0
+.type leaf,%function
+.thumb_func
+leaf:
+  movs r0, #2
+  bx lr
+  .cantunwind
+  .fnend
+)";
+  // Tag_CPU_arch v7E-M with Tag_CPU_arch_profile 'M'.
+  const std::string OneState = R"(
+.syntax unified
+.eabi_attribute 6, 13
+.eabi_attribute 7, 77
+)" + Code;
+  const std::string TwoStates = ".syntax unified\n" + Code;
+  auto Detects = [&](BinaryImage &Image, va_t Address) {
+    Decoder Dec;
+    if (!Dec.init(Image))
+      return false;
+    return llvm::any_of(FuncDetector().detect(Image, Dec),
+                        [&](const auto &F) { return F.first == Address; });
+  };
+
+  auto Image = loadStrippedSharedAssembly("one_state_row", OneState,
+                                          /*StripSections=*/false,
+                                          /*WithStart=*/true);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  ASSERT_EQ(Image->ARMRequiredMode, InstructionMode::Thumb);
+  const va_t First = clearThumbBit(Image->Entry);
+  const va_t Task = First + 4;
+  const va_t Leaf = First + 16;
+  const auto *Row = Image->ExceptionMetadata.findFunction(Leaf);
+  ASSERT_NE(Row, nullptr);
+  ASSERT_EQ(Row->CodeRange.Begin, First);
+  EXPECT_TRUE(Detects(*Image, Leaf));
+  // Nothing calls the routine between them, and nothing else names it.
+  EXPECT_FALSE(Detects(*Image, Task));
+  // A sized function still owns what a call names inside it.
+  Image->addSymbol("whole", First, Row->CodeRange.size(), true);
+  EXPECT_FALSE(Detects(*Image, Leaf));
+
+  auto Both = loadStrippedSharedAssembly("two_state_row", TwoStates,
+                                         /*StripSections=*/false,
+                                         /*WithStart=*/true);
+  ASSERT_TRUE(static_cast<bool>(Both)) << llvm::toString(Both.takeError());
+  ASSERT_EQ(Both->ARMRequiredMode, InstructionMode::Default);
+  const va_t Start = clearThumbBit(Both->Entry);
+  ASSERT_NE(Both->ExceptionMetadata.findFunction(Start + 16), nullptr);
+  EXPECT_FALSE(Detects(*Both, Start + 16));
+}
+
+// An M-profile image has system instructions of its own.  Its decoders read
+// them, and a critical section that saves PRIMASK, masks interrupts and
+// restores it is read by both routes as the instructions it holds.
+TEST_F(ELFARM32ModeTest, AnMProfileImageReadsItsSystemInstructions) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+
+  // Tag_CPU_arch v7E-M with Tag_CPU_arch_profile 'M'; the words are
+  // `mrs r3, primask` and `msr primask, r3`.
+  auto Image = loadStrippedSharedAssembly("m_system", R"(
+.syntax unified
+.eabi_attribute 6, 13
+.eabi_attribute 7, 77
+.text
+.thumb
+.globl _start
+.type _start,%function
+.thumb_func
+_start:
+  .inst.w 0xf3ef8310
+  cpsid i
+  ldr r2, [r0]
+  adds r2, #1
+  str r2, [r0]
+  .inst.w 0xf3838810
+  bx lr
+)",
+                                          /*StripSections=*/false,
+                                          /*WithStart=*/true);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  ASSERT_TRUE(Image->ARMMicrocontrollerProfile);
+  const va_t Start = clearThumbBit(Image->Entry);
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(*Image));
+  const uint8_t *Bytes = Image->readVA(Start, 4);
+  ASSERT_NE(Bytes, nullptr);
+  DecodedInsn First;
+  ASSERT_EQ(Dec.decodeOneForLift(Bytes, 4, Start, First), 4);
+  std::vector<LowOp> Ops;
+  Dec.liftToLow(First, Ops);
+  EXPECT_TRUE(llvm::any_of(Ops, [](const LowOp &Op) {
+    return Op.Opcode == NdOp::INTRINSIC && Op.NumInputs >= 1 &&
+           static_cast<Intrinsic>(Op.Inputs[0].Offset) == Intrinsic::ArmMrs;
+  }));
+
+  const std::string Library = tmpFile("m_system.so").string();
+  const auto Fast = exec(ndBin(), {"fast-decompile", Library});
+  ASSERT_TRUE(Fast.ok()) << Fast.err;
+  EXPECT_NE(Fast.out.find("__asm__(\"mrs %0, primask\")"), std::string::npos)
+      << Fast.out;
+  EXPECT_NE(Fast.out.find("__asm__(\"cpsid i\")"), std::string::npos)
+      << Fast.out;
+  EXPECT_NE(Fast.out.find("__asm__(\"msr primask, %0\", "), std::string::npos)
+      << Fast.out;
+  EXPECT_EQ(Fast.out.find("left out:"), std::string::npos) << Fast.out;
+
+  const auto Unit = exec(ndBin(), {"decompile", Library});
+  ASSERT_TRUE(Unit.ok()) << Unit.err;
+  EXPECT_NE(Unit.out.find("mrs %0, primask"), std::string::npos) << Unit.out;
+  EXPECT_NE(Unit.out.find("msr primask, %0"), std::string::npos) << Unit.out;
+}
+
 TEST_F(ELFARM32ModeTest, ASharedUnwindRecipeCanCoverTwoThumbCallbacks) {
   if (!hasCrossTargetClang())
     GTEST_SKIP() << "ARM fixture requires cross-target clang";
@@ -3677,6 +3818,105 @@ unindexed:
   EXPECT_EQ(Image->instructionModeAt(Indexed), InstructionMode::ARM);
   EXPECT_EQ(Image->instructionModeAt(Indexed + 4), InstructionMode::ARM);
   EXPECT_FALSE(Image->instructionModeAt(Unindexed));
+}
+
+// Nothing lists the routines of an image that has no exception index.  A
+// word a relocation rebases, kept in a section that holds no code, names a
+// routine the program reaches through it: bit 0 clear is ARM code.  A word
+// kept in a section that holds code may be an entry of a jump table, and
+// one that names constant data placed among the code reads as no routine's
+// start.
+TEST_F(ELFARM32ModeTest, ARebasedDataWordNamesAnARMRoutineWhereNoIndexDoes) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "ARM fixture requires cross-target clang";
+  if (!exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM ELF linker is unavailable";
+
+  auto Image =
+      loadStrippedSharedAssembly("pointed_routines", R"(
+.syntax unified
+.text
+.arm
+.p2align 2
+.globl _start
+.type _start,%function
+_start:
+  mov r0, #1
+  bx lr
+.type pointed,%function
+pointed:
+  push {r4, lr}
+  bl called
+  pop {r4, pc}
+.type called,%function
+called:
+  mov r0, #5
+  bx lr
+.type unnamed,%function
+unnamed:
+  mov r0, #7
+  bx lr
+.type literal,%function
+literal:
+  mov r0, #9
+  bx lr
+constants:
+  .word 1
+  .word 2
+  bx lr
+.section .patched,"awx",%progbits
+.p2align 2
+  .word literal
+  bx lr
+.data
+.p2align 2
+slots:
+  .word pointed
+  .word constants
+)",
+                                 /*StripSections=*/false, /*WithStart=*/true);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  ASSERT_TRUE(Image->ExceptionMetadata.Functions.empty());
+  ASSERT_EQ(Image->Entry & 1u, 0u);
+  const va_t Start = Image->Entry;
+  const va_t Pointed = Start + 8, Called = Start + 20, Unnamed = Start + 28;
+  const va_t Literal = Start + 36, Constants = Start + 44;
+  const Section *Data = Image->getSectionByName(".data");
+  ASSERT_NE(Data, nullptr);
+  const uint8_t *Slots = Image->readVA(Data->VA, 8);
+  ASSERT_NE(Slots, nullptr);
+  ASSERT_EQ(readLE<uint32_t>(Slots), Pointed);
+  ASSERT_EQ(readLE<uint32_t>(Slots + 4), Constants);
+  const Section *Patched = Image->getSectionByName(".patched");
+  ASSERT_NE(Patched, nullptr);
+  ASSERT_TRUE(Patched->isExecutable());
+  const uint8_t *Pool = Image->readVA(Patched->VA, 4);
+  ASSERT_NE(Pool, nullptr);
+  ASSERT_EQ(readLE<uint32_t>(Pool), Literal);
+
+  EXPECT_EQ(Image->instructionModeAt(Pointed), InstructionMode::ARM);
+  // What the routine calls is ARM code as well.
+  EXPECT_EQ(Image->instructionModeAt(Called), InstructionMode::ARM);
+  // Nothing names the next routine.
+  EXPECT_FALSE(Image->instructionModeAt(Unnamed));
+  // A word in a section of code names this one, as a jump table's entry
+  // would.
+  EXPECT_FALSE(Image->instructionModeAt(Literal));
+  // `.word 1` reads as a conditional instruction, which starts no routine.
+  EXPECT_FALSE(Image->instructionModeAt(Constants));
+
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(*Image));
+  const auto Found = FuncDetector().detect(*Image, Dec);
+  const auto Detects = [&](va_t Address) {
+    return llvm::any_of(Found,
+                        [&](const auto &F) { return F.first == Address; });
+  };
+  EXPECT_TRUE(Detects(Pointed));
+  EXPECT_TRUE(Detects(Called));
+  EXPECT_FALSE(Detects(Unnamed));
+  EXPECT_FALSE(Detects(Literal));
+  EXPECT_FALSE(Detects(Constants));
 }
 
 // A function no evidence gives a mode stays out of a whole unit, named once

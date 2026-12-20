@@ -38,6 +38,10 @@ Neben dem Median auch `p90Ms` und `p95Ms` vergleichen. `atOrAboveP90` umfasst al
 
 Vergleichen Sie in `auto.vsBaseline` die neu falschen mit den neu richtigen Antworten. Ein positiver Wert für `tokenDelta` bedeutet höheren Verbrauch.
 
+**Denkbudget aus früheren Aufgaben (standardmäßig aus).** [`EffortBudget.py`](../../tools/neverd-harness/README.md#historical-effort-budget) vergleicht bewertete Messungen offline, ohne private Chats zu lesen. Nur bei einer unklaren ersten Frage ohne Werkzeuge kann `medium` oder `high` die Einschätzung durch das Modell ersetzen. Modell, Endpunkt und Ausgabelimit müssen übereinstimmen. Manuelle Wahl, aktivierter Berater, ausdrücklich gewünschtes tiefes Nachdenken und Werkzeugketten bleiben unverändert. Die Desktop-App zeigt Stufe und Grund an. Der Paarvergleich mit `--history-budget` ist kostenpflichtig. Bei einer falschen Antwort oder einem fehlgeschlagenen Pflichtlesevorgang oder wenn nicht sowohl P90-Latenz als auch Tokenverbrauch sinken, wird der Vorschlag verworfen. Setzen Sie `NEVERD_HARNESS_EFFORT_BUDGET` für einen Prozess auf den geprüften JSON-Inhalt. Ein Neustart ohne die Variable deaktiviert die Funktion.
+
+In vier gepaarten Durchläufen mit `morph-dsv41flash-1214` erreichten beide Varianten bei den tatsächlich geänderten Entscheidungen 20/20. Dort sanken die P90-Latenz um 20,1 % und der Tokenverbrauch um 16,2 %. Über alle 80 Paare sank der Verbrauch um 4,1 %, aber die P90-Latenz stieg um 7,4 %. Beide Unterschiede in der strengen Wertung (78/80 gegenüber 80/80) betrafen unveränderte Werkzeugabläufe. Das Experiment bleibt deaktiviert.
+
 Im Haupt- und im Seitenchat stehen unter der Antwort die zuletzt gesendete Stufe und der Grund. War die erste Wahl anders, lässt sie sich über das Uhrsymbol vergleichen. Die Anbietervorgabe bedeutet, dass keine Stufe ausdrücklich gesendet wurde. Die Anzeige misst nicht den internen Denkaufwand des Modells.
 
 ## Werkzeuge freigeben heißt nicht, Projekte freizugeben

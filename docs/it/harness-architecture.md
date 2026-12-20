@@ -38,6 +38,10 @@ Oltre alla mediana, confronta `p90Ms` e `p95Ms`. `atOrAboveP90` include tutti i 
 
 In `auto.vsBaseline` confronta i nuovi errori e le risposte corrette rispetto a prima. Un valore positivo di `tokenDelta` indica un consumo maggiore.
 
+**Budget di ragionamento basato sui risultati precedenti (disattivato per impostazione predefinita).** [`EffortBudget.py`](../../tools/neverd-harness/README.md#historical-effort-budget) confronta offline prove già valutate, senza leggere le chat private. Solo una prima domanda ambigua senza strumenti può usare `medium` o `high` al posto della valutazione del modello. Modello, endpoint e limite di output devono coincidere. Restano invariati il livello manuale, il consulente attivo, le richieste esplicite di ragionamento approfondito e le sequenze di strumenti. L’app mostra livello e motivo. Il confronto a coppie con `--history-budget` è a pagamento. Scarta la proposta se una risposta è errata, manca una lettura richiesta oppure non diminuiscono sia la latenza P90 sia i token totali. Imposta `NEVERD_HARNESS_EFFORT_BUDGET` sul contenuto JSON convalidato per un solo processo. Riavvia senza la variabile per disattivare la funzione.
+
+In quattro serie di confronti con `morph-dsv41flash-1214`, entrambe le varianti hanno ottenuto 20/20 nei turni in cui la decisione è cambiata. In questi turni la latenza P90 è scesa del 20,1% e i token del 16,2%. Su tutte le 80 coppie i token sono diminuiti del 4,1%, ma la P90 è salita del 7,4%. Entrambe le differenze nel punteggio rigoroso (78/80 contro 80/80) riguardano turni con strumenti in cui la politica non è cambiata. L’esperimento resta disattivato.
+
 Nella chat principale e in quella laterale, sotto la risposta compaiono il livello inviato con l’ultima richiesta e il motivo. Se la prima scelta era diversa, fai clic sull’orologio per confrontarle. Il valore predefinito del fornitore indica che non è stato specificato un livello. Non è una misura del ragionamento interno del modello.
 
 ## Condividere gli strumenti non significa condividere il progetto
