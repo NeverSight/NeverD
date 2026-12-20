@@ -270,7 +270,14 @@ conditionIndexConstraint(MedVar Condition, bool Truth, LookupDefFn &&LookupDef,
   };
   if (Left.Size == 0 || Left.Size > 8 || Left.Size != Right.Size)
     return std::nullopt;
-  if (Compare->Opcode == NdOp::INT_LESS) {
+  if (Compare->Opcode == NdOp::INT_LESS ||
+      Compare->Opcode == NdOp::INT_LESSEQUAL) {
+    // x <= y is !(y < x) at the same unsigned width. Keep the strict
+    // comparison's zero check before computing an inclusive maximum.
+    if (Compare->Opcode == NdOp::INT_LESSEQUAL) {
+      std::swap(Left, Right);
+      Truth = !Truth;
+    }
     if (!Truth && constant(Left) && !Right.isConst())
       return LoadIndexConstraint{Right, Left.ConstVal, std::nullopt};
     if (Truth && constant(Right) && Right.ConstVal != 0 && !Left.isConst())
@@ -368,6 +375,22 @@ bool pairedPhiExcludesNull(const MedBlock &Block, const std::set<int> &Incoming,
   return Checked;
 }
 
+/// An edge guard or a complete set of ordinary PHI inputs cannot account
+/// for a path that starts inside the block.
+bool hasIndependentIndexEntry(const index_constraint::FunctionIndex &Index,
+                              const MedBlock &Block, const BinaryImage *Image) {
+  const MedFunc &Func = *Index.Func;
+  auto contains = [&](const std::set<va_t> &Roots) {
+    auto It = Roots.lower_bound(Block.StartAddr);
+    return It != Roots.end() && (*It == Block.StartAddr || *It < Block.EndAddr);
+  };
+  return &Block == &Func.Blocks.front() || Block.StartAddr == Func.Entry ||
+         contains(Func.ModuleAnalysisRoots) ||
+         (Image && contains(Image->CodeRefTargets)) ||
+         !Block.ExceptionalPreds.empty() ||
+         Index.ExceptionalIncoming.count(Block.Id);
+}
+
 template <typename LookupDefFn, typename NumericFn>
 std::optional<LoadIndexConstraint>
 predecessorIndexConstraint(const index_constraint::FunctionIndex &Index,
@@ -393,20 +416,13 @@ predecessorIndexConstraint(const index_constraint::FunctionIndex &Index,
   const auto SiteBlock = Index.OpBlocks.find(Load);
   const MedBlock *Site =
       SiteBlock == Index.OpBlocks.end() ? nullptr : SiteBlock->second;
-  if (!Site || Site == &Func->Blocks.front() || !Site->ExceptionalPreds.empty())
+  if (!Site || hasIndependentIndexEntry(Index, *Site, Image))
     return std::nullopt;
   const bool Countdown =
       Site->Preds.size() == 2 && Site->Preds[0] != Site->Preds[1] &&
       std::find(Site->Preds.begin(), Site->Preds.end(), Site->Id) !=
           Site->Preds.end();
   if (!Countdown && Site->Preds.size() != 1)
-    return std::nullopt;
-  auto containsRoot = [&](const std::set<va_t> &Roots) {
-    auto It = Roots.lower_bound(Site->StartAddr);
-    return It != Roots.end() && (*It == Site->StartAddr || *It < Site->EndAddr);
-  };
-  if (containsRoot(Func->ModuleAnalysisRoots) ||
-      (Image && containsRoot(Image->CodeRefTargets)))
     return std::nullopt;
   auto Pred = Blocks.find(Countdown ? Site->Id : Site->Preds.front());
   if (Pred == Blocks.end())
@@ -415,8 +431,8 @@ predecessorIndexConstraint(const index_constraint::FunctionIndex &Index,
   if (Guard.Succs.size() != 2 || Guard.Succs[0] == Guard.Succs[1] ||
       !Guard.ExceptionalSuccs.empty() || Guard.Ops.empty())
     return std::nullopt;
-  // The walk over every edge, which an exceptional edge into the site ends.
-  if (Index.ExceptionalIncoming.count(Site->Id) || Index.EdgeNodes > Remaining)
+  // The walk over every edge.
+  if (Index.EdgeNodes > Remaining)
     return std::nullopt;
   Remaining -= Index.EdgeNodes;
   static const std::set<int> NoBlocks;
@@ -545,7 +561,6 @@ postTestedIndexConstraint(const index_constraint::FunctionIndex &Index,
   Budget -= Index.DefinitionNodes;
   const std::map<Key, Definition> &Definitions = Index.Definitions;
   const std::map<int, const MedBlock *> &Blocks = Index.Blocks;
-  const std::set<int> &ExceptionalIncoming = Index.ExceptionalIncoming;
   static const std::set<int> NoBlocks;
   const auto incoming = [&](int Id) -> const std::set<int> & {
     const auto It = Index.Incoming.find(Id);
@@ -578,13 +593,7 @@ postTestedIndexConstraint(const index_constraint::FunctionIndex &Index,
       return std::nullopt;
   }
   auto isRoot = [&](const MedBlock &B) {
-    auto contains = [&](const std::set<va_t> &Roots) {
-      auto It = Roots.lower_bound(B.StartAddr);
-      return It != Roots.end() && (*It == B.StartAddr || *It < B.EndAddr);
-    };
-    return &B == &Func->Blocks.front() || contains(Func->ModuleAnalysisRoots) ||
-           (Image && contains(Image->CodeRefTargets)) ||
-           !B.ExceptionalPreds.empty() || ExceptionalIncoming.count(B.Id);
+    return hasIndependentIndexEntry(Index, B, Image);
   };
   auto validIncoming = [&](const MedBlock &B) {
     return B.Preds.size() == incoming(B.Id).size() &&
@@ -753,18 +762,15 @@ postTestedIndexConstraint(const index_constraint::FunctionIndex &Index,
   return std::nullopt;
 }
 
-/// The bound an index the operation \p Op uses has. \p View, when given,
-/// keeps the function view from one query of \p Func to the next.
-template <typename LookupDefFn, typename NumericFn>
-std::optional<LoadIndexConstraint> operationIndexConstraint(
-    const MedFunc *Func, const MedOp *Op, const BinaryImage *Image,
-    LookupDefFn &&LookupDef, NumericFn &&IsNumeric, uint64_t &VisitedNodes,
-    std::shared_ptr<index_constraint::FunctionIndex> *View) {
+/// Share the function graph across bound and runtime-source queries during
+/// emission. Outside that scope, a query owns its view.
+std::shared_ptr<index_constraint::FunctionIndex>
+indexConstraintGraph(const MedFunc *Func, uint64_t &VisitedNodes,
+                     std::shared_ptr<index_constraint::FunctionIndex> *View) {
   // Both proofs visit every block before returning a constraint. When the
   // blocks alone exceed their budget, no view of the function can succeed.
-  if (!Func || !Op ||
-      Func->Blocks.size() > static_cast<size_t>(limits::kMaxSSANodes))
-    return std::nullopt;
+  if (!Func || Func->Blocks.size() > static_cast<size_t>(limits::kMaxSSANodes))
+    return nullptr;
   std::shared_ptr<index_constraint::FunctionIndex> Index =
       View && *View && (*View)->Func == Func ? *View : nullptr;
   if (!Index) {
@@ -776,6 +782,20 @@ std::optional<LoadIndexConstraint> operationIndexConstraint(
     if (View)
       *View = Index;
   }
+  return Index;
+}
+
+/// The bound an index the operation \p Op uses has.
+template <typename LookupDefFn, typename NumericFn>
+std::optional<LoadIndexConstraint> operationIndexConstraint(
+    const MedFunc *Func, const MedOp *Op, const BinaryImage *Image,
+    LookupDefFn &&LookupDef, NumericFn &&IsNumeric, uint64_t &VisitedNodes,
+    std::shared_ptr<index_constraint::FunctionIndex> *View) {
+  if (!Op)
+    return std::nullopt;
+  auto Index = indexConstraintGraph(Func, VisitedNodes, View);
+  if (!Index)
+    return std::nullopt;
   if (auto Bound = predecessorIndexConstraint(*Index, Op, Image, LookupDef,
                                               IsNumeric, VisitedNodes))
     return Bound;
@@ -2491,7 +2511,7 @@ bool MedLLVMEmitter::valueIsOpaqueRuntimeOffset(const MedVar &Value,
                        AllowEscapedFrame};
   if (!ActiveQueries.insert(Query).second)
     return false;
-  auto LeaveQuery = llvm::make_scope_exit([&] { ActiveQueries.erase(Query); });
+  auto LeaveQuery = llvm::scope_exit([&] { ActiveQueries.erase(Query); });
 
   // An ordinary mutable image word retains its runtime bits, including a
   // pointer stored there by the program. A field the loader or emitter
@@ -2570,6 +2590,26 @@ bool MedLLVMEmitter::valueIsOpaqueRuntimeOffset(const MedVar &Value,
   std::set<AddressProvenanceVarKey> Done;
   unsigned RuntimeFrameDepth = 0;
   bool SawRuntimeLoad = false;
+  std::shared_ptr<index_constraint::FunctionIndex> Graph;
+  auto completePhi = [&](const PhiNode &Phi) {
+    if (Phi.Args.size() > Budget)
+      return false;
+    if (!Graph)
+      Graph = indexConstraintGraph(CurMedFunc,
+                                   AddressProvenanceWork.IndexConstraintNodes,
+                                   indexConstraintView());
+    if (!Graph || Graph->DuplicateBlock)
+      return false;
+    auto It = Graph->Definitions.find(index_constraint::valueKey(Phi.Output));
+    if (It == Graph->Definitions.end() || It->second.Count != 1 ||
+        It->second.Phi != &Phi || !It->second.Block)
+      return false;
+    const auto &Block = *It->second.Block;
+    auto In = Graph->Incoming.find(Block.Id);
+    return In != Graph->Incoming.end() &&
+           !hasIndependentIndexEntry(*Graph, Block, Img) &&
+           hasCompleteOrdinaryPhiInputs(Block, Phi, In->second);
+  };
   std::function<bool(const MedVar &, unsigned)> scalarSource =
       [&](const MedVar &V, unsigned Depth) {
         if (Depth > limits::backend::kMaxRuntimeOffsetSourceDepth ||
@@ -2602,7 +2642,7 @@ bool MedLLVMEmitter::valueIsOpaqueRuntimeOffset(const MedVar &Value,
           return true;
         };
         if (const PhiNode *Phi = lookupPhi(V)) {
-          if (!sameIndexValue(Phi->Output, V))
+          if (!sameIndexValue(Phi->Output, V) || !completePhi(*Phi))
             return false;
           bool SawFeasible = false;
           for (const auto &[Pred, Arg] : Phi->Args) {
@@ -2657,7 +2697,15 @@ bool MedLLVMEmitter::valueIsOpaqueRuntimeOffset(const MedVar &Value,
                   (!RuntimeFrame && Source.Size != V.Size) ||
                   varMayBeFrameAddress(Source))
                 return false;
-              if (RuntimeFrame && valueIsStableAddressOffset(Source))
+              // A private spill may carry a loop counter back to its own
+              // PHI. Its initializer and step must independently satisfy
+              // the scalar proof. The outer walk still audits every input.
+              const bool Counter =
+                  !Source.isConst() &&
+                  Active.count(addressProvenanceVarKey(Source)) &&
+                  lookupPhi(Source);
+              if ((RuntimeFrame || Counter) &&
+                  valueIsStableAddressOffset(Source))
                 continue;
               if (!scalarSource(Source, Depth + 1))
                 return false;

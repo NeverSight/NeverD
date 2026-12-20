@@ -14108,6 +14108,17 @@ before the owned runtime slots. Missing maps, fixups or ownership, added filler
 slots, unindexed reads, malformed strides, address overflow and exhausted
 evidence must retain the ordinary load path.
 
+`LLVMDataPointerInvariantBoundary.RuntimeOffsetSourcesRequireCompleteMemoryAndMergeProofs`
+exercises a private spill on the back edge of an initialized counter.
+Incomplete or duplicate inputs, duplicate definitions, extra entry points,
+exceptional edges, missing stores and address-valued steps must all fail
+the source proof, including after a scalar query has filled the caches.
+`RuntimeScalarBoundsBelongToTheScaledDefinition` checks both directions of
+unsigned comparisons, inclusive zero and the impossible strict bound at
+zero. It publishes both return values in the ABI register so that the
+selected byte and the fallback remain observable on link-register targets.
+Both tests cover x86, x64, ARM and AArch64 across ELF, Mach-O and COFF.
+
 `LLVMDataPointerInvariantBoundary.OriginalImageDisplacementsKeepEscapedFrameReadsLive`
 checks original-storage displacement reads across x86, x64, ARM and AArch64 in
 ELF, Mach-O and COFF. Initialization, partial writes, memory recurrences and

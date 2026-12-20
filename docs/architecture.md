@@ -24721,7 +24721,7 @@ A selection between computed addresses in one complete pointer-mirror run may
 retain an unbounded runtime offset without changing the scalar-offset proof.
 Every feasible arm must preserve its complete pointer and use the same
 symbolized address model. The shared runtime-source audit follows nested
-opaque loads, complete acyclic value selections and exact private-frame
+opaque loads, complete value selections and exact private-frame
 reloads through every reaching store. An ordinary mutable image word can also
 supply runtime bits when its complete load extent has one materialized writable
 owner and no relocation, pointer binding or runtime callable-storage contract
@@ -24729,9 +24729,22 @@ overlaps it. Loader-materialized zero fill qualifies; an ELF object's complete
 relocation write footprint must independently exclude the field. This reads
 live storage, without freezing its initializer or inferring the loaded value's
 pointer target. The audit excludes reconstructed image pointers, hidden mapped
-bases, uninitialized or escaped stack storage and incomplete or cyclic value
-graphs. Load-address dependencies stay visible through every nesting
-level, and this proof grants neither a scalar bound nor a callable domain.
+bases and uninitialized or escaped stack storage. A PHI needs a unique
+definition and one input of the right width for every ordinary predecessor.
+An exceptional or independent entry can bypass the initialization and
+invalidates the proof. A private reload may carry a counter back to an
+active PHI only when the scalar analysis separately proves the counter's
+initialization and step. The runtime-source walk still checks every input.
+Other cycles remain unresolved. Load-address dependencies stay visible
+through every nesting level. This proof grants no scalar bound or callable
+domain.
+
+For a guarded index the emitter interprets unsigned `x <= y` as the
+complement of `y < x` at the same width. The comparison must constrain
+the exact SSA value at the scaled definition. The strict upper bound
+`x < 0` cannot establish a range. Neither a signed comparison nor an
+address literal supplies an unsigned limit.
+
 The container audit requires the complete run, including any exact relocation
 owner. A mutable segment qualifies only when all its memory bytes are present,
 including any loader-authenticated zero fill, and direct accesses, selected

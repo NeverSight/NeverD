@@ -2379,6 +2379,8 @@ LLVM C 的合成栈槽保留完整的 128 位整数写入，再由运行时选�
 
 `MedLLVMDirectData.OriginalImageCursorsIgnoreUnrelatedPointerRelocations` 对 x64/AArch64 和 COFF/ELF/Mach-O 的可变游标循环执行 LLVM C 的 O0/O2 + ASan/UBSan 检查。在显式原始映像源码模式下，已确认的地址即使位于无关指针重定位附近，也使用共享的运行时映像。数值相同的普通整数保持标量；独立指针镜像保持原有验证。运行 `NeverDMedLLVMDirectDataTests` 及指针重定位边界测试。
 
+`LLVMDataPointerInvariantBoundary.RuntimeOffsetSourcesRequireCompleteMemoryAndMergeProofs` 检查循环回边上的计数器经过私有栈槽重载的情形。测试要求拒绝缺失或重复的 PHI 输入、重复定义、独立入口、异常边、未初始化的栈槽和包含地址的步进值，并检查查询顺序不会改变结论。`RuntimeScalarBoundsBelongToTheScaledDefinition` 覆盖无符号比较的两种方向和零边界。两个返回分支都写入 ABI 返回寄存器。两组测试覆盖 x86、x64、ARM、AArch64 以及 ELF、Mach-O、COFF。
+
 <!-- i18n-section: mutable-alignment-guards -->
 
 `MedMutableSource.AlignmentChecks*` 在两条 C 路径的 O0/O2 下执行对齐输入与未激活条件，要求激活条件下的未对齐输入触发陷阱，并拒绝错误的宽度、对齐值、输出和地址空间。

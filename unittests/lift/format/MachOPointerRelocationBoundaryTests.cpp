@@ -18275,6 +18275,18 @@ TEST(LLVMDataPointerInvariantBoundary,
     SelectedImage,
     PhiImage,
     Cycle,
+    SpilledCounter,
+    CounterImageSeed,
+    CounterImageStep,
+    CounterRuntimeSeed,
+    CounterMissingSeed,
+    CounterMissingStore,
+    CounterDuplicateSeed,
+    CounterDuplicateDef,
+    CounterModuleRoot,
+    CounterImageRoot,
+    CounterExceptional,
+    PhiModuleRoot,
     SegmentLoad,
     NarrowPhi,
     Deep
@@ -18282,12 +18294,35 @@ TEST(LLVMDataPointerInvariantBoundary,
   for (Arch A : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64})
     for (BinaryFormat Format :
          {BinaryFormat::ELF, BinaryFormat::MachO, BinaryFormat::COFF})
-      for (Case C :
-           {Case::Single, Case::Nested, Case::Spilled, Case::Selected,
-            Case::Phi, Case::Combined, Case::ImageNested, Case::MissingStore,
-            Case::PartialStore, Case::LaterStore, Case::EscapedSlot,
-            Case::SelectedImage, Case::PhiImage, Case::Cycle, Case::SegmentLoad,
-            Case::NarrowPhi, Case::Deep}) {
+      for (Case C : {Case::Single,
+                     Case::Nested,
+                     Case::Spilled,
+                     Case::Selected,
+                     Case::Phi,
+                     Case::Combined,
+                     Case::ImageNested,
+                     Case::MissingStore,
+                     Case::PartialStore,
+                     Case::LaterStore,
+                     Case::EscapedSlot,
+                     Case::SelectedImage,
+                     Case::PhiImage,
+                     Case::Cycle,
+                     Case::SpilledCounter,
+                     Case::CounterImageSeed,
+                     Case::CounterImageStep,
+                     Case::CounterRuntimeSeed,
+                     Case::CounterMissingSeed,
+                     Case::CounterMissingStore,
+                     Case::CounterDuplicateSeed,
+                     Case::CounterDuplicateDef,
+                     Case::CounterModuleRoot,
+                     Case::CounterImageRoot,
+                     Case::CounterExceptional,
+                     Case::PhiModuleRoot,
+                     Case::SegmentLoad,
+                     Case::NarrowPhi,
+                     Case::Deep}) {
         SCOPED_TRACE(std::to_string(static_cast<int>(A)) + "/" +
                      formatTraceName(Format) + "/" +
                      std::to_string(static_cast<int>(C)));
@@ -18321,7 +18356,15 @@ TEST(LLVMDataPointerInvariantBoundary,
         SP.RegOff = getTargetRegInfo(A).StackPointer;
         SP.SSAVer = 0;
         F.Params = {Input, Choice};
-        F.Blocks.resize(C == Case::Cycle ? 5 : 4);
+        const bool Counter =
+            C == Case::SpilledCounter || C == Case::CounterImageSeed ||
+            C == Case::CounterImageStep || C == Case::CounterRuntimeSeed ||
+            C == Case::CounterMissingSeed || C == Case::CounterMissingStore ||
+            C == Case::CounterDuplicateSeed || C == Case::CounterDuplicateDef ||
+            C == Case::CounterModuleRoot || C == Case::CounterImageRoot ||
+            C == Case::CounterExceptional;
+        const bool Loop = C == Case::Cycle || Counter;
+        F.Blocks.resize(Loop ? 5 : 4);
         for (size_t I = 0; I != F.Blocks.size(); ++I) {
           F.Blocks[I].Id = int(I);
           F.Blocks[I].StartAddr = CallerVA + I * 0x100;
@@ -18374,8 +18417,10 @@ TEST(LLVMDataPointerInvariantBoundary,
             }
             append(I, NdOp::STORE, {}, {Slot, Stored});
           }
-          MedVar Arm = Index;
-          if (I == 2 && C == Case::PhiImage)
+          MedVar Arm = Counter ? number(0) : Index;
+          if (I == 2 && C == Case::CounterRuntimeSeed)
+            Arm = Index;
+          if (I == 2 && (C == Case::PhiImage || C == Case::CounterImageSeed))
             Arm = ImageAddress;
           if (I == 2 && C == Case::NarrowPhi) {
             Arm = temp(Width / 2);
@@ -18402,18 +18447,39 @@ TEST(LLVMDataPointerInvariantBoundary,
           Index = Selected;
         }
         if (C == Case::Phi || C == Case::Combined || C == Case::PhiImage ||
-            C == Case::Cycle || C == Case::NarrowPhi) {
+            Loop || C == Case::NarrowPhi || C == Case::PhiModuleRoot) {
           MedVar Merged = temp();
           PhiNode Phi;
           Phi.Output = Merged;
           Phi.Args = {{1, Arms[0]}, {2, Arms[1]}};
-          if (C == Case::Cycle) {
+          if (C == Case::CounterMissingSeed)
+            Phi.Args.pop_back();
+          if (C == Case::CounterDuplicateSeed)
+            Phi.Args[1].first = 1;
+          if (C == Case::CounterDuplicateDef)
+            append(3, NdOp::COPY, Merged, {number(0)});
+          if (C == Case::CounterModuleRoot || C == Case::PhiModuleRoot)
+            F.ModuleAnalysisRoots.insert(F.Blocks[3].StartAddr + 1);
+          if (C == Case::CounterImageRoot)
+            Image.CodeRefTargets.insert(F.Blocks[3].StartAddr);
+          if (C == Case::CounterExceptional)
+            F.Blocks[3].ExceptionalPreds.push_back({0, F.Blocks[3].StartAddr});
+          if (Loop) {
             MedVar Step = temp();
             Phi.Args.push_back({3, Step});
             F.Blocks[3].Preds.push_back(3);
             F.Blocks[3].Succs = {3, 4};
             F.Blocks[4].Preds = {3};
-            append(3, NdOp::INT_ADD, Step, {Merged, number(1)});
+            MedVar Previous = Merged;
+            if (Counter) {
+              if (C != Case::CounterMissingStore)
+                append(3, NdOp::STORE, {}, {Slot, Merged});
+              Previous = temp();
+              append(3, NdOp::LOAD, Previous, {Slot});
+            }
+            append(3, NdOp::INT_ADD, Step,
+                   {Previous,
+                    C == Case::CounterImageStep ? ImageAddress : number(1)});
             append(3, NdOp::COND_BR, {},
                    {number(F.Blocks[3].StartAddr), Condition});
           }
@@ -18425,13 +18491,22 @@ TEST(LLVMDataPointerInvariantBoundary,
           } else
             Index = Merged;
         }
-        const int Exit = C == Case::Cycle ? 4 : 3;
+        const int Exit = Loop ? 4 : 3;
+        // The program indexes a runtime array with a spilled induction
+        // variable. Only the counter has a scalar recurrence proof.
+        if (Counter) {
+          MedVar Element = temp(), Loaded = temp();
+          append(Exit, NdOp::INT_ADD, Element, {Input, Index});
+          append(Exit, NdOp::LOAD, Loaded, {Element});
+          Index = Loaded;
+        }
         MedVar Scaled = temp();
         append(Exit, NdOp::INT_MULT, Scaled, {Index, number(Width)});
         append(Exit, NdOp::RETURN, {}, {Scaled});
         const bool Expected = C == Case::Single || C == Case::Nested ||
                               C == Case::Spilled || C == Case::Selected ||
-                              C == Case::Phi || C == Case::Combined;
+                              C == Case::Phi || C == Case::Combined ||
+                              C == Case::SpilledCounter;
         MedLLVMEmitter Proof;
         MedLLVMProvenanceTestPeer::prepareFreshAnalysis(Proof, F, Image, A,
                                                         Format);
@@ -18710,6 +18785,13 @@ TEST(LLVMDataPointerInvariantBoundary,
   enum class Case {
     Valid,
     Taken,
+    AtMost,
+    Below,
+    AtLeast,
+    BelowZero,
+    AtMostZero,
+    AddressLimit,
+    SignedLimit,
     OtherSSA,
     Narrow,
     Bypass,
@@ -18731,12 +18813,15 @@ TEST(LLVMDataPointerInvariantBoundary,
     for (BinaryFormat Format :
          {BinaryFormat::ELF, BinaryFormat::MachO, BinaryFormat::COFF})
       for (Case C :
-           {Case::Valid, Case::Taken, Case::OtherSSA, Case::Narrow,
-            Case::Bypass, Case::Exceptional, Case::IndependentRoot,
-            Case::ImageRoot, Case::AddressBound, Case::BeforeGuard,
-            Case::ImageLoad, Case::AddressInput, Case::Masked,
-            Case::MaskedOutside, Case::MaskedImage, Case::MaskedAddress,
-            Case::NonContiguousMask, Case::OversizedMask}) {
+           {Case::Valid,        Case::Taken,           Case::AtMost,
+            Case::Below,        Case::AtLeast,         Case::BelowZero,
+            Case::AtMostZero,   Case::AddressLimit,    Case::SignedLimit,
+            Case::OtherSSA,     Case::Narrow,          Case::Bypass,
+            Case::Exceptional,  Case::IndependentRoot, Case::ImageRoot,
+            Case::AddressBound, Case::BeforeGuard,     Case::ImageLoad,
+            Case::AddressInput, Case::Masked,          Case::MaskedOutside,
+            Case::MaskedImage,  Case::MaskedAddress,   Case::NonContiguousMask,
+            Case::OversizedMask}) {
         SCOPED_TRACE(std::to_string(static_cast<int>(A)) + "/" +
                      formatTraceName(Format) + "/" +
                      std::to_string(static_cast<int>(C)));
@@ -18746,7 +18831,9 @@ TEST(LLVMDataPointerInvariantBoundary,
             C == Case::NonContiguousMask || C == Case::OversizedMask;
         const bool ImageLoad = C == Case::ImageLoad || C == Case::MaskedImage;
         const bool StableMask = C == Case::Masked || C == Case::MaskedOutside;
-        const bool Expected = C == Case::Valid || StableMask;
+        const bool Expected = C == Case::Valid || C == Case::AtMost ||
+                              C == Case::AtMostZero || C == Case::Below ||
+                              StableMask;
         const uint16_t Width = getTargetRegInfo(A).PointerSize;
         constexpr va_t Table = 0x4000;
         BinaryImage Image;
@@ -18771,7 +18858,7 @@ TEST(LLVMDataPointerInvariantBoundary,
         MedFunc F;
         F.Name = "runtime_record_index";
         F.Entry = 0x100;
-        F.ReturnType = NdType::makeInt(1);
+        F.ReturnType = NdType::makeInt(Width, false);
         auto temp = [&](int Id, uint16_t Size) {
           MedVar V;
           V.Kind = MedVar::Temp;
@@ -18839,14 +18926,27 @@ TEST(LLVMDataPointerInvariantBoundary,
           Compared = temp(7, 1);
           append(0, NdOp::SUBBYTES, Compared, {Index, number(0)});
         }
-        MedVar Bound = number(5, Compared.Size);
-        if (C == Case::AddressBound)
+        MedVar Bound =
+            number(C == Case::AtMostZero || C == Case::BelowZero ? 0 : 5,
+                   Compared.Size);
+        if (C == Case::AddressBound || C == Case::AddressLimit)
           Bound.Provenance = ConstantAddressProvenance::DataAddress;
-        append(0, NdOp::INT_LESS, Condition, {Bound, Compared});
+        const bool Upper = C == Case::AtMost || C == Case::AtMostZero ||
+                           C == Case::AddressLimit || C == Case::SignedLimit;
+        if (Upper)
+          append(0,
+                 C == Case::SignedLimit ? NdOp::INT_SLESSEQUAL
+                                        : NdOp::INT_LESSEQUAL,
+                 Condition, {Compared, Bound});
+        else if (C == Case::Below || C == Case::BelowZero || C == Case::AtLeast)
+          append(0, NdOp::INT_LESSEQUAL, Condition, {Bound, Compared});
+        else
+          append(0, NdOp::INT_LESS, Condition, {Bound, Compared});
         if (C == Case::BeforeGuard || Masked)
           append(0, NdOp::INT_MULT, Scaled, {Index, number(Width)});
+        const bool Taken = Upper || C == Case::AtLeast || C == Case::Taken;
         append(0, NdOp::COND_BR, {},
-               {number(C == Case::Taken ? 0x140 : 0x180), Condition});
+               {number(Taken ? 0x140 : 0x180), Condition});
         F.Blocks[0].Succs = {1, 2};
         F.Blocks[1].Preds = {0};
         F.Blocks[2].Preds = {0};
@@ -18857,13 +18957,23 @@ TEST(LLVMDataPointerInvariantBoundary,
                 MedVar::makeConst(Table, Width,
                                   ConstantAddressProvenance::DataAddress)});
         append(1, NdOp::LOAD, Byte, {Address});
-        append(1, NdOp::RETURN, {}, {Byte});
+        // A return on a link-register target reads the ABI carrier. Make
+        // both the selected element and the out-of-range result observable.
+        auto publish = [&](int Block, NdOp Code, MedVar Value) {
+          MedVar Result = temp(9, Width);
+          Result.Kind = MedVar::Reg;
+          Result.RegOff = getTargetRegInfo(A).IntReturnReg;
+          Result.SSAVer = Block;
+          append(Block, Code, Result, {Value});
+          append(Block, NdOp::RETURN, {}, {Result});
+        };
+        publish(1, NdOp::INT_ZEXT, Byte);
         if (C == Case::Bypass) {
           F.Blocks[2].Succs = {1};
           F.Blocks[1].Preds.push_back(2);
           append(2, NdOp::BRANCH, {}, {number(0x140)});
         } else {
-          append(2, NdOp::RETURN, {}, {number(0, 1)});
+          publish(2, NdOp::COPY, number(0));
         }
         if (C == Case::Exceptional) {
           ExceptionalEdge Edge;
@@ -18891,6 +19001,17 @@ TEST(LLVMDataPointerInvariantBoundary,
                                               {}, &Image, Format);
           ASSERT_NE(Module, nullptr);
           expectValidModule(*Module);
+          auto *Function = Module->getFunction(F.Name);
+          ASSERT_NE(Function, nullptr);
+          unsigned Returns = 0;
+          for (auto &Block : *Function)
+            if (auto *Ret =
+                    llvm::dyn_cast<llvm::ReturnInst>(Block.getTerminator())) {
+              ++Returns;
+              ASSERT_NE(Ret->getReturnValue(), nullptr);
+              EXPECT_NE(Ret->getReturnValue(), Function->getArg(0));
+            }
+          EXPECT_EQ(Returns, 2U);
         }
       }
 }
