@@ -8174,7 +8174,7 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
   collectBitFieldStatements(Func);
 
   // A Go recovery's path reads the frame as the projection prints it.
-  checkGoRecoveryPath(Func);
+  prepareGoFrame(Func, GoFrameBase);
   // Frame projection can hide an ordinary-edge PHI copy after a try. Settle
   // clause exits against the statements that will actually be printed, and
   // the labels with them: one that only a jump the first pass kept asked for

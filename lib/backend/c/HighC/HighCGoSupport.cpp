@@ -76,6 +76,17 @@ std::string hex(va_t Address) { return "0x" + llvm::utohexstr(Address); }
                               Why);
 }
 
+std::string goFrameAddress(std::optional<uint64_t> FrameBaseOffset,
+                           int64_t EntryOffset) {
+  if (!FrameBaseOffset)
+    refuse("its deferred calls have no frame storage");
+  const int64_t Offset = static_cast<int64_t>(*FrameBaseOffset) + EntryOffset;
+  if (Offset < 0)
+    refuse("its deferred calls lie outside its frame");
+  return "(uint8_t *)&" + kFrameStorageName.str() + " + " +
+         std::to_string(Offset);
+}
+
 /// The names the lowering gives the activation and the claim.
 constexpr const char *Activation = "neverd_go_activation";
 constexpr const char *Eligible = "neverd_go_eligible";
@@ -201,12 +212,12 @@ void HighCWriter::writeGoStaticClosures(const std::vector<HighFunc> &Funcs) {
   for (const HighFunc &Func : Funcs) {
     if (!lowersGoExceptions(Func))
       continue;
-    for (const GoSavedCall &Call : Func.GoSource->SavedCalls) {
+    const auto Bind = [&](const GoSavedCall &Call) {
       const auto It = GoStaticClosures.find(Call.Closure);
       if (It == GoStaticClosures.end() || It->second.Function != Call.Entry) {
         GoRefusals.emplace(&Func, "Go defer, panic and recover have no C form: "
                                   "a deferred function value has no C binding");
-        break;
+        return;
       }
       auto &Closure = It->second;
       const auto &Target = FunctionAddressNames.at(Closure.Function);
@@ -222,7 +233,7 @@ void HighCWriter::writeGoStaticClosures(const std::vector<HighFunc> &Funcs) {
         GoRefusals.emplace(&Func,
                            "Go defer, panic and recover have no C form: "
                            "a deferred function has no matching C signature");
-        break;
+        return;
       }
       if (Closure.Adapter.empty()) {
         Closure.Adapter = GlobalIdentifierAllocator.allocate(
@@ -230,7 +241,11 @@ void HighCWriter::writeGoStaticClosures(const std::vector<HighFunc> &Funcs) {
             "neverd_go_invoke");
         Closure.Words = static_cast<unsigned>(Call.Arguments.size());
       }
-    }
+    };
+    for (const auto &Call : Func.GoSource->SavedCalls)
+      Bind(Call);
+    for (const auto &[Address, Registration] : Func.GoSource->RegisteredCalls)
+      Bind(Registration.Saved);
   }
   for (const auto &[Address, Closure] : GoStaticClosures) {
     if (Opts.EmitComments)
@@ -313,10 +328,40 @@ HighCWriter::planGoLowering(const HighFunc &Func) const {
     return E.Kind == ExprKind::Call && E.IntrinsicId == Intrinsic::None &&
            E.CallSiteAddr;
   };
-  // Each call of a runtime entry, and each a wrapper makes, is the value of
-  // its own statement, which writeGoStatement prints.
+  // A stack-ABI registration returns a status, often tested inside a
+  // branch. It reads the proven stores instead of evaluating the same
+  // words twice. Discard no effects folded into those operands.
+  const bool Stack = Opts.Image->ExceptionMetadata.GoModule->StackArguments;
+  std::set<va_t> Registered;
+  const auto CheckOperand = [&](const auto &Self, const ExprPtr &E) -> void {
+    if (!E)
+      return;
+    if (E->Kind == ExprKind::Call || E->Kind == ExprKind::Store ||
+        E->MemoryOrdering != NdMemoryOrdering::None ||
+        E->MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      refuse("a deferred call's registration has an effectful operand");
+    E->forEachChildExpr([&](const ExprPtr &Child) { Self(Self, Child); });
+  };
+  // Other calls of runtime entries and calls a wrapper makes must be
+  // the value of their own statement, which writeGoStatement prints.
   std::function<void(const HighExpr &, const HighExpr *)> Nested =
       [&](const HighExpr &E, const HighExpr *Statement) {
+        if (MachineCall(E)) {
+          const auto It = Flow.RegisteredCalls.find(E.CallSiteAddr);
+          if (It != Flow.RegisteredCalls.end()) {
+            const auto Kind = EntryCalled(E);
+            if (!Kind || Flow.Calls.at(E.CallSiteAddr) != *Kind ||
+                !goSupportCallPasses(*Kind, E.Operands.size(), Stack,
+                                     It->second.Saved.Arguments.size()))
+              refuse("the registration at " + hex(E.CallSiteAddr) +
+                     " has no matching C call");
+            E.forEachChildExpr([&](const ExprPtr &Child) {
+              CheckOperand(CheckOperand, Child);
+            });
+            Registered.insert(E.CallSiteAddr);
+            return;
+          }
+        }
         if (&E != Statement && E.Kind == ExprKind::Call &&
             E.IntrinsicId == Intrinsic::None &&
             ((E.CallSiteAddr && Flow.Calls.count(E.CallSiteAddr)) ||
@@ -338,7 +383,7 @@ HighCWriter::planGoLowering(const HighFunc &Func) const {
       if (E)
         Nested(*E, Call);
     });
-    if (!Call)
+    if (!Call || Flow.RegisteredCalls.count(Call->CallSiteAddr))
       return;
     const auto Listed = Call->CallSiteAddr ? Flow.Calls.find(Call->CallSiteAddr)
                                            : Flow.Calls.end();
@@ -350,7 +395,6 @@ HighCWriter::planGoLowering(const HighFunc &Func) const {
         Plan.Wrapped.insert(&S);
       return;
     }
-    const bool Stack = Opts.Image->ExceptionMetadata.GoModule->StackArguments;
     if (!goSupportCallPasses(Listed->second,
                              static_cast<unsigned>(Call->Operands.size()),
                              Stack))
@@ -362,12 +406,14 @@ HighCWriter::planGoLowering(const HighFunc &Func) const {
     if (!goKeepsRuntimeCall(Listed->second, Stack))
       Plan.Calls.emplace(&S, Listed->second);
   });
+  if (Registered.size() != Flow.RegisteredCalls.size())
+    refuse("a deferred call's registration has no C call site");
   if (!Flow.Defers)
     return Plan;
 
   // A recovery jumps to the deferreturn path, which runs straight on to a
   // return: what it reads of the body's values, goSourceFlow found the
-  // frame's addresses, which checkGoRecoveryPath finds printed so.
+  // frame's addresses, which prepareGoFrame finds printed so.
   std::function<bool(const std::vector<HighStmt> &)> Find =
       [&](const std::vector<HighStmt> &Stmts) {
         for (size_t I = 0; I < Stmts.size(); ++I) {
@@ -422,9 +468,24 @@ HighCWriter::planGoLowering(const HighFunc &Func) const {
   return Plan;
 }
 
-void HighCWriter::checkGoRecoveryPath(const HighFunc &Func) {
+void HighCWriter::prepareGoFrame(const HighFunc &Func,
+                                 std::optional<uint64_t> FrameBaseOffset) {
   if (!GoLowered || !GoLowered->Path)
     return;
+  const auto At = [&](int64_t EntryOffset) {
+    return goFrameAddress(FrameBaseOffset, EntryOffset);
+  };
+  for (const auto &[Address, Registration] : Func.GoSource->RegisteredCalls) {
+    const auto &Call = Registration.Saved;
+    const auto &Closure = GoStaticClosures.at(Call.Closure);
+    auto &Text = GoLowered->Registrations[Address];
+    Text = std::string("neverd_go_deferproc_words(") + Activation + ", " +
+           At(Registration.SizeSlot) + ", " + At(Registration.ClosureSlot) +
+           ", &" + Closure.Name + ", " + Closure.Adapter;
+    for (unsigned I = 0; I < GoSavedCall::MaxWords; ++I)
+      Text += ", " + (I < Call.Arguments.size() ? At(Call.Arguments[I]) : "0");
+    Text += ")";
+  }
   const va_t Resume = Func.GoSource->DeferReturn;
   // What the path computes itself, and the parameters the body never
   // assigns, hold what they held before the setjmp.
@@ -484,11 +545,7 @@ void HighCWriter::writeGoEntry(const HighFunc &Func,
     return;
   const bool Storage = FrameBaseOffset.has_value();
   const auto At = [&](int64_t EntryOffset) {
-    const int64_t Offset = static_cast<int64_t>(*FrameBaseOffset) + EntryOffset;
-    if (Offset < 0)
-      refuse("its open-coded deferred calls lie outside its frame");
-    return "(uint8_t *)&" + kFrameStorageName.str() + " + " +
-           std::to_string(Offset);
+    return goFrameAddress(FrameBaseOffset, EntryOffset);
   };
   std::string Locals = "0", Bits = "0", Slots = "0";
   if (Storage)
@@ -714,6 +771,8 @@ void HighCWriter::writeGoSupport(const HighFunc &Func) {
       Routines.insert("neverd_go_claim");
     if (!Func.GoSource->SavedCalls.empty())
       Routines.insert("neverd_go_bind_defer");
+    if (!Func.GoSource->RegisteredCalls.empty())
+      Routines.insert("neverd_go_deferproc_words");
     if (!GoLowered->Wrapped.empty())
       Routines.insert("neverd_go_wrap");
   }

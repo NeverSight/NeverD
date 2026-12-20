@@ -6,6 +6,7 @@
 
 #include "neverd/ir/med/MedGoSourceFlow.h"
 
+#include "abi/MedABIPassDetail.h"
 #include "pass/MedEntryStackOffsets.h"
 
 #include "neverd/ir/Limits.h"
@@ -129,11 +130,8 @@ stackPointerSeeds(const MedFunc &Func, const MedBlock &Path, Arch A) {
       // The intrinsic's constant first operand names it, not a value.
       if (Op.Opcode == NdOp::INTRINSIC && I == 0)
         continue;
-      // The entry stack pointer is the frame's own, set before anything
-      // runs.
-      if (Input.Kind == MedVar::Reg && Input.RegOff == StackPointer &&
-          Input.SSAVer == 0)
-        continue;
+      // Include the entry stack pointer itself. A stack result can use
+      // the copy in the body's local slot, which a recovery bypasses.
       const auto At = Offset(Input);
       if (!At)
         return std::nullopt;
@@ -500,6 +498,129 @@ std::string bindStackDefers(const BinaryImage &Img, const MedFunc &Func,
   return checkSavedWords(Func, Flow, Offsets, Defs, Word);
 }
 
+// Read only a complete store reaching this registration in the same block.
+// An unknown store, a partial overwrite or an intervening call loses the
+// proof. Each registration looks back only as far as the preceding call.
+std::optional<MedVar> registeredWord(const MedBlock &Block, size_t Before,
+                                     MedEntryStackOffsets &Offsets, int64_t At,
+                                     unsigned Bytes) {
+  while (Before) {
+    const MedOp &Op = Block.Ops[--Before];
+    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+        (opcodeSupportsMemoryAddressSpace(Op.Opcode) &&
+         Op.Opcode != NdOp::LOAD && Op.Opcode != NdOp::STORE))
+      break;
+    if (Op.Opcode != NdOp::STORE)
+      continue;
+    if (Op.NumInputs != 2 ||
+        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      break;
+    const auto Offset = Offsets.query(Op.Inputs[0]);
+    const unsigned Width = Op.Inputs[1].Size;
+    if (!Offset || !Width)
+      break;
+    if (*Offset >= At + Bytes || *Offset <= At - Width)
+      continue;
+    if (*Offset != At || Width != Bytes || Op.PrologueSave || Op.Dead ||
+        Op.MemoryOrdering != NdMemoryOrdering::None)
+      break;
+    return Op.Inputs[1];
+  }
+  return std::nullopt;
+}
+
+// Before the register ABI, a deferred argument frame follows either the
+// two outgoing words of deferproc or a _defer record addressed by the sole
+// word of deferprocStack. Registration copies the values while those slots
+// are live. In a loop the same instruction can save different words on
+// every visit.
+std::string bindRegisteredDefers(const BinaryImage &Img, const MedFunc &Func,
+                                 const GoFunctionEH &Go, GoSourceFlow &Flow) {
+  if (Go.UsesOpenCodedDefers || Go.OpenCodedDeferInfo ||
+      !Go.OpenCodedDefers.empty())
+    return "it mixes registered and open-coded deferred calls";
+  if (!Go.FrameSize || *Go.FrameSize <= 0 || Func.FrameSize <= 0)
+    return "its registrations have no proven local frame";
+  const int64_t Bottom = -std::min<int64_t>(*Go.FrameSize, Func.FrameSize);
+  const auto Layout = goStackArgumentLayout(Img.Arch);
+  const int64_t Word = Layout.SlotBytes;
+  const int64_t Top = -Word; // varp, below the saved frame pointer
+  MedEntryStackOffsets Offsets(Func, Img.Arch, Img.abiFormat());
+  MedDefinitionIndex Defs(Func);
+  size_t Budget = limits::ir::kSourceCallReturnReadWork;
+  const auto Stacks = sourceCallStackPointers(Func, Img.Arch, Budget);
+  for (const MedBlock &Block : Func.Blocks)
+    for (size_t I = 0; I < Block.Ops.size(); ++I) {
+      const MedOp &Op = Block.Ops[I];
+      if (Op.Opcode != NdOp::CALL)
+        continue;
+      const auto Call = Flow.Calls.find(Op.Addr);
+      if (Call == Flow.Calls.end() ||
+          (Call->second != GoSupportCall::DeferProc &&
+           Call->second != GoSupportCall::DeferProcStack))
+        continue;
+      const auto Stack = Stacks.find(&Op);
+      const auto SP =
+          Stack == Stacks.end() ? std::nullopt : Offsets.query(Stack->second);
+      if (!SP || *SP < Bottom || *SP >= Top || *SP % Word || Op.Dead ||
+          Op.IsTailCall || Op.DoesNotReturn)
+        return "a registered defer has no returning call with a local frame";
+      const int64_t Base = *SP + Layout.CallStackBase;
+      if (Base > Top - Word)
+        return "a defer registration lies outside its outgoing frame";
+      const auto Stored = [&](int64_t At, unsigned Bytes) {
+        return registeredWord(Block, I, Offsets, At, Bytes);
+      };
+      GoRegisteredCall R;
+      int64_t Arguments;
+      if (Call->second == GoSupportCall::DeferProcStack) {
+        if (Img.ExceptionMetadata.GoModule->OpenCodedDeferLayout !=
+            GoOpenCodedDeferLayout::LegacyEnumerated)
+          return "its stack-allocated defer record has no proven layout";
+        const auto Pointer = Stored(Base, Word);
+        const auto Record = Pointer ? Offsets.query(*Pointer) : std::nullopt;
+        if (!Record || *Record < Base + Word || *Record % Word ||
+            *Record > Top - GoLegacyDeferArgumentsOffset)
+          return "a registered defer has no distinct local record";
+        R.SizeSlot = *Record;
+        R.ClosureSlot = *Record + static_cast<int64_t>(GoDeferFunctionOffset);
+        Arguments = *Record + GoLegacyDeferArgumentsOffset;
+      } else {
+        R.SizeSlot = Base;
+        R.ClosureSlot = Base + Word;
+        Arguments = Base + 2 * Word;
+      }
+      const auto Size = Stored(R.SizeSlot, sizeof(int32_t));
+      const auto Bytes =
+          Size ? goTrailingFrameBytes(Defs, *Size) : std::nullopt;
+      if (!Bytes || *Bytes % Word || *Bytes > GoSavedCall::MaxWords * Word ||
+          Arguments > Top - *Bytes)
+        return "a registered defer has no complete local argument frame";
+      const auto Value = Stored(R.ClosureSlot, Word);
+      const auto Closure =
+          Value ? savedClosure(Defs, *Value, Word) : std::nullopt;
+      const auto Entry = Closure && *Closure
+                             ? goStaticClosureFunction(Img, *Closure)
+                             : std::nullopt;
+      if (!Entry || !goTakesStackArguments(Img, *Entry) ||
+          goFrameArgumentBytes(Img, *Entry) != Bytes)
+        return "a registered defer has no matching static function";
+      R.Saved.Closure = *Closure;
+      R.Saved.Entry = *Entry;
+      for (int64_t At = Arguments; At < Arguments + *Bytes; At += Word) {
+        if (!Stored(At, Word))
+          return "a registered defer has no complete argument store";
+        R.Saved.Arguments.push_back(At);
+      }
+      if (!Op.Addr ||
+          !Flow.RegisteredCalls.emplace(Op.Addr, std::move(R)).second)
+        return "a registered defer has no distinct instruction address";
+    }
+  if (Flow.RegisteredCalls.empty())
+    return "it has no proven defer registrations";
+  return {};
+}
+
 } // namespace
 
 std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
@@ -592,13 +713,23 @@ std::optional<GoSourceFlow> neverd::goSourceFlow(const MedFunc &Func,
       return std::nullopt;
     if (!Func.StackArgumentsOnly || !goFrameArgumentBytes(Img, Func.Entry))
       return Refuse("its stack arguments are not modeled");
-    if (Flow.Defers &&
-        (!Go->OpenCodedDeferInfo || !Go->OpenCodedDeferInfo->SlotCountIsExact ||
-         Go->OpenCodedDeferInfo->Layout !=
-             GoOpenCodedDeferLayout::LegacyEnumerated))
-      return Refuse("its stack-ABI deferred calls have no exact slot list");
     if (!StackProblem.empty())
       return Refuse(StackProblem);
+    if (Flow.Defers) {
+      if (llvm::any_of(Runtime, [](const auto &Call) {
+            return Call.second == GoSupportCall::DeferProc ||
+                   Call.second == GoSupportCall::DeferProcStack;
+          })) {
+        auto Problem = bindRegisteredDefers(Img, Func, *Go, Flow);
+        if (!Problem.empty())
+          return Refuse(Problem);
+      } else if (!Go->OpenCodedDeferInfo ||
+                 !Go->OpenCodedDeferInfo->SlotCountIsExact ||
+                 Go->OpenCodedDeferInfo->Layout !=
+                     GoOpenCodedDeferLayout::LegacyEnumerated) {
+        return Refuse("its stack-ABI deferred calls have no exact slot list");
+      }
+    }
   }
   for (const std::string &Symbol : Others)
     if (llvm::StringRef(Symbol).starts_with("runtime.defer"))

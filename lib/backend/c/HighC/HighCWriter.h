@@ -568,6 +568,9 @@ public:
   struct GoLowering {
     /// The statements that call a runtime entry, and which.
     std::map<const HighStmt *, GoSupportCall> Calls;
+    /// A registration returns a status that may be tested directly.
+    /// prepareGoFrame fills in the frame references before the body.
+    std::map<va_t, std::string> Registrations;
     /// A wrapper's statements that call a function it hands its claim to.
     std::set<const HighStmt *> Wrapped;
     /// The statements of the deferreturn path a recovery jumps to: from
@@ -585,11 +588,13 @@ public:
   /// frame storage, where it declares one.
   void writeGoEntry(const HighFunc &Func,
                     std::optional<uint64_t> FrameBaseOffset);
+  /// Bind registrations to frame slots before rendering the body.
   /// Refuses \p Func where a value its deferreturn path reads of the body
   /// prints as a local rather than an address of its frame storage, which
   /// the setjmp a recovery returns from keeps: once the frame projection is
   /// settled.
-  void checkGoRecoveryPath(const HighFunc &Func);
+  void prepareGoFrame(const HighFunc &Func,
+                      std::optional<uint64_t> FrameBaseOffset);
   /// \p Stmt through the support library, when it calls a runtime entry or
   /// is a wrapper's call.
   bool writeGoStatement(const HighStmt &Stmt, int Indent);

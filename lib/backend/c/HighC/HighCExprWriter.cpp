@@ -2658,6 +2658,11 @@ HighCWriter::renderAArch64ResultCall(const HighExpr &E) {
 }
 
 std::string HighCWriter::renderCallExpr(const HighExpr &E) {
+  if (GoLowered && E.CallSiteAddr && E.IntrinsicId == Intrinsic::None) {
+    const auto It = GoLowered->Registrations.find(E.CallSiteAddr);
+    if (It != GoLowered->Registrations.end())
+      return It->second;
+  }
   if (E.IntrinsicId == Intrinsic::X86LinuxVaStart ||
       E.IntrinsicId == Intrinsic::X86LinuxVaEnd) {
     if (Opts.TheArch != Arch::X64 || !CurrentFunc ||

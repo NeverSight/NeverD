@@ -63,6 +63,10 @@ enum class GoSupportCall : uint8_t {
 /// then sp, pc and fn), which runtime.deferprocStack's record carries.
 inline constexpr uint64_t GoDeferFunctionOffset = 24;
 
+/// On 64-bit Go 1.14 through 1.16, the compiler appends a deferred call's
+/// argument frame after _defer's last word, framepc (src/runtime/runtime2.go).
+inline constexpr int64_t GoLegacyDeferArgumentsOffset = 72;
+
 /// Where a goroutine (`runtime.g`) holds its innermost panic, `_panic`, on a
 /// 64-bit target: past its stack's bounds and its two stack guards
 /// (src/runtime/runtime2.go). A compiler wrapper of Go 1.25 and earlier
@@ -153,13 +157,17 @@ inline std::optional<GoStackRoutine> goStackRoutine(GoSupportCall Call) {
     return GoStackRoutine{1, 1};
   case GoSupportCall::Malloc:
     return GoStackRoutine{3, 1};
+  case GoSupportCall::DeferProc:
+    // Only size and fn belong to this frame. The deferred function's
+    // argument words follow, and the registration status is in a register.
+    return GoStackRoutine{2, 0};
+  case GoSupportCall::DeferProcStack:
+    return GoStackRoutine{1, 0};
   case GoSupportCall::DeferReturn:
     // The runtime uses the address of a dummy uintptr to find the frame.
     // Its value is neither an argument to the C routine nor a result.
     return GoStackRoutine{0, 0, 1};
   case GoSupportCall::WriteBarrier:
-  case GoSupportCall::DeferProc:
-  case GoSupportCall::DeferProcStack:
     return std::nullopt;
   }
   return std::nullopt;
@@ -184,12 +192,18 @@ inline bool goKeepsRuntimeCall(GoSupportCall Call, bool StackArguments) {
 /// any: a buffer barrier passes the bytes it wants in the register it
 /// returns them in, which a call may or may not list.
 inline bool goSupportCallPasses(GoSupportCall Call, unsigned Count,
-                                bool StackArguments = false) {
+                                bool StackArguments = false,
+                                unsigned TrailingWords = 0) {
   if (StackArguments) {
     if (goKeepsRuntimeCall(Call, StackArguments))
       return Count == 2;
     const auto Layout = goStackRoutine(Call);
-    return Layout && Count == Layout->Arguments;
+    // A resolved prototype may list only the fixed words. When the
+    // trailing frame is present, it must match the entire saved call.
+    return Layout &&
+           (Count == Layout->Arguments ||
+            (Call == GoSupportCall::DeferProc && Count > Layout->Arguments &&
+             Count - Layout->Arguments == TrailingWords));
   }
   switch (Call) {
   case GoSupportCall::Panic:

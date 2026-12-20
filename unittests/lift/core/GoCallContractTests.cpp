@@ -2825,6 +2825,219 @@ TEST(GoStackArguments, ABarrierNameAloneProvesNoRegisterCall) {
   }
 }
 
+void addStaticClosure(GoTestImage &T, va_t Entry) {
+  ByteBuilder Closure;
+  Closure.u64(Entry);
+  T.Img.LoadsAtLinkAddress = true;
+  // The closure word is file-backed, in a read-only section whose mapping
+  // agrees with its segment. A byte buffer alone proves no static pointer.
+  auto &Data = T.Img.Segments.back();
+  Data.FileSz = Data.Size;
+  auto &RO = T.Img.Sections.emplace_back();
+  RO.Name = ".rodata";
+  RO.VA = Data.VA;
+  RO.Size = Data.Size;
+  RO.FileOff = Data.FileOff;
+  RO.FileSz = Data.FileSz;
+  RO.Flags = Data.Flags;
+  EXPECT_EQ(T.addPayload(Closure.data()), kPayloadVA);
+}
+
+// queue(n) starts its named result at 3. It defers update(&result, n)
+// via deferproc, then update(&result, 5) via a stack record. The record
+// overwrites the first call's outgoing argument slots. The status test
+// and normal return share the same deferreturn path with a recovery on
+// n == 1. The return reads the named result at entry SP + 16.
+GoTestImage registeredDeferImage() {
+  constexpr va_t Queue = kTextVA + 0x100;
+  constexpr va_t Update = kTextVA + 0x200;
+  constexpr va_t Register = kTextVA + 0x280;
+  constexpr va_t Panic = kTextVA + 0x2C0;
+  constexpr va_t Record = kTextVA + 0x300;
+  constexpr va_t Recover = kTextVA + 0x340;
+  constexpr va_t Resume = kTextVA + 0x380;
+  std::vector<uint8_t> Body = {0x48, 0x83, 0xec, 0x78, 0x48, 0x89, 0x6c,
+                               0x24, 0x70, 0x48, 0x8d, 0x6c, 0x24, 0x70,
+                               0x48, 0xc7, 0x84, 0x24, 0x88, 0,    0,
+                               0,    3,    0,    0,    0};
+  const auto AppendCall = [&](va_t Target) {
+    const auto Call = makeCall(Queue + Body.size(), Target);
+    Body.insert(Body.end(), Call.begin(), Call.end());
+  };
+  const auto StoreClosure = [&](uint8_t Offset) {
+    Body.insert(Body.end(), {0x48, 0x8d, 0x05, 0, 0, 0, 0});
+    const uint32_t Disp = kPayloadVA - (Queue + Body.size());
+    std::memcpy(Body.data() + Body.size() - sizeof Disp, &Disp, sizeof Disp);
+    Body.insert(Body.end(), {0x48, 0x89, 0x44, 0x24, Offset});
+  };
+  // deferproc(16, &closure, &result, n)
+  Body.insert(Body.end(), {0xc7, 0x04, 0x24, 16, 0, 0, 0});
+  StoreClosure(8);
+  Body.insert(Body.end(), {0x48, 0x8d, 0x84, 0x24, 0x88, 0,    0,    0,    0x48,
+                           0x89, 0x44, 0x24, 0x10, 0x48, 0x8b, 0x84, 0x24, 0x80,
+                           0,    0,    0,    0x48, 0x89, 0x44, 0x24, 0x18});
+  AppendCall(Register);
+  Body.insert(Body.end(), {0x85, 0xc0, 0x75, 0});
+  const size_t Jump = Body.size();
+  // _defer at SP + 16, fn at record + 24, arguments at record + 72.
+  Body.insert(Body.end(), {0xc7, 0x44, 0x24, 0x10, 16, 0, 0, 0});
+  StoreClosure(0x28);
+  Body.insert(Body.end(),
+              {0x48, 0x8d, 0x84, 0x24, 0x88, 0,    0,    0,    0x48, 0x89, 0x44,
+               0x24, 0x58, 0x48, 0xc7, 0x44, 0x24, 0x60, 5,    0,    0,    0,
+               0x48, 0x8d, 0x44, 0x24, 0x10, 0x48, 0x89, 0x04, 0x24});
+  AppendCall(Record);
+  Body.insert(Body.end(), {0x48, 0x83, 0xbc, 0x24, 0x80, 0, 0, 0, 1, 0x75, 0});
+  const size_t Normal = Body.size();
+  Body.insert(Body.end(),
+              {0x31, 0xc0, 0x48, 0x89, 0x04, 0x24, 0x48, 0x89, 0x44, 0x24, 8});
+  AppendCall(Panic);
+  Body.insert(Body.end(), {0x0f, 0x0b});
+  Body[Normal - 1] = static_cast<uint8_t>(Body.size() - Normal);
+  Body[Jump - 1] = static_cast<uint8_t>(Body.size() - Jump);
+  const auto DeferReturn = Body.size();
+  AppendCall(Resume);
+  Body.insert(Body.end(),
+              {0x48, 0x8b, 0x6c, 0x24, 0x70, 0x48, 0x83, 0xc4, 0x78, 0xc3});
+  // update(p, k) calls recover, then computes *p = *p * 7 + k.
+  std::vector<uint8_t> Handler = {0x48, 0x83, 0xec, 0x20, 0x48, 0x8d, 0x44,
+                                  0x24, 0x28, 0x48, 0x89, 0x04, 0x24};
+  const auto Call = makeCall(Update + Handler.size(), Recover);
+  Handler.insert(Handler.end(), Call.begin(), Call.end());
+  Handler.insert(Handler.end(), {0x48, 0x8b, 0x44, 0x24, 0x28, 0x48, 0x6b, 0x08,
+                                 7,    0x48, 0x03, 0x4c, 0x24, 0x30, 0x48, 0x89,
+                                 0x08, 0x48, 0x83, 0xc4, 0x20, 0xc3});
+  GoTestImage T = goFunctions(
+      {{{Queue, "main.queue"}, Body},
+       {{Update, "main.update"}, Handler},
+       {{Register, "runtime.deferproc"},
+        {0x8b, 0x44, 0x24, 8, 0x48, 0x33, 0x44, 0x24, 16, 0xc3}},
+       {{Panic, "runtime.gopanic"},
+        {0x48, 0x8b, 0x44, 0x24, 8, 0x48, 0x33, 0x44, 0x24, 0x10, 0x0f, 0x0b}},
+       {{Record, "runtime.deferprocStack"}, {0x48, 0x8b, 0x44, 0x24, 8, 0xc3}},
+       {{Recover, "runtime.gorecover"},
+        {0x48, 0x8b, 0x44, 0x24, 8,    0x48, 0x89, 0x44, 0x24, 0x10,
+         0x48, 0xc7, 0x44, 0x24, 0x18, 1,    0,    0,    0,    0xc3}},
+       {{Resume, "runtime.deferreturn"}, {0xc3}}});
+  addStaticClosure(T, Update);
+  auto &Module = *T.Img.ExceptionMetadata.GoModule;
+  Module.PclnTabMagic = kGo116Magic;
+  Module.RegisterArguments = false;
+  Module.StackArguments = true;
+  Module.FrameArguments = {{Queue, 16}, {Update, 16}, {Register, 16},
+                           {Panic, 16}, {Record, 8},  {Recover, 24},
+                           {Resume, 8}};
+  Module.NoReturnEntries = {Panic};
+  Module.OpenCodedDeferLayout = GoOpenCodedDeferLayout::LegacyEnumerated;
+  auto &EH = T.Img.ExceptionMetadata.Functions.emplace_back();
+  EH.CodeRange = {Queue, Queue + Body.size()};
+  EH.Kind = RuntimeFunctionKind::Primary;
+  EH.Encoding = ExceptionEncoding::GoFuncTable;
+  auto &Go = EH.Go.emplace();
+  Go.EntryVA = Queue;
+  Go.DeferReturnOffset = DeferReturn;
+  Go.FrameSize = 0x78;
+  T.Img.ExceptionMetadata.rebuildIndex();
+  return T;
+}
+
+TEST(GoStackArguments, RegistrationsCopyWordsBeforeReusingOutgoingSlots) {
+  const auto T = registeredDeferImage();
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const auto Source = sourceUnit(T.Img, LLVM);
+    const auto Body = definitionBody(Source, "main_queue");
+    ASSERT_NE(Body.find("neverd_go_deferproc_words("), std::string::npos)
+        << Source;
+    EXPECT_EQ(Body.find("runtime_deferproc"), std::string::npos);
+    EXPECT_NE(Body.find("neverd_go_panic_legacy("), std::string::npos);
+    EXPECT_NE(Body.find("neverd_go_deferreturn("), std::string::npos);
+    runTranslatedGo(Arch::X64, Source + R"C(
+int main(void) {
+  return main_queue(9) != 191 || main_queue(1) != 183 ||
+         main_queue(0) != 182 || main_queue(9) != 191;
+}
+)C");
+  }
+}
+
+TEST(GoStackArguments, ARegistrationNeedsTheEntireRecordAtTheCallSite) {
+  auto T = registeredDeferImage();
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  llvm::LLVMContext Context;
+  PipelineResult R = Pipeline().run(T.Img, Context, Options);
+  ASSERT_TRUE(R.Success) << R.Error;
+  const auto It = llvm::find_if(
+      R.MedFuncs, [](const MedFunc &F) { return F.Entry == kTextVA + 0x100; });
+  ASSERT_NE(It, R.MedFuncs.end());
+  const auto Flow = goSourceFlow(*It, T.Img);
+  ASSERT_TRUE(Flow);
+  ASSERT_TRUE(Flow->Refusal.empty()) << Flow->Refusal;
+  ASSERT_EQ(Flow->RegisteredCalls.size(), 2u);
+  const auto &Heap = Flow->RegisteredCalls.begin()->second;
+  const auto &Stack = Flow->RegisteredCalls.rbegin()->second;
+  EXPECT_EQ(Heap.SizeSlot, -0x78);
+  EXPECT_EQ(Heap.ClosureSlot, -0x70);
+  EXPECT_EQ(Heap.Saved.Arguments, (std::vector<int64_t>{-0x68, -0x60}));
+  EXPECT_EQ(Stack.SizeSlot, -0x68);
+  EXPECT_EQ(Stack.ClosureSlot, -0x50);
+  EXPECT_EQ(Stack.Saved.Arguments, (std::vector<int64_t>{-0x20, -0x18}));
+  EXPECT_EQ(Stack.Saved.Entry, kTextVA + 0x200);
+  EXPECT_EQ(Heap.Saved.Closure, kPayloadVA);
+  const auto Refused = [&] {
+    const auto Attempt = goSourceFlow(*It, T.Img);
+    return Attempt && !Attempt->Refusal.empty();
+  };
+  auto &Go = *It->ExceptionMetadata->Go;
+  Go.UsesOpenCodedDefers = true;
+  EXPECT_TRUE(Refused());
+  Go.UsesOpenCodedDefers = false;
+  Go.FrameSize = 0x70;
+  EXPECT_TRUE(Refused());
+  Go.FrameSize = 0x78;
+  auto &Layout = T.Img.ExceptionMetadata.GoModule->OpenCodedDeferLayout;
+  Layout = GoOpenCodedDeferLayout::Enumerated;
+  EXPECT_TRUE(Refused());
+  Layout = GoOpenCodedDeferLayout::LegacyEnumerated;
+  unsigned Sizes = 0;
+  unsigned Arguments = 0;
+  for (auto &Block : It->Blocks)
+    for (auto &Op : Block.Ops) {
+      if (Op.Opcode != NdOp::STORE || Op.NumInputs != 2 ||
+          !Op.Inputs[1].isConst())
+        continue;
+      const auto Original = Op;
+      auto &Value = Op.Inputs[1];
+      if (Value.Size == 4 && Value.ConstVal == 16) {
+        ++Sizes;
+        for (uint64_t Wrong : {0, 7, 8, 24}) {
+          Value.ConstVal = Wrong;
+          EXPECT_TRUE(Refused());
+        }
+        Value.ConstVal = UINT32_MAX;
+        EXPECT_TRUE(Refused());
+      } else if (Value.ConstVal == 5) {
+        ++Arguments;
+        Value.Size = 4;
+        EXPECT_TRUE(Refused());
+        Op = Original;
+        Op.PrologueSave = true;
+        EXPECT_TRUE(Refused());
+        Op = Original;
+        Op.MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+        EXPECT_TRUE(Refused());
+        Op = Original;
+        Op.Opcode = NdOp::NOP;
+        EXPECT_TRUE(Refused());
+      }
+      Op = Original;
+    }
+  EXPECT_EQ(Sizes, 2u);
+  EXPECT_EQ(Arguments, 1u);
+  EXPECT_FALSE(Refused());
+}
+
 // A stack-ABI call with two saved words in the opposite order from their
 // copy destinations. apply(n) initializes its named result to three, defers
 // add(&result, n) and panics on n == 1. add recovers and updates the result.
@@ -2887,21 +3100,7 @@ GoTestImage stackDeferImage(bool SkipSave = false) {
         {0x48, 0x8b, 0x44, 0x24, 8,    0x48, 0x89, 0x44, 0x24, 0x10,
          0x48, 0xc7, 0x44, 0x24, 0x18, 1,    0,    0,    0,    0xc3}},
        {{Resume, "runtime.deferreturn"}, {0xc3}}});
-  ByteBuilder Closure;
-  Closure.u64(Add);
-  T.Img.LoadsAtLinkAddress = true;
-  // The closure word is file-backed, in a read-only section whose mapping
-  // agrees with its segment. A byte buffer alone proves no static pointer.
-  auto &Data = T.Img.Segments.back();
-  Data.FileSz = Data.Size;
-  auto &RO = T.Img.Sections.emplace_back();
-  RO.Name = ".rodata";
-  RO.VA = Data.VA;
-  RO.Size = Data.Size;
-  RO.FileOff = Data.FileOff;
-  RO.FileSz = Data.FileSz;
-  RO.Flags = Data.Flags;
-  EXPECT_EQ(T.addPayload(Closure.data()), kPayloadVA);
+  addStaticClosure(T, Add);
   auto &Module = *T.Img.ExceptionMetadata.GoModule;
   Module.PclnTabMagic = kGo116Magic;
   Module.RegisterArguments = false;

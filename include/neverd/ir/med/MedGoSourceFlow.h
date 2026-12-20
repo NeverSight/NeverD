@@ -29,7 +29,7 @@
 namespace neverd {
 struct BinaryImage;
 
-/// An open-coded call with an immutable function value in a pre-register
+/// A deferred call with an immutable function value in a pre-register
 /// ABI image. Arguments are whole words, in call order, saved at offsets
 /// from the deferring function's entry stack pointer.
 struct GoSavedCall {
@@ -38,6 +38,14 @@ struct GoSavedCall {
   va_t Closure = InvalidVA;
   va_t Entry = InvalidVA;
   std::vector<int64_t> Arguments;
+};
+
+/// A stack-ABI call whose arguments must be copied at registration.
+/// These slots hold the byte count and function value at this call site.
+struct GoRegisteredCall {
+  GoSavedCall Saved;
+  int64_t SizeSlot = 0;
+  int64_t ClosureSlot = 0;
 };
 
 /// A Go function's defer, panic and recover flow, as C states it.
@@ -75,6 +83,9 @@ struct GoSourceFlow {
   /// One binding per bit, in the same order as OpenSlotList. Empty for
   /// layouts where the runtime invokes argumentless closures directly.
   std::vector<GoSavedCall> SavedCalls;
+  /// Static descriptions keyed by registration instruction, including
+  /// instructions executed multiple times with different argument values.
+  std::map<va_t, GoRegisteredCall> RegisteredCalls;
   /// What the deferreturn path reads of the body's values, each the entry
   /// stack pointer plus an offset: runtime.recovery resumes the frame on its
   /// own stack pointer, and the addresses in it follow from that. A view

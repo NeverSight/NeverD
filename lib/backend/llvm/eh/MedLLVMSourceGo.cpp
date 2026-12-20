@@ -29,6 +29,7 @@
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/llvm/LLVMSourceBody.h"
 #include "neverd/backend/llvm/MedLLVMEmitterCore.h"
+#include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/med/MedGoSourceFlow.h"
 #include "neverd/loader/SymbolDecoration.h"
@@ -249,13 +250,28 @@ bool MedLLVMEmitter::emitSourceGo(
                     "MedIR");
     --Left;
   }
+  const bool Stack = Img->ExceptionMetadata.GoModule->StackArguments;
+  std::map<va_t, llvm::CallInst *> Registrations;
   for (const auto &[Call, Kind] : Runtime) {
+    unsigned Trailing = 0;
+    if (Stack && (Kind == GoSupportCall::DeferProc ||
+                  Kind == GoSupportCall::DeferProcStack)) {
+      const auto Site = CallSiteAddrs.find(Call);
+      if (Site == CallSiteAddrs.end() ||
+          !Flow->RegisteredCalls.count(Site->second) ||
+          Flow->Calls.at(Site->second) != Kind ||
+          !Registrations.emplace(Site->second, Call).second ||
+          (!Call->getType()->isIntegerTy(64) && !Call->getType()->isVoidTy()))
+        return Refuse("a registered defer has no matching IR call site");
+      Trailing = Flow->RegisteredCalls.at(Site->second).Saved.Arguments.size();
+    }
     const std::string Symbol = calleeSymbol(*Img, *Call->getCalledFunction());
-    if (!goSupportCallPasses(Kind, Call->arg_size(),
-                             Img->ExceptionMetadata.GoModule->StackArguments))
+    if (!goSupportCallPasses(Kind, Call->arg_size(), Stack, Trailing))
       return Refuse(Symbol + " takes " + std::to_string(Call->arg_size()) +
                     " arguments in its IR");
   }
+  if (Registrations.size() != Flow->RegisteredCalls.size())
+    return Refuse("a deferred call's registration has no IR call site");
   const bool Defers = Flow->Defers;
   const bool Wrapper = Flow->Wrapper;
   const bool Recovers = Flow->Recovers;
@@ -270,6 +286,12 @@ bool MedLLVMEmitter::emitSourceGo(
   int64_t BitsAt = -1, SlotsAt = -1;
   std::vector<uint64_t> SlotList;
   std::vector<SavedDefer> Bindings;
+  struct RegisteredDefer {
+    SavedDefer Binding;
+    uint64_t Size;
+    uint64_t Slot;
+  };
+  std::map<llvm::CallInst *, RegisteredDefer> Registered;
   if (Defers) {
     const va_t Resume = Flow->DeferReturn;
     // A recovery enters the path by an exceptional edge from each block that
@@ -292,6 +314,13 @@ bool MedLLVMEmitter::emitSourceGo(
       return Refuse("its entry stack pointer has no value in its IR");
     for (const auto &[Var, Offset] : Flow->Seeds) {
       const auto Slot = VarAllocs.find({Var.Id, Var.SSAVer});
+      // An unspilled entry SP is FrameBaseInt itself (getVar). An
+      // explicit SP slot needs its value again on the recovery edge,
+      // even at offset zero, before the return reads a stack result.
+      if (Slot == VarAllocs.end() && Var.Kind == MedVar::Reg &&
+          Var.SSAVer == 0 &&
+          Var.RegOff == getTargetRegInfo(TargetArch).StackPointer && !Offset)
+        continue;
       if (Slot == VarAllocs.end())
         return Refuse("its deferreturn path at " + hex(Resume) + " reads " +
                       Var.display() + ", which its IR holds nowhere");
@@ -345,25 +374,47 @@ bool MedLLVMEmitter::emitSourceGo(
     }
     if (!Flow->SavedCalls.empty() && Flow->SavedCalls.size() != SlotList.size())
       return Refuse("its saved calls have no matching list of closure slots");
-    for (const auto &Saved : Flow->SavedCalls) {
+    const auto Bind = [&](const GoSavedCall &Saved,
+                          SavedDefer &Binding) -> const char * {
       const auto Known = SourceGoFuncValues.find(Saved.Closure);
       auto *Closure =
           Known == SourceGoFuncValues.end()
               ? nullptr
               : llvm::dyn_cast_or_null<llvm::GlobalVariable>(Known->second);
       if (!Closure)
-        return Refuse("a deferred function value has no IR binding");
+        return "a deferred function value has no IR binding";
       auto *Target = savedDeferTarget(
           Saved, resolveLiftedFunctionEntry(Saved.Entry), *Closure, Others);
       if (!Target)
-        return Refuse("a deferred function has no matching IR signature");
-      auto &Binding = Bindings.emplace_back(SavedDefer{Closure, Target, {}});
+        return "a deferred function has no matching IR signature";
+      Binding.Closure = Closure;
+      Binding.Target = Target;
       for (const int64_t Word : Saved.Arguments) {
         const int64_t At = static_cast<int64_t>(FrameEntrySPOffset) + Word;
         if (At < 0 || static_cast<uint64_t>(At) + sizeof(uint64_t) > FrameBytes)
-          return Refuse("a deferred argument lies outside its frame");
+          return "a deferred argument lies outside its frame";
         Binding.Arguments.push_back(static_cast<uint64_t>(At));
       }
+      return nullptr;
+    };
+    for (const auto &Saved : Flow->SavedCalls)
+      if (const char *Problem = Bind(Saved, Bindings.emplace_back()))
+        return Refuse(Problem);
+    for (const auto &[Address, Call] : Registrations) {
+      const auto &Record = Flow->RegisteredCalls.at(Address);
+      const auto Base = static_cast<int64_t>(FrameEntrySPOffset);
+      const auto Size = Base + Record.SizeSlot;
+      const auto Slot = Base + Record.ClosureSlot;
+      if (Size < 0 ||
+          static_cast<uint64_t>(Size) + sizeof(int32_t) > FrameBytes ||
+          Slot < 0 ||
+          static_cast<uint64_t>(Slot) + sizeof(uint64_t) > FrameBytes)
+        return Refuse("a registered defer lies outside its IR frame");
+      auto &R = Registered[Call];
+      R.Size = static_cast<uint64_t>(Size);
+      R.Slot = static_cast<uint64_t>(Slot);
+      if (const char *Problem = Bind(Record.Saved, R.Binding))
+        return Refuse(Problem);
     }
   }
 
@@ -371,6 +422,21 @@ bool MedLLVMEmitter::emitSourceGo(
   auto *I32 = llvm::Type::getInt32Ty(*Ctx);
   auto *I64 = llvm::Type::getInt64Ty(*Ctx);
   auto *Void = llvm::Type::getVoidTy(*Ctx);
+  const auto Slot = [&](llvm::IRBuilder<> &B, const SavedDefer &Binding,
+                        unsigned I) -> llvm::Value * {
+    if (I >= Binding.Arguments.size())
+      return llvm::ConstantPointerNull::get(Ptr);
+    return B.CreateConstInBoundsGEP1_64(B.getInt8Ty(), FrameAlloca,
+                                        Binding.Arguments[I]);
+  };
+  std::map<llvm::Function *, llvm::Function *> Adapters;
+  const auto Adapter = [&](const SavedDefer &Binding) {
+    Binding.Closure->setInitializer(Binding.Target);
+    auto &Thunk = Adapters[Binding.Target];
+    if (!Thunk)
+      Thunk = savedDeferAdapter(*Mod, *Binding.Target);
+    return Thunk;
+  };
   auto ToPtr = [&](llvm::IRBuilder<> &B, llvm::Value *V) -> llvm::Value * {
     if (V->getType()->isPointerTy())
       return V;
@@ -444,19 +510,11 @@ bool MedLLVMEmitter::emitSourceGo(
                 llvm::FunctionType::get(Ptr, {Ptr, Ptr, Ptr}, false)),
         {FrameAlloca, Bits, Slots}, "go.frame");
     for (auto [Bit, Binding] : llvm::enumerate(Bindings)) {
-      Binding.Closure->setInitializer(Binding.Target);
-      auto *Adapter = savedDeferAdapter(*Mod, *Binding.Target);
-      auto Slot = [&](unsigned I) -> llvm::Value * {
-        if (I >= Binding.Arguments.size())
-          return llvm::ConstantPointerNull::get(Ptr);
-        return B.CreateConstInBoundsGEP1_64(B.getInt8Ty(), FrameAlloca,
-                                            Binding.Arguments[I]);
-      };
-      B.CreateCall(
-          routine(*Mod, "neverd_go_bind_defer",
-                  llvm::FunctionType::get(Void, {Ptr, I32, Ptr, Ptr, Ptr, Ptr},
-                                          false)),
-          {Frame, B.getInt32(Bit), Binding.Closure, Adapter, Slot(0), Slot(1)});
+      B.CreateCall(routine(*Mod, "neverd_go_bind_defer",
+                           llvm::FunctionType::get(
+                               Void, {Ptr, I32, Ptr, Ptr, Ptr, Ptr}, false)),
+                   {Frame, B.getInt32(Bit), Binding.Closure, Adapter(Binding),
+                    Slot(B, Binding, 0), Slot(B, Binding, 1)});
     }
     llvm::Value *Buffer =
         B.CreateCall(routine(*Mod, "neverd_go_resume",
@@ -480,10 +538,24 @@ bool MedLLVMEmitter::emitSourceGo(
   }
 
   for (const auto &[Call, Kind] : Runtime) {
-    if (goKeepsRuntimeCall(Kind,
-                           Img->ExceptionMetadata.GoModule->StackArguments))
+    if (goKeepsRuntimeCall(Kind, Stack))
       continue;
     llvm::IRBuilder<> B(Call);
+    if (auto It = Registered.find(Call); It != Registered.end()) {
+      const auto &[Binding, Size, ClosureSlot] = It->second;
+      auto *Type = llvm::FunctionType::get(
+          I64, {Ptr, Ptr, Ptr, Ptr, Ptr, Ptr, Ptr}, false);
+      Replace(Call,
+              B.CreateCall(routine(*Mod, "neverd_go_deferproc_words", Type),
+                           {Frame,
+                            B.CreateConstInBoundsGEP1_64(B.getInt8Ty(),
+                                                         FrameAlloca, Size),
+                            B.CreateConstInBoundsGEP1_64(
+                                B.getInt8Ty(), FrameAlloca, ClosureSlot),
+                            Binding.Closure, Adapter(Binding),
+                            Slot(B, Binding, 0), Slot(B, Binding, 1)}));
+      continue;
+    }
     const std::string Name = goSupportRoutine(Kind, Img);
     llvm::CallInst *New = nullptr;
     switch (Kind) {
