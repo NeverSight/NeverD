@@ -18,6 +18,7 @@
 #endif
 
 #include <charconv>
+#include <limits>
 #include <optional>
 
 namespace neverd::worker {
@@ -265,6 +266,85 @@ tryEncodeScriptReport(std::string_view Text) {
         return true;
       }))
     return EncodedScriptReport{std::move(Status), EncodedJson(std::move(Out))};
+#endif
+  return std::nullopt;
+}
+
+std::optional<EncodedJson>
+tryEncodeDisassembly(std::string_view Text, std::uint64_t Address,
+                     std::size_t Limit,
+                     const std::function<std::string(std::uint64_t)> &Comment) {
+#if NEVERD_USE_SIMDJSON
+  JsonWriter Out;
+  auto Encode = [&](simdjson::dom::element Root) {
+    simdjson::dom::array Rows;
+    if (Root.get(Rows) || Rows.size() > Limit || !Limit)
+      return false;
+    const bool Complete = Rows.size() < Limit;
+    Out.beginObject();
+    Out.key("address");
+    Out.address(Address);
+    Out.key("complete");
+    Out.boolean(Complete);
+    Out.key("items");
+    Out.beginArray();
+    std::uint64_t Next = 0;
+    for (auto Row : Rows) {
+      // Consume exactly the ordered fields emitted by neverd_disasm_json.
+      // In particular, don't silently drop additional fields (e.g. EVM).
+      simdjson::dom::object Fields;
+      if (Row.get(Fields) || (Fields.size() != 5 && Fields.size() != 6))
+        return false;
+      auto It = Fields.begin();
+      const auto Read = [&](std::string_view Key, auto &Value) {
+        const auto Field = *It;
+        ++It;
+        return Field.key == Key && !Field.value.get(Value);
+      };
+      std::string_view Addr, Bytes, Display, Mnemonic, Operands;
+      std::uint64_t Size;
+      const bool HasDisplay = Fields.size() == 6;
+      if (!Read("addr", Addr) || !Read("bytes", Bytes) ||
+          (HasDisplay && !Read("display_op_str", Display)) ||
+          !Read("mnemonic", Mnemonic) || !Read("op_str", Operands) ||
+          !Read("size", Size))
+        return false;
+      const auto PC = parseAddress(Addr);
+      if (!Size || Size > std::numeric_limits<std::uint64_t>::max() - PC)
+        return false;
+      Next = PC + Size;
+      Out.beginObject();
+      Out.key("address");
+      Out.address(PC);
+      Out.key("bytes");
+      Out.string(Bytes);
+      Out.key("comment");
+      Out.string(Comment(PC));
+      if (HasDisplay) {
+        Out.key("display_op_str");
+        Out.string(Display);
+      }
+      Out.key("mnemonic");
+      Out.string(Mnemonic);
+      Out.key("operands");
+      Out.string(Operands);
+      Out.key("size");
+      Out.number(Size);
+      Out.endObject();
+      if (Out.exceedsFrame())
+        return false;
+    }
+    Out.endArray();
+    Out.key("next_address");
+    if (Complete)
+      Out.value(nullptr);
+    else
+      Out.address(Next);
+    Out.endObject();
+    return !Out.exceedsFrame();
+  };
+  if (transport::visitSIMDDocument(Text, Encode))
+    return EncodedJson(std::move(Out));
 #endif
   return std::nullopt;
 }

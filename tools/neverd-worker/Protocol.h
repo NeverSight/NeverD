@@ -79,6 +79,7 @@ public:
   void value(const Json &value);
   /// A value written before, as \p piece holds it.
   void fragment(const EncodedJson &piece);
+  bool exceedsFrame() const { return text_.size() > MaxFrameBytes; }
 
 private:
   friend class EncodedJson;
@@ -119,6 +120,14 @@ struct EncodedScriptReport {
   EncodedJson Payload;
 };
 std::optional<EncodedScriptReport> tryEncodeScriptReport(std::string_view Text);
+
+/// Encode a regular native disasm page without a mutable document. Comment
+/// is a read-only annotation lookup, not a nested JSON parse. Other SDK row
+/// shapes and oversized responses use the ordinary document path.
+std::optional<EncodedJson>
+tryEncodeDisassembly(std::string_view Text, std::uint64_t Address,
+                     std::size_t Limit,
+                     const std::function<std::string(std::uint64_t)> &Comment);
 
 /// A listing page as `listing` writes it, for a client that keeps pages: its
 /// fields, and each line as written (Listing::pageLines).

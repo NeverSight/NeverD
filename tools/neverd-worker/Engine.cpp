@@ -8044,14 +8044,24 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     const bool modeStop =
         error().find(binary_tools::arm_modes::UndecodedModeText) !=
         std::string::npos;
-    auto items = backendJson(owned, !modeStop);
+    const auto text = backendText(owned, !modeStop);
+    const auto comment = [&](std::uint64_t pc) {
+      return ownedString(neverd_annotation_get(session_, pc));
+    };
+    if (encoded && !modeStop) {
+      if (auto page = tryEncodeDisassembly(text, address, limit, comment)) {
+        *encoded = std::make_shared<const EncodedJson>(std::move(*page));
+        return Json(nullptr);
+      }
+    }
+    auto items = parsedBackendText(text);
     if (modeStop && items.empty())
       throw Error("engine_error", error());
     for (auto &item : items) {
       item["address"] = item.at("addr");
       item["operands"] = item.value("op_str", "");
-      item["comment"] = ownedString(neverd_annotation_get(
-          session_, parseAddress(item.at("addr").get<std::string>())));
+      item["comment"] =
+          comment(parseAddress(item.at("addr").get<std::string>()));
       item.erase("addr");
       item.erase("op_str");
     }

@@ -3357,6 +3357,11 @@ and mode for function-level references, and keep a recovered direct target
 on the transfer itself, not its delay slot. Instruction IR retains owned
 text for each occurrence.
 
+For raw `disasm` replies the worker can read the SDK's ordered native rows
+directly from the parsed JSON and write the response with current annotations.
+It retains no borrowed text across requests. Extended rows, mode stops and
+requests for a mutable document still use the general conversion.
+
 The worker uses recovered bodies for function listings and replaces their
 linear reference-scan results, so skipped bytes do not swallow real code
 targets. Bytes no recovered path reaches stay bytes; the listing never decodes
