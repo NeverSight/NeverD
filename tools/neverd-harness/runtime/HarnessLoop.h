@@ -274,9 +274,10 @@ private:
   qint64 FullChatInput = 0;
   int TextFollowups = 0;
   qsizetype MatchingLength = 0, RequestedOverlap = 0;
-  QString JoinMarker;
+  QString JoinMarker, AlternateMarker;
   QString CompletionMarker;
-  QString AfterCopySpace;
+  QString BoundaryCursor;
+  bool RetryingBoundary = false, VerifyFieldSuffix = false;
   enum class TextFormat { Plain, Json, Csv };
   TextFormat Format = TextFormat::Plain;
   bool RetryingStructure = false;

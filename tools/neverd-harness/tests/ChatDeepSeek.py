@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import signal
 import sys
+import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ChatArena as arena  # noqa: E402
@@ -160,6 +161,62 @@ def reduction():
                 c.ask(prompt)
             assert not any(e["kind"] == "context_local_reduction" for e in c.events())
             assert c.context()["compactions"] == 1 and long * 3 in c.export()
+
+
+def projected_followups():
+    # Cold-start a linked, public chat from a larger profile. The largest
+    # eligible answer alone buys enough room. The protected middle belongs
+    # to the other one, sometimes earlier and sometimes later.
+    label = "棠梨-704"
+    short = "abc" * 300 + label + "def" * 300
+    long = "Dawn. " + "Lakeside. " * 6500 + " Night."
+    for p in replay.PROTOCOLS:
+        for cap in (128, 512):
+            for mode in ("empty", "draft", "retry"):
+                replies = [short, long] if cap == 128 else [long, short]
+                turns = list(zip(("North", "South", "East", "West"), [*replies, "12", "7"]))
+                first = "" if mode == "empty" else "A. "
+                plan = [replay.protocol_reply(p, first, limited=True, tokens=1800)]
+                if mode == "retry":
+                    plan.append(replay.BUSY)
+                plan += [
+                    replay.protocol_reply(p, "B. ", limited=True),
+                    replay.protocol_reply(p, "C."),
+                ]
+                with replay.case(
+                    f"projected_followups_{p}_{cap}_{mode}",
+                    plan,
+                    protocol=p,
+                    model=replay.chat_model(p),
+                    outputTokens=cap,
+                    contextTokens=12288,
+                    policy_test="control",
+                ) as c:
+                    assert c.invoke("updateToolAccess", "chat-only")
+                    c.book = c.book.resolve()
+                    path = live.seed(c, turns)
+                    doc = json.loads(path.read_bytes())
+                    for group in doc["groups"]:
+                        group["runId"] = str(uuid.uuid4())
+                    path.write_text(json.dumps(doc), encoding="utf-8")
+                    assert c.ask("Continue.")["text"] == first + "B. C."
+                    (cut,) = [e for e in c.events() if e["kind"] == "context_local_reduction"]
+                    (source,) = cut["sources"]
+                    assert source["runId"] == doc["groups"][replies.index(long)]["runId"]
+                    if mode == "retry":
+                        assert c.requests[1] == c.requests[2]
+                    for wire in c.requests:
+                        assert not wire.get("tools")
+                        assert wire.get("max_output_tokens", wire.get("max_tokens")) == cap
+                        payload = json.dumps(wire, ensure_ascii=False, separators=(",", ":"))
+                        assert len(payload.encode()) // 3 + 256 <= 12288 - cap
+                        assert short in payload and long not in payload
+                        assert payload.count("middle omitted") == 1
+                        assert "Dawn." in payload and " Night." in payload
+                    c.reopen()
+                    groups = json.loads(path.read_bytes())["groups"]
+                    assert [g["answer"] for g in groups[:2]] == replies
+                    assert all(g["answer"] in str(g["items"]) for g in groups[:2])
 
 
 def deadlines():
@@ -329,6 +386,7 @@ def run(args, model, server=None, output=None):
         excerpts()
         empty_retries()
         reduction()
+        projected_followups()
         deadlines()
         panels(cli, model, server)
         assert live.effort_bands("deepseek", ["medium", "xhigh", "high"]) == ["high"]

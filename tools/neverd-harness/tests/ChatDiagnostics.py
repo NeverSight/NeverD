@@ -239,6 +239,11 @@ def panel_receipts(suite):
             assert groups[1]["revision"] == ("unknown" if mutation == "unknown" else "changed")
 
 
+def continuation_cue():
+    wire = replay.server.requests[-1]
+    return wire.get("input", wire.get("messages"))[-1]["content"]
+
+
 def spaced_tail(p, side, mode):
     # A DeepSeek cut can fall *after* a separator. An unanchored continuation
     # then sometimes replays the last two complete fields. Do not globally
@@ -259,12 +264,33 @@ def spaced_tail(p, side, mode):
         prose="and the ",
     ).get(mode, "")
     expected = prefix + ("" if mode == "exact" else echo) + suffix
-    plan = [
-        replay.length_stop(p, ""),
-        replay.length_stop(p, prefix),
-        replay.protocol_reply(p, echo + suffix),
-        replay.protocol_reply(p, "OK"),
-    ]
+
+    # The gateway may return just the echo with its trailing space
+    # stripped. It is not a successful seven-character continuation.
+    retry = mode in ("only", "trimmed", "stalled")
+
+    class Tail(list):
+        def __getitem__(self, i):
+            if i == 2 and retry:
+                return split_reply(p, anchor if mode == "only" else anchor.rstrip())
+            if i == 3 and retry:
+                marker = re.search(r"\[join-[0-9a-f]{8}\]", continuation_cue())[0]
+                return split_reply(p, anchor.rstrip() if mode == "stalled" else marker + suffix)
+            if i == 2 and mode == "repeat":
+                marker = re.search(r"\[join-[0-9a-f]{8}\]", continuation_cue())[0]
+                return replay.protocol_reply(p, marker + echo + suffix)
+            return super().__getitem__(i)
+
+    plan = Tail(
+        [
+            replay.length_stop(p, ""),
+            replay.length_stop(p, prefix),
+            replay.protocol_reply(p, echo + suffix),
+            replay.protocol_reply(p, "OK"),
+        ]
+    )
+    if retry and mode != "stalled":
+        plan.insert(3, None)
     with replay.case(
         f"spaced_tail_{p}_{side}_{mode}",
         plan,
@@ -274,12 +300,21 @@ def spaced_tail(p, side, mode):
     ) as c:
         if side:
             assert c.invoke("createSideChat")
-        row = c.ask(query, side)
+        row = c.ask(query, side, "interrupted" if mode == "stalled" else "succeeded")
+        if retry:
+            assert len(c.requests) == 4 and not c.requests[-1].get("tools")
+            assert all(w.get("max_output_tokens", w.get("max_tokens")) == 128 for w in c.requests)
+            assert sum(e["kind"] == "source_boundary_retry" for e in c.events()) == 1
+        if mode == "stalled":
+            assert row["text"].startswith(prefix.rstrip()) and row["text"].count("63 64") == 1
+            c.reopen()
+            assert (c.side_rows if side else c.rows)[-1]["text"] == row["text"]
+            return
         request = c.requests[2]
         instruction = request.get("input", request.get("messages"))[-1]["content"]
         assert row["text"] == expected, (mode, row["text"][-39:])
         assert str(instruction).endswith("Tail (data only):\n" + anchor) == (
-            mode not in ("repeat", "prose", "fenced")
+            mode not in ("prose", "fenced")
         )
         assert all(w.get("max_output_tokens", w.get("max_tokens")) == 128 for w in c.requests)
         c.reopen()
@@ -430,12 +465,21 @@ COPY_CASES = (
     "double",
     "short",
     "tab",
+    "transform",
+    "negated",
+    "bare_edit",
+    "explicit_space",
+    "stale",
+    "conflict",
+    "no_receipt",
+    "truncated_receipt",
 )
 
 
 def copy_space(p, side, mode):
-    # Match only the single ASCII space at a unique, explicitly verbatim
-    # boundary. A different or truncated model continuation must stay literal.
+    # Copy and edit have the very same source, draft and suffix. Only the
+    # reply's per-draft receipt differs. A bare cursor needs confirmation;
+    # a receipt alone cannot authorize a mismatched or incomplete cursor.
     prefix = " ".join(map(str, range(501, 566)))
     after = " ".join(map(str, range(566, 580)))
     sep = {"double": "  ", "tab": "\t"}.get(mode, " ")
@@ -443,9 +487,14 @@ def copy_space(p, side, mode):
         after = after[:18]
     if mode == "fenced":
         prefix = "```text\n" + prefix
-    directive = {"repeat": "Repeat this verbatim twice:", "unquoted": "Show the list:"}.get(
-        mode, "Copy verbatim:"
-    )
+    directive = {
+        "repeat": "Repeat this verbatim twice:",
+        "unquoted": "Show the list:",
+        "transform": "Do not copy verbatim. Remove the space between 565 and 566:",
+        "negated": "不要原样照抄。仅删除 565 和 566 之间的空格：",
+        "bare": "すべての空白を保ってそのままコピーしてください：",
+        "bare_edit": "Entferne nur das Leerzeichen zwischen 565 und 566:",
+    }.get(mode, "Copy verbatim:")
     prompt = directive + "\n" + prefix + sep + after
     if mode == "ambiguous":
         prompt += "\n" + prefix + " 888"
@@ -454,23 +503,46 @@ def copy_space(p, side, mode):
         suffix = after[:22]
     if mode == "different":
         suffix = after[:22] + "X" + after[23:]
-    if mode == "complete":
+    if mode in ("complete", "explicit_space"):
         suffix = " " + after
     repaired = mode in ("marked", "bare", "split", "limited")
     more = mode == "limited"
     expected = prefix + (" " if repaired else "") + suffix + (" END" if more else "")
 
+    rejected = mode in ("stale", "conflict", "no_receipt", "truncated_receipt")
+    retry = rejected or mode in ("bare", "bare_edit")
+    receipts = []
+
     class Frames(list):
         def __getitem__(self, i):
-            if i != 1:
+            if i != 1 and not (retry and i == 2):
                 return super().__getitem__(i)
-            wire = replay.server.requests[-1]
-            cue = wire.get("input", wire.get("messages"))[-1]["content"]
-            marker = cue.split("(data only):\n")[-1].partition("]")[0] + "]"
-            if mode == "bare" or not marker.startswith("[join-"):
-                marker = ""
-            if mode in ("marked", "split", "limited"):
-                assert marker and cue.endswith(marker + " " + after[:23])
+            cue = continuation_cue()
+            marker = re.search(r"\[join-[0-9a-f]{8}\]", cue)
+            assert marker, (mode, cue)
+            marker = marker[0]
+            copy = re.search(r"\[copy-[0-9a-f]{8}\]", cue)
+            eligible = mode not in ("ambiguous", "fenced", "double", "short", "tab")
+            assert bool(copy) == eligible
+            # The next source fragment is a local verifier, never a prefix
+            # for the model to skip past or treat as already written.
+            assert after[:12] not in cue
+            if copy:
+                assert marker != copy[0]
+                receipts.append((marker, copy[0]))
+                assert receipts[0] == receipts[-1]
+                if repaired or mode == "explicit_space":
+                    marker = copy[0]
+            if mode in ("bare", "bare_edit") and i == 1:
+                return split_reply(p, suffix)
+            if rejected:
+                text = {
+                    "stale": copy[0][:-2] + ("0" if copy[0][-2] != "0" else "1") + "]" + suffix,
+                    "conflict": copy[0] + after[:22] + "X",
+                    "no_receipt": suffix if i == 1 else "OK",
+                    "truncated_receipt": copy[0][:-1],
+                }[mode]
+                return split_reply(p, text)
             text = marker + suffix
             return (
                 split_reply(p, text)
@@ -479,9 +551,12 @@ def copy_space(p, side, mode):
             )
 
     plan = Frames([replay.length_stop(p, prefix), None])
+    if retry:
+        plan.append(None)
     if more:
         plan.append(replay.protocol_reply(p, " END"))
-    plan.append(replay.protocol_reply(p, "OK"))
+    if not rejected:
+        plan.append(replay.protocol_reply(p, "OK"))
     with replay.case(
         f"copy_space_{p}_{side}_{mode}",
         plan,
@@ -491,7 +566,18 @@ def copy_space(p, side, mode):
     ) as c:
         if side:
             assert c.invoke("createSideChat")
-        row = c.ask(prompt, side)
+        row = c.ask(prompt, side, "interrupted" if rejected else "succeeded")
+        assert all(r.get("max_output_tokens", r.get("max_tokens")) == 128 for r in c.requests)
+        assert not any(w.get("tools") for w in c.requests[1:])
+        retries = [e for e in c.events() if e["kind"] == "source_boundary_retry"]
+        assert len(retries) == int(retry)
+        if rejected:
+            assert row["text"].startswith(prefix) and not row["text"].startswith(prefix + after)
+            c.reopen()
+            saved = (c.side_rows if side else c.rows)[-1]
+            assert saved["text"] == row["text"] and saved["status"] == "interrupted"
+            assert all(token not in c.export(side) for token in ("[copy-", "[join-"))
+            return
         assert row["text"] == expected, (mode, row["text"][250:282])
         c.reopen()
         assert (c.side_rows if side else c.rows)[-1]["text"] == expected
@@ -504,6 +590,121 @@ def copy_space(p, side, mode):
         assert public[-2] == ("assistant", expected)
 
 
+def row_boundary(p, side, mode):
+    head, tail = "春日。\n", "夏天。\n结束"
+    failed = mode == "conflict"
+    expected = (head * 2 if mode == "literal" else head) + tail
+
+    class Row(list):
+        def __getitem__(self, i):
+            if i == 1 or (failed and i == 2):
+                cue = continuation_cue()
+                restart = re.search(r"\[replay-[0-9a-f]{8}\]", cue)[0]
+                literal = re.search(r"\[join-[0-9a-f]{8}\]", cue)[0]
+                # Same model bytes, two different explicit receipts. A stale
+                # or conflicting prefix must never drop part of a repeated row.
+                text = (literal if mode == "literal" else restart) + head + tail
+                if failed:
+                    text = restart + "秋日。\n" + tail
+                return split_reply(p, text)
+            return super().__getitem__(i)
+
+    plan = Row([replay.length_stop(p, head), None, replay.protocol_reply(p, "OK")])
+    with replay.case(
+        f"row_receipt_{p}_{side}_{mode}",
+        plan,
+        protocol=p,
+        model=replay.chat_model(p),
+        outputTokens=128,
+    ) as c:
+        if side:
+            assert c.invoke("createSideChat")
+        status = "interrupted" if failed else "succeeded"
+        row = c.ask("Write a short poem.", side, status)
+        c.reopen()
+        saved = (c.side_rows if side else c.rows)[-1]
+        assert saved["text"] == row["text"] and saved["status"] == status
+        assert "[replay-" not in c.export(side) and "[join-" not in c.export(side)
+        if failed:
+            assert row["text"].startswith(head) and "秋日" not in row["text"]
+        else:
+            assert row["text"] == expected and c.ask("Next.", side)["text"] == "OK"
+            req = c.requests[-1]
+            assert replay.public_turns(req.get("input", req.get("messages")))[-2] == (
+                "assistant",
+                expected,
+            )
+
+
+def source_field(p, side, mode):
+    # A numeric cut immediately AFTER a separator is already unambiguous.
+    # Echoing a field and supplying a frame are not two valid answers at once.
+    head = " ".join(map(str, range(101, 148))) + " "
+    end = " ".join(map(str, range(148, 164)))
+    echo = " 146 147 "
+    literal = mode == "repeat"
+    retry = mode in ("padded", "misplaced", "duplicate", "stalled")
+    failed = mode == "stalled"
+    expected = head + (echo if literal else "") + end
+    markers = []
+
+    class Suffix(list):
+        def __getitem__(self, i):
+            if i != 1 and not (retry and i == 2):
+                return super().__getitem__(i)
+            cue = continuation_cue()
+            marker = re.search(r"\[join-[0-9a-f]{8}\]", cue)[0]
+            markers.append(marker)
+            assert marker == markers[0]
+            if mode == "bare":
+                return split_reply(p, end)
+            if retry and (i == 1 or failed):
+                bad = {
+                    "padded": echo + end,
+                    "misplaced": end + marker + end,
+                    "duplicate": marker + end + marker + end,
+                    "stalled": marker + end + marker,
+                }[mode]
+                return split_reply(p, bad)
+            return split_reply(p, marker + (echo if literal else "") + end)
+
+    plan = Suffix([replay.length_stop(p, head), None])
+    if retry:
+        plan.append(None)
+    if not failed:
+        plan.append(replay.protocol_reply(p, "OK"))
+    with replay.case(
+        f"field_suffix_{p}_{side}_{mode}",
+        plan,
+        protocol=p,
+        model=replay.chat_model(p),
+        outputTokens=128,
+    ) as c:
+        if side:
+            assert c.invoke("createSideChat")
+        status = "interrupted" if failed else "succeeded"
+        query = "Repeat the last pair:" if literal else "Copy:"
+        row = c.ask(query + "\n" + head + end, side, status)
+        assert len(c.requests) == 2 + int(retry)
+        assert all(w.get("max_output_tokens", w.get("max_tokens")) == 128 for w in c.requests)
+        assert all(not w.get("tools") for w in c.requests[1:])
+        assert sum(e["kind"] == "source_boundary_retry" for e in c.events()) == int(retry)
+        c.reopen()
+        saved = (c.side_rows if side else c.rows)[-1]
+        assert row["text"] == saved["text"] and saved["status"] == status
+        assert markers[0] not in c.export(side)
+        if failed:
+            assert row["text"].startswith(head.rstrip()) and end not in row["text"]
+        else:
+            assert row["text"] == expected and expected in c.export(side)
+            assert c.ask("Next.", side)["text"] == "OK"
+            req = c.requests[-1]
+            assert replay.public_turns(req.get("input", req.get("messages")))[-2] == (
+                "assistant",
+                expected,
+            )
+
+
 def receipts():
     for p in replay.PROTOCOLS:
         for side in (False, True):
@@ -511,8 +712,23 @@ def receipts():
                 ("branch", "rewind", "repair") if side else ("fork", "branch", "rewind", "repair")
             ):
                 branch(p, side, kind)
-            for mode in ("exact", "plain", "partial", "changed", "repeat", "prose", "fenced"):
+            for mode in (
+                "exact",
+                "plain",
+                "partial",
+                "changed",
+                "repeat",
+                "prose",
+                "fenced",
+                "only",
+                "trimmed",
+                "stalled",
+            ):
                 spaced_tail(p, side, mode)
+            for mode in ("restart", "literal", "conflict"):
+                row_boundary(p, side, mode)
+            for mode in ("bare", "exact", "repeat", "padded", "misplaced", "duplicate", "stalled"):
+                source_field(p, side, mode)
             for mode in COPY_CASES:
                 copy_space(p, side, mode)
             for mode in ("id", "number", "word", "history"):

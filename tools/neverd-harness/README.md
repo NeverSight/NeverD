@@ -2441,8 +2441,11 @@ In a tool-free DeepSeek chat it first tries a temporary projection of older
 long public answers. The two latest exchanges, user questions, edited or
 unfinished replies and native call batches are not candidates. Only a
 source-linked user/assistant pair can be shortened, with the gap marked.
-Harness re-estimates the actual request with the full output reserve and
-context margin. If that fits below the threshold, no summary is requested.
+Harness tries the largest serialized savings first (oldest first on ties)
+and stops when the estimated savings cover the deficit. The remaining
+answers stay complete and in order. Harness checks the resulting request
+with the full output reserve and context margin. If that fits below the
+threshold, no summary is requested.
 The transcript, export and stored turns stay intact. This is not lossless
 model input: a fact in the omitted middle is not visible on that request.
 The audit event `context_local_reduction` records source IDs and size estimates.
@@ -3162,8 +3165,12 @@ restriction on missing reasoning.
 Each follow-up has no tools. It includes the question, the visible draft,
 a temporary instruction, the contiguous public chat history and any
 text-only checkpoint. With a valid original input receipt, Harness charges
-the added draft and instruction against the remaining window. Without one,
-it reserves earlier questions and corrections before fitting recent answers.
+the added draft and instruction against the remaining window. A turn that
+used local excerpts keeps that projection across retries, blank recoveries
+and further output limits. Its smaller receipt cannot justify sending the
+original long answers again. Harness also sizes the serialized continuation.
+When fitting a shorter history without a matching receipt, it reserves
+earlier questions and corrections before adding recent answers.
 If the required text cannot fit, it keeps the draft rather than silently
 dropping a rule. It does not copy native reasoning, tool calls or old
 unclassified turns. A successful
@@ -3171,22 +3178,29 @@ continuation becomes one assistant message, including in saved history and
 Markdown exports. On ordinary restarts Harness recognizes an exact full
 draft or final Markdown section starting at a complete heading. Section
 matching includes whitespace and is disabled for fenced code. For DeepSeek
-chats with code fences, explicit repetition requests or multiline joins
-sensitive to leading whitespace, Harness can request a separate one-use
-boundary marker instead. For repetition requests it also identifies the
-current line and a bounded, quoted tail, so earlier copies count toward
-the requested total. For an explicit verbatim copy, when a long draft
-matches a unique position in the question, the marker can be followed
-by up to 24 UTF-16 units from that position as a cursor hint. Only an
-exact marker at the beginning is removed. Without a marker, a repeated
-draft or section is still literal. The marker is never saved as history.
+the join is selected from the shape of the draft and its position in the
+source, not words in the user's language. A per-draft marker can frame a
+literal suffix, including an intentional repetition. For a short row, a
+separate restart marker must be followed by that exact row before Harness
+can remove the replay. An unmarked suffix in this framed mode is literal.
+Boundary instructions and verified markers are not added to saved history.
 
-For an explicit verbatim copy, Harness can restore **one ASCII space**
-between digits at that unique source position. The full 23 UTF-16 units
-after the space must match the incoming text. Partial or conflicting
-matches, repeated sources, explicit repetitions, structured data and
-fenced code do not qualify. This is recorded as `copySpaces` in the
-context review. No missing number is filled in.
+A unique long match in the current question can supply up to 24 UTF-16
+units of source text as a cursor. After a digit, that forward cursor stays
+local so it cannot be mistaken for text already delivered. The match alone
+does not establish copy intent. To restore **one ASCII space** between
+digits, Harness requires both
+an explicit unchanged-copy marker from this continuation and a match of
+all 23 units after the source space. A literal marker never authorizes an
+insertion. Already supplied spaces, repeated source positions, structured
+data and code fences cannot trigger the repair. Repairs are counted as
+`copySpaces` in context review; missing digits are never filled in.
+When a bare continuation at that boundary could equally be a deliberate
+edit, or a receipt conflicts with the source, Harness holds the suffix
+out of the displayed draft. It asks once for a marked continuation within
+the same follow-up and output limits (`source_boundary_retry`). If it still
+cannot verify the join, it keeps the earlier draft and reports the stop.
+These checks verify the boundary, not the correctness of the entire answer.
 
 For a DeepSeek continuation ending on a
 word or digit, a gateway may strip the space at the start of a new message.
@@ -3196,6 +3210,13 @@ a few characters: a single line of up to 24 characters can serve as its own
 anchor. Only the exact prefix is removed. For a cut **after** the space following decimal fields,
 the anchor can include the last two complete fields and that space.
 It is requested before sending, never guessed from a partial echo.
+If the model returns only these two fields, even with the final space
+trimmed off, Harness requests a marked suffix within the same retry
+budget instead of showing the echo as a completed answer. When the draft
+already matches a unique source position after a numeric separator,
+an ordinary unmarked next field is still valid. Harness checks the suffix
+before displaying it: a padded echo or a late or repeated marker needs
+a marked retry. It never trims a field to resolve the conflict.
 Fenced code never uses answer text as the anchor. A lone
 opening sign or a repeated short row may also use an independent marker.
 
@@ -3956,12 +3977,13 @@ choice checks, 31 repair-chain and live-snapshot cases, 84 per-input
 access checks, 12 stashed repairs and 18 literal cursor and blank retries.
 `ChatStudies` adds 28 dialogue trials, nine preview-policy trials,
 16 history controls and 12 summary-segment checks.
-`ChatDiagnostics` adds 245 recovery and join replays, 40 frozen dialogue
+`ChatDiagnostics` adds 371 recovery and join replays, 40 frozen dialogue
 trials and ten evaluator controls. `ChatAutomatic` adds 16 capacity
 trials, including loopback-only route, model and retained-cut checks.
 `ChatJoinStudy` repeats that design with a third, bounded-wait arm.
 `ChatDeepSeek` checks the shipped languages, synthetic receipt faults,
-projection, a separate frozen panel and the Auto/local-only crossover.
+projection across repeated cutoffs and transient retries, a separate frozen
+panel and the Auto/local-only crossover.
 The crossover runs on the Morph route and each of the three native
 protocols for each configured Flash/Pro alias. These are loopback
 checks, not evidence of provider availability or answer quality.
