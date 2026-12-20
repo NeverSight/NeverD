@@ -528,17 +528,24 @@ if(BUILD_TESTING)
     set(harness_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness")
     set(harness_gui_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness-gui")
     get_target_property(harness_client_sources neverd-harness-gui NEVERD_CLIENT_SOURCES)
+    get_target_property(harness_document_sources neverd-harness-gui NEVERD_DOCUMENT_SOURCES)
     qt_add_executable(NeverDHarnessHandoffTests tests/HandoffTests.cpp ${harness_client_sources}
-      "${harness_gui_dir}/platform/HarnessAppearance.cpp" "${harness_gui_dir}/app/MarkdownDocument.cpp")
+      "${harness_gui_dir}/platform/HarnessAppearance.cpp" ${harness_document_sources})
     target_include_directories(NeverDHarnessHandoffTests PRIVATE "${harness_dir}" "${harness_gui_dir}")
     target_compile_definitions(NeverDHarnessHandoffTests PRIVATE
       TEST_HARNESS_UI="$<TARGET_FILE_DIR:neverd-harness-ui>/plugin.json"
+      TEST_MCP="$<TARGET_FILE:neverd-mcp>"
+      TEST_FIXTURE_MCP="$<TARGET_FILE:NeverDHarnessFixtureMcp>"
+      TEST_PYTHON="${Python3_EXECUTABLE}"
+      TEST_EVIDENCE="${harness_dir}/tests/WorkbenchEvidence.py"
+      TEST_HARNESS_CLI="$<TARGET_FILE:neverd-harness>"
       TEST_WORKER="$<TARGET_FILE:neverd-worker>"
       TEST_QML="${harness_gui_dir}/ui/"
       TEST_CODEC="${harness_dir}/tests/fixtures/message_codec.c")
     target_link_libraries(NeverDHarnessHandoffTests PRIVATE neverd_gui_app
       neverd-harness-model-defaults neverd-harness-translations Qt6::Quick Qt6::Test)
-    add_dependencies(NeverDHarnessHandoffTests neverd-harness-ui neverd-harness neverd-worker)
+    add_dependencies(NeverDHarnessHandoffTests neverd-harness-ui neverd-harness neverd-worker
+      neverd-mcp NeverDHarnessFixtureMcp)
     add_test(NAME NeverDHarness.Handoff COMMAND NeverDHarnessHandoffTests
       -o "${CMAKE_BINARY_DIR}/Handoff-qtest.txt,txt" -o "-,txt")
     set_tests_properties(NeverDHarness.Handoff PROPERTIES

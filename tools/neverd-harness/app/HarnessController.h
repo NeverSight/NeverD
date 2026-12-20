@@ -157,6 +157,7 @@ public:
   void enableInteractiveObjectApprovals() { InteractiveObjectApprovals = true; }
   void enableAutomaticTitles() { AutomaticTitles = true; }
   void openEvidenceInGui(const QString &id, int choice = -1);
+  QJsonObject attachedEvidenceLocation() const;
   void proposeRename(const QString &id, const QString &name);
   bool reviewInGui(const QString &id);
   void openInGui(const QString &objectId);

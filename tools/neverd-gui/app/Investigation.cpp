@@ -107,9 +107,7 @@ void MainWindow::handleHandoff(QLocalSocket *socket,
   if (!current() || revision.isEmpty() || request["revision"] != revision ||
       request["generation"] != info["generation"] ||
       request["project"] != info["project"] || inputSha256().size() != 64 ||
-      request["sha256"] != inputSha256() || !imageBase() ||
-      (kind != "location" && kind != "rename" && kind != "undo" &&
-       kind != "receipt"))
+      request["sha256"] != inputSha256() || !imageBase())
     return answer(peer, "rejected", stale);
   const auto review = request["review"].toObject();
   const auto history = QJsonObject{{"limit", 1}, {"review", true}};

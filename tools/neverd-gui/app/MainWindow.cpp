@@ -739,10 +739,13 @@ MainWindow::MainWindow(Session &session, McpConnectionManager &mcp,
   // Other programs find this window and open links in it, as in IDA 9.4.
   instanceGeneration_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
   instances_.setInfo([this] { return instanceInfo(); });
+  // The workbench owns navigation, edit approval and receipts. The optional
+  // chat plugin only supplies the command to send an observation back.
+  instances_.setHandoffHandler({"location", "rename", "undo", "receipt"},
+                               [this](auto *peer, const auto &request) {
+                                 handleHandoff(peer, request);
+                               });
   if (!bundledHarnessManifest.isEmpty()) {
-    instances_.setHandoffHandler([this](auto *peer, const auto &request) {
-      handleHandoff(peer, request);
-    });
     pluginUi_->previewObservation = [this](const QString &question) {
       previewObservation(question);
     };

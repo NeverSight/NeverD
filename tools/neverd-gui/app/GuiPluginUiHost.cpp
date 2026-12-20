@@ -280,7 +280,12 @@ public:
   QFont codeFont() const override { return Theme::instance().codeFont(); }
 
   bool navigate(const QString &address, const QJsonObject &binding) override {
-    if (!Active || !sameProject(captureContext(), binding) ||
+    if (!Active)
+      return false;
+    const auto current = captureContext();
+    if (!sameProject(current, binding) ||
+        (binding.contains("revision") &&
+         binding["revision"] != current["revision"]) ||
         !parseAddress(address))
       return false;
     Host.Jump(address);

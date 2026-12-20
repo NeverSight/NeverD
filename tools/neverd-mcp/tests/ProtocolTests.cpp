@@ -665,6 +665,56 @@ MCP_TEST(ValidationRejectsPathChangesAndUnboundedPages) {
   require(Session.Calls.empty(), "no rejected call reaches the worker");
 }
 
+MCP_TEST(DesktopLocationsComeFromTheReadNotTheQuestion) {
+  FakeBackend Session;
+  Queries Reader(Session);
+  const Json Input{{"address", "0x11"}};
+  Json Location;
+  Reader.invoke("read_disassembly", Input, &Location);
+  require(Location.is_null(), "an empty instruction window has no target");
+
+  Session.Response["payload"]["items"] =
+      Json::array({{{"address", "0x11"}, {"mnemonic", "ret"}}});
+  Reader.invoke("read_disassembly", {{"address", "0x11"}, {"mnemonic", "mov"}},
+                &Location);
+  require(Location["address"] == "0x11",
+          "presentation filters do not erase a decoded address");
+
+  Session.Response["payload"] = {
+      {"entry", "0x10"}, {"nodes", Json::array()}, {"edges", Json::array()}};
+  Reader.invoke("read_cfg", Input, &Location);
+  require(Location["address"] == "0x10" && Location["view"] == "graph",
+          "a graph targets the containing function, not an interior query");
+  Session.Response["payload"] = {{"address", "0x10"}, {"text", "return 1;"}};
+  Reader.invoke("read_decompilation", {{"address", "0x11"}, {"exact", true}},
+                &Location);
+  require(Location["address"] == "0x10" && Location["view"] == "pseudocode",
+          "the decompiler supplies the function entry");
+
+  Session.Response["payload"] = {{"items", Json::array()}, {"total", 0}};
+  Session.Calls.clear();
+  Reader.invoke("list_xrefs", Input);
+  require(Session.Calls.size() == 1,
+          "no location probe for an ordinary tool call");
+
+  const auto Page = Session.Response;
+  Session.Replies.push_back(Page);
+  Session.Response["payload"] = {{"address", "0x11"}, {"bytes_read", 1}};
+  Reader.invoke("list_xrefs", Input, &Location);
+  require(Location["address"] == "0x11" && Location["revision"] == "42" &&
+              Session.Calls.back().Operation == "bytes" &&
+              Session.Calls.back().Revision == "42" &&
+              Session.Calls.back().Payload["size"] == 1,
+          "empty references can still identify a mapped byte at that revision");
+
+  Session.Replies.push_back(Page);
+  Session.Response["revision"] = "43";
+  const auto Result = Reader.invoke("list_xrefs", Input, &Location);
+  require(
+      Location.is_null() && !Result.value("isError", false),
+      "a different revision cannot confer a location or erase a valid read");
+}
+
 MCP_TEST(DisassemblyJSONRetainsTheTextPage) {
   FakeBackend Session;
   Server Service(Session);

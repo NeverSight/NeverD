@@ -32,6 +32,10 @@ The [Tool Center](harness-tools.md) registers local MCP servers and eligible pro
 
 External clients use `neverd-harness gateway --stdio` without an open window. They share a catalog, not running providers, credentials or conversations. To inspect a specific input or an explicitly shared workbench session, use [NeverD MCP](../tools/neverd-mcp/README.md) with `--file` or `--attach`. Both registration paths default to the name `neverd`. When using both in one client configuration, give the direct connection a distinct name with `--name`.
 
+The evidence inspector uses the selected worker or MCP provider on the next read. A read already in progress keeps its original source. In plugin chat, an address in a question is not a destination. Following evidence requires a complete, successful read with a resolved address from the same live worker attachment. The workbench checks the project, session and revision again. Older evidence remains readable. An empty disassembly is not a jump target. A function with no cross-references is still navigable if the worker can confirm its address at the same revision.
+
+The workbench advertises its `handoff` operations in `get_info` even without the chat plugin. Harness checks the operation and receipt support before recording a write intent. If an offline open returns `project_locked` before any write, a pending rename stays `pending` for review in the workbench. If the reply to a live write is lost, check the receipt; do not repeat the write.
+
 ## Linked desktop workflow (no model required)
 
 1. **Locate a saved result.** In the [evidence inspector](../tools/neverd-harness-gui/ui/EvidenceView.qml), read a named function with the native worker and choose **Open in the NeverD workbench**. A [location link](gui.md) uses the resolved RVA and view, not the query. Choose explicitly between projects with identical bytes or after a move. A different build is refused. An unverified location or revision stays historical.

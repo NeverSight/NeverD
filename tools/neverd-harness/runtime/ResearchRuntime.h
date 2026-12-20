@@ -86,6 +86,8 @@ public:
              ResearchRunOptions options = {});
   void cancel();
   void retireEngines();
+  bool ownsAttachedSession(const QString &objectId,
+                           const QString &identity) const;
   QString selectedObjectId() const { return SelectedId; }
   bool reviewPending() const { return PendingReviews != 0; }
   bool steer(const QString &inputId, const QString &text, QString &error,

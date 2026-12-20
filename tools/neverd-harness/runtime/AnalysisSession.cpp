@@ -231,12 +231,24 @@ qint64 AnalysisSession::request(const QString &method,
         {"payload", params}});
   return id;
 }
+bool AnalysisSession::readyFor(const QString &executable,
+                               const AnalysisObject &object,
+                               Transport transport,
+                               const QString &attachment) const {
+  return ready() && executable == Executable &&
+         (transport == Transport::Mcp) == bool(Mcp) &&
+         attachment == Attachment && object.Id == Input.Id &&
+         object.Path == Input.Path && object.Sha256 == Input.Sha256;
+}
+
 void AnalysisSession::start(const QString &executable,
                             const AnalysisObject &object, Transport transport,
                             int timeoutSeconds, Done ready,
                             const QString &attachment) {
   TimeoutMs = timeoutSeconds * 1000;
-  Attached = !attachment.isEmpty();
+  Executable = executable;
+  Attachment = attachment;
+  Input = object;
   Identity = QUuid::createUuid().toString(QUuid::WithoutBraces);
   NamesFiles = false;
   FileName = QFileInfo(object.Path).fileName();
@@ -320,7 +332,7 @@ void AnalysisSession::start(const QString &executable,
                           {{"error",
                             Text::tr("ND returned an invalid tool catalog.")}});
                     installTools(result["tools"].toArray());
-                    if (!Attached) {
+                    if (!attached()) {
                       LoadError = result["load_error"].toString().trimmed();
                       for (const auto &reader : result["readers"].toArray())
                         if (supportsReadOnly(reader.toString()))
@@ -340,8 +352,8 @@ void AnalysisSession::start(const QString &executable,
 void AnalysisSession::installTools(const QJsonArray &tools) {
   for (const auto &tool : tools) {
     const auto name = tool.toObject().value("name").toString();
-    if (!Attached || (name != "current_selection" && name != "navigate_gui" &&
-                      name != "highlight_gui"))
+    if (!attached() || (name != "current_selection" && name != "navigate_gui" &&
+                        name != "highlight_gui"))
       Tools.append(tool);
   }
 }
@@ -389,10 +401,9 @@ qint64 AnalysisSession::call(const QString &tool, const QJsonObject &arguments,
   }
   if (Mcp)
     return Mcp->call(tool, arguments, namingFiles(std::move(done)));
-  return request(
-      "analysis_tool_call",
-      {{"name", tool}, {"arguments", arguments}, {"location", !Attached}},
-      std::move(done));
+  return request("analysis_tool_call",
+                 {{"name", tool}, {"arguments", arguments}, {"location", true}},
+                 std::move(done));
 }
 AnalysisSession::Done AnalysisSession::namingFiles(Done done) const {
   // A provider that did not say it names files may locate the input it was

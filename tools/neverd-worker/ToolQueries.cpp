@@ -88,9 +88,14 @@ Json ToolQueries::execute(Engine &Session, std::string_view Operation,
       Json Location;
       auto Result = Queries->invoke(
           Name, Arguments.value("arguments", Json::object()),
-          Arguments.value("location", false) && !Base.empty() ? &Location
-                                                              : nullptr);
-      if (Location.is_object() && !Result.value("isError", false)) {
+          Arguments.value("location", false) ? &Location : nullptr);
+      if (Location.is_object() && !Result.value("isError", false) &&
+          Backend->attached()) {
+        // The resolved address is meaningful only in the current live image.
+        // It carries no durable state token or permission to propose an edit.
+        Result["attachedLocation"] = std::move(Location);
+      } else if (Location.is_object() && !Result.value("isError", false) &&
+                 !Base.empty()) {
         // Use the resolved tool arguments, never the user's expression or
         // a temporary result URI. A blocked journal leaves evidence readable.
         try {

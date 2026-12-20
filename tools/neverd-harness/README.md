@@ -3159,6 +3159,15 @@ and **Change review**, in addition to files, object progress, memory and side ch
   among identical builds or confirm a moved project. Missing provenance,
   legacy captures, external MCP results, partial snapshots and stale state
   stay available as historical text. Register a new build separately.
+  Switching between the worker and an external MCP provider takes effect on
+  the next inspection; it never relabels an in-flight result. In the chat
+  plugin, only a complete, successful read by the same attached worker can
+  navigate, and the workbench checks the project, session and revision again.
+  Neither a typed address nor a saved conversation is a live location.
+  Code and graph links use the returned function entry. Disassembly needs
+  a decoded row before filtering. For cross-references, the worker checks
+  that it can read one byte at the target at that revision. A function with
+  no incoming references can still be opened; an unmapped address cannot.
 - **Return a selection:** Keep the destination conversation open. After the
   verified jump, select code and type a question in the plugin. Choose **↗**
   instead of Send. Review the destination, address, source evidence ID and
@@ -3200,6 +3209,11 @@ Require all four tests and no skipped cases. The linked test drives the
 standalone Evidence and Changes QML panels, workspace client, CLI subprocess,
 workbench window, plugin and worker. When run alone it can also build its
 own fixture with Clang and lld-link; ChangeReview needs both variables.
+With those variables still set, build `neverd-gui-native-ui-tests` and run
+`ctest --test-dir build-release -C Release -V -R '^NeverDGuiNativeUi$'` to
+exercise both the attached worker and external MCP in the floating chat.
+The worker case checks both link entry points, a revision change and reopening
+the transcript. Without the real fixture this chat test runs only the MCP case.
 
 Desktop correctness is not evidence of a better default. Compare all four
 routes with the same engine and inputs: direct workbench, embedded assistant,
@@ -3248,8 +3262,11 @@ worker revision/writer lock, saves staged changes, and records the engine's
 history receipt. `neverd-worker` is resolved beside the configured MCP or GUI,
 beside Harness, then through `PATH`; it must have its matching engine library.
 If a workbench owns the writer lock, use **Review in workbench** for a
-supported rename instead. Other standalone changes still require closing
-the writable session first.
+supported rename instead. A lock refusal before dispatch leaves a pending
+rename available for review. The workbench advertises its handoff operations
+even without the chat plugin. Harness checks for both the requested edit and
+receipt lookup before recording an intent. Other standalone changes still
+require closing the writable session first.
 
 **Review in workbench** is available for a pending rename backed by current
 native evidence for the same sidecar project. No provider is required: query
@@ -3534,8 +3551,8 @@ index. Private conversations are not shared between projects.
   in installed products.
 
 Model selection per object, automatic semantic consolidation across different
-topic keys, and attaching to an existing GUI analysis session remain future
-work. Analysis queries are read-only; ND edits follow the existing change-review
+topic keys, and attaching the standalone inspector to a running workbench
+remain future work. Analysis queries are read-only; ND edits follow the existing change-review
 flow. No engine, IR pass or analysis semantics are reimplemented here.
 Harness loads external providers only from explicitly granted user entries.
 It does not search project directories for plugins or MCP configuration.
