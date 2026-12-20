@@ -6,6 +6,7 @@ import re
 import threading
 import time
 
+import ChatCompaction as quality
 import ChatLive as live
 import ChatScore as score
 
@@ -644,9 +645,24 @@ def dialogue_metrics(rows):
         delivered=score.rate(delivery),
         history=score.rate(histories),
         unknownHistory=histories.count(None),
+        compactionQuality=quality.report(
+            step.get("compactionQuality")
+            for row in rows
+            for step in row["trace"]
+            if step["action"] == "compact"
+        ),
         correct=score.rate([r["passed"] for r in rows]),
         byPhase={k: score.rate(v) for k, v in phases.items()},
     )
+
+
+# The two values are measurement probes only, never part of a prompt or a score.
+CORRECTIONS = {
+    "schedule-en": ("09:10", "09:25"),
+    "schedule-zh": ("西厅", "南厅"),
+    "twice-en": ("A15", "B62"),
+    "twice-zh": ("318", "647"),
+}
 
 
 def play(c, task, server):
@@ -719,6 +735,16 @@ def play(c, task, server):
         expected = history + [("user", question)]
         answers = answer_checks(events, expected)
         trace[-1]["historyChecks"] = checks + answers
+        if action == "compact" and task["case"] in CORRECTIONS:
+            trace[-1]["compactionQuality"] = quality.observe(
+                log + events,
+                state["checkpoint"] if observed else None,
+                question,
+                row,
+                task["answers"][len(trace) - 1],
+                *CORRECTIONS[task["case"]],
+                manual=True,
+            )
         if direct and answers:
             observed_history = answers[0]
             trace[-1]["history"] = dict(

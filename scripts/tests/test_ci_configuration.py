@@ -638,6 +638,24 @@ find() { return 0; }
         self.assertIn("-s tools/neverd-gui/benchmarks/tests -p test_startup_bench.py", gui)
         self.assertNotIn("test_startup_bench", WORKFLOW.read_text(encoding="utf-8"))
 
+    def test_harness_chat_uses_three_native_runners_without_live_profiles(self):
+        gui = WORKFLOW.with_name("gui.yml").read_text()
+        self.assertIn("uses: ./.github/workflows/harness-chat.yml", gui)
+        self.assertIn("if: ${{ inputs.harness_chat_only }}", gui)
+        self.assertIn("!inputs.harness_chat_only", gui)
+        source = WORKFLOW.with_name("harness-chat.yml").read_text()
+        self.assert_manually_dispatched(source, callable=True)
+        for runner in ("windows-2025", "macos-15", "ubuntu-24.04"):
+            self.assertIn("runner: " + runner, source)
+        for needle in ("fail-fast: false", "persist-credentials: false",
+                       "contents: read", "scripts/build.py", "--no-tests=error",
+                       "ChatAutomatic", "ChatCompactionQuality", "ChatQuality",
+                       "ChatDiagnostics", "ChatArena", "ChatStudies", "--output-junit",
+                       "--test-output-size-passed", "len(set(ids))"):
+            self.assertIn(needle, source)
+        for needle in ("--live", "secrets.", "continue-on-error:", "pull_request:"):
+            self.assertNotIn(needle, source)
+
     def test_mobile_requires_manual_dispatch(self):
         self.assert_manually_dispatched(WORKFLOW.with_name("mobile.yml").read_text())
 

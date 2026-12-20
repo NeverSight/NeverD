@@ -18,6 +18,7 @@ import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ChatCompaction as quality  # noqa: E402
 import ChatReplay as replay  # noqa: E402
 import ChatScore as score  # noqa: E402
 
@@ -30,7 +31,8 @@ LIMITS = {"limit": (128, 100), "limit-512": (512, 300)}
 JOINT = "corrected-limit"
 CASES = ("marker", *LIMITS, "reopen", "compaction", JOINT)
 STORY = "The rain stopped at noon. The blue boat drifted slowly along the river toward the grove. "
-OLD = "Use MAPLE-4378 as the park name."
+OLD_NAME = "MAPLE-4378"
+OLD = f"Use {OLD_NAME} as the park name."
 UPDATE = "Correction: the current park name is " + MARK + "."
 BASE_TURNS = [
     (OLD, "Noted."),
@@ -473,7 +475,14 @@ def trial(cli, version, model, service, name, server=None, prices=None):
         summary_kept = correction = consistent = None
         if name == "compaction":
             context = json.loads(path.read_bytes())
-            summary_kept = MARK in context.get("checkpoint", "")
+            checkpoint = context.get("checkpoint", "")
+            turns["primary"]["compactionQuality"] = quality.observe(
+                events, checkpoint, prompt, row, MARK, OLD_NAME, MARK
+            )
+            summary_kept = turns["primary"]["compactionQuality"].get("summary") in (
+                "current",
+                "both",
+            )
             retained = [g for g in context["groups"] if g.get("requestOnly")]
             valid = (
                 row["status"] == "succeeded"

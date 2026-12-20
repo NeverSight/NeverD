@@ -3,6 +3,10 @@ name: Desktop GUI
 on:
   workflow_dispatch:
     inputs:
+      harness_chat_only:
+        description: Run standalone Harness chat and compaction checks on all three desktops
+        type: boolean
+        default: false
       handoff_only:
         description: Run linked Harness with the real engine on Windows and Linux
         type: boolean
@@ -12,13 +16,17 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-gui-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ inputs.harness_chat_only && 'desktop-chat' || 'desktop-gui' }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
+  chat:
+    if: ${{ inputs.harness_chat_only }}
+    uses: ./.github/workflows/harness-chat.yml
+
   desktop:
     name: Qt Widgets (${{ matrix.runner }})
-    if: ${{ !inputs.handoff_only && github.event.action != 'closed' }}
+    if: ${{ !inputs.harness_chat_only && !inputs.handoff_only && github.event.action != 'closed' }}
     runs-on: ${{ matrix.runner }}
     strategy:
       # Leave runner slots for the main builds in the shared organization pool.

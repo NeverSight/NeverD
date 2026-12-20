@@ -198,6 +198,10 @@ if(BUILD_TESTING)
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatDiagnostics.py"
             "$<TARGET_FILE:neverd-harness>")
   set_tests_properties(NeverDHarness.ChatDiagnostics PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
+  add_test(NAME NeverDHarness.ChatCompactionQuality
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatCompactionQualityTests.py"
+            "$<TARGET_FILE:neverd-harness>")
+  set_tests_properties(NeverDHarness.ChatCompactionQuality PROPERTIES LABELS "NeverDHarness" TIMEOUT 120)
   add_test(NAME NeverDHarness.ChatAutomatic
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatAutomatic.py"
             --self-test "$<TARGET_FILE:neverd-harness>")
@@ -288,6 +292,10 @@ if(BUILD_TESTING)
   target_link_libraries(NeverDHarnessInteractionTests PRIVATE Qt6::Gui)
   add_dependencies(NeverDHarnessInteractionTests NeverDHarnessFixtureMcp neverd-harness)
   set_tests_properties(NeverDHarness.Interactions PROPERTIES LABELS "NeverDHarness" TIMEOUT 60)
-  # Close to 200 cases; one run took 46 s on Linux and 67 s on Windows.
   set_tests_properties(NeverDHarness.Models PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
+  if(APPLE)
+    # The hosted macOS runner reached row 334 of 439 at 180 s. This is
+    # the whole QtTest process, not a deadline for an individual request.
+    set_property(TEST NeverDHarness.Models PROPERTY TIMEOUT 360)
+  endif()
 endif()
