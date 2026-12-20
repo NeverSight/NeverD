@@ -5196,9 +5196,12 @@ ChatTranscript {
       QVERIFY(frame.wait());
       auto *button = find(id);
       QVERIFY(button);
-      QTest::mouseClick(
-          &window, Qt::LeftButton, {},
-          button->mapToScene(button->boundingRect().center()).toPoint());
+      // The execution delegate can precede the transcript's follow timer.
+      const auto center = [&] {
+        return button->mapToScene(button->boundingRect().center()).toPoint();
+      };
+      QTRY_VERIFY2(window.contentItem()->contains(center()), id);
+      QTest::mouseClick(&window, Qt::LeftButton, {}, center());
     };
     QTRY_VERIFY(eval("count === 1 && atYEnd").toBool() && find("replyOutline"));
     QTRY_VERIFY(find("executionToggle"));
@@ -6562,6 +6565,22 @@ ApplicationWindow {
       auto center = [&] {
         return button->mapToScene(button->boundingRect().center());
       };
+      // A client row can be inside the window but clipped by the list.
+      // Scroll just enough to expose the whole button before clicking.
+      for (auto *pane = button->parentItem(); pane; pane = pane->parentItem()) {
+        const auto scroll = pane->property("contentY");
+        if (!scroll.isValid())
+          continue;
+        QTRY_VERIFY(pane->height() >= button->height());
+        const auto top = button->mapToItem(pane, QPointF()).y();
+        const auto visible =
+            qBound(0.0, top, pane->height() - button->height());
+        if (top != visible)
+          QVERIFY(
+              pane->setProperty("contentY", scroll.toReal() + top - visible));
+        QTRY_VERIFY(pane->contains(pane->mapFromScene(center())));
+        break;
+      }
       QTRY_VERIFY(QRectF(QPointF(), window->size()).contains(center()));
       QTest::mouseClick(window, Qt::LeftButton, {}, center().toPoint());
       QCoreApplication::processEvents();
