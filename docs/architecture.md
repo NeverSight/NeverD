@@ -18390,6 +18390,13 @@ and relocations. Native patch output cannot move these sites without
 republishing their tables and is refused.
 
 On linked Linux x86, call setup follows the actual register contract.
+For an amd64 call through the linked Linux Hyper-V page pointer,
+prove the target slot across a possible null check and the final word
+move into R8. The three-word wrapper reads RCX, RDX and R8 and returns
+RAX without clobbering RDI or RSI. This is a source call projection,
+not the native hypercall binding. A two-word fast call, a replaced
+target, or conflicting page symbols do not establish this contract.
+
 A Xen hypercall through the verified amd64 trampoline preserves RCX, R9
 and R11. The exact value of RAX at the original LowIR call can establish
 the number of payload words: two for multicall, three for a vCPU operation.
@@ -18447,6 +18454,13 @@ that prefix are not evidence of parameters. When a split continuation
 reads from its parent's EBP, its physical input list can also contain a
 forwarded register not read locally. Keep just the proven carriers in
 regparm order before the inherited inputs; do not fill unused positions.
+For a loop back to the i386 cold entry, a consumed argument PHI can
+inherit a register on the synthetic entry edge. Bind only that incoming
+word; the latch still supplies its own definition on subsequent visits.
+For a proven integer result pair, a propagated RETURN operand of exactly
+one register width can supply the first word. Recover the other word
+independently, including across a branch to a shared return.
+
 A bare return can also leave EAX unchanged on just one edge. In both x86 C projections
 an unambiguous embedded DWARF C definition can establish a void return
 when the symbol, entry and extent agree. A line match alone cannot.
@@ -18706,7 +18720,16 @@ On both architectures the result is independent of that prefix: `_printk`
 returns an integer but `__warn_printk` returns void, even when its format
 cannot be resolved. A void call clobber reaching a shared return does not
 supply an integer; a later EAX definition does. An unresolved format is
-not evidence for dropping operands. For a verified Xen static-call trampoline the operation is in AX and the fourth payload
+not evidence for dropping operands. On amd64 a logger's register save
+area is not a list of required words. Keep the named prefix and use the
+same SSA setup proof for direct-only selections and mixed selections.
+A previous call clobber on every path cannot supply an unnamed argument.
+An indexed data section starting at zero must not turn an unrelated null
+format into a pointer to the section. For an untyped SysV callback, the
+load can also precede the call in its only normal predecessor. An actual
+later argument still keeps the earlier positions.
+
+For a verified Xen static-call trampoline the operation is in AX and the fourth payload
 word in R10, not CX. A dynamic operation retains all five payload words.
 An inferred callee arity cannot shorten a validated operand list.
 

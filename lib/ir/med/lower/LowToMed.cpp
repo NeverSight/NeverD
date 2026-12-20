@@ -2670,18 +2670,21 @@ MedFunc LowToMedConverter::convertFunction(
           MOp.NumInputs = 1;
           bindIntegerCall(MB, MOp, LOp, *Args, TailCall);
         }
-      if (LinuxCalls && Image &&
+      const bool LookupCallback =
+          LinuxCalls &&
           (LinuxCalls->Callbacks ||
            (TheArch == Arch::X64 && MOp.Opcode == NdOp::INDIR_CALL &&
             LinuxCalls->Direct.contains(Func.Entry)) ||
            (TheArch == Arch::X86 && !TailCall &&
             ((ResolvedCall && Physical.Opcode == NdOp::CALL) ||
              (Physical.Opcode == NdOp::INDIR_CALL &&
-              !LinuxCalls->ApicMethods.empty())))) &&
+              !LinuxCalls->ApicMethods.empty()))));
+      if (LinuxCalls && Image && (LookupCallback || LinuxCalls->HyperVPage) &&
           SourceReturnProjectionEnabled &&
           (!CachedTarget ||
-           (LinuxCalls->Callbacks && CachedTarget->ThroughSlot &&
-            Physical.Opcode == NdOp::INDIR_CALL)) &&
+           (CachedTarget->ThroughSlot &&
+            ((LinuxCalls->Callbacks && Physical.Opcode == NdOp::INDIR_CALL) ||
+             LinuxCalls->HyperVPage == CachedTarget->Address))) &&
           MOp.Opcode == NdOp::INDIR_CALL && MOp.NumInputs == 1 &&
           !MOp.IntegerCallSignature && !MOp.ScalarCallSignature &&
           !MOp.SourceCallHint && !X87Arguments &&
@@ -2689,7 +2692,20 @@ MedFunc LowToMedConverter::convertFunction(
            !SourceEntryTypeHints->contains(Func.Entry)) &&
           (!UserPrototypeCallees || !UserPrototypeCallees->count(Func.Entry))) {
         std::optional<X86LinuxCall> ABI;
-        if (CachedTarget || LOp.Inputs[0].isConst()) {
+        if (LinuxCalls->HyperVPage && !TailCall &&
+            (!UserPrototypeCallees ||
+             !UserPrototypeCallees->count(*LinuxCalls->HyperVPage)) &&
+            (!SourceEntryTypeHints ||
+             !SourceEntryTypeHints->contains(*LinuxCalls->HyperVPage))) {
+          ABI = LinuxCalls->hyperVPageCall(
+              *Image, Low, LB, LowOpIndex, LOp.Inputs[0],
+              CachedTarget ? std::optional<va_t>(CachedTarget->Address)
+                           : std::nullopt,
+              CallbackWork);
+          if (ABI)
+            MOp.CallPreservedGPRs = ABI->Preserved;
+        }
+        if (!ABI && (CachedTarget || LOp.Inputs[0].isConst())) {
           const va_t Slot =
               CachedTarget ? CachedTarget->Address : LOp.Inputs[0].Offset;
           if ((!UserPrototypeCallees || !UserPrototypeCallees->count(Slot)) &&
@@ -2697,7 +2713,7 @@ MedFunc LowToMedConverter::convertFunction(
                !SourceEntryTypeHints->contains(Slot)) &&
               !LinuxCalls->ParavirtSites.contains(MOp.Addr))
             ABI = LinuxCalls->slotCallback(*Image, Slot);
-        } else
+        } else if (!ABI && LookupCallback)
           ABI = LinuxCalls->callback(*Image, Low, LB, LowOpIndex, LOp.Inputs[0],
                                      CallbackWork);
         if (ABI && (!TailCall || ABI->Result || TheArch == Arch::X64)) {
