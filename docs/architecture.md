@@ -10209,10 +10209,27 @@ anonymous member, a bit-field or a volatile member as C with its reason,
 Go a packed or aligned record too. In Rust and Go, a typedef of a record by
 its own tag is the record: defined where the text defines it, opaque where
 the text only declares it.
-Explicit C keeps native throw calls and separate handler entries with unwind
-metadata in comments; C++ keeps structured exception syntax. Their caches are
-separate. The C exception view depends on the image's original runtime and
-tables; it is not a portable implementation of that unwinder.
+Explicit C and `--llvm` keep both operands of a native Microsoft throw.
+Structured source can use C++ exception syntax. The views have separate
+caches. MSVC SEH constructs such as `__try` remain available in C. A C++
+handler without native lowering stays visible for analysis. When such a
+handler is between an invoke and its normal successor, a normal return
+skips the handler and carries only the normal edge's PHI values.
+The original runtime and tables are still required to unwind.
+
+Both C writers can express a closed PE32 registration-chain function
+directly when `win32CxxBody` proves every transfer. The object has a scalar
+payload and the checked handlers consume every throw. C captures that value
+before unwinding, applies cleanup actions in unwind order and transfers a
+rethrow to the matching enclosing handler. The structured view uses the
+same proof for its classes, destructors and catch clauses. The frame reader
+checks the complete installation sequence before carrying an incoming EAX
+value into the body. A fixed outgoing area reserves two words outside the
+local slots. Stores identify arguments by offset and a callee that pops a
+constructor argument must be followed by the matching stack adjustment.
+An incomplete frame, an unrecognized action or an escaping throw precludes
+this projection. It does not change native code generation or remove
+analysis annotations and platform restrictions.
 
 C++ spells every exception construct in standard syntax. An object's unwind
 action (an MSVC state's cleanup, an Itanium pad's destructors) is a

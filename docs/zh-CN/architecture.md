@@ -748,6 +748,19 @@ PE、ELF 与 Mach-O 各自具备格式特定的异常组件，但 NeverD 尚未�
 
 ## C 中的可执行异常流
 
+普通 C 与 `--llvm` 保留 Microsoft 抛出调用的对象和类型信息两个参数。
+结构化源码可以使用 C++ 异常语法，MSVC 的 `__try` 也可用于 C。
+未能转换为原生异常处理的 C++ 处理块仅供分析。调用正常返回时，
+控制流必须跳过这些块，并把正常边对应的值传给汇合点。
+
+对于 PE32 注册链，只有证明每条控制流都在函数内结束、异常对象的数据
+可用一个标量表示且每次抛出都有匹配的处理器时，两条 C 路径才会直接
+生成处理代码。先保存抛出的值，再按展开顺序清理，重新抛出时转到
+外层处理器。栈帧分析会验证完整的注册指令序列，再决定 EAX 是否还保留
+入口参数。预留的两个传参槽与局部变量分开，按偏移识别各个参数，
+并验证构造函数返回后的栈调整。无法确认的清理动作会使该转换失效。
+原有分析标记和平台限制仍然生效。
+
 两种 C 视图都把 C++ 异常、Rust panic 以及 Go 的 defer、panic 和 recover 写成可执行的 C 控制流。Itanium（`__gxx_personality_v0`）与 Rust（`rust_eh_personality`）landing pad 所在函数的每个可能展开的调用都经由 `neverd_eh_invoke`（x86-64 与 AArch64 的 ELF 和 Mach-O，i386 与 32 位 ARM（EHABI）的 ELF，以及 MinGW-w64 的 x64 Windows（`__gxx_personality_seh0`））；Microsoft C++ 的 FH3/FH4 表经由 `neverd_eh_msvc_invoke`；Go 函数以 `neverd_go_*` 例程代替运行时的 defer、panic 和 recover 入口（限 x86-64 与 arm64 上 Go 的寄存器传参 ABI）。在其他目标上，这类函数保留可读形式，并以 analysis-only 注明原因（`cExceptionSupportGap`、`goSourceFlow`）。单元在 `/* neverd.support: ... */` 注释中列出它调用的 NeverD C 支持库文件；`neverd decompile --support-dir DIR`、SDK 的 `neverd_c_support_file` 以及工作台的“创建 C 文件”都会写出这些文件。Go 单元还用 `/* neverd.callable: c (...) */` 说明其函数采用平台 C 调用约定，原生 Go 调用方需要包装。视图无法表达的部分保留可读形式，并以 analysis-only 注明原因。各操作系统、编译器与运行时的执行资格记录在 [testing.md](testing.md)。
 
 ## 组件映射

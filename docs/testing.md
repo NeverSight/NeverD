@@ -24190,6 +24190,19 @@ jump to it neither view ends the program at, on to the caller.
 (`NeverDDebugInfoTests`) requires a DWARF function in parts to be entered at the
 first part its ranges list, or at its `DW_AT_entry_pc`, with that part's
 extent, and an address of another part to begin no function.
+`NeverDCOFFExceptionIRTests` checks that plain LLVM C preserves both
+arguments of a Microsoft throw and returns through the normal PHI edge
+without executing an adjacent catch or destructor. It checks structured
+output from the same IR separately.
+
+`NeverDMsvcSourceEHTests` includes a PE32 test that uses Clang, lld-link
+and llvm-dlltool. It translates a local fixture built with `/Od` and `/O2`
+through both C writers and runs the resulting handler and rethrow logic
+as host C at `-O0` and `-O2`. The only image word used by the fixture is
+bound to test storage. This test does not require Wine. The Windows corpus
+also checks that changing the constructor value changes the result and that
+an unrecognized cleanup prevents closed recovery.
+
 `NeverDMsvcSourceEHTests` builds C++ fixtures for x64 Windows with clang and
 lld-link, against import libraries it makes from module definitions of
 msvcrt, vcruntime140 and msvcp140, translates their functions with Microsoft

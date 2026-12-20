@@ -711,6 +711,12 @@ make -C unittests/safety/fixtures matrix
 
 ### Windows 异常重建
 
+`NeverDCOFFExceptionIRTests` 检查普通 C 的抛出参数、正常返回边的 PHI 值
+以及相邻清理块是否被误执行。`NeverDMsvcSourceEHTests` 使用 Clang、
+lld-link 和 llvm-dlltool 在本地生成 `/Od` 与 `/O2` 两种 PE32 样例。
+两条 C 路径的结果都在宿主机上按 `-O0` 与 `-O2` 编译运行，检查返回值、
+析构副作用与重新抛出的值。这个用例无需 Wine，也不执行输入的 PE 文件。
+
 修改 Windows 表驱动异常时，既要测试表示层，也要对已链接 PE 运行 patch 测试。
 下面的聚焦 lift-suite 过滤器覆盖规范化 unwind/SEH/C++ 模型、损坏输入处理、
 异常 CFG 边、HighIR、LLVM WinEH 生成、异常目录替换，以及 Guard CF/EH
