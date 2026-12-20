@@ -41,7 +41,8 @@
  * takes; translated C hands it over in the goroutine's state instead: the
  * caller sets it just before the call (neverd_go_set_context), and the
  * closure reads it on entry, before any call of its own
- * (neverd_go_get_context). A deferred call takes no argument.
+ * (neverd_go_get_context). Older stack calls can also have saved argument
+ * words. A generated adapter passes these directly to the translated code.
  *
  * recover() stops a panic only in the deferred call the panic made, the one
  * function past any compiler wrappers it went through. A function that
@@ -93,6 +94,14 @@ neverd_go_frame *neverd_go_enter(void *locals, volatile uint8_t *open_bits,
 neverd_go_frame *neverd_go_enter_slots(void *locals,
                                        volatile uint8_t *open_bits,
                                        void *const volatile *const *open_slots);
+
+/* Bind each legacy bit before setjmp. The closure slot must hold expected
+   when active. The adapter receives the saved words in call order, zero for
+   each absent word. An argument points into the frame until the call. */
+void neverd_go_bind_defer(neverd_go_frame *frame, uint32_t bit,
+                          const void *expected,
+                          void (*invoke)(uint64_t, uint64_t), const void *first,
+                          const void *second);
 
 /* The buffer the function's own setjmp fills: a recovery returns there. */
 jmp_buf *neverd_go_resume(neverd_go_frame *frame);

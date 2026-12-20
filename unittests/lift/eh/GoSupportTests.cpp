@@ -483,6 +483,81 @@ int main(void) {
 }
 )c";
 
+// The bit is cleared first, arguments come from the slots at the point of
+// invocation, and the deferred function itself is eligible to recover.
+constexpr const char *StackArgumentsProgram = R"c(
+static uint64_t value;
+static void first(uint64_t scale) { value *= scale; }
+static void last(uint64_t a, uint64_t b) {
+  int eligible = neverd_go_claim((const void *)last);
+  if (neverd_go_recover(eligible, NULL))
+    value = a - b;
+  else
+    value = a + b;
+}
+static void invoke_first(uint64_t a, uint64_t b) { (void)b; first(a); }
+static void invoke_last(uint64_t a, uint64_t b) { last(a, b); }
+static void *const closure0 = (void *)first;
+static void *const closure1 = (void *)last;
+static void saved(int panic) {
+  static struct {
+    uint8_t bits;
+    uint64_t scale, x, y;
+    void *slot0, *slot1;
+  } f;
+  void *const volatile *const slots[] = {&f.slot0, &f.slot1};
+  f.bits = 0;
+  f.scale = f.x = f.y = 0;
+  neverd_go_frame *frame = neverd_go_enter_slots(&f, &f.bits, slots);
+  neverd_go_bind_defer(frame, 0, &closure0, invoke_first, &f.scale, NULL);
+  neverd_go_bind_defer(frame, 1, &closure1, invoke_last, &f.x, &f.y);
+  if (!_setjmp(*neverd_go_resume(frame))) {
+    f.slot0 = (void *)&closure0;
+    f.scale = 3;
+    f.slot1 = (void *)&closure1;
+    f.x = 19;
+    f.y = 7;
+    f.bits = 3;
+    if (panic)
+      neverd_go_panic_legacy(string_type, &boom);
+  }
+  neverd_go_deferreturn(frame);
+  neverd_go_leave(frame);
+  printf("%llu %u\n", (unsigned long long)value, (unsigned)f.bits);
+}
+int main(void) {
+  saved(0);
+  saved(1);
+  saved(0);
+  return 0;
+}
+)c";
+
+constexpr const char *InvalidStackDeferProgram = R"c(
+#include <signal.h>
+#include <stdlib.h>
+static void rejected(int sig) { (void)sig; _Exit(26); }
+static void unexpected(uint64_t a, uint64_t b) { (void)a; (void)b; _Exit(27); }
+int main(void) {
+  if (signal(SIGABRT, rejected) == SIG_ERR) return 1;
+  uint8_t bits = 1;
+  void *closure = (void *)unexpected;
+  void *slot = &closure;
+  void *const volatile *const slots[] = {&slot};
+  neverd_go_frame *frame = neverd_go_enter_slots(0, &bits, slots);
+  neverd_go_bind_defer(frame, 0, &closure, unexpected, NULL, NULL);
+  if (which == 0) {
+    slot = (void *)(uintptr_t)1; /* compare the closure before reading it */
+  } else if (which == 1) {
+    bits = 128; /* no binding or slot for bit seven */
+  } else {
+    neverd_go_bind_defer(frame, 0, &closure, unexpected, NULL, NULL);
+  }
+  neverd_go_deferreturn(frame);
+  return 2;
+}
+)c";
+
 constexpr const char *FatalProgram = R"c(
 int main(void) {
   puts("before");
@@ -642,6 +717,38 @@ TEST(GoSupport, OpenCodedSlotsApartRunAsTheirBitsSay) {
     std::string Output;
     EXPECT_EQ(buildAndRun(Dir, SlotsApartProgram, Level, Output), 0) << Output;
     EXPECT_EQ(Output, "slots_apart(5, 0) = 36\nslots_apart(5, 1) = 18\n");
+  }
+}
+
+TEST(GoSupport, StackArgumentsSurviveRecoveryAndActivationReuse) {
+  std::string Why;
+  if (!runsHere(Why))
+    GTEST_SKIP() << Why;
+  Scratch Dir;
+  ASSERT_FALSE(Dir.Path.empty());
+  for (const char *Level : {"-O0", "-O2"}) {
+    SCOPED_TRACE(Level);
+    std::string Output;
+    EXPECT_EQ(buildAndRun(Dir, StackArgumentsProgram, Level, Output), 0)
+        << Output;
+    EXPECT_EQ(Output, "78 0\n36 0\n78 0\n");
+  }
+}
+
+TEST(GoSupport, AStackDeferRequiresOneMatchingBindingBeforeDispatch) {
+  std::string Why;
+  if (!runsHere(Why))
+    GTEST_SKIP() << Why;
+  Scratch Dir;
+  ASSERT_FALSE(Dir.Path.empty());
+  for (unsigned I = 0; I < 3; ++I) {
+    SCOPED_TRACE(I);
+    std::string Output;
+    const std::string Program =
+        "static const int which = " + std::to_string(I) + ";\n" +
+        InvalidStackDeferProgram;
+    EXPECT_EQ(buildAndRun(Dir, Program.c_str(), "-O2", Output), 26) << Output;
+    EXPECT_NE(Output.find("invalid deferred call"), std::string::npos);
   }
 }
 

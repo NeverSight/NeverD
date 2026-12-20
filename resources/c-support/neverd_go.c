@@ -51,6 +51,16 @@ typedef struct neverd_go_defer {
   struct neverd_go_defer *next;
 } neverd_go_defer;
 
+/* Go 1.14 through 1.17 stored each deferred argument separately. A
+   translated adapter calls the right function with zero, one or two words
+   instead of calling every function through an argumentless pointer. */
+typedef struct neverd_go_binding {
+  const void *expected;
+  void (*invoke)(uint64_t, uint64_t);
+  const void *first;
+  const void *second;
+} neverd_go_binding;
+
 struct neverd_go_frame {
   neverd_go_frame *outer;
   /* How many activations this one and those below it make. */
@@ -62,6 +72,7 @@ struct neverd_go_frame {
   void *const volatile *open_slots;
   /* Where the slots lie apart: bit k's at *open_slot_list[k]. */
   void *const volatile *const *open_slot_list;
+  neverd_go_binding *bindings;
   /* Registered deferred calls, newest first. */
   neverd_go_defer *defers;
 };
@@ -118,6 +129,7 @@ void *neverd_go_get_context(void) { return g.context; }
 
 static void release(neverd_go_frame *frame) {
   neverd_go_free_frame *slot = (neverd_go_free_frame *)frame;
+  free(frame->bindings);
   slot->next = g.free;
   g.free = slot;
 }
@@ -141,6 +153,7 @@ neverd_go_frame *neverd_go_enter(void *locals, volatile uint8_t *open_bits,
   frame->open_bits = open_bits;
   frame->open_slots = open_slots;
   frame->open_slot_list = NULL;
+  frame->bindings = NULL;
   frame->defers = NULL;
   g.top = frame;
   return frame;
@@ -152,6 +165,35 @@ neverd_go_enter_slots(void *locals, volatile uint8_t *open_bits,
   neverd_go_frame *frame = neverd_go_enter(locals, open_bits, NULL);
   frame->open_slot_list = open_slots;
   return frame;
+}
+
+static _Noreturn void invalid_defer(void) {
+  fputs("fatal error: neverd_go: invalid deferred call\n", stderr);
+  abort();
+}
+
+void neverd_go_bind_defer(neverd_go_frame *frame, uint32_t bit,
+                          const void *expected,
+                          void (*invoke)(uint64_t, uint64_t), const void *first,
+                          const void *second) {
+  /* Each bit in the runtime's one-byte mask names one slot. */
+  enum { Slots = 8 };
+  if (!frame || frame != g.top || !frame->open_bits || !frame->open_slot_list ||
+      bit >= Slots || !expected || !invoke || (!first && second))
+    invalid_defer();
+  if (!frame->bindings) {
+    frame->bindings =
+        (neverd_go_binding *)calloc(Slots, sizeof(*frame->bindings));
+    if (!frame->bindings)
+      out_of_memory();
+  }
+  neverd_go_binding *binding = &frame->bindings[bit];
+  if (binding->invoke)
+    invalid_defer();
+  binding->expected = expected;
+  binding->invoke = invoke;
+  binding->first = first;
+  binding->second = second;
 }
 
 jmp_buf *neverd_go_resume(neverd_go_frame *frame) { return &frame->resume; }
@@ -179,13 +221,23 @@ void neverd_go_deferproc(neverd_go_frame *frame, void *closure) {
 /* Takes the frame's newest pending deferred call off it, before it is
    called. Go defers a function's calls either all open-coded or all
    registered. */
-static void *next_deferred(neverd_go_frame *frame) {
+static void *next_deferred(neverd_go_frame *frame,
+                           const neverd_go_binding **binding) {
+  *binding = NULL;
   if (frame->open_bits && *frame->open_bits) {
     const unsigned bits = *frame->open_bits;
     unsigned k = 7;
     while (!(bits & (1u << k)))
       --k;
     *frame->open_bits = (uint8_t)(bits & ~(1u << k));
+    if (frame->bindings) {
+      const neverd_go_binding *bound = &frame->bindings[k];
+      if (!bound->invoke || !frame->open_slot_list[k] ||
+          *frame->open_slot_list[k] != bound->expected)
+        invalid_defer();
+      *binding = bound;
+      return (void *)bound->expected;
+    }
     return frame->open_slot_list ? *frame->open_slot_list[k]
                                  : frame->open_slots[k];
   }
@@ -201,16 +253,26 @@ static void *next_deferred(neverd_go_frame *frame) {
 
 static void *code_of(void *closure) { return *(void **)closure; }
 
-static void call_closure(void *closure) {
-  void (*code)(void) = (void (*)(void))code_of(closure);
+static void call_closure(void *closure, const neverd_go_binding *binding) {
   g.context = closure;
+  if (binding) {
+    uint64_t first = 0, second = 0;
+    if (binding->first)
+      memcpy(&first, binding->first, sizeof(first));
+    if (binding->second)
+      memcpy(&second, binding->second, sizeof(second));
+    binding->invoke(first, second);
+    return;
+  }
+  void (*code)(void) = (void (*)(void))code_of(closure);
   code();
 }
 
 void neverd_go_deferreturn(neverd_go_frame *frame) {
   void *closure;
-  while ((closure = next_deferred(frame)))
-    call_closure(closure);
+  const neverd_go_binding *binding;
+  while ((closure = next_deferred(frame, &binding)))
+    call_closure(closure, binding);
 }
 
 /* Prints a panic's value as the runtime does for a string, the one kind the
@@ -239,10 +301,11 @@ static _Noreturn void unwind(neverd_go_panic_rec *p) {
   while (g.top) {
     neverd_go_frame *frame = g.top;
     void *closure;
-    while ((closure = next_deferred(frame))) {
+    const neverd_go_binding *binding;
+    while ((closure = next_deferred(frame, &binding))) {
       p->claim = code_of(closure);
       p->claim_live = 1;
-      call_closure(closure);
+      call_closure(closure, binding);
       p->claim_live = 0;
       if (p->recovered) {
         while (g.panic && g.panic->start_depth >= frame->depth)
