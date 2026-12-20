@@ -10,12 +10,14 @@ from pathlib import Path
 import signal
 from statistics import median
 import sys
+import tempfile
 import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ChatEffortTasks import PAIRED_TASKS, TASKS, Task, Turn  # noqa: E402
+from ChatEffortTasks import HISTORY_TASKS, PAIRED_TASKS, TASKS, Task, Turn  # noqa: E402
 import ChatLive as live  # noqa: E402
 import ChatReplay as replay  # noqa: E402
+import EffortBudget as budget  # noqa: E402
 
 
 MODES = ("auto", "low", "medium", "high", "xhigh")
@@ -118,11 +120,11 @@ def schedule(study, baseline=False):
                 yield task, "baseline", slot
 
 
-def paired_schedule(rounds):
+def paired_schedule(rounds, tasks=PAIRED_TASKS):
     # Keep the two builds adjacent. Reverse each task's order on the next
     # pass, balancing first position even within one round.
     for repeat in range(rounds):
-        for i, task in enumerate(PAIRED_TASKS):
+        for i, task in enumerate(tasks):
             pair = (
                 ("baseline", "auto") if (i + repeat) % 2 == 0 else ("auto", "baseline")
             )
@@ -308,7 +310,7 @@ def measure(c, task, turn, index, mode, cap, previous):
     )
 
 
-def trial(cli, model, task, mode, server=None):
+def trial(cli, model, task, mode, server=None, *, policy=None):
     profile = dict(model, reasoningEffort=mode if mode in MODES[1:] else "")
     workspace = bool(task.turns[0].reads)
     cap = WORKSPACE_CAP if workspace else CAP
@@ -320,6 +322,7 @@ def trial(cli, model, task, mode, server=None):
         server,
         workspace=workspace,
         effort_judge=mode != "local",
+        effort_budget=policy if mode == "auto" else None,
     ) as c:
         if task.history:
             live.seed(c, task.history)
@@ -336,6 +339,19 @@ def trial(cli, model, task, mode, server=None):
                 with (c.book / name).open("x", encoding="utf-8", newline="\n") as f:
                     f.write(text)
             yield measure(c, task, turn, i, mode, cap, previous)
+
+
+def check_budget(row, policy):
+    if row["reason"] == "history":
+        live.check(
+            policy
+            and row["mode"] == "auto"
+            and not row["workspace"]
+            and not row.get("hasPrior")
+            and row["level"] == policy["level"]
+            and not row["judge"]
+            and row["requests"] == 1
+        )
 
 
 def latency(rows):
@@ -402,12 +418,12 @@ def paired_changes(rows):
     )
 
 
-def summarize(rows, study, baseline=False, paired_rounds=0):
+def summarize(rows, study, baseline=False, paired_rounds=0, *, paired_tasks=PAIRED_TASKS):
     tasks, modes = (TASKS, STUDY_MODES) if study else (BASIC, MODES)
     if baseline:
         modes += ("baseline",)
     if paired_rounds:
-        tasks, modes = PAIRED_TASKS, ("baseline", "auto")
+        tasks, modes = paired_tasks, ("baseline", "auto")
     cases = {
         (repeat, t.name if not i else f"{t.name}/{i + 1}")
         for repeat in range(1, (paired_rounds or 1) + 1)
@@ -523,7 +539,142 @@ def check_tail(rows):
     assert delta["tokenDelta"] == -7
 
 
+def check_history_fit():
+    # Synthetic receipts stay inside this unit test. Alter one observation at
+    # a time: a repeated task, another endpoint or a lost answer must not win.
+    profile = dict(route="https://example.org/responses", model="test", cap=CAP)
+
+    def sample(name, mode, cost, feedback=False):
+        judge = mode == ("baseline" if feedback else "auto")
+        return dict(
+            **profile,
+            source="live",
+            version="build",
+            suite="paired" if feedback else "study",
+            reportedModelHash="provider",
+            case=name,
+            mode=mode,
+            slot=int(mode == "auto"),
+            workspace=False,
+            correct=True,
+            answerCorrect=True,
+            verified=True,
+            requests=2 if judge else 1,
+            judge=dict(requests=1, estimated=False, incomplete=False) if judge else {},
+            reason="judge" if judge else "history" if feedback else "manual",
+            level="medium" if judge or feedback else mode,
+            input=cost,
+            output=10,
+            elapsedMs=cost,
+        )
+
+    with tempfile.TemporaryDirectory() as root:
+
+        def write(name, rows):
+            path = Path(root) / name
+            path.write_text(
+                "".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8"
+            )
+            return path
+
+        def rejects(fn):
+            try:
+                fn()
+            except ValueError:
+                return
+            raise AssertionError("invalid evidence accepted")
+
+        rows = [
+            sample(name, mode, cost)
+            for name in "abc"
+            for mode, cost in (("auto", 20), ("medium", 10), ("high", 25))
+        ]
+        train = write("train", rows)
+        expected = dict(version=1, **profile, level="medium")
+        assert budget.fit(train)[1] == expected
+        assert (
+            budget.read_policy(
+                write("policy", [expected]), "test", profile["route"], CAP
+            )
+            == expected
+        )
+        for change in (
+            dict(version=True),
+            dict(level="low"),
+            dict(model="other"),
+            dict(extra=1),
+        ):
+            path = write("invalid", [dict(expected, **change)])
+            rejects(lambda: budget.read_policy(path, "test", profile["route"], CAP))
+        high = [
+            dict(r, elapsedMs=9, input=9) if r["mode"] == "high" else r for r in rows
+        ]
+        assert budget.fit(write("high", high))[1] == dict(expected, level="high")
+        for bad in (
+            rows[:-1],
+            rows + rows[:1],
+            [dict(rows[0], source="mock"), *rows[1:]],
+            [dict(rows[0], reportedModelHash="other"), *rows[1:]],
+            [dict(rows[0], route="https://example.org/?q=x"), *rows[1:]],
+            [dict(rows[0], input=True), *rows[1:]],
+        ):
+            rejects(lambda: budget.fit(write("bad", bad)))
+        for change in (
+            dict(correct=False, answerCorrect=False),
+            dict(elapsedMs=20),
+            dict(input=40),
+        ):
+            altered = [rows[0], dict(rows[1], **change), *rows[2:]]
+            assert budget.fit(write("veto", altered))[1] is None
+        repeated = [dict(r, repeat=i) for i in range(1, 5) for r in rows[:3]]
+        assert budget.fit(write("same", repeated))[1] is None
+        seeded = [dict(r, hasPrior=r["case"] == "b") for r in rows]
+        assert budget.fit(write("prior", seeded))[1] is None
+        rejects(lambda: budget.fit(train, [train]))
+        holdout = [dict(r, case="new-" + r["case"]) for r in rows]
+        assert budget.fit(train, [write("pass", holdout)])[1] == expected
+        holdout[1].update(correct=False, answerCorrect=False)
+        assert budget.fit(train, [write("fail", holdout)])[1] is None
+        pairs = [
+            sample(name, mode, cost, True)
+            for name in "def"
+            for mode, cost in (("baseline", 20), ("auto", 10))
+        ]
+        assert budget.fit(train, feedback=write("paired", pairs))[1] == expected
+        worse = [*pairs[:-1], dict(pairs[-1], correct=False, answerCorrect=False)]
+        assert budget.fit(train, feedback=write("error", worse))[1] is None
+        swapped = [*pairs[:-1], dict(pairs[-1], level="high")]
+        rejects(lambda: budget.fit(train, feedback=write("swapped", swapped)))
+        rejects(lambda: budget.fit(train, feedback=write("short", pairs[:-1])))
+        rejects(
+            lambda: budget.fit(
+                train,
+                feedback=write("partial", [dict(r, plannedPairs=4) for r in pairs]),
+            )
+        )
+        controls = [
+            dict(r, case="tool", reason="tools", workspace=True, cap=WORKSPACE_CAP)
+            for r in pairs[:2]
+        ]
+        controls[1].update(verified=False, correct=False)
+        assert budget.fit(train, feedback=write("lost", pairs + controls))[1] is None
+        controls[1].update(verified=True, correct=True, elapsedMs=100)
+        assert budget.fit(train, feedback=write("tail", pairs + controls))[1] is None
+
+
 def self_test(cli):
+    check_history_fit()
+    # Keep the original panel intact and balance both orderings per task.
+    assert HISTORY_TASKS[:len(PAIRED_TASKS)] == PAIRED_TASKS
+    assert sum(len(t.turns) for t in HISTORY_TASKS) == 20
+    assert Counter(
+        (t.name, mode, slot) for t, mode, slot, _ in paired_schedule(2, HISTORY_TASKS)
+    ) == Counter(
+        (t.name, mode, slot)
+        for t in HISTORY_TASKS
+        for mode in ("baseline", "auto")
+        for slot in (0, 1)
+    )
     calls = [
         dict(kind="tool_request", callId="a", elapsedMs=2),
         dict(kind="tool_request", callId="b", elapsedMs=4),
@@ -551,6 +702,22 @@ def self_test(cli):
 
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
+            policy = dict(
+                version=1,
+                model=model["model"],
+                route=f"http://127.0.0.1:{server.server_port}/responses",
+                cap=CAP,
+                level="medium",
+            )
+            for mode in ("baseline", "auto"):
+                task = Task("unseen", (Turn("Choose a name.", "OK"),))
+                server.plan = Replies([replay.protocol_reply("responses", "OK")])
+                server.requests, server.times = [], []
+                (row,) = trial(cli, model, task, mode, server, policy=policy)
+                check_budget(row, policy)
+                assert row["correct"] and row["requests"] == (2 if mode == "baseline" else 1)
+                assert row["reason"] == ("judge" if mode == "baseline" else "history")
+                assert server.requests[-1]["reasoning"]["effort"] == row["level"]
             for study, paired in ((False, False), (True, False), (True, True)):
                 orders = check_schedule(study, paired)
                 rows = []
@@ -834,16 +1001,25 @@ def main():
         type=Path,
         help="also run the old hybrid policy with a trusted reference build",
     )
+    parser.add_argument(
+        "--history-budget",
+        type=Path,
+        help="billable paired study: same CLI, original Auto vs an offline budget",
+    )
     args = parser.parse_args()
     if not __debug__:
         parser.error("Assertions must be enabled")
     cli = args.cli.resolve()
     if args.baseline_cli and not (args.live and args.study):
         parser.error("--baseline-cli requires --live and --study")
-    if args.paired_rounds is not None and (
-        args.paired_rounds < 1 or not args.baseline_cli
+    if args.history_budget and not (
+        args.live and args.study and args.paired_rounds and not args.baseline_cli
     ):
-        parser.error("positive --paired-rounds requires --study and --baseline-cli")
+        parser.error("--history-budget requires paired live study without --baseline-cli")
+    if args.paired_rounds is not None and (
+        args.paired_rounds < 1 or not (args.baseline_cli or args.history_budget)
+    ):
+        parser.error("positive --paired-rounds requires --study and a comparison")
     if args.self_test:
         self_test(cli)
         return
@@ -857,14 +1033,22 @@ def main():
     model = json.loads((Path.home() / ".nd_harness/config.json").read_bytes())["model"]
     endpoint = live.route(model, args.live)
     baseline = args.baseline_cli.resolve() if args.baseline_cli else None
+    policy = None
+    if args.history_budget:
+        try:
+            policy = budget.read_policy(args.history_budget, model["model"], endpoint, CAP)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        baseline = cli
     versions = {
         f: hashlib.sha256(f.read_bytes()).hexdigest() for f in (cli, baseline) if f
     }
     if args.paired_rounds:
-        if versions[cli] == versions[baseline]:
+        if not policy and versions[cli] == versions[baseline]:
             parser.error("Paired runs require two different builds")
-        tasks = PAIRED_TASKS
-        plan = paired_schedule(args.paired_rounds)
+        tasks = HISTORY_TASKS if policy else PAIRED_TASKS
+        plan = paired_schedule(args.paired_rounds, tasks)
+        planned = args.paired_rounds * sum(len(t.turns) for t in tasks)
     else:
         tasks = TASKS if args.study else CASES
         plan = ((*entry, 1) for entry in schedule(args.study, bool(baseline)))
@@ -874,7 +1058,11 @@ def main():
         for task, mode, slot, repeat in plan:
             exe = baseline if mode == "baseline" else cli
             signal.alarm(120)
-            for row in trial(exe, model, task, mode):
+            for row in trial(exe, model, task, mode, policy=policy):
+                row["hasPrior"] = bool(task.history) or row["case"] != task.name
+                if policy:
+                    row["plannedPairs"] = planned
+                check_budget(row, policy)
                 # The runtime only exposes provider identity hashes on text-only trials.
                 if not row["workspace"]:
                     live.check(
@@ -908,9 +1096,14 @@ def main():
             signal.alarm(0)
     for f, version in versions.items():
         live.check(hashlib.sha256(f.read_bytes()).hexdigest() == version)
+    if policy and not any(r["reason"] == "history" for r in rows):
+        raise ValueError("No history budget was applied; this is not a treatment comparison")
     print(
         json.dumps(
-            summarize(rows, args.study, bool(baseline), args.paired_rounds), indent=2
+            summarize(
+                rows, args.study, bool(baseline), args.paired_rounds, paired_tasks=tasks
+            ),
+            indent=2,
         )
     )
 

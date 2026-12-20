@@ -268,6 +268,7 @@ class Workspace:
         if env is None:
             env = dict(os.environ, NEVERD_HARNESS_CHAT_PREFIX=self.prefix_test)
             env.pop("NEVERD_HARNESS_LOCAL_EFFORT_ONLY", None)
+            env.pop("NEVERD_HARNESS_EFFORT_BUDGET", None)
             if self.policy_test:
                 env.update(
                     NEVERD_HARNESS_CHAT_TEXT_ONLY="1", NEVERD_HARNESS_CHAT_POLICY=self.policy_test
@@ -3697,6 +3698,111 @@ def effort_routing():
         assert c.requests[0]["model"] == "reviewer" != c.requests[1]["model"]
 
 
+def history_budget():
+    levels = dict(effort=dict(supported_levels=["low", "medium", "high", "max"]))
+    prompt = "Pick a time for the meeting."
+
+    def enable(c, policy, *, tools=False, local=False):
+        if not tools:
+            assert c.invoke("updateToolAccess", "chat-only")
+        c.close()
+        env = dict(os.environ, NEVERD_HARNESS_EFFORT_BUDGET=policy)
+        env["NEVERD_HARNESS_LOCAL_EFFORT_ONLY"] = "1" if local else "0"
+        c.open(env=env)
+
+    for protocol in PROTOCOLS:
+        model = chat_model(protocol)
+        route = protocol.replace("-", "/")
+        endpoint = f"http://127.0.0.1:{server.server_port}/{route}"
+        for side, level in ((False, "high"), (True, "medium")):
+            budget = dict(version=1, model=model, route=endpoint, cap=4096, level=level)
+            plan = [protocol_reply(protocol, s) for s in ("OK", "low", "DONE")]
+            with case(
+                f"history_{protocol}_{side}",
+                plan,
+                capabilities=levels,
+                protocol=protocol,
+                model=model,
+            ) as c:
+                enable(c, json.dumps(budget))
+                if side:
+                    assert c.invoke("createSideChat")
+                row = c.ask(prompt, side)
+                usage = row["turnUsage"]
+                assert usage["effort"] == dict(level=level, reason="history")
+                assert "judge" not in usage["phases"] and len(c.requests) == 1
+                assert c.requests[0]["model"] == model
+                # A prior turn is outside the learned scope.
+                assert c.ask(prompt, side)["turnUsage"]["effort"]["reason"] == "judge"
+                c.reopen()
+                assert (c.side_rows if side else c.rows)[1]["turnUsage"] == usage
+
+    budget = dict(
+        version=1,
+        model=chat_model("chat-completions"),
+        cap=4096,
+        route=f"http://127.0.0.1:{server.server_port}/chat/completions",
+        level="high",
+    )
+    for name, change in (
+        ("invalid", None),
+        ("version", dict(version=2)),
+        ("grade", dict(level="max")),
+        ("model", dict(model="other")),
+        ("route", dict(route=budget["route"] + "/other")),
+        ("cap", dict(cap=8192)),
+        ("tools", {}),
+        ("advisor", {}),
+        ("levels", {}),
+    ):
+        caps = (
+            levels
+            if name != "levels"
+            else dict(effort=dict(supported_levels=["low", "medium"]))
+        )
+        with case(
+            f"history_skip_{name}", [chat("medium"), chat("OK")], capabilities=caps
+        ) as c:
+            if name == "advisor":
+                url = c.state["modelSettings"]["url"]
+                assert c.invoke("configureAdvisorOptions", url, "reviewer", False, True)
+            enable(
+                c,
+                "{" if change is None else json.dumps(dict(budget, **change)),
+                tools=name == "tools",
+            )
+            assert c.ask(prompt)["turnUsage"]["effort"]["reason"] == "judge"
+            assert c.requests[0]["model"] == (
+                "reviewer" if name == "advisor" else budget["model"]
+            )
+            assert c.requests[-1]["reasoning_effort"] == "medium"
+
+    for name, question, reason, level in (
+        ("manual", prompt, "manual", "low"),
+        ("local", prompt, "chat", "medium"),
+        ("deep", "Think carefully about the answer.", "deep", "max"),
+        (
+            "complex",
+            "Give at least six samples, each at most ten bytes.",
+            "complex",
+            "high",
+        ),
+        ("retry", prompt, "history", "high"),
+    ):
+        plan = ([BUSY] if name == "retry" else []) + [chat("OK")]
+        with case(
+            f"history_{name}",
+            plan,
+            capabilities=levels,
+            reasoningEffort="low" if name == "manual" else "",
+        ) as c:
+            enable(c, json.dumps(budget), local=name == "local")
+            assert c.ask(question)["turnUsage"]["effort"] == dict(
+                level=level, reason=reason
+            )
+            assert all(body["reasoning_effort"] == level for body in c.requests)
+
+
 def judge_recovery():
     levels = dict(effort=dict(supported_levels=["low", "medium", "high"]))
     prompt = "Choose a name"
@@ -5896,6 +6002,7 @@ if __name__ == "__main__":
             automatic_effort: 8,
             effort_judge: 26,
             effort_routing: 20,
+            history_budget: 20,
             judge_recovery: 31,
             revision_sets: 36,
         },

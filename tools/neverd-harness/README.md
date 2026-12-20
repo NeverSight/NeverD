@@ -2268,6 +2268,12 @@ Choose a manual level or start Harness with
 | Explicit first step to read a project file with the available `read_project_file` tool | Usual conversation level (normally medium) when available, without a separate check |
 | Unclear plain chat | One eligible assessment by the configured, enabled advisor or otherwise the current model; local fallback prefers medium |
 
+The [historical budget experiment](#historical-effort-budget) is **off by
+default**. For an otherwise ambiguous first question in a chat without tools,
+it can reuse a measured level instead of paying for an assessment. It never
+learns from a project's chat log. The desktop shows **Historical task feedback**
+next to the actual level when this happens.
+
 Start a chat prompt with `ultrathink:`, “Think carefully” or “请仔细思考”
 to request the highest confirmed effort for that turn, including its
 ordinary tool steps. This is an instruction, not a substring search:
@@ -4535,6 +4541,104 @@ only unassisted passes enter qualified P95. All requests contribute to cost.
 With no price, no reliable cache split or separately billed cache writes,
 cost is unknown. Supply `--usd-per-million HIT MISS OUT`
 only for a verified, flat three-rate tariff on the selected route.
+
+### Historical effort budget
+
+This is an **opt-in offline experiment**, not online learning or a change
+to hybrid Auto. Use trusted, completed [ChatEffort](tests/ChatEffort.py)
+JSONL runs with exact grades and measured usage. Nothing scans projects,
+modifies your model settings, or sends history to a service. The fitter
+reads only the files you name and makes no model calls.
+
+```sh
+# Fit a candidate for testing; use a fresh output path each time.
+python3 -IB tools/neverd-harness/tests/EffortBudget.py \
+  --train effort.jsonl --output candidate.json
+# Test the same choice on separate, previously unseen tasks (repeat --validate for more runs).
+python3 -IB tools/neverd-harness/tests/EffortBudget.py \
+  --train effort.jsonl --validate holdout.jsonl
+```
+
+The fitter matches observed hybrid Auto, fixed medium and fixed high for
+the same task and repeat within one build and workload. Only text tasks
+with a measured assessment and both alternatives count. Known follow-ups
+and seeded chats are excluded; older files without `hasPrior` pool these
+with opening questions. Do not infer results for untried levels from
+single-policy logs. Use disjoint task IDs for independent inputs and the
+same model, endpoint, reported model identity and answer cap. Names are
+join keys, never routing rules. A candidate needs at least three distinct
+tasks, every answer correct and **both** lower nearest-rank end-to-end P90
+and fewer total input + output tokens, including assessments. Among qualifying
+levels, lower P90 wins, then lower token use. Each supplied validation run
+can veto the choice, not retune it. This is a small-sample filter, not
+evidence of generalization. `policy: null` means no new file is written;
+do not reuse a stale candidate.
+
+To measure the experimental choice against the current hybrid Auto, run
+the **billable** comparison below instead of `--baseline-cli`. Both arms
+use one trusted executable. Only the candidate receives the budget; the
+order reverses each round. The original 16 turns per arm are followed by
+four [new, independently gradable problems](tests/ChatEffortTasks.py).
+Each round therefore measures 20 turns per arm, including ten read-only
+workspace turns with two follow-ups. A four-round run is **160 user turns**
+plus the associated model steps and assessments, not 160 requests.
+
+```sh
+python3 -IB tools/neverd-harness/tests/ChatEffort.py build-harness/bin/neverd-harness \
+  --live morph --study --paired-rounds 4 --history-budget candidate.json \
+  --samples budget-pairs.jsonl
+# Offline again: check both changed turns and the full paired workload.
+python3 -IB tools/neverd-harness/tests/EffortBudget.py \
+  --train effort.jsonl --validate holdout.jsonl --feedback budget-pairs.jsonl \
+  --output validated.json
+```
+
+Use only completed runs. Paired feedback must preserve perfect strict
+scores (including verified reads) and improve both metrics for the
+interventions and for the entire panel. Inspect unchanged controls and
+per-round variation before attributing changes to the policy. Reports
+are checked for internal consistency, not authenticated.
+
+If validation passes, start a **new** desktop process from a POSIX shell,
+for example `NEVERD_HARNESS_EFFORT_BUDGET="$(cat validated.json)" ndh-gui`.
+The variable holds JSON, not a filename. It contains only a format version,
+model, endpoint, answer cap and level. Use **Chat only** with **Auto**.
+The runtime requires an exact model, route and cap match and support for
+both levels. Manual effort, local-only mode, an enabled effort advisor,
+explicit depth, locally recognized tasks, previous context, tools and
+recovery retain their usual policies. A missing, invalid or mismatched
+budget leaves the usual decision in place. Restart without the variable
+to disable it. Do not carry the choice across provider changes without
+retesting, even if the model name stays the same.
+
+**Release trial: no default change.** On Morph Responses
+(`morph-dsv41flash-1214`), the earlier multi-arm sample selected high on
+four scored questions, and still selected it after removing one seeded
+conversation using the matching input manifest. Two held-out runs of
+the same four other questions both scored 4/4. P90 and tokens decreased
+in the first run (21.265 → 20.425 s; 7,879 → 6,328) but increased in the
+second (10.758 → 32.863 s; 6,831 → 7,706). The following four alternating
+rounds tested the frozen **training-only candidate**, not a validated
+policy. The tasks were synthetic; model responses, reads, usage and
+end-to-end times were measured. No incomplete pairs or resampled answers.
+
+| Turns per arm (overlapping subsets) | Strict: hybrid → candidate | P90 seconds | Total tokens |
+|---|---:|---:|---:|
+| All 80 | 78 → 80 | 7.441 → 7.995 | 204,915 → 196,539 |
+| Original 64 | 62 → 64 | 15.111 → 9.265 | 195,338 → 188,641 |
+| Four new questions × 4 | 16 → 16 | 5.774 → 4.302 | 9,577 → 7,898 |
+| Actual interventions (20) | 20 → 20 | 5.774 → 4.615 | 13,086 → 10,967 |
+| Unchanged file controls (40) | 38 → 40 | 5.742 → 5.821 | 156,182 → 154,610 |
+
+The 20 interventions skipped 20 assessments (2,000 tokens). Displayed
+answers overall were 79/80 vs 80/80. Both strict differences occurred
+in unchanged file controls: a wrong answer and an extra search despite a
+correct answer. They do not demonstrate improved reasoning. In both arms
+the slowest eight turns were unchanged high-effort questions. With 80
+turns, nearest-rank P90 is the ninth slowest: a judged question on one
+side and an unchanged file turn on the other. The full P90 rose despite
+the savings on changed turns. Neither that gate nor offline validation
+passed. These measurements do not justify enabling the policy by default.
 
 ### Comparing DeepSeek pre-compaction policies
 

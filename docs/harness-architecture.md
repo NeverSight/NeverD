@@ -34,6 +34,10 @@ Compare `p90Ms` and `p95Ms` as well as the median. `atOrAboveP90` includes all t
 
 In `auto.vsBaseline`, check both lost and gained answers. A positive `tokenDelta` means higher usage.
 
+**Historical effort budget (off by default).** [`EffortBudget.py`](../tools/neverd-harness/README.md#historical-effort-budget) compares scored runs offline, not private chats. Only an ambiguous first question without tools can reuse `medium` or `high` instead of a model assessment. The model, endpoint and cap must match; manual effort, an enabled effort advisor, explicit depth and tool chains are unchanged. The desktop shows the level and reason. The paired `--history-budget` study is billable. Reject a candidate if any answer or required read fails, or if P90 latency and total tokens do not both decrease. To opt in, pass the validated JSON in `NEVERD_HARNESS_EFFORT_BUDGET` for one process; restart without it to disable.
+
+Four paired rounds on `morph-dsv41flash-1214` scored 20/20 on both sides for the turns that actually changed. Their P90 fell 20.1% and tokens fell 16.2%. Across all 80 pairs, tokens fell 4.1% but P90 rose 7.4%. Both strict score differences (78/80 vs 80/80) were on unchanged tool turns. The experiment stays off.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Tool sharing is not project sharing

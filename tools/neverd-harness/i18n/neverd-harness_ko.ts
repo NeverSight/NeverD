@@ -488,6 +488,10 @@
         <translation>복잡하거나 여러 부분으로 구성된 질문</translation>
     </message>
     <message>
+        <source>Historical task feedback</source>
+        <translation>이전 작업 피드백</translation>
+    </message>
+    <message>
         <source>Conversation or longer request</source>
         <translation>일반 대화 또는 긴 요청</translation>
     </message>

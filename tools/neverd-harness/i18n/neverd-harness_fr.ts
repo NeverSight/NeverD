@@ -488,6 +488,10 @@
         <translation>Question complexe ou en plusieurs parties</translation>
     </message>
     <message>
+        <source>Historical task feedback</source>
+        <translation>Résultats des tâches précédentes</translation>
+    </message>
+    <message>
         <source>Conversation or longer request</source>
         <translation>Discussion ou demande plus longue</translation>
     </message>

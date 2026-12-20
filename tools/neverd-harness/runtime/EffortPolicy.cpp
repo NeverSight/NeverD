@@ -174,6 +174,29 @@ QStringList judgeLevels(const ModelProfile &profile) {
   return levels;
 }
 
+// A scored text-only comparison can justify replacing the optional
+// assessment, never the user's model, permissions or response allowance.
+// The opt-in contains just the decision and scope, no task identifiers.
+std::optional<Task> historyBudget(const ModelProfile &profile) {
+  const auto bytes = qgetenv("NEVERD_HARNESS_EFFORT_BUDGET");
+  if (bytes.isEmpty() || profile.EffortAdvisor ||
+      qEnvironmentVariableIntValue("NEVERD_HARNESS_LOCAL_EFFORT_ONLY") == 1)
+    return std::nullopt;
+  const auto policy = QJsonDocument::fromJson(bytes).object();
+  if (policy["version"] != 1 || policy["model"] != profile.Model ||
+      policy["route"] != profile.endpoint().toString() ||
+      policy["cap"] != profile.chatOutputLimit())
+    return std::nullopt;
+  const auto levels = judgeLevels(profile);
+  if (!levels.contains("medium") || !levels.contains("high"))
+    return std::nullopt;
+  if (policy["level"] == "medium")
+    return Task::Conversation;
+  if (policy["level"] == "high")
+    return Task::Analysis;
+  return std::nullopt;
+}
+
 QString excerpt(const QString &text, qsizetype limit) {
   if (text.size() <= limit)
     return text;
@@ -262,6 +285,16 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
   }
   turn.NeedsJudge = AllowTextContinuation && !AnswerRequested &&
                     !RecoveringOverflow && !CompactOnly && !Budget->TokenLimit;
+  // Keep the selected budget on a transport retry, but not after tools,
+  // a previous conversation or an explicit context handoff.
+  if ((turn.NeedsJudge || AnswerEffort["reason"] == "history") &&
+      (TextOnlyTrial || Tools.chatOnly()) && LastBatch == ToolBatch::None &&
+      PastGroups.isEmpty() && Checkpoint.isEmpty() && !BeforeHandoff) {
+    if (const auto task = historyBudget(Profile)) {
+      turn.NeedsJudge = false;
+      return choose(*task, "history");
+    }
+  }
   return choose(Task::Conversation, "chat");
 }
 

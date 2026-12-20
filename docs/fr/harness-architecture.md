@@ -36,6 +36,10 @@ Comparez `p90Ms` et `p95Ms` en plus de la médiane. `atOrAboveP90` inclut tous l
 
 Dans `auto.vsBaseline`, comparez les nouvelles erreurs et les réponses corrigées. Si `tokenDelta` est positif, la consommation a augmenté.
 
+**Budget de raisonnement fondé sur les résultats passés (désactivé par défaut).** [`EffortBudget.py`](../../tools/neverd-harness/README.md#historical-effort-budget) compare hors ligne des essais notés, sans lire les conversations privées. Seule une première question ambiguë sans outils peut utiliser `medium` ou `high` à la place de l’évaluation du modèle. Le modèle, le point de terminaison et la limite de sortie doivent correspondre. Le choix manuel, le conseiller activé, les demandes explicites de réflexion approfondie et les chaînes d’outils restent inchangés. L’application affiche le niveau et le motif. La comparaison par paires avec `--history-budget` est payante. Écartez la proposition en cas de réponse erronée ou de lecture requise manquante, ou si la latence P90 et le total de jetons ne diminuent pas tous les deux. Définissez `NEVERD_HARNESS_EFFORT_BUDGET` pour un seul processus avec le contenu JSON validé. Redémarrez sans cette variable pour désactiver la fonction.
+
+Sur quatre séries appariées avec `morph-dsv41flash-1214`, les deux variantes ont obtenu 20/20 pour les tours dont la décision a changé. La latence P90 y a baissé de 20,1 % et les jetons de 16,2 %. Sur les 80 paires, la consommation a baissé de 4,1 %, mais la latence P90 a augmenté de 7,4 %. Les deux écarts de score strict (78/80 contre 80/80) concernent des tours avec outils où la règle n’a pas changé. L’expérience reste désactivée.
+
 Dans la conversation principale comme dans le volet latéral, le niveau envoyé avec la dernière demande et sa justification figurent sous la réponse. Si le premier choix était différent, cliquez sur l’horloge pour comparer. Le réglage par défaut du fournisseur signifie qu’aucun niveau explicite n’a été envoyé. Il ne s’agit pas d’une mesure du raisonnement interne du modèle.
 
 ## Partager les outils ne partage pas le projet
