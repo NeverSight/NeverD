@@ -347,6 +347,24 @@ class ParameterMemory {
     return Found;
   }
 
+  // A bounds check can select either the extended byte or an error value.
+  // The extension is observable only if the join returns every bit. Do
+  // not propagate a byte interpretation to the other incoming values.
+  bool returnedWhole(const PhiNode &Phi, uint16_t Bytes) {
+    const auto &Result = Values[key(Phi.Output)];
+    if (Phi.Output.Size != Bytes || Result.Uses.empty() ||
+        !Result.Joins.empty() || !charge(Phi.Args.size() + Result.Uses.size()))
+      return false;
+    for (const auto &[Pred, Arg] : Phi.Args)
+      if (Arg.Size != Bytes)
+        return false;
+    for (const auto &[Op, I] : Result.Uses)
+      if (I || Op->Opcode != NdOp::RETURN || Op->NumInputs != 1 ||
+          Op->Inputs[0].Size != Bytes)
+        return false;
+    return true;
+  }
+
   // An initial widening may just fill a register. If only the low byte
   // is taken back, its next extension determines how it is used.
   bool observeByte(const MedVar &Byte, std::optional<bool> &Signed) {
@@ -359,10 +377,13 @@ class ParameterMemory {
       auto [V, Extension] = Work.back();
       Work.pop_back();
       const auto &N = Values[key(V)];
-      if (N.crossesJoin() || !N.Def || N.Def->Output.Size != V.Size ||
-          !charge(1 + N.Uses.size()))
+      if (N.Join || !N.Def || N.Def->Output.Size != V.Size ||
+          !charge(1 + N.Uses.size() + N.Joins.size()))
         return false;
-      bool Observed = N.Uses.empty();
+      for (const auto *Phi : N.Joins)
+        if (!returnedWhole(*Phi, V.Size))
+          return false;
+      bool Observed = N.Uses.empty() || !N.Joins.empty();
       for (const auto &[Op, I] : N.Uses) {
         if (Op->Inputs[I].Size != V.Size)
           return false;

@@ -767,6 +767,10 @@ TEST(MedParameterEntry, EveryPathOfAByteCursorHasOneBase) {
     NarrowIncoming,
     DuplicateIncoming,
     UsedLowBits,
+    ReturnExtended,
+    ReturnSlice,
+    WrongPhiWidth,
+    WrongReturnWidth,
     TruncatedWord,
     PartialVector
   };
@@ -775,7 +779,9 @@ TEST(MedParameterEntry, EveryPathOfAByteCursorHasOneBase) {
   for (auto Shape :
        {Case::Loop, Case::ZeroTest, Case::OtherBase, Case::ForeignEnd,
         Case::UnknownIncoming, Case::NarrowIncoming, Case::DuplicateIncoming,
-        Case::UsedLowBits, Case::TruncatedWord, Case::PartialVector}) {
+        Case::UsedLowBits, Case::ReturnExtended, Case::ReturnSlice,
+        Case::WrongPhiWidth, Case::WrongReturnWidth, Case::TruncatedWord,
+        Case::PartialVector}) {
     SCOPED_TRACE(unsigned(Shape));
     MedFunc F;
     F.Blocks.resize(3);
@@ -842,7 +848,7 @@ TEST(MedParameterEntry, EveryPathOfAByteCursorHasOneBase) {
                                ? MedVar::makeConst(0, Word)
                                : Advance);
     auto &Low = Exit.Phis.emplace_back();
-    Low.Output = Var(4);
+    auto Extended = Low.Output = Var(Shape == Case::WrongPhiWidth ? 2 : 4);
     Low.Args.emplace_back(1, Wide);
     auto &Unobserved = Exit.Phis.emplace_back();
     Unobserved.Output = Var(4);
@@ -857,7 +863,16 @@ TEST(MedParameterEntry, EveryPathOfAByteCursorHasOneBase) {
     Emit(Loop, NdOp::COND_BR, {}, {MedVar::makeConst(1, Word), Test});
     if (Shape == Case::TruncatedWord)
       Emit(Exit, NdOp::RETURN, {}, {Chunk});
-    else if (Shape == Case::ZeroTest)
+    else if (Shape == Case::ReturnSlice)
+      Emit(Exit, NdOp::RETURN, {},
+           {Emit(Exit, NdOp::SUBBYTES, Var(1),
+                 {Extended, MedVar::makeConst(0, 1)})});
+    else if (Shape == Case::ReturnExtended || Shape == Case::WrongPhiWidth ||
+             Shape == Case::WrongReturnWidth) {
+      if (Shape == Case::WrongReturnWidth)
+        Extended.Size = 1;
+      Emit(Exit, NdOp::RETURN, {}, {Extended});
+    } else if (Shape == Case::ZeroTest)
       Emit(Exit, NdOp::RETURN, {},
            {Emit(Exit, NdOp::INT_NOTEQUAL, Var(1),
                  {P, MedVar::makeConst(0, Word)})});
@@ -871,7 +886,8 @@ TEST(MedParameterEntry, EveryPathOfAByteCursorHasOneBase) {
     const bool BytePointer = Type->Kind == NdTypeKind::Ptr && Type->Pointee &&
                              Type->Pointee->Size == 1 &&
                              !Type->Pointee->IsSigned;
-    EXPECT_EQ(BytePointer, Shape == Case::Loop || Shape == Case::ZeroTest);
+    EXPECT_EQ(BytePointer, Shape == Case::Loop || Shape == Case::ZeroTest ||
+                               Shape == Case::ReturnExtended);
   }
 }
 

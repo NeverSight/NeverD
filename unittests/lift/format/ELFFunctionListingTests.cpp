@@ -1239,8 +1239,8 @@ TEST_F(ELFFunctionListingTest, AnIndexedAccessTakesItsIndexAsAnInteger) {
   // a second pointer.
   const fs::path Source = tmpFile("indexed.c");
   std::ofstream(Source) << R"(
-char pick(const char *xs, long i) { return xs[i]; }
-int pick_checked(const char *xs, unsigned long n, unsigned long i) {
+unsigned pick(const unsigned char *xs, long i) { return xs[i]; }
+int pick_checked(const signed char *xs, unsigned long n, unsigned long i) {
   if (i >= n)
     return -1;
   return xs[i];
@@ -1282,10 +1282,14 @@ int pick_checked(const char *xs, unsigned long n, unsigned long i) {
     const std::string CheckedLine = Signature("pick_checked");
     ASSERT_FALSE(PickLine.empty()) << Text;
     ASSERT_FALSE(CheckedLine.empty()) << Text;
-    EXPECT_NE(PickLine.find("void* arg0"), std::string::npos) << PickLine;
-    EXPECT_EQ(PickLine.find("void* arg1"), std::string::npos) << PickLine;
-    EXPECT_NE(CheckedLine.find("void* arg0"), std::string::npos) << CheckedLine;
-    EXPECT_EQ(CheckedLine.find("void* arg2"), std::string::npos) << CheckedLine;
+    const std::string Word = LLVM ? "uint64_t" : "int64_t";
+    EXPECT_NE(PickLine.find("pick(uint8_t* arg0, " + Word + " arg1)"),
+              std::string::npos)
+        << PickLine;
+    EXPECT_NE(CheckedLine.find("pick_checked(int8_t* arg0, " + Word +
+                               " arg1, " + Word + " arg2)"),
+              std::string::npos)
+        << CheckedLine;
   }
 }
 
