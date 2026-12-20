@@ -10,6 +10,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ChatArena as arena  # noqa: E402
+import ChatCompaction as quality  # noqa: E402
 import ChatLive as live  # noqa: E402
 import ChatPreview as preview  # noqa: E402
 import ChatScore as score  # noqa: E402
@@ -157,7 +158,20 @@ def trial(cli, pin, model, server, prices, name, delay, policy):
             if prepare and name == "cancel":
                 assert totals["cancelled"] and totals["unknown"]
             assert automatic and exact and budget_ok
+        checkpoint = None
+        if view["summary"]:
+            checkpoint = json.loads(next(c.book.rglob("context.json")).read_bytes()).get(
+                "checkpoint"
+            )
+        observation = quality.observe(
+            log, checkpoint, prompt, row, wanted, live.OLD_NAME, live.MARK, update=wanted
+        )
+        if server:
+            assert observation["link"] == "verified"
+            assert observation["origin"] == ("prepared" if reused else "foreground")
+            assert observation["summary"] == "current" and observation["answerCorrect"]
         sample = dict(
+            compactionQuality=observation,
             source="mock" if server else "live",
             suite="automatic-v1",
             track="matched",
@@ -180,6 +194,8 @@ def trial(cli, pin, model, server, prices, name, delay, policy):
             manual=False,
             automatic=automatic,
             passed=automatic
+            and observation["link"] == "verified"
+            and observation["origin"] == ("prepared" if reused else "foreground")
             and exact
             and all(answer.strip() == "OK" for answer in history[1::2])
             and budget_ok
@@ -227,6 +243,7 @@ def run(args, model, server=None, output=None):
             print(name, policy, row["status"], row["automatic"], row["passed"], flush=True)
         rows.append(row)
     result = studies.policy_report(rows, POLICIES, trials)
+    result["compactionQuality"] = quality.report(r["compactionQuality"] for r in rows)
     if server:
         assert result["qualified"] and result["arms"]["prepare"]["tokensPerQualified"] is None
         assert not studies.policy_report(rows[:-1], POLICIES, trials)["paired"]

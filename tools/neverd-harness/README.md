@@ -3639,6 +3639,25 @@ python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-har
 python3 -I tools/neverd-harness/tests/ChatReplay.py build-harness/bin/neverd-harness --group small_output_windows
 ```
 
+### Cross-platform chat CI
+
+Dispatch **Harness chat** on the revision to test, or select
+`harness_chat_only` in **Desktop GUI** on the same ref. These are manual
+workflows. The latter uses the same checkout and does not start the
+workbench or linked-engine jobs unless handoff is also selected.
+
+```sh
+gh workflow run harness-chat.yml --ref dev
+# A candidate branch can be checked before promotion:
+gh workflow run gui.yml --ref BRANCH -f harness_chat_only=true
+```
+
+Ubuntu, macOS and Windows each build the standalone Release CLI and model
+tests. Each runner must pass all ten named suites and uploads its own
+`chat.xml`. A missing, duplicate or skipped suite fails the job. This is
+a focused native and loopback check, not a live provider run or a replacement
+for the full local regression inventory. Never add provider keys to CI.
+
 ### Reproducible chat comparisons
 
 `NeverDHarness.ChatScore` runs 128 loopback trials over two settings tracks,
@@ -4001,6 +4020,43 @@ still fits in the reserved user share, but a second earlier exchange
 changes the retained cut and invalidates the preview. Include cancelled attempts in
 usage accounting; unknown charges never mean free. This small pilot is
 descriptive and does not change the default policy.
+
+### Tracking a correction across compaction
+
+For the public probes, inspect `compactionQuality` on each automatic trial,
+on the primary turn of the text-quality compaction check, or on a compact
+step of the bilingual dialogue trace. For example, after the automatic run:
+
+```sh
+python3 -c 'import json,sys
+for line in sys.stdin:
+    row = json.loads(line)
+    print(row["case"], row["product"], row["compactionQuality"])' < automatic.jsonl
+```
+
+- `link: verified` means the committed checkpoint matched the saved state
+  and appeared at the start of the public history on every answer attempt
+  after that commit, with the intended question last. An abandoned preview
+  does not count. Suffix requests have separate history checks. A missing
+  receipt, including an old sample, is unknown, not evidence of loss.
+- `origin` distinguishes manual, foreground and reused preparation.
+  `summary`, `retained`, `incoming` and `answer` track exact old/new literals
+  in different places. `previous` means only the old value occurred;
+  `current` means only its replacement. `both` and `neither` do not establish
+  which value the model considered active. `answerCorrect` checks the whole
+  expected answer, independently of these mentions.
+- The automatic and dialogue reports group answer outcomes by verified
+  summary. A new correction in the incoming question is counted separately:
+  an earlier summary could not know it. For the bus task, a current-only
+  checkpoint and an old time in the reply differ from an old-only checkpoint
+  and a correct reply recovered from the retained request. Neither proves
+  why the model chose an answer. Inspect the history checks separately.
+- Receipts contain labels, counts and a checkpoint digest, not the checkpoint
+  text or model reasoning. This adds no model calls, changes no public task,
+  never rewrites a reply and does not assign truth to arbitrary user chats.
+  `NeverDHarness.ChatCompactionQuality` checks 86 cases: 40 automatic
+  trials across the Morph and DeepSeek route matrix, 16 bilingual timetable
+  trials and 30 receipt, boundary and legacy controls.
 
 ### Other checks
 
