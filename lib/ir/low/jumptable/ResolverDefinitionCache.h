@@ -88,10 +88,18 @@ public:
         Position = I;
         break;
       }
-      const auto Output = Views.get(Op.Output);
-      if (!Output.Valid || !Query.Valid || Output.Space != Query.Space ||
-          Output.Container != Query.Container)
+      // A temporary owns its offset outright. Only register outputs can
+      // need lane decomposition, including writes to a different subregister.
+      if (!Query.Valid || !Op.Output.Size || Op.Output.Space != Query.Space)
         continue;
+      if (Op.Output.isTemp()) {
+        if (Op.Output.Offset != Query.Container)
+          continue;
+      } else {
+        const auto Output = Views.get(Op.Output);
+        if (!Output.Valid || Output.Container != Query.Container)
+          continue;
+      }
       // Keep every writer in the same container. Byte overlap, implicit zero
       // extension and partial-write semantics belong to the consuming proof.
       Position = I;

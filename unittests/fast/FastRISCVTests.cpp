@@ -238,7 +238,7 @@ TEST(FastRISCV, AFunctionNamesTheStackWordsItReads) {
                      Code.data(), Code.data() + Code.size());
   const std::string Out =
       fasttest::decompile(Image, {{0x401000, "adds"}, {0x401010, "calls"}});
-  EXPECT_NE(Out.find("adds(uint64_t a0, uint64_t a1, uint32_t stack_0)"),
+  EXPECT_NE(Out.find("adds(uint64_t a0, uint32_t a1, uint32_t stack_0)"),
             std::string::npos)
       << Out;
   const std::string Calls = functionText(Out, "calls");
@@ -248,10 +248,9 @@ TEST(FastRISCV, AFunctionNamesTheStackWordsItReads) {
 
 TEST(FastRISCV, ReturnsThroughTheLinkRegister) {
   const std::string Function = functionText(decompile(), "add_one");
-  EXPECT_NE(Function.find("add_one(uint64_t a0)"), std::string::npos)
+  EXPECT_NE(Function.find("add_one(uint32_t a0)"), std::string::npos)
       << Function;
-  EXPECT_NE(Function.find("return (int32_t)((uint32_t)a0 + 1);"),
-            std::string::npos)
+  EXPECT_NE(Function.find("return (int32_t)(a0 + 1);"), std::string::npos)
       << Function;
 }
 

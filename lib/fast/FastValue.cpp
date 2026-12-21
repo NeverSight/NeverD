@@ -102,6 +102,7 @@ void ValueGraph::clear(size_t Expected) {
     Nodes.reserve(Expected + 1);
   Nodes.emplace_back();
   Watched.clear();
+  LowEntryReads.clear();
   OnlyCounted.clear();
   IndexEntries = false;
   Index.assign(Slots, NoValue);
@@ -327,8 +328,7 @@ Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size, bool &Exposed,
   // Distributing across a shared graph can revisit the same operand on
   // both sides at every level. Retain the slice once its work is spent.
   if (!Budget)
-    return make(ValueKind::Operation, NdOp::SUBBYTES, Size, 0, V,
-                constant(Offset, 4), 0);
+    return slice(V, N.Kind, Offset, Size);
   --Budget;
   if (N.Kind == ValueKind::Operation) {
     const unsigned Inner = Nodes[N.A].Size;
@@ -423,8 +423,18 @@ Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size, bool &Exposed,
     if (Offset + Size <= Begin || Offset >= End)
       return bytes(N.A, Offset, Size, Exposed, Budget);
   }
-  return make(ValueKind::Operation, NdOp::SUBBYTES, Size, 0, V,
-              constant(Offset, 4), 0);
+  return slice(V, N.Kind, Offset, Size);
+}
+
+Value ValueGraph::slice(Value V, ValueKind Kind, unsigned Offset,
+                        unsigned Size) {
+  const Value At = constant(Offset, 4);
+  const size_t Before = Nodes.size();
+  const Value Slice =
+      make(ValueKind::Operation, NdOp::SUBBYTES, Size, 0, V, At, 0);
+  if (Kind == ValueKind::Entry && Offset == 0 && Nodes.size() != Before)
+    LowEntryReads.push_back(V);
+  return Slice;
 }
 
 Value ValueGraph::zeroExtended(Value V, unsigned Size) {

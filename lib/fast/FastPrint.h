@@ -340,6 +340,35 @@ private:
   std::vector<uint8_t> CellAssigned;
   std::vector<uint8_t> CellTaken;
   std::vector<uint32_t> RegistersDeclared;
+  /// By cell: the bytes of an integer argument register the function's
+  /// text reads, where every read in it of what a block was entered with
+  /// in the register is a read of its low bytes; zero for any other cell.
+  /// The heading gives such a parameter that width, and the text reads its
+  /// name at it: `uint32_t rdi`.
+  std::vector<uint8_t> ParameterBytes;
+  /// Scratch of narrowParameters(): by value, how the text reads it, zero
+  /// where it shows none of it; by cell, whether it is read whole or is no
+  /// register to narrow.
+  std::vector<uint8_t> ShownValue;
+  std::vector<uint8_t> ReadWhole;
+  /// Finds ParameterBytes for the function printed.
+  void narrowParameters();
+  /// The parameters the function printed keeps in frame slots, each with
+  /// its slot's offset: the text names such a parameter as the slot.
+  llvm::SmallVector<std::pair<uint32_t, int64_t>, 8> Homes;
+  /// Finds the frame slots that are parameters of the function printed,
+  /// among the integer argument registers its heading lists, which
+  /// \p Listed has a bit for by position, and leaves the stores that put
+  /// them there out of the text.
+  void findParameterHomes(uint32_t Listed);
+  /// Whether the text of \p V is a name or a number: a register, a frame
+  /// slot, a parameter at its own width, a constant, or a value the block
+  /// being written names.
+  bool plainText(Value V) const;
+  /// Whether \p N, what a block was entered with in a cell, is a value
+  /// every landing pad starts with, as the exception's selector is: no read
+  /// of the register the function was entered with, as the flow counts it.
+  bool padValue(const ValueNode &N) const;
   /// Finds them for the function printed.
   void floatTypes();
   /// The text of \p V where a floating value of \p Bytes is wanted: what
@@ -558,6 +587,11 @@ private:
     bool Array = false;
     uint32_t Span = 0;
     int64_t Container = 0;
+    /// The cell, plus one, of the parameter the slot is: the function keeps
+    /// it there from its start and the text names the slot as the parameter.
+    uint32_t Home = 0;
+    /// The lowest memory order a read of the slot was made under.
+    uint32_t FirstRead = UINT32_MAX;
   };
   /// The frame slots read or written, by offset from the entry stack
   /// pointer.

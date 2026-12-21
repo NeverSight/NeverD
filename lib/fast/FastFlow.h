@@ -124,6 +124,9 @@ public:
   uint64_t leaves(Value V) const { return Leaves[V]; }
   /// The tracked index of \p Cell, or a value of 64 or more.
   unsigned indexOf(uint32_t Cell) const { return CellIndex[Cell]; }
+  /// The cells, as a mask of tracked ones, the statements of \p Block read
+  /// as they stand where it starts: every one its text names is among them.
+  uint64_t reads(uint32_t Block) const { return Reads[Block]; }
 
   /// Whether statement \p Index of the body stores into a slot of the
   /// frame that nothing reads and whose address goes nowhere, and is not
