@@ -837,10 +837,27 @@ int ProjectGit::nextHunk(int row, bool backward) const {
   return it == Hunks.end() ? Hunks.first().Row : it->Row;
 }
 
-QByteArray ProjectGit::selectedPatch(int hunk) const {
+int ProjectGit::workingHunk(int line, bool backward) const {
+  if (line < 1 || Markers.isEmpty())
+    return 0;
+  if (const auto row = changeAt(line).x())
+    return Hunks[hunkAt(row) - 1].Row;
+  const auto it = std::ranges::lower_bound(Hunks, line, {}, &Hunk::FirstChange);
+  if (backward)
+    return it == Hunks.begin() ? Hunks.last().Row : std::prev(it)->Row;
+  return it == Hunks.end() ? Hunks.first().Row : it->Row;
+}
+
+QString ProjectGit::hunkText(int hunk) const {
+  if (hunk < 1 || hunk > Hunks.size())
+    return {};
   const auto start = Hunks[hunk - 1].Offset;
   const auto end = hunk < Hunks.size() ? Hunks[hunk].Offset : Diff.size();
-  auto body = Diff.sliced(start, end - start);
+  return Diff.sliced(start, end - start);
+}
+
+QByteArray ProjectGit::selectedPatch(int hunk) const {
+  auto body = hunkText(hunk);
   if (hunk > 1) {
     // Without the preceding hunks the destination no longer includes
     // their line delta. Start the search at the exact reviewed position,
@@ -879,6 +896,9 @@ void ProjectGit::indexDiff() {
         removed = 0;
       }
     } else if (!Hunks.isEmpty()) {
+      if (!Hunks.last().FirstChange &&
+          (line.startsWith(u'+') || line.startsWith(u'-')))
+        Hunks.last().FirstChange = std::max(1, after);
       if (line.startsWith(u'+')) {
         if (!DiffStaged && DiffCommit.isEmpty())
           Markers.insert(after, QPoint(row, removed ? 0 : 1));

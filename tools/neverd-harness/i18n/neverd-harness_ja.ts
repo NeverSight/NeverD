@@ -67,8 +67,8 @@
 <context>
     <name>CodeEditor</name>
     <message>
-        <source>No such line</source>
-        <translation>行番号が範囲外です</translation>
+        <source>No such line or column</source>
+        <translation>行または列が範囲外です</translation>
     </message>
     <message>
         <source>No matches</source>
@@ -141,6 +141,10 @@
     <message>
         <source>Unified diff</source>
         <translation>統合差分</translation>
+    </message>
+    <message>
+        <source>Preview change</source>
+        <translation>変更をプレビュー</translation>
     </message>
 </context>
 <context>
@@ -1869,8 +1873,8 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
-        <source>Search files or paste path:line</source>
-        <translation>ファイルを検索、またはパス:行番号を貼り付け</translation>
+        <source>Search files or paste path:line:column</source>
+        <translation>ファイルを検索、または パス:行:列 を貼り付け</translation>
     </message>
     <message>
         <source>Pin conversation</source>
@@ -3130,8 +3134,8 @@ Notes, scripts and reports appear here.</source>
         <translation>行の折り返し</translation>
     </message>
     <message>
-        <source>Line or range, e.g. 12 or 12-18</source>
-        <translation>行番号または範囲（例：12、12-18）</translation>
+        <source>Line, line:column or range, e.g. 12, 12:4 or 12-18</source>
+        <translation>行、行:列、範囲（例: 12、12:4、12-18）</translation>
     </message>
 </context>
 <context>
@@ -5761,6 +5765,14 @@ Notes, scripts and reports appear here.</source>
         <source>Stage or unstage block</source>
         <translation>変更のステージと解除</translation>
     </message>
+    <message>
+        <source>Preview next change</source>
+        <translation>次の変更をプレビュー</translation>
+    </message>
+    <message>
+        <source>Preview previous change</source>
+        <translation>前の変更をプレビュー</translation>
+    </message>
 </context>
 <context>
     <name>QueryField</name>
@@ -6577,6 +6589,13 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Use an existing repository. Git handles authentication. Do not paste a password or token.</source>
         <translation>既存のリポジトリを指定してください。認証は Git が行います。パスワードやトークンは貼り付けないでください。</translation>
+    </message>
+</context>
+<context>
+    <name>GitHunkPreview</name>
+    <message>
+        <source>Open full diff</source>
+        <translation>差分全体を開く</translation>
     </message>
 </context>
 </TS>

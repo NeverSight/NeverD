@@ -49,7 +49,7 @@ Surface {
     signal openRequested()
     signal addObjectRequested()
     signal filesRequested()
-    signal editRequested(string path, int line)
+    signal editRequested(string path, string location)
     signal modelSettingsRequested()
     property ShortcutGuide shortcutGuide
     signal effortRequested()
@@ -184,7 +184,7 @@ Surface {
                 hint: qsTranslate("EditorWorkspace", "Edit file")
                 focusPolicy: Qt.TabFocus
                 onClicked: conversation.editRequested(conversation.backend.previewPath,
-                                                      previewBody.numbered ? previewBody.firstLine : 1)
+                                                      previewBody.numbered ? previewBody.range : "1")
             }
             ActionButton {
                 objectName: "copyPreview"

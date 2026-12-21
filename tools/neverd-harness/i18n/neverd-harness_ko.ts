@@ -67,8 +67,8 @@
 <context>
     <name>CodeEditor</name>
     <message>
-        <source>No such line</source>
-        <translation>행 번호가 범위를 벗어났습니다</translation>
+        <source>No such line or column</source>
+        <translation>줄 또는 열이 범위를 벗어났습니다</translation>
     </message>
     <message>
         <source>No matches</source>
@@ -141,6 +141,10 @@
     <message>
         <source>Unified diff</source>
         <translation>통합 차이 보기</translation>
+    </message>
+    <message>
+        <source>Preview change</source>
+        <translation>변경 내용 미리 보기</translation>
     </message>
 </context>
 <context>
@@ -1869,8 +1873,8 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
-        <source>Search files or paste path:line</source>
-        <translation>파일 검색 또는 경로:줄 번호 붙여넣기</translation>
+        <source>Search files or paste path:line:column</source>
+        <translation>파일 검색 또는 경로:줄:열 붙여넣기</translation>
     </message>
     <message>
         <source>Pin conversation</source>
@@ -3130,8 +3134,8 @@ Notes, scripts and reports appear here.</source>
         <translation>자동 줄 바꿈</translation>
     </message>
     <message>
-        <source>Line or range, e.g. 12 or 12-18</source>
-        <translation>줄 번호 또는 범위(예: 12 또는 12-18)</translation>
+        <source>Line, line:column or range, e.g. 12, 12:4 or 12-18</source>
+        <translation>줄, 줄:열 또는 범위(예: 12, 12:4, 12-18)</translation>
     </message>
 </context>
 <context>
@@ -5761,6 +5765,14 @@ Notes, scripts and reports appear here.</source>
         <source>Stage or unstage block</source>
         <translation>현재 블록 스테이징 또는 취소</translation>
     </message>
+    <message>
+        <source>Preview next change</source>
+        <translation>다음 변경 내용 미리 보기</translation>
+    </message>
+    <message>
+        <source>Preview previous change</source>
+        <translation>이전 변경 내용 미리 보기</translation>
+    </message>
 </context>
 <context>
     <name>QueryField</name>
@@ -6577,6 +6589,13 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Use an existing repository. Git handles authentication. Do not paste a password or token.</source>
         <translation>기존 저장소를 사용하세요. 인증은 Git에서 처리합니다. 비밀번호나 토큰을 붙여넣지 마세요.</translation>
+    </message>
+</context>
+<context>
+    <name>GitHunkPreview</name>
+    <message>
+        <source>Open full diff</source>
+        <translation>전체 차이 열기</translation>
     </message>
 </context>
 </TS>

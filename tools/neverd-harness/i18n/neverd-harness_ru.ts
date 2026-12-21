@@ -67,8 +67,8 @@
 <context>
     <name>CodeEditor</name>
     <message>
-        <source>No such line</source>
-        <translation>Нет такой строки</translation>
+        <source>No such line or column</source>
+        <translation>Строка или столбец вне диапазона</translation>
     </message>
     <message>
         <source>No matches</source>
@@ -141,6 +141,10 @@
     <message>
         <source>Unified diff</source>
         <translation>Объединённое сравнение</translation>
+    </message>
+    <message>
+        <source>Preview change</source>
+        <translation>Просмотр изменения</translation>
     </message>
 </context>
 <context>
@@ -1869,8 +1873,8 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
-        <source>Search files or paste path:line</source>
-        <translation>Найти файл или вставить путь:строка</translation>
+        <source>Search files or paste path:line:column</source>
+        <translation>Поиск файлов или вставка пути в формате путь:строка:столбец</translation>
     </message>
     <message>
         <source>Pin conversation</source>
@@ -3130,8 +3134,8 @@ Notes, scripts and reports appear here.</source>
         <translation>Перенос строк</translation>
     </message>
     <message>
-        <source>Line or range, e.g. 12 or 12-18</source>
-        <translation>Строка или диапазон, например 12 или 12-18</translation>
+        <source>Line, line:column or range, e.g. 12, 12:4 or 12-18</source>
+        <translation>Строка, строка:столбец или диапазон, например 12, 12:4 или 12-18</translation>
     </message>
 </context>
 <context>
@@ -5761,6 +5765,14 @@ Notes, scripts and reports appear here.</source>
         <source>Stage or unstage block</source>
         <translation>Добавить блок в индекс или убрать</translation>
     </message>
+    <message>
+        <source>Preview next change</source>
+        <translation>Просмотр следующего изменения</translation>
+    </message>
+    <message>
+        <source>Preview previous change</source>
+        <translation>Просмотр предыдущего изменения</translation>
+    </message>
 </context>
 <context>
     <name>QueryField</name>
@@ -6577,6 +6589,13 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Use an existing repository. Git handles authentication. Do not paste a password or token.</source>
         <translation>Укажите существующий репозиторий. Аутентификацией управляет Git. Не вставляйте пароли и токены.</translation>
+    </message>
+</context>
+<context>
+    <name>GitHunkPreview</name>
+    <message>
+        <source>Open full diff</source>
+        <translation>Открыть все различия</translation>
     </message>
 </context>
 </TS>

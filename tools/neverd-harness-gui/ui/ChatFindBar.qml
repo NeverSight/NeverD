@@ -284,11 +284,10 @@ FocusScope {
             onTriggered: options.apply()
         }
     }
-    Rectangle {
+    InputSurface {
         anchors.fill: parent
-        radius: Theme.controlRadius
-        color: Theme.raised
-        border.color: Theme.fieldEdge(bar.activeFocus || options.visible, query.hovered)
+        focused: bar.activeFocus || options.visible
+        hovered: query.hovered
     }
     RowLayout {
         anchors.fill: parent

@@ -67,8 +67,8 @@
 <context>
     <name>CodeEditor</name>
     <message>
-        <source>No such line</source>
-        <translation>رقم السطر خارج النطاق</translation>
+        <source>No such line or column</source>
+        <translation>رقم السطر أو العمود خارج النطاق</translation>
     </message>
     <message>
         <source>No matches</source>
@@ -141,6 +141,10 @@
     <message>
         <source>Unified diff</source>
         <translation>عرض الفروق الموحّد</translation>
+    </message>
+    <message>
+        <source>Preview change</source>
+        <translation>معاينة التغيير</translation>
     </message>
 </context>
 <context>
@@ -1869,8 +1873,8 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
-        <source>Search files or paste path:line</source>
-        <translation>ابحث عن ملف أو ألصق المسار:السطر</translation>
+        <source>Search files or paste path:line:column</source>
+        <translation>ابحث عن ملف أو ألصق المسار:السطر:العمود</translation>
     </message>
     <message>
         <source>Pin conversation</source>
@@ -3130,8 +3134,8 @@ Notes, scripts and reports appear here.</source>
         <translation>التفاف السطور</translation>
     </message>
     <message>
-        <source>Line or range, e.g. 12 or 12-18</source>
-        <translation>سطر أو نطاق، مثل 12 أو 12-18</translation>
+        <source>Line, line:column or range, e.g. 12, 12:4 or 12-18</source>
+        <translation>سطر أو سطر:عمود أو نطاق، مثل 12 أو ⁦12:4⁩ أو ⁦12-18⁩</translation>
     </message>
 </context>
 <context>
@@ -5761,6 +5765,14 @@ Notes, scripts and reports appear here.</source>
         <source>Stage or unstage block</source>
         <translation>تجهيز المقطع أو إلغاء تجهيزه</translation>
     </message>
+    <message>
+        <source>Preview next change</source>
+        <translation>معاينة التغيير التالي</translation>
+    </message>
+    <message>
+        <source>Preview previous change</source>
+        <translation>معاينة التغيير السابق</translation>
+    </message>
 </context>
 <context>
     <name>QueryField</name>
@@ -6577,6 +6589,13 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Use an existing repository. Git handles authentication. Do not paste a password or token.</source>
         <translation>استخدم مستودعًا موجودًا. يتولى Git المصادقة. لا تلصق كلمة مرور أو رمز وصول.</translation>
+    </message>
+</context>
+<context>
+    <name>GitHunkPreview</name>
+    <message>
+        <source>Open full diff</source>
+        <translation>فتح الفروق كاملة</translation>
     </message>
 </context>
 </TS>

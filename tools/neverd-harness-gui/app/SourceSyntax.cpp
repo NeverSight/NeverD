@@ -14,8 +14,10 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QRegularExpression>
+#include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QTextLayout>
 #include <utility>
 
 namespace neverd::harness::syntax {
@@ -78,6 +80,18 @@ const QHash<QString, QString> &suffixes() {
   return map;
 }
 } // namespace
+
+int columnPosition(const QTextBlock &block, int column) {
+  if (!block.isValid() || column < 1 || column > block.length())
+    return -1;
+  if (column == 1)
+    return block.position();
+  const int offset = column - 1;
+  const auto *layout = block.layout();
+  return block.position() + (layout->isValidCursorPosition(offset)
+                                 ? offset
+                                 : layout->previousCursorPosition(offset));
+}
 
 // Collect only logical lines that intersect the viewport, wrapped or not.
 QVariantList lineOffsets(const QTextDocument &document, int first, int last) {

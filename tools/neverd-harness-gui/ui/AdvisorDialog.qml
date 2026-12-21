@@ -259,11 +259,7 @@ Dialog {
                     color: Theme.text
                     selectionColor: Theme.passageSelection
                     selectedTextColor: Theme.passageSelectionText
-                    background: Rectangle {
-                        radius: Theme.controlRadius
-                        color: Theme.raised
-                        border.color: Theme.fieldEdge(body.activeFocus, body.enabled && body.hovered)
-                    }
+                    background: InputSurface { focused: body.activeFocus; hovered: body.enabled && body.hovered }
                 }
             }
             Label {

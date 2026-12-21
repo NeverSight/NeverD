@@ -251,11 +251,7 @@ Rectangle {
                     color: Theme.text
                     selectionColor: Theme.passageSelection
                     selectedTextColor: Theme.passageSelectionText
-                    background: Rectangle {
-                        radius: Theme.controlRadius
-                        color: Theme.raised
-                        border.color: Theme.fieldEdge(body.activeFocus, body.hovered)
-                    }
+                    background: InputSurface { focused: body.activeFocus; hovered: body.enabled && body.hovered }
                     onTextChanged: editor.failed = false
                     Keys.onPressed: event => {
                         if (inputMethodComposing) return

@@ -156,10 +156,10 @@ ApplicationWindow {
         if (initialSidePanel) openSide(initialSidePanel, "")
     }
     readonly property bool editingFiles: !!editorHost.item?.visible
-    function beginEditing(path, line, git) {
+    function beginEditing(path, location, git) {
         if (!backend.activeProject.directory || editingFiles) return
         editorHost.active = true
-        editorHost.item.begin(path, line, git)
+        editorHost.item.begin(path, location, git)
     }
     onClosing: close => {
         if (editingFiles) {
@@ -638,7 +638,7 @@ ApplicationWindow {
                             onOpenRequested: openProjectDialog.open()
                             onAddObjectRequested: objectFileDialog.open()
                             onFilesRequested: window.openSide("files", "")
-                            onEditRequested: (path, line) => window.beginEditing(path, line, false)
+                            onEditRequested: (path, location) => window.beginEditing(path, location, false)
                             onModelSettingsRequested: window.showModelSettings()
                             onEffortRequested: modelSettingsDialog.openEffort()
                             onRenameRequested: suggestion => nameDialog.begin(backend.activeId, backend.activeProject.sessionId, "",
@@ -1216,7 +1216,7 @@ ApplicationWindow {
                     placeholderText: qsTr("e.g. key functions, call relationships, addresses and how they were verified…")
                     selectByMouse: true
                     wrapMode: TextEdit.Wrap
-                    background: Rectangle { color: Theme.raised; radius: Theme.controlRadius; border.width: 1; border.color: Theme.fieldEdge(memoryText.activeFocus, memoryText.enabled && memoryText.hovered) }
+                    background: InputSurface { focused: memoryText.activeFocus; hovered: memoryText.enabled && memoryText.hovered }
                 }
             }
             RowLayout {

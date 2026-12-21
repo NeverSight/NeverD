@@ -67,8 +67,8 @@
 <context>
     <name>CodeEditor</name>
     <message>
-        <source>No such line</source>
-        <translation>No such line</translation>
+        <source>No such line or column</source>
+        <translation>No such line or column</translation>
     </message>
     <message>
         <source>No matches</source>
@@ -141,6 +141,10 @@
     <message>
         <source>Unified diff</source>
         <translation>Unified diff</translation>
+    </message>
+    <message>
+        <source>Preview change</source>
+        <translation>Preview change</translation>
     </message>
 </context>
 <context>
@@ -1869,8 +1873,8 @@ Analysis revision %3 · %4</translation>
 <context>
     <name>Main</name>
     <message>
-        <source>Search files or paste path:line</source>
-        <translation>Search files or paste path:line</translation>
+        <source>Search files or paste path:line:column</source>
+        <translation>Search files or paste path:line:column</translation>
     </message>
     <message>
         <source>Pin conversation</source>
@@ -3130,8 +3134,8 @@ Notes, scripts and reports appear here.</translation>
         <translation>Word wrap</translation>
     </message>
     <message>
-        <source>Line or range, e.g. 12 or 12-18</source>
-        <translation>Line or range, e.g. 12 or 12-18</translation>
+        <source>Line, line:column or range, e.g. 12, 12:4 or 12-18</source>
+        <translation>Line, line:column or range, e.g. 12, 12:4 or 12-18</translation>
     </message>
 </context>
 <context>
@@ -5761,6 +5765,14 @@ Notes, scripts and reports appear here.</translation>
         <source>Stage or unstage block</source>
         <translation>Stage or unstage block</translation>
     </message>
+    <message>
+        <source>Preview next change</source>
+        <translation>Preview next change</translation>
+    </message>
+    <message>
+        <source>Preview previous change</source>
+        <translation>Preview previous change</translation>
+    </message>
 </context>
 <context>
     <name>QueryField</name>
@@ -6577,6 +6589,13 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Use an existing repository. Git handles authentication. Do not paste a password or token.</source>
         <translation>Use an existing repository. Git handles authentication. Do not paste a password or token.</translation>
+    </message>
+</context>
+<context>
+    <name>GitHunkPreview</name>
+    <message>
+        <source>Open full diff</source>
+        <translation>Open full diff</translation>
     </message>
 </context>
 </TS>

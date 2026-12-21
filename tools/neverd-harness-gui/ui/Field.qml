@@ -5,7 +5,7 @@ import NeverD.Harness
 // Keep the field edge neutral. Selection inside the text uses the workbench palette.
 TextField {
     id: control
-    color: enabled ? Theme.text : Theme.disabledText
+    color: !enabled ? Theme.disabledText : activeFocus ? Theme.emphasis : Theme.text
     placeholderTextColor: Theme.quiet
     hoverEnabled: true
     selectByMouse: true
@@ -16,10 +16,8 @@ TextField {
     selectionColor: Theme.selection
     selectedTextColor: Theme.selectionText
     ContextMenu.menu: EditMenu { editor: control }
-    background: Rectangle {
-        radius: Theme.controlRadius
-        color: control.enabled ? Theme.raised : Theme.controlDisabled
-        border.width: 1
-        border.color: Theme.fieldEdge(control.activeFocus, control.enabled && control.hovered)
+    background: InputSurface {
+        focused: control.activeFocus
+        hovered: control.enabled && control.hovered
     }
 }

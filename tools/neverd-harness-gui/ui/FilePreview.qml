@@ -43,10 +43,13 @@ MarkdownView {
         return gutter.rows[0]?.number ?? 1
     }
     readonly property int lastLine: hasSelection ? documentModel.sourceLineNumber(selectionEnd - 1) : firstLine
-    readonly property string range: lastLine > firstLine ? firstLine + "-" + lastLine : String(firstLine)
+    readonly property string range: lastLine > firstLine ? firstLine + "-" + lastLine
+        : targetColumn && targetLine === firstLine ? firstLine + ":" + targetColumn : String(firstLine)
     readonly property string location: pathLabel + ":" + range
-    property int targetLine: 0
-    onCursorPositionChanged: targetLine = 0
+    property var destination: null
+    readonly property int targetLine: destination?.line ?? 0
+    readonly property int targetColumn: destination?.column ?? 0
+    onCursorPositionChanged: destination = null
 
     function moveTo(x, y) {
         seeking()
@@ -83,25 +86,42 @@ MarkdownView {
             y = rect.y - viewport.height / 3
         if (x !== viewport.contentX || y !== viewport.contentY) moveTo(x, y)
     }
-    function jump(first, last, commit) {
-        const start = documentModel.sourceLineStart(first)
+    function jump(target, commit) {
+        const {first, last, start} = target
         if (commit) {
             if (first === last) {
                 deselect()
                 cursorPosition = start
             } else {
-                select(start, last === sourceLineCount ? length : documentModel.sourceLineStart(last + 1) - 1)
+                select(start, last === sourceLineCount ? length : documentModel.sourcePosition(last + 1) - 1)
             }
         }
-        targetLine = commit && first !== last ? 0 : first
-        moveTo(0, positionToRectangle(start).y - viewport.height / 3)
+        const column = target.hasColumn ? start - documentModel.sourcePosition(first) + 1 : 0
+        positionJump(start, commit && first !== last ? 0 : first, column)
+    }
+    function positionJump(start, line, column) {
+        const rect = positionToRectangle(start)
+        const left = unwrapped && column && rect.x >= viewport.width - Theme.spaceLarge
+            ? rect.x - leftPadding - (viewport.width - leftPadding) / 3 : 0
+        moveTo(left, rect.y - viewport.height / 3)
+        destination = {start, line, column, x: viewport.contentX, y: viewport.contentY}
+    }
+    function reflow() {
+        // Closing the picker and resizing a dock can settle on different
+        // frames. Follow the jump through rewrap, not through a user scroll.
+        const mark = destination
+        // Flickable rounds the offsets to whole pixels on resize.
+        if (mark && numbered && Math.abs(mark.x - viewport.contentX) < 1
+                && Math.abs(mark.y - viewport.contentY) < 1)
+            positionJump(mark.start, mark.line, mark.column)
+        gutter.updateRows()
     }
     onRendered: {
         previousLongRun = longRun
         gutter.count = documentModel.sourceLineCount()
         Qt.callLater(gutter.updateRows)
     }
-    onWidthChanged: Qt.callLater(gutter.updateRows)
+    onWidthChanged: Qt.callLater(file.reflow)
     onHeightChanged: Qt.callLater(gutter.updateRows)
     onLeftPaddingChanged: Qt.callLater(gutter.updateRows)
 
@@ -120,6 +140,18 @@ MarkdownView {
         color: Theme.highContrast ? "transparent" : Theme.hover
         border.width: Theme.highContrast ? 1 : 0
         border.color: Theme.focusBorder
+        Rectangle {
+            // The reader is read-only: locate the requested column without
+            // stealing the user's selection during a tentative jump.
+            visible: file.targetColumn > 0 && !!parent.entry
+            readonly property rect caret: visible
+                ? file.positionToRectangle(parent.entry.position + file.targetColumn - 1) : Qt.rect(0, 0, 0, 0)
+            x: caret.x - parent.x
+            y: caret.y - parent.y
+            width: 2
+            height: caret.height
+            color: Theme.highContrast ? Theme.emphasis : Theme.activityInk
+        }
     }
     Rectangle {
         // Mask the scrolled glyphs under the pinned margin, not under

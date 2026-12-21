@@ -356,8 +356,10 @@ run `python3 scripts/check_harness_i18n.py --check-sources` with Qt's
 
 The Harness keeps the workbench's colors and fonts, window frame and
 window controls. It uses the same canvas as the editor, the same background
-on both sidebars, and a neutral field for typing. The active input has a
-focus outline. Links, file icons and status marks carry the accents.
+on both sidebars, and a neutral field for typing. The active field gets
+a lighter fill, not a stripe or a bright outline. Both high contrast
+themes keep a full focus outline. Links, file icons and status marks
+carry the accents.
 `../neverd-harness-gui/ui/Theme.qml` reads the Dark+, Light+ and high
 contrast roles from `ChromeColors.def` and `ThemeColors.def`. The sample in
 Appearance uses the same reading palette as the conversation.
@@ -507,8 +509,9 @@ main input or file preview, or choose the magnifier in **Project files**.
 Search matches words in the relative path in any order. It uses only
 the current file list: expand folders in **Project files** to include
 their contents. Use the arrow keys and **Enter** to open a file. Append
-`:42` or `:42-48` to a listed path to jump directly to a line or select
-a range. An exact filename containing a colon takes precedence.
+`:42`, `:42:7` or `:42-48` to go to a line, place the cursor at a column
+or select a range. For example, paste `notes/book.py:42:7` to go to column
+7 of line 42. The longest exact filename wins if a name contains a colon.
 If **Project files** is visible, it scrolls the selected file into view
 without taking focus from the preview. The path in the preview and the
 selected row distinguish same-name files. Use the footer of **Project
@@ -525,8 +528,12 @@ for that preview. Changing it does not edit, run or attach the file.
 Click a line number to select the whole source line, including any wrapped
 rows. **Shift**-click another number to extend the selection. Line numbers
 are not part of the copied text. With the document focused, use the line
-indicator or **Ctrl+L** (**⌘L**) to preview a line or range. **Enter**
-accepts; **Esc** restores the previous selection and scroll position.
+indicator or **Ctrl+L** (**⌘L**) to preview a line, line and column,
+or range. Lines and columns start at 1. Columns count UTF-16 units
+in the source, not bytes or screen cells. A position inside a combined
+character lands at its start. **Enter** accepts; **Esc** restores the
+previous selection and scroll position. The pencil opens the same source
+location in the editor.
 **Alt+Z** toggles wrapping. With wrapping off, scroll sideways with a
 trackpad or **Shift** and the wheel. **Ctrl+Shift+C** copies a location
 such as `notes/book.py:42-48`. **Attach as reference** adds only the
@@ -548,7 +555,7 @@ macOS, except for tab cycling). **Ctrl+/** lists editor shortcuts.
 | Task | In the editor |
 | --- | --- |
 | Open or create | **Ctrl+P** searches listed paths and open tabs. **Ctrl+O** opens one or several files. **Ctrl+N** names a new file; it is created on first save. |
-| Navigate | **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through files and the open diff. **Ctrl+L** goes to a line or range. **Alt+Z** toggles wrapping. |
+| Navigate | **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through files and the open diff. **Ctrl+L** accepts `42`, `42:7` or `42-48`. **Ctrl+Shift+C** copies a relative path with the selection’s start or line range for **Ctrl+P**. **Alt+Z** toggles wrapping. |
 | Indent | **Tab** indents one level; **Shift+Tab** removes a level. If the selection ends in column one, that line does not change. |
 | Move or duplicate | **Alt+Up/Down** moves the current line or selected lines. Add **Shift** to copy them instead. Each action can be undone in one step. |
 | Find | **Ctrl+F** finds text. **Enter** or **F3** moves to the next match. Hold **Shift** to go back. **Alt+W** toggles whole words (**⌘⌥W** on macOS). |
@@ -608,9 +615,16 @@ diff changes, refresh it first. Use the whole-file controls for new,
 deleted or mode-changing files.
 
 The pencil in a saved diff opens the working file at the corresponding
-line. While that buffer is clean, click its gutter marks to jump back to
-the reviewed changes. The editor can open either the saved or staged
-diff directly. Check both if the file appears in both lists.
+line. While the buffer is clean, click a mark beside a line number to
+preview that block. **Alt+F5** and **Shift+Alt+F5** open the next or
+previous change and cycle through the blocks. Select and copy patch text
+without line numbers. **Esc** returns to the editor; **Enter** opens
+the full diff. **Shift**-click a mark to go straight to the diff.
+
+The preview reuses the reviewed working changes without running Git or
+staging anything. It is not shown for unsaved edits, the index or past
+commits. The editor can open either the saved or staged diff directly.
+Check both if the file appears in both lists.
 
 **Commit locally.** Enter a commit message and choose **Review staged**.
 Check the list, then choose **Commit staged**. This includes **all** staged changes,
@@ -813,7 +827,8 @@ are desktop actions, not shell commands or requests to the model.
   An active task or stale preview prevents confirmation.
 - **Either chat:** `/advisor` opens the advisor for the configured server.
   Pick or type a model ID. **Save** remembers the choice without changing
-  the chat model. Changing the API endpoint or protocol clears it.
+  the chat model. With an advisor saved, the question comes into view
+  on opening. Changing the API endpoint or protocol clears the choice.
   - **Ask once** sends just the editable question to this model, not
     conversation history. `/advisor Check my reasoning` prefills it.
     **Latest reply** appends the last completed answer for you to inspect

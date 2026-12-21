@@ -224,9 +224,13 @@ private slots:
     QCOMPARE(ink("0xAA"), QColor(Qt::darkYellow));
     QCOMPARE(ink("total"), QColor(Qt::green));
     QCOMPARE(document.sourceLineCount(), 4);
-    QCOMPARE(document.sourceLineStart(0), -1);
-    QCOMPARE(document.sourceLineStart(5), -1);
-    QCOMPARE(document.sourceLineStart(3), python.indexOf("def"));
+    QCOMPARE(document.sourcePosition(0), -1);
+    QCOMPARE(document.sourcePosition(5), -1);
+    QCOMPARE(document.sourcePosition(3), python.indexOf("def"));
+    QCOMPARE(document.sourcePosition(2, 4), python.indexOf("🌿"));
+    QCOMPARE(document.sourcePosition(2, 6), python.indexOf("chapters"));
+    QCOMPARE(document.sourcePosition(2, 0), -1);
+    QCOMPARE(document.sourcePosition(2, 99), -1);
     QCOMPARE(document.sourceLineNumber(python.indexOf("def") - 1), 2);
     QCOMPARE(document.sourceLineNumber(python.size()), 4);
     QCOMPARE(document.sourceLineNumber(python.size() + 1), 0);

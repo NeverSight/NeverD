@@ -794,7 +794,7 @@ ListView {
                         radius: Theme.largeRadius
                         color: Theme.userBubble
                         border.width: Theme.highContrast ? 1 : 0
-                        border.color: body.activeFocus ? Theme.inputFocus : Theme.bubbleBorder
+                        border.color: body.activeFocus ? Theme.emphasis : Theme.bubbleBorder
                     }
                     property bool failed: false
                     function save() {

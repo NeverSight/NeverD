@@ -67,8 +67,8 @@
 <context>
     <name>CodeEditor</name>
     <message>
-        <source>No such line</source>
-        <translation>Zeile nicht vorhanden</translation>
+        <source>No such line or column</source>
+        <translation>Zeile oder Spalte außerhalb des gültigen Bereichs</translation>
     </message>
     <message>
         <source>No matches</source>
@@ -141,6 +141,10 @@
     <message>
         <source>Unified diff</source>
         <translation>Einheitliche Diff-Ansicht</translation>
+    </message>
+    <message>
+        <source>Preview change</source>
+        <translation>Änderung anzeigen</translation>
     </message>
 </context>
 <context>
@@ -1869,8 +1873,8 @@ Analyserevision %3 · %4</translation>
 <context>
     <name>Main</name>
     <message>
-        <source>Search files or paste path:line</source>
-        <translation>Datei suchen oder Pfad:Zeile einfügen</translation>
+        <source>Search files or paste path:line:column</source>
+        <translation>Datei suchen oder Pfad:Zeile:Spalte einfügen</translation>
     </message>
     <message>
         <source>Pin conversation</source>
@@ -3130,8 +3134,8 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Zeilenumbruch</translation>
     </message>
     <message>
-        <source>Line or range, e.g. 12 or 12-18</source>
-        <translation>Zeile oder Bereich, z. B. 12 oder 12-18</translation>
+        <source>Line, line:column or range, e.g. 12, 12:4 or 12-18</source>
+        <translation>Zeile, Zeile:Spalte oder Bereich, z. B. 12, 12:4 oder 12-18</translation>
     </message>
 </context>
 <context>
@@ -5761,6 +5765,14 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <source>Stage or unstage block</source>
         <translation>Block vormerken oder zurücknehmen</translation>
     </message>
+    <message>
+        <source>Preview next change</source>
+        <translation>Nächste Änderung anzeigen</translation>
+    </message>
+    <message>
+        <source>Preview previous change</source>
+        <translation>Vorherige Änderung anzeigen</translation>
+    </message>
 </context>
 <context>
     <name>QueryField</name>
@@ -6577,6 +6589,13 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Use an existing repository. Git handles authentication. Do not paste a password or token.</source>
         <translation>Ein vorhandenes Repository angeben. Git übernimmt die Anmeldung. Keine Passwörter oder Token einfügen.</translation>
+    </message>
+</context>
+<context>
+    <name>GitHunkPreview</name>
+    <message>
+        <source>Open full diff</source>
+        <translation>Gesamten Diff öffnen</translation>
     </message>
 </context>
 </TS>

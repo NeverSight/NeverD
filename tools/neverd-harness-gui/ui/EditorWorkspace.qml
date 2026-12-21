@@ -34,7 +34,8 @@ Popup {
     property int savedLine: 1
     property bool quitting: false
     property string problem
-    readonly property bool blocked: tabMenu.visible || files.visible || quickOpen.visible || keys.visible || confirm.visible || gitPanel.confirming
+    readonly property bool blocked: tabMenu.visible || files.visible || quickOpen.visible || keys.visible
+                                    || confirm.visible || gitPanel.confirming || !!current?.peeking
     readonly property bool ready: opened && !blocked && !appWindow.activeFocusItem?.inputMethodComposing
     readonly property bool pending: gitPanel.trusted && gitPanel.git.busy
     anchors.centerIn: parent
@@ -45,7 +46,7 @@ Popup {
     Overlay.modal: Item {}
     background: Rectangle { color: Theme.content }
 
-    function begin(path, line, git) {
+    function begin(path, location, git) {
         root = backend.activeProject.directory
         projectName = backend.activeProject.name
         projectId = backend.activeId
@@ -53,7 +54,7 @@ Popup {
         showGit = git
         backend.refreshFiles()
         open()
-        if (path) openFile(path, line)
+        if (path) openFile(path, location)
         else openButton.forceActiveFocus()
     }
     function showPage(page) {
@@ -64,7 +65,7 @@ Popup {
             Qt.callLater(workspace.revealCurrent)
         } else openButton.forceActiveFocus()
     }
-    function openFile(path, line = 0, create = false) {
+    function openFile(path, location = 0, create = false) {
         let page = tabs.find(tab => tab.document.path === path)
         if (!page) {
             page = tabComponent.createObject(editArea)
@@ -75,10 +76,10 @@ Popup {
             }
             tabs = tabs.concat(page)
             showPage(page)
-            page.reset(line || 1)
+            page.reset(location || 1)
         } else {
             showPage(page)
-            if (line) page.jump(line)
+            if (location) page.jump(location)
         }
         closedFiles = closedFiles.filter(entry => entry.path !== page.document.path)
         return page
@@ -225,7 +226,7 @@ Popup {
             visible: workspace.current === page
             // A staged snapshot has no reliable positions in a working
             // buffer. Never project it, or a saved diff over unsaved text.
-            reviewed: visible && !dirty && patch.diffTitle === title
+            reviewed: visible && !dirty && !document.conflict && !workspace.pending && patch.diffTitle === title
                       && gitPanel.git.diffPath === title && !gitPanel.git.diffStaged
                       && !gitPanel.git.diffCommit ? gitPanel.git : null
             onRevealChange: row => {
@@ -287,6 +288,14 @@ Popup {
             text: qsTr("Copy relative path")
             glyph: "copy"
             onTriggered: gitPanel.types.copyText(tabMenu.page.title)
+        }
+        ThemedMenuItem {
+            objectName: "tabCopyLocation"
+            visible: !!tabMenu.page && !tabMenu.page.diff
+            text: qsTranslate("SourceBar", "Copy file location")
+            keyHint: tabMenu.page === workspace.current ? workspace.backend.shortcutText("Ctrl+Shift+C") : ""
+            glyph: "go_to"
+            onTriggered: tabMenu.page.copyLocation()
         }
         ThemedMenuItem {
             objectName: "tabFileHistory"

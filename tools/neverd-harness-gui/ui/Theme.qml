@@ -50,6 +50,10 @@ QtObject {
     readonly property int detailsMaximumWidth: 760
     readonly property int conversationMinimumWidth: 360
     readonly property int readingWidth: 736
+    function keyboardFocus(reason) {
+        return reason === Qt.TabFocusReason || reason === Qt.BacktabFocusReason
+               || reason === Qt.ShortcutFocusReason
+    }
     function duration(ms) {
         if (ms < 1000) return "<1s"
         const seconds = Math.floor(ms / 1000)
@@ -101,6 +105,10 @@ QtObject {
     // A small change of depth signals focus without recoloring the perimeter.
     readonly property color composer: highContrast ? raised : light ? ink(0.027) : Qt.tint(raised, tint(content, 0.60))
     readonly property color composerActive: graphite ? Qt.tint(raised, tint(content, 0.40)) : raised
+    // A short field among similar neighbours needs a larger step than a draft.
+    readonly property color fieldPaper: highContrast ? raised : light ? ink(0.055) : composer
+    readonly property color fieldActive: highContrast ? raised : light ? content : ink(0.117)
+    readonly property color draftLine: highContrast ? inputLine : ink(light ? 0.18 : 0.105)
     readonly property color userBubble: highContrast ? chrome("Window") : ink(light ? 0.063 : 0.093)
     readonly property color assistantBubble: "transparent"
     readonly property color bubbleBorder: highContrast ? chrome("Border") : "transparent"
@@ -142,8 +150,9 @@ QtObject {
     readonly property color softLine: highContrast ? border : tint(text, light ? 0.13 : 0.085)
     readonly property color inputLine: highContrast ? chrome("InputBorder") : tint(emphasis, light ? 0.20 : 0.14)
     readonly property color quietFocus: highContrast ? focusBorder : tint(emphasis, light ? 0.56 : 0.43)
-    readonly property color inputFocus: highContrast ? emphasis : quietFocus
-    readonly property color draftFocus: highContrast ? emphasis : tint(emphasis, light ? 0.48 : 0.30)
+    // Flatten against the idle field once. A translucent edge over a changing
+    // fill would light up all four sides on focus.
+    readonly property color fieldLine: highContrast ? inputLine : Qt.tint(fieldPaper, inputLine)
     readonly property color chip: highContrast ? surface : tint(emphasis, 0.055)
     readonly property color hover: highContrast ? chrome("Hover") : tint(emphasis, 0.055)
     readonly property color pressed: highContrast ? chrome("ButtonPressed") : tint(emphasis, 0.155)
@@ -168,11 +177,7 @@ QtObject {
     readonly property color border: chrome("Separator")
     readonly property color borderStrong: chrome("FloatingWindowBorder")
     readonly property color inputBorder: inputLine
-    // Focus takes precedence over hover. Do not change the selection or link colors.
-    readonly property color fieldHover: highContrast ? toolHoverBorder : tint(emphasis, light ? 0.38 : 0.32)
-    function fieldEdge(focused, hovered) {
-        return focused ? inputFocus : hovered ? fieldHover : inputBorder
-    }
+    readonly property color fieldHover: highContrast ? toolHoverBorder : tint(emphasis, light ? 0.29 : 0.21)
     // High contrast outlines what the other themes fill.
     readonly property color primaryBorder: highContrast ? chrome("ButtonPrimaryBorder") : primary
     readonly property color toolHoverBorder: chrome("ToolBarHoverBorder")
