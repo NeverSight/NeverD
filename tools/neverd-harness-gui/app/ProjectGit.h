@@ -98,6 +98,11 @@ public:
   Q_INVOKABLE int workingLine(int row) const;
   Q_INVOKABLE int nextHunk(int row, bool backward) const;
   Q_INVOKABLE int hunkAt(int row) const;
+  /// Exact reviewed hunk, including its @@ header. One-based ordinal.
+  Q_INVOKABLE QString hunkText(int hunk) const;
+  /// Patch header for the mark at a working line or the next one in
+  /// the given direction. Staged and historical patches have no marks.
+  Q_INVOKABLE int workingHunk(int line, bool backward) const;
   /// (patch row, -1 deletion / 0 modification / 1 insertion) for a
   /// working-file line. A zero row means there is no marker.
   Q_INVOKABLE QPoint changeAt(int line) const;
@@ -170,6 +175,7 @@ private:
   struct Hunk {
     int Row;
     qsizetype Offset;
+    int FirstChange = 0;
   };
   QList<Hunk> Hunks;
   QHash<int, QPoint> Markers;

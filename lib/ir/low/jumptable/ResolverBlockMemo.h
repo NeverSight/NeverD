@@ -7,7 +7,10 @@
 
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/Hashing.h"
+#include "llvm/Support/Allocator.h"
+#include "llvm/Support/RecyclingAllocator.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <memory>
@@ -23,6 +26,21 @@ namespace neverd::detail {
 // Full keys and global entry counts retain the existing evidence charges.
 template <typename Key, typename Value> class ResolverBlockMemo {
   using Node = std::pair<const Key, Value>;
+  // A single batch repeatedly clears its walks when the query mode changes.
+  // Recycle storage, never the values. Pointers held by recursive callers
+  // stay valid across index growth, and erase still ends the value lifetime.
+  using Pool =
+      llvm::RecyclingAllocator<llvm::BumpPtrAllocator, Node,
+                               std::max(sizeof(Node), sizeof(void *)),
+                               std::max(alignof(Node), alignof(void *))>;
+  Pool Storage;
+  struct Destroy {
+    Pool &Storage;
+    void operator()(Node *N) const {
+      std::destroy_at(N);
+      Storage.Deallocate(N);
+    }
+  };
   struct NodeInfo {
     static Node *getEmptyKey() {
       return llvm::DenseMapInfo<Node *>::getEmptyKey();
@@ -88,9 +106,11 @@ public:
   std::pair<Iterator, bool> emplace(const Key &K, Args &&...Values) {
     const size_t S = shard(K);
     Map &M = Maps[S];
-    auto Entry = std::make_unique<Node>(
-        std::piecewise_construct, std::forward_as_tuple(K),
-        std::forward_as_tuple(std::forward<Args>(Values)...));
+    std::unique_ptr<Node, Destroy> Entry(
+        std::construct_at(Storage.Allocate(), std::piecewise_construct,
+                          std::forward_as_tuple(K),
+                          std::forward_as_tuple(std::forward<Args>(Values)...)),
+        Destroy{Storage});
     if (!Used[S]) {
       Active.push_back(S);
       Used[S] = true;
@@ -104,7 +124,7 @@ public:
   }
   void erase(Iterator I) {
     I.Owner->erase(I.Position);
-    delete I.Position;
+    Destroy{Storage}(I.Position);
     --Count;
   }
   size_t erase(const Key &K) {
@@ -117,7 +137,7 @@ public:
   void clear() {
     for (size_t S : Active) {
       for (Node *N : Maps[S])
-        delete N;
+        Destroy{Storage}(N);
       Maps[S].clear();
       Used[S] = false;
     }

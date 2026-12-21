@@ -13,6 +13,9 @@ FocusScope {
     required property bool acceptShortcuts
     property var revision: null
     property var reviewed: null
+    readonly property bool peeking: peek.active
+    readonly property bool canPeek: !!reviewed && reviewed.hunkCount > 0 && !searching
+    onCanPeekChanged: if (!canPeek) peek.active = false
     property bool mayStage: false
     signal revealChange(int row)
     signal applyChange(int row)
@@ -102,12 +105,19 @@ FocusScope {
         if (split.item) split.item.focusCode()
         else editor.forceActiveFocus(Qt.ShortcutFocusReason)
     }
+    function copyLocation() {
+        const start = editor.selectionStart
+        const first = buffer.lineAt(start)
+        const last = buffer.lineAt(Math.max(start, editor.selectionEnd - 1))
+        const location = last > first ? first + "-" + last : first + ":" + (start - buffer.lineStart(first) + 1)
+        tools.copyText(title + ":" + location)
+    }
     function jump(address) {
         const count = buffer.lineAt(editor.length)
-        const target = SourceLocation.parse(address, count)
-        note = target ? "" : qsTr("No such line")
+        const target = SourceLocation.parse(address, count, editor.length, buffer)
+        note = target ? "" : qsTr("No such line or column")
         if (!target) return false
-        const start = buffer.lineStart(target.first)
+        const start = target.start
         if (target.first === target.last) {
             editor.deselect()
             editor.cursorPosition = start
@@ -124,6 +134,7 @@ FocusScope {
         const first = Math.max(0, editor.positionAt(0, top))
         const last = editor.positionAt(0, Math.min(editor.height, top + scroller.height))
         rows = buffer.visibleLines(first, last < 0 ? editor.length : last)
+        if (peek.card) peek.align()
     }
     function reveal() {
         if (!visible || !ready || sideBySide) return
@@ -227,6 +238,56 @@ FocusScope {
         note = count < 0 ? qsTr("Replacement exceeds the file size limit.") : qsTr("Replaced: %1").arg(count)
         reveal()
     }
+    // Show the reviewed change beside the working line. Scrolling to another
+    // hunk must not move the insertion point or collapse a selection.
+    function previewChange(row, atLine = 0) {
+        if (!canPeek || !row) return
+        const start = buffer.lineStart(atLine || Math.max(1, reviewed.workingLine(row)))
+        if (start < 0 || frame.height < 2 * (Theme.rowHeight + 2 * metrics.height)) {
+            revealChange(row)
+            return
+        }
+        const rect = editor.positionToRectangle(start)
+        if (!peek.active) peek.origin = scroller.contentY
+        pane.stopWheel()
+        scroller.cancelFlick()
+        if (rect.y < scroller.contentY || rect.y + rect.height > scroller.contentY + scroller.height) {
+            const top = rect.y - scroller.height / 4
+            scroller.contentY = Math.max(0, Math.min(top, scroller.contentHeight - scroller.height))
+        }
+        peek.position = start
+        peek.active = true
+        peek.align()
+        peek.card.present(row)
+    }
+    Loader {
+        id: peek
+        active: false
+        readonly property GitHunkPreview card: item as GitHunkPreview
+        property int position: 0
+        property real origin: 0
+        // Keep the card attached to its line on rewrap or wheel scrolling.
+        function align() {
+            const rect = editor.positionToRectangle(position)
+            const top = rect.y - scroller.contentY
+            if (top + rect.height <= 0 || top >= scroller.height) card.close()
+            else card.anchor = Qt.rect(0, top, 0, rect.height)
+        }
+        sourceComponent: GitHunkPreview {
+            parent: frame
+            review: page.reviewed
+            onNavigate: row => page.previewChange(row)
+            onExpand: row => {
+                close()
+                page.revealChange(row)
+            }
+            onDismiss: {
+                close()
+                scroller.contentY = peek.origin
+            }
+            onClosed: peek.active = false
+        }
+    }
     function change(backward) {
         focusChange(revision.nextHunk(line, backward))
     }
@@ -321,6 +382,12 @@ FocusScope {
         event.accepted = true
     }
     FontMetrics { id: metrics; font: editor.font }
+    Shortcut {
+        enabled: page.acceptShortcuts && editor.activeFocus && !page.diff
+        sequence: "Ctrl+Shift+C"
+        autoRepeat: false
+        onActivated: page.copyLocation()
+    }
     Shortcut { enabled: page.visible && page.acceptShortcuts; sequence: "Ctrl+F"; onActivated: page.search("find") }
     Shortcut { enabled: page.visible && page.acceptShortcuts && !page.diff; sequence: "Ctrl+H"; onActivated: page.search("replace") }
     Shortcut {
@@ -343,6 +410,16 @@ FocusScope {
     }
     Shortcut { enabled: page.visible && page.acceptShortcuts && page.searching; sequence: "F3"; onActivated: page.next(false) }
     Shortcut { enabled: page.visible && page.acceptShortcuts && page.searching; sequence: "Shift+F3"; onActivated: page.next(true) }
+    Shortcut {
+        enabled: page.acceptShortcuts && editor.activeFocus && page.canPeek
+        sequence: "Alt+F5"
+        onActivated: page.previewChange(page.reviewed.workingHunk(page.line, false))
+    }
+    Shortcut {
+        enabled: page.acceptShortcuts && editor.activeFocus && page.canPeek
+        sequence: "Shift+Alt+F5"
+        onActivated: page.previewChange(page.reviewed.workingHunk(page.line, true))
+    }
     Shortcut { enabled: page.visible && page.acceptShortcuts && page.showHunks; sequence: "F7"; onActivated: page.change(false) }
     Shortcut { enabled: page.visible && page.acceptShortcuts && page.showHunks; sequence: "Shift+F7"; onActivated: page.change(true) }
     Shortcut {
@@ -378,7 +455,8 @@ FocusScope {
                 Layout.minimumWidth: 60
                 implicitHeight: Theme.navigationHeight
                 glyph: page.mode === "line" ? "go_to" : "search"
-                placeholderText: page.mode === "line" ? qsTranslate("SourceBar", "Go to line") : qsTr("Find")
+                placeholderText: page.mode === "line"
+                    ? qsTranslate("SourceBar", "Line, line:column or range, e.g. 12, 12:4 or 12-18") : qsTr("Find")
                 onTextChanged: page.refreshMatches()
                 onAccepted: page.next(false)
                 Keys.onPressed: event => {
@@ -523,6 +601,7 @@ FocusScope {
             }
         }
         RowLayout {
+            id: frame
             visible: !page.sideBySide
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -603,7 +682,11 @@ FocusScope {
                             cursorShape: Qt.PointingHandCursor
                             width: Theme.spaceMedium
                             height: numberCell.bandHeight
-                            onClicked: page.revealChange(mark.x)
+                            onClicked: mouse => {
+                                if ((mouse.modifiers & Qt.ShiftModifier) || page.searching)
+                                    page.revealChange(mark.x)
+                                else page.previewChange(mark.x, numberCell.entry.number)
+                            }
                             Rectangle {
                                 x: Theme.spaceTiny
                                 width: changeMark.mark.y < 0 ? 9 : changeMark.containsMouse ? 5 : 3
@@ -612,8 +695,8 @@ FocusScope {
                                      : changeMark.mark.y > 0 ? Theme.replySyntax.added : Theme.activityInk
                             }
                             ThemedToolTip {
-                                visible: changeMark.containsMouse
-                                text: qsTranslate("GitPanel", "Changes")
+                                visible: changeMark.containsMouse && !page.peeking
+                                text: qsTr("Preview change") + " · Alt+F5"
                             }
                         }
                     }

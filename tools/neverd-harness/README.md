@@ -356,8 +356,10 @@ run `python3 scripts/check_harness_i18n.py --check-sources` with Qt's
 
 The Harness keeps the workbench's colors and fonts, window frame and
 window controls. It uses the same canvas as the editor, the same background
-on both sidebars, and a neutral field for typing. The active input has a
-focus outline. Links, file icons and status marks carry the accents.
+on both sidebars, and a neutral field for typing. The active field gets
+a lighter fill, not a stripe or a bright outline. Both high contrast
+themes keep a full focus outline. Links, file icons and status marks
+carry the accents.
 `../neverd-harness-gui/ui/Theme.qml` reads the Dark+, Light+ and high
 contrast roles from `ChromeColors.def` and `ThemeColors.def`. The sample in
 Appearance uses the same reading palette as the conversation.
@@ -507,8 +509,9 @@ main input or file preview, or choose the magnifier in **Project files**.
 Search matches words in the relative path in any order. It uses only
 the current file list: expand folders in **Project files** to include
 their contents. Use the arrow keys and **Enter** to open a file. Append
-`:42` or `:42-48` to a listed path to jump directly to a line or select
-a range. An exact filename containing a colon takes precedence.
+`:42`, `:42:7` or `:42-48` to go to a line, place the cursor at a column
+or select a range. For example, paste `notes/book.py:42:7` to go to column
+7 of line 42. The longest exact filename wins if a name contains a colon.
 If **Project files** is visible, it scrolls the selected file into view
 without taking focus from the preview. The path in the preview and the
 selected row distinguish same-name files. Use the footer of **Project
@@ -525,8 +528,12 @@ for that preview. Changing it does not edit, run or attach the file.
 Click a line number to select the whole source line, including any wrapped
 rows. **Shift**-click another number to extend the selection. Line numbers
 are not part of the copied text. With the document focused, use the line
-indicator or **Ctrl+L** (**⌘L**) to preview a line or range. **Enter**
-accepts; **Esc** restores the previous selection and scroll position.
+indicator or **Ctrl+L** (**⌘L**) to preview a line, line and column,
+or range. Lines and columns start at 1. Columns count UTF-16 units
+in the source, not bytes or screen cells. A position inside a combined
+character lands at its start. **Enter** accepts; **Esc** restores the
+previous selection and scroll position. The pencil opens the same source
+location in the editor.
 **Alt+Z** toggles wrapping. With wrapping off, scroll sideways with a
 trackpad or **Shift** and the wheel. **Ctrl+Shift+C** copies a location
 such as `notes/book.py:42-48`. **Attach as reference** adds only the
@@ -548,7 +555,7 @@ macOS, except for tab cycling). **Ctrl+/** lists editor shortcuts.
 | Task | In the editor |
 | --- | --- |
 | Open or create | **Ctrl+P** searches listed paths and open tabs. **Ctrl+O** opens one or several files. **Ctrl+N** names a new file; it is created on first save. |
-| Navigate | **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through files and the open diff. **Ctrl+L** goes to a line or range. **Alt+Z** toggles wrapping. |
+| Navigate | **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through files and the open diff. **Ctrl+L** accepts `42`, `42:7` or `42-48`. **Ctrl+Shift+C** copies a relative path with the selection’s start or line range for **Ctrl+P**. **Alt+Z** toggles wrapping. |
 | Indent | **Tab** indents one level; **Shift+Tab** removes a level. If the selection ends in column one, that line does not change. |
 | Move or duplicate | **Alt+Up/Down** moves the current line or selected lines. Add **Shift** to copy them instead. Each action can be undone in one step. |
 | Find | **Ctrl+F** finds text. **Enter** or **F3** moves to the next match. Hold **Shift** to go back. **Alt+W** toggles whole words (**⌘⌥W** on macOS). |
@@ -608,9 +615,16 @@ diff changes, refresh it first. Use the whole-file controls for new,
 deleted or mode-changing files.
 
 The pencil in a saved diff opens the working file at the corresponding
-line. While that buffer is clean, click its gutter marks to jump back to
-the reviewed changes. The editor can open either the saved or staged
-diff directly. Check both if the file appears in both lists.
+line. While the buffer is clean, click a mark beside a line number to
+preview that block. **Alt+F5** and **Shift+Alt+F5** open the next or
+previous change and cycle through the blocks. Select and copy patch text
+without line numbers. **Esc** returns to the editor; **Enter** opens
+the full diff. **Shift**-click a mark to go straight to the diff.
+
+The preview reuses the reviewed working changes without running Git or
+staging anything. It is not shown for unsaved edits, the index or past
+commits. The editor can open either the saved or staged diff directly.
+Check both if the file appears in both lists.
 
 **Commit locally.** Enter a commit message and choose **Review staged**.
 Check the list, then choose **Commit staged**. This includes **all** staged changes,
@@ -813,7 +827,8 @@ are desktop actions, not shell commands or requests to the model.
   An active task or stale preview prevents confirmation.
 - **Either chat:** `/advisor` opens the advisor for the configured server.
   Pick or type a model ID. **Save** remembers the choice without changing
-  the chat model. Changing the API endpoint or protocol clears it.
+  the chat model. With an advisor saved, the question comes into view
+  on opening. Changing the API endpoint or protocol clears the choice.
   - **Ask once** sends just the editable question to this model, not
     conversation history. `/advisor Check my reasoning` prefills it.
     **Latest reply** appends the last completed answer for you to inspect
@@ -5223,6 +5238,66 @@ running another program. P90 fell from 33.505 s to 13.226 s and tokens
 from 83,834 to 63,205. The 41 additional model requests included the one
 correction. Saving 42,701 output tokens outweighed 22,072 extra input
 tokens, but only 16 of 40 pairs used fewer tokens individually.
+
+### Forecasting verification gains
+
+Use `--calculation-history` with [bounded review](#bounded-calculation-review)
+to test a stricter admission rule. This is an **opt-in, billable** comparison
+against unchanged hybrid Auto, not a new default for the CLI or GUI.
+Keep the previous, ungated guarded JSONL in schedule order. Use a fresh
+output file. Do not use the new run to tune its own forecast.
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --selective-verification 834 --guard-calculation \
+  --calculation-history guarded.jsonl --paired-rounds 4 --samples forecast.jsonl
+```
+
+* **Fit before billing.** Check the prior paired study, model, endpoint,
+  output limit, suite and receipt shape. Replay the eligible prompts on
+  loopback to obtain the current runtime's class and cost; never score
+  these mock replies as observations. Historical answers and timings are
+  not sent to the provider. The runtime receives just two allowances,
+  not task IDs or individual scores.
+* **Require support.** Separate constrained counts with an arithmetic
+  expression or aggregate cue from other eligible counts. These are coarse
+  signals, not a mathematical parser. Each class needs at least three
+  distinct tasks. Every task needs balanced order, strict passes on all
+  guarded attempts and positive median savings in both time and total
+  tokens. Unsupported classes get zero. If no observed task clears the
+  current cost, preflight stops before any paid call.
+* **Price the downside.** From each pair's output savings subtract any
+  extra input above the replay estimate, including correction overhead.
+  Take the nearest-rank lower quartile within each task, then the median
+  across tasks, rounded down. Clamp to zero and the original savings
+  estimate. This ceiling cannot broaden eligibility. The allowance must
+  strictly exceed the new request's estimated cost. Otherwise send the
+  original hybrid Auto request without the calculator.
+
+Inspect `calculationClass`, `calculationForecast` and `calculationCost`
+on the opening receipt. The report includes both `calculationGains` and
+`forecastVetoes` (previously affordable offers now withheld). No extra
+provider request predicts the gain. Review, correction, independent
+grading and promotion checks are unchanged. Fresh rounds on the same
+tasks test repeatability, not generalization to new tasks.
+
+**Decision for `morph-dsv41flash-1214`: keep hybrid Auto.** Four rounds
+covered 256 attempts. The forecast admitted 12 of 40 candidates and
+withheld 28 offers. Across all attempts, correct displayed answers went
+from 123/128 to 124/128. One reference turn included recovery and one
+forecast turn included a summary. Both failed the request-count check.
+Keep their visible grades but exclude both pairs from strict scoring
+and cost comparisons. Neither attempt was repeated.
+
+Across the 126 complete pairs, both arms had 122 correct visible answers
+and 120 strict passes. End-to-end P90 fell from 12.561 s to 10.071 s
+(19.82%) and total tokens from 278,376 to 250,279 (10.09%). These are
+matched totals, not the full bill. Both exclusions were in the admitted
+subset. Of its ten complete pairs, nine were faster and cheaper, but
+each arm made one mistake on a different task. One displayed answer
+agreed with a repeatable wrong calculation. Overall P90 rose 32.08% in
+round three and tokens rose 4.68% in round four. The quality and
+consistency requirements were not met.
 
 ### Comparing DeepSeek pre-compaction policies
 

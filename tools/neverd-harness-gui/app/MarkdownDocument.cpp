@@ -108,10 +108,10 @@ bool MarkdownDocument::needsCharacterWrap(const QString &source) const {
 
 // Use the same block index for the gutter and one-based file locations.
 // Positions refer to the rendered UTF-16 document, not offsets in the file.
-int MarkdownDocument::sourceLineStart(int number) const {
+int MarkdownDocument::sourcePosition(int number, int column) const {
   if (number < 1 || number > Document.blockCount())
     return -1;
-  return Document.findBlockByNumber(number - 1).position();
+  return syntax::columnPosition(Document.findBlockByNumber(number - 1), column);
 }
 
 int MarkdownDocument::sourceLineNumber(int position) const {

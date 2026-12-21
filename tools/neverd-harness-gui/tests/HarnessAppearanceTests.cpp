@@ -119,6 +119,32 @@ class HarnessAppearanceTests : public QObject {
     }
   };
 
+  // Sample both straight edges, away from the caret and the rounded ends.
+  // A focus decoration can be drawn over an otherwise unchanged border.
+  static bool evenInputEdges(QQuickWindow &window, QQuickItem *face) {
+    const QImage frame = window.grabWindow();
+    // The software grab can return physical pixels tagged as 1x. Map
+    // scene coordinates using the window, not the image metadata.
+    const auto scale = window.devicePixelRatio();
+    const auto center = face->mapToScene(QPointF(face->width() / 2, 0)) * scale;
+    const int x = qRound(center.x());
+    const int top = qRound(center.y());
+    const int bottom = qRound(center.y() + face->height() * scale) - 1;
+    if (!frame.valid(x, top) || !frame.valid(x, bottom))
+      return false;
+    // Fractional scale can rasterize a hairline across two pixels. Check
+    // the strongest contrast in each band rather than matching one pixel.
+    const auto band = [&](int y, int step) {
+      const int fill = qGray(frame.pixel(x, y + step * qRound(4 * scale)));
+      int contrast = 0;
+      for (int i = 0; i < qRound(2 * scale); ++i)
+        contrast = std::max(contrast,
+                            qAbs(qGray(frame.pixel(x, y + step * i)) - fill));
+      return contrast;
+    };
+    return qAbs(band(top, 1) - band(bottom, -1)) < 20;
+  }
+
   static QPoint textPoint(QQuickItem *editor, int position) {
     QRectF rect;
     QMetaObject::invokeMethod(editor, "positionToRectangle",
@@ -1610,6 +1636,20 @@ ChatComposer {
     QVERIFY(scm.changeAt(26).x() > second);
     QCOMPARE(scm.changeAt(12), QPoint());
     const QString raw = scm.diff();
+    const int first = scm.nextHunk(0, false);
+    const int third = scm.nextHunk(second, false);
+    QCOMPARE(scm.workingHunk(1, true), third);
+    QCOMPARE(scm.workingHunk(12, true), first);
+    QCOMPARE(scm.workingHunk(12, false), second);
+    QCOMPARE(scm.workingHunk(26, false), second);
+    QCOMPARE(scm.workingHunk(26, true), second);
+    QCOMPARE(scm.workingHunk(54, false), first);
+    QVERIFY(scm.hunkText(0).isEmpty());
+    QVERIFY(scm.hunkText(4).isEmpty());
+    QVERIFY(scm.hunkText(2).startsWith("@@ "));
+    QVERIFY(scm.hunkText(2).contains("-line 25\n+small change\n"));
+    QCOMPARE(scm.hunkText(1) + scm.hunkText(2) + scm.hunkText(3),
+             raw.sliced(raw.indexOf("@@ ")));
     const auto columns = scm.splitText();
     QCOMPARE(columns.size(), 2);
     const auto oldLines = columns.first().split('\n');
@@ -1670,6 +1710,7 @@ ChatComposer {
     QCOMPARE(scm.workingLine(scm.nextHunk(1, false)), 0);
     QCOMPARE(scm.changeAt(25),
              QPoint()); // Never map index rows onto a working file.
+    QCOMPARE(scm.workingHunk(25, false), 0);
     scm.stageHunk(scm.nextHunk(1, false));
     ready();
     auto expected = original;
@@ -2487,6 +2528,11 @@ ChatComposer {
     // not split the new grapheme when a closed file has changed on disk.
     QVERIFY(write(QStringLiteral("ae\u0301\U0001F680").toUtf8()));
     QVERIFY(doc.open(root.path(), path, {}, false));
+    QCOMPARE(doc.sourcePosition(0, 1), -1);
+    QCOMPARE(doc.sourcePosition(1, 0), -1);
+    QCOMPARE(doc.sourcePosition(1, 3), 1);
+    QCOMPARE(doc.sourcePosition(1, 5), 3);
+    QCOMPARE(doc.sourcePosition(1, 1000), -1);
     QCOMPARE(doc.restorePosition(1, 3), 1);
     QCOMPARE(doc.restorePosition(1, 5), 3);
     for (const auto &bad :
@@ -2991,7 +3037,9 @@ private:
     QTRY_VERIFY(at(middle));
     auto *field = find("sourceLineInput");
     QVERIFY(field);
-    for (const auto &bad : {"0", "122", "1.5", "-1", "2-1", "1e2", "61:"}) {
+    for (const auto &bad :
+         {"0", "122", "1.5", "-1", "2-1", "1e2", "61:", "61:0", "62:2",
+          "61:5:2", "61-63:4", "61:4294967297"}) {
       field->setProperty("text", bad);
       QTest::keyClick(window, Qt::Key_Return);
       QVERIFY(field->hasActiveFocus());
@@ -3145,6 +3193,27 @@ private:
       QTest::keyClick(window, Qt::Key_Return);
       QTRY_VERIFY(!find("projectFileQuery"));
     };
+    // Columns are one-based document positions, not bytes or wrap rows.
+    open("notes/book.py:61:13");
+    QTRY_COMPARE(body->property("cursorPosition").toInt(),
+                 doc.indexOf(QString::fromUtf8("🌱"), middle));
+    QTRY_VERIFY(at(middle + 11));
+    // A file picker can close before the file pane has finished resizing.
+    // Follow the logical destination across rewrap, but not after scrolling.
+    const auto wideWindow = window->size();
+    window->resize(900, wideWindow.height());
+    QTRY_VERIFY(pane->width() < 900);
+    QTRY_VERIFY(at(middle + 11));
+    window->resize(wideWindow);
+    QTRY_VERIFY(pane->width() >= 900);
+    QTRY_VERIFY(at(middle + 11));
+    pane->setProperty("contentY", 0);
+    window->resize(900, wideWindow.height());
+    QTRY_VERIFY(pane->width() < 900);
+    QTRY_VERIFY(at(0));
+    window->resize(wideWindow);
+    QTRY_VERIFY(pane->width() >= 900);
+    QVERIFY(!at(middle + 11));
     open("notes/book.py:122");
     QTRY_VERIFY(find("sourceLineInput") &&
                 find("sourceLineInput")->hasActiveFocus());
@@ -3599,10 +3668,23 @@ private:
         QTRY_VERIFY(!find("newProjectName"));
       }
       workspace.previewFile(file.fileName());
+      if (check == WindowCheck::Editor) {
+        QTRY_VERIFY(find("previewDocument") &&
+                    find("previewDocument")->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_L, Qt::ControlModifier);
+        QTRY_VERIFY(find("sourceLineInput") &&
+                    find("sourceLineInput")->hasActiveFocus());
+        find("sourceLineInput")->setProperty("text", "1:4");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(find("previewDocument")->hasActiveFocus());
+        QCOMPARE(find("previewDocument")->property("cursorPosition"), 3);
+      }
       click("editPreview");
       QTRY_VERIFY(find("editorText"));
       auto *editor = find("editorText");
       QTRY_VERIFY(editor->hasActiveFocus());
+      if (check == WindowCheck::Editor)
+        QCOMPARE(editor->property("cursorPosition"), 3);
       QCOMPARE(editor->property("text").toString(),
                QString("title = 'One'\nprint(title)\n"));
       QVERIFY(!find("editorSave")->isEnabled());
@@ -3715,9 +3797,39 @@ private:
         QTRY_COMPARE(editor->property("cursorPosition").toInt(), 0);
         QTRY_VERIFY(find("editorChange:1"));
         auto *mark = find("editorChange:1");
-        QTest::mouseClick(
-            window, Qt::LeftButton, {},
-            mark->mapToScene(mark->boundingRect().center()).toPoint());
+        const auto firstMark =
+            mark->mapToScene(mark->boundingRect().center()).toPoint();
+        const auto saved = editor->property("text");
+        QVERIFY(QMetaObject::invokeMethod(editor, "select", Q_ARG(int, 7),
+                                          Q_ARG(int, 2)));
+        QTest::mouseClick(window, Qt::LeftButton, {}, firstMark);
+        QTRY_VERIFY(find("gitPeekText"));
+        auto *peek = find("gitPeekText");
+        QVERIFY(peek->property("readOnly").toBool());
+        QVERIFY(peek->property("text").toString().contains("+# Local only"));
+        QVERIFY(!peek->property("text").toString().contains("diff --git"));
+        QVERIFY(!find("gitPeekPrevious") && !find("gitPeekNext"));
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier);
+        QCOMPARE(QGuiApplication::clipboard()->text(), peek->property("text"));
+        QCOMPARE(find("editorText"), editor);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!find("gitPeekText") && editor->hasActiveFocus());
+        QCOMPARE(editor->property("selectionStart").toInt(), 2);
+        QCOMPARE(editor->property("selectionEnd").toInt(), 7);
+        QCOMPARE(editor->property("cursorPosition").toInt(), 2);
+        // A dirty buffer must never carry locations from the disk snapshot.
+        type("Unsaved");
+        QTRY_VERIFY(!find("editorChange:1"));
+        QTest::keyClick(window, Qt::Key_F5, Qt::AltModifier);
+        QVERIFY(!find("gitPeekText"));
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(editor->property("text"), saved);
+        QTRY_VERIFY(find("editorChange:1"));
+        QTest::keyClick(window, Qt::Key_F5, Qt::AltModifier);
+        QTRY_VERIFY(find("gitPeekText"));
+        click("gitPeekOpen");
+        QTRY_VERIFY(!find("gitPeekText"));
         QTRY_VERIFY(diff().contains("+# Local only"));
         QTRY_VERIFY(find("gitDiffText")->property("cursorPosition").toInt() >=
                     diff().indexOf("@@ "));
@@ -3839,10 +3951,22 @@ private:
         ready("gitHistory");
         click("gitHistory");
         ready("gitHistoryFile:notes.py");
-        click("gitHistoryScope");
-        ready("gitHistoryScope");
         auto *log = find("gitCommits");
         QVERIFY(log);
+        const auto currentRow = [&] {
+          return log->property("currentItem").value<QQuickItem *>();
+        };
+        QTRY_VERIFY(log->hasActiveFocus() && currentRow());
+        auto *inspected = currentRow();
+        QVERIFY(inspected->property("chosen").toBool());
+        QTest::keyClick(window, Qt::Key_Down);
+        QTRY_VERIFY(currentRow() && currentRow() != inspected);
+        QVERIFY(currentRow()->property("highlighted").toBool());
+        QVERIFY(!currentRow()->property("chosen").toBool());
+        QVERIFY(inspected->property("chosen").toBool());
+        QVERIFY(!inspected->property("highlighted").toBool());
+        click("gitHistoryScope");
+        ready("gitHistoryScope");
         QTRY_VERIFY(log->hasActiveFocus() &&
                     log->property("count").toInt() == 2);
         QTest::keyClick(window, Qt::Key_Down);
@@ -3924,9 +4048,38 @@ private:
       QCoreApplication::processEvents();
       QCOMPARE(editor->property("cursorPosition").toInt(), second);
 
-      // Selecting up to column 1 of the next line indents only the first.
+      // File locations round-trip from the editor to Quick Open without
+      // changing the text. An invalid jump leaves the field open.
+      QTest::keyClick(window, Qt::Key_L, Qt::ControlModifier);
+      QTRY_VERIFY(find("editorFind") && find("editorFind")->hasActiveFocus());
+      find("editorFind")->setProperty("text", "2:55");
+      QTest::keyClick(window, Qt::Key_Return);
+      QVERIFY(find("editorFind") && find("editorFind")->hasActiveFocus());
+      QCOMPARE(editor->property("cursorPosition").toInt(), second);
+      find("editorFind")->setProperty("text", "2:7");
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(editor->hasActiveFocus());
+      QCOMPARE(editor->property("cursorPosition").toInt(), second + 6);
+      QTest::keyClick(window, Qt::Key_C,
+                      Qt::ControlModifier | Qt::ShiftModifier);
+      QCOMPARE(QGuiApplication::clipboard()->text(), "notes.py:2:7");
+      editor->setProperty("cursorPosition", 0);
+      QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
+      QTRY_VERIFY(find("projectFileQuery") &&
+                  find("projectFileQuery")->hasActiveFocus());
+      type(QGuiApplication::clipboard()->text());
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(editor->hasActiveFocus());
+      QCOMPARE(editor->property("cursorPosition").toInt(), second + 6);
+      QVERIFY(!find("editorSave")->isEnabled());
+
+      // A selection ending at column 1 of the next line refers only
+      // to the first line, both for copying a location and indenting.
       QVERIFY(QMetaObject::invokeMethod(editor, "select", Q_ARG(int, 0),
                                         Q_ARG(int, second)));
+      QTest::keyClick(window, Qt::Key_C,
+                      Qt::ControlModifier | Qt::ShiftModifier);
+      QCOMPARE(QGuiApplication::clipboard()->text(), "notes.py:1:1");
       QTest::keyClick(window, Qt::Key_Tab);
       QTRY_COMPARE(editor->property("text").toString(),
                    QString("    title = 'One'\nprint(title)\n"));
@@ -4460,7 +4613,7 @@ private:
         const QImage frame = window->grabWindow();
         // Inside the top edge, clear of the text and the right-hand arrow.
         const auto point = face->mapToScene(QPointF(face->width() / 2, 4));
-        const auto pixel = (point * frame.devicePixelRatio()).toPoint();
+        const auto pixel = (point * window->devicePixelRatio()).toPoint();
         return frame.valid(pixel) ? frame.pixelColor(pixel) : QColor{};
       };
       QTRY_COMPARE(fieldFill().rgba(),
@@ -4667,11 +4820,42 @@ private:
       QVERIFY(!workspace.modelSettings()["automaticAdvisor"].toBool());
       QTest::keyClick(window, Qt::Key_Escape);
       QTRY_VERIFY(!find("advisorModel"));
+      // With a saved advisor the question receives focus directly. Its
+      // whole input, not just the caret, must clear the fixed footer.
+      const auto normal = appearance.preferences();
+      auto large = normal;
+      large["interfacePx"] = 22;
+      QCOMPARE(appearance.save(large), QString{});
+      const auto size = window->size();
+      window->resize(820, 670);
       command(main, "/advisor");
       QTRY_VERIFY(find("effortAdvisor"));
       QVERIFY(find("effortAdvisor")->property("checked").toBool());
+      auto *bar = find("formScrollBar");
+      auto *model = find("advisorModel");
+      auto *question = find("advisorText");
+      QVERIFY(bar && model && question);
+      QTRY_VERIFY(bar->property("size").toReal() < 1);
+      const auto inView = [bar](QQuickItem *item) {
+        // TextArea's boundingRect can cover just the text. Include
+        // the whole editor even when the question is still empty.
+        const auto top = item->mapToItem(bar, QPointF{}).y();
+        return item->hasActiveFocus() && top >= -1 &&
+               top + item->height() <= bar->height() + 1;
+      };
+      QTRY_VERIFY(inView(question));
+      model->forceActiveFocus(Qt::BacktabFocusReason);
+      QTRY_VERIFY(inView(model));
+      const auto scroll = bar->property("position").toReal();
+      question->forceActiveFocus(Qt::MouseFocusReason);
+      QCOMPARE(bar->property("position").toReal(), scroll);
+      model->forceActiveFocus(Qt::MouseFocusReason);
+      question->forceActiveFocus(Qt::TabFocusReason);
+      QTRY_VERIFY(inView(question));
       QTest::keyClick(window, Qt::Key_Escape);
       QTRY_VERIFY(!find("advisorModel"));
+      window->resize(size);
+      QCOMPARE(appearance.save(normal), QString{});
       main->forceActiveFocus();
       QTest::keyClick(window, Qt::Key_Escape);
       QVERIFY(!find("promptQuery"));
@@ -5683,23 +5867,28 @@ Row {
       QCOMPARE(color("focusBorder"), appearance.chromeColor("Focus", mode));
       // The workbench accent still belongs to links and selection, not
       // the full-width perimeter of a text field.
-      for (const auto *role : {"draftFocus", "inputFocus"}) {
-        const QColor edge = color(role);
-        QVERIFY2(edge.isValid() && edge.alpha() && edge.red() == edge.green() &&
-                     edge.red() == edge.blue(),
-                 role);
-        QVERIFY(edge != color("inputLine"));
-      }
+      const auto neutral = [](QColor ink) {
+        return ink.isValid() && ink.alpha() && ink.red() == ink.green() &&
+               ink.red() == ink.blue();
+      };
+      QVERIFY(neutral(color("fieldActive")));
       QCOMPARE(color("text"), appearance.chromeColor("Text", mode));
       QCOMPARE(color("prose"), appearance.themeColor("CodeDefault", mode));
       if (appearance.highContrast()) {
         QCOMPARE(color("composerActive"), color("raised"));
-        QCOMPARE(color("inputFocus"), color("emphasis"));
+        QCOMPARE(color("fieldActive"), color("raised"));
+        QCOMPARE(color("draftLine"), color("inputLine"));
         continue;
       }
       QVERIFY(color("composerActive") != color("composer"));
-      QVERIFY(color("inputFocus").alpha() > color("draftFocus").alpha());
-      QVERIFY(color("inputFocus").alpha() > color("fieldHover").alpha());
+      QVERIFY(neutral(color("draftLine")));
+      // No focus stripe: depth distinguishes the field from its neighbours.
+      const int edge = color("draftLine").red();
+      for (const auto *role : {"composer", "composerActive"})
+        QVERIFY(qAbs(edge - color(role).red()) < 52);
+      QVERIFY(neutral(color("fieldLine")));
+      QVERIFY(neutral(color("fieldPaper")));
+      QVERIFY(color("fieldActive").red() > color("fieldPaper").red());
       // Large fills must not pick up the hue of the activity icon.
       for (const char *role :
            {"composer", "composerActive", "raised", "userBubble", "replyHeader",
@@ -5709,6 +5898,80 @@ Row {
         QVERIFY2(qAbs(fill.blue() - fill.red()) <= 1 &&
                      qAbs(fill.green() - fill.red()) <= 1,
                  role);
+      }
+    }
+  }
+
+  void formFocusChangesTheSurfaceNotTheEdges() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QVERIFY(useEnglish(appearance).isEmpty());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(&engine);
+    const auto path = QFINDTESTDATA("../ui/Field.qml");
+    component.setData(
+        R"(
+import QtQuick
+Column {
+    Field { objectName: "name"; width: 240 }
+    ChoiceField { objectName: "picker"; width: 240; model: ["One", "Two"] }
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("FormFocus.qml")));
+    QQuickWindow window;
+    window.resize(280, 140);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *panel = qobject_cast<QQuickItem *>(root.get());
+    QVERIFY(panel);
+    panel->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto prefs = appearance.preferences();
+    for (const auto *mode : {"dark", "light", "hc-dark", "hc-light"}) {
+      prefs["theme"] = mode;
+      QVERIFY(appearance.save(prefs).isEmpty());
+      for (const auto *name : {"name", "picker"}) {
+        auto *input = panel->findChild<QQuickItem *>(name);
+        QVERIFY(input);
+        auto *face = input->property("background").value<QQuickItem *>();
+        QVERIFY(face);
+        panel->forceActiveFocus();
+        QTest::mouseMove(&window, QPoint(260, 110));
+        QTRY_VERIFY(!input->property("hovered").toBool());
+        const auto edge = [&] {
+          return QQmlProperty(face, "border.color").read().value<QColor>();
+        };
+        const auto paper = [&] {
+          return face->property("color").value<QColor>();
+        };
+        const QColor idle = edge();
+        const QColor resting = paper();
+        const auto size = face->size();
+        input->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(input->hasActiveFocus());
+        QCOMPARE(face->size(), size);
+        QCOMPARE(edge() != idle, appearance.highContrast());
+        const QColor focus = edge();
+        if (!appearance.highContrast())
+          QTRY_VERIFY(paper() != resting);
+        const auto active = paper();
+        QTest::mouseMove(&window, input->mapToScene({20, 12}).toPoint());
+        QTRY_VERIFY(input->property("hovered").toBool());
+        QCOMPARE(edge(), focus);
+        QCOMPARE(paper(), active);
+        QCOMPARE(QQmlProperty(face, "border.width").read().toInt(),
+                 appearance.highContrast() ? 2 : 1);
+        QTRY_VERIFY(evenInputEdges(window, face));
+        QTest::mouseMove(&window, QPoint(260, 110));
+        panel->forceActiveFocus();
+        QTRY_COMPARE(edge(), idle);
+        QTRY_COMPARE(paper(), resting);
+        input->forceActiveFocus(Qt::MouseFocusReason);
+        QTRY_COMPARE(paper(), active);
+        QCOMPARE(edge(), focus);
+        panel->forceActiveFocus();
       }
     }
   }
@@ -7331,7 +7594,10 @@ InputQueue {
   void composerFocusCoversTheEmptyScrollViewAndPadding() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
-    appearance.refresh();
+    QVERIFY(useEnglish(appearance).isEmpty());
+    auto prefs = appearance.preferences();
+    prefs["theme"] = "dark";
+    QVERIFY(appearance.save(prefs).isEmpty());
     QQmlEngine engine;
     engine.rootContext()->setContextProperty("appearance", &appearance);
     const auto path = QFINDTESTDATA("../ui/ChatComposer.qml");
@@ -7379,10 +7645,12 @@ ComposerSurface {
     for (const auto &point :
          {QPoint(55, 26), QPoint(215, 70), QPoint(7, 36), QPoint(125, 6)}) {
       panel->forceActiveFocus();
-      QCOMPARE(edge(), theme->property("inputLine").value<QColor>());
+      const QColor idle = edge();
+      QCOMPARE(panel->property("color"), theme->property("composer"));
       QTest::mouseClick(&window, Qt::LeftButton, {}, point);
       QTRY_VERIFY(input->hasActiveFocus());
-      QCOMPARE(edge(), theme->property("draftFocus").value<QColor>());
+      QCOMPARE(edge(), idle);
+      QCOMPARE(panel->property("color"), theme->property("composerActive"));
       auto *caret = input->findChild<QQuickItem *>("composerCaret");
       QVERIFY(caret);
       QTRY_VERIFY(caret->isVisible() && caret->opacity() == 1);
@@ -7393,8 +7661,15 @@ ComposerSurface {
       QCOMPARE(input->property("text").toString(), "");
     }
     panel->forceActiveFocus();
-    input->forceActiveFocus(Qt::TabFocusReason);
-    QCOMPARE(edge(), theme->property("inputFocus").value<QColor>());
+    for (const auto reason : {Qt::TabFocusReason, Qt::BacktabFocusReason,
+                              Qt::ShortcutFocusReason}) {
+      input->forceActiveFocus(reason);
+      QCOMPARE(edge(), theme->property("draftLine").value<QColor>());
+      QCOMPARE(panel->property("color"), theme->property("composerActive"));
+      QTRY_VERIFY(evenInputEdges(window, panel));
+      panel->forceActiveFocus();
+      QCOMPARE(panel->property("color"), theme->property("composer"));
+    }
     QSignalSpy clicked(tool, SIGNAL(clicked()));
     QTest::mouseClick(&window, Qt::LeftButton, {}, {35, 105});
     QCOMPARE(clicked.size(), 1);

@@ -121,10 +121,11 @@ Popup {
         Layout.minimumWidth: 0
         implicitHeight: Theme.navigationHeight + 2
         font.pointSize: Theme.smallPointSize
-        background: Rectangle {
+        background: InputSurface {
             radius: height / 2
-            color: "transparent"
-            border.color: Theme.fieldEdge(parent.activeFocus, parent.hovered)
+            paper: "transparent"
+            focused: parent.activeFocus
+            hovered: parent.hovered
         }
     }
     component SectionButton: ActionButton {

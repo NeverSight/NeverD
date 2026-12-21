@@ -248,9 +248,11 @@ Dialog {
         color: Theme.text; padding: 12
         selectionColor: Theme.selection; selectedTextColor: Theme.selectionText
         ContextMenu.menu: EditMenu { editor: gatewayText }
-        background: Rectangle {
-            color: Theme.content; radius: Theme.controlRadius
-            border.color: Theme.fieldEdge(gatewayText.activeFocus, gatewayText.enabled && gatewayText.hovered)
+        background: InputSurface {
+            paper: Theme.content
+            activePaper: Theme.composer
+            focused: gatewayText.activeFocus
+            hovered: gatewayText.enabled && gatewayText.hovered
         }
     }
 

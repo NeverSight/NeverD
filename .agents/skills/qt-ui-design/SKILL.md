@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.84"
+  version: "1.85"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Separate file history, comparisons, saved and staged changes. Check tab recovery, resize grips and neutral pointer and keyboard focus in drafts and forms."
+  changelog: "Use paper and caret for input focus, not an underline. Check source locations across rewrap and in-place previews of reviewed Git changes."
 ---
 # Qt UI Design
 
@@ -28,13 +28,13 @@ for the same Dark+ or Light+ paper and rails, with quieter chat controls.
 Check the two inputs, their keyboard paths and a rendered answer, not just
 the welcome page. Never blend an icon color into the reading background.
 In forms, compare the title, field name, value and help at normal and
-large type. Reserve a clear focus edge for the active control; pointer
-hover must not suggest a different field is accepting input. Keep checked
-icons free of blue rings and file tabs free of a raised top stripe.
-Use the shared ComposerSurface for both drafts. Distinguish mouse focus,
-keyboard focus and an idle draft by depth and a neutral edge, not a bright
-accent outline. Check the active form field, the selected text inside it,
-both drafts open and the two high-contrast themes separately.
+large type. Keep checked icons free of blue rings and file tabs free of a
+raised top stripe. For Harness inputs use the same quiet fill change on
+click, Tab, Backtab and shortcut focus. No underline, bright perimeter or
+accent wash. Keep the caret distinct from a selection. Use InputSurface
+for forms. Put a hovered field next to the active one in both light and
+dark themes. Check the complete ink outline in both high-contrast themes
+and confirm that switching focus never moves the text.
 Compare the same conversation before and after the change. Include a code
 fence, a parked draft and a finished tool call. Check Copy, Edit and More
 before moving the pointer. Include one failed tool in an otherwise successful
@@ -77,7 +77,10 @@ repository, review two separated Git blocks, stage just the later one,
 then re-stage externally before confirming. Filter out a staged file and
 check that review still lists it. In a side-by-side diff, check different
 numbers of old and new lines, Unicode edits and the jump from a hunk
-header to the corresponding file. Replace whole words in a backwards
+header to the corresponding file. Peek at a late change from its gutter
+mark, copy just the patch text and return to the same selection. Paste a
+file location into Quick Open, change the rail width and edit from that
+column. Replace whole words in a backwards
 selection. Undo once and verify the text on both sides stayed intact.
 Initialize a disposable folder, inspect a past commit and publish to a
 local bare remote. Verify the result in a second clone. Commit and publish
@@ -431,7 +434,7 @@ A screen looks calm when each part is only as loud as its job. It looks wrong, a
 - In a command row, give each secondary action an icon and a verb, not a gray tile. In NeverD use `styleCommandButton` on the existing push button. Keep its translated text and shortcuts. At rest they sit directly on the window; a disabled one dims in place. Keep a thin edge on standalone text-only buttons so they cannot be mistaken for labels.
 - Test the shortest window with optional groups expanded, not just the opening view. A visible widget can be two pixels tall. Give the form a scrollable body before controls collapse, keep Stop and diagnostics reachable, and put away only fields that cannot apply in the selected mode. See [short windows](references/neverd-desktop.md#resizing-is-part-of-the-design).
 - Start from what the user does. A path owns its file picker (`FilePathEdit`); keep a separate folder command if directories mean something different. A filter owns a passive search cue and Clear (`makeFilterEdit`). A result picker with no results can wait; never hide the inputs or diagnostics needed to get there.
-- Preserve the distinction between typing, choosing, acting and selecting, not the same shade on every surface. In NeverD compare the same form in Dark+, Light+, both high contrast palettes and while following System. Keep list selection off button faces. Show input focus on the edge. Check that a primary-looking command does not accidentally take Return from an editor. See [control states](references/neverd-desktop.md#control-states).
+- Preserve the distinction between typing, choosing, acting and selecting, not the same shade on every surface. In NeverD compare the same form in Dark+, Light+, both high contrast palettes and while following System. Keep list selection off button faces. Check the workbench focus edge and the Harness fill change separately. Check that a primary-looking command does not accidentally take Return from an editor. See [control states](references/neverd-desktop.md#control-states).
 - Check the row at rest, under the pointer, pressed, checked and with keyboard focus. Keep the focus frame and high-contrast outlines. Check the populated result, not just the empty window: switch tabs, select a row and page forward. Compare the number of wrapped rows and room for the page count before and after adding icons, also at a narrow width with a long translation.
 
 **Read a tab and the toolbar below it together.**
@@ -540,7 +543,7 @@ A panel that floats over a workbench (a chat, a quick input, a palette) is place
 **Lay out a conversation as an editor's chat view.** Visual Studio Code's chat view, measured from its sources, sets the layout; the last two rules come from reviewing a panel built on it.
 - An empty conversation says what the view does in the middle of the panel: the view's mark at about 40 pixels in the secondary text color, a heading a step larger than the panel's title, and a short message centered at a measure of about 40 average characters. A welcome anchored to the top left a dead band under it.
 - Offer first questions as compact chips as wide as their words, just above the composer, outlined at a tenth of white on a dark theme and of black on a light one (VS Code's `chat.requestBorder`), and in the theme's border color in high contrast. Full-width outlined rows read as a form.
-- Make the composer one box in the input fill, outlined in the focus color while the prompt has focus: the prompt, then what the question takes along, then the send button. Show that context once, as one chip whose cross leaves it out and which then turns dashed and italic with a plus that takes it back. A context line above the conversation and an "attach selection" check box below the prompt said the same thing twice.
+- Make the composer one box in the input fill, with a clear focus cue that does not compete with the text: the prompt, then what the question takes along, then the send button. Show that context once, as one chip whose cross leaves it out and which then turns dashed and italic with a plus that takes it back. A context line above the conversation and an "attach selection" check box below the prompt said the same thing twice.
 - When the view cannot send yet, say why in the context chip's place, beside a send button that waits. A placeholder alone leaves the waiting button unexplained once typing hides it.
 - Type prose in the interface font, as VS Code's chat input does, even where the application types its text fields in a code font. Grow the prompt with its lines, two to eight, then scroll; measure the laid-out lines, because a line mixing scripts (Chinese among Latin) is taller than the font's line.
 - Keep the window's one accent on the send button: the mark, the chips and the entry toggle stay gray.

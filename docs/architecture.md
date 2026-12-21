@@ -6969,6 +6969,13 @@ graph and machine-body caches. Each selection owns independent output IR,
 replays the ordinary proof obligations and recomputes caller-dependent
 register/argument summaries. Exact candidate and verified-entry inventories
 bind reuse; selection cannot silently change a cached function's boundaries.
+For a non-relocatable PE32 selection that adds one entry to the same symbol
+inventory, a raw x87 projection from a complete lift may be read from the
+symbol cache if the ordered lookup charge stays the same. A page mask covers
+every entry test and successor interval, including unsuccessful searches;
+an overlap or collision forces a rebuild. Exact-count scratch proofs and
+dependencies on callee no-return proofs also prevent transfer. This shares
+neither the selection's proof budget nor the resulting call contract.
 No-return answers (proofs, screens and stated calls) depend only on the image
 and those facts, so later selections keep them, up to
 `kMaxRetainedNoReturnAnswers`; the screened instructions behind them and the
@@ -13952,7 +13959,13 @@ a later walk at the same depth from reviving stale entries. Concrete results
 with no pending dependency retain their ordinary batch lifetime. Context-free
 transparent cycles retain the existing shared generation guard; memory-context
 resets also invalidate those entries in the value memo. Neither cache bypasses
-incomplete-proof rejection.
+incomplete-proof rejection. A reopened value walk can reuse the position of
+its first candidate writer in the same immutable block prefix and lane, not
+the prior proof. It pays the complete scan again, including a miss. A merge
+with one arm pays for its root key without formatting a name it cannot use.
+Clearing a batch memo destroys all values immediately; only node storage is
+recycled within the enclosing query.
+
 A value cycle names the register or temporary whose query is already on the
 stack. An exact full-width copy carries that token into another register and
 back, so a callee-saved save, a clobber, a call that preserves the saved

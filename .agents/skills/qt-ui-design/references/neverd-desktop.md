@@ -2080,12 +2080,17 @@ the workbench.
   Check the first editable field, not just the focus of the dialog. Test
   Enter between fields and Escape back to the draft. Enter must not
   create a project while the user is still entering the folder.
-- Reuse the path-and-line picker for reading and editing. Prefer a
-  literal path over a colon suffix. Jump to source lines, not wrapped
-  rows or rendered Markdown offsets. Preview a jump without losing the
-  selection. Esc restores both scroll axes. Horizontal scrolling moves
-  text, never the gutter. Copy a project-relative location without bidi
-  controls. Attaching an excerpt only updates the draft.
+- Use the same listed paths, line, line:column and range syntax for
+  reading and editing. Try a literal filename ending in a colon and
+  digits first. Use one-based UTF-16 positions at grapheme boundaries,
+  never wrapped rows or displayed Markdown offsets. Check a combined
+  character, a very long line, a blank line and a reversed selection.
+  Carry the location through the pencil and Quick Open. Resize a rail
+  during the jump: reveal the destination again after rewrap, but never
+  pull a reader back after a scroll. Preserve the selection during live
+  preview. Esc restores both axes. Horizontal scrolling moves text,
+  never the gutter. Copy the relative location without bidi controls.
+  Attaching an excerpt only updates the draft.
 - Keep file, folder and save dialogs inside the Harness window. Use the
   same sheet heading, small actions, quiet selection and themed focus
   outlines as other forms. Show hidden files only on request. Test
@@ -2139,6 +2144,12 @@ the workbench.
   Stage and unstage the second hunk after a line-count change in the first,
   then inspect the index and working file separately. Never show saved
   gutter marks on unsaved text or treat a staged line as a working line.
+  Show a reviewed block beside the saved line on request, not on hover.
+  Keep the numbers and diff tints outside the copied patch. Check a mark
+  deep in a long block, previous/next across both ends, Esc back to the
+  insertion point and Enter into that exact diff. Never fetch or stage
+  from a preview. Close it when the anchor scrolls out of view or the
+  snapshot ceases to apply.
   A path filter changes the view, not the commit set. Differentiate no
   matches from a clean tree. Check the entire staged list under an empty
   filter result. Escape must close the filter before the editor.
@@ -2177,8 +2188,10 @@ the workbench.
   pagination, a deleted file, explicit commit ID copy and empty commits.
   In a narrow layout stack the commit and file lists. Repeat Down through
   a page at large font sizes: keep the keyboard cursor visible even before
-  activation, and the inspected commit distinct. Enter reads the commit
-  or opens its patch without moving the cursor. Never turn a past revision
+  activation. Give just the moving row the neutral selection and an
+  Enter cue. Leave the check on the inspected commit until activation.
+  Reserve the focus outline for high contrast. Enter reads the commit or
+  opens its patch without moving the cursor. Never turn a past revision
   into an editable buffer or a stageable hunk. When a fetch shows the
   branch is behind, explain why pushing is unavailable. Never carry that
   state over to another remote or a distinct push URL.
@@ -2689,17 +2702,25 @@ dense tool window; a window that holds a conversation takes these instead
   both the UI point size and its own explicit pixel size.
 - Keep `Focus` available to navigation and selection. A saturated ring
   around an entire 736 px prompt competes with the text. Use the same
-  `ComposerSurface` for the main and side drafts. Lift the focused fill
-  slightly; use a quiet neutral edge for a click and the stronger form
-  edge for Tab, Backtab or shortcut focus. Keep the caret and selected
-  text independent. In both contrast themes retain the input paper and
-  use a two-pixel ink edge on the active draft without changing layout.
-  Check `/`, transferring focus between both chats, the project name,
-  the model picker and an inline edit. Form focus wins over hover.
+  `ComposerSurface` for the main and side drafts. Keep an opaque neutral
+  outline at rest and in use. A translucent edge over a changing fill
+  can still flash. Use the same neutral paper lift and caret on pointer,
+  Tab, Backtab and shortcut focus. Do not add an underline or turn one
+  edge into a focus strip. Let short fields lift a little more than chat
+  drafts so the destination is clear among similar fields. Reuse
+  `InputSurface` for multiline forms, pickers and search. In both
+  high-contrast themes keep a full two-pixel ink outline without moving
+  text. Sample opposite edges at actual scale. Check both chats, a
+  selection, project name, model picker and settings search. Focus beats
+  hover and the disabled state must not look editable.
+- In a short form, walk focus both ways at large type. Qt Quick text
+  fields and text areas expose focusReason, not Control.visualFocus.
+  Reveal the nested editor viewport above the footer, not its whole
+  document. Open a configured advisor, Tab back and forth to the model,
+  then confirm that a click does not pull the scroll position back.
 - Use the workbench icon roles, not hand-picked RGBs. Navigation blue
   marks activity, amber file ink identifies a draft and teal list ink
-  marks a result or copy confirmation. A thin focus edge identifies the
-  active input; don't recolor the entire field. Keep
+  marks a result or copy confirmation. Keep
   Save and Send on the same scale, including hover and press. Preserve
   both high-contrast surface/ink pairs and edges. Mirror the menu content
   explicitly: its overlay is not a child of the mirrored transcript.

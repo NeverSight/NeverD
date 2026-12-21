@@ -3820,7 +3820,10 @@ void HarnessLoop::next() {
     const auto plain = ContextUsage::estimate(
         ProviderCodec::request(requestProfile, System, History, {}));
     turn.CalculationCost = replay + std::max<qint64>(0, replay - plain);
-    if (turn.ExpectedOutputSavings <= turn.CalculationCost) {
+    // A measured class can only tighten the original break-even test.
+    // A zero forecast is a veto, never a fallback to the pooled estimate.
+    if (turn.CalculationForecast.value_or(turn.ExpectedOutputSavings) <=
+        turn.CalculationCost) {
       CompactCalculation = false;
       Calculation = CalculationPhase::Off;
       VisibleTools = {};
@@ -4064,6 +4067,10 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
   if (turn.CalculationCost) {
     receipt["calculationCost"] = turn.CalculationCost;
     receipt["expectedOutputSavings"] = turn.ExpectedOutputSavings;
+    if (!turn.CalculationClass.isEmpty())
+      receipt["calculationClass"] = turn.CalculationClass;
+    if (turn.CalculationForecast)
+      receipt["calculationForecast"] = *turn.CalculationForecast;
   }
   if (ReviewTokens)
     receipt["reviewTokens"] = ReviewTokens;
