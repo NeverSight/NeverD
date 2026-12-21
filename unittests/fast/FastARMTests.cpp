@@ -768,4 +768,32 @@ TEST(FastARM, AJumpThroughARegisterGoesToTheThumbCodeItsAddressMarks) {
       << All;
 }
 
+// A register the text gives a call's result, here the one the first
+// argument comes in, is a variable of numbers, whatever was read through
+// the parameter before.
+//
+//   ra: push {r4, lr}; ldrb r4, [r0]; cbz r4, 1f; bl g; 1: ldrb r0, [r0];
+//       pop {r4, pc}
+//   g:  adds r0, r0, #1; bx lr
+TEST(FastARM, ARegisterACallsResultIsWrittenToStaysANumber) {
+  static constexpr uint8_t Text[] = {0x10, 0xb5, 0x04, 0x78, 0x0c, 0xb1, 0x00,
+                                     0xf0, 0x03, 0xf8, 0x00, 0x78, 0x10, 0xbd,
+                                     0x00, 0xbf, 0x40, 0x1c, 0x70, 0x47};
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::Thumb;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Text), std::end(Text));
+  const std::string All =
+      fasttest::decompile(Image, {{0x401000, "ra"}, {0x401010, "g"}});
+  const std::string Function = functionText(All, "ra");
+  EXPECT_NE(Function.find("ra(uint32_t r0)\n"), std::string::npos) << All;
+  EXPECT_NE(Function.find("        r0 = v1;\n"), std::string::npos) << All;
+}
+
 } // namespace

@@ -103,6 +103,26 @@ bool ParameterReads::assigns(uint32_t Cell) const {
   return false;
 }
 
+bool ParameterReads::reassigns(uint32_t Cell) const {
+  const unsigned Index = Flow->indexOf(Cell);
+  if (Index >= 64)
+    return assigns(Cell);
+  const uint32_t Results[3] = {Registers.IntegerResult,
+                               Registers.IntegerResultHigh,
+                               Registers.FloatResult};
+  for (uint32_t Id : Graph->Order) {
+    if (!Flow->liveOut(Id, Cell))
+      continue;
+    if ((Flow->reassigns(Id) >> Index) & 1)
+      return true;
+    const BlockBody &B = Body->Blocks[Id];
+    for (unsigned K = 0; K < 3; ++K)
+      if (Results[K] == Cell && B.ResultOf[K] != NoStatement)
+        return true;
+  }
+  return false;
+}
+
 void ParameterReads::widths(
     llvm::ArrayRef<uint8_t> LeftOut, llvm::ArrayRef<uint8_t> Floats,
     std::vector<uint8_t> &Bytes,
@@ -591,12 +611,16 @@ void ParameterReads::pointers(
       } else if (N.Kind != ValueKind::Constant) {
         Beside = Offsets ? V : NoValue;
         Offsets = false;
-      } else if (N.Aux != ValueGraph::NotAddress ||
+      } else if (const int64_t Number =
+                     N.Size <= 8 ? Values.signedConstant(V) : 0;
+                 N.Aux != ValueGraph::NotAddress ||
                  (Image.containsVA(Values.constantBits(V)) &&
-                  !Image.containsVA(0))) {
+                  !Image.containsVA(0)) ||
+                 Number >= int64_t(limits::kMaxRecordOffset) ||
+                 Number <= -int64_t(limits::kMaxRecordOffset)) {
         // An address the code names as one, or a number that can only be
         // one: where the image lies at no low address, no offset into a
-        // record reaches it.
+        // record reaches it, and none reaches as far as a device's.
         Indexes = true;
       }
     }
