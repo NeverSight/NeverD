@@ -187,6 +187,8 @@ private:
     bool VerifyCalculation = false;
     bool GuardCalculation = false;
     int ExpectedOutputSavings = 0;
+    QString CalculationClass;
+    std::optional<int> CalculationForecast;
     qint64 CalculationCost = 0;
   };
   TurnProfile profileForTurn() const;

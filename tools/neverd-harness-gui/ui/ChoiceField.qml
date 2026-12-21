@@ -8,6 +8,7 @@ ComboBox {
     // until the pointer is on it, for a picker inside another surface.
     property bool quiet: false
     wheelEnabled: false
+    hoverEnabled: true
     // The width that shows the longest choice whole, for a picker beside
     // its label: a fixed width cut a longer language's choices.
     readonly property int fittingWidth: {
@@ -28,20 +29,21 @@ ComboBox {
         text: control.displayText
         textFormat: Text.PlainText
         color: !control.enabled ? Theme.disabledText
-             : control.quiet && !control.hovered && !control.popup.visible ? Theme.secondary : Theme.text
+             : control.activeFocus || control.popup.visible ? Theme.emphasis
+             : control.quiet && !control.hovered ? Theme.secondary : Theme.text
         font: control.font
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
     }
-    background: Rectangle {
+    background: InputSurface {
         radius: control.quiet ? Theme.toolRadius : Theme.controlRadius
-        color: control.quiet ? (control.hovered || control.popup.visible ? Theme.hover : "transparent")
-             : control.enabled ? Theme.raised : Theme.controlDisabled
-        Behavior on color { ColorAnimation { duration: 110 } }
-        border.width: control.quiet && !control.visualFocus
-                      && !(Theme.highContrast && (control.hovered || control.popup.visible)) ? 0 : 1
-        border.color: control.quiet ? (control.visualFocus ? Theme.focusBorder : Theme.toolHoverBorder)
-                    : Theme.fieldEdge(control.activeFocus || control.popup.visible, control.enabled && control.hovered)
+        paper: control.quiet ? (control.hovered || control.popup.visible ? Theme.hover : "transparent")
+                             : Theme.fieldPaper
+        activePaper: control.quiet ? Theme.rowSelected : Theme.fieldActive
+        focused: control.quiet ? control.visualFocus : control.activeFocus || control.popup.visible
+        hovered: !control.quiet && control.enabled && control.hovered
+        outline: !control.quiet ? Theme.fieldLine
+               : Theme.highContrast && (control.hovered || control.popup.visible) ? Theme.toolHoverBorder : "transparent"
     }
     indicator: Icon {
         name: "chevron_down"

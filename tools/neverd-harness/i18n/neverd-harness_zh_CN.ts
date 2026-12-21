@@ -67,8 +67,8 @@
 <context>
     <name>CodeEditor</name>
     <message>
-        <source>No such line</source>
-        <translation>行号超出范围</translation>
+        <source>No such line or column</source>
+        <translation>行号或列号超出范围</translation>
     </message>
     <message>
         <source>No matches</source>
@@ -141,6 +141,10 @@
     <message>
         <source>Unified diff</source>
         <translation>统一差异视图</translation>
+    </message>
+    <message>
+        <source>Preview change</source>
+        <translation>预览改动</translation>
     </message>
 </context>
 <context>
@@ -1869,8 +1873,8 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
-        <source>Search files or paste path:line</source>
-        <translation>搜索文件或粘贴“路径:行号”</translation>
+        <source>Search files or paste path:line:column</source>
+        <translation>搜索文件或粘贴“路径:行号:列号”</translation>
     </message>
     <message>
         <source>Pin conversation</source>
@@ -3130,8 +3134,8 @@ Notes, scripts and reports appear here.</source>
         <translation>自动换行</translation>
     </message>
     <message>
-        <source>Line or range, e.g. 12 or 12-18</source>
-        <translation>行号或范围，如 12 或 12-18</translation>
+        <source>Line, line:column or range, e.g. 12, 12:4 or 12-18</source>
+        <translation>行号、行:列或范围，如 12、12:4 或 12-18</translation>
     </message>
 </context>
 <context>
@@ -5761,6 +5765,14 @@ Notes, scripts and reports appear here.</source>
         <source>Stage or unstage block</source>
         <translation>暂存或取消暂存当前块</translation>
     </message>
+    <message>
+        <source>Preview next change</source>
+        <translation>预览下一处改动</translation>
+    </message>
+    <message>
+        <source>Preview previous change</source>
+        <translation>预览上一处改动</translation>
+    </message>
 </context>
 <context>
     <name>QueryField</name>
@@ -6593,6 +6605,13 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Use an existing repository. Git handles authentication. Do not paste a password or token.</source>
         <translation>填写已有仓库的地址。由 Git 处理身份验证，请勿粘贴密码或令牌。</translation>
+    </message>
+</context>
+<context>
+    <name>GitHunkPreview</name>
+    <message>
+        <source>Open full diff</source>
+        <translation>打开完整差异</translation>
     </message>
 </context>
 </TS>

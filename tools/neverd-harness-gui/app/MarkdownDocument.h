@@ -36,7 +36,7 @@ public:
   Q_INVOKABLE QVariantList languages() const;
   Q_INVOKABLE bool needsCharacterWrap(const QString &source) const;
   Q_INVOKABLE int sourceLineCount() const { return Document.blockCount(); }
-  Q_INVOKABLE int sourceLineStart(int number) const;
+  Q_INVOKABLE int sourcePosition(int number, int column = 1) const;
   Q_INVOKABLE int sourceLineNumber(int position) const;
   Q_INVOKABLE QVariantList sourceLines(int first, int last) const;
   // Same theme and font, growing Markdown only. False asks the caller

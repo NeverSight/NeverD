@@ -67,8 +67,8 @@
 <context>
     <name>CodeEditor</name>
     <message>
-        <source>No such line</source>
-        <translation>Línea inexistente</translation>
+        <source>No such line or column</source>
+        <translation>Línea o columna fuera de rango</translation>
     </message>
     <message>
         <source>No matches</source>
@@ -141,6 +141,10 @@
     <message>
         <source>Unified diff</source>
         <translation>Diferencias unificadas</translation>
+    </message>
+    <message>
+        <source>Preview change</source>
+        <translation>Vista previa del cambio</translation>
     </message>
 </context>
 <context>
@@ -1869,8 +1873,8 @@ Revisión del análisis %3 · %4</translation>
 <context>
     <name>Main</name>
     <message>
-        <source>Search files or paste path:line</source>
-        <translation>Buscar archivos o pegar ruta:línea</translation>
+        <source>Search files or paste path:line:column</source>
+        <translation>Buscar archivos o pegar ruta:línea:columna</translation>
     </message>
     <message>
         <source>Pin conversation</source>
@@ -3130,8 +3134,8 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <translation>Ajuste de línea</translation>
     </message>
     <message>
-        <source>Line or range, e.g. 12 or 12-18</source>
-        <translation>Línea o intervalo, p. ej. 12 o 12-18</translation>
+        <source>Line, line:column or range, e.g. 12, 12:4 or 12-18</source>
+        <translation>Línea, línea:columna o rango, p. ej., 12, 12:4 o 12-18</translation>
     </message>
 </context>
 <context>
@@ -5761,6 +5765,14 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <source>Stage or unstage block</source>
         <translation>Preparar o retirar bloque</translation>
     </message>
+    <message>
+        <source>Preview next change</source>
+        <translation>Vista previa del cambio siguiente</translation>
+    </message>
+    <message>
+        <source>Preview previous change</source>
+        <translation>Vista previa del cambio anterior</translation>
+    </message>
 </context>
 <context>
     <name>QueryField</name>
@@ -6593,6 +6605,13 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Use an existing repository. Git handles authentication. Do not paste a password or token.</source>
         <translation>Utiliza un repositorio existente. Git gestiona la autenticación. No pegues contraseñas ni tokens.</translation>
+    </message>
+</context>
+<context>
+    <name>GitHunkPreview</name>
+    <message>
+        <source>Open full diff</source>
+        <translation>Abrir diferencias completas</translation>
     </message>
 </context>
 </TS>

@@ -11,7 +11,7 @@ SearchPicker {
     property var extraPaths: []
     filterName: "projectFileQuery"
     listName: "projectFileResults"
-    placeholder: qsTranslate("Main", "Search files or paste path:line")
+    placeholder: qsTranslate("Main", "Search files or paste path:line:column")
     emptyMessage: qsTranslate("Main", "No matches. Expand folders in Project files.")
     titleRole: "name"
     detailRole: "folder"
@@ -35,19 +35,24 @@ SearchPicker {
     }
     matches: {
         if (!query) return files
-        // A colon can be part of a real file name. Prefer an exact
-        // listed path to the optional :line or :first-last suffix.
+        // A colon can be part of a real file name. Prefer the longest
+        // exact listed path before interpreting the location suffix.
         const literal = input.text.trim()
-        const address = /^(.+):(\d+(?:-\d+)?)$/.exec(literal)
-        const named = address && files.find(file => file.label === literal)
-        if (named) return [named]
-        const path = address ? address[1] : literal
+        const address = /^(.+?):(\d+(?:[-:]\d+)?)$/.exec(literal)
+        let path = literal, lines = ""
+        if (address) {
+            const named = files.find(file => file.label === literal)
+            if (named) return [named]
+            const base = literal.slice(0, literal.lastIndexOf(":"))
+            path = address[2].includes(":") && files.some(file => file.label === base) ? base : address[1]
+            lines = literal.slice(path.length + 1)
+        }
         const exact = address && files.find(file => file.label === path)
         const words = path.toLowerCase().split(/\s+/)
         const candidates = exact ? [exact] : files.filter(file => words.every(word => file.key.includes(word)))
         if (!address) return candidates
-        return candidates.map(file => ({path: file.path, folder: file.folder, lines: address[2],
-                                       name: file.name + ":" + address[2]}))
+        return candidates.map(file => ({path: file.path, folder: file.folder, lines,
+                                       name: file.name + ":" + lines}))
     }
     onClosed: files = []
 }

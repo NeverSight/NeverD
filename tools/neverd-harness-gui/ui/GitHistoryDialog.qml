@@ -214,8 +214,12 @@ Dialog {
                         required property int index
                         readonly property bool pinned: sheet.baseId === modelData.id
                         readonly property bool chosen: sheet.fileOnly ? pinned : sheet.repo.selectedCommit === modelData.id
+                        readonly property bool copiedId: !sheet.fileOnly && copied.running && copied.commitId === modelData.id
                         readonly property bool current: log.activeFocus && ListView.isCurrentItem
-                        highlighted: sheet.fileOnly ? current : chosen
+                        // Arrows browse without changing the file pane. The
+                        // cursor gets the row fill; the inspected ID stays
+                        // marked until Enter or a click selects another one.
+                        highlighted: current || (!sheet.fileOnly && chosen && !log.activeFocus)
                         readonly property string stamp: Qt.formatDateTime(new Date(Number(modelData.time) * 1000), "yyyy-MM-dd hh:mm")
                         objectName: "gitCommit:" + modelData.id
                         width: log.width - log.bar.width
@@ -246,17 +250,16 @@ Dialog {
                             radius: Theme.toolRadius
                             color: revision.highlighted ? Theme.rowSelected
                                  : revision.hovered && !revision.chosen ? Theme.hover : "transparent"
-                            border.width: (revision.current && !revision.highlighted)
-                                          || (Theme.highContrast && revision.highlighted) ? 1 : 0
-                            border.color: Theme.quietFocus
+                            border.width: Theme.highContrast && revision.highlighted ? 1 : 0
+                            border.color: Theme.focusBorder
                         }
                         contentItem: RowLayout {
                             spacing: Theme.spaceSmall
                             Icon {
-                                name: revision.pinned || (!sheet.fileOnly && copied.running && copied.commitId === revision.modelData.id)
-                                      ? "check" : "commit"
+                                name: revision.pinned || revision.copiedId ? "check" : "commit"
                                 color: revision.highlighted && Theme.highContrast ? Theme.rowSelectedText
-                                     : revision.pinned ? Theme.resultInk : revision.highlighted ? Theme.activityInk : Theme.quiet
+                                     : revision.pinned || revision.copiedId ? Theme.resultInk
+                                     : revision.highlighted ? Theme.activityInk : Theme.quiet
                                 layer.enabled: Theme.clipsGlyph(revision, log) && GraphicsInfo.api === GraphicsInfo.Software
                             }
                             ColumnLayout {
@@ -275,6 +278,15 @@ Dialog {
                                     text: revision.modelData.author + "  ·  " + revision.stamp
                                     color: revision.highlighted && Theme.highContrast ? Theme.rowSelectedText : Theme.secondary
                                 }
+                            }
+                            Icon {
+                                // Reserve the slot so key repeat never re-elides a subject.
+                                visible: !sheet.fileOnly
+                                opacity: !revision.copiedId && (revision.chosen || revision.current) ? 1 : 0
+                                name: revision.chosen ? "check" : "enter"
+                                color: revision.highlighted && Theme.highContrast ? Theme.rowSelectedText
+                                     : revision.chosen ? Theme.activityInk : Theme.secondary
+                                layer.enabled: Theme.clipsGlyph(revision, log) && GraphicsInfo.api === GraphicsInfo.Software
                             }
                             CopyHash {
                                 visible: sheet.fileOnly

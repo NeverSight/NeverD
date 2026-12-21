@@ -17,6 +17,9 @@ namespace neverd::harness::syntax {
 
 QVariantList languages();
 QVariantList lineOffsets(const QTextDocument &document, int first, int last);
+/// One-based UTF-16 column, or -1 for an invalid location. If a column
+/// bisects a grapheme, land at the start of that grapheme.
+int columnPosition(const QTextBlock &block, int column);
 QString detect(const QString &fileName, const QString &source);
 QString fence(const QString &label);
 

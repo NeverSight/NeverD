@@ -31,10 +31,10 @@ ActionButton {
         return Math.ceil(widest) + leftPadding + rightPadding + Theme.iconSize + Theme.spaceSmall + 2
     }
     FontMetrics { id: metrics; font: control.font }
-    background: Rectangle {
-        color: control.down || menu.visible ? Theme.pressed : control.hovered ? Theme.hover : Theme.raised
-        radius: Theme.controlRadius
-        border.color: control.visualFocus || menu.visible ? Theme.focusBorder : Theme.inputBorder
+    background: InputSurface {
+        paper: control.down ? Theme.pressed : Theme.fieldPaper
+        hovered: control.hovered
+        focused: control.visualFocus || menu.visible
     }
     contentItem: RowLayout {
         spacing: Theme.spaceSmall

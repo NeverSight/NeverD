@@ -310,9 +310,14 @@ void ProjectDocument::alignReviewRows(ProjectDocument *other) {
 }
 
 int ProjectDocument::lineStart(int number) const {
+  return sourcePosition(number, 1);
+}
+
+int ProjectDocument::sourcePosition(int number, int column) const {
   if (!Document || number < 1 || number > Document->blockCount())
     return -1;
-  return Document->findBlockByNumber(number - 1).position();
+  return syntax::columnPosition(Document->findBlockByNumber(number - 1),
+                                column);
 }
 
 int ProjectDocument::lineAt(int position) const {
@@ -324,11 +329,7 @@ int ProjectDocument::restorePosition(int line, int column) const {
     return 0;
   const auto block = Document->findBlockByNumber(
       std::clamp(line, 1, Document->blockCount()) - 1);
-  const int offset = std::clamp(column, 1, block.length()) - 1;
-  const auto *layout = block.layout();
-  return block.position() + (layout->isValidCursorPosition(offset)
-                                 ? offset
-                                 : layout->previousCursorPosition(offset));
+  return syntax::columnPosition(block, std::clamp(column, 1, block.length()));
 }
 
 QVariantList ProjectDocument::visibleLines(int first, int last) const {

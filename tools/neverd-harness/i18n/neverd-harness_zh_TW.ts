@@ -67,8 +67,8 @@
 <context>
     <name>CodeEditor</name>
     <message>
-        <source>No such line</source>
-        <translation>行號超出範圍</translation>
+        <source>No such line or column</source>
+        <translation>行號或欄號超出範圍</translation>
     </message>
     <message>
         <source>No matches</source>
@@ -141,6 +141,10 @@
     <message>
         <source>Unified diff</source>
         <translation>統一差異檢視</translation>
+    </message>
+    <message>
+        <source>Preview change</source>
+        <translation>預覽變更</translation>
     </message>
 </context>
 <context>
@@ -1869,8 +1873,8 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
-        <source>Search files or paste path:line</source>
-        <translation>搜尋檔案或貼上「路徑:行號」</translation>
+        <source>Search files or paste path:line:column</source>
+        <translation>搜尋檔案或貼上「路徑:行號:欄號」</translation>
     </message>
     <message>
         <source>Pin conversation</source>
@@ -3130,8 +3134,8 @@ Notes, scripts and reports appear here.</source>
         <translation>自動換行</translation>
     </message>
     <message>
-        <source>Line or range, e.g. 12 or 12-18</source>
-        <translation>行號或範圍，例如 12 或 12-18</translation>
+        <source>Line, line:column or range, e.g. 12, 12:4 or 12-18</source>
+        <translation>行號、行:欄或範圍，如 12、12:4 或 12-18</translation>
     </message>
 </context>
 <context>
@@ -5761,6 +5765,14 @@ Notes, scripts and reports appear here.</source>
         <source>Stage or unstage block</source>
         <translation>暫存或取消暫存目前區塊</translation>
     </message>
+    <message>
+        <source>Preview next change</source>
+        <translation>預覽下一處變更</translation>
+    </message>
+    <message>
+        <source>Preview previous change</source>
+        <translation>預覽上一處變更</translation>
+    </message>
 </context>
 <context>
     <name>QueryField</name>
@@ -6593,6 +6605,13 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Use an existing repository. Git handles authentication. Do not paste a password or token.</source>
         <translation>請填入現有儲存庫的位址。Git 會處理身分驗證，請勿貼上密碼或權杖。</translation>
+    </message>
+</context>
+<context>
+    <name>GitHunkPreview</name>
+    <message>
+        <source>Open full diff</source>
+        <translation>開啟完整差異</translation>
     </message>
 </context>
 </TS>

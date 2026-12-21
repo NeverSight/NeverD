@@ -16,19 +16,20 @@ FocusScope {
                                     && !Window.activeFocusItem?.inputMethodComposing
     property var departure: null
     readonly property bool jumping: !!departure
-    readonly property var target: SourceLocation.parse(input.text, preview.sourceLineCount)
+    readonly property var target: SourceLocation.parse(input.text, preview.sourceLineCount,
+                                                      preview.length, preview.documentModel)
 
     function reset() {
         departure = null
         copied.stop()
-        preview.targetLine = 0
+        preview.destination = null
     }
     function begin(value = "") {
         if (findBar.opened) findBar.dismiss()
         if (!jumping) {
             // Opening the field must not recenter the line before typing.
             input.text = value || preview.range
-            departure = {mark: preview.bookmark(), line: preview.targetLine}
+            departure = {mark: preview.bookmark(), destination: preview.destination}
         }
         input.forceActiveFocus(Qt.ShortcutFocusReason)
         input.selectAll()
@@ -39,15 +40,18 @@ FocusScope {
     }
     function accept() {
         if (!target) return
-        preview.jump(target.first, target.last, true)
+        preview.jump(target, true)
         departure = null
         preview.forceActiveFocus()
     }
     function cancel() {
         if (!jumping) return
-        preview.restore(departure.mark)
-        preview.targetLine = departure.line
+        restorePosition()
         departure = null
+    }
+    function restorePosition() {
+        preview.restore(departure.mark)
+        preview.destination = departure.destination
     }
     function toggleWrap() {
         const mark = preview.bookmark()
@@ -58,11 +62,8 @@ FocusScope {
     }
     onTargetChanged: {
         if (!jumping) return
-        if (target) preview.jump(target.first, target.last, false)
-        else {
-            preview.restore(departure.mark)
-            preview.targetLine = departure.line
-        }
+        if (target) preview.jump(target, false)
+        else restorePosition()
     }
     onActiveFocusChanged: if (!activeFocus) cancel()
     Keys.onEscapePressed: event => {
@@ -175,7 +176,7 @@ FocusScope {
             Layout.minimumWidth: 0
             glyph: "go_to"
             Accessible.description: limits.text
-            placeholderText: qsTr("Line or range, e.g. 12 or 12-18")
+            placeholderText: qsTr("Line, line:column or range, e.g. 12, 12:4 or 12-18")
             onAccepted: bar.accept()
         }
         Label {

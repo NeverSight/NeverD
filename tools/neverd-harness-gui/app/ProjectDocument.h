@@ -60,6 +60,7 @@ public:
   /// Add space below shorter lines in the two read-only diff projections.
   Q_INVOKABLE void alignReviewRows(ProjectDocument *other);
   Q_INVOKABLE int lineStart(int number) const;
+  Q_INVOKABLE int sourcePosition(int number, int column) const;
   Q_INVOKABLE int lineAt(int position) const;
   /// A reopened file may now have fewer lines or a different grapheme here.
   Q_INVOKABLE int restorePosition(int line, int column) const;
