@@ -5854,7 +5854,13 @@ that writes exactly its bytes, by the same rules (`c_memory::fillCall`): a fill
 whose value's bytes are alike, its count a number unless the elements are
 bytes, and a copy of a counted range between addresses proved apart, two frame
 slots or two places in one object, or two constant addresses, since an
-overlapping forward copy repeats what it already wrote. A store of what the
+overlapping forward copy repeats what it already wrote. In a mixed
+executable load, a flat repeated access with constant count and direction
+can still address a readable data section (including zero-filled storage).
+LLVM uses that section only when it covers the complete forward or backward
+span, so a repeated store and a later indexed bit operation address the same
+object after relocation. Segment offsets, narrower address sizes and
+zero counts keep their numeric register inputs. A store of what the
 statement before it loaded from the same address, as a stack probe's
 `or [rsp], 0` lifts, leaves memory as it was and prints nothing.
 Where a linker folded identical

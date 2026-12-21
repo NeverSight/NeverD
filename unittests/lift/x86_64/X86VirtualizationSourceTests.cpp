@@ -53,6 +53,7 @@
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/IRBuilder.h"
@@ -11459,6 +11460,55 @@ TEST(X86LinuxKernelSource, NullaryStatusTailAfterVoidCallUsesNoScratch) {
       EXPECT_EQ(Calls, 2u);
       EXPECT_TRUE(C.contains("gnttab_setup()")) << C.str();
       EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, RepeatedAccessUsesDataWithinMixedLoad) {
+  for (bool Copy : {false, true}) {
+    SCOPED_TRACE(Copy);
+    // The destination register came through a scalar copy. Reading the
+    // same bytes through RIP must observe the store at the moved address.
+    // clang-format off
+    auto I = linkedSiteImage(Arch::X64,
+        {0x48, 0xc7, 0xc2, 0, 0, 0, 0,  // mov rdx,destination
+         0x48, 0xc7, 0xc6, 0, 0, 0, 0,  // mov rsi,source
+         0x31, 0xc0,                    // xor eax,eax
+         0xb9, 4, 0, 0, 0,              // mov ecx,4
+         0x48, 0x89, 0xd7,              // mov rdi,rdx
+         0xf3, uint8_t(Copy ? 0xa5 : 0xab), // rep movsd / stosd
+         0x8b, 0x05, 0, 0, 0, 0, 0xc3}, // mov eax,[rip+destination]; ret
+        ".rodata", 16);
+    // clang-format on
+    auto *Code = I.Segments.front().Data.data();
+    llvm::support::endian::write32le(Code + 3, SiteData);
+    llvm::support::endian::write32le(Code + 10, SiteTable);
+    llvm::support::endian::write32le(Code + 28, SiteData - (Entry + 32));
+    auto &Load = I.Segments.back();
+    Load.Flags = Load.Flags | SegmentFlags::Executable;
+    Load.Data.resize(SiteData - SiteTable);
+    Load.FileSz = Load.Data.size();
+    auto &Destination = I.Sections.back();
+    Destination.Name = ".bss";
+    Destination.FileSz = 0;
+    I.LoadsAtLinkAddress = true;
+    I.addSymbol("bits", SiteData, 16, false).Origin = NameOrigin::Stated;
+    I.addSymbol("words", SiteTable, 16, false).Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef Text) {
+      for (auto Line : llvm::split(Text, '\n')) {
+        if (!Line.contains("__builtin_ia32_rep_") &&
+            !Line.contains("__builtin_mem"))
+          continue;
+        const auto HasRawAddress = [&](va_t Address) {
+          return Line.contains("(0x" + llvm::utohexstr(Address) + ")") ||
+                 Line.contains("(" + std::to_string(Address) + ")");
+        };
+        EXPECT_FALSE(HasRawAddress(SiteData)) << Line.str();
+        if (Copy)
+          EXPECT_FALSE(HasRawAddress(SiteTable)) << Line.str();
+        return;
+      }
+      FAIL() << Text.str();
     });
   }
 }

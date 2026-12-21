@@ -66,7 +66,18 @@ llvm::Value *MedLLVMEmitter::emitX86RepState(const MedOp &Op, Intrinsic Id,
       const auto Address =
           V.isConst() ? std::optional<uint64_t>(V.ConstVal) : traceSSAConst(V);
       const auto *Segment = Address ? Img->getSegmentFor(*Address) : nullptr;
-      if (Segment && Segment->isReadable() && !Segment->isExecutable()) {
+      if (Segment && Segment->isReadable()) {
+        // Linked ELF kernels can put .bss and init code in the same load.
+        // Only a readable data section can establish ownership inside an
+        // executable mapping. The instruction may access unbacked BSS bytes.
+        const Section *DataSection = nullptr;
+        if (Segment->isExecutable()) {
+          DataSection = Img->getSectionFor(*Address);
+          if (!DataSection || !DataSection->isReadable() ||
+              Img->isCodeAddress(*Address))
+            return getVar(V, B);
+        }
+
         // An access the image storage cannot hold refuses its body, not the
         // unit, which leaves the body out with this reason.
         auto Refuse = [&](const char *Why) -> llvm::Value * {
@@ -83,27 +94,31 @@ llvm::Value *MedLLVMEmitter::emitX86RepState(const MedOp &Op, Intrinsic Id,
         const auto Span =
             x86RepAccessSpan(*Address, Count.ConstVal, P.Control, Backward,
                              Segment->VA, Segment->Size);
-        if (!Span)
+        if (!Span || (DataSection &&
+                      (!DataSection->contains(Span->Begin) ||
+                       !DataSection->contains(Span->Begin + Span->Bytes - 1))))
           return Refuse("crosses its mapped storage");
         // REP owns the memory role that a neutral LEA/COPY cannot decide.
         // Request every accessed byte, starting at the low end for DF=1.
         // Reuse ordinary data storage so adjacent relocated pointers do not
         // leave this operand at its original, unmapped numeric address.
         llvm::Constant *Base = nullptr;
-        if (Span->Bytes <= UINT16_MAX)
+        if (!DataSection && Span->Bytes <= UINT16_MAX)
           Base = tryResolveDirectDataBytes(Span->Begin,
                                            static_cast<uint16_t>(Span->Bytes));
         if (!Base)
-          Base = tryResolveOwnedGlobalData(Span->Begin, Segment->VA, 0,
-                                           /*WholeOwner=*/true);
+          Base = tryResolveOwnedGlobalData(
+              Span->Begin, DataSection ? DataSection->VA : Segment->VA, 0,
+              /*WholeOwner=*/true);
         // The section at the segment's start owns only its own bytes. An
         // access that starts in a later section, as one into .data or .bss
         // behind ELF's .init_array, belongs to that section; the segment's
         // storage run holds all of it.
-        if (const Section *Owner = Img->getSectionFor(Span->Begin);
-            !Base && Owner && Owner->VA != Segment->VA)
-          Base = tryResolveOwnedGlobalData(Span->Begin, Owner->VA, 0,
-                                           /*WholeOwner=*/true);
+        if (!Base && !DataSection)
+          if (const auto *Owner = Img->getSectionFor(Span->Begin);
+              Owner && Owner->VA != Segment->VA)
+            Base = tryResolveOwnedGlobalData(Span->Begin, Owner->VA, 0,
+                                             /*WholeOwner=*/true);
         if (!Base)
           return Refuse("has no storage that holds every accessed byte");
         auto *Pointer =
