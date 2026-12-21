@@ -201,8 +201,11 @@ private:
   bool EagerTools = false;
   bool ReviewAllGaps = false;
   std::shared_ptr<RunBudget> Budget;
-  QList<HarnessLoop *> Nodes;
-  QHash<HarnessLoop *, QVariantMap> Labels;
+  // Rows stay in creation order. Only live workers need a model, tools and
+  // history. The root also owns the conversation after a run finishes.
+  QMap<qsizetype, HarnessLoop *> Nodes;
+  QVariantList ProgressRows;
+  QVariantMap progressRow(qsizetype index, const HarnessLoop &loop) const;
   QHash<QString, AnalysisSession *> Engines;
   QHash<QString, QList<std::function<void(AnalysisSession *)>>> EngineWaiters;
   QHash<QString, QList<Call>> EngineCalls;

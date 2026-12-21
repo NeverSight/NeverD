@@ -6318,6 +6318,64 @@ private slots:
     server.respond(6, response(answer("Complete")));
     QTRY_COMPARE(done.size(), 1);
     QCOMPARE(done[0][0].toString(), "Complete");
+    // Keep the receipt and public progress, not the idle models and their
+    // entire copies of the parent's context. There is only one root loop.
+    QTRY_COMPARE(
+        runtime.findChildren<HarnessLoop *>(Qt::FindDirectChildrenOnly).size(),
+        1);
+    const auto workers = runtime.progress();
+    QCOMPARE(workers.at(1).toMap()["label"], "check-one");
+    QCOMPARE(workers.at(1).toMap()["state"], "succeeded");
+    QCOMPARE(workers.last().toMap()["label"], "check-two");
+    QVERIFY(workers.last().toMap()["resumed"].toBool());
+  }
+
+  void cancellingNamedBatchDoesNotCreateQueuedThreads() {
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("p"), "Queue", error);
+    QVERIFY2(project, qPrintable(error));
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    profile.MaxAgents = 2;
+    ResearchRuntime runtime;
+    QSignalSpy done(&runtime, &ResearchRuntime::finished);
+    QVERIFY(
+        runtime.start(*project, profile, {}, {}, "First batch", {}, {}, error));
+    QVERIFY(server.waitForRequest(0));
+    const QJsonObject running{{"task_name", "first"}, {"task", "First check"}};
+    const QJsonObject queued{{"task_name", "later"}, {"task", "Second check"}};
+    server.respond(0, response({toolCall("spawn_subagent", "one", running),
+                                toolCall("spawn_subagent", "two", queued)}));
+    QVERIFY(server.waitForRequest(1));
+    QTRY_COMPARE(runtime.progress().size(), 3);
+    runtime.cancel();
+    QTRY_COMPARE(done.size(), 1);
+    QVERIFY(done[0][2].toBool());
+    QTRY_COMPARE(
+        runtime.findChildren<HarnessLoop *>(Qt::FindDirectChildrenOnly).size(),
+        1);
+    QCOMPARE(server.Requests.size(), 2);
+    const auto dir = ProjectStore::sessionDirectory(*project, {});
+    QCOMPARE(ProjectStore::subagentNames(dir), QStringList{"first"});
+    // Reuse the same runtime. No old cancellation, reservation or stale
+    // fork point should consume the new turn's delivery.
+    QVERIFY(
+        runtime.start(*project, profile, {}, {}, "New batch", {}, {}, error));
+    QVERIFY(server.waitForRequest(2));
+    server.respond(2, response({toolCall("spawn_subagent", "retry", queued)}));
+    QVERIFY(server.waitForRequest(3));
+    QVERIFY(QJsonDocument(server.Requests[3]["input"].toArray())
+                .toJson()
+                .contains("New batch"));
+    server.respond(3, response(answer("Checked")));
+    QVERIFY(server.waitForRequest(4));
+    server.respond(4, response(answer("Done")));
+    QTRY_COMPARE(done.size(), 2);
+    QCOMPARE(done[1][0].toString(), "Done");
   }
 
   void subtasksQueueWithoutStarvingTheCaller_data() {

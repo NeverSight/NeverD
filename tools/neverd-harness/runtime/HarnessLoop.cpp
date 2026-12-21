@@ -5551,7 +5551,17 @@ QJsonObject HarnessLoop::contextSnapshot(const QString &answer,
     result["investigationNotes"] = Notes.snapshot();
   return result;
 }
-QJsonObject HarnessLoop::subagentContext(bool inherit) const {
+namespace {
+bool delegation(const QString &tool) {
+  return tool == "spawn_subagent" || tool == "followup_subagent";
+}
+} // namespace
+
+QJsonObject HarnessLoop::subagentContext(bool inherit) {
+  // Siblings share the immutable projection, including while waiting for a
+  // slot. Each child adds its own identity to a copy, never to the parent.
+  if (inherit && !DelegationSeed.isEmpty())
+    return DelegationSeed;
   QJsonArray groups;
   if (inherit) {
     // Each exchange can still be compacted separately. Use data-only user
@@ -5581,8 +5591,7 @@ QJsonObject HarnessLoop::subagentContext(bool inherit) const {
     QString current = compactionTranscript(Profile.Protocol, prefix);
     for (qsizetype i = 0; i < Results.size(); ++i) {
       const auto &call = Calls.at(i);
-      if (FinishedCalls.contains(i) && call.Name != "spawn_subagent" &&
-          call.Name != "followup_subagent")
+      if (FinishedCalls.contains(i) && !delegation(call.Name))
         current += QString::fromUtf8(
                        QJsonDocument(QJsonObject{{"tool", call.Name},
                                                  {"result", Results.at(i)}})
@@ -5591,11 +5600,14 @@ QJsonObject HarnessLoop::subagentContext(bool inherit) const {
     }
     append(current);
   }
-  return {{"version", 2},
-          {"profile", Profile.identity()},
-          {"checkpoint", inherit ? Checkpoint : QString{}},
-          {"usage", ContextUsage{}.toJson(Profile)},
-          {"groups", groups}};
+  QJsonObject seed{{"version", 2},
+                   {"profile", Profile.identity()},
+                   {"checkpoint", inherit ? Checkpoint : QString{}},
+                   {"usage", ContextUsage{}.toJson(Profile)},
+                   {"groups", groups}};
+  if (inherit)
+    DelegationSeed = seed;
+  return seed;
 }
 
 QJsonObject HarnessLoop::forkContext(const QString &visibleAnswer) const {
@@ -6057,6 +6069,7 @@ void HarnessLoop::invokeNext() {
     Calls.clear();
     Results.clear();
     FinishedCalls.clear();
+    DelegationSeed = {};
     if (checkpoint && PendingSteers.isEmpty() &&
         !audit({{"kind", "result_checkpoint"}, {"result", Candidate.Receipt}}))
       return;
@@ -6229,6 +6242,10 @@ void HarnessLoop::invokeNext() {
                   {"result", result}}))
         return;
       Results[index] = compactToolResult(call.Name, std::move(result));
+      // A newly settled observation changes the next fork. A sibling's
+      // answer is excluded from this batch's inheritance by construction.
+      if (!delegation(call.Name))
+        DelegationSeed = {};
       FinishedCalls.insert(index);
       InFlightCalls.remove(index);
       if (!object.isEmpty() && PendingSteers.isEmpty()) {
@@ -6382,6 +6399,7 @@ void HarnessLoop::complete(QString text, QString error, bool interrupted,
     RecoveryDetail["continuationsLeft"] =
         model_limits::kMaxTextFollowups - TextFollowups;
   Completing = true;
+  DelegationSeed = {};
   if (RequestReservation && !RequestSent) {
     Budget->Reserved -= RequestReservation;
     RequestReservation = 0;

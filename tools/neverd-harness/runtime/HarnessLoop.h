@@ -84,7 +84,7 @@ public:
   QJsonObject forkContext(const QString &visibleAnswer) const;
   // A new delegate receives public history as data, never a parent's
   // provider continuation, pending effects, or usage measurements.
-  QJsonObject subagentContext(bool inherit) const;
+  QJsonObject subagentContext(bool inherit);
   QJsonObject SubagentIdentity;
   static QString protectedText(const QJsonObject &group);
   static QString historicalRequest(const QString &prompt, bool edited = false,
@@ -350,6 +350,8 @@ private:
   NphTools Tools;
   QJsonArray PastGroups, History, Current, VisibleTools;
   QList<ModelToolCall> Calls;
+  // One shared fork point per uninterrupted group of sibling delegations.
+  QJsonObject DelegationSeed;
   QList<QJsonObject> Results;
   QSet<qsizetype> FinishedCalls;
   enum class ToolSave { None, OnRetry, AfterBatch };

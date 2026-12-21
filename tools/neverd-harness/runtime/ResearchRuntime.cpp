@@ -255,9 +255,10 @@ bool ResearchRuntime::audit(QJsonObject event, QString &error) {
   event["time"] = now.toString(Qt::ISODateWithMs);
   event["runId"] = RunId;
   event["elapsedMs"] = Clock.elapsed();
-  for (auto *loop : Nodes)
-    if (loop->id() == event["agentId"].toString()) {
-      event["node"] = QJsonObject::fromVariantMap(Labels.value(loop));
+  for (auto it = Nodes.cbegin(); it != Nodes.cend(); ++it)
+    if (it.value()->id() == event["agentId"].toString()) {
+      event["node"] =
+          QJsonObject::fromVariantMap(ProgressRows.at(it.key()).toMap());
       break;
     }
   if (!SessionId.isEmpty())
@@ -648,7 +649,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   for (auto *loop : Nodes)
     loop->deleteLater();
   Nodes.clear();
-  Labels.clear();
+  ProgressRows.clear();
   DependencyObjects.clear();
   Subtasks.clear();
   BusySubagents.clear();
@@ -798,6 +799,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
       CompactIntent = false;
     Running = false;
     Key.clear();
+    Subtasks.clear();
     AuditFile.close();
     emit changed();
     emit finished(text, error, cancelled);
@@ -847,28 +849,38 @@ HarnessLoop *ResearchRuntime::node(const Task &task) {
   loop->tools().setAccess(Access);
   loop->tools().setEager(EagerTools);
   loop->ReviewAllGaps = ReviewAllGaps;
-  Nodes.append(loop);
+  const auto index = ProgressRows.size();
+  Nodes.insert(index, loop);
   const auto label = !name.isEmpty() ? name
                      : !depth        ? tr("Project analysis")
                      : object        ? tr("%1 · subtask").arg(object->Name)
                                      : tr("Subtask");
-  Labels.insert(loop, {{"label", label},
-                       {"objectId", object ? object->Id : ""},
-                       {"sha256", object ? object->Sha256 : ""},
-                       {"depth", depth}});
+  QVariantMap row{{"label", label},
+                  {"objectId", object ? object->Id : ""},
+                  {"sha256", object ? object->Sha256 : ""},
+                  {"depth", depth}};
   if (!name.isEmpty()) {
-    Labels[loop]["taskName"] = name;
-    Labels[loop]["resumed"] = task.Resume;
+    row["taskName"] = name;
+    row["resumed"] = task.Resume;
   }
+  ProgressRows.append(row);
   loop->Audit = [this](const auto &event, auto &error) {
     return audit(event, error);
   };
   connect(loop, &HarnessLoop::changed, this, &ResearchRuntime::changed);
-  connect(loop, &HarnessLoop::finished, this, [this, name] {
-    if (!name.isEmpty())
-      BusySubagents.remove(name);
-    QTimer::singleShot(0, this, &ResearchRuntime::drainSubtasks);
-  });
+  if (depth)
+    connect(loop, &HarnessLoop::finished, this, [this, loop, index, name] {
+      if (Nodes.value(index) != loop)
+        return;
+      // The loop has settled usage, persisted the turn and closed its tools.
+      // Keep its final display row, not a second copy of every transcript.
+      ProgressRows[index] = progressRow(index, *loop);
+      Nodes.remove(index);
+      loop->deleteLater();
+      if (!name.isEmpty())
+        BusySubagents.remove(name);
+      QTimer::singleShot(0, this, &ResearchRuntime::drainSubtasks);
+    });
   QString error;
   // Check a saved plan on recovery regardless of the next turn's tools.
   if (depth == 0)
@@ -1939,7 +1951,8 @@ void ResearchRuntime::cancel() {
     return;
   }
   discardCompaction();
-  for (auto *loop : Nodes)
+  // Cancellation can finish a child and remove it from the live set.
+  for (auto *loop : Nodes.values())
     loop->cancel();
 }
 bool ResearchRuntime::steer(const QString &inputId, const QString &text,
@@ -2059,18 +2072,22 @@ QVariantMap ResearchRuntime::contextUsage() const {
   return usage;
 }
 
+QVariantMap ResearchRuntime::progressRow(qsizetype index,
+                                         const HarnessLoop &loop) const {
+  auto row = ProgressRows.at(index).toMap();
+  row["id"] = loop.id();
+  row["runId"] = RunId;
+  row["state"] = loop.status();
+  row["activity"] = loop.activity();
+  row["steps"] = loop.steps();
+  row["context"] = loop.contextUsage();
+  return row;
+}
+
 QVariantList ResearchRuntime::progress() const {
-  QVariantList rows;
-  for (auto *loop : Nodes) {
-    auto row = Labels.value(loop);
-    row["id"] = loop->id();
-    row["runId"] = RunId;
-    row["state"] = loop->status();
-    row["activity"] = loop->activity();
-    row["steps"] = loop->steps();
-    row["context"] = loop->contextUsage();
-    rows.append(row);
-  }
+  auto rows = ProgressRows;
+  for (auto it = Nodes.cbegin(); it != Nodes.cend(); ++it)
+    rows[it.key()] = progressRow(it.key(), *it.value());
   for (const auto &pending : Subtasks)
     if (!plugin::terminal(pending.Parent->snapshot().Phase))
       rows.append(QVariantMap{
