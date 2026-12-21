@@ -5284,6 +5284,11 @@ llvm::Error run(const BinaryImage &Image,
             W.print(Name, Buffer, Page, Maps ? &(*Maps)[I] : nullptr);
             if (!RenderLargeBody)
               Output = Rendered;
+            // Every text is kept until the last is written: each keeps no
+            // more room than its own, which a buffer grown by doubling or
+            // left by a longer earlier rendering would.
+            if (Output.capacity() > Output.size() + Output.size() / 8)
+              Output.shrink_to_fit();
           }
           if (Calls[I].CheckResults)
             W.usedResults(Facts, Used);
