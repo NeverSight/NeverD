@@ -6246,6 +6246,80 @@ private slots:
     QVERIFY(!runtime.turnUsage().contains("cached"));
   }
 
+  void namedSubtasksReserveNamesAndRespectObjectScope() {
+    Server server;
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Notes", error);
+    QVERIFY2(project, qPrintable(error));
+    for (const auto &name : {"a", "b"}) {
+      QFile file(directory.filePath(name));
+      QVERIFY(file.open(QIODevice::WriteOnly));
+      file.write(name);
+      file.close();
+      QVERIFY(ProjectStore::addObject(
+          *project, ProjectStore::fingerprint(file.fileName()), error));
+    }
+    const auto a = project->Objects[0].Id, b = project->Objects[1].Id;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    profile.MaxAgents = 2;
+    profile.MaxDepth = 1;
+    ResearchRuntime runtime;
+    QSignalSpy done(&runtime, &ResearchRuntime::finished);
+    QVERIFY(runtime.start(*project, profile, {}, {}, "Parent-only detail", {},
+                          {}, error));
+    QVERIFY(server.waitForRequest(0));
+    const QJsonObject first{{"task", "Check one"}, {"task_name", "check-one"}};
+    QJsonObject second{
+        {"task", "Check two"}, {"task_name", "check-two"}, {"object_id", b}};
+    auto narrowed = second;
+    narrowed["fork_turns"] = "all";
+    server.respond(0,
+                   response({toolCall("spawn_subagent", "first", first),
+                             toolCall("spawn_subagent", "active", first),
+                             toolCall("spawn_subagent", "narrowed", narrowed),
+                             toolCall("spawn_subagent", "second", second),
+                             toolCall("spawn_subagent", "queued", second)}));
+    QVERIFY(server.waitForRequest(1));
+    QTRY_COMPARE(runtime.progress().size(), 3);
+    QCOMPARE(runtime.progress().last().toMap()["state"], "queued");
+    const auto input = [&](int n) {
+      return QJsonDocument(server.Requests[n]["input"].toArray()).toJson();
+    };
+    QVERIFY(input(1).contains("Parent-only detail"));
+    QVERIFY(!input(1).contains("Check two"));
+    server.respond(1, response(answer("First saved")));
+    QVERIFY(server.waitForRequest(2));
+    QVERIFY(!input(2).contains("Parent-only detail"));
+    QVERIFY(!input(2).contains("First saved"));
+    server.respond(2, response(answer("Second saved")));
+    QVERIFY(server.waitForRequest(3));
+    QCOMPARE(input(3).count("already queued or running"), 2);
+    QVERIFY(input(3).contains("narrowing object scope"));
+
+    second["object_id"] = a;
+    server.respond(3,
+                   response({toolCall("followup_subagent", "wrong", second)}));
+    QVERIFY(server.waitForRequest(4));
+    QVERIFY(input(4).contains("object scope does not match"));
+    second.remove("object_id");
+    second["task"] = "Continue two";
+    server.respond(4,
+                   response({toolCall("followup_subagent", "right", second)}));
+    QVERIFY(server.waitForRequest(5));
+    QVERIFY(input(5).contains("Second saved"));
+    QVERIFY(!input(5).contains("First saved"));
+    QVERIFY(input(5).contains("Continue two"));
+    server.respond(5, response(answer("Verified")));
+    QVERIFY(server.waitForRequest(6));
+    server.respond(6, response(answer("Complete")));
+    QTRY_COMPARE(done.size(), 1);
+    QCOMPARE(done[0][0].toString(), "Complete");
+  }
+
   void subtasksQueueWithoutStarvingTheCaller_data() {
     QTest::addColumn<bool>("cancel");
     QTest::addColumn<bool>("sameObject");

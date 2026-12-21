@@ -126,14 +126,24 @@ signals:
 
 private:
   using Call = std::shared_ptr<plugin::ActionCall>;
-  HarnessLoop *node(const AnalysisObject *object, int depth, QString label,
-                    const QString &prompt, Call parent = {});
+  struct Task {
+    std::optional<AnalysisObject> Object;
+    QString Prompt;
+    int Depth = 0;
+    Call Parent;
+    QString Name, Path, Brief;
+    bool Resume = false;
+    QJsonObject Seed;
+  };
+  HarnessLoop *node(const Task &task);
   void configure(HarnessLoop *loop, const AnalysisObject *object, int depth,
                  QString &error);
   bool AdvisorUsed = false;
   void consultAdvisor(Call call, const QString &question);
   void configureSubtasks(HarnessLoop *loop, const QString &bound, int depth,
                          QString &error);
+  void queueSubtask(HarnessLoop *loop, const QString &bound, int depth,
+                    Call call, bool resume);
   void drainSubtasks();
   void configureBuiltins(HarnessLoop *loop, const QString &bound,
                          bool hostTools, QString &error);
@@ -207,13 +217,8 @@ private:
   /// a mode: only they are offered assumed modes.
   QSet<QString> UnknownModeObjects;
   bool ModesRequested = false;
-  struct Subtask {
-    std::optional<AnalysisObject> Object;
-    QString Task;
-    int Depth;
-    Call Parent;
-  };
-  QList<Subtask> Subtasks;
+  QList<Task> Subtasks;
+  QSet<QString> BusySubagents;
   int StartingNodes = 0;
   QPointer<HarnessLoop> Root;
   bool PlainTurn = false, CompactIntent = false;

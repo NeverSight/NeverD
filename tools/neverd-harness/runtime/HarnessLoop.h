@@ -67,7 +67,7 @@ public:
   /// share of the run budget.
   ~HarnessLoop() override;
   void start(QString system, QString prompt, QString sessionPath,
-             QString toolHome = {});
+             QString toolHome = {}, QJsonObject initialContext = {});
   void cancel();
   bool steer(const QString &inputId, const QString &text);
   NphTools &tools() { return Tools; }
@@ -81,6 +81,10 @@ public:
   bool running() const { return Running; }
   double liveTps() const { return Client.liveTps(); }
   QJsonObject forkContext(const QString &visibleAnswer) const;
+  // A new delegate receives public history as data, never a parent's
+  // provider continuation, pending effects, or usage measurements.
+  QJsonObject subagentContext(bool inherit) const;
+  QJsonObject SubagentIdentity;
   static QString protectedText(const QJsonObject &group);
   static QString historicalRequest(const QString &prompt, bool edited = false,
                                    bool excerpt = false);

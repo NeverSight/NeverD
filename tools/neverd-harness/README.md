@@ -72,9 +72,44 @@ object in scope has that name; a name shared by several is refused.
 An omitted ID inherits a bound or selected object, or uses a sole object.
 Without a default object, the subtask stays at project scope. An explicit
 ID can narrow the scope. A child cannot expand beyond the caller's scope.
-Each subtask starts with a fresh transcript and returns its result to the
-caller. The primary conversation owns the final answer, plan and goal.
-There is no automatic fan-out when a project contains multiple objects.
+An anonymous subtask starts fresh by default and is temporary. The primary
+conversation owns the final answer, plan and goal. There is no automatic
+fan-out when a project contains multiple objects.
+
+For repeated work in a standalone full-access chat, give a first-level
+subtask a stable `task_name`. For example, ask the model: *Delegate review
+of the failed rows to `batch_check`. Keep the delivery criteria. Later,
+have that same reviewer verify my correction.* The model tools are:
+
+- `spawn_subagent(task_name="batch_check", task="Review the failed rows")`
+  creates a new thread. Use 1–64 lowercase ASCII letters, digits, hyphens
+  or underscores, starting with a letter or digit. A second creation never
+  replaces a queued, running or saved thread.
+- An optional `brief` on creation pins a specialty and acceptance criteria
+  (up to 512 characters) outside the compactable transcript. For example:
+  `brief="Check the output schema and leading zeroes. Cite each failing row."`
+  It is user-level context, not a system instruction or permission grant.
+- `fork_turns="all"` (default for a named task in the same scope) includes
+  the parent checkpoint, retained exchanges and settled observations up to
+  delegation as historical data. It omits provider reasoning fields, pending
+  calls and sibling assignments in the batch. This is not an unlimited log:
+  compacted history stays compacted, and input counts against the run budget.
+  `fork_turns="none"` starts without that transcript. Narrowing the project to
+  one object defaults to `none` and rejects an explicit `all`.
+- `list_subagents()` lists saved names in this chat. Pass `next_offset` as
+  `offset` to continue. `followup_subagent(task_name="batch_check",
+  task="Verify the corrected rows against the same criteria")` opens the
+  saved thread even after restarting Harness. It reuses the original object
+  under the current scope and checks its ID and hash. Include new evidence in
+  the assignment: later parent turns are **not** merged into the thread.
+
+The parent waits for the results, not for a background daemon. A named or
+history-inheriting worker cannot delegate further, import objects, use
+Tool Center providers or run host commands. Its internal tool exchanges
+belong to the child context and the project's execution log, not to the
+parent's answer. Names are local to a single conversation; a side chat can
+use the same name independently. The workbench keeps anonymous delegation.
+Read-only and Chat-only modes do not expose these tools.
 
 `inspect_function` retains the requested pseudocode page and reference page
 as separate evidence. Use `read_evidence` with the relevant part's ID to read
@@ -2061,6 +2096,7 @@ sharing: anything already written in a message stays in the export.
   router/conversation.json    # first conversation, status and draft
   router/conversation-<sha256>.json  # optional sealed transcript segments
   router/context.json         # first conversation's model history
+  router/subagent-<name>.json # named worker's context, identity and object scope
   router/preview-usage.json   # optional summary receipts, separate from history
   router/memory.json          # shared project decisions/preferences/procedures
   router/goal.json            # first conversation's current objective
@@ -2069,6 +2105,7 @@ sharing: anything already written in a message stays in the export.
   sessions/<session-id>/      # additional main conversations and side chats
     router/conversation.json  # messages, draft and queue
     router/context.json       # independent model history
+    router/subagent-<name>.json # this chat's named workers only
     router/preview-usage.json # this conversation's receipts only
     router/goal.json          # optional goal for a main conversation
     side-chats.json           # branches of this main conversation
@@ -4035,8 +4072,11 @@ Multiple subtasks can work on the same object without sharing transcripts.
 Cancelling stops model requests and propagates through NPH to children.
 An engine computation already in progress may finish after cancellation.
 
-Completed project and side conversations persist. Subtask evidence stays
-in the run log. Existing object transcripts remain on disk and are not
+Completed project and side conversations persist. A named worker saves its
+own context on turn completion and at supported effect checkpoints. Archive
+and restore keep the workers with their conversation. Deleting a chat removes
+its saved workers, including those of deleted side chats. Subtask evidence
+stays in the run log. Existing object transcripts remain on disk and are not
 loaded by new subtasks. Per-object long-term memory remains separate.
 
 ND analysis uses one read-only `neverd-worker` process per object in a

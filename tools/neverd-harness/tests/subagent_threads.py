@@ -1,0 +1,250 @@
+"""Run named delegation across real Harness processes with a loopback model."""
+
+from http.server import ThreadingHTTPServer
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ChatReplay import Handler, Workspace, chat, protocol_reply, response_item, tool_reply
+
+
+def tools(request):
+    return {tool["function"]["name"] for tool in request.get("tools", [])}
+
+
+def result(request, key):
+    return next(
+        json.loads(m["content"]) for m in request["messages"] if m.get("tool_call_id") == key
+    )
+
+
+def check(cli, root, server):
+    server.requests, server.times, server.plan = [], [], []
+    workspace = Workspace(cli, server, root)
+    spawn, follow, listing = "spawn_subagent", "followup_subagent", "list_subagents"
+    named = dict(task_name="batch_check", task="Diagnose the failed rows.")
+    brief = "Review output schema and leading zeroes against CONTRACT-019."
+    again = dict(task_name="batch_check", task="Verify the correction.")
+    try:
+        workspace.create(dict(model="fixture", contextTokens=128000, maxDepth=3))
+        (workspace.book / "results.txt").write_text("row-42: expected 017", encoding="utf-8")
+        (workspace.book / "detail.txt").write_text("private-child-detail", encoding="utf-8")
+        server.plan += [
+            chat("Keep leading zeroes.", native=True),
+            tool_reply(("read", "read_project_file", dict(path="results.txt"))),
+            tool_reply(("delegate", spawn, dict(named, brief=brief))),
+            tool_reply(("detail", "read_project_file", dict(path="detail.txt"))),
+            chat("Use 017."),
+            chat("Review complete."),
+        ]
+        workspace.ask("The delivery contract is FORMAT-28.")
+        row = workspace.ask("Check batch B-164.")
+        assert {spawn, follow, listing} <= tools(server.requests[2]), "no resumable subagent tools"
+        child = server.requests[3]
+        inherited = str(child["messages"])
+        for fact in ("FORMAT-28", "Keep leading zeroes.", "B-164", "row-42: expected 017"):
+            assert fact in inherited, (fact, inherited)
+        assert "fixture-private" not in inherited
+        assert [m["role"] for m in child["messages"] if brief in m["content"]] == ["user"]
+        assert child["messages"][-1]["content"] == named["task"]
+        assert not any(m.get("tool_calls") or m["role"] == "tool" for m in child["messages"])
+        assert tools(child).isdisjoint(
+            {
+                spawn,
+                follow,
+                listing,
+                "run_command",
+                "fetch_url",
+                "add_analysis_object",
+                "report_goal_progress",
+                "update_research_plan",
+                "ask_advisor",
+            }
+        )
+        parent = server.requests[5]
+        assert "private-child-detail" not in str(parent["messages"])
+        receipt = result(parent, "delegate")
+        assert receipt["task_name"] == "batch_check" and receipt["answer"] == "Use 017."
+        assert row["turnUsage"]["input"] == 5 * 112
+        trace = workspace.invoke("execution", row["runId"])
+        assert any(r["name"] == "read_project_file" and "batch_check" in r["label"] for r in trace)
+        saved = next(r for r in trace if r["name"] == spawn)
+        assert saved["taskName"] == "batch_check"
+        assert saved["taskSessionId"] == workspace.state["activeProject"]["sessionId"]
+        assert "private-child-detail" not in workspace.export()
+
+        # Reopen the same conversation in a new process. Listing and resuming
+        # must not resend the parent's newer context or replay an old read.
+        workspace.close()
+        server.plan += [
+            tool_reply(("threads", listing, {})),
+            tool_reply(("continue", follow, again)),
+            chat("Verified 017."),
+            chat("Delivered."),
+        ]
+        run = subprocess.run(
+            [
+                cli,
+                "run",
+                "--project",
+                str(workspace.book),
+                "--data-dir",
+                str(root / "home"),
+                "--prompt",
+                "Check again. PARENT-ONLY-77",
+            ],
+            text=True,
+            capture_output=True,
+            timeout=20,
+        )
+        assert run.returncode == 0 and "Delivered." in run.stdout, run
+        assert result(server.requests[7], "threads")["task_names"] == ["batch_check"]
+        resumed = server.requests[8]["messages"]
+        assert resumed[-1]["content"] == again["task"]
+        assert str(resumed).count(brief) == 1
+        assert all(s in str(resumed) for s in ("FORMAT-28", "private-child-detail", "Use 017."))
+        assert "PARENT-ONLY-77" not in str(resumed)
+        assert result(server.requests[9], "continue")["answer"] == "Verified 017."
+        workspace.open()
+        assert workspace.invoke("createSideChat")
+        server.plan += [
+            tool_reply(("absent", follow, again), ("empty", listing, {})),
+            chat("No such side thread."),
+            tool_reply(("fresh", spawn, dict(named, fork_turns="none"))),
+            chat("Side result."),
+            chat("Side complete."),
+        ]
+        workspace.ask("Look for the main thread.", side=True)
+        side = server.requests[-1]
+        assert "error" in result(side, "absent") and not result(side, "empty")["task_names"]
+        workspace.ask("Create an isolated thread.", side=True)
+        assert [m["content"] for m in server.requests[-2]["messages"] if m["role"] != "system"] == [
+            named["task"]
+        ]
+
+        # An accidental re-create or a typo must not clobber a saved thread.
+        server.plan += [
+            tool_reply(
+                ("duplicate", spawn, named),
+                ("invalid", spawn, dict(named, task_name="../x")),
+                ("mode", spawn, dict(named, task_name="bad", fork_turns="sometimes")),
+                ("anonymous", spawn, dict(task="No name", brief=brief)),
+            ),
+            chat("Rejected."),
+            tool_reply(("recheck", follow, again)),
+            chat("Checked."),
+            chat("Done."),
+        ]
+        workspace.ask("Check invalid delegations.")
+        assert all(
+            "error" in result(server.requests[-1], k)
+            for k in ("duplicate", "invalid", "mode", "anonymous")
+        )
+        workspace.ask("Recheck the original.")
+        child = str(server.requests[-2]["messages"])
+        assert "Verified 017." in child and "Side result." not in child
+
+        # Swapping two otherwise valid files must not cross the chat boundary.
+        state = workspace.book / ".nd-harness"
+        path = state / "router" / "subagent-batch_check.json"
+        other = state / "sessions" / workspace.side_id / "router" / path.name
+        for broken in (other.read_bytes(), b"{}"):
+            path.write_bytes(broken)
+            server.plan += [tool_reply(("swapped", follow, again)), chat("Not resumed.")]
+            workspace.ask("Check the file identity.")
+            assert "error" in result(server.requests[-1], "swapped")
+            assert path.read_bytes() == broken
+
+        assert workspace.invoke("updateToolAccess", "read-only")
+        server.plan += [tool_reply(("blocked", follow, again)), chat("Unavailable.")]
+        workspace.ask("Try a stale tool.")
+        assert tools(server.requests[-2]).isdisjoint({spawn, follow, listing})
+        assert result(server.requests[-1], "blocked")["error_code"] == "tool_absent_from_step"
+        assert len(server.requests) == len(server.plan)
+    finally:
+        workspace.close()
+
+
+def check_fork_format(cli, root, server, protocol):
+    # A provider's private blocks never become user-channel history. The
+    # ordinary read just before delegation in the same batch is settled data.
+    calls = [
+        ("read", "read_project_file", dict(path="fixture.txt")),
+        ("delegate", "spawn_subagent", dict(task_name="review", task="Review the batch")),
+    ]
+    if protocol == "messages":
+        previous = dict(
+            stop_reason="end_turn",
+            content=[
+                dict(type="thinking", thinking="private-text", signature="private-signature"),
+                dict(type="redacted_thinking", data="private-redacted"),
+                dict(type="text", text="Public criterion"),
+            ],
+        )
+        delegate = dict(
+            stop_reason="tool_use",
+            content=[
+                dict(type="tool_use", id=key, name=name, input=args) for key, name, args in calls
+            ],
+        )
+    else:
+        previous = dict(
+            status="completed",
+            output=[
+                dict(type="reasoning", encrypted_content="private-reasoning", summary=[]),
+                response_item("Public criterion"),
+            ],
+        )
+        delegate = dict(
+            status="completed",
+            output=[
+                dict(type="function_call", call_id=key, name=name, arguments=json.dumps(args))
+                for key, name, args in calls
+            ],
+        )
+    server.requests, server.times = [], []
+    server.plan = [
+        previous,
+        delegate,
+        protocol_reply(protocol, "Checked."),
+        protocol_reply(protocol, "Done."),
+    ]
+    workspace = Workspace(cli, server, root)
+    try:
+        workspace.create(
+            dict(
+                model="fixture",
+                protocol=protocol,
+                url=f"http://127.0.0.1:{server.server_port}/{protocol}",
+            )
+        )
+        (workspace.book / "fixture.txt").write_text("fixture-224", encoding="utf-8")
+        workspace.ask("Keep ID-421.")
+        workspace.ask("Review with the latest data.")
+        assert len(server.requests) == len(server.plan)
+        child = server.requests[2]
+        items = child.get("input", child.get("messages"))
+        assert all(item["role"] == "user" for item in items)
+        assert all(fact in str(items) for fact in ("ID-421", "Public criterion", "fixture-224"))
+        assert "private-" not in str(items)
+        assert items[-1]["content"] == "Review the batch"
+    finally:
+        workspace.close()
+
+
+if __name__ == "__main__":
+    with (
+        tempfile.TemporaryDirectory() as directory,
+        ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server,
+    ):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            check(sys.argv[1], Path(directory) / "chat", server)
+            for protocol in ("messages", "responses"):
+                check_fork_format(sys.argv[1], Path(directory) / protocol, server, protocol)
+        finally:
+            server.shutdown()
