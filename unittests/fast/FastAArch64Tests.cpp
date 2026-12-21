@@ -601,6 +601,68 @@ TEST(FastAArch64, LeavesOutAStackProtectorKeptInAVariable) {
     EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
 }
 
+// AAPCS64 passes a printf-family routine the arguments its constant format
+// names as named ones: a register set on the way to another is none, and
+// a double comes in the format's order.
+//   temp:  stp x29, x30, [sp, #-32]!; mov x29, sp; str x19, [sp, #16];
+//          mov x19, x0; bl get; mov w2, w0; adr x3, fmt_u; mov x1, x3;
+//          mov x0, x19; adrp x16, slot; ldr x16, [x16]; blr x16 (fprintf);
+//          ldr x19, [sp, #16]; ldp x29, x30, [sp], #32; ret
+//   mixed: stp x29, x30, [sp, #-16]!; mov x29, sp; mov w2, w1; mov x1, x0;
+//          adr x0, fmt_sf; adrp x16, slot; ldr x16, [x16, #8];
+//          blr x16 (printf); ldp x29, x30, [sp], #16; ret
+//   get:   mov w0, #0; ret
+TEST(FastAArch64, AFormatNamesWhatACallOfThePrintfFamilyPasses) {
+  static constexpr uint8_t Code[] = {
+      0xfd, 0x7b, 0xbe, 0xa9, 0xfd, 0x03, 0x00, 0x91, 0xf3, 0x0b, 0x00, 0xf9,
+      0xf3, 0x03, 0x00, 0xaa, 0x18, 0x00, 0x00, 0x94, 0xe2, 0x03, 0x00, 0x2a,
+      0x1f, 0x20, 0x03, 0xd5, 0x23, 0x7f, 0x00, 0x10, 0xe1, 0x03, 0x03, 0xaa,
+      0xe0, 0x03, 0x13, 0xaa, 0x10, 0x00, 0x00, 0xd0, 0x10, 0x02, 0x40, 0xf9,
+      0x00, 0x02, 0x3f, 0xd6, 0xf3, 0x0b, 0x40, 0xf9, 0xfd, 0x7b, 0xc2, 0xa8,
+      0xc0, 0x03, 0x5f, 0xd6, 0xfd, 0x7b, 0xbf, 0xa9, 0xfd, 0x03, 0x00, 0x91,
+      0xe2, 0x03, 0x01, 0x2a, 0xe1, 0x03, 0x00, 0xaa, 0x1f, 0x20, 0x03, 0xd5,
+      0xe0, 0x7d, 0x00, 0x10, 0x10, 0x00, 0x00, 0xd0, 0x10, 0x06, 0x40, 0xf9,
+      0x00, 0x02, 0x3f, 0xd6, 0xfd, 0x7b, 0xc1, 0xa8, 0xc0, 0x03, 0x5f, 0xd6,
+      0x1f, 0x20, 0x03, 0xd5, 0x00, 0x00, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  std::vector<uint8_t> Formats(0x20, 0);
+  const auto Put = [&](size_t At, const char *Text) {
+    for (size_t I = 0; Text[I]; ++I)
+      Formats[At + I] = static_cast<uint8_t>(Text[I]);
+  };
+  Put(0x00, "No user %lu\n");
+  Put(0x10, "%s %f %d\n");
+  fasttest::mapBytes(Image, ".rodata", 0x402000, SegmentFlags::Readable,
+                     Formats.data(), Formats.data() + Formats.size());
+  const uint8_t Slots[16] = {};
+  fasttest::mapBytes(Image, ".got", 0x403000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Slots), std::end(Slots));
+  fasttest::bindImport(Image, "fprintf", 0x403000);
+  fasttest::bindImport(Image, "printf", 0x403008);
+  const std::string Text = fasttest::decompile(
+      Image, {{0x401000, "temp"}, {0x401040, "mixed"}, {0x401070, "get"}});
+  EXPECT_NE(
+      functionText(Text, "temp")
+          .find("    return fprintf(x0, \"No user %lu\\n\", (uint32_t)v1);\n"),
+      std::string::npos)
+      << Text;
+  EXPECT_NE(
+      functionText(Text, "mixed")
+          .find("uint64_t mixed(uint64_t x0, uint32_t x1, double q0_0)\n{\n"
+                "    return printf(\"%s %f %d\\n\", x0, q0_0, x1);\n"),
+      std::string::npos)
+      << Text;
+}
+
 TEST(FastAArch64, WritesAStubAsTheImportItJumpsTo) {
   const std::string Function = functionText(decompile(), "fail_stub");
   // Every caller of the stub is known and none reads what it leaves, so

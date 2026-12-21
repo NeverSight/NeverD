@@ -336,6 +336,20 @@ struct RegisterModel {
   /// entry leaves in the result registers: only a call of it in the image
   /// reads its result, as an M-profile processor's reset vector shows.
   bool EntryResultUnread = false;
+  /// A function with a variable argument list is passed the further
+  /// arguments as named ones of their kind, each integer and pointer one
+  /// in the next integer register, each `double` in the next floating one,
+  /// and those past either kind's registers in a word each on the stack,
+  /// in order, as System V's x86-64 and AAPCS64 pass them. A call of a
+  /// printf-family routine whose format is a constant string of the image
+  /// then passes the arguments the format's conversions name, and no more.
+  bool FormatArguments = false;
+  /// The cell whose low byte a call of such a function sets to how many
+  /// floating registers it passes arguments in, as System V's x86-64 sets
+  /// AL; UINT32_MAX where the convention has none. A format whose
+  /// conversions name another number of floating arguments is not the one
+  /// the call passes.
+  uint32_t FloatArgumentCount = UINT32_MAX;
   /// The code keeps constants among its instructions and reads them by
   /// their address: such a read, of bytes the image never changes, is the
   /// bytes.

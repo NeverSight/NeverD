@@ -178,6 +178,10 @@ struct CalleeFacts {
   bool ResultAddressKnown = false;
   /// Further arguments may follow the ones counted.
   bool Variadic = false;
+  /// A routine of the printf family: 1 + the integer argument position of
+  /// its format, the last of the counted ones, whose conversions name the
+  /// further arguments; zero for any other.
+  uint8_t Format = 0;
   /// Arguments is what a prototype declares, which outranks what the body
   /// reads: a context capture stores every register, and none of them as
   /// an argument.

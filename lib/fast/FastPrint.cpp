@@ -1717,8 +1717,9 @@ void FunctionPrinter::floatTypes() {
   Parameters.clear();
   // A function whose walk lifted no floating operation, and none of whose
   // intrinsics was read as plain operations, has none, unless it returns
-  // a value of a register stack that holds floating values only.
-  bool Any = Flow->returnsOnStack();
+  // a value of a register stack that holds floating values only, or passes
+  // one that a format names.
+  bool Any = Flow->returnsOnStack() || Body->FormatsFloats;
   if (!Function->Floating && !Body->ReadIntrinsics && !Any)
     return;
   for (Value V = 1; V < Nodes && !Any; ++V) {
@@ -1884,6 +1885,9 @@ void FunctionPrinter::floatTypes() {
       for (size_t K = 0; K < Operands.size(); ++K)
         if (K < Integers || K >= Integers + Floats)
           AsInteger(Operands[K]);
+        // A floating argument a format names is a double.
+        else if (K - Integers < S.FormatFloats)
+          AsFloat(Operands[K]);
       break;
     case StatementKind::Return:
       for (size_t K = 0; K < Operands.size(); ++K)
@@ -2700,6 +2704,42 @@ void FunctionPrinter::arguments(const Statement &S) {
              !Callee || !Callee->ResultAddressKnown ? Registers.ResultAddress
                                                     : UINT32_MAX);
   }
+  // A format names the further arguments in the order the call passes
+  // them, the integer and the floating ones each in the next register of
+  // their own kind, and past those in the words on the stack.
+  if (S.FormatIntegers && !Shape.ResultAddress && !S.MissingStackInput)
+    if (const CalleeFacts *Callee =
+            Flow->facts() && S.A == NoValue
+                ? Flow->facts()->find(S.Target, S.ThroughSlot)
+                : nullptr;
+        Callee && Callee->Format)
+      if (const std::optional<uint64_t> At =
+              Values.asConstant(Operands[Callee->Format - 1])) {
+        const std::optional<FormatArguments> Named =
+            formatArguments(Image, *At);
+        const unsigned Integers = Registers.IntegerArguments.size();
+        const unsigned Floats = Registers.positionalFloats();
+        const unsigned Past =
+            S.FormatIntegers > Integers ? S.FormatIntegers - Integers : 0;
+        if (Named && Callee->Format + Named->integers() == S.FormatIntegers &&
+            Named->floats() == S.FormatFloats && Named->floats() <= Floats &&
+            Past == S.StackArguments) {
+          for (unsigned I = 0; I < Callee->Format; ++I)
+            Argument(Operands[I]);
+          unsigned Integer = Callee->Format, Floating = 0, Word = 0;
+          for (unsigned K = 0; K < Named->Count; ++K) {
+            if ((Named->Floating >> K) & 1)
+              Argument(Operands[Integers + Floating++], UINT32_MAX,
+                       /*FloatCell=*/true);
+            else if (Integer < Integers)
+              Argument(Operands[Integer++]);
+            else
+              Argument(Operands[Operands.size() - S.StackArguments + Word++]);
+          }
+          Out->push_back(')');
+          return;
+        }
+      }
   // The argument after one the call leaves out says where it is.
   bool LeftOut = false;
   for (unsigned I = 0; I < Shape.Integers; ++I) {

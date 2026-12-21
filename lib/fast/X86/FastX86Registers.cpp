@@ -124,6 +124,13 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
       Model.ProtectorFailureOwn = "__stack_chk_fail_local";
   }
   Model.bindConvention();
+  // System V's x86-64 passes a variable argument list's further arguments
+  // as named ones of their kind, and counts in AL the vector registers it
+  // passes them in.
+  if (Wide && !Model.CallerHomesArguments) {
+    Model.FormatArguments = true;
+    Model.FloatArgumentCount = Model.IntegerResult;
+  }
   // A callee gives back the control word as it found it.
   Model.CallPreserved[WordsCell + 1] = 1;
   // The 32-bit conventions return a floating value on the x87 stack,

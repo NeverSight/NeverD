@@ -140,6 +140,13 @@ struct Statement {
   /// Conditional describes a caller constraint without a proved return.
   enum class Cleanup : uint8_t { Known, Unused, Symbolic, Conditional };
   Cleanup PrintedCleanup = Cleanup::Known;
+  /// A call of a printf-family routine whose format is a constant string of
+  /// the image, where the convention passes the arguments it names as named
+  /// ones (RegisterModel::FormatArguments): the integer arguments the call
+  /// passes, the routine's fixed ones and those the conversions name, and
+  /// beside them FormatFloats, the floating ones. Zero where the format
+  /// says nothing.
+  uint8_t FormatIntegers = 0;
   /// For a statement with a register snapshot: the argument positions
   /// whose cell the block wrote before it and after any earlier call, and
   /// those it neither wrote nor lost to an earlier call, which hold what
@@ -156,6 +163,7 @@ struct Statement {
   /// The same of the cell that carries a result's address, where the
   /// convention has one: ResultAddressUse bits.
   uint8_t ResultAddress = 0;
+  uint8_t FormatFloats = 0;
   uint32_t Block = NoBlock;
   /// The memory order its operands are read under.
   uint32_t Order = 0;
@@ -348,6 +356,9 @@ struct FunctionBody {
   bool LeavesOutChecks = false;
   /// An intrinsic was read as plain operations, which may be floating.
   bool ReadIntrinsics = false;
+  /// A call passes a floating argument its format names
+  /// (Statement::FormatFloats).
+  bool FormatsFloats = false;
   /// A call's second integer result was read in the block that made it.
   bool ReadSecondResults = false;
   std::vector<Statement> Statements;
@@ -375,6 +386,7 @@ struct FunctionBody {
     BeforeCall = {};
     LeavesOutChecks = false;
     ReadIntrinsics = false;
+    FormatsFloats = false;
     ReadSecondResults = false;
     Module = NoValue;
     Statements.clear();
@@ -666,6 +678,10 @@ private:
   void memoryChanged(bool StackOnly);
   uint32_t addStatement(StatementKind Kind, va_t At);
   void snapshotArguments(Statement &S);
+  /// Sets FormatIntegers and FormatFloats of \p S, a call whose arguments
+  /// were snapshot, where its callee is of the printf family and the format
+  /// it is passed says what further arguments it is passed.
+  void formatArguments(Statement &S);
   void snapshotResults(Statement &S);
   /// Where the convention passes arguments on the stack: appends to the
   /// transfer statement \p Id the words of them it lists. \p Leaves says
@@ -729,6 +745,11 @@ private:
   llvm::ArrayRef<va_t> LiteralRelocations;
   const BinaryImage *FixedImage = nullptr;
   llvm::ArrayRef<va_t> FixedRelocations;
+  /// By the address of a format: what its conversions name, the count of
+  /// integer ones above the low byte and of floating ones in it, or
+  /// NoFormat where the strict reading does not read it.
+  static constexpr uint16_t NoFormat = 0xFFFF;
+  llvm::DenseMap<va_t, uint16_t> Formats;
   /// Whether \p Address starts a function other than the one evaluated.
   bool startsAnother(va_t Address) const;
   /// By cell: its argument position plus one, or zero.

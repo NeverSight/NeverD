@@ -58,6 +58,17 @@ ArgumentShape FunctionFlow::arguments(const Statement &S) const {
   const bool Address = AddressKnown ? Callee->Arguments.ResultAddress
                        : Later      ? (S.ResultAddress & AddressWritten) != 0
                                     : (S.ResultAddress & AddressUnread) != 0;
+  // A format of a printf-family routine names what the call passes.
+  if (Callee && Callee->ArgumentsKnown && Callee->Variadic &&
+      S.FormatIntegers) {
+    Shape.Integers =
+        std::min<unsigned>(S.FormatIntegers, Registers.IntegerArguments.size());
+    Shape.Floats =
+        std::min<unsigned>(S.FormatFloats, Registers.positionalFloats());
+    Shape.ResultAddress = Address;
+    sharedArgumentPositions(Registers, Shape);
+    return Shape;
+  }
   if (Callee && Callee->ArgumentsKnown) {
     Shape = Callee->Arguments;
     // A proven register stack input is passed independently of vector
@@ -194,9 +205,12 @@ uint16_t FunctionFlow::passed(const Statement &S) const {
   if (!Callee && later(S))
     return Set;
   const uint16_t Counted = listed(S);
-  // A callee with known parameters reads those and no more.
-  return Callee && Callee->ArgumentsKnown && !Callee->Variadic ? Counted
-                                                               : Counted | Set;
+  // A callee with known parameters reads those and no more, and so does a
+  // printf-family routine whose format names its further ones.
+  return Callee && Callee->ArgumentsKnown &&
+                 (!Callee->Variadic || S.FormatIntegers)
+             ? Counted
+             : Counted | Set;
 }
 
 bool FunctionFlow::forwardsResultAddress(const Statement &S) const {

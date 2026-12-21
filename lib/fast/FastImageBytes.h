@@ -17,6 +17,7 @@
 #include "neverd/Common.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/bit.h"
 
 #include <cstdint>
 #include <optional>
@@ -65,6 +66,23 @@ std::optional<uint64_t> settledAddress(const BinaryImage &Image,
                                        llvm::ArrayRef<va_t> RelocatedAt,
                                        llvm::ArrayRef<va_t> RelativeAt, va_t At,
                                        unsigned Bytes);
+
+/// The arguments a printf-family routine is passed past its fixed ones,
+/// as the format it is passed names them.
+struct FormatArguments {
+  /// How many there are, and of those which are floating: bit I for the
+  /// I-th. The others are integers and pointers.
+  uint8_t Count = 0;
+  uint64_t Floating = 0;
+  unsigned floats() const { return llvm::popcount(Floating); }
+  unsigned integers() const { return Count - floats(); }
+};
+
+/// What the format at \p At of \p Image names, where it is a string the
+/// image never changes that the loader's strict reading of a C format reads
+/// whole (cFormatArgumentTypes()); nothing where it is not.
+std::optional<FormatArguments> formatArguments(const BinaryImage &Image,
+                                               va_t At);
 
 } // namespace fast
 } // namespace neverd

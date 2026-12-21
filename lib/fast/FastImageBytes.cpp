@@ -14,6 +14,7 @@
 
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
+#include "neverd/loader/ObjC/ObjCFormattedCalls.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -63,6 +64,21 @@ neverd::fast::unrelocatedBytes(const BinaryImage &Image,
     Value |= uint64_t(First[I])
              << (8 * (archLittleEndian(Image.Arch) ? I : Bytes - 1 - I));
   return Value;
+}
+
+std::optional<neverd::fast::FormatArguments>
+neverd::fast::formatArguments(const BinaryImage &Image, va_t At) {
+  const std::optional<std::vector<TypeRef>> Types =
+      cFormatArgumentTypes(Image, At);
+  // The strict reading names at most as many as a mask has bits.
+  if (!Types || Types->size() > 64)
+    return std::nullopt;
+  FormatArguments Named;
+  Named.Count = static_cast<uint8_t>(Types->size());
+  for (size_t I = 0; I < Types->size(); ++I)
+    if ((*Types)[I] && (*Types)[I]->Kind == NdTypeKind::Float)
+      Named.Floating |= uint64_t(1) << I;
+  return Named;
 }
 
 std::vector<va_t> neverd::fast::relativeAddresses(const BinaryImage &Image) {

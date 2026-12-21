@@ -46,6 +46,12 @@ RegisterModel neverd::fast::aarch64RegisterModel(const BinaryImage &Image) {
     Model.ProtectorFailure = "__stack_chk_fail";
   }
   Model.bindConvention();
+  // AAPCS64 passes a variable argument list's further arguments as named
+  // ones of their kind, a word each where its longs and pointers are eight
+  // bytes; Apple's convention puts them all on the stack, and Windows
+  // passes floating ones in integer registers.
+  Model.FormatArguments =
+      Image.Format == BinaryFormat::ELF && Image.Bits == Bitness::Bits64;
   // AAPCS64 passes the arguments past its eight integer and eight floating
   // registers in words of eight bytes from where the call leaves the stack
   // pointer, and Windows passes a function's named arguments so too. Apple's

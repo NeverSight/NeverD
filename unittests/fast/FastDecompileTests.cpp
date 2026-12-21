@@ -7323,6 +7323,126 @@ TEST(FastDecompile, AFunctionWithoutTheBranchTargetMarkIsNoBranchTarget) {
 //   patch:  mov %rdi, g+56; ret
 //   abs:    mov $0x1000, %ecx; mov (%rcx), %eax; ret
 //   after:  ret
+// A call of a printf-family routine whose format is a constant string the
+// image never changes passes what the format's conversions name: not a
+// register the call's block set for something else, as unoptimized code
+// sets rcx on its way to rsi, and an argument register a block before it
+// set too, and the words past the registers. A format the strict reading
+// does not take, or one in memory a program may write, says nothing.
+//   temp:     push %rbx; mov %rdi, %rbx; call get; mov %eax, %edx;
+//             lea fmt_u, %rcx; mov %rcx, %rsi; mov %rbx, %rdi;
+//             mov $0, %eax; call *fprintf; pop %rbx; ret
+//   unread:   sub $8, %rsp; mov %rdi, %rcx; test %esi, %esi; jne 1f;
+//             lea fmt_s, %rdx; mov $1, %esi; mov $4, %edi; xor %eax, %eax;
+//             call *__syslog_chk; 1: add $8, %rsp; ret
+//   mixed:    sub $8, %rsp; mov %esi, %edx; mov %rdi, %rsi;
+//             lea fmt_sf, %rdi; mov $1, %eax; call *printf; add $8, %rsp;
+//             ret
+//   counted:  as mixed, with mov $0, %eax
+//   many:     sub $8, %rsp; push $7; push $6; mov $5..$1 to r9d..esi;
+//             lea fmt_many, %rdi; xor %eax, %eax; call *printf;
+//             add $24, %rsp; ret
+//   writable: as temp, with fmt_w
+//   kept:     sub $8, %rsp; mov %rdi, %rcx; test %esi, %esi; jne 1f;
+//             lea fmt_d, %rdi; xor %eax, %eax; call *printf;
+//             1: add $8, %rsp; ret
+//   get:      mov $0, %eax; ret
+TEST(FastDecompile, AFormatNamesWhatACallOfThePrintfFamilyPasses) {
+  static constexpr uint8_t Code[] = {
+      0x53, 0x48, 0x89, 0xfb, 0xe8, 0x27, 0x01, 0x00, 0x00, 0x89, 0xc2, 0x48,
+      0x8d, 0x0d, 0xee, 0x0f, 0x00, 0x00, 0x48, 0x89, 0xce, 0x48, 0x89, 0xdf,
+      0xb8, 0x00, 0x00, 0x00, 0x00, 0xff, 0x15, 0xdd, 0x1f, 0x00, 0x00, 0x5b,
+      0xc3, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x48, 0x83, 0xec, 0x08, 0x48, 0x89, 0xf9, 0x85, 0xf6, 0x75, 0x19, 0x48,
+      0x8d, 0x15, 0xfe, 0x0f, 0x00, 0x00, 0xbe, 0x01, 0x00, 0x00, 0x00, 0xbf,
+      0x04, 0x00, 0x00, 0x00, 0x31, 0xc0, 0xff, 0x15, 0xbc, 0x1f, 0x00, 0x00,
+      0x48, 0x83, 0xc4, 0x08, 0xc3, 0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00,
+      0x48, 0x83, 0xec, 0x08, 0x89, 0xf2, 0x48, 0x89, 0xfe, 0x48, 0x8d, 0x3d,
+      0xa0, 0x0f, 0x00, 0x00, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xff, 0x15, 0x8d,
+      0x1f, 0x00, 0x00, 0x48, 0x83, 0xc4, 0x08, 0xc3, 0x48, 0x83, 0xec, 0x08,
+      0x89, 0xf2, 0x48, 0x89, 0xfe, 0x48, 0x8d, 0x3d, 0x80, 0x0f, 0x00, 0x00,
+      0xb8, 0x00, 0x00, 0x00, 0x00, 0xff, 0x15, 0x6d, 0x1f, 0x00, 0x00, 0x48,
+      0x83, 0xc4, 0x08, 0xc3, 0x48, 0x83, 0xec, 0x08, 0x6a, 0x07, 0x6a, 0x06,
+      0x41, 0xb9, 0x05, 0x00, 0x00, 0x00, 0x41, 0xb8, 0x04, 0x00, 0x00, 0x00,
+      0xb9, 0x03, 0x00, 0x00, 0x00, 0xba, 0x02, 0x00, 0x00, 0x00, 0xbe, 0x01,
+      0x00, 0x00, 0x00, 0x48, 0x8d, 0x3d, 0x56, 0x0f, 0x00, 0x00, 0x31, 0xc0,
+      0xff, 0x15, 0x36, 0x1f, 0x00, 0x00, 0x48, 0x83, 0xc4, 0x18, 0xc3, 0x66,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x53, 0x48, 0x89, 0xfb,
+      0xe8, 0x47, 0x00, 0x00, 0x00, 0x89, 0xc2, 0x48, 0x8d, 0x0d, 0x0e, 0x2f,
+      0x00, 0x00, 0x48, 0x89, 0xce, 0x48, 0x89, 0xdf, 0xb8, 0x00, 0x00, 0x00,
+      0x00, 0xff, 0x15, 0xfd, 0x1e, 0x00, 0x00, 0x5b, 0xc3, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xec, 0x08,
+      0x48, 0x89, 0xf9, 0x85, 0xf6, 0x75, 0x0f, 0x48, 0x8d, 0x3d, 0x2e, 0x0f,
+      0x00, 0x00, 0x31, 0xc0, 0xff, 0x15, 0xde, 0x1e, 0x00, 0x00, 0x48, 0x83,
+      0xc4, 0x08, 0xc3, 0x90, 0xb8, 0x00, 0x00, 0x00, 0x00, 0xc3};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  // The formats, each at its place.
+  std::vector<uint8_t> Formats(0x60, 0);
+  const auto Put = [&](size_t At, const char *Text) {
+    for (size_t I = 0; Text[I]; ++I)
+      Formats[At + I] = static_cast<uint8_t>(Text[I]);
+  };
+  Put(0x00, "No user %lu\n");
+  Put(0x10, "%s %f %d\n");
+  Put(0x20, "%d %d %d %d %d %d %d\n");
+  Put(0x40, "  s: %s\n");
+  Put(0x50, "done\n");
+  fasttest::mapBytes(Image, ".rodata", 0x402000, SegmentFlags::Readable,
+                     Formats.data(), Formats.data() + Formats.size());
+  const uint8_t Slots[24] = {};
+  fasttest::mapBytes(Image, ".got", 0x403000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Slots), std::end(Slots));
+  const uint8_t Data[16] = {'%', 'l', 'u', '\n'};
+  fasttest::mapBytes(Image, ".data", 0x404000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Data), std::end(Data));
+  fasttest::bindImport(Image, "fprintf", 0x403000);
+  fasttest::bindImport(Image, "printf", 0x403008);
+  fasttest::bindImport(Image, "__syslog_chk", 0x403010);
+  const std::string Text = fasttest::decompile(Image, {{0x401000, "temp"},
+                                                       {0x401030, "unread"},
+                                                       {0x401060, "mixed"},
+                                                       {0x401080, "counted"},
+                                                       {0x4010a0, "many"},
+                                                       {0x4010e0, "writable"},
+                                                       {0x401110, "kept"},
+                                                       {0x401130, "get"}});
+  const auto Has = [&](const char *Name, const char *Part) {
+    EXPECT_NE(fasttest::functionText(Text, Name).find(Part), std::string::npos)
+        << Name << " lacks " << Part << "\n"
+        << Text;
+  };
+  // The format names one argument: rcx, set on the way to rsi, is none.
+  Has("temp", "    return fprintf(rdi, \"No user %lu\\n\", (uint32_t)v1);\n");
+  // An argument register a block before the call's own set is passed too.
+  Has("unread", "        __syslog_chk(4, 1, \"  s: %s\\n\", rcx);\n");
+  // The floating one is a double, and each comes in the format's order.
+  Has("mixed", "uint64_t mixed(uint64_t rdi, uint32_t rsi, double xmm0_0)\n");
+  Has("mixed", "    return printf(\"%s %f %d\\n\", rdi, xmm0_0, rsi);\n");
+  // A call that says it passes no floating register does not pass a format
+  // that names a floating argument.
+  Has("counted", "    return printf(\"%s %f %d\\n\", rdi, rsi);\n");
+  // The words past the registers.
+  Has("many",
+      "    return printf(\"%d %d %d %d %d %d %d\\n\", 1, 2, 3, 4, 5, 6, 7);\n");
+  // What the format does not name is not read: rcx, set before, is not
+  // kept for the call.
+  EXPECT_EQ(fasttest::functionText(Text, "kept").find("rcx"), std::string::npos)
+      << Text;
+  // A format a program may write says nothing.
+  Has("writable",
+      "    return fprintf(rdi, &g_404000, (uint32_t)v1, &g_404000);\n");
+}
+
 TEST(FastDecompile, AGlobalReadWholeIsNamedByItsWidth) {
   static constexpr uint8_t Code[] = {
       0x0f, 0xb6, 0x05, 0xf9, 0x1f, 0x00, 0x00, 0x0f, 0xb7, 0x0d, 0xf4, 0x1f,

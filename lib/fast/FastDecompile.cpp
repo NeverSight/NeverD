@@ -2873,6 +2873,12 @@ std::optional<CalleeFacts> catalogFacts(llvm::StringRef Name,
     CalleeFacts Known;
     Known.Arguments = {Fixed, 0};
     Known.Variadic = true;
+    // The last of the counted arguments is the format of a routine of the
+    // printf family.
+    if (const libc::LibCPrintfFormat *Routine =
+            libc::libcPrintfFormat(Spelling);
+        Routine && Routine->ParamCount == Fixed)
+      Known.Format = static_cast<uint8_t>(Fixed);
     return Known;
   }
   return std::nullopt;

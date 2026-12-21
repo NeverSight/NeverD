@@ -17786,6 +17786,20 @@ computes, one of a function's code or of an import's slot, and the address
 of a global taken as a value, stay as they were (`&g_6e0d0`). The address
 of a function taken as a value is the address C takes of it, `&name`.
 
+A call of a printf-family import (`LibCPrintfFormats.inc`) whose format is
+a constant C string the image never changes passes the arguments the
+format's conversions name, as the loader's strict reading of a C format
+gives them (`cFormatArgumentTypes`), where the convention passes those as
+named ones of their kind: System V's x86-64 and AAPCS64 on ELF
+(`RegisterModel::FormatArguments`). A register the call's block set on its
+way to another is no argument, an argument register a block before it set
+is one, the words past either kind's registers are passed, and a `double`
+comes in the format's order, its value and a parameter that carries it
+typed `double`. A call whose AL says another number of vector registers, a
+format the strict reading does not take (`%m`, `%n`, `%Lf`), or one in
+memory a program may write says nothing of the call
+(`Statement::FormatIntegers`).
+
 Where no one guard bounds a table's index, each way into the jump is read on
 its own: the branch that ends the block a way comes from bounds the index on
 that edge, also where the edge closes a loop the table's cases go back to. No

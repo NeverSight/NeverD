@@ -36,6 +36,13 @@ bindObjCFormatArguments(const BinaryImage &Image, SourceCallTypeHint Call,
                         SourceCallTypeHint::FormatSyntax Syntax =
                             SourceCallTypeHint::FormatSyntax::NSString);
 
+/// The promoted arguments the uniquely mapped immutable NUL-terminated C
+/// printf format string at \p FormatAddress names, in order: nullopt where
+/// its bytes are not such a string or the strict parser does not read it
+/// whole (objcFormatArgumentTypes()).
+std::optional<std::vector<TypeRef>>
+cFormatArgumentTypes(const BinaryImage &Image, va_t FormatAddress);
+
 /// Complete a declared C call using a uniquely mapped immutable NUL-terminated
 /// printf format string and the caller-supplied fixed signature.
 std::optional<SourceCallTypeHint> bindCFormatArguments(const BinaryImage &Image,

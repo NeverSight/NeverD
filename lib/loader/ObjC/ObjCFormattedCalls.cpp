@@ -347,6 +347,14 @@ bindObjCFormatArguments(const BinaryImage &Image, SourceCallTypeHint Result,
                              FormatAddress, Syntax, Format->Units);
 }
 
+std::optional<std::vector<TypeRef>>
+cFormatArgumentTypes(const BinaryImage &Image, va_t FormatAddress) {
+  const auto Format = readImmutableCFormat(Image, FormatAddress);
+  if (!Format)
+    return std::nullopt;
+  return formatArgumentTypes(*Format, SourceCallTypeHint::FormatSyntax::Printf);
+}
+
 std::optional<SourceCallTypeHint>
 bindCFormatArguments(const BinaryImage &Image, SourceCallTypeHint Result,
                      unsigned FormatParameter, va_t FormatAddress) {

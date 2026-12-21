@@ -1107,6 +1107,42 @@ void BlockEvaluator::snapshotArguments(Statement &S) {
   Body->Operands.push_back(cell(Registers.StackPointer));
   S.OperandCount =
       static_cast<uint32_t>(Body->Operands.size()) - S.FirstOperand;
+  formatArguments(S);
+}
+
+void BlockEvaluator::formatArguments(Statement &S) {
+  S.FormatIntegers = 0;
+  S.FormatFloats = 0;
+  if (!Registers.FormatArguments || !Facts || !FixedImage || S.A != NoValue)
+    return;
+  const CalleeFacts *Callee = Facts->find(S.Target, S.ThroughSlot);
+  if (!Callee || !Callee->Variadic || !Callee->Format ||
+      Callee->Format > Registers.IntegerArguments.size())
+    return;
+  const std::optional<uint64_t> At =
+      Values.asConstant(Body->Operands[S.FirstOperand + Callee->Format - 1]);
+  if (!At || !isAddressKey(*At))
+    return;
+  const auto [Known, New] = Formats.try_emplace(*At, NoFormat);
+  if (New)
+    if (const std::optional<FormatArguments> Named =
+            fast::formatArguments(*FixedImage, *At))
+      Known->second =
+          static_cast<uint16_t>(Named->integers() << 8 | Named->floats());
+  if (Known->second == NoFormat)
+    return;
+  const unsigned Floats = Known->second & 0xFF;
+  // A call that says how many floating registers it passes arguments in
+  // passes a format that names as many.
+  if (Registers.FloatArgumentCount != UINT32_MAX)
+    if (const Value Count = heldFact(Registers.FloatArgumentCount);
+        Count != NoValue && Values.isConstant(Count) &&
+        (Values.constantBits(Count) & 0xFF) != Floats)
+      return;
+  S.FormatIntegers =
+      static_cast<uint8_t>(Callee->Format + (Known->second >> 8));
+  S.FormatFloats = static_cast<uint8_t>(Floats);
+  Body->FormatsFloats |= Floats != 0;
 }
 
 void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
@@ -1186,6 +1222,16 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
         Count = Pushed && (Callee->Variadic || Callee->Counted)
                     ? std::max<unsigned>(Taken, Shown)
                     : Taken;
+        // A format names the arguments past either kind's registers too, a
+        // word each.
+        if (S.FormatIntegers) {
+          const unsigned Integers = Registers.IntegerArguments.size();
+          const unsigned Floats = Registers.positionalFloats();
+          Taken = Count =
+              (S.FormatIntegers > Integers ? S.FormatIntegers - Integers : 0) +
+              (S.FormatFloats > Floats ? S.FormatFloats - Floats : 0);
+          Widths = nullptr;
+        }
       } else if (!Callee && !S.ThroughSlot && Facts->Later &&
                  Facts->Later(S.Target)) {
         Count = 0;
