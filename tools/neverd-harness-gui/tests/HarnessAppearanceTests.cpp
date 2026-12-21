@@ -6210,6 +6210,32 @@ private slots:
     publish();
     QVERIFY(!visibleItem(list, "executionToggle"));
     QTRY_VERIFY(effort().isEmpty());
+
+    // The same clock should reach a reader above the tail without a second
+    // status bar or a jump back to the streaming text.
+    entry["status"] = "running";
+    entry["createdAt"] = QDateTime::currentDateTimeUtc().addSecs(-125).toString(
+        Qt::ISODateWithMs);
+    entry["text"] = QString("Earlier paragraph.\n\n").repeated(70);
+    run["id"] = "live";
+    delegating = false;
+    publish();
+    QTRY_VERIFY(list->property("contentHeight").toReal() > list->height());
+    list->setProperty("followTail", false);
+    QVERIFY(QMetaObject::invokeMethod(list, "positionViewAtBeginning"));
+    QTRY_VERIFY(visibleItem(list, "jumpToLatest"));
+    const auto activity = [&] {
+      return list->findChild<QQuickItem *>("jumpToLatest")
+          ->property("activity")
+          .toString();
+    };
+    QTRY_VERIFY(activity().contains("No update for"));
+    QVERIFY(activity().contains("Steps: 1"));
+    run["lastActivityAtMs"] = QDateTime::currentMSecsSinceEpoch();
+    publish();
+    QTRY_VERIFY(!activity().contains("No update for"));
+    QVERIFY(list->property("atYBeginning").toBool());
+    QVERIFY(!list->property("followTail").toBool());
   }
 
   void toolTipFollowsContrastWithoutAWindowFrame() {
