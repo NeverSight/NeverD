@@ -3298,19 +3298,31 @@ full 24-character cursor of digits and spaces starting with that field.
 A shorter partial echo alone is not enough to remove a number. A repetition
 present in the source or confirmed by a literal marker is preserved.
 
-For a unique numeric join, the model sees its own draft rather than
-a preview of the next fields. After a separator Harness asks for a framed
-suffix only, not a second copy of the preceding fields. A replay of the
-last field alone does not prove progress. An actual source repetition is
-kept. Harness holds the candidate until the reply ends and compares it
-locally with the remaining source line. It checks for an
-extra space before the next cursor, two copies of the whole remainder, or
-a jump to a later field that skips straight to a matching final segment.
-It asks for the missing part again within the same follow-up budget.
-An intentional change of this kind can be confirmed by returning the same
-suffix with the literal marker. A new gap introduced on retry does not
-confirm the first reply. If verification fails, the earlier draft remains
-available. Harness does not generate missing numbers or trim disputed text.
+For a unique numeric join, Harness does not quote the upcoming digits.
+The model can write a literal continuation or, for an unchanged copy,
+select an exact range of the current question. The latter is available
+only when the entire draft uniquely matches the start of the final line,
+that line contains only ASCII decimal fields and spaces, and the remainder
+fits the remaining output windows (one character per token as an upper
+bound). A goal with a cumulative token budget cannot use this operation.
+The selector is generated for this request. Only a **complete, text-only,
+untruncated reply containing exactly that selector** authorizes the
+range. Harness then appends the selected source text, without generating
+digits, calling tools or reading any other turn. The audit records
+`source_span_selected` and the character count. Usage counts the actual
+model request and reply. An ordinary stop, a partial selector, extra text
+or a stale selector cannot select a range.
+
+A literal reply is held out of deltas and autosaves until its terminal
+event. Harness checks for jumps, repeated cursors, extra separators and
+text beyond the end of the row. A matching prefix of the remaining row
+may advance on another length stop; a short terminal answer is not proof
+of completion. Explicit edits at the cut and changes in spacing are not
+silently rewritten into copies. A disputed change needs a marked
+confirmation within the existing follow-up budget. Neither a different
+gap nor a clipped reply confirms it. If verification fails, the earlier
+draft remains available. This checks source alignment, not whether a
+model correctly understood an arbitrary editing request.
 Fenced code never uses answer text as the anchor. A lone
 opening sign or a repeated short row may also use an independent marker.
 
@@ -4085,8 +4097,8 @@ choice checks, 31 repair-chain and live-snapshot cases, 84 per-input
 access checks, 12 stashed repairs and 18 literal cursor and blank retries.
 `ChatStudies` adds 28 dialogue trials, nine preview-policy trials,
 16 history controls and 12 summary-segment checks.
-`ChatDiagnostics` adds 539 recovery and join replays (including 114 decimal
-continuation and intentional-edit controls), 40 frozen dialogue
+`ChatDiagnostics` adds 665 recovery and join replays (including 114 decimal
+continuation controls and 126 source selection and verification cases), 40 frozen dialogue
 trials and ten evaluator controls. `ChatAutomatic` adds 16 capacity
 trials, including loopback-only route, model and retained-cut checks.
 `ChatJoinStudy` repeats that design with a third, bounded-wait arm.

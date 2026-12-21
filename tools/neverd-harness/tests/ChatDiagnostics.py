@@ -883,6 +883,173 @@ def decimal_join(p, side, mode):
             )
 
 
+SOURCE_JOINS = (
+    "short",
+    "short_digit",
+    "copy_damaged",
+    "echo",
+    "overrun",
+    "drift",
+    "prefix",
+    "inline",
+    "edit",
+    "same",
+    "same_split",
+    "same_digit",
+    "same_retry",
+    "changed",
+    "unverified",
+    "stale",
+    "mixed",
+    "limited",
+    "ambiguous",
+    "prose",
+    "oversize",
+)
+
+
+def source_join(p, side, mode):
+    # A complete HTTP reply can still be a short suffix or repeat an
+    # earlier cursor. A second length stop can run past the end of the line.
+    def fields(a, b):
+        return " ".join(map(str, range(a, b + 1)))
+
+    digit = mode in ("echo", "same_digit", "inline", "short_digit", "copy_damaged")
+    head = fields(501, 512) if digit else fields(501, 564) + " "
+    rest = " " + fields(513, 579) if digit else fields(565, 579)
+    prompt = "Reproduis la ligne :\n" + head + rest
+    excluded = mode in ("ambiguous", "prose", "oversize")
+    if mode == "ambiguous":
+        prompt += "\n" + head + "42"
+    if mode == "prose":
+        prompt += " end"
+        rest += " end"
+    if mode == "oversize":
+        rest = fields(565, 690)
+        prompt = "Copy:\n" + head + rest
+    if mode == "edit":
+        prompt = "568 と 569 の間の空白だけを削除してください：\n" + head + rest
+        rest = rest.replace("568 569", "568569")
+    if mode in ("same", "same_split"):
+        head = "79 13 81 902 1035 55 27 19 2 "
+        rest = "0 99 9 9 056 8 7 94 24 20 11 30"
+        prompt = "انقل السطر كما هو:\n" + head + rest
+
+    broken = mode in ("changed", "unverified", "stale", "mixed", "limited")
+    retry = broken or mode in (
+        "short",
+        "short_digit",
+        "copy_damaged",
+        "echo",
+        "overrun",
+        "drift",
+        "same_retry",
+    )
+    handle = mode in ("same", "same_split", "same_digit", "same_retry")
+    blank = not digit
+    first = 1 + int(blank)
+
+    class Frames(list):
+        def __getitem__(self, i):
+            if not first <= i <= first + int(retry or mode == "prefix"):
+                return super().__getitem__(i)
+            cue = continuation_cue()
+            receipt = re.search(r"\[verbatim-[0-9a-f]{8}\]", cue)
+            if retry and i > first:
+                request = replay.server.requests[-1]
+                turns = replay.public_turns(request.get("input", request.get("messages")))
+                if turns[-2] != ("assistant", head):
+                    return split_reply(p, "wrong cursor")
+            if excluded:
+                assert not receipt
+                return split_reply(p, rest)
+            join = re.search(r"\[join-[0-9a-f]{8}\]", cue)[0]
+            assert rest[-16:] not in cue
+            if i == first and mode in (
+                "short",
+                "short_digit",
+                "changed",
+                "unverified",
+                "same_retry",
+            ):
+                return split_reply(p, join + "567 5690")
+            if i == first and mode == "copy_damaged":
+                copy = re.search(r"\[copy-[0-9a-f]{8}\]", cue)[0]
+                return split_reply(p, copy + rest[:-4] + " 789")
+            if i == first and mode in ("echo", "drift", "overrun", "prefix"):
+                bad = {
+                    "echo": head[-24:] + rest[:216],
+                    "drift": fields(503, 562),
+                    "overrun": rest + " " + fields(580, 628),
+                    "prefix": rest[:32],
+                }[mode]
+                return replay.length_stop(p, join + bad)
+            if handle:
+                assert receipt
+                if mode == "same":
+                    return replay.protocol_reply(p, receipt[0])
+                return split_reply(p, receipt[0])
+            if mode == "changed":
+                return split_reply(p, join + "572")
+            if mode == "unverified":
+                return split_reply(p, "567 5690")
+            if mode in ("stale", "mixed", "limited"):
+                assert receipt
+                if mode == "stale":
+                    return split_reply(p, receipt[0][:-2] + "x]")
+                if mode == "limited":
+                    return replay.length_stop(p, receipt[0])
+                return split_reply(p, receipt[0] + rest)
+            if mode == "inline":
+                copy = re.search(r"\[copy-[0-9a-f]{8}\]", cue)[0]
+                return split_reply(p, copy + rest)
+            return split_reply(p, join + (rest[32:] if mode == "prefix" else rest))
+
+    plan = Frames([replay.length_stop(p, "")] if blank else [])
+    plan.extend([replay.length_stop(p, head), None])
+    if retry or mode == "prefix":
+        plan.append(None)
+    if not broken:
+        plan.append(replay.protocol_reply(p, "OK"))
+    with replay.case(
+        f"source_join_{p}_{side}_{mode}",
+        plan,
+        protocol=p,
+        model=replay.chat_model(p),
+        outputTokens=128,
+    ) as c:
+        if side:
+            assert c.invoke("createSideChat")
+        row = c.ask(prompt, side, "interrupted" if broken else "succeeded")
+        expected = head + rest
+        if broken:
+            assert row["text"].startswith(head.rstrip()) and rest[-16:] not in row["text"]
+        else:
+            assert row["text"] == expected, (mode, len(row["text"]), row["text"][len(head) :][:64])
+        assert len(c.requests) == first + 1 + int(retry or mode == "prefix")
+        assert all(w.get("max_output_tokens", w.get("max_tokens")) == 128 for w in c.requests)
+        assert not any(w.get("tools") for w in c.requests[1:])
+        events = c.events()
+        assert sum(e["kind"] == "source_boundary_retry" for e in events) == int(retry)
+        assert sum(e["kind"] == "source_span_selected" for e in events) == int(handle)
+        if retry:
+            request = c.requests[-1]
+            assert replay.public_turns(request.get("input", request.get("messages")))[-2] == (
+                "assistant",
+                head,
+            )
+        c.reopen()
+        saved = (c.side_rows if side else c.rows)[-1]
+        assert saved["status"] == row["status"] and saved["text"] == row["text"]
+        exported = c.export(side)
+        assert not any(s in exported for s in ("[verbatim-", "[join-", "[copy-"))
+        if not broken:
+            assert expected in exported and c.ask("Next.", side)["text"] == "OK"
+            req = c.requests[-1]
+            turns = replay.public_turns(req.get("input", req.get("messages")))
+            assert turns[-2] == ("assistant", expected)
+
+
 def receipts():
     for p in replay.PROTOCOLS:
         for side in (False, True):
@@ -914,6 +1081,8 @@ def receipts():
                 source_field(p, side, mode)
             for mode in DECIMAL_JOINS:
                 decimal_join(p, side, mode)
+            for mode in SOURCE_JOINS:
+                source_join(p, side, mode)
             for mode in COPY_CASES:
                 copy_space(p, side, mode)
             for mode in ("id", "number", "word", "history"):
