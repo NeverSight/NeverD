@@ -362,6 +362,7 @@ jobs:
               "units.txt": "ci-diagnostics/units.txt",
               "controller.txt": "ci-diagnostics/controller.txt",
               "controller.xml": "ci-diagnostics/controller.xml",
+              "harness-appearance.txt": "HarnessAppearance-qtest.txt",
               "ctest.xml": "ci-diagnostics/ctest.xml",
               "ctest.log": "ci-diagnostics/ctest.log",
               "ctest-exit-code.txt": "ci-diagnostics/ctest-exit-code.txt",
