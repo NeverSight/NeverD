@@ -39,6 +39,7 @@
 #include "neverd/fast/FastViewPages.h"
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/X86/X86FloatingEnvironment.h"
+#include "neverd/libc/LibCLibintl.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCResult.h"
 #include "neverd/libc/LibCVariant.h"
@@ -2867,6 +2868,7 @@ std::optional<CalleeFacts> catalogFacts(llvm::StringRef Name,
       return std::nullopt;
     CalleeFacts Known;
     Known.Arguments = {unsigned(Arity->IntArgs), unsigned(Arity->FpArgs)};
+    Known.Messages = libc::libintlFormatArguments(Spelling);
     return Known;
   }
   if (const unsigned Fixed = libc::varArgFixedCount(Spelling, Variant)) {

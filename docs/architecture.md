@@ -17798,7 +17798,12 @@ comes in the format's order, its value and a parameter that carries it
 typed `double`. A call whose AL says another number of vector registers, a
 format the strict reading does not take (`%m`, `%n`, `%Lf`), or one in
 memory a program may write says nothing of the call
-(`Statement::FormatIntegers`).
+(`Statement::FormatIntegers`). The translation a message catalog's lookup
+gives (`gettext`, `dcgettext`, `ngettext` and their domain forms, as GCC's
+`format_arg` attribute marks them, `libintlFormatArguments`) has the
+conversions of the message it is passed: a format that is the result of
+such a lookup in the function, of constant messages that all name the same
+arguments, names them (`passedFormat`).
 
 Where no one guard bounds a table's index, each way into the jump is read on
 its own: the branch that ends the block a way comes from bounds the index on

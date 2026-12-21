@@ -182,6 +182,10 @@ struct CalleeFacts {
   /// its format, the last of the counted ones, whose conversions name the
   /// further arguments; zero for any other.
   uint8_t Format = 0;
+  /// A message catalog's lookup (libintlFormatArguments()): the integer
+  /// argument positions, from bit 0, of the messages whose conversions its
+  /// result has; zero for any other.
+  uint8_t Messages = 0;
   /// Arguments is what a prototype declares, which outranks what the body
   /// reads: a context capture stores every register, and none of them as
   /// an argument.

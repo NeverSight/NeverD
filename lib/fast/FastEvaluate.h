@@ -20,6 +20,7 @@
 
 #include "FastExplore.h"
 #include "FastGraph.h"
+#include "FastImageBytes.h"
 #include "FastOperation.h"
 #include "FastRegisters.h"
 #include "FastSummary.h"
@@ -478,6 +479,22 @@ private:
   std::unique_ptr<Mark[]> Slots;
 };
 
+/// By the address of a format: what its conversions name, or nothing where
+/// the strict reading does not read it.
+using FormatCache = llvm::DenseMap<va_t, std::optional<FormatArguments>>;
+
+/// What the format \p V a call of a printf-family routine is passed names: a
+/// constant address of a format the image never changes (formatArguments()),
+/// or the result of a message catalog's lookup in \p Body
+/// (CalleeFacts::Messages) of such formats that all name the same, as the
+/// translation of a message has its conversions. \p Known keeps what each
+/// address names, where given.
+std::optional<FormatArguments>
+passedFormat(const BinaryImage &Image, const ValueGraph &Values,
+             const FunctionBody &Body, const CallFacts &Facts,
+             const RegisterModel &Registers, Value V,
+             FormatCache *Known = nullptr);
+
 /// Evaluates the blocks of functions of one image. One for each worker.
 class BlockEvaluator {
 public:
@@ -745,11 +762,8 @@ private:
   llvm::ArrayRef<va_t> LiteralRelocations;
   const BinaryImage *FixedImage = nullptr;
   llvm::ArrayRef<va_t> FixedRelocations;
-  /// By the address of a format: what its conversions name, the count of
-  /// integer ones above the low byte and of floating ones in it, or
-  /// NoFormat where the strict reading does not read it.
-  static constexpr uint16_t NoFormat = 0xFFFF;
-  llvm::DenseMap<va_t, uint16_t> Formats;
+  /// What the formats of the image read so far name.
+  FormatCache Formats;
   /// Whether \p Address starts a function other than the one evaluated.
   bool startsAnother(va_t Address) const;
   /// By cell: its argument position plus one, or zero.

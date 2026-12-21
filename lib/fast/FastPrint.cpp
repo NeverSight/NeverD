@@ -2713,10 +2713,10 @@ void FunctionPrinter::arguments(const Statement &S) {
                 ? Flow->facts()->find(S.Target, S.ThroughSlot)
                 : nullptr;
         Callee && Callee->Format)
-      if (const std::optional<uint64_t> At =
-              Values.asConstant(Operands[Callee->Format - 1])) {
+      if (Flow->facts()) {
         const std::optional<FormatArguments> Named =
-            formatArguments(Image, *At);
+            passedFormat(Image, Values, *Body, *Flow->facts(), Registers,
+                         Operands[Callee->Format - 1]);
         const unsigned Integers = Registers.IntegerArguments.size();
         const unsigned Floats = Registers.positionalFloats();
         const unsigned Past =

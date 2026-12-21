@@ -1110,6 +1110,50 @@ void BlockEvaluator::snapshotArguments(Statement &S) {
   formatArguments(S);
 }
 
+std::optional<FormatArguments>
+neverd::fast::passedFormat(const BinaryImage &Image, const ValueGraph &Values,
+                           const FunctionBody &Body, const CallFacts &Facts,
+                           const RegisterModel &Registers, Value V,
+                           FormatCache *Known) {
+  const auto At = [&](Value Address) -> std::optional<FormatArguments> {
+    const std::optional<uint64_t> Bits = Values.asConstant(Address);
+    if (!Bits || !isAddressKey(*Bits))
+      return std::nullopt;
+    if (!Known)
+      return formatArguments(Image, *Bits);
+    const auto [Kept, New] = Known->try_emplace(*Bits);
+    if (New)
+      Kept->second = formatArguments(Image, *Bits);
+    return Kept->second;
+  };
+  if (Values.isConstant(V))
+    return At(V);
+  // The integer result of a lookup of messages the call before it made.
+  const ValueNode &N = Values.node(V);
+  if (N.Kind != ValueKind::Result || N.B != 0 || N.A >= Body.Statements.size())
+    return std::nullopt;
+  const Statement &Lookup = Body.Statements[N.A];
+  if (Lookup.Kind != StatementKind::Call || Lookup.A != NoValue)
+    return std::nullopt;
+  const CalleeFacts *Catalog = Facts.find(Lookup.Target, Lookup.ThroughSlot);
+  if (!Catalog || !Catalog->Messages)
+    return std::nullopt;
+  const llvm::ArrayRef<Value> Operands = Body.operands(Lookup);
+  std::optional<FormatArguments> Same;
+  for (unsigned P = 0; P < 8; ++P) {
+    if (!((Catalog->Messages >> P) & 1))
+      continue;
+    if (P >= Registers.IntegerArguments.size() || P >= Operands.size())
+      return std::nullopt;
+    const std::optional<FormatArguments> Each = At(Operands[P]);
+    if (!Each || (Same && (Each->Count != Same->Count ||
+                           Each->Floating != Same->Floating)))
+      return std::nullopt;
+    Same = Each;
+  }
+  return Same;
+}
+
 void BlockEvaluator::formatArguments(Statement &S) {
   S.FormatIntegers = 0;
   S.FormatFloats = 0;
@@ -1119,19 +1163,12 @@ void BlockEvaluator::formatArguments(Statement &S) {
   if (!Callee || !Callee->Variadic || !Callee->Format ||
       Callee->Format > Registers.IntegerArguments.size())
     return;
-  const std::optional<uint64_t> At =
-      Values.asConstant(Body->Operands[S.FirstOperand + Callee->Format - 1]);
-  if (!At || !isAddressKey(*At))
+  const std::optional<FormatArguments> Named = passedFormat(
+      *FixedImage, Values, *Body, *Facts, Registers,
+      Body->Operands[S.FirstOperand + Callee->Format - 1], &Formats);
+  if (!Named)
     return;
-  const auto [Known, New] = Formats.try_emplace(*At, NoFormat);
-  if (New)
-    if (const std::optional<FormatArguments> Named =
-            fast::formatArguments(*FixedImage, *At))
-      Known->second =
-          static_cast<uint16_t>(Named->integers() << 8 | Named->floats());
-  if (Known->second == NoFormat)
-    return;
-  const unsigned Floats = Known->second & 0xFF;
+  const unsigned Floats = Named->floats();
   // A call that says how many floating registers it passes arguments in
   // passes a format that names as many.
   if (Registers.FloatArgumentCount != UINT32_MAX)
@@ -1139,8 +1176,7 @@ void BlockEvaluator::formatArguments(Statement &S) {
         Count != NoValue && Values.isConstant(Count) &&
         (Values.constantBits(Count) & 0xFF) != Floats)
       return;
-  S.FormatIntegers =
-      static_cast<uint8_t>(Callee->Format + (Known->second >> 8));
+  S.FormatIntegers = static_cast<uint8_t>(Callee->Format + Named->integers());
   S.FormatFloats = static_cast<uint8_t>(Floats);
   Body->FormatsFloats |= Floats != 0;
 }
