@@ -322,18 +322,19 @@ TEST(FastARM, ReadsACallAndWhatItKeeps) {
 // opposite, are the two arms of one test: no flag is kept for the second.
 TEST(FastARM, WritesInstructionsUnderOppositeConditionsAsOneTest) {
   const std::string Function = functionText(decompile(), "either");
-  // One store where the test holds, which the function then returns
-  // from, and the other where it does not.
-  const size_t Test = Function.find("if (r0 == 0) {");
-  const size_t Under = Function.find("*(uint32_t *)r3 = r1;");
-  const size_t End = Function.find("}", Test);
-  const size_t After = Function.find("*(uint32_t *)r2 = r1;");
+  // One store where the test holds and the other where it does not, in
+  // the order the code has them.
+  const size_t Test = Function.find("if (r0 != 0) {");
+  const size_t Under = Function.find("*(uint32_t *)r2 = r1;");
+  const size_t Else = Function.find("else {", Test);
+  const size_t After = Function.find("*(uint32_t *)r3 = r1;");
   ASSERT_NE(Test, std::string::npos) << Function;
   ASSERT_NE(Under, std::string::npos) << Function;
+  ASSERT_NE(Else, std::string::npos) << Function;
   ASSERT_NE(After, std::string::npos) << Function;
   EXPECT_LT(Test, Under) << Function;
-  EXPECT_LT(Under, End) << Function;
-  EXPECT_LT(End, After) << Function;
+  EXPECT_LT(Under, Else) << Function;
+  EXPECT_LT(Else, After) << Function;
   EXPECT_EQ(Function.find("if (", Test + 1), std::string::npos) << Function;
   EXPECT_EQ(Function.find("z = "), std::string::npos) << Function;
 }
@@ -357,7 +358,7 @@ TEST(FastARM, JoinsConditionalStoresAcrossOperationChunks) {
   EXPECT_EQ(Body.count("if ("), 1u);
   EXPECT_EQ(Body.count("*(uint32_t *)r2 = r1;"), Pairs);
   EXPECT_EQ(Body.count("*(uint32_t *)r3 = r1;"), Pairs);
-  EXPECT_LT(Body.rfind("*(uint32_t *)r3"), Body.find("*(uint32_t *)r2"));
+  EXPECT_LT(Body.rfind("*(uint32_t *)r2"), Body.find("*(uint32_t *)r3"));
 }
 
 TEST(FastARM, ReadsAConstantKeptAmongTheCode) {

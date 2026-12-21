@@ -18322,7 +18322,15 @@ what follows the `if` is the block after it. Where the
 way on that the code keeps right after the test never comes back, ending
 in a call that does not return or being the lone `return;` of a function
 that returns nothing, that way is the body of the `if`, and what the jump
-skips to follows it. The text leaves a function's stack
+skips to follows it. So it is where both ways are written as arms and the
+code has the other laid out as its `else` (`laidOutAsElse`): the taken way
+lies after the kept one, which ends with a jump over it, to where the two
+meet or to where the function ends. That is how a compiler lays out an `if`
+with an `else` it does not reorder, so the text has the arms in the
+source's order: `if (a >= b) { ... } else { ... }`. A taken way the code
+keeps elsewhere, as one a compiler moved out of line, stays the `if` and is
+written first, and so does one that never comes back, which reads as the
+source's early way out. The text leaves a function's stack
 protector out and says so in a note: the guard stored in a frame slot where
 the function starts, the comparisons of that slot with the guard, and the
 calls that report an overwritten guard. It does so only when nothing else
