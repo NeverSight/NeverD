@@ -1160,8 +1160,9 @@ def check_batch_undo(cli, root):
         assert b'"late":true' in paths["opencode"].read_bytes()
         assert batches()[1]["undone"] == 3
         # Deleted preimage: never fall back to a remaining older version.
-        args = ("kiro", str(paths["kiro"]))
+        args = ("kiro", paths["kiro"].as_posix())
         history = manage("history", *args)
+        assert history.get("versions"), history
         assert manage("delete-backup", *args, history["versions"][0]["id"],
                       history["revision"])["registration"] == "history-updated"
         plan, apply = preview(second)
