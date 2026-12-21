@@ -18972,6 +18972,18 @@ diagnostics take a module string and a 32-bit line number, with an extra
 32-bit status for `acpi_exception`; `acpi_info` takes the format first.
 Xenbus errors and `sysfs_emit_at` take a signed error or offset after a
 context pointer. The wait flag in `__request_module` occupies one byte.
+An indexed quota module name consumes no anonymous operands only when
+the complete read-only table, including its sentinel and every literal,
+agrees. Keep the runtime name load and the logger's own declaration.
+
+For an amd64 list walker, an equality immediate can identify the same
+linked object as a dereferenced loop seed. Relocate both occurrences,
+not every constant with that value. A cold continuation needs independent
+evidence from the parent load; the incoming cursor remains live. For a
+table traversal the loaded stride must also feed the cursor backedge.
+An equality limit on the advanced cursor moves with its base only when
+it names a stride-aligned element inside the same object.
+
 ELF local, untyped absolute equates do not name image storage. A number
 that falls within a zero-based per-CPU template remains a number.
 For ordered LLVM pointer comparisons (including kernel error pointers),
@@ -18985,7 +18997,10 @@ return pointers. For `sscanf` and `xenbus_scanf`, each conversion takes
 one destination pointer, independent of the destination width. A
 suppressed conversion or literal percent takes none. Invalid conversions
 and incomplete or unbounded scansets do not establish an argument count.
-On i386 a printed long or size_t occupies one word; a long long does not.
+On i386 a printed long or size_t occupies one word; a long long occupies
+two consecutive cdecl words. Count pointer positions in that same physical
+layout. An adjacent spill can be excluded only after every required word
+has been proved at its stack offset.
 A pointer conversion still needs a pointer at the LLVM ellipsis. Keep it
 only if the format alternatives agree on that argument, and resolve it
 like a fixed pointer rather than printing a linked address as an int.
@@ -19021,6 +19036,15 @@ join or a fixed direct amd64 kernel call with a stack tail, a stack
 pointer PHI can bind stack slots on its individual incoming edges without
 assuming equal absolute depths. Every path must supply the complete slot.
 The proof does not depend on selecting an unrelated indirect caller.
+For nested SP joins, replay balanced adjustments at the boundary of
+the PHI/copy component. Require an independent stack origin and agreement
+on each backedge. An unbalanced push still prevents the binding.
+A SysV callback receiving the call-SP word by address before exhausting
+its GPRs does not take that local initializer as an extra stack operand.
+Keep the store. The HighIR setup scan must not append padding for it.
+For a packet tap the loaded method, receiver register and linked BTF
+prototype must agree. An empty tracker struct occupies no bytes at the
+method offset; overlapping storage still rejects the match.
 Even small pushed flags remain scalar when a zero-based per-CPU
 template covers their values. Explicit relocations still take precedence.
 A scheduled CR or DR read does not overwrite a pushed argument.
@@ -19105,6 +19129,12 @@ example, `__sched_setaffinity` takes two pointers, while
 `__sched_setscheduler` needs four arguments, not the three of the
 user-space wrapper. On i386, preserve the verified stack tail after
 the regparm prefix even when only the call-info record carries it.
+
+An amd64 kernel function can consume its own integer `va_list` without
+being a logger. Infer a candidate named prefix from the entry GP offset,
+then check all register saves, both list pointers and word advances of
+both cursors. Preserve the original loops, reads and cursor writes.
+Escaped cursor storage or an incomplete initializer prevents recovery.
 
 For amd64 loggers, GPR spills are not extra named parameters when they
 form a private integer-only SysV register save area. The fixed prefix,
@@ -29859,6 +29889,10 @@ separate. LLVM C checks that the retained inline assembly and original image
 still match before printing the bridge; body fragments require a complete
 native function. Unknown ordinary calls and physical interrupt/system entry
 return proofs retain their existing admission rules.
+
+LLVMC scopes the no-return marker to the block being emitted. A late
+failure block nested inside a guard cannot suppress the return on the
+sibling edge when that return is inlined after the closing brace.
 
 LLVMC indexes LLVM block order once per immutable function projection. Exclusive skip/else-if layout checks reuse that index instead of scanning the function per candidate. Selecting another function rebuilds the index; branch semantics and source limits are unchanged.
 
