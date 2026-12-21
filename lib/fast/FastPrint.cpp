@@ -953,11 +953,14 @@ void FunctionPrinter::pointerValue(Value V) {
     return;
   }
   // Such a variable moved by a number of bytes: C moves a pointer to
-  // bytes as the machine moves the address.
+  // bytes, and GNU C one to nothing told, as the machine moves the address.
+  const auto Pointer = [&](Value X) {
+    return pointerVariable(X) || recordPointer(X);
+  };
   if (TempOf[V] == 0 && !(UseAssigned && Assigned.count(V)) &&
       N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ADD &&
-      N.B != NoValue && pointerVariable(N.A) != pointerVariable(N.B)) {
-    const bool Left = pointerVariable(N.A);
+      N.B != NoValue && Pointer(N.A) != Pointer(N.B)) {
+    const bool Left = Pointer(N.A);
     const Value Count = Left ? N.B : N.A;
     value(Left ? N.A : N.B, PrecAdditive);
     // Moved back by a constant with its top bit set, as an addition of one
@@ -3467,6 +3470,9 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
           carriedTemp(A);
         else if (Float)
           floatValue(A.V, PrecLowest, CellFloat[A.Cell]);
+        else if (llvm::is_contained(PointerRegisters, A.Cell))
+          // A register the heading declares a pointer is given one.
+          pointerValue(A.V);
         else
           value(A.V, PrecLowest);
       }
@@ -6413,10 +6419,11 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
   ParameterReader.start(*Graph, *Body, *Flow, /*Settled=*/true, NamedTransfers);
   ParameterReader.pointers(Candidates, Dereferences, Reads, ReadsMemory, Saves,
                            Records);
-  // A register the text assigns stays a number; a parameter kept in a slot
-  // is assigned as the pointer it is.
+  // A register the text assigns another value stays a number; one it only
+  // moves, by other values added or taken, is the pointer it was, and a
+  // parameter kept in a slot is assigned as the pointer it is.
   const auto Assigns = [&](uint32_t Cell) {
-    return ParameterReader.assigns(Cell);
+    return ParameterReader.reassigns(Cell);
   };
   for (const Wide &W : Candidates) {
     // An index is a number whatever else is read through it.
@@ -6428,6 +6435,8 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
       BytePointers.push_back(W.Cell);
       if (W.Kept)
         SlotBytes.find(W.Home)->second.Pointer = true;
+      else
+        PointerRegisters.push_back(W.Cell);
       continue;
     }
     // A pointer to nothing told: a register memory is read or written at,
@@ -6438,8 +6447,10 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
     const bool Record = Records && (W.Seen & Other) && (W.Seen & Based);
     const bool Taken =
         (W.Seen & Anything) || ((W.Seen & Other) && (W.Seen & String));
-    if (!W.Kept && (Record || Taken) && !Assigns(W.Cell))
+    if (!W.Kept && (Record || Taken) && !Assigns(W.Cell)) {
       RecordPointers.push_back(W.Cell);
+      PointerRegisters.push_back(W.Cell);
+    }
   }
 }
 
@@ -6536,6 +6547,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   Homes.clear();
   BytePointers.clear();
   RecordPointers.clear();
+  PointerRegisters.clear();
   Held.clear();
   FrameAsked = FrameUnasked;
   FrameComputed = 0;

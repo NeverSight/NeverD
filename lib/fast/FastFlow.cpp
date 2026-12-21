@@ -1455,6 +1455,7 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   const size_t Blocks = Graph.Blocks.size();
   Writes.assign(Blocks, 0);
   Rebinds.assign(Blocks, 0);
+  Reassigns.assign(Blocks, 0);
   for (uint32_t Id : Graph.Order) {
     uint64_t Written = 0, Moved = 0;
     for (const CellValue &Out : Body.outs(Body.Blocks[Id]))
@@ -1466,7 +1467,7 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
           Moved |= Bit;
       }
     Writes[Id] = Written;
-    Rebinds[Id] = Written & ~Moved;
+    Rebinds[Id] = Reassigns[Id] = Written & ~Moved;
   }
 
   // By block: the tracked cells that hold, where it ends, what a call left.

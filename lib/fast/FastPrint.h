@@ -448,6 +448,10 @@ private:
   /// itself or a number of bytes from it, and not only by the byte, so it
   /// is the address of a record of which nothing else is known.
   llvm::SmallVector<uint32_t, 8> RecordPointers;
+  /// Of those, the registers the heading itself declares a pointer, not a
+  /// slot it keeps one in: what the text assigns them it assigns as the
+  /// pointer they are.
+  llvm::SmallVector<uint32_t, 8> PointerRegisters;
   /// What the function reads and writes through an address that is no
   /// frame slot's: each address with the bytes of the access.
   std::vector<std::pair<Value, uint8_t>> Dereferences;

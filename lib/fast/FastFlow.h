@@ -140,6 +140,9 @@ public:
   /// cell is another value, and so is its sum with an address of the
   /// image, which the cell was an index from.
   uint64_t rebinds(uint32_t Block) const { return Rebinds[Block]; }
+  /// Of those, the cells \p Block itself writes another value to, which
+  /// the text assigns; the others hold what one of its calls left.
+  uint64_t reassigns(uint32_t Block) const { return Reassigns[Block]; }
   /// The cells, as a mask of tracked ones, that can hold where \p Block
   /// starts what the block the function starts with left in them, moved or
   /// not: some path from where that block ends to this one passes no block
@@ -465,6 +468,7 @@ private:
   /// By block: what rebinds() and keptIn() answer, and the cells that can
   /// hold where it ends what the function's first block left in them.
   std::vector<uint64_t> Rebinds;
+  std::vector<uint64_t> Reassigns;
   std::vector<uint64_t> KeptIn;
   std::vector<uint64_t> KeptOut;
   /// Whether \p V is what the block \p Id was entered with in \p Cell,

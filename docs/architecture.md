@@ -18202,7 +18202,14 @@ reads no more bytes of the parameter than of what it is passed, but how it
 reaches memory through it is told of nothing. Where a parameter is added
 to a value that memory is reached at by itself, in an address, that value
 is the address and the parameter an index: a number. A register says so in
-another block too where the function gives it one value.
+another block too where the function gives it one value. So is a number too
+far from where any field of a record lies (`kMaxRecordOffset`) the address,
+as of a device's registers, and the parameter added to it an index. A
+parameter the text assigns only itself moved, by other values added to it
+or taken from it, is the pointer still, and the assignment moves it as one:
+`rdi = rdi + 1;`. One the text gives another value, a call's result among
+them, stays a number; what a call merely leaves in it the text assigns
+nothing of.
 
 The first pass takes a call to lose every register its callee may write,
 and the text pass finds some of them kept, so the text can read more bytes

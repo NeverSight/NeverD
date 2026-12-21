@@ -69,6 +69,12 @@ public:
   /// one to read, something other than what the block was entered with
   /// there.
   bool assigns(uint32_t Cell) const;
+  /// Whether the text assigns \p Cell anything but what it holds, moved:
+  /// a block leaves in it, for a later one to read, a call's result or
+  /// another value than the register itself with other values added to it
+  /// or taken from it (FunctionFlow::reassigns). A pointer moved so is a
+  /// pointer still; what a call leaves the text assigns nothing of.
+  bool reassigns(uint32_t Cell) const;
 
   /// Whether \p S is a call or a jump that leaves the function for a
   /// destination its instruction names.
