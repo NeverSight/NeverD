@@ -252,7 +252,7 @@ private:
   void jump(Arm Kind, uint32_t To, const Statement *End);
   const Statement *endOf(uint32_t Id) const;
   void condition(Value V, bool Negated, unsigned Parent);
-  Shown comparison(const ValueNode &N, bool Negated, unsigned Parent);
+  Shown comparison(Value V, bool Negated, unsigned Parent);
   /// The block's statements and the registers it assigns where it ends.
   /// \p Tail: the block that only returns which the block goes straight on
   /// to, when it does. True when the block's text then ends with that
@@ -551,7 +551,10 @@ private:
   static void typeName(std::string &To, unsigned Size, bool Signed);
   void cellName(uint32_t Cell);
   void temp(uint32_t Number);
-  bool isCheap(Value V) const;
+  /// Whether \p V is written where it is used however often that is: a
+  /// register, a number, a result, and with \p Slots a frame variable,
+  /// or one of these widened, narrowed or moved by a number.
+  bool isCheap(Value V, bool Slots = true) const;
   uint32_t newTemp() { return ++Temps; }
 
   const BinaryImage &Image;
@@ -654,6 +657,21 @@ private:
   /// frame among them is one the function computes with or stores.
   uint8_t FrameComputed = 0;
   bool takesFrameAddress();
+  /// Set while the sums are written that make up an address a load or
+  /// store goes through: they keep the order the code has them in, the
+  /// base first.
+  bool AsAddress = false;
+  /// The store whose value is being written: the value, where it is
+  /// stored and how many bytes. No value otherwise.
+  Value UpdatedWith = NoValue;
+  Value UpdatedAt = NoValue;
+  uint8_t UpdatedBytes = 0;
+  /// Whether \p V reads what the store being written stores to: the
+  /// variable an assignment updates.
+  bool readsUpdated(Value V) const;
+  /// Whether the code read \p First before \p Second, both read from
+  /// variables or memory: the text then writes First on the left.
+  bool readBefore(Value First, Value Second) const;
   /// The calls of the block being written whose result the statement after
   /// each stores in a frame slot and nothing else reads: each is written
   /// as the assignment to the slot.
@@ -704,7 +722,8 @@ private:
   /// their bits.
   llvm::DenseSet<uint32_t> BitTemps;
   std::vector<uint8_t> Needs;
-  std::vector<uint8_t> Reads;
+  /// isCheap() keeps there what it found of a frame slot.
+  mutable std::vector<uint8_t> Reads;
   std::vector<uint8_t> Depth;
   std::vector<uint32_t> PreparedIn;
   /// The values the block being printed refers to.

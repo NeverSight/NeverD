@@ -18185,6 +18185,34 @@ x`: C would move a pointer to a slot wider than a byte by whole slots, takes
 no bits of a pointer, and a pointer of a 64-bit host does not wrap where a
 32-bit machine's address does.
 
+A slot of the frame the text writes as one variable is that variable
+wherever it is read: its name stands for the read as often as the value is
+used, and no other name is made for it. A name is still made where the
+variable changes, or memory changes, between the read and a use of what
+was read, and for bytes of a slot the function also reads at another
+width, and for a floating value, which is read through a pointer. What a
+choice gives keeps a name too where it is read more than once and is no
+plain name, as the low bytes of a variable the choice both tests and
+gives: the choice then holds two names, not a computation.
+
+Two operands that may stand either way round, as those of a sum, a
+product or a bitwise operation, are written in the order the code read
+them where both are read from variables or memory, and a comparison of two
+such values is written with the one read first on the left and the sign
+that goes with it: `a > b` where the code read `a` and then compared `b`
+with it. A compiler that keeps the source's order reads the left operand
+first, so this is the order the source had; the register an instruction
+happens to add to or compare says nothing of it. Values are numbered as
+the code makes them, so the lower of two that are reads, or hold reads,
+was read first (`readBefore`). A register, a number and a call's result
+are not read from anywhere, and beside one the operands stand as the code
+has them; a parameter the function keeps in a slot is that variable, read
+where the function starts. Two blocks that follow one block and read the
+same variables read the same values, numbered as the first of them read
+them. The sums that make up an address keep the order the code has them
+in, base first, and what an assignment gives back to the variable it read
+has that variable first: `x = x + y`.
+
 What a frame slot was just given is read as the slot. Code compiled without
 optimization stores each value in its variable's slot and reads it from
 there, and the text follows it: after `local_c = rdi + 5;` the block reads
