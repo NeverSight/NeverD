@@ -67,6 +67,9 @@ struct LoadCandidate {
   /// The loader took the file for its name alone, not its contents, so a
   /// load dialog does not choose the row by default.
   bool ByName = false;
+  /// The slice of a universal Mach-O file the row reads, by the name load
+  /// options give it; empty for every other row.
+  std::string MachOSlice;
   /// The binary file row of a file no header describes: the instruction set
   /// its bytes show.
   std::optional<ISAIdentification> ISA;

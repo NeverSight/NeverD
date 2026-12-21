@@ -123,12 +123,23 @@ chooseUniversalSlice(const llvm::object::MachOUniversalBinary &Universal,
 llvm::Expected<std::pair<std::unique_ptr<llvm::MemoryBuffer>,
                          std::unique_ptr<llvm::object::MachOObjectFile>>>
 openMachOFile(const std::filesystem::path &Path);
+/// The slice openMachOBuffer read from a universal file.
+struct UniversalSliceRead {
+  /// The architecture name its header gives it, which names it to
+  /// chooseUniversalSlice.
+  std::string Name;
+  /// Whether it is another than the one read when no slice is named.
+  bool Other = false;
+};
+
 /// Same slice-selection and parsing rules as openMachOFile, with the slice
 /// of the architecture \p Arch names where it names one: a file that is not
-/// universal, or has no such slice, is refused then. The caller owns Buffer
+/// universal, or has no such slice, is refused then. \p Read, where given,
+/// learns which slice of a universal file was read. The caller owns Buffer
 /// for the complete lifetime of the returned object.
 llvm::Expected<std::unique_ptr<llvm::object::MachOObjectFile>>
-openMachOBuffer(llvm::MemoryBufferRef Buffer, llvm::StringRef Arch = {});
+openMachOBuffer(llvm::MemoryBufferRef Buffer, llvm::StringRef Arch = {},
+                UniversalSliceRead *Read = nullptr);
 
 /// Resolve the image entry from LC_MAIN, LC_UNIXTHREAD, or LC_THREAD.  LC_MAIN
 /// names the ordinary main function; thread-state entries are recorded as

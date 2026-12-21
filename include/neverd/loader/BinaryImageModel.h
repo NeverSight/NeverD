@@ -461,6 +461,12 @@ struct BinaryImage {
   /// Raw is a packed analysis view, while segment VAs retain cache addresses.
   std::string MachOSharedCacheImagePath;
   std::vector<std::array<uint8_t, 32>> MachOSharedCacheFileSHA256;
+  /// The slice of a universal Mach-O file the image was read from, by the
+  /// architecture name its header gives it (`arm64`, `x86_64`), and whether
+  /// it is another than the one read when no slice is named.  Empty and
+  /// false for every other image.
+  std::string MachOUniversalSlice;
+  bool MachOUniversalOtherSlice = false;
   /// Indirect-table names on cache-owned slide slots. These are symbolic
   /// references, not ordinary import-storage or unsigned-pointer proofs.
   std::map<va_t, std::string> MachOSharedCacheSymbolPointers;

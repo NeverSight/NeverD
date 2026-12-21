@@ -23,6 +23,7 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/LoadCandidate.h"
 #include "neverd/loader/MachO/DyldCacheLoad.h"
+#include "neverd/loader/MachO/UniversalSliceLoad.h"
 #include "neverd/loader/Raw/ISAIdentify.h"
 #include "neverd/sdk/Limits.h"
 #include "neverd/support/FilePath.h"
@@ -1881,7 +1882,7 @@ neverd::sdk::parseLoadOptions(llvm::StringRef Text) {
   const auto Loader = Object->getString("loader");
   LoaderChoice Choice;
   // The slice of a universal Mach-O file, which the file's own loader reads.
-  if (const auto *Field = Object->get("macho_slice")) {
+  if (const auto *Field = Object->get(macho_loader::kSliceKey)) {
     const auto Slice = Field->getAsString();
     if (!Slice || Slice->empty() || Slice->contains('\0') ||
         (Loader && *Loader != AutomaticLoaderName))
@@ -1980,7 +1981,7 @@ std::string neverd::sdk::loadOptionsJson(const LoaderChoice &Choice) {
     return jsonToString(llvm::json::Value(std::move(Object)));
   }
   if (!Choice.MachOSlice.empty())
-    Object["macho_slice"] = Choice.MachOSlice;
+    Object[macho_loader::kSliceKey] = Choice.MachOSlice;
   if (!Choice.ARMFunctionModes.empty()) {
     llvm::json::Object Modes;
     for (const auto &[Entry, Mode] : Choice.ARMFunctionModes)
@@ -2047,9 +2048,11 @@ neverd::sdk::sessionLoadOptions(const Session *S,
                                 const std::filesystem::path &Input) {
   if (S && S->RequestedLoad)
     return *S->RequestedLoad;
-  if (S && S->Loaded && S->Img.MachOSharedCache) {
+  if (S && S->Loaded &&
+      (S->Img.MachOSharedCache || !S->Img.MachOUniversalSlice.empty())) {
     // Reanalysis must retain this session's image even if another window
-    // saved a different selection in the cache's root load-options file.
+    // saved a different selection in the input's root load-options file:
+    // a cache's image, or a universal file's slice.
     std::error_code Error;
     if (Input == S->FilePath ||
         std::filesystem::equivalent(Input, S->SanitizeSourcePath, Error))
@@ -2169,9 +2172,10 @@ int neverd_load_options_save(neverd_session_t Sess) {
     return -1;
   }
   std::unique_ptr<ProjectWriteLock> ImageLock;
-  if (S->Img.MachOSharedCache) {
-    // Saving the root selection also records this image's input identity.
-    // Both writers must be owned before publishing either project file.
+  if (!S->projectNamespaceSuffix().empty()) {
+    // Saving the root selection also records this image's input identity,
+    // a cache image's or a slice's of its own.  Both writers must be owned
+    // before publishing either project file.
     ImageLock = std::make_unique<ProjectWriteLock>(S->FilePath,
                                                    S->projectNamespaceSuffix());
     if (!*ImageLock) {
@@ -2188,7 +2192,8 @@ int neverd_load_options_save(neverd_session_t Sess) {
   const auto Path = loadOptionsPath(S->FilePath);
   // A file read as its header or contents say needs no sidecar.
   if (S->LoadedChoice.Format == BinaryFormat::Unknown &&
-      S->LoadedChoice.ARMFunctionModes.empty()) {
+      S->LoadedChoice.ARMFunctionModes.empty() &&
+      S->LoadedChoice.MachOSlice.empty()) {
     std::error_code EC;
     std::filesystem::remove(Path, EC);
     if (EC) {

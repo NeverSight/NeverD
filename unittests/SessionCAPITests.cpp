@@ -6971,6 +6971,108 @@ TEST_F(SessionCAPITest, LoadsTheUniversalSliceTheOptionsName) {
             -1);
 }
 
+TEST_F(SessionCAPITest, AnotherSliceReadsAndKeepsWhatIsItsOwn) {
+  // Slices whose function is named apart: the one read by default here, and
+  // the other, whose names, project files and patches are its own.
+  const auto FatPath =
+      write("apart-fat", makeFatMachO({makeObservedMachO(false, "_left"),
+                                       makeObservedMachO(true, "_right")}));
+  constexpr neverd_va_t Entry = 0x100000400;
+  // Where the slices lie in the file: each at a 4 KiB boundary.
+  constexpr uint64_t Offsets[] = {0x1000, 0x3000};
+  // The listing names each slice as load options name it.
+  auto Listed =
+      llvm::json::parse(takeString(neverd_identify_json(FatPath.c_str())));
+  ASSERT_TRUE(bool(Listed));
+  std::vector<std::string> Slices;
+  for (const auto &Row : *Listed->getAsObject()->getArray("rows"))
+    if (const auto Slice = Row.getAsObject()->getString("macho_slice"))
+      Slices.push_back(Slice->str());
+  EXPECT_EQ(Slices, (std::vector<std::string>{"x86_64", "arm64"}));
+  ASSERT_EQ(neverd_session_load(Session, FatPath.c_str()), 1)
+      << takeString(neverd_last_error(Session));
+  const bool DefaultIsX86 =
+      takeString(neverd_session_arch_name(Session)) == "x86_64";
+  const std::string Other = DefaultIsX86 ? "arm64" : "x86_64";
+  const uint64_t OtherOffset = Offsets[DefaultIsX86 ? 1 : 0];
+  const auto Named = [&](const char *Name) {
+    for (int I = 0; I < neverd_func_count(Session); ++I)
+      if (takeString(neverd_func_name(Session, I)) == Name)
+        return true;
+    return false;
+  };
+  const auto Project = [&] {
+    auto Parsed = llvm::json::parse(takeString(neverd_project_json(Session)));
+    EXPECT_TRUE(bool(Parsed));
+    return Parsed ? *Parsed->getAsObject() : llvm::json::Object();
+  };
+  EXPECT_TRUE(Named(DefaultIsX86 ? "_left" : "_right"));
+  ASSERT_EQ(neverd_annotations_load(Session), 0);
+  neverd_annotation_set(Session, Entry, "the default slice");
+  ASSERT_EQ(neverd_annotations_save(Session), 0)
+      << takeString(neverd_last_error(Session));
+  const auto DefaultProject = Project();
+  // The slice of the default load is the file's, as before slices were
+  // named: its project folder is the file's own.
+  EXPECT_EQ(DefaultProject.getString("folder")->str(), FatPath + ".neverd");
+  const std::string OtherOptions = R"({"macho_slice":")" + Other + R"("})";
+  ASSERT_EQ(neverd_session_set_load_options(Session, OtherOptions.c_str()), 0);
+  ASSERT_EQ(neverd_session_load(Session, FatPath.c_str()), 1)
+      << takeString(neverd_last_error(Session));
+  EXPECT_TRUE(Named(DefaultIsX86 ? "_right" : "_left"));
+  EXPECT_FALSE(Named(DefaultIsX86 ? "_left" : "_right"));
+  ASSERT_EQ(neverd_annotations_load(Session), 0);
+  EXPECT_TRUE(takeString(neverd_annotation_get(Session, Entry)).empty());
+  neverd_annotation_set(Session, Entry, "the other slice");
+  ASSERT_EQ(neverd_annotations_save(Session), 0)
+      << takeString(neverd_last_error(Session));
+  const auto OtherProject = Project();
+  EXPECT_NE(OtherProject.getString("folder"),
+            DefaultProject.getString("folder"));
+  EXPECT_EQ(OtherProject.getBoolean("matches"), true);
+  EXPECT_EQ(OtherProject.getObject("input")->getString("macho_slice"), Other);
+  // A patch is made in the slice that was read.
+  neverd_byte_patch_options_v1 Patch{};
+  Patch.struct_size = sizeof(Patch);
+  Patch.address = Entry + 1;
+  Patch.kind = "bytes";
+  Patch.bytes = "09";
+  ASSERT_FALSE(takeString(neverd_byte_patch_apply(Session, &Patch)).empty())
+      << takeString(neverd_last_error(Session));
+  const auto *Patches = neverd_byte_patches_snapshot_v1(Session);
+  ASSERT_TRUE(Patches);
+  ASSERT_EQ(Patches->row_count, 1u);
+  EXPECT_EQ(Patches->rows[0].file_offset, OtherOffset + 0x401);
+  neverd_byte_patch_snapshot_free_v1(Patches);
+  // Saved, the slice is read again by the next load that names none.
+  ASSERT_EQ(neverd_load_options_save(Session), 0)
+      << takeString(neverd_last_error(Session));
+  ASSERT_EQ(neverd_byte_patch_revert(Session, Entry + 1, 1), 0)
+      << takeString(neverd_last_error(Session));
+  neverd_session_destroy(Session);
+  Session = neverd_session_create();
+  ASSERT_TRUE(Session);
+  neverd_session_set_debug_info_enabled(Session, 0);
+  ASSERT_EQ(neverd_session_load(Session, FatPath.c_str()), 1)
+      << takeString(neverd_last_error(Session));
+  EXPECT_TRUE(Named(DefaultIsX86 ? "_right" : "_left"));
+  ASSERT_EQ(neverd_annotations_load(Session), 0);
+  EXPECT_EQ(takeString(neverd_annotation_get(Session, Entry)),
+            "the other slice");
+  // The default slice keeps what was made of it.
+  const std::string DefaultOptions = std::string(R"({"macho_slice":")") +
+                                     (DefaultIsX86 ? "x86_64" : "arm64") +
+                                     R"("})";
+  ASSERT_EQ(neverd_session_set_load_options(Session, DefaultOptions.c_str()),
+            0);
+  ASSERT_EQ(neverd_session_load(Session, FatPath.c_str()), 1)
+      << takeString(neverd_last_error(Session));
+  ASSERT_EQ(neverd_annotations_load(Session), 0);
+  EXPECT_EQ(takeString(neverd_annotation_get(Session, Entry)),
+            "the default slice");
+  EXPECT_EQ(Project().getString("folder"), DefaultProject.getString("folder"));
+}
+
 TEST_F(SessionCAPITest, BinaryFilesReadTheirProcessorFromTheirBytes) {
   // This program's own code, cut from its ELF file: bytes no header
   // describes, which still name the processor they were built for.

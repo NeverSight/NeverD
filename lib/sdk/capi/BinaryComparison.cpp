@@ -737,6 +737,12 @@ readComparisonInputImpl(Session &S, const ComparisonInputOptions &Options,
     Identity.Analysis += ":" + Cache;
     AddressInputIdentity.add("shared-cache-v1").add(Cache);
   }
+  // The file's digest is every slice's: the slice says whose addresses.
+  if (!S.Img.MachOUniversalSlice.empty()) {
+    Identity.Analysis += ":universal-slice-v1:" + S.Img.MachOUniversalSlice;
+    AddressInputIdentity.add("universal-slice-v1")
+        .add(S.Img.MachOUniversalSlice);
+  }
   if (!S.BytePatches.empty()) {
     const auto Overlay = byteOverlayIdentity(S.BytePatches);
     Identity.Analysis += ":byte-overlay-v1:" + Overlay;

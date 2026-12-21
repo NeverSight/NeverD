@@ -109,8 +109,10 @@ Expected<BinaryImage> loadBinary(const std::filesystem::path &Path,
   Opts.Progress.report("identify", 0, 1);
   std::unique_ptr<Loader> TheLoader;
   if (!Opts.Choice.MachOSharedCacheImage.empty()) {
-    if (Opts.Choice.Format != BinaryFormat::Unknown &&
-        Opts.Choice.Format != BinaryFormat::MachO)
+    // A cache's image is no slice of a universal file.
+    if ((Opts.Choice.Format != BinaryFormat::Unknown &&
+         Opts.Choice.Format != BinaryFormat::MachO) ||
+        !Opts.Choice.MachOSlice.empty())
       return createStringError(inconvertibleErrorCode(),
                                macho_loader::cache_load::kChoiceInvalid);
     TheLoader =
@@ -171,9 +173,14 @@ Expected<BinaryImage> loadBinaryBuffer(llvm::MemoryBufferRef Buffer,
         "native buffer does not accept a loader choice",
         inconvertibleErrorCode());
   const auto Magic = llvm::identify_magic(Buffer.getBuffer());
-  if (Magic == llvm::file_magic::macho_universal_binary)
+  const bool Universal = Magic == llvm::file_magic::macho_universal_binary;
+  if (Universal && Opts.Choice.MachOSlice.empty())
     return make_error<StringError>(
         "native buffer requires a selected Mach-O slice",
+        inconvertibleErrorCode());
+  if (!Universal && !Opts.Choice.MachOSlice.empty())
+    return make_error<StringError>(
+        "a slice is chosen, but the buffer is no universal Mach-O file",
         inconvertibleErrorCode());
   std::unique_ptr<Loader> TheLoader =
       RawLoader::detect(llvm::arrayRefFromStringRef(Buffer.getBuffer()));
@@ -185,6 +192,7 @@ Expected<BinaryImage> loadBinaryBuffer(llvm::MemoryBufferRef Buffer,
   TheLoader->restrictFunctions(Opts.OnlyFunctionEntries);
   setARMFunctionModes(*TheLoader, Opts);
   TheLoader->setReadsStaticSymbols(Opts.ReadStaticSymbols);
+  TheLoader->setUniversalSlice(Opts.Choice.MachOSlice);
   Opts.Progress.report("identify", 1, 1);
   auto Image = TheLoader->loadBufferWithProgress(Buffer, Opts.Progress);
   if (!Image)

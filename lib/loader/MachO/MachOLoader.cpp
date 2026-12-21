@@ -169,8 +169,9 @@ llvm::Expected<BinaryImage> MachOLoader::loadBufferImpl(
     size_t ImageIndex) {
   Progress.report("parse", 0, 1, "Mach-O tables");
   // A slice is read from a universal file, never from a shared cache.
-  auto OpenOr =
-      macho_loader::openMachOBuffer(Buffer, Cache ? "" : UniversalSlice);
+  macho_loader::UniversalSliceRead SliceRead;
+  auto OpenOr = macho_loader::openMachOBuffer(
+      Buffer, Cache ? "" : UniversalSlice, &SliceRead);
   if (!OpenOr)
     return OpenOr.takeError();
 
@@ -215,6 +216,8 @@ llvm::Expected<BinaryImage> MachOLoader::loadBufferImpl(
   }
   Img.IsRelocatable = Obj.getHeader().filetype == MH_OBJECT;
   Img.ReadsStaticSymbols = ReadsStaticSymbols;
+  Img.MachOUniversalSlice = std::move(SliceRead.Name);
+  Img.MachOUniversalOtherSlice = SliceRead.Other;
   Img.MachOIsDylib = Obj.getHeader().filetype == MH_DYLIB;
   Img.DynInfo.MachOFileType = Obj.getHeader().filetype;
   // An executable linked without MH_PIE runs at its link address.
@@ -732,7 +735,8 @@ void MachOLoader::identify(llvm::MemoryBufferRef Buffer,
     return malformed(LoadRow::MachO, Binary.takeError());
   if (auto *Universal =
           llvm::dyn_cast<llvm::object::MachOUniversalBinary>(Binary->get())) {
-    // A row for every slice; load() reads the one chooseUniversalSlice picks.
+    // A row for every slice; load() reads the one chooseUniversalSlice picks
+    // unless the load options name another.
     const auto Chosen = macho_loader::chooseUniversalSlice(*Universal);
     std::string ChosenName;
     size_t Index = 0;
@@ -748,6 +752,7 @@ void MachOLoader::identify(llvm::MemoryBufferRef Buffer,
           llvm::formatv(getLoadRowText(LoadRow::FatMachO).data(), Index + 1,
                         cpuName(Slice.getCPUType(), Slice.getCPUSubType()))
               .str();
+      Row.MachOSlice = Slice.getArchFlagName();
       if (auto Obj = Slice.getAsObjectFile()) {
         judge(**Obj, Row);
       } else {
@@ -759,7 +764,7 @@ void MachOLoader::identify(llvm::MemoryBufferRef Buffer,
       if (Row.Loadable && Chosen != Index) {
         Row.Loadable = false;
         Row.Reason = llvm::formatv(getLoadReasonText(LoadReason::Slice).data(),
-                                   ChosenName)
+                                   ChosenName, Row.MachOSlice)
                          .str();
       }
       Rows.push_back(std::move(Row));

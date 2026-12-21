@@ -170,7 +170,8 @@ openMachOFile(const std::filesystem::path &Path) {
 }
 
 llvm::Expected<std::unique_ptr<llvm::object::MachOObjectFile>>
-openMachOBuffer(llvm::MemoryBufferRef Buffer, llvm::StringRef Arch) {
+openMachOBuffer(llvm::MemoryBufferRef Buffer, llvm::StringRef Arch,
+                UniversalSliceRead *Read) {
   auto BinaryOr = llvm::object::createBinary(Buffer);
   if (!BinaryOr)
     return BinaryOr.takeError();
@@ -184,10 +185,16 @@ openMachOBuffer(llvm::MemoryBufferRef Buffer, llvm::StringRef Arch) {
       for (const auto &Slice : Universal->objects()) {
         if (Index++ != *Chosen)
           continue;
-        if (auto ObjOr = Slice.getAsObjectFile())
+        if (auto ObjOr = Slice.getAsObjectFile()) {
+          if (Read) {
+            Read->Name = Slice.getArchFlagName();
+            Read->Other =
+                !Arch.empty() && chooseUniversalSlice(*Universal) != Chosen;
+          }
           return std::move(*ObjOr);
-        else
+        } else {
           llvm::consumeError(ObjOr.takeError());
+        }
         break;
       }
     }

@@ -3261,7 +3261,14 @@ that reads, unless the load options name one by the architecture its header
 gives (`macho_slice: "arm64"`; the CLI's `--macho-slice arm64`): that slice
 and no other is read, a file without it is refused with the slices it has,
 and so is any file that is no universal Mach-O file. The root load-options
-file remembers the choice as it does a cache image's.
+file remembers the choice as it does a cache image's. The image records the
+slice it was read from (`MachOUniversalSlice`), and what depends on the slice
+follows the record: byte patches land in that slice of the file, the project
+input names it (`macho_slice`; a project that names none is the default
+slice's), analysis identities include it, and reanalysis keeps it. The slice
+read by default keeps the file's own project files; another slice's are kept
+apart under `.slice-<arch>`. `neverd_identify_json` names each slice's row
+by the same `macho_slice` its load options take.
 For a selected dyld cache image, debug discovery does not inspect the container
 or automatically attach its adjacent companions. Explicit DWARF and MAP paths
 retain the existing selected-image architecture and identity checks.

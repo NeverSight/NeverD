@@ -211,7 +211,8 @@ llvm::Expected<InputFile> InputFile::open(const std::filesystem::path &Path,
       llvm::dyn_cast<llvm::object::MachOUniversalBinary>(Binary->get());
   if (!Universal)
     return patchError("input no longer has the loaded binary format");
-  const auto Chosen = macho_loader::chooseUniversalSlice(*Universal);
+  const auto Chosen =
+      macho_loader::chooseUniversalSlice(*Universal, Img.MachOUniversalSlice);
   if (!Chosen)
     return patchError("the universal input holds no slice its loader reads");
   size_t Index = 0;

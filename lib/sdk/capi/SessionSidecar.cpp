@@ -8,6 +8,7 @@
 #include "SessionImpl.h"
 
 #include "neverd/loader/MachO/DyldCacheLoad.h"
+#include "neverd/loader/MachO/UniversalSliceLoad.h"
 #include "neverd/support/AtomicOutput.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/support/ProjectFiles.h"
@@ -22,7 +23,7 @@ using namespace neverd;
 using namespace neverd::sdk;
 
 std::filesystem::path Session::projectInputPath() const {
-  if (!Img.MachOSharedCache)
+  if (!Img.MachOSharedCache && !Img.MachOUniversalOtherSlice)
     return FilePath;
   auto Path = SanitizeSourcePath;
   Path += projectNamespaceSuffix();
@@ -30,6 +31,11 @@ std::filesystem::path Session::projectInputPath() const {
 }
 
 std::string Session::projectNamespaceSuffix() const {
+  // The files of a universal file's slice describe its addresses, and those
+  // of the slice read by default are the file's own.
+  if (Img.MachOUniversalOtherSlice)
+    return std::string(macho_loader::kSliceProjectSuffix) +
+           Img.MachOUniversalSlice;
   if (!Img.MachOSharedCache)
     return {};
   const auto Digest =
@@ -53,8 +59,13 @@ bool neverd::sdk::matchesProjectInput(const llvm::json::Object &Left,
                                       const llvm::json::Object &Right) {
   const auto *L = Left.get(macho_loader::cache_load::kCacheKey);
   const auto *R = Right.get(macho_loader::cache_load::kCacheKey);
+  // A project that names no slice of a universal file was made before its
+  // slice was recorded, of the slice read by default.
+  const auto LeftSlice = Left.getString(macho_loader::kSliceKey);
+  const auto RightSlice = Right.getString(macho_loader::kSliceKey);
   return Left.getString("sha256") == Right.getString("sha256") &&
-         ((!L && !R) || (L && R && *L == *R));
+         ((!L && !R) || (L && R && *L == *R)) &&
+         (!LeftSlice || !RightSlice || *LeftSlice == *RightSlice);
 }
 
 bool neverd::sdk::saveSidecar(Session *S, const std::filesystem::path &Path,
@@ -145,6 +156,8 @@ llvm::json::Object neverd::sdk::projectInput(Session &S) {
       {"sha256", inputSha256(S)}};
   if (S.Img.MachOSharedCache)
     Input[macho_loader::cache_load::kCacheKey] = sharedCacheIdentity(S.Img);
+  if (!S.Img.MachOUniversalSlice.empty())
+    Input[macho_loader::kSliceKey] = S.Img.MachOUniversalSlice;
   return Input;
 }
 

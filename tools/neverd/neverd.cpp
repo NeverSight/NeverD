@@ -20,6 +20,7 @@
 #include "neverd/Common.h"
 #include "neverd/loader/ARM/ARMModeCLIStrings.h"
 #include "neverd/loader/MachO/DyldCacheLoad.h"
+#include "neverd/loader/MachO/UniversalSliceLoad.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/support/ProjectWriteLock.h"
 #include "neverd/support/StackSizeMain.h"
@@ -386,7 +387,7 @@ static int realMain(int Argc, char *Argv[]) {
           LoadLoader.empty() ? std::string(macho_loader::cache_load::kLoader)
                              : LoadLoader.getValue();
     if (!LoadMachOSlice.empty())
-      Options["macho_slice"] = LoadMachOSlice.getValue();
+      Options[macho_loader::kSliceKey] = LoadMachOSlice.getValue();
     if (!LoadCacheImage.empty())
       Options[macho_loader::cache_load::kImageKey] = LoadCacheImage.getValue();
     if (!LoadProcessor.empty())
