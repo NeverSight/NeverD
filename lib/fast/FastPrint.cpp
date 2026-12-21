@@ -514,8 +514,14 @@ FunctionPrinter::Shown FunctionPrinter::memory(Value Address, unsigned Size,
 }
 
 void FunctionPrinter::slot(int64_t Offset) {
-  if (const auto Known = SlotBytes.find(Offset); Known != SlotBytes.end())
+  if (const auto Known = SlotBytes.find(Offset); Known != SlotBytes.end()) {
+    // The slot a parameter is kept in is the parameter.
+    if (Known->second.Home) {
+      cellName(Known->second.Home - 1);
+      return;
+    }
     Known->second.Named = true;
+  }
   if (Offset < 0) {
     Out->append("local_");
     hex(static_cast<uint64_t>(-Offset));
@@ -5349,6 +5355,110 @@ void FunctionPrinter::narrowParameters() {
       ParameterBytes[Cell] = 0;
 }
 
+void FunctionPrinter::findParameterHomes(uint32_t Listed) {
+  const uint32_t Entry = Graph->Entry;
+  if (Entry == NoBlock || Graph->Blocks[Entry].PredCount != 0 ||
+      !Body->Unknowns.empty())
+    return;
+  const BlockBody &B = Body->Blocks[Entry];
+  const uint32_t Begin = B.FirstStatement, End = Begin + B.StatementCount;
+  // Whether \p S, a statement of the entry block, names a value that reads
+  // the register of \p Bit as the block was entered with it.
+  const auto Names = [&](const Statement &S, uint64_t Bit) {
+    if (S.Kind == StatementKind::Call || S.Kind == StatementKind::TailCall ||
+        S.Kind == StatementKind::RunsInto ||
+        (S.Kind == StatementKind::ComputedJump && S.Jump == JumpKind::Tail)) {
+      // What a transfer lists is asked only where an operand reads it.
+      uint64_t Any = Flow->leaves(S.A);
+      for (Value X : Body->operands(S))
+        Any |= Flow->leaves(X);
+      if (!(Any & Bit))
+        return false;
+    }
+    bool Found = false;
+    Flow->forEachUse(
+        *Body, S, [&](Value X) { Found |= (Flow->leaves(X) & Bit) != 0; },
+        /*Written=*/true);
+    return Found;
+  };
+  // The stores a function compiled without optimization starts with keep
+  // each parameter in a slot of the frame, and everything after reads and
+  // writes the slot: the slot is the parameter, and the store says nothing
+  // the heading does not. Homed has a bit for each argument position that
+  // has its slot.
+  uint32_t Homed = 0;
+  for (uint32_t I = Begin; I != End; ++I) {
+    const Statement &S = Body->Statements[I];
+    if (Saves[I] || S.Kind != StatementKind::Store || S.Space != 0 ||
+        !Values.isStack(S.A))
+      continue;
+    const int64_t Offset = Values.stackOffset(S.A);
+    const ValueNode &Stored = Values.node(S.B);
+    // The whole register, or the low bytes the heading declares.
+    const ValueNode *Whole = &Stored;
+    if (Stored.Kind == ValueKind::Operation &&
+        Stored.Opcode == NdOp::SUBBYTES &&
+        Values.asConstant(Stored.B) == std::optional<uint64_t>(0))
+      Whole = &Values.node(Stored.A);
+    if (Offset >= 0 || Whole->Kind != ValueKind::Entry || Whole->B != Entry)
+      continue;
+    const uint32_t Cell = Whole->A;
+    const auto *Position = llvm::find(Registers.IntegerArguments, Cell);
+    if (Position == Registers.IntegerArguments.end())
+      continue;
+    const unsigned P =
+        static_cast<unsigned>(Position - Registers.IntegerArguments.begin());
+    const unsigned Width =
+        ParameterBytes[Cell] ? ParameterBytes[Cell] : Registers.cellBytes(Cell);
+    const unsigned Index = Flow->indexOf(Cell);
+    const auto Slot = SlotBytes.find(Offset);
+    if (P >= 32 || !((Listed >> P) & 1) || ((Homed >> P) & 1) || Index >= 64 ||
+        S.Size != Width || Stored.Size != Width || Slot == SlotBytes.end() ||
+        Slot->second.Bytes != Width || Slot->second.Overlaps ||
+        Slot->second.Inside || Slot->second.Array || Slot->second.Home ||
+        // Nothing reads the slot before the parameter is in it: memory
+        // orders count up from the entry block's first.
+        Slot->second.FirstRead <= S.Order ||
+        (Cell < CellFloat.size() && CellFloat[Cell]))
+      continue;
+    const uint64_t Bit = uint64_t(1) << Index;
+    // The register carries nothing from block to block under its name.
+    if (llvm::any_of(Graph->Order,
+                     [&](uint32_t Id) { return Flow->liveOut(Id, Cell); }))
+      continue;
+    // What reads the register itself, rather than the slot, reads the
+    // parameter only while the slot still holds it: up to the first
+    // statement that changes memory and is no store to another slot of the
+    // frame, which reads what it does before it changes anything.
+    uint32_t Last = I + 1;
+    for (; Last != End; ++Last) {
+      const Statement &Next = Body->Statements[Last];
+      if (Saves[Last] || !Next.ChangesMemory)
+        continue;
+      if (!(Next.Kind == StatementKind::Store && Next.Space == 0 &&
+            Values.isStack(Next.A)))
+        break;
+      const int64_t At = Values.stackOffset(Next.A);
+      if (At < Offset + int64_t(Width) && Offset < At + int64_t(Next.Size))
+        break;
+    }
+    bool Later = false;
+    for (uint32_t K = Last == End ? End : Last + 1; K != End && !Later; ++K)
+      Later = !Saves[K] && Names(Body->Statements[K], Bit);
+    // The registers the block leaves for later ones are assigned where it
+    // ends.
+    if (Last != End)
+      for (const CellValue &Left : Body->outs(B))
+        Later |= Flow->liveOut(Entry, Left.Cell) &&
+                 (Flow->leaves(Left.V) & Bit) != 0;
+    if (Later)
+      continue;
+    Slot->second.Home = Cell + 1;
+    Homed |= uint32_t(1) << P;
+    Saves[I] = 1;
+  }
+}
+
 unsigned FunctionPrinter::narrowResult() {
   const uint32_t Cell = Registers.IntegerResult;
   if (Cell == UINT32_MAX || Flow->returnsNothing())
@@ -5453,9 +5563,9 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   // Which values contain a read of memory, and how wide each frame slot
   // is read and written.
   SlotBytes.clear();
-  auto Slot = [&](Value Address, unsigned Size) {
+  auto Slot = [&](Value Address, unsigned Size) -> SlotUse * {
     if (!Values.isStack(Address))
-      return;
+      return nullptr;
     const auto [Known, New] =
         SlotBytes.try_emplace(Values.stackOffset(Address));
     SlotUse &Use = Known->second;
@@ -5464,6 +5574,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     else if (Use.Bytes != Size)
       Use.Bytes = 0;
     Use.Widest = std::max(Use.Widest, static_cast<uint8_t>(Size));
+    return &Use;
   };
   for (Value V = 1; V < Nodes; ++V) {
     const ValueNode &N = Values.node(V);
@@ -5471,7 +5582,8 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     case ValueKind::Load:
       Reads[V] = 1;
       if (N.Aux == 0)
-        Slot(N.A, N.Size);
+        if (SlotUse *Use = Slot(N.A, N.Size))
+          Use->FirstRead = std::min(Use->FirstRead, N.B);
       break;
     case ValueKind::Operation:
       Reads[V] = Reads[N.A] | Reads[N.B] | Reads[N.C];
@@ -5555,6 +5667,44 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   findProtector();
   floatTypes();
   narrowParameters();
+  // The argument cells it reads as passed, or passes on to a callee that
+  // does.
+  ArgumentShape Takes = Fl.parameters(G);
+  bool Variadic = false;
+  bool Unprototyped = false;
+  if (const CalleeFacts *Known =
+          Fl.facts() ? Fl.facts()->find(F.Entry, false) : nullptr) {
+    Variadic = Known->Variadic;
+    Takes.Integers = std::max(Takes.Integers, Known->Arguments.Integers);
+    Takes.Floats = std::max(Takes.Floats, Known->Arguments.Floats);
+    Takes.ResultAddress |= Known->Arguments.ResultAddress;
+    // What its callers leave out is what the facts say: a cell it passes
+    // on to a callee that reads it is not left out.
+    Takes.Skipped = Known->Arguments.Skipped;
+    Takes.FloatSkipped = Known->Arguments.FloatSkipped;
+    sharedArgumentPositions(Registers, Takes);
+    // A prototype says all it takes, whatever else its body reads.
+    if (Known->Declared)
+      Takes = Known->Arguments;
+  } else if (Fl.facts()) {
+    // A listing without a closed summary can show register reads, but
+    // callers were given no fixed prototype for this entry.
+    Unprototyped = true;
+    Takes = {};
+  }
+  // The integer argument registers the heading lists, by position: the
+  // ones a function with a variable argument list names, or the ones it
+  // takes but those its callers leave out.
+  uint32_t Listed = 0;
+  if (Variadic) {
+    const unsigned Named = Fl.facts()->find(F.Entry, false)->Arguments.Integers;
+    Listed = Named < 32 ? (uint32_t(1) << Named) - 1 : ~uint32_t(0);
+  } else {
+    Listed = (Takes.Integers < 32 ? (uint32_t(1) << Takes.Integers) - 1
+                                  : ~uint32_t(0)) &
+             ~uint32_t(Takes.Skipped);
+  }
+  findParameterHomes(Listed);
   // The blocks that write nothing and go on to one block: no statement of
   // theirs is written, no register they change is read later, and one way
   // leads on.
@@ -5630,46 +5780,18 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     Text.push_back(' ');
     cellName(Cell);
   };
-  // The argument cells it reads as passed, or passes on to a callee that
-  // does.
-  ArgumentShape Takes = Fl.parameters(G);
-  bool Variadic = false;
-  bool Unprototyped = false;
-  if (const CalleeFacts *Known =
-          Fl.facts() ? Fl.facts()->find(F.Entry, false) : nullptr) {
-    Variadic = Known->Variadic;
-    Takes.Integers = std::max(Takes.Integers, Known->Arguments.Integers);
-    Takes.Floats = std::max(Takes.Floats, Known->Arguments.Floats);
-    Takes.ResultAddress |= Known->Arguments.ResultAddress;
-    // What its callers leave out is what the facts say: a cell it passes
-    // on to a callee that reads it is not left out.
-    Takes.Skipped = Known->Arguments.Skipped;
-    Takes.FloatSkipped = Known->Arguments.FloatSkipped;
-    sharedArgumentPositions(Registers, Takes);
-    // A prototype says all it takes, whatever else its body reads.
-    if (Known->Declared)
-      Takes = Known->Arguments;
-  } else if (Fl.facts()) {
-    // A listing without a closed summary can show register reads, but
-    // callers were given no fixed prototype for this entry.
-    Unprototyped = true;
-    Takes = {};
-  }
   // The address its result goes to comes first.
   if (Takes.ResultAddress)
     Parameter(Registers.ResultAddress);
-  if (Variadic) {
-    // The cells it names, then the variable ones.
-    const CalleeFacts *Known = Fl.facts()->find(F.Entry, false);
-    for (unsigned I = 0; I < Known->Arguments.Integers; ++I)
+  for (unsigned I = 0; I < Registers.IntegerArguments.size(); ++I)
+    if ((Listed >> I) & 1)
       Parameter(Registers.IntegerArguments[I]);
-    // Where words on the stack are named too, they come first.
-    if (Known->Arguments.Stack == 0)
+  if (Variadic) {
+    // The cells it names, then the variable ones. Where words on the stack
+    // are named too, they come first.
+    if (Fl.facts()->find(F.Entry, false)->Arguments.Stack == 0)
       Text.append(First ? "..." : ", ...");
   } else {
-    for (unsigned I = 0; I < Takes.Integers; ++I)
-      if (!((Takes.Skipped >> I) & 1))
-        Parameter(Registers.IntegerArguments[I]);
     for (unsigned I = 0; I < Takes.Floats; ++I)
       if (!((Takes.FloatSkipped >> I) & 1))
         Parameter(Registers.FloatArguments[I]);

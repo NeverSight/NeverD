@@ -76,7 +76,7 @@ namespace {
 //               lea (%rax,%rsi), %rax; pop %rbx; ret
 //   scale:      movslq %esi, %rax; shl $4, %rax; add %rdi, %rax; ret
 //   below:      xor %eax, %eax; cmp $-5, %edi; setl %al; ret
-//   spill:      sub $0x18, %rsp; mov %edi, 0xc(%rsp); lea 0xc(%rsp), %rdi;
+//   spill:      sub $0x18, %rsp; movl $7, 0xc(%rsp); lea 0xc(%rsp), %rdi;
 //               call add_one; add 0xc(%rsp), %eax; add $0x18, %rsp; ret
 //   format:     sub $0x58, %rsp; mov %rdx, 0x30(%rsp); mov %rcx, 0x38(%rsp);
 //               mov %r8, 0x40(%rsp); mov %r9, 0x48(%rsp); movl $0x10, (%rsp);
@@ -125,9 +125,9 @@ constexpr uint8_t Code[] = {
     0x30, 0x5b, 0xc3, 0x90, 0x48, 0x63, 0xc6, 0x48, 0xc1, 0xe0, 0x04, 0x48,
     0x01, 0xf8, 0xc3, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0x31, 0xc0, 0x83, 0xff,
     0xfb, 0x0f, 0x9c, 0xc0, 0xc3, 0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00,
-    0x48, 0x83, 0xec, 0x18, 0x89, 0x7c, 0x24, 0x0c, 0x48, 0x8d, 0x7c, 0x24,
-    0x0c, 0xe8, 0xfe, 0xfe, 0xff, 0xff, 0x03, 0x44, 0x24, 0x0c, 0x48, 0x83,
-    0xc4, 0x18, 0xc3, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0x48, 0x83, 0xec, 0x58,
+    0x48, 0x83, 0xec, 0x18, 0xc7, 0x44, 0x24, 0x0c, 0x07, 0x00, 0x00, 0x00,
+    0x48, 0x8d, 0x7c, 0x24, 0x0c, 0xe8, 0xfa, 0xfe, 0xff, 0xff, 0x03, 0x44,
+    0x24, 0x0c, 0x48, 0x83, 0xc4, 0x18, 0xc3, 0x90, 0x48, 0x83, 0xec, 0x58,
     0x48, 0x89, 0x54, 0x24, 0x30, 0x48, 0x89, 0x4c, 0x24, 0x38, 0x4c, 0x89,
     0x44, 0x24, 0x40, 0x4c, 0x89, 0x4c, 0x24, 0x48, 0xc7, 0x04, 0x24, 0x10,
     0x00, 0x00, 0x00, 0x48, 0x8d, 0x44, 0x24, 0x60, 0x48, 0x89, 0x44, 0x24,
@@ -4061,14 +4061,14 @@ TEST(FastDecompile, GivesEachTextApartWithTheInstructionsOfItsLines) {
     ASSERT_LT(Line, Lines.size());
     AnchorOf[Lines[Line].trim().str()] = Address;
   }
-  // mov %edi, 0xc(%rsp) at 0x4010f4, call add_one at 0x4010fd and the
-  // return at 0x40110a.
-  EXPECT_EQ(AnchorOf["local_c = rdi;"], 0x4010f4u) << Found->Text;
+  // movl $7, 0xc(%rsp) at 0x4010f4, call add_one at 0x401101 and the
+  // return at 0x40110e.
+  EXPECT_EQ(AnchorOf["local_c = 7;"], 0x4010f4u) << Found->Text;
   for (const auto &[Line, Address] : AnchorOf) {
     if (Line.find("add_one(&local_c)") != std::string::npos)
-      EXPECT_EQ(Address, 0x4010fdu) << Line;
+      EXPECT_EQ(Address, 0x401101u) << Line;
     if (llvm::StringRef(Line).starts_with("return"))
-      EXPECT_EQ(Address, 0x40110au) << Line;
+      EXPECT_EQ(Address, 0x40110eu) << Line;
   }
   EXPECT_EQ(AnchorOf.count("uint32_t local_c;"), 0u) << Found->Text;
   EXPECT_TRUE(Found->LeftOut.empty());
@@ -4089,9 +4089,9 @@ TEST(FastDecompile, GivesEachTextApartWithTheInstructionsOfItsLines) {
     return Known == LineOf.end() ? ~uint32_t(1) : Known->second;
   };
   EXPECT_EQ(into(0x4010f0), lineAt(0x4010f4));
-  EXPECT_EQ(into(0x4010f8), lineAt(0x4010fd));
-  EXPECT_EQ(into(0x401106), lineAt(0x40110a));
-  EXPECT_EQ(into(0x40110a), lineAt(0x40110a));
+  EXPECT_EQ(into(0x4010fc), lineAt(0x401101));
+  EXPECT_EQ(into(0x40110a), lineAt(0x40110e));
+  EXPECT_EQ(into(0x40110e), lineAt(0x40110e));
   // A partial listing maps the jump to the diagnostic at its actual PC.
   const auto Open = llvm::find_if(Output.Functions, [](const auto &Function) {
     return Function.Entry == Unguarded;
@@ -4221,7 +4221,7 @@ TEST(FastDecompile, DeclaresTheFrameSlotsItNames) {
   // passed on.
   EXPECT_NE(Function.find("    uint32_t local_c;\n"), std::string::npos)
       << Function;
-  EXPECT_NE(Function.find("local_c = rdi;"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("local_c = 7;"), std::string::npos) << Function;
   EXPECT_NE(Function.find("add_one(&local_c)"), std::string::npos) << Function;
   EXPECT_NE(Function.find("+ local_c;"), std::string::npos) << Function;
 }
@@ -5038,6 +5038,174 @@ TEST(FastDecompile, AParameterReadAtItsLowBytesIsThatWide) {
   const std::string Keeps = functionText(Text, "keeps");
   EXPECT_NE(Keeps.find("keeps(uint64_t rdi)\n"), std::string::npos) << Text;
   EXPECT_NE(Keeps.find("(uint32_t)rdi"), std::string::npos) << Text;
+}
+
+// Code compiled without optimization starts a function by storing each
+// parameter in a slot of its frame, and reads and writes the slot from
+// then on. Such a slot is the parameter: the text names it as the heading
+// does, and writes no store and no local for it.
+//
+//   bump:   push %rbp; mov %rsp, %rbp; mov %edi, -4(%rbp); mov -4(%rbp), %eax;
+//           add $1, %eax; pop %rbp; ret
+//   count:  push %rbp; mov %rsp, %rbp; mov %edi, -4(%rbp); jmp 2f;
+//           1: subl $1, -4(%rbp); 2: cmpl $0, -4(%rbp); jg 1b;
+//           mov -4(%rbp), %eax; pop %rbp; ret
+//   stale:  push %rbp; mov %rsp, %rbp; sub $16, %rsp; mov %edi, -4(%rbp);
+//           movl $5, -4(%rbp); mov %edi, %eax; mov %eax, -8(%rbp); call g;
+//           mov -4(%rbp), %eax; add -8(%rbp), %eax; leave; ret
+//   addr:   push %rbp; mov %rsp, %rbp; sub $16, %rsp; mov %edi, -4(%rbp);
+//           lea -4(%rbp), %rdi; call h; mov -4(%rbp), %eax; leave; ret
+//   kept:   push %rbp; mov %rsp, %rbp; push %rbx; sub $24, %rsp;
+//           mov %edi, -20(%rbp); mov %edi, %ebx; call g; mov -20(%rbp), %eax;
+//           add %ebx, %eax; mov -8(%rbp), %rbx; leave; ret
+//   widths: push %rbp; mov %rsp, %rbp; mov %edi, -4(%rbp);
+//           movzbl -4(%rbp), %eax; pop %rbp; ret
+//   live:   push %rbp; mov %rsp, %rbp; mov %edi, -4(%rbp); test %esi, %esi;
+//           je 1f; mov -4(%rbp), %eax; pop %rbp; ret; 1: mov %edi, %eax;
+//           pop %rbp; ret
+//   g:      ret
+//   h:      movl $7, (%rdi); ret
+//   early:  mov -12(%rsp), %eax; mov %edi, -12(%rsp); add -12(%rsp), %eax; ret
+//   twice:  push %rbp; mov %rsp, %rbp; sub $16, %rsp; mov %edi, -4(%rbp);
+//           mov %edi, -8(%rbp); call g; subl $1, -8(%rbp); mov -4(%rbp), %eax;
+//           add -8(%rbp), %eax; leave; ret
+//   carry:  push %rbp; mov %rsp, %rbp; mov %edi, -4(%rbp); mov %edi, %eax;
+//           test %esi, %esi; je 1f; add $1, %eax; 1: add -4(%rbp), %eax;
+//           pop %rbp; ret
+//   later:  push %rbp; mov %rsp, %rbp; push %rbx; sub $24, %rsp;
+//           mov %edi, -20(%rbp); mov %edi, %ebx; call g; test %eax, %eax;
+//           je 1f; add $1, %ebx; 1: mov -20(%rbp), %eax; add %ebx, %eax;
+//           mov -8(%rbp), %rbx; leave; ret
+TEST(FastDecompile, AParameterKeptInAFrameSlotIsThatSlot) {
+  static constexpr uint8_t Code[] = {
+      0x55, 0x48, 0x89, 0xe5, 0x89, 0x7d, 0xfc, 0x8b, 0x45, 0xfc, 0x83, 0xc0,
+      0x01, 0x5d, 0xc3, 0x90, 0x55, 0x48, 0x89, 0xe5, 0x89, 0x7d, 0xfc, 0xeb,
+      0x04, 0x83, 0x6d, 0xfc, 0x01, 0x83, 0x7d, 0xfc, 0x00, 0x7f, 0xf6, 0x8b,
+      0x45, 0xfc, 0x5d, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x10,
+      0x89, 0x7d, 0xfc, 0xc7, 0x45, 0xfc, 0x05, 0x00, 0x00, 0x00, 0x89, 0xf8,
+      0x89, 0x45, 0xf8, 0xe8, 0x94, 0x00, 0x00, 0x00, 0x8b, 0x45, 0xfc, 0x03,
+      0x45, 0xf8, 0xc9, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x10,
+      0x89, 0x7d, 0xfc, 0x48, 0x8d, 0x7d, 0xfc, 0xe8, 0x74, 0x00, 0x00, 0x00,
+      0x8b, 0x45, 0xfc, 0xc9, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x55, 0x48, 0x89, 0xe5, 0x53, 0x48, 0x83, 0xec, 0x18, 0x89, 0x7d, 0xec,
+      0x89, 0xfb, 0xe8, 0x4d, 0x00, 0x00, 0x00, 0x8b, 0x45, 0xec, 0x01, 0xd8,
+      0x48, 0x8b, 0x5d, 0xf8, 0xc9, 0xc3, 0x90, 0x90, 0x55, 0x48, 0x89, 0xe5,
+      0x89, 0x7d, 0xfc, 0x0f, 0xb6, 0x45, 0xfc, 0x5d, 0xc3, 0x90, 0x90, 0x90,
+      0x55, 0x48, 0x89, 0xe5, 0x89, 0x7d, 0xfc, 0x85, 0xf6, 0x74, 0x05, 0x8b,
+      0x45, 0xfc, 0x5d, 0xc3, 0x89, 0xf8, 0x5d, 0xc3, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0xc7, 0x07, 0x07, 0x00,
+      0x00, 0x00, 0xc3, 0x90, 0x8b, 0x44, 0x24, 0xf4, 0x89, 0x7c, 0x24, 0xf4,
+      0x03, 0x44, 0x24, 0xf4, 0xc3, 0x90, 0x90, 0x90, 0x55, 0x48, 0x89, 0xe5,
+      0x48, 0x83, 0xec, 0x10, 0x89, 0x7d, 0xfc, 0x89, 0x7d, 0xf8, 0xe8, 0xcd,
+      0xff, 0xff, 0xff, 0x83, 0x6d, 0xf8, 0x01, 0x8b, 0x45, 0xfc, 0x03, 0x45,
+      0xf8, 0xc9, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x55, 0x48, 0x89, 0xe5,
+      0x89, 0x7d, 0xfc, 0x89, 0xf8, 0x85, 0xf6, 0x74, 0x03, 0x83, 0xc0, 0x01,
+      0x03, 0x45, 0xfc, 0x5d, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x55, 0x48, 0x89, 0xe5, 0x53, 0x48, 0x83, 0xec,
+      0x18, 0x89, 0x7d, 0xec, 0x89, 0xfb, 0xe8, 0x7d, 0xff, 0xff, 0xff, 0x85,
+      0xc0, 0x74, 0x03, 0x83, 0xc3, 0x01, 0x8b, 0x45, 0xec, 0x01, 0xd8, 0x48,
+      0x8b, 0x5d, 0xf8, 0xc9, 0xc3};
+  const std::string Text = decompileCode(Code, {{0x401000, "bump"},
+                                                {0x401010, "count"},
+                                                {0x401040, "stale"},
+                                                {0x401070, "addr"},
+                                                {0x401090, "kept"},
+                                                {0x4010b0, "widths"},
+                                                {0x4010c0, "live"},
+                                                {0x4010f0, "g"},
+                                                {0x4010f8, "h"},
+                                                {0x401100, "early"},
+                                                {0x401110, "twice"},
+                                                {0x401140, "carry"},
+                                                {0x401160, "later"}});
+  EXPECT_NE(functionText(Text, "bump")
+                .find("bump(uint32_t rdi)\n{\n    return rdi + 1;\n}"),
+            std::string::npos)
+      << Text;
+  // The function changes the parameter where it writes the slot.
+  const std::string Count = functionText(Text, "count");
+  EXPECT_NE(Count.find("count(uint32_t rdi)\n"), std::string::npos) << Text;
+  EXPECT_NE(Count.find("rdi = rdi - 1;"), std::string::npos) << Text;
+  EXPECT_NE(Count.find("    return rdi;\n"), std::string::npos) << Text;
+  EXPECT_EQ(Count.find("local_"), std::string::npos) << Text;
+  // The address of the slot is the address of the parameter.
+  const std::string Addr = functionText(Text, "addr");
+  EXPECT_NE(Addr.find("{\n    h(&rdi);\n    return rdi;\n}"), std::string::npos)
+      << Text;
+  // The register is read after the slot was given another value: the two
+  // are not one variable.
+  const std::string Stale = functionText(Text, "stale");
+  EXPECT_NE(Stale.find("    local_c = 5;\n"), std::string::npos) << Text;
+  EXPECT_NE(Stale.find("return local_c + rdi;"), std::string::npos) << Text;
+  // And after a call, which may have changed the slot.
+  const std::string Kept = functionText(Text, "kept");
+  EXPECT_NE(Kept.find("    local_1c = rdi;\n"), std::string::npos) << Text;
+  EXPECT_NE(Kept.find("return local_1c + rdi;"), std::string::npos) << Text;
+  // A slot read at another width than the parameter's is no such variable.
+  const std::string Widths = functionText(Text, "widths");
+  EXPECT_NE(Widths.find("*(uint32_t *)&local_c = rdi;"), std::string::npos)
+      << Text;
+  // A later block reads the register under its name.
+  const std::string Live = functionText(Text, "live");
+  EXPECT_NE(Live.find("    local_c = rdi;\n"), std::string::npos) << Text;
+  EXPECT_NE(Live.find("return local_c;"), std::string::npos) << Text;
+  // The slot is read before the parameter is stored in it.
+  const std::string Early = functionText(Text, "early");
+  EXPECT_NE(Early.find("uint32_t v1 = local_c;\n    local_c = rdi;\n"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Early.find("return v1 + rdi;"), std::string::npos) << Text;
+  // Stored in two slots: the first is the parameter, the second a local
+  // that takes its value.
+  const std::string Twice = functionText(Text, "twice");
+  EXPECT_NE(Twice.find("    local_10 = rdi;\n    g();\n"), std::string::npos)
+      << Text;
+  EXPECT_NE(Twice.find("return rdi + v2;"), std::string::npos) << Text;
+  // A copy of the register a later block reads is assigned where the entry
+  // block ends, with the slot still as it was.
+  const std::string Carry = functionText(Text, "carry");
+  EXPECT_NE(Carry.find("    rax = rdi;\n    if (rsi != 0) {"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Carry.find("return (uint32_t)rax + rdi;"), std::string::npos)
+      << Text;
+  EXPECT_EQ(Carry.find("local_"), std::string::npos) << Text;
+  // Such a copy is assigned after a call of the block, which may have
+  // changed the slot.
+  const std::string Later = functionText(Text, "later");
+  EXPECT_NE(Later.find("    local_1c = rdi;\n    g();\n    rbx = rdi;\n"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Later.find("return local_1c + (uint32_t)rbx;"), std::string::npos)
+      << Text;
+}
+
+// A register no heading takes is no parameter, so the slot the function
+// keeps it in stays a local.
+TEST(FastDecompile, ARegisterNoHeadingTakesHasNoSlotForIt) {
+  // sub rsp, 0x28; mov [rsp+0x20], ecx; lea rdx, [rsp+0x20]; add rsp, 0x28;
+  // jmp [slot]
+  constexpr uint8_t Code[] = {0x48, 0x83, 0xec, 0x28, 0x89, 0x4c, 0x24, 0x20,
+                              0x48, 0x8d, 0x54, 0x24, 0x20, 0x48, 0x83, 0xc4,
+                              0x28, 0xff, 0x25, 0xe9, 0x0f, 0,    0};
+  constexpr uint8_t Slot[8] = {};
+  auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+  const va_t At = Image.Base + 0x2000;
+  fasttest::mapBytes(Image, ".rdata", At, SegmentFlags::Readable,
+                     std::begin(Slot), std::end(Slot));
+  Image.RuntimeCallablePointerSlots.push_back(
+      {At, RuntimeCallablePointerSlotKind::GuardCFDispatch});
+  const std::string Text =
+      fasttest::decompile(Image, {{Image.Entry, "forward"}});
+  EXPECT_NE(Text.find("forward()"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("local_8 = (uint32_t)rcx;"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("&rcx"), std::string::npos) << Text;
 }
 
 // A register the text assigns is a variable of the function: it is

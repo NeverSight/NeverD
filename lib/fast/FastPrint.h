@@ -353,6 +353,11 @@ private:
   std::vector<uint8_t> ReadWhole;
   /// Finds ParameterBytes for the function printed.
   void narrowParameters();
+  /// Finds the frame slots that are parameters of the function printed,
+  /// among the integer argument registers its heading lists, which
+  /// \p Listed has a bit for by position, and leaves the stores that put
+  /// them there out of the text.
+  void findParameterHomes(uint32_t Listed);
   /// Whether the text of \p V is a name or a number: a register, a frame
   /// slot, a parameter at its own width, a constant, or a value the block
   /// being written names.
@@ -579,6 +584,11 @@ private:
     bool Array = false;
     uint32_t Span = 0;
     int64_t Container = 0;
+    /// The cell, plus one, of the parameter the slot is: the function keeps
+    /// it there from its start and the text names the slot as the parameter.
+    uint32_t Home = 0;
+    /// The lowest memory order a read of the slot was made under.
+    uint32_t FirstRead = UINT32_MAX;
   };
   /// The frame slots read or written, by offset from the entry stack
   /// pointer.

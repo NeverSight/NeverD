@@ -472,6 +472,31 @@ TEST(FastAArch64, AGoImageListsNoStackWords) {
   }
 }
 
+// Code compiled without optimization keeps a parameter in a slot of the
+// frame: the slot is the parameter.
+//
+//   sub sp, sp, #16; str w0, [sp, #12]; ldr w0, [sp, #12]; add w0, w0, #1;
+//   add sp, sp, #16; ret
+TEST(FastAArch64, AParameterKeptInAFrameSlotIsThatSlot) {
+  static constexpr uint8_t Code[] = {
+      0xff, 0x43, 0x00, 0xd1, 0xe0, 0x0f, 0x00, 0xb9, 0xe0, 0x0f, 0x40, 0xb9,
+      0x00, 0x04, 0x00, 0x11, 0xff, 0x43, 0x00, 0x91, 0xc0, 0x03, 0x5f, 0xd6,
+  };
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const std::string Text = fasttest::decompile(Image, {{0x401000, "bump"}});
+  EXPECT_NE(Text.find("bump(uint32_t x0)\n{\n    return x0 + 1;\n}"),
+            std::string::npos)
+      << Text;
+}
+
 TEST(FastAArch64, ReturnsThroughTheLinkRegister) {
   const std::string Function = functionText(decompile(), "add_one");
   EXPECT_NE(Function.find("add_one(uint32_t x0)"), std::string::npos)
