@@ -3466,15 +3466,44 @@ llvm::Error run(const BinaryImage &Image,
     return Known;
   };
   // And what the library's declarations say of the arguments a routine
-  // takes in registers: where it takes a string.
+  // takes in registers: where it takes a string, and, of a routine of the
+  // GNU library on a target whose registers are eight bytes wide, how wide
+  // each integer is and which pointers are to characters or to anything.
   const auto Catalog = [&](llvm::StringRef Name) {
     std::optional<CalleeFacts> Known = CatalogArguments(Name);
-    if (Known && !Registers.ArgumentsOnStack) {
-      const uint8_t Strings =
-          libc::cStringParameters(std::string_view(Name.data(), Name.size()));
-      for (unsigned K = 0; K < kParameterFacts; ++K)
-        if ((Strings >> K) & 1)
-          Known->Parameters[K].Uses |= ParameterFact::IsString;
+    if (!Known || Registers.ArgumentsOnStack)
+      return Known;
+    const std::string_view Routine(Name.data(), Name.size());
+    const uint8_t Strings = libc::cStringParameters(Routine);
+    for (unsigned K = 0; K < kParameterFacts; ++K)
+      if ((Strings >> K) & 1)
+        Known->Parameters[K].Uses |= ParameterFact::IsString;
+    if (Registers.AddressBytes != 8)
+      return Known;
+    unsigned Position = 0;
+    for (const char Shape : libc::libcParameterShapes(Routine, Variant)) {
+      // Past a parameter the letters do not place, nothing is known.
+      if (Shape == '?')
+        break;
+      if (Shape == 'F') {
+        // A floating argument goes in a register of its own, or takes the
+        // position an integer would.
+        if (Registers.SharesArgumentPositions ||
+            Registers.FloatsTakeArgumentPositions)
+          ++Position;
+        continue;
+      }
+      if (Position >= kParameterFacts || Position >= Known->Arguments.Integers)
+        break;
+      ParameterFact &Fact = Known->Parameters[Position++];
+      Fact =
+          ParameterFact(Shape == 'b'   ? 1
+                        : Shape == 'h' ? 2
+                        : Shape == 'i' ? 4
+                                       : 0,
+                        Fact.Uses | (Shape == 's'   ? ParameterFact::IsString
+                                     : Shape == 'v' ? ParameterFact::IsPointer
+                                                    : 0));
     }
     return Known;
   };

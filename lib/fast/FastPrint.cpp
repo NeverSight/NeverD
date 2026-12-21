@@ -6225,6 +6225,7 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
     String = ParameterFact::IsString,
     Based = ParameterFact::IsBase,
     Indexed = ParameterFact::IsIndex,
+    Anything = ParameterFact::IsPointer,
   };
   using Wide = ParameterReads::Candidate;
   llvm::SmallVector<Wide, 8> Candidates;
@@ -6260,10 +6261,6 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
   ParameterReader.start(*Graph, *Body, *Flow, /*Settled=*/true, NamedTransfers);
   ParameterReader.pointers(Candidates, Dereferences, Reads, ReadsMemory, Saves,
                            Records);
-  const auto IsRecord = [&](const Wide &W) {
-    return Records && !W.Kept &&
-           (W.Seen & (Other | Based | Indexed)) == (Other | Based);
-  };
   // A register the text assigns stays a number; a parameter kept in a slot
   // is assigned as the pointer it is.
   const auto Assigns = [&](uint32_t Cell) {
@@ -6286,19 +6283,27 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
     return false;
   };
   for (const Wide &W : Candidates) {
-    if (W.Seen & Other) {
-      // Memory read or written at the register itself, or a number of
-      // bytes from it, and not only by the byte: it points to a record of
-      // which nothing else is known.
-      if (IsRecord(W) && !Assigns(W.Cell))
-        RecordPointers.push_back(W.Cell);
+    // An index is a number whatever else is read through it.
+    if (W.Seen & Indexed)
+      continue;
+    if (!(W.Seen & Other) && (W.Seen & (Byte | String))) {
+      if (!W.Kept && Assigns(W.Cell))
+        continue;
+      BytePointers.push_back(W.Cell);
+      if (W.Kept)
+        SlotBytes.find(W.Home)->second.Pointer = true;
       continue;
     }
-    if (!(W.Seen & (Byte | String)) || (!W.Kept && Assigns(W.Cell)))
-      continue;
-    BytePointers.push_back(W.Cell);
-    if (W.Kept)
-      SlotBytes.find(W.Home)->second.Pointer = true;
+    // A pointer to nothing told: a register memory is read or written at,
+    // itself or a number of bytes from it, and not only by the byte, which
+    // points to a record of which nothing else is known; or one a routine
+    // of the C library takes as a pointer, to anything, or to a string
+    // where the function also reaches other than bytes through it.
+    const bool Record = Records && (W.Seen & Other) && (W.Seen & Based);
+    const bool Taken =
+        (W.Seen & Anything) || ((W.Seen & Other) && (W.Seen & String));
+    if (!W.Kept && (Record || Taken) && !Assigns(W.Cell))
+      RecordPointers.push_back(W.Cell);
   }
 }
 

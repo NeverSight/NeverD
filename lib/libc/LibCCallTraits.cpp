@@ -326,6 +326,38 @@ uint8_t cStringParameters(std::string_view Name) {
   return Mask;
 }
 
+std::string_view libcParameterShapes(std::string_view Name,
+                                     LibCVariant Variant) {
+  struct Row {
+    std::string_view Name;
+    std::string_view Shapes;
+  };
+  static constexpr Row Rows[] = {
+#define LIBC_PARAMETER_SHAPES(Name, Shapes) {Name, Shapes},
+#include "neverd/libc/LibCParameterShapes.inc"
+#undef LIBC_PARAMETER_SHAPES
+  };
+  if (Variant != LibCVariant::GNU)
+    return {};
+  // A row names the routine as its header declares it; the rows are in the
+  // order of those names without their leading underscores. A large-file
+  // routine takes what its routine takes: on an LP64 target the offsets
+  // are as wide.
+  std::string_view Bare =
+      stripLeadingUnderscores(routineOfSymbol(Name, Variant));
+  if (const std::string_view Routine = largeFileRoutine(Bare); !Routine.empty())
+    Bare = Routine;
+  const Row *At = std::lower_bound(
+      std::begin(Rows), std::end(Rows), Bare,
+      [](const Row &R, std::string_view Key) {
+        return std::string_view(stripLeadingUnderscores(R.Name)) < Key;
+      });
+  if (At == std::end(Rows) ||
+      std::string_view(stripLeadingUnderscores(At->Name)) != Bare)
+    return {};
+  return At->Shapes;
+}
+
 std::optional<std::string_view> functionPointerParameter(std::string_view Name,
                                                          unsigned Index,
                                                          LibCVariant Variant) {

@@ -18161,7 +18161,16 @@ every destination it is passed on to read of it, and reaches memory in
 every way any of them does. The bytes only widen and the ways only add up,
 so a function that passes a register to itself, or around a cycle, ends
 with what the others read. A routine of the C library says what its
-declaration says. A function that takes whatever follows its named
+declaration says: where it takes a string, and, for the GNU library on a
+target whose registers are eight bytes wide, what the machine passes for
+each parameter, one letter a parameter (`LibCParameterShapes.inc`,
+generated from the library's headers and checked against the header
+libraries NeverD ships): an integer of one, two or four bytes is read that
+wide, a pointer to characters is a string, and a pointer to `void` is a
+pointer to anything. A floating parameter takes a register of its own, or
+the position an integer would where the convention numbers them together;
+past a parameter the letters do not place, nothing is known. A function
+that takes whatever follows its named
 arguments, one a prototype declares, and one with a skipped instruction or
 a jump whose destinations are not all known tell their callers nothing.
 The text is then written from the same reading of the body
@@ -18237,7 +18246,11 @@ moves by bytes as the machine's address does; everywhere else arithmetic
 reads it as a number, `(uint64_t)p`. This holds only where an address is
 wider than four bytes. Code whose addresses are as wide as the integers C
 computes with keeps the addresses of devices in integers, and nothing in a
-function tells such an integer from a pointer.
+function tells such an integer from a pointer. A parameter passed where a
+routine of the C library takes a pointer to anything, as `free` and
+`memcpy` do, is declared `void *` too; one that is also a string to
+another routine, with nothing but bytes read through it, stays a pointer
+to bytes.
 
 The address of a frame slot, where arithmetic takes
 it, is written as a number as wide as an address, `(uint64_t)&local_20 +

@@ -680,6 +680,22 @@ TEST(HeaderFor, LargeFileRoutinesAreTheirRoutines) {
       EXPECT_EQ((cStringParameters(Name) >> Index) & 1,
                 isCStringParameter(Name, Index) ? 1u : 0u)
           << Name << " " << Index;
+  // What the machine passes for each parameter, a letter each, of a routine
+  // of the GNU library: the first and the last row of the table, one whose
+  // header declares it with underscores, and a large-file routine by its
+  // routine's row.
+  EXPECT_EQ(libcParameterShapes("dup2", LibCVariant::GNU), "ii");
+  EXPECT_EQ(libcParameterShapes("memcpy", LibCVariant::GNU), "vvl");
+  EXPECT_EQ(libcParameterShapes("fgets", LibCVariant::GNU), "sip");
+  EXPECT_EQ(libcParameterShapes("ldexp", LibCVariant::GNU), "Fi");
+  EXPECT_EQ(libcParameterShapes("vprintf", LibCVariant::GNU), "s?");
+  EXPECT_EQ(libcParameterShapes("__assert_fail", LibCVariant::GNU), "ssis");
+  EXPECT_EQ(libcParameterShapes("open64", LibCVariant::GNU),
+            libcParameterShapes("open", LibCVariant::GNU));
+  EXPECT_FALSE(libcParameterShapes("open", LibCVariant::GNU).empty());
+  EXPECT_EQ(libcParameterShapes("no_such_routine", LibCVariant::GNU), "");
+  // Read from the GNU library's headers, they answer for no other.
+  EXPECT_EQ(libcParameterShapes("dup2", LibCVariant::Musl), "");
   EXPECT_EQ(varArgFixedCount("open64", LibCVariant::GNU), 2u);
   EXPECT_EQ(libcResult("fopen64", LibCVariant::GNU), LibCResult::Pointer);
   EXPECT_FALSE(libcArity("pread64", LibCVariant::GNU).has_value());

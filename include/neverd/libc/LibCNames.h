@@ -421,6 +421,15 @@ bool isCStringParameter(std::string_view Name, unsigned Index);
 /// N for parameter N, of the first eight.
 uint8_t cStringParameters(std::string_view Name);
 
+/// What the machine passes for each parameter of the standard C or POSIX
+/// function \p Name of C library \p Variant, one letter a parameter in the
+/// order they are declared, as LibCParameterShapes.inc explains them; empty
+/// where nothing is known.  The rows are read from the GNU library's headers
+/// for an LP64 target and answer for that library alone.  Leading
+/// underscores are ignored.
+std::string_view libcParameterShapes(std::string_view Name,
+                                     LibCVariant Variant);
+
 /// The C type of parameter \p Index of the standard C or POSIX function
 /// \p Name of C library \p Variant when it takes a function (`qsort`'s
 /// comparison), or nullopt.  Leading underscores are ignored.

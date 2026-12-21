@@ -216,8 +216,9 @@ void ParameterReads::widths(
                   if (Position < Integers && Position < kParameterFacts) {
                     const unsigned Low = Callee->Parameters[Position].bytes();
                     const ValueNode &N = Values.node(X);
+                    // The registers are wider than any low bytes a fact
+                    // names.
                     if (Low && N.Kind == ValueKind::Entry && !ReadWhole[N.A] &&
-                        Low < Registers.cellBytes(N.A) &&
                         ((LowMask >> Flow->indexOf(N.A)) & 1)) {
                       Shown[X] |= static_cast<uint8_t>(Low << 1);
                       Top = std::max(Top, X);

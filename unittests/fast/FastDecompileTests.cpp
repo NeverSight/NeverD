@@ -1820,6 +1820,43 @@ TEST(FastDecompile, ALoopTheFunctionStartsInKeepsItsTestWhereItIs) {
       << Out;
 }
 
+// What the unwinder leaves a landing pad in an argument register is
+// nothing the function was passed: a pad that leaves for another function
+// with the register as it found it passes no parameter on, and the callers
+// of the function are told what its own body reads of the parameter.
+TEST(FastDecompile, WhatAPadFindsInARegisterIsNoParameterPassedOn) {
+  std::vector<uint8_t> Code = {
+      0x53,                // 0x401000 f: push rbx
+      0x89, 0xd3,          //   mov ebx, edx
+      0xe8, 0x38, 0, 0, 0, //   call g
+      0x89, 0xd8,          //   mov eax, ebx
+      0x5b,                //   pop rbx
+      0xc3,                //   ret
+      0x5b,                // 0x40100c pad: pop rbx
+      0xeb, 0x41,          //   jmp whole
+  };
+  Code.resize(0x40, 0xcc);
+  Code.push_back(0xc3); // 0x401040 g: ret
+  Code.resize(0x50, 0xcc);
+  for (const uint8_t Byte : {0x48, 0x89, 0xd0, 0xc3}) // 0x401050 whole:
+    Code.push_back(Byte);                             //   mov rax, rdx; ret
+  Code.resize(0x60, 0xcc);
+  for (const uint8_t Byte : {0xe9, 0x9b, 0xff, 0xff, 0xff}) // 0x401060 passes:
+    Code.push_back(Byte);                                   //   jmp f
+  BinaryImage Image = sysvCaller(Code, "puts");
+  landsAt(Image, {0x401000, 0x401040, {{0x401003, 0x401008}}, 0x40100c});
+  const std::string Out = fasttest::decompile(Image, {{0x401000, "f"},
+                                                      {0x401040, "g"},
+                                                      {0x401050, "whole"},
+                                                      {0x401060, "passes"}});
+  EXPECT_NE(fasttest::functionText(Out, "f").find("uint32_t rdx)\n"),
+            std::string::npos)
+      << Out;
+  EXPECT_NE(fasttest::functionText(Out, "passes").find("uint32_t rdx)\n"),
+            std::string::npos)
+      << Out;
+}
+
 // Where a pad covers a call of a block it also leads to, the block another
 // pad leads to is read first and the pad after it, so the pad starts knowing
 // what the call kept, as it does where nothing leads back.
@@ -6220,13 +6257,14 @@ TEST(FastDecompile, AParameterReadAByteAtATimeIsAPointerToBytes) {
 //   passes: mov 0x10(%rdi), %esi; jmp field
 //   taken:  mov %rsi, 8(%rdi); mov %rdi, (%rsi); lea 0x18(%rdi), %rax; ret
 //   picked: lea table(%rip), %rax; movzbl (%rax,%rdi), %eax; ret
+//   wider:  mov 4(%rdi), %eax; add table(%rdi), %eax; ret
 TEST(FastDecompile, AParameterMemoryIsReadAtPointsToARecord) {
   static constexpr uint8_t Code[] = {
       0x48, 0x8b, 0x47, 0x08, 0xc3, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
       0x00, 0x00, 0x00, 0x00, 0x0f, 0xb6, 0x07, 0x03, 0x47, 0x04, 0xc3, 0x66,
-      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0xb6, 0x87, 0xb0,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0xb6, 0x87, 0xc0,
       0x10, 0x40, 0x00, 0xc3, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
-      0x8b, 0x87, 0xb0, 0x10, 0x40, 0x00, 0x03, 0x47, 0x04, 0xc3, 0x66, 0x0f,
+      0x8b, 0x87, 0xc0, 0x10, 0x40, 0x00, 0x03, 0x47, 0x04, 0xc3, 0x66, 0x0f,
       0x1f, 0x44, 0x00, 0x00, 0x48, 0x8b, 0x7f, 0x08, 0x48, 0x85, 0xff, 0x75,
       0xf7, 0xc3, 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0x48, 0x8b, 0x07, 0x48,
       0x01, 0xf8, 0xc3, 0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -6235,9 +6273,11 @@ TEST(FastDecompile, AParameterMemoryIsReadAtPointsToARecord) {
       0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x8b, 0x77, 0x10, 0xe9,
       0x78, 0xff, 0xff, 0xff, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
       0x48, 0x89, 0x77, 0x08, 0x48, 0x89, 0x3e, 0x48, 0x8d, 0x47, 0x18, 0xc3,
-      0x0f, 0x1f, 0x40, 0x00, 0x48, 0x8d, 0x05, 0x09, 0x00, 0x00, 0x00, 0x0f,
-      0xb6, 0x04, 0x38, 0xc3, 0x0f, 0x1f, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00,
-      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+      0x0f, 0x1f, 0x40, 0x00, 0x48, 0x8d, 0x05, 0x19, 0x00, 0x00, 0x00, 0x0f,
+      0xb6, 0x04, 0x38, 0xc3, 0x0f, 0x1f, 0x40, 0x00, 0x8b, 0x47, 0x04, 0x03,
+      0x87, 0xc0, 0x10, 0x40, 0x00, 0xc3, 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00};
   const std::string Text = decompileCode(Code, {{0x401000, "field"},
                                                 {0x401010, "mixed"},
                                                 {0x401020, "entry"},
@@ -6248,7 +6288,8 @@ TEST(FastDecompile, AParameterMemoryIsReadAtPointsToARecord) {
                                                 {0x401070, "both"},
                                                 {0x401080, "passes"},
                                                 {0x401090, "taken"},
-                                                {0x4010a0, "picked"}});
+                                                {0x4010a0, "picked"},
+                                                {0x4010b0, "wider"}});
   const auto Has = [&](const char *Name, const char *Part) {
     EXPECT_NE(functionText(Text, Name).find(Part), std::string::npos)
         << Name << " lacks " << Part << "\n"
@@ -6261,11 +6302,13 @@ TEST(FastDecompile, AParameterMemoryIsReadAtPointsToARecord) {
   // lies there, whether the code names the address as one or adds a number
   // that can only be one: a number, whatever else is read through it.
   Has("entry", "entry(uint64_t rdi)\n{\n"
-               "    return *(uint8_t *)(rdi + 0x4010b0);\n}");
+               "    return *(uint8_t *)(rdi + 0x4010c0);\n}");
   Has("picked", "picked(uint64_t rdi)\n{\n"
-                "    return *(uint8_t *)(rdi + &g_4010b0);\n}");
-  Has("wide", "wide(uint64_t rdi)\n{\n    return *(uint32_t *)(rdi + 0x4010b0) "
+                "    return *(uint8_t *)(rdi + &g_4010c0);\n}");
+  Has("wide", "wide(uint64_t rdi)\n{\n    return *(uint32_t *)(rdi + 0x4010c0) "
               "+ *(uint32_t *)(rdi + 4);\n}");
+  // Whichever of the two the function reads first.
+  Has("wider", "wider(uint64_t rdi)\n");
   // A register the text assigns stays a number.
   Has("next", "next(uint64_t rdi)\n");
   Has("next", "        rdi = v1;\n");
@@ -6310,8 +6353,14 @@ TEST(FastDecompile, AParameterMemoryIsReadAtPointsToARecord) {
 //   word:    mov (%rdi), %eax; ret
 //   keeps:   test %esi, %esi; je 1f; jmp low; 1: mov %edi, %eax; ret
 //   stays:   ret
-//   after:   mov %edi, %eax; call stays; add %rdi, %rax; ret
+//   after:   push %rbx; mov %edi, %ebx; call stays; add %rdi, %rbx;
+//            mov %rbx, %rax; pop %rbx; ret
 //   through: jmp after
+//   over:    jmp moves
+//   hh:      jmp hbytes
+//   none:    mov $1, %eax; ret
+//   lowp:    mov %edi, (%rsi); jmp none
+//   lowc:    jmp lowp
 TEST(FastDecompile, AParameterPassedOnIsReadAsItsDestinationReadsIt) {
   static constexpr uint8_t Code[] = {
       0x89, 0xf8, 0x83, 0xc0, 0x01, 0xc3, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
@@ -6336,28 +6385,24 @@ TEST(FastDecompile, AParameterPassedOnIsReadAsItsDestinationReadsIt) {
       0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
       0x85, 0xf6, 0x74, 0x05, 0xe9, 0x07, 0xff, 0xff, 0xff, 0x89, 0xf8, 0xc3,
       0x0f, 0x1f, 0x40, 0x00, 0xc3, 0x0f, 0x1f, 0x40, 0x00, 0x66, 0x66, 0x2e,
-      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x89, 0xf8, 0xe8, 0xe9,
-      0xff, 0xff, 0xff, 0x48, 0x01, 0xf8, 0xc3, 0x0f, 0x1f, 0x44, 0x00, 0x00,
-      0xeb, 0xee};
-  const std::string Text = decompileCode(Code, {{0x401000, "low"},
-                                                {0x401010, "hands"},
-                                                {0x401020, "again"},
-                                                {0x401030, "two"},
-                                                {0x401040, "moves"},
-                                                {0x401050, "wide"},
-                                                {0x401060, "both"},
-                                                {0x401070, "ping"},
-                                                {0x401080, "pong"},
-                                                {0x401090, "bytes"},
-                                                {0x4010a0, "hbytes"},
-                                                {0x4010b0, "rec"},
-                                                {0x4010c0, "hrec"},
-                                                {0x4010d0, "mixp"},
-                                                {0x4010e0, "word"},
-                                                {0x4010f0, "keeps"},
-                                                {0x401100, "stays"},
-                                                {0x401110, "after"},
-                                                {0x401120, "through"}});
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x53, 0x89, 0xfb, 0xe8,
+      0xe8, 0xff, 0xff, 0xff, 0x48, 0x01, 0xfb, 0x48, 0x89, 0xd8, 0x5b, 0xc3,
+      0xeb, 0xee, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0xe9, 0x0b, 0xff, 0xff, 0xff, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe9, 0x5b, 0xff, 0xff,
+      0xff, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x89, 0x3e, 0xeb, 0xec, 0x90, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0xeb, 0xee};
+  const std::string Text = decompileCode(
+      Code, {{0x401000, "low"},     {0x401010, "hands"},  {0x401020, "again"},
+             {0x401030, "two"},     {0x401040, "moves"},  {0x401050, "wide"},
+             {0x401060, "both"},    {0x401070, "ping"},   {0x401080, "pong"},
+             {0x401090, "bytes"},   {0x4010a0, "hbytes"}, {0x4010b0, "rec"},
+             {0x4010c0, "hrec"},    {0x4010d0, "mixp"},   {0x4010e0, "word"},
+             {0x4010f0, "keeps"},   {0x401100, "stays"},  {0x401110, "after"},
+             {0x401120, "through"}, {0x401130, "over"},   {0x401140, "hh"},
+             {0x401150, "none"},    {0x401160, "lowp"},   {0x401170, "lowc"}});
   const auto Has = [&](const char *Name, const char *Part) {
     EXPECT_NE(functionText(Text, Name).find(Part), std::string::npos)
         << Name << " lacks " << Part << "\n"
@@ -6390,10 +6435,102 @@ TEST(FastDecompile, AParameterPassedOnIsReadAsItsDestinationReadsIt) {
   // passed, which only the text pass knows: where the text then reads more
   // of it than the first pass saw, the function that passed its own
   // parameter on, taking it for as narrow, is written again.
+  // Through any number of functions that only pass it on, as the width
+  // is, and in another register.
+  Has("hh", "hh(uint8_t *rdi)\n{\n    return hbytes(rdi); // jumps there");
+  Has("over", "over(uint32_t rdi)\n{\n    return moves(rdi); // jumps there");
+  // A destination that takes no argument there reads nothing of it.
+  Has("lowp", "lowp(uint32_t rdi, void *rsi)\n{\n"
+              "    *(uint32_t *)rsi = rdi;\n"
+              "    return none(); // jumps there");
+  Has("lowc", "lowc(uint32_t rdi, void *rsi)\n{\n"
+              "    return lowp(rdi, rsi); // jumps there");
+  // A register a call leaves alone still holds what the function was
+  // passed, which only the text pass knows: where the text then reads more
+  // of it than the first pass saw, the function that passed its own
+  // parameter on, taking it for as narrow, is written again.
   Has("after", "after(uint64_t rdi)\n{\n    stays();\n"
                "    return (uint32_t)rdi + rdi;\n}");
   Has("through", "through(uint64_t rdi)\n{\n"
                  "    return after(rdi); // jumps there");
+}
+
+// A parameter the function passes on whole to a routine of the C library is
+// read as the routine's declaration has it: as wide as the integer the
+// routine takes, a pointer to bytes where it takes characters, and a
+// pointer to nothing told where it takes a pointer to anything.
+//
+//   shut:   jmp *close
+//   frees:  jmp *free
+//   both:   push %rbx; mov %rdi, %rbx; call *strlen; mov %rbx, %rdi;
+//           pop %rbx; jmp *free
+//   copies: jmp *memcpy
+//   mixed:  mov (%rdi), %eax; jmp *free
+//   fd:     test %edi, %edi; js 1f; jmp *close; 1: ret
+//   wided:  cmp $0, %rdi; je 1f; jmp *close; 1: ret
+//   lde:    jmp *ldexp
+TEST(FastDecompile, AParameterPassedToALibraryRoutineIsWhatTheRoutineDeclares) {
+  static constexpr uint8_t Code[] = {
+      0xff, 0x25, 0xfa, 0x1f, 0x00, 0x00, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0xff, 0x25, 0xf2, 0x1f, 0x00, 0x00, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x53, 0x48, 0x89, 0xfb,
+      0xff, 0x15, 0xe6, 0x1f, 0x00, 0x00, 0x48, 0x89, 0xdf, 0x5b, 0xff, 0x25,
+      0xd4, 0x1f, 0x00, 0x00, 0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0xff, 0x25, 0xd2, 0x1f, 0x00, 0x00, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x8b, 0x07, 0xff, 0x25,
+      0xb0, 0x1f, 0x00, 0x00, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x85, 0xff, 0x78, 0x06, 0xff, 0x25, 0x96, 0x1f, 0x00, 0x00, 0xc3, 0x0f,
+      0x1f, 0x44, 0x00, 0x00, 0x48, 0x83, 0xff, 0x00, 0x74, 0x06, 0xff, 0x25,
+      0x84, 0x1f, 0x00, 0x00, 0xc3, 0x0f, 0x1f, 0x00, 0xff, 0x25, 0x9a, 0x1f,
+      0x00, 0x00};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  static constexpr uint8_t Slots[40] = {};
+  fasttest::mapBytes(Image, ".got", 0x403000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Slots), std::end(Slots));
+  fasttest::bindImport(Image, "close", 0x403000);
+  fasttest::bindImport(Image, "free", 0x403008);
+  fasttest::bindImport(Image, "strlen", 0x403010);
+  fasttest::bindImport(Image, "memcpy", 0x403018);
+  fasttest::bindImport(Image, "ldexp", 0x403020);
+  const std::string Text = fasttest::decompile(Image, {{0x401000, "shut"},
+                                                       {0x401010, "frees"},
+                                                       {0x401020, "both"},
+                                                       {0x401040, "copies"},
+                                                       {0x401050, "mixed"},
+                                                       {0x401060, "fd"},
+                                                       {0x401070, "wided"},
+                                                       {0x401080, "lde"}});
+  const auto Has = [&](const char *Name, const char *Part) {
+    EXPECT_NE(functionText(Text, Name).find(Part), std::string::npos)
+        << Name << " lacks " << Part << "\n"
+        << Text;
+  };
+  Has("shut", "shut(uint32_t rdi)\n{\n    return close(rdi); // jumps there");
+  Has("fd", "fd(uint32_t rdi)\n{\n    if ((int32_t)rdi < 0) {");
+  // Read whole by the function itself, it is as wide as that.
+  Has("wided", "wided(uint64_t rdi)\n{\n    if (rdi == 0) {");
+  Has("frees", "frees(void *rdi)\n{\n    return free(rdi); // jumps there");
+  Has("copies", "copies(void *rdi, void *rsi, uint64_t rdx)\n{\n"
+                "    return memcpy(rdi, rsi, rdx); // jumps there");
+  // A string to one routine and a pointer to anything to another is a
+  // pointer to bytes; read four bytes wide by the function itself, it is a
+  // pointer to nothing told.
+  Has("both", "both(uint8_t *rdi)\n{\n    strlen(rdi);\n"
+              "    return free(rdi); // jumps there");
+  Has("mixed", "mixed(void *rdi)\n{\n    return free(rdi); // jumps there");
+  // A floating argument goes in a register of its own, and takes no
+  // integer position.
+  Has("lde", "lde(uint32_t rdi, uint64_t xmm0_0)\n{\n"
+             "    return ldexp(rdi, xmm0_0); // jumps there");
 }
 
 // A register the text assigns is a variable of the function: it is
