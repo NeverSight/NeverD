@@ -12,6 +12,7 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
@@ -368,7 +369,8 @@ class BTFIntegerCallIndex final : private TableIndex {
   // A single machine displacement can cross several embedded structs.
   // Descend only through the one by-value field covering the entire load.
   // A pointer ends this displacement; following it takes another LOAD.
-  const Entry *pointerMember(const Entry *Record, uint32_t Offset) const {
+  const Entry *pointerMember(const Entry *Record, uint32_t Offset,
+                             llvm::StringRef Member = {}) const {
     for (unsigned Depth = 0; Depth < limits::types::kBTFMaxDepth; ++Depth) {
       if (!Record || Record->Kind != BTF_KIND_STRUCT ||
           uint64_t(Offset) + PointerBytes > Record->Value)
@@ -401,6 +403,17 @@ class BTFIntegerCallIndex final : private TableIndex {
         if (Field || Bits > Start || Bits % 8)
           return nullptr;
         Field = unqualified(ID);
+        if (Field && Field->Kind == BTF_KIND_PTR && !Member.empty()) {
+          // Compare a bounded literal including its terminator. Index
+          // queries must not consume the reader's mutable string budget.
+          const auto Name = Record->word(At);
+          if (Name >= Input.Strings.size())
+            return nullptr;
+          const auto Tail = Input.Strings.drop_front(Name);
+          if (Tail.size() <= Member.size() || Tail[Member.size()] ||
+              !Tail.starts_with(Member))
+            return nullptr;
+        }
         Base = Bits / 8;
         if (!Field || (Field->Kind != BTF_KIND_PTR &&
                        (Field->Kind != BTF_KIND_STRUCT ||
@@ -545,12 +558,21 @@ public:
     return memberCallback(Record, Offsets, RegisterCount);
   }
 
+  std::optional<BTFIntegerCallback>
+  namedCallback(llvm::StringRef Name, llvm::ArrayRef<uint32_t> Offsets,
+                llvm::StringRef Member, unsigned Limit) const {
+    if (Offsets.empty() || Member.empty())
+      return std::nullopt;
+    return memberCallback(Records.lookup(Name), Offsets, Limit, Member);
+  }
+
 private:
   std::optional<BTFIntegerCallback>
   memberCallback(const Entry *Record, llvm::ArrayRef<uint32_t> Offsets,
-                 unsigned RegisterCount) const {
-    for (const auto Offset : Offsets) {
-      const Entry *Field = pointerMember(Record, Offset);
+                 unsigned RegisterCount, llvm::StringRef Member = {}) const {
+    for (auto [I, Offset] : llvm::enumerate(Offsets)) {
+      const Entry *Field = pointerMember(
+          Record, Offset, I + 1 == Offsets.size() ? Member : llvm::StringRef{});
       if (!Field)
         return std::nullopt;
       Record = unqualified(Field->Value);
@@ -886,6 +908,13 @@ btfRecordCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Record,
                   uint32_t Size, llvm::ArrayRef<uint32_t> Offsets,
                   unsigned RegisterCount) {
   return Index.recordCallback(Record, Size, Offsets, RegisterCount);
+}
+
+std::optional<BTFIntegerCallback>
+btfNamedCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Record,
+                 llvm::ArrayRef<uint32_t> Offsets, llvm::StringRef Member,
+                 unsigned RegisterCount) {
+  return Index.namedCallback(Record, Offsets, Member, RegisterCount);
 }
 
 bool btfHasRecordReceiver(const BTFIntegerCallIndex &Index,

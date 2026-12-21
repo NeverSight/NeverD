@@ -4804,6 +4804,24 @@ incoming register and the path of byte offsets. Resolve each field by
 BTF type ID, not by struct tag or offset alone. A complete scalar
 callback prototype binds the argument registers without fixing a
 target: the program still reads and calls the current function pointer.
+
+For a Linux method on a local object, the linked caller identifies a
+candidate record and method. Require the actual BTF pointer path, the
+terminal member name and proof that the same object is passed in RDI.
+Two reloads of a stack slot establish identity only across an unchanged
+stack pointer with no intervening store or call. For a guarded network
+dispatch, check the inequality edge and require the BTF prototypes of
+the compared implementation and the destination method to agree. For a
+CPU hotplug callback, the tracepoint key identifies the union arm and
+the trace iterator's callback parameter supplies its prototype. The EFI
+table follows the same symbol and object-size checks as other linked
+tables. None of these contracts replaces the indirect target.
+
+On i386, the local page-swap helper in the relocation assembly has two
+stack parameters and no result. Require the stated linked symbol and
+the corresponding incoming stack loads even for a non-function label;
+do not use the remaining register values as additional parameters.
+
 A kernel log call needs a complete constant format to bound its operands.
 For mixed-permission read-only data, the terminating byte must precede
 the linker-proved start of the boot-writable interval.

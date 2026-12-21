@@ -671,6 +671,29 @@ std::optional<X86LinuxCall> atomic64Call(llvm::StringRef Name, bool &Pair) {
   return std::nullopt;
 }
 
+// arch/x86/kernel/relocate_kernel_32.S: the local swap helper is
+// STT_NOTYPE. It takes the page list and scratch page from the incoming
+// stack, not the registers that still contain the pushed values.
+bool i386PageSwap(const BinaryImage &Image, const Symbol &S) {
+  if (S.Name != "swap_pages" || Image.Arch != Arch::X86 ||
+      Image.IsRelocatable || S.IsSection || S.IsBoundaryGuess ||
+      S.Origin != NameOrigin::Stated)
+    return false;
+  constexpr uint8_t Loads[] = {
+      0x8b, 0x54, 0x24, 8, // mov edx, [esp+8]
+      0x8b, 0x4c, 0x24, 4  // mov ecx, [esp+4]
+  };
+  if (S.Size < sizeof(Loads) || !Image.isCodeRange(S.Addr, S.Size) ||
+      Image.hasBytePatchIn(S.Addr, S.Size))
+    return false;
+  const auto *Code = Image.readVA(S.Addr, sizeof(Loads));
+  return Code && std::equal(std::begin(Loads), std::end(Loads), Code);
+}
+
+constexpr FixedIntegerCallArguments::Parameter TwoStackWords[] = {
+    {SourceABICarrierKind::Stack, 0, 4, 4},
+    {SourceABICarrierKind::Stack, 0, 8, 4}};
+
 std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
                                                   const Symbol &S,
                                                   bool WidePhysical,
@@ -687,16 +710,20 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
   auto Atomic = Name;
   if (Atomic.consume_front("atomic64_"))
     return atomic64Call(Atomic, Pair);
+  // include/linux/printk.h: vprintk is asmlinkage, even though its
+  // own signature is fixed. Both the format and va_list are pushed.
+  const bool Print = Name == "vprintk" && S.IsFunc && S.Size &&
+                     Image.isCodeRange(S.Addr, S.Size);
+  if (Print || i386PageSwap(Image, S)) {
+    X86LinuxCall Call;
+    if (Print)
+      Call.Result = RAX;
+    Call.BindDefinition = true;
+    Call.Arguments.Parameters.assign(std::begin(TwoStackWords),
+                                     std::end(TwoStackWords));
+    return Call;
+  }
   if (S.IsFunc && S.Size && Image.isCodeRange(S.Addr, S.Size)) {
-    // include/linux/printk.h: vprintk is asmlinkage, even though its
-    // own signature is fixed. Both the format and va_list are pushed.
-    if (Name == "vprintk") {
-      auto Call = registers({}, RAX, Volatile);
-      Call.BindDefinition = true;
-      Call.Arguments.Parameters = {{SourceABICarrierKind::Stack, 0, 4, 4},
-                                   {SourceABICarrierKind::Stack, 0, 8, 4}};
-      return Call;
-    }
     // arch/x86/mm/pat/set_memory.c: PAE pgprot_t occupies EDX:EAX on
     // entry and return, start is in ECX, and four scalar words follow.
     if (WidePte && Name == "static_protections") {
@@ -2034,6 +2061,11 @@ bool isX86LinuxBoundVoidHelper(const BinaryImage &Image, const MedOp &Op) {
       (Image.Arch != Arch::X86 && Image.Arch != Arch::X64) || !Image.isELF() ||
       !isLinuxKernelTypeImage(Image))
     return false;
+  if (Image.Arch == Arch::X86 &&
+      llvm::ArrayRef(Params) == llvm::ArrayRef(TwoStackWords)) {
+    const auto *S = Image.findSymbolAt(Target);
+    return S && i386PageSwap(Image, *S);
+  }
   const auto Name = helperName(Image, Target);
   if (Params.size() > 2)
     return extendedVoidParameters(Name, Image.Arch) == llvm::ArrayRef(Params);
@@ -2240,7 +2272,7 @@ struct X86LinuxCalls::CallbackIndex {
     llvm::StringRef Record;
     const Symbol *Object;
   };
-  llvm::SmallVector<Table, 5> Tables;
+  llvm::SmallVector<Table, 6> Tables;
 
   // arch/x86/kernel/{x86_init,paravirt}.c. Older BTF producers omit the VAR
   // records for these objects. Bind only the published object/struct pairs;
@@ -2250,6 +2282,7 @@ struct X86LinuxCalls::CallbackIndex {
                             // Typed paravirt callbacks only. Callee-save
                             // wrappers hold void *, not function pointers.
                             .Case("pv_ops", "paravirt_patch_template")
+                            .Case("efi", "efi")
                             .Case("x86_init", "x86_init_ops")
                             .Case("x86_cpuinit", "x86_cpuinit_ops")
                             .Case("x86_platform", "x86_platform_ops")
@@ -2292,7 +2325,8 @@ struct X86LinuxCalls::CallbackIndex {
       if (S.IsBoundaryGuess || S.Origin != NameOrigin::Stated || S.Name.empty())
         continue;
       if (!Image.IsRelocatable && !S.IsSection &&
-          (llvm::StringRef(S.Name).starts_with("x86_") || S.Name == "pv_ops"))
+          (llvm::StringRef(S.Name).starts_with("x86_") || S.Name == "pv_ops" ||
+           S.Name == "efi"))
         indexTable(Image, S);
       if (!S.IsFunc)
         continue;
@@ -2359,21 +2393,212 @@ std::optional<MemberAddress> memberAddress(llvm::ArrayRef<LowOp> Ops) {
   return MemberAddress{Copy.Inputs[0], Offset};
 }
 
-// CMP dispatch,implementation; JE specialized. The indirect alternative
-// must take the other edge of this exact equality, not a stale flag.
-bool guardsDispatch(llvm::ArrayRef<LowOp> Ops, size_t I, va_t Next) {
+// kernel/cpu.c selects a union arm. Trace data left in EDX and other
+// volatile registers is not passed to the method. The adjacent static
+// key identifies the arm even if tracing is off. The trace iterator's
+// 'fun' parameter supplies the actual type, not the iterator's arity.
+std::optional<types::BTFIntegerCallback>
+hotplugCallback(const BinaryImage &Image, X86LinuxCalls::CallbackIndex &Index,
+                const LowFunc &Func, const LowBlock &Block, size_t End,
+                const NdVar &Target, unsigned RegisterCount, size_t &Work) {
+  if (Image.IsRelocatable || (End != 2 && End != 3) || Target.Offset == RSP ||
+      Target.Offset > R15 || Target.Offset % 8 ||
+      !Block.ExceptionalPreds.empty() || !Target.isReg() || Target.Size != 8 ||
+      !getTargetRegInfo(Image.Arch)
+           .isCallPreserved(Target.Offset, Target.Size, Image.abiFormat()) ||
+      Index.lookup(Image, Func.Entry) != Func.Name)
+    return std::nullopt;
+  const bool Multi = End == 3;
+  const auto Copies = [&](size_t I, NdVar Dest) {
+    const auto &Op = Block.Ops[I];
+    return Op.Opcode == NdOp::COPY && Op.NumInputs == 1 && Op.Output == Dest &&
+           Op.Inputs[0].isReg() && Op.Inputs[0].Size == Dest.Size;
+  };
+  const auto &Extend = Block.Ops[End - 1];
+  if (!Copies(End - 2, NdVar::reg(RDI, 4)) || Extend.Opcode != NdOp::INT_ZEXT ||
+      Extend.NumInputs != 1 || Extend.Output != NdVar::reg(RDI, 8) ||
+      Extend.Inputs[0] != NdVar::reg(RDI, 4) ||
+      (Multi && !Copies(0, NdVar::reg(RSI, 8))))
+    return std::nullopt;
+
+  for (int ID : Block.Preds) {
+    if (!Work || unsigned(ID) >= Func.Blocks.size())
+      return std::nullopt;
+    --Work;
+    const auto &Pred = Func.Blocks[ID];
+    if (Pred.EndAddr != Block.StartAddr || Pred.Ops.size() < 3)
+      continue;
+    const auto &Key = Pred.Ops[Pred.Ops.size() - 3];
+    if (Key.Opcode != NdOp::INTRINSIC || Key.NumInputs != 4 ||
+        !Key.Inputs[0].isConst() ||
+        Key.Inputs[0].Offset != unsigned(Intrinsic::X86LinuxJumpLabel) ||
+        !Key.Inputs[1].isConst() || Key.Addr != Pred.Ops.back().Addr ||
+        Pred.Ops.back().Opcode != NdOp::COND_BR)
+      return std::nullopt;
+    // struct tracepoint starts with the name pointer and the static key.
+    const auto Address = Key.Inputs[1].Offset & ~va_t(3);
+    const unsigned Word = Image.getPointerSize();
+    const auto *Site =
+        Address >= Word ? Image.findSymbolAt(Address - Word) : nullptr;
+    if (!Site || Site->IsFunc || Site->IsSection || Site->IsBoundaryGuess ||
+        Site->Origin != NameOrigin::Stated || Site->Size < 2 * Word ||
+        Site->Name != (Multi ? "__tracepoint_cpuhp_multi_enter"
+                             : "__tracepoint_cpuhp_enter"))
+      return std::nullopt;
+    auto ABI = types::btfIntegerCallback(*Index.Types,
+                                         Multi ? "__traceiter_cpuhp_multi_enter"
+                                               : "__traceiter_cpuhp_enter",
+                                         /*Parameter=*/4, {}, RegisterCount);
+    if (ABI && ABI->ResultBytes == 4 && ABI->Widths.size() == 1u + Multi &&
+        ABI->Widths[0] == 4 && (!Multi || ABI->Widths[1] == Word))
+      return ABI;
+    return std::nullopt;
+  }
+  return std::nullopt;
+}
+
+// Some Linux interfaces obtain the receiver from private data, a container
+// or an iterator, not from the enclosing function's parameters. Identify
+// that local type at its use: a linked implementation, a named BTF method,
+// and the exact object forwarded as the first argument must all agree.
+struct LocalMethod {
+  llvm::StringRef Record, Member;
+  unsigned Loads = 2;
+};
+
+LocalMethod localMethod(llvm::StringRef Owner) {
+  return llvm::StringSwitch<LocalMethod>(Owner)
+      .Case("perf_event_mmap", {"vm_area_struct", "name"})
+      .Case("regmap_irq_sync_unlock",
+            {"regmap_irq_chip_data", "get_irq_reg", 1})
+      .Case("sk_getsockopt", {"socket", "getname"})
+      .Case("xfrm_confirm_neigh", {"dst_entry", "confirm_neigh"})
+      .Case("__tcp_transmit_skb", {"tcp_sock", "md5_lookup"})
+      .Case("power_allocator_throttle",
+            {"thermal_cooling_device", "get_requested_power"})
+      .Case("jit_subprogs", {"bpf_map", "map_poke_untrack"})
+      .Case("ud_putcs", {"fb_info", "fb_imageblit"})
+      .Case("trace_event_eval_update", {"trace_event_call", "get_fields"})
+      .Default({});
+}
+
+std::optional<types::BTFIntegerCallback>
+localReceiverMethod(const BinaryImage &Image,
+                    X86LinuxCalls::CallbackIndex &Index, const LowFunc &Func,
+                    const LowBlock &Block, size_t End, NdVar Target,
+                    unsigned RegisterCount, size_t &Work) {
+  const auto Method = localMethod(Func.Name);
+  if (Method.Record.empty() || Image.IsRelocatable || !Target.isReg() ||
+      Target.Size != 8 || Target.Offset > R15 || Target.Offset % 8 ||
+      Target.Offset == RSP || Target.Offset == RDI ||
+      Index.lookup(Image, Func.Entry) != Func.Name ||
+      !lowBlocksShowEveryEntry(CallRegisterBodyView(Func)))
+    return std::nullopt;
+
+  auto Receiver = NdVar::reg(RDI, 8);
+  llvm::SmallVector<uint32_t, 2> Offsets;
+  std::optional<uint32_t> SavedReceiver;
+  auto *B = &Block;
+  for (;;) {
+    if (!B->ExceptionalPreds.empty())
+      return std::nullopt;
+    while (End) {
+      if (!Work)
+        return std::nullopt;
+      --Work;
+      const auto &Op = B->Ops[--End];
+      if (Op.Opcode == NdOp::INTRINSIC || Op.Opcode == NdOp::CALL ||
+          Op.Opcode == NdOp::INDIR_CALL)
+        return std::nullopt;
+      if (SavedReceiver && (Op.Opcode == NdOp::STORE ||
+                            (Op.Opcode != NdOp::LOAD &&
+                             opcodeSupportsMemoryAddressSpace(Op.Opcode))))
+        return std::nullopt;
+      const auto &Out = Op.Output;
+      if (!Out.isReg() || !Out.Size || Out.Offset > R15 + 7)
+        continue;
+      const auto Reg = Out.Offset / 8 * 8;
+      if (Reg == RSP && SavedReceiver)
+        return std::nullopt;
+      if (Reg != Target.Offset && (SavedReceiver || Reg != Receiver.Offset))
+        continue;
+      // A partial update of either the dispatch pointer or the object
+      // invalidates the identity.
+      if (Out.Offset != Reg || Out.Size != 8 || Op.Opcode != NdOp::COPY ||
+          Op.NumInputs != 1 || Op.Inputs[0].Size != 8)
+        return std::nullopt;
+      if (Op.Inputs[0].isReg()) {
+        if (Op.Inputs[0].Offset == RSP || Op.Inputs[0].Offset > R15 ||
+            Op.Inputs[0].Offset % 8)
+          return std::nullopt;
+        (Reg == Target.Offset ? Target : Receiver) = Op.Inputs[0];
+      } else {
+        if (!End)
+          return std::nullopt;
+        const auto &Load = B->Ops[End - 1];
+        if (Load.Opcode != NdOp::LOAD || Load.Output != Op.Inputs[0] ||
+            Load.Addr != Op.Addr)
+          return std::nullopt;
+        auto At = memberAddress(llvm::ArrayRef(B->Ops).take_front(End));
+        if (!At)
+          return std::nullopt;
+        if (Reg != Target.Offset) {
+          if (At->Base.Offset != RSP)
+            return std::nullopt;
+          SavedReceiver = At->Offset;
+          continue;
+        }
+        if (At->Base.Offset == RSP) {
+          // Both uses can reload the same local pointer. No store,
+          // call or change of SP may separate the reads.
+          if (!SavedReceiver || *SavedReceiver != At->Offset ||
+              Offsets.size() != Method.Loads)
+            return std::nullopt;
+          SavedReceiver.reset();
+          Target = Receiver;
+        } else {
+          if (Offsets.size() == Method.Loads)
+            return std::nullopt;
+          Target = At->Base;
+          Offsets.push_back(At->Offset);
+        }
+      }
+      if (!SavedReceiver && Target == Receiver) {
+        if (Offsets.size() != Method.Loads)
+          return std::nullopt;
+        std::reverse(Offsets.begin(), Offsets.end());
+        return types::btfNamedCallback(*Index.Types, Method.Record, Offsets,
+                                       Method.Member, RegisterCount);
+      }
+    }
+    // Never select one reaching definition from a join.
+    if (B->StartAddr == Func.Entry || B->Preds.size() != 1 || !Work ||
+        unsigned(B->Preds.front()) >= Func.Blocks.size())
+      return std::nullopt;
+    --Work;
+    B = &Func.Blocks[B->Preds.front()];
+    End = B->Ops.size();
+  }
+}
+
+// JE specialized or JNE indirect. Only the inequality edge of this
+// exact comparison can dispatch through the unmodified register.
+bool guardsDispatch(llvm::ArrayRef<LowOp> Ops, size_t I, va_t Next,
+                    va_t Fallthrough) {
   const auto &Sub = Ops[I];
   const auto &Branch = Ops.back();
   if (Ops.size() - I < 4 || Branch.Opcode != NdOp::COND_BR ||
       Branch.NumInputs != 2 || !Branch.Inputs[0].isConst() ||
-      Branch.Inputs[0].Offset == Next)
+      Branch.Inputs[0].Offset == Fallthrough ||
+      (Branch.Inputs[0].Offset != Next && Fallthrough != Next))
     return false;
+  const auto Predicate = Next == Fallthrough ? NdOp::COPY : NdOp::BOOL_NOT;
   const auto &Test = Ops[I + 1];
   const auto &Flag = Ops[Ops.size() - 2];
   return Test.Addr == Sub.Addr && Test.Opcode == NdOp::INT_EQUAL &&
          Test.Output == NdVar::reg(ZF, 1) && Test.NumInputs == 2 &&
          Test.Inputs[0] == Sub.Output && Test.Inputs[1].isConst() &&
-         !Test.Inputs[1].Offset && Flag.Opcode == NdOp::COPY &&
+         !Test.Inputs[1].Offset && Flag.Opcode == Predicate &&
          Flag.Addr == Branch.Addr && Flag.Output == Branch.Inputs[1] &&
          Flag.NumInputs == 1 && Flag.Inputs[0] == Test.Output &&
          llvm::all_of(Ops.slice(I + 2, Ops.size() - I - 4),
@@ -2382,11 +2607,22 @@ bool guardsDispatch(llvm::ArrayRef<LowOp> Ops, size_t I, va_t Next) {
                       });
 }
 
+// include/net/dst.h uses INDIRECT_CALL_INET. Both the linked direct
+// implementation and the named method in this kernel's dst_entry must
+// establish the same prototype. A field displacement alone is not a type.
+llvm::StringRef dstMethod(llvm::StringRef Guard) {
+  if (Guard == "ip_output" || Guard == "ip6_output")
+    return "output";
+  if (Guard == "ip6_input" || Guard == "ip_local_deliver")
+    return "input";
+  return {};
+}
+
 std::optional<types::BTFIntegerCallback>
-guardedSelfCallback(const BinaryImage &Image,
-                    X86LinuxCalls::CallbackIndex &Index, const LowFunc &Func,
-                    const LowBlock &Block, size_t End, NdVar Target,
-                    llvm::ArrayRef<uint64_t> Registers, size_t &Work) {
+guardedCallback(const BinaryImage &Image, X86LinuxCalls::CallbackIndex &Index,
+                const LowFunc &Func, const LowBlock &Block, size_t End,
+                NdVar Target, llvm::ArrayRef<uint64_t> Registers,
+                size_t &Work) {
   if (!Work || !Target.isReg() || Target.Size != 8 || Target.Offset == RSP ||
       Target.Offset > R15 || Target.Offset % 8 || Block.Preds.size() != 1 ||
       !Image.isCodeAddress(Func.Entry) ||
@@ -2401,10 +2637,14 @@ guardedSelfCallback(const BinaryImage &Image,
   uint32_t Written = 0, Setup = 0;
   va_t Next = InvalidVA;
   llvm::StringRef Guard;
+  // A bare indirect call and a tail epilogue can both share the
+  // arguments prepared before the guard. Neither proves a stack reload.
+  const bool Bare = !End;
+  bool RestoredSP = false;
   const auto SP = NdVar::reg(RSP, 8);
   auto *B = &Block;
   for (;;) {
-    if (!B->ExceptionalPreds.empty() || !End)
+    if (!B->ExceptionalPreds.empty())
       return std::nullopt;
     const auto Ops = llvm::ArrayRef(B->Ops).take_front(End);
     while (End) {
@@ -2424,28 +2664,36 @@ guardedSelfCallback(const BinaryImage &Image,
       } else if (Op.Opcode != NdOp::LOAD &&
                  opcodeSupportsMemoryAddressSpace(Op.Opcode))
         return std::nullopt;
-      if (Next != InvalidVA && Next == B->EndAddr && Guard.empty() &&
+      if (Next != InvalidVA && (!Slot || Guard.empty()) &&
           Op.Opcode == NdOp::INT_SUB && Op.NumInputs == 2 &&
           Op.Inputs[0] == Target && Op.Inputs[1].isConst() &&
-          guardsDispatch(Ops, End, Next)) {
+          guardsDispatch(Ops, End, Next, B->EndAddr)) {
         const auto Addr = Op.Inputs[1].Offset;
-        Guard = Index.lookup(Image, Addr);
-        if (Guard.empty() || helperName(Image, Addr) != Guard)
+        const auto Name = Index.lookup(Image, Addr);
+        if (Name.empty() || helperName(Image, Addr) != Name ||
+            (!Slot &&
+             (dstMethod(Name).empty() ||
+              (!Guard.empty() && dstMethod(Guard) != dstMethod(Name)))))
           return std::nullopt;
+        Guard = Name;
       }
       const auto &Out = Op.Output;
       if (!Out.isReg() || Out.Offset > R15 + 7)
         continue;
       const auto Reg = Out.Offset / 8 * 8;
-      if (Reg == RSP)
-        return std::nullopt;
+      if (Reg == RSP) {
+        if (Slot)
+          return std::nullopt;
+        RestoredSP = true;
+        continue;
+      }
       const auto Mask = 1u << (Reg / 8);
       const bool First = !(Written & Mask);
       Written |= Mask;
       if (First && B == &Block && Reg == Out.Offset && Out.Size == 8)
         Setup |= Mask;
       const bool Dispatch = Reg == Target.Offset;
-      if (!Dispatch && (!First || Slot || B != &Block))
+      if (!Dispatch && (!First || Slot || B != &Block || RestoredSP))
         continue;
       if (!End || Out.Size != 8 || Op.Opcode != NdOp::COPY ||
           Op.NumInputs != 1 || Ops[End - 1].Opcode != NdOp::LOAD ||
@@ -2466,8 +2714,21 @@ guardedSelfCallback(const BinaryImage &Image,
         }
         continue;
       }
-      if (!At || !Slot || Guard.empty())
+      if (!At || Guard.empty())
         return std::nullopt;
+      if (!Slot) {
+        if (At->Base == SP || Image.IsRelocatable)
+          return std::nullopt;
+        auto Direct = types::btfDefinitionCallback(*Index.Types, Guard, {},
+                                                   Registers.size());
+        auto Method =
+            types::btfNamedCallback(*Index.Types, "dst_entry", At->Offset,
+                                    dstMethod(Guard), Registers.size());
+        if (Direct && Method && Direct->ResultBytes == Method->ResultBytes &&
+            Direct->Widths == Method->Widths)
+          return Method;
+        return std::nullopt;
+      }
       if (!Member) {
         Member = At->Offset;
         Target = At->Base;
@@ -2484,9 +2745,11 @@ guardedSelfCallback(const BinaryImage &Image,
           return std::nullopt;
       return ABI;
     }
-    if (!Slot || B->StartAddr == Func.Entry || B->Preds.size() != 1 ||
+    if ((!Slot && !Bare && !RestoredSP) || !Work ||
+        B->StartAddr == Func.Entry || B->Preds.size() != 1 ||
         unsigned(B->Preds.front()) >= Func.Blocks.size())
       return std::nullopt;
+    --Work;
     Next = B->StartAddr;
     B = &Func.Blocks[B->Preds.front()];
     End = B->Ops.size();
@@ -3227,11 +3490,21 @@ X86LinuxCalls::callback(const BinaryImage &Image, const LowFunc &Func,
   };
   if (!visitCallbackRoots(Image, *this, Func, Block, Index, Target, Work,
                           !Image.IsRelocatable, Accept, &Unchanged))
-    Signature = guardedSelfCallback(Image, *Callbacks, Func, Block, Index,
-                                    Target, Layout.Registers, Work);
+    Signature.reset();
   else if (!Signature && !First->Value.isConst())
     Signature = forwardedCallback(Image, *this, Name, Func, Block, Index,
                                   *First, Layout.Registers.size(), Work);
+  // A complete path to an untyped input is not a call contract. The
+  // dispatch guard can independently prove the method in this case.
+  if (!Signature && Work)
+    Signature = guardedCallback(Image, *Callbacks, Func, Block, Index, Target,
+                                Layout.Registers, Work);
+  if (!Signature && Work && Func.Name == "cpuhp_invoke_callback")
+    Signature = hotplugCallback(Image, *Callbacks, Func, Block, Index, Target,
+                                Layout.Registers.size(), Work);
+  if (!Signature && Work)
+    Signature = localReceiverMethod(Image, *Callbacks, Func, Block, Index,
+                                    Target, Layout.Registers.size(), Work);
   return callbackABI(Signature, Layout.Registers);
 }
 
@@ -3272,7 +3545,7 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
       continue;
     Trace.collect(S);
     PV.collect(Image, S);
-    if (!S.IsFunc &&
+    if (!S.IsFunc && S.Name != "swap_pages" &&
         !llvm::StringRef(S.Name).starts_with("__put_user_nocheck_") &&
         !isX86LinuxPreemptDefinition(Image, S.Addr, S.Name)) {
       if (S.Name == "apic")

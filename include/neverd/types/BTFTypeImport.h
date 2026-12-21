@@ -89,6 +89,13 @@ btfRecordCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Record,
                   uint32_t Size, llvm::ArrayRef<uint32_t> Offsets,
                   unsigned RegisterCount);
 
+/// For an independently established local record, match the complete
+/// path *and* the terminal member name. No image object or size is implied.
+std::optional<BTFIntegerCallback>
+btfNamedCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Record,
+                 llvm::ArrayRef<uint32_t> Offsets, llvm::StringRef Member,
+                 unsigned RegisterCount);
+
 /// The first argument must be a pointer to a record, all arguments must
 /// fit in registers, and there must be no hidden result or varargs.
 bool btfHasRecordReceiver(const BTFIntegerCallIndex &Index,
