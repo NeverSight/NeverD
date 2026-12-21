@@ -720,14 +720,15 @@ def transform(f, names, imports, machine, import_slots, takes,
     # that overlap are one array of bytes, which the text indexes.
     slots = {}
 
-    # A slot the text declares a pointer holds one: `uint8_t *local_10;`.
+    # A slot the text declares a pointer holds one: `uint8_t *local_10;`,
+    # or `void *local_10;`.
     def declared(m):
         slots[m.group(3)] = ("uint8_t[]" if m.group(4) else
                              m.group(1) + (" *" if m.group(2) else ""))
         return ""
 
     body = re.sub(
-        r"^    (u?int\d+_t|long double|double|float) (\*)?(local_[0-9a-f]+)"
+        r"^    (u?int\d+_t|long double|double|float|void) (\*)?(local_[0-9a-f]+)"
         r"(\[\d+\])?;$", declared, body, flags=re.M)
     # The registers the text assigns, which it declares at the top of the
     # body, those of one width on a line: the rewrite declares every

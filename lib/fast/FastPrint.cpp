@@ -299,7 +299,7 @@ bool FunctionPrinter::wholeStore(const Statement &S, uint32_t Index) const {
   const auto Use = SlotBytes.find(Values.stackOffset(S.A));
   return Use != SlotBytes.end() && Use->second.Bytes == S.Size &&
          !Use->second.Inside && !Use->second.Array && !Use->second.Overlaps &&
-         !(Use->second.Pointer && Use->second.Home);
+         !((Use->second.Pointer || Use->second.Record) && Use->second.Home);
 }
 
 bool FunctionPrinter::takesFrameAddress() {
@@ -968,9 +968,24 @@ bool FunctionPrinter::pointerVariable(Value V) const {
 }
 
 bool FunctionPrinter::recordPointer(Value V) const {
-  if (RecordPointers.empty())
+  if (RecordPointers.empty() && !SlotRecords)
     return false;
+  // A value the text reads as the slot it was just stored in is that
+  // slot's variable.
+  if (const uint32_t Name = TempOf[V]; Name >= HeldBase) {
+    const auto Slot = SlotBytes.find(Held[Name - HeldBase].Offset);
+    return Slot != SlotBytes.end() && Slot->second.Record;
+  }
   const ValueNode &N = Values.node(V);
+  // A read of a slot the text declares such a pointer.
+  if (N.Kind == ValueKind::Load) {
+    if (!SlotRecords || N.Aux != 0 || N.Size != Registers.AddressBytes ||
+        !Values.isStack(N.A))
+      return false;
+    const auto Slot = SlotBytes.find(Values.stackOffset(N.A));
+    return Slot != SlotBytes.end() && Slot->second.Record && TempOf[V] == 0 &&
+           !(UseAssigned && Assigned.count(V));
+  }
   return N.Kind == ValueKind::Entry &&
          llvm::is_contained(RecordPointers, N.A) && TempOf[V] == 0 &&
          !(UseAssigned && Assigned.count(V)) && !padValue(N);
@@ -984,7 +999,7 @@ bool FunctionPrinter::pointerText(Value V) const {
          !(V < FloatOf.size() && FloatOf[V]);
 }
 
-void FunctionPrinter::pointerValue(Value V) {
+void FunctionPrinter::pointerValue(Value V, bool Record) {
   if (pointerText(V)) {
     value(V, PrecLowest);
     return;
@@ -1021,7 +1036,7 @@ void FunctionPrinter::pointerValue(Value V) {
     operand(Count, PrecAdditive + 1, Need::Signed);
     return;
   }
-  Out->append("(uint8_t *)");
+  Out->append(Record ? "(void *)" : "(uint8_t *)");
   value(V, PrecUnary);
 }
 
@@ -2836,9 +2851,10 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
                           : SlotBytes.end();
     if (Float)
       floatValue(S.B, PrecLowest, Float);
-    else if (Slot != SlotBytes.end() && Slot->second.Pointer &&
+    else if (Slot != SlotBytes.end() &&
+             (Slot->second.Pointer || Slot->second.Record) &&
              S.Size == Registers.AddressBytes)
-      pointerValue(S.B);
+      pointerValue(S.B, Slot->second.Record);
     else {
       UpdatedWith = S.B;
       UpdatedAt = S.A;
@@ -3515,7 +3531,7 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
           floatValue(A.V, PrecLowest, CellFloat[A.Cell]);
         else if (llvm::is_contained(PointerRegisters, A.Cell))
           // A register the heading declares a pointer is given one.
-          pointerValue(A.V);
+          pointerValue(A.V, llvm::is_contained(RecordPointers, A.Cell));
         else
           value(A.V, PrecLowest);
       }
@@ -6492,12 +6508,23 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
   const auto Assigns = [&](uint32_t Cell) {
     return ParameterReader.reassigns(Cell);
   };
+  // What memory is read or written at, itself or a number of bytes from
+  // it, and not only by the byte, points to a record of which nothing else
+  // is known.
+  const auto Record = [&](const Wide &W) {
+    return Records && (W.Seen & Other) && (W.Seen & Based) &&
+           !(W.Seen & Indexed);
+  };
   for (const Wide &W : llvm::ArrayRef(Candidates).drop_front(Parameters)) {
     // A slot only bytes are read through, or that a routine takes as a
-    // string, holds a pointer to bytes, as a parameter's slot does.
+    // string, holds a pointer to bytes, as a parameter's slot does; one a
+    // record is reached through holds a pointer to that.
     if (!(W.Seen & (Indexed | Other)) && (W.Seen & (Byte | String))) {
       SlotBytes.find(W.Home)->second.Pointer = true;
       SlotPointers = true;
+    } else if (Record(W)) {
+      SlotBytes.find(W.Home)->second.Record = true;
+      SlotRecords = true;
     }
   }
   for (const Wide &W : llvm::ArrayRef(Candidates).take_front(Parameters)) {
@@ -6519,10 +6546,14 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
     // points to a record of which nothing else is known; or one a routine
     // of the C library takes as a pointer, to anything, or to a string
     // where the function also reaches other than bytes through it.
-    const bool Record = Records && (W.Seen & Other) && (W.Seen & Based);
     const bool Taken =
         (W.Seen & Anything) || ((W.Seen & Other) && (W.Seen & String));
-    if (!W.Kept && (Record || Taken) && !Assigns(W.Cell)) {
+    // A parameter kept in a slot is assigned as the pointer it is.
+    if (W.Kept && Record(W)) {
+      RecordPointers.push_back(W.Cell);
+      SlotBytes.find(W.Home)->second.Record = true;
+      SlotRecords = true;
+    } else if (!W.Kept && (Record(W) || Taken) && !Assigns(W.Cell)) {
       RecordPointers.push_back(W.Cell);
       PointerRegisters.push_back(W.Cell);
     }
@@ -6624,6 +6655,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   RecordPointers.clear();
   PointerRegisters.clear();
   SlotPointers = false;
+  SlotRecords = false;
   Held.clear();
   FrameAsked = FrameUnasked;
   FrameComputed = 0;
@@ -7130,9 +7162,11 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       Declarations.append(floatTypeName(10));
     else if (Use.Pointer)
       Declarations.append("uint8_t *");
+    else if (Use.Record)
+      Declarations.append("void *");
     else
       type(Bytes);
-    if (!Use.Pointer)
+    if (!Use.Pointer && !Use.Record)
       Declarations.push_back(' ');
     slot(Offset);
     Declarations.append(";\n");

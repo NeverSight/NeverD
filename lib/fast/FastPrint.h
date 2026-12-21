@@ -455,6 +455,8 @@ private:
   /// Whether a slot of the function's own holds a pointer to bytes
   /// (SlotUse::Pointer), as a parameter's slot may.
   bool SlotPointers = false;
+  /// Whether a slot of the frame is declared a pointer to a record.
+  bool SlotRecords = false;
   /// The statements that store a value as wide as an address in a slot of
   /// the frame.
   std::vector<uint32_t> SlotStores;
@@ -473,8 +475,9 @@ private:
   /// a pointer to a record of which nothing is known.
   bool recordPointer(Value V) const;
   /// Writes \p V as what such a variable is given: a pointer, cast to one
-  /// where its text is a number.
-  void pointerValue(Value V);
+  /// where its text is a number, to bytes or, with \p Record, to nothing
+  /// told.
+  void pointerValue(Value V, bool Record = false);
   /// Finds the frame slots that are parameters of the function printed,
   /// among the integer argument registers its heading lists, which
   /// \p Listed has a bit for by position, and leaves the stores that put
@@ -807,6 +810,9 @@ private:
     uint32_t FirstRead = UINT32_MAX;
     /// The slot is a parameter the text declares a pointer to bytes.
     bool Pointer = false;
+    /// The slot is a variable the text declares a pointer to a record of
+    /// which nothing is told, `void *`.
+    bool Record = false;
   };
   /// The frame slots read or written, by offset from the entry stack
   /// pointer.

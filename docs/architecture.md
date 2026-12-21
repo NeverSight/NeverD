@@ -18378,7 +18378,14 @@ slot, while added to a narrower number widened, or to one scaled, the slot
 is the address. A value stored in the slot is read as it wherever it is
 read, unless it is a plain number: the same number counted or passed
 elsewhere is no address, while an address of the image is the same address
-there. The text checker
+there. A slot of the frame, a parameter kept there among them, that memory is
+read or written at, itself or a number of bytes from it, and not only by
+the byte, holds a pointer to a record of which nothing is known, as a
+parameter in a register does on a 64-bit image: the slot is declared
+`void *local_18;` (a kept parameter `void *local_18 /* rdi */`), given a
+number as `(void *)n`, and read as a number where C does not compute on a
+pointer, `(uint64_t)local_18 * 3`; an index is a number whatever else is
+read through it. The text checker
 (`tools/neverd-bench/fast_text_check.py`) reads such a declaration as the
 slot's type.
 
