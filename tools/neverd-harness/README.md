@@ -5211,6 +5211,8 @@ timings. Do not transfer this estimate to another profile.
   code blocks, ordinary model assessments and file tasks stay outside it.
 * Using the normal request codec and context estimator, price one
   uncached replay of the compact request plus any extra opening input.
+  Compare against the same tool-free conversation role sent on a veto,
+  not the longer workbench instructions.
   If `expectedOutputSavings` does not strictly exceed `calculationCost`,
   send the original tool-free request. No model call estimates the gain.
   This is a forecast: program length, retries and provider billing vary.
