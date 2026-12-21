@@ -54,6 +54,10 @@ En tres rondas se completaron 82 de 84 comparaciones. En la referencia, una eval
 
 **Decisión: mantener Auto híbrido.** Cuatro rondas con `morph-dsv41flash-1214` dieron 127 pares completos. Un turno de referencia no superó la comprobación del número de solicitudes. Se excluyó el par sin repetir la prueba. De Auto híbrido a la variante, el número de respuestas visibles correctas pasó de 124 a 126 y el de pruebas estrictas superadas, de 124 a 120. Variación de la latencia P90: −31,54 %; del total de tokens: −0,18 %. En 33 de los 39 turnos seleccionados, la respuesta coincidió con el último resultado de cálculo enviado al modelo. No se cumplió el criterio de calidad.
 
+**Revisión con una sola corrección (desactivada por defecto).** Añada [`--guard-calculation`](../../tools/neverd-harness/README.md#bounded-calculation-review) a la prueba de pago de verificación selectiva. Si dos ejecuciones independientes dan la misma cifra de recuento, el modelo revisa el método sin herramientas. Solo se permite una corrección en total, por error de ejecución, salida no válida o discrepancia con el borrador. El borrador no se muestra antes de la revisión. El resultado no sustituye la respuesta y cualquier discrepancia final invalida la verificación.
+
+**Cuatro rondas con `morph-dsv41flash-1214`: se mantiene Auto híbrido.** De 256 turnos intentados, 126 pares tuvieron mediciones completas. Ambos métodos lograron 123 aciertos según el criterio estricto. El nuevo método redujo la latencia P90 global un 38,98 % y el total de tokens un 7,40 %. Los 40 turnos seleccionados superaron ambas comprobaciones (respuesta y evidencia) con una sola llamada a la herramienta por turno. Faltaron mediciones en dos pares y la latencia P90 global aumentó en la tercera ronda.
+
 En el chat principal y en el lateral, debajo de la respuesta aparecen el nivel enviado en la última solicitud y el motivo. Si la primera elección fue distinta, pulsa el reloj para comparar. El valor predeterminado del proveedor indica que no se envió un nivel explícito. No se mide el razonamiento interno del modelo.
 
 ## Compartir herramientas no implica compartir proyectos
