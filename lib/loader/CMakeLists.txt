@@ -132,6 +132,7 @@ add_neverd_component_library(NeverDLoader
   ELF/ARMEHABITypeTable.cpp
   ELF/ARMEHABIUnwind.cpp
   ELF/ELFDynamicSections.cpp
+  ELF/ELFGNUProperty.cpp
   ELF/ELFLoader.cpp
   ELF/ELFARMProfile.cpp
   ELF/ELFIntegerProfile.cpp

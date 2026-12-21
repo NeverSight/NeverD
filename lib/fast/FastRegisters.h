@@ -326,6 +326,12 @@ struct RegisterModel {
   /// of this route says never returns, anything else is the caller's own
   /// code, which the walk goes on to.
   bool FollowsInferredEnds = false;
+  /// Every function of the image an indirect branch may reach starts with
+  /// the marker that says so, as the image's property note says: one that
+  /// starts without it is reached by no such branch, which the heading
+  /// says (`__attribute__((nocf_check))`), as the compiler was told not to
+  /// mark it.
+  bool MarksBranchTargets = false;
   /// The processor enters the image at its entry and reads nothing the
   /// entry leaves in the result registers: only a call of it in the image
   /// reads its result, as an M-profile processor's reset vector shows.

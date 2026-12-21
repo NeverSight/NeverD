@@ -19,6 +19,9 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ELF/ELFGNUProperty.h"
+
+#include "llvm/BinaryFormat/ELF.h"
 
 using namespace neverd;
 using namespace neverd::fast;
@@ -82,6 +85,8 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
   Model.MatchJumpTable = matchX86JumpTable;
   Model.ReadIntrinsic = readX86Intrinsic;
   Model.FollowsInferredEnds = true;
+  Model.MarksBranchTargets =
+      elfX86FeatureAnd(Image) & llvm::ELF::GNU_PROPERTY_X86_FEATURE_1_IBT;
   Model.TouchesFloatingEnvironment = touchesX86FloatingEnvironment;
   // A function that uses the x87 stack has its registers named in the
   // order control reaches them; one that reads a register of it where it

@@ -17768,6 +17768,14 @@ address that faults, and reads nothing the entry leaves in the result
 registers (`RegisterModel::EntryResultUnread`): the entry returns nothing
 unless a call of it in the image reads its result.
 
+An x86 ELF image whose GNU property note says its code was built with
+indirect branch tracking (`elfX86FeatureAnd`, GNU_PROPERTY_X86_FEATURE_1_IBT)
+starts every function an indirect branch may reach with `endbr`. A function
+that starts without it is reached by no such branch, as a compiler leaves a
+function it knows to be called only directly, and its heading says so:
+`__attribute__((nocf_check)) void f(...)`, which tells a compiler to leave
+the mark out (`RegisterModel::MarksBranchTargets`).
+
 Where no one guard bounds a table's index, each way into the jump is read on
 its own: the branch that ends the block a way comes from bounds the index on
 that edge, also where the edge closes a loop the table's cases go back to. No

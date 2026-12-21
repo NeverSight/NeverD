@@ -38,6 +38,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/BinaryFormat/COFF.h"
+#include "llvm/BinaryFormat/ELF.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -7251,6 +7252,60 @@ TEST(FastDecompile, ACaseAfterACallFoundNeverToReturnIsTheTablesOwn) {
   EXPECT_NE(Switchy.find("forever(); // does not return"), std::string::npos)
       << Text;
   EXPECT_NE(Switchy.find("case 1:"), std::string::npos) << Text;
+}
+
+// An image whose property note says every function an indirect branch may
+// reach starts with endbr64: one that starts without it is reached by no
+// such branch, which its heading says.
+//   marked: endbr64; mov $1, %eax; ret
+//   plain:  mov $2, %eax; ret
+TEST(FastDecompile, AFunctionWithoutTheBranchTargetMarkIsNoBranchTarget) {
+  static constexpr uint8_t Code[] = {
+      0xf3, 0x0f, 0x1e, 0xfa, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3, 0x66,
+      0x0f, 0x1f, 0x44, 0x00, 0x00, 0xb8, 0x02, 0x00, 0x00, 0x00, 0xc3};
+  // A GNU property note: FEATURE_1_AND with IBT and SHSTK.
+  static constexpr uint8_t Note[] = {
+      0x04, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00,
+      0x00, 'G',  'N',  'U',  0x00, 0x02, 0x00, 0x00, 0xc0, 0x04, 0x00,
+      0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  // GNU_PROPERTY_1_NEEDED with its lowest bit, then FEATURE_1_AND with
+  // SHSTK alone.
+  static constexpr uint8_t ShadowStackOnly[] = {
+      0x04, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00,
+      'G',  'N',  'U',  0x00, 0x00, 0x80, 0x00, 0xb0, 0x04, 0x00, 0x00, 0x00,
+      0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0xc0,
+      0x04, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  const auto Text = [&](bool Marks, llvm::ArrayRef<uint8_t> Property) {
+    BinaryImage Image;
+    Image.Format = BinaryFormat::ELF;
+    Image.Arch = Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Base = 0x400000;
+    Image.Entry = 0x401000;
+    fasttest::mapBytes(Image, ".text", 0x401000,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       std::begin(Code), std::end(Code));
+    fasttest::mapBytes(Image, ".note.gnu.property", 0x402000,
+                       SegmentFlags::Readable, Property.begin(),
+                       Property.end());
+    Image.ELFMetadata.emplace();
+    if (Marks)
+      Image.ELFMetadata->ProgramHeaders.push_back(
+          {llvm::ELF::PT_GNU_PROPERTY, llvm::ELF::PF_R, 0x1000, 0x402000,
+           Property.size(), Property.size(), 8});
+    return fasttest::decompile(Image,
+                               {{0x401000, "marked"}, {0x401010, "plain"}});
+  };
+  const std::string Marked = Text(true, Note);
+  EXPECT_NE(Marked.find("__attribute__((nocf_check)) uint32_t plain()"),
+            std::string::npos)
+      << Marked;
+  EXPECT_NE(Marked.find("\nuint32_t marked()"), std::string::npos) << Marked;
+  const std::string Unmarked = Text(false, Note);
+  EXPECT_EQ(Unmarked.find("nocf_check"), std::string::npos) << Unmarked;
+  // Only the feature property says what the code was built with.
+  const std::string Shadow = Text(true, ShadowStackOnly);
+  EXPECT_EQ(Shadow.find("nocf_check"), std::string::npos) << Shadow;
 }
 
 TEST(FastDecompile, OneStatementLeftAfterATestThatReturnsIsUnderTheIf) {

@@ -20,6 +20,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/support/ProloguePatterns.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
@@ -7006,6 +7007,12 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   {
     std::string &Type = InsertionScratch;
     Type.clear();
+    // Where the image marks every function an indirect branch may reach,
+    // one that starts without the mark is reached by none.
+    if (Registers.MarksBranchTargets)
+      if (const uint8_t *Bytes = Image.readVA(F.Entry, 4);
+          Bytes && x86BranchTargetMarkerLength(Bytes, 4) == 0)
+        Type.append("__attribute__((nocf_check)) ");
     returnTypeName(Type);
     Type.push_back(' ');
     if (LineMarks)
