@@ -2301,6 +2301,12 @@ los separadores de ruta. `NeverDGuiUnits` repite el aviso de fin de la
 detección mientras el proceso propietario lee una página guardada. El aviso
 por sí solo no debe iniciar una réplica de análisis.
 
+Si una edición debe devolver de inmediato la página visible, espera a
+`indexReady()` antes de la primera lectura. Al terminar la indexación,
+la página anterior puede quedar invalidada. En el selector de carpetas,
+espera a que se dibuje la nueva ruta antes de pulsar la carpeta superior.
+Comprueba tanto la pulsación como el destino.
+
 Las 913 pruebas de chat sin conexión requieren `ChatDiagnostics` (chat
 principal y pruebas comunes) y `ChatSideDiagnostics` (chat lateral). Ambos
 grupos cubren los tres protocolos.

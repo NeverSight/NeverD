@@ -2180,6 +2180,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 
 테스트 게이트웨이는 경로 구분자까지 등록 당시의 인수를 그대로 사용해 실행합니다. `NeverDGuiUnits`는 소유 프로세스가 저장된 페이지를 읽는 동안 탐색 완료 알림을 다시 보냅니다. 이 알림만으로 분석 복제본을 시작해서는 안 됩니다.
 
+편집 결과에 현재 페이지가 즉시 포함되어야 하는 테스트에서는 처음 읽기 전에 `indexReady()`를 기다립니다. 색인 작성이 끝나면 이전에 읽은 페이지가 무효화될 수 있습니다. 폴더 선택기에서는 새 경로가 그려진 뒤 상위 폴더를 클릭하고 버튼 눌림과 이동한 위치를 모두 확인합니다.
+
 오프라인 채팅 검증에는 `ChatDiagnostics`(기본 채팅 및 공통 테스트)와 `ChatSideDiagnostics`(사이드 채팅)를 모두 실행합니다. 각 그룹은 세 프로토콜을 모두 다루며 두 그룹을 합치면 서로 다른 913개 사례입니다.
 
 <!-- i18n-section: interactive-byte-patches -->

@@ -7494,6 +7494,11 @@ original path separators. `NeverDGuiUnits` repeats the discovery-complete
 notification while the owner is reading a stored page. That notification
 alone must not start an analysis replica.
 
+For edits that must return the displayed page immediately, wait for
+`indexReady()` before the first read. Finishing the index can invalidate
+an earlier page. In the folder picker, render the new breadcrumb before
+clicking its parent and verify both the press and the destination.
+
 For the 913 offline chat cases run both `ChatDiagnostics` (main chat and
 shared panels) and `ChatSideDiagnostics` (side chat). Each covers all three
 protocols.

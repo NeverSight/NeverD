@@ -2316,6 +2316,12 @@ der ursprünglichen Pfadtrenner. `NeverDGuiUnits` wiederholt die Meldung über
 die abgeschlossene Erkennung, während der Besitzer eine gespeicherte Seite
 liest. Die Meldung allein darf keine Analysereplik starten.
 
+Soll die Bearbeitung die angezeigte Seite sofort zurückgeben, vor dem
+ersten Lesen auf `indexReady()` warten. Der Abschluss der Indizierung
+kann eine zuvor gelesene Seite ungültig machen. In der Ordnerauswahl
+erst nach dem Zeichnen des neuen Pfads auf den übergeordneten Ordner
+klicken. Prüfen, ob der Klick ankam und der richtige Ordner geöffnet wurde.
+
 Für die 913 Offline-Tests sind `ChatDiagnostics` (Hauptchat und gemeinsame
 Tests) und `ChatSideDiagnostics` (Seitenchat) erforderlich. Beide Gruppen
 prüfen alle drei Protokolle.

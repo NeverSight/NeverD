@@ -2315,6 +2315,12 @@ les séparateurs de chemin. `NeverDGuiUnits` répète la notification de fin de
 détection pendant que le processus propriétaire lit une page enregistrée.
 Cette notification seule ne doit pas démarrer une réplique d’analyse.
 
+Pour vérifier qu’une modification renvoie immédiatement la page affichée,
+attendre `indexReady()` avant la première lecture. La fin de l’indexation
+peut invalider une page lue plus tôt. Dans le sélecteur de dossiers,
+attendre le rendu du nouveau chemin avant de cliquer sur le dossier
+parent. Vérifier l’appui sur le bouton et la destination.
+
 Pour les 913 cas de discussion hors ligne, lancez `ChatDiagnostics`
 (discussion principale et tests communs) et `ChatSideDiagnostics`
 (discussion latérale). Chaque groupe couvre les trois protocoles.

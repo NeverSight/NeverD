@@ -2296,6 +2296,13 @@ separatori del percorso. `NeverDGuiUnits` ripete la notifica di fine rilevamento
 mentre il processo proprietario legge una pagina salvata. La sola notifica
 non deve avviare una replica di analisi.
 
+Se una modifica deve restituire subito la pagina visualizzata, attendere
+`indexReady()` prima della prima lettura. Il completamento dell’indice
+può invalidare una pagina letta in precedenza. Nel selettore di cartelle,
+attendere che il nuovo percorso sia visualizzato prima di fare clic sulla
+cartella superiore. Verificare sia la pressione del pulsante sia la
+destinazione.
+
 Per i 913 casi di chat offline eseguire sia `ChatDiagnostics` (chat
 principale e test comuni) sia `ChatSideDiagnostics` (chat laterale).
 Entrambi i gruppi coprono tutti e tre i protocolli.

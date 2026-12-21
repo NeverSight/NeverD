@@ -2162,6 +2162,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 
 启动测试网关时要原样使用登记的参数，包括路径分隔符。`NeverDGuiUnits` 会在主进程读取已保存的页面时再次发送「发现完成」通知。单凭这条通知不应启动分析副本。
 
+如果测试要求编辑时立即返回当前页面，首次读取前先等到 `indexReady()`。索引构建完成时，之前读取的页面可能失效。在文件夹选择器里，等新路径绘制完成后再点击父目录，同时检查按钮确实收到按下事件，且已进入目标目录。
+
 离线聊天验证必须同时运行 `ChatDiagnostics`（主聊天和共享用例）与 `ChatSideDiagnostics`（侧聊天）。两组各覆盖三种协议，共 913 个不同用例。
 
 <!-- i18n-section: interactive-byte-patches -->

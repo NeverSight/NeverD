@@ -2136,6 +2136,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 
 啟動測試閘道時須原樣使用登記的參數，包括路徑分隔符號。`NeverDGuiUnits` 會在主程序讀取已儲存的頁面時再次送出「探索完成」通知。單憑這則通知不應啟動分析複本。
 
+若測試要求編輯時立即傳回目前頁面，第一次讀取前須先等到 `indexReady()`。索引建置完成時，先前讀取的頁面可能會失效。在資料夾選擇器中，等新路徑繪製完成後再按一下上層資料夾，並確認按鈕收到按下事件且已進入目標資料夾。
+
 離線聊天驗證須同時執行 `ChatDiagnostics`（主聊天與共用案例）及 `ChatSideDiagnostics`（側邊聊天）。兩組各涵蓋三種通訊協定，共 913 個不同案例。
 
 <!-- i18n-section: interactive-byte-patches -->
