@@ -11,6 +11,7 @@ from contextlib import ExitStack
 from pathlib import Path
 import os
 import shutil
+import struct
 import sys
 import tempfile
 import time
@@ -23,7 +24,22 @@ from source_cache_test import A, B, C, ok, source
 from transport_test import BASE, Client
 
 NAME = "summaries-ready-render-store-source-cache.bin"
-COMPLETE_RECORD = 32 + len("complete")
+
+
+def records(data):
+    """Key, header offset and payload offset of each intact store record."""
+    magic = b"NDRS1\n"
+    assert data.startswith(magic)
+    header = struct.Struct("=4sIQ16x")  # Skip checksum, page count and reserved bytes.
+    offset = len(magic)
+    while offset < len(data):
+        marker, key_size, payload_size = header.unpack_from(data, offset)
+        assert marker == b"NDRR"
+        key = offset + header.size
+        payload = key + key_size
+        assert payload + payload_size <= len(data)
+        yield data[key:payload], offset, payload
+        offset = payload + payload_size
 
 
 def session(clients, executable, binary, store="write", **extra):
@@ -364,7 +380,7 @@ def run(executable):
 
         # A session's job that started over keeps nothing further, and neither
         # reads nor changes the store from then on.
-        cut = root / ("cut-" + NAME)
+        cut = root / ("cut-costly-warm-page-" + NAME)
         cut.write_bytes(b"render store fixture")
         owner, over = session(clients, executable, cut)
         state = render_ahead(over, done)
@@ -383,8 +399,15 @@ def run(executable):
         # of a whole job: the next reads the rest at once, and renders only what
         # that leaves out.
         path = files(cut)[0]
+        # The completion marker can also carry the slow warm page's cursor.
+        # Cut inside the preceding render, never just inside that marker.
+        complete, cursor = next(
+            (start, payload) for key, start, payload in records(path.read_bytes())
+            if key == b"complete"
+        )
+        assert cursor < size, "expected a stored warm page"
         with path.open("r+b") as store:
-            store.truncate(size - COMPLETE_RECORD - 10)
+            store.truncate(complete - 10)
         owner, resumed = session(clients, executable, cut)
         view = source(resumed, A)
         assert render_ahead(resumed, lambda s: s and s["hits"] == 1)
@@ -406,10 +429,10 @@ def run(executable):
         assert index.exists(), index
         whole, listed = path.read_bytes(), index.read_bytes()
         # The second record's header no longer reads: only the index gets past it.
-        first_key = 32 + int.from_bytes(whole[10:14], "little")
-        first_end = 6 + first_key + int.from_bytes(whole[14:22], "little")
-        assert whole[first_end:first_end + 4] == b"NDRR", whole[:64]
-        path.write_bytes(whole[:first_end] + b"XXXX" + whole[first_end + 4:])
+        entries = records(whole)
+        next(entries)
+        _, second, _ = next(entries)
+        path.write_bytes(whole[:second] + b"XXXX" + whole[second + 4:])
         owner, reader = session(clients, executable, indexed, store="read")
         state = render_ahead(reader, lambda s: s is not None)
         assert state["kept"] == kept["kept"], (state, kept)
@@ -463,8 +486,8 @@ def run(executable):
         end(writer, owner)
         path = files(damaged)[0]
         data = bytearray(path.read_bytes())
-        first_data = len(b"NDRS1\n") + 32 + int.from_bytes(data[10:14], "little") + 8
-        data[first_data + 4] ^= 0x55
+        _, _, payload = next(records(data))
+        data[payload + 8 + 4] ^= 0x55  # Past the first page's length.
         path.write_bytes(data)
         owner, reader = session(clients, executable, damaged)
         assert [unfixtured(source(reader, address)) for address in whole] == list(whole.values())
