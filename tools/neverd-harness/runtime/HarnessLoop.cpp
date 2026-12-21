@@ -3617,6 +3617,11 @@ void HarnessLoop::startTurn() {
                      if (!error.isEmpty() || !Tools.activate(error))
                        return complete({}, error);
                      Current = {ProviderCodec::message("user", Prompt)};
+                     // A named worker can be interrupted before its first
+                     // reply or tool receipt. Save only after slot admission
+                     // and identity validation, never while it is queued.
+                     if (!SubagentIdentity.isEmpty() && !saveToolProgress())
+                       return;
                      next();
                    });
 }

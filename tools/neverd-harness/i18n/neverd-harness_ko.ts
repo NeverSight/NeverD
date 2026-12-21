@@ -1578,6 +1578,10 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ExecutionView</name>
     <message>
+        <source>Queued: %1</source>
+        <translation>대기 중: %1</translation>
+    </message>
+    <message>
         <source>Receiving model output…</source>
         <translation>모델 출력 수신 중…</translation>
     </message>

@@ -40,6 +40,7 @@ ColumnLayout {
     readonly property var childrenInRun: run
         ? progress.filter(entry => entry.runId === trace.runId && entry.depth > 0) : []
     readonly property var pending: childrenInRun.filter(entry => !entry.state || entry.state === "running" || entry.state === "queued")
+    readonly property int queuedCount: pending.filter(entry => entry.state === "queued").length
     // A batch should not grow the transcript by a row for each fast call.
     readonly property var analysts: expanded ? childrenInRun : pending.slice(0, 1)
     spacing: 6
@@ -114,12 +115,15 @@ ColumnLayout {
                 ThemedToolTip { visible: nameHover.hovered && parent.truncated; text: parent.text }
             }
             Label {
+                objectName: "subagentActivity"
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: modelData.state === "queued" ? qsTr("Queued")
                     : modelData.state === "succeeded" ? qsTr("Concluded")
                     : modelData.state === "failed" ? qsTr("Not completed; see details")
                     : modelData.state === "cancelled" ? qsTr("Stopped")
+                    : modelData.modelPhase === "receiving" && !trace.quiet ? qsTr("Receiving model output…")
+                    : modelData.modelPhase ? qsTr("Waiting for the model…")
                     : modelData.activity === "nd_query" ? qsTr("Querying NeverD")
                     : modelData.activity || qsTr("Preparing analysis")
                 color: modelData.state === "failed" ? Theme.error : Theme.secondary
@@ -186,6 +190,7 @@ ColumnLayout {
                 const parts = [phase]
                 const total = trace.childrenInRun.length
                 if (total > 1) parts.push(qsTr("Subtasks finished: %1/%2").arg(total - trace.pending.length).arg(total))
+                if (trace.queuedCount) parts.push(qsTr("Queued: %1").arg(trace.queuedCount))
                 if (trace.quiet) parts.push(trace.quiet)
                 return parts.join(" · ")
             }
@@ -200,12 +205,14 @@ ColumnLayout {
                     : name === "list_objects" ? qsTranslate("ProjectSidebar", "Analysis objects")
                     : name === "list_project_files" ? qsTranslate("Conversation", "Project files")
                     : name === "spawn_subagent" || name === "followup_subagent"
-                        ? qsTranslate("neverd::harness::ResearchRuntime", "Subtask")
+                        ? (trace.childrenInRun.length > 1 ? "" : qsTranslate("neverd::harness::ResearchRuntime", "Subtask"))
                     : name === "submit_result" ? "" : name
                 if (r?.activeTools) {
                     if (name === "submit_result") return qsTr("Checking answer…")
                     const step = r.steps > 0 ? qsTr("Steps: %1").arg(r.steps) + " · " : ""
-                    let status = step + qsTr("Running") + (r.activeTools > 1 ? " × " + r.activeTools : "")
+                    // A queued delegation already has an open tool call.
+                    const working = r.activeTools - trace.queuedCount
+                    let status = step + qsTr("Running") + (working > 1 ? " × " + working : "")
                     if (tool) status += " · " + tool
                     if (r.failedTools) status += " · " + qsTr("Failed") + ": " + r.failedTools
                     return status

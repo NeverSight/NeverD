@@ -6285,6 +6285,7 @@ private slots:
                              toolCall("spawn_subagent", "queued", second)}));
     QVERIFY(server.waitForRequest(1));
     QTRY_COMPARE(runtime.progress().size(), 3);
+    QCOMPARE(runtime.progress().at(1).toMap()["modelPhase"], "waiting");
     QCOMPARE(runtime.progress().last().toMap()["state"], "queued");
     const auto input = [&](int n) {
       return QJsonDocument(server.Requests[n]["input"].toArray()).toJson();
@@ -6352,6 +6353,8 @@ private slots:
                                 toolCall("spawn_subagent", "two", queued)}));
     QVERIFY(server.waitForRequest(1));
     QTRY_COMPARE(runtime.progress().size(), 3);
+    const auto dir = ProjectStore::sessionDirectory(*project, {});
+    QCOMPARE(ProjectStore::subagentNames(dir), QStringList{"first"});
     runtime.cancel();
     QTRY_COMPARE(done.size(), 1);
     QVERIFY(done[0][2].toBool());
@@ -6359,7 +6362,6 @@ private slots:
         runtime.findChildren<HarnessLoop *>(Qt::FindDirectChildrenOnly).size(),
         1);
     QCOMPARE(server.Requests.size(), 2);
-    const auto dir = ProjectStore::sessionDirectory(*project, {});
     QCOMPARE(ProjectStore::subagentNames(dir), QStringList{"first"});
     // Reuse the same runtime. No old cancellation, reservation or stale
     // fork point should consume the new turn's delivery.
@@ -9773,10 +9775,12 @@ private slots:
     QTest::qWait(50);
     QCOMPARE(run()["lastActivityAtMs"].toLongLong(), start);
     QVERIFY(!run()["receiving"].toBool());
+    QCOMPARE(runtime.progress().first().toMap()["modelPhase"], "waiting");
     socket->write(sseEvent({{"type", "response.reasoning_summary_text.delta"},
                             {"delta", "not a public answer"}}));
     socket->flush();
     QTRY_VERIFY(run()["receiving"].toBool());
+    QCOMPARE(runtime.progress().first().toMap()["modelPhase"], "receiving");
     QVERIFY(run()["lastActivityAtMs"].toLongLong() > start);
     QVERIFY(text.isEmpty());
     QVERIFY(
@@ -9785,6 +9789,7 @@ private slots:
     QTRY_COMPARE(done.size(), 1);
     QVERIFY(!run().contains("lastActivityAtMs"));
     QVERIFY(!run().contains("receiving"));
+    QVERIFY(!runtime.progress().first().toMap().contains("modelPhase"));
   }
   void modelStreamUsesProgressTimeout_data() {
     QTest::addColumn<bool>("progress");

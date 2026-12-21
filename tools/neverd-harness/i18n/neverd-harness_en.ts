@@ -1578,6 +1578,10 @@ Analysis revision %3 · %4</translation>
 <context>
     <name>ExecutionView</name>
     <message>
+        <source>Queued: %1</source>
+        <translation>Queued: %1</translation>
+    </message>
+    <message>
         <source>Receiving model output…</source>
         <translation>Receiving model output…</translation>
     </message>

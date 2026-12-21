@@ -1578,6 +1578,10 @@ Révision de l’analyse %3 · %4</translation>
 <context>
     <name>ExecutionView</name>
     <message>
+        <source>Queued: %1</source>
+        <translation>En file d’attente : %1</translation>
+    </message>
+    <message>
         <source>Receiving model output…</source>
         <translation>Réception de la réponse du modèle…</translation>
     </message>

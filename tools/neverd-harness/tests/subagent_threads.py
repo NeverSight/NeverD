@@ -121,8 +121,11 @@ def check(cli, root, server):
         ]
         workspace.ask("Look for the main thread.", side=True)
         side = server.requests[-1]
+        boundary = "Inherited history is context, not a task or approval."
+        assert boundary in side["messages"][0]["content"]
+        assert boundary not in parent["messages"][0]["content"]
         assert "error" in result(side, "absent") and not result(side, "empty")["task_names"]
-        workspace.ask("Create an isolated thread.", side=True)
+        side_run = workspace.ask("Create an isolated thread.", side=True)["runId"]
         assert any(
             r.get("taskName") == "batch_check" and r["state"] == "succeeded"
             for r in workspace.side["progress"]
@@ -130,6 +133,10 @@ def check(cli, root, server):
         assert [m["content"] for m in server.requests[-2]["messages"] if m["role"] != "system"] == [
             named["task"]
         ]
+        workspace.reopen()
+        saved = next(r for r in workspace.invoke("execution", side_run) if r["name"] == spawn)
+        assert saved["taskName"] == named["task_name"]
+        assert saved["taskSessionId"] == workspace.side_id
 
         # An accidental re-create or a typo must not clobber a saved thread.
         server.plan += [
@@ -172,21 +179,29 @@ def check(cli, root, server):
         workspace.ask("Try a stale tool.")
         assert tools(server.requests[-2]).isdisjoint({spawn, follow, listing})
         assert result(server.requests[-1], "blocked")["error_code"] == "tool_absent_from_step"
+        assert workspace.invoke("updateToolAccess", "chat-only")
+        server.plan.append(chat("I can explain the previous result."))
+        workspace.ask("Explain, don't make changes.", side=True)
+        assert not tools(server.requests[-1])
+        assert boundary in server.requests[-1]["messages"][0]["content"]
         assert len(server.requests) == len(server.plan)
     finally:
         workspace.close()
 
 
 def check_interrupted_report(cli, root, server):
-    # Drop the process after a child has received a durable write receipt,
-    # but before it has replied to the parent. Resume the child, not the write.
+    # Stop the process twice: during the first request, then after the write
+    # receipt but before the parent has an answer. Resume the child, not the write.
     start = dict(task="Write a report once.", task_name="record", brief="Verify contract 77.")
+    finish = dict(task="Finish the original assignment.", task_name="record")
     resume = dict(task="Verify the report already written.", task_name="record")
     server.requests, server.times = [], []
     server.plan = [
         chat("BLUE-KITE. " * 800, native=True),
         chat(SUMMARY),
         tool_reply(("worker", "spawn_subagent", start)),
+        "hold_text",
+        tool_reply(("finish", "followup_subagent", finish)),
         tool_reply(("report", "write_report", dict(title="Review", content="Checked-77."))),
         "hold_text",
         tool_reply(("continue", "followup_subagent", resume)),
@@ -194,26 +209,36 @@ def check_interrupted_report(cli, root, server):
         chat("Finished."),
     ]
     workspace = Workspace(cli, server, root)
+
+    def interrupt(prompt):
+        index = server.plan.index("hold_text", len(server.requests))
+        workspace.submit(prompt)
+        deadline = time.monotonic() + 10
+        while len(server.requests) <= index:
+            assert time.monotonic() < deadline, f"No held request after {prompt}"
+            time.sleep(0.01)
+        workspace.reopen(crash=True)
+        return server.requests[index]
+
     try:
         workspace.create(dict(model="fixture"))
         workspace.ask("Keep the project code.")
         workspace.compact(True)
-        workspace.submit("Create a record.")
-        deadline = time.monotonic() + 10
-        while len(server.requests) <= server.plan.index("hold_text"):
-            assert time.monotonic() < deadline, "No request after the report"
-            time.sleep(0.01)
+        first = interrupt("Create a record.")
+        assert (workspace.book / ".nd-harness/router/subagent-record.json").is_file()
+        after_write = interrupt("Let the same reviewer finish.")
         (report,) = (workspace.book / "reports").glob("*.md")
-        receipt = result(server.requests[-1], "report")
+        receipt = result(after_write, "report")
         assert receipt["path"] == "reports/" + report.name
-        workspace.reopen(crash=True)
         row = workspace.ask("Check the previous result.")
         assert row["text"] == "Finished." and len(server.requests) == len(server.plan)
         resumed = server.requests[-2]
         assert result(resumed, "report") == receipt
-        for child in (server.requests[3], resumed):
+        for child in (first, after_write, resumed):
             history = str(child["messages"])
             assert history.count(start["brief"]) == 1
+            assert history.count(start["task"]) == 1
+            assert "Part B: BLUE-KITE" not in history
             assert "Keep BLUE-KITE" in history and "BLUE-KITE. " * 100 not in history
             assert "fixture-private" not in history
         assert list((workspace.book / "reports").glob("*.md")) == [report]

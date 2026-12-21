@@ -1578,6 +1578,10 @@ Revisión del análisis %3 · %4</translation>
 <context>
     <name>ExecutionView</name>
     <message>
+        <source>Queued: %1</source>
+        <translation>En cola: %1</translation>
+    </message>
+    <message>
         <source>Receiving model output…</source>
         <translation>Recibiendo la respuesta del modelo…</translation>
     </message>

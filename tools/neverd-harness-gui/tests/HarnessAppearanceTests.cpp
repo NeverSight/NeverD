@@ -5996,18 +5996,27 @@ private slots:
                     {"finishedTools", 0},
                     {"activeTools", 0}};
     bool judging = false, delegating = false;
+    QString modelPhase;
     const auto publish = [&] {
       const auto children = [&](const QString &name) {
         if (!delegating)
           return QVariantList{};
-        return QVariantList{QVariantMap{{"runId", "live"},
-                                        {"depth", 1},
-                                        {"label", "first"},
-                                        {"state", "succeeded"}},
-                            QVariantMap{{"runId", "live"},
-                                        {"depth", 1},
-                                        {"label", name},
-                                        {"state", "queued"}}};
+        QVariantList tasks{QVariantMap{{"runId", "live"},
+                                       {"depth", 1},
+                                       {"label", "first"},
+                                       {"state", "succeeded"}}};
+        if (!modelPhase.isEmpty())
+          tasks.append(QVariantMap{{"runId", "live"},
+                                   {"depth", 1},
+                                   {"label", "batch_check"},
+                                   {"state", "running"},
+                                   {"modelPhase", modelPhase},
+                                   {"steps", 1}});
+        tasks.append(QVariantMap{{"runId", "live"},
+                                 {"depth", 1},
+                                 {"label", name},
+                                 {"state", "queued"}});
+        return tasks;
       };
       const QVariantMap side{
           {"progress", children("side_check")},
@@ -6089,7 +6098,7 @@ private slots:
     publish();
     QTRY_COMPARE(progress(), "Writing reply…");
     run["revision"] = 1;
-    run["activeTools"] = 2;
+    run["activeTools"] = 3;
     run["tool"] = "read_project_file";
     delegating = true;
     auto prefs = appearance.preferences();
@@ -6115,6 +6124,28 @@ private slots:
                       .startsWith("2m "));
       QVERIFY(visibleItem(list, "executionToggle"));
     }
+    // Two pending delegations, but only one is executing. The active
+    // worker has not received model output until its first decoded delta.
+    run["activeTools"] = 2;
+    run["tool"] = "spawn_subagent";
+    modelPhase = "waiting";
+    publish();
+    QTRY_VERIFY(progress().contains("Subtasks finished: 1/3"));
+    QVERIFY(progress().contains("Queued: 1"));
+    QVERIFY(!progress().contains("× 2"));
+    const auto childActivity = [&] {
+      auto *item = visibleItem(list, "subagentActivity");
+      return item ? item->property("text").toString() : QString{};
+    };
+    QTRY_COMPARE(childActivity(), "Waiting for the model…");
+    modelPhase = "receiving";
+    publish();
+    QTRY_COMPARE(childActivity(), "Receiving model output…");
+    run["lastActivityAtMs"] = QDateTime::currentMSecsSinceEpoch() - 65000;
+    publish();
+    QTRY_COMPARE(childActivity(), "Waiting for the model…");
+    run["lastActivityAtMs"] = QDateTime::currentMSecsSinceEpoch();
+    modelPhase.clear();
     // A streaming side answer owns its Copy button. No orphan tools row
     // below the execution log, even when the effort description wraps.
     delegating = false;

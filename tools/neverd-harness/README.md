@@ -495,6 +495,11 @@ title in the side pane to switch chats. In the list the check marks the
 current chat; the arrow keys move the highlight. Press **Enter** to
 switch or **Esc** to keep your chat and draft.
 
+The default instructions tell the model to use the inherited chat as
+background, not as unfinished work or approval to act. Ask for any changes
+explicitly in the side chat. This instruction does not restrict tool access:
+use **Read only** or **Chat only** if you need that restriction.
+
 In the right pane, **×** closes the active tab, even the last one. Closing
 the last tab returns focus to the conversation or file preview. The arrow
 at the edge hides the pane without closing its tabs. **Ctrl+B** (**⌘B**)
@@ -4079,10 +4084,13 @@ Multiple subtasks can work on the same object without sharing transcripts.
 Cancelling stops model requests and propagates through NPH to children.
 An engine computation already in progress may finish after cancellation.
 
-Completed project and side conversations persist. A named worker saves its
-own context on turn completion and at supported effect checkpoints. Archive
-and restore keep the workers with their conversation. Deleting a chat removes
-its saved workers, including those of deleted side chats. Subtask evidence
+Completed project and side conversations persist. After taking a slot, a
+named worker saves the assignment and context before its first model request.
+It saves again at supported effect checkpoints and on turn completion. A
+queued task cancelled before it starts leaves no new thread. Restarting
+Harness does not repeat an interrupted request: ask to continue by name.
+Archiving preserves a chat's workers. Deleting a chat removes its saved
+workers, including those of deleted side chats. Subtask evidence
 stays in the run log. Existing object transcripts remain on disk and are not
 loaded by new subtasks. Per-object long-term memory remains separate.
 
@@ -6043,6 +6051,9 @@ independent tasks with and without an object, five requests sharing two
 subtask slots, out-of-order completion, queued cancellation, continued
 tool use beyond the former 32-call limit, compatibility with obsolete `maxSteps`
 settings, and preservation of completed tool results after interruption.
+The `NeverDHarness.subagent_threads` loopback test checks the history sent
+by all three protocols, separate main and side threads, and recovery across
+process exits both before the first reply and after a report write.
 Tests cover bounded cross-object reads and ordering barriers between groups.
 Audit-write failure prevents
 the next invocation even when a concurrent batch is being admitted.

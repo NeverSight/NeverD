@@ -1578,12 +1578,16 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ExecutionView</name>
     <message>
+        <source>Queued: %1</source>
+        <translation>排队中：%1</translation>
+    </message>
+    <message>
         <source>Receiving model output…</source>
         <translation>正在接收模型输出…</translation>
     </message>
     <message>
         <source>Subtasks finished: %1/%2</source>
-        <translation>已结束的子任务：%1/%2</translation>
+        <translation>子任务：%1/%2 已结束</translation>
     </message>
     <message>
         <source>Follow up in draft</source>
@@ -1603,7 +1607,7 @@ Analysis revision %3 · %4</source>
     </message>
     <message>
         <source>Queued</source>
-        <translation>等待中</translation>
+        <translation>排队中</translation>
     </message>
     <message>
         <source>Concluded</source>

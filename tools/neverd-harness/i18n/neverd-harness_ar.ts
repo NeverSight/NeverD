@@ -1578,6 +1578,10 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ExecutionView</name>
     <message>
+        <source>Queued: %1</source>
+        <translation>في قائمة الانتظار: %1</translation>
+    </message>
+    <message>
         <source>Receiving model output…</source>
         <translation>جارٍ تلقّي مخرجات النموذج…</translation>
     </message>
