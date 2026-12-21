@@ -905,27 +905,32 @@ bool FunctionPrinter::readsUpdated(Value V) const {
 }
 
 bool FunctionPrinter::pointerVariable(Value V) const {
-  if (BytePointers.empty() || TempOf[V] != 0 ||
-      (UseAssigned && Assigned.count(V)))
+  if (BytePointers.empty())
     return false;
+  // What the value is says so for most at once; only one that is such a
+  // variable is asked whether the text gave it a name of its own.
   const ValueNode &N = Values.node(V);
   // The register as a block was entered with it, or the slot it is kept in.
-  if (N.Kind == ValueKind::Entry)
-    return llvm::is_contained(BytePointers, N.A) && !padValue(N);
-  if (N.Kind != ValueKind::Load || N.Aux != 0 ||
-      N.Size != Registers.AddressBytes || !Values.isStack(N.A))
+  if (N.Kind == ValueKind::Entry) {
+    if (!llvm::is_contained(BytePointers, N.A) || padValue(N))
+      return false;
+  } else if (N.Kind != ValueKind::Load || N.Aux != 0 ||
+             N.Size != Registers.AddressBytes || !Values.isStack(N.A)) {
     return false;
-  const auto Slot = SlotBytes.find(Values.stackOffset(N.A));
-  return Slot != SlotBytes.end() && Slot->second.Pointer;
+  } else if (const auto Slot = SlotBytes.find(Values.stackOffset(N.A));
+             Slot == SlotBytes.end() || !Slot->second.Pointer) {
+    return false;
+  }
+  return TempOf[V] == 0 && !(UseAssigned && Assigned.count(V));
 }
 
 bool FunctionPrinter::recordPointer(Value V) const {
-  if (RecordPointers.empty() || TempOf[V] != 0 ||
-      (UseAssigned && Assigned.count(V)))
+  if (RecordPointers.empty())
     return false;
   const ValueNode &N = Values.node(V);
   return N.Kind == ValueKind::Entry &&
-         llvm::is_contained(RecordPointers, N.A) && !padValue(N);
+         llvm::is_contained(RecordPointers, N.A) && TempOf[V] == 0 &&
+         !(UseAssigned && Assigned.count(V)) && !padValue(N);
 }
 
 bool FunctionPrinter::pointerText(Value V) const {
@@ -6264,23 +6269,7 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
   // A register the text assigns stays a number; a parameter kept in a slot
   // is assigned as the pointer it is.
   const auto Assigns = [&](uint32_t Cell) {
-    const uint32_t Results[3] = {Registers.IntegerResult,
-                                 Registers.IntegerResultHigh,
-                                 Registers.FloatResult};
-    for (uint32_t Id : Graph->Order) {
-      if (!Flow->liveOut(Id, Cell))
-        continue;
-      const BlockBody &B = Body->Blocks[Id];
-      for (unsigned K = 0; K < 3; ++K)
-        if (Results[K] == Cell && B.ResultOf[K] != NoStatement)
-          return true;
-      for (const CellValue &Left : Body->outs(B))
-        if (Left.Cell == Cell)
-          if (const ValueNode &Held = Values.node(Left.V);
-              Held.Kind != ValueKind::Entry || Held.A != Cell || Held.B != Id)
-            return true;
-    }
-    return false;
+    return ParameterReader.assigns(Cell);
   };
   for (const Wide &W : Candidates) {
     // An index is a number whatever else is read through it.
