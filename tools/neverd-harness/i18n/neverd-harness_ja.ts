@@ -5008,8 +5008,8 @@ Notes, scripts and reports appear here.</source>
         <translation>フルアクセス</translation>
     </message>
     <message>
-        <source>Use granted tools. Existing approvals still apply.</source>
-        <translation>許可済みのツールを使用します。承認設定は変わりません。</translation>
+        <source>By default, the model can run commands, change files outside the project and use the network without asking. It receives the output.</source>
+        <translation>既定では、モデルは確認なしでコマンドを実行し、プロジェクト外のファイルを変更し、ネットワークを利用できます。出力はモデルに送信されます。</translation>
     </message>
     <message>
         <source>Read only</source>

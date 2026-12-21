@@ -18,6 +18,8 @@
 
 El [paquete de escritorio](../../tools/neverd-gui/PACKAGING.md) puede prescindir de Harness. Los dos clientes gráficos inician `neverd-harness serve --stdio` con modos de sesión distintos. Usar el mismo ejecutable no implica compartir conversación, bloqueo de escritura ni autorización.
 
+En Harness independiente, el [acceso completo](../../tools/neverd-harness/README.md#host-access) está activado de forma predeterminada. El modelo puede consultar URL y ejecutar comandos con tu cuenta del sistema, incluso fuera del proyecto, sin pedir confirmación en cada llamada. La salida puede enviarse al proveedor del modelo. El chat del entorno de trabajo, las subtareas y la pasarela MCP no heredan estas herramientas.
+
 Cada cliente recupera su propia conversación. [HarnessProcess](../../tools/neverd-harness/client/HarnessProcess.cpp) reúne todos los fragmentos de una actualización grande antes de mostrarla. El complemento solo recibe los campos del chat destinados a la interfaz. El protocolo privado de escritorio no es MCP. La pasarela y `neverd-mcp` comparten la [negociación de versión](../../tools/common/transport/McpProtocol.h), pero no las herramientas ni los permisos.
 
 **Esfuerzo de razonamiento automático.** En modo automático, empieza la consulta con `ultrathink` para solicitar el nivel confirmado más alto en ese turno. Una cita no es una orden. En los demás casos, Harness evalúa localmente la tarea, el contexto y los resultados de las herramientas. Varias restricciones pueden justificar un esfuerzo alto sin consulta adicional; una traducción larga puede usar uno bajo.

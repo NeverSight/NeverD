@@ -5008,8 +5008,8 @@ Notes, scripts and reports appear here.</source>
         <translation>전체 권한</translation>
     </message>
     <message>
-        <source>Use granted tools. Existing approvals still apply.</source>
-        <translation>허용된 도구를 사용합니다. 기존 승인 절차는 유지됩니다.</translation>
+        <source>By default, the model can run commands, change files outside the project and use the network without asking. It receives the output.</source>
+        <translation>기본적으로 모델은 확인 없이 명령을 실행하고 프로젝트 외부 파일을 변경하고 네트워크를 사용할 수 있습니다. 실행 결과가 모델에 전송됩니다.</translation>
     </message>
     <message>
         <source>Read only</source>

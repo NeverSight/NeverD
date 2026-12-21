@@ -83,6 +83,8 @@ inline constexpr int kStringFilterGroupSize = 8;
 inline constexpr int kMaxStringFilterTerms = 4 * kStringFilterGroupSize;
 inline constexpr int kProjectSearchPage = 80;
 inline constexpr int kProjectSearchExcerpt = 320;
+// Keep a prefix of each command stream or HTTP body in the model transcript.
+inline constexpr qsizetype kHostResultBytes = 64 * 1024;
 // Brute-force checks that ran into a 10 s limit in recorded analysis runs
 // finished in 11 to 37 s when replayed; a few never finish.
 inline constexpr int kScriptSeconds = 60;
