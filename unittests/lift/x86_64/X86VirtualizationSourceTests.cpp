@@ -53,6 +53,7 @@
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/IRBuilder.h"
@@ -5697,6 +5698,70 @@ TEST(X86LinuxKernelSource, I386FourthWordAfterSavedEBXIsOnTheStack) {
             EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
           },
           Other);
+  }
+}
+
+TEST(X86LinuxKernelSource, I386RelocationHelperTakesOnlyTwoStackWords) {
+  // arch/x86/kernel/relocate_kernel_32.S: local STT_NOTYPE helper.
+  // A call retains unrelated register values, including the word just
+  // pushed. Neither an extra register argument nor a return is implied.
+  for (bool Match : {false, true}) {
+    SCOPED_TRACE(Match);
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0xb8,
+                    42,
+                    0,
+                    0,
+                    0,
+                    0x50,
+                    0x6a,
+                    7,
+                    0xe8,
+                    6,
+                    0,
+                    0,
+                    0,
+                    0x83,
+                    0xc4,
+                    8,
+                    0x31,
+                    0xc0,
+                    0xc3,
+                    0x8b,
+                    0x54,
+                    0x24,
+                    uint8_t(Match ? 8 : 12),
+                    0x8b,
+                    0x4c,
+                    0x24,
+                    4,
+                    0x89,
+                    0x11,
+                    0xc3});
+    I.Symbols.front().Size = 19;
+    I.addSymbol("swap_pages", Entry + 19, 11, false).Origin =
+        NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      ASSERT_EQ(bool(Op.IntegerCallSignature), Match) << C.str();
+      if (!Match)
+        return;
+      ASSERT_EQ(CI.Args.size(), 2u);
+      // Unoptimized LLVM may still read the pushed 42 from its spill.
+      const auto &Args = Op.IntegerCallSignature->Parameters;
+      ASSERT_EQ(Args.size(), 2u);
+      for (unsigned I = 0; I < 2; ++I) {
+        EXPECT_EQ(Args[I].Kind, SourceABICarrierKind::Stack);
+        EXPECT_EQ(Args[I].StackOffset, (I + 1) * 4);
+      }
+      EXPECT_TRUE(C.contains("regparm(0)")) << C.str();
+      EXPECT_TRUE(C.contains("swap_pages(7, ")) << C.str();
+      EXPECT_TRUE(C.contains("0x2A")) << C.str();
+      EXPECT_FALSE(Op.Output.Size);
+      EXPECT_FALSE(C.contains("no recovered")) << C.str();
+    });
   }
 }
 
@@ -11399,6 +11464,160 @@ TEST(X86LinuxKernelSource, NullaryStatusTailAfterVoidCallUsesNoScratch) {
   }
 }
 
+TEST(X86LinuxKernelSource, RepeatedIndexedFieldsUseTheCopyBackObject) {
+  enum Case { Match, OtherIndex, PartialCopy, Unstated, DifferentSize };
+  for (auto A : {Arch::X86, Arch::X64})
+    for (auto K : {Match, OtherIndex, PartialCopy, Unstated, DifferentSize}) {
+      SCOPED_TRACE(unsigned(A));
+      SCOPED_TRACE(K);
+      // Copy the selected fields into a buffer, then the entire buffer
+      // back. ADD and LEA must use the same coordinate system.
+      std::vector<uint8_t> Code{0x8b, 0x30, 0x8b, 0x48,
+                                4}; // esi,ecx = [ax],[ax+4]
+      auto Address = [&](uint8_t Opcode, uint8_t ModRM, uint32_t Base) {
+        if (A == Arch::X64)
+          Code.push_back(0x48);
+        Code.insert(Code.end(), {Opcode, ModRM, 0, 0, 0, 0});
+        llvm::support::endian::write32le(Code.data() + Code.size() - 4, Base);
+      };
+      Address(0x8d, K == OtherIndex ? 0xb8 : 0xbe,
+              SiteTable);                    // lea di,[si+buffer]
+      Address(0x81, 0xc6, SiteData);         // add si,object
+      Code.insert(Code.end(), {0xf3, 0xa4}); // rep movsb
+      if (A == Arch::X64)
+        Code.push_back(0x48);
+      Code.insert(Code.end(), {0x83, 0xc0, 8, 0xff, 0xca, 0x75,
+                               0}); // add ax,8; dec edx; jne
+      Code.back() = uint8_t(-Code.size());
+      Address(0xc7, 0xc6, SiteTable);
+      Address(0xc7, 0xc7, SiteData);
+      Code.insert(Code.end(), {0xb9, uint8_t(K == PartialCopy ? 3 : 4), 0, 0, 0,
+                               0xf3, 0xa5, 0xc3}); // rep movsd; ret
+      auto I = linkedSiteImage(A, std::move(Code), ".data.buffer", 16);
+      I.LoadsAtLinkAddress = true;
+      I.addSymbol("buffer", SiteTable, 16, false).Origin = NameOrigin::Stated;
+      auto &Object =
+          I.addSymbol("object", SiteData, K == DifferentSize ? 8 : 16, false);
+      Object.Origin = NameOrigin::Stated;
+      Object.IsBoundaryGuess = K == Unstated;
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+        bool Found = false;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops)
+            if (!Op.Dead && Op.Opcode == NdOp::INT_ADD &&
+                Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == SiteData) {
+              Found = true;
+              EXPECT_EQ(Op.Inputs[1].Provenance ==
+                            ConstantAddressProvenance::DataAddress,
+                        K == Match);
+            }
+        ASSERT_TRUE(Found);
+        if (K == Match)
+          for (auto Line : llvm::split(Text, '\n'))
+            if (Line.contains("__builtin_ia32_rep_movs")) {
+              EXPECT_FALSE(Line.contains("0x" + llvm::utohexstr(SiteData)))
+                  << Line.str();
+              EXPECT_FALSE(Line.contains(std::to_string(SiteData)))
+                  << Line.str();
+            }
+      });
+    }
+}
+
+TEST(X86LinuxKernelSource, RepeatedAccessUsesDataWithinMixedLoad) {
+  for (bool Copy : {false, true}) {
+    SCOPED_TRACE(Copy);
+    // The destination register came through a scalar copy. Reading the
+    // same bytes through RIP must observe the store at the moved address.
+    // clang-format off
+    auto I = linkedSiteImage(Arch::X64,
+        {0x48, 0xc7, 0xc2, 0, 0, 0, 0,  // mov rdx,destination
+         0x48, 0xc7, 0xc6, 0, 0, 0, 0,  // mov rsi,source
+         0x31, 0xc0,                    // xor eax,eax
+         0xb9, 4, 0, 0, 0,              // mov ecx,4
+         0x48, 0x89, 0xd7,              // mov rdi,rdx
+         0xf3, uint8_t(Copy ? 0xa5 : 0xab), // rep movsd / stosd
+         0x8b, 0x05, 0, 0, 0, 0, 0xc3}, // mov eax,[rip+destination]; ret
+        ".rodata", 16);
+    // clang-format on
+    auto *Code = I.Segments.front().Data.data();
+    llvm::support::endian::write32le(Code + 3, SiteData);
+    llvm::support::endian::write32le(Code + 10, SiteTable);
+    llvm::support::endian::write32le(Code + 28, SiteData - (Entry + 32));
+    auto &Load = I.Segments.back();
+    Load.Flags = Load.Flags | SegmentFlags::Executable;
+    Load.Data.resize(SiteData - SiteTable);
+    Load.FileSz = Load.Data.size();
+    auto &Destination = I.Sections.back();
+    Destination.Name = ".bss";
+    Destination.FileSz = 0;
+    I.LoadsAtLinkAddress = true;
+    I.addSymbol("bits", SiteData, 16, false).Origin = NameOrigin::Stated;
+    I.addSymbol("words", SiteTable, 16, false).Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef Text) {
+      for (auto Line : llvm::split(Text, '\n')) {
+        if (!Line.contains("__builtin_ia32_rep_") &&
+            !Line.contains("__builtin_mem"))
+          continue;
+        const auto HasRawAddress = [&](va_t Address) {
+          return Line.contains("(0x" + llvm::utohexstr(Address) + ")") ||
+                 Line.contains("(" + std::to_string(Address) + ")");
+        };
+        EXPECT_FALSE(HasRawAddress(SiteData)) << Line.str();
+        if (Copy)
+          EXPECT_FALSE(HasRawAddress(SiteTable)) << Line.str();
+        return;
+      }
+      FAIL() << Text.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, PrefetchedListHeadRebasesOnlyAComparedPointer) {
+  // list_for_each_entry_safe reads the next pointer before the head test.
+  // Empty and populated lists use the same mutable, initially circular head.
+  enum Case { Match, OtherCursor, WrongPrev, OtherSize, NotLinked, Guessed };
+  for (auto K :
+       {Match, OtherCursor, WrongPrev, OtherSize, NotLinked, Guessed}) {
+    SCOPED_TRACE(K);
+    // clang-format off
+    auto I = linkedSiteImage(Arch::X64,
+        {0x48, 0x8b, 0x05, 0, 0, 0, 0,           // mov rax,[rip+head]
+         0x48, 0x8b, uint8_t(K == OtherCursor ? 0x17 : 0x10), // mov rdx,[rax]
+         0x48, 0x3d, 0, 0, 0, 0,                 // cmp rax,head
+         0x74, 3, 0x48, 0x89, 0xd0, 0xc3},       // je done; mov rax,rdx; ret
+        ".data.head", 32);
+    // clang-format on
+    I.LoadsAtLinkAddress = K != NotLinked;
+    auto *Code = I.Segments.front().Data.data();
+    llvm::support::endian::write32le(Code + 3, SiteTable - (Entry + 7));
+    llvm::support::endian::write32le(Code + 12, SiteTable);
+    auto *Data = I.Segments.back().Data.data();
+    llvm::support::endian::write64le(Data, SiteTable);
+    llvm::support::endian::write64le(Data + 8, K == WrongPrev ? 0 : SiteTable);
+    auto &Head =
+        I.addSymbol("events", SiteTable, K == OtherSize ? 32 : 16, false);
+    Head.Origin = NameOrigin::Stated;
+    Head.IsBoundaryGuess = K == Guessed;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+      bool Found = false;
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          if (!Op.Dead &&
+              (Op.Opcode == NdOp::INT_EQUAL ||
+               Op.Opcode == NdOp::INT_NOTEQUAL) &&
+              Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == SiteTable) {
+            Found = true;
+            EXPECT_EQ(Op.Inputs[1].Provenance ==
+                          ConstantAddressProvenance::DataAddress,
+                      K == Match)
+                << Text.str();
+          }
+      EXPECT_TRUE(Found) << Text.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, ListHeadComparisonChecksTheIndexedField) {
   // Compare (object + index) -> next against the separately formed
   // &object[index].next. Neither a nearby field nor another index is
@@ -12492,6 +12711,33 @@ TEST(X86LinuxKernelSource, LinkedBTFBindsGlobalTableSlotsNotInitialTargets) {
       }
     });
 
+    if (K == 1) {
+      // test rax,rax; je done separates the slot from the call. A
+      // partial register write on the call edge invalidates the proof.
+      I.Symbols.front().Origin = NameOrigin::Stated;
+      auto &Text = I.Segments.front();
+      Text.Data.insert(Text.Data.begin() + 12,
+                       {0x48, 0x85, 0xc0, 0x74, 4, 0xb1, 0});
+      Text.Size = Text.FileSz = Text.Data.size();
+      I.Symbols.front().Size = Text.Size;
+      for (bool Overwrite : {false, true}) {
+        Text.Data[17] = Overwrite ? 0xb0 : 0xb1;
+        checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+          ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+          const auto &Call = F.CallInfos.front();
+          EXPECT_TRUE(Call.IsIndirect);
+          const auto &Op = F.Blocks[Call.BlockId].Ops[Call.OpIdx];
+          EXPECT_EQ(bool(Op.IntegerCallSignature), !Overwrite) << C.str();
+          if (!Overwrite) {
+            EXPECT_EQ(Call.Args.size(), 1u);
+            EXPECT_FALSE(Op.Output.Size);
+            ASSERT_TRUE(Call.SourceCalleeType);
+            EXPECT_EQ(Call.SourceCalleeType->RetType->Kind, NdTypeKind::Void);
+          }
+        });
+      }
+    }
+
     // A direct memory call through the same slot is a balanced C call
     // on the way to a cold partition. An untyped slot is not proof.
     auto &Code = I.Segments.front();
@@ -12986,6 +13232,220 @@ TEST(X86LinuxKernelSource, PacketDeliveryUsesTheRegisteredMember) {
       EXPECT_EQ(bool(Op.IntegerCallSignature), K == Match) << Text.str();
       if (K == Match)
         EXPECT_EQ(CI.Args.size(), 4u);
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, LinkedBTFChecksTheHotplugTraceArm) {
+  for (bool Multi : {false, true})
+    for (bool Match : {true, false}) {
+      SCOPED_TRACE(Multi);
+      SCOPED_TRACE(Match);
+      std::vector<uint8_t> Code = {
+          0x41, 0x56, 0x49, 0x89, 0xfe, // save r14; callback
+          0xba, 7,    0,    0,    0,    0x66, 0x90};
+      if (Multi)
+        Code.insert(Code.end(), {0x48, 0x89, 0xce}); // mov rsi,rcx
+      Code.insert(Code.end(), {0x89, 0xdf, 0x41, 0xff, 0xd6, 0x41, 0x5e, 0xc3});
+      const auto Done = Entry + Code.size() - 3;
+      auto I = linkedSiteImage(Arch::X64, std::move(Code), "__jump_table", 16);
+      I.Symbols.front().Name = "cpuhp_invoke_callback";
+      I.Symbols.front().Origin = NameOrigin::Stated;
+      I.addSymbol(Multi == Match ? "__tracepoint_cpuhp_multi_enter"
+                                 : "__tracepoint_cpuhp_enter",
+                  SiteData, 16, false)
+          .Origin = NameOrigin::Stated;
+      jumpRecord(I, 0, Entry + 10, Done);
+      llvm::support::endian::write64le(I.Segments.back().Data.data() + 8,
+                                       SiteData + 10 - (SiteTable + 8));
+      constexpr char Names[] =
+          "\0__traceiter_cpuhp_enter\0__traceiter_cpuhp_multi_enter";
+      const uint32_t Types[] = {
+          0,          0x01000000, 4, 32,                   // 1 int
+          0,          0x02000000, 0,                       // 2 pointer
+          0,          0x0d000001, 1, 0,  1,                // 3 single
+          0,          0x0d000002, 1, 0,  1,          0, 2, // 4 multi
+          0,          0x02000000, 3, 0,  0x02000000, 4,    // 5 and 6
+          0,          0x0d000005, 1, 0,  2,          0, 1, 0, 1, 0, 1, 0, 5, 0,
+          0x0d000006, 1,          0, 2,  0,          1, 0, 1, 0, 1, 0, 6, 0, 2,
+          1,          0x0c000001, 7, 25, 0x0c000001, 8};
+      addCallbackBTF(I, Types, Names);
+      I.Segments.back().VA = I.Sections.back().VA = SiteTable + 0x1000;
+      readX86LinuxPatchSites(I);
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+        ASSERT_EQ(F.CallInfos.size(), 1u);
+        const auto &CI = F.CallInfos.front();
+        ASSERT_TRUE(CI.IsIndirect);
+        const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+        EXPECT_EQ(bool(Op.IntegerCallSignature), Match) << C.str();
+        if (Match)
+          EXPECT_EQ(CI.Args.size(), 1u + Multi);
+        EXPECT_TRUE(C.contains("__jump_table"));
+      });
+    }
+}
+
+TEST(X86LinuxKernelSource, LinkedBTFChecksTheGuardedDestinationMember) {
+  // A guarded output call already has all three parameters. The fourth
+  // register is unrelated scratch. Disagreeing guards and members must
+  // not authorize a shorter call.
+  enum Case { Match, WrongField, Clobber, WrongPredicate, WrongType };
+  for (auto K : {Match, WrongField, Clobber, WrongPredicate, WrongType}) {
+    SCOPED_TRACE(K);
+    std::vector<uint8_t> Code = {0x49,
+                                 0x8b,
+                                 0x40,
+                                 8, // mov rax,[r8+8]
+                                 0x48,
+                                 0x3d,
+                                 0,
+                                 0,
+                                 0,
+                                 0, // cmp rax,ip_output
+                                 uint8_t(K == WrongPredicate ? 0x74 : 0x75),
+                                 6,
+                                 0xe8,
+                                 0,
+                                 0,
+                                 0,
+                                 0,
+                                 0xc3}; // call ip_output; ret
+    if (K == Clobber)
+      Code.insert(Code.end(), {0x31, 0xc0});
+    Code.insert(Code.end(), {0xff, 0xd0, 0xc3});
+    const auto Target = Code.size();
+    llvm::support::endian::write32le(Code.data() + 6, Entry + Target);
+    llvm::support::endian::write32le(Code.data() + 13, Target - 17);
+    Code.push_back(0xc3);
+    auto I = image(Arch::X64, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Size = Target;
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.addSymbol("ip_output", Entry + Target, 1, true).Origin =
+        NameOrigin::Stated;
+    constexpr char Names[] = "\0dst_entry\0output\0input\0ip_output";
+    const uint32_t Types[] = {0,          0x01000000,
+                              4,          32, // 1 int
+                              0,          0x02000000,
+                              0, // 2 void *
+                              0,          0x0d000003,
+                              1,          0,
+                              2,          0,
+                              2,          0,
+                              2, // 3 int(void *,void *,void *)
+                              0,          0x02000000,
+                              3, // 4 pointer to callback
+                              1,          0x04000001,
+                              16,         K == WrongField ? 18u : 11u,
+                              4,          64,
+                              0,          0x0d000001,
+                              1,          0,
+                              2,          24,
+                              0x0c000001, K == WrongType ? 6u : 3u};
+    addCallbackBTF(I, Types, Names);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      const auto Site = llvm::find_if(
+          F.CallInfos, [](const auto &CI) { return CI.IsIndirect; });
+      ASSERT_NE(Site, F.CallInfos.end()) << C.str();
+      const auto &Op = F.Blocks[Site->BlockId].Ops[Site->OpIdx];
+      EXPECT_EQ(bool(Op.IntegerCallSignature), K == Match) << C.str();
+      if (K == Match)
+        EXPECT_EQ(Site->Args.size(), 3u);
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, LinkedBTFLooksThroughLocalReceiver) {
+  // A locally loaded vma is not an incoming parameter. Follow the two
+  // pointer loads and require the *same* vma to be passed as the receiver.
+  enum Case {
+    Match,
+    Moved,
+    WrongBase,
+    WrongOwner,
+    WrongMember,
+    Clobber,
+    Disagree
+  };
+  for (Case K :
+       {Match, Moved, WrongBase, WrongOwner, WrongMember, Clobber, Disagree}) {
+    SCOPED_TRACE(K);
+    const uint8_t Offset = K == Moved ? 16 : 8;
+    auto I = image(Arch::X64, BinaryFormat::ELF,
+                   {0x48,
+                    0x8b,
+                    0x17, // mov rdx,[rdi]
+                    0x48,
+                    0x8b,
+                    0x42,
+                    8, // mov rax,[rdx+8]
+                    0x48,
+                    0x8b,
+                    0x40,
+                    Offset, // mov rax,[rax+offset]
+                    0x48,
+                    0x85,
+                    0xc0,
+                    0x74,
+                    0x0c, // test rax,rax; jz ret
+                    uint8_t(K == Clobber ? 0xb2 : 0xb1),
+                    1, // dl or cl
+                    0x48,
+                    0x89,
+                    uint8_t(K == WrongBase ? 0xf7 : 0xd7),
+                    0xbe,
+                    3,
+                    0,
+                    0,
+                    0, // scratch esi
+                    0xff,
+                    0xd0,
+                    0xc3});
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Symbols.front().Name = K == WrongOwner ? "other" : "perf_event_mmap";
+    constexpr char Names[] = "\0vm_area_struct\0vm_ops\0name\0other";
+    const uint32_t Types[] = {1,
+                              0x04000001,
+                              16,
+                              16,
+                              2,
+                              64, // 1 vma
+                              0,
+                              0x02000000,
+                              3, // 2 ops *
+                              0,
+                              0x04000001,
+                              24,
+                              K == WrongMember ? 28u : 23u,
+                              4,
+                              K == Disagree ? 128u
+                                            : unsigned(Offset) * 8, // 3 ops
+                              0,
+                              0x02000000,
+                              5, // 4 callback pointer
+                              0,
+                              0x0d000001,
+                              7,
+                              0,
+                              6, // 5 void *(vma *)
+                              0,
+                              0x02000000,
+                              1, // 6 vma *
+                              0,
+                              0x02000000,
+                              0}; // 7 void *
+    addCallbackBTF(I, Types, Names);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      ASSERT_TRUE(CI.IsIndirect);
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      const bool Bound = K == Match || K == Moved;
+      ASSERT_EQ(bool(Op.IntegerCallSignature), Bound) << Text.str();
+      if (Bound) {
+        EXPECT_EQ(CI.Args.size(), 1u);
+        EXPECT_EQ(Op.Output.Size, 8u);
+        EXPECT_FALSE(Text.contains("no recovered"));
+      }
     });
   }
 }

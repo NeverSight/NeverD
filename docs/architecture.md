@@ -4817,6 +4817,24 @@ incoming register and the path of byte offsets. Resolve each field by
 BTF type ID, not by struct tag or offset alone. A complete scalar
 callback prototype binds the argument registers without fixing a
 target: the program still reads and calls the current function pointer.
+
+For a Linux method on a local object, the linked caller identifies a
+candidate record and method. Require the actual BTF pointer path, the
+terminal member name and proof that the same object is passed in RDI.
+Two reloads of a stack slot establish identity only across an unchanged
+stack pointer with no intervening store or call. For a guarded network
+dispatch, check the inequality edge and require the BTF prototypes of
+the compared implementation and the destination method to agree. For a
+CPU hotplug callback, the tracepoint key identifies the union arm and
+the trace iterator's callback parameter supplies its prototype. The EFI
+table follows the same symbol and object-size checks as other linked
+tables. None of these contracts replaces the indirect target.
+
+On i386, the local page-swap helper in the relocation assembly has two
+stack parameters and no result. Require the stated linked symbol and
+the corresponding incoming stack loads even for a non-function label;
+do not use the remaining register values as additional parameters.
+
 A kernel log call needs a complete constant format to bound its operands.
 For mixed-permission read-only data, the terminating byte must precede
 the linker-proved start of the boot-writable interval.
@@ -5849,7 +5867,13 @@ that writes exactly its bytes, by the same rules (`c_memory::fillCall`): a fill
 whose value's bytes are alike, its count a number unless the elements are
 bytes, and a copy of a counted range between addresses proved apart, two frame
 slots or two places in one object, or two constant addresses, since an
-overlapping forward copy repeats what it already wrote. A store of what the
+overlapping forward copy repeats what it already wrote. In a mixed
+executable load, a flat repeated access with constant count and direction
+can still address a readable data section (including zero-filled storage).
+LLVM uses that section only when it covers the complete forward or backward
+span, so a repeated store and a later indexed bit operation address the same
+object after relocation. Segment offsets, narrower address sizes and
+zero counts keep their numeric register inputs. A store of what the
 statement before it loaded from the same address, as a stack probe's
 `or [rsp], 0` lifts, leaves memory as it was and prints nothing.
 Where a linker folded identical
@@ -19342,6 +19366,20 @@ formed in two ways. Relocate a separately added constant only if the
 comparison tests the word loaded at that exact address: the same SSA
 index, plus the same field of the same stated data object. Test with
 the data moved away from the original image.
+
+A flat x86 kernel field-copy loop can form one address with LEA and
+the other with ADD. Treat the ADD base as the corresponding data object
+only when the offsets are the same SSA value and the loop exits to an
+exact full-sized REP copy in the reverse direction between those two
+stated objects. Keep the field length and all REP completion results;
+this proves the base address, not the number of bytes copied at runtime.
+
+A safe list iterator can read the next pointer before checking for the
+end of the list. In a linked x86-64 kernel, an unpatched two-pointer
+data object whose initial links both point back to itself identifies a
+circular head. Rebase a branch comparison with that head only if the
+same block also reads a flat pointer through the exact SSA cursor being
+compared. The initial links do not justify folding either runtime load.
 
 In linked x86 Linux, `raw_pci_read` and `raw_pci_write` forward domain,
 bus, devfn, register, length and an output pointer or a 32-bit value.

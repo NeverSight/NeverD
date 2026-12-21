@@ -14,6 +14,7 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/StringRef.h"
 
 #include <memory>
@@ -169,11 +170,11 @@ struct X86LinuxCalls {
   // Local to one walk of one immutable LowFunc. Bits certify only that
   // a complete block passes that register through unchanged.
   using UnchangedGPRs = llvm::DenseMap<const LowBlock *, uint32_t>;
-  std::optional<X86LinuxCall> callback(const BinaryImage &Image,
-                                       const LowFunc &Func,
-                                       const LowBlock &Block, size_t Index,
-                                       const NdVar &Target, size_t &Work,
-                                       UnchangedGPRs &Unchanged) const;
+  std::optional<X86LinuxCall>
+  callback(const BinaryImage &Image, const LowFunc &Func, const LowBlock &Block,
+           size_t Index, const NdVar &Target, size_t &Work,
+           UnchangedGPRs &Unchanged,
+           llvm::function_ref<bool(va_t)> MayBindSlot = nullptr) const;
 
   /// An indirect call keeps its actual target. Only the carrier contract
   /// belongs to the storage from which the pointer was loaded.
