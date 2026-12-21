@@ -2490,8 +2490,7 @@ TEST(FastDecompile, ABitwiseResultUsesTheRegisterBytesItReads) {
       0xc3,             // ret
   };
   const std::string LowOr = Read(ByteOr);
-  EXPECT_NE(LowOr.find("*(uint8_t *)rdi | rsi != 0"), std::string::npos)
-      << LowOr;
+  EXPECT_NE(LowOr.find("*rdi | rsi != 0"), std::string::npos) << LowOr;
   EXPECT_EQ(LowOr.find("0xffffffffffffff00"), std::string::npos) << LowOr;
 
   constexpr uint8_t ByteAnd[] = {
@@ -4914,6 +4913,35 @@ TEST(FastDecompile, AChoiceOfANumberWhereItsConditionFailsIsTwoStatements) {
       << Text;
 }
 
+// A byte written through what a landing pad starts with in an argument
+// register says nothing of the parameter: it stays the number the function
+// reads it as.
+TEST(FastDecompile, AByteThroughWhatALandingPadStartsWithIsNoPointerParameter) {
+  static constexpr uint8_t Code[] = {
+      0x53,                         // 0x401000 f: push rbx
+      0x48, 0x89, 0xd3,             //   mov rbx, rdx
+      0xe8, 0x17, 0,    0,    0,    //   call g
+      0x48, 0x89, 0xd8,             //   mov rax, rbx
+      0x5b,                         //   pop rbx
+      0xc3,                         //   ret
+      0xc6, 0x02, 0x00,             // 0x40100e pad: mov byte [rdx], 0
+      0x0f, 0x0b,                   //   ud2
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc,             // to 0x401020
+      0xc3,                         // 0x401020 g: ret
+  };
+  BinaryImage Image = sysvCaller(Code, "puts");
+  landsAt(Image, {0x401000, 0x401013, {{0x401004, 0x401009}}, 0x40100e});
+  const std::string Out =
+      fasttest::decompile(Image, {{0x401000, "f"}, {0x401020, "g"}});
+  const std::string F = fasttest::functionText(Out, "f");
+  EXPECT_NE(F.find("f(uint64_t rdi, uint64_t rsi, uint64_t rdx)\n"),
+            std::string::npos)
+      << Out;
+  EXPECT_NE(F.find("*(uint8_t *)eh_selector = 0;"), std::string::npos) << Out;
+}
+
 // A parameter the heading declares narrower than its register names only
 // the low bytes of what the text assigns it. A test at the end of the block
 // that reads the whole assigned value reads the value, not the name: the
@@ -5249,6 +5277,118 @@ TEST(FastDecompile, ARegisterNoHeadingTakesHasNoSlotForIt) {
   EXPECT_NE(Text.find("forward()"), std::string::npos) << Text;
   EXPECT_NE(Text.find("local_8 = (uint32_t)rcx;"), std::string::npos) << Text;
   EXPECT_EQ(Text.find("&rcx"), std::string::npos) << Text;
+}
+
+// A parameter as wide as an address that the function reads and writes
+// through only a byte at a time, or passes where a routine of the C library
+// takes a string, is a pointer to bytes: the heading declares it one, a
+// byte through it is `*p` or `p[n]`, and arithmetic reads it as a number.
+//
+//   first:  movzbl (%rdi), %eax; ret
+//   at:     movzbl (%rdi,%rsi), %eax; ret
+//   nth:    movslq %esi, %rax; movzbl (%rdi,%rax), %eax; ret
+//   word:   mov (%rdi), %eax; movzbl 4(%rdi), %ecx; add %ecx, %eax; ret
+//   store:  movb $0, 1(%rdi); ret
+//   sum:    movzbl (%rdi), %eax; add %rdi, %rax; ret
+//   keeps:  push %rbp; mov %rsp, %rbp; mov %rdi, -8(%rbp); mov -8(%rbp), %rax;
+//           movzbl (%rax), %eax; pop %rbp; ret
+//   moved:  push %rbp; mov %rsp, %rbp; mov %rdi, -8(%rbp); addq $1, -8(%rbp);
+//           mov -8(%rbp), %rax; movzbl (%rax), %eax; pop %rbp; ret
+//   walks:  1: cmpb $0, (%rdi); je 2f; add $1, %rdi; jmp 1b;
+//           2: mov %rdi, %rax; ret
+//   len:    jmp *strlen@GOT(%rip)
+//   walk:   push %rbp; mov %rsp, %rbp; mov %rdi, -8(%rbp); jmp 2f;
+//           1: addq $1, -8(%rbp); 2: mov -8(%rbp), %rax; movzbl (%rax), %eax;
+//           test %al, %al; jne 1b; mov -8(%rbp), %rax; pop %rbp; ret
+//   back:   the same with subq $1, -8(%rbp)
+//   puts:   mov %rdi, %rax; ret
+//   own:    jmp puts
+TEST(FastDecompile, AParameterReadAByteAtATimeIsAPointerToBytes) {
+  static constexpr uint8_t Code[] = {
+      0x0f, 0xb6, 0x07, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x0f, 0xb6, 0x04, 0x37, 0xc3, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x48, 0x63, 0xc6, 0x0f,
+      0xb6, 0x04, 0x07, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x8b, 0x07, 0x0f, 0xb6, 0x4f, 0x04, 0x01, 0xc8, 0xc3, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0xc6, 0x47, 0x01, 0x00, 0xc3, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x0f, 0xb6, 0x07, 0x48,
+      0x01, 0xf8, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x55, 0x48, 0x89, 0xe5, 0x48, 0x89, 0x7d, 0xf8, 0x48, 0x8b, 0x45, 0xf8,
+      0x0f, 0xb6, 0x00, 0x5d, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x55, 0x48, 0x89, 0xe5,
+      0x48, 0x89, 0x7d, 0xf8, 0x48, 0x83, 0x45, 0xf8, 0x01, 0x48, 0x8b, 0x45,
+      0xf8, 0x0f, 0xb6, 0x00, 0x5d, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x80, 0x3f, 0x00, 0x74, 0x06, 0x48, 0x83, 0xc7,
+      0x01, 0xeb, 0xf5, 0x48, 0x89, 0xf8, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0xff, 0x25, 0x3a, 0x1f, 0x00, 0x00, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x55, 0x48, 0x89, 0xe5, 0x48, 0x89, 0x7d, 0xf8,
+      0xeb, 0x05, 0x48, 0x83, 0x45, 0xf8, 0x01, 0x48, 0x8b, 0x45, 0xf8, 0x0f,
+      0xb6, 0x00, 0x84, 0xc0, 0x75, 0xf0, 0x48, 0x8b, 0x45, 0xf8, 0x5d, 0xc3,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x55, 0x48, 0x89, 0xe5, 0x48, 0x89, 0x7d, 0xf8,
+      0xeb, 0x05, 0x48, 0x83, 0x6d, 0xf8, 0x01, 0x48, 0x8b, 0x45, 0xf8, 0x0f,
+      0xb6, 0x00, 0x84, 0xc0, 0x75, 0xf0, 0x48, 0x8b, 0x45, 0xf8, 0x5d, 0xc3,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x48, 0x89, 0xf8, 0xc3, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0xe9, 0xeb, 0xff, 0xff,
+      0xff};
+  const std::string Text =
+      fasttest::decompile(sysvCaller(Code, "strlen"), {{0x401000, "first"},
+                                                       {0x401010, "at"},
+                                                       {0x401020, "nth"},
+                                                       {0x401030, "word"},
+                                                       {0x401040, "store"},
+                                                       {0x401050, "sum"},
+                                                       {0x401060, "keeps"},
+                                                       {0x401080, "moved"},
+                                                       {0x4010a0, "walks"},
+                                                       {0x4010c0, "len"},
+                                                       {0x4010d0, "walk"},
+                                                       {0x401100, "back"},
+                                                       {0x401130, "puts"},
+                                                       {0x401140, "own"}});
+  const auto Has = [&](const char *Name, const char *Part) {
+    EXPECT_NE(functionText(Text, Name).find(Part), std::string::npos)
+        << Name << " lacks " << Part << "\n"
+        << Text;
+  };
+  Has("first", "first(uint8_t *rdi)\n{\n    return *rdi;\n}");
+  // An element counted from it by a number.
+  Has("nth", "nth(uint8_t *rdi, uint32_t rsi)\n{\n"
+             "    return rdi[(int32_t)rsi];\n}");
+  Has("store", "store(uint8_t *rdi)\n{\n    rdi[1] = 0;\n}");
+  // Arithmetic reads the pointer as the number the machine adds.
+  Has("sum", "sum(uint8_t *rdi)\n{\n    return *rdi + (uint64_t)rdi;\n}");
+  // Kept in a frame slot, the slot is the pointer.
+  Has("keeps", "keeps(uint8_t *local_10 /* rdi */)\n{\n"
+               "    return *local_10;\n}");
+  // Passed where strlen takes its string.
+  Has("len", "len(uint8_t *rdi)\n{\n    return strlen(rdi); // jumps there");
+  // The sum of two parameters says of neither that it is the pointer.
+  Has("at", "at(uint64_t rdi, uint64_t rsi)\n{\n"
+            "    return *(uint8_t *)(rdi + rsi);\n}");
+  // Read four bytes wide as well: no pointer to bytes.
+  Has("word", "word(uint64_t rdi)\n{\n"
+              "    return *(uint32_t *)rdi + *(uint8_t *)(rdi + 4);\n}");
+  // Where the register is read after the slot it was stored in changed,
+  // the two stay apart: the register is the pointer, and the slot is given
+  // the number arithmetic made of it.
+  Has("moved", "moved(uint8_t *rdi)\n{\n    uint64_t local_10;\n"
+               "    local_10 = rdi;\n    local_10 = (uint64_t)rdi + 1;\n"
+               "    return rdi[1];\n}");
+  // A register the text assigns stays a number.
+  Has("walks", "walks(uint64_t rdi)\n");
+  Has("walks", "if (*(uint8_t *)rdi == 0) break;");
+  Has("walks", "rdi = rdi + 1;");
+  // A pointer kept in a slot is moved as one, and given back as a number.
+  Has("walk", "walk(uint8_t *local_10 /* rdi */)\n{\n    while (1) {\n"
+              "        if (*local_10 == 0) break;\n"
+              "        local_10 = local_10 + 1;\n    }\n"
+              "    return (uint64_t)local_10;\n}");
+  Has("back", "        local_10 = local_10 - 1;\n");
+  // A function of the image is not the library's routine of that name.
+  Has("own", "own(uint64_t rdi)\n{\n    return puts(rdi); // jumps there");
 }
 
 // A register the text assigns is a variable of the function: it is

@@ -500,16 +500,19 @@ class Function:
         # slot, with the register it arrives in after it: `uint32_t local_c
         # /* rdi */`. The rewrite takes the register as passed, like any
         # other, and stores it in the slot before the body runs; `homes`
-        # has each such slot with its type and register.
+        # has each such slot with its type and register. A pointer's star
+        # goes with its type here: `uint8_t* rdi`.
         self.homes = []
 
         def kept(m):
-            self.homes.append((m.group(2), m.group(1), m.group(3)))
-            return "%s %s" % (m.group(1), m.group(3))
+            kind = m.group(1).strip() + (" *" if m.group(2).strip() else "")
+            self.homes.append((m.group(3), kind, m.group(4)))
+            return "%s%s %s" % (m.group(1), m.group(2).strip(), m.group(4))
 
-        self.params = re.sub(
-            r"([^,()]*[^,() ]) ((?:local|stack)_[0-9a-f]+) /\* (\w+) \*/",
-            kept, params)
+        params = re.sub(
+            r"([^,()*]*[^,()* ])(\s*\**\s*)((?:local|stack)_[0-9a-f]+)"
+            r" /\* (\w+) \*/", kept, params)
+        self.params = re.sub(r"\s*\*\s*(?=\w+\s*(?:,|$))", "* ", params)
         self.body = body
         self.called = set()
         self.facts = collections.Counter()
@@ -910,7 +913,8 @@ def transform(f, names, imports, machine, import_slots, takes,
 
     # A parameter the heading declares narrower than its register is a
     # variable of that width: the function reads the low bytes of what it
-    # is passed, and what the text assigns it is cut to them.
+    # is passed, and what the text assigns it is cut to them. One it
+    # declares a pointer is a variable of that type.
     narrow = {}
     for param in f.params.split(","):
         words = param.strip().rsplit(" ", 1)
@@ -918,6 +922,9 @@ def transform(f, names, imports, machine, import_slots, takes,
             wide = WIDE.match(words[0])
             if wide and int(wide.group(1)) < machine.bits:
                 narrow[words[1]] = words[0]
+            elif words[0].endswith("*"):
+                # A pointer the heading declares: C computes on it as one.
+                narrow[words[1]] = words[0][:-1] + " *"
 
     def incoming(reg):
         if reg in floating:

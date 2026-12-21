@@ -283,11 +283,12 @@ private:
   /// (the address \p Literal with \p Address set) when \p R names no
   /// value, for an operation of \p Size bytes whose low bytes follow from
   /// its operands' low bytes.
-  /// Whether \p V is written as the address of a frame slot.
-  bool frameAddress(Value V) const;
-  /// \p V as an operand of arithmetic, at \p Prec: the address of a frame
-  /// slot as a number as wide as an address.
-  Shown frameOperand(Value V, unsigned Prec);
+  /// Whether \p V is written as a pointer of C: the address of a frame
+  /// slot, or a variable the text declares a pointer.
+  bool pointerText(Value V) const;
+  /// \p V as an operand of arithmetic, at \p Prec: such a pointer as a
+  /// number as wide as an address.
+  Shown numberOperand(Value V, unsigned Prec);
   Shown arithmetic(const char *Operator, unsigned Prec, Value L, Value R,
                    unsigned Parent, unsigned Size, NdOp Opcode,
                    uint64_t Literal = 0, bool Address = false);
@@ -356,6 +357,24 @@ private:
   /// The parameters the function printed keeps in frame slots, each with
   /// its slot's offset: the text names such a parameter as the slot.
   llvm::SmallVector<std::pair<uint32_t, int64_t>, 8> Homes;
+  /// The integer argument registers the heading declares pointers to
+  /// bytes: every access through one is of one byte, or the function
+  /// passes it where a routine of the C library takes a string.
+  llvm::SmallVector<uint32_t, 8> BytePointers;
+  /// What the function reads and writes through an address that is no
+  /// frame slot's: each address with the bytes of the access.
+  std::vector<std::pair<Value, uint8_t>> Dereferences;
+  /// The import \p S calls by name; empty for any other transfer.
+  llvm::StringRef importCalled(const Statement &S) const;
+  /// Finds BytePointers among the integer argument registers the heading
+  /// lists, which \p Listed has a bit for by position.
+  void findBytePointers(uint32_t Listed);
+  /// Whether the text of \p V is the name of a variable the text declares
+  /// a pointer to bytes.
+  bool pointerVariable(Value V) const;
+  /// Writes \p V as what such a variable is given: a pointer, cast to one
+  /// where its text is a number.
+  void pointerValue(Value V);
   /// Finds the frame slots that are parameters of the function printed,
   /// among the integer argument registers its heading lists, which
   /// \p Listed has a bit for by position, and leaves the stores that put
@@ -592,6 +611,8 @@ private:
     uint32_t Home = 0;
     /// The lowest memory order a read of the slot was made under.
     uint32_t FirstRead = UINT32_MAX;
+    /// The slot is a parameter the text declares a pointer to bytes.
+    bool Pointer = false;
   };
   /// The frame slots read or written, by offset from the entry stack
   /// pointer.

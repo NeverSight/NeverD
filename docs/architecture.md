@@ -18163,6 +18163,22 @@ the frame, a copy a later block reads being assigned where the block ends.
 A register the heading does not list has no such slot, and a register
 stored twice has the first.
 
+A parameter as wide as an address is a pointer to bytes where the function
+says so. Every access through an address counted from the parameter, the
+parameter itself or the sum it is one term of, is of one byte, or the
+function passes it where an imported routine of the C library takes a
+string, and nothing reads more than a byte through it. The heading then
+declares it `uint8_t *`, a byte through it is `*p` or `p[n]`, and a store
+to the slot it is kept in gives it a pointer: itself moved by a number of
+bytes, or a number under a cast to its type. The pointee is one byte wide,
+so `p + n` moves it as the machine moves the address; arithmetic that C
+does not do on a pointer, and a value the function returns, read it as a
+number, `(uint64_t)p`. An address that is the sum of two such parameters
+says of neither that it is the pointer, and a function of the image is not
+taken for a routine of the library at its name. A register the text
+assigns stays a number: only a parameter kept in a frame slot is assigned
+as the pointer it is.
+
 The address of a frame slot, where arithmetic takes
 it, is written as a number as wide as an address, `(uint64_t)&local_20 +
 x`: C would move a pointer to a slot wider than a byte by whole slots, takes

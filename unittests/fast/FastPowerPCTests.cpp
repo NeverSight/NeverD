@@ -498,7 +498,7 @@ std::string decompile32(bool Little = false) {
 // reads a slot by it is a call of the import the slot is bound to.
 TEST(FastPowerPC, CallsAnImportThroughTheCallersTableRegister) {
   const std::string Function = functionText(decompile32(), "calls_through");
-  EXPECT_NE(Function.find("calls_through(uint32_t r3)"), std::string::npos)
+  EXPECT_NE(Function.find("calls_through(uint8_t *r3)"), std::string::npos)
       << Function;
   EXPECT_NE(Function.find("puts(r3);"), std::string::npos) << Function;
   EXPECT_NE(Function.find("return *(uint32_t *)&g_20004;"), std::string::npos)

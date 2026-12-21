@@ -17044,7 +17044,8 @@ that width in the rewrite, as it is in the text: the function is passed the
 whole register and reads the low bytes of it. A parameter the heading names as
 the frame slot the function keeps it in, with its register after the name, is
 that slot of the rewrite's frame, given the register's value before the body
-runs.
+runs. A parameter the heading declares a pointer is a variable of that
+type, so the rewrite computes on it as C does.
 
 ```sh
 build-release/bin/neverd fast-decompile image -o image.c
