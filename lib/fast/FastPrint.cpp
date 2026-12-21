@@ -106,8 +106,9 @@ bool readsFloat(NdOp Op) {
 
 namespace {
 
-/// Needs bits.
-enum : uint8_t { NeedsName = 1, StaleRead = 2, InStatements = 4 };
+/// Needs bits. The last is set where a block has counted how deep the
+/// value nests and whether it needs a name.
+enum : uint8_t { NeedsName = 1, StaleRead = 2, InStatements = 4, Settled = 8 };
 /// What Reads says of a value: that it contains a read of memory, or that
 /// it is an address of the frame.
 enum : uint8_t { ReadsMemory = 1, IsFrameAddress = 2 };
@@ -2939,48 +2940,85 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
     }
   }
 
-  // Name what is used more than once and what nests too deep. Operands
-  // come before their users, so one pass in order sees each depth.
-  llvm::sort(Marked);
-  for (Value V : Marked) {
-    const ValueNode &N = Values.node(V);
-    unsigned Deepest = 0;
-    auto Under = [&](Value Operand) {
-      if (Operand != NoValue && !(Needs[Operand] & NeedsName) &&
-          Values.node(Operand).Kind != ValueKind::Result)
-        Deepest = std::max<unsigned>(Deepest, Depth[Operand]);
-    };
-    switch (N.Kind) {
-    case ValueKind::Load:
-      Under(N.A);
-      break;
-    case ValueKind::Operation:
-      Under(N.A);
-      Under(N.B);
-      Under(N.C);
-      break;
-    case ValueKind::Piece:
-      Under(N.A);
-      Under(N.B);
-      break;
-    default:
-      Depth[V] = 0;
+  // Name what is used more than once and what nests too deep. A value's
+  // depth is counted from its operands', so each is settled after the
+  // operands the block marked with it. Taken as they were marked, last
+  // first, most values find theirs settled, since a value is marked before
+  // what it is made of; one that shares an operand with a value marked
+  // earlier waits for it.
+  llvm::SmallVector<Value, 16> Waiting;
+  for (const Value Root : llvm::reverse(Marked)) {
+    if (Needs[Root] & Settled)
       continue;
+    Waiting.push_back(Root);
+    while (!Waiting.empty()) {
+      const Value V = Waiting.back();
+      // An operand two values wait for is settled for the first.
+      if (Needs[V] & Settled) {
+        Waiting.pop_back();
+        continue;
+      }
+      const ValueNode &N = Values.node(V);
+      unsigned Deepest = 0;
+      bool Waits = false;
+      auto Under = [&](Value Operand) {
+        if (Operand == NoValue)
+          return;
+        const uint8_t Of = Needs[Operand];
+        if (MarkedIn[Operand] == Stamp) {
+          // A result of a call settles at no depth.
+          if (!(Of & Settled)) {
+            Waiting.push_back(Operand);
+            Waits = true;
+          } else if (!(Of & NeedsName)) {
+            Deepest = std::max<unsigned>(Deepest, Depth[Operand]);
+          }
+        } else if (!(Of & NeedsName) &&
+                   Values.node(Operand).Kind != ValueKind::Result) {
+          // What another block left of a value this one did not mark.
+          Deepest = std::max<unsigned>(Deepest, Depth[Operand]);
+        }
+      };
+      switch (N.Kind) {
+      case ValueKind::Load:
+        Under(N.A);
+        break;
+      case ValueKind::Operation:
+        Under(N.A);
+        Under(N.B);
+        Under(N.C);
+        break;
+      case ValueKind::Piece:
+        Under(N.A);
+        Under(N.B);
+        break;
+      default:
+        break;
+      }
+      if (Waits)
+        continue;
+      Waiting.pop_back();
+      Needs[V] |= Settled;
+      if (N.Kind != ValueKind::Load && N.Kind != ValueKind::Operation &&
+          N.Kind != ValueKind::Piece) {
+        Depth[V] = 0;
+        continue;
+      }
+      if (isCheap(V)) {
+        Depth[V] = static_cast<uint8_t>(Deepest);
+        continue;
+      }
+      if (Uses[V] > 1 || Deepest + 1 > limits::kMaxExpressionDepth)
+        Needs[V] |= NeedsName;
+      // A choice that gives a number where its condition fails and a
+      // plain value where it holds is two statements: the number, and the
+      // value under the condition.
+      if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::SELECT &&
+          !(V < FloatOf.size() && FloatOf[V]) && Values.isConstant(N.C) &&
+          Values.node(N.C).Aux == ValueGraph::NotAddress && plainText(N.B))
+        Needs[V] |= NeedsName | InStatements;
+      Depth[V] = (Needs[V] & NeedsName) ? 0 : static_cast<uint8_t>(Deepest + 1);
     }
-    if (isCheap(V)) {
-      Depth[V] = static_cast<uint8_t>(Deepest);
-      continue;
-    }
-    if (Uses[V] > 1 || Deepest + 1 > limits::kMaxExpressionDepth)
-      Needs[V] |= NeedsName;
-    // A choice that gives a number where its condition fails and a plain
-    // value where it holds is two statements: the number, and the value
-    // under the condition.
-    if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::SELECT &&
-        !(V < FloatOf.size() && FloatOf[V]) && Values.isConstant(N.C) &&
-        Values.node(N.C).Aux == ValueGraph::NotAddress && plainText(N.B))
-      Needs[V] |= NeedsName | InStatements;
-    Depth[V] = (Needs[V] & NeedsName) ? 0 : static_cast<uint8_t>(Deepest + 1);
   }
   llvm::sort(Stale);
 

@@ -5788,6 +5788,31 @@ TEST(FastDecompile, AParameterKeptInAFrameSlotIsThatSlot) {
       << Text;
 }
 
+// A value is named, or counted as so many operations deep, after the
+// operands its block marked with it, whichever was marked first. The word
+// the second block reads four times was read once by the block before,
+// which left it one operation deep: here it has a name, and the bytes read
+// through it nest no deeper than one line holds.
+TEST(FastDecompile, AValueIsCountedAfterTheOperandsItsBlockMarked) {
+  static constexpr uint8_t Code[] = {
+      0x85, 0xf6, 0x74, 0x4c, 0x48, 0x83, 0x3c, 0x25, 0x00, 0x00, 0x50, 0x00,
+      0x00, 0x74, 0x41, 0x48, 0x8b, 0x04, 0x25, 0x00, 0x00, 0x50, 0x00, 0x0f,
+      0xb6, 0x00, 0x48, 0x8b, 0x14, 0x25, 0x00, 0x00, 0x50, 0x00, 0x0f, 0xb6,
+      0x52, 0x01, 0xc1, 0xe2, 0x08, 0x09, 0xc2, 0x48, 0x8b, 0x04, 0x25, 0x00,
+      0x00, 0x50, 0x00, 0x0f, 0xb6, 0x40, 0x02, 0xc1, 0xe0, 0x10, 0x09, 0xd0,
+      0x89, 0xc2, 0x48, 0x8b, 0x04, 0x25, 0x00, 0x00, 0x50, 0x00, 0x0f, 0xb6,
+      0x40, 0x03, 0xc1, 0xe0, 0x18, 0x09, 0xd0, 0xc3, 0x31, 0xc0, 0xc3};
+  const std::string Text =
+      fasttest::decompile(sysvCaller(Code, "unused"), {{0x401000, "join"}});
+  EXPECT_NE(Text.find("    uint64_t v1 = *(uint64_t *)&g_500000;\n"
+                      "    uint32_t v2 = *(uint8_t *)(v1 + 3) << 0x18 | "
+                      "(*(uint8_t *)(v1 + 2) << 0x10 | "
+                      "(*(uint8_t *)(v1 + 1) << 8 | *(uint8_t *)v1));\n"
+                      "    return v2;\n"),
+            std::string::npos)
+      << Text;
+}
+
 // A register no heading takes is no parameter, so the slot the function
 // keeps it in stays a local.
 TEST(FastDecompile, ARegisterNoHeadingTakesHasNoSlotForIt) {
