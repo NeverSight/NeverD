@@ -1212,6 +1212,7 @@ HARNESS = r"""
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/personality.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -1300,6 +1301,25 @@ __asm__(".text\n.globl native_call\nnative_call:\n"
 static void machine_call(uint64_t target, uint64_t *args, uint64_t *out) {
   static const uint64_t none[8];
   native_call((void *)target, args, out, passes_floats_ ? float_args_ : none);
+}
+
+/* Each trial of either side runs on a stack of its own that is clear when
+   the trial starts, as the emulator's stacks are: a value the code reads
+   before it writes it, as a field of a structure it leaves unset, is then
+   zero on both sides and in every run, wherever the system put the
+   process's own stack and whatever it left there. Below it lies a page
+   nothing may touch. */
+#define TRIAL_STACK_SIZE 0x400000ULL
+static uint8_t *trial_stack_;
+static void map_trial_stack_(void) {
+  uint8_t *at = mmap(0, TRIAL_STACK_SIZE + 0x1000, PROT_NONE,
+                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (at == MAP_FAILED ||
+      mprotect(at + 0x1000, TRIAL_STACK_SIZE, PROT_READ | PROT_WRITE)) {
+    perror("trial stack");
+    exit(2);
+  }
+  trial_stack_ = at + 0x1000;
 }
 #else
 /* What the image's code and the text both use lies at the same addresses
@@ -1542,13 +1562,13 @@ static void open_emulator(uint64_t image_size) {
 #endif
   uc_context_save(uc_, fresh_);
 }
+#endif
 
 /* Calls fn(arg) on the stack that ends at top. */
 void on_stack_(void (*fn)(void *), void *arg, void *top);
 __asm__(".text\n.globl on_stack_\non_stack_:\n"
         " push %rbp\n mov %rsp,%rbp\n mov %rdx,%rsp\n mov %rdi,%rax\n"
         " mov %rsi,%rdi\n call *%rax\n mov %rbp,%rsp\n pop %rbp\n ret\n");
-#endif
 
 static uint64_t last_out_[3];
 uint64_t call_machine_(uint64_t target, uint64_t *args) {
@@ -1899,6 +1919,43 @@ struct job {
   int machine;
 };
 
+/* One trial of one side: the machine code or the text, called with args,
+   its result in rec. */
+struct trial_ {
+  unsigned fn;
+  int machine;
+  uint64_t *args;
+  struct record *rec;
+};
+static void run_trial_(void *given) {
+  struct trial_ *trial = given;
+  const unsigned fn = trial->fn;
+  uint64_t *args = trial->args;
+  struct record *rec = trial->rec;
+  static uint64_t out[3];
+  if (trial->machine) {
+#ifdef EMULATED
+    passes_floats_ = 1;
+    const int why = emulate_(BASE_ + table_[fn].addr, args, out);
+    passes_floats_ = 0;
+    if (why) {
+      why_ = why;
+      siglongjmp(env_, 1);
+    }
+#else
+    passes_floats_ = 1;
+    machine_call(BASE_ + table_[fn].addr, args, out);
+    passes_floats_ = 0;
+#endif
+    rec->result = out[0];
+    rec->other = out[2];
+    rec->second = out[1];
+  } else {
+    rec->result = table_[fn].text(@TEXT_ARGUMENTS@);
+    rec->wide = wide_result_;
+  }
+}
+
 static void run_side(void *given) {
   const struct job *job = given;
   const unsigned fn = job->fn;
@@ -1920,34 +1977,21 @@ static void run_side(void *given) {
     memcpy(arena_, pristine_, ARENA_SIZE);
     reset_thread_block_();
     struct record rec = {0, 0, 0, 0, 0, 0, 0, 0};
-    static uint64_t out[3];
     has_result_ = 0;
     wide_result_ = 0;
     why_ = 0;
+    struct trial_ trial = {fn, machine, args, &rec};
+#ifndef EMULATED
+    memset(trial_stack_, 0, TRIAL_STACK_SIZE);
+#endif
     struct itimerval tv = {{0, 0}, {0, 30000}}, off = {{0, 0}, {0, 0}};
     if (sigsetjmp(env_, 1) == 0) {
       setitimer(ITIMER_REAL, &tv, 0);
-      if (machine) {
 #ifdef EMULATED
-        passes_floats_ = 1;
-        const int why = emulate_(BASE_ + table_[fn].addr, args, out);
-        passes_floats_ = 0;
-        if (why) {
-          why_ = why;
-          siglongjmp(env_, 1);
-        }
+      run_trial_(&trial);
 #else
-        passes_floats_ = 1;
-        machine_call(BASE_ + table_[fn].addr, args, out);
-        passes_floats_ = 0;
+      on_stack_(run_trial_, &trial, trial_stack_ + TRIAL_STACK_SIZE - 64);
 #endif
-        rec.result = out[0];
-        rec.other = out[2];
-        rec.second = out[1];
-      } else {
-        rec.result = table_[fn].text(@TEXT_ARGUMENTS@);
-        rec.wide = wide_result_;
-      }
       setitimer(ITIMER_REAL, &off, 0);
       rec.has_result = machine ? 1 : has_result_;
     } else {
@@ -1989,6 +2033,14 @@ static int both_on_a_stack(uint64_t a, uint64_t b) {
 }
 
 int main(int argc, char **argv) {
+  /* The addresses the system picks are the same in every run: a trial whose
+     path depends on an address, as of the arena or of the image, takes the
+     same path each time. Where the system does not let the run say so, it
+     runs as it is. */
+  const int persona = personality(0xffffffff);
+  if (persona != -1 && !(persona & ADDR_NO_RANDOMIZE) &&
+      personality(persona | ADDR_NO_RANDOMIZE) != -1)
+    execv("/proc/self/exe", argv);
   unsigned trials = argc > 2 ? atoi(argv[2]) : 16;
   if (trials > 256) trials = 256;
   uint64_t image_size = map_image(argv[1]);
@@ -2003,6 +2055,8 @@ int main(int argc, char **argv) {
                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 #ifdef EMULATED
   open_emulator(image_size);
+#else
+  map_trial_stack_();
 #endif
   unsigned bad = 0, compared = 0, completed = 0, stack_only = 0, alive = 0;
   unsigned out_of_time = 0, unguarded = 0, elsewhere = 0, unwritten = 0;

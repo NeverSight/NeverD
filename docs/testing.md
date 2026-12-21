@@ -17095,7 +17095,13 @@ tools/neverd-bench/fast_text_check.py image image.c
 tools/neverd-bench/fast_text_check.py image image.c --run --trials 32
 ```
 
-The machine code of an x86-64 image runs on the processor. That of a 32-bit
+The machine code of an x86-64 image runs on the processor. Each trial of
+either side runs on a stack of its own that is clear when the trial starts, so
+a value the code reads before it writes it, as a field of a structure it
+passes a callee unset, is zero on both sides; and the harness runs itself again
+without address randomization where the system allows it, so a trial whose
+path depends on where the image, the arena or the stack lies takes the same
+path in every run. That of a 32-bit
 x86, AArch64, ARM, little-endian MIPS, little-endian PowerPC or RISC-V image
 runs in the Unicorn emulator
 (the text of a big-endian image is compiled but not run: it would read the
