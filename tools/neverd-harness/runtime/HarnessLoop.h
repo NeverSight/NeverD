@@ -194,6 +194,7 @@ private:
     bool CrossCalculation = false;
     bool LocalCalculation = false;
     std::optional<CountCertificate> CountProof;
+    bool CountFallback = false;
     int ExpectedOutputSavings = 0;
     QString CalculationClass;
     std::optional<int> CalculationForecast;
@@ -263,6 +264,7 @@ private:
   void recordOperation(const ModelToolCall &call);
   void queueObjectReads();
   void invokeNext();
+  bool beginCountFallback();
   void finishText(const QString &text);
   void finishModelFailure(const QString &text, const QString &error,
                           bool outputLimited = false);
@@ -293,11 +295,12 @@ private:
     Direct,
     Complement,
     Reconcile,
-    LocalPair
+    LocalPair,
+    CountFallback
   };
   CalculationPhase Calculation = CalculationPhase::Off;
-  // Only the opening request is visible to the second solver. Keep both
-  // complete exchanges in Current for the final review and audit trail.
+  // Only the opening input is visible to a blind solver or a fresh Auto
+  // answer. A fallback must not inherit a failed calculation exchange.
   QJsonArray CalculationOpening;
   // Only the trusted interpretation of this turn's original request.
   std::optional<CountCertificate> CountProof;

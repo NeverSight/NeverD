@@ -35,6 +35,10 @@ struct LoaderChoice {
   /// Exact install name from an arm64e dyld shared cache's image catalogue.
   /// Empty selects an ordinary file. Requires a path with its subcache files.
   std::string MachOSharedCacheImage;
+  /// The slice of a universal Mach-O file to read, by the architecture name
+  /// its header gives (`arm64`, `x86_64`); empty reads the host's, else the
+  /// first that reads. Any other file is refused with one.
+  std::string MachOSlice;
   /// Instruction states explicitly selected for unmarked AArch32 functions.
   std::map<va_t, InstructionMode> ARMFunctionModes;
 };

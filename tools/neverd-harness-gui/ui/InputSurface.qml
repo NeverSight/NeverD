@@ -10,8 +10,9 @@ Rectangle {
     property color activePaper: Theme.fieldActive
     property color outline: Theme.fieldLine
     radius: Theme.controlRadius
-    color: !enabled ? Theme.controlDisabled : focused ? activePaper : paper
+    color: !enabled ? Theme.controlDisabled : focused ? activePaper
+         : hovered && !Theme.highContrast ? Qt.tint(paper, Theme.tint(activePaper, 0.48)) : paper
     border.width: focused && Theme.highContrast ? 2 : 1
     border.color: focused && Theme.highContrast ? Theme.emphasis
-                : hovered && !focused ? Theme.fieldHover : outline
+                : hovered && Theme.highContrast ? Theme.toolHoverBorder : outline
 }

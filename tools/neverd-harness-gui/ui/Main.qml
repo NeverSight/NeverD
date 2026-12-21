@@ -670,9 +670,9 @@ ApplicationWindow {
                             width: Math.min(parent.width - 2 * Theme.spaceLarge, noticeLabel.implicitWidth + 2 * Theme.spaceMedium)
                             height: Theme.controlHeight
                             radius: height / 2
-                            color: Theme.menu
+                            color: Theme.pickerPaper
                             border.width: 1
-                            border.color: Theme.borderStrong
+                            border.color: Theme.pickerEdge
                             Label {
                                 textFormat: Text.PlainText
                                 id: noticeLabel

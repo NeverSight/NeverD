@@ -522,10 +522,6 @@ Surface {
                             // actions can wrap onto their own row.
                             Layout.preferredWidth: Math.min(Math.ceil(implicitContentWidth) + leftPadding + rightPadding + Theme.spaceTiny,
                                                             composerColumn.width * (currentIndex === 0 || composerColumn.width < 480 ? 0.60 : 1 / 3))
-                            ThemedToolTip {
-                                visible: scope.contentItem.truncated && scope.hovered && !scope.popup.visible
-                                text: scope.displayText
-                            }
                             popup.y: -popup.height - Theme.spaceTiny
                             textRole: "name"
                             valueRole: "id"

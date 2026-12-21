@@ -12,6 +12,7 @@
 #include "app/PathDirectory.h"
 #include "app/ProjectDocument.h"
 #include "app/ProjectGit.h"
+#include "app/SourceSyntax.h"
 #include "client/WorkspaceClient.h"
 #include "platform/HarnessAppearance.h"
 #include "platform/Translation.h"
@@ -1370,7 +1371,8 @@ import QtQuick
 import QtQuick.Controls.Basic
 import NeverD.Harness
 ChatComposer {
-    readonly property color currentFill: Theme.rowSelected
+    readonly property color currentFill: Theme.pickerRow
+    readonly property color listFill: Theme.pickerPaper
     width: 340; height: 80; y: 340
     property string action: ""
     commands: [
@@ -1442,8 +1444,15 @@ ChatComposer {
     QVERIFY(current);
     auto *face = current->property("background").value<QQuickItem *>();
     QVERIFY(face);
+    // The popup sits on its own surface. Its neutral highlight must be
+    // distinct from this paper, not tied to the sidebar's resting fill.
+    auto *paper = menu->property("background").value<QQuickItem *>();
+    QVERIFY(paper);
+    QCOMPARE(paper->property("color").value<QColor>(),
+             editor->property("listFill").value<QColor>());
     QCOMPARE(face->property("color").value<QColor>(),
              editor->property("currentFill").value<QColor>());
+    QVERIFY(paper->property("color") != face->property("color"));
     const auto tall = list->height();
     editor->setY(130);
     QTRY_VERIFY(list->height() < tall);
@@ -2226,7 +2235,9 @@ ChatComposer {
     original.write("first page\n");
     original.close();
     QCOMPARE(git({"add", "--", "notes.txt"}), "");
-    QCOMPARE(git({"commit", "-qm", "<b>Original</b>"}), "");
+    QCOMPARE(
+        git({"commit", "-qm", "<b>Original</b>", "-m", "--Title [v2] · 目录"}),
+        "");
     const auto first =
         QString::fromLatin1(git({"rev-parse", "HEAD"}).trimmed());
     QCOMPARE(git({"rm", "-q", "--", "notes.txt"}), "");
@@ -2276,6 +2287,36 @@ ChatComposer {
     QCOMPARE(repo.history().size(), 2);
     QCOMPARE(repo.history().last().toMap().value("id").toString(), first);
     QVERIFY(!repo.moreHistory());
+
+    // Search the body of a commit beyond the unfiltered first page. A
+    // bracket, a leading dash and a non-ASCII phrase are literal text.
+    repo.logPage(0, {}, "--title [v2] · 目录");
+    ok();
+    QCOMPARE(repo.history().size(), 1);
+    QCOMPARE(repo.selectedCommit(), first);
+    QCOMPARE(repo.commitFiles().size(), 1);
+    repo.logPage(0, {}, "EDITOR TEST", true);
+    ok();
+    QVERIFY(repo.moreHistory());
+    repo.logPage(1, {}, "EDITOR TEST", false);
+    QVERIFY(!repo.busy());
+    QCOMPARE(repo.historyPage(), 0);
+    repo.logPage(1, {}, "EDITOR TEST", true);
+    ok();
+    QCOMPARE(repo.historyPage(), 1);
+    QCOMPARE(repo.selectedCommit(), first);
+    repo.logPage(0, "notes.txt", "#2");
+    ok();
+    QVERIFY(repo.history().isEmpty());
+    QVERIFY(repo.commitFiles().isEmpty());
+    QVERIFY(repo.selectedCommit().isEmpty());
+    repo.logPage(0, "notes.txt", "[v2]");
+    ok();
+    QCOMPARE(repo.history().size(), 1);
+    QCOMPARE(repo.history().first().toMap().value("id").toString(), first);
+    repo.logPage(0, {}, "title\n#2");
+    QTRY_VERIFY_WITH_TIMEOUT(!repo.busy(), 30000);
+    QVERIFY(!repo.problem().isEmpty());
     repo.logPage(0);
     ok();
     QCOMPARE(repo.selectedCommit(), repo.head());
@@ -4100,6 +4141,26 @@ private:
         ready("gitHistory");
         click("gitHistory");
         ready("gitHistoryFile:notes.py");
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(find("gitHistoryQuery") &&
+                    find("gitHistoryQuery")->hasActiveFocus());
+        const auto queryTop = [&] {
+          return find("gitHistoryQuery")->mapToScene(QPointF()).y();
+        };
+        const qreal origin = queryTop();
+        type("no-such-change[42]");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(find("gitCommits") &&
+                    !find("gitCommits")->property("count").toInt());
+        ready("gitHistoryQuery");
+        QCOMPARE(queryTop(), origin);
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(find("gitHistoryQuery")->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Backspace);
+        type("new");
+        QCOMPARE(find("gitHistoryQuery")->property("text").toString(), "new");
+        QTest::keyClick(window, Qt::Key_Escape);
+        ready("gitHistoryFile:notes.py");
         QCOMPARE(find("gitHistoryFile:notes.py")->property("glyph").toString(),
                  "_python");
         QTRY_VERIFY(find("gitCommits") && find("gitCommits")->hasActiveFocus());
@@ -4343,9 +4404,29 @@ private:
       QTest::keyClick(window, Qt::Key_Return);
       QTRY_VERIFY(editor->hasActiveFocus());
       QCOMPARE(editor->property("cursorPosition").toInt(), second + 6);
+      click("editorBack");
+      QCOMPARE(editor->property("cursorPosition").toInt(), second);
+      click("editorForward");
+      QCOMPARE(editor->property("cursorPosition").toInt(), second + 6);
       QTest::keyClick(window, Qt::Key_C,
                       Qt::ControlModifier | Qt::ShiftModifier);
       QCOMPARE(QGuiApplication::clipboard()->text(), "notes.py:2:7");
+
+      // Going to the active end of a selection clears it. Back still
+      // restores the complete range and which end held the caret.
+      QVERIFY(QMetaObject::invokeMethod(editor, "select", Q_ARG(int, second),
+                                        Q_ARG(int, second + 6)));
+      QTest::keyClick(window, Qt::Key_L, Qt::ControlModifier);
+      QTRY_VERIFY(find("editorFind") && find("editorFind")->hasActiveFocus());
+      find("editorFind")->setProperty("text", "2:7");
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(editor->hasActiveFocus());
+      QVERIFY(editor->property("selectedText").toString().isEmpty());
+      click("editorBack");
+      QCOMPARE(editor->property("selectionStart").toInt(), second);
+      QCOMPARE(editor->property("selectionEnd").toInt(), second + 6);
+      QCOMPARE(editor->property("cursorPosition").toInt(), second + 6);
+      click("editorForward");
       editor->setProperty("cursorPosition", 0);
       QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
       QTRY_VERIFY(find("projectFileQuery") &&
@@ -4411,6 +4492,17 @@ private:
       QTRY_VERIFY(find("editorTab:second.txt")->property("checked").toBool());
       QTRY_VERIFY(find("editorText")->hasActiveFocus());
       type("Second page");
+      auto *secondEditor = find("editorText");
+      QVERIFY(secondEditor && secondEditor != editor);
+      QVERIFY(QMetaObject::invokeMethod(secondEditor, "select", Q_ARG(int, 6),
+                                        Q_ARG(int, 1)));
+      click("editorBack");
+      QTRY_COMPARE(find("editorText"), editor);
+      click("editorForward");
+      QTRY_COMPARE(find("editorText"), secondEditor);
+      QCOMPARE(secondEditor->property("selectedText").toString(), "econd");
+      QCOMPARE(secondEditor->property("cursorPosition").toInt(), 1);
+      secondEditor->setProperty("cursorPosition", 11);
       QTest::keyClick(window, Qt::Key_Tab, cycle);
       QTRY_COMPARE(find("editorText"), editor);
       QTest::keyClick(window, Qt::Key_Tab, cycle | Qt::ShiftModifier);
@@ -4424,6 +4516,12 @@ private:
       QCOMPARE(find("editorTab:second.txt")->property("glyph").toString(),
                "_default");
       QVERIFY(!find("editorTab:second.txt")->property("checked").toBool());
+      editor->setProperty("cursorPosition", 0);
+      QTest::keyClick(window, Qt::Key_L, Qt::ControlModifier);
+      QTRY_VERIFY(find("editorFind") && find("editorFind")->hasActiveFocus());
+      find("editorFind")->setProperty("text", "2:7");
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_COMPARE(editor->property("cursorPosition").toInt(), second + 6);
       click("editorTab:second.txt");
       QTRY_COMPARE(find("editorText")->property("text").toString(),
                    "Second page");
@@ -4434,6 +4532,12 @@ private:
       click("saveEdits");
       QTRY_COMPARE(find("editorText"), editor);
       QVERIFY(QFile::exists(root.filePath("second.txt")));
+      // Closing second.txt has already returned us to notes.py:2:7.
+      // Back must take us somewhere else, not revisit that same location.
+      click("editorBack");
+      QCOMPARE(editor->property("cursorPosition").toInt(), 0);
+      click("editorForward");
+      QCOMPARE(editor->property("cursorPosition").toInt(), second + 6);
       // Save-and-close records only the location. Reopening reads the new
       // disk contents, clamps the column and leaves no hidden selection.
       QFile secondFile(root.filePath("second.txt"));
@@ -4762,6 +4866,35 @@ private:
       QTRY_COMPARE(side->property("text").toString(), draft);
       QCOMPARE(workspace.sideChat()->draft(), draft);
       QCOMPARE(side->property("cursorPosition"), side->property("length"));
+
+      // Even in a floating pane the session title opens across the whole
+      // toolbar. Browsing with arrows must not move the saved check mark.
+      auto *chooser = visibleItem(window->contentItem(), "sideChatChooser");
+      QVERIFY(chooser);
+      QVERIFY(chooser->property("quiet").toBool());
+      QTRY_COMPARE(chooser->property("count").toInt(), 2);
+      QTRY_COMPARE(chooser->property("currentValue").toString(), id);
+      chooser->forceActiveFocus(Qt::TabFocusReason);
+      QTest::keyClick(window, Qt::Key_Space);
+      auto *popup = chooser->property("popup").value<QObject *>();
+      QVERIFY(popup);
+      QTRY_VERIFY(popup->property("opened").toBool());
+      QVERIFY(popup->property("width").toReal() > chooser->width());
+      const auto selected = chooser->property("currentIndex").toInt();
+      const auto mark = [&] {
+        return visibleItem(window->contentItem(), "choiceCheck");
+      };
+      QTRY_VERIFY(mark());
+      QTest::keyClick(window, selected ? Qt::Key_Up : Qt::Key_Down);
+      QTRY_COMPARE(chooser->property("highlightedIndex").toInt(), 1 - selected);
+      QVERIFY(popup->property("opened").toBool());
+      QCOMPARE(chooser->property("currentValue").toString(), id);
+      QVERIFY(mark());
+      QCOMPARE(mark()->parentItem()->property("index").toInt(), selected);
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!popup->property("visible").toBool());
+      QCOMPARE(workspace.sideChat()->id(), id);
+      QCOMPARE(side->property("text").toString(), draft);
       return;
     }
     if (check == WindowCheck::Selection)
@@ -6230,6 +6363,10 @@ Icon {
                  {"Dockerfile.dev", "_docker"},
                  {"src/main.rs", "_rust"},
                  {"art.svg", "_svg"},
+                 {"controls/Chooser.QML", "_qml"},
+                 {"docs/names.xsl", "_xml"},
+                 {"theme.diff", "_patch"},
+                 {"change.PATCH", "_patch"},
                  {"src.py/constructor", "_default"},
                  {"book.__proto__", "_default"},
                  {"plain", "_default"}};
@@ -6239,8 +6376,24 @@ Icon {
       QVERIFY2(icon->property("outline").toString().startsWith('M'),
                entry.path);
     }
+    // A detected language (for example via a shebang) also identifies
+    // a file with no suffix. An explicit name still wins.
+    for (const auto &value : syntax::languages()) {
+      const auto language = value.toMap();
+      const auto id = language.value("id").toString();
+      icon->setProperty("file", "run");
+      icon->setProperty("language", id);
+      const auto glyph = icon->property("name").toString();
+      QVERIFY2(glyph != "_default", qPrintable(id));
+      QVERIFY2(icon->property("outline").toString().startsWith('M'),
+               qPrintable(id));
+      icon->setProperty("language", "");
+      icon->setProperty("file", "main" + language.value("detail").toString());
+      QCOMPARE(icon->property("name").toString(), glyph);
+    }
     icon->setProperty("language", "python");
-    QCOMPARE(icon->property("name").toString(), "_python");
+    icon->setProperty("file", "main.cpp");
+    QCOMPARE(icon->property("name").toString(), "_cpp");
     icon->setProperty("language", "");
 
     // A selected row still shows the file's ink except in high contrast,
@@ -6266,6 +6419,12 @@ Icon {
         QCOMPARE(colors.removeDuplicates(), 0);
         QVERIFY(colors != previous);
         previous = colors;
+        const auto ink = [&](const char *file) {
+          icon->setProperty("file", file);
+          return icon->property("paint").value<QColor>();
+        };
+        QVERIFY(ink("a.cpp") != ink("a.cs"));
+        QVERIFY(ink("b.java") != ink("b.kt"));
       }
     }
   }
@@ -6315,6 +6474,8 @@ Icon {
         QCOMPARE(color("composerActive"), color("raised"));
         QCOMPARE(color("fieldActive"), color("raised"));
         QCOMPARE(color("draftLine"), color("inputLine"));
+        QCOMPARE(color("pickerEdge"), color("focusBorder"));
+        QCOMPARE(color("pickerRow"), color("rowSelected"));
         continue;
       }
       QVERIFY(fileInk("folder").isValid());
@@ -6328,6 +6489,14 @@ Icon {
       const int edge = color("draftLine").red();
       for (const auto *role : {"composer", "composerActive"})
         QVERIFY(qAbs(edge - color(role).red()) < 52);
+      // A popup must separate from its rail by its paper; no luminous
+      // outer rim, and no colored stripe on the active row.
+      const QColor popup = color("pickerPaper");
+      QVERIFY(popup.isValid() && neutral(popup));
+      QVERIFY(popup != color("surface"));
+      QVERIFY(color("pickerEdge").lightness() <= popup.lightness());
+      QCOMPARE(color("menuSelection"), color("pickerRow"));
+      QVERIFY(color("pickerRow") != popup && neutral(color("pickerRow")));
       QVERIFY(neutral(color("fieldLine")));
       QVERIFY(neutral(color("fieldPaper")));
       QVERIFY(color("fieldActive").red() > color("fieldPaper").red());
@@ -6342,6 +6511,126 @@ Icon {
                  role);
       }
     }
+  }
+
+  void choiceFitsAfterAFontOrLanguageChange() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    auto prefs = appearance.preferences();
+    prefs["language"] = "en";
+    prefs["interfacePx"] = 13;
+    QVERIFY(appearance.save(prefs).isEmpty());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/ChoiceField.qml");
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+import NeverD.Harness
+ChoiceField {
+    width: fittingWidth
+    font.pointSize: Theme.smallPointSize
+    model: [qsTranslate("GitHistoryDialog", "Message"),
+            qsTranslate("GitHistoryDialog", "Author")]
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("SizedChoice.qml")));
+    QQuickWindow window;
+    window.resize(400, 100);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *picker = qobject_cast<QQuickItem *>(root.get());
+    QVERIFY(picker);
+    picker->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *caption = picker->property("contentItem").value<QQuickItem *>();
+    QVERIFY(caption);
+    const auto original = picker->width();
+    prefs["interfacePx"] = 22;
+    QVERIFY(appearance.save(prefs).isEmpty());
+    QTRY_VERIFY(picker->width() > original);
+    QTRY_VERIFY(!caption->property("truncated").toBool());
+
+    // Same number of choices, different text and advances.
+    prefs["language"] = "zh-CN";
+    QVERIFY(appearance.save(prefs).isEmpty());
+    engine.retranslate();
+    QTRY_COMPARE(caption->property("text").toString(), "提交说明");
+    QTRY_VERIFY(!caption->property("truncated").toBool());
+    QVERIFY(useEnglish(appearance).isEmpty());
+  }
+
+  void choiceKeepsHighlightedRowInView() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QVERIFY(useEnglish(appearance).isEmpty());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    const auto path = QFINDTESTDATA("../ui/ChoiceField.qml");
+    QQmlComponent component(&engine, QUrl::fromLocalFile(path));
+    QQuickWindow window;
+    window.resize(370, 420);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *choice = qobject_cast<QQuickItem *>(root.get());
+    QVERIFY(choice);
+    choice->setParentItem(window.contentItem());
+    choice->setWidth(310);
+    QStringList sessions;
+    for (int i = 0; i < 67; ++i) {
+      const QString title = i % 4 == 2 ? QString("A long chapter ").repeated(6)
+                                       : QString("Notes ");
+      sessions << title + QString::number(i);
+    }
+    choice->setProperty("model", sessions);
+    choice->setProperty("currentIndex", 61);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    choice->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(&window, Qt::Key_Space);
+    auto *popup = choice->property("popup").value<QObject *>();
+    QVERIFY(popup);
+    QTRY_VERIFY(popup->property("opened").toBool());
+    auto *list = popup->property("contentItem").value<QQuickItem *>();
+    QVERIFY(list);
+    const auto checkRow = [&](int expected) {
+      QCoreApplication::processEvents();
+      QCOMPARE(choice->property("currentIndex").toInt(), 61);
+      QCOMPARE(choice->property("highlightedIndex").toInt(), expected);
+      auto *row = list->property("currentItem").value<QQuickItem *>();
+      QVERIFY(row);
+      QCOMPARE(row->property("index").toInt(), expected);
+      const auto y = row->mapToItem(list, QPointF()).y();
+      QVERIFY(y >= -1 && y + row->height() <= list->height() + 1);
+    };
+    checkRow(61);
+    for (int i = 0; i < 35; ++i)
+      QTest::keyClick(&window, Qt::Key_Up);
+    checkRow(26);
+    for (int i = 0; i < 40; ++i)
+      QTest::keyClick(&window, Qt::Key_Down);
+    checkRow(66);
+
+    // Switch from a wheel glide to the keyboard without moving the mouse.
+    // Delegates passing underneath the pointer must not retake the cursor.
+    const auto point =
+        list->mapToScene(list->boundingRect().center()).toPoint();
+    QTest::mouseMove(&window, point);
+    QTest::mouseMove(&window, point + QPoint(2, 0));
+    const auto before = list->property("contentY").toReal();
+    QWheelEvent wheel(point, window.mapToGlobal(point), {}, {0, 360},
+                      Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(&window, &wheel);
+    QVERIFY(list->property("contentY").toReal() < before);
+    const int expected = choice->property("highlightedIndex").toInt() - 1;
+    QTest::keyClick(&window, Qt::Key_Up);
+    QTRY_VERIFY(!list->property("scrolling").toBool());
+    checkRow(expected);
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_VERIFY(!popup->property("visible").toBool());
+    QCOMPARE(choice->property("currentIndex").toInt(), expected);
   }
 
   void formFocusChangesTheSurfaceNotTheEdges() {

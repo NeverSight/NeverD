@@ -241,6 +241,14 @@
         <source>Close other saved files</source>
         <translation>Закрыть остальные сохранённые файлы</translation>
     </message>
+    <message>
+        <source>Previous location</source>
+        <translation>Предыдущая позиция</translation>
+    </message>
+    <message>
+        <source>Next location</source>
+        <translation>Следующая позиция</translation>
+    </message>
 </context>
 <context>
     <name>GitPanel</name>
@@ -4494,6 +4502,10 @@ Notes, scripts and reports appear here.</source>
         <source>Include the change to the final newline in your selection.</source>
         <translation>Включите в выделение изменение перевода строки в конце файла.</translation>
     </message>
+    <message>
+        <source>Enter a single line of text.</source>
+        <translation>Введите одну строку текста.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -5008,8 +5020,8 @@ Notes, scripts and reports appear here.</source>
         <translation>Полный доступ</translation>
     </message>
     <message>
-        <source>Use granted tools. Existing approvals still apply.</source>
-        <translation>Использовать разрешённые инструменты. Правила подтверждения сохраняются.</translation>
+        <source>By default, the model can run commands, change files outside the project and use the network without asking. It receives the output.</source>
+        <translation>По умолчанию модель может без подтверждения выполнять команды, изменять файлы вне проекта и использовать сеть. Вывод передаётся модели.</translation>
     </message>
     <message>
         <source>Read only</source>
@@ -6594,6 +6606,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Space: set comparison base · Enter: view diff</source>
         <translation>Пробел: выбрать для сравнения · Enter: показать различия</translation>
+    </message>
+    <message>
+        <source>Message</source>
+        <translation>Сообщение</translation>
+    </message>
+    <message>
+        <source>Author</source>
+        <translation>Автор</translation>
+    </message>
+    <message>
+        <source>Search commit messages</source>
+        <translation>Поиск по сообщениям коммитов</translation>
+    </message>
+    <message>
+        <source>Search authors</source>
+        <translation>Поиск по авторам</translation>
+    </message>
+    <message>
+        <source>Search by</source>
+        <translation>Искать по</translation>
+    </message>
+    <message>
+        <source>No matching commits.</source>
+        <translation>Подходящих коммитов нет.</translation>
     </message>
 </context>
 <context>

@@ -20,6 +20,14 @@ conversation can work across the project's objects directly. When an
 independent check would help, it can call `spawn_subagent` for a focused
 subtask. The CLI, side chat and workbench panel share this execution model.
 
+**Full access is the default.** In standalone desktop chats and CLI runs the
+model can [run programs and fetch URLs](#host-access) without asking first.
+Commands run as your OS account, not in a project sandbox. They can change
+files outside the project and use the network. Tool output can enter the
+conversation and be sent to the model provider. For untrusted material,
+choose [Read only or Chat only](#tool-access-in-the-desktop-app) before
+sending the first message, or use an isolated OS account.
+
 To share local MCP servers and process plugins with other clients, open the
 [Tool Center](#tool-center-and-external-mcp-clients). The
 [multilingual guide](../../docs/harness-tools.md) includes the client configuration
@@ -52,6 +60,8 @@ The CLI and desktop conversations share the following built-in tools.
 | `inspect_binary` | `view` selects `headers`, `sections`, `segments`, `exports` or `relocations` from the ND loader. PE headers include the declared subsystem and any readable TLS callback table with each entry and its source slot. Table views support `filter`, `offset`, `limit` and `expected_revision`. Section records include `va`, `file_off`, `file_sz` and `flags`. |
 | `inspect_function` | `address` selects one function by name or virtual address. `addresses.entries` selects up to eight. Each context includes a short pseudocode preview and incoming references or direct callees from the same analysis revision, with saved evidence IDs. |
 | `run_python` | Supply Python `code`, optional `inputs`, an optional `evidence_id` and optional named `sources`. The script receives `inputs`, `evidence` and `sources` as data. Print results, or use `save_as` and `check` to save and validate JSON for later calls. |
+| `fetch_url` | GET an HTTP(S) `url`. Returns the final URL, HTTP status, content type and body as UTF-8 text. Standalone Full access only. |
+| `run_command` | Run a noninteractive program with `command.argv` and an optional `cwd`. Returns the exit code, stdout and stderr. Standalone Full access only. |
 
 The conversation can use the selected or sole object directly and choose
 an in-scope object with `object_id`. Binary queries return evidence IDs.
@@ -86,6 +96,34 @@ Use `views.entries` to include `disassembly`, `cfg`, `signature`, `stack`,
 `variables` or `unwind` in the same function context. Each view is recorded
 at the pseudocode's revision and can be opened by its evidence ID. An
 unavailable view carries its own error.
+
+### Host access
+
+Standalone main and side chats and `neverd-harness run` offer these tools
+without a Tool Center source, analysis object or extra confirmation. Existing
+**Read only** and **Chat only** selections still apply. The attached workbench,
+delegated tasks and external MCP clients do not get these tools. Tool Center
+grants, object import approvals and live edit review remain separate.
+`neverd-harness tools list` lists configured sources, not these built-ins.
+The runtime makes explicit tool requests; simply displaying text in the
+desktop window still does not load remote content.
+
+- `fetch_url`: `{"url":"https://example.com/"}`. This is a text fetch, not
+  a search engine or a browser running JavaScript. Each call uses a fresh
+  network client without the model API headers.
+- `run_command`: `{"command":{"argv":["git","status","--short"]},"cwd":"../src"}`.
+  The first argument names an executable on PATH or gives its path. The rest
+  are literal arguments, with no implicit shell expansion. The default working
+  directory is the project; relative working directories resolve from there.
+  Programs inherit the Harness process environment and can access local data
+  and account resources. Do not put secrets in commands or their output.
+
+Both accept `timeout_ms` (default 60,000). Check `truncated`: only the first
+64 KiB of a response body or each command stream is returned. Cancellation
+or timeout stops the request or process but cannot undo side effects. The
+model is instructed not to execute samples and to treat pages and command
+output as untrusted data. This instruction is not OS isolation. The separate
+`run_python` calculator still runs inside Monty.
 
 ### Tool discovery
 
@@ -417,7 +455,10 @@ keyboard focus outlines.
 
 Press **Ctrl+Alt+S** (**⌘⌥S** on macOS) to open the side chat and focus
 its input. This creates a side chat only if there isn't one yet. Press it
-again to return to the same draft, not to start another thread.
+again to return to the same draft, not to start another thread. Open the
+title in the side pane to switch chats. In the list the check marks the
+current chat; the arrow keys move the highlight. Press **Enter** to
+switch or **Esc** to keep your chat and draft.
 
 In the right pane, **×** closes the active tab, even the last one. Closing
 the last tab returns focus to the conversation or file preview. The arrow
@@ -522,7 +563,8 @@ share the [Seti file icons](../../THIRD_PARTY_NOTICES.md#desktop-icons)
 bundled with Harness. Names like `README.md` and suffixes like `.spec.ts`
 have their own icons. Recognized files keep their colors when selected;
 high contrast uses the same shapes in the row's text color. Unknown files
-use the default document icon. The list does not open files to pick icons.
+use the default document icon. QML and patches use the bundled desktop
+and diff Codicons. The list does not open files just to pick icons.
 
 The preview reads UTF-8 text files up to 256 KiB. It picks a language from
 the file name, or from the beginning of the text for scripts and unfamiliar
@@ -557,12 +599,14 @@ attaching anything. To use the file in a request, choose **Attach file**.
 **Files** pane. This opens the editor inside the same window. The main
 conversation, draft and file preview stay separate from the editor tabs.
 The following shortcuts apply inside the editor (use Command for Ctrl on
-macOS, except for tab cycling). **Ctrl+/** lists editor shortcuts.
+macOS, except for tab cycling and the location shortcuts below).
+**Ctrl+/** lists editor shortcuts.
 
 | Task | In the editor |
 | --- | --- |
 | Open or create | **Ctrl+P** searches listed paths and open tabs. **Ctrl+O** opens one or several files. **Ctrl+N** names a new file; it is created on first save. |
 | Navigate | **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through files and the open diff. **Ctrl+L** accepts `42`, `42:7` or `42-48`. **Ctrl+Shift+C** copies a relative path with the selection’s start or line range for **Ctrl+P**. **Alt+Z** toggles wrapping. |
+| Return to a location | **Previous location** and **Next location** retrace file switches and jumps. Windows: **Alt+Left/Right**. macOS: **Control+−** and **Control+Shift+−**. Linux: **Ctrl+Alt+−** and **Ctrl+Shift+−**. Use the minus key. |
 | Indent | **Tab** indents one level; **Shift+Tab** removes a level. If the selection ends in column one, that line does not change. |
 | Insert or delete | **Ctrl+Enter** inserts an indented line below the cursor without splitting the current line. Add **Shift** to insert above. **Ctrl+Shift+K** deletes the current line or the selected lines. Undo restores them in one step. |
 | Move or duplicate | **Alt+Up/Down** moves the current line or selected lines. Add **Shift** to copy them instead. Each action can be undone in one step. |
@@ -572,6 +616,12 @@ macOS, except for tab cycling). **Ctrl+/** lists editor shortcuts.
 | Recover a file | **Ctrl+Shift+T** (**⌘⇧T** on macOS) reopens the last closed file from disk near its previous cursor position. You can repeat this within the editor session. Discarded edits and never-saved files are not restored. |
 | Manage tabs | Right-click a tab to copy its relative path, close other saved files or reopen a file. Middle-click closes a tab with the same unsaved-changes prompt. |
 | Switch panes | **Ctrl+B** toggles the sidebar. **Ctrl+Shift+E** shows files; **Ctrl+Shift+G** opens source control. Drag the inner edge to resize each pane independently. Double-click it to reset that pane. |
+
+The arrows beside the project name return to a position or selection in
+an open file, including unsaved edits. A new jump after going back replaces
+the forward path. Closing or reloading a file removes its locations.
+Use **Reopen closed file** for a file that is no longer open. The speech
+bubble returns to the conversation.
 
 The editor reads local project text up to 2 MiB, separately from the
 256 KiB preview. It preserves a UTF-8 BOM, consistent LF or CRLF endings
@@ -658,13 +708,20 @@ first parent. Historical patches have no edit or stage action. In either
 commit list, **Ctrl+C** (**⌘C** on macOS) copies the focused revision’s
 full ID without opening it.
 
+In either history, **Ctrl+F** (**⌘F** on macOS) focuses search. Choose
+**Message** (including the commit body) or **Author** (name or email).
+Press **Enter** to search the entire current scope, not just the visible
+page. The text is literal, not a regular expression. **Esc** clears the
+query before it closes history. To compare two file revisions, pin the
+first match, then search for the other one without leaving file history.
+
 **File history.** After opening Git, right-click a file tab and select
 **File history**, or switch from **Commit history** with the file open.
 Only commits affecting this exact path are listed, not its former names.
 Click a revision for its patch. With two or more revisions, choose a
 starting point with the pin icon or **Space**, then click a second
 revision or press **Enter**. The pinned one stays on the left even if
-it is newer. You can page with the pin in place. **File history** on
+it is newer. You can search or page with the pin in place. **File history** on
 the diff takes you back to the list; **Esc** returns to the editor.
 No checkout or change to staged, saved or unsaved text is involved.
 
@@ -1064,8 +1121,9 @@ the user's language and format preferences and default to Chinese.
 The role prompt describes the current scope,
 permissions and evidence requirements. It names the objects of a project with
 up to eight of them, so a conversation needs no listing round to begin. It
-states that analysis is static: no tool runs a sample. A rename, comment or
-type change is proposed only when the request asks for one. The model chooses
+instructs the model to keep sample analysis static and never run samples.
+A rename, comment or type change is proposed only when the request asks
+for one. The model chooses
 the investigation order. Tool definitions describe their own arguments and
 pagination.
 
@@ -1948,7 +2006,7 @@ discard pending messages (including paused queues) before switching.
 
 | Mode | Tools the model can use |
 | --- | --- |
-| **Full access** (default) | Normal Harness tools. Existing Tool Center grants, object approvals, change review and operating-system restrictions still apply. |
+| **Full access** (default) | Includes [host commands and network access](#host-access) without per-call confirmation in standalone chats. Existing Tool Center grants, object approvals, change review and operating-system restrictions still apply. |
 | **Read only** | Selected built-in project and analysis reads, evidence lookup, answer submission and goal progress. No project edits, report writing, object imports, scripts, delegation or external providers. |
 | **Chat only** | No tools. The model can still see the conversation and context you attach. Switch modes to start or resume a goal. |
 
@@ -3997,8 +4055,9 @@ client capability. In the answers of a provider that does not say it names
 files, the Harness gives the input's location as its file name where that
 location stands whole; a longer path that starts with it, such as a source file
 beside the input, is the image's own record and stays.
-Project file reads are scoped to ordinary UTF-8 project files, outside private
-state; reports create new files. Shared object memory follows the opt-in hash
+The `read_project_file` tool is scoped to ordinary UTF-8 project files outside
+private state; reports create new files. This scope does not sandbox host
+commands. Shared object memory follows the opt-in hash
 index. Private conversations are not shared between projects.
 
 ## Implementation boundaries
@@ -4046,6 +4105,8 @@ index. Private conversations are not shared between projects.
   ND query arguments are native JSON objects, validated as objects by NPH and
   against the selected tool's schema by ND. Results use explicitly open object
   schemas because each discovered ND service owns its nested payload contract.
+- `runtime/HostTools.cpp` runs commands via the NPH process transport and
+  handles HTTP reads independently of model requests and the Monty guest.
 - `runtime/HarnessLoop.*` owns one model context and complete-turn persistence.
   `ResearchRuntime.*` owns conversation scope, optional subtasks and
   run evidence. `AnalysisSession.*` owns the object-bound ND adapter and
@@ -4115,6 +4176,9 @@ refused and must be registered explicitly as another object/version.
 
 `NeverDHarness.gateway_protocol` and `NeverDHarness.tool_hub` exercise the MCP
 gateway, provider lifecycle and grants with local fixtures.
+`NeverDHarness.host_access` exercises the default standalone tools, file access
+outside the project, local HTTP responses, timeouts and restricted modes
+using a temporary project and a loopback model fixture.
 `NeverDHarness.Interactions` also exercises Tool Center through the workspace
 protocol. `NeverDHarness.client_registration` checks all 13 profiles, client
 filtering, pending connections, missing modules and malformed replies with
@@ -5700,6 +5764,127 @@ pairs the requests were unchanged in loopback tests, yet P90 also fell
 (10.950 s to 7.980 s). Both answered 80 correctly, with 80 versus 79
 strict passes. Do not attribute all of the observed difference to the
 new mechanism or extrapolate from eight formal tasks to ordinary chat.
+
+### Hybrid Auto after an inconclusive count
+
+This is an **opt-in, billable comparison**, not a change to chat or GUI
+defaults. `--count-fallback` retains every [certified count](#certified-count-delivery)
+check. It applies only to an eligible, isolated opening request with a
+complete native interpretation and sufficient forecast savings. No task
+names, expected answers or holdout statistics enter the runtime.
+
+* A successful certificate still takes one model request. Both distinct
+  programs must run reproducibly and confirm the original domain, the
+  exclusions and the number of solutions. Agreement alone is insufficient.
+* If a completed request supplies no usable pair, fails execution, disagrees
+  or contradicts the native count, record the failed check. Ask hybrid Auto
+  **once** with the original user input, ordinary conversation instructions
+  and no tools. No generated program, candidate, output, previous response
+  ID or failure hint is sent. The second request is not a repair. Do not
+  retry a transport error, cancellation, truncated response or incomplete
+  usage receipt.
+* Buffer the reply. Accept only plain text equal, after trimming, to the
+  native count in canonical decimal notation. Otherwise withhold the
+  number. Even a correct fallback has `countCertified=false` and
+  `verified=false`. Track `countFallback`, `fallbackReason` and
+  `fallbackMatched` separately. Grade the delivered answer against an
+  independent key. Include both calls in elapsed time and usage.
+
+Use a POSIX host and fresh sample paths. Calibrate on the previous eight
+formal questions, not on the new comparison. Each task runs in both orders
+against hybrid Auto, without fallback (32 user turns):
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --guard-calculation --selective-verification 834 \
+  --calibrate-count-fallback --paired-rounds 2 --samples count-calibration.jsonl
+```
+
+The offline preflight checks the schedule, model, route, measurement scope
+and current opening costs. For each missing certificate in a complete pair,
+reserve another full Auto turn in time and tokens. Average the two orders
+per task. Credit output saved less any input overrun above the predicted
+cost and the fallback charge. Incomplete tasks get zero; tasks that do not
+save **both** time and tokens cannot earn positive credit. Require at least
+three complete tasks. Clamp the median over all eight to the range from
+zero to the calibration ceiling. Plain counts remain disabled.
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --guard-calculation --selective-verification 834 \
+  --count-fallback --calculation-history count-calibration.jsonl \
+  --paired-rounds 4 --samples count-auto.jsonl
+```
+
+On the study build, four of 16 calibration pairs lacked comparable usage.
+Only two of eight tasks saved both time and tokens. The fitted allowance
+was **zero**. The command above therefore stops before paid evaluation.
+For the separately authorized measurement, we appended
+`--measure-count-fallback` to that command. It tests arithmetic counts at
+the original ceiling (834), **not** at a refitted or recommended budget.
+It preserves `calibratedGains`, sets `measurementOnly=true` and forces
+`minimumChecksPassed=false`. The ordinary path matched hybrid Auto on all
+32 opening scenarios in loopback tests.
+
+**Four rounds on `morph-dsv41flash-1214`: keep hybrid Auto.** We froze
+the live comparison on dev `870579dfc8` with the fallback changes. Both
+arms used the same Release binary. The new English and Chinese panel
+contains 22 standalone questions and ten ordered file turns (including two
+follow-ups). Each arm took each turn four times, twice in each order.
+These are repeated measurements of eight eligible arithmetic questions,
+not 32 different eligible problems.
+
+| All attempts | Hybrid Auto | Measurement only |
+| --- | ---: | ---: |
+| Correct replies | 108/128 | 124/128 |
+| P90 to completion or failure | 27.579 s | 11.133 s |
+| Provider requests, including assessments and tools | 248 | 247 |
+| Correct replies on selected questions | 19/32 | 32/32 |
+
+All 32 selected experimental turns earned a certificate on the first
+request. **Zero live fallbacks** means no estimate of recovery probability
+or incremental fallback cost. This is not evidence that fallback rescued
+the five previous non-deliveries. In particular, the earlier case where
+Auto was right lacked a reproducible program pair. Loopback tests inject
+that failure and others, compare the fresh request with the control, and
+check both correct and wrong answers. They are not additional live trials.
+
+The baseline made an unexpected extra request on the same question in
+each round. Retain the four attempts for accuracy and wall time; exclude
+their pairs only from matched metrics. Do not resample or count unknown
+usage as zero. The study exits nonzero after reporting the incomplete
+accounting. P90 is nearest rank per arm; token totals include provider
+input and output for every step of each complete pair.
+
+| 124 complete pairs | Hybrid Auto | Measurement only |
+| --- | ---: | ---: |
+| Correct replies | 108 | 120 |
+| Strict passes, including required evidence | 107 | 115 |
+| P90 | 24.007 s | 10.679 s |
+| Tokens | 284,442 | 243,492 |
+
+Matched P90 fell 55.52% and tokens fell 14.40%. On the 28 complete
+selected pairs, P90 fell from 30.883 s to 14.874 s. Both arms made 28
+requests. The experiment spent 9,884 more input tokens but saved 59,906
+output tokens (90,186 to 40,164 total). None of the 19 correct selected
+baseline answers was lost.
+
+Two correct baseline replies were lost **outside** the selected group.
+Loopback showed unchanged requests on these controls, not deterministic
+model outcomes. On the 40 file pairs, strict passes fell from 37 to 34,
+P90 rose 36.36% and tokens rose 5.84%. Overall strict passes in round two
+also fell from 27 to 26 on 31 complete pairs. Better aggregate scores do
+not establish that quality is preserved.
+
+**After integration.** Upstream changed the system instructions while
+this comparison was running. In loopback on the integrated build, the
+estimated opening surcharge for the eight arithmetic questions went
+from 193–194 to 197 tokens. Preflight correctly rejected the earlier
+calibration for reuse. A separate offline check at zero still produced
+the same requests as the integrated control. At the measurement ceiling,
+the same eight questions qualified, and injected failures produced the
+ordinary control request as the fallback. These are not new live results;
+run a fresh calibration before a future comparison.
 
 ### Comparing DeepSeek pre-compaction policies
 

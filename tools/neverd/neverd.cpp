@@ -376,12 +376,17 @@ static int realMain(int Argc, char *Argv[]) {
         },
         nullptr);
   }
-  // A binary file reads as --loader and its placement say.
-  if (!LoadLoader.empty() || !LoadCacheImage.empty()) {
-    json::Object Options{{macho_loader::cache_load::kLoaderKey,
-                          LoadLoader.empty()
-                              ? std::string(macho_loader::cache_load::kLoader)
-                              : LoadLoader.getValue()}};
+  // A binary file reads as --loader and its placement say, and a universal
+  // Mach-O file as the slice --macho-slice names.
+  if (!LoadLoader.empty() || !LoadCacheImage.empty() ||
+      !LoadMachOSlice.empty()) {
+    json::Object Options;
+    if (!LoadLoader.empty() || !LoadCacheImage.empty())
+      Options[macho_loader::cache_load::kLoaderKey] =
+          LoadLoader.empty() ? std::string(macho_loader::cache_load::kLoader)
+                             : LoadLoader.getValue();
+    if (!LoadMachOSlice.empty())
+      Options["macho_slice"] = LoadMachOSlice.getValue();
     if (!LoadCacheImage.empty())
       Options[macho_loader::cache_load::kImageKey] = LoadCacheImage.getValue();
     if (!LoadProcessor.empty())
@@ -423,7 +428,8 @@ static int realMain(int Argc, char *Argv[]) {
     return 1;
   }
   // The input is read this way from now on, as the GUI keeps it.
-  if ((!LoadLoader.empty() || !LoadCacheImage.empty()) &&
+  if ((!LoadLoader.empty() || !LoadCacheImage.empty() ||
+       !LoadMachOSlice.empty()) &&
       neverd_load_options_save(Sess) != 0)
     WithColor::warning() << "load options were not kept: "
                          << takeLastError(Sess) << "\n";

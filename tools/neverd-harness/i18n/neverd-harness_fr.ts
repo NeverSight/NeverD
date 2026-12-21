@@ -241,6 +241,14 @@
         <source>Close other saved files</source>
         <translation>Fermer les autres fichiers enregistrés</translation>
     </message>
+    <message>
+        <source>Previous location</source>
+        <translation>Emplacement précédent</translation>
+    </message>
+    <message>
+        <source>Next location</source>
+        <translation>Emplacement suivant</translation>
+    </message>
 </context>
 <context>
     <name>GitPanel</name>
@@ -4494,6 +4502,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <source>Include the change to the final newline in your selection.</source>
         <translation>Sélectionnez aussi la modification du saut de ligne final.</translation>
     </message>
+    <message>
+        <source>Enter a single line of text.</source>
+        <translation>Saisissez une seule ligne de texte.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -5008,8 +5020,8 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <translation>Accès complet</translation>
     </message>
     <message>
-        <source>Use granted tools. Existing approvals still apply.</source>
-        <translation>Utiliser les outils autorisés. Les validations restent en vigueur.</translation>
+        <source>By default, the model can run commands, change files outside the project and use the network without asking. It receives the output.</source>
+        <translation>Par défaut, le modèle peut exécuter des commandes, modifier des fichiers hors du projet et accéder au réseau sans confirmation. Il reçoit les résultats.</translation>
     </message>
     <message>
         <source>Read only</source>
@@ -6594,6 +6606,30 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>Space: set comparison base · Enter: view diff</source>
         <translation>Espace : définir la base · Entrée : voir les différences</translation>
+    </message>
+    <message>
+        <source>Message</source>
+        <translation>Message</translation>
+    </message>
+    <message>
+        <source>Author</source>
+        <translation>Auteur</translation>
+    </message>
+    <message>
+        <source>Search commit messages</source>
+        <translation>Rechercher dans les messages de commit</translation>
+    </message>
+    <message>
+        <source>Search authors</source>
+        <translation>Rechercher des auteurs</translation>
+    </message>
+    <message>
+        <source>Search by</source>
+        <translation>Rechercher par</translation>
+    </message>
+    <message>
+        <source>No matching commits.</source>
+        <translation>Aucun commit correspondant.</translation>
     </message>
 </context>
 <context>

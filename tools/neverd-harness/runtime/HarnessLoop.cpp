@@ -961,7 +961,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
   connect(&Client, &ModelClient::awaitingOutputChanged, this,
           &HarnessLoop::changed);
   connect(&Client, &ModelClient::textDelta, this, [this](const QString &text) {
-    if (!JudgingEffort && !Usage.Compacting && !OutputSchema)
+    if (!JudgingEffort && !Usage.Compacting && !OutputSchema && !CountProof)
       appendText(text);
   });
   connect(&Client, &ModelClient::finished, this, [this](ModelTurn turn) {
@@ -1041,19 +1041,46 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
       acceptCompaction(turn);
       return;
     }
-    // One generation means no argument repair, continuation or retry.
-    // Keep an unanswered attempt rather than billing a second request.
-    if (Calculation == CalculationPhase::LocalPair) {
+    // No argument repair, continuation or transport retry. Only an
+    // explicitly enabled, completed but inconclusive check can ask Auto.
+    if (Calculation == CalculationPhase::LocalPair ||
+        Calculation == CalculationPhase::CountFallback) {
       if (!turn.Error.isEmpty() || turn.OutputLimited ||
-          turn.Interrupted != ModelTurn::Interruption::None) {
+          turn.Interrupted != ModelTurn::Interruption::None ||
+          (CountProof && !CalculationOpening.isEmpty() &&
+           (turn.Rejected || turn.UsageIncomplete ||
+            turn.ReportedModelChanged))) {
         complete({}, turn.Error.isEmpty()
                          ? tr("The model returned an empty answer.")
                          : turn.Error);
         return;
       }
+      if (Calculation == CalculationPhase::CountFallback) {
+        // A fresh tool-free reply is NOT a successful double check. Still
+        // reject guesses, commentary and wrong integers before publication.
+        if (!PendingSteers.isEmpty()) {
+          if (applySteering())
+            QTimer::singleShot(0, this, &HarnessLoop::next);
+          return;
+        }
+        const auto answer = turn.Text.trimmed();
+        const bool matched = turn.TextOnly && turn.Calls.isEmpty() &&
+                             answer == QString::number(CountProof->Solutions);
+        if (!audit({{"kind", "count_fallback_result"}, {"matched", matched}}))
+          return;
+        const auto reply = matched ? answer
+                                   : tr("The count could not be verified. No "
+                                        "number was returned.");
+        Current.append(ProviderCodec::message("assistant", reply));
+        emit textDelta(reply);
+        complete(reply);
+        return;
+      }
       if (CountProof) {
         if (turn.Calls.size() != 1 ||
             turn.Calls.first().Name != "verify_calculation") {
+          if (beginCountFallback())
+            return;
           complete(
               {},
               tr("The count could not be verified. No number was returned."),
@@ -2366,7 +2393,7 @@ bool HarnessLoop::preferDirectFileReply() const {
 }
 
 QString HarnessLoop::requestInstructions() const {
-  if (CountProof)
+  if (CountProof && Calculation == CalculationPhase::LocalPair)
     return CalculationSystem +
            "Submit one verify_calculation call. In code print the count of "
            "integer solutions. In complement independently count tuples "
@@ -2427,7 +2454,8 @@ QString HarnessLoop::requestInstructions() const {
   // history. Keep the same role before and after a restart.
   const bool conversation = !ConversationSystem.isEmpty() &&
                             !System.isEmpty() && VisibleTools.isEmpty() &&
-                            CompletedCalls.isEmpty();
+                            (CompletedCalls.isEmpty() ||
+                             Calculation == CalculationPhase::CountFallback);
   QString instructions = conversation ? ConversationSystem : System;
   if (ReviewTokens)
     instructions +=
@@ -2667,6 +2695,28 @@ void HarnessLoop::describeDecompilationRepresentations() {
     return;
   }
 }
+bool HarnessLoop::beginCountFallback() {
+  if (!CountProof || Calculation != CalculationPhase::LocalPair ||
+      CalculationOpening.isEmpty() || !PendingSteers.isEmpty() || Cancelling)
+    return false;
+  if (!audit({{"kind", "calculation_check"},
+              {"hasValue", false},
+              {"matched", false},
+              {"repair", false},
+              {"certifiedCount", false},
+              {"countFallback", true}}))
+    return true;
+  // Keep both charges and the original audit events. Restore only the
+  // opening user input, not any generated code, output or reasoning.
+  Calculation = CalculationPhase::CountFallback;
+  Current = CalculationOpening;
+  ExchangeStarts.clear();
+  LastBatch = ToolBatch::None;
+  AllowTextContinuation = CompactCalculation = false;
+  QTimer::singleShot(0, this, &HarnessLoop::next);
+  return true;
+}
+
 void HarnessLoop::finishText(const QString &text) {
   if (Calculation == CalculationPhase::Complement) {
     // A tool-free guess is not a second method. The final turn still
@@ -4056,6 +4106,7 @@ void HarnessLoop::next() {
   }
   QString error;
   const bool omitTools = TextOnlyTrial ||
+                         Calculation == CalculationPhase::CountFallback ||
                          RecoveryDetail.contains("resourceRetry") ||
                          Calculation == CalculationPhase::Review ||
                          Calculation == CalculationPhase::Reconcile ||
@@ -4132,7 +4183,9 @@ void HarnessLoop::next() {
                                        VisibleTools);
     }
   }
-  if (Calculation == CalculationPhase::Direct)
+  if (Calculation == CalculationPhase::Direct ||
+      (turn.CountFallback && CountProof && History == Current &&
+       Current.size() == 1))
     CalculationOpening = History;
   auto local = Usage.prepare(request, BeforeHandoff.has_value());
   // Drop the optional hint before it could cause compaction or take space
@@ -4342,9 +4395,12 @@ QString HarnessLoop::requestPhase() const {
 void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
                            const QJsonArray &input, const QJsonArray &tools,
                            const QJsonObject &estimate) {
-  // Even on recovery, never disclose an earlier method to the blind pass.
-  if (Calculation == CalculationPhase::Complement &&
-      (input != CalculationOpening || tools.isEmpty())) {
+  // Never disclose an earlier method or calculator result to a blind pass.
+  if ((Calculation == CalculationPhase::Complement &&
+       (input != CalculationOpening || tools.isEmpty())) ||
+      (Calculation == CalculationPhase::CountFallback &&
+       (input != CalculationOpening || !tools.isEmpty() || turn.NeedsJudge ||
+        turn.Reason != "complex" || turn.Request.ReasoningEffort != "high"))) {
     rejectInput();
     return;
   }
@@ -4368,15 +4424,16 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
     receipt["verifyCalculation"] = true;
   if (Calculation != CalculationPhase::Off) {
     receipt["calculationPhase"] =
-        CountProof                                    ? "certified_count"
-        : Calculation == CalculationPhase::LocalPair  ? "local_pair"
-        : Calculation == CalculationPhase::Direct     ? "direct"
-        : Calculation == CalculationPhase::Complement ? "complement"
-        : Calculation == CalculationPhase::Reconcile  ? "reconcile"
-        : Calculation == CalculationPhase::Compute    ? "compute"
-        : Calculation == CalculationPhase::Review     ? "review"
-        : Calculation == CalculationPhase::Repair     ? "repair"
-                                                      : "final";
+        Calculation == CalculationPhase::CountFallback ? "hybrid_fallback"
+        : CountProof                                   ? "certified_count"
+        : Calculation == CalculationPhase::LocalPair   ? "local_pair"
+        : Calculation == CalculationPhase::Direct      ? "direct"
+        : Calculation == CalculationPhase::Complement  ? "complement"
+        : Calculation == CalculationPhase::Reconcile   ? "reconcile"
+        : Calculation == CalculationPhase::Compute     ? "compute"
+        : Calculation == CalculationPhase::Review      ? "review"
+        : Calculation == CalculationPhase::Repair      ? "repair"
+                                                       : "final";
   }
   if (turn.CalculationCost) {
     receipt["calculationCost"] = turn.CalculationCost;
@@ -5962,6 +6019,8 @@ void HarnessLoop::invokeNext() {
     if (PendingToolSave == ToolSave::AfterBatch && !saveToolProgress())
       return;
     if (!localAnswer.isEmpty()) {
+      if (CalculationValue.isEmpty() && beginCountFallback())
+        return;
       // Persist both receipts before the declared or certified answer.
       // Raw tool output is never an assistant message.
       Current.append(ProviderCodec::message("assistant", localAnswer));

@@ -241,6 +241,14 @@
         <source>Close other saved files</source>
         <translation>إغلاق الملفات الأخرى المحفوظة</translation>
     </message>
+    <message>
+        <source>Previous location</source>
+        <translation>الموضع السابق</translation>
+    </message>
+    <message>
+        <source>Next location</source>
+        <translation>الموضع التالي</translation>
+    </message>
 </context>
 <context>
     <name>GitPanel</name>
@@ -4494,6 +4502,10 @@ Notes, scripts and reports appear here.</source>
         <source>Include the change to the final newline in your selection.</source>
         <translation>ضمّن في التحديد التغيير في فاصل السطر الأخير.</translation>
     </message>
+    <message>
+        <source>Enter a single line of text.</source>
+        <translation>أدخل نصًا من سطر واحد.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -5008,8 +5020,8 @@ Notes, scripts and reports appear here.</source>
         <translation>وصول كامل</translation>
     </message>
     <message>
-        <source>Use granted tools. Existing approvals still apply.</source>
-        <translation>استخدام الأدوات المصرح بها مع الإبقاء على متطلبات الموافقة.</translation>
+        <source>By default, the model can run commands, change files outside the project and use the network without asking. It receives the output.</source>
+        <translation>يمكن للنموذج افتراضيًا تشغيل الأوامر وتعديل الملفات خارج المشروع واستخدام الشبكة دون طلب الإذن. تُرسل النتائج إلى النموذج.</translation>
     </message>
     <message>
         <source>Read only</source>
@@ -6594,6 +6606,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Space: set comparison base · Enter: view diff</source>
         <translation>مسافة: تعيين أساس المقارنة · إدخال: عرض الفروق</translation>
+    </message>
+    <message>
+        <source>Message</source>
+        <translation>الرسالة</translation>
+    </message>
+    <message>
+        <source>Author</source>
+        <translation>المؤلف</translation>
+    </message>
+    <message>
+        <source>Search commit messages</source>
+        <translation>البحث في رسائل الالتزام</translation>
+    </message>
+    <message>
+        <source>Search authors</source>
+        <translation>البحث عن المؤلفين</translation>
+    </message>
+    <message>
+        <source>Search by</source>
+        <translation>البحث حسب</translation>
+    </message>
+    <message>
+        <source>No matching commits.</source>
+        <translation>لا توجد التزامات مطابقة.</translation>
     </message>
 </context>
 <context>

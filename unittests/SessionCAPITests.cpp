@@ -6924,6 +6924,53 @@ TEST_F(SessionCAPITest, IdentifyListsWhatLoadingReads) {
   EXPECT_EQ(text(Rows[0]), "Binary file");
 }
 
+// A universal Mach-O file is read as the slice the load options name, by
+// the architecture its header gives, and the options keep that slice. A
+// slice the file does not have, and a file that is no universal one, are
+// refused with it.
+TEST_F(SessionCAPITest, LoadsTheUniversalSliceTheOptionsName) {
+  const auto FatPath =
+      write("slice-fat", makeFatMachO({makeObservedMachO(false, "_start"),
+                                       makeObservedMachO(true, "_start")}));
+  ASSERT_EQ(
+      neverd_session_set_load_options(Session, R"({"macho_slice":"x86_64"})"),
+      0);
+  ASSERT_EQ(neverd_session_load(Session, FatPath.c_str()), 1);
+  EXPECT_EQ(takeString(neverd_session_arch_name(Session)), "x86_64");
+  ASSERT_EQ(
+      neverd_session_set_load_options(Session, R"({"macho_slice":"arm64"})"),
+      0);
+  ASSERT_EQ(neverd_session_load(Session, FatPath.c_str()), 1);
+  EXPECT_EQ(takeString(neverd_session_arch_name(Session)), "aarch64");
+  EXPECT_EQ(takeString(neverd_session_load_options_json(Session)),
+            R"({"loader":"auto","macho_slice":"arm64"})");
+  ASSERT_EQ(
+      neverd_session_set_load_options(Session, R"({"macho_slice":"ppc"})"), 0);
+  EXPECT_EQ(neverd_session_load(Session, FatPath.c_str()), 0);
+  EXPECT_NE(takeString(neverd_last_error(Session))
+                .find("no slice for ppc that reads; its slices are x86_64, "
+                      "arm64"),
+            std::string::npos);
+  ASSERT_EQ(
+      neverd_session_set_load_options(Session, R"({"macho_slice":"arm64"})"),
+      0);
+  const auto ThinPath = write("slice-thin", makeObservedMachO(true, "_start"));
+  EXPECT_EQ(neverd_session_load(Session, ThinPath.c_str()), 0);
+  EXPECT_NE(takeString(neverd_last_error(Session)).find("not a universal one"),
+            std::string::npos);
+  const auto ELFPath = write("slice.elf", makeNativeELF(false));
+  EXPECT_EQ(neverd_session_load(Session, ELFPath.c_str()), 0);
+  EXPECT_NE(
+      takeString(neverd_last_error(Session)).find("no universal Mach-O file"),
+      std::string::npos);
+  // Only a file's own loader reads a slice of it.
+  EXPECT_EQ(neverd_session_set_load_options(
+                Session, R"({"loader":"binary","macho_slice":"arm64"})"),
+            -1);
+  EXPECT_EQ(neverd_session_set_load_options(Session, R"({"macho_slice":""})"),
+            -1);
+}
+
 TEST_F(SessionCAPITest, BinaryFilesReadTheirProcessorFromTheirBytes) {
   // This program's own code, cut from its ELF file: bytes no header
   // describes, which still name the processor they were built for.

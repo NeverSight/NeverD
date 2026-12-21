@@ -136,7 +136,7 @@ private:
                          QString &error);
   void drainSubtasks();
   void configureBuiltins(HarnessLoop *loop, const QString &bound,
-                         QString &error);
+                         bool hostTools, QString &error);
   void runScript(const HarnessLoop &loop, const QString &bound, Call call);
   // What to tell the model when the code spells out a value one byte away
   // from a record of its task, else nothing. Each difference is raised once.

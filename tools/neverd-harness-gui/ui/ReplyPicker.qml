@@ -46,7 +46,7 @@ Popup {
     onClosed: parts = []
     background: Rectangle {
         radius: Theme.radius
-        color: Theme.menu
+        color: Theme.pickerPaper
         border.color: Theme.pickerEdge
     }
     contentItem: ColumnLayout {
@@ -108,7 +108,7 @@ Popup {
                 onClicked: picker.choose(modelData)
                 background: Rectangle {
                     radius: Theme.toolRadius
-                    color: row.highlighted ? Theme.rowSelected : row.down ? Theme.pressed
+                    color: row.highlighted ? Theme.pickerRow : row.down ? Theme.pressed
                          : row.hovered ? Theme.chip : "transparent"
                     border.width: Theme.highContrast && (row.highlighted || row.hovered) ? 1 : 0
                     border.color: row.highlighted ? Theme.focusBorder : Theme.toolHoverBorder

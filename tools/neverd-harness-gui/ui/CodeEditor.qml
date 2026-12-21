@@ -17,6 +17,7 @@ FocusScope {
     readonly property bool canPeek: !!reviewed && reviewed.hunkCount > 0 && !searching
     onCanPeekChanged: if (!canPeek) peek.active = false
     property bool mayStage: false
+    signal leavingLocation()
     signal revealChange(int row)
     signal applyChange(int row)
     readonly property int currentHunk: showHunks ? revision.hunkAt(line) : 0
@@ -114,6 +115,36 @@ FocusScope {
         scroller.contentY = point.top
         Qt.callLater(reveal)
     }
+    // Keep a live selection, not offsets into a possibly edited document.
+    // Do not rewind the user's wrap setting, search term or undo stack.
+    property bool resuming: false
+    function selectionAnchor() {
+        return editor.selectionStart === editor.cursorPosition ? editor.selectionEnd : editor.selectionStart
+    }
+    function atVisit(point) {
+        const range = buffer.resolveMark(point.mark)
+        return range.x === selectionAnchor() && range.y === editor.cursorPosition
+    }
+    function visit() {
+        const rect = editor.cursorRectangle
+        const x = rect.x - scroller.contentX
+        const y = rect.y - scroller.contentY
+        const inView = x >= 0 && y >= 0 && x < scroller.width && y < scroller.height
+        return { page, mark: buffer.mark(selectionAnchor(), editor.cursorPosition), x, y, inView }
+    }
+    function resumeVisit(point) {
+        const range = buffer.resolveMark(point.mark)
+        if (range.x < 0) return
+        // Keep the caret in its old place on screen even after an insertion
+        // above it. Do not force it back into view if the reader scrolled away.
+        resuming = true
+        editor.select(range.x, range.y)
+        resuming = false
+        const rect = editor.cursorRectangle
+        const x = point.inView ? Math.min(point.x, scroller.width - rect.width) : point.x
+        const y = point.inView ? Math.min(point.y, scroller.height - rect.height) : point.y
+        pan(rect.x - x, rect.y - y)
+    }
     function focusEditor() {
         if (split.view) split.view.focusCode()
         else editor.forceActiveFocus(Qt.ShortcutFocusReason)
@@ -126,19 +157,18 @@ FocusScope {
         const location = last > first ? first + "-" + last : first + ":" + (start - buffer.lineStart(first) + 1)
         tools.copyText(title + ":" + location)
     }
-    function jump(address) {
+    function jump(address, remember = false) {
         const count = buffer.lineAt(editor.length)
         const target = SourceLocation.parse(address, count, editor.length, buffer)
         note = target ? "" : qsTr("No such line or column")
         if (!target) return false
         const start = target.start
-        if (target.first === target.last) {
-            editor.deselect()
-            editor.cursorPosition = start
-        } else {
-            const end = target.last === count ? editor.length : buffer.lineStart(target.last + 1) - 1
-            editor.select(end, start)
-        }
+        const end = target.first === target.last ? start
+            : target.last === count ? editor.length : buffer.lineStart(target.last + 1) - 1
+        if (remember && !diff && (editor.cursorPosition !== start || editor.selectionStart !== start
+                                  || editor.selectionEnd !== end))
+            leavingLocation()
+        editor.select(end, start)
         reveal()
         return true
     }
@@ -150,29 +180,32 @@ FocusScope {
         rows = buffer.visibleLines(first, last < 0 ? editor.length : last)
         if (peek.card) peek.align()
     }
-    function reveal() {
-        if (!visible || !ready || sideBySide) return
+    function pan(left, top) {
         pane.stopWheel()
         sideWheel.stop()
         scroller.cancelFlick()
+        scroller.contentY = Math.max(0, Math.min(top, scroller.contentHeight - scroller.height))
+        scroller.contentX = wrapped ? 0 : Math.max(0, Math.min(left, scroller.contentWidth - scroller.width))
+        updateRows()
+    }
+    function reveal() {
+        if (!visible || !ready || sideBySide) return
         const rect = editor.cursorRectangle
         let top = scroller.contentY
         const margin = Math.min(2 * metrics.height, scroller.height / 4)
         if (rect.y < top) top = rect.y - margin
         else if (rect.y + rect.height > top + scroller.height) top = rect.y + rect.height + margin - scroller.height
-        scroller.contentY = Math.max(0, Math.min(top, scroller.contentHeight - scroller.height))
         let left = scroller.contentX
         const edge = Theme.spaceMedium
         if (rect.x < left) left = rect.x - edge
         else if (rect.x + edge > left + scroller.width) left = rect.x + edge - scroller.width
-        scroller.contentX = wrapped ? 0 : Math.max(0, Math.min(left, scroller.contentWidth - scroller.width))
-        updateRows()
+        pan(left, top)
     }
     function trackCursor() {
         if (!ready) return
         line = buffer.lineAt(editor.cursorPosition)
         column = editor.cursorPosition - buffer.lineStart(line) + 1
-        if (editor.activeFocus) Qt.callLater(reveal)
+        if (editor.activeFocus && !resuming) Qt.callLater(reveal)
     }
     readonly property bool finding: mode === "find" || mode === "replace"
     readonly property string optionKeys: Qt.platform.os === "osx" ? "Ctrl+Alt+" : "Alt+"
@@ -223,7 +256,7 @@ FocusScope {
     }
     function next(previous, from = -1) {
         if (mode === "line") {
-            if (jump(term.text)) closeSearch()
+            if (jump(term.text, true)) closeSearch()
             return
         }
         if (!term.length) return

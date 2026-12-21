@@ -1880,10 +1880,19 @@ neverd::sdk::parseLoadOptions(llvm::StringRef Text) {
     return loadOptionsError("load options are not a JSON object");
   const auto Loader = Object->getString("loader");
   LoaderChoice Choice;
+  // The slice of a universal Mach-O file, which the file's own loader reads.
+  if (const auto *Field = Object->get("macho_slice")) {
+    const auto Slice = Field->getAsString();
+    if (!Slice || Slice->empty() || Slice->contains('\0') ||
+        (Loader && *Loader != AutomaticLoaderName))
+      return loadOptionsError("macho_slice names a slice of a universal "
+                              "Mach-O file, read by its own loader");
+    Choice.MachOSlice = Slice->str();
+  }
   using namespace macho_loader::cache_load;
   if (Object->get(kImageKey) || Loader == kLoader) {
     const auto Image = Object->getString(kImageKey);
-    if (Object->get("arm_function_modes") ||
+    if (Object->get("arm_function_modes") || !Choice.MachOSlice.empty() ||
         (Object->get(kLoaderKey) && !Loader) || !Image || Image->empty() ||
         Image->contains('\0') ||
         (Loader && *Loader != AutomaticLoaderName && *Loader != kLoader))
@@ -1970,6 +1979,8 @@ std::string neverd::sdk::loadOptionsJson(const LoaderChoice &Choice) {
     Object[macho_loader::cache_load::kImageKey] = Choice.MachOSharedCacheImage;
     return jsonToString(llvm::json::Value(std::move(Object)));
   }
+  if (!Choice.MachOSlice.empty())
+    Object["macho_slice"] = Choice.MachOSlice;
   if (!Choice.ARMFunctionModes.empty()) {
     llvm::json::Object Modes;
     for (const auto &[Entry, Mode] : Choice.ARMFunctionModes)

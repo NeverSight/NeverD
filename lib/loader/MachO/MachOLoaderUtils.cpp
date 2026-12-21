@@ -112,7 +112,8 @@ void appendRuntimeFunction(va_t Addr, std::vector<va_t> *Out,
 } // anonymous namespace
 
 std::optional<size_t>
-chooseUniversalSlice(const llvm::object::MachOUniversalBinary &Universal) {
+chooseUniversalSlice(const llvm::object::MachOUniversalBinary &Universal,
+                     llvm::StringRef Arch) {
   const auto reads =
       [](const llvm::object::MachOUniversalBinary::ObjectForArch &Slice) {
         auto Obj = Slice.getAsObjectFile();
@@ -121,6 +122,16 @@ chooseUniversalSlice(const llvm::object::MachOUniversalBinary &Universal) {
         llvm::consumeError(Obj.takeError());
         return false;
       };
+  // The slice the user named, and no other.
+  if (!Arch.empty()) {
+    size_t Index = 0;
+    for (const auto &Slice : Universal.objects()) {
+      if (Slice.getArchFlagName() == Arch)
+        return reads(Slice) ? std::optional<size_t>(Index) : std::nullopt;
+      ++Index;
+    }
+    return std::nullopt;
+  }
   // The first slice for the host architecture, as getObjectForArch finds it.
   const std::string Host =
       llvm::Triple(llvm::sys::getProcessTriple()).getArchName().str();
@@ -159,7 +170,7 @@ openMachOFile(const std::filesystem::path &Path) {
 }
 
 llvm::Expected<std::unique_ptr<llvm::object::MachOObjectFile>>
-openMachOBuffer(llvm::MemoryBufferRef Buffer) {
+openMachOBuffer(llvm::MemoryBufferRef Buffer, llvm::StringRef Arch) {
   auto BinaryOr = llvm::object::createBinary(Buffer);
   if (!BinaryOr)
     return BinaryOr.takeError();
@@ -168,7 +179,7 @@ openMachOBuffer(llvm::MemoryBufferRef Buffer) {
 
   if (auto *Universal =
           llvm::dyn_cast<llvm::object::MachOUniversalBinary>(Binary.get())) {
-    if (const auto Chosen = chooseUniversalSlice(*Universal)) {
+    if (const auto Chosen = chooseUniversalSlice(*Universal, Arch)) {
       size_t Index = 0;
       for (const auto &Slice : Universal->objects()) {
         if (Index++ != *Chosen)
@@ -180,10 +191,24 @@ openMachOBuffer(llvm::MemoryBufferRef Buffer) {
         break;
       }
     }
+    if (!Arch.empty()) {
+      // Say which slices there are.
+      std::string Names;
+      for (const auto &Slice : Universal->objects())
+        Names += (Names.empty() ? "" : ", ") + Slice.getArchFlagName();
+      return llvm::make_error<llvm::StringError>(
+          "macho: the universal file has no slice for " + Arch.str() +
+              " that reads; its slices are " + Names,
+          llvm::inconvertibleErrorCode());
+    }
     return llvm::make_error<llvm::StringError>(
         "macho: no slice in universal binary for host arch",
         llvm::inconvertibleErrorCode());
   }
+  if (!Arch.empty())
+    return llvm::make_error<llvm::StringError>(
+        "macho: a slice is chosen, but the file is not a universal one",
+        llvm::inconvertibleErrorCode());
 
   if (auto *Obj = llvm::dyn_cast<llvm::object::MachOObjectFile>(Binary.get())) {
     auto ObjCopy = llvm::object::MachOObjectFile::create(

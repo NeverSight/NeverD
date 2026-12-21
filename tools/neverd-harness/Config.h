@@ -50,6 +50,8 @@ inline constexpr qint64 kMaxPreviewBytes = 256 * 1024;
 // The opt-in editor keeps the original bytes in each tab for comparison.
 // The chat preview and its context attachment limits remain independent.
 inline constexpr qint64 kMaxEditorBytes = 2 * 1024 * 1024;
+// Live positions kept across the editor's two directions, not file snapshots.
+inline constexpr int kEditorNavigationLocations = 50;
 // A page of the editor's commit history, newest first.
 inline constexpr int kGitHistoryPageSize = 40;
 // One Git command (including hooks and explicit remote operations).
@@ -83,6 +85,8 @@ inline constexpr int kStringFilterGroupSize = 8;
 inline constexpr int kMaxStringFilterTerms = 4 * kStringFilterGroupSize;
 inline constexpr int kProjectSearchPage = 80;
 inline constexpr int kProjectSearchExcerpt = 320;
+// Keep a prefix of each command stream or HTTP body in the model transcript.
+inline constexpr qsizetype kHostResultBytes = 64 * 1024;
 // Brute-force checks that ran into a 10 s limit in recorded analysis runs
 // finished in 11 to 37 s when replayed; a few never finish.
 inline constexpr int kScriptSeconds = 60;

@@ -37,6 +37,7 @@ class ProjectDocument : public QObject {
   Q_PROPERTY(bool modified READ modified NOTIFY modifiedChanged)
   Q_PROPERTY(bool conflict READ conflict NOTIFY problemChanged)
   Q_PROPERTY(QString problem READ problem NOTIFY problemChanged)
+  Q_PROPERTY(int navigationLimit READ navigationLimit CONSTANT)
 
 public:
   using QObject::QObject;
@@ -64,6 +65,12 @@ public:
   Q_INVOKABLE int lineAt(int position) const;
   /// A reopened file may now have fewer lines or a different grapheme here.
   Q_INVOKABLE int restorePosition(int line, int column) const;
+
+  /// Live navigation marks follow edits. Unlike reopen locations they must
+  /// never outlive a tab or be resolved against replacement file contents.
+  int navigationLimit() const;
+  Q_INVOKABLE QTextCursor mark(int anchor, int position) const;
+  Q_INVOKABLE QPoint resolveMark(const QTextCursor &mark) const;
   Q_INVOKABLE QVariantList visibleLines(int first, int last) const;
   /// Follow the original selection through replacement and undo, independently
   /// of the moving cursor used to display each match.

@@ -241,6 +241,14 @@
         <source>Close other saved files</source>
         <translation>保存済みの他のファイルを閉じる</translation>
     </message>
+    <message>
+        <source>Previous location</source>
+        <translation>前の位置</translation>
+    </message>
+    <message>
+        <source>Next location</source>
+        <translation>次の位置</translation>
+    </message>
 </context>
 <context>
     <name>GitPanel</name>
@@ -4494,6 +4502,10 @@ Notes, scripts and reports appear here.</source>
         <source>Include the change to the final newline in your selection.</source>
         <translation>ファイル末尾の改行の変更も選択してください。</translation>
     </message>
+    <message>
+        <source>Enter a single line of text.</source>
+        <translation>1 行で入力してください。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -5008,8 +5020,8 @@ Notes, scripts and reports appear here.</source>
         <translation>フルアクセス</translation>
     </message>
     <message>
-        <source>Use granted tools. Existing approvals still apply.</source>
-        <translation>許可済みのツールを使用します。承認設定は変わりません。</translation>
+        <source>By default, the model can run commands, change files outside the project and use the network without asking. It receives the output.</source>
+        <translation>既定では、モデルは確認なしでコマンドを実行し、プロジェクト外のファイルを変更し、ネットワークを利用できます。出力はモデルに送信されます。</translation>
     </message>
     <message>
         <source>Read only</source>
@@ -6594,6 +6606,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Space: set comparison base · Enter: view diff</source>
         <translation>スペース：比較元に設定 · Enter：差分を表示</translation>
+    </message>
+    <message>
+        <source>Message</source>
+        <translation>メッセージ</translation>
+    </message>
+    <message>
+        <source>Author</source>
+        <translation>作成者</translation>
+    </message>
+    <message>
+        <source>Search commit messages</source>
+        <translation>コミットメッセージを検索</translation>
+    </message>
+    <message>
+        <source>Search authors</source>
+        <translation>作成者を検索</translation>
+    </message>
+    <message>
+        <source>Search by</source>
+        <translation>検索対象</translation>
+    </message>
+    <message>
+        <source>No matching commits.</source>
+        <translation>一致するコミットはありません。</translation>
     </message>
 </context>
 <context>

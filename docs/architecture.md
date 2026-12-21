@@ -3255,7 +3255,13 @@ and the root load-options file remembers the selection. Namespace locks
 canonicalize the real cache input before appending the install-name namespace.
 An existing session and its reanalysis preserve their selected image when
 another session changes that root file. Cache provenance does
-not make a packed projection a runnable standalone dylib.
+not make a packed projection a runnable standalone dylib. A universal
+Mach-O file is read as the slice of the host's architecture, else the first
+that reads, unless the load options name one by the architecture its header
+gives (`macho_slice: "arm64"`; the CLI's `--macho-slice arm64`): that slice
+and no other is read, a file without it is refused with the slices it has,
+and so is any file that is no universal Mach-O file. The root load-options
+file remembers the choice as it does a cache image's.
 For a selected dyld cache image, debug discovery does not inspect the container
 or automatically attach its adjacent companions. Explicit DWARF and MAP paths
 retain the existing selected-image architecture and identity checks.
@@ -18263,7 +18269,16 @@ says of neither that it is the pointer, and a function of the image is not
 taken for a routine of the library at its name: it says of a parameter
 passed on to it what its own body does with it. A register the text
 assigns stays a number: only a parameter kept in a frame slot is assigned
-as the pointer it is.
+as the pointer it is. So is a slot of the function's own frame, as wide as
+an address and given a value the text writes, a pointer to bytes where
+only bytes are read through what the text names as the slot, a read of it
+or a value stored in it, at it, a number of bytes from it or a number of
+elements from it, or where a routine takes it as a string: the slot is
+declared `uint8_t *local_18;` and read and moved as the parameter's is.
+Added to an address of the image, or to a number too far for a record's
+field, it is an index and stays a number. The text checker
+(`tools/neverd-bench/fast_text_check.py`) reads such a declaration as the
+slot's type.
 
 What an address of the image is counted from is an index into what lies
 there, and a number whatever is read through it: an address the code names

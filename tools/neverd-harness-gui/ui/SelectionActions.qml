@@ -70,8 +70,8 @@ Pane {
     }
     background: Rectangle {
         radius: Theme.radius
-        color: Theme.highContrast ? Theme.menu : Theme.light ? Theme.content : Theme.ink(0.10)
-        border.color: Theme.highContrast ? Theme.borderStrong : Theme.inputLine
+        color: Theme.pickerPaper
+        border.color: Theme.pickerEdge
     }
     contentItem: Row {
         id: actions

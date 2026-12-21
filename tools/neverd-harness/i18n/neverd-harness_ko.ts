@@ -241,6 +241,14 @@
         <source>Close other saved files</source>
         <translation>저장된 다른 파일 닫기</translation>
     </message>
+    <message>
+        <source>Previous location</source>
+        <translation>이전 위치</translation>
+    </message>
+    <message>
+        <source>Next location</source>
+        <translation>다음 위치</translation>
+    </message>
 </context>
 <context>
     <name>GitPanel</name>
@@ -4494,6 +4502,10 @@ Notes, scripts and reports appear here.</source>
         <source>Include the change to the final newline in your selection.</source>
         <translation>파일 끝의 줄 바꿈 변경 사항도 선택하세요.</translation>
     </message>
+    <message>
+        <source>Enter a single line of text.</source>
+        <translation>한 줄로 입력하세요.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -5008,8 +5020,8 @@ Notes, scripts and reports appear here.</source>
         <translation>전체 권한</translation>
     </message>
     <message>
-        <source>Use granted tools. Existing approvals still apply.</source>
-        <translation>허용된 도구를 사용합니다. 기존 승인 절차는 유지됩니다.</translation>
+        <source>By default, the model can run commands, change files outside the project and use the network without asking. It receives the output.</source>
+        <translation>기본적으로 모델은 확인 없이 명령을 실행하고 프로젝트 외부 파일을 변경하고 네트워크를 사용할 수 있습니다. 실행 결과가 모델에 전송됩니다.</translation>
     </message>
     <message>
         <source>Read only</source>
@@ -6594,6 +6606,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Space: set comparison base · Enter: view diff</source>
         <translation>스페이스바: 비교 기준 설정 · Enter: 변경 내용 보기</translation>
+    </message>
+    <message>
+        <source>Message</source>
+        <translation>메시지</translation>
+    </message>
+    <message>
+        <source>Author</source>
+        <translation>작성자</translation>
+    </message>
+    <message>
+        <source>Search commit messages</source>
+        <translation>커밋 메시지 검색</translation>
+    </message>
+    <message>
+        <source>Search authors</source>
+        <translation>작성자 검색</translation>
+    </message>
+    <message>
+        <source>Search by</source>
+        <translation>검색 기준</translation>
+    </message>
+    <message>
+        <source>No matching commits.</source>
+        <translation>일치하는 커밋이 없습니다.</translation>
     </message>
 </context>
 <context>

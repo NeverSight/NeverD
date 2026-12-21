@@ -73,6 +73,11 @@ public:
   /// the image as if stripped (BinaryImage::ReadsStaticSymbols).
   void setReadsStaticSymbols(bool Reads) { ReadsStaticSymbols = Reads; }
 
+  /// The slice of a universal file the next load reads, by the architecture
+  /// name its header gives (`arm64`, `x86_64`); empty reads the one the
+  /// format's loader picks. A load of a file with no such slice fails.
+  void setUniversalSlice(std::string Arch) { UniversalSlice = std::move(Arch); }
+
   /// Auto-detect the binary format from file content and return the
   /// appropriate loader.  Follows LLVM's factory pattern
   /// (cf. llvm::object::ObjectFile::createObjectFile).
@@ -89,6 +94,7 @@ protected:
   std::set<va_t> RestrictFunctionEntries;
   std::map<va_t, InstructionMode> ARMFunctionModes;
   bool ReadsStaticSymbols = true;
+  std::string UniversalSlice;
   LoadProgress Progress;
 
   /// File and buffer entry points share the same format parser. The optional

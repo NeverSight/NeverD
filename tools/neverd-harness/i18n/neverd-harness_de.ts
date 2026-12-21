@@ -241,6 +241,14 @@
         <source>Close other saved files</source>
         <translation>Andere gespeicherte Dateien schließen</translation>
     </message>
+    <message>
+        <source>Previous location</source>
+        <translation>Vorherige Position</translation>
+    </message>
+    <message>
+        <source>Next location</source>
+        <translation>Nächste Position</translation>
+    </message>
 </context>
 <context>
     <name>GitPanel</name>
@@ -4494,6 +4502,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <source>Include the change to the final newline in your selection.</source>
         <translation>Wählen Sie auch die Änderung am letzten Zeilenumbruch aus.</translation>
     </message>
+    <message>
+        <source>Enter a single line of text.</source>
+        <translation>Geben Sie eine einzelne Textzeile ein.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -5008,8 +5020,8 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Vollzugriff</translation>
     </message>
     <message>
-        <source>Use granted tools. Existing approvals still apply.</source>
-        <translation>Zugelassene Tools nutzen. Freigaben gelten weiterhin.</translation>
+        <source>By default, the model can run commands, change files outside the project and use the network without asking. It receives the output.</source>
+        <translation>Standardmäßig darf das Modell ohne Rückfrage Befehle ausführen, Dateien außerhalb des Projekts ändern und das Netzwerk nutzen. Es erhält die Ausgabe.</translation>
     </message>
     <message>
         <source>Read only</source>
@@ -6594,6 +6606,30 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Space: set comparison base · Enter: view diff</source>
         <translation>Leertaste: Vergleichsbasis festlegen · Eingabe: Diff anzeigen</translation>
+    </message>
+    <message>
+        <source>Message</source>
+        <translation>Nachricht</translation>
+    </message>
+    <message>
+        <source>Author</source>
+        <translation>Autor</translation>
+    </message>
+    <message>
+        <source>Search commit messages</source>
+        <translation>Commit-Nachrichten durchsuchen</translation>
+    </message>
+    <message>
+        <source>Search authors</source>
+        <translation>Nach Autoren suchen</translation>
+    </message>
+    <message>
+        <source>Search by</source>
+        <translation>Suchen nach</translation>
+    </message>
+    <message>
+        <source>No matching commits.</source>
+        <translation>Keine passenden Commits.</translation>
     </message>
 </context>
 <context>

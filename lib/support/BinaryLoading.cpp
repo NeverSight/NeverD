@@ -137,10 +137,16 @@ Expected<BinaryImage> loadBinary(const std::filesystem::path &Path,
     TheLoader->restrictFunctions(Opts.OnlyFunctionEntries);
   setARMFunctionModes(*TheLoader, Opts);
   TheLoader->setReadsStaticSymbols(Opts.ReadStaticSymbols);
+  TheLoader->setUniversalSlice(Opts.Choice.MachOSlice);
   Opts.Progress.report("identify", 1, 1);
   auto ImgOrErr = TheLoader->loadWithProgress(Path, Opts.Progress);
   if (!ImgOrErr)
     return ImgOrErr.takeError();
+  if (!Opts.Choice.MachOSlice.empty() &&
+      ImgOrErr->Format != BinaryFormat::MachO)
+    return make_error<StringError>(
+        "a slice is chosen, but the file is no universal Mach-O file",
+        inconvertibleErrorCode());
   if (Error E = checkLoadedOptions(*ImgOrErr, Opts))
     return std::move(E);
   Opts.Progress.report("metadata", 0, 1);

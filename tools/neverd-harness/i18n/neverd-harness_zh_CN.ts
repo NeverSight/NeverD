@@ -241,6 +241,14 @@
         <source>Close other saved files</source>
         <translation>关闭其他已保存的文件</translation>
     </message>
+    <message>
+        <source>Previous location</source>
+        <translation>上一处</translation>
+    </message>
+    <message>
+        <source>Next location</source>
+        <translation>下一处</translation>
+    </message>
 </context>
 <context>
     <name>GitPanel</name>
@@ -4494,6 +4502,10 @@ Notes, scripts and reports appear here.</source>
         <source>Include the change to the final newline in your selection.</source>
         <translation>请同时选中文件末尾的换行改动。</translation>
     </message>
+    <message>
+        <source>Enter a single line of text.</source>
+        <translation>请输入单行文本。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -5008,8 +5020,8 @@ Notes, scripts and reports appear here.</source>
         <translation>完整权限</translation>
     </message>
     <message>
-        <source>Use granted tools. Existing approvals still apply.</source>
-        <translation>可使用已授权的工具，仍按原设置审批。</translation>
+        <source>By default, the model can run commands, change files outside the project and use the network without asking. It receives the output.</source>
+        <translation>默认允许模型以你的身份运行命令、读写项目外的文件和联网，无需逐次确认。执行结果会发送给模型。</translation>
     </message>
     <message>
         <source>Read only</source>
@@ -6594,6 +6606,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Space: set comparison base · Enter: view diff</source>
         <translation>空格键设为比较起点 · 回车查看差异</translation>
+    </message>
+    <message>
+        <source>Message</source>
+        <translation>提交说明</translation>
+    </message>
+    <message>
+        <source>Author</source>
+        <translation>作者</translation>
+    </message>
+    <message>
+        <source>Search commit messages</source>
+        <translation>搜索提交说明</translation>
+    </message>
+    <message>
+        <source>Search authors</source>
+        <translation>搜索作者</translation>
+    </message>
+    <message>
+        <source>Search by</source>
+        <translation>搜索范围</translation>
+    </message>
+    <message>
+        <source>No matching commits.</source>
+        <translation>没有匹配的提交。</translation>
     </message>
 </context>
 <context>

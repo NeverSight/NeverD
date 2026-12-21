@@ -11,36 +11,42 @@ SheetDialog {
     required property ProjectGit repo
     property string activePath
     property bool fileOnly: false
+    property string applied: ""
+    readonly property bool filtering: !!applied || !!query.text
+    readonly property bool pending: query.text !== applied
+    readonly property bool choosing: field.popup.visible || query.inputMethodComposing
     readonly property string scope: fileOnly ? activePath : ""
     readonly property bool inScope: repo.historyPath === scope
     readonly property string baseId: inScope ? repo.comparisonBase : ""
-    // One row on the last page may still have a partner on another page.
-    readonly property bool canCompare: fileOnly && inScope
-                                       && (repo.historyPage > 0 || repo.moreHistory || repo.history.length > 1)
+    // A single hit may have a partner on another page or under a different query.
+    readonly property bool canCompare: fileOnly && inScope && (!!baseId || repo.historyPage > 0
+        || repo.moreHistory || repo.history.length > (applied ? 0 : 1))
     readonly property bool stacked: !fileOnly && availableWidth < Theme.baseMetrics.height * 32
     MarkdownDocument { id: clipboard }
     objectName: "gitHistoryDialog"
     parent: Overlay.overlay
     focus: true
     modal: true
-    closePolicy: Popup.CloseOnEscape
+    closePolicy: filtering || choosing ? Popup.NoAutoClose : Popup.CloseOnEscape
     implicitWidth: fileOnly ? 664 : 840
     width: Math.min(implicitWidth, parent.width - 48)
-    // Keep the divider and file panel still when selecting another commit.
-    // A short history can use a smaller sheet; paging keeps the full height.
+    // Size once from the unfiltered first page. A single match (or none)
+    // must not move the search box underneath the pointer.
+    property int pageRows: 7
     implicitHeight: {
         const line = Math.ceil(Theme.baseMetrics.height)
-        if (fileOnly && inScope && !repo.busy && !repo.problem && !canCompare)
-            return 2 * Theme.dialogPadding + 5 * Theme.rowHeight + 3 * line
+        const search = bar.implicitHeight + Theme.spaceSmall
+        if (fileOnly && pageRows < 2)
+            return search + 2 * Theme.dialogPadding + 5 * Theme.rowHeight + 3 * line
         // Reserve complete subject/author pairs in both lists. File history
         // also has a fixed command row below the last revision.
-        const rows = repo.historyPage ? 7 : Math.max(3, Math.min(7, repo.history.length))
+        const rows = Math.max(3, pageRows)
         const pitch = 2 * (line + Theme.spaceTiny + Theme.spaceSmall)
         const controls = (fileOnly ? 2 : 1) * (Theme.rowHeight + Theme.spaceSmall)
         const column = header.implicitHeight + topPadding + bottomPadding + controls + rows * pitch
-        if (fileOnly) return column
-        const fullPage = stacked || repo.historyPage || repo.history.length > 6
-        return Math.max(column, fullPage ? 552 : 394, 2 * Theme.dialogPadding + 6 * (Theme.rowHeight + line))
+        if (fileOnly) return search + column
+        const fullPage = stacked || pageRows > 6
+        return search + Math.max(column, fullPage ? 552 : 394, 2 * Theme.dialogPadding + 6 * (Theme.rowHeight + line))
     }
     height: Math.min(implicitHeight, parent.height - 48)
     padding: Theme.dialogPadding
@@ -63,6 +69,10 @@ SheetDialog {
             log.forceActiveFocus(Qt.ShortcutFocusReason)
             return
         }
+        applied = ""
+        query.clear()
+        field.currentIndex = 0
+        pageRows = 7
         activePath = path
         fileOnly = scoped
         repo.pinRevision("")
@@ -71,7 +81,29 @@ SheetDialog {
     }
     function load(page) {
         log.forceActiveFocus(Qt.ShortcutFocusReason)
-        repo.logPage(page, scope)
+        repo.logPage(page, scope, applied, field.currentIndex === 1)
+    }
+    function submit() {
+        if (repo.busy || query.inputMethodComposing) return
+        applied = query.text
+        load(0)
+    }
+    Shortcut {
+        enabled: sheet.opened && !sheet.choosing && !sheet.repo.busy
+        sequence: "Ctrl+F"
+        onActivated: {
+            query.forceActiveFocus(Qt.ShortcutFocusReason)
+            query.selectAll()
+        }
+    }
+    Shortcut {
+        enabled: sheet.opened && !sheet.choosing && sheet.filtering && !sheet.repo.busy
+        sequence: "Escape"
+        onActivated: {
+            query.clear()
+            if (sheet.applied) sheet.submit()
+            else log.forceActiveFocus(Qt.ShortcutFocusReason)
+        }
     }
     function pin(id) {
         repo.pinRevision(id === baseId ? "" : id)
@@ -82,6 +114,10 @@ SheetDialog {
         enabled: sheet.visible
         function onDiffReady() {
             if (sheet.repo.diffCommit) sheet.close()
+        }
+        function onHistoryChanged() {
+            if (sheet.inScope && !sheet.repo.historyPage && !sheet.applied && !sheet.repo.problem)
+                sheet.pageRows = Math.min(7, sheet.repo.history.length)
         }
         function onStatusChanged() { copied.stop() }
     }
@@ -113,6 +149,65 @@ SheetDialog {
     }
     contentItem: ColumnLayout {
         spacing: Theme.spaceSmall
+        // The query and its scope form one control. Git runs on submission,
+        // not on each keystroke. Clearing restores the complete timeline.
+        InputSurface {
+            id: bar
+            Layout.fillWidth: true
+            implicitHeight: Theme.controlHeight
+            focused: query.activeFocus
+            hovered: query.hovered
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: Theme.spaceTiny
+                anchors.rightMargin: Theme.spaceTiny
+                spacing: Theme.spaceTiny
+                enabled: !sheet.repo.busy
+                QueryField {
+                    id: query
+                    objectName: "gitHistoryQuery"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    inset: Theme.spaceSmall
+                    background: null
+                    placeholderText: field.currentIndex === 1 ? qsTr("Search authors") : qsTr("Search commit messages")
+                    onAccepted: sheet.submit()
+                    onResetClicked: if (sheet.applied) sheet.submit()
+                    Keys.onDownPressed: event => {
+                        if (inputMethodComposing) event.accepted = false
+                        else if (sheet.pending) sheet.submit()
+                        else log.forceActiveFocus(Qt.TabFocusReason)
+                    }
+                }
+                ActionButton {
+                    objectName: "gitHistorySubmit"
+                    glyph: "enter"
+                    visible: sheet.pending && !query.inputMethodComposing
+                    hint: query.placeholderText
+                    onClicked: sheet.submit()
+                }
+                Rectangle {
+                    implicitWidth: 1
+                    implicitHeight: Theme.iconSize
+                    color: Theme.highContrast ? Theme.border : Theme.inputLine
+                }
+                ChoiceField {
+                    id: field
+                    objectName: "gitHistoryField"
+                    quiet: true
+                    model: [qsTr("Message"), qsTr("Author")]
+                    Accessible.name: qsTr("Search by")
+                    font.pointSize: Theme.smallPointSize
+                    Layout.preferredWidth: Math.min(fittingWidth, bar.width / 3)
+                    popup.width: Math.max(width + Theme.iconSize, fittingWidth + Theme.spaceLarge)
+                    popup.x: mirrored ? 0 : width - popup.width
+                    onActivated: {
+                        if (query.length || sheet.applied) sheet.submit()
+                        else query.forceActiveFocus(Qt.ShortcutFocusReason)
+                    }
+                }
+            }
+        }
         GridLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -152,12 +247,14 @@ SheetDialog {
                         Layout.maximumWidth: parent.width * 0.44
                         font.pointSize: Theme.smallPointSize
                         onClicked: {
+                            sheet.pageRows = 7
                             sheet.fileOnly = !sheet.fileOnly
-                            sheet.load(0)
+                            sheet.submit()
                         }
                     }
                     RowLayout {
                         visible: sheet.inScope && (sheet.repo.historyPage > 0 || sheet.repo.moreHistory)
+                        enabled: !sheet.pending
                         spacing: Theme.spaceTiny
                         ActionButton {
                             objectName: "gitNewer"
@@ -204,8 +301,8 @@ SheetDialog {
                         visible: !sheet.repo.busy && !sheet.repo.problem && !log.count
                         anchors.centerIn: parent
                         width: parent.width
-                        glyph: "clock"
-                        text: qsTr("No commits for this path.")
+                        glyph: sheet.applied ? "search" : "clock"
+                        text: sheet.applied ? qsTr("No matching commits.") : qsTr("No commits for this path.")
                     }
                     delegate: ItemDelegate {
                         id: revision

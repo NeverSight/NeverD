@@ -423,6 +423,9 @@ uint64_t ParameterReads::places(const Candidate &W, bool &Unplaced) const {
     if (Index < 64)
       Mask |= uint64_t(1) << Index;
   };
+  // A slot of the function's own is in no register.
+  if (W.Cell == NoCell)
+    return Mask;
   Place(W.Cell);
   for (const auto &[Cell, Of] : Copies)
     if (Of == W.Cell)
@@ -453,6 +456,116 @@ void ParameterReads::accesses(
         N.Kind == ValueKind::Load && N.Aux == 0 && (Flow->leaves(N.A) & Mask) &&
         !Values.isStack(N.A))
       Out.emplace_back(N.A, N.Size);
+}
+
+void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
+                           llvm::ArrayRef<std::pair<Value, uint8_t>> Accesses,
+                           llvm::ArrayRef<uint32_t> Stores,
+                           llvm::ArrayRef<uint8_t> LeftOut) const {
+  if (Slots.empty())
+    return;
+  enum : uint8_t {
+    Byte = ParameterFact::ReadsByte,
+    Other = ParameterFact::ReadsOther,
+    Based = ParameterFact::IsBase,
+    Indexed = ParameterFact::IsIndex,
+  };
+  // The values stored whole in a slot, which the text reads as the slot
+  // where they are read after the store. Slots and stores are few: a list
+  // is looked through faster than a table.
+  const auto Home = [&](int64_t Offset) -> Candidate * {
+    for (Candidate &W : Slots)
+      if (W.Home == Offset)
+        return &W;
+    return nullptr;
+  };
+  llvm::SmallVector<std::pair<Value, Candidate *>, 8> StoredIn;
+  for (const uint32_t I : Stores)
+    if (!(I < LeftOut.size() && LeftOut[I]))
+      if (Candidate *W = Home(Values.stackOffset(Body->Statements[I].A)))
+        StoredIn.emplace_back(Body->Statements[I].B, W);
+  // The slot whose variable the text names \p V as: a read of the slot,
+  // or a value stored in it.
+  const auto SlotOf = [&](Value V) -> Candidate * {
+    const ValueNode &N = Values.node(V);
+    if (N.Kind == ValueKind::Load)
+      return N.Aux == 0 && N.Size == Registers.AddressBytes &&
+                     Values.isStack(N.A)
+                 ? Home(Values.stackOffset(N.A))
+                 : nullptr;
+    for (const auto &[Stored, W] : StoredIn)
+      if (Stored == V)
+        return W;
+    return nullptr;
+  };
+  const auto Image = [&](Value V) {
+    const ValueNode &N = Values.node(V);
+    return N.Kind == ValueKind::Constant &&
+           (N.Aux != ValueGraph::NotAddress ||
+            (this->Image.containsVA(Values.constantBits(V)) &&
+             !this->Image.containsVA(0)));
+  };
+  // Memory read or written at a slot's variable, a number of bytes from it,
+  // or a variable number of elements from it, is what it points to; added
+  // to an address of the image it is an index into what lies there.
+  for (const auto &[Address, Size] : Accesses) {
+    Candidate *W = SlotOf(Address);
+    if (const ValueNode &Sum = Values.node(Address);
+        !W && Sum.Kind == ValueKind::Operation && Sum.Opcode == NdOp::INT_ADD &&
+        Sum.B != NoValue) {
+      Candidate *Left = SlotOf(Sum.A), *Right = SlotOf(Sum.B);
+      if ((Left != nullptr) == (Right != nullptr))
+        continue;
+      W = Left ? Left : Right;
+      const Value Beside = Left ? Sum.B : Sum.A;
+      if (Image(Beside)) {
+        W->Seen |= Indexed;
+        continue;
+      }
+      if (Values.isConstant(Beside) && Values.node(Beside).Size <= 8) {
+        const int64_t Number = Values.signedConstant(Beside);
+        if (Number >= int64_t(limits::kMaxRecordOffset) ||
+            Number <= -int64_t(limits::kMaxRecordOffset)) {
+          W->Seen |= Indexed;
+          continue;
+        }
+        W->Seen |= Based;
+      }
+    } else if (W) {
+      W->Seen |= Based;
+    }
+    if (W)
+      W->Seen |= Size == 1 ? Byte : Other;
+  }
+  // What each destination a slot's variable is passed to does with it, as
+  // the facts know it.
+  if (!Flow->facts() || Registers.ArgumentsOnStack)
+    return;
+  const unsigned Integers = Registers.IntegerArguments.size();
+  for (uint32_t I : Transfers) {
+    if (I < LeftOut.size() && LeftOut[I])
+      continue;
+    const Statement &S = Body->Statements[I];
+    const llvm::ArrayRef<Value> Operands = Body->operands(S);
+    const CalleeFacts *Callee = nullptr;
+    bool Asked = false;
+    uint16_t Listed = 0;
+    for (unsigned K = 0;
+         K < Integers && K < kParameterFacts && K < Operands.size(); ++K) {
+      Candidate *W = SlotOf(Operands[K]);
+      if (!W)
+        continue;
+      if (!Asked) {
+        Asked = true;
+        if ((Callee = destination(S)))
+          Listed = Settled ? Flow->listed(S) : Flow->passed(S);
+      }
+      if (!Callee)
+        break;
+      if ((Listed >> K) & 1)
+        W->Seen |= Callee->Parameters[K].Uses;
+    }
+  }
 }
 
 void ParameterReads::pointers(
