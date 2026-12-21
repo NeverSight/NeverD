@@ -151,6 +151,17 @@ void scanSegmentCallsARM(const BinaryImage &Img, Decoder &Dec,
                          const Segment *Seg, va_t Start, va_t End,
                          std::set<va_t> &Out,
                          const Cancellation *Control = nullptr);
+/// The routines that code of one instruction state reaches only by a jump:
+/// the targets of the unconditional direct jumps that leave the routine
+/// they are in, added to \p Out. \p Entries are the routine starts other
+/// evidence names. Each routine's instructions are read from its start
+/// along its own branches as far as the next start known. A routine is one
+/// run of code, so a jump of it to before its start, or past the next
+/// start, goes to a routine of its own, as a call compiled into a jump
+/// does; each start found bounds a routine and is read in turn.
+void findARMTailJumpTargets(const BinaryImage &Img, Decoder &Dec,
+                            const std::set<va_t> &Entries, std::set<va_t> &Out,
+                            const Cancellation *Control = nullptr);
 void scanSegmentCallsMIPS(const BinaryImage &Img, Decoder &Dec,
                           const Segment *Seg, va_t Start, va_t End,
                           std::set<va_t> &Out,

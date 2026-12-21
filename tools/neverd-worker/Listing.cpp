@@ -1950,8 +1950,9 @@ struct Listing::Impl {
             ::neverd::limits::worker::kListingDataSymbolPageRows));
         if (!page.is_object())
           break;
-        for (const auto &row : page.value("symbols", Json::array()))
-          consumeDataSymbol(row);
+        if (const auto rows = page.find("symbols"); rows != page.end())
+          for (const auto &row : *rows)
+            consumeDataSymbol(row);
         const auto next = page.value("next", Json());
         if (!next.is_number_integer() && !next.is_number_unsigned())
           break;
@@ -2053,8 +2054,9 @@ struct Listing::Impl {
         cursor.reset();
         if (!page.is_object())
           break;
-        for (const auto &row : page.value("strings", Json::array()))
-          addString(row);
+        if (const auto rows = page.find("strings"); rows != page.end())
+          for (const auto &row : *rows)
+            addString(row);
         if (const auto next = page.value("next_addr", Json()); next.is_string())
           cursor = jsonAddress(next);
       }
@@ -2548,25 +2550,30 @@ struct Listing::Impl {
     if (!rows.is_array())
       return result;
     result.reserve(rows.size());
+    const Json missing;
+    const auto field = [&](const Json &row, const char *key) -> const Json & {
+      const auto it = row.find(key);
+      return it == row.end() ? missing : *it;
+    };
     for (const auto &row : rows) {
       Instruction instruction;
-      instruction.address = jsonAddress(row.value("addr", Json()));
+      instruction.address = jsonAddress(field(row, "addr"));
       instruction.size =
-          static_cast<std::uint32_t>(jsonCount(row.value("size", Json())));
+          static_cast<std::uint32_t>(jsonCount(field(row, "size")));
       instruction.mnemonic = row.value("mnemonic", std::string());
       instruction.operands = row.value("op_str", std::string());
       instruction.bytes = row.value("bytes", std::string());
       instruction.operandBits =
           row.value("operand_bits", std::vector<unsigned>());
       instruction.flow = parseFlow(row.value("flow", std::string()));
-      if (row.contains("target"))
-        instruction.target = jsonAddress(row["target"]);
-      if (const auto refs = row.value("refs", Json()); refs.is_array())
-        for (const auto &ref : refs)
+      if (const auto target = row.find("target"); target != row.end())
+        instruction.target = jsonAddress(*target);
+      if (const auto refs = row.find("refs");
+          refs != row.end() && refs->is_array())
+        for (const auto &ref : *refs)
           if (auto kind = parseRefKind(ref.value("kind", std::string()))) {
-            instruction.refs.push_back(
-                {jsonAddress(ref.value("to", Json())), *kind});
-            const auto width = jsonCount(ref.value("size", Json()));
+            instruction.refs.push_back({jsonAddress(field(ref, "to")), *kind});
+            const auto width = jsonCount(field(ref, "size"));
             if (width && width <= MaxDataAccessWidth)
               instruction.accessWidths[instruction.refs.back().first] =
                   static_cast<std::uint8_t>(width);

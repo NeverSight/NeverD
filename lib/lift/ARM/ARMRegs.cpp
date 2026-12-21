@@ -11,7 +11,53 @@
 
 #include "neverd/lift/ARM/ARMRegs.h"
 
+#include "neverd/support/ISAEncoding.h"
+
 namespace neverd {
+
+std::optional<std::pair<va_t, va_t>> armLiteralRead(const cs_insn &Insn,
+                                                    InstructionMode Mode) {
+  uint64_t Size = 0;
+  switch (Insn.id) {
+  case ARM_INS_LDR:
+  case ARM_INS_VLDR:
+    Size = 4;
+    break;
+  case ARM_INS_LDRB:
+  case ARM_INS_LDRSB:
+    Size = 1;
+    break;
+  case ARM_INS_LDRH:
+  case ARM_INS_LDRSH:
+    Size = 2;
+    break;
+  case ARM_INS_LDRD:
+    Size = 8;
+    break;
+  default:
+    return std::nullopt;
+  }
+  const cs_arm &Arm = Insn.detail->arm;
+  for (uint8_t Index = 0; Index < Arm.op_count; ++Index) {
+    const cs_arm_op &Op = Arm.operands[Index];
+    if (Insn.id == ARM_INS_VLDR && Op.type == ARM_OP_REG &&
+        Op.reg >= ARM_REG_D0 && Op.reg <= ARM_REG_D31)
+      Size = 8;
+    if (Op.type != ARM_OP_MEM || Op.mem.base != ARM_REG_PC ||
+        Op.mem.index != ARM_REG_INVALID)
+      continue;
+    // Thumb reads relative to the word-aligned PC, ARM to the instruction
+    // plus 8; an ARM offset below the PC is a subtracted one.
+    const int64_t Disp = Op.subtracted ? -static_cast<int64_t>(Op.mem.disp)
+                                       : static_cast<int64_t>(Op.mem.disp);
+    const va_t Base = Mode == InstructionMode::Thumb
+                          ? (Insn.address + 4) & ~va_t(3)
+                          : Insn.address + arm::kPCBias;
+    const va_t Begin = Base + static_cast<va_t>(Disp);
+    return std::make_pair(Begin, Begin + Size);
+  }
+  return std::nullopt;
+}
 
 RegInfo mapCapstoneReg(arm_reg Reg) {
   switch (Reg) {

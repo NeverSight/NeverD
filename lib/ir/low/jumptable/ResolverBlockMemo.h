@@ -80,6 +80,14 @@ public:
     Map &M = Maps[S];
     if (const auto I = M.find_as(K); I != M.end())
       return {{&M, *I}, false};
+    return emplace(K, std::forward<Args>(Values)...);
+  }
+  // On a charged lookup miss, let insert check uniqueness without another
+  // find. Unlike try_emplace, this constructs a value even on a duplicate.
+  template <typename... Args>
+  std::pair<Iterator, bool> emplace(const Key &K, Args &&...Values) {
+    const size_t S = shard(K);
+    Map &M = Maps[S];
     auto Entry = std::make_unique<Node>(
         std::piecewise_construct, std::forward_as_tuple(K),
         std::forward_as_tuple(std::forward<Args>(Values)...));

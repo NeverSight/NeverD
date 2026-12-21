@@ -451,8 +451,9 @@ void ListingView::accept(Fetch kind, const QJsonObject &payload, quint64 serial,
   std::deque<Line> fresh;
   for (const auto &value : rows) {
     QJsonObject row = value.toObject();
-    const Address item = addressValue(row.value("item")).value_or(0);
-    const int sub = row.value("sub").toInt();
+    const Address item =
+        addressValue(row.value(QStringLiteral("item"))).value_or(0);
+    const int sub = row.value(QStringLiteral("sub")).toInt();
     Line *was = nullptr;
     if (replaces) {
       const auto at = std::pair{item, sub};
@@ -598,22 +599,28 @@ ListingView::Line ListingView::lineOf(QJsonObject row, Address item, int sub,
                                       Line *was) {
   Line line;
   line.item = item;
-  line.itemSize = addressValue(row.value("item_size")).value_or(0);
-  line.address = addressValue(row.value("address")).value_or(line.item);
+  line.itemSize =
+      addressValue(row.value(QStringLiteral("item_size"))).value_or(0);
+  line.address =
+      addressValue(row.value(QStringLiteral("address"))).value_or(line.item);
   line.sub = sub;
-  line.cls = row.value("cls").toInt();
-  line.kind = row.value("kind").toString();
-  line.prefix = row.value("prefix").toString();
-  line.flow = row.value("flow").toString();
-  line.function = row.value("function").toString();
-  line.target = addressValue(row.value("target"));
-  line.functionAddress = addressValue(row.value("function_address"));
-  if (was && was->row.value("text") == row.value("text") &&
-      was->row.value("spans") == row.value("spans"))
+  line.cls = row.value(QStringLiteral("cls")).toInt();
+  line.kind = row.value(QStringLiteral("kind")).toString();
+  line.prefix = row.value(QStringLiteral("prefix")).toString();
+  line.flow = row.value(QStringLiteral("flow")).toString();
+  line.function = row.value(QStringLiteral("function")).toString();
+  line.target = addressValue(row.value(QStringLiteral("target")));
+  line.functionAddress =
+      addressValue(row.value(QStringLiteral("function_address")));
+  if (was &&
+      was->row.value(QStringLiteral("text")) ==
+          row.value(QStringLiteral("text")) &&
+      was->row.value(QStringLiteral("spans")) ==
+          row.value(QStringLiteral("spans")))
     line.styled = std::move(was->styled);
   else
-    line.styled.setFromWorker(row.value("text").toString(),
-                              row.value("spans").toArray());
+    line.styled.setFromWorker(row.value(QStringLiteral("text")).toString(),
+                              row.value(QStringLiteral("spans")).toArray());
   line.row = std::move(row);
   return line;
 }
@@ -679,8 +686,9 @@ void ListingView::acceptVisible(const QJsonObject &payload, int asked,
   for (int at = 0; at < count; ++at) {
     const auto row = rows.at(at).toObject();
     const Line &held = lines_[top_ + at];
-    if (addressValue(row.value("item")) != std::optional<Address>(held.item) ||
-        row.value("sub").toInt() != held.sub)
+    if (addressValue(row.value(QStringLiteral("item"))) !=
+            std::optional<Address>(held.item) ||
+        row.value(QStringLiteral("sub")).toInt() != held.sub)
       return;
   }
   int replaced = 0;
@@ -1933,10 +1941,11 @@ void ListingView::showHint(const QPoint &position) {
         QStringList rows;
         for (const auto &value : payload.value("lines").toArray()) {
           const auto row = value.toObject();
-          const auto kind = row.value("kind").toString();
+          const auto kind = row.value(QStringLiteral("kind")).toString();
           if (kind == QLatin1String("blank") && rows.isEmpty())
             continue;
-          rows.append(row.value("text").toString().toHtmlEscaped());
+          rows.append(
+              row.value(QStringLiteral("text")).toString().toHtmlEscaped());
         }
         if (rows.isEmpty())
           return;
