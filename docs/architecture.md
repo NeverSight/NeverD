@@ -13932,6 +13932,13 @@ only separately authenticated producer occurrences can stand as direct roots.
 Closing an active cycle introduces no new source; the existing pending-walk
 owner still requires every incoming definition before its result can be reused.
 
+Proof points are keyed by the full operation address and sequence. A strictly
+increasing stream stays contiguous. The first out-of-order or duplicate point
+moves the prefix to the ordered map; a duplicate retires the mapping, and
+further copies remain ambiguous. Both representations use the same work
+charges and remap block IDs after pruning. A retained snapshot owns one
+pre-sized operation buffer; it does not borrow mutable instruction storage.
+
 An immutable resolver graph may retain completed backward definition searches
 in a bounded, lazily allocated table. Exact block, use position, register view
 and target-register identity bind each entry. Value and affine-frame proofs

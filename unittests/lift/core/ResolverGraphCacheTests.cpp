@@ -1505,6 +1505,17 @@ struct ResolverGraphCacheTestAccess {
     B.Insns.at(0x100).Ops.front().Inputs[0] = NdVar::cst(8, 8);
   }
 
+  static void setUseSequences(CFGBuilder &B, va_t Address,
+                              std::initializer_list<int> Sequences) {
+    auto &Ops = B.Insns.at(Address).Ops;
+    LowOp Use = Ops.front();
+    Ops.clear();
+    for (int Seq : Sequences) {
+      Use.Seq = Seq;
+      Ops.push_back(Use);
+    }
+  }
+
   static void changeUseSequence(CFGBuilder &B, va_t Address, int Sequence) {
     B.Insns.at(Address).Ops.front().Seq = Sequence;
   }
@@ -4706,6 +4717,29 @@ TEST(ResolverGraphCache, EqualCountsDoNotHideBackedgesRootsOrChangedOps) {
     EXPECT_NE(Access::token(B), Before);
     expectColdAnswer(B, After);
   }
+}
+
+TEST(ResolverGraphCache, DisorderedAndRepeatedPointsKeepOnlyUniqueUses) {
+  auto Image = image();
+  CFGBuilder B;
+  auto Q = Access::seedPredecessorLane(B, Image, 80);
+  std::vector<Access::Query> Queries;
+  for (int Seq : {0, 1, 2, 3}) {
+    Q.UseSeq = Seq;
+    Queries.push_back(Q);
+  }
+  auto Check = [&](std::initializer_list<int> Sequences,
+                   std::vector<bool> Expected) {
+    Access::setUseSequences(B, Q.UseAddr, Sequences);
+    const auto A = Access::batch(B, Queries, 1000000, 128);
+    EXPECT_EQ(A.Values, Expected);
+    EXPECT_EQ(Access::batch(B, Queries, 1000000, 128), A);
+  };
+  Check({0, 1, 2}, {true, true, true, false});
+  Check({2, 0, 1}, {true, true, true, false});
+  Check({2, 0, 2, 1, 2}, {true, true, false, false});
+  Check({0, 0, 1, 1, 2}, {false, false, true, false});
+  Check({0, 1, 2}, {true, true, true, false});
 }
 
 TEST(ResolverGraphCache, RepeatedPointQueriesRetireChangedSequences) {

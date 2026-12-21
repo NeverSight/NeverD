@@ -324,6 +324,91 @@ struct ResolverFlowBlock {
   const ResolverInsnSnapshot *LastInsn = nullptr;
 };
 
+// Most graphs emit strictly increasing (address, sequence) pairs. Keep that
+// stream contiguous. The first exception moves its prefix to the ordinary
+// tree once, so disordered input never needs repeated linear insertions.
+class ResolverProofPoints {
+  using Point = detail::JumpTableProofPoint;
+  using Location = detail::JumpTableProofLocation;
+  using Record = std::pair<Point, Location>;
+  std::vector<Record> Ordered;
+  std::pmr::map<Point, Location> Tree;
+  bool UsingTree = false;
+
+public:
+  explicit ResolverProofPoints(std::pmr::memory_resource *Storage)
+      : Tree(Storage) {}
+  size_t size() const { return UsingTree ? Tree.size() : Ordered.size(); }
+
+  // A second occurrence retires the unique mapping. The caller owns the
+  // ambiguous set, including any further occurrences, and all work charges.
+  template <typename Charge>
+  bool record(Point Key, Location Value, Charge &&ChargeNew, bool &Duplicate) {
+    Duplicate = false;
+    if (!UsingTree) {
+      if (Ordered.empty() || Ordered.back().first < Key) {
+        if (!ChargeNew())
+          return false;
+        Ordered.emplace_back(Key, Value);
+        return true;
+      }
+      for (const auto &R : Ordered)
+        Tree.emplace_hint(Tree.end(), R);
+      std::vector<Record>().swap(Ordered);
+      UsingTree = true;
+    }
+    auto It = ascendingLowerBound(Tree, Key);
+    if (It != Tree.end() && It->first == Key) {
+      Tree.erase(It);
+      Duplicate = true;
+      return true;
+    }
+    if (!ChargeNew())
+      return false;
+    Tree.emplace_hint(It, Key, Value);
+    return true;
+  }
+
+  void remap(llvm::ArrayRef<int> OldToNew) {
+    auto keep = [&](Location &L) {
+      int &Old = L.first;
+      if (Old < 0 || Old >= static_cast<int>(OldToNew.size()) ||
+          OldToNew[Old] < 0)
+        return false;
+      Old = OldToNew[Old];
+      return true;
+    };
+    if (UsingTree) {
+      for (auto It = Tree.begin(); It != Tree.end();)
+        if (keep(It->second))
+          ++It;
+        else
+          It = Tree.erase(It);
+      return;
+    }
+    auto Out = Ordered.begin();
+    for (auto It = Ordered.begin(); It != Ordered.end(); ++It)
+      if (keep(It->second)) {
+        if (Out != It)
+          *Out = *It;
+        ++Out;
+      }
+    Ordered.erase(Out, Ordered.end());
+  }
+
+  std::optional<Location> lookup(Point Key,
+                                 detail::ResolverPointLookup &Points) const {
+    if (UsingTree)
+      return Points.find(Tree, Key);
+    auto It =
+        std::lower_bound(Ordered.begin(), Ordered.end(), Key,
+                         [](const Record &R, Point P) { return R.first < P; });
+    if (It == Ordered.end() || It->first != Key)
+      return std::nullopt;
+    return It->second;
+  }
+};
+
 struct ResolverFlowGraph {
   // Ordered proof indexes are built and retired together. Keep their nodes
   // in one query-owned arena instead of allocating/freeing every tree node.
@@ -334,8 +419,7 @@ struct ResolverFlowGraph {
           std::pmr::new_delete_resource());
   std::vector<ResolverFlowBlock> Blocks;
   std::pmr::map<va_t, int> InsnToBlock{IndexStorage.get()};
-  std::pmr::map<detail::JumpTableProofPoint, detail::JumpTableProofLocation>
-      PointToOp{IndexStorage.get()};
+  ResolverProofPoints PointToOp{IndexStorage.get()};
   std::pmr::set<detail::JumpTableProofPoint> AmbiguousPoints{
       IndexStorage.get()};
   std::set<va_t> InstructionGuards;
@@ -349,7 +433,7 @@ struct ResolverFlowGraph {
 
   std::optional<detail::JumpTableProofLocation>
   findPoint(detail::JumpTableProofPoint Point) const {
-    return Points.find(PointToOp, Point);
+    return PointToOp.lookup(Point, Points);
   }
 
   ResolverFlowGraph() = default;
@@ -642,16 +726,15 @@ static ResolverFlowGraph buildResolverFlowGraph(
           continue;
         if (!consumeProofPointLookup(Graph.PointToOp.size()))
           return failIncomplete();
-        auto Unique = ascendingLowerBound(Graph.PointToOp, Point);
-        if (Unique == Graph.PointToOp.end() || Unique->first != Point) {
-          if (!consumeProduct(ProofPointKeyWork + ProofLocationWork, 2) ||
-              !consumeWork())
-            return failIncomplete();
-          Graph.PointToOp.emplace_hint(
-              Unique, Point, detail::JumpTableProofLocation{Id, OpIndex});
+        auto chargeNew = [&] {
+          return consumeProduct(ProofPointKeyWork + ProofLocationWork, 2) &&
+                 consumeWork();
+        };
+        bool Duplicate;
+        if (!Graph.PointToOp.record(Point, {Id, OpIndex}, chargeNew, Duplicate))
+          return failIncomplete();
+        if (!Duplicate)
           continue;
-        }
-        Graph.PointToOp.erase(Unique);
         if (!consumeProduct(ProofPointKeyWork, 2) || !consumeWork())
           return failIncomplete();
         Graph.AmbiguousPoints.emplace_hint(Ambiguous, Point);
@@ -994,18 +1077,9 @@ static ResolverFlowGraph buildResolverFlowGraph(
         ++It;
       }
     }
-    for (auto It = Graph.PointToOp.begin(); It != Graph.PointToOp.end();) {
-      if (!consumeWork())
-        return failIncomplete();
-      const int Old = It->second.first;
-      if (Old < 0 || Old >= static_cast<int>(OldToNew.size()) ||
-          OldToNew[Old] < 0)
-        It = Graph.PointToOp.erase(It);
-      else {
-        It->second.first = OldToNew[Old];
-        ++It;
-      }
-    }
+    if (!consumeWork(Graph.PointToOp.size()))
+      return failIncomplete();
+    Graph.PointToOp.remap(OldToNew);
     for (auto It = Graph.InstructionGuards.begin();
          It != Graph.InstructionGuards.end();) {
       if (!consumeWork() || !consumeLookup(Graph.InsnToBlock.size()))
@@ -2844,7 +2918,7 @@ struct CFGBuilder::ResolverGraphCache {
     std::optional<JumpTableStorageRange> ImplicitRange;
   };
 
-  std::vector<std::vector<LowOp>> OwnedOps;
+  std::vector<LowOp> OwnedOps;
   std::vector<std::vector<va_t>> OwnedTargets;
   std::vector<ResolverInsnSnapshot> Snapshot;
   std::set<va_t> BlockStarts;
@@ -3226,13 +3300,23 @@ struct CFGBuilder::ResolverGraphCache {
     // Moving the snapshot vector preserves the addresses held by LastInsn.
     // Freeze its borrowed payloads before any proposal can mutate or roll back
     // the originating instruction map or an override vector.
-    OwnedOps.reserve(Snapshot.size());
+    // retainedPayload bounded the sum. Reserve the entire buffer before
+    // publishing any slices; later appends must not invalidate earlier ones.
+    size_t OpCount = 0;
+    for (const auto &I : Snapshot)
+      OpCount += I.Ops.size();
+    OwnedOps.reserve(OpCount);
     OwnedTargets.reserve(Snapshot.size());
     for (auto &I : Snapshot) {
-      OwnedOps.emplace_back(I.Ops.begin(), I.Ops.end());
+      if (I.Ops.empty()) {
+        I.Ops = {};
+      } else {
+        const size_t Start = OwnedOps.size();
+        OwnedOps.insert(OwnedOps.end(), I.Ops.begin(), I.Ops.end());
+        I.Ops = llvm::ArrayRef<LowOp>(OwnedOps).drop_front(Start);
+      }
       OwnedTargets.emplace_back(I.JumpTableTargets.begin(),
                                 I.JumpTableTargets.end());
-      I.Ops = OwnedOps.back();
       I.JumpTableTargets = OwnedTargets.back();
     }
     Owners.reserve(B.ResolvedTableInfo.size());
