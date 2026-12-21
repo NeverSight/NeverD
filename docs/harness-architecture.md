@@ -64,6 +64,10 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 
 **Four rounds on `morph-dsv41flash-1214`: keep hybrid Auto.** Over 256 attempts, correct answers fell from 120/128 to 119/128. Three baseline turns had unexpected request counts and two experimental turns returned no answer. Across the 123 complete pairs, strict passes fell from 117 to 110. P90 fell 7.42%, but token use rose 7.49%. Of the 27 complete pairs selected for verification, 24 produced two usable results. The extra input cost exceeded the output savings.
 
+**Local cross-check in one request (off by default).** Use [`--local-cross-check`](../tools/neverd-harness/README.md#single-request-local-cross-check) instead of the blind check. On selected turns the same model submits a direct counting program, a separate program that counts exclusions, and its final answer together. Each program runs twice in fresh local interpreters. The runtime checks both results against the declared answer without asking the model again. Neither result replaces the answer. A shared generation can still repeat a mistake, so the 32 new turns use independent reference answers and never enter calibration.
+
+**Four rounds on `morph-dsv41flash-1214`: keep hybrid Auto.** Across 256 attempts, correct answers fell from 119/128 to 105/128. In 122 complete pairs, P90 rose 15.75% and tokens rose 5.89%. The 32 selected experimental turns each used one model request. Five returned no usable answer. On ten more, the two counts agreed but the model had committed a different, incorrect answer.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Tool sharing is not project sharing

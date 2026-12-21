@@ -69,6 +69,28 @@ QString argument(const QObject *,
   return QString::fromStdString(
       call->request().Parameters.value(key, std::string{}));
 }
+
+void repeatCalculation(QObject *owner,
+                       const std::shared_ptr<plugin::ActionCall> &call,
+                       const QString &code, builtin::Done done) {
+  call->onCancel(builtin::runPython(
+      owner, code, {}, {}, [owner, call, code, done](QJsonObject first) {
+        const auto output = first["stdout"].toString();
+        if (first.contains("error"))
+          return done(first);
+        if (output.trimmed().isEmpty())
+          return done({{"error", "Print the result."}});
+        call->onCancel(builtin::runPython(
+            owner, code, {}, {}, [done, output](QJsonObject second) {
+              if (second.contains("error"))
+                return done(second);
+              if (second["stdout"] != output)
+                return done({{"error", "Outputs differ."}});
+              second["repeated"] = true;
+              done(second);
+            }));
+      }));
+}
 } // namespace
 ResearchRuntime::ResearchRuntime(QObject *parent) : QObject(parent) {
   connect(&SessionTotals, &SessionUsage::changed, this,
@@ -1033,32 +1055,38 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
       qEnvironmentVariableIsSet("NEVERD_HARNESS_CHAT_COMPUTE_ONLY")) {
     loop->CalculationTrial = true;
     if (Access == ToolAccess::Full && ProjectValue.Objects.isEmpty() &&
-        !qEnvironmentVariableIsSet("NEVERD_HARNESS_CHAT_TEXT_ONLY"))
+        !qEnvironmentVariableIsSet("NEVERD_HARNESS_CHAT_TEXT_ONLY")) {
+      const bool local = loop->localCalculationTrial();
+      QJsonArray parameters{
+          param("code", {}, model_limits::kMaxToolTextCharacters)};
+      if (local) {
+        parameters.append(
+            param("complement", {}, model_limits::kMaxToolTextCharacters));
+        parameters.append(param("answer"));
+      }
       add("verify_calculation",
           "Run a deterministic calculation twice in fresh Monty Python "
           "sandboxes. Use plain loops and functions, no imports, files, "
           "network or external data. Use print() for the result.",
-          {param("code", {}, model_limits::kMaxToolTextCharacters)},
-          [this](Call call) {
-            const auto code = argument(this, call, "code");
-            call->onCancel(builtin::runPython(
-                this, code, {}, {}, [this, call, code](QJsonObject first) {
-                  const auto output = first["stdout"].toString();
-                  if (first.contains("error"))
-                    return reply(call, first);
-                  if (output.trimmed().isEmpty())
-                    return reply(call, {{"error", "Print the result."}});
-                  call->onCancel(builtin::runPython(
-                      this, code, {}, {}, [call, output](QJsonObject second) {
-                        if (second.contains("error"))
-                          return reply(call, second);
-                        if (second["stdout"] != output)
-                          return reply(call, {{"error", "Outputs differ."}});
-                        second["repeated"] = true;
-                        reply(call, second);
-                      }));
-                }));
+          parameters, [this, local](Call call) {
+            const auto checked = [this, call, local](QJsonObject direct) {
+              if (!local || direct.contains("error"))
+                return reply(call, direct);
+              // Never pass the first program's variables or output to the
+              // second.
+              const auto other = argument(this, call, "complement");
+              repeatCalculation(
+                  this, call, other, [call, direct](QJsonObject complement) {
+                    if (complement.contains("error"))
+                      return reply(call, complement);
+                    reply(call,
+                          {{"direct", direct}, {"complement", complement}});
+                  });
+            };
+            repeatCalculation(this, call, argument(this, call, "code"),
+                              checked);
           });
+    }
     return;
   }
   // Never delegate this capability to subtasks. Resolve it again on every

@@ -114,6 +114,7 @@ public:
   bool AllowTextContinuation = false;
   // An isolated study catalog, not permission to run a script in chat.
   bool CalculationTrial = false;
+  bool localCalculationTrial() const;
   QString CalculationSystem;
   bool CompactOnly = false;
   QString requestPhase() const;
@@ -186,6 +187,7 @@ private:
     bool VerifyCalculation = false;
     bool GuardCalculation = false;
     bool CrossCalculation = false;
+    bool LocalCalculation = false;
     int ExpectedOutputSavings = 0;
     QString CalculationClass;
     std::optional<int> CalculationForecast;
@@ -283,7 +285,8 @@ private:
     Final,
     Direct,
     Complement,
-    Reconcile
+    Reconcile,
+    LocalPair
   };
   CalculationPhase Calculation = CalculationPhase::Off;
   // Only the opening request is visible to the second solver. Keep both
