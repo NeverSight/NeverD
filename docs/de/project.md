@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 7633131a56f849a653496e26dfca16eaaa9f89fcc6bc41cdafb85f3a6017ef91 -->
+<!-- i18n-source: 3ceae8a7ac21630a480afe696c44e078e193f1ebcc74458011ddf45353fe1eae -->
 
 <div align="center">
 
@@ -32,7 +32,7 @@ PE · ELF · Mach-O · EVM · Solana SBF &nbsp;|&nbsp; x86-64 · i386 · AArch64
 
 KI-gestütztes Reverse Engineering kann inzwischen die Schutzmechanismen von Clients so gut rekonstruieren, dass sich ein reproduzierbarer Bypass veröffentlichen lässt – das erschwert denen die Verteidigung, die diese Clients pflegen. Um das Ökosystem der Client-Sicherheit zu schützen, verwenden Sie NeverD nicht, um Methoden, Code oder Write-ups zu veröffentlichen, die Schutzmechanismen von Clients umgehen, deaktivieren oder zerstören.
 
-Für sicherheitsbezogene Arbeiten setzen Sie NeverD ausschließlich zur Malware-Analyse ein. Nutzen Sie NeverD nicht, um in ein System einzudringen, einen Dienst zu stören oder zu zerstören, Daten oder Zugangsdaten zu stehlen oder die Netzwerksicherheit anderweitig zu gefährden. Sie sind verpflichtet, die für Sie geltenden Gesetze einzuhalten, und tragen die Folgen eines Missbrauchs; die Autoren und Mitwirkenden haften dafür nicht.
+Für sicherheitsbezogene Arbeiten setzen Sie NeverD ausschließlich zur Analyse von Malware oder Claude Code ein. Nutzen Sie NeverD nicht, um in ein System einzudringen, einen Dienst zu stören oder zu zerstören, Daten oder Zugangsdaten zu stehlen oder die Netzwerksicherheit anderweitig zu gefährden. Sie sind verpflichtet, die für Sie geltenden Gesetze einzuhalten, und tragen die Folgen eines Missbrauchs; die Autoren und Mitwirkenden haften dafür nicht.
 
 NeverD wird unter der [GNU AGPL Version 3](../../LICENSE) veröffentlicht. Dieser Hinweis ändert die Lizenz nicht – auch nicht deren Gewährleistungsausschluss und Haftungsbeschränkung.
 

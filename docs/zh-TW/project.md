@@ -1,6 +1,6 @@
 **語言**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 7633131a56f849a653496e26dfca16eaaa9f89fcc6bc41cdafb85f3a6017ef91 -->
+<!-- i18n-source: 3ceae8a7ac21630a480afe696c44e078e193f1ebcc74458011ddf45353fe1eae -->
 
 <div align="center">
 
@@ -32,7 +32,7 @@ PE · ELF · Mach-O · EVM · Solana SBF &nbsp;|&nbsp; x86-64 · i386 · AArch64
 
 借助 AI 的逆向工程如今已能將用戶端防護還原得相當完整，足以公開發表可重現的破解方法，讓維護這些用戶端的一方更難防禦。為保護用戶端的資安生態，請勿使用 NeverD 公開任何用於破解、停用或破壞用戶端防護的方法、程式碼或技術文章。
 
-在資安相關工作中，請僅將 NeverD 用於惡意程式分析。請勿用它入侵系統、中斷或破壞服務、竊取資料或認證資訊，或以其他方式危害網路安全。使用者須遵守適用法律，並自行承擔濫用的後果；作者與貢獻者不承擔這些後果。
+在資安相關工作中，請僅將 NeverD 用於分析惡意程式或 Claude Code。請勿用它入侵系統、中斷或破壞服務、竊取資料或認證資訊，或以其他方式危害網路安全。使用者須遵守適用法律，並自行承擔濫用的後果；作者與貢獻者不承擔這些後果。
 
 NeverD 依據 [GNU AGPL 第 3 版](../../LICENSE)發布。本聲明不改變該授權條款，包括其中的免責聲明與責任限制。
 

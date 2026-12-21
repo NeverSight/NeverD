@@ -1,6 +1,6 @@
 **Langues**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 7633131a56f849a653496e26dfca16eaaa9f89fcc6bc41cdafb85f3a6017ef91 -->
+<!-- i18n-source: 3ceae8a7ac21630a480afe696c44e078e193f1ebcc74458011ddf45353fe1eae -->
 
 <div align="center">
 
@@ -32,7 +32,7 @@ PE · ELF · Mach-O · EVM · Solana SBF &nbsp;|&nbsp; x86-64 · i386 · AArch64
 
 La rétro-ingénierie assistée par IA permet désormais de reconstituer les protections d’un logiciel client assez fidèlement pour publier un contournement reproductible, ce qui complique la défense de ceux qui maintiennent ces clients. Pour préserver l’écosystème de la sécurité des logiciels clients, n’utilisez pas NeverD pour publier des méthodes, du code ou des analyses qui contournent, désactivent ou détruisent les protections d’un logiciel client.
 
-Dans le cadre d’un travail de sécurité, utilisez NeverD uniquement pour l’analyse de logiciels malveillants. Ne l’utilisez pas pour vous introduire dans un système, perturber ou détruire un service, voler des données ou des identifiants, ni pour porter atteinte de quelque autre manière à la sécurité des réseaux. Vous êtes tenu de respecter les lois applicables et responsable des conséquences d’un usage abusif ; les auteurs et les contributeurs déclinent toute responsabilité.
+Dans le cadre d’un travail de sécurité, utilisez NeverD uniquement pour l’analyse de logiciels malveillants ou de Claude Code. Ne l’utilisez pas pour vous introduire dans un système, perturber ou détruire un service, voler des données ou des identifiants, ni pour porter atteinte de quelque autre manière à la sécurité des réseaux. Vous êtes tenu de respecter les lois applicables et responsable des conséquences d’un usage abusif ; les auteurs et les contributeurs déclinent toute responsabilité.
 
 NeverD est publié sous [GNU AGPL version 3](../../LICENSE). Cet avis ne modifie pas cette licence, y compris son exclusion de garantie et sa limitation de responsabilité.
 

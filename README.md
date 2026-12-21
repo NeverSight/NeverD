@@ -30,7 +30,7 @@ PE · ELF · Mach-O · EVM · Solana SBF &nbsp;|&nbsp; x86-64 · i386 · AArch64
 
 AI-assisted reverse engineering can now reconstruct client protections well enough to publish a reproducible break, which leaves the maintainers of those clients a harder defense. To protect the client-security ecosystem, do not use NeverD to publish methods, code or write-ups that break, disable or destroy client protections.
 
-For security work, use NeverD only for malware analysis. Do not use it to break into a system, disrupt or destroy a service, steal data or credentials, or otherwise harm network security. You must follow the laws that apply to you and bear the consequences of misuse; the authors and contributors do not.
+For security work, use NeverD only to analyze malware or Claude Code. Do not use it to break into a system, disrupt or destroy a service, steal data or credentials, or otherwise harm network security. You must follow the laws that apply to you and bear the consequences of misuse; the authors and contributors do not.
 
 NeverD is released under the [GNU AGPL version 3](LICENSE). This notice does not change that license, including its warranty disclaimer and limit on liability.
 
