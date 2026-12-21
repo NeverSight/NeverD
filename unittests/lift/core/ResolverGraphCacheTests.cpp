@@ -6196,6 +6196,38 @@ TEST(ResolverPendingCycles, BatchAndSingleQueriesIncludeTheLateLoopDefinition) {
         }
 }
 
+TEST(ResolverPendingCycles, ChangingModesReopensRegisterAndFrameWalks) {
+  auto Image = image();
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  for (bool Memory : {false, true}) {
+    SCOPED_TRACE(Memory);
+    CFGBuilder B;
+    auto Q = Access::seedPendingCycle(B, Image, Memory);
+    auto Bound = Q.front();
+    Bound.Relation = Access::Relation::UnsignedLessThan;
+    Bound.UnsignedUpperBound = 4;
+    // The late loop value 4 must survive both a change of policy and the
+    // return to the original mode in the same batch.
+    const std::vector<Access::Query> Queries{Q.front(), Bound, Q.back()};
+    constexpr size_t Budget = 10000000;
+    const auto Full = Access::batch(B, Queries, Budget, 0, 0, true, true, true);
+    ASSERT_TRUE(Full.Complete);
+    EXPECT_EQ(Full.Values, (std::vector<bool>{true, false, true}));
+    ASSERT_EQ(Full.Masks.size(), 3u);
+    EXPECT_EQ(Full.Masks.front(), 20u);
+    EXPECT_EQ(Full.Masks.back(), 20u);
+    const size_t Work = Budget - Full.Remaining;
+    ASSERT_GT(Work, 0u);
+    for (size_t Limit : {Work - 1, Work, Work + 1}) {
+      CFGBuilder Cold;
+      Access::seedPendingCycle(Cold, Image, Memory);
+      EXPECT_EQ(Access::batch(B, Queries, Limit, 0, 0, true, true, true),
+                Access::batch(Cold, Queries, Limit, 0, 0, true, true, true));
+    }
+  }
+}
+
 TEST(ResolverPendingCycles, RealUpdatesCannotBecomeTransparentBackedges) {
   for (Arch Architecture : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64})
     for (bool Memory : {false, true}) {
@@ -6286,6 +6318,40 @@ TEST(ResolverPredicateDemand, NeededAndUncertainShapesKeepTheCompleteWalk) {
         Access::seedUnusedPredicate(B, Image, NdOp::BOOL_AND, Variant);
     EXPECT_FALSE(Access::batch(B, {Q}).Complete);
   }
+}
+
+TEST(ResolverPredicateDemand, RepeatedEdgesRecheckModeAndPayTheSameScan) {
+  auto Image = image();
+  constexpr size_t Budget = 1000000;
+  CFGBuilder Warm;
+  auto Q = Access::seedUnusedPredicate(Warm, Image, NdOp::INT_LESS, 1);
+  const auto Seed = Access::batch(Warm, {Q}, Budget);
+  ASSERT_TRUE(Seed.Complete);
+  // Change the query so an exact batch hit cannot mask a stale edge decision.
+  Q.UnsignedUpperBound = 5;
+  auto Cold = [&](size_t Limit) {
+    CFGBuilder B;
+    Access::seedUnusedPredicate(B, Image, NdOp::INT_LESS, 1);
+    return Access::batch(B, {Q}, Limit, 0, 0, true, true, true);
+  };
+  const auto Full = Cold(Budget);
+  ASSERT_TRUE(Full.Complete);
+  const size_t Work = Budget - Full.Remaining;
+  ASSERT_GT(Work, 0u);
+  for (size_t Limit : {Work - 1, Work, Work + 1, Budget})
+    EXPECT_EQ(Access::batch(Warm, {Q}, Limit, 0, 0, true, true, true),
+              Cold(Limit));
+
+  // Equality ignores the comparison, but the finite set needs its operand.
+  // Walking the deep operand must still report an incomplete proof.
+  Q.Relation = Access::Relation::UnsignedFeasibleSet;
+  auto Needed = Access::batch(Warm, {Q}, Budget, 0, 0, true, true, true);
+  EXPECT_FALSE(Needed.Complete);
+  EXPECT_EQ(Needed, Cold(Budget));
+  Q.Relation = Access::Relation::UnsignedLessThan;
+  Q.UnsignedUpperBound = 6;
+  EXPECT_EQ(Access::batch(Warm, {Q}, Budget, 0, 0, true, true, true),
+            Cold(Budget));
 }
 
 TEST(ResolverPredicateDemand, PolicyChangesAndBudgetsAgreeColdAndWarm) {

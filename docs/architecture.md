@@ -13948,6 +13948,13 @@ never retained. Hits debit every operation the original scan would visit,
 including the returned candidate, so reuse preserves evidence-budget outcomes.
 Short prefixes keep their ordinary scan. Graph replacement retires the table.
 
+When a loop reopens a value walk, the frozen predecessor may also reuse the
+local check for whether its branch can constrain this predicate mode. This
+check depends on the target register views, not the current value. A hit pays
+for the full producer scan. A short budget follows the ordinary walk, and a
+partial scan never replaces a completed one. The successor, edge polarity,
+operand values and active cycle dependencies are still evaluated on each walk.
+
 Frame-memory proofs may similarly retain the next possible writer by exact
 block and use position. Stores, atomics, calls and all intrinsics remain
 candidates for the ordinary effect and alias checks. This bounded table stores
@@ -13962,6 +13969,8 @@ before the use still provide ordinary value evidence; independent scalar masks
 may still prove bounds on an otherwise unknown loaded value.
 
 The resolver's point-sensitive stack identity uses anchored affine equations.
+The batch indexes frame equations by block and matches the complete block,
+position and base key, with the same evidence charges as an ordered lookup.
 Cyclic predecessors share equation nodes instead of recursively expanding the
 same frame state for each query. Every incoming value must agree; unanchored
 cycles, nonzero loop deltas and overflowing intermediate offsets invalidate

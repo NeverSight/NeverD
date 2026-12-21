@@ -312,6 +312,28 @@ resolverConditionEdges(const ResolverInsnSnapshot &Insn) {
                          : std::nullopt;
 }
 
+// Unconstrained serves queries that compare reaching values structurally. Only
+// the finite-domain solver interprets an edge constraint; for a structural
+// match, a constraint wrapper could only make an arm differ from the value it
+// constrains. Leaving the constraint out over-approximates the feasible values.
+enum class ResolverPredicateMode : uint8_t {
+  Equality,
+  Unsigned,
+  Joined,
+  Unconstrained
+};
+
+// The last instruction determines one condition and one local producer search.
+// Its applicability depends on the predicate mode and register views, never
+// on which successor or value reached the edge. A negative position means
+// no predicate walk is needed; a nonnegative one still needs a fresh walk.
+struct ResolverPredicateDemand {
+  const TargetRegInfo *Registers = nullptr;
+  size_t Work = 0;
+  int Before = -1;
+  ResolverPredicateMode Mode = ResolverPredicateMode::Equality;
+};
+
 struct ResolverFlowBlock {
   va_t Start = 0;
   std::vector<LowOp> Ops;
@@ -322,6 +344,7 @@ struct ResolverFlowBlock {
   bool HasOpaqueTerminator = false;
   bool HasResumableTerminator = false;
   const ResolverInsnSnapshot *LastInsn = nullptr;
+  mutable ResolverPredicateDemand PredicateDemand;
 };
 
 // Most graphs emit strictly increasing (address, sequence) pairs. Keep that
@@ -2643,17 +2666,6 @@ static bool provesExactUnsignedModuloRecipe(
   }
   return Width == 32 && matchesObservedHighHalf();
 }
-
-// Unconstrained serves queries that compare reaching values structurally. Only
-// the finite-domain solver interprets an edge constraint; for a structural
-// match, a constraint wrapper could only make an arm differ from the value it
-// constrains. Leaving the constraint out over-approximates the feasible values.
-enum class ResolverPredicateMode : uint8_t {
-  Equality,
-  Unsigned,
-  Joined,
-  Unconstrained
-};
 
 // The source of truth for the predicate forms used by edge refinement. Local
 // shape inspection may avoid reconstructing operands only when this policy
@@ -6458,10 +6470,8 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
   // Inspect only an exact, unguarded local producer and transparent boolean
   // transports. An unsupported shape cannot constrain this query, regardless
   // of the values of its operands. Unknown producers keep the complete walk.
-  auto predicateCannotFilter = [&](int Block, int Before, NdVar V) {
-    const auto Mode = predicateMode(ActiveValueQuery);
-    if (Mode == ResolverPredicateMode::Unconstrained)
-      return true;
+  auto predicateCannotFilter = [&](int Block, int Before, NdVar V,
+                                   ResolverPredicateMode Mode) {
     const auto &B = Graph.Blocks[Block];
     while (V.Size == 1) {
       if (V.isConst())
@@ -6824,12 +6834,31 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     if (!consumeProofPointLookup())
       return resolverInvalid();
     const LowOp &Branch = *Edges->Condition;
-    const auto Point = Graph.findPoint({Branch.Addr, Branch.Seq});
-    if (!Point || Point->first != Pred ||
-        predicateCannotFilter(Pred, Point->second, Branch.Inputs[1]))
+    const auto Mode = predicateMode(ActiveValueQuery);
+    if (Mode == ResolverPredicateMode::Unconstrained)
+      return Value;
+    // A loop can reach the same branch through many different lanes and
+    // activations. Only reuse the local shape check, not its operands. Keep
+    // the cold path on a short budget and never publish a partial scan.
+    auto &Demand = PredBlock.PredicateDemand;
+    int Before = -1;
+    if (GraphWorkBudget && Demand.Registers == &TRI && Demand.Mode == Mode &&
+        Demand.Work <= *GraphWorkBudget) {
+      consumeEvidence(Demand.Work);
+      Before = Demand.Before;
+    } else {
+      const size_t Start = GraphWorkBudget ? *GraphWorkBudget : 0;
+      const auto Point = Graph.findPoint({Branch.Addr, Branch.Seq});
+      if (Point && Point->first == Pred &&
+          !predicateCannotFilter(Pred, Point->second, Branch.Inputs[1], Mode))
+        Before = Point->second;
+      if (GraphWorkBudget && !EvidenceBudgetExhausted)
+        Demand = {&TRI, Start - *GraphWorkBudget, Before, Mode};
+    }
+    if (Before < 0)
       return Value;
     ResolverResult Condition =
-        resolvePredicate(Pred, Point->second, Branch.Inputs[1], Depth + 1);
+        resolvePredicate(Pred, Before, Branch.Inputs[1], Depth + 1);
     return constrainOnCondition(std::move(Value), std::move(Condition),
                                 IsTaken);
   };
@@ -6961,7 +6990,9 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     return detail::AffineFrameState::constant(Offset);
   };
   using FrameKey = std::tuple<int, int, uint64_t>;
-  std::map<FrameKey, FrameResult> FrameMemo;
+  // A loop revisits the same frame equations. Like value and memory walks,
+  // index their stable nodes by block, retaining the complete key and charges.
+  ResolverBlockMemo<FrameKey, FrameResult> FrameMemo;
   std::function<FrameResult(int, int, uint64_t, unsigned)> resolveFrameBase;
   std::function<FrameResult(int, int, const NdVar &, unsigned)> resolveFrameVar;
 
@@ -7078,7 +7109,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
       return frameInvalid();
     // Publish the equation's identity before collecting dependencies. A
     // backedge reuses this node instead of expanding a context-local Cycle.
-    MemoIt = FrameMemo.try_emplace(Key, Reference).first;
+    MemoIt = FrameMemo.emplace(Key, Reference).first;
 
     const ResolverFlowBlock &B = Graph.Blocks[Block];
     const NdVar FrameRegister = NdVar::reg(
