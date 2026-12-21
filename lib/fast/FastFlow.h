@@ -28,7 +28,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <type_traits>
 #include <vector>
 
 namespace neverd::fast {
@@ -51,8 +50,11 @@ inline void sharedArgumentPositions(const RegisterModel &Registers,
 
 class FunctionFlow {
 public:
-  FunctionFlow(const RegisterModel &Registers, const ValueGraph &Values)
-      : Registers(Registers), Values(Values) {}
+  /// \p Image, where there is one, says which numbers are addresses of
+  /// it.
+  FunctionFlow(const RegisterModel &Registers, const ValueGraph &Values,
+               const BinaryImage *Image = nullptr)
+      : Registers(Registers), Values(Values), Image(Image) {}
 
   /// \p Facts says what known callees take, or is null before that is
   /// known: a call then passes the leading argument cells its block set.
@@ -123,11 +125,26 @@ public:
   /// The cells, as a mask of tracked ones, \p V reads as they stand where
   /// its block starts.
   uint64_t leaves(Value V) const { return Leaves[V]; }
+  /// The cells, as a mask of tracked ones, that the address of some read
+  /// of memory is made from, as they stand where its block starts.
+  uint64_t loadLeaves() const { return LoadLeaves; }
   /// The tracked index of \p Cell, or a value of 64 or more.
   unsigned indexOf(uint32_t Cell) const { return CellIndex[Cell]; }
   /// The cells, as a mask of tracked ones, the statements of \p Block read
   /// as they stand where it starts: every one its text names is among them.
   uint64_t reads(uint32_t Block) const { return Reads[Block]; }
+  /// The cells, as a mask of tracked ones, \p Block leaves another value
+  /// in than it was entered with: what one of its calls left there, or
+  /// anything it wrote but the cell's own value moved, with other values
+  /// added to it or taken from it. A value read from memory through the
+  /// cell is another value, and so is its sum with an address of the
+  /// image, which the cell was an index from.
+  uint64_t rebinds(uint32_t Block) const { return Rebinds[Block]; }
+  /// The cells, as a mask of tracked ones, that can hold where \p Block
+  /// starts what the block the function starts with left in them, moved or
+  /// not: some path from where that block ends to this one passes no block
+  /// that rebinds the cell.
+  uint64_t keptIn(uint32_t Block) const { return KeptIn[Block]; }
 
   /// Whether statement \p Index of the body stores into a slot of the
   /// frame that nothing reads and whose address goes nowhere, and is not
@@ -201,27 +218,14 @@ public:
   /// The argument positions the text of \p S lists.
   uint16_t listed(const Statement &S) const;
 
-  /// The position forEachUse() gives with a value that no argument
-  /// register passes.
-  static constexpr unsigned NoPosition = ~0u;
   /// Calls \p Visit with each value \p S reads; with \p Written set, with
   /// each value its text names, which for a call are the arguments it
   /// lists.
   /// With \p Deferring set, what a transfer passes a function whose facts
   /// are still to come in the registers it set is not visited.
-  /// A \p Visit that takes a second argument is given the position of the
-  /// argument register a transfer passes the value in, integer positions
-  /// first and the floating ones after them, and NoPosition with any other
-  /// value.
   template <typename Fn>
-  void forEachUse(const FunctionBody &Body, const Statement &S, Fn Call,
+  void forEachUse(const FunctionBody &Body, const Statement &S, Fn Visit,
                   bool Written = false, bool Deferring = false) const {
-    const auto Visit = [&](Value V, unsigned Position = NoPosition) {
-      if constexpr (std::is_invocable_v<Fn &, Value, unsigned>)
-        Call(V, Position);
-      else
-        Call(V);
-    };
     const llvm::ArrayRef<Value> Operands = Body.operands(S);
     const auto Passed = [&] {
       // The address of the result, where the transfer passes one.
@@ -257,7 +261,7 @@ public:
         Visit(S.A);
       if (S.Jump == JumpKind::Tail) {
         for (uint16_t Mask = Passed(); Mask; Mask &= Mask - 1)
-          Visit(Operands[llvm::countr_zero(Mask)], llvm::countr_zero(Mask));
+          Visit(Operands[llvm::countr_zero(Mask)]);
         for (unsigned K = 0; K < S.StackArguments; ++K)
           if (const Value V = Operands[Operands.size() - S.StackArguments + K];
               V != NoValue)
@@ -270,7 +274,7 @@ public:
       if (S.A != NoValue)
         Visit(S.A);
       for (uint16_t Mask = Passed(); Mask; Mask &= Mask - 1)
-        Visit(Operands[llvm::countr_zero(Mask)], llvm::countr_zero(Mask));
+        Visit(Operands[llvm::countr_zero(Mask)]);
       // The words passed on the stack follow the registers' values and
       // the stack pointer; one the callee does not take is none.
       for (unsigned K = 0; K < S.StackArguments; ++K)
@@ -289,6 +293,39 @@ public:
     case StatementKind::Stop:
       break;
     }
+  }
+
+  /// What forEachUse() visits for a call or a jump that leaves the
+  /// function, in two parts. Calls \p Visit with each value the transfer
+  /// \p S passes in an argument register and the register's position,
+  /// integer positions first and the floating ones after them: the ones
+  /// its text lists with \p Written set, and the ones it may pass without.
+  template <typename Fn>
+  void forEachPassed(const FunctionBody &Body, const Statement &S, Fn Visit,
+                     bool Written) const {
+    const llvm::ArrayRef<Value> Operands = Body.operands(S);
+    for (uint16_t Mask = Written ? listed(S) : passed(S); Mask;
+         Mask &= Mask - 1) {
+      const unsigned Position = llvm::countr_zero(Mask);
+      Visit(Operands[Position], Position);
+    }
+  }
+  /// And with each value the transfer \p S reads besides those: the
+  /// destination it computes, the address of a result it passes, and the
+  /// words it passes on the stack.
+  template <typename Fn>
+  void forEachUnplaced(const FunctionBody &Body, const Statement &S,
+                       Fn Visit) const {
+    const llvm::ArrayRef<Value> Operands = Body.operands(S);
+    if (S.A != NoValue)
+      Visit(S.A);
+    if (Registers.ResultAddress != UINT32_MAX && arguments(S).ResultAddress)
+      Visit(Operands[Registers.IntegerArguments.size() +
+                     Registers.FloatArguments.size()]);
+    for (unsigned K = 0; K < S.StackArguments; ++K)
+      if (const Value V = Operands[Operands.size() - S.StackArguments + K];
+          V != NoValue)
+        Visit(V);
   }
 
   /// A call's second integer result passed on: that of call statement
@@ -363,6 +400,7 @@ private:
   int8_t StackResult = -1;
   bool ReturnsNothing = false;
   const ValueGraph &Values;
+  const BinaryImage *Image;
   const CallFacts *Facts = nullptr;
   /// The block the function starts at, and whether what each block reads
   /// is known: the arguments of a call are asked for while that is still
@@ -376,6 +414,7 @@ private:
   /// The cells the masks had no bit left for.
   std::vector<uint32_t> Overflowed;
   std::vector<uint64_t> Leaves;
+  uint64_t LoadLeaves = 0;
   std::vector<uint64_t> LiveOut;
   std::vector<uint64_t> LiveIn;
   /// Where the facts of the functions of the image are still to come:
@@ -423,6 +462,15 @@ private:
   std::vector<uint64_t> Reads;
   std::vector<uint64_t> Writes;
   std::vector<uint64_t> CallWrites;
+  /// By block: what rebinds() and keptIn() answer, and the cells that can
+  /// hold where it ends what the function's first block left in them.
+  std::vector<uint64_t> Rebinds;
+  std::vector<uint64_t> KeptIn;
+  std::vector<uint64_t> KeptOut;
+  /// Whether \p V is what the block \p Id was entered with in \p Cell,
+  /// whose bit is \p Bit, or that with other values added to it or taken
+  /// from it.
+  bool moved(Value V, uint32_t Cell, uint32_t Id, uint64_t Bit) const;
   /// By statement: what storesUnread() and storesForNothing() answer; and,
   /// by value, how findUnreadStores() found it read.
   std::vector<uint8_t> UnreadStore;

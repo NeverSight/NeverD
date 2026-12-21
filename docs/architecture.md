@@ -18178,6 +18178,29 @@ The text is then written from the same reading of the body
 passed on: `uint32_t rdi` where the function only hands `rdi` to one that
 reads four bytes of it.
 
+A parameter the function keeps in another register is still the parameter
+there: where the block the function starts with leaves the whole argument
+in a register that takes no argument and no result, what a later block is
+entered with in that register is the argument, read and passed on as such.
+That holds for a block that can be entered with it: some path to the block
+gave the register no other value, and on that path what the block does
+with the register it does with the parameter. The same goes for the
+argument register itself. A block every path reaches only after the
+register was given another register's value, a call's result, or what a
+call left that does not keep it, is never entered with the parameter, and
+what it reads through the register says nothing of it. The flow finds this
+with its other forward facts (`FunctionFlow::keptIn`): the register moved,
+by other values added to it or taken from it, is still the pointer or the
+number it was; a value read from memory through it is another value, and
+so is its sum with an address of the image, which it was an index from.
+Passed on from a block that is never entered with the parameter, the
+register is still the one variable the text has for it: the destination
+reads no more bytes of the parameter than of what it is passed, but how it
+reaches memory through it is told of nothing. Where a parameter is added
+to a value that memory is reached at by itself, in an address, that value
+is the address and the parameter an index: a number. A register says so in
+another block too where the function gives it one value.
+
 The first pass takes a call to lose every register its callee may write,
 and the text pass finds some of them kept, so the text can read more bytes
 of a register than the callers were told. A function whose text does is

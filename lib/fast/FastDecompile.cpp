@@ -351,7 +351,7 @@ public:
       : Image(Image), Entries(Entries), Registers(Registers), Names(Names),
         NeverReturns(NeverReturns), Storage(Storage),
         Explorer(Image, Entries, Owners, NoReturn),
-        Evaluator(Registers, Values), Flow(Registers, Values),
+        Evaluator(Registers, Values), Flow(Registers, Values, &Image),
         ParameterReader(Image, Registers, Values),
         Printer(Image, Registers, Values, Names) {
     // A code address held as a value may carry the low bits a jump
@@ -1764,7 +1764,7 @@ void Worker::readParameters(ParameterFacts &Own, uint8_t *OnlyPassed,
         Flow.liveIn(Graph.Entry, Cell))
       Candidates.push_back({Cell, 0, false, 0});
   if (!Candidates.empty()) {
-    ParameterReader.accesses(ParameterAccesses);
+    ParameterReader.accesses(Candidates, ParameterAccesses);
     ParameterReader.pointers(Candidates, ParameterAccesses, {}, 0, {},
                              Registers.AddressBytes > 4);
   }
@@ -4582,6 +4582,7 @@ llvm::Error run(const BinaryImage &Image,
     struct Edge {
       uint32_t From, To;
       uint8_t FromPosition, ToPosition;
+      bool Certain;
     };
     std::vector<Edge> Edges;
     // The slot of a stub that stands for a function of the image by its
@@ -4604,7 +4605,8 @@ llvm::Error run(const BinaryImage &Image,
           uint8_t &Low = Of[I].Low[Pass.From];
           Low = std::max<uint8_t>(Low,
                                   static_cast<uint8_t>(Bytes ? Bytes : Whole));
-          Of[I].Uses[Pass.From] |= static_cast<uint8_t>(Uses);
+          if (Pass.Certain)
+            Of[I].Uses[Pass.From] |= static_cast<uint8_t>(Uses);
         };
         size_t Callee = NoFunction;
         if (!Pass.ThroughSlot)
@@ -4628,8 +4630,8 @@ llvm::Error run(const BinaryImage &Image,
                   0);
           } else {
             Edges.push_back({static_cast<uint32_t>(I),
-                             static_cast<uint32_t>(Callee), Pass.From,
-                             Pass.To});
+                             static_cast<uint32_t>(Callee), Pass.From, Pass.To,
+                             Pass.Certain});
           }
         } else if (const CalleeFacts *Known =
                        Callee == NoFunction
@@ -4656,7 +4658,8 @@ llvm::Error run(const BinaryImage &Image,
           Changed = true;
         }
         uint8_t &Uses = Of[E.From].Uses[E.FromPosition];
-        if (const uint8_t Read = Of[E.To].Uses[E.ToPosition]; Read & ~Uses) {
+        if (const uint8_t Read = E.Certain ? Of[E.To].Uses[E.ToPosition] : 0;
+            Read & ~Uses) {
           Uses |= Read;
           Changed = true;
         }
