@@ -18952,6 +18952,16 @@ diagnostics take a module string and a 32-bit line number, with an extra
 32-bit status for `acpi_exception`; `acpi_info` takes the format first.
 Xenbus errors and `sysfs_emit_at` take a signed error or offset after a
 context pointer. The wait flag in `__request_module` occupies one byte.
+An indexed quota module name consumes no anonymous operands only when
+the complete read-only table, including its sentinel and every literal,
+agrees. Keep the runtime name load and the logger's own declaration.
+
+For an amd64 list walker, an equality immediate can identify the same
+linked object as a dereferenced loop seed. Relocate both occurrences,
+not every constant with that value. A cold continuation needs independent
+evidence from the parent load; the incoming cursor remains live. For a
+table traversal the loaded stride must also feed the cursor backedge.
+
 ELF local, untyped absolute equates do not name image storage. A number
 that falls within a zero-based per-CPU template remains a number.
 For ordered LLVM pointer comparisons (including kernel error pointers),
@@ -19001,6 +19011,15 @@ join or a fixed direct amd64 kernel call with a stack tail, a stack
 pointer PHI can bind stack slots on its individual incoming edges without
 assuming equal absolute depths. Every path must supply the complete slot.
 The proof does not depend on selecting an unrelated indirect caller.
+For nested SP joins, replay balanced adjustments at the boundary of
+the PHI/copy component. Require an independent stack origin and agreement
+on each backedge. An unbalanced push still prevents the binding.
+A SysV callback receiving the call-SP word by address before exhausting
+its GPRs does not take that local initializer as an extra stack operand.
+Keep the store. The HighIR setup scan must not append padding for it.
+For a packet tap the loaded method, receiver register and linked BTF
+prototype must agree. An empty tracker struct occupies no bytes at the
+method offset; overlapping storage still rejects the match.
 Even small pushed flags remain scalar when a zero-based per-CPU
 template covers their values. Explicit relocations still take precedence.
 A scheduled CR or DR read does not overwrite a pushed argument.
@@ -19085,6 +19104,12 @@ example, `__sched_setaffinity` takes two pointers, while
 `__sched_setscheduler` needs four arguments, not the three of the
 user-space wrapper. On i386, preserve the verified stack tail after
 the regparm prefix even when only the call-info record carries it.
+
+An amd64 kernel function can consume its own integer `va_list` without
+being a logger. Infer a candidate named prefix from the entry GP offset,
+then check all register saves, both list pointers and word advances of
+both cursors. Preserve the original loops, reads and cursor writes.
+Escaped cursor storage or an incomplete initializer prevents recovery.
 
 For amd64 loggers, GPR spills are not extra named parameters when they
 form a private integer-only SysV register save area. The fixed prefix,

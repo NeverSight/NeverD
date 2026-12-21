@@ -388,6 +388,14 @@ class BTFIntegerCallIndex final : private TableIndex {
           continue;
         }
         const uint32_t ID = Record->word(At + 4);
+        // A disabled kernel tracker may be an empty struct at the
+        // very offset of the next pointer. It occupies no part of the
+        // load. Do not exempt flexible arrays or overlapping storage.
+        if (Bits == Start) {
+          const auto *T = unqualified(ID);
+          if (T && T->Kind == BTF_KIND_STRUCT && !T->Count && !T->Value)
+            continue;
+        }
         if (Bits < Start && fits(ID, (Start - Bits) / 8, PointerBytes))
           continue;
         if (Field || Bits > Start || Bits % 8)

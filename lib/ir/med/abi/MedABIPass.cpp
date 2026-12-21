@@ -255,6 +255,49 @@ formatIntegerArguments(const BinaryImage &Img, va_t Address,
   return Types->size();
 }
 
+// The linked quota_module_name table is a sequence of (id, name)
+// followed by a null sentinel. Only its immutable, direct pointer field
+// can supply a fixed request_module format domain. Do not replace the
+// indexed load with one of the names, or assume a runtime string is plain.
+bool plainModuleNames(const BinaryImage &Image, MedDefSiteIndex &Defs,
+                      const MedVar &Format,
+                      const RelocationSymbolIndex *Symbols,
+                      const X86LinuxPatchSites::Logger &Logger) {
+  const auto Load = Defs.find(Format);
+  if (!Load.Op || Load.Ambiguous || Load.Op->Opcode != NdOp::LOAD ||
+      Format.Size != 8 ||
+      Load.Op->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Load.Op->MemoryOrdering != NdMemoryOrdering::None)
+    return false;
+  const auto Address = Defs.find(Load.Op->Inputs[0]);
+  if (!Address.Op || Address.Ambiguous || Address.Op->Opcode != NdOp::INT_ADD ||
+      !Address.Op->Inputs[1].isConst() || Address.Op->Inputs[1].ConstVal < 8)
+    return false;
+  const auto Index = Defs.find(Address.Op->Inputs[0]);
+  if (!Index.Op || Index.Ambiguous || Index.Op->Opcode != NdOp::INT_LEFT ||
+      !Index.Op->Inputs[1].isConst() || Index.Op->Inputs[1].ConstVal != 4)
+    return false;
+  const auto *S = Image.findSymbolAt(Address.Op->Inputs[1].ConstVal - 8);
+  if (!S || S->IsFunc || S->IsSection || S->IsBoundaryGuess ||
+      S->Origin != NameOrigin::Stated || S->Name != "module_names" ||
+      S->Size < 32 || S->Size % 16 ||
+      !isX86LinuxLogData(Image, S->Addr, S->Size))
+    return false;
+  const auto *Table = Image.readVA(S->Addr, S->Size);
+  if (!Table)
+    return false;
+  for (uint64_t I = 0; I < S->Size; I += 16) {
+    const auto Id = llvm::support::endian::read32le(Table + I);
+    const auto Name = llvm::support::endian::read64le(Table + I + 8);
+    if (!Id || !Name)
+      return !Id && !Name && I + 16 == S->Size;
+    if (formatIntegerArguments(Image, Name, false, false, Symbols, &Logger) !=
+        0)
+      return false;
+  }
+  return false;
+}
+
 /// The constants \p V may hold, through the copies, constant offsets and
 /// joins that define it: a few at most, or nullopt where a path gives
 /// anything else.
@@ -5586,6 +5629,25 @@ void recoverCallAbi(
               MedVar::makeConst(0, static_cast<uint16_t>(TRI.PointerSize));
         }
       }
+      // An initializer at the call SP can belong to a local out parameter.
+      // If the callback receives that very address in a GPR before the
+      // integer bank fills, it is not a separate overflow word. Keep the
+      // store itself, disjoint slots and all declared argument layouts.
+      if (UnboundIndirect && TheArch == Arch::X64 && Fmt == BinaryFormat::ELF &&
+          !IntegerSummary && !Op.SourceCallHint && !Op.IntegerCallSignature &&
+          Op.NumInputs == 1 && Op.CalleeStackArgs < 0 && FoundFP.empty() &&
+          StackPart.size() == 1 && StackPart.front().Size == TRI.PointerSize &&
+          StackPartOffsets.front() == 0 && !IntPart.empty() &&
+          IntPartSlots.back() + 1 < NumIntParamRegs &&
+          llvm::any_of(
+              IntPart,
+              [&](const MedVar &Arg) {
+                return Arg.Size == TRI.PointerSize && !Arg.isConst() &&
+                       CallRelativeStackOffset(Arg) == 0;
+              })) {
+        StackPart.clear();
+        StackPartOffsets.clear();
+      }
       // A callee's stack parameters follow all of its register positions, read
       // or not, so a call that reaches them passes those positions too.  Go's
       // follow the registers the callee takes.
@@ -5636,13 +5698,27 @@ void recoverCallAbi(
         FormatPrefix = 1;
         Printk = CI.TargetName == "_printk";
       }
-      const int Prefix = FormatPrefix ? FormatPrefix : CalleeRegArgs;
-      if (IntRegArgsApply && (OpenVariadicArity || FormatPrefix) && Img &&
+      const bool ModuleNames =
+          Logger &&
+          Logger->Form == X86LinuxPatchSites::Logger::Prefix::WaitFlag &&
+          TheArch == Arch::X64 && IntPart.size() > Logger->FixedCount &&
+          StackPart.empty() && FoundFP.empty() &&
+          IntPartSlots[Logger->formatIndex()] == int(Logger->formatIndex()) &&
+          plainModuleNames(*Img, DefSites, IntPart[Logger->formatIndex()],
+                           RelocationSymbols, *Logger);
+      // Reuse the trimming proof only. The declaration still comes
+      // from the logger (int(bool, const char *, ...)), not printk.
+      const int ExactPrefix = ModuleNames ? Logger->FixedCount : FormatPrefix;
+      const int Prefix = ExactPrefix ? ExactPrefix : CalleeRegArgs;
+      if (IntRegArgsApply && (OpenVariadicArity || ExactPrefix) && Img &&
           Prefix > 0 && static_cast<size_t>(Prefix) < IntPart.size() &&
           (StackPart.empty() || KernelLog) && FoundFP.empty() &&
           IntPartSlots[Prefix - 1] == Prefix - 1) {
         std::optional<size_t> Keep;
-        if (const auto Formats = constantsHeld(IntPart[Prefix - 1], DefSites)) {
+        if (ModuleNames)
+          Keep = Prefix;
+        else if (const auto Formats =
+                     constantsHeld(IntPart[Prefix - 1], DefSites)) {
           for (const uint64_t Format : *Formats) {
             const auto Named =
                 formatIntegerArguments(*Img, Format, /*SingleWord=*/false,
@@ -5672,13 +5748,13 @@ void recoverCallAbi(
           }
           return false;
         };
-        if (!Keep && !FormatPrefix)
+        if (!Keep && !ExactPrefix)
           for (size_t I = Prefix; I < IntPart.size(); ++I)
             if (!SetInBlock[IntPartSlots[I]] && MayHoldLeftover(IntPart[I])) {
               Keep = I;
               break;
             }
-        if (Keep && !FormatPrefix)
+        if (Keep && !ExactPrefix)
           for (size_t I = *Keep; I < IntPart.size(); ++I)
             if (SetInBlock[IntPartSlots[I]])
               Keep = I + 1;
