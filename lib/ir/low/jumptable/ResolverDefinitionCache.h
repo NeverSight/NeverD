@@ -46,6 +46,16 @@ class ResolverDefinitionCache {
   std::unique_ptr<Table> Entries;
 
 public:
+  // A completed search in the same immutable prefix can skip the scan,
+  // never its work. Position -1 denotes the entire prefix, not a failure.
+  template <typename Consume>
+  static std::optional<int> replay(int Before, int Position,
+                                   Consume &&ConsumeWork) {
+    if (!ConsumeWork(Before - std::max(Position, 0)))
+      return std::nullopt;
+    return Position;
+  }
+
   template <typename Consume>
   std::optional<int> previous(int Block, llvm::ArrayRef<LowOp> Ops, int Before,
                               const NdVar &Value, const ResolverLaneView &Query,
@@ -70,11 +80,7 @@ public:
       if (Saved.Registers == &TRI && Saved.Block == Block &&
           Saved.Before == Before && Saved.Offset == Value.Offset &&
           Saved.Size == Value.Size && Saved.Space == Value.Space) {
-        // Pay every skipped operation, including the returned candidate. An
-        // exhausted replay takes the same incomplete path as the cold walk.
-        if (!ConsumeWork(Before - std::max(Saved.Position, 0)))
-          return std::nullopt;
-        return Saved.Position;
+        return replay(Before, Saved.Position, ConsumeWork);
       }
     }
 

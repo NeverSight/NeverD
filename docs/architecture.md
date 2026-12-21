@@ -13959,7 +13959,13 @@ a later walk at the same depth from reviving stale entries. Concrete results
 with no pending dependency retain their ordinary batch lifetime. Context-free
 transparent cycles retain the existing shared generation guard; memory-context
 resets also invalidate those entries in the value memo. Neither cache bypasses
-incomplete-proof rejection.
+incomplete-proof rejection. A reopened value walk can reuse the position of
+its first candidate writer in the same immutable block prefix and lane, not
+the prior proof. It pays the complete scan again, including a miss. A merge
+with one arm pays for its root key without formatting a name it cannot use.
+Clearing a batch memo destroys all values immediately; only node storage is
+recycled within the enclosing query.
+
 A value cycle names the register or temporary whose query is already on the
 stack. An exact full-width copy carries that token into another register and
 back, so a callee-saved save, a clobber, a call that preserves the saved

@@ -1294,7 +1294,8 @@ template <typename ConsumeWorkFn>
 static bool makeResolverRootKey(ResolverRootKey &Key, std::string_view Prefix,
                                 std::initializer_list<uint64_t> Fields,
                                 ConsumeWorkFn &&ConsumeWork,
-                                bool *AnalysisIncomplete = nullptr) {
+                                bool *AnalysisIncomplete = nullptr,
+                                bool Materialize = true) {
   constexpr size_t MaxFieldWork = 21; // ':' plus uint64_t decimal digits.
   if (!consumeResolverProduct(Fields.size(), MaxFieldWork, ConsumeWork) ||
       !ConsumeWork(Prefix.size()))
@@ -1305,6 +1306,12 @@ static bool makeResolverRootKey(ResolverRootKey &Key, std::string_view Prefix,
       *AnalysisIncomplete = true;
     (void)ConsumeWork(std::numeric_limits<size_t>::max());
     return false;
+  }
+  // A single arm cannot create a merge root. Still charge the complete
+  // recipe and check the size before skipping its decimal spelling.
+  if (!Materialize) {
+    Key.Length = 0;
+    return true;
   }
   std::copy(Prefix.begin(), Prefix.end(), Key.Storage.begin());
   char *Out = Key.Storage.data() + Prefix.size();
@@ -6197,7 +6204,14 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
   // resets must also retire unanchored cycles in the value memo. Concrete
   // results with no pending activations retain their ordinary batch lifetime.
   uint64_t ResolverMemoGeneration = 0;
-  ResolverBlockMemo<ValueKey, ResolverMemoEntry> ValueMemo;
+  // A result that depended on a closed walk must be recomputed. Its first
+  // writer still belongs to the same block, prefix and lane in this frozen
+  // graph. Keep just that scan result, not its interpretation or proof.
+  struct ValueMemoEntry {
+    ResolverMemoEntry Walk;
+    std::optional<int> FirstWriter;
+  };
+  ResolverBlockMemo<ValueKey, ValueMemoEntry> ValueMemo;
   ResolverBlockMemo<MemoryKey, ResolverMemoEntry> MemoryMemo;
   std::map<LaneKey, std::optional<bool>> FrameAddressTaintMemo;
   // Lookups that met a walk still in progress.  A false whose walk met none
@@ -8255,7 +8269,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     }
 
     if (!Found) {
-      std::vector<ResolverResult> Incoming;
+      llvm::SmallVector<ResolverResult, 2> Incoming;
       const size_t IncomingCount = B.Preds.size() + size_t(IsRootBlock[Block]);
       if (!consumeEvidenceProduct(IncomingCount, 2) || !consumeEvidence(2)) {
         MemoryMemo.erase(MemoIt);
@@ -8292,7 +8306,8 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
             makeResolverRootKey(
                 MergeRoot, "M",
                 {B.Start, SlotBase, static_cast<uint64_t>(SlotOffset)},
-                consumeEvidence, &EvidenceBudgetExhausted)
+                consumeEvidence, &EvidenceBudgetExhausted,
+                /*Materialize=*/Incoming.size() > 1)
                 ? mergeResolverResults(
                       Incoming, MergeRoot.view(),
                       /*IgnoreTransparentCycles=*/true, GraphWorkBudget,
@@ -8326,7 +8341,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
       return resolverInvalid();
     auto MemoIt = ValueMemo.find(Key);
     if (MemoIt != ValueMemo.end()) {
-      const auto &Entry = MemoIt->second;
+      const auto &Entry = MemoIt->second.Walk;
       // A cycle a merge may drop is a value passing through unchanged. Reached
       // through a computation it is that computation's update, so
       // `i = merge(0, i + 1)` has an arm of unknown value and cannot read as
@@ -8368,19 +8383,28 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
         return resolverInvalid();
       MemoIt = ValueMemo.emplace(Key).first;
     } else {
-      MemoIt->second.Result.reset();
+      MemoIt->second.Walk.Result.reset();
     }
     ResolverWalks::Scope Walk(Walks);
-    MemoIt->second.Pending = Walk.Self;
+    MemoIt->second.Walk.Pending = Walk.Self;
 
     const ResolverFlowBlock &B = Graph.Blocks[Block];
     const LaneView Query = viewOf(V);
     ResolverResult Result = resolverInvalid();
     bool Found = false;
-    for (int I = std::min(Before, static_cast<int>(B.Ops.size())) - 1; I >= 0;
-         --I) {
-      const auto Previous = Graph.Definitions.previous(
-          Block, B.Ops, I + 1, V, Query, TRI, LaneViews, consumeEvidence);
+    const int End = std::min(Before, static_cast<int>(B.Ops.size()));
+    auto &First = MemoIt->second.FirstWriter;
+    for (int I = End - 1; I >= 0; --I) {
+      std::optional<int> Previous;
+      if (I + 1 == End && First) {
+        Previous = detail::ResolverDefinitionCache::replay(End, *First,
+                                                           consumeEvidence);
+      } else {
+        Previous = Graph.Definitions.previous(Block, B.Ops, I + 1, V, Query,
+                                              TRI, LaneViews, consumeEvidence);
+        if (I + 1 == End)
+          First = Previous;
+      }
       if (!Previous) {
         Found = true;
         break;
@@ -9380,7 +9404,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     }
 
     if (!Found) {
-      std::vector<ResolverResult> Incoming;
+      llvm::SmallVector<ResolverResult, 2> Incoming;
       if (B.Preds.size() == std::numeric_limits<size_t>::max() ||
           !consumeEvidenceProduct(B.Preds.size() + 1, 2) ||
           !consumeEvidence(2)) {
@@ -9461,7 +9485,8 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
               makeResolverRootKey(MergeRoot, "PB",
                                   {B.Start, static_cast<unsigned>(Query.Space),
                                    Query.Container, Query.Begin},
-                                  consumeEvidence, &EvidenceBudgetExhausted)
+                                  consumeEvidence, &EvidenceBudgetExhausted,
+                                  /*Materialize=*/Incoming.size() > 1)
                   ? mergeResolverResults(
                         Incoming, MergeRoot.view(),
                         /*IgnoreTransparentCycles=*/true, GraphWorkBudget,
@@ -9477,7 +9502,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
 
     if (Result.Kind != ResolverResultKind::Cycle)
       ++ResolverMemoGeneration;
-    MemoIt->second = {Result, ResolverMemoGeneration, Walk.finish()};
+    MemoIt->second.Walk = {Result, ResolverMemoGeneration, Walk.finish()};
     return Result;
   };
 

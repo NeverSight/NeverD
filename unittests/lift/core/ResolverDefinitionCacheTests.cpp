@@ -103,6 +103,30 @@ TEST(ResolverDefinitionCache, ColdAndWarmPayEveryOriginalScanBoundary) {
   }
 }
 
+TEST(ResolverDefinitionCache, ReopenedWalkPaysForShortPrefixesAndMisses) {
+  auto Ops = operations();
+  Ops[0] = Ops[18];
+  // A prefix shorter than the graph cache threshold. Test both a writer
+  // at index zero and no writer: both searches must charge the whole prefix.
+  for (const auto &V : {NdVar::tmp(7, 8), NdVar::tmp(8, 8)}) {
+    ResolverDefinitionCache Cache;
+    const auto First = search(Cache, Ops, 9, V, 9).Position;
+    ASSERT_TRUE(First.has_value());
+    for (size_t Work = 0; Work <= 10; ++Work) {
+      const auto Cold = search(Cache, Ops, 9, V, Work);
+      size_t Left = Work;
+      const auto Replayed =
+          ResolverDefinitionCache::replay(9, *First, [&](size_t Amount) {
+            const bool Enough = Left >= Amount;
+            Left = Enough ? Left - Amount : 0;
+            return Enough;
+          });
+      EXPECT_EQ(Replayed, Cold.Position);
+      EXPECT_EQ(Left, Cold.Remaining);
+    }
+  }
+}
+
 TEST(ResolverDefinitionCache, TemporaryWritersNeedTheSameSpaceAndOffset) {
   auto Ops = operations();
   Ops[28].Output = NdVar::reg(7, 1);
