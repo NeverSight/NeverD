@@ -1790,6 +1790,36 @@ TEST(FastDecompile, ALandingPadIsEvaluatedAfterTheCallsItCovers) {
       << Out;
 }
 
+// A loop the function starts in is entered from its caller, whatever else
+// leads to its head: a pad that leads there with the registers as the test
+// sends the loop round says nothing of how the caller left them, and the
+// test stays where the code has it.
+TEST(FastDecompile, ALoopTheFunctionStartsInKeepsItsTestWhereItIs) {
+  std::vector<uint8_t> Code = {
+      0x48, 0x83, 0xc7, 0x01,    // 0x401000 f: add rdi, 1
+      0x48, 0x39, 0xf7,          //   cmp rdi, rsi
+      0x72, 0xf7,                //   jb f
+      0xe8, 0x32, 0,    0,    0, //   call g
+      0xc3,                      //   ret
+      0xbf, 0,    0,    0,    0, // 0x40100f pad: mov edi, 0
+      0xbe, 5,    0,    0,    0, //   mov esi, 5
+      0xeb, 0xe5,                //   jmp f
+  };
+  Code.resize(0x40, 0xcc);
+  for (const uint8_t Byte : {0x48, 0x89, 0xf8, 0xc3}) // 0x401040 g
+    Code.push_back(Byte);
+  BinaryImage Image = sysvCaller(Code, "puts");
+  landsAt(Image, {0x401000, 0x401040, {{0x401009, 0x40100e}}, 0x40100f});
+  const std::string Out =
+      fasttest::decompile(Image, {{0x401000, "f"}, {0x401040, "g"}});
+  const std::string F = fasttest::functionText(Out, "f");
+  EXPECT_EQ(F.find("while (rdi < rsi)"), std::string::npos) << Out;
+  EXPECT_NE(F.find("    while (1) {\n        rdi = rdi + 1;\n"
+                   "        if (rdi >= rsi) break;\n    }\n"),
+            std::string::npos)
+      << Out;
+}
+
 // Where a pad covers a call of a block it also leads to, the block another
 // pad leads to is read first and the pad after it, so the pad starts knowing
 // what the call kept, as it does where nothing leads back.

@@ -18281,6 +18281,9 @@ loop and again at the end. The text opens such a loop with the test again,
 with and is known of every way into the loop (`findLoopTests`). One edge
 leads back to the head, from a block that ends with a test of whole
 numbers in registers, one way to the head and the other out of the loop.
+A loop the function starts in keeps its test where the code has it,
+whatever else leads to its head: its caller enters it with registers
+nothing here tells of.
 The test is said over the registers as that block leaves them, which is
 how the head finds them: a register the block left alone, one it moved by
 a number (the test is then of the register moved back, and an equality
