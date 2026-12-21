@@ -68,6 +68,10 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 
 **Four rounds on `morph-dsv41flash-1214`: keep hybrid Auto.** Across 256 attempts, correct answers fell from 119/128 to 105/128. In 122 complete pairs, P90 rose 15.75% and tokens rose 5.89%. The 32 selected experimental turns each used one model request. Five returned no usable answer. On ten more, the two counts agreed but the model had committed a different, incorrect answer.
 
+**Certified counts (off by default).** [`--certified-count`](../tools/neverd-harness/README.md#certified-count-delivery) accepts only fully specified, bounded integer counts in a small English or Chinese notation. Otherwise hybrid Auto handles the request unchanged. The model supplies two programs in one request, not the answer. The runtime enumerates the original domain independently. It returns its own integer only if both programs repeat reliably and confirm the full population, exclusions and solution count. A missing check is not a pass; there is no second model request.
+
+**Four rounds on `morph-dsv41flash-1214`: keep hybrid Auto.** Across 256 attempts, correct answers rose from 98/128 to 108/128. Six pairs lacked comparable usage. On the 122 complete pairs, P90 fell 59.56% and tokens fell 19.28%. The experiment delivered 27 correct counts in 32 selected turns. Five returned no number, including one where the baseline was correct. The quality and accounting checks did not pass. The comparison used hybrid Auto at `f9a982c5bb`, before the later tool-free prompt change.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Tool sharing is not project sharing

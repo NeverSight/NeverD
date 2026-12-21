@@ -192,6 +192,7 @@ public:
   bool sendRequest(const QString &objectId);
   bool compactSession(bool side);
   bool compactSelected(bool side, const QVariantMap &selection);
+  bool setContextProtection(bool side, const QVariantMap &selection);
   QVariantMap usageReport(bool side, const QVariantMap &tariff);
   bool manageCompaction(bool side, const QString &runId, const QString &action);
   bool editMessage(const QString &id, const QString &text, bool side);

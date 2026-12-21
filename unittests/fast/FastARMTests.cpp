@@ -729,4 +729,43 @@ TEST(FastARM, AStubOfAnImportTakesNoMoreArgumentsThanTheRegisters) {
       << Calls;
 }
 
+// A jump through a register clears the bit an address of Thumb code keeps
+// to say so: a table of such addresses names the code at each one less
+// it, and so does a constant the code jumps to through a register.
+//
+//   sw:   cmp r0, #2; bhi 9f; adr r2, 1f; ldr.w pc, [r2, r0, lsl #2];
+//         1: .word 10f, 11f, 12f (each with its Thumb bit)
+//         10: movs r0, #10; bx lr   11: movs r0, #20; bx lr
+//         12: movs r0, #30; bx lr   9: movs r0, #0; bx lr
+//   tail: ldr r3, 2f; bx r3; 2: .word f1 (with its Thumb bit)
+//   f1:   adds r0, r0, #1; bx lr
+TEST(FastARM, AJumpThroughARegisterGoesToTheThumbCodeItsAddressMarks) {
+  static constexpr uint8_t Text[] = {
+      0x02, 0x28, 0x0f, 0xd8, 0x01, 0xa2, 0x52, 0xf8, 0x20, 0xf0, 0x00,
+      0xbf, 0x19, 0x10, 0x40, 0x00, 0x1d, 0x10, 0x40, 0x00, 0x21, 0x10,
+      0x40, 0x00, 0x0a, 0x20, 0x70, 0x47, 0x14, 0x20, 0x70, 0x47, 0x1e,
+      0x20, 0x70, 0x47, 0x00, 0x20, 0x70, 0x47, 0x00, 0x4b, 0x18, 0x47,
+      0x31, 0x10, 0x40, 0x00, 0x40, 0x1c, 0x70, 0x47};
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::Thumb;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Text), std::end(Text));
+  const std::string All = fasttest::decompile(
+      Image, {{0x401000, "sw"}, {0x401028, "tail"}, {0x401030, "f1"}});
+  const std::string Switch = functionText(All, "sw");
+  for (const char *Line :
+       {"switch (r0) {", "case 0:\n        return 0xa;",
+        "case 1:\n        return 0x14;", "case 2:\n        return 0x1e;"})
+    EXPECT_NE(Switch.find(Line), std::string::npos) << All;
+  EXPECT_NE(functionText(All, "tail").find("return f1(r0); // jumps there"),
+            std::string::npos)
+      << All;
+}
+
 } // namespace

@@ -146,6 +146,34 @@
         <source>Preview change</source>
         <translation>预览改动</translation>
     </message>
+    <message>
+        <source>Insert line above</source>
+        <translation>在上方插入行</translation>
+    </message>
+    <message>
+        <source>Insert line below</source>
+        <translation>在下方插入行</translation>
+    </message>
+    <message>
+        <source>Delete line</source>
+        <translation>删除行</translation>
+    </message>
+    <message>
+        <source>Stage selected lines</source>
+        <translation>暂存所选行</translation>
+    </message>
+    <message>
+        <source>Unstage selected lines</source>
+        <translation>取消暂存所选行</translation>
+    </message>
+    <message>
+        <source>Both sides of a replacement are included.</source>
+        <translation>替换时，原行和新行会一起处理。</translation>
+    </message>
+    <message>
+        <source>No changes selected</source>
+        <translation>未选中改动</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -311,6 +339,10 @@
     <message>
         <source>Pushed to remote.</source>
         <translation>已推送到远端。</translation>
+    </message>
+    <message>
+        <source>Description (optional)</source>
+        <translation>补充说明（可选）</translation>
     </message>
 </context>
 <context>
@@ -3876,6 +3908,10 @@ Notes, scripts and reports appear here.</source>
         <translation>没有可压缩的历史对话。</translation>
     </message>
     <message>
+        <source>The count could not be verified. No number was returned.</source>
+        <translation>无法核验计数结果，未返回数值。</translation>
+    </message>
+    <message>
         <source>The model did not return a text reply.</source>
         <translation>模型未返回文本回复。</translation>
     </message>
@@ -4453,6 +4489,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Use one HTTPS, SSH or local address without a password, token or query.</source>
         <translation>请使用单个 HTTPS、SSH 或本地地址，不含密码、令牌或查询参数。</translation>
+    </message>
+    <message>
+        <source>Include the change to the final newline in your selection.</source>
+        <translation>请同时选中文件末尾的换行改动。</translation>
     </message>
 </context>
 <context>
@@ -5762,8 +5802,8 @@ Notes, scripts and reports appear here.</source>
         <translation>移动行</translation>
     </message>
     <message>
-        <source>Stage or unstage block</source>
-        <translation>暂存或取消暂存当前块</translation>
+        <source>Stage or unstage selection or block</source>
+        <translation>暂存或取消暂存所选行或整块</translation>
     </message>
     <message>
         <source>Preview next change</source>
@@ -5772,6 +5812,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Preview previous change</source>
         <translation>预览上一处改动</translation>
+    </message>
+    <message>
+        <source>Line editing</source>
+        <translation>行编辑</translation>
     </message>
 </context>
 <context>
@@ -6403,6 +6447,22 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>CompactSelection</name>
+    <message>
+        <source>Protected</source>
+        <translation>已保护</translation>
+    </message>
+    <message>
+        <source>Remove protection</source>
+        <translation>取消保护</translation>
+    </message>
+    <message>
+        <source>Protect selection in this chat</source>
+        <translation>在本会话中保护选段</translation>
+    </message>
+    <message>
+        <source>Protect message in this chat</source>
+        <translation>在本会话中保护整条消息</translation>
+    </message>
     <message>
         <source>Summary focus (optional)</source>
         <translation>摘要重点（可选）</translation>

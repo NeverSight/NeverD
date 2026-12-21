@@ -161,6 +161,10 @@ inline constexpr int kReasoningCompactOutputTokens = 16384;
 inline constexpr int kCompactOutputDivisor = 8;
 // A local heuristic, not a provider tokenizer or an exact context guarantee.
 inline constexpr int kEstimatedBytesPerToken = 3;
+// Smaller of the two public prose overestimates in
+// deepSeekCompressionMeasurements (rounded down). Only a soft decision, never a
+// discount on the hard wire budget.
+inline constexpr int kColdProseSavingPercent = 20;
 inline constexpr int kRunAutosaveMs = 1000;
 inline constexpr int kStreamUiUpdateMs = 40;
 inline constexpr int kOutputRateSampleMs = 500;

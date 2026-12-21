@@ -14482,7 +14482,10 @@ which an instruction loads as a literal or a table of such words holds,
 names a start where the target follows the end of other code, a literal
 pool or padding. The words after an indexed load of the PC
 (`ldr.w pc, [rN, rM, lsl #2]`) are that jump's table and name places inside
-a function. A lone word names nothing.
+a function. A lone word names nothing. The fast route reads such a table,
+and a constant a function jumps to through a register, less the low bits a
+jump through a register clears (`RegisterModel::JumpClears`): ARM's mark of
+Thumb code names the code at the address one below it.
 
 When recovering AAPCS32 arguments, an unread NZCV result of a Thumb frame
 adjustment does not expose the stack address. A byte saved from an incoming
@@ -18178,6 +18181,29 @@ The text is then written from the same reading of the body
 passed on: `uint32_t rdi` where the function only hands `rdi` to one that
 reads four bytes of it.
 
+A parameter the function keeps in another register is still the parameter
+there: where the block the function starts with leaves the whole argument
+in a register that takes no argument and no result, what a later block is
+entered with in that register is the argument, read and passed on as such.
+That holds for a block that can be entered with it: some path to the block
+gave the register no other value, and on that path what the block does
+with the register it does with the parameter. The same goes for the
+argument register itself. A block every path reaches only after the
+register was given another register's value, a call's result, or what a
+call left that does not keep it, is never entered with the parameter, and
+what it reads through the register says nothing of it. The flow finds this
+with its other forward facts (`FunctionFlow::keptIn`): the register moved,
+by other values added to it or taken from it, is still the pointer or the
+number it was; a value read from memory through it is another value, and
+so is its sum with an address of the image, which it was an index from.
+Passed on from a block that is never entered with the parameter, the
+register is still the one variable the text has for it: the destination
+reads no more bytes of the parameter than of what it is passed, but how it
+reaches memory through it is told of nothing. Where a parameter is added
+to a value that memory is reached at by itself, in an address, that value
+is the address and the parameter an index: a number. A register says so in
+another block too where the function gives it one value.
+
 The first pass takes a call to lose every register its callee may write,
 and the text pass finds some of them kept, so the text can read more bytes
 of a register than the callers were told. A function whose text does is
@@ -18365,7 +18391,13 @@ and keeps the body that holds the name:
 result only its block's test reads, once and among constants, with no later
 block handed what the call left, is written in the test: `if (f(a) == 0)`.
 The test may read memory through that result, which it can only do after
-the call: `if (*__errno_location() != 2)`.
+the call: `if (*__errno_location() != 2)`. So is a call whose integer result
+the return its block ends with gives back, read once, where nothing comes
+between: `return f(a) + 1;`. Besides the result the return may read numbers
+and what the function holds in registers, and memory only through the
+result: memory read beside it may be what the call changed, and C leaves
+the order of the two reads open. A call the text writes a note of, as of
+the stack it leaves, keeps its own line in either case.
 Such a block joins the tests before it as one that only tests does, so the
 call runs only where they send control on: `a != 0 && f(b) != 0`. Its
 arguments are read where the call is written, after the registers the
@@ -18403,7 +18435,14 @@ with an `else` it does not reorder, so the text has the arms in the
 source's order: `if (a >= b) { ... } else { ... }`. A taken way the code
 keeps elsewhere, as one a compiler moved out of line, stays the `if` and is
 written first, and so does one that never comes back, which reads as the
-source's early way out. The text leaves a function's stack
+source's early way out. One case goes the other way round. A function that
+returns nothing may end with a choice between returning at once and one
+more statement: `if (c) statement;` and `if (!c) return; statement;`
+compile to the same code where nothing marks the return, and the first is
+what a source usually has for a single statement. The statement is written
+under the `if` and nothing for the way that only returns; two statements
+or more stay after a `return;`, and so does a return the code wrote as a
+jump of its own. The text leaves a function's stack
 protector out and says so in a note: the guard stored in a frame slot where
 the function starts, the comparisons of that slot with the guard, and the
 calls that report an overwritten guard. It does so only when nothing else

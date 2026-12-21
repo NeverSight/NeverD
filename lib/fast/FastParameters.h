@@ -62,7 +62,13 @@ public:
     this->Flow = &Flow;
     this->Settled = Settled;
     this->Transfers = Transfers;
+    findCopies();
   }
+
+  /// Whether the text assigns \p Cell: a block leaves in it, for a later
+  /// one to read, something other than what the block was entered with
+  /// there.
+  bool assigns(uint32_t Cell) const;
 
   /// Whether \p S is a call or a jump that leaves the function for a
   /// destination its instruction names.
@@ -75,8 +81,18 @@ public:
   }
 
   /// Whether \p V is an integer argument register as a block was entered
-  /// with it, and then its position.
-  bool isArgument(Value V, unsigned &Position) const;
+  /// with it, on some path with what the function was passed there or that
+  /// moved by the function itself (arrives), and then its position. A
+  /// block every path reaches only after the function gave the register
+  /// another value, as a call's result or what another register held, is
+  /// never entered with the argument: with \p Variable set such a block's
+  /// register counts too, as the one variable the text has for the
+  /// register.
+  bool isArgument(Value V, unsigned &Position, bool Variable = false) const;
+  /// Whether \p V is what a block was entered with in a register the
+  /// function keeps an integer argument register in (findCopies), and then
+  /// the position of that argument.
+  bool isCopy(Value V, unsigned &Position) const;
 
   /// Sets \p Bytes, by cell, to the low bytes the function reads of each
   /// integer argument register it is entered with, 1, 2 or 4, where every
@@ -123,10 +139,17 @@ public:
                 llvm::ArrayRef<uint8_t> LeftOut, bool Records);
 
   /// Each address the function reads or writes memory at outside its
-  /// frame, with the bytes accessed there.
-  void accesses(std::vector<std::pair<Value, uint8_t>> &Out) const;
+  /// frame, with the bytes accessed there: those made from a register one
+  /// of \p Candidates may be read in, which are all that say anything of
+  /// them. Nothing is walked where no address is made from one.
+  void accesses(llvm::ArrayRef<Candidate> Candidates,
+                std::vector<std::pair<Value, uint8_t>> &Out) const;
 
 private:
+  /// The registers \p W may be read in, as a mask of the cells the flow
+  /// tracks: its own, and those the function keeps it in. \p Unplaced is
+  /// set where the flow has no bit for one.
+  uint64_t places(const Candidate &W, bool &Unplaced) const;
   /// What the facts know of the destination of the transfer \p S, if they
   /// know it.
   const CalleeFacts *destination(const Statement &S) const {
@@ -147,9 +170,33 @@ private:
   const FunctionFlow *Flow = nullptr;
   bool Settled = false;
   llvm::ArrayRef<uint32_t> Transfers;
+  /// The registers the function keeps an integer argument register in,
+  /// each with that argument's cell: the block the function starts with
+  /// leaves the whole argument in one, as it was passed. What a block is
+  /// entered with in such a register is the argument, or the argument
+  /// moved, on each path from there that gave the register no other value
+  /// (arrives).
+  llvm::SmallVector<std::pair<uint32_t, uint32_t>, 4> Copies;
+  void findCopies();
   /// By cell: one more than its position among the integer argument
   /// registers, or zero.
   std::vector<uint8_t> PositionOf;
+  /// Whether some path from the block the function starts with to the
+  /// block \p At passes no block that leaves in \p Cell anything but what
+  /// the cell held, moved (FunctionFlow::rebinds): the block can be entered
+  /// with the argument there, and what it does with the register it does
+  /// with the argument on that path. \p Cell is an argument register, which
+  /// that first block must leave as it found it, or with \p Copy set a
+  /// register the function keeps one in, which that block gives the
+  /// argument.
+  bool arrives(uint32_t Cell, uint32_t At, bool Copy) const {
+    const unsigned Index = Flow->indexOf(Cell);
+    return Index < 64 && ((Flow->keptIn(At) >> Index) & 1) &&
+           (Copy || !((Flow->rebinds(Graph->Entry) >> Index) & 1));
+  }
+  /// Scratch of pointers(): by value, whether memory is reached at it
+  /// itself or a number of bytes from it.
+  std::vector<uint8_t> IsBase;
   /// Scratch of widths(): how each value is read, and the cells read
   /// whole.
   std::vector<uint8_t> Shown;

@@ -13,6 +13,7 @@
 #include <QHash>
 #include <QObject>
 #include <QPoint>
+#include <QStringView>
 #include <QVariantList>
 
 namespace neverd::harness {
@@ -100,6 +101,8 @@ public:
   Q_INVOKABLE int hunkAt(int row) const;
   /// Exact reviewed hunk, including its @@ header. One-based ordinal.
   Q_INVOKABLE QString hunkText(int hunk) const;
+  /// TextEdit projection; zero selects the full patch, not a hunk.
+  Q_INVOKABLE QString displayPatch(int hunk = 0) const;
   /// Patch header for the mark at a working line or the next one in
   /// the given direction. Staged and historical patches have no marks.
   Q_INVOKABLE int workingHunk(int line, bool backward) const;
@@ -107,6 +110,11 @@ public:
   /// working-file line. A zero row means there is no marker.
   Q_INVOKABLE QPoint changeAt(int line) const;
   Q_INVOKABLE void stageHunk(int row);
+  /// Inclusive display rows in the current projection. Report +/- together:
+  /// a replacement keeps its paired old and new lines in both views.
+  Q_INVOKABLE QPoint selectionCounts(int first, int last, bool split);
+  Q_INVOKABLE bool inSelection(int row, int first, int last, bool split) const;
+  Q_INVOKABLE void stageSelection(int first, int last, bool split);
 
   Q_INVOKABLE void trust(const QString &directory);
   Q_INVOKABLE void refresh();
@@ -142,6 +150,8 @@ private:
 
   bool onHistoryPage(const QString &id) const;
   void indexDiff();
+  void indexPairs(const QList<QStringView> &lines);
+  QByteArray linePatch(int first, int last, bool split) const;
   QByteArray selectedPatch(int hunk) const;
 
   bool Busy = false;

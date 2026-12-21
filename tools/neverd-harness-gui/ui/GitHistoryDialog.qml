@@ -6,7 +6,7 @@ import NeverD.Harness
 
 // A branch opens a commit, then a file. The current path goes straight
 // to a read-only patch, optionally from a second, pinned revision.
-Dialog {
+SheetDialog {
     id: sheet
     required property ProjectGit repo
     property string activePath
@@ -18,10 +18,9 @@ Dialog {
     readonly property bool canCompare: fileOnly && inScope
                                        && (repo.historyPage > 0 || repo.moreHistory || repo.history.length > 1)
     readonly property bool stacked: !fileOnly && availableWidth < Theme.baseMetrics.height * 32
-    readonly property MarkdownDocument types: MarkdownDocument {}
+    MarkdownDocument { id: clipboard }
     objectName: "gitHistoryDialog"
     parent: Overlay.overlay
-    anchors.centerIn: parent
     focus: true
     modal: true
     closePolicy: Popup.CloseOnEscape
@@ -99,7 +98,7 @@ Dialog {
     }
     Timer { id: copied; interval: 1500; property string commitId }
     function copyId(id) {
-        types.copyText(id)
+        clipboard.copyText(id)
         copied.commitId = id
         copied.restart()
     }
@@ -131,7 +130,7 @@ Dialog {
                     Layout.preferredHeight: Theme.rowHeight
                     spacing: Theme.spaceSmall
                     Icon {
-                        name: sheet.fileOnly ? Theme.fileGlyph(sheet.types.fileLanguage(sheet.activePath, "")) : "git"
+                        name: sheet.fileOnly ? Theme.fileGlyph(sheet.activePath) : "git"
                         color: sheet.fileOnly ? Theme.fileInk(name) : Theme.activityInk
                     }
                     Caption {
@@ -385,7 +384,7 @@ Dialog {
                             Layout.minimumWidth: 0
                             enabled: file.modelData.available && !sheet.repo.busy
                             text: file.modelData.path
-                            glyph: Theme.fileGlyph(sheet.types.fileLanguage(text, ""))
+                            glyph: Theme.fileGlyph(text)
                             glyphColor: Theme.fileInk(glyph)
                             clipGlyph: Theme.clipsGlyph(this, files)
                             elideMode: Text.ElideMiddle

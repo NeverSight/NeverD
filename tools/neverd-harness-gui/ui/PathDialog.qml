@@ -119,7 +119,7 @@ Dialog {
             topPadding: Theme.spaceSmall + Theme.spaceTiny
             bottomPadding: Theme.spaceSmall + Theme.spaceTiny
             glyph: dialog.saving ? "save" : dialog.folders ? "folder" : "open"
-            ink: Theme.draftInk
+            ink: dialog.saving ? Theme.draftInk : Theme.folderInk
             text: dialog.title
             Grip {
                 objectName: "pickerTitleDrag"
@@ -181,7 +181,6 @@ Dialog {
             property var bookmarks: []
             // Like the tree, only classify visible names. Never open a file
             // or read its contents just to choose a glyph.
-            readonly property MarkdownDocument types: MarkdownDocument {}
             FontMetrics { id: placeMetrics; font.pointSize: Theme.smallPointSize }
             property string problem
             property string replacePath
@@ -441,6 +440,7 @@ Dialog {
                     id: makeFolder
                     objectName: "pickerNewFolder"
                     glyph: "folder_new"; hint: qsTr("New folder")
+                    glyphColor: Theme.folderInk
                     onClicked: {
                         form.problem = ""
                         folderName.clear()
@@ -518,7 +518,7 @@ Dialog {
                                 height: Theme.navigationHeight
                                 clipGlyph: Theme.clipsGlyph(this, place.ListView.view)
                                 glyph: place.modelData.project ? "open" : place.modelData.glyph
-                                glyphColor: place.modelData.project ? Theme.draftInk : Theme.secondary
+                                glyphColor: place.modelData.project || glyph === "folder" ? Theme.folderInk : Theme.secondary
                                 text: place.modelData.title
                                 font.pointSize: Theme.smallPointSize
                                 hint: place.modelData.path
@@ -664,7 +664,7 @@ Dialog {
                                 Icon {
                                     layer.enabled: visible && Theme.clipsGlyph(entry, rows)
                                     name: form.treatAsDirectory(entry.isFolder, entry.entryName) ? "folder" :
-                                          Theme.fileGlyph(form.types.fileLanguage(entry.entryName, ""))
+                                          Theme.fileGlyph(entry.entryName)
                                     color: entry.picked && Theme.highContrast ? Theme.rowSelectedText : Theme.fileInk(name)
                                 }
                                 Label {

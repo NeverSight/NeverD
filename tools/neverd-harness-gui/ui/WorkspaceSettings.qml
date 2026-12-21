@@ -433,7 +433,7 @@ Popup {
                             RowLayout {
                                 Layout.fillWidth: true
                                 Field { id: guiField; placeholderText: qsTr("Leave empty to search the adjacent directory and PATH"); Layout.fillWidth: true; Layout.minimumWidth: 0 }
-                                ActionButton { glyph: "open"; glyphColor: Theme.draftInk; hint: qsTr("Choose executable…"); onClicked: settings.chooseWorkbench() }
+                                ActionButton { glyph: "open"; glyphColor: Theme.folderInk; hint: qsTr("Choose executable…"); onClicked: settings.chooseWorkbench() }
                             }
                         }
                         Rule {}

@@ -146,6 +146,34 @@
         <source>Preview change</source>
         <translation>Aperçu de la modification</translation>
     </message>
+    <message>
+        <source>Insert line above</source>
+        <translation>Insérer une ligne au-dessus</translation>
+    </message>
+    <message>
+        <source>Insert line below</source>
+        <translation>Insérer une ligne en dessous</translation>
+    </message>
+    <message>
+        <source>Delete line</source>
+        <translation>Supprimer la ligne</translation>
+    </message>
+    <message>
+        <source>Stage selected lines</source>
+        <translation>Indexer les lignes sélectionnées</translation>
+    </message>
+    <message>
+        <source>Unstage selected lines</source>
+        <translation>Désindexer les lignes sélectionnées</translation>
+    </message>
+    <message>
+        <source>Both sides of a replacement are included.</source>
+        <translation>Le remplacement inclut à la fois l’ancienne et la nouvelle ligne.</translation>
+    </message>
+    <message>
+        <source>No changes selected</source>
+        <translation>Aucune modification sélectionnée</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -311,6 +339,10 @@
     <message>
         <source>Pushed to remote.</source>
         <translation>Envoi au dépôt distant terminé.</translation>
+    </message>
+    <message>
+        <source>Description (optional)</source>
+        <translation>Description (facultatif)</translation>
     </message>
 </context>
 <context>
@@ -3876,6 +3908,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <translation>Aucun échange antérieur à compacter.</translation>
     </message>
     <message>
+        <source>The count could not be verified. No number was returned.</source>
+        <translation>Le décompte n’a pas pu être vérifié. Aucun nombre n’a été renvoyé.</translation>
+    </message>
+    <message>
         <source>The model did not return a text reply.</source>
         <translation>Le modèle n’a pas renvoyé de réponse textuelle.</translation>
     </message>
@@ -4453,6 +4489,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>Use one HTTPS, SSH or local address without a password, token or query.</source>
         <translation>Indiquez une seule adresse HTTPS, SSH ou locale sans mot de passe, jeton ni paramètres de requête.</translation>
+    </message>
+    <message>
+        <source>Include the change to the final newline in your selection.</source>
+        <translation>Sélectionnez aussi la modification du saut de ligne final.</translation>
     </message>
 </context>
 <context>
@@ -5762,8 +5802,8 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <translation>Déplacer la ligne</translation>
     </message>
     <message>
-        <source>Stage or unstage block</source>
-        <translation>Indexer ou désindexer le bloc</translation>
+        <source>Stage or unstage selection or block</source>
+        <translation>Indexer ou désindexer la sélection ou le bloc</translation>
     </message>
     <message>
         <source>Preview next change</source>
@@ -5772,6 +5812,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>Preview previous change</source>
         <translation>Aperçu de la modification précédente</translation>
+    </message>
+    <message>
+        <source>Line editing</source>
+        <translation>Édition de lignes</translation>
     </message>
 </context>
 <context>
@@ -6403,6 +6447,22 @@ Les notes, scripts et rapports s’affichent ici.</translation>
 </context>
 <context>
     <name>CompactSelection</name>
+    <message>
+        <source>Protected</source>
+        <translation>Protégé</translation>
+    </message>
+    <message>
+        <source>Remove protection</source>
+        <translation>Retirer la protection</translation>
+    </message>
+    <message>
+        <source>Protect selection in this chat</source>
+        <translation>Protéger la sélection dans cette discussion</translation>
+    </message>
+    <message>
+        <source>Protect message in this chat</source>
+        <translation>Protéger le message dans cette discussion</translation>
+    </message>
     <message>
         <source>Summary focus (optional)</source>
         <translation>Priorité du résumé (facultatif)</translation>

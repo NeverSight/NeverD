@@ -965,11 +965,10 @@ ApplicationWindow {
         onAccepted: backend.transferMemory(projectId, objectId, selectedFile.toString(), importing)
     }
 
-    component Sheet: Dialog {
+    component Sheet: SheetDialog {
         id: sheet
         required property string glyph
         property color ink: Theme.activityInk
-        anchors.centerIn: parent
         parent: Overlay.overlay
         width: Math.min(560, window.width - 48)
         modal: true
@@ -1068,7 +1067,7 @@ ApplicationWindow {
     Sheet {
         id: createDialog
         glyph: "folder_new"
-        ink: Theme.draftInk
+        ink: Theme.folderInk
         title: qsTr("New project")
         width: Math.min(Math.max(560, Theme.baseMetrics.height * 25), window.width - 48)
         focus: true
@@ -1108,7 +1107,7 @@ ApplicationWindow {
                     id: browseProject
                     objectName: "browseNewProject"
                     glyph: "open"
-                    glyphColor: Theme.draftInk
+                    glyphColor: Theme.folderInk
                     hint: qsTr("Browse…")
                     text: createDialog.availableWidth >= Theme.baseMetrics.height * 20 ? hint : ""
                     Layout.maximumWidth: createDialog.availableWidth * 0.38

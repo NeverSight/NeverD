@@ -146,6 +146,34 @@
         <source>Preview change</source>
         <translation>Preview change</translation>
     </message>
+    <message>
+        <source>Insert line above</source>
+        <translation>Insert line above</translation>
+    </message>
+    <message>
+        <source>Insert line below</source>
+        <translation>Insert line below</translation>
+    </message>
+    <message>
+        <source>Delete line</source>
+        <translation>Delete line</translation>
+    </message>
+    <message>
+        <source>Stage selected lines</source>
+        <translation>Stage selected lines</translation>
+    </message>
+    <message>
+        <source>Unstage selected lines</source>
+        <translation>Unstage selected lines</translation>
+    </message>
+    <message>
+        <source>Both sides of a replacement are included.</source>
+        <translation>Both sides of a replacement are included.</translation>
+    </message>
+    <message>
+        <source>No changes selected</source>
+        <translation>No changes selected</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -311,6 +339,10 @@
     <message>
         <source>Pushed to remote.</source>
         <translation>Pushed to remote.</translation>
+    </message>
+    <message>
+        <source>Description (optional)</source>
+        <translation>Description (optional)</translation>
     </message>
 </context>
 <context>
@@ -3876,6 +3908,10 @@ Notes, scripts and reports appear here.</translation>
         <translation>There is no earlier conversation to compact.</translation>
     </message>
     <message>
+        <source>The count could not be verified. No number was returned.</source>
+        <translation>The count could not be verified. No number was returned.</translation>
+    </message>
+    <message>
         <source>The model did not return a text reply.</source>
         <translation>The model did not return a text reply.</translation>
     </message>
@@ -4453,6 +4489,10 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Use one HTTPS, SSH or local address without a password, token or query.</source>
         <translation>Use one HTTPS, SSH or local address without a password, token or query.</translation>
+    </message>
+    <message>
+        <source>Include the change to the final newline in your selection.</source>
+        <translation>Include the change to the final newline in your selection.</translation>
     </message>
 </context>
 <context>
@@ -5762,8 +5802,8 @@ Notes, scripts and reports appear here.</translation>
         <translation>Move line</translation>
     </message>
     <message>
-        <source>Stage or unstage block</source>
-        <translation>Stage or unstage block</translation>
+        <source>Stage or unstage selection or block</source>
+        <translation>Stage or unstage selection or block</translation>
     </message>
     <message>
         <source>Preview next change</source>
@@ -5772,6 +5812,10 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Preview previous change</source>
         <translation>Preview previous change</translation>
+    </message>
+    <message>
+        <source>Line editing</source>
+        <translation>Line editing</translation>
     </message>
 </context>
 <context>
@@ -6403,6 +6447,22 @@ Notes, scripts and reports appear here.</translation>
 </context>
 <context>
     <name>CompactSelection</name>
+    <message>
+        <source>Protected</source>
+        <translation>Protected</translation>
+    </message>
+    <message>
+        <source>Remove protection</source>
+        <translation>Remove protection</translation>
+    </message>
+    <message>
+        <source>Protect selection in this chat</source>
+        <translation>Protect selection in this chat</translation>
+    </message>
+    <message>
+        <source>Protect message in this chat</source>
+        <translation>Protect message in this chat</translation>
+    </message>
     <message>
         <source>Summary focus (optional)</source>
         <translation>Summary focus (optional)</translation>

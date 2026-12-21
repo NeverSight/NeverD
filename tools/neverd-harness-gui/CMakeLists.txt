@@ -63,7 +63,7 @@ qt_add_qml_module(neverd-harness-gui
   URI NeverD.Harness
   VERSION 1.0
   NO_GENERATE_QTCONF
-  QML_FILES ui/Main.qml ui/Theme.qml ui/ActionButton.qml ui/Icon.qml ui/Codicons.js ui/Surface.qml
+  QML_FILES ui/Main.qml ui/Theme.qml ui/ActionButton.qml ui/Icon.qml ui/Codicons.js ui/Seti.js ui/Surface.qml
     ui/AppearanceSettings.qml ui/WorkspaceSettings.qml ui/ToolCenter.qml ui/InputSurface.qml ui/Field.qml ui/ProjectSidebar.qml ui/Conversation.qml ui/ChatComposer.qml ui/ComposerSurface.qml ui/DraftButton.qml ui/PromptHistory.qml ui/ReplyPicker.qml ui/ToolAccessButton.qml ui/CommandMenu.qml ui/ComposerFocusArea.qml ui/SidePanel.qml ui/SidebarTabs.qml
     ui/VerticalWheel.qml ui/WheelScroll.qml ui/ScrollPane.qml ui/ScrollList.qml ui/PickerList.qml ui/SearchPicker.qml ui/ConversationPicker.qml ui/RenameConversation.qml ui/AdvisorDialog.qml ui/BackupOverview.qml ui/BackupKeys.qml
     ui/CaptionButton.qml ui/WindowControl.qml ui/ChoiceField.qml ui/ReasoningChoice.qml ui/ModelSettings.qml ui/ModelPicker.qml ui/ContextWindowField.qml
@@ -71,11 +71,12 @@ qt_add_qml_module(neverd-harness-gui
     ui/ChatTranscript.qml ui/SelectionActions.qml ui/ChatFindBar.qml ui/SideChatView.qml ui/GoalStrip.qml ui/GoalEditor.qml ui/FunctionModesEditor.qml ui/InputQueue.qml ui/ObjectApprovalCard.qml ui/ExecutionView.qml ui/EvidenceView.qml ui/ContextPicker.qml ui/ContextChips.qml ui/ReviewView.qml ui/ResearchView.qml ui/MemoryView.qml ui/CheckField.qml
     ui/ThemedMenu.qml ui/ThemedMenuItem.qml ui/ThemedSeparator.qml ui/ThemedScrollBar.qml ui/FormScrollView.qml ui/ThemedToolTip.qml
     ui/CodeEditor.qml ui/ProjectTree.qml ui/PaneGrip.qml ui/ProjectFilePicker.qml ui/SourceLocation.js ui/GitPanel.qml ui/GitHistoryDialog.qml ui/GitRemoteDialog.qml ui/GitSplitView.qml ui/GitHunkPreview.qml ui/EditorWorkspace.qml
-    ui/PathDialog.qml ui/FolderTrail.qml ui/SheetHeading.qml ui/SheetBar.qml ui/FormLabel.qml ui/ShortcutGuide.qml ui/PaneHint.qml ui/QueryField.qml
+    ui/PathDialog.qml ui/FolderTrail.qml ui/SheetDialog.qml ui/SheetHeading.qml ui/SheetBar.qml ui/FormLabel.qml ui/ShortcutGuide.qml ui/PaneHint.qml ui/QueryField.qml
     ui/ModalDim.qml ui/SidebarRow.qml ui/WindowDrag.qml ui/EditMenu.qml)
 
 # Keep attribution alongside the path data, including standalone packages.
 set(_harness_icon_notices
+  "${CMAKE_CURRENT_SOURCE_DIR}/resources/Seti-LICENSE.txt"
   "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/resources/icons/Codicons-LICENSE.txt"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../THIRD_PARTY_NOTICES.md")
 qt_add_resources(neverd-harness-gui harness_notices PREFIX "/harness/licenses"

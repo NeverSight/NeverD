@@ -254,11 +254,14 @@ def project(
             settings["reasoningEffort"] = model.get("reasoningEffort", "")
             settings["capabilities"] = model.get("capabilities", {})
         try:
+            # The title can enter workbench instructions. Exercise the
+            # identical synthetic workspace in both transports.
+            title = "Park notes"
             if server:
                 settings["url"] = (
                     f"http://127.0.0.1:{server.server_port}/" + c.endpoint.split("/v1/")[-1]
                 )
-                c.create(settings)
+                c.create(settings, title=title)
                 if workspace:
                     check(c.invoke("updateToolAccess", "read-only"))
             else:
@@ -291,7 +294,7 @@ def project(
                     config["toolAccess"] = "read-only"
                 (home / "config.json").write_text(json.dumps(config), encoding="utf-8")
                 c.open()
-                check(c.invoke("createProject", "Park notes", str(c.book)))
+                check(c.invoke("createProject", title, str(c.book)))
             current = c.state["modelSettings"]
             check(
                 all(
@@ -468,7 +471,7 @@ def sequence(last):
     return " ".join(map(str, range(1, last + 1))) + " END"
 
 
-def judge_posts(events):
+def judge_posts(events, prices=None):
     """One optional routing call per turn, separate from the answer budget."""
     requests = [e for e in events if e["kind"] == "effort_judge_request"]
     replies = [e for e in events if e["kind"] == "effort_judge_response"]
@@ -493,6 +496,14 @@ def judge_posts(events):
     if usage and not usage["incomplete"] and not usage["estimated"]:
         check(usage["output"] <= request["cap"] and usage["requests"] == 1)
         post.update(receipt=True, input=usage["input"], output=usage["output"])
+        hit = usage.get("cached")
+        if type(hit) is int and 0 <= hit <= usage["input"]:
+            post["cached"] = hit
+            if prices:
+                post["cost"] = (
+                    hit * prices[0] + (usage["input"] - hit) * prices[1]
+                    + usage["output"] * prices[2]
+                ) / 1_000_000
     return [post]
 
 
@@ -523,6 +534,17 @@ def summary_wait(events):
 
 def answer_digest(text):
     return hashlib.sha256(" ".join(text.split()).encode()).hexdigest()
+
+
+def public_response_digest(events):
+    # A restart stage expects one answer. Compare the decoded provider
+    # output before delivery with the transcript, never with reasoning or
+    # an ID-dependent hash of the entire envelope.
+    outputs = [e.get("output", []) for e in events if e["kind"] == "model_response"]
+    if len(outputs) != 1:
+        return None
+    parts = [text for role, text in replay.public_turns(outputs[0]) if role == "assistant"]
+    return answer_digest("".join(parts)) if parts else None
 
 
 def task(name):
@@ -569,6 +591,8 @@ def trial(cli, version, model, service, name, server=None, prices=None):
                 ),
                 compacted=sum(e["kind"] == "context_compacted" for e in events),
             )
+            if name == "reopen":
+                turns[stage]["providerAnswerDigest"] = public_response_digest(events)
             attempts.extend(dict(p, stage=stage) for p in posts(events, c.model, prices, protocol))
             return row, events
 
@@ -582,9 +606,23 @@ def trial(cli, version, model, service, name, server=None, prices=None):
             row, _ = run("setup", REMEMBER)
             valid = row["status"] == "succeeded" and row["text"].strip() == "OK"
             if valid:
+                # Full-body fingerprints can change across runs. Compare the
+                # actual public turns locally; only export the two verdicts.
+                before = [("user", REMEMBER), ("assistant", row["text"])]
                 c.reopen()
+                restored = [(m["role"], m["text"]) for m in c.rows]
+                turns["setup"]["snapshotMatches"] = restored == before
         if valid:
             row, events = run("primary", prompt)
+            if name == "reopen":
+                wires = [e["request"] for e in events if e["kind"] == "model_request"]
+                matched = len(wires) == 1 and replay.public_turns(
+                    wires[0].get("input", wires[0].get("messages"))
+                ) == [*before, ("user", prompt)]
+                turns["primary"]["historyMatches"] = matched
+                valid = turns["setup"]["snapshotMatches"] and matched and all(
+                    t["providerAnswerDigest"] == t["answerDigest"] for t in turns.values()
+                )
 
         summary_kept = correction = consistent = None
         if name == "compaction":
@@ -637,11 +675,33 @@ def trial(cli, version, model, service, name, server=None, prices=None):
                 and answer.endswith(MARK)
             )
             valid = correction
+        if last:
+            # The normalized digest alone cannot distinguish a dropped
+            # separator from a short model reply. Retain counts only.
+            delivered = row["text"]
+            mismatch = next(
+                (i for i, (a, b) in enumerate(zip(delivered, wanted)) if a != b),
+                min(len(delivered), len(wanted)),
+            )
+            turns["primary"]["cutoffDelivery"] = dict(
+                publicLengths=[
+                    sum(
+                        len(text)
+                        for role, text in replay.public_turns(e.get("output", []))
+                        if role == "assistant"
+                    )
+                    for e in events
+                    if e["kind"] == "model_response"
+                ],
+                length=len(delivered),
+                firstDifference=None if delivered == wanted else mismatch,
+            )
+            exact = delivered == wanted
         if last and row["status"] == "succeeded":
             # Check the delivered reply after a restart, not only the live widget.
             c.reopen()
             saved = c.rows[-1]["text"].strip() if c.rows else ""
-            if saved and saved == answer and c.export().count(saved) == 1:
+            if saved and c.rows[-1]["text"] == row["text"] and c.export().count(saved) == 1:
                 turns["primary"]["persistedDigest"] = answer_digest(saved)
             else:
                 valid = False
@@ -786,6 +846,17 @@ def verified_turns(sample):
         if last:
             # An empty, reasoning-only first window permits one shorter
             # answer before the real text continuation. Never restart later.
+            if "cutoffDelivery" in turn:
+                delivery = turn["cutoffDelivery"]
+                if (
+                    not isinstance(delivery, dict)
+                    or delivery.get("length") != len(expected)
+                    or delivery.get("firstDifference", -1) is not None
+                    or not isinstance(delivery.get("publicLengths"), list)
+                    or len(delivery["publicLengths"]) != len(replies)
+                    or not all(type(n) is int and n >= 0 for n in delivery["publicLengths"])
+                ):
+                    return False
             kinds = [p.get("kind") for p in replies]
             if (
                 not 2 <= len(kinds) <= 1 + MAX_FOLLOWUPS
@@ -803,6 +874,18 @@ def verified_turns(sample):
             return False
         ordered.extend(group)
     primary = turns["primary"]
+    if name == "reopen":
+        # Archived trials have either no restart checks or just the
+        # snapshot/wire pair. A new provider receipt must cover both stages.
+        provider = any("providerAnswerDigest" in t for t in turns.values())
+        if provider and any(
+            t.get("providerAnswerDigest") != t["answerDigest"] for t in turns.values()
+        ):
+            return False
+        setup = turns["setup"]
+        if provider or "snapshotMatches" in setup or "historyMatches" in primary:
+            if setup.get("snapshotMatches") is not True or primary.get("historyMatches") is not True:
+                return False
     return (
         ordered == attempts
         and sample["output"] == cap
@@ -1222,14 +1305,21 @@ def route_tests(cli, version, server):
             ),
             (
                 "gap",
-                [reply(numbers[:split], True), reply(numbers[split:].replace(" 54 ", " "))],
+                # The first wrong suffix must now be rejected before
+                # delivery. Repeat the same omission on the bounded retry.
+                [reply(numbers[:split], True)] + [reply(numbers[split:].replace(" 54 ", " "))] * 2,
                 False,
             ),
             ("no_cut", [reply(numbers)], False),
         ):
             sample = run(JOINT, label, plan)
             assert sample["passed"] == expected, (label, sample)
-            assert sample["correctionKept"] == (label != "stale")
+            if label == "gap":
+                assert sample["status"] == "interrupted" and not sample["correctionKept"]
+                assert sample["posts"][1]["boundaryRetry"] == 2
+                assert all(UPDATE in str(body) for body in server.requests)
+            else:
+                assert sample["correctionKept"] == (label != "stale")
             assert all(p["cap"] == 128 and not p["thinkingOff"] for p in sample["posts"])
             assert all(p["reportedModelHash"] is None for p in sample["posts"])
 
@@ -1336,6 +1426,19 @@ def self_test(cli, version):
                     sample = trial(cli, version, model, service, name, server, (1, 10, 20))
                     score.validate(sample)
                     assert sample["passed"] == expected, (label, sample)
+                    if name == "reopen":
+                        turns = sample["turns"]
+                        assert (
+                            turns["setup"]["snapshotMatches"] and turns["primary"]["historyMatches"]
+                        )
+                        assert verified_turns(sample) is expected
+                        if expected:
+                            for stage, key in (
+                                ("setup", "snapshotMatches"),
+                                ("primary", "historyMatches"),
+                            ):
+                                changed = {**turns, stage: {**turns[stage], key: False}}
+                                assert not verified_turns(dict(sample, turns=changed))
                     assert len(sample["posts"]) == len(server.requests)
                     if name == "compaction":
                         assert sample["correctionKept"] and not sample["summaryKept"]

@@ -3,7 +3,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import NeverD.Harness
 
-Dialog {
+SheetDialog {
     id: sheet
     property var backend: null
     property bool side: false
@@ -12,7 +12,7 @@ Dialog {
     signal setThreshold(double amount)
     objectName: "costReport"
     parent: Overlay.overlay
-    anchors.centerIn: parent
+    moveHandle: costTitle
     width: Math.min(610, parent ? parent.width - 32 : 610)
     height: Math.min(560, parent ? parent.height - 32 : 560)
     modal: true
@@ -74,6 +74,7 @@ Dialog {
     contentItem: ColumnLayout {
         spacing: Theme.spaceMedium
         Detail {
+            id: costTitle
             color: Theme.text
             font.weight: Font.Medium
             text: sheet.report.active ? sheet.report.active.provider + " · " + sheet.report.active.model

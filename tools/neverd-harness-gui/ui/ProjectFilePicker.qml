@@ -14,6 +14,7 @@ SearchPicker {
     placeholder: qsTranslate("Main", "Search files or paste path:line:column")
     emptyMessage: qsTranslate("Main", "No matches. Expand folders in Project files.")
     titleRole: "name"
+    fileRole: "path"
     detailRole: "folder"
     checkedIndex: currentPath ? matches.findIndex(file => file.path === currentPath) : -1
     // Freeze the same paths as the file tree until Enter or dismissal.

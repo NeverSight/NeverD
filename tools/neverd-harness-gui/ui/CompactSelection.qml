@@ -11,13 +11,15 @@ ColumnLayout {
     readonly property var sources: (snapshot.sources || []).filter(s => s.role === "user")
     readonly property var current: sources[choice.currentIndex] || null
     readonly property string key: current?.pinKey || ""
-    readonly property string original: !key ? "" : (transcript?.messages || []).find(m => m.id === current.id)?.text || ""
+    readonly property string protectedText: current?.protectedText || ""
+    readonly property string original: !key && !protectedText ? "" : (transcript?.messages || []).find(m => m.id === current.id)?.text || ""
     readonly property bool customized: !!focusField.text.trim() || Object.keys(pins).length > 0
     visible: !!snapshot.revision
     spacing: Theme.spaceSmall
 
     function reset(view) {
         pins = {}
+        protectionError.visible = false
         focusField.clear()
         snapshot = view || {}
         choice.currentIndex = sources.length - 1
@@ -32,7 +34,8 @@ ColumnLayout {
                        excerpt: qsTranslate("ContextMeter", "Partial request"),
                        range: qsTranslate("ContextMeter", "In summary range"),
                        unknown: qsTranslate("ContextMeter", "Source unknown")})[source.kind]
-        return (pins[source.pinKey] ? "✓ " : "") + "#" + source.number + " · "
+        return (source.protectedText ? qsTr("Protected") + " · " : pins[source.pinKey] ? "✓ " : "")
+            + "#" + source.number + " · "
             + (kind || qsTranslate("ContextMeter", "Transcript only")) + " · " + source.excerpt.replace(/\s+/g, " ")
     }
     function toggle() {
@@ -40,6 +43,21 @@ ColumnLayout {
         if (updated[key]) delete updated[key]
         else updated[key] = passage.selectedText || original
         pins = updated
+    }
+    function toggleProtection() {
+        const backend = transcript.backend
+        const side = transcript.sideContext
+        const id = current.id
+        const selection = {session: snapshot.session, revision: snapshot.revision,
+                           id: id, text: protectedText ? "" : passage.selectedText || original}
+        if (!backend.setContextProtection(side, selection)) {
+            protectionError.visible = true
+            return
+        }
+        protectionError.visible = false
+        snapshot = backend.previewNextContext(side)
+        choice.currentIndex = sources.findIndex(s => s.id === id)
+        passage.deselect()
     }
     function estimate() {
         // Only the selected text, not the future summary or request envelope.
@@ -82,7 +100,7 @@ ColumnLayout {
             objectName: "compactPassage"
             ContextMenu.menu: EditMenu { editor: passage }
             textFormat: TextEdit.PlainText
-            text: picker.pins[picker.key] || picker.original
+            text: picker.protectedText || picker.pins[picker.key] || picker.original
             readOnly: true
             selectByMouse: true
             persistentSelection: true
@@ -97,7 +115,7 @@ ColumnLayout {
         Layout.fillWidth: true
         ActionButton {
             objectName: "keepPassage"
-            visible: !!picker.original
+            visible: !!picker.original && !picker.protectedText
             enabled: !!picker.pins[picker.key] || !!(passage.selectedText || picker.original).trim()
             text: picker.pins[picker.key] ? qsTranslate("EditMenu", "Undo")
                 : passage.selectedText ? qsTr("Keep selection") : qsTr("Keep message")
@@ -111,5 +129,24 @@ ColumnLayout {
             color: Theme.secondary
             font.pointSize: Theme.smallPointSize
         }
+    }
+    ActionButton {
+        objectName: "protectPassage"
+        visible: !!picker.original && !picker.pins[picker.key]
+            && typeof picker.transcript?.backend?.setContextProtection === "function"
+        enabled: !!picker.protectedText || !!(passage.selectedText || picker.original).trim()
+        text: picker.protectedText ? qsTr("Remove protection")
+            : passage.selectedText ? qsTr("Protect selection in this chat")
+                                   : qsTr("Protect message in this chat")
+        onClicked: picker.toggleProtection()
+    }
+    Label {
+        id: protectionError
+        Layout.fillWidth: true
+        visible: false
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        color: Theme.text
+        text: qsTranslate("neverd::harness::HarnessController", "Check the selection and reopen the compaction preview.")
     }
 }

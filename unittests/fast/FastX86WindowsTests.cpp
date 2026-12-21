@@ -324,7 +324,7 @@ TEST(FastX86Windows, ReadsWhatACatalogRoutineTakesOff) {
       functionText(Text, "calls_sleep").find("    Sleep(0x64);\n    return 0;"),
       std::string::npos)
       << Text;
-  EXPECT_NE(functionText(Text, "frame_sleep").find("v1 = Sleep(0x64);"),
+  EXPECT_NE(functionText(Text, "frame_sleep").find("return Sleep(0x64);"),
             std::string::npos)
       << Text;
 }
@@ -337,7 +337,7 @@ TEST(FastX86Windows, ReadsTheCatalogWhereNoHeadersDescribeTheImage) {
   Image.DynInfo.PESubsystem.reset();
   const std::string Text = fasttest::decompile(
       Image, {{0x401010, "frame_sleep"}, {0x401160, "frame_declared"}});
-  EXPECT_NE(functionText(Text, "frame_sleep").find("v1 = Sleep(0x64);"),
+  EXPECT_NE(functionText(Text, "frame_sleep").find("return Sleep(0x64);"),
             std::string::npos)
       << Text;
   EXPECT_NE(functionText(Text, "frame_declared").find("stack cleanup unknown"),
@@ -350,7 +350,7 @@ TEST(FastX86Windows, ReadsTheCatalogWhereNoHeadersDescribeTheImage) {
 TEST(FastX86Windows, ReadsWhatAnImportTakesOffFromItsSlotName) {
   const std::string Text = decompile();
   for (const char *Name : {"calls_decorated", "frame_decorated"})
-    EXPECT_NE(functionText(Text, Name).find("v1 = nd_decorated(1, 2);"),
+    EXPECT_NE(functionText(Text, Name).find("return nd_decorated(1, 2);"),
               std::string::npos)
         << Name << "\n"
         << Text;
@@ -360,7 +360,8 @@ TEST(FastX86Windows, ReadsWhatAnImportTakesOffFromItsSlotName) {
 // were compiled to call as a C routine spells no bytes: `__imp__nd_plain`.
 TEST(FastX86Windows, ReadsAnImportWhoseSlotNameSpellsNoBytesAsLeavingThem) {
   const std::string Function = functionText(decompile(), "frame_plain");
-  EXPECT_NE(Function.find("v1 = nd_plain(4);"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("return nd_plain(4);"), std::string::npos)
+      << Function;
 }
 
 // A slot name that spells no bytes says nothing where its library's names
@@ -373,7 +374,7 @@ TEST(FastX86Windows, TrustsASlotNameWithoutBytesOnlyWhereNothingContradicts) {
     EXPECT_NE(functionText(Text, Name).find("stack cleanup unknown"),
               std::string::npos)
         << Text;
-  EXPECT_NE(functionText(Text, "calls_close").find("v1 = CloseHandle(4);"),
+  EXPECT_NE(functionText(Text, "calls_close").find("return CloseHandle(4);"),
             std::string::npos)
       << Text;
 }
@@ -384,7 +385,7 @@ TEST(FastX86Windows, ReadsWhatAnImportTakesOffFromTheWindowsHeaders) {
   EXPECT_EQ(functionText(Text, "frame_declared").find("stack cleanup unknown"),
             std::string::npos);
   for (const char *Name : {"calls_declared", "frame_declared"})
-    EXPECT_NE(functionText(Text, Name).find("v1 = GetProcAddress(1, 2);"),
+    EXPECT_NE(functionText(Text, Name).find("return GetProcAddress(1, 2);"),
               std::string::npos)
         << Name << "\n"
         << Text;
@@ -394,7 +395,8 @@ TEST(FastX86Windows, ReadsWhatAnImportTakesOffFromTheWindowsHeaders) {
 TEST(FastX86Windows, ReadsACRuntimeRoutineAsLeavingItsArguments) {
   const std::string Text = decompile();
   for (const char *Name : {"calls_puts", "frame_puts"})
-    EXPECT_NE(functionText(Text, Name).find("v1 = puts(1);"), std::string::npos)
+    EXPECT_NE(functionText(Text, Name).find("return puts(1);"),
+              std::string::npos)
         << Name << "\n"
         << Text;
 }
@@ -404,14 +406,50 @@ TEST(FastX86Windows, ReadsACRuntimeRoutineAsLeavingItsArguments) {
 // or the word a call through a pointer was passed.
 TEST(FastX86Windows, FindsWhatAnUnknownCallTookOffFromTheReturn) {
   const std::string Text = decompile();
-  EXPECT_NE(functionText(Text, "calls_mystery").find("v1 = nd_mystery(1, 2);"),
-            std::string::npos)
+  EXPECT_NE(
+      functionText(Text, "calls_mystery").find("return nd_mystery(1, 2);"),
+      std::string::npos)
       << Text;
   EXPECT_NE(functionText(Text, "calls_mystery_cdecl")
-                .find("v1 = nd_mystery_cdecl(1);"),
+                .find("return nd_mystery_cdecl(1);"),
             std::string::npos)
       << Text;
-  EXPECT_NE(functionText(Text, "calls_pointer").find("v1 = (*stack_4)(5);"),
+  EXPECT_NE(functionText(Text, "calls_pointer").find("return (*stack_4)(5);"),
+            std::string::npos)
+      << Text;
+}
+
+// A call the text writes a note of keeps its own line, though only its
+// block's test reads its result: the note says what is not known of it.
+//
+//   tested: push %ebp; mov %esp, %ebp; push $1; call *nd_mystery;
+//           test %eax, %eax; je 1f; mov $5, %eax; leave; ret;
+//           1: mov $7, %eax; leave; ret
+TEST(FastX86Windows, ACallWithANoteKeepsItsLineBesideTheTestThatReadsIt) {
+  static constexpr uint8_t Bytes[] = {
+      0x55, 0x89, 0xe5, 0x6a, 0x01, 0xff, 0x15, 0x00, 0x20, 0x40,
+      0x00, 0x85, 0xc0, 0x74, 0x07, 0xb8, 0x05, 0x00, 0x00, 0x00,
+      0xc9, 0xc3, 0xb8, 0x07, 0x00, 0x00, 0x00, 0xc9, 0xc3};
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  Image.DynInfo.PESubsystem = 3;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  static constexpr uint8_t Slot[4] = {};
+  fasttest::mapBytes(Image, ".idata", 0x402000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Slot), std::end(Slot));
+  fasttest::bindImport(Image, "nd_mystery", 0x402000);
+  const std::string Text = functionText(
+      fasttest::decompile(Image, {{0x401000, "tested"}}), "tested");
+  EXPECT_NE(Text.find("    uint32_t v1 = nd_mystery(1); // stack cleanup "
+                      "unknown, stack pointer replaced before use\n"
+                      "    if (v1 == 0) {\n"),
             std::string::npos)
       << Text;
 }
@@ -3077,18 +3115,18 @@ TEST(FastX86Windows, TakesNoPlaceOfTheStackPointerFromLeavingForAnEntry) {
 // is known of Sleep, and what the caller's return needs of nd_mystery.
 TEST(FastX86Windows, FollowsWhatAJumpThroughAnImportsSlotTakesOff) {
   const std::string Text = decompile();
-  EXPECT_NE(functionText(Text, "calls_thunk_sleep").find("v1 = Sleep(7);"),
+  EXPECT_NE(functionText(Text, "calls_thunk_sleep").find("return Sleep(7);"),
             std::string::npos)
       << Text;
   EXPECT_NE(
-      functionText(Text, "calls_thunk_mystery").find("v1 = nd_mystery(7);"),
+      functionText(Text, "calls_thunk_mystery").find("return nd_mystery(7);"),
       std::string::npos)
       << Text;
-  EXPECT_NE(functionText(Text, "calls_stub_sleep").find("v1 = Sleep(8);"),
+  EXPECT_NE(functionText(Text, "calls_stub_sleep").find("return Sleep(8);"),
             std::string::npos)
       << Text;
   EXPECT_NE(
-      functionText(Text, "calls_stub_mystery").find("v1 = nd_mystery(9);"),
+      functionText(Text, "calls_stub_mystery").find("return nd_mystery(9);"),
       std::string::npos)
       << Text;
 }
@@ -3149,9 +3187,7 @@ TEST(FastX86Windows, ReadsA32BitFinallyBodyAsARoutineOfItsOwn) {
   const std::string Text = decompileFinally();
   EXPECT_FALSE(leftOut(Text, "f_finally")) << Text;
   const std::string Function = functionText(Text, "f_finally");
-  EXPECT_NE(Function.find("uint32_t v1 = fin();\n    return v1;"),
-            std::string::npos)
-      << Function;
+  EXPECT_NE(Function.find("return fin();"), std::string::npos) << Function;
   EXPECT_NE(functionText(Text, "fin").find("return 7;"), std::string::npos)
       << Text;
 }

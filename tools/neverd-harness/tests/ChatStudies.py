@@ -23,6 +23,9 @@ import ChatScore as score  # noqa: E402
 ARMS = ("foreground", "ready", "idle")
 AUTOMATIC_POLICIES = ("foreground", "prepare")
 JOIN_POLICIES = (*AUTOMATIC_POLICIES, "bounded")
+POLICY_GRID = tuple(
+    f"{route}/{policy}" for route in ("local", "auto") for policy in AUTOMATIC_POLICIES
+)
 IDLE_MS = 1000
 # Synthetic, not estimates of traffic. Rotate position to distribute warm-cache effects.
 TRACES = (("quick", 250, (135,)), ("reading", 2500, (155, 12)), ("pause", 10000, (175, 12, 16)))
@@ -189,7 +192,7 @@ def policy_report(rows, policies, trials):
     # Do not mutate archived results or let a stored pass flag promote an
     # unverified row into the qualified count or its cost denominator.
     evidence = {}
-    if tuple(policies) in (AUTOMATIC_POLICIES, JOIN_POLICIES):
+    if tuple(policies) in (AUTOMATIC_POLICIES, JOIN_POLICIES, POLICY_GRID):
         links = [automatic_evidence(r) for r in rows]
         certified = [
             link == "verified"
@@ -199,7 +202,7 @@ def policy_report(rows, policies, trials):
             and r.get("correctionKept") is True
             and r["status"] == "succeeded"
             and r["manual"] is False
-            and r["prepared"] is (r["product"] in ("prepare", "bounded"))
+            and r["prepared"] is (r["product"].split("/")[-1] in ("prepare", "bounded"))
             and (not r["reused"] or r["prepared"])
             for r, link in zip(rows, links)
         ]
@@ -224,6 +227,11 @@ def policy_report(rows, policies, trials):
             for case in {name for name, _ in expected}
         )
     )
+    grid = tuple(policies) == POLICY_GRID
+    if grid:
+        # An identical set of questions in a different ordering is not the
+        # frozen interleave. In particular, never fill gaps from a later run.
+        paired &= [(r["case"], r["product"]) for r in rows] == list(trials)
     arms = {}
     for arm in policies:
         group = [r for r in rows if r["product"] == arm]
@@ -256,6 +264,8 @@ def policy_report(rows, policies, trials):
             )
         arms[arm] = dict(
             metrics,
+            judgePosts=sum(p.get("kind") == "judge" for p in posts),
+            retries=sum(r.get("retries", 0) for r in group),
             requested=sum(r["prepared"] for r in group),
             reused=sum(r["reused"] for r in group),
             cancelled=sum(r["cancelled"] for r in group),
@@ -268,6 +278,12 @@ def policy_report(rows, policies, trials):
             knownTokens=known,
             tokensPerQualified=known / passed if passed and measured else None,
         )
+    if grid:
+        evidence["routingObserved"] = all(
+            (m["judgePosts"] > 0) == (arm.split("/")[0] == "auto")
+            for arm, m in arms.items()
+        )
+        paired &= evidence["routingObserved"]
     return dict(
         paired=paired,
         **evidence,
@@ -463,7 +479,9 @@ def main(runner=run, description=__doc__, *, join_study=False):
     parser.add_argument("cli", type=Path)
     parser.add_argument("--samples", type=Path)
     if join_study:
-        parser.add_argument("--include-bounded", action="store_true")
+        comparison = parser.add_mutually_exclusive_group()
+        comparison.add_argument("--include-bounded", action="store_true")
+        comparison.add_argument("--policy-grid", action="store_true")
     parser.add_argument("--usd-per-million", type=float, nargs=3)
     args = parser.parse_args()
     if not __debug__:

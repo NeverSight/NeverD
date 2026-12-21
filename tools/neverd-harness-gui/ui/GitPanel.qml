@@ -51,7 +51,15 @@ ColumnLayout {
         filtering = false
         query.clear()
     }
-    readonly property MarkdownDocument types: MarkdownDocument {}
+    component FileStatus: Label {
+        required property var entry
+        text: entry.status || ""
+        textFormat: Text.PlainText
+        color: !entry.available ? Theme.quiet : text === "D" ? Theme.error
+             : text === "M" ? Theme.attention : Theme.resultInk
+        font.family: "JetBrains Mono NL"
+        font.pointSize: Theme.smallPointSize
+    }
     signal showDiff(string path, string text)
     signal changed()
     spacing: Theme.spaceSmall
@@ -72,10 +80,11 @@ ColumnLayout {
     ProjectGit {
         id: repo
         objects: panel.objects
-        onDiffReady: panel.showDiff(diffPath, diff || qsTr("No text changes."))
+        onDiffReady: panel.showDiff(diffPath, displayPatch() || qsTr("No text changes."))
         onBusyChanged: if (busy) panel.notice = ""
         onCommitted: {
             message.clear()
+            details.text = ""
             panel.notice = qsTr("Committed locally.")
         }
         onPushed: panel.notice = qsTr("Pushed to remote.")
@@ -375,7 +384,7 @@ ColumnLayout {
                         Layout.fillHeight: true
                         Layout.minimumWidth: 0
                         objectName: (row.modelData.staged ? "stagedDiff:" : "workingDiff:") + text
-                        glyph: Theme.fileGlyph(panel.types.fileLanguage(text, ""))
+                        glyph: Theme.fileGlyph(text)
                         glyphColor: row.active ? (Theme.highContrast ? Theme.rowSelectedText : Theme.fileInk(glyph))
                                                : Theme.secondary
                         text: row.modelData.path || ""
@@ -385,14 +394,7 @@ ColumnLayout {
                         clipGlyph: Theme.clipsGlyph(compare, changes)
                         onClicked: panel.compare(row.modelData)
                     }
-                    Label {
-                        text: row.modelData.status || ""
-                        textFormat: Text.PlainText
-                        color: !row.modelData.available ? Theme.quiet : text === "D" ? Theme.error
-                             : text === "M" ? Theme.attention : Theme.resultInk
-                        font.family: "JetBrains Mono NL"
-                        font.pointSize: Theme.smallPointSize
-                    }
+                    FileStatus { entry: row.modelData }
                     ActionButton {
                         objectName: (row.modelData.staged ? "unstage:" : "stage:") + (row.modelData.path || "")
                         Layout.fillHeight: true
@@ -416,13 +418,16 @@ ColumnLayout {
         }
     }
 
-    Dialog {
+    SheetDialog {
         id: review
         objectName: "commitReview"
         parent: Overlay.overlay
-        anchors.centerIn: parent
-        implicitWidth: 540
-        width: Math.min(implicitWidth, parent.width - 48)
+        margins: 24
+        implicitWidth: Math.max(540, Math.ceil(Theme.baseMetrics.height * 26))
+        onOpened: {
+            stagedFiles.positionViewAtBeginning()
+            details.forceActiveFocus(Qt.ShortcutFocusReason)
+        }
         modal: true
         focus: true
         padding: Theme.dialogPadding
@@ -436,42 +441,83 @@ ColumnLayout {
         }
         contentItem: ColumnLayout {
             spacing: Theme.spaceSmall
-            Label {
+            Field {
+                objectName: "commitSubject"
                 Layout.fillWidth: true
                 text: message.text
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                maximumLineCount: 3
-                elide: Text.ElideRight
-                color: Theme.text
+                placeholderText: message.placeholderText
+                Accessible.name: placeholderText
+                onTextEdited: message.text = text
+                onAccepted: details.forceActiveFocus(Qt.TabFocusReason)
+            }
+            // Keep this optional draft while inspecting a file or after
+            // a failed commit. Only a successful local commit clears it.
+            ScrollPane {
+                Layout.fillWidth: true
+                Layout.minimumHeight: Theme.controlHeight
+                Layout.preferredHeight: Math.ceil(Theme.baseMetrics.height * 3) + 20
+                background: InputSurface {
+                    focused: details.activeFocus
+                    hovered: details.hovered
+                }
+                TextArea {
+                    id: details
+                    objectName: "commitBody"
+                    placeholderText: qsTr("Description (optional)")
+                    Accessible.name: placeholderText
+                    textFormat: TextEdit.PlainText
+                    wrapMode: TextEdit.Wrap
+                    color: activeFocus ? Theme.emphasis : Theme.text
+                    placeholderTextColor: Theme.quiet
+                    selectionColor: Theme.selection
+                    selectedTextColor: Theme.selectionText
+                    selectByMouse: true
+                    padding: 10
+                    background: null
+                    ContextMenu.menu: EditMenu { editor: details }
+                }
             }
             Label {
                 Layout.fillWidth: true
+                Layout.topMargin: Theme.spaceSmall
                 textFormat: Text.PlainText
                 text: qsTr("Only staged changes will be committed. Nothing will be pushed.")
                 color: Theme.secondary
+                font.pointSize: Theme.smallPointSize
                 wrapMode: Text.Wrap
             }
             ScrollList {
                 id: stagedFiles
                 Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.minimumHeight: Theme.navigationHeight
                 Layout.preferredHeight: Math.min(review.parent.height * 0.32, count * Theme.navigationHeight)
                 clip: true
                 model: repo.staged
-                delegate: ActionButton {
+                delegate: RowLayout {
+                    id: file
                     required property var modelData
-                    objectName: "reviewStaged:" + modelData.path
                     width: stagedFiles.width - stagedFiles.bar.width
-                    clipGlyph: Theme.clipsGlyph(this, stagedFiles)
+                    x: stagedFiles.LayoutMirroring.enabled ? stagedFiles.bar.width : 0
                     height: Theme.navigationHeight
-                    text: modelData.path
-                    glyph: "diff"
-                    hint: qsTr("View diff") + " · " + text
-                    elideMode: Text.ElideMiddle
-                    onClicked: {
-                        review.close()
-                        repo.showDiff(modelData.path, true)
+                    spacing: Theme.spaceSmall
+                    ActionButton {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.fillHeight: true
+                        objectName: "reviewStaged:" + file.modelData.path
+                        clipGlyph: Theme.clipsGlyph(this, stagedFiles)
+                        text: file.modelData.path
+                        glyph: Theme.fileGlyph(text)
+                        glyphColor: Theme.fileInk(glyph)
+                        hint: qsTr("View diff") + " · " + text
+                        elideMode: Text.ElideMiddle
+                        onClicked: {
+                            review.close()
+                            repo.showDiff(file.modelData.path, true)
+                        }
                     }
+                    FileStatus { entry: file.modelData }
                 }
             }
             RowLayout {
@@ -489,7 +535,7 @@ ColumnLayout {
                     enabled: reviewCommit.enabled
                     onClicked: {
                         review.close()
-                        repo.commit(message.text)
+                        repo.commit(message.text + (details.text.trim() ? "\n\n" + details.text : ""))
                     }
                 }
             }

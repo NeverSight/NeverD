@@ -22,6 +22,18 @@ FocusScope {
     readonly property int currentHunk: showHunks ? revision.hunkAt(line) : 0
     readonly property bool diff: !!revision
     readonly property bool showHunks: diff && revision.hunkCount > 0
+    // A selection ending at column one excludes the next line. Even a
+    // selection containing only context disarms the whole-block action.
+    readonly property point selectedLines: {
+        if (!showHunks || !revision.canStageHunk) return Qt.point(0, 0)
+        if (sideBySide) return split.view?.selectedLines ?? Qt.point(0, 0)
+        if (editor.selectionStart === editor.selectionEnd) return Qt.point(0, 0)
+        return Qt.point(buffer.lineAt(editor.selectionStart), buffer.lineAt(editor.selectionEnd - 1))
+    }
+    readonly property bool selecting: selectedLines.x > 0
+    readonly property point counts: selecting
+        ? revision.selectionCounts(selectedLines.x, selectedLines.y, sideBySide)
+        : Qt.point(revision?.additions ?? 0, revision?.deletions ?? 0)
     property string diffTitle
     readonly property string revisionLabel: !revision?.diffCommit ? ""
         : (revision.diffBase ? revision.diffBase.slice(0, 8) + " → " : "") + revision.diffCommit.slice(0, 8)
@@ -75,6 +87,7 @@ FocusScope {
     }
     function setSplit(enabled) {
         if (enabled && searching) closeSearch()
+        editor.deselect()
         sideBySide = enabled
         if (visible) focusEditor()
         if (!enabled) Qt.callLater(reveal)
@@ -102,9 +115,10 @@ FocusScope {
         Qt.callLater(reveal)
     }
     function focusEditor() {
-        if (split.item) split.item.focusCode()
+        if (split.view) split.view.focusCode()
         else editor.forceActiveFocus(Qt.ShortcutFocusReason)
     }
+    function copyPath() { tools.copyText(title) }
     function copyLocation() {
         const start = editor.selectionStart
         const first = buffer.lineAt(start)
@@ -295,8 +309,8 @@ FocusScope {
         if (!target) return
         focusEditor()
         jump(target)
-        if (split.item) {
-            split.item.moveTo(target)
+        if (split.view) {
+            split.view.moveTo(target)
             return
         }
         // Show the change even when the hunk header was near the bottom.
@@ -342,6 +356,31 @@ FocusScope {
         editor.select(backwards ? right : left, backwards ? left : right)
         reveal()
     }
+    // Insert next to the caret's line, not into the selected text.
+    function insertLine(above) {
+        const n = buffer.lineAt(editor.cursorPosition)
+        const begin = buffer.lineStart(n)
+        const next = buffer.lineStart(n + 1)
+        const end = next < 0 ? editor.length : next - 1
+        const indent = editor.getText(begin, end).match(/^[ \t]*/)[0]
+        if (above) {
+            buffer.replace(begin, begin, indent + "\n")
+            editor.cursorPosition = begin + indent.length
+        } else {
+            editor.cursorPosition = buffer.replace(end, end, "\n" + indent)
+        }
+        reveal()
+    }
+    function deleteLines() {
+        const start = editor.selectionStart
+        const first = buffer.lineStart(buffer.lineAt(start))
+        const last = buffer.lineAt(Math.max(start, editor.selectionEnd - 1))
+        const next = buffer.lineStart(last + 1)
+        // At EOF the separator belongs to the preceding line.
+        const begin = next < 0 && first ? first - 1 : first
+        editor.cursorPosition = buffer.replace(begin, next < 0 ? editor.length : next, "")
+        reveal()
+    }
     function editKey(event) {
         if (diff || editor.inputMethodComposing) return
         const modifiers = event.modifiers & ~Qt.ShiftModifier
@@ -382,6 +421,25 @@ FocusScope {
         event.accepted = true
     }
     FontMetrics { id: metrics; font: editor.font }
+    readonly property bool lineKeys: acceptShortcuts && editor.activeFocus && !diff && !editor.inputMethodComposing
+    Shortcut {
+        id: belowKey
+        enabled: page.lineKeys
+        sequences: ["Ctrl+Return", "Ctrl+Enter"]
+        onActivated: page.insertLine(false)
+    }
+    Shortcut {
+        id: aboveKey
+        enabled: page.lineKeys
+        sequences: ["Ctrl+Shift+Return", "Ctrl+Shift+Enter"]
+        onActivated: page.insertLine(true)
+    }
+    Shortcut {
+        id: deleteKey
+        enabled: page.lineKeys && editor.length > 0
+        sequence: "Ctrl+Shift+K"
+        onActivated: page.deleteLines()
+    }
     Shortcut {
         enabled: page.acceptShortcuts && editor.activeFocus && !page.diff
         sequence: "Ctrl+Shift+C"
@@ -423,7 +481,8 @@ FocusScope {
     Shortcut { enabled: page.visible && page.acceptShortcuts && page.showHunks; sequence: "F7"; onActivated: page.change(false) }
     Shortcut { enabled: page.visible && page.acceptShortcuts && page.showHunks; sequence: "Shift+F7"; onActivated: page.change(true) }
     Shortcut {
-        sequence: "Ctrl+Return"
+        id: stageKey
+        sequences: ["Ctrl+Return", "Ctrl+Enter"]
         enabled: page.acceptShortcuts && (editor.activeFocus || split.activeFocus) && stageBlock.visible && stageBlock.enabled
         autoRepeat: false
         onActivated: stageBlock.click()
@@ -579,12 +638,14 @@ FocusScope {
         }
         Loader {
             id: split
+            readonly property GitSplitView view: item as GitSplitView
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.topMargin: Theme.spaceSmall
             active: page.sideBySide && !!page.diffTitle
             visible: active
             sourceComponent: GitSplitView {
+                textMenu: editMenu
                 revision: page.revision
                 patchRow: page.line
                 language: tools.fileLanguage(page.title, "")
@@ -596,8 +657,8 @@ FocusScope {
             }
             // Wait for both read-only documents to attach before measuring.
             onLoaded: {
-                item.alignRows()
-                item.moveTo(page.line)
+                view.alignRows()
+                view.moveTo(page.line)
             }
         }
         RowLayout {
@@ -631,6 +692,9 @@ FocusScope {
                         y: rect.y - scroller.contentY
                         readonly property point pair: page.diff && entry ? page.revision.lineNumbers(entry.number) : Qt.point(0, 0)
                         readonly property bool changed: (pair.x === 0) !== (pair.y === 0)
+                        readonly property bool picked: changed && page.selecting && !page.sideBySide
+                            && (page.counts.x > 0 || page.counts.y > 0)
+                            && page.revision.inSelection(entry.number, page.selectedLines.x, page.selectedLines.y, false)
                         readonly property color changeInk: pair.y ? Theme.replySyntax.added : Theme.replySyntax.removed
                         readonly property real bandHeight: !page.wrapped || !entry || (!changed && !page.reviewed) ? height
                             : Math.max(height, editor.positionToRectangle(entry.end).y - rect.y + height)
@@ -652,7 +716,7 @@ FocusScope {
                         }
                         Rectangle {
                             visible: parent.changed
-                            width: 2; height: parent.bandHeight
+                            width: parent.picked ? 4 : 2; height: parent.bandHeight
                             color: parent.changeInk
                         }
                         Rectangle {
@@ -660,7 +724,7 @@ FocusScope {
                             z: -1
                             width: gutter.width + Theme.spaceMedium + pane.availableWidth
                             height: parent.bandHeight
-                            color: Theme.tint(parent.changeInk, Theme.light ? 0.075 : 0.085)
+                            color: Theme.diffPaper(parent.changeInk, parent.picked)
                         }
                         horizontalAlignment: Text.AlignRight
                         verticalAlignment: Text.AlignVCenter
@@ -759,7 +823,42 @@ FocusScope {
                         selectionColor: Theme.passageSelection
                         selectedTextColor: Theme.passageSelectionText
                         Accessible.name: page.title
-                        ContextMenu.menu: EditMenu { editor: page.input }
+                        // Qt reparents the menu to the invoking text item.
+                        // Copy and Select all must target that column, not
+                        // the unified document behind the split.
+                        ContextMenu.menu: EditMenu {
+                            id: editMenu
+                            editor: (parent as TextEdit) ?? page.input
+                            ThemedSeparator { visible: !page.diff || stageFromMenu.visible }
+                            ThemedMenuItem {
+                                id: stageFromMenu
+                                objectName: "gitSelectedLinesMenu"
+                                visible: page.selecting && stageBlock.visible && editMenu.selection
+                                enabled: visible && stageBlock.enabled
+                                text: stageBlock.label
+                                keyHint: stageKey.nativeText
+                                onTriggered: if (page.selecting) stageBlock.click()
+                            }
+                            ThemedMenuItem {
+                                visible: !page.diff
+                                text: qsTr("Insert line above")
+                                keyHint: aboveKey.nativeText
+                                onTriggered: page.insertLine(true)
+                            }
+                            ThemedMenuItem {
+                                visible: !page.diff
+                                text: qsTr("Insert line below")
+                                keyHint: belowKey.nativeText
+                                onTriggered: page.insertLine(false)
+                            }
+                            ThemedMenuItem {
+                                visible: !page.diff
+                                enabled: page.input.length > 0
+                                text: qsTr("Delete line")
+                                keyHint: deleteKey.nativeText
+                                onTriggered: page.deleteLines()
+                            }
+                        }
                         Keys.onPressed: event => page.editKey(event)
                         onSelectionStartChanged: if (page.finding) recount.restart()
                         onSelectionEndChanged: if (page.finding) recount.restart()
@@ -799,14 +898,14 @@ FocusScope {
                 LayoutMirroring.enabled: false
                 Label {
                     objectName: "gitAdditions"
-                    text: "+" + (page.revision?.additions ?? 0)
+                    text: "+" + page.counts.x
                     textFormat: Text.PlainText
                     color: Theme.replySyntax.added
                     font.pointSize: Theme.smallPointSize
                 }
                 Label {
                     objectName: "gitDeletions"
-                    text: "−" + (page.revision?.deletions ?? 0)
+                    text: "−" + page.counts.y
                     textFormat: Text.PlainText
                     color: Theme.replySyntax.removed
                     font.pointSize: Theme.smallPointSize
@@ -825,7 +924,7 @@ FocusScope {
                 onClicked: page.change(false)
             }
             Label {
-                visible: page.showHunks && page.width > 440
+                visible: page.showHunks && !page.selecting && page.width > 440
                 text: page.currentHunk + " / " + (page.revision?.hunkCount ?? 0)
                 textFormat: Text.PlainText
                 color: Theme.secondary
@@ -834,24 +933,29 @@ FocusScope {
             ActionButton {
                 id: stageBlock
                 readonly property bool staged: page.revision?.diffStaged ?? false
-                readonly property string label: staged ? qsTr("Unstage block") : qsTr("Stage block")
-                objectName: staged ? "gitUnstageHunk" : "gitStageHunk"
+                readonly property string label: page.selecting
+                    ? (staged ? qsTr("Unstage selected lines") : qsTr("Stage selected lines"))
+                    : (staged ? qsTr("Unstage block") : qsTr("Stage block"))
+                objectName: page.selecting ? (staged ? "gitUnstageLines" : "gitStageLines")
+                          : staged ? "gitUnstageHunk" : "gitStageHunk"
                 visible: page.showHunks && page.revision.canStageHunk
-                enabled: page.mayStage && page.currentHunk > 0
+                enabled: page.mayStage && (page.selecting ? page.counts.x + page.counts.y > 0 : page.currentHunk > 0)
                 quiet: true
                 glyph: staged ? "remove" : "plus"
                 glyphColor: Theme.activityInk
-                text: page.width > 520 ? label : ""
+                text: page.selecting || page.width > 520 ? label : ""
                 font.pointSize: Theme.smallPointSize
-                Layout.maximumWidth: Math.max(Theme.rowHeight, page.width * 0.37)
-                hint: label + " · " + (Qt.platform.os === "osx" ? "⌘↩" : "Ctrl+Enter")
+                Layout.maximumWidth: Math.max(Theme.rowHeight, page.width * (page.selecting ? 0.46 : 0.37))
+                hint: label + " · " + stageKey.nativeText
+                    + (page.selecting ? "\n" + qsTr("Both sides of a replacement are included.") : "")
                 onClicked: page.applyChange(page.line)
             }
             Label {
                 id: noteText
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                text: page.note || (page.revisionLabel ? page.revisionLabel + "  ·  " + page.title
+                text: page.selecting && !page.counts.x && !page.counts.y ? qsTr("No changes selected")
+                    : page.note || (page.revisionLabel ? page.revisionLabel + "  ·  " + page.title
                                     : page.diff ? page.title : buffer.encoding)
                 textFormat: Text.PlainText
                 color: page.note ? Theme.attention : Theme.secondary

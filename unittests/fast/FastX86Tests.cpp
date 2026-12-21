@@ -428,9 +428,7 @@ TEST(FastX86, ListsArgumentsPassedOnTheStack) {
   EXPECT_NE(Callee.find("return stack_4 + 1;"), std::string::npos) << Callee;
   const std::string Caller = functionText(Text, "calls");
   EXPECT_NE(Caller.find("calls()"), std::string::npos) << Caller;
-  EXPECT_NE(Caller.find("uint32_t v1 = add_one(5);"), std::string::npos)
-      << Caller;
-  EXPECT_NE(Caller.find("return v1 + 2;"), std::string::npos) << Caller;
+  EXPECT_NE(Caller.find("return add_one(5) + 2;"), std::string::npos) << Caller;
   EXPECT_EQ(Caller.find("local_"), std::string::npos) << Caller;
 }
 
@@ -455,9 +453,7 @@ TEST(FastX86, FollowsWhatACalleeTakesOffTheStack) {
             std::string::npos)
       << Text;
   const std::string Caller = functionText(Text, "calls_pops");
-  EXPECT_NE(Caller.find("uint32_t v1 = pops(1, 2);"), std::string::npos)
-      << Text;
-  EXPECT_NE(Caller.find("return v1;"), std::string::npos) << Caller;
+  EXPECT_NE(Caller.find("return pops(1, 2);"), std::string::npos) << Text;
 }
 
 // A word a call lists is a value of the program, and its store is left
@@ -466,7 +462,7 @@ TEST(FastX86, FollowsWhatACalleeTakesOffTheStack) {
 // whose address is passed: every store stays beside the call.
 TEST(FastX86, KeepsTheStoresOfShownWordsWhereAFrameAddressIsPassed) {
   const std::string Function = functionText(decompile(), "calls_with_struct");
-  EXPECT_NE(Function.find("uint32_t v1 = (*stack_4)(&local_8, 9, 7, 8);"),
+  EXPECT_NE(Function.find("return (*stack_4)(&local_8, 9, 7, 8);"),
             std::string::npos)
       << Function;
   for (const char *Kept :
@@ -481,7 +477,7 @@ TEST(FastX86, KeepsTheStoresOfShownWordsWhereAFrameAddressIsPassed) {
 TEST(FastX86, KeepsTheStoresOfTakenWordsAtAndAboveAnAddressPassed) {
   const std::string Function =
       functionText(decompile(), "passes_address_of_word");
-  EXPECT_NE(Function.find("uint32_t v1 = takes_three(&local_8, 5, 6);"),
+  EXPECT_NE(Function.find("return takes_three(&local_8, 5, 6);"),
             std::string::npos)
       << Function;
   EXPECT_NE(Function.find("local_8 = 5;"), std::string::npos) << Function;
@@ -498,11 +494,9 @@ TEST(FastX86, ReadsAFunctionAgainOnceItsCalleesStackEffectIsKnown) {
   const std::string Text = decompile();
   const std::string Callee = functionText(Text, "reg_pops");
   EXPECT_NE(Callee.find("reg_pops(uint32_t eax)"), std::string::npos) << Text;
-  EXPECT_NE(Callee.find("uint32_t v1 = pops(eax, 2);"), std::string::npos)
-      << Callee;
-  EXPECT_NE(
-      functionText(Text, "calls_reg_pops").find("uint32_t v1 = reg_pops(9);"),
-      std::string::npos)
+  EXPECT_NE(Callee.find("return pops(eax, 2);"), std::string::npos) << Callee;
+  EXPECT_NE(functionText(Text, "calls_reg_pops").find("return reg_pops(9);"),
+            std::string::npos)
       << Text;
 }
 
@@ -536,9 +530,7 @@ TEST(FastX86, FollowsWhatAFunctionItJumpsToTakesOffTheStack) {
             std::string::npos)
       << Jumps;
   const std::string Caller = functionText(Text, "calls_tail_pops");
-  EXPECT_NE(Caller.find("uint32_t v1 = tail_pops(1, 2);"), std::string::npos)
-      << Text;
-  EXPECT_NE(Caller.find("return v1;"), std::string::npos) << Caller;
+  EXPECT_NE(Caller.find("return tail_pops(1, 2);"), std::string::npos) << Text;
 }
 
 // A jump to another function leaves it the words this one was passed.
@@ -561,15 +553,15 @@ TEST(FastX86, PassesArgumentsInTheRegistersAFunctionReads) {
       std::string::npos)
       << Text;
   EXPECT_NE(functionText(Text, "calls_registers")
-                .find("uint32_t v1 = takes_registers(3, 4);"),
+                .find("return takes_registers(3, 4);"),
             std::string::npos)
       << Text;
   EXPECT_NE(Text.find("\nuint32_t takes_ecx(uint32_t ecx)\n"),
             std::string::npos)
       << Text;
-  EXPECT_NE(functionText(Text, "calls_ecx")
-                .find("uint32_t v1 = takes_ecx(/* ecx */ 7);"),
-            std::string::npos)
+  EXPECT_NE(
+      functionText(Text, "calls_ecx").find("return takes_ecx(/* ecx */ 7);"),
+      std::string::npos)
       << Text;
 }
 
@@ -579,7 +571,7 @@ TEST(FastX86, PassesNoRegisterToAFunctionNothingIsKnownOf) {
   const std::string Function = functionText(decompile(), "calls_pointer");
   EXPECT_NE(Function.find("calls_pointer(uint32_t stack_4)"), std::string::npos)
       << Function;
-  EXPECT_NE(Function.find("uint32_t v1 = (*stack_4)();"), std::string::npos)
+  EXPECT_NE(Function.find("return (*stack_4)();"), std::string::npos)
       << Function;
 }
 
@@ -649,8 +641,7 @@ TEST(FastX86, WritesAFunctionThatTakesAnArgumentsAddressAsVariadic) {
 // words the catalog says it takes.
 TEST(FastX86, CallsAnImportThroughItsStub) {
   const std::string Function = functionText(decompile(), "calls_stub");
-  EXPECT_NE(Function.find("uint32_t v1 = puts(1);"), std::string::npos)
-      << Function;
+  EXPECT_NE(Function.find("return puts(1);"), std::string::npos) << Function;
   EXPECT_EQ(Function.find("stub_puts"), std::string::npos) << Function;
 }
 
@@ -669,7 +660,7 @@ TEST(FastX86, PassesARoutineWithFloatingArgumentsWhatTheCallShows) {
 // two words: the call lists the words it shows where they are more.
 TEST(FastX86, PassesACountedRoutineTheFurtherWordsTheCallShows) {
   const std::string Function = functionText(decompile(), "calls_llabs");
-  EXPECT_NE(Function.find("uint32_t v1 = llabs(5, 0);"), std::string::npos)
+  EXPECT_NE(Function.find("return llabs(5, 0);"), std::string::npos)
       << Function;
 }
 

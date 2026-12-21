@@ -3,7 +3,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import NeverD.Harness
 
-Dialog {
+SheetDialog {
     id: editor
     required property var backend
     property bool editing: false
@@ -23,7 +23,6 @@ Dialog {
         initialObjective = value
         open()
     }
-    anchors.centerIn: parent
     modal: true
     width: Math.min(640, parent.width - 48)
     Overlay.modal: ModalDim {}

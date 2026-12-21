@@ -16,6 +16,7 @@ import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ChatEffortTasks import (  # noqa: E402
+    CERTIFIED_TASKS,
     CROSS_TASKS,
     HIGH_TASKS,
     HISTORY_TASKS,
@@ -255,10 +256,11 @@ def stable_output(result):
 
 
 def verify_calculation(events, digest, evidence, *, guarded=False, cross=False):
-    # A review needs both receipts on the wire. In the single-generation
-    # trial the model commits its answer BEFORE either program runs.
+    # A review needs both receipts on the wire. Single-generation trials
+    # either precommit an answer or deliver a certified count locally.
     # Check both locally; never export code, answers or stdout.
-    local = cross == "local"
+    certified = cross == "certified"
+    local = certified or cross == "local"
     pending, sent, seen = set(), {}, set()
     repeated = 0
     matched = False
@@ -275,11 +277,15 @@ def verify_calculation(events, digest, evidence, *, guarded=False, cross=False):
             tools = request.get("tools", [])
             phase = event["effort"].get("calculationPhase")
             phases.append(phase)
-            offered = not guarded or phase in ("compute", "repair", "direct", "complement", "local_pair")
+            offered = not guarded or phase in (
+                "compute", "repair", "direct", "complement", "local_pair", "certified_count"
+            )
             live.check(bool(event["effort"].get("verifyCalculation")) == offered)
             if offered:
                 live.check([t["name"] for t in tools] == ["verify_calculation"])
-                schema = {"code", "complement", "answer"} if local else {"code"}
+                schema = {"code", "complement"} if local else {"code"}
+                if local and not certified:
+                    schema.add("answer")
                 live.check(set(tools[0]["parameters"]["properties"]) == schema)
             else:
                 live.check(not tools)
@@ -319,7 +325,9 @@ def verify_calculation(events, digest, evidence, *, guarded=False, cross=False):
             live.check(event["tool"] == "verify_calculation")
             if local:
                 args = event["arguments"]
-                live.check(not seen and live.answer_digest(args["answer"]) == digest)
+                live.check(not seen)
+                if not certified:
+                    live.check(live.answer_digest(args["answer"]) == digest)
             key = event["callId"]
             live.check(key and key not in seen)
             seen.add(key)
@@ -353,7 +361,8 @@ def verify_calculation(events, digest, evidence, *, guarded=False, cross=False):
     if guarded:
         if cross:
             if local:
-                live.check(phases == ["local_pair"] and not replay_bytes)
+                live.check(phases == ["certified_count" if certified else "local_pair"])
+                live.check(not replay_bytes)
             else:
                 live.check(phases in (["direct"], ["direct", "complement", "reconcile"]))
             matched = compare_methods(outputs, digest, evidence)
@@ -368,6 +377,9 @@ def verify_calculation(events, digest, evidence, *, guarded=False, cross=False):
         if dispute:
             live.check(checks[0]["repair"] and not checks[0]["matched"])
         live.check(not checks[-1]["repair"] and checks[-1]["matched"] == matched)
+        if certified:
+            live.check(checks[-1].get("certifiedCount") is matched)
+            evidence["countCertified"] = matched
         evidence.update(
             calculationRepairs=int("repair" in phases),
             calculationDisputes=int(dispute),
@@ -546,7 +558,8 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
         verify_calculation(
             events, digest, evidence,
             guarded=c.effort_budget.get("guardCalculation", False),
-            cross="local" if c.effort_budget.get("localCalculation")
+            cross="certified" if c.effort_budget.get("certifiedCount")
+            else "local" if c.effort_budget.get("localCalculation")
             else c.effort_budget.get("crossCalculation", False),
         )
         evidence["followupInput"] = sum(p["input"] for p in posts[1:])
@@ -797,8 +810,10 @@ def trial_policy(model, route, mode, savings=None, *, guarded=False, gains=None,
         if cross:
             live.check(gains is not None)
             choice["crossCalculation"] = True
-            if cross == "local":
+            if cross in ("local", "certified"):
                 choice["localCalculation"] = True
+            if cross == "certified":
+                choice["certifiedCount"] = True
     else:
         live.check(mode in ("native", "verify"))
         choice = (
@@ -825,7 +840,9 @@ def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=No
         try:
             if savings is not None:
                 check_selective(cli, model, server, route, savings, guarded=guarded)
-                if cross == "local":
+                if cross == "certified":
+                    check_certified(cli, model, server, route)
+                elif cross == "local":
                     check_local(cli, model, server, route)
                 elif cross:
                     check_cross(cli, model, server, route)
@@ -1073,6 +1090,75 @@ def check_local(cli, model, server, route):
         live.check(failed["requests"] == len(server.requests) == 1 and not failed["correct"])
 
 
+def check_certified(cli, model, server, route):
+    policy = trial_policy(
+        model, route, "auto", CAP - 1, guarded=True,
+        gains=dict(count=CAP - 1, arithmetic=CAP - 1), cross="certified",
+    )
+    query = "Count integer solutions: 1<=x<=3, 1<=y<=3, x+y<=4. Integer only."
+
+    def probe(prompt, answer, reply, **options):
+        server.requests, server.times, server.plan = [], [], [reply]
+        task = Task("probe-certified", (Turn(prompt, answer),))
+        (row,) = trial(cli, model, task, "auto", server, policy=policy, **options)
+        live.check(row["requests"] == len(server.requests) == 1)
+        return row
+
+    def pair(code, complement):
+        return mock_call("pair", "verify_calculation", code=code, complement=complement)
+
+    for prompt, answer, direct, other, agree, accept in (
+        (query, "6", "print(6)", "print(9,3)", True, True),
+        # Both programs repeat and agree, but on the wrong count or the
+        # wrong universe. Neither is sufficient for delivery.
+        (query, "6", "print(3)", "print(9,6)", True, False),
+        (query, "6", "print(6)", "print(8,2)", True, False),
+        (query, "6", "print(6)", "print(9,4)", False, False),
+        (query, "6", "print(6)", "print(6)", False, False),
+        (query, "6", "print(1//0)", "print(9,3)", False, False),
+        (query, "6", "print(6)", "print(18446744073709551616,1)", False, False),
+        ("Count integer solutions: 0<=n<=3, n*n<0", "0",
+         "print(0)", "print(4,4)", True, True),
+        ("整数解有多少组：−2≤a≤2，1≤b≤2，a×a+b≥3，a≠b。只输出整数。", "5",
+         "print(5)", "print(10,5)", True, True),
+        ("Count integer solutions: -3<=p<=3, -2*p+1=3-p", "1",
+         "print(1)", "print(7,6)", True, True),
+    ):
+        row = probe(prompt, answer, pair(direct, other))
+        live.check(row["calculations"] == 1 and not row["replayBytes"])
+        live.check(row["crossAgree"] == agree and row["countCertified"] == accept)
+        live.check(row["correct"] == row["answerCorrect"] == row["verified"] == accept)
+
+    valid = pair("print(6)", "print(9,3)")
+    extra = mock_call(
+        "declared", "verify_calculation", code="print(6)", complement="print(9,3)", answer="6"
+    )
+    row = probe(query, "6", extra)
+    live.check(row["calculationBlocked"] == 1 and not row["answerCorrect"])
+    for reply in (
+        replay.protocol_reply("responses", "6"),
+        dict(valid, output=valid["output"] * 2),
+        replay.BUSY,
+    ):
+        row = probe(query, "6", reply, keep_incomplete=True)
+        live.check(row["usageIssue"] == "no_answer_after_request" and not row["correct"])
+
+    # Never interpret just the mathematical prefix of a larger request.
+    for body in (
+        "1<=x<=3, 1<=x<=3, x+x<=4", "1<=x<=3, x+y<=4",
+        "3<=x<=1, x+x<5", "1<=x<=3, x+x<5, 1<=y<=2",
+        "1<=x<=3, x+x<5, x even", "1<=x<=3, x*x<4.2",
+        "1<=x<=3, x/2<1", "1<=x<=3, x*x<=9", "1<=x<=3, x x=1",
+        "1<=x<=3, x+x<5,", "1<=x<=3, x*x*x<8",
+        "1<=x<=65537, x+x<5", "1<=x<=3, x+1000001>1000002",
+        "1<=x<=65536, " + "x+" * 15 + "x<50",
+        "1<=x<=3, " + "x+" * 512 + "x<999",
+        "1<=x<=3, x+x<5. Integer only. Explain why.",
+    ):
+        row = probe("Count integer solutions: " + body, "2", replay.protocol_reply("responses", "2"))
+        live.check(row["correct"] and not server.requests[0].get("tools"))
+
+
 def fit_calculation(cli, model, server, route, savings, path, identity):
     """Reclassify the old, ungated guard experiment on loopback before billing."""
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
@@ -1123,9 +1209,13 @@ def fit_calculation(cli, model, server, route, savings, path, identity):
                 budget.scope(old) == budget.scope(new)
                 and old["cap"] == CAP
                 and old["slot"] != new["slot"]
-                and new["steps"][0].get("calculationPhase") == "compute"
-                and new["steps"][0]["calculationCost"] == opening["calculationCost"],
+                and new["steps"][0].get("calculationPhase") == "compute",
                 "missing or incompatible guarded observation",
+            )
+            budget.require(
+                new["steps"][0]["calculationCost"] == opening["calculationCost"],
+                "request cost changed since calibration; use an ungated guarded "
+                "history from the current build and profile",
             )
             samples.append((opening["calculationClass"], old, new))
     gains = budget.calculation_gains(samples, savings)
@@ -1137,6 +1227,8 @@ def fit_calculation(cli, model, server, route, savings, path, identity):
 
 
 def trial_tasks(selective, cross):
+    if cross == "certified":
+        return CERTIFIED_TASKS
     if cross == "local":
         return LOCAL_TASKS
     if cross:
@@ -1253,8 +1345,11 @@ def trial_report(rows, rounds, savings=None, *, guarded=False, gains=None, cross
             live.check(row["correct"] == (row["answerCorrect"] and row["verified"]))
             if affected and verify:
                 if cross:
-                    local = cross == "local"
+                    local = cross in ("local", "certified")
                     phase = "local_pair" if local else "direct"
+                    if cross == "certified":
+                        phase = "certified_count"
+                        live.check(row["countCertified"] == row["verified"])
                     live.check(guarded and opening.get("calculationPhase") == phase)
                     if local:
                         live.check(row["requests"] == 1 and row["calculations"] <= 1)
@@ -1317,6 +1412,8 @@ def trial_report(rows, rounds, savings=None, *, guarded=False, gains=None, cross
                     if cross:
                         for field in ("crossComplete", "crossAgree"):
                             group[field] = sum(row[field] for row in checked)
+                        if cross == "certified":
+                            group["countCertified"] = sum(row["countCertified"] for row in checked)
                     group["forecastVetoes"] = sum(
                         step["calculationForecast"] <= step["calculationCost"] < savings
                         for row in arm
@@ -1395,7 +1492,11 @@ def check_trial_guards(cli, model, server, route):
         ) == "high"
     assert run("verify", text=count, calculationGains={}, **selective) == "high"
     assert run("verify", text=count, crossCalculation=True, guardCalculation=True, **selective) == "high"
-    for bad in (dict(localCalculation=True), dict(crossCalculation=True, localCalculation="yes")):
+    for bad in (
+        dict(localCalculation=True), dict(crossCalculation=True, localCalculation="yes"),
+        dict(crossCalculation=True, certifiedCount=True),
+        dict(crossCalculation=True, localCalculation=True, certifiedCount="yes"),
+    ):
         assert run(
             "verify", text=count, guardCalculation=True,
             calculationGains=dict(count=800, arithmetic=800), **selective, **bad,
@@ -1786,7 +1887,7 @@ def self_test(cli):
     trial_preflight(cli)
     trial_preflight(cli, savings=CAP - 1)
     previous = SELECTIVE_TASKS
-    for method in ("blind", "local"):
+    for method in ("blind", "local", "certified"):
         trial_preflight(cli, savings=CAP - 1, guarded=True, cross=method)
         fresh = trial_tasks(True, method)
         assert sum(len(t.turns) for t in fresh) == 32
@@ -2235,6 +2336,13 @@ def main():
         const="local",
         help="with --calculation-history: generate both programs and an answer in one request",
     )
+    methods.add_argument(
+        "--certified-count",
+        dest="cross",
+        action="store_const",
+        const="certified",
+        help="with --calculation-history: check two programs against the original finite domain",
+    )
     args = parser.parse_args()
     if not __debug__:
         parser.error("Assertions must be enabled")
@@ -2249,7 +2357,11 @@ def main():
         parser.error("--calculation-history requires --guard-calculation")
     cross = args.cross
     if cross and not args.calculation_history:
-        flag = "--local-cross-check" if cross == "local" else "--cross-check-calculation"
+        flag = {
+            "certified": "--certified-count",
+            "local": "--local-cross-check",
+            "blind": "--cross-check-calculation",
+        }[cross]
         parser.error(f"{flag} requires --calculation-history")
     calculator = args.budget_trials or savings is not None
     if savings is not None and not (

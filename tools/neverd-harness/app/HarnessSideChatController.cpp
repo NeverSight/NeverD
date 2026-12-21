@@ -469,6 +469,11 @@ bool HarnessController::createSideChat() {
   auto groups = context.value("groups").toArray();
   for (qsizetype i = 0; i < groups.size(); ++i) {
     auto group = groups.at(i).toObject();
+    // Forked history is readable, but protection belongs to its owner.
+    if (group.contains("protectedRange")) {
+      group.remove("protectedRange");
+      groups[i] = group;
+    }
     if (!group.contains("pendingEffect"))
       continue;
     group.remove("pendingEffect");
@@ -476,8 +481,9 @@ bool HarnessController::createSideChat() {
         ProviderCodec::message("user", group["prompt"].toString()),
         ProviderCodec::message("assistant", group["answer"].toString())};
     groups[i] = group;
-    context["groups"] = groups;
   }
+  if (!groups.isEmpty())
+    context["groups"] = groups;
   auto seed = activeConversation();
   const auto marker = sourceMessages.isEmpty()
                           ? QString{}

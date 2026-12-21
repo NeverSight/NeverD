@@ -249,6 +249,8 @@ public:
   Q_INVOKABLE bool sendRequest(const QString &objectId);
   Q_INVOKABLE bool compactSession(bool side);
   Q_INVOKABLE bool compactSelected(bool side, const QVariantMap &selection);
+  Q_INVOKABLE bool setContextProtection(bool side,
+                                        const QVariantMap &selection);
   Q_INVOKABLE QVariantMap usageReport(bool side, const QVariantMap &tariff);
   Q_INVOKABLE bool manageCompaction(bool side, const QString &runId,
                                     const QString &action);

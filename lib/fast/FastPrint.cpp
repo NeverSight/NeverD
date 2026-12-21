@@ -905,27 +905,32 @@ bool FunctionPrinter::readsUpdated(Value V) const {
 }
 
 bool FunctionPrinter::pointerVariable(Value V) const {
-  if (BytePointers.empty() || TempOf[V] != 0 ||
-      (UseAssigned && Assigned.count(V)))
+  if (BytePointers.empty())
     return false;
+  // What the value is says so for most at once; only one that is such a
+  // variable is asked whether the text gave it a name of its own.
   const ValueNode &N = Values.node(V);
   // The register as a block was entered with it, or the slot it is kept in.
-  if (N.Kind == ValueKind::Entry)
-    return llvm::is_contained(BytePointers, N.A) && !padValue(N);
-  if (N.Kind != ValueKind::Load || N.Aux != 0 ||
-      N.Size != Registers.AddressBytes || !Values.isStack(N.A))
+  if (N.Kind == ValueKind::Entry) {
+    if (!llvm::is_contained(BytePointers, N.A) || padValue(N))
+      return false;
+  } else if (N.Kind != ValueKind::Load || N.Aux != 0 ||
+             N.Size != Registers.AddressBytes || !Values.isStack(N.A)) {
     return false;
-  const auto Slot = SlotBytes.find(Values.stackOffset(N.A));
-  return Slot != SlotBytes.end() && Slot->second.Pointer;
+  } else if (const auto Slot = SlotBytes.find(Values.stackOffset(N.A));
+             Slot == SlotBytes.end() || !Slot->second.Pointer) {
+    return false;
+  }
+  return TempOf[V] == 0 && !(UseAssigned && Assigned.count(V));
 }
 
 bool FunctionPrinter::recordPointer(Value V) const {
-  if (RecordPointers.empty() || TempOf[V] != 0 ||
-      (UseAssigned && Assigned.count(V)))
+  if (RecordPointers.empty())
     return false;
   const ValueNode &N = Values.node(V);
   return N.Kind == ValueKind::Entry &&
-         llvm::is_contained(RecordPointers, N.A) && !padValue(N);
+         llvm::is_contained(RecordPointers, N.A) && TempOf[V] == 0 &&
+         !(UseAssigned && Assigned.count(V)) && !padValue(N);
 }
 
 bool FunctionPrinter::pointerText(Value V) const {
@@ -3026,12 +3031,13 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
   // The test the block ends with is written in the line that opens its
   // loop: nothing of it is computed here.
   const bool TestAtTop = testAtTopOf(Id) || GuardsLeftOut[Id] != 0;
-  // The call the block's test is written with, if any.
+  // The call the block's test is written with, if any, or the one its
+  // return gives back.
   const uint32_t TestCall = !TestAtTop && !Statements.empty() &&
                                     !Chosen.Tests.empty() &&
                                     Chosen.Tests.front().Block == Id
                                 ? callInTest(Id)
-                                : NoStatement;
+                                : callInReturn(Id);
   // Mark what the block's text refers to, and under which memory order.
   for (uint32_t I = 0; I < Statements.size(); ++I) {
     const Statement &S = Statements[I];
@@ -3062,12 +3068,13 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
     reference(Selected.Holds, Body->Blocks[Selected.HoldsIn].OrderOut);
     reference(Selected.Fails, Body->Blocks[Selected.FailsIn].OrderOut);
   }
-  // A call one of them reads is written in it too, with its arguments.
+  // A call one of them reads is written in it too, with its arguments, as
+  // is the one the return gives back.
   CallsInTests.clear();
+  if (TestCall != NoStatement)
+    CallsInTests.push_back(TestCall);
   if (!TestAtTop && !Statements.empty() && !Chosen.Tests.empty() &&
       Chosen.Tests.front().Block == Id) {
-    if (TestCall != NoStatement)
-      CallsInTests.push_back(TestCall);
     for (const JoinedTest &Test : llvm::drop_begin(Chosen.Tests)) {
       reference(Test.V,
                 Body->statements(Body->Blocks[Test.Block]).back().Order);
@@ -3953,6 +3960,70 @@ const Statement *FunctionPrinter::testOf(uint32_t Id) const {
   return &Statements.back();
 }
 
+uint32_t FunctionPrinter::callInReturn(uint32_t Id) const {
+  const BlockBody &B = Body->Blocks[Id];
+  const llvm::ArrayRef<Statement> Statements = Body->statements(B);
+  if (Statements.size() < 2 ||
+      Statements.back().Kind != StatementKind::Return ||
+      !Flow->returnsInteger(Statements.back()))
+    return NoStatement;
+  const auto Index =
+      static_cast<uint32_t>(B.FirstStatement + Statements.size() - 2);
+  const Statement &Call = Statements[Statements.size() - 2];
+  // A call the text says something of keeps its line.
+  if (Call.Kind != StatementKind::Call || Call.NeverReturns ||
+      Call.PrintedCleanup != Statement::Cleanup::Known || Saves[Index] ||
+      Registers.IntegerResult == UINT32_MAX ||
+      Call.Size > Registers.cellBytes(Registers.IntegerResult))
+    return NoStatement;
+  // The value returned reads the call's integer result once, and besides
+  // it only numbers and what the function holds in registers: no memory,
+  // which the call may have changed, unless through the result itself.
+  unsigned Count = 0, Seen = 0;
+  llvm::SmallVector<Value, 8> Pending{Body->operands(Statements.back())[0]};
+  while (!Pending.empty()) {
+    const Value V = Pending.pop_back_val();
+    const ValueNode &N = Values.node(V);
+    if (++Seen > limits::kMaxCallTestNodes)
+      return NoStatement;
+    switch (N.Kind) {
+    case ValueKind::Constant:
+    case ValueKind::Stack:
+    case ValueKind::Entry:
+      break;
+    case ValueKind::Result:
+      if (N.A != Index || N.B != 0)
+        return NoStatement;
+      ++Count;
+      break;
+    case ValueKind::Operation:
+      Pending.push_back(N.A);
+      if (N.B != NoValue)
+        Pending.push_back(N.B);
+      if (N.C != NoValue)
+        Pending.push_back(N.C);
+      break;
+    case ValueKind::Load: {
+      // What is read through the result is read after the call.
+      const ValueNode &At = Values.node(N.A);
+      const bool Through =
+          (At.Kind == ValueKind::Result && At.A == Index && At.B == 0) ||
+          (At.Kind == ValueKind::Operation && At.Opcode == NdOp::INT_ADD &&
+           At.B != NoValue && Values.isConstant(At.B) &&
+           Values.node(At.A).Kind == ValueKind::Result &&
+           Values.node(At.A).A == Index && Values.node(At.A).B == 0);
+      if (!Through)
+        return NoStatement;
+      Pending.push_back(N.A);
+      break;
+    }
+    default:
+      return NoStatement;
+    }
+  }
+  return Count == 1 ? Index : NoStatement;
+}
+
 uint32_t FunctionPrinter::callInTest(uint32_t Id) const {
   const BlockBody &B = Body->Blocks[Id];
   const llvm::ArrayRef<Statement> Statements = Body->statements(B);
@@ -3961,7 +4032,9 @@ uint32_t FunctionPrinter::callInTest(uint32_t Id) const {
   const Statement &Call = Statements[Statements.size() - 2];
   const auto Index =
       static_cast<uint32_t>(B.FirstStatement + Statements.size() - 2);
+  // A call the text says something of keeps its line.
   if (Call.Kind != StatementKind::Call || Call.NeverReturns ||
+      Call.PrintedCleanup != Statement::Cleanup::Known ||
       Registers.IntegerResult == UINT32_MAX ||
       Call.Size > Registers.cellBytes(Registers.IntegerResult))
     return NoStatement;
@@ -4480,6 +4553,85 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
     const uint32_t Onward = B.Taken != NoBlock ? B.Taken : B.Next;
     return Onward != NoBlock && armOf(To, Onward, Next) == Arm::Break;
   };
+  // A function that returns nothing may end with a choice between
+  // returning at once and one more statement. `if (c) statement;` and
+  // `if (!c) return; statement;` compile to the same code where nothing
+  // marks the return, and the first is what a source usually has where one
+  // statement is all that is left: the statement is written under the
+  // `if`, and nothing for the way that only returns. A return the code
+  // wrote as a jump of its own is a `return;` of the source and stays.
+  const auto ReturnsAtOnce = [&](uint32_t To) {
+    return Graph->Blocks[To].PredCount == 1 && onlyReturns(To) &&
+           Flow->returnsNothing() && !Graph->Blocks[To].LandingPad;
+  };
+  const auto OneStatementLeft = [&](uint32_t To) {
+    const Block &B = Graph->Blocks[To];
+    if (B.PredCount != 1 || B.Taken != NoBlock || B.Next != NoBlock ||
+        B.CaseCount != 0 || B.ExceptionEntry || B.LandingPad ||
+        Structure->HeadsLoop[To])
+      return false;
+    const BlockBody &Block = Body->Blocks[To];
+    unsigned Written = 0;
+    bool Ends = false;
+    for (uint32_t I = Block.FirstStatement;
+         I != Block.FirstStatement + Block.StatementCount; ++I) {
+      if (Saves[I])
+        continue;
+      const Statement &S = Body->Statements[I];
+      switch (S.Kind) {
+      case StatementKind::Return:
+        Ends = true;
+        break;
+      case StatementKind::TailCall:
+        Ends = true;
+        ++Written;
+        break;
+      case StatementKind::Call:
+        Ends |= S.NeverReturns;
+        ++Written;
+        break;
+      case StatementKind::Store:
+      case StatementKind::Intrinsic:
+      case StatementKind::Atomic:
+        ++Written;
+        break;
+      default:
+        return false;
+      }
+    }
+    return Ends && Written == 1;
+  };
+  if (Level == 1 && Around.empty() && Next == NoBlock && Then == Arm::Inline &&
+      Else == Arm::Inline) {
+    const bool OnElse =
+        ReturnsAtOnce(Whole.Taken) && OneStatementLeft(Whole.Else);
+    if (OnElse ||
+        (ReturnsAtOnce(Whole.Else) && OneStatementLeft(Whole.Taken))) {
+      If(OnElse);
+      Done();
+      // The way that only returns is written by the function's end.
+      Emitted[OnElse ? Whole.Taken : Whole.Else] = 1;
+      Open();
+      arm(OnElse ? Else : Then, OnElse ? Whole.ElseFrom : Whole.TakenFrom,
+          OnElse ? Whole.Else : Whole.Taken, Next);
+      // Running out of the `if` ends the function as the statement's own
+      // `return;` does.
+      if (!Dry) {
+        std::string &Line = InsertionScratch;
+        Line.assign(Level * 4, ' ');
+        Line.append("return;\n");
+        if (llvm::StringRef(*Out).ends_with(Line)) {
+          Out->resize(Out->size() - Line.size());
+          if (LineMarks)
+            while (!LineMarks->empty() &&
+                   LineMarks->back().first >= Out->size())
+              LineMarks->pop_back();
+        }
+      }
+      Close();
+      return true;
+    }
+  }
   if (Else == Arm::Inline && !Simple(Then) &&
       (EndsThere(Whole.Else) || Breaks(Whole.Else))) {
     If(true);
@@ -6264,23 +6416,7 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
   // A register the text assigns stays a number; a parameter kept in a slot
   // is assigned as the pointer it is.
   const auto Assigns = [&](uint32_t Cell) {
-    const uint32_t Results[3] = {Registers.IntegerResult,
-                                 Registers.IntegerResultHigh,
-                                 Registers.FloatResult};
-    for (uint32_t Id : Graph->Order) {
-      if (!Flow->liveOut(Id, Cell))
-        continue;
-      const BlockBody &B = Body->Blocks[Id];
-      for (unsigned K = 0; K < 3; ++K)
-        if (Results[K] == Cell && B.ResultOf[K] != NoStatement)
-          return true;
-      for (const CellValue &Left : Body->outs(B))
-        if (Left.Cell == Cell)
-          if (const ValueNode &Held = Values.node(Left.V);
-              Held.Kind != ValueKind::Entry || Held.A != Cell || Held.B != Id)
-            return true;
-    }
-    return false;
+    return ParameterReader.assigns(Cell);
   };
   for (const Wide &W : Candidates) {
     // An index is a number whatever else is read through it.
