@@ -14,7 +14,7 @@ import tempfile
 import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ChatEffortTasks import HISTORY_TASKS, PAIRED_TASKS, TASKS, Task, Turn  # noqa: E402
+from ChatEffortTasks import HIGH_TASKS, HISTORY_TASKS, PAIRED_TASKS, TASKS, Task, Turn  # noqa: E402
 import ChatLive as live  # noqa: E402
 import ChatReplay as replay  # noqa: E402
 import EffortBudget as budget  # noqa: E402
@@ -342,6 +342,19 @@ def trial(cli, model, task, mode, server=None, *, policy=None):
 
 
 def check_budget(row, policy):
+    for step in row["steps"]:
+        if "reviewTokens" in step:
+            live.check(
+                policy
+                and step["reviewTokens"] == policy["reviewTokens"]
+                and row["mode"] == "auto"
+                and not row["workspace"]
+                and not row.get("hasPrior")
+                and step["reason"] == "complex"
+                and step["level"] == "high"
+                and not row["judge"]
+                and row["requests"] == 1
+            )
     if row["reason"] == "history":
         live.check(
             policy
@@ -661,17 +674,93 @@ def check_history_fit():
         controls[1].update(verified=True, correct=True, elapsedMs=100)
         assert budget.fit(train, feedback=write("tail", pairs + controls))[1] is None
 
+        # Only the prior reference determines the point; no task key enters
+        # the policy. One slow case in that reference selects its entire
+        # family for checking, regardless of how fast the new arm ran.
+        def panel(names):
+            for repeat in (1, 2):
+                for i, name in enumerate(names):
+                    for mode in ("baseline", "auto"):
+                        old = mode == "baseline"
+                        cost = 10 + i if old else 5
+                        step = dict(level="high", reason="complex")
+                        if not old:
+                            step["reviewTokens"] = 4
+                        yield dict(
+                            sample(name, mode, cost, True),
+                            task=name,
+                            repeat=repeat,
+                            plannedPairs=2 * len(names),
+                            hasPrior=False,
+                            slot=int((repeat == 1) != old),
+                            requests=1,
+                            judge={},
+                            steps=[step],
+                            level="high",
+                            reason="complex",
+                            answerReasoningTokens=(i + 3 if old else 1),
+                        )
+
+        prior = list(panel("pqr"))
+        source = write("source", prior)
+        candidate = dict(version=1, **profile, reviewTokens=4)
+        assert budget.calibrate_high(source)[1] == candidate
+        assert (
+            budget.read_policy(
+                write("point", [candidate]), "test", profile["route"], CAP, high=True
+            )
+            == candidate
+        )
+        rejects(
+            lambda: budget.read_policy(
+                write("point", [candidate]), "test", profile["route"], CAP
+            )
+        )
+        for invalid in (None, True, -1, 11):
+            broken = [dict(prior[0], answerReasoningTokens=invalid), *prior[1:]]
+            rejects(lambda: budget.calibrate_high(write("broken", broken)))
+        wrong = [dict(prior[0], correct=False, answerCorrect=False), *prior[1:]]
+        assert budget.calibrate_high(write("loss", wrong))[1] is None
+        tested = list(panel("pqrstu"))
+
+        def assess(rows):
+            return budget.calibrate_high(source, write("feedback", rows))
+
+        evidence, approved = assess(tested)
+        assert approved == candidate
+        assert evidence["feedback"]["priorTail"]["baseline"]["cases"] == 2
+        assert evidence["feedback"]["unseen"]["candidate"]["cases"] == 6
+        rejects(lambda: assess(tested[:-2]))
+        rejects(
+            lambda: assess(
+                [tested[0], dict(tested[1], steps=prior[0]["steps"]), *tested[2:]]
+            )
+        )
+        # The last two regressions affect only the holdout P90 or token sum,
+        # not the corresponding whole-panel metric.
+        for change in (
+            dict(correct=False, answerCorrect=False),
+            dict(elapsedMs=30),
+            dict(input=70),
+        ):
+            assert assess([*tested[:-1], dict(tested[-1], **change)])[1] is None
+        assert (
+            assess([dict(r, slot=int(r["mode"] == "auto")) for r in tested])[1] is None
+        )
+
 
 def self_test(cli):
     check_history_fit()
     # Keep the original panel intact and balance both orderings per task.
-    assert HISTORY_TASKS[:len(PAIRED_TASKS)] == PAIRED_TASKS
+    assert HISTORY_TASKS[: len(PAIRED_TASKS)] == PAIRED_TASKS
     assert sum(len(t.turns) for t in HISTORY_TASKS) == 20
+    assert HIGH_TASKS[: len(HISTORY_TASKS)] == HISTORY_TASKS
+    assert sum(len(t.turns) for t in HIGH_TASKS) == 24
     assert Counter(
-        (t.name, mode, slot) for t, mode, slot, _ in paired_schedule(2, HISTORY_TASKS)
+        (t.name, mode, slot) for t, mode, slot, _ in paired_schedule(2, HIGH_TASKS)
     ) == Counter(
         (t.name, mode, slot)
-        for t in HISTORY_TASKS
+        for t in HIGH_TASKS
         for mode in ("baseline", "auto")
         for slot in (0, 1)
     )
@@ -715,9 +804,24 @@ def self_test(cli):
                 server.requests, server.times = [], []
                 (row,) = trial(cli, model, task, mode, server, policy=policy)
                 check_budget(row, policy)
-                assert row["correct"] and row["requests"] == (2 if mode == "baseline" else 1)
+                assert row["correct"] and row["requests"] == (
+                    2 if mode == "baseline" else 1
+                )
                 assert row["reason"] == ("judge" if mode == "baseline" else "history")
                 assert server.requests[-1]["reasoning"]["effort"] == row["level"]
+            point = dict(policy)
+            del point["level"]
+            point["reviewTokens"] = 800
+            for mode in ("baseline", "auto"):
+                task = Task("fresh", (Turn("Explain why this fails.", "OK"),))
+                server.plan = Replies([replay.protocol_reply("responses", "OK")])
+                server.requests, server.times = [], []
+                (row,) = trial(cli, model, task, mode, server, policy=point)
+                check_budget(row, point)
+                assert row["correct"] and row["requests"] == 1
+                assert ("reviewTokens" in row["steps"][0]) == (mode == "auto")
+                assert server.requests[0]["reasoning"]["effort"] == "high"
+                assert server.requests[0]["max_output_tokens"] == CAP
             for study, paired in ((False, False), (True, False), (True, True)):
                 orders = check_schedule(study, paired)
                 rows = []
@@ -996,15 +1100,21 @@ def main():
         type=int,
         help="run only baseline and current hybrid Auto in alternating pairs, including new file tasks",
     )
-    parser.add_argument(
+    comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument(
         "--baseline-cli",
         type=Path,
         help="also run the old hybrid policy with a trusted reference build",
     )
-    parser.add_argument(
+    comparison.add_argument(
         "--history-budget",
         type=Path,
         help="billable paired study: same CLI, original Auto vs an offline budget",
+    )
+    comparison.add_argument(
+        "--high-budget",
+        type=Path,
+        help="billable paired study: same high effort, with and without a soft review point",
     )
     args = parser.parse_args()
     if not __debug__:
@@ -1012,12 +1122,11 @@ def main():
     cli = args.cli.resolve()
     if args.baseline_cli and not (args.live and args.study):
         parser.error("--baseline-cli requires --live and --study")
-    if args.history_budget and not (
-        args.live and args.study and args.paired_rounds and not args.baseline_cli
-    ):
-        parser.error("--history-budget requires paired live study without --baseline-cli")
+    experiment = args.history_budget or args.high_budget
+    if experiment and not (args.live and args.study and args.paired_rounds):
+        parser.error("a budget requires a paired live study")
     if args.paired_rounds is not None and (
-        args.paired_rounds < 1 or not (args.baseline_cli or args.history_budget)
+        args.paired_rounds < 1 or not (args.baseline_cli or experiment)
     ):
         parser.error("positive --paired-rounds requires --study and a comparison")
     if args.self_test:
@@ -1034,9 +1143,11 @@ def main():
     endpoint = live.route(model, args.live)
     baseline = args.baseline_cli.resolve() if args.baseline_cli else None
     policy = None
-    if args.history_budget:
+    if experiment:
         try:
-            policy = budget.read_policy(args.history_budget, model["model"], endpoint, CAP)
+            policy = budget.read_policy(
+                experiment, model["model"], endpoint, CAP, high=bool(args.high_budget)
+            )
         except (OSError, ValueError) as exc:
             parser.error(str(exc))
         baseline = cli
@@ -1046,7 +1157,7 @@ def main():
     if args.paired_rounds:
         if not policy and versions[cli] == versions[baseline]:
             parser.error("Paired runs require two different builds")
-        tasks = HISTORY_TASKS if policy else PAIRED_TASKS
+        tasks = HIGH_TASKS if args.high_budget else HISTORY_TASKS if policy else PAIRED_TASKS
         plan = paired_schedule(args.paired_rounds, tasks)
         planned = args.paired_rounds * sum(len(t.turns) for t in tasks)
     else:
@@ -1096,8 +1207,10 @@ def main():
             signal.alarm(0)
     for f, version in versions.items():
         live.check(hashlib.sha256(f.read_bytes()).hexdigest() == version)
-    if policy and not any(r["reason"] == "history" for r in rows):
+    if args.history_budget and not any(r["reason"] == "history" for r in rows):
         raise ValueError("No history budget was applied; this is not a treatment comparison")
+    if args.high_budget and not any("reviewTokens" in r["steps"][0] for r in rows):
+        raise ValueError("No high-effort review point was applied")
     print(
         json.dumps(
             summarize(

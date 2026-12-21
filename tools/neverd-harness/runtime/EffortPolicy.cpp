@@ -174,18 +174,24 @@ QStringList judgeLevels(const ModelProfile &profile) {
   return levels;
 }
 
-// A scored text-only comparison can justify replacing the optional
-// assessment, never the user's model, permissions or response allowance.
-// The opt-in contains just the decision and scope, no task identifiers.
-std::optional<Task> historyBudget(const ModelProfile &profile) {
-  const auto bytes = qgetenv("NEVERD_HARNESS_EFFORT_BUDGET");
+// Both experiments require explicit opt-in for a measured profile. No task
+// identifiers, prompts, tool data or user settings are policy inputs.
+QJsonObject scopedBudget(const ModelProfile &profile, const char *name) {
+  const auto bytes = qgetenv(name);
   if (bytes.isEmpty() || profile.EffortAdvisor ||
       qEnvironmentVariableIntValue("NEVERD_HARNESS_LOCAL_EFFORT_ONLY") == 1)
-    return std::nullopt;
+    return {};
   const auto policy = QJsonDocument::fromJson(bytes).object();
   if (policy["version"] != 1 || policy["model"] != profile.Model ||
       policy["route"] != profile.endpoint().toString() ||
       policy["cap"] != profile.chatOutputLimit())
+    return {};
+  return policy;
+}
+
+std::optional<Task> historyBudget(const ModelProfile &profile) {
+  const auto policy = scopedBudget(profile, "NEVERD_HARNESS_EFFORT_BUDGET");
+  if (policy.isEmpty())
     return std::nullopt;
   const auto levels = judgeLevels(profile);
   if (!levels.contains("medium") || !levels.contains("high"))
@@ -247,8 +253,23 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
     return choose(Task::Analysis, "analysis");
 
   const auto intent = promptIntent(prompt);
-  if (intent == Intent::Complex)
-    return choose(Task::Analysis, "complex");
+  if (intent == Intent::Complex) {
+    auto result = choose(Task::Analysis, "complex");
+    // Benchmark only: the experiment lost a correct answer. A normal
+    // chat-only workspace must not opt in even if a policy was exported.
+    if (TextOnlyTrial && AllowTextContinuation &&
+        result.Request.ReasoningEffort == "high" &&
+        LastBatch == ToolBatch::None && PastGroups.isEmpty() &&
+        Checkpoint.isEmpty() && !BeforeHandoff && !RecoveringOverflow &&
+        !CompactOnly && !Budget->TokenLimit &&
+        (!AnswerRequested || AnswerEffort.contains("reviewTokens"))) {
+      const auto policy = scopedBudget(Profile, "NEVERD_HARNESS_HIGH_BUDGET");
+      const int target = policy["reviewTokens"].toInt();
+      if (target > 0 && target < Profile.chatOutputLimit())
+        result.ReviewTokens = target;
+    }
+    return result;
+  }
   if (intent == Intent::Linked &&
       (!PastGroups.isEmpty() || !Checkpoint.isEmpty())) {
     // Follow actual references through consecutive follow-ups. Don't give an

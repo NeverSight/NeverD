@@ -42,6 +42,10 @@ Dans `auto.vsBaseline`, comparez les nouvelles erreurs et les réponses corrigé
 
 Sur quatre séries appariées avec `morph-dsv41flash-1214`, les deux variantes ont obtenu 20/20 pour les tours dont la décision a changé. La latence P90 y a baissé de 20,1 % et les jetons de 16,2 %. Sur les 80 paires, la consommation a baissé de 4,1 %, mais la latence P90 a augmenté de 7,4 %. Les deux écarts de score strict (78/80 contre 80/80) concernent des tours avec outils où la règle n’a pas changé. L’expérience reste désactivée.
 
+**Latence du raisonnement élevé.** [`--high-budget`](../../tools/neverd-harness/README.md#high-effort-latency-study) calcule hors ligne un objectif indicatif à partir d’essais antérieurs réussis. Le niveau `high`, la limite de sortie et les vérifications restent inchangés. Seul l’essai de texte isolé reçoit la consigne, jamais les conversations ordinaires ni les chaînes d’outils. Les tâches lentes sont fixées à partir de la référence précédente et restent identiques pour les deux variantes.
+
+Sur quatre séries avec `morph-dsv41flash-1214`, les deux variantes ont obtenu 7/8 sur les tâches auparavant lentes, mais une bonne réponse a été perdue et une autre gagnée. La latence P90 (le maximum pour huit mesures) est passée de 17,730 à 37,861 s et la consommation de 18 584 à 24 669 jetons. L’essai n’a pas été retenu. Auto reste inchangé.
+
 Dans la conversation principale comme dans le volet latéral, le niveau envoyé avec la dernière demande et sa justification figurent sous la réponse. Si le premier choix était différent, cliquez sur l’horloge pour comparer. Le réglage par défaut du fournisseur signifie qu’aucun niveau explicite n’a été envoyé. Il ne s’agit pas d’une mesure du raisonnement interne du modèle.
 
 ## Partager les outils ne partage pas le projet

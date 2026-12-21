@@ -160,7 +160,12 @@ class TextChat(replay.Workspace):
         if not self.effort_judge:
             env["NEVERD_HARNESS_LOCAL_EFFORT_ONLY"] = "1"
         if self.effort_budget:
-            env["NEVERD_HARNESS_EFFORT_BUDGET"] = json.dumps(self.effort_budget)
+            name = (
+                "NEVERD_HARNESS_HIGH_BUDGET"
+                if "reviewTokens" in self.effort_budget
+                else "NEVERD_HARNESS_EFFORT_BUDGET"
+            )
+            env[name] = json.dumps(self.effort_budget)
         super().open(env=env, cwd=self.root, stderr=subprocess.DEVNULL)
         try:
             while self.state.get("credentialBusy"):

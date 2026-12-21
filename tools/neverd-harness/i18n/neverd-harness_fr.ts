@@ -532,6 +532,10 @@
         <translation>Question complexe ou en plusieurs parties</translation>
     </message>
     <message>
+        <source>Soft reasoning target: %1 tokens</source>
+        <translation>Objectif indicatif de raisonnement : %1 jetons</translation>
+    </message>
+    <message>
         <source>Historical task feedback</source>
         <translation>Résultats des tâches précédentes</translation>
     </message>

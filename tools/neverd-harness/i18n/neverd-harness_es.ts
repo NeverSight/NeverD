@@ -532,6 +532,10 @@
         <translation>Pregunta compleja o con varias partes</translation>
     </message>
     <message>
+        <source>Soft reasoning target: %1 tokens</source>
+        <translation>Objetivo orientativo de razonamiento: %1 tokens</translation>
+    </message>
+    <message>
         <source>Historical task feedback</source>
         <translation>Resultados de tareas anteriores</translation>
     </message>

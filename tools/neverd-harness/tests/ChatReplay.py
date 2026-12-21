@@ -269,6 +269,7 @@ class Workspace:
             env = dict(os.environ, NEVERD_HARNESS_CHAT_PREFIX=self.prefix_test)
             env.pop("NEVERD_HARNESS_LOCAL_EFFORT_ONLY", None)
             env.pop("NEVERD_HARNESS_EFFORT_BUDGET", None)
+            env.pop("NEVERD_HARNESS_HIGH_BUDGET", None)
             if self.policy_test:
                 env.update(
                     NEVERD_HARNESS_CHAT_TEXT_ONLY="1", NEVERD_HARNESS_CHAT_POLICY=self.policy_test
@@ -3803,6 +3804,119 @@ def history_budget():
             assert all(body["reasoning_effort"] == level for body in c.requests)
 
 
+def high_budget():
+    levels = dict(effort=dict(supported_levels=["low", "medium", "high", "max"]))
+    prompt = "Design a fair allocation procedure."
+
+    def enable(c, policy, *, local=False, tools=False, ordinary=False):
+        if not tools:
+            assert c.invoke("updateToolAccess", "chat-only")
+        c.close()
+        env = dict(os.environ, NEVERD_HARNESS_HIGH_BUDGET=json.dumps(policy))
+        if tools or ordinary:
+            env.pop("NEVERD_HARNESS_CHAT_TEXT_ONLY", None)
+        else:
+            env["NEVERD_HARNESS_CHAT_TEXT_ONLY"] = "1"
+        env["NEVERD_HARNESS_LOCAL_EFFORT_ONLY"] = "1" if local else "0"
+        c.open(env=env)
+
+    for protocol in PROTOCOLS:
+        model = chat_model(protocol)
+        endpoint = f"http://127.0.0.1:{server.server_port}/{protocol.replace('-', '/')}"
+        budget = dict(
+            version=1, model=model, route=endpoint, cap=4096, reviewTokens=700
+        )
+        plan = [protocol_reply(protocol, "OK") for _ in range(2)]
+        with case(
+            f"high_budget_{protocol}",
+            plan,
+            capabilities=levels,
+            protocol=protocol,
+            model=model,
+        ) as c:
+            enable(c, budget)
+            first = c.ask(prompt)["turnUsage"]["effort"]
+            assert first == dict(level="high", reason="complex", reviewTokens=700), (
+                first
+            )
+            second = c.ask(prompt)["turnUsage"]["effort"]
+            assert second == dict(level="high", reason="complex"), second
+            assert "700 reasoning tokens" in json.dumps(c.requests[0])
+            assert "700 reasoning tokens" not in json.dumps(c.requests[1])
+            c.reopen()
+            assert c.rows[1]["turnUsage"]["effort"] == first
+
+    budget = dict(
+        version=1,
+        model=chat_model("chat-completions"),
+        cap=4096,
+        route=f"http://127.0.0.1:{server.server_port}/chat/completions",
+        reviewTokens=700,
+    )
+    for name, change in (
+        ("model", dict(model="other")),
+        ("route", dict(route=budget["route"] + "/other")),
+        ("cap", dict(cap=8192)),
+        ("zero", dict(reviewTokens=0)),
+        ("ceiling", dict(reviewTokens=4096)),
+        ("text", dict(reviewTokens="700")),
+        ("tools", {}),
+        ("ordinary", {}),
+        ("local", {}),
+        ("advisor", {}),
+        ("manual", {}),
+        ("deep", {}),
+    ):
+        with case(
+            f"high_budget_skip_{name}",
+            [chat("OK")],
+            capabilities=levels,
+            reasoningEffort="high" if name == "manual" else "",
+        ) as c:
+            if name == "advisor":
+                url = c.state["modelSettings"]["url"]
+                assert c.invoke("configureAdvisorOptions", url, "reviewer", False, True)
+            enable(
+                c,
+                dict(budget, **change),
+                local=name == "local",
+                tools=name == "tools",
+                ordinary=name == "ordinary",
+            )
+            text = "Think carefully. " + prompt if name == "deep" else prompt
+            effort = c.ask(text)["turnUsage"]["effort"]
+            assert "reviewTokens" not in effort and "reasoning tokens" not in str(
+                c.requests
+            )
+            assert effort["reason"] == (
+                name if name in ("manual", "deep") else "complex"
+            )
+            assert effort["level"] == ("max" if name == "deep" else "high")
+
+    with case("high_budget_retry", [BUSY, chat("OK")], capabilities=levels) as c:
+        enable(c, budget)
+        assert c.ask(prompt)["turnUsage"]["effort"]["reviewTokens"] == 700
+        assert c.requests[0] == c.requests[1]
+
+    # Put the original request just below the 80% compaction threshold.
+    # Guidance must not change the admission decision or displace evidence.
+    question = prompt + " x" * 12000
+    with case("high_budget_size", [chat("OK")], capabilities=levels) as c:
+        assert c.invoke("updateToolAccess", "chat-only")
+        c.ask(question)
+        original = c.requests[0]
+        (size,) = (
+            e["estimatedInput"] for e in c.events() if e["kind"] == "model_request"
+        )
+    window = budget["cap"] + (size + 4) * 5 // 4
+    with case(
+        "high_budget_tight", [chat("OK")], capabilities=levels, contextTokens=window
+    ) as c:
+        enable(c, budget)
+        assert "reviewTokens" not in c.ask(question)["turnUsage"]["effort"]
+        assert c.requests[0] == original
+
+
 def judge_recovery():
     levels = dict(effort=dict(supported_levels=["low", "medium", "high"]))
     prompt = "Choose a name"
@@ -6003,6 +6117,7 @@ if __name__ == "__main__":
             effort_judge: 26,
             effort_routing: 20,
             history_budget: 20,
+            high_budget: 18,
             judge_recovery: 31,
             revision_sets: 36,
         },

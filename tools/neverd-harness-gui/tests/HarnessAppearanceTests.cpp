@@ -5098,6 +5098,11 @@ private slots:
     publish();
     QTRY_COMPARE(effort(), "Effort: Auto → High · Historical task feedback");
     run["effort"] = QVariantMap{
+        {"level", "high"}, {"reason", "complex"}, {"reviewTokens", 700}};
+    publish();
+    QTRY_COMPARE(effort(), "Effort: Auto → High · Complex or multi-part "
+                           "question · Soft reasoning target: 700 tokens");
+    run["effort"] = QVariantMap{
         {"level", "default"}, {"reason", "chat"}, {"preferred", "medium"}};
     publish();
     QTRY_VERIFY(effort().contains("Auto → Provider default"));

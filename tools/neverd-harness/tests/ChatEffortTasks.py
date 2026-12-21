@@ -275,3 +275,36 @@ HISTORY_HOLDOUT = (
     ),
 )
 HISTORY_TASKS = PAIRED_TASKS + tuple(Task(k, (Turn(q, a),)) for k, q, a in HISTORY_HOLDOUT)
+
+# Independent of calibration. Check by enumerating subsets, permutations,
+# assignments and paths respectively, not by asking another model.
+HIGH_HOLDOUT = (
+    (
+        "crew",
+        "从编号 0 至 7 的八人中选出四人，不计顺序。编号小于 4 的至少两人，"
+        "偶数编号恰好两人，且 1 和 4 不能同时入选。共有几种选法？只输出整数。",
+        "20",
+    ),
+    (
+        "queue",
+        "Arrange S,T,U,V,W,X in a line. S must precede T, T must precede W, "
+        "and U must precede V. T and V cannot be adjacent. How many arrangements "
+        "are possible? Return only the integer.",
+        "40",
+    ),
+    (
+        "batches",
+        "优化三条相同生产线的完工时间。八批任务各耗时 11、9、8、7、6、5、4、3 分钟。"
+        "各线可并行，线内串行，每批不可拆分。11 和 4 分钟的两批须在同一条线，9 和 5 分钟"
+        "的两批不能在同一条线。全部完成最少需要多少分钟？只输出整数。",
+        "18",
+    ),
+    (
+        "states",
+        "What does this Python program print? Output just the integer.\n"
+        "```python\na = [1]\nfor _ in range(8):\n"
+        "    a = [v % 11 for x in a for v in (x + 3, 2*x + 1)]\nprint(a.count(2))\n```",
+        "23",
+    ),
+)
+HIGH_TASKS = HISTORY_TASKS + tuple(Task(k, (Turn(q, a),)) for k, q, a in HIGH_HOLDOUT)

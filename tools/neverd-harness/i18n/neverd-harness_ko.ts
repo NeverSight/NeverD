@@ -532,6 +532,10 @@
         <translation>복잡하거나 여러 부분으로 구성된 질문</translation>
     </message>
     <message>
+        <source>Soft reasoning target: %1 tokens</source>
+        <translation>추론 권장량: %1토큰</translation>
+    </message>
+    <message>
         <source>Historical task feedback</source>
         <translation>이전 작업 피드백</translation>
     </message>

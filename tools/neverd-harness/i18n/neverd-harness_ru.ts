@@ -532,6 +532,10 @@
         <translation>Сложный или составной вопрос</translation>
     </message>
     <message>
+        <source>Soft reasoning target: %1 tokens</source>
+        <translation>Ориентир для рассуждений: %1 токенов</translation>
+    </message>
+    <message>
         <source>Historical task feedback</source>
         <translation>Оценки прошлых задач</translation>
     </message>

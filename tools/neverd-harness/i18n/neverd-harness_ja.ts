@@ -532,6 +532,10 @@
         <translation>複雑な質問または複数の問い</translation>
     </message>
     <message>
+        <source>Soft reasoning target: %1 tokens</source>
+        <translation>推論の目安：%1 トークン</translation>
+    </message>
+    <message>
         <source>Historical task feedback</source>
         <translation>過去のタスクの評価</translation>
     </message>

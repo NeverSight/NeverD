@@ -532,6 +532,10 @@
         <translation>複雜或包含多個部分的問題</translation>
     </message>
     <message>
+        <source>Soft reasoning target: %1 tokens</source>
+        <translation>推理參考值：%1 個 token</translation>
+    </message>
+    <message>
         <source>Historical task feedback</source>
         <translation>歷史任務回饋</translation>
     </message>

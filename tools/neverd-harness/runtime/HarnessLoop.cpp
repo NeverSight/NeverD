@@ -1619,6 +1619,14 @@ bool HarnessLoop::preferDirectFileReply() const {
 
 QString HarnessLoop::requestInstructions() const {
   QString instructions = System;
+  if (ReviewTokens)
+    instructions +=
+        QStringLiteral("\nAim for a first solution in about %1 reasoning "
+                       "tokens. If progress stalls, reconsider the approach "
+                       "rather than repeating it. Verify the result. Use more "
+                       "reasoning when needed for correctness and preserve "
+                       "the requested detail.")
+            .arg(ReviewTokens);
   // A bare number can be a subtotal, but also an identifier or a mistaken
   // answer. Don't promote it to a fact, or pay for this check on every chat.
   if (!System.isEmpty() && !canSubmitResult() && !PastGroups.isEmpty() &&
@@ -3083,6 +3091,7 @@ void HarnessLoop::next() {
   ProjectedGroups = {};
   const bool shortAnswer = AllowTextContinuation && RequestedShorterReply;
   const auto turn = profileForTurn();
+  ReviewTokens = 0;
   const auto &requestProfile = turn.Request;
   if (!ContinuationPrefix.isEmpty() || RecoveringOverflow || shortAnswer) {
     const auto instructions = requestInstructions();
@@ -3154,11 +3163,25 @@ void HarnessLoop::next() {
   describeResearchTools();
   describeDecompilationRepresentations();
   History = withInvestigation(history(Checkpoint, PastGroups, Current));
-  const QString instructions = requestInstructions();
-  const auto request = ProviderCodec::request(requestProfile, instructions,
-                                              History, VisibleTools);
-  const auto local = Usage.prepare(request, BeforeHandoff.has_value());
   const qint64 allowance = Profile.ContextTokens - Profile.OutputTokens;
+  if (!System.isEmpty() && VisibleTools.isEmpty())
+    ReviewTokens = turn.ReviewTokens;
+  auto instructions = requestInstructions();
+  auto request = ProviderCodec::request(requestProfile, instructions, History,
+                                        VisibleTools);
+  auto local = Usage.prepare(request, BeforeHandoff.has_value());
+  // Drop the optional hint before it could cause compaction or take space
+  // from the user's prompt or full answer reserve.
+  if (ReviewTokens &&
+      (std::max(local, Usage.Tokens) >= Profile.compactionThreshold() ||
+       Usage.Tokens + model_limits::kContextEnvelopeTokens > allowance ||
+       local > allowance)) {
+    ReviewTokens = 0;
+    instructions = requestInstructions();
+    request = ProviderCodec::request(requestProfile, instructions, History,
+                                     VisibleTools);
+    local = Usage.prepare(request, BeforeHandoff.has_value());
+  }
   // An absent calibration is not an input rejection. For a DeepSeek
   // plain-text preflight with no calibration, prepare() charged the whole
   // serialized body. Reserve the same extra margin as for measured turns.
@@ -3289,6 +3312,8 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
   const auto request = ProviderCodec::request(requestProfile, instructions,
                                               input, tools, &level);
   QJsonObject receipt{{"level", level}, {"reason", turn.Reason}};
+  if (ReviewTokens)
+    receipt["reviewTokens"] = ReviewTokens;
   if (!EffortJudgeModel.isEmpty() &&
       (turn.Reason == "judge" || turn.Reason == "fallback"))
     receipt["judgeModel"] = EffortJudgeModel;
