@@ -122,6 +122,26 @@
         <source>Unstage block</source>
         <translation>Убрать из индекса</translation>
     </message>
+    <message>
+        <source>Match whole word</source>
+        <translation>Слово целиком</translation>
+    </message>
+    <message>
+        <source>Find in selection</source>
+        <translation>Искать в выделенном</translation>
+    </message>
+    <message>
+        <source>Replacement exceeds the file size limit.</source>
+        <translation>После замены файл превысит допустимый размер.</translation>
+    </message>
+    <message>
+        <source>Compare side by side</source>
+        <translation>Сравнить рядом</translation>
+    </message>
+    <message>
+        <source>Unified diff</source>
+        <translation>Объединённое сравнение</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -176,6 +196,18 @@
     <message>
         <source>Save all</source>
         <translation>Сохранить всё</translation>
+    </message>
+    <message>
+        <source>Copy relative path</source>
+        <translation>Копировать относительный путь</translation>
+    </message>
+    <message>
+        <source>Reopen closed file</source>
+        <translation>Открыть закрытый файл</translation>
+    </message>
+    <message>
+        <source>Close other saved files</source>
+        <translation>Закрыть остальные сохранённые файлы</translation>
     </message>
 </context>
 <context>
@@ -251,6 +283,30 @@
     <message>
         <source>Commit staged</source>
         <translation>Создать коммит</translation>
+    </message>
+    <message>
+        <source>Filter by path</source>
+        <translation>Фильтр по пути</translation>
+    </message>
+    <message>
+        <source>%1 ahead, %2 behind</source>
+        <translation>Впереди на %1, позади на %2</translation>
+    </message>
+    <message>
+        <source>Fetch or push…</source>
+        <translation>Получить или отправить…</translation>
+    </message>
+    <message>
+        <source>Initial branch</source>
+        <translation>Начальная ветка</translation>
+    </message>
+    <message>
+        <source>Initialize repository</source>
+        <translation>Создать репозиторий</translation>
+    </message>
+    <message>
+        <source>Pushed to remote.</source>
+        <translation>Изменения отправлены.</translation>
     </message>
 </context>
 <context>
@@ -486,6 +542,10 @@
     <message>
         <source>Complex or multi-part question</source>
         <translation>Сложный или составной вопрос</translation>
+    </message>
+    <message>
+        <source>Soft reasoning target: %1 tokens</source>
+        <translation>Ориентир для рассуждений: %1 токенов</translation>
     </message>
     <message>
         <source>Historical task feedback</source>
@@ -4310,6 +4370,54 @@ Notes, scripts and reports appear here.</source>
         <source>The diff changed. Refresh and review it again.</source>
         <translation>Изменения обновились. Обновите список и проверьте их ещё раз.</translation>
     </message>
+    <message>
+        <source>Check out a branch before publishing.</source>
+        <translation>Переключитесь на ветку перед публикацией.</translation>
+    </message>
+    <message>
+        <source>Could not add the remote. Check its name and address.</source>
+        <translation>Не удалось добавить удалённый репозиторий. Проверьте имя и адрес.</translation>
+    </message>
+    <message>
+        <source>Create a commit before publishing.</source>
+        <translation>Создайте коммит перед публикацией.</translation>
+    </message>
+    <message>
+        <source>Enter a valid branch name.</source>
+        <translation>Укажите допустимое имя ветки.</translation>
+    </message>
+    <message>
+        <source>Fetch failed. Check the remote, branch and Git authentication.</source>
+        <translation>Не удалось получить изменения. Проверьте адрес, ветку и аутентификацию Git.</translation>
+    </message>
+    <message>
+        <source>Protected project files occur in this history. Review them outside Harness.</source>
+        <translation>В истории есть защищённые файлы проекта. Проверьте их вне Harness.</translation>
+    </message>
+    <message>
+        <source>Push not confirmed. Check the remote and Git authentication before retrying.</source>
+        <translation>Отправка не подтверждена. Проверьте удалённый репозиторий и аутентификацию Git перед повтором.</translation>
+    </message>
+    <message>
+        <source>Push rejected. Fetch and integrate the remote changes first.</source>
+        <translation>Отправка отклонена. Сначала получите и объедините удалённые изменения.</translation>
+    </message>
+    <message>
+        <source>Pushed, but the upstream was not set. Check the tracking branch.</source>
+        <translation>Изменения отправлены, но отслеживание не настроено. Проверьте связанную ветку.</translation>
+    </message>
+    <message>
+        <source>Select a configured remote.</source>
+        <translation>Выберите настроенный удалённый репозиторий.</translation>
+    </message>
+    <message>
+        <source>The branch or remote changed. Review it again.</source>
+        <translation>Ветка или удалённый репозиторий изменились. Проверьте их повторно.</translation>
+    </message>
+    <message>
+        <source>Use one HTTPS, SSH or local address without a password, token or query.</source>
+        <translation>Укажите один адрес HTTPS, SSH или локальный путь без пароля, токена и параметров запроса.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -6320,6 +6428,123 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Home</source>
         <translation>Домашняя папка</translation>
+    </message>
+</context>
+<context>
+    <name>GitSplitView</name>
+    <message>
+        <source>Index</source>
+        <translation>Индекс</translation>
+    </message>
+    <message>
+        <source>Working tree</source>
+        <translation>Рабочее дерево</translation>
+    </message>
+    <message>
+        <source>Parent</source>
+        <translation>Родительский коммит</translation>
+    </message>
+</context>
+<context>
+    <name>GitHistoryDialog</name>
+    <message>
+        <source>Changed files</source>
+        <translation>Изменённые файлы</translation>
+    </message>
+    <message>
+        <source>Commit history</source>
+        <translation>История коммитов</translation>
+    </message>
+    <message>
+        <source>Copy commit ID</source>
+        <translation>Копировать ID коммита</translation>
+    </message>
+    <message>
+        <source>Newer commits</source>
+        <translation>Более новые коммиты</translation>
+    </message>
+    <message>
+        <source>Older commits</source>
+        <translation>Более ранние коммиты</translation>
+    </message>
+    <message>
+        <source>File history</source>
+        <translation>История файла</translation>
+    </message>
+    <message>
+        <source>No commits for this path.</source>
+        <translation>Для этого пути нет коммитов.</translation>
+    </message>
+    <message>
+        <source>Set as comparison base</source>
+        <translation>Выбрать для сравнения</translation>
+    </message>
+    <message>
+        <source>Clear comparison base</source>
+        <translation>Сбросить выбор для сравнения</translation>
+    </message>
+    <message>
+        <source>Compare from %1 · Select another revision</source>
+        <translation>Основа: %1 · Выберите другую версию для сравнения</translation>
+    </message>
+    <message>
+        <source>Space: set comparison base · Enter: view diff</source>
+        <translation>Пробел: выбрать для сравнения · Enter: показать различия</translation>
+    </message>
+</context>
+<context>
+    <name>GitRemoteDialog</name>
+    <message>
+        <source>Add remote</source>
+        <translation>Добавить репозиторий</translation>
+    </message>
+    <message>
+        <source>Fetch</source>
+        <translation>Получить</translation>
+    </message>
+    <message>
+        <source>Fetched. Local files are unchanged.</source>
+        <translation>Данные получены. Локальные файлы не изменены.</translation>
+    </message>
+    <message>
+        <source>This branch is behind. Integrate upstream changes outside Harness, then fetch again.</source>
+        <translation>Ветка отстаёт. Включите в неё изменения из вышестоящей ветки вне Harness, затем снова получите обновления.</translation>
+    </message>
+    <message>
+        <source>Only committed history will be sent. Your working files will not change.</source>
+        <translation>Будет отправлена только история коммитов. Рабочие файлы не изменятся.</translation>
+    </message>
+    <message>
+        <source>Publish branch</source>
+        <translation>Опубликовать ветку</translation>
+    </message>
+    <message>
+        <source>Publish this branch and set its upstream. Only committed history will be sent.</source>
+        <translation>Опубликовать ветку и настроить отслеживание. Будет отправлена только история коммитов.</translation>
+    </message>
+    <message>
+        <source>Push</source>
+        <translation>Отправить</translation>
+    </message>
+    <message>
+        <source>Push branch</source>
+        <translation>Отправить ветку</translation>
+    </message>
+    <message>
+        <source>Remote</source>
+        <translation>Удалённый репозиторий</translation>
+    </message>
+    <message>
+        <source>Remote name</source>
+        <translation>Имя удалённого репозитория</translation>
+    </message>
+    <message>
+        <source>Repository URL</source>
+        <translation>Адрес репозитория</translation>
+    </message>
+    <message>
+        <source>Use an existing repository. Git handles authentication. Do not paste a password or token.</source>
+        <translation>Укажите существующий репозиторий. Аутентификацией управляет Git. Не вставляйте пароли и токены.</translation>
     </message>
 </context>
 </TS>

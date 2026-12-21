@@ -40,6 +40,18 @@ In `auto.vsBaseline`, check both lost and gained answers. A positive `tokenDelta
 
 Four paired rounds on `morph-dsv41flash-1214` scored 20/20 on both sides for the turns that actually changed. Their P90 fell 20.1% and tokens fell 16.2%. Across all 80 pairs, tokens fell 4.1% but P90 rose 7.4%. Both strict score differences (78/80 vs 80/80) were on unchanged tool turns. The experiment stays off.
 
+**High-effort latency study.** [`--high-budget`](../tools/neverd-harness/README.md#high-effort-latency-study) tests a soft reasoning target derived offline from earlier successful runs. It preserves `high`, the answer cap and all checks. Only the isolated text trial receives it; normal chats and tool chains do not. Freeze the slow tasks from the old reference before comparing the same tasks again.
+
+Four rounds on `morph-dsv41flash-1214` gave 7/8 in both arms on the previously slow tasks, but one correct answer was lost and a different one gained. P90 (the maximum at this sample size) rose from 17.730 to 37.861 s and total tokens from 18,584 to 24,669. The trial failed; ordinary Auto is unchanged.
+
+**Native effort and calculation checks (off by default).** The billable [`--budget-trials`](../tools/neverd-harness/README.md#native-effort-and-calculation-trials) study compares hybrid Auto with two separate alternatives on complex opening questions. One requests `reasoning.effort=low` instead of `high` without reducing the answer limit. This is a level, not a token ceiling. The other keeps `high` and offers only `verify_calculation` in an isolated project. Two fresh Monty runs must agree, the model must receive the result and the displayed answer must match both that result and an independent reference. Compare correctness before P90 and total tokens, including all tool follow-ups. Neither trial changes ordinary chats or file permissions.
+
+Three rounds yielded 82 complete triples out of 84. Two baseline assessments lacked measured usage or an answer. All three arms displayed the right answer on all 39 affected questions. Native `low` increased P90 there. Verification reduced P90 but used more tokens and matched only 38 answers. Neither alternative passed.
+
+**Selective calculation verification (off by default).** The billable [`--selective-verification`](../tools/neverd-harness/README.md#selective-calculation-verification) study offers the calculator only for a first `high` counting question with linked constraints in an isolated project. Estimated output savings must exceed the cost of resending context and any extra opening input. This decision needs no model call. The shorter instructions omit unavailable workbench actions, not the question, code or results. Compare the same selected questions in both arms. Fewer repeated bytes alone do not prove lower token use or faster answers.
+
+**Decision: keep hybrid Auto.** Four rounds on `morph-dsv41flash-1214` yielded 127 complete pairs. One baseline turn failed the request-count check; the pair was excluded without retrying. Compared with hybrid Auto, correct displayed answers rose from 124 to 126, but strict passes fell from 124 to 120. P90 latency fell 31.54% and total tokens fell only 0.18%. On the 39 selected turns, 33 trial answers matched the last calculation returned to the model. The trial failed the quality gate.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Tool sharing is not project sharing

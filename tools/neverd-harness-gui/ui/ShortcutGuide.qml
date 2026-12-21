@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -16,7 +17,7 @@ Dialog {
     width: Math.min(Math.max(520, Theme.baseMetrics.height * 25), parent.width - 48)
     height: Math.min(Theme.navigationHeight * 14 + 96, parent.height - 48)
     padding: Theme.dialogPadding
-    topPadding: Theme.spaceMedium
+    topPadding: Theme.spaceSmall
     bottomPadding: Theme.spaceMedium
     Overlay.modal: ModalDim {}
     background: Surface { glass: true; color: Theme.background }
@@ -54,8 +55,11 @@ Dialog {
         binding(editor, qsTranslate("PathDialog", "Save"), "Ctrl+S"),
         binding(editor, qsTranslate("EditorWorkspace", "Save all"), "Ctrl+Shift+S"),
         binding(editor, qsTranslate("SidebarTabs", "Close tab"), "Ctrl+W"),
+        binding(editor, qsTranslate("EditorWorkspace", "Reopen closed file"), "Ctrl+Shift+T"),
         binding(editor, qsTranslate("CodeEditor", "Find"), "Ctrl+F"),
         binding(editor, qsTranslate("PathDialog", "Replace"), "Ctrl+H"),
+        binding(editor, qsTranslate("CodeEditor", "Match whole word"), Qt.platform.os === "osx" ? "Ctrl+Alt+W" : "Alt+W"),
+        binding(editor, qsTranslate("CodeEditor", "Find in selection"), Qt.platform.os === "osx" ? "Ctrl+Alt+L" : "Alt+L"),
         binding(editor, qsTranslate("ChatFindBar", "Next match"), "F3"),
         binding(editor, qsTranslate("ChatFindBar", "Previous match"), "Shift+F3"),
         binding(editor, qsTranslate("SourceBar", "Go to line"), "Ctrl+L", physical + "G"),
@@ -113,23 +117,14 @@ Dialog {
             || row.alternate.toLowerCase().includes(chord)
             || row.keys.toLowerCase().includes(chord))
     }
+    header: SheetBar {
+        glyph: "keyboard"
+        text: qsTr("Keyboard shortcuts")
+        closeName: "closeShortcutGuide"
+        onDismissed: guide.close()
+    }
     contentItem: ColumnLayout {
         spacing: Theme.spaceSmall
-        RowLayout {
-            Layout.fillWidth: true
-            SheetHeading {
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                padding: 0
-                glyph: "keyboard"
-                text: qsTr("Keyboard shortcuts")
-            }
-            ActionButton {
-                glyph: "close"
-                hint: qsTranslate("WindowControl", "Close") + " · Esc"
-                onClicked: guide.close()
-            }
-        }
         QueryField {
             id: query
             objectName: "shortcutSearch"
@@ -169,16 +164,29 @@ Dialog {
                 id: row
                 required property var modelData
                 required property int index
-                width: rows.width - Theme.spaceSmall
-                Label {
+                width: rows.width - rows.bar.width
+                x: rows.LayoutMirroring.enabled ? rows.bar.width : 0
+                RowLayout {
+                    width: row.width
+                    spacing: Theme.spaceSmall
                     visible: row.index === 0 || rows.model[row.index - 1]?.group !== row.modelData.group
-                    topPadding: row.index > 0 ? Theme.spaceMedium : Theme.spaceSmall
-                    bottomPadding: Theme.spaceTiny
-                    text: row.modelData.group
-                    textFormat: Text.PlainText
-                    font.pointSize: Theme.smallPointSize
-                    font.weight: Font.Medium
-                    color: Theme.activityInk
+                    Label {
+                        Layout.maximumWidth: row.width
+                        topPadding: row.index > 0 ? Theme.spaceMedium : Theme.spaceSmall
+                        bottomPadding: Theme.spaceTiny
+                        text: row.modelData.group
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        font.pointSize: Theme.smallPointSize
+                        font.weight: Font.DemiBold
+                        color: Theme.secondary
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.topMargin: row.index > 0 ? Theme.spaceMedium - Theme.spaceTiny : Theme.spaceTiny
+                        implicitHeight: 1
+                        color: Theme.softLine
+                    }
                 }
                 RowLayout {
                     objectName: "shortcut:" + row.modelData.sequence
@@ -197,15 +205,17 @@ Dialog {
                         textFormat: Text.PlainText
                         text: row.modelData.keys
                         font.pointSize: Theme.smallPointSize
-                        color: Theme.secondary
+                        color: Theme.text
+                        Layout.maximumWidth: row.width * 0.58
+                        wrapMode: Text.Wrap
                         horizontalAlignment: Text.AlignHCenter
                         leftPadding: Theme.spaceSmall
                         rightPadding: Theme.spaceSmall
                         padding: 2
                         background: Rectangle {
                             radius: Theme.checkRadius
-                            color: Theme.raised
-                            border.color: Theme.inputLine
+                            color: Theme.content
+                            border.color: Theme.softLine
                         }
                     }
                 }

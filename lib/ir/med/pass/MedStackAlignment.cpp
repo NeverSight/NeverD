@@ -1059,22 +1059,24 @@ private:
                                           Definition->Op->Output, Value);
   }
 
-  /// The offset every way into \p Phi brings.  A way back through the join
-  /// itself is checked against the offset the other ways agree on.
-  std::optional<int64_t> join(const PhiNode &Phi, unsigned Depth) {
-    if (Phi.ExceptionalEntry)
-      return std::nullopt;
+  // An incoming edge can be a balanced adjustment back to this join.
+  // Check such edges again under the offset established independently
+  // by the other inputs, preserving each edge's actual traversal depth.
+  using Incoming = std::pair<const MedVar *, unsigned>;
+  template <typename Range, typename Project>
+  std::optional<int64_t> agree(const MedVar &Root, const Range &Edges,
+                               Project Edge) {
     std::optional<int64_t> Agreed;
-    std::vector<const MedVar *> Cyclic;
-    for (const auto &[Pred, Arg] : Phi.Args) {
-      (void)Pred;
+    llvm::SmallVector<Incoming, 4> Cyclic;
+    for (const auto &E : Edges) {
+      auto [Arg, AtDepth] = Edge(E);
       const bool OuterCycle = CycleHit;
       CycleHit = false;
-      const std::optional<int64_t> Offset = resolve(Arg, Depth + 1);
+      const std::optional<int64_t> Offset = resolve(*Arg, AtDepth);
       const bool ThroughCycle = !Offset && CycleHit;
       CycleHit = OuterCycle;
       if (ThroughCycle) {
-        Cyclic.push_back(&Arg);
+        Cyclic.emplace_back(Arg, AtDepth);
         continue;
       }
       if (!Offset || (Agreed && *Agreed != *Offset))
@@ -1085,11 +1087,11 @@ private:
       return std::nullopt;
     if (Cyclic.empty())
       return Agreed;
-    const Key K = key(Phi.Output);
+    const Key K = key(Root);
     Assumed.emplace(K, *Agreed);
     bool Holds = true;
-    for (const MedVar *Arg : Cyclic) {
-      const std::optional<int64_t> Offset = resolve(*Arg, Depth + 1);
+    for (const auto &[Arg, AtDepth] : Cyclic) {
+      const std::optional<int64_t> Offset = resolve(*Arg, AtDepth);
       if (!Offset || *Offset != *Agreed) {
         Holds = false;
         break;
@@ -1214,14 +1216,11 @@ private:
     const auto Boundaries = phiComponentBoundaries(Root, Depth, HasCycle);
     if (!Boundaries || !HasCycle)
       return std::nullopt;
-    std::optional<int64_t> Agreed;
-    for (const auto &[Value, AtDepth] : *Boundaries) {
-      const auto Offset = resolve(Value, AtDepth);
-      if (!Offset || (Agreed && *Agreed != *Offset))
-        return std::nullopt;
-      Agreed = Offset;
-    }
-    return Agreed;
+    // Pure PHI/copy cycles may also have a boundary that pushes and
+    // restores SP. Do not assume the whole component: replay through
+    // the root only, so unrelated cycles still need their own seed.
+    return agree(Root, *Boundaries,
+                 [](const auto &E) { return Incoming{&E.first, E.second}; });
   }
 
   std::optional<int64_t> resolveJoin(const MedVar &Value,
@@ -1249,7 +1248,12 @@ private:
     const size_t BeforeContext = ContextUses;
     const unsigned OuterDepth = Deepest;
     Deepest = Depth;
-    auto Result = join(*Definition.Join, Depth);
+    const auto &Phi = *Definition.Join;
+    auto Result = Phi.ExceptionalEntry
+                      ? std::nullopt
+                      : agree(Value, Phi.Args, [Depth](const auto &E) {
+                          return Incoming{&E.second, Depth + 1};
+                        });
     if (!Result && ContextUses != BeforeContext && !JoiningComponent &&
         Steps < kMaxProofSteps) {
       JoiningComponent = true;

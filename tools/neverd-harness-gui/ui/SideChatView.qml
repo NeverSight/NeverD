@@ -145,16 +145,11 @@ ColumnLayout {
         request: view.objectApproval
         onDecision: (id, allow) => view.backend.resolveAnalysisObjectApproval(id, allow)
     }
-    Surface {
+    ComposerSurface {
         id: composerBox
+        editor: composer
         Layout.fillWidth: true
         Layout.preferredHeight: 124 + Math.max(0, composerActions.implicitHeight - Theme.rowHeight)
-        // In the panel's card the composer is a well of the conversation's
-        // ground, inside a floating surface's outline.
-        color: Theme.composer
-        radius: Theme.chatRadius
-        border.width: 1
-        border.color: composer.activeFocus ? Theme.draftFocus : Theme.inputLine
         ColumnLayout {
             id: composerColumn
             anchors.fill: parent; anchors.margins: 10; spacing: Theme.spaceSmall

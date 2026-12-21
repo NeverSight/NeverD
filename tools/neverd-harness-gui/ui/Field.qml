@@ -2,8 +2,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import NeverD.Harness
 
-// A field: the input fill inside its outline, the focus color's outline while
-// it has focus.
+// Keep the field edge neutral. Selection inside the text uses the workbench palette.
 TextField {
     id: control
     color: enabled ? Theme.text : Theme.disabledText

@@ -19,6 +19,9 @@ Popup {
     readonly property var objects: projectId === backend.activeId
         ? originalObjects.concat((backend.activeProject.objects || []).map(o => o.path || "")) : originalObjects
     property var tabs: []
+    property var closedFiles: []
+    readonly property string reopenLabel: qsTr("Reopen closed file")
+    readonly property string reopenKeys: backend.shortcutText("Ctrl+Shift+T")
     readonly property var pages: patch.diffTitle ? tabs.concat(patch) : tabs
     property var current: null
     property var returnPage: null
@@ -31,7 +34,7 @@ Popup {
     property int savedLine: 1
     property bool quitting: false
     property string problem
-    readonly property bool blocked: files.visible || quickOpen.visible || keys.visible || confirm.visible || gitPanel.confirming
+    readonly property bool blocked: tabMenu.visible || files.visible || quickOpen.visible || keys.visible || confirm.visible || gitPanel.confirming
     readonly property bool ready: opened && !blocked && !appWindow.activeFocusItem?.inputMethodComposing
     readonly property bool pending: gitPanel.trusted && gitPanel.git.busy
     anchors.centerIn: parent
@@ -77,6 +80,16 @@ Popup {
             showPage(page)
             if (line) page.jump(line)
         }
+        closedFiles = closedFiles.filter(entry => entry.path !== page.document.path)
+        return page
+    }
+    function reopen() {
+        if (!closedFiles.length) return
+        const point = closedFiles[closedFiles.length - 1]
+        // Drop a missing file, too: the next invocation should still work.
+        closedFiles = closedFiles.slice(0, -1)
+        const page = openFile(point.path)
+        if (page) page.restore(point)
     }
     function choose(create) {
         files.creating = create
@@ -141,11 +154,20 @@ Popup {
             closeDiff()
             return
         }
+        if (!page.document.newFile) closedFiles = closedFiles.concat(page.location())
         const index = tabs.indexOf(page)
         tabs = tabs.filter(tab => tab !== page)
         if (page === returnPage) returnPage = null
         if (page === current) showPage(tabs[Math.min(index, tabs.length - 1)] || (patch.diffTitle ? patch : null))
         page.destroy()
+    }
+    function closeOthers(keep) {
+        const closing = tabs.filter(tab => tab !== keep && !tab.dirty)
+        closedFiles = closedFiles.concat(closing.map(tab => tab.location()))
+        if (closing.includes(returnPage)) returnPage = null
+        tabs = tabs.filter(tab => tab === keep || tab.dirty)
+        if (closing.includes(current)) showPage(keep)
+        for (const tab of closing) tab.destroy()
     }
     function closeTab(page) {
         if (!page) {
@@ -188,23 +210,24 @@ Popup {
     }
     function revealDiffFile() {
         const git = gitPanel.git
-        if (!git.diffPath) return
+        if (!git.diffPath || git.diffCommit) return
         const path = git.diffPath
         // The index may not match either the working tree or a dirty buffer.
-        const line = git.diffStaged || dirtyPaths.includes(path) ? 0 : git.lineNumbers(patch.line).y
+        const line = dirtyPaths.includes(path) ? 0 : git.workingLine(patch.line)
         openFile(root + (root.endsWith("/") ? "" : "/") + path, line)
     }
     Component {
         id: tabComponent
         CodeEditor {
             id: page
-            acceptShortcuts: workspace.ready
+            acceptShortcuts: workspace.ready && !gitScope.activeFocus
             anchors.fill: parent
             visible: workspace.current === page
             // A staged snapshot has no reliable positions in a working
             // buffer. Never project it, or a saved diff over unsaved text.
             reviewed: visible && !dirty && patch.diffTitle === title
-                      && gitPanel.git.diffPath === title && !gitPanel.git.diffStaged ? gitPanel.git : null
+                      && gitPanel.git.diffPath === title && !gitPanel.git.diffStaged
+                      && !gitPanel.git.diffCommit ? gitPanel.git : null
             onRevealChange: row => {
                 workspace.showPage(patch)
                 patch.focusChange(row)
@@ -218,14 +241,14 @@ Popup {
             : null
         readonly property string label: staged ? qsTranslate("GitPanel", "Staged") : qsTranslate("GitPanel", "Changes")
         objectName: staged ? "gitShowStaged" : "gitShowChanges"
-        visible: !!entry?.available
+        visible: !!entry?.available && !(workspace.viewingDiff && gitPanel.git.diffCommit)
         enabled: !workspace.pending
         checked: workspace.viewingDiff && gitPanel.git.diffStaged === staged
         quiet: true
         glyph: staged ? "check" : "diff"
         glyphColor: checked ? Theme.activityInk : Theme.secondary
         hint: label
-        text: editArea.width >= 590 ? label : ""
+        text: editArea.showActionText ? label : ""
         font.pointSize: Theme.smallPointSize
         Layout.preferredHeight: Theme.navigationHeight
         Layout.maximumWidth: Math.max(Theme.rowHeight, editArea.width * 0.23)
@@ -251,11 +274,58 @@ Popup {
             if (firstError) workspace.problem = firstError
         }
     }
+    ThemedMenu {
+        id: tabMenu
+        parent: Overlay.overlay
+        property var page
+        function show(tab, origin) {
+            page = tab
+            workspace.appWindow.popupAt(tabMenu, origin)
+        }
+        ThemedMenuItem {
+            objectName: "tabCopyPath"
+            text: qsTr("Copy relative path")
+            glyph: "copy"
+            onTriggered: gitPanel.types.copyText(tabMenu.page.title)
+        }
+        ThemedMenuItem {
+            objectName: "tabFileHistory"
+            text: qsTranslate("GitHistoryDialog", "File history")
+            glyph: "clock"
+            visible: gitPanel.hasTree
+            enabled: gitPanel.canBrowse && !!tabMenu.page && !tabMenu.page.document.newFile
+            onTriggered: gitPanel.history(tabMenu.page.title)
+        }
+        ThemedSeparator {}
+        ThemedMenuItem {
+            objectName: "tabClose"
+            text: qsTranslate("SidebarTabs", "Close tab")
+            keyHint: tabMenu.page === workspace.current ? workspace.backend.shortcutText("Ctrl+W") : ""
+            glyph: "close_small"
+            onTriggered: workspace.closeTab(tabMenu.page)
+        }
+        ThemedMenuItem {
+            objectName: "tabCloseOthers"
+            glyph: "clear"
+            text: qsTr("Close other saved files")
+            enabled: workspace.tabs.some(tab => tab !== tabMenu.page && !tab.dirty)
+            onTriggered: workspace.closeOthers(tabMenu.page)
+        }
+        ThemedMenuItem {
+            objectName: "tabReopen"
+            glyph: "discard"
+            text: workspace.reopenLabel
+            keyHint: workspace.reopenKeys
+            enabled: !!workspace.closedFiles.length
+            onTriggered: workspace.reopen()
+        }
+    }
     ShortcutGuide { id: keys; backend: workspace.backend; editorMode: true }
     Shortcut { enabled: workspace.ready; sequence: "Ctrl+/"; onActivated: keys.open() }
     Shortcut { enabled: workspace.ready && !workspace.pending; sequence: "Ctrl+Shift+S"; onActivated: workspace.saveAll() }
     Shortcut { enabled: workspace.ready && !workspace.pending; sequence: "Ctrl+S"; onActivated: workspace.save(workspace.current) }
     Shortcut { enabled: workspace.ready; sequence: "Ctrl+W"; onActivated: workspace.closeTab(workspace.current) }
+    Shortcut { enabled: workspace.ready; sequence: "Ctrl+Shift+T"; onActivated: workspace.reopen() }
     Shortcut { enabled: workspace.ready; sequence: "Ctrl+N"; onActivated: workspace.choose(true) }
     Shortcut { enabled: workspace.ready; sequence: "Ctrl+O"; onActivated: workspace.choose(false) }
     Shortcut { enabled: workspace.ready; sequence: "Ctrl+P"; onActivated: quickOpen.browse() }
@@ -265,7 +335,17 @@ Popup {
     Shortcut { enabled: workspace.ready; sequence: keys.physical + "Tab"; onActivated: workspace.selectNext(1) }
     Shortcut { enabled: workspace.ready; sequence: keys.physical + "Shift+Tab"; onActivated: workspace.selectNext(-1) }
     Shortcut {
-        enabled: workspace.ready && !workspace.current?.searching
+        enabled: workspace.ready && gitScope.activeFocus && gitPanel.hasTree
+        sequence: "Ctrl+F"
+        onActivated: gitPanel.showFilter()
+    }
+    Shortcut {
+        enabled: workspace.ready && gitScope.activeFocus && gitPanel.filtering
+        sequence: "Escape"
+        onActivated: gitPanel.closeFilter()
+    }
+    Shortcut {
+        enabled: workspace.ready && !workspace.current?.searching && !(gitScope.activeFocus && gitPanel.filtering)
         sequence: "Escape"
         onActivated: {
             if (workspace.viewingDiff) workspace.closeDiff()
@@ -385,8 +465,9 @@ Popup {
                 visible: workspace.sidebar
                 Layout.fillHeight: true
                 id: rail
-                readonly property real paneWidth: Math.min(workspace.width * 0.38, workspace.showGit ? 326 : Theme.sidebarWidth)
-                Layout.preferredWidth: paneWidth
+                property int filesWidth: 0
+                property int gitWidth: 0
+                Layout.preferredWidth: editorGrip.panelWidth
                 color: Theme.navigationSurface
                 ColumnLayout {
                     anchors.fill: parent
@@ -401,7 +482,7 @@ Popup {
                             glyphColor: Theme.draftInk
                             checked: !workspace.showGit
                             text: qsTranslate("SidePanel", "Files")
-                            Layout.maximumWidth: Math.max(Theme.rowHeight, rail.paneWidth - 2 * Theme.spaceSmall
+                            Layout.maximumWidth: Math.max(Theme.rowHeight, editorGrip.panelWidth - 2 * Theme.spaceSmall
                                 - gitMode.implicitWidth - (refreshTree.visible ? refreshTree.implicitWidth : 0) - 3 * Theme.spaceTiny)
                             onClicked: workspace.toggleGit(false)
                         }
@@ -421,7 +502,10 @@ Popup {
                             visible: !workspace.showGit
                             glyph: "refresh"
                             hint: qsTranslate("SidePanel", "Refresh files")
-                            onClicked: workspace.backend.refreshFiles()
+                            onClicked: {
+                                workspace.backend.refreshFiles()
+                                gitPanel.refresh()
+                            }
                         }
                     }
                     ProjectTree {
@@ -429,20 +513,29 @@ Popup {
                         visible: !workspace.showGit
                         backend: workspace.backend
                         currentPath: workspace.current?.document.path || ""
+                        status: gitPanel.treeStatus
+                        busy: workspace.pending
+                        onDiffRequested: (path, staged) => gitPanel.git.showDiff(path, staged)
                         onFileRequested: path => workspace.openFile(path)
                     }
-                    GitPanel {
-                        id: gitPanel
+                    FocusScope {
+                        id: gitScope
                         visible: workspace.showGit
-                        root: workspace.root
-                        objects: workspace.objects
-                        dirtyPaths: workspace.dirtyPaths
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        onShowDiff: (path, text) => workspace.presentDiff(path, text)
-                        onChanged: {
-                            if (!git.diffPath && patch.diffTitle) workspace.closeDiff()
-                            if (!visible && git.problem) workspace.problem = git.problem
+                        GitPanel {
+                            id: gitPanel
+                            anchors.fill: parent
+                            root: workspace.root
+                            activeFile: workspace.current?.title || ""
+                            objects: workspace.objects
+                            dirtyPaths: workspace.dirtyPaths
+                            onReturnFocus: if (workspace.current) workspace.current.focusEditor()
+                            onShowDiff: (path, text) => workspace.presentDiff(path, text)
+                            onChanged: {
+                                if (!git.diffPath && patch.diffTitle) workspace.closeDiff()
+                                if (!visible && !confirming && git.problem) workspace.problem = git.problem
+                            }
                         }
                     }
                 }
@@ -452,6 +545,25 @@ Popup {
                 Layout.fillHeight: true
                 implicitWidth: 1
                 color: Theme.softLine
+                z: 1
+                PaneGrip {
+                    id: editorGrip
+                    objectName: "editorSidebarResize"
+                    anchors.centerIn: parent
+                    height: parent.height
+                    panelOnLeft: !rail.LayoutMirroring.enabled
+                    preferred: workspace.showGit ? rail.gitWidth : rail.filesWidth
+                    automaticWidth: Math.min(workspace.width * 0.38, workspace.showGit ? 326 : Theme.sidebarWidth)
+                    // Keep a readable filename between the tree indent and
+                    // two change targets even at larger interface sizes.
+                    minimum: Math.min(maximum, Math.max(workspace.showGit ? Theme.sidebarNarrowWidth : Theme.sidebarMinimumWidth,
+                                                        2 * Theme.navigationHeight + Math.ceil(7 * Theme.baseMetrics.height)))
+                    maximum: Math.min(Theme.detailsMaximumWidth, workspace.width - Theme.conversationMinimumWidth)
+                    onAdjusted: value => {
+                        if (workspace.showGit) rail.gitWidth = value
+                        else rail.filesWidth = value
+                    }
+                }
             }
             ColumnLayout {
                 Layout.fillWidth: true
@@ -461,7 +573,7 @@ Popup {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: Theme.controlHeight + Theme.spaceTiny
-                    color: Theme.surface
+                    color: Theme.content
                     visible: workspace.tabs.length || !!patch.diffTitle
                     RowLayout {
                         anchors.fill: parent
@@ -477,14 +589,13 @@ Popup {
                             model: workspace.pages
                             onWidthChanged: if (workspace.current) Qt.callLater(workspace.revealCurrent)
                             spacing: Theme.spaceTiny
-                            delegate: Rectangle {
+                            delegate: Item {
                                 id: tab
                                 required property var modelData
                                 readonly property bool active: modelData === workspace.current
                                 readonly property bool clipped: Theme.clipsGlyph(tab, tabList, true)
                                 width: Math.min(218, caption.implicitWidth + dismiss.implicitWidth + Theme.spaceSmall)
                                 height: tabList.height
-                                color: active ? Theme.content : hover.hovered ? Theme.hover : "transparent"
                                 HoverHandler { id: hover }
                                 RowLayout {
                                     anchors.fill: parent
@@ -495,18 +606,39 @@ Popup {
                                         objectName: "editorTab:" + (tab.modelData?.title ?? "")
                                         Layout.fillWidth: true
                                         Layout.minimumWidth: 0
+                                        Layout.fillHeight: true
+                                        // Like the sidebar tabs, share one inset face with
+                                        // the close target. A lone file needs no highlight.
+                                        Accessible.selected: tab.active
+                                        checked: tab.active && tabList.count > 1
+                                        leftInset: checked && mirrored ? -dismiss.width : 0
+                                        rightInset: checked && !mirrored ? -dismiss.width : 0
+                                        topInset: Math.max(0, (height - Theme.navigationHeight) / 2)
+                                        bottomInset: topInset
                                         glyph: tab.modelData?.diff ? "diff" : Theme.fileGlyph(tab.modelData?.language)
                                         glyphColor: tab.active ? Theme.fileInk(glyph) : Theme.secondary
                                         text: {
                                             const page = tab.modelData
                                             if (!page) return ""
+                                            if (page.revisionLabel)
+                                                return page.filename + " · " + gitPanel.git.diffCommit.slice(0, 8)
                                             if (page.diff || !workspace.tabs.some(t => t !== page && t.filename === page.filename))
                                                 return page.filename
                                             return page.title
                                         }
                                         elideMode: Text.ElideMiddle
-                                        hint: tab.modelData?.title ?? ""
+                                        hint: (tab.modelData?.title || "")
+                                              + (tab.modelData?.revisionLabel ? " · " + tab.modelData.revisionLabel : "")
                                         onClicked: workspace.showPage(tab.modelData)
+                                        Keys.onMenuPressed: tabMenu.show(tab.modelData, caption)
+                                        TapHandler {
+                                            acceptedButtons: Qt.RightButton | Qt.MiddleButton
+                                            onTapped: (point, button) => {
+                                                caption.hintAnswered = true
+                                                if (button === Qt.MiddleButton) workspace.closeTab(tab.modelData)
+                                                else tabMenu.show(tab.modelData, caption)
+                                            }
+                                        }
                                     }
                                     ActionButton {
                                         id: dismiss
@@ -526,14 +658,6 @@ Popup {
                                         }
                                     }
                                 }
-                                Rectangle {
-                                    visible: tab.active
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.top: parent.top
-                                    height: 2
-                                    color: Theme.activityInk
-                                }
                             }
                             WheelScroll {
                                 id: tabWheel
@@ -550,8 +674,19 @@ Popup {
                         DiffSide { staged: false }
                         DiffSide { staged: true }
                         ActionButton {
+                            objectName: "gitDiffHistory"
+                            visible: workspace.viewingDiff && !!gitPanel.git.diffCommit
+                            enabled: gitPanel.canBrowse
+                            glyph: "clock"
+                            hint: qsTranslate("GitHistoryDialog", "File history")
+                            text: editArea.showActionText ? hint : ""
+                            font.pointSize: Theme.smallPointSize
+                            Layout.maximumWidth: Math.max(Theme.rowHeight, editArea.width * 0.28)
+                            onClicked: gitPanel.history(gitPanel.git.diffPath, true)
+                        }
+                        ActionButton {
                             objectName: "gitEditFile"
-                            visible: workspace.viewingDiff
+                            visible: workspace.viewingDiff && !gitPanel.git.diffCommit
                             glyph: "edit"; hint: qsTr("Edit file")
                             onClicked: workspace.revealDiffFile()
                         }
@@ -587,27 +722,43 @@ Popup {
                 }
                 Item {
                     id: editArea
+                    readonly property bool showActionText: width >= Math.max(590, Theme.baseMetrics.height * 27)
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     CodeEditor {
                         id: patch
-                        acceptShortcuts: workspace.ready
+                        acceptShortcuts: workspace.ready && !gitScope.activeFocus
                         anchors.fill: parent
                         visible: workspace.viewingDiff
                         revision: gitPanel.git
-                        mayStage: !workspace.pending && (gitPanel.git.diffStaged || !workspace.dirtyPaths.includes(diffTitle))
+                        mayStage: !workspace.pending && !gitPanel.git.diffCommit
+                                  && (gitPanel.git.diffStaged || !workspace.dirtyPaths.includes(diffTitle))
                         onApplyChange: row => {
                             workspace.followChange = revision.nextHunk(row + 1, true)
                             revision.stageHunk(row)
                         }
                     }
-                    PaneHint {
+                    ColumnLayout {
                         anchors.centerIn: parent
-                        width: Math.min(360, parent.width)
+                        width: Math.min(420, parent.width)
                         visible: !workspace.current
-                        glyph: workspace.showGit ? "diff" : "code"
-                        text: workspace.showGit ? qsTr("Select a change to view its diff.")
-                                                : qsTr("Open a text file or create one in this project.")
+                        spacing: Theme.spaceSmall
+                        PaneHint {
+                            Layout.fillWidth: true
+                            glyph: workspace.showGit ? "diff" : "code"
+                            text: workspace.showGit ? qsTr("Select a change to view its diff.")
+                                                    : qsTr("Open a text file or create one in this project.")
+                        }
+                        ActionButton {
+                            objectName: "editorReopen"
+                            visible: !!workspace.closedFiles.length
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.maximumWidth: parent.width
+                            glyph: "discard"
+                            text: workspace.reopenLabel + "  ·  " + workspace.reopenKeys
+                            hint: workspace.closedFiles[workspace.closedFiles.length - 1]?.path || ""
+                            onClicked: workspace.reopen()
+                        }
                     }
                 }
             }

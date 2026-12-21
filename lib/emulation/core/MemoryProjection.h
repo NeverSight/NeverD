@@ -167,6 +167,9 @@ public:
   void invalidateProjection() { ProjectedArchitecture.reset(); }
   void commitProjection(GuestArchitecture Architecture, bool UserMode = false,
                         uint64_t Variant = 0, uint64_t Root = 0);
+  /// Changes on every page table publication, even when the builder reuses
+  /// an old root or only changes a watch overlay. Check needsProjection first.
+  uint64_t projectionRevision() const { return ProjectionRevision; }
   uint64_t projectionRoot(GuestArchitecture Architecture) const {
     auto I = ProjectedRoots.find(Architecture);
     return I == ProjectedRoots.end() ? 0 : I->second;
@@ -190,6 +193,7 @@ private:
   std::shared_ptr<AddressSpace> Space;
   llvm::sys::MemoryBlock Projection;
   uint64_t Generation = 0;
+  uint64_t ProjectionRevision = 0;
   bool ProjectedUserMode = false;
   uint64_t ProjectedVariant = 0;
   std::map<GuestArchitecture, uint64_t> ProjectedRoots;

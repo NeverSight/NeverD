@@ -2074,6 +2074,12 @@ the workbench.
   selection, a font or theme change, and literal markup. Switching between
   code languages must not move the reader. Switching between rendered
   Markdown and raw source changes the coordinate system; clear old hits.
+- For a single-purpose sheet, use a title close target with the same
+  inset hover as the host caption. Avoid a second footer just for Close.
+  Keep real choices (Cancel, Save, Discard) grouped at the trailing edge.
+  Check the first editable field, not just the focus of the dialog. Test
+  Enter between fields and Escape back to the draft. Enter must not
+  create a project while the user is still entering the folder.
 - Reuse the path-and-line picker for reading and editing. Prefer a
   literal path over a colon suffix. Jump to source lines, not wrapped
   rows or rendered Markdown offsets. Preview a jump without losing the
@@ -2102,6 +2108,29 @@ the workbench.
   BOM and line-ending preservation, a changed file and a new-file collision.
   Test tab overflow at large text sizes. Check horizontal clipping of
   glyphs at both edges and cycle through the diff as well as file tabs.
+  A lone file sits flush with the canvas. For several tabs, inset one
+  neutral face around the active label and close action, like sidebar
+  tabs. Keep both targets separate. No raised tab or coloured top rule.
+- Make right-click and the menu key act on the indicated tab, not
+  necessarily the active one. Middle-click uses the ordinary close guard.
+  Offer Reopen even after the last tab closes. Remember locations within
+  one workspace only; do not cache closed text, discarded new files or
+  historical patches. Reread through the usual file checks and clamp
+  the old column to a grapheme boundary. Leave the selection empty.
+  Use the same scene-coordinate grip in the editor and main window.
+  Double-click resets only the active pane. Check Files, Git and Files
+  again at a smaller host size, in both layout directions. Narrow the
+  rail at large type: keep room for filenames and let Git actions flow
+  below the branch rather than squeezing out its name.
+- Group Find and Replace on the same leading and trailing edges. Show
+  whole-word and selection scope as options, not modes of the entire
+  editor. Check several options together next to Replace. Reuse the
+  neutral checked face and a brighter glyph, never a blue tint or a
+  permanent border. Keep a neutral ring for keyboard focus and respect
+  high-contrast edges. Keep both ends of the original selection when a
+  match becomes selected. Deleting the last match must not widen the
+  search. Check identifier boundaries,
+  non-breaking spaces, one undo, closing Find and reopening it.
 - Separate saved changes from staged ones. Git is a user action in a
   trusted project, not a side effect of browsing. Show the branch, the
   diff side and the exact staged list before committing. Test a file in
@@ -2110,7 +2139,49 @@ the workbench.
   Stage and unstage the second hunk after a line-count change in the first,
   then inspect the index and working file separately. Never show saved
   gutter marks on unsaved text or treat a staged line as a working line.
-  Keep Git separate from investigation proposals and AI permissions.
+  A path filter changes the view, not the commit set. Differentiate no
+  matches from a clean tree. Check the entire staged list under an empty
+  filter result. Escape must close the filter before the editor.
+  In split review, align old and new rows on one scroll position. Blank
+  spacers are not file lines. Retain the raw patch row on each side and
+  stage only from the reviewed patch. Test two unequal runs, CRLF, a
+  missing final newline, a combining mark and navigation from a header.
+  An inline mark should not obscure syntax or change copied text.
+  Include one taller fallback font on just one side. Check the last
+  unchanged row stays aligned after a font change and a hunk jump. Close
+  the split while a scroll update is pending. Git is separate from
+  investigation proposals and AI permissions.
+- Let a trusted tree show the existing status snapshot. Keep staged and
+  working markers independently actionable on the same path. Do not
+  run Git per visible row or while someone just browses a project. Keep
+  the filename target separate from both markers. Verify the glyphs
+  against Harness's own Codicons role list, not the workbench registry.
+- Distinguish a branch log from the literal history of a file. Filter
+  before paging. A comparison goes from the pinned commit to the chosen
+  one; never label an arbitrary base as the parent. Test Space on the
+  focused delegate (which might otherwise activate it), Enter, copy ID,
+  an off-page base, a path containing brackets and returning from the
+  diff. Keep keyboard focus distinct from the comparison anchor. Use
+  short IDs for display only. Revalidate against a changed HEAD. Check
+  an untracked file, a single revision and a last page with one row.
+  Offer comparison only when there is a second revision somewhere in
+  the history. Start a historical patch at the first hunk rather than
+  at a “0 of N” preamble; do not preselect a block for staging in
+  working or index diffs. Align Latin subjects to the leading icon in RTL.
+- Opening Git, initializing a new repository, committing locally and
+  publishing a branch are separate choices. Keep them out of model tools.
+  Show the local branch and actual destination before sending. A remote
+  picker must not contact a server on open. Differentiate Fetch and Push.
+  Test the first publication, a changed remote, a changed HEAD, a teammate
+  ahead and an unconfirmed push with disposable repositories. Check history
+  pagination, a deleted file, explicit commit ID copy and empty commits.
+  In a narrow layout stack the commit and file lists. Repeat Down through
+  a page at large font sizes: keep the keyboard cursor visible even before
+  activation, and the inspected commit distinct. Enter reads the commit
+  or opens its patch without moving the cursor. Never turn a past revision
+  into an editable buffer or a stageable hunk. When a fetch shows the
+  branch is behind, explain why pushing is unavailable. Never carry that
+  state over to another remote or a distinct push URL.
 - Keep switching chats distinct from Find in chat and Jump to question.
   Use the small chevron beside the existing title and Ctrl+K (⌘K in
   the main input on macOS); leave bare caption space draggable. Snapshot
@@ -2192,8 +2263,12 @@ the workbench.
   overflow, without shifting either column. Drag the thumb, then move
   keyboard focus beyond both viewport edges. Check the field itself,
   not just its focus flag; actions must remain fixed outside the clip.
-  Disable software clipping layers when the form is hidden. After Escape,
-  verify the reusable form has released its window and can reopen.
+  Do not cache the scrolling form in a software layer. At 125–200% the
+  controls can paint above their hit targets, leaving a blank or transparent
+  strip. Clip only boundary glyphs in `Icon`. Compare the color inside
+  the focused field with its mapped window pixel after scrolling
+  (`NeverDHarness.ScaledForm`). After Escape, check that the reusable
+  form releases its window and can reopen.
 - Open model settings at the top with advanced controls expanded and
   limit help folded. Use a disclosure and a quiet rule, not a selected
   button face. Align the two column pairs; wrap translated labels above
@@ -2272,7 +2347,10 @@ the workbench.
   In a software-rendered model, goal or advisor form, check that a
   scrolled viewport stays opaque between controls and matches the dialog
   on both contrast themes. Check alpha as well as color: a transparent
-  hole can pass for a black background in an image viewer.
+  hole can pass for a black background in an image viewer. Check the
+  header and footer for stray arrows. At 2× verify that queue, reference
+  and budget buttons still show their glyphs; never layer every button
+  in a scrolling list. Check nested references against both viewports.
   Stop animation on thumb drag, focus reveal or content resize.
   Accumulate fractional steps toward the
   pending destination, reverse from the visible position and clamp to
@@ -2357,6 +2435,15 @@ the workbench.
   reuse their existing owners. Match stable keys first and translated labels
   too. Test arrows, completion, click, Escape, input-method composition, paths,
   the queue and side chat. Never dispatch a local action as a model request.
+  Use the same neutral current-row fill as prompt history and project
+  navigation. Keep the slash token brighter than its description; use
+  color on the glyph rather than tinting the whole row. In high contrast
+  preserve the paired foreground and outline. Test the fourth result, not
+  just the initial one, then dismiss and reopen.
+- Check both sidebar headings at zero, one and several items. The add
+  controls align. There is no count badge or numbered tooltip; retain
+  the count in the accessible name. A moving command-menu position, such
+  as 4 / 22, is useful keyboard feedback and is separate from these totals.
 - A popup closing is not always a dismissal. Hold Down through several
   wraps, let the edit menu borrow focus, and cancel an IME preedit. Resume
   at the same command. After Escape or an outside press, a focus round trip
@@ -2596,7 +2683,19 @@ dense tool window; a window that holds a conversation takes these instead
   fields. Check the actual four-theme roles in the settings sample and a
   conversation with both sidebars open. A small blue admixture over every
   surface looks like a different theme. Keep the bubble, table header,
-  idle fields, inline code background and current row neutral.
+  idle fields, inline code background and current row neutral. The sheet
+  title uses emphasis ink, `FormLabel` names the field at UI size, and
+  smaller secondary text explains it. Do not assign the preview sample
+  both the UI point size and its own explicit pixel size.
+- Keep `Focus` available to navigation and selection. A saturated ring
+  around an entire 736 px prompt competes with the text. Use the same
+  `ComposerSurface` for the main and side drafts. Lift the focused fill
+  slightly; use a quiet neutral edge for a click and the stronger form
+  edge for Tab, Backtab or shortcut focus. Keep the caret and selected
+  text independent. In both contrast themes retain the input paper and
+  use a two-pixel ink edge on the active draft without changing layout.
+  Check `/`, transferring focus between both chats, the project name,
+  the model picker and an inline edit. Form focus wins over hover.
 - Use the workbench icon roles, not hand-picked RGBs. Navigation blue
   marks activity, amber file ink identifies a draft and teal list ink
   marks a result or copy confirmation. A thin focus edge identifies the
@@ -2627,7 +2726,10 @@ dense tool window; a window that holds a conversation takes these instead
   nothing with `ToolBarHover`, so there these take `ToolButtonChecked`.
 - Paint one quiet selection behind a side tab and its close button, but
   keep separate hit targets. Measure the full strip **without** the overflow
-  button. When it no longer fits, keep the active tab and offer all open
+  button. Use the actual buttons’ implicit widths, not a separate font
+  measurement. Change the interface size while a short label (e.g. Chat)
+  is visible: it must not elide with room to spare. When the strip no
+  longer fits, keep the active tab and offer all open
   pages by name. Match short labels without printing a second copy beside
   the full title; keep the number for named documents that need it.
   Keep the active tab's × even for one tab. A separate outward chevron

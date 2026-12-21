@@ -366,28 +366,10 @@ ApplicationWindow {
         anchors.fill: shell
         cornerRadius: 0
     }
-    // Both rails use scene coordinates: moving the panel under the pointer
-    // must not feed its displacement into the next drag event. Save only on
-    // release. Resizing the host must never overwrite the preferred width.
-    component SidebarGrip: MouseArea {
-        id: handle
+    component SidebarGrip: PaneGrip {
         required property string preference
-        required property int automaticWidth
-        required property int minimum
-        required property int maximum
-        required property bool panelOnLeft
-        readonly property int panelWidth: bounded(dragWidth || appearance.preferences[preference] || automaticWidth)
-        property int pressWidth
-        property real pressX
-        property int dragWidth: 0
-        width: 11
-        cursorShape: Qt.SplitHCursor
-        hoverEnabled: true
-        preventStealing: true
-        function bounded(value) {
-            return Math.max(minimum, Math.min(maximum, Math.round(value)))
-        }
-        function save(value) {
+        preferred: appearance.preferences[preference] || 0
+        onAdjusted: value => {
             const prefs = Object.assign({}, appearance.preferences)
             prefs[preference] = value
             const error = appearance.save(prefs)
@@ -395,31 +377,6 @@ ApplicationWindow {
                 window.noticeText = error
                 noticeTimer.restart()
             }
-        }
-        onPressed: mouse => {
-            pressX = mapToItem(null, mouse.x, mouse.y).x
-            pressWidth = panelWidth
-        }
-        onPositionChanged: mouse => {
-            if (!pressed) return
-            const dx = mapToItem(null, mouse.x, mouse.y).x - pressX
-            dragWidth = bounded(pressWidth + (panelOnLeft ? dx : -dx))
-        }
-        onReleased: {
-            if (dragWidth && dragWidth !== pressWidth) save(dragWidth)
-            dragWidth = 0
-        }
-        onCanceled: dragWidth = 0
-        onDoubleClicked: {
-            dragWidth = 0
-            save(0)
-        }
-        Rectangle {
-            anchors.centerIn: parent
-            height: parent.height
-            width: handle.pressed ? 2 : 1
-            color: Theme.accent
-            visible: handle.pressed || handle.containsMouse
         }
     }
 
@@ -949,6 +906,7 @@ ApplicationWindow {
         id: createFolderDialog
         objectName: "createFolderDialog"
         title: qsTr("Select the project's working directory")
+        initialPath: projectFolder.text
         onAccepted: projectFolder.text = backend.pathFromUrl(selectedFolder.toString())
     }
     PathDialog {
@@ -1112,15 +1070,50 @@ ApplicationWindow {
         glyph: "folder_new"
         ink: Theme.draftInk
         title: qsTr("New project")
+        width: Math.min(Math.max(560, Theme.baseMetrics.height * 25), window.width - 48)
+        focus: true
+        onOpened: projectName.forceActiveFocus(Qt.ShortcutFocusReason)
         contentItem: ColumnLayout {
-            spacing: 12
-            Label { textFormat: Text.PlainText; text: qsTr("Project name"); color: Theme.secondary }
-            Field { id: projectName; placeholderText: qsTr("e.g. Windows API research"); Layout.fillWidth: true }
-            Label { textFormat: Text.PlainText; text: qsTr("Project folder"); color: Theme.secondary }
+            spacing: Theme.spaceSmall
+            FormLabel { id: newNameLabel; text: qsTr("Project name") }
+            Field {
+                id: projectName
+                objectName: "newProjectName"
+                placeholderText: qsTr("e.g. Windows API research")
+                Accessible.name: newNameLabel.text
+                Layout.fillWidth: true
+                onAccepted: projectFolder.forceActiveFocus(Qt.TabFocusReason)
+            }
+            FormLabel {
+                id: newFolderLabel
+                text: qsTr("Project folder")
+                Layout.topMargin: Theme.spaceSmall
+            }
             RowLayout {
                 Layout.fillWidth: true
-                Field { id: projectFolder; placeholderText: qsTr("Holds notes, reports and project memory"); Layout.fillWidth: true }
-                ActionButton { glyph: "open"; glyphColor: Theme.draftInk; text: qsTr("Browse…"); onClicked: createFolderDialog.open() }
+                spacing: Theme.spaceSmall
+                Field {
+                    id: projectFolder
+                    objectName: "newProjectFolder"
+                    placeholderText: qsTr("Holds notes, reports and project memory")
+                    Accessible.name: newFolderLabel.text
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    onAccepted: {
+                        const target = createButton.enabled ? createButton : browseProject
+                        target.forceActiveFocus(Qt.TabFocusReason)
+                    }
+                }
+                ActionButton {
+                    id: browseProject
+                    objectName: "browseNewProject"
+                    glyph: "open"
+                    glyphColor: Theme.draftInk
+                    hint: qsTr("Browse…")
+                    text: createDialog.availableWidth >= Theme.baseMetrics.height * 20 ? hint : ""
+                    Layout.maximumWidth: createDialog.availableWidth * 0.38
+                    onClicked: createFolderDialog.open()
+                }
             }
             Label {
                 textFormat: Text.PlainText
@@ -1135,6 +1128,9 @@ ApplicationWindow {
                 Item { Layout.fillWidth: true }
                 ActionButton { compactFace: true; text: qsTr("Cancel"); onClicked: createDialog.close() }
                 ActionButton {
+                    id: createButton
+                    objectName: "confirmNewProject"
+                    Layout.maximumWidth: createDialog.availableWidth * 0.6
                     compactFace: true
                     text: qsTr("Create project")
                     primary: true

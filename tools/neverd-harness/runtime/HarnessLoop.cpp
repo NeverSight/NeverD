@@ -704,7 +704,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
       response["emptyReply"] = true;
     if (turn.ReportedModelChanged)
       response["reportedModelChanged"] = true;
-    if (TextOnlyTrial && !turn.ReportedModel.isEmpty())
+    if ((TextOnlyTrial || CalculationTrial) && !turn.ReportedModel.isEmpty())
       response["reportedModelHash"] = QString::fromLatin1(
           QCryptographicHash::hash(turn.ReportedModel.toUtf8(),
                                    QCryptographicHash::Sha256)
@@ -1618,7 +1618,21 @@ bool HarnessLoop::preferDirectFileReply() const {
 }
 
 QString HarnessLoop::requestInstructions() const {
+  if (CompactCalculation && !VisibleTools.isEmpty())
+    return CalculationSystem +
+           "Use verify_calculation directly. Encode every constraint and "
+           "print only the requested result. Check the method and output "
+           "before answering. Retry only to correct an error. Do not expose "
+           "private reasoning.";
   QString instructions = System;
+  if (ReviewTokens)
+    instructions +=
+        QStringLiteral("\nAim for a first solution in about %1 reasoning "
+                       "tokens. If progress stalls, reconsider the approach "
+                       "rather than repeating it. Verify the result. Use more "
+                       "reasoning when needed for correctness and preserve "
+                       "the requested detail.")
+            .arg(ReviewTokens);
   // A bare number can be a subtotal, but also an identifier or a mistaken
   // answer. Don't promote it to a fact, or pay for this check on every chat.
   if (!System.isEmpty() && !canSubmitResult() && !PastGroups.isEmpty() &&
@@ -1635,7 +1649,14 @@ QString HarnessLoop::requestInstructions() const {
           "applying each once. Undo only the amount reversed. Check the last "
           "difference against the signed change before replying.";
   }
-  if (ReadResultEvidence && !System.isEmpty()) {
+  if (CalculationTrial && !VisibleTools.isEmpty()) {
+    instructions +=
+        "\nFor a checkable calculation, use verify_calculation to compute "
+        "the result directly instead of estimating it first. Encode every "
+        "constraint. Print only the requested value. Check the method and "
+        "the output before replying directly in the requested format. "
+        "Repeatability alone does not prove the method correct.";
+  } else if (ReadResultEvidence && !System.isEmpty()) {
     if (!canSubmitResult() || RecoveringOverflow ||
         !ContinuationPrefix.isEmpty())
       instructions +=
@@ -2690,7 +2711,7 @@ void HarnessLoop::startTurn() {
   }
   // An interrupted approval can delay this step. Discover providers only
   // after sealing its outcome, using the workspace's current grants.
-  Tools.prepareHub(TextOnlyTrial ||
+  Tools.prepareHub(TextOnlyTrial || CalculationTrial ||
                            (AllowTextContinuation && Usage.TextOnlyHistory)
                        ? QString{}
                        : ToolHome,
@@ -3082,7 +3103,8 @@ void HarnessLoop::next() {
     return;
   ProjectedGroups = {};
   const bool shortAnswer = AllowTextContinuation && RequestedShorterReply;
-  const auto turn = profileForTurn();
+  auto turn = profileForTurn();
+  ReviewTokens = 0;
   const auto &requestProfile = turn.Request;
   if (!ContinuationPrefix.isEmpty() || RecoveringOverflow || shortAnswer) {
     const auto instructions = requestInstructions();
@@ -3128,10 +3150,13 @@ void HarnessLoop::next() {
     return;
   }
   QString error;
-  VisibleTools =
-      TextOnlyTrial || (AllowTextContinuation && Usage.TextOnlyHistory)
-          ? QJsonArray{}
-          : Tools.resolve(Steps + 1, error, Steps == 0 ? Prompt : QString{});
+  const bool omitTools = TextOnlyTrial ||
+                         (AllowTextContinuation && Usage.TextOnlyHistory) ||
+                         (CalculationTrial && !turn.VerifyCalculation &&
+                          !AnswerEffort.contains("verifyCalculation"));
+  VisibleTools = omitTools ? QJsonArray{}
+                           : Tools.resolve(Steps + 1, error,
+                                           Steps == 0 ? Prompt : QString{});
   if (!error.isEmpty()) {
     complete({}, error);
     return;
@@ -3154,11 +3179,44 @@ void HarnessLoop::next() {
   describeResearchTools();
   describeDecompilationRepresentations();
   History = withInvestigation(history(Checkpoint, PastGroups, Current));
-  const QString instructions = requestInstructions();
-  const auto request = ProviderCodec::request(requestProfile, instructions,
-                                              History, VisibleTools);
-  const auto local = Usage.prepare(request, BeforeHandoff.has_value());
+  if (turn.ExpectedOutputSavings)
+    CompactCalculation = true;
   const qint64 allowance = Profile.ContextTokens - Profile.OutputTokens;
+  if (!System.isEmpty() && VisibleTools.isEmpty())
+    ReviewTokens = turn.ReviewTokens;
+  auto instructions = requestInstructions();
+  auto request = ProviderCodec::request(requestProfile, instructions, History,
+                                        VisibleTools);
+  if (turn.ExpectedOutputSavings && !VisibleTools.isEmpty()) {
+    // Price one full, uncached replay (including the estimate's envelope)
+    // and any extra opening input. Do not spend savings from a shorter
+    // system message twice. Decide only before offering the calculator:
+    // after a call the model must see the intact result and may correct it.
+    const auto replay = ContextUsage::estimate(request);
+    const auto plain = ContextUsage::estimate(
+        ProviderCodec::request(requestProfile, System, History, {}));
+    turn.CalculationCost = replay + std::max<qint64>(0, replay - plain);
+    if (turn.ExpectedOutputSavings <= turn.CalculationCost) {
+      CompactCalculation = false;
+      VisibleTools = {};
+      instructions = requestInstructions();
+      request = ProviderCodec::request(requestProfile, instructions, History,
+                                       VisibleTools);
+    }
+  }
+  auto local = Usage.prepare(request, BeforeHandoff.has_value());
+  // Drop the optional hint before it could cause compaction or take space
+  // from the user's prompt or full answer reserve.
+  if (ReviewTokens &&
+      (std::max(local, Usage.Tokens) >= Profile.compactionThreshold() ||
+       Usage.Tokens + model_limits::kContextEnvelopeTokens > allowance ||
+       local > allowance)) {
+    ReviewTokens = 0;
+    instructions = requestInstructions();
+    request = ProviderCodec::request(requestProfile, instructions, History,
+                                     VisibleTools);
+    local = Usage.prepare(request, BeforeHandoff.has_value());
+  }
   // An absent calibration is not an input rejection. For a DeepSeek
   // plain-text preflight with no calibration, prepare() charged the whole
   // serialized body. Reserve the same extra margin as for measured turns.
@@ -3289,6 +3347,14 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
   const auto request = ProviderCodec::request(requestProfile, instructions,
                                               input, tools, &level);
   QJsonObject receipt{{"level", level}, {"reason", turn.Reason}};
+  if (CalculationTrial && !tools.isEmpty())
+    receipt["verifyCalculation"] = true;
+  if (turn.CalculationCost) {
+    receipt["calculationCost"] = turn.CalculationCost;
+    receipt["expectedOutputSavings"] = turn.ExpectedOutputSavings;
+  }
+  if (ReviewTokens)
+    receipt["reviewTokens"] = ReviewTokens;
   if (!EffortJudgeModel.isEmpty() &&
       (turn.Reason == "judge" || turn.Reason == "fallback"))
     receipt["judgeModel"] = EffortJudgeModel;

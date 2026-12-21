@@ -122,6 +122,26 @@
         <source>Unstage block</source>
         <translation>Block zurücknehmen</translation>
     </message>
+    <message>
+        <source>Match whole word</source>
+        <translation>Ganzes Wort suchen</translation>
+    </message>
+    <message>
+        <source>Find in selection</source>
+        <translation>In Auswahl suchen</translation>
+    </message>
+    <message>
+        <source>Replacement exceeds the file size limit.</source>
+        <translation>Nach dem Ersetzen wäre die Datei zu groß.</translation>
+    </message>
+    <message>
+        <source>Compare side by side</source>
+        <translation>Nebeneinander vergleichen</translation>
+    </message>
+    <message>
+        <source>Unified diff</source>
+        <translation>Einheitliche Diff-Ansicht</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -176,6 +196,18 @@
     <message>
         <source>Save all</source>
         <translation>Alle speichern</translation>
+    </message>
+    <message>
+        <source>Copy relative path</source>
+        <translation>Relativen Pfad kopieren</translation>
+    </message>
+    <message>
+        <source>Reopen closed file</source>
+        <translation>Geschlossene Datei wieder öffnen</translation>
+    </message>
+    <message>
+        <source>Close other saved files</source>
+        <translation>Andere gespeicherte Dateien schließen</translation>
     </message>
 </context>
 <context>
@@ -251,6 +283,30 @@
     <message>
         <source>Commit staged</source>
         <translation>Commit erstellen</translation>
+    </message>
+    <message>
+        <source>Filter by path</source>
+        <translation>Nach Pfad filtern</translation>
+    </message>
+    <message>
+        <source>%1 ahead, %2 behind</source>
+        <translation>%1 voraus, %2 zurück</translation>
+    </message>
+    <message>
+        <source>Fetch or push…</source>
+        <translation>Abrufen oder pushen…</translation>
+    </message>
+    <message>
+        <source>Initial branch</source>
+        <translation>Erster Branch</translation>
+    </message>
+    <message>
+        <source>Initialize repository</source>
+        <translation>Repository initialisieren</translation>
+    </message>
+    <message>
+        <source>Pushed to remote.</source>
+        <translation>An Remote gepusht.</translation>
     </message>
 </context>
 <context>
@@ -486,6 +542,10 @@
     <message>
         <source>Complex or multi-part question</source>
         <translation>Komplexe oder mehrteilige Frage</translation>
+    </message>
+    <message>
+        <source>Soft reasoning target: %1 tokens</source>
+        <translation>Richtwert für die Schlussfolgerung: %1 Token</translation>
     </message>
     <message>
         <source>Historical task feedback</source>
@@ -4310,6 +4370,54 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <source>The diff changed. Refresh and review it again.</source>
         <translation>Der Vergleich hat sich geändert. Aktualisieren und erneut prüfen.</translation>
     </message>
+    <message>
+        <source>Check out a branch before publishing.</source>
+        <translation>Vor dem Veröffentlichen einen Branch auschecken.</translation>
+    </message>
+    <message>
+        <source>Could not add the remote. Check its name and address.</source>
+        <translation>Remote konnte nicht hinzugefügt werden. Namen und Adresse prüfen.</translation>
+    </message>
+    <message>
+        <source>Create a commit before publishing.</source>
+        <translation>Vor dem Veröffentlichen einen Commit erstellen.</translation>
+    </message>
+    <message>
+        <source>Enter a valid branch name.</source>
+        <translation>Gültigen Branch-Namen eingeben.</translation>
+    </message>
+    <message>
+        <source>Fetch failed. Check the remote, branch and Git authentication.</source>
+        <translation>Abrufen fehlgeschlagen. Remote, Branch und Git-Anmeldung prüfen.</translation>
+    </message>
+    <message>
+        <source>Protected project files occur in this history. Review them outside Harness.</source>
+        <translation>Der Verlauf enthält geschützte Projektdateien. Außerhalb von Harness prüfen.</translation>
+    </message>
+    <message>
+        <source>Push not confirmed. Check the remote and Git authentication before retrying.</source>
+        <translation>Push nicht bestätigt. Vor einem neuen Versuch Remote und Git-Anmeldung prüfen.</translation>
+    </message>
+    <message>
+        <source>Push rejected. Fetch and integrate the remote changes first.</source>
+        <translation>Push abgelehnt. Zuerst Remote-Änderungen abrufen und integrieren.</translation>
+    </message>
+    <message>
+        <source>Pushed, but the upstream was not set. Check the tracking branch.</source>
+        <translation>Gepusht, aber Upstream nicht gesetzt. Tracking-Branch prüfen.</translation>
+    </message>
+    <message>
+        <source>Select a configured remote.</source>
+        <translation>Konfiguriertes Remote auswählen.</translation>
+    </message>
+    <message>
+        <source>The branch or remote changed. Review it again.</source>
+        <translation>Branch oder Remote wurde geändert. Erneut prüfen.</translation>
+    </message>
+    <message>
+        <source>Use one HTTPS, SSH or local address without a password, token or query.</source>
+        <translation>Eine HTTPS-, SSH- oder lokale Adresse ohne Passwort, Token oder Abfrage verwenden.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -6320,6 +6428,123 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Home</source>
         <translation>Persönlicher Ordner</translation>
+    </message>
+</context>
+<context>
+    <name>GitSplitView</name>
+    <message>
+        <source>Index</source>
+        <translation>Index</translation>
+    </message>
+    <message>
+        <source>Working tree</source>
+        <translation>Arbeitsverzeichnis</translation>
+    </message>
+    <message>
+        <source>Parent</source>
+        <translation>Eltern-Commit</translation>
+    </message>
+</context>
+<context>
+    <name>GitHistoryDialog</name>
+    <message>
+        <source>Changed files</source>
+        <translation>Geänderte Dateien</translation>
+    </message>
+    <message>
+        <source>Commit history</source>
+        <translation>Commitverlauf</translation>
+    </message>
+    <message>
+        <source>Copy commit ID</source>
+        <translation>Commit-ID kopieren</translation>
+    </message>
+    <message>
+        <source>Newer commits</source>
+        <translation>Neuere Commits</translation>
+    </message>
+    <message>
+        <source>Older commits</source>
+        <translation>Ältere Commits</translation>
+    </message>
+    <message>
+        <source>File history</source>
+        <translation>Dateiverlauf</translation>
+    </message>
+    <message>
+        <source>No commits for this path.</source>
+        <translation>Keine Commits für diesen Pfad.</translation>
+    </message>
+    <message>
+        <source>Set as comparison base</source>
+        <translation>Als Vergleichsbasis festlegen</translation>
+    </message>
+    <message>
+        <source>Clear comparison base</source>
+        <translation>Vergleichsbasis entfernen</translation>
+    </message>
+    <message>
+        <source>Compare from %1 · Select another revision</source>
+        <translation>Vergleichsbasis: %1 · Andere Revision auswählen</translation>
+    </message>
+    <message>
+        <source>Space: set comparison base · Enter: view diff</source>
+        <translation>Leertaste: Vergleichsbasis festlegen · Eingabe: Diff anzeigen</translation>
+    </message>
+</context>
+<context>
+    <name>GitRemoteDialog</name>
+    <message>
+        <source>Add remote</source>
+        <translation>Remote hinzufügen</translation>
+    </message>
+    <message>
+        <source>Fetch</source>
+        <translation>Abrufen</translation>
+    </message>
+    <message>
+        <source>Fetched. Local files are unchanged.</source>
+        <translation>Abgerufen. Lokale Dateien blieben unverändert.</translation>
+    </message>
+    <message>
+        <source>This branch is behind. Integrate upstream changes outside Harness, then fetch again.</source>
+        <translation>Dieser Branch liegt zurück. Integrieren Sie die Änderungen außerhalb von Harness und rufen Sie sie erneut ab.</translation>
+    </message>
+    <message>
+        <source>Only committed history will be sent. Your working files will not change.</source>
+        <translation>Nur die Commit-Historie wird übertragen. Die Arbeitsdateien bleiben unverändert.</translation>
+    </message>
+    <message>
+        <source>Publish branch</source>
+        <translation>Branch veröffentlichen</translation>
+    </message>
+    <message>
+        <source>Publish this branch and set its upstream. Only committed history will be sent.</source>
+        <translation>Diesen Branch veröffentlichen und Upstream festlegen. Nur die Commit-Historie wird übertragen.</translation>
+    </message>
+    <message>
+        <source>Push</source>
+        <translation>Pushen</translation>
+    </message>
+    <message>
+        <source>Push branch</source>
+        <translation>Branch pushen</translation>
+    </message>
+    <message>
+        <source>Remote</source>
+        <translation>Remote</translation>
+    </message>
+    <message>
+        <source>Remote name</source>
+        <translation>Remote-Name</translation>
+    </message>
+    <message>
+        <source>Repository URL</source>
+        <translation>Repository-URL</translation>
+    </message>
+    <message>
+        <source>Use an existing repository. Git handles authentication. Do not paste a password or token.</source>
+        <translation>Ein vorhandenes Repository angeben. Git übernimmt die Anmeldung. Keine Passwörter oder Token einfügen.</translation>
     </message>
 </context>
 </TS>

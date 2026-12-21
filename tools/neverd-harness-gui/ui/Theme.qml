@@ -97,7 +97,10 @@ QtObject {
     // colors. The same steps recede on white and come forward on graphite.
     function ink(amount) { return Qt.tint(content, tint(emphasis, amount)) }
     readonly property color raised: chrome("ChatInput")
-    readonly property color composer: raised
+    // Keep the large draft on the same neutral scale as the conversation.
+    // A small change of depth signals focus without recoloring the perimeter.
+    readonly property color composer: highContrast ? raised : light ? ink(0.027) : Qt.tint(raised, tint(content, 0.60))
+    readonly property color composerActive: graphite ? Qt.tint(raised, tint(content, 0.40)) : raised
     readonly property color userBubble: highContrast ? chrome("Window") : ink(light ? 0.063 : 0.093)
     readonly property color assistantBubble: "transparent"
     readonly property color bubbleBorder: highContrast ? chrome("Border") : "transparent"
@@ -120,7 +123,7 @@ QtObject {
                                       tint(foreground, contrast ? 0.34 : bright ? 0.17 : 0.13))
         return {
             content: paper, text: foreground, prose: body,
-            secondary: contrast ? role("SecondaryText") : mix(bright ? 0.78 : 0.72),
+            secondary: contrast ? role("SecondaryText") : mix(bright ? 0.76 : 0.67),
             code: contrast ? role("Window") : role("AlternateBase"),
             syntax: {
                 inlineCode: contrast ? token("CodeConstant") : Qt.tint(token("CodeConstant"), tint(body, bright ? 0.45 : 0.36)),
@@ -138,22 +141,20 @@ QtObject {
                                        : Qt.tint(content, tint(text, light ? 0.74 : 0.66))
     readonly property color softLine: highContrast ? border : tint(text, light ? 0.13 : 0.085)
     readonly property color inputLine: highContrast ? chrome("InputBorder") : tint(emphasis, light ? 0.20 : 0.14)
-    readonly property color composerFocus: highContrast ? focusBorder : tint(emphasis, light ? 0.56 : 0.43)
-    readonly property color draftFocus: chrome("Focus")
+    readonly property color quietFocus: highContrast ? focusBorder : tint(emphasis, light ? 0.56 : 0.43)
+    readonly property color inputFocus: highContrast ? emphasis : quietFocus
+    readonly property color draftFocus: highContrast ? emphasis : tint(emphasis, light ? 0.48 : 0.30)
     readonly property color chip: highContrast ? surface : tint(emphasis, 0.055)
     readonly property color hover: highContrast ? chrome("Hover") : tint(emphasis, 0.055)
     readonly property color pressed: highContrast ? chrome("ButtonPressed") : tint(emphasis, 0.155)
-    // A persistent selection is distinct from a momentary press.
+    // Project rows and moving keyboard selections share a neutral face.
+    // In a picker the title and return glyph identify the current row.
     readonly property color rowSelected: highContrast ? chrome("ToolButtonChecked")
                                          : Qt.tint(chrome("Base"), tint(chrome("Text"), light ? 0.126 : 0.124))
-    readonly property color commandSelection: highContrast ? rowSelected : selected
-    readonly property color commandSelectionText: highContrast ? rowSelectedText : selectedText
     readonly property color rowSelectedText: highContrast ? chrome("ToolButtonCheckedText") : text
     readonly property color pickerTitle: highContrast ? rowSelectedText : emphasis
     readonly property color pickerEdge: highContrast ? focusBorder : Qt.tint(menu, inputLine)
     readonly property color paneLine: highContrast ? chrome("Separator") : "transparent"
-    readonly property color selected: chrome("ListSelection")
-    readonly property color selectedText: chrome("ListSelectionText")
     readonly property color selection: chrome("Highlight")
     readonly property color selectionText: chrome("HighlightedText")
     // Softer, opaque selection across bubbles, prose and code. In contrast
@@ -167,12 +168,10 @@ QtObject {
     readonly property color border: chrome("Separator")
     readonly property color borderStrong: chrome("FloatingWindowBorder")
     readonly property color inputBorder: inputLine
-    // A pointer over a field hints at its focus ring, without filling the
-    // field like a selected row. Contrast modes keep their solid edges.
-    readonly property color fieldHover: highContrast ? toolHoverBorder
-                                         : Qt.tint(inputLine, tint(focusBorder, 0.38))
+    // Focus takes precedence over hover. Do not change the selection or link colors.
+    readonly property color fieldHover: highContrast ? toolHoverBorder : tint(emphasis, light ? 0.38 : 0.32)
     function fieldEdge(focused, hovered) {
-        return focused ? focusBorder : hovered ? fieldHover : inputBorder
+        return focused ? inputFocus : hovered ? fieldHover : inputBorder
     }
     // High contrast outlines what the other themes fill.
     readonly property color primaryBorder: highContrast ? chrome("ButtonPrimaryBorder") : primary
@@ -182,7 +181,7 @@ QtObject {
     readonly property color secondary: reading.secondary
     readonly property color quiet: highContrast ? chrome("PlaceholderText") : ink(light ? 0.70 : 0.63)
     readonly property color disabledText: highContrast ? chrome("DisabledText") : ink(light ? 0.52 : 0.44)
-    readonly property color focusBorder: highContrast ? chrome("Focus") : chrome("FieldFocus")
+    readonly property color focusBorder: chrome("Focus")
     readonly property color accent: chrome("Accent")
     // A link must also read on a bubble or a selected navigation row.
     readonly property color link: graphite ? Qt.lighter(chrome("Link"), 1.12) : chrome("Link")
@@ -205,7 +204,7 @@ QtObject {
     readonly property color toolHover: highContrast ? chrome("ToolBarHover") : hover
     readonly property color iconHover: toolHover
     readonly property color checkBox: highContrast ? chrome("CheckboxBackground") : button
-    readonly property color checkBoxBorder: highContrast ? chrome("CheckboxBorder") : composerFocus
+    readonly property color checkBoxBorder: highContrast ? chrome("CheckboxBorder") : quietFocus
     readonly property color checkBoxChecked: highContrast ? chrome("CheckboxChecked") : primary
     readonly property color checkBoxCheckedBorder: highContrast ? chrome("CheckboxCheckedBorder") : primary
     readonly property color menu: chrome("Menu")

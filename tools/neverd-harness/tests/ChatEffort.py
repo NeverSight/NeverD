@@ -14,13 +14,23 @@ import tempfile
 import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ChatEffortTasks import HISTORY_TASKS, PAIRED_TASKS, TASKS, Task, Turn  # noqa: E402
+from ChatEffortTasks import (  # noqa: E402
+    HIGH_TASKS,
+    HISTORY_TASKS,
+    PAIRED_TASKS,
+    SELECTIVE_TASKS,
+    TASKS,
+    TRIAL_TASKS,
+    Task,
+    Turn,
+)
 import ChatLive as live  # noqa: E402
 import ChatReplay as replay  # noqa: E402
 import EffortBudget as budget  # noqa: E402
 
 
 MODES = ("auto", "low", "medium", "high", "xhigh")
+TRIAL_MODES = ("baseline", "native", "verify")
 CAP = 8192
 # Fixed answers, no sampling until a preferred result appears. History is public
 # synthetic test data, seeded on disk without calling the model to create it.
@@ -132,6 +142,16 @@ def paired_schedule(rounds, tasks=PAIRED_TASKS):
                 yield task, mode, slot, repeat + 1
 
 
+def trial_schedule(rounds):
+    # Keep each task together. Across three passes every arm occupies
+    # every slot once, including for the multi-turn conversations.
+    for repeat in range(rounds):
+        for i, task in enumerate(TRIAL_TASKS):
+            order = TRIAL_MODES if (i + repeat // 3) % 2 == 0 else TRIAL_MODES[::-1]
+            for slot in range(len(order)):
+                yield task, order[(slot + i + repeat) % len(order)], slot, repeat + 1
+
+
 def verify_reads(events, expected):
     # The answer alone could be a guess. Require a successful receipt of
     # the exact synthetic content and a new model step for each dependency.
@@ -151,6 +171,7 @@ def verify_reads(events, expected):
                 "list_objects": "objects",
                 "search_project_files": "search",
                 "submit_result": "submit",
+                "verify_calculation": "calculate",
             }.get(e["tool"], "other")
             if trace:
                 trace[-1].append(category)
@@ -191,6 +212,73 @@ def verify_reads(events, expected):
     )
 
 
+def verify_calculation(events, digest, evidence):
+    # Only a successful, replayed result that reached the model BEFORE
+    # its answer can support the grade. A repeatable wrong formula still
+    # fails the separate visible-answer oracle. Never export code or stdout.
+    pending, sent, seen = set(), {}, set()
+    repeated = 0
+    matched = False
+    prefix = None
+    replay_bytes = 0
+    for event in events:
+        kind = event["kind"]
+        if kind == "model_request":
+            request = event["request"]
+            tools = request["tools"]
+            live.check([t["name"] for t in tools] == ["verify_calculation"])
+            live.check(set(tools[0]["parameters"]["properties"]) == {"code"})
+            # Count only the unchanged opening context, not new calls,
+            # receipts or opaque provider output. This is not token billing.
+            if prefix is None:
+                prefix = [request["instructions"], tools, request["input"]]
+            else:
+                opening = request["input"][: len(prefix[2])]
+                live.check([request["instructions"], tools, opening] == prefix)
+                replay_bytes += len(
+                    json.dumps(prefix, ensure_ascii=False, separators=(",", ":")).encode()
+                )
+            live.check(not pending)
+            for item in request["input"]:
+                if (
+                    item.get("type") == "function_call_output"
+                    and item["call_id"] in sent
+                ):
+                    live.check(json.loads(item["output"]) == sent.pop(item["call_id"]))
+            live.check(not sent)
+        elif kind == "tool_request":
+            live.check(event["tool"] == "verify_calculation")
+            key = event["callId"]
+            live.check(key and key not in seen)
+            seen.add(key)
+            pending.add(key)
+        elif kind == "tool_result":
+            key = event["callId"]
+            live.check(event["tool"] == "verify_calculation" and key in pending)
+            pending.remove(key)
+            result = sent[key] = event["result"]
+            ok = (
+                result.get("repeated") is True
+                and result.get("exit_code") == 0
+                and not result.get("error")
+                and not result.get("isError")
+                and not result.get("error_code")
+                and not result.get("cancelled")
+                and bool(result.get("stdout", "").strip())
+            )
+            repeated += ok
+            matched = ok and live.answer_digest(result["stdout"]) == digest
+    live.check(not pending and not sent and len(seen) == evidence["otherTools"])
+    evidence.update(
+        verified=matched,
+        otherTools=0,
+        calculations=len(seen),
+        repeated=repeated,
+        calculationMatch=matched,
+        replayBytes=replay_bytes,
+    )
+
+
 def tool_wall_ms(events):
     # Wall time, not the sum of tool runtimes: concurrent reads overlap.
     active = set()
@@ -217,7 +305,7 @@ def complete_sum(rows, key):
     return sum(row[key] for row in rows)
 
 
-def measure(c, task, turn, index, mode, cap, previous):
+def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False):
     row, elapsed, first, events = live.ask(c, turn.prompt)
     usage = row.get("turnUsage", {})
     decision = usage.get("effort", {})
@@ -226,8 +314,42 @@ def measure(c, task, turn, index, mode, cap, previous):
     requests = [e for e in events if e["kind"] == "effort_judge_request"]
     ratings = [e for e in events if e["kind"] == "effort_judge_response"]
     steps = [e["effort"] for e in events if e["kind"] == "model_request"]
-    posts = live.posts(events, c.model, None, "responses", workspace=c.workspace)
+    calculate = bool(steps and steps[0].get("verifyCalculation"))
+    if calculate:
+        live.check(
+            not c.workspace
+            and not turn.reads
+            and c.effort_budget.get("verifyCalculation")
+        )
+    posts = live.posts(
+        events, c.model, None, "responses", workspace=c.workspace or calculate
+    )
     totals = c.context()["sessionTotals"]
+    standalone = keep_incomplete and not c.workspace and len(task.turns) == 1
+    if (
+        standalone
+        and row["status"] != "succeeded"
+        and len(requests) == 1
+        and not steps
+    ):
+        # Preserve a judge-only failure before stopping the paid run. It
+        # is not a free request, a successful fallback, or a retry ticket.
+        return dict(
+            case=task.name,
+            task=task.name,
+            mode=mode,
+            cap=cap,
+            workspace=False,
+            correct=False,
+            answerCorrect=False,
+            requests=1,
+            steps=[],
+            usageIssue="no_answer_after_judge",
+            elapsedMs=elapsed,
+            judgeMs=judge.get("ms"),
+            input=None,
+            output=None,
+        )
     if row["status"] != "succeeded" or type(first) is not int:
         raise ValueError(
             f"{task.name} turn {index + 1} ({mode}): "
@@ -239,9 +361,35 @@ def measure(c, task, turn, index, mode, cap, previous):
         len(ratings)
         == len(requests)
         == judge.get("requests", 0)
-        <= int(mode in ("auto", "baseline"))
+        <= int(mode == "auto" or mode in TRIAL_MODES)
     )
-    live.check(len(posts) == len(steps) > 0 and (c.workspace or len(posts) == 1))
+    valid_request_count = (
+        len(posts) == len(steps) > 0 and (c.workspace or calculate or len(posts) == 1)
+    )
+    if not valid_request_count:
+        # A retry can leave a visible answer but no comparable measurement.
+        # Preserve the attempt before stopping. Never price a partial request
+        # sequence or report its answer as a verified score.
+        live.check(standalone)
+        digest = live.answer_digest(row["text"])
+        return dict(
+            case=task.name,
+            task=task.name,
+            mode=mode,
+            cap=cap,
+            workspace=False,
+            correct=None,
+            answerCorrect=digest == live.answer_digest(turn.answer),
+            answerDigest=digest,
+            requests=len(posts) + len(requests),
+            requestKinds=Counter(p["kind"] for p in posts),
+            judgeRequests=len(requests),
+            steps=steps,
+            usageIssue="unverified_request_shape",
+            elapsedMs=elapsed,
+            input=None,
+            output=None,
+        )
     live.check(steps[-1]["level"] == decision["level"])
     for post, step in zip(posts, steps):
         level = post["requestedEffort"]
@@ -252,22 +400,32 @@ def measure(c, task, turn, index, mode, cap, previous):
             live.check(mode == level and step["reason"] == "manual")
         live.check(post["cap"] == cap and post["receipt"] and not post["limited"])
         live.check(not post.get("failed") and not post["reportedModelChanged"])
+        if calculate:
+            live.check(post["reportedModelHash"] == posts[0]["reportedModelHash"])
+    unpriced = bool(judge and (judge["estimated"] or judge["incomplete"]))
     if judge:
         live.check(ratings[0]["usage"] == judge and requests[0]["model"] == c.model)
-        live.check(not judge["estimated"] and not judge["incomplete"])
-        live.check(ratings[0].get("reportedModelHash") == posts[0]["reportedModelHash"])
+        if unpriced:
+            # A standalone assessment can fail while its answer succeeds.
+            # Retain this attempt, but never price it or reuse its session.
+            live.check(standalone)
+        if not unpriced or ratings[0].get("reportedModelHash"):
+            live.check(
+                ratings[0].get("reportedModelHash") == posts[0]["reportedModelHash"]
+            )
     count = len(posts) + len(requests)
-    live.check(
-        totals["requests"] - previous.get("requests", 0) == count
-        and totals["unknown"] == 0
-    )
-    for key in ("input", "output"):
+    if not unpriced:
         live.check(
-            totals[key] - previous.get(key, 0)
-            == usage[key]
-            == sum(p[key] for p in posts) + judge.get(key, 0)
+            totals["requests"] - previous.get("requests", 0) == count
+            and totals["unknown"] == 0
         )
-    previous.update(totals)
+        for key in ("input", "output"):
+            live.check(
+                totals[key] - previous.get(key, 0)
+                == usage[key]
+                == sum(p[key] for p in posts) + judge.get(key, 0)
+            )
+        previous.update(totals)
     digest = live.answer_digest(row["text"])
     answer = digest == live.answer_digest(turn.answer)
     # Notes are shown to the user too. Distinguish a correct submitted
@@ -278,6 +436,11 @@ def measure(c, task, turn, index, mode, cap, previous):
     )
     value = live.answer_digest(delivery.get("answer", row["text"]))
     evidence = verify_reads(events, turn.reads)
+    if unpriced:
+        evidence["usageIssue"] = "judge_receipt_estimated_or_incomplete"
+    if calculate:
+        verify_calculation(events, digest, evidence)
+        evidence["followupInput"] = sum(p["input"] for p in posts[1:])
     # Export no provider bodies, tool text, paths, call IDs or project data.
     return dict(
         case=task.name if not index else f"{task.name}/{index + 1}",
@@ -301,8 +464,8 @@ def measure(c, task, turn, index, mode, cap, previous):
         answerReasoningTokens=complete_sum(posts, "reasoning"),
         toolMs=tool_wall_ms(events),
         requests=count,
-        input=usage["input"],
-        output=usage["output"],
+        input=None if unpriced else usage["input"],
+        output=None if unpriced else usage["output"],
         cached=usage.get("cached"),
         judge=judge,
         reportedModelHash=posts[0]["reportedModelHash"],
@@ -310,10 +473,14 @@ def measure(c, task, turn, index, mode, cap, previous):
     )
 
 
-def trial(cli, model, task, mode, server=None, *, policy=None):
+def trial(cli, model, task, mode, server=None, *, policy=None, keep_incomplete=False):
     profile = dict(model, reasoningEffort=mode if mode in MODES[1:] else "")
     workspace = bool(task.turns[0].reads)
     cap = WORKSPACE_CAP if workspace else CAP
+    if mode not in ("auto", "native", "verify") or (
+        workspace and (mode != "auto" or (policy or {}).get("verifyCalculation"))
+    ):
+        policy = None
     with live.project(
         cli,
         profile,
@@ -322,8 +489,11 @@ def trial(cli, model, task, mode, server=None, *, policy=None):
         server,
         workspace=workspace,
         effort_judge=mode != "local",
-        effort_budget=policy if mode == "auto" else None,
+        effort_budget=policy,
     ) as c:
+        if server and policy and "expectedOutputSavings" in policy:
+            # Same isolated, memory-free profile as the live study.
+            live.check(c.invoke("updateMemorySettings", False, False))
         if task.history:
             live.seed(c, task.history)
             c.reopen()
@@ -332,16 +502,33 @@ def trial(cli, model, task, mode, server=None, *, policy=None):
         )
         if workspace:
             live.check(c.state["toolAccess"] == "read-only")
+        elif policy and policy.get("verifyCalculation"):
+            live.check(c.state["toolAccess"] == "full")
         previous = {}
         for i, turn in enumerate(task.turns):
             for name, text in turn.reads:
                 # The receipt must match the fixture exactly, including LF on Windows.
                 with (c.book / name).open("x", encoding="utf-8", newline="\n") as f:
                     f.write(text)
-            yield measure(c, task, turn, i, mode, cap, previous)
+            yield measure(
+                c, task, turn, i, mode, cap, previous, keep_incomplete=keep_incomplete
+            )
 
 
 def check_budget(row, policy):
+    for step in row["steps"]:
+        if "reviewTokens" in step:
+            live.check(
+                policy
+                and step["reviewTokens"] == policy["reviewTokens"]
+                and row["mode"] == "auto"
+                and not row["workspace"]
+                and not row.get("hasPrior")
+                and step["reason"] == "complex"
+                and step["level"] == "high"
+                and not row["judge"]
+                and row["requests"] == 1
+            )
     if row["reason"] == "history":
         live.check(
             policy
@@ -397,13 +584,13 @@ def distribution(rows):
     )
 
 
-def paired_changes(rows):
+def paired_changes(rows, candidate="auto"):
     # A correct answer lost on one task can be masked by a gain on another.
     # Match whole turns, not independently sorted tails or adjacent log lines
     # (file tasks can include a follow-up before the other build starts).
     old = {(r.get("repeat", 1), r["case"]): r for r in rows if r["mode"] == "baseline"}
     pairs = [
-        (old[r.get("repeat", 1), r["case"]], r) for r in rows if r["mode"] == "auto"
+        (old[r.get("repeat", 1), r["case"]], r) for r in rows if r["mode"] == candidate
     ]
     return dict(
         faster=sum(b["elapsedMs"] < a["elapsedMs"] for a, b in pairs),
@@ -418,18 +605,28 @@ def paired_changes(rows):
     )
 
 
-def summarize(rows, study, baseline=False, paired_rounds=0, *, paired_tasks=PAIRED_TASKS):
+def summarize(
+    rows,
+    study,
+    baseline=False,
+    paired_rounds=0,
+    *,
+    paired_tasks=PAIRED_TASKS,
+    paired_modes=("baseline", "auto"),
+    excluded=frozenset(),
+):
     tasks, modes = (TASKS, STUDY_MODES) if study else (BASIC, MODES)
     if baseline:
         modes += ("baseline",)
     if paired_rounds:
-        tasks, modes = paired_tasks, ("baseline", "auto")
+        tasks, modes = paired_tasks, paired_modes
     cases = {
         (repeat, t.name if not i else f"{t.name}/{i + 1}")
         for repeat in range(1, (paired_rounds or 1) + 1)
         for t in tasks
         for i in range(len(t.turns))
     }
+    cases -= excluded
     live.check(len(rows) == len(cases) * len(modes))
     live.check(len({r["reportedModelHash"] for r in rows if not r["workspace"]}) == 1)
     summary = {}
@@ -438,7 +635,7 @@ def summarize(rows, study, baseline=False, paired_rounds=0, *, paired_tasks=PAIR
         live.check({(r.get("repeat", 1), r["case"]) for r in group} == cases)
         summary[mode] = dict(
             **distribution(group),
-            tasksCorrect=len(tasks) * (paired_rounds or 1)
+            tasksCorrect=len(tasks) * (paired_rounds or 1) - len(excluded)
             - len({(r.get("repeat", 1), r["task"]) for r in group if not r["correct"]}),
             valuesCorrect=sum(r["valueCorrect"] for r in group),
             turnsWithNotes=sum(bool(r["notes"]) for r in group),
@@ -450,6 +647,8 @@ def summarize(rows, study, baseline=False, paired_rounds=0, *, paired_tasks=PAIR
             judgeQueueMs=sum(r["judge"].get("queueMs", 0) for r in group),
         )
         if paired_rounds:
+            if mode != "baseline":
+                summary[mode]["vsBaseline"] = paired_changes(rows, mode)
             # A small number of slow file calls can move the overall cutoff
             # without changing a single reasoning request, or vice versa.
             summary[mode]["byWorkload"] = {
@@ -457,8 +656,6 @@ def summarize(rows, study, baseline=False, paired_rounds=0, *, paired_tasks=PAIR
                 for name, workspace in (("text", False), ("files", True))
                 if (subset := [r for r in group if r["workspace"] == workspace])
             }
-    if paired_rounds:
-        summary["auto"]["vsBaseline"] = paired_changes(rows)
     return summary
 
 
@@ -475,6 +672,385 @@ def mock_call(key, name, **args):
             )
         ],
     )
+
+
+def trial_policy(model, route, mode, savings=None):
+    if mode == "baseline":
+        return None
+    if savings is not None:
+        live.check(mode == "auto" and type(savings) is int and 0 < savings < CAP)
+        choice = dict(verifyCalculation=True, expectedOutputSavings=savings)
+    else:
+        live.check(mode in ("native", "verify"))
+        choice = (
+            dict(nativeEffort="low") if mode == "native" else dict(verifyCalculation=True)
+        )
+    return dict(version=1, model=model["model"], route=route, cap=CAP, **choice)
+
+
+def trial_preflight(cli, levels=None, *, savings=None):
+    # Never send a live request with an older binary that would ignore the
+    # isolated catalog switch. Check the actual helper next to this CLI too.
+    model = dict(
+        protocol="responses",
+        url="https://api.morphllm.com",
+        model=replay.MORPH_FLASH,
+        # Loopback has no built-in route defaults. Exercise an explicit
+        # capability restriction before billing if the profile has one.
+        capabilities=dict(effort=dict(supported_levels=levels or ["low", "high"])),
+    )
+    task = Task("probe", (Turn("Optimize x+y for 0<x<y<7, integers.", "11"),))
+    with replay.ThreadingHTTPServer(("127.0.0.1", 0), replay.Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        route = f"http://127.0.0.1:{server.server_port}/responses"
+        try:
+            if savings is not None:
+                check_selective(cli, model, server, route, savings)
+                return
+            for mode in TRIAL_MODES:
+                server.plan = [replay.protocol_reply("responses", "11")]
+                server.requests, server.times = [], []
+                if mode == "verify":
+                    server.plan.insert(
+                        0, mock_call("calc", "verify_calculation", code="print(5 + 6)")
+                    )
+                policy = trial_policy(model, route, mode)
+                (row,) = trial(cli, model, task, mode, server, policy=policy)
+                live.check(row["correct"] and row["steps"][0]["reason"] == "complex")
+                first = server.requests[0]
+                if mode == "baseline":
+                    reference = first
+                elif mode == "native":
+                    live.check(first == dict(reference, reasoning={"effort": "low"}))
+                else:
+                    live.check(row.get("repeated") == 1 and row["requests"] == 2)
+                    live.check(
+                        first["reasoning"]
+                        == reference["reasoning"]
+                        == {"effort": "high"}
+                    )
+        finally:
+            server.shutdown()
+
+
+def check_selective(cli, model, server, route, savings):
+    prompt = "How many integers satisfy 1 < n < 9?"
+
+    def run(saving, *, text=prompt, calculate=False, repair=False):
+        mode = "baseline" if saving is None else "auto"
+        policy = trial_policy(model, route, mode, saving)
+        task = Task("count", (Turn(text, "7"),))
+        server.plan = [replay.protocol_reply("responses", "7")]
+        server.requests, server.times = [], []
+        if calculate:
+            server.plan.insert(
+                0, mock_call("calc", "verify_calculation", code="print(len(range(2,9)))")
+            )
+        if repair:
+            server.plan.insert(
+                0, mock_call("broken", "verify_calculation", code="print(1//0)")
+            )
+        (row,) = trial(cli, model, task, mode, server, policy=policy)
+        live.check(row["correct"] and row["steps"][0]["level"] == "high")
+        return row, server.requests
+
+    _, reference = run(None)
+    row, active = run(CAP - 1, calculate=True)
+    cost = row["steps"][0].get("calculationCost")
+    live.check(
+        type(cost) is int
+        and 0 < cost < CAP - 1
+        and row["followupInput"]
+        and row["replayBytes"]
+    )
+    # Don't pay for two control arms if the supplied estimate cannot
+    # cover even a short calculation on the target build.
+    if savings <= cost:
+        raise ValueError("Savings estimate does not cover the short replay probe")
+    live.check(active[0]["input"] == reference[0]["input"] and len(active) == 2)
+    live.check(len(active[0]["instructions"]) < len(reference[0]["instructions"]))
+    # An older CLI would expose the calculator even at break-even. Do
+    # not bill anything unless the decoded no-tool request is identical.
+    vetoed, plain = run(cost)
+    live.check(plain == reference and vetoed["steps"][0]["calculationCost"] == cost)
+    # Once selected, even a failed call must reach the model. Don't
+    # reprice a longer history and silently remove the correction path.
+    repaired, requests = run(cost + 1, calculate=True, repair=True)
+    live.check(
+        len(requests) == 3 and repaired["calculations"] == 2 and repaired["repeated"] == 1
+    )
+    for previous, current in zip(requests, requests[1:]):
+        live.check(current["input"][:-2] == previous["input"])
+        call, result = current["input"][-2:]
+        live.check(
+            call["type"] == "function_call"
+            and result["type"] == "function_call_output"
+            and call["call_id"] == result["call_id"]
+        )
+    longer, requests = run(cost + 1, text=prompt + " Additional text." * 20)
+    live.check(longer["steps"][0]["calculationCost"] > cost and len(requests) == 1)
+
+
+def trial_report(rows, rounds, savings=None):
+    selective = savings is not None
+    tasks = SELECTIVE_TASKS if selective else TRIAL_TASKS
+    modes = ("baseline", "auto") if selective else TRIAL_MODES
+    plan = paired_schedule(rounds, tasks) if selective else trial_schedule(rounds)
+    expected = [
+        (repeat, t.name if not i else f"{t.name}/{i + 1}", mode, slot)
+        for t, mode, slot, repeat in plan
+        for i in range(len(t.turns))
+    ]
+    live.check(
+        [(r["repeat"], r["case"], r["mode"], r["slot"]) for r in rows] == expected
+    )
+    live.check(
+        len(
+            {
+                (
+                    r["version"],
+                    r.get("calculatorVersion"),
+                    r["suite"],
+                    r["model"],
+                    r["route"],
+                )
+                for r in rows
+            }
+        )
+        == 1
+    )
+    # Compare only complete blocks. A missing record is always an error;
+    # an unpriced receipt vetoes promotion, even on a control.
+    excluded = set()
+    for row in rows:
+        if row["input"] is None or row["output"] is None:
+            live.check(not row["workspace"] and row["case"] == row["task"])
+            live.check(
+                row.get("usageIssue") == "judge_receipt_estimated_or_incomplete"
+                or (
+                    row.get("usageIssue") == "unverified_request_shape"
+                    and row["correct"] is None
+                    and row["input"] is row["output"] is None
+                )
+                or (
+                    row.get("usageIssue") == "no_answer_after_judge"
+                    and row["correct"] is False
+                    and row["requests"] == 1
+                )
+            )
+            excluded.add((row["repeat"], row["case"]))
+    rows = [r for r in rows if (r["repeat"], r["case"]) not in excluded]
+    report = summarize(
+        rows,
+        True,
+        True,
+        rounds,
+        paired_tasks=tasks,
+        paired_modes=modes,
+        excluded=excluded,
+    )
+    treated = {
+        (row["repeat"], row["case"])
+        for row in rows
+        if row["mode"] == "baseline" and budget.direct_high(row)
+    }
+    live.check(treated)
+    original = TRIAL_TASKS if selective else HIGH_TASKS
+    holdout = {t.name for t in tasks[len(original) :]}
+    selected = {
+        (r["repeat"], r["case"])
+        for r in rows
+        if r["mode"] == "auto" and r["steps"][0].get("verifyCalculation")
+    }
+    if selective:
+        live.check(selected and selected < treated)
+    reference = []
+    for mode, group in report.items():
+        group["excludedPairs" if selective else "excludedTriples"] = sorted(excluded)
+        changed = []
+        arm = [r for r in rows if r["mode"] == mode]
+        for row in arm:
+            opening = row["steps"][0]
+            affected = (row["repeat"], row["case"]) in treated
+            live.check(row["cap"] == (WORKSPACE_CAP if row["workspace"] else CAP))
+            cost = opening.get("calculationCost")
+            if cost is not None:
+                live.check(
+                    selective
+                    and affected
+                    and mode == "auto"
+                    and type(cost) is int
+                    and cost > 0
+                    and opening["expectedOutputSavings"] == savings
+                )
+            verify = mode == "verify" or (cost is not None and cost < savings)
+            live.check(bool(opening.get("verifyCalculation")) == (affected and verify))
+            live.check(row["correct"] == (row["answerCorrect"] and row["verified"]))
+            if affected and verify:
+                live.check(
+                    row["calculationMatch"] == row["verified"]
+                    and row["calculations"] >= row["repeated"] >= int(row["verified"])
+                )
+            if affected:
+                live.check(not row["judge"] and opening["reason"] == "complex")
+                live.check(opening["level"] == ("low" if mode == "native" else "high"))
+                changed.append(row)
+        unseen = [r for r in arm if r["task"] in holdout]
+        group["directHigh"] = distribution(changed)
+        group["holdout"] = distribution(unseen)
+        group["tokens"] = group["input"] + group["output"]
+        group["byRound"] = [
+            budget.metrics([r for r in arm if r["repeat"] == i])
+            for i in range(1, rounds + 1)
+        ]
+        # Necessary, not sufficient. The run reports regressions but never
+        # installs a budget, even if all minimum checks pass.
+        panels = [budget.metrics(rs) for rs in (arm, changed, unseen)] + group[
+            "byRound"
+        ]
+        if selective:
+            checked = [r for r in arm if (r["repeat"], r["case"]) in selected]
+            group["selected"] = distribution(checked)
+            panels.append(budget.metrics(checked))
+        else:
+            checked = changed
+        if mode == "baseline":
+            reference = panels
+        else:
+            group["minimumChecksPassed"] = not excluded and all(
+                budget.wins(old, new) for old, new in zip(reference, panels)
+            )
+            group["directHigh"]["vsBaseline"] = paired_changes(
+                [r for r in rows if (r["repeat"], r["case"]) in treated], mode
+            )
+        if mode == "verify" or (selective and mode == "auto"):
+            for field in ("calculations", "repeated", "calculationMatch"):
+                group[field] = sum(row[field] for row in checked)
+            if selective:
+                group["selected"]["vsBaseline"] = paired_changes(
+                    [r for r in rows if (r["repeat"], r["case"]) in selected]
+                )
+                for field in ("followupInput", "replayBytes"):
+                    group[field] = sum(row[field] for row in checked)
+    return report
+
+
+def check_trial_guards(cli, model, server, route):
+    prompt = "Optimize x+y for 0<x<y<7, integers."
+
+    def run(
+        mode,
+        *,
+        text=prompt,
+        profile=model,
+        access=None,
+        local=False,
+        prior=False,
+        memory=False,
+        **overrides,
+    ):
+        server.plan = [replay.protocol_reply("responses", "11")]
+        server.requests, server.times = [], []
+        policy = dict(trial_policy(model, route, mode), **overrides)
+        with live.project(
+            cli,
+            profile,
+            "morph",
+            CAP,
+            server,
+            effort_judge=not local,
+            effort_budget=policy,
+        ) as c:
+            if "expectedOutputSavings" in policy and not memory:
+                assert c.invoke("updateMemorySettings", False, False)
+            if prior:
+                live.seed(c, [("Keep the context.", "OK")])
+                c.reopen()
+            if access:
+                assert c.invoke("updateToolAccess", access)
+            row, _, _, _ = live.ask(c, text)
+            assert row["status"] == "succeeded"
+        (body,) = server.requests
+        assert not body.get("tools") and body["max_output_tokens"] == CAP
+        return body["reasoning"]["effort"]
+
+    for mode in TRIAL_MODES[1:]:
+        for override in (
+            dict(cap=CAP - 1),
+            dict(route=route + "/other"),
+            dict(model="other"),
+            dict(version=2),
+        ):
+            assert run(mode, **override) == "high"
+        assert run(mode, local=True) == "high"
+        assert run(mode, prior=True) == "high"
+        assert run(mode, text="ultrathink " + prompt) == "xhigh"
+        assert run(mode, profile=dict(model, reasoningEffort="medium")) == "medium"
+    only_high = dict(model, capabilities=dict(effort=dict(supported_levels=["high"])))
+    assert run("native", profile=only_high) == "high"
+    assert run("native", reviewTokens=100) == "high"
+    for access in ("chat-only", "read-only"):
+        assert run("verify", access=access) == "high"
+
+    count = "How many values satisfy 3 < x < 12?"
+    selective = dict(expectedOutputSavings=CAP - 1)
+    for invalid in (0, -1, True, "1000", 1.5, CAP):
+        assert run("verify", text=count, expectedOutputSavings=invalid) == "high"
+    for condition in (
+        dict(memory=True),
+        dict(local=True),
+        dict(prior=True),
+        dict(route=route + "/other"),
+        dict(access="read-only"),
+    ):
+        assert run("verify", text=count, **selective, **condition) == "high"
+    for text in (
+        "Discuss X < Y < Z.",
+        "Prove how many values satisfy 3 < x < 12.",
+        "Explain this code: ```count = 2 + 3```",
+        'Report on "how many values satisfy 3 < x < 12".',
+    ):
+        assert run("verify", text=text, **selective) == "high"
+
+    policy = trial_policy(model, route, "verify")
+    for code, reply, repeated, match in (
+        (None, "11", 0, False),  # A correct guess is not verification.
+        ("x = 10", "11", 0, False),
+        ("print(1 // 0)", "11", 0, False),
+        ("print(4 + 6)", "11", 1, False),  # Answer ignores the calculation.
+        ("print(4 + 6)", "10", 1, True),  # Repeatable but wrong.
+    ):
+        server.plan = [replay.protocol_reply("responses", reply)]
+        if code:
+            server.plan.insert(0, mock_call("calc", "verify_calculation", code=code))
+        server.requests, server.times = [], []
+        task = Task("check", (Turn(prompt, "11"),))
+        (row,) = trial(cli, model, task, "verify", server, policy=policy)
+        assert row["repeated"] == repeated and row["calculationMatch"] == match
+        assert not row["correct"] and row["answerCorrect"] == (reply == "11")
+
+    # Hiding descriptors alone would leave named actions callable.
+    for name, args in (
+        ("read_project_file", dict(path="fixture.txt")),
+        ("run_python", dict(code="print(12)")),
+        ("verify_calculation", dict(code="print(12)", save_as="data")),
+    ):
+        server.plan = [
+            mock_call("probe", name, **args),
+            replay.protocol_reply("responses", "11"),
+        ]
+        server.requests, server.times = [], []
+        with live.project(
+            cli, model, "morph", CAP, server, effort_judge=True, effort_budget=policy
+        ) as c:
+            (c.book / "fixture.txt").write_text("local fixture", encoding="utf-8")
+            _, _, _, events = live.ask(c, prompt)
+            (result,) = (e["result"] for e in events if e["kind"] == "tool_result")
+            assert (
+                result.get("error")
+                and not result.get("stdout")
+                and not result.get("text")
+            )
 
 
 def check_schedule(study, paired=False):
@@ -661,17 +1237,98 @@ def check_history_fit():
         controls[1].update(verified=True, correct=True, elapsedMs=100)
         assert budget.fit(train, feedback=write("tail", pairs + controls))[1] is None
 
+        # Only the prior reference determines the point; no task key enters
+        # the policy. One slow case in that reference selects its entire
+        # family for checking, regardless of how fast the new arm ran.
+        def panel(names):
+            for repeat in (1, 2):
+                for i, name in enumerate(names):
+                    for mode in ("baseline", "auto"):
+                        old = mode == "baseline"
+                        cost = 10 + i if old else 5
+                        step = dict(level="high", reason="complex")
+                        if not old:
+                            step["reviewTokens"] = 4
+                        yield dict(
+                            sample(name, mode, cost, True),
+                            task=name,
+                            repeat=repeat,
+                            plannedPairs=2 * len(names),
+                            hasPrior=False,
+                            slot=int((repeat == 1) != old),
+                            requests=1,
+                            judge={},
+                            steps=[step],
+                            level="high",
+                            reason="complex",
+                            answerReasoningTokens=(i + 3 if old else 1),
+                        )
+
+        prior = list(panel("pqr"))
+        source = write("source", prior)
+        candidate = dict(version=1, **profile, reviewTokens=4)
+        assert budget.calibrate_high(source)[1] == candidate
+        assert (
+            budget.read_policy(
+                write("point", [candidate]), "test", profile["route"], CAP, high=True
+            )
+            == candidate
+        )
+        rejects(
+            lambda: budget.read_policy(
+                write("point", [candidate]), "test", profile["route"], CAP
+            )
+        )
+        for invalid in (None, True, -1, 11):
+            broken = [dict(prior[0], answerReasoningTokens=invalid), *prior[1:]]
+            rejects(lambda: budget.calibrate_high(write("broken", broken)))
+        wrong = [dict(prior[0], correct=False, answerCorrect=False), *prior[1:]]
+        assert budget.calibrate_high(write("loss", wrong))[1] is None
+        tested = list(panel("pqrstu"))
+
+        def assess(rows):
+            return budget.calibrate_high(source, write("feedback", rows))
+
+        evidence, approved = assess(tested)
+        assert approved == candidate
+        assert evidence["feedback"]["priorTail"]["baseline"]["cases"] == 2
+        assert evidence["feedback"]["unseen"]["candidate"]["cases"] == 6
+        rejects(lambda: assess(tested[:-2]))
+        rejects(
+            lambda: assess(
+                [tested[0], dict(tested[1], steps=prior[0]["steps"]), *tested[2:]]
+            )
+        )
+        # The last two regressions affect only the holdout P90 or token sum,
+        # not the corresponding whole-panel metric.
+        for change in (
+            dict(correct=False, answerCorrect=False),
+            dict(elapsedMs=30),
+            dict(input=70),
+        ):
+            assert assess([*tested[:-1], dict(tested[-1], **change)])[1] is None
+        assert (
+            assess([dict(r, slot=int(r["mode"] == "auto")) for r in tested])[1] is None
+        )
+
 
 def self_test(cli):
+    trial_preflight(cli)
+    trial_preflight(cli, savings=CAP - 1)
+    assert Counter((t.name, m, s) for t, m, s, _ in trial_schedule(3)) == Counter(
+        (t.name, m, s) for t in TRIAL_TASKS for m in TRIAL_MODES for s in range(3)
+    )
     check_history_fit()
     # Keep the original panel intact and balance both orderings per task.
-    assert HISTORY_TASKS[:len(PAIRED_TASKS)] == PAIRED_TASKS
+    assert HISTORY_TASKS[: len(PAIRED_TASKS)] == PAIRED_TASKS
     assert sum(len(t.turns) for t in HISTORY_TASKS) == 20
+    assert HIGH_TASKS[: len(HISTORY_TASKS)] == HISTORY_TASKS
+    assert sum(len(t.turns) for t in HIGH_TASKS) == 24
     assert Counter(
-        (t.name, mode, slot) for t, mode, slot, _ in paired_schedule(2, HISTORY_TASKS)
+        (t.name, mode, slot) for t, mode, slot, _ in paired_schedule(2, HIGH_TASKS)
     ) == Counter(
         (t.name, mode, slot)
-        for t in HISTORY_TASKS
+        for t in HIGH_TASKS
         for mode in ("baseline", "auto")
         for slot in (0, 1)
     )
@@ -709,15 +1366,60 @@ def self_test(cli):
                 cap=CAP,
                 level="medium",
             )
+            check_trial_guards(cli, model, server, policy["route"])
+            # A successful retry is still not the single paid text request
+            # promised by the control. Keep diagnostics, not a score.
+            server.requests, server.times = [], []
+            server.plan = [replay.BUSY, replay.protocol_reply("responses", "42")]
+            task = Task("retry", (Turn("Derive the product of 6 and 7.", "42"),))
+            (retry,) = trial(cli, model, task, "baseline", server, keep_incomplete=True)
+            assert retry["usageIssue"] == "unverified_request_shape"
+            assert retry["requests"] == len(server.requests) == 2
+            assert retry["requestKinds"] == {"answer": 2} and retry["answerCorrect"]
+            assert retry["correct"] is retry["input"] is retry["output"] is None
+            # Missing judge usage must not become zero tokens or trigger
+            # a second attempt. Other study modes retain the strict check.
+            for keep in (True, False):
+                task = Task("unpriced", (Turn("Choose a name.", "OK"),))
+                server.requests, server.times = [], []
+                server.plan = [
+                    dict(status="completed", output=[replay.response_item("medium")]),
+                    replay.protocol_reply("responses", "OK"),
+                ]
+                try:
+                    (row,) = trial(
+                        cli, model, task, "baseline", server, keep_incomplete=keep
+                    )
+                except ValueError:
+                    assert not keep
+                else:
+                    assert keep and row["correct"] and row["usageIssue"]
+                    assert row["input"] is row["output"] is None
+                assert len(server.requests) == 2
             for mode in ("baseline", "auto"):
                 task = Task("unseen", (Turn("Choose a name.", "OK"),))
                 server.plan = Replies([replay.protocol_reply("responses", "OK")])
                 server.requests, server.times = [], []
                 (row,) = trial(cli, model, task, mode, server, policy=policy)
                 check_budget(row, policy)
-                assert row["correct"] and row["requests"] == (2 if mode == "baseline" else 1)
+                assert row["correct"] and row["requests"] == (
+                    2 if mode == "baseline" else 1
+                )
                 assert row["reason"] == ("judge" if mode == "baseline" else "history")
                 assert server.requests[-1]["reasoning"]["effort"] == row["level"]
+            point = dict(policy)
+            del point["level"]
+            point["reviewTokens"] = 800
+            for mode in ("baseline", "auto"):
+                task = Task("fresh", (Turn("Explain why this fails.", "OK"),))
+                server.plan = Replies([replay.protocol_reply("responses", "OK")])
+                server.requests, server.times = [], []
+                (row,) = trial(cli, model, task, mode, server, policy=point)
+                check_budget(row, point)
+                assert row["correct"] and row["requests"] == 1
+                assert ("reviewTokens" in row["steps"][0]) == (mode == "auto")
+                assert server.requests[0]["reasoning"]["effort"] == "high"
+                assert server.requests[0]["max_output_tokens"] == CAP
             for study, paired in ((False, False), (True, False), (True, True)):
                 orders = check_schedule(study, paired)
                 rows = []
@@ -972,6 +1674,10 @@ def self_test(cli):
                 assert "fixture-private-detail" not in message
             else:
                 raise AssertionError("No answer must not count as a completed sample")
+            server.requests, server.times = [], []
+            (failed,) = trial(cli, model, task, "baseline", server, keep_incomplete=True)
+            assert failed["usageIssue"] == "no_answer_after_judge" and not failed["correct"]
+            assert failed["input"] is failed["output"] is None and len(server.requests) == 1
         finally:
             server.shutdown()
     print(
@@ -989,22 +1695,39 @@ def main():
     parser.add_argument(
         "--study",
         action="store_true",
-        help="billable six-way comparison including read-only tool chains",
+        help="billable comparison including read-only tool chains",
     )
     parser.add_argument(
         "--paired-rounds",
         type=int,
-        help="run only baseline and current hybrid Auto in alternating pairs, including new file tasks",
+        help="repeat a paired comparison (or balanced triples for --budget-trials)",
     )
-    parser.add_argument(
+    comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument(
         "--baseline-cli",
         type=Path,
         help="also run the old hybrid policy with a trusted reference build",
     )
-    parser.add_argument(
+    comparison.add_argument(
         "--history-budget",
         type=Path,
         help="billable paired study: same CLI, original Auto vs an offline budget",
+    )
+    comparison.add_argument(
+        "--high-budget",
+        type=Path,
+        help="billable paired study: same high effort, with and without a soft review point",
+    )
+    comparison.add_argument(
+        "--budget-trials",
+        action="store_true",
+        help="billable three-way study: hybrid vs native low vs isolated calculation verification",
+    )
+    comparison.add_argument(
+        "--selective-verification",
+        type=int,
+        metavar="SAVED_OUTPUT_TOKENS",
+        help="billable paired study: hybrid vs a compact calculator with a frozen savings estimate",
     )
     args = parser.parse_args()
     if not __debug__:
@@ -1012,12 +1735,36 @@ def main():
     cli = args.cli.resolve()
     if args.baseline_cli and not (args.live and args.study):
         parser.error("--baseline-cli requires --live and --study")
-    if args.history_budget and not (
-        args.live and args.study and args.paired_rounds and not args.baseline_cli
+    experiment = args.history_budget or args.high_budget
+    savings = args.selective_verification
+    calculator = args.budget_trials or savings is not None
+    if savings is not None and not (
+        args.live
+        and args.study
+        and args.paired_rounds
+        and args.paired_rounds > 0
+        and args.paired_rounds % 2 == 0
+        and 0 < savings < CAP
     ):
-        parser.error("--history-budget requires paired live study without --baseline-cli")
+        parser.error(
+            "--selective-verification requires a positive estimate below the output "
+            "cap, --live --study and a positive even number of paired rounds"
+        )
+    if args.budget_trials and not (
+        args.live
+        and args.study
+        and args.paired_rounds
+        and args.paired_rounds > 0
+        and args.paired_rounds % 3 == 0
+    ):
+        parser.error(
+            "--budget-trials requires --live --study and a positive multiple of three rounds"
+        )
+    if experiment and not (args.live and args.study and args.paired_rounds):
+        parser.error("a budget requires a paired live study")
     if args.paired_rounds is not None and (
-        args.paired_rounds < 1 or not (args.baseline_cli or args.history_budget)
+        args.paired_rounds < 1
+        or not (args.baseline_cli or experiment or calculator)
     ):
         parser.error("positive --paired-rounds requires --study and a comparison")
     if args.self_test:
@@ -1034,19 +1781,38 @@ def main():
     endpoint = live.route(model, args.live)
     baseline = args.baseline_cli.resolve() if args.baseline_cli else None
     policy = None
-    if args.history_budget:
+    if experiment:
         try:
-            policy = budget.read_policy(args.history_budget, model["model"], endpoint, CAP)
+            policy = budget.read_policy(
+                experiment, model["model"], endpoint, CAP, high=bool(args.high_budget)
+            )
         except (OSError, ValueError) as exc:
             parser.error(str(exc))
         baseline = cli
     versions = {
         f: hashlib.sha256(f.read_bytes()).hexdigest() for f in (cli, baseline) if f
     }
-    if args.paired_rounds:
+    if calculator:
+        helper = cli.with_name("neverd-harness-python")
+        if not helper.is_file():
+            parser.error("Calculation trials require neverd-harness-python beside the CLI")
+        versions[helper] = hashlib.sha256(helper.read_bytes()).hexdigest()
+        levels = model.get("capabilities", {}).get("effort", {}).get("supported_levels")
+        try:
+            trial_preflight(cli, levels, savings=savings)
+        except ValueError as exc:
+            parser.error(f"Offline check failed: {exc}; check the CLI, calculator and effort support")
+        tasks = TRIAL_TASKS if args.budget_trials else SELECTIVE_TASKS
+        plan = (
+            trial_schedule(args.paired_rounds)
+            if args.budget_trials
+            else paired_schedule(args.paired_rounds, tasks)
+        )
+        planned = args.paired_rounds * sum(len(t.turns) for t in tasks)
+    elif args.paired_rounds:
         if not policy and versions[cli] == versions[baseline]:
             parser.error("Paired runs require two different builds")
-        tasks = HISTORY_TASKS if policy else PAIRED_TASKS
+        tasks = HIGH_TASKS if args.high_budget else HISTORY_TASKS if policy else PAIRED_TASKS
         plan = paired_schedule(args.paired_rounds, tasks)
         planned = args.paired_rounds * sum(len(t.turns) for t in tasks)
     else:
@@ -1056,22 +1822,23 @@ def main():
     rows = []
     with args.samples.open("x", encoding="utf-8") as output:
         for task, mode, slot, repeat in plan:
-            exe = baseline if mode == "baseline" else cli
+            exe = baseline if mode == "baseline" and baseline else cli
+            if calculator:
+                policy = trial_policy(model, endpoint, mode, savings)
             signal.alarm(120)
-            for row in trial(exe, model, task, mode, policy=policy):
+            for row in trial(
+                exe,
+                model,
+                task,
+                mode,
+                policy=policy,
+                keep_incomplete=calculator,
+            ):
                 row["hasPrior"] = bool(task.history) or row["case"] != task.name
-                if policy:
+                if policy or calculator:
                     row["plannedPairs"] = planned
-                check_budget(row, policy)
-                # The runtime only exposes provider identity hashes on text-only trials.
-                if not row["workspace"]:
-                    live.check(
-                        row["reportedModelHash"]
-                        and (
-                            not rows
-                            or row["reportedModelHash"] == rows[0]["reportedModelHash"]
-                        )
-                    )
+                if calculator:
+                    row["calculatorVersion"] = versions[helper]
                 row.update(
                     source="live",
                     version=versions[exe],
@@ -1081,6 +1848,25 @@ def main():
                     model=model["model"],
                     route=endpoint,
                 )
+                issue = row.get("usageIssue")
+                if issue in ("no_answer_after_judge", "unverified_request_shape"):
+                    print(json.dumps(row), file=output, flush=True)
+                    problem = (
+                        "Assessment failed without an answer"
+                        if issue == "no_answer_after_judge"
+                        else "Unexpected request count"
+                    )
+                    sys.exit(f"{problem}; saved attempt, stopping")
+                check_budget(row, policy)
+                # Identity hashes are available on isolated trials, not file turns.
+                if not row["workspace"]:
+                    live.check(
+                        row["reportedModelHash"]
+                        and (
+                            not rows
+                            or row["reportedModelHash"] == rows[0]["reportedModelHash"]
+                        )
+                    )
                 print(json.dumps(row), file=output, flush=True)
                 print(
                     row["case"],
@@ -1096,8 +1882,16 @@ def main():
             signal.alarm(0)
     for f, version in versions.items():
         live.check(hashlib.sha256(f.read_bytes()).hexdigest() == version)
-    if policy and not any(r["reason"] == "history" for r in rows):
+    if calculator:
+        report = trial_report(rows, args.paired_rounds, savings)
+        print(json.dumps(report, indent=2))
+        if report["baseline"]["excludedTriples" if args.budget_trials else "excludedPairs"]:
+            sys.exit("Incomplete assessment usage: matched subset only; promotion rejected")
+        return
+    if args.history_budget and not any(r["reason"] == "history" for r in rows):
         raise ValueError("No history budget was applied; this is not a treatment comparison")
+    if args.high_budget and not any("reviewTokens" in r["steps"][0] for r in rows):
+        raise ValueError("No high-effort review point was applied")
     print(
         json.dumps(
             summarize(

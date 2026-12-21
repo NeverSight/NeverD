@@ -479,6 +479,14 @@ private:
   void findProtector();
   /// Whether \p Block does nothing but return.
   bool onlyReturns(uint32_t Block) const;
+  /// Whether \p Block is a `return;` the source wrote, as code compiled
+  /// without optimization keeps one: a block of its own that does nothing,
+  /// no statement and no register given a value, and leads into the block
+  /// that only returns, and returns nothing. Every way to it is one way of
+  /// a test and a jump, the test's to it or its own onward, and the walk
+  /// is inside no loop or `switch`. The way to it is written `return;` in
+  /// the `if` rather than as the end of what the `if` holds.
+  bool writtenReturn(uint32_t Block) const;
   /// The block that only returns which \p Block is, or leads to through
   /// blocks that write nothing; NoBlock when there is none.
   uint32_t returnAt(uint32_t Block) const;
@@ -594,6 +602,65 @@ private:
   /// saves a register or an intrinsic that only gives a value nothing
   /// reads.
   std::vector<uint8_t> Saves;
+  /// The values frame slots of the block being written were just given,
+  /// each with its slot: until the slot is stored to again, or something
+  /// else may have changed it, the text reads such a value as the slot,
+  /// which is where code compiled without optimization reads it from.
+  /// TempOf of a held value is HeldBase plus its place here, so that
+  /// whatever asks whether a value has a name finds it has one, and temp()
+  /// writes the slot.
+  struct HeldValue {
+    Value V;
+    Value Address;
+    int64_t Offset;
+    uint8_t Size;
+  };
+  llvm::SmallVector<HeldValue, 8> Held;
+  static constexpr uint32_t HeldBase = uint32_t(1) << 31;
+  /// By statement: whether it stores to a slot of the frame, and for one
+  /// storesWhole() was asked of, what it found.
+  enum : uint8_t { NoFrameStore, FrameStore, WholeStore, OtherStore };
+  std::vector<uint8_t> FrameStores;
+  /// Takes the effect of statement \p Index, \p S, on Held: a store to a
+  /// slot of the frame ends what overlapping slots held and may give this
+  /// one a value to hold; any other change of memory ends them all where
+  /// the function makes a value of an address of its frame.
+  void holdAfter(const Statement &S, uint32_t Index) {
+    const uint8_t Kind = FrameStores[Index];
+    if (Kind == NoFrameStore ? S.ChangesMemory && !Held.empty()
+                             : Kind != OtherStore || !Held.empty())
+      heldAfter(S, Index);
+  }
+  /// The part of holdAfter() for a statement that may change what is held.
+  void heldAfter(const Statement &S, uint32_t Index);
+  /// Whether the store to the frame \p S, statement \p Index, is written
+  /// and stores a whole value that is no number, address of the frame or
+  /// floating value in a slot the text writes as one variable of that
+  /// width: what wholeStore() finds, kept in FrameStores.
+  bool storesWhole(const Statement &S, uint32_t Index);
+  bool wholeStore(const Statement &S, uint32_t Index) const;
+  /// Ends what every slot held.
+  void releaseHeld();
+  /// Whether the function printed makes a value of an address of its
+  /// frame, found when first asked: only then can a store through a
+  /// pointer, or a call, change a slot the text writes as a variable.
+  enum : uint8_t {
+    FrameUnasked,
+    FrameTaken,
+    FrameKept
+  } FrameAsked = FrameUnasked;
+  /// What Reads says of the operands of the function's operations and
+  /// pieces and of the values it stores, all together: an address of the
+  /// frame among them is one the function computes with or stores.
+  uint8_t FrameComputed = 0;
+  bool takesFrameAddress();
+  /// The calls of the block being written whose result the statement after
+  /// each stores in a frame slot and nothing else reads: each is written
+  /// as the assignment to the slot.
+  llvm::SmallVector<uint32_t, 4> StoredResults;
+  /// The stores of the block being written that gave a slot a value to
+  /// hold, in their order, as heldAfter() met them.
+  llvm::SmallVector<uint32_t, 8> HeldStores;
   /// What narrowResult() found, and by block, whether a path from the start
   /// to where it ends wrote more of the result register than its low bytes.
   unsigned ResultBytes = 0;

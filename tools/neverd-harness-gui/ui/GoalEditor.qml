@@ -82,18 +82,8 @@ Dialog {
                 Layout.fillWidth: true
                 columnSpacing: Theme.spaceMedium
                 rowSpacing: Theme.spaceSmall
-                Label {
-                    id: budgetLabel
-                    Layout.fillWidth: true; Layout.alignment: Qt.AlignBottom
-                    textFormat: Text.PlainText; text: qsTr("Total token budget")
-                    color: Theme.secondary; font.pointSize: Theme.smallPointSize; wrapMode: Text.Wrap
-                }
-                Label {
-                    id: roundsLabel
-                    Layout.fillWidth: true; Layout.alignment: Qt.AlignBottom
-                    textFormat: Text.PlainText; text: qsTr("Maximum rounds")
-                    color: Theme.secondary; font.pointSize: Theme.smallPointSize; wrapMode: Text.Wrap
-                }
+                FormLabel { id: budgetLabel; text: qsTr("Total token budget") }
+                FormLabel { id: roundsLabel; text: qsTr("Maximum rounds") }
                 Field {
                     id: tokens
                     objectName: "goalTokens"
@@ -111,7 +101,6 @@ Dialog {
                         anchors.verticalCenter: parent.verticalCenter
                         x: mirrored ? 1 : parent.width - width - 1
                         glyph: "close_small"
-                        clipGlyph: true
                         hint: qsTr("Remove token limit")
                         onClicked: { tokens.clear(); tokens.forceActiveFocus() }
                     }

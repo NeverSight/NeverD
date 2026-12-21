@@ -153,14 +153,23 @@ class TextChat(replay.Workspace):
             for k in ("HOME", "USER", "TMPDIR", "LANG", "LOGNAME", "PATH", "SystemRoot")
             if k in os.environ
         }
-        if not self.workspace:
+        policy = self.effort_budget or {}
+        if policy.get("verifyCalculation"):
+            check(not self.workspace)
+            env["NEVERD_HARNESS_CHAT_COMPUTE_ONLY"] = json.dumps(policy)
+        elif not self.workspace:
             env["NEVERD_HARNESS_CHAT_TEXT_ONLY"] = "1"
         # Legacy text/recovery campaigns have fixed POST budgets. Only
         # the separate effort comparison opts in to billable routing.
         if not self.effort_judge:
             env["NEVERD_HARNESS_LOCAL_EFFORT_ONLY"] = "1"
-        if self.effort_budget:
-            env["NEVERD_HARNESS_EFFORT_BUDGET"] = json.dumps(self.effort_budget)
+        if policy and not policy.get("verifyCalculation"):
+            name = (
+                "NEVERD_HARNESS_HIGH_BUDGET"
+                if "reviewTokens" in policy or "nativeEffort" in policy
+                else "NEVERD_HARNESS_EFFORT_BUDGET"
+            )
+            env[name] = json.dumps(policy)
         super().open(env=env, cwd=self.root, stderr=subprocess.DEVNULL)
         try:
             while self.state.get("credentialBusy"):

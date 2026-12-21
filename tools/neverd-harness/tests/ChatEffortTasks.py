@@ -275,3 +275,105 @@ HISTORY_HOLDOUT = (
     ),
 )
 HISTORY_TASKS = PAIRED_TASKS + tuple(Task(k, (Turn(q, a),)) for k, q, a in HISTORY_HOLDOUT)
+
+# Independent of calibration. Check by enumerating subsets, permutations,
+# assignments and paths respectively, not by asking another model.
+HIGH_HOLDOUT = (
+    (
+        "crew",
+        "从编号 0 至 7 的八人中选出四人，不计顺序。编号小于 4 的至少两人，"
+        "偶数编号恰好两人，且 1 和 4 不能同时入选。共有几种选法？只输出整数。",
+        "20",
+    ),
+    (
+        "queue",
+        "Arrange S,T,U,V,W,X in a line. S must precede T, T must precede W, "
+        "and U must precede V. T and V cannot be adjacent. How many arrangements "
+        "are possible? Return only the integer.",
+        "40",
+    ),
+    (
+        "batches",
+        "优化三条相同生产线的完工时间。八批任务各耗时 11、9、8、7、6、5、4、3 分钟。"
+        "各线可并行，线内串行，每批不可拆分。11 和 4 分钟的两批须在同一条线，9 和 5 分钟"
+        "的两批不能在同一条线。全部完成最少需要多少分钟？只输出整数。",
+        "18",
+    ),
+    (
+        "states",
+        "What does this Python program print? Output just the integer.\n"
+        "```python\na = [1]\nfor _ in range(8):\n"
+        "    a = [v % 11 for x in a for v in (x + 3, 2*x + 1)]\nprint(a.count(2))\n```",
+        "23",
+    ),
+)
+HIGH_TASKS = HISTORY_TASKS + tuple(Task(k, (Turn(q, a),)) for k, q, a in HIGH_HOLDOUT)
+
+# Freeze four more holdouts before the native / calculation trials. Enumerate
+# labeled allocations, circular subsets, compatible triples and intervals.
+TRIAL_HOLDOUT = (
+    (
+        "bins",
+        "把16个相同的球分到甲乙丙丁四个盒子，每盒至少1个、至多6个。甲比丁少，"
+        "乙的球数为偶数。共有几种分法？只输出整数。",
+        "29",
+    ),
+    (
+        "ring",
+        "Pick exactly four of eleven seats numbered 0 through 10 around a circle. "
+        "Leave at least one unchosen seat between consecutive picks (10 neighbors 0). Their numbers must "
+        "sum to a multiple of three. Count distinct subsets, not rotations of an "
+        "unlabeled circle. Output only the integer.",
+        "19",
+    ),
+    (
+        "shifts",
+        "Optimize total pay for exactly three non-overlapping shifts. Times are "
+        "half-open. (Start,end,pay): (0,4,13),(1,3,9),(3,7,10),(4,6,8),(5,9,14),"
+        "(6,8,7),(7,10,12),(8,11,13),(10,12,10). Return only the maximum pay.",
+        "37",
+    ),
+    (
+        "intervals",
+        "下面代码输出什么？只输出整数。\n```python\n"
+        "p = [0]\nfor n in [3,-1,2,0,-3,4,-2,1,5,-4,1,2,-2,3,4,-1]:\n"
+        "    p.append(p[-1]+n)\nprint(sum(p[j]-p[i]>=4 for j in range(1,len(p)) "
+        "for i in range(j-1,-1,-2)))\n```",
+        "34",
+    ),
+)
+TRIAL_TASKS = HIGH_TASKS + tuple(Task(k, (Turn(q, a),)) for k, q, a in TRIAL_HOLDOUT)
+
+# Frozen after calibration. Include cheap counting and non-counting controls,
+# not just tasks where an extra model round might pay for itself.
+SELECTIVE_HOLDOUT = (
+    (
+        "runs",
+        "How many binary strings of length 11 have exactly five ones, exactly two "
+        "adjacent pairs of ones (count overlaps), and no three consecutive ones? "
+        "Output only the integer.",
+        "105",  # Three orders of runs 2,2,1; choose three of seven gaps.
+    ),
+    (
+        "quartets",
+        "正整数 0<a<b<c<d<20 满足 a+b+c+d=39，且 a*d+b*c 是 5 的倍数。"
+        "共有多少组解？只输出整数。",
+        "25",  # Enumerate increasing quadruples, or solve for d and filter.
+    ),
+    (
+        "letters",
+        "Choose exactly three distinct letters from ABCDEFGHI. At most one may "
+        "be a vowel (A,E,I). How many unordered selections? Reply only with the number.",
+        "65",  # C(6,3) + 3*C(6,2).
+    ),
+    (
+        "tour",
+        "优化一个环游方案：从 0 出发，恰好经过其余各点一次后回到 0。"
+        "各点间距离矩阵为 [[0,4,11,8,2],[4,0,6,7,9],[11,6,0,3,10],"
+        "[8,7,3,0,5],[2,9,10,5,0]]。最长单段距离最小是多少？只输出整数。",
+        "6",  # 0-1-2-3-4-0. Vertex 2 has only one edge below six.
+    ),
+)
+SELECTIVE_TASKS = TRIAL_TASKS + tuple(
+    Task(k, (Turn(q, a),)) for k, q, a in SELECTIVE_HOLDOUT
+)

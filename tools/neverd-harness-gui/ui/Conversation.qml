@@ -389,17 +389,12 @@ Surface {
             request: conversation.objectApproval
             onDecision: (id, allow) => conversation.backend.resolveAnalysisObjectApproval(id, allow)
         }
-        Rectangle {
+        ComposerSurface {
             id: composerBox
+            editor: composer
             visible: conversation.backend.activeId.length > 0 && conversation.backend.previewTitle.length === 0
             Layout.fillWidth: true
             implicitHeight: composerColumn.implicitHeight + 2 * composerColumn.anchors.margins
-            color: Theme.composer
-            radius: Theme.chatRadius
-            border.width: 1
-            border.color: composer.activeFocus ? Theme.draftFocus : Theme.inputLine
-            antialiasing: true
-            Behavior on border.color { ColorAnimation { duration: 140 } }
             ColumnLayout {
                 id: composerColumn
                 anchors.fill: parent

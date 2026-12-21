@@ -122,6 +122,26 @@
         <source>Unstage block</source>
         <translation>Désindexer le bloc</translation>
     </message>
+    <message>
+        <source>Match whole word</source>
+        <translation>Mot entier</translation>
+    </message>
+    <message>
+        <source>Find in selection</source>
+        <translation>Rechercher dans la sélection</translation>
+    </message>
+    <message>
+        <source>Replacement exceeds the file size limit.</source>
+        <translation>Le remplacement dépasserait la taille limite du fichier.</translation>
+    </message>
+    <message>
+        <source>Compare side by side</source>
+        <translation>Comparer côte à côte</translation>
+    </message>
+    <message>
+        <source>Unified diff</source>
+        <translation>Différences unifiées</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -176,6 +196,18 @@
     <message>
         <source>Save all</source>
         <translation>Tout enregistrer</translation>
+    </message>
+    <message>
+        <source>Copy relative path</source>
+        <translation>Copier le chemin relatif</translation>
+    </message>
+    <message>
+        <source>Reopen closed file</source>
+        <translation>Rouvrir le fichier fermé</translation>
+    </message>
+    <message>
+        <source>Close other saved files</source>
+        <translation>Fermer les autres fichiers enregistrés</translation>
     </message>
 </context>
 <context>
@@ -251,6 +283,30 @@
     <message>
         <source>Commit staged</source>
         <translation>Valider l’index</translation>
+    </message>
+    <message>
+        <source>Filter by path</source>
+        <translation>Filtrer par chemin</translation>
+    </message>
+    <message>
+        <source>%1 ahead, %2 behind</source>
+        <translation>%1 en avance, %2 en retard</translation>
+    </message>
+    <message>
+        <source>Fetch or push…</source>
+        <translation>Récupérer ou pousser…</translation>
+    </message>
+    <message>
+        <source>Initial branch</source>
+        <translation>Branche initiale</translation>
+    </message>
+    <message>
+        <source>Initialize repository</source>
+        <translation>Initialiser le dépôt</translation>
+    </message>
+    <message>
+        <source>Pushed to remote.</source>
+        <translation>Envoi au dépôt distant terminé.</translation>
     </message>
 </context>
 <context>
@@ -486,6 +542,10 @@
     <message>
         <source>Complex or multi-part question</source>
         <translation>Question complexe ou en plusieurs parties</translation>
+    </message>
+    <message>
+        <source>Soft reasoning target: %1 tokens</source>
+        <translation>Objectif indicatif de raisonnement : %1 jetons</translation>
     </message>
     <message>
         <source>Historical task feedback</source>
@@ -4310,6 +4370,54 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <source>The diff changed. Refresh and review it again.</source>
         <translation>Les différences ont changé. Actualisez et vérifiez à nouveau.</translation>
     </message>
+    <message>
+        <source>Check out a branch before publishing.</source>
+        <translation>Basculez sur une branche avant de publier.</translation>
+    </message>
+    <message>
+        <source>Could not add the remote. Check its name and address.</source>
+        <translation>Échec de l’ajout du dépôt distant. Vérifiez le nom et l’adresse.</translation>
+    </message>
+    <message>
+        <source>Create a commit before publishing.</source>
+        <translation>Créez un commit avant de publier.</translation>
+    </message>
+    <message>
+        <source>Enter a valid branch name.</source>
+        <translation>Saisissez un nom de branche valide.</translation>
+    </message>
+    <message>
+        <source>Fetch failed. Check the remote, branch and Git authentication.</source>
+        <translation>Échec de la récupération. Vérifiez le dépôt distant, la branche et l’authentification Git.</translation>
+    </message>
+    <message>
+        <source>Protected project files occur in this history. Review them outside Harness.</source>
+        <translation>L’historique contient des fichiers protégés du projet. Examinez-les en dehors de Harness.</translation>
+    </message>
+    <message>
+        <source>Push not confirmed. Check the remote and Git authentication before retrying.</source>
+        <translation>Envoi non confirmé. Vérifiez le dépôt distant et l’authentification Git avant de réessayer.</translation>
+    </message>
+    <message>
+        <source>Push rejected. Fetch and integrate the remote changes first.</source>
+        <translation>Envoi refusé. Récupérez et intégrez d’abord les changements distants.</translation>
+    </message>
+    <message>
+        <source>Pushed, but the upstream was not set. Check the tracking branch.</source>
+        <translation>Envoi réussi, mais la branche amont n’a pas été définie. Vérifiez le suivi.</translation>
+    </message>
+    <message>
+        <source>Select a configured remote.</source>
+        <translation>Sélectionnez un dépôt distant configuré.</translation>
+    </message>
+    <message>
+        <source>The branch or remote changed. Review it again.</source>
+        <translation>La branche ou le dépôt distant a changé. Vérifiez à nouveau.</translation>
+    </message>
+    <message>
+        <source>Use one HTTPS, SSH or local address without a password, token or query.</source>
+        <translation>Indiquez une seule adresse HTTPS, SSH ou locale sans mot de passe, jeton ni paramètres de requête.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -6320,6 +6428,123 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>Home</source>
         <translation>Dossier personnel</translation>
+    </message>
+</context>
+<context>
+    <name>GitSplitView</name>
+    <message>
+        <source>Index</source>
+        <translation>Index</translation>
+    </message>
+    <message>
+        <source>Working tree</source>
+        <translation>Arbre de travail</translation>
+    </message>
+    <message>
+        <source>Parent</source>
+        <translation>Commit parent</translation>
+    </message>
+</context>
+<context>
+    <name>GitHistoryDialog</name>
+    <message>
+        <source>Changed files</source>
+        <translation>Fichiers modifiés</translation>
+    </message>
+    <message>
+        <source>Commit history</source>
+        <translation>Historique des commits</translation>
+    </message>
+    <message>
+        <source>Copy commit ID</source>
+        <translation>Copier l’ID du commit</translation>
+    </message>
+    <message>
+        <source>Newer commits</source>
+        <translation>Commits plus récents</translation>
+    </message>
+    <message>
+        <source>Older commits</source>
+        <translation>Commits plus anciens</translation>
+    </message>
+    <message>
+        <source>File history</source>
+        <translation>Historique du fichier</translation>
+    </message>
+    <message>
+        <source>No commits for this path.</source>
+        <translation>Aucun commit pour ce chemin.</translation>
+    </message>
+    <message>
+        <source>Set as comparison base</source>
+        <translation>Définir comme base de comparaison</translation>
+    </message>
+    <message>
+        <source>Clear comparison base</source>
+        <translation>Retirer la base de comparaison</translation>
+    </message>
+    <message>
+        <source>Compare from %1 · Select another revision</source>
+        <translation>Comparer depuis %1 · Sélectionnez une autre révision</translation>
+    </message>
+    <message>
+        <source>Space: set comparison base · Enter: view diff</source>
+        <translation>Espace : définir la base · Entrée : voir les différences</translation>
+    </message>
+</context>
+<context>
+    <name>GitRemoteDialog</name>
+    <message>
+        <source>Add remote</source>
+        <translation>Ajouter un dépôt distant</translation>
+    </message>
+    <message>
+        <source>Fetch</source>
+        <translation>Récupérer</translation>
+    </message>
+    <message>
+        <source>Fetched. Local files are unchanged.</source>
+        <translation>Récupération terminée. Les fichiers locaux sont inchangés.</translation>
+    </message>
+    <message>
+        <source>This branch is behind. Integrate upstream changes outside Harness, then fetch again.</source>
+        <translation>Cette branche est en retard. Intégrez les modifications en amont hors de Harness, puis récupérez-les à nouveau.</translation>
+    </message>
+    <message>
+        <source>Only committed history will be sent. Your working files will not change.</source>
+        <translation>Seul l’historique des commits sera envoyé. Les fichiers de travail resteront inchangés.</translation>
+    </message>
+    <message>
+        <source>Publish branch</source>
+        <translation>Publier la branche</translation>
+    </message>
+    <message>
+        <source>Publish this branch and set its upstream. Only committed history will be sent.</source>
+        <translation>Publie cette branche et définit sa branche amont. Seul l’historique des commits sera envoyé.</translation>
+    </message>
+    <message>
+        <source>Push</source>
+        <translation>Pousser</translation>
+    </message>
+    <message>
+        <source>Push branch</source>
+        <translation>Pousser la branche</translation>
+    </message>
+    <message>
+        <source>Remote</source>
+        <translation>Dépôt distant</translation>
+    </message>
+    <message>
+        <source>Remote name</source>
+        <translation>Nom du dépôt distant</translation>
+    </message>
+    <message>
+        <source>Repository URL</source>
+        <translation>URL du dépôt</translation>
+    </message>
+    <message>
+        <source>Use an existing repository. Git handles authentication. Do not paste a password or token.</source>
+        <translation>Indiquez un dépôt existant. Git gère l’authentification. Ne collez ni mot de passe ni jeton.</translation>
     </message>
 </context>
 </TS>

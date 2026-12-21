@@ -24,6 +24,7 @@ ToolButton {
     readonly property bool push: primary || (!quiet && glyph.length === 0 && text.length > 0)
     readonly property color foreground: primary ? (enabled ? Theme.primaryText : Theme.primaryDisabledText)
                                       : !enabled ? Theme.disabledText
+                                      : checked && compactFace && !labelled && !Theme.highContrast ? Theme.emphasis
                                       : checked ? Theme.rowSelectedText
                                       : push ? Theme.buttonText
                                       : chip && !hovered && !down ? Theme.secondary : Theme.text
@@ -102,7 +103,10 @@ ToolButton {
         }
         border.width: control.visualFocus || (control.push && !control.primary && control.enabled)
                       || (Theme.highContrast && (control.push || control.checked || control.hovered || control.down)) ? 1 : 0
-        border.color: control.visualFocus ? Theme.focusBorder
+        // A persistent toggle is a grey face. Only keyboard focus gets a
+        // ring; keep it neutral on small glyphs beside an active field.
+        border.color: control.visualFocus && control.compactFace && !control.labelled ? Theme.quietFocus
+                    : control.visualFocus ? Theme.focusBorder
                     : !control.enabled ? Theme.disabledEdge
                     : Theme.highContrast && control.hovered ? Theme.toolHoverBorder
                     : control.primary ? Theme.primaryBorder

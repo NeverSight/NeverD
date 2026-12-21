@@ -18185,6 +18185,30 @@ x`: C would move a pointer to a slot wider than a byte by whole slots, takes
 no bits of a pointer, and a pointer of a 64-bit host does not wrap where a
 32-bit machine's address does.
 
+What a frame slot was just given is read as the slot. Code compiled without
+optimization stores each value in its variable's slot and reads it from
+there, and the text follows it: after `local_c = rdi + 5;` the block reads
+`local_c` wherever it uses that value, until a store overlaps the slot or
+the block ends. The value is stored whole in a slot the text declares as
+one variable of that width, and is a call's result, a read of memory or a
+computed value; a register's own name reads better than a copy's, so a
+register is read as a slot only where it is a parameter the function keeps
+in one. A call, or a store through a pointer, changes no variable of a
+function that makes no value of an address of its frame. In one that
+computes with such an address, stores it, passes it or keeps it in a
+register from block to block, either ends what every slot held. A call
+whose result the next statement stores whole in such a slot, and that
+nothing reads but from the slot, is the assignment the source wrote,
+`local_c = g(local_1c);`, with no name in between. It is not where the
+code read something between the call and the store that the store may
+change, and uses it after both: the slot itself, or where an address of
+the frame is a value, anything read through a pointer. The text names such
+a read after the assignment, which would then have changed it. A call
+written in the block's test is written after the rest of the block, so
+where it may change a slot its own arguments are read as the values they
+are. `fast::limits::kMaxHeldSlots` bounds the slots of one block read this
+way at one time.
+
 A block that only returns is written again wherever a jump would go to it,
 with the returned value itself where the jumping block computes it, and a
 block nothing then reaches is not written. A block that runs straight on to
@@ -18198,6 +18222,21 @@ written. A way out of a choice that only
 passes blocks that write nothing, which nothing else leads to, on to where
 the choice goes on is no arm: `if (c) { } else { x(); }` is written
 `if (!c) { x(); }`, and an empty `else` is not written.
+
+Code compiled without optimization keeps a `return;` the source wrote in
+a function that returns nothing as a block of its own: one that does
+nothing, no statement and no register given a value, and leads into the
+block that only returns. A test jumps to it, or it is the way the test runs
+on into and jumps to the end itself. Such a way is the `return;` it was,
+`if (c) { return; }` with what follows after the `if`, and not the end of an
+`if` that holds the rest of the function (`writtenReturn`). The block is
+that statement only where every way to it is one way of a test and a jump:
+a block the code before it runs into is where that code and the test join,
+and one a test only runs on into, which itself runs on into the end, is the
+end of an `if` the function ends with. A test inside a loop does not count,
+since the way out of a loop the function ends with is as much a `break;`,
+nor one inside a `switch`; a function that returns a value computes it
+where it returns, so its returns are blocks that do something.
 
 A block that nothing else leads to, that only tests, and that sends one way
 to where the tests before it already go belongs to their condition, as the
@@ -18266,6 +18305,9 @@ loop and again at the end. The text opens such a loop with the test again,
 with and is known of every way into the loop (`findLoopTests`). One edge
 leads back to the head, from a block that ends with a test of whole
 numbers in registers, one way to the head and the other out of the loop.
+A loop the function starts in keeps its test where the code has it,
+whatever else leads to its head: its caller enters it with registers
+nothing here tells of.
 The test is said over the registers as that block leaves them, which is
 how the head finds them: a register the block left alone, one it moved by
 a number (the test is then of the register moved back, and an equality
@@ -18392,7 +18434,12 @@ then read itself: it was written for that read, as the operand of a
 comparison or the value of a store is, and a function that means to return
 a value writes it last. Measured against source on whole program sets, a
 function whose every way out leaves such values returns nothing far more
-often than it hands one of them back. What the check of a stack
+often than it hands one of them back. Where one way out leaves the register
+so, what a callee that returns a value left there on another way out is no
+result of the function either: a function that returns a value puts one
+there on every way out, and against the declarations of whole program sets
+such a function returns nothing far more often than not. What the check of
+a stack
 protector computes there, the difference between the guard kept in the
 frame and the guard, is neither: a compiler makes that check in the result
 register only where the function has nothing to hand back in it, and keeps
@@ -18952,6 +18999,18 @@ diagnostics take a module string and a 32-bit line number, with an extra
 32-bit status for `acpi_exception`; `acpi_info` takes the format first.
 Xenbus errors and `sysfs_emit_at` take a signed error or offset after a
 context pointer. The wait flag in `__request_module` occupies one byte.
+An indexed quota module name consumes no anonymous operands only when
+the complete read-only table, including its sentinel and every literal,
+agrees. Keep the runtime name load and the logger's own declaration.
+
+For an amd64 list walker, an equality immediate can identify the same
+linked object as a dereferenced loop seed. Relocate both occurrences,
+not every constant with that value. A cold continuation needs independent
+evidence from the parent load; the incoming cursor remains live. For a
+table traversal the loaded stride must also feed the cursor backedge.
+An equality limit on the advanced cursor moves with its base only when
+it names a stride-aligned element inside the same object.
+
 ELF local, untyped absolute equates do not name image storage. A number
 that falls within a zero-based per-CPU template remains a number.
 For ordered LLVM pointer comparisons (including kernel error pointers),
@@ -18965,7 +19024,10 @@ return pointers. For `sscanf` and `xenbus_scanf`, each conversion takes
 one destination pointer, independent of the destination width. A
 suppressed conversion or literal percent takes none. Invalid conversions
 and incomplete or unbounded scansets do not establish an argument count.
-On i386 a printed long or size_t occupies one word; a long long does not.
+On i386 a printed long or size_t occupies one word; a long long occupies
+two consecutive cdecl words. Count pointer positions in that same physical
+layout. An adjacent spill can be excluded only after every required word
+has been proved at its stack offset.
 A pointer conversion still needs a pointer at the LLVM ellipsis. Keep it
 only if the format alternatives agree on that argument, and resolve it
 like a fixed pointer rather than printing a linked address as an int.
@@ -19001,6 +19063,15 @@ join or a fixed direct amd64 kernel call with a stack tail, a stack
 pointer PHI can bind stack slots on its individual incoming edges without
 assuming equal absolute depths. Every path must supply the complete slot.
 The proof does not depend on selecting an unrelated indirect caller.
+For nested SP joins, replay balanced adjustments at the boundary of
+the PHI/copy component. Require an independent stack origin and agreement
+on each backedge. An unbalanced push still prevents the binding.
+A SysV callback receiving the call-SP word by address before exhausting
+its GPRs does not take that local initializer as an extra stack operand.
+Keep the store. The HighIR setup scan must not append padding for it.
+For a packet tap the loaded method, receiver register and linked BTF
+prototype must agree. An empty tracker struct occupies no bytes at the
+method offset; overlapping storage still rejects the match.
 Even small pushed flags remain scalar when a zero-based per-CPU
 template covers their values. Explicit relocations still take precedence.
 A scheduled CR or DR read does not overwrite a pushed argument.
@@ -19085,6 +19156,12 @@ example, `__sched_setaffinity` takes two pointers, while
 `__sched_setscheduler` needs four arguments, not the three of the
 user-space wrapper. On i386, preserve the verified stack tail after
 the regparm prefix even when only the call-info record carries it.
+
+An amd64 kernel function can consume its own integer `va_list` without
+being a logger. Infer a candidate named prefix from the entry GP offset,
+then check all register saves, both list pointers and word advances of
+both cursors. Preserve the original loops, reads and cursor writes.
+Escaped cursor storage or an incomplete initializer prevents recovery.
 
 For amd64 loggers, GPR spills are not extra named parameters when they
 form a private integer-only SysV register save area. The fixed prefix,
@@ -29839,6 +29916,10 @@ separate. LLVM C checks that the retained inline assembly and original image
 still match before printing the bridge; body fragments require a complete
 native function. Unknown ordinary calls and physical interrupt/system entry
 return proofs retain their existing admission rules.
+
+LLVMC scopes the no-return marker to the block being emitted. A late
+failure block nested inside a guard cannot suppress the return on the
+sibling edge when that return is inlined after the closing brace.
 
 LLVMC indexes LLVM block order once per immutable function projection. Exclusive skip/else-if layout checks reuse that index instead of scanning the function per candidate. Selecting another function rebuilds the index; branch semantics and source limits are unchanged.
 

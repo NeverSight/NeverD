@@ -430,6 +430,8 @@ The adjacent copy button always copies the complete value.
 For more room, click the projects toggle at the start of the title bar
 or press **Ctrl+Shift+B** (**⇧⌘B**). Toggle it again to restore the same
 project list and width. This leaves the side chat and your draft alone.
+Object and conversation headings keep **+** in the same place, with no
+count badge. Screen readers still announce each total.
 If only the conversation title fits, hover over it to see the project too.
 
 With the main input focused, **Ctrl+Tab** and **Ctrl+Shift+Tab** move to
@@ -549,9 +551,12 @@ macOS, except for tab cycling). **Ctrl+/** lists editor shortcuts.
 | Navigate | **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through files and the open diff. **Ctrl+L** goes to a line or range. **Alt+Z** toggles wrapping. |
 | Indent | **Tab** indents one level; **Shift+Tab** removes a level. If the selection ends in column one, that line does not change. |
 | Move or duplicate | **Alt+Up/Down** moves the current line or selected lines. Add **Shift** to copy them instead. Each action can be undone in one step. |
-| Edit | **Ctrl+F** finds text. **Ctrl+H** adds replacement controls. **Enter** and **Shift+Enter** step through matches. Replace all is one undo step. |
+| Find | **Ctrl+F** finds text. **Enter** or **F3** moves to the next match. Hold **Shift** to go back. **Alt+W** toggles whole words (**⌘⌥W** on macOS). |
+| Replace | **Ctrl+H** adds replacement controls. To limit edits, select text and enable **Find in selection** (**Alt+L**, **⌘⌥L** on macOS). The range follows edits until you turn it off or close Find. Replace all is one undo step. |
 | Save or leave | **Ctrl+S** saves a file. **Ctrl+Shift+S** saves modified tabs. **Ctrl+W** closes the current tab. Back returns to chat. Unsaved changes require a choice. |
-| Switch panes | **Ctrl+B** toggles the sidebar. **Ctrl+Shift+E** shows files; **Ctrl+Shift+G** opens source control. |
+| Recover a file | **Ctrl+Shift+T** (**⌘⇧T** on macOS) reopens the last closed file from disk near its previous cursor position. You can repeat this within the editor session. Discarded edits and never-saved files are not restored. |
+| Manage tabs | Right-click a tab to copy its relative path, close other saved files or reopen a file. Middle-click closes a tab with the same unsaved-changes prompt. |
+| Switch panes | **Ctrl+B** toggles the sidebar. **Ctrl+Shift+E** shows files; **Ctrl+Shift+G** opens source control. Drag the inner edge to resize each pane independently. Double-click it to reset that pane. |
 
 The editor reads local project text up to 2 MiB, separately from the
 256 KiB preview. It preserves a UTF-8 BOM, consistent LF or CRLF endings
@@ -562,16 +567,40 @@ edits you want to keep before choosing **Reload from disk**. Edits are
 manual: they give neither the model nor the workbench plugin access to the
 buffers, Git or a new write tool. They do not apply investigation proposals.
 
-**Review and commit.** Open **Git** in **Files** or the editor. The
-project folder must be the root of an existing Git working tree, with a
-Git executable on `PATH` outside the project. Choose **Trust and open Git**
-only for a repository you trust: local filters and hooks can run. This
-choice lasts for the editor session, not every project or model.
+**Open or initialize Git.** Open **Git** in **Files** or the editor.
+Use a Git executable on `PATH` outside the project. Choose **Trust and
+open Git** only for a folder you trust: local filters and hooks can run.
+This choice lasts for the editor session. Git controls are for the user,
+not the model, and opening a project does not contact a remote.
+
+Use the root of the working tree. For a folder not already in a repository,
+choose an initial branch (default `main`) and **Initialize repository**.
+This creates the local Git metadata without staging, committing or
+publishing anything. A subfolder of a repository cannot initialize another
+one here. Configure your Git name and email before the first commit.
+
+After you open Git, **Files** shows a check mark for staged changes and
+a letter or `?` for saved working changes or untracked files. Click a mark
+to see that side’s diff. Both can appear beside the same filename.
+Clicking the name still opens the file. Refresh the tree to see changes
+made outside the editor.
+
+Use **Filter by path** in the Git pane (**Ctrl+F** while the pane has
+focus) to narrow both lists. **Enter** opens the first available match;
+**Esc** clears and closes the filter. This does not change the index:
+the commit review still shows **all** staged paths.
 
 Select a path in **Changes** to compare saved contents with the index,
 or in **Staged** to compare the index with HEAD. Use **+** and **−** to
 stage and unstage one path at a time. The diff shows old and new line
-numbers separately. **F7** and **Shift+F7** step through change blocks.
+numbers separately. In a wide editor, **Compare side by side** aligns the
+old and new lines in each block. It shows just the patch, not the full
+files. Choose **Unified diff** for the full patch headers; Find, Go to line
+and Word wrap also return to that view. **F7** and **Shift+F7** step
+through change blocks in either view. From a block header, the pencil
+opens the first change in the saved working file, not a staged or dirty
+version.
+
 For a modified text file, put the cursor in a block and choose **Stage
 block** or **Unstage block** (**Ctrl+Enter**, **⌘Return** on macOS). This
 changes just that block in the index, not the working file. If the reviewed
@@ -583,11 +612,51 @@ line. While that buffer is clean, click its gutter marks to jump back to
 the reviewed changes. The editor can open either the saved or staged
 diff directly. Check both if the file appears in both lists.
 
-Enter a commit message, review the list,
-then choose **Commit staged**. The commit includes **all** staged changes,
+**Commit locally.** Enter a commit message and choose **Review staged**.
+Check the list, then choose **Commit staged**. This includes **all** staged changes,
 including any staged elsewhere, and does not push. A changed branch or
 index requires another review. Finish conflicts and in-progress operations
 outside Harness. Diff previews are limited to 256 KiB of UTF-8 text.
+
+**Commit history.** The history icon in the Git pane opens the current
+branch’s commits, newest first, in pages of 40. Pick a commit to see
+changed files or copy its full ID. Select a file to read its patch, even
+if it has since been deleted. In either list, use Up and Down to browse
+and Enter to open the highlighted item. A merge is compared with its
+first parent. Historical patches have no edit or stage action. In either
+commit list, **Ctrl+C** (**⌘C** on macOS) copies the focused revision’s
+full ID without opening it.
+
+**File history.** After opening Git, right-click a file tab and select
+**File history**, or switch from **Commit history** with the file open.
+Only commits affecting this exact path are listed, not its former names.
+Click a revision for its patch. With two or more revisions, choose a
+starting point with the pin icon or **Space**, then click a second
+revision or press **Enter**. The pinned one stays on the left even if
+it is newer. You can page with the pin in place. **File history** on
+the diff takes you back to the list; **Esc** returns to the editor.
+No checkout or change to staged, saved or unsaved text is involved.
+
+**Publish and update a branch.** Choose **Fetch or push…**. Select a remote
+or use **Add remote** to save the address of an existing repository. Adding
+a remote does not create a hosted repository or send commits. Use HTTPS,
+SSH or an absolute local path. Configure authentication in Git; do not
+paste credentials into the URL. Check the resolved address, destination
+branch and commit ID:
+
+- **Publish branch** pushes the reviewed commit and its history, and sets
+  the upstream for a branch that has none. **Push** updates the reviewed
+  remote branch. Neither action force-pushes, stages working files or
+  publishes unrelated branches. A changed branch or destination requires
+  a fresh review. History containing protected project state or registered
+  object paths is not published here.
+- **Fetch** updates the remote-tracking branch. The arrows beside the
+  upstream show commits ahead and behind the last known remote state.
+  Fetch does not merge, check out files or change editor buffers. If
+  your branch is behind its tracked destination, **Push** is unavailable
+  until you integrate those changes outside Harness and refresh or fetch
+  again. This does not block a different push address or another remote.
+  If Git cannot confirm a push, check the remote before trying again.
 
 For a finished answer taller than the reading pane, choose **Reply outline**
 at the bottom of the pane, or press **Ctrl+Shift+J** (**⇧⌘J** on macOS)
@@ -2283,6 +2352,10 @@ default**. For an otherwise ambiguous first question in a chat without tools,
 it can reuse a measured level instead of paying for an assessment. It never
 learns from a project's chat log. The desktop shows **Historical task feedback**
 next to the actual level when this happens.
+
+The separate [high-effort latency study](#high-effort-latency-study)
+does not change ordinary chats. It tests an advisory reasoning target while
+keeping the high level and full answer allowance. It lost a correct answer.
 
 Start a chat prompt with `ultrathink:`, “Think carefully” or “请仔细思考”
 to request the highest confirmed effort for that turn, including its
@@ -4664,6 +4737,254 @@ side and an unchanged file turn on the other. The full P90 rose despite
 the savings on changed turns. Neither that gate nor offline validation
 passed. These measurements do not justify enabling the policy by default.
 
+### High-effort latency study
+
+**Benchmark only.** This is not the historical shortcut for ambiguous
+questions. The eight slowest baseline turns in the previous 80-pair study
+were local `complex` decisions at `high`. Each made one answer request,
+without an assessment or tools. Of 169.640 seconds in total, 0.178 s was
+outside the answer requests, 23.511 s elapsed before their first progress,
+and 145.951 s after it. The service reported 25,598 reasoning tokens.
+Progress is not necessarily visible text; the last interval includes
+generation, transport and client work. These counters cannot isolate
+server queueing or private reasoning time.
+
+A separate local control sent the Release CLI a fixed Responses reply
+over loopback, with either zero or 6,306 synthetic progress frames before
+the visible text. With 12 alternating pairs, median end-to-end time was
+14 vs 32 ms. This tests decoding many events in a burst, not the service's
+actual event count or network pacing. It does not explain a delay of tens
+of seconds on its own.
+
+The experiment takes the median reported reasoning count, rounded up, of
+all eligible high-effort openings in a prior paired reference run. It
+requires at least three distinct tasks, complete measurements and no
+incorrect eligible answers. The 20 reference turns from five tasks gave
+a target of 490 tokens. This is neither a tuned constant nor a new output
+limit. The system instruction suggests a first solution near that point,
+reconsidering a stalled approach and spending more as needed to verify
+the answer. It does not interrupt a response, lower effort or ask another
+model. Task names and solutions never enter the runtime policy.
+
+```sh
+# Offline. The source is a complete paired study with an unmodified baseline.
+python3 -IB tools/neverd-harness/tests/EffortBudget.py --calibrate-high \
+  --train budget-pairs.jsonl --output high-trial.json
+# Billable. One trusted executable, both arms, alternating first position.
+python3 -IB tools/neverd-harness/tests/ChatEffort.py build-harness/bin/neverd-harness \
+  --live morph --study --paired-rounds 4 --high-budget high-trial.json \
+  --samples high-pairs.jsonl
+# Offline. Check the frozen choice, never refit it on the new responses.
+python3 -IB tools/neverd-harness/tests/EffortBudget.py --calibrate-high \
+  --train budget-pairs.jsonl --feedback high-pairs.jsonl
+```
+
+Each arm keeps the previous 20 turns and adds four [independently
+gradable problems](tests/ChatEffortTasks.py) on selection, ordering, load
+balancing and code execution. Four rounds mean 96 turns per arm, including
+40 read-only workspace turns with eight follow-ups. Requests for reads and
+ordinary assessments are also billable. Use new output files. Never retry a
+failure to improve the score.
+
+Only the temporary text-only trial can use the target. Normal chat-only
+workspaces ignore it, even if the budget variable is present. The model,
+route and output cap must match. Manual choices, explicit deep requests,
+advisors, prior context, recovery, tools and ordinary judge routing do not
+receive the hint. If the hint would push a request into compaction it is
+removed. In a trial receipt, `reviewTokens` (shown as **Soft reasoning
+target**) records the requested guidance, not observed usage.
+
+Compare `feedback.priorTail` using the same tasks in both arms. Membership
+comes from direct high turns at or above the prior baseline P90, not the
+fastest or slowest answers from the new run. The report also separates
+the full panel, previous workload, all affected high turns, unseen high
+tasks and file controls. Check `lostCorrect` as well as the totals. A
+candidate must preserve perfect strict scores and improve both P90 and
+total tokens across the scored panels; file controls count in the full
+panel. Unbalanced order or fewer than three new high tasks also veto the
+result. Calibration alone is not validation. Neither step enables anything.
+
+**Release measurement, Morph Responses (`morph-dsv41flash-1214`).** Four
+alternating rounds, all 192 turns accounted for. Columns compare current
+hybrid Auto with the experiment. Subsets overlap.
+
+| Turns per arm | Strictly correct | P90 seconds | Total tokens |
+|---|---:|---:|---:|
+| All (96) | 92 → 86 | 11.112 → 9.719 | 218,340 → 221,235 |
+| Previous panel (80) | 76 → 72 | 5.260 → 7.474 | 198,834 → 201,473 |
+| Direct high (36) | 35 → 33 | 13.975 → 13.259 | 46,232 → 52,576 |
+| Prior slow tasks (8) | 7 → 7 | 17.730 → 37.861 | 18,584 → 24,669 |
+| New problems (16) | 16 → 14 | 11.533 → 11.560 | 19,506 → 19,762 |
+| Unchanged file controls (40) | 37 → 35 | 4.723 → 4.727 | 159,086 → 156,097 |
+
+Among the 36 directly affected turns, 18 were faster and 18 slower.
+Three previously correct replies became wrong, all three faster. One
+previous error was corrected. The full-panel P90 decrease does not
+imply a better result: P95 rose from 12.100 to 13.259 s.
+
+On the previous slow tasks, one correct answer was lost and another
+gained. A shorter incorrect response is not a speedup. With eight turns
+per arm P90 is the maximum: median latency fell from 12.746 to 11.820 s,
+but the longest experimental turn took 37.861 s, including 36.184 s after
+first progress. Across these eight turns the extra input was 336 tokens
+and output grew by 5,749 tokens. The target did not reliably shorten
+generation. Differences in unchanged controls are not evidence for or
+against the prompt. The offline check returned `policy: null`; the normal
+Auto path is unchanged.
+
+### Native effort and calculation trials
+
+Both alternatives are **study only**. Neither changes hybrid Auto in the
+CLI or desktop, edits a profile or grants tools in an existing project.
+Compare them separately, not as a combined treatment:
+
+- **baseline** runs current hybrid Auto.
+- **native** requests `reasoning.effort=low` instead of `high` on an eligible
+  opening request, through the existing model capability ladder and
+  Responses codec. No extra prompt, judge or model change. This is a
+  [provider effort level](https://www.morphllm.com/blog/deepseek-v4-1-flash),
+  not a measured internal budget. The [Responses output limit](https://api-docs.deepseek.com/api/create-response/)
+  also covers visible answers, so it is **not** lowered to cap reasoning.
+- **verify** retains `high`. The only tool in this isolated trial is
+  `verify_calculation(code)`. The normal action registry dispatches a
+  calculation in two fresh, resource-limited Monty interpreters. Blank,
+  failed or differing outputs are not verification. The model sees the
+  result and can correct a calculation or answer. The trial accepts no
+  project sources, evidence, saved results, plugins or gateway tools.
+  It requires a fresh, empty project with full access and does not extend
+  read-only or chat-only access. The separate file tasks stay read-only.
+
+The selector sees no answer keys or case names. Only a fresh complex
+question that local rules would send directly at `high` is eligible. The
+model, route and output limit must match. Manual effort, explicit depth,
+previous history, advisor checks, ordinary assessments and recovery are
+not targets. Tool follow-ups still use the normal effort policy.
+
+Run the offline check first, with `neverd-harness-python` beside the CLI:
+
+```sh
+python3 -IB tools/neverd-harness/tests/ChatEffort.py build-harness/bin/neverd-harness --self-test
+
+# Billable: use the configured Morph Responses route and a new results path.
+python3 -IB tools/neverd-harness/tests/ChatEffort.py build-harness/bin/neverd-harness \
+  --live morph --study --budget-trials --paired-rounds 3 --samples trials.jsonl
+```
+
+Each block of three rounds rotates the order for every task. The
+[workload](tests/ChatEffortTasks.py) keeps the previous 24 turns and adds
+four unseen questions. Three rounds mean 252 turns, including 90 file
+turns. Before billing, a loopback server checks the native request diff
+and exercises the real calculator. Samples contain counters and digests,
+not code, tool outputs, private reasoning or credentials.
+
+Compare `answersCorrect` (visible reply) with `correct` (strict grade).
+File turns require exact content and the ordered read chain. For treated
+verification turns, `calculations` counts tool calls and `repeated` counts
+matching replays. `calculationMatch` counts turns where the last checked
+output reached the model before its reply and matches the displayed
+answer. Repeating a wrong formula is possible: the independent answer
+key still has to match. A correct guess without the tool is not verified.
+
+Inspect `directHigh`, `holdout`, `byRound` and `vsBaseline.lostCorrect`
+before comparing end-to-end P90 and input plus output tokens. Include
+every assessment and tool follow-up. Reasoning tokens are already part of
+output. The report's `minimumChecksPassed` requires perfect strict scores,
+lower P90 and fewer total tokens overall, on affected questions, on the
+holdout and in each round. Even a pass never installs a policy.
+
+If a standalone text answer succeeds but the effort check has incomplete
+or estimated usage, the study marks `usageIssue` and leaves input and
+output totals null. It does not resend the question. The paired report
+lists the affected round and case in `excludedTriples` and excludes all
+three versions of that turn. This is a partial comparison: both variants
+fail the gate and the command exits nonzero. If assessment fails before
+any answer request, the study records the failed attempt and stops.
+Missing rows are not accepted.
+
+**Decision for `morph-dsv41flash-1214`: keep both experiments off.**
+In three rounds, 82 of 84 triples had complete measurements. One baseline
+assessment lacked reliable usage and another produced no answer. Neither
+was resampled. All 39 affected triples were complete. The displayed answers
+were correct in all three arms, but only 38 verification replies also
+matched the calculation. Native low increased P90 on these tasks.
+Verification lowered P90, but 43 tool calls increased model requests
+from 39 to 82. Extra input exceeded the output savings. The original
+two slow problems alone would have suggested improvements from both
+variants; the wider panel did not support that conclusion.
+
+### Selective calculation verification
+
+This **opt-in, billable** comparison pairs unchanged hybrid Auto with
+the same model, effort and answer limit. It does not change ordinary
+CLI or GUI chats. Use a fresh sample file on the same configured Morph
+Responses profile as the calibration, with the calculator beside the CLI:
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --selective-verification 834 --paired-rounds 4 \
+  --samples selective.jsonl
+```
+
+The argument is a **forecast of output tokens saved**, not a cap or a
+runtime default. Freeze it before running the comparison. For the pilot
+on `morph-dsv41flash-1214`, use the previous three-way trial's 21 complete
+constrained-count pairs. Subtract **all** verification output tokens
+from baseline output within each pair. Keep negative values, cap positive
+outliers at the nearest-rank P90 of those differences and round the mean
+down. This yielded 834. The CLI receives one aggregate with the model,
+endpoint and answer limit, never task IDs, solutions or per-question
+timings. Do not transfer this estimate to another profile.
+
+* Only a first, local `high` decision based on linked constraints and
+  a counting request qualifies. The experiment requires an empty,
+  memory-free project. Manual settings, explicit depth, prior turns,
+  code blocks, ordinary model assessments and file tasks stay outside it.
+* Using the normal request codec and context estimator, price one
+  uncached replay of the compact request plus any extra opening input.
+  If `expectedOutputSavings` does not strictly exceed `calculationCost`,
+  send the original tool-free request. No model call estimates the gain.
+  This is a forecast: program length, retries and provider billing vary.
+* When selected, omit instructions for unavailable editing, approvals
+  and delegation. Retain the language and trust rules, original question,
+  tool schema, calls, outputs and provider history. The model can correct
+  a mistake. Never use stdout as an automatic answer.
+
+An even number of passes reverses each pair's order. Four passes cover
+256 turns, including four new problems per arm per pass. Loopback checks
+both sides of the break-even point with the real helper before billing.
+It rejects estimates that cannot cover even the short preflight probe.
+Inspect `selected` in **both** arms alongside `directHigh`, the new
+`holdout`, the whole run and each round. The same strict criteria as
+above apply, including to selected turns. An incomplete pair is reported
+in `excludedPairs` and blocks promotion. `replayBytes` measures repeated
+instructions, schema and opening input in compact JSON, not wire traffic
+or tokens. `followupInput` is measured input after the initial calculation
+request, already included in total tokens. Never add it twice.
+
+**Decision for `morph-dsv41flash-1214`: keep hybrid Auto.** All 256 turns
+were attempted over four rounds. One baseline reply failed the request-count
+check. It was not retried. Both sides of that pair were excluded; the totals
+below are for 127 complete pairs, not the entire bill.
+
+Compared with hybrid Auto, correct displayed answers rose from 124 to 126,
+but strict passes fell from 124 to 120. Both arms passed all 40 file turns.
+End-to-end P90 fell from 11.048 s to 7.564 s. Total tokens fell only 0.18%
+and increased in two rounds.
+
+On the 39 matched turns that offered verification, all 39 displayed
+answers were correct but only 33 matched the last calculation returned to
+the model. Extra input exceeded the forecast on every selected pair.
+The trial saved 44,802 output tokens but added 45,410 input tokens,
+including 37,532 after the opening requests. The 34 single-call
+turns saved 10,152 tokens in total; five multi-call turns cost 10,760 more.
+That split is retrospective, not a way to select questions in advance.
+
+If a standalone calculation-study reply fails the request-count check,
+the runner now records `unverified_request_shape`, request counts and
+the visible-answer check before stopping. The strict score and token
+totals remain unknown. Do not count this as a success, a free turn or a
+reason to resample.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with
@@ -4798,7 +5119,10 @@ and relocation, independent per-project object IDs, export/import provenance,
 deduplication, mismatched-file and conflicting-record refusal, and malformed
 project admission. Native window captures verify QML startup and rendering.
 `NeverDHarness.Appearance` exercises the export menu and both chat composers
-against the CLI. `NeverDHarness.Interactions` checks transcript contents,
+against the CLI. `NeverDHarness.ScaledForm` repeats the model settings test
+with the software renderer at 2×, checking that the field reached by keyboard
+focus is painted at its actual position after scrolling.
+`NeverDHarness.Interactions` checks transcript contents,
 running and archived conversations, and typed paths that already exist.
 `NeverDHarness.WindowFrame` checks the absence of a native caption while retaining
 the OS resize style, edge/corner hit tests (including maximized edges), and actual

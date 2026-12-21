@@ -122,6 +122,26 @@
         <source>Unstage block</source>
         <translation>이 블록 스테이징 취소</translation>
     </message>
+    <message>
+        <source>Match whole word</source>
+        <translation>단어 단위로 검색</translation>
+    </message>
+    <message>
+        <source>Find in selection</source>
+        <translation>선택 영역에서 찾기</translation>
+    </message>
+    <message>
+        <source>Replacement exceeds the file size limit.</source>
+        <translation>바꾸면 파일 크기 제한을 초과합니다.</translation>
+    </message>
+    <message>
+        <source>Compare side by side</source>
+        <translation>나란히 비교</translation>
+    </message>
+    <message>
+        <source>Unified diff</source>
+        <translation>통합 차이 보기</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -176,6 +196,18 @@
     <message>
         <source>Save all</source>
         <translation>모두 저장</translation>
+    </message>
+    <message>
+        <source>Copy relative path</source>
+        <translation>상대 경로 복사</translation>
+    </message>
+    <message>
+        <source>Reopen closed file</source>
+        <translation>닫은 파일 다시 열기</translation>
+    </message>
+    <message>
+        <source>Close other saved files</source>
+        <translation>저장된 다른 파일 닫기</translation>
     </message>
 </context>
 <context>
@@ -251,6 +283,30 @@
     <message>
         <source>Commit staged</source>
         <translation>스테이징 항목 커밋</translation>
+    </message>
+    <message>
+        <source>Filter by path</source>
+        <translation>경로로 필터링</translation>
+    </message>
+    <message>
+        <source>%1 ahead, %2 behind</source>
+        <translation>%1개 커밋 앞섬, %2개 뒤처짐</translation>
+    </message>
+    <message>
+        <source>Fetch or push…</source>
+        <translation>가져오기 또는 푸시…</translation>
+    </message>
+    <message>
+        <source>Initial branch</source>
+        <translation>초기 브랜치</translation>
+    </message>
+    <message>
+        <source>Initialize repository</source>
+        <translation>저장소 초기화</translation>
+    </message>
+    <message>
+        <source>Pushed to remote.</source>
+        <translation>원격 저장소에 푸시했습니다.</translation>
     </message>
 </context>
 <context>
@@ -486,6 +542,10 @@
     <message>
         <source>Complex or multi-part question</source>
         <translation>복잡하거나 여러 부분으로 구성된 질문</translation>
+    </message>
+    <message>
+        <source>Soft reasoning target: %1 tokens</source>
+        <translation>추론 권장량: %1토큰</translation>
     </message>
     <message>
         <source>Historical task feedback</source>
@@ -4310,6 +4370,54 @@ Notes, scripts and reports appear here.</source>
         <source>The diff changed. Refresh and review it again.</source>
         <translation>차이가 변경되었습니다. 새로 고친 후 다시 검토하세요.</translation>
     </message>
+    <message>
+        <source>Check out a branch before publishing.</source>
+        <translation>게시하기 전에 브랜치로 전환하세요.</translation>
+    </message>
+    <message>
+        <source>Could not add the remote. Check its name and address.</source>
+        <translation>원격 저장소를 추가하지 못했습니다. 이름과 주소를 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Create a commit before publishing.</source>
+        <translation>게시하기 전에 커밋을 만드세요.</translation>
+    </message>
+    <message>
+        <source>Enter a valid branch name.</source>
+        <translation>유효한 브랜치 이름을 입력하세요.</translation>
+    </message>
+    <message>
+        <source>Fetch failed. Check the remote, branch and Git authentication.</source>
+        <translation>가져오기에 실패했습니다. 원격 저장소, 브랜치 및 Git 인증을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Protected project files occur in this history. Review them outside Harness.</source>
+        <translation>기록에 보호된 프로젝트 파일이 있습니다. Harness 외부에서 검토하세요.</translation>
+    </message>
+    <message>
+        <source>Push not confirmed. Check the remote and Git authentication before retrying.</source>
+        <translation>푸시 결과를 확인하지 못했습니다. 다시 시도하기 전에 원격 저장소와 Git 인증을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Push rejected. Fetch and integrate the remote changes first.</source>
+        <translation>푸시가 거부되었습니다. 먼저 원격 변경 사항을 가져와 통합하세요.</translation>
+    </message>
+    <message>
+        <source>Pushed, but the upstream was not set. Check the tracking branch.</source>
+        <translation>푸시했지만 업스트림을 설정하지 못했습니다. 추적 브랜치를 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Select a configured remote.</source>
+        <translation>설정된 원격 저장소를 선택하세요.</translation>
+    </message>
+    <message>
+        <source>The branch or remote changed. Review it again.</source>
+        <translation>브랜치 또는 원격 저장소가 변경되었습니다. 다시 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Use one HTTPS, SSH or local address without a password, token or query.</source>
+        <translation>비밀번호, 토큰, 쿼리가 없는 HTTPS, SSH 또는 로컬 주소 하나를 사용하세요.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -6320,6 +6428,123 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Home</source>
         <translation>홈</translation>
+    </message>
+</context>
+<context>
+    <name>GitSplitView</name>
+    <message>
+        <source>Index</source>
+        <translation>스테이징 영역</translation>
+    </message>
+    <message>
+        <source>Working tree</source>
+        <translation>작업 트리</translation>
+    </message>
+    <message>
+        <source>Parent</source>
+        <translation>부모 커밋</translation>
+    </message>
+</context>
+<context>
+    <name>GitHistoryDialog</name>
+    <message>
+        <source>Changed files</source>
+        <translation>변경된 파일</translation>
+    </message>
+    <message>
+        <source>Commit history</source>
+        <translation>커밋 기록</translation>
+    </message>
+    <message>
+        <source>Copy commit ID</source>
+        <translation>커밋 ID 복사</translation>
+    </message>
+    <message>
+        <source>Newer commits</source>
+        <translation>최신 커밋</translation>
+    </message>
+    <message>
+        <source>Older commits</source>
+        <translation>이전 커밋</translation>
+    </message>
+    <message>
+        <source>File history</source>
+        <translation>파일 기록</translation>
+    </message>
+    <message>
+        <source>No commits for this path.</source>
+        <translation>이 경로에 커밋이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Set as comparison base</source>
+        <translation>비교 기준으로 설정</translation>
+    </message>
+    <message>
+        <source>Clear comparison base</source>
+        <translation>비교 기준 해제</translation>
+    </message>
+    <message>
+        <source>Compare from %1 · Select another revision</source>
+        <translation>비교 기준: %1 · 다른 버전을 선택하세요</translation>
+    </message>
+    <message>
+        <source>Space: set comparison base · Enter: view diff</source>
+        <translation>스페이스바: 비교 기준 설정 · Enter: 변경 내용 보기</translation>
+    </message>
+</context>
+<context>
+    <name>GitRemoteDialog</name>
+    <message>
+        <source>Add remote</source>
+        <translation>원격 저장소 추가</translation>
+    </message>
+    <message>
+        <source>Fetch</source>
+        <translation>가져오기</translation>
+    </message>
+    <message>
+        <source>Fetched. Local files are unchanged.</source>
+        <translation>가져왔습니다. 로컬 파일은 변경되지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>This branch is behind. Integrate upstream changes outside Harness, then fetch again.</source>
+        <translation>현재 브랜치가 뒤처져 있습니다. Harness 외부에서 업스트림 변경 사항을 통합한 후 다시 가져오세요.</translation>
+    </message>
+    <message>
+        <source>Only committed history will be sent. Your working files will not change.</source>
+        <translation>커밋된 기록만 전송합니다. 작업 파일은 변경되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Publish branch</source>
+        <translation>브랜치 게시</translation>
+    </message>
+    <message>
+        <source>Publish this branch and set its upstream. Only committed history will be sent.</source>
+        <translation>이 브랜치를 게시하고 업스트림을 설정합니다. 커밋된 기록만 전송합니다.</translation>
+    </message>
+    <message>
+        <source>Push</source>
+        <translation>푸시</translation>
+    </message>
+    <message>
+        <source>Push branch</source>
+        <translation>브랜치 푸시</translation>
+    </message>
+    <message>
+        <source>Remote</source>
+        <translation>원격 저장소</translation>
+    </message>
+    <message>
+        <source>Remote name</source>
+        <translation>원격 저장소 이름</translation>
+    </message>
+    <message>
+        <source>Repository URL</source>
+        <translation>저장소 URL</translation>
+    </message>
+    <message>
+        <source>Use an existing repository. Git handles authentication. Do not paste a password or token.</source>
+        <translation>기존 저장소를 사용하세요. 인증은 Git에서 처리합니다. 비밀번호나 토큰을 붙여넣지 마세요.</translation>
     </message>
 </context>
 </TS>

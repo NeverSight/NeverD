@@ -368,6 +368,81 @@ INSTANTIATE_TEST_SUITE_P(
         testing::Values(Injection::DuringCapture, Injection::ExpiredCapture,
                         Injection::FailedCapture)));
 
+class UnicornX64Translation : public UnicornMachineControl {};
+
+TEST_P(UnicornX64Translation, RechecksTheLastByteOfALongInstruction) {
+  const unsigned Access = user() ? UserAccessible : SupervisorPermission;
+  const uint64_t Alias = Data + memory::PageSize;
+  llvm::cantFail(Memory->aliases(
+      {}, {{Alias, Code, memory::PageSize, Read | Write | Access}}));
+  llvm::cantFail(Memory->protect(Code, memory::PageSize, Execute | Access));
+  // Change only the high byte of the immediate through a non-executable
+  // alias, with the same PC, permissions and mapping generation.
+  constexpr uint64_t Offset = 1;
+  llvm::cantFail(Memory->write(Alias + Offset, X64Immediate));
+  const auto Generation = Memory->mappingGeneration();
+  for (uint8_t High : {uint8_t{1}, uint8_t{2}, uint8_t{1}}) {
+    const uint64_t Value = uint64_t(High) << 56;
+    llvm::cantFail(
+        Memory->write(Alias + Offset + sizeof(X64Immediate) - 1, {High}));
+    for (unsigned Repeat = 0; Repeat < 2; ++Repeat) {
+      X64State.reg(X64Register::PC) = Code + Offset;
+      X64State.reg(X64Register::AX) = 0;
+      ASSERT_EQ(llvm::toString(step({})), "");
+      EXPECT_EQ(X64State.reg(X64Register::AX), Value);
+      EXPECT_EQ(X64State.reg(X64Register::PC),
+                Code + Offset + sizeof(X64Immediate));
+      EXPECT_EQ(Memory->mappingGeneration(), Generation);
+    }
+  }
+}
+
+TEST_P(UnicornX64Translation, SplitImmediateChangesOnTheSecondPage) {
+  const unsigned Access = user() ? UserAccessible : SupervisorPermission;
+  const uint64_t Next = Code + memory::PageSize;
+  const uint64_t PC = Next + 1 - sizeof(X64Immediate);
+  llvm::cantFail(
+      Memory->map(Next, memory::PageSize, Read | Write | Execute | Access));
+  llvm::cantFail(Memory->write(PC, X64Immediate));
+  for (uint8_t High : {uint8_t{1}, uint8_t{2}, uint8_t{1}}) {
+    llvm::cantFail(Memory->write(Next, {High}));
+    X64State.reg(X64Register::PC) = PC;
+    ASSERT_EQ(llvm::toString(step({})), "");
+    EXPECT_EQ(X64State.reg(X64Register::AX), uint64_t(High) << 56);
+    EXPECT_EQ(X64State.reg(X64Register::PC), Next + 1);
+  }
+}
+
+TEST_P(UnicornX64Translation, RebuiltPageTablesCanReuseTheSameRootAddress) {
+  ASSERT_EQ(llvm::toString(step({})), "");
+  const uint64_t FirstRoot = Root;
+  const unsigned Access = user() ? UserAccessible : SupervisorPermission;
+  auto Original = llvm::cantFail(
+      Memory->addressSpace()->pinBacking(Data, sizeof(InitialData)));
+  uint8_t Bytes[sizeof(InitialData)];
+  llvm::support::endian::write64le(Bytes, InitialData);
+  llvm::cantFail(Memory->write(Data, Bytes));
+
+  // Rebuild twice without entering the engine. The second projection uses
+  // the old root address but sends the same guest store to another page.
+  llvm::cantFail(Memory->addressSpace()->unmap(Data, memory::PageSize));
+  const auto Intermediate = llvm::cantFail(buildX64PageTables(*Memory, user()));
+  ASSERT_NE(Intermediate, FirstRoot);
+  llvm::cantFail(Memory->aliases(
+      {}, {{Data, Stack, memory::PageSize, Read | Write | Access}}));
+  X64State.reg(X64Register::PC) = Code;
+  ASSERT_EQ(llvm::toString(step({})), "");
+  ASSERT_EQ(Root, FirstRoot);
+  EXPECT_EQ(data(), StoredData);
+  llvm::cantFail(Original.read(0, Bytes));
+  EXPECT_EQ(llvm::support::endian::read64le(Bytes), InitialData);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    X64, UnicornX64Translation,
+    testing::Combine(testing::Values(GuestArchitecture::X64), testing::Bool(),
+                     testing::Values(Injection::None)));
+
 class UnicornUserTranslation : public UnicornMachineControl {};
 
 TEST_P(UnicornUserTranslation, StableMappingsObserveChangedCodeAndData) {

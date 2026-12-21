@@ -5,9 +5,11 @@ No provider calls. Never predict the cost or correctness of an unobserved arm.
 """
 
 import argparse
+from collections import Counter
 import json
 from math import ceil
 from pathlib import Path
+from statistics import median
 from urllib.parse import urlsplit
 
 
@@ -21,15 +23,20 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def read_policy(path, model, route, cap):
+def read_policy(path, model, route, cap, *, high=False):
     policy = json.loads(path.read_bytes())
+    require(isinstance(policy, dict), "expected budget object")
+    if high:
+        value = policy.get("reviewTokens")
+        require(type(value) is int and 0 < value < cap, "invalid review point")
+        choice = dict(reviewTokens=value)
+    else:
+        require(policy.get("level") in LEVELS, "invalid effort level")
+        choice = dict(level=policy["level"])
     require(
-        isinstance(policy, dict)
-        and type(policy.get("version")) is int
+        type(policy.get("version")) is int
         and type(policy.get("cap")) is int
-        and policy.get("level") in LEVELS
-        and policy
-        == dict(version=1, model=model, route=route, cap=cap, level=policy["level"]),
+        and policy == dict(version=1, model=model, route=route, cap=cap, **choice),
         "budget is invalid or does not match the active model, route and cap",
     )
     return policy
@@ -88,6 +95,161 @@ def scope(row):
             "inconsistent grade",
         )
     return row["model"], row["route"], row["cap"], row["reportedModelHash"]
+
+
+def direct_high(row):
+    return (
+        not row["workspace"]
+        and not row.get("hasPrior")
+        and row["reason"] == "complex"
+        and row["level"] == "high"
+    )
+
+
+def calibrate_high(path, feedback=None):
+    """A review point, not a hard cap. Read only the unmodified reference arm."""
+    groups = receipts(path, ("baseline", "auto"), paired=True)
+    runs, tasks, samples = set(), set(), []
+    for group in groups.values():
+        require(len(group) == 2, "incomplete calibration pair")
+        old = group["baseline"]
+        require(
+            old.get("plannedPairs", len(groups)) == len(groups), "incomplete campaign"
+        )
+        identity = scope(old)
+        if not direct_high(old):
+            continue
+        runs.add((identity, old["suite"], old["version"]))
+        require(
+            not old["judge"]
+            and old["requests"] == 1
+            and old["steps"] == [dict(level="high", reason="complex")],
+            "expected unmodified single-request high effort",
+        )
+        tokens = old["answerReasoningTokens"]
+        require(
+            type(tokens) is int and 0 <= tokens <= old["output"],
+            "missing or invalid reasoning breakdown",
+        )
+        require(old["case"] == old["task"], "not an opening turn")
+        tasks.add(old["task"])
+        samples.append(old)
+    require(len(runs) == 1, "missing or mixed calibration run")
+    scores = metrics(samples)
+    report = dict(distinctTasks=len(tasks), reference=scores)
+    # Do not learn a short budget by silently dropping hard or failed cases.
+    if len(tasks) < MIN_TASKS or scores["correct"] != len(samples):
+        return report, None
+    identity, suite, version = runs.pop()
+    model, route, cap, _ = identity
+    reference = [g["baseline"] for g in groups.values()]
+    require(
+        all(
+            (r["model"], r["route"], r["suite"], r["version"])
+            == (model, route, suite, version)
+            for r in reference
+        ),
+        "mixed reference panels",
+    )
+    point = ceil(median(r["answerReasoningTokens"] for r in samples))
+    if not 0 < point < cap:
+        return report, None
+    if feedback:
+        # Freeze cohort membership from the prior reference only. Re-sorting
+        # each arm independently would compare different tasks in the tail.
+        cutoff = metrics(reference)["p90Ms"]
+        slow = {r["case"] for r in samples if r["elapsedMs"] >= cutoff}
+        previous = {r["case"] for r in reference}
+        report["feedback"], passed = check_high(
+            feedback, identity, point, previous, slow
+        )
+        if not passed:
+            return report, None
+    return report, dict(
+        version=1, model=model, route=route, cap=cap, reviewTokens=point
+    )
+
+
+def check_high(path, identity, point, previous, slow):
+    groups = receipts(path, ("baseline", "auto"), paired=True)
+    builds, rounds, unseen = set(), {}, set()
+    order = Counter()
+    panels = {
+        k: [] for k in ("overall", "previous", "high", "priorTail", "unseen", "files")
+    }
+    for (repeat, case), pair in groups.items():
+        require(len(pair) == 2, "incomplete feedback pair")
+        old, new = pair["baseline"], pair["auto"]
+        profile = scope(old)
+        require(
+            {old["slot"], new["slot"]} == {0, 1}
+            and old["task"] == new["task"]
+            and old["workspace"] == new["workspace"]
+            and old["hasPrior"] == new["hasPrior"]
+            and profile == scope(new)
+            and profile[:2] == identity[:2]
+            and (old["workspace"] or profile == identity),
+            "unmatched pair or incompatible feedback profile",
+        )
+        apply = direct_high(old)
+        for mode, row in pair.items():
+            require(row["plannedPairs"] == len(groups), "incomplete campaign")
+            builds.add((row["suite"], row["version"]))
+            if apply:
+                step = dict(level="high", reason="complex")
+                if mode == "auto":
+                    step["reviewTokens"] = point
+                require(
+                    direct_high(row)
+                    and row["steps"] == [step]
+                    and row["requests"] == 1
+                    and not row["judge"],
+                    "missing or altered high-effort comparison",
+                )
+            else:
+                require(
+                    all("reviewTokens" not in s for s in row["steps"]),
+                    "review point applied to control",
+                )
+        rounds.setdefault(repeat, set()).add(case)
+        order[case] += 1 if old["slot"] == 0 else -1
+        panels["overall"].append(pair)
+        if case in previous:
+            panels["previous"].append(pair)
+        if old["workspace"]:
+            panels["files"].append(pair)
+        if case in slow:
+            require(apply, "prior tail no longer on high")
+            panels["priorTail"].append(pair)
+        if apply:
+            panels["high"].append(pair)
+            if case not in previous:
+                unseen.add(old["task"])
+                panels["unseen"].append(pair)
+    require(len(builds) == 1, "missing or mixed feedback build or suite")
+    require(
+        1 in rounds
+        and all(cases == rounds[1] and previous <= cases for cases in rounds.values()),
+        "different or missing workloads",
+    )
+    result = {}
+    passed = bool(slow) and len(unseen) >= MIN_TASKS and not any(order.values())
+    for name, pairs in panels.items():
+        if not pairs:
+            continue
+        control = metrics([p["baseline"] for p in pairs])
+        candidate = metrics([p["auto"] for p in pairs])
+        result[name] = dict(
+            baseline=control,
+            candidate=candidate,
+            lostCorrect=sum(
+                p["baseline"]["correct"] and not p["auto"]["correct"] for p in pairs
+            ),
+        )
+        # Tool controls already count in the overall quality and cost gate.
+        if name != "files":
+            passed &= wins(control, candidate)
+    return result, passed
 
 
 def matched(path, feedback=None):
@@ -236,12 +398,21 @@ def main():
     parser.add_argument("--validate", type=Path, action="append", default=[])
     parser.add_argument("--feedback", type=Path)
     parser.add_argument(
+        "--calibrate-high",
+        action="store_true",
+        help="estimate a soft review point from a completed paired baseline, not an approval",
+    )
+    parser.add_argument(
         "--output", type=Path, help="write a new experimental policy if eligible"
     )
     args = parser.parse_args()
     try:
         require(not args.output or not args.output.exists(), "output already exists")
-        report, policy = fit(args.train, args.validate, args.feedback)
+        if args.calibrate_high:
+            require(not args.validate, "use paired --feedback with --calibrate-high")
+            report, policy = calibrate_high(args.train, args.feedback)
+        else:
+            report, policy = fit(args.train, args.validate, args.feedback)
         if args.output and policy:
             with args.output.open("x", encoding="utf-8") as out:
                 print(json.dumps(policy, separators=(",", ":")), file=out)

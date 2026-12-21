@@ -376,11 +376,12 @@ void fast::findLoopTests(const FunctionGraph &Graph, const FunctionBody &Body,
   Retold Again(Body, Flow, Values);
   for (uint32_t Head : Graph.Order) {
     // A loop entered only where blocks of the function lead to its head:
-    // not where unwinding does.
-    if (!Structure.HeadsLoop[Head] || Graph.Blocks[Head].ExceptionEntry)
+    // not where unwinding does, and not where the function starts, which
+    // its caller enters with registers nothing here tells of.
+    if (!Structure.HeadsLoop[Head] || Graph.Blocks[Head].ExceptionEntry ||
+        Head == Graph.Entry)
       continue;
-    // One edge back to the head, and the blocks that enter the loop: a
-    // loop the function starts in has none, and is entered from its caller.
+    // One edge back to the head, and the blocks that enter the loop.
     uint32_t Latch = NoBlock;
     bool One = true;
     llvm::SmallVector<uint32_t, 4> Enter;

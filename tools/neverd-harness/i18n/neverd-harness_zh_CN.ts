@@ -122,6 +122,26 @@
         <source>Unstage block</source>
         <translation>取消暂存此块</translation>
     </message>
+    <message>
+        <source>Match whole word</source>
+        <translation>全字匹配</translation>
+    </message>
+    <message>
+        <source>Find in selection</source>
+        <translation>在选区中查找</translation>
+    </message>
+    <message>
+        <source>Replacement exceeds the file size limit.</source>
+        <translation>替换后的文件将超出大小限制。</translation>
+    </message>
+    <message>
+        <source>Compare side by side</source>
+        <translation>并排对比</translation>
+    </message>
+    <message>
+        <source>Unified diff</source>
+        <translation>统一差异视图</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -176,6 +196,18 @@
     <message>
         <source>Save all</source>
         <translation>全部保存</translation>
+    </message>
+    <message>
+        <source>Copy relative path</source>
+        <translation>复制相对路径</translation>
+    </message>
+    <message>
+        <source>Reopen closed file</source>
+        <translation>重新打开已关闭的文件</translation>
+    </message>
+    <message>
+        <source>Close other saved files</source>
+        <translation>关闭其他已保存的文件</translation>
     </message>
 </context>
 <context>
@@ -251,6 +283,30 @@
     <message>
         <source>Commit staged</source>
         <translation>提交暂存内容</translation>
+    </message>
+    <message>
+        <source>Filter by path</source>
+        <translation>按路径筛选</translation>
+    </message>
+    <message>
+        <source>%1 ahead, %2 behind</source>
+        <translation>领先 %1 个提交，落后 %2 个提交</translation>
+    </message>
+    <message>
+        <source>Fetch or push…</source>
+        <translation>抓取或推送…</translation>
+    </message>
+    <message>
+        <source>Initial branch</source>
+        <translation>初始分支</translation>
+    </message>
+    <message>
+        <source>Initialize repository</source>
+        <translation>初始化仓库</translation>
+    </message>
+    <message>
+        <source>Pushed to remote.</source>
+        <translation>已推送到远端。</translation>
     </message>
 </context>
 <context>
@@ -486,6 +542,10 @@
     <message>
         <source>Complex or multi-part question</source>
         <translation>复杂或多部分问题</translation>
+    </message>
+    <message>
+        <source>Soft reasoning target: %1 tokens</source>
+        <translation>推理参考值：%1 个 token</translation>
     </message>
     <message>
         <source>Historical task feedback</source>
@@ -4310,6 +4370,54 @@ Notes, scripts and reports appear here.</source>
         <source>The diff changed. Refresh and review it again.</source>
         <translation>差异已变化，请刷新后重新检查。</translation>
     </message>
+    <message>
+        <source>Check out a branch before publishing.</source>
+        <translation>请先切换到一个分支再发布。</translation>
+    </message>
+    <message>
+        <source>Could not add the remote. Check its name and address.</source>
+        <translation>无法添加远端，请检查名称和地址。</translation>
+    </message>
+    <message>
+        <source>Create a commit before publishing.</source>
+        <translation>发布前请先创建一次提交。</translation>
+    </message>
+    <message>
+        <source>Enter a valid branch name.</source>
+        <translation>请输入有效的分支名称。</translation>
+    </message>
+    <message>
+        <source>Fetch failed. Check the remote, branch and Git authentication.</source>
+        <translation>抓取失败，请检查远端、分支和 Git 身份验证。</translation>
+    </message>
+    <message>
+        <source>Protected project files occur in this history. Review them outside Harness.</source>
+        <translation>提交历史包含受保护的项目文件，请先在 Harness 外检查。</translation>
+    </message>
+    <message>
+        <source>Push not confirmed. Check the remote and Git authentication before retrying.</source>
+        <translation>尚未确认推送结果。请先核对远端和 Git 身份验证，再决定是否重试。</translation>
+    </message>
+    <message>
+        <source>Push rejected. Fetch and integrate the remote changes first.</source>
+        <translation>推送被拒绝。请先抓取远端更改并在本地整合。</translation>
+    </message>
+    <message>
+        <source>Pushed, but the upstream was not set. Check the tracking branch.</source>
+        <translation>已推送，但未能设置上游。请检查分支跟踪关系。</translation>
+    </message>
+    <message>
+        <source>Select a configured remote.</source>
+        <translation>请选择已配置的远端。</translation>
+    </message>
+    <message>
+        <source>The branch or remote changed. Review it again.</source>
+        <translation>分支或远端已变化，请重新核对。</translation>
+    </message>
+    <message>
+        <source>Use one HTTPS, SSH or local address without a password, token or query.</source>
+        <translation>请使用单个 HTTPS、SSH 或本地地址，不含密码、令牌或查询参数。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -6320,6 +6428,123 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Home</source>
         <translation>主文件夹</translation>
+    </message>
+</context>
+<context>
+    <name>GitSplitView</name>
+    <message>
+        <source>Index</source>
+        <translation>暂存区</translation>
+    </message>
+    <message>
+        <source>Working tree</source>
+        <translation>工作区</translation>
+    </message>
+    <message>
+        <source>Parent</source>
+        <translation>父提交</translation>
+    </message>
+</context>
+<context>
+    <name>GitHistoryDialog</name>
+    <message>
+        <source>Changed files</source>
+        <translation>变更文件</translation>
+    </message>
+    <message>
+        <source>Commit history</source>
+        <translation>提交历史</translation>
+    </message>
+    <message>
+        <source>Copy commit ID</source>
+        <translation>复制提交 ID</translation>
+    </message>
+    <message>
+        <source>Newer commits</source>
+        <translation>较新的提交</translation>
+    </message>
+    <message>
+        <source>Older commits</source>
+        <translation>较早的提交</translation>
+    </message>
+    <message>
+        <source>File history</source>
+        <translation>文件历史</translation>
+    </message>
+    <message>
+        <source>No commits for this path.</source>
+        <translation>此路径下没有提交记录。</translation>
+    </message>
+    <message>
+        <source>Set as comparison base</source>
+        <translation>设为比较起点</translation>
+    </message>
+    <message>
+        <source>Clear comparison base</source>
+        <translation>取消比较起点</translation>
+    </message>
+    <message>
+        <source>Compare from %1 · Select another revision</source>
+        <translation>以 %1 为起点，选择另一个版本进行比较</translation>
+    </message>
+    <message>
+        <source>Space: set comparison base · Enter: view diff</source>
+        <translation>空格键设为比较起点 · 回车查看差异</translation>
+    </message>
+</context>
+<context>
+    <name>GitRemoteDialog</name>
+    <message>
+        <source>Add remote</source>
+        <translation>添加远端</translation>
+    </message>
+    <message>
+        <source>Fetch</source>
+        <translation>抓取</translation>
+    </message>
+    <message>
+        <source>Fetched. Local files are unchanged.</source>
+        <translation>已抓取，未改动本地文件。</translation>
+    </message>
+    <message>
+        <source>This branch is behind. Integrate upstream changes outside Harness, then fetch again.</source>
+        <translation>当前分支落后于上游。请在 Harness 外合入上游更改，再重新抓取。</translation>
+    </message>
+    <message>
+        <source>Only committed history will be sent. Your working files will not change.</source>
+        <translation>仅推送已提交的历史，不改动工作区文件。</translation>
+    </message>
+    <message>
+        <source>Publish branch</source>
+        <translation>发布分支</translation>
+    </message>
+    <message>
+        <source>Publish this branch and set its upstream. Only committed history will be sent.</source>
+        <translation>发布当前分支并设置上游。仅推送已提交的历史。</translation>
+    </message>
+    <message>
+        <source>Push</source>
+        <translation>推送</translation>
+    </message>
+    <message>
+        <source>Push branch</source>
+        <translation>推送分支</translation>
+    </message>
+    <message>
+        <source>Remote</source>
+        <translation>远端</translation>
+    </message>
+    <message>
+        <source>Remote name</source>
+        <translation>远端名称</translation>
+    </message>
+    <message>
+        <source>Repository URL</source>
+        <translation>仓库地址</translation>
+    </message>
+    <message>
+        <source>Use an existing repository. Git handles authentication. Do not paste a password or token.</source>
+        <translation>填写已有仓库的地址。由 Git 处理身份验证，请勿粘贴密码或令牌。</translation>
     </message>
 </context>
 </TS>

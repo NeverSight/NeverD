@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -19,19 +20,35 @@ RowLayout {
     signal closeRequested()
     spacing: 2
 
-    FontMetrics {
-        id: metrics
-        font.family: Theme.baseFont.family
-        font.pointSize: Theme.smallPointSize
+    // Only the name participates in measurement and keyboard navigation.
+    // Reserve the close target once, next to the active tab.
+    component TabPair: Row {
+        required property ActionButton button
     }
+    function buttonAt(index: int): ActionButton {
+        const pair = buttons.itemAt(singleDelegate ? 0 : index) as TabPair
+        return pair ? pair.button : null
+    }
+
     readonly property int closeWidth: Theme.rowHeight - 6
     readonly property var labels: views.map((view, i) => labelFor(view, i))
-    readonly property var widths: labels.map(label =>
-        Math.max(Theme.rowHeight, Math.ceil(metrics.advanceWidth(label)) + 2 * Theme.spaceSmall))
-    // Measure against the width without the picker. Otherwise making the
-    // picker visible can stop the strip expanding again when resized.
-    readonly property bool compact: views.length > 1 && closeWidth
-        + widths.reduce((sum, w) => sum + w + spacing, 0) + spacing + add.width + hide.width > width
+    // Measure against the space without the picker so growing the panel can
+    // bring all tabs back. Avoid creating a long strip even at minimum width.
+    readonly property real labelBudget: width - closeWidth - add.width - hide.width
+                                        - (views.length + 1) * spacing
+    readonly property bool singleDelegate: views.length > 1 && views.length * Theme.rowHeight > labelBudget
+    readonly property bool compact: {
+        if (views.length < 2) return false
+        if (singleDelegate) return true
+        // Use the actual rendered labels, not FontMetrics.advanceWidth().
+        // Fractional point sizes can round differently in a Quick button.
+        let total = 0
+        for (let i = 0; i < buttons.count; ++i) {
+            const item = buttonAt(i)
+            if (item) total += item.implicitWidth
+        }
+        return total > labelBudget
+    }
     onViewsChanged: picker.close()
     onVisibleChanged: if (!visible) picker.close()
 
@@ -45,20 +62,22 @@ RowLayout {
             spacing: tabs.spacing
             Repeater {
                 id: buttons
-                model: tabs.compact ? 1 : tabs.views.length
-                delegate: Row {
+                model: tabs.singleDelegate ? 1 : tabs.views.length
+                delegate: TabPair {
                     id: tab
                     required property int index
-                    readonly property int viewIndex: tabs.compact ? tabs.currentView : index
+                    readonly property int viewIndex: tabs.singleDelegate ? tabs.currentView : index
                     readonly property bool current: viewIndex === tabs.currentView
-                    property alias button: tabName
+                    button: tabName
+                    visible: !tabs.compact || current
                     ActionButton {
                         id: tabName
                         objectName: "sidebarTab" + tab.viewIndex
                         quiet: true
                         checked: tab.current
                         Accessible.selected: tab.current
-                        font: metrics.font
+                        font.family: Theme.baseFont.family
+                        font.pointSize: Theme.smallPointSize
                         leftPadding: Theme.spaceSmall
                         rightPadding: Theme.spaceSmall
                         // Paint one neutral face behind the name and its close
@@ -68,7 +87,7 @@ RowLayout {
                         rightInset: mirrored ? 0 : -extension
                         topInset: 2
                         bottomInset: 2
-                        width: Math.max(0, Math.min(tabs.widths[tab.viewIndex] || 0, strip.width - extension))
+                        width: Math.max(0, Math.min(implicitWidth, strip.width - extension))
                         text: tabs.labels[tab.viewIndex] || ""
                         hint: tab.viewIndex < tabs.views.length ? tabs.titleFor(tabs.views[tab.viewIndex]) : ""
                         onClicked: {
@@ -82,7 +101,7 @@ RowLayout {
                             const delta = (event.key === Qt.Key_Right) !== mirrored ? 1 : -1
                             const next = (tab.viewIndex + delta + tabs.views.length) % tabs.views.length
                             tabs.selected(next)
-                            buttons.itemAt(tabs.compact ? 0 : next).button.forceActiveFocus(Qt.TabFocusReason)
+                            tabs.buttonAt(next).forceActiveFocus(Qt.TabFocusReason)
                         }
                     }
                     ActionButton {
@@ -120,7 +139,7 @@ RowLayout {
     }
     SearchPicker {
         id: picker
-        width: tabs.width
+        parent: tabs
         filterName: "sidebarTabQuery"
         listName: "sidebarTabRows"
         titleRole: "title"

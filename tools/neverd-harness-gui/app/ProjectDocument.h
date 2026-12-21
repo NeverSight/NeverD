@@ -12,8 +12,10 @@
 
 #include "SourceSyntax.h"
 
+#include <QPoint>
 #include <QPointer>
 #include <QQuickTextDocument>
+#include <QTextCursor>
 #include <QTextDocument>
 
 namespace neverd::harness {
@@ -31,6 +33,7 @@ class ProjectDocument : public QObject {
   Q_PROPERTY(QString language READ language NOTIFY opened)
   Q_PROPERTY(QString encoding READ encoding NOTIFY opened)
   Q_PROPERTY(QString indentation READ indentation NOTIFY opened)
+  Q_PROPERTY(bool newFile READ newFile NOTIFY modifiedChanged)
   Q_PROPERTY(bool modified READ modified NOTIFY modifiedChanged)
   Q_PROPERTY(bool conflict READ conflict NOTIFY problemChanged)
   Q_PROPERTY(QString problem READ problem NOTIFY problemChanged)
@@ -42,6 +45,7 @@ public:
   QString language() const;
   QString encoding() const;
   QString indentation() const;
+  bool newFile() const;
   bool modified() const;
   bool conflict() const;
   QString problem() const;
@@ -53,13 +57,24 @@ public:
   Q_INVOKABLE bool save(const QStringList &objects);
   Q_INVOKABLE bool reload(const QStringList &objects);
   Q_INVOKABLE void style(const QString &language, const QVariantMap &palette);
+  /// Add space below shorter lines in the two read-only diff projections.
+  Q_INVOKABLE void alignReviewRows(ProjectDocument *other);
   Q_INVOKABLE int lineStart(int number) const;
   Q_INVOKABLE int lineAt(int position) const;
+  /// A reopened file may now have fewer lines or a different grapheme here.
+  Q_INVOKABLE int restorePosition(int line, int column) const;
   Q_INVOKABLE QVariantList visibleLines(int first, int last) const;
+  /// Follow the original selection through replacement and undo, independently
+  /// of the moving cursor used to display each match.
+  Q_INVOKABLE bool limitFind(int first, int last);
+  Q_INVOKABLE void clearFind();
+  /// (one-based current match or zero, total matches).
+  Q_INVOKABLE QPoint matchCount(const QString &term, int position,
+                                bool matchCase, bool wholeWord);
   Q_INVOKABLE int findText(const QString &term, int start, bool backward,
-                           bool matchCase) const;
+                           bool matchCase, bool wholeWord = false);
   Q_INVOKABLE int replaceAll(const QString &term, const QString &replacement,
-                             bool matchCase);
+                             bool matchCase, bool wholeWord = false);
   Q_INVOKABLE int replace(int start, int end, const QString &replacement);
 
 signals:
@@ -70,6 +85,16 @@ signals:
 private:
   bool fail(const QString &message, bool conflict = false);
   bool unchanged(const QStringList &objects) const;
+  const QList<int> &matches(const QString &term, bool matchCase,
+                            bool wholeWord);
+  QTextCursor FindStart;
+  QTextCursor FindEnd;
+  struct {
+    QString Term;
+    bool MatchCase = false;
+    bool WholeWord = false;
+    QList<int> Positions;
+  } Search;
   QPointer<QTextDocument> Document;
   QPointer<syntax::EditorHighlighter> Highlighter;
   QString Root;

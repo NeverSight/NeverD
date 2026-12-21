@@ -18,6 +18,18 @@ Item {
         xScale: icon.directional && icon.LayoutMirroring.enabled ? -1 : 1
     }
     Shape {
+        // Software Shapes can paint outside a scrolling form. Isolate only
+        // glyphs crossing its edge, never the text or a whole form texture.
+        readonly property Flickable formViewport: {
+            if (!icon.visible || GraphicsInfo.api !== GraphicsInfo.Software) return null
+            for (let node = icon.parent; node; node = node.parent) {
+                const form = node as FormScrollView
+                if (form) return form.contentItem as Flickable
+            }
+            return null
+        }
+        layer.enabled: formViewport !== null && Theme.clipsGlyph(icon, formViewport)
+
         // Codicons 0.0.36 supplies search and source-control on a 24-unit canvas.
         width: icon.name === "search" || icon.name === "git" ? 24 : 16
         height: width

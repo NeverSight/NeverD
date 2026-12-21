@@ -20,6 +20,12 @@ FocusScope {
     readonly property bool diff: !!revision
     readonly property bool showHunks: diff && revision.hunkCount > 0
     property string diffTitle
+    readonly property string revisionLabel: !revision?.diffCommit ? ""
+        : (revision.diffBase ? revision.diffBase.slice(0, 8) + " → " : "") + revision.diffCommit.slice(0, 8)
+    property bool sideBySide: false
+    // Leave each side at least 24 columns plus its line-number gutter.
+    readonly property bool splitAvailable: showHunks && width >= Math.max(500, 128 + metrics.advanceWidth("0") * 48)
+    onSplitAvailableChanged: if (!splitAvailable && sideBySide) setSplit(false)
     property alias document: buffer
     readonly property alias input: editor
     readonly property bool dirty: !diff && buffer.modified
@@ -55,9 +61,20 @@ FocusScope {
     onSyntaxPaletteChanged: restyle()
     onVisibleChanged: if (visible && ready) Qt.callLater(updateRows)
     function showDiff(name, content) {
+        const keepSplit = sideBySide
+        sideBySide = false
         diffTitle = name
         editor.text = content
-        reset()
+        // Open read-only history on the first hunk, not the patch preamble.
+        // Keep staging an explicit choice for index and worktree reviews.
+        reset(revision.diffCommit && revision.hunkCount ? revision.nextHunk(0, false) : 1)
+        if (keepSplit && splitAvailable) setSplit(true)
+    }
+    function setSplit(enabled) {
+        if (enabled && searching) closeSearch()
+        sideBySide = enabled
+        if (visible) focusEditor()
+        if (!enabled) Qt.callLater(reveal)
     }
     function reset(first = 1) {
         editor.cursorPosition = 0
@@ -69,8 +86,21 @@ FocusScope {
         if (first !== 1) jump(first)
         Qt.callLater(reveal)
     }
+    // A closed file leaves a location, not an undo stack, selection or
+    // copy of its contents. Reopen always reads the project file afresh.
+    function location() {
+        return { path: buffer.path, line, column, wrapped, left: scroller.contentX, top: scroller.contentY }
+    }
+    function restore(point) {
+        wrapped = point.wrapped
+        editor.cursorPosition = buffer.restorePosition(point.line, point.column)
+        scroller.contentX = point.left
+        scroller.contentY = point.top
+        Qt.callLater(reveal)
+    }
     function focusEditor() {
-        editor.forceActiveFocus(Qt.ShortcutFocusReason)
+        if (split.item) split.item.focusCode()
+        else editor.forceActiveFocus(Qt.ShortcutFocusReason)
     }
     function jump(address) {
         const count = buffer.lineAt(editor.length)
@@ -89,14 +119,14 @@ FocusScope {
         return true
     }
     function updateRows() {
-        if (!ready || !visible || scroller.width <= 0) return
+        if (!ready || !visible || sideBySide || scroller.width <= 0) return
         const top = Math.max(0, scroller.contentY)
         const first = Math.max(0, editor.positionAt(0, top))
         const last = editor.positionAt(0, Math.min(editor.height, top + scroller.height))
         rows = buffer.visibleLines(first, last < 0 ? editor.length : last)
     }
     function reveal() {
-        if (!visible || !ready) return
+        if (!visible || !ready || sideBySide) return
         pane.stopWheel()
         sideWheel.stop()
         scroller.cancelFlick()
@@ -119,23 +149,50 @@ FocusScope {
         column = editor.cursorPosition - buffer.lineStart(line) + 1
         if (editor.activeFocus) Qt.callLater(reveal)
     }
+    readonly property bool finding: mode === "find" || mode === "replace"
+    readonly property string optionKeys: Qt.platform.os === "osx" ? "Ctrl+Alt+" : "Alt+"
+    property point matchInfo: Qt.point(0, 0)
+    Timer {
+        id: recount
+        interval: 90
+        onTriggered: {
+            const at = editor.selectionEnd - editor.selectionStart === term.length ? editor.selectionStart : -1
+            page.matchInfo = buffer.matchCount(term.text, at, exact.checked, whole.checked)
+        }
+    }
+    function refreshMatches() {
+        if (!ready || !finding) return
+        note = ""
+        if (term.length) recount.restart()
+        else recount.stop()
+    }
+    function clearScope() {
+        recount.stop()
+        scoped.checked = false
+        buffer.clearFind()
+    }
     function search(action) {
         if (!visible) return
+        // Search the full patch, including headers and both sides.
+        if (sideBySide) setSplit(false)
         note = ""
         mode = action
         if (action === "line") {
+            clearScope()
             term.text = String(line)
-        } else if (editor.selectedText && !editor.selectedText.includes("\n")) {
+        } else if (!scoped.checked && editor.selectedText && !editor.selectedText.includes("\n")) {
             term.text = editor.selectedText
         } else if (term.lastMode === "line") {
             term.clear()
         }
         term.lastMode = action
+        refreshMatches()
         term.forceActiveFocus(Qt.ShortcutFocusReason)
         term.selectAll()
     }
     function closeSearch() {
         mode = ""
+        clearScope()
         note = ""
         if (visible) focusEditor()
     }
@@ -146,7 +203,7 @@ FocusScope {
         }
         if (!term.length) return
         const start = from >= 0 ? from : previous ? editor.selectionStart : editor.selectionEnd
-        const pos = buffer.findText(term.text, start, previous, exact.checked)
+        const pos = buffer.findText(term.text, start, previous, exact.checked, whole.checked)
         note = pos < 0 ? qsTr("No matches") : ""
         if (pos >= 0) {
             editor.select(pos, pos + term.length)
@@ -157,7 +214,7 @@ FocusScope {
         if (!term.length || diff) return
         const start = editor.selectionStart
         if (editor.selectionEnd - start !== term.length ||
-            buffer.findText(term.text, start, false, exact.checked) !== start) {
+            buffer.findText(term.text, start, false, exact.checked, whole.checked) !== start) {
             next(false)
             return
         }
@@ -166,8 +223,8 @@ FocusScope {
     }
     function replaceAll() {
         if (!term.length || diff) return
-        const count = buffer.replaceAll(term.text, replaceWith.text, exact.checked)
-        note = qsTr("Replaced: %1").arg(count)
+        const count = buffer.replaceAll(term.text, replaceWith.text, exact.checked, whole.checked)
+        note = count < 0 ? qsTr("Replacement exceeds the file size limit.") : qsTr("Replaced: %1").arg(count)
         reveal()
     }
     function change(backward) {
@@ -177,12 +234,17 @@ FocusScope {
         if (!target) return
         focusEditor()
         jump(target)
+        if (split.item) {
+            split.item.moveTo(target)
+            return
+        }
         // Show the change even when the hunk header was near the bottom.
         scroller.contentX = 0
         scroller.contentY = Math.max(0, Math.min(editor.cursorRectangle.y - metrics.height,
                                                 scroller.contentHeight - scroller.height))
     }
     function toggleWrap() {
+        if (sideBySide) setSplit(false)
         wrapped = !wrapped
         Qt.callLater(reveal)
     }
@@ -267,13 +329,25 @@ FocusScope {
         onActivated: page.search("line")
     }
     Shortcut { enabled: page.visible && page.acceptShortcuts; sequence: "Alt+Z"; onActivated: page.toggleWrap() }
+    Shortcut {
+        enabled: page.visible && page.acceptShortcuts && page.finding
+        id: wholeKey
+        sequence: page.optionKeys + "W"
+        onActivated: whole.click()
+    }
+    Shortcut {
+        enabled: page.visible && page.acceptShortcuts && page.finding && scoped.enabled
+        id: selectionKey
+        sequence: page.optionKeys + "L"
+        onActivated: scoped.click()
+    }
     Shortcut { enabled: page.visible && page.acceptShortcuts && page.searching; sequence: "F3"; onActivated: page.next(false) }
     Shortcut { enabled: page.visible && page.acceptShortcuts && page.searching; sequence: "Shift+F3"; onActivated: page.next(true) }
     Shortcut { enabled: page.visible && page.acceptShortcuts && page.showHunks; sequence: "F7"; onActivated: page.change(false) }
     Shortcut { enabled: page.visible && page.acceptShortcuts && page.showHunks; sequence: "Shift+F7"; onActivated: page.change(true) }
     Shortcut {
         sequence: "Ctrl+Return"
-        enabled: page.acceptShortcuts && editor.activeFocus && stageBlock.visible && stageBlock.enabled
+        enabled: page.acceptShortcuts && (editor.activeFocus || split.activeFocus) && stageBlock.visible && stageBlock.enabled
         autoRepeat: false
         onActivated: stageBlock.click()
     }
@@ -282,23 +356,30 @@ FocusScope {
         if (searching) closeSearch()
     }
 
+    component FindTool: ActionButton {
+        implicitWidth: Theme.navigationHeight
+        implicitHeight: Theme.navigationHeight
+    }
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
-        RowLayout {
+        GridLayout {
             Layout.fillWidth: true
             Layout.margins: Theme.spaceSmall
-            spacing: Theme.spaceTiny
             visible: page.searching
+            columns: page.finding && width < options.implicitWidth + 210 ? 1 : 2
+            rowSpacing: Theme.spaceTiny
+            columnSpacing: Theme.spaceSmall
             QueryField {
                 id: term
                 objectName: "editorFind"
                 property string lastMode
                 Layout.fillWidth: true
                 Layout.minimumWidth: 60
+                implicitHeight: Theme.navigationHeight
                 glyph: page.mode === "line" ? "go_to" : "search"
                 placeholderText: page.mode === "line" ? qsTranslate("SourceBar", "Go to line") : qsTr("Find")
-                onTextEdited: page.note = ""
+                onTextChanged: page.refreshMatches()
                 onAccepted: page.next(false)
                 Keys.onPressed: event => {
                     if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) &&
@@ -308,70 +389,141 @@ FocusScope {
                     }
                 }
             }
-            ActionButton {
-                id: exact
-                visible: page.mode !== "line"
-                text: "Aa"
-                hint: qsTr("Match case")
-                quiet: true
-                checked: false
-                checkable: true
-                onClicked: page.note = ""
+            RowLayout {
+                id: options
+                spacing: 0
+                Layout.alignment: Qt.AlignRight
+                Label {
+                    objectName: "editorMatches"
+                    textFormat: Text.PlainText
+                    visible: page.finding && page.width >= 310
+                    Layout.preferredWidth: Math.ceil(Theme.baseMetrics.advanceWidth("99 / 99")) + Theme.spaceSmall
+                    Layout.maximumWidth: page.width / 4
+                    horizontalAlignment: Text.AlignHCenter
+                    text: term.length ? page.matchInfo.x + " / " + page.matchInfo.y : ""
+                    color: page.matchInfo.y ? Theme.secondary : Theme.attention
+                    font.pointSize: Theme.smallPointSize
+                    elide: Text.ElideLeft
+                    ThemedToolTip { visible: matchesHover.hovered && parent.truncated; text: parent.text }
+                    HoverHandler { id: matchesHover }
+                }
+                FindTool {
+                    id: exact
+                    objectName: "editorMatchCase"
+                    visible: page.finding
+                    glyph: "case_sensitive"
+                    hint: qsTr("Match case")
+                    checkable: true
+                    onClicked: page.refreshMatches()
+                }
+                FindTool {
+                    id: whole
+                    objectName: "editorWholeWord"
+                    visible: page.finding
+                    glyph: "whole_word"
+                    hint: qsTr("Match whole word") + " · " + wholeKey.nativeText
+                    checkable: true
+                    onClicked: page.refreshMatches()
+                }
+                FindTool {
+                    id: scoped
+                    objectName: "editorFindSelection"
+                    visible: page.finding
+                    enabled: checked || editor.selectionStart !== editor.selectionEnd
+                    glyph: "list_selection"
+                    hint: qsTr("Find in selection") + " · " + selectionKey.nativeText
+                    checkable: true
+                    onClicked: {
+                        if (checked) checked = buffer.limitFind(editor.selectionStart, editor.selectionEnd)
+                        else buffer.clearFind()
+                        page.refreshMatches()
+                    }
+                }
+                FindTool {
+                    visible: page.finding
+                    glyph: "parent_dir"
+                    hint: qsTr("Previous match")
+                    onClicked: page.next(true)
+                }
+                FindTool {
+                    glyph: page.mode === "line" ? "enter" : "latest"
+                    hint: page.mode === "line" ? qsTranslate("SourceBar", "Go to line") : qsTr("Next match")
+                    onClicked: page.next(false)
+                }
+                FindTool {
+                    visible: !page.diff && page.finding
+                    glyph: "replace"
+                    hint: qsTranslate("PathDialog", "Replace")
+                    checked: page.mode === "replace"
+                    onClicked: page.mode = checked ? "find" : "replace"
+                }
+                FindTool {
+                    glyph: "close_small"
+                    hint: qsTr("Close")
+                    onClicked: page.closeSearch()
+                }
             }
-            ActionButton {
-                visible: page.mode !== "line"
-                glyph: "parent_dir"
-                hint: qsTr("Previous match")
-                onClicked: page.next(true)
-            }
-            ActionButton {
-                glyph: page.mode === "line" ? "enter" : "latest"
-                hint: page.mode === "line" ? qsTranslate("SourceBar", "Go to line") : qsTr("Next match")
-                onClicked: page.next(false)
-            }
-            ActionButton {
-                visible: !page.diff && page.mode !== "line"
-                glyph: "replace"
-                hint: qsTranslate("PathDialog", "Replace")
-                checked: page.mode === "replace"
-                onClicked: page.mode = checked ? "find" : "replace"
-            }
-            ActionButton {
-                glyph: "close_small"
-                hint: qsTr("Close")
-                onClicked: page.closeSearch()
-            }
-        }
-        RowLayout {
-            visible: page.mode === "replace"
-            Layout.fillWidth: true
-            Layout.leftMargin: Theme.spaceSmall
-            Layout.rightMargin: Theme.spaceSmall
-            Layout.bottomMargin: Theme.spaceSmall
-            spacing: Theme.spaceTiny
             Field {
                 id: replaceWith
                 objectName: "editorReplace"
+                visible: page.mode === "replace"
                 Layout.fillWidth: true
+                Layout.minimumWidth: 60
+                implicitHeight: Theme.navigationHeight
                 placeholderText: qsTranslate("PathDialog", "Replace")
                 Accessible.name: placeholderText
                 onAccepted: page.replaceCurrent()
             }
-            ActionButton {
-                glyph: "replace"
-                hint: qsTranslate("PathDialog", "Replace")
-                enabled: !!term.length
-                onClicked: page.replaceCurrent()
+            RowLayout {
+                visible: page.mode === "replace"
+                Layout.alignment: Qt.AlignRight
+                spacing: Theme.spaceTiny
+                ActionButton {
+                    glyph: "replace"
+                    hint: qsTranslate("PathDialog", "Replace")
+                    text: parent.replacementsFit ? hint : ""
+                    implicitHeight: Theme.navigationHeight
+                    enabled: !!term.length
+                    onClicked: page.replaceCurrent()
+                }
+                ActionButton {
+                    glyph: "replace_all"
+                    objectName: "replaceAll"
+                    hint: qsTr("Replace all")
+                    text: parent.replacementsFit ? hint : ""
+                    implicitHeight: Theme.navigationHeight
+                    enabled: !!term.length
+                    onClicked: page.replaceAll()
+                }
+                readonly property bool replacementsFit: Theme.baseMetrics.advanceWidth(
+                    qsTranslate("PathDialog", "Replace") + qsTr("Replace all")) + 100 <= options.implicitWidth
             }
-            ActionButton {
-                glyph: "replace_all"
-                objectName: "replaceAll"
-                hint: qsTr("Replace all")
-                enabled: !!term.length
-                onClicked: page.replaceAll()
+        }
+        Loader {
+            id: split
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.topMargin: Theme.spaceSmall
+            active: page.sideBySide && !!page.diffTitle
+            visible: active
+            sourceComponent: GitSplitView {
+                revision: page.revision
+                patchRow: page.line
+                language: tools.fileLanguage(page.title, "")
+                codeFont: editor.font
+                onRowActivated: row => {
+                    const start = buffer.lineStart(row)
+                    if (start >= 0) editor.cursorPosition = start
+                }
+            }
+            // Wait for both read-only documents to attach before measuring.
+            onLoaded: {
+                item.alignRows()
+                item.moveTo(page.line)
             }
         }
         RowLayout {
+            visible: !page.sideBySide
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.topMargin: Theme.spaceSmall
@@ -515,7 +667,7 @@ FocusScope {
                         font.pointSize: Theme.codePointSize
                         font.hintingPreference: Theme.baseFont.hintingPreference
                         tabStopDistance: metrics.advanceWidth(buffer.indentation.length === 2 ? "  " : "    ")
-                        color: Theme.text
+                        color: Theme.prose
                         wrapMode: page.wrapped ? TextEdit.WrapAnywhere : TextEdit.NoWrap
                         horizontalAlignment: Text.AlignLeft
                         readOnly: page.diff
@@ -526,7 +678,10 @@ FocusScope {
                         Accessible.name: page.title
                         ContextMenu.menu: EditMenu { editor: page.input }
                         Keys.onPressed: event => page.editKey(event)
+                        onSelectionStartChanged: if (page.finding) recount.restart()
+                        onSelectionEndChanged: if (page.finding) recount.restart()
                         onTextChanged: if (page.ready) {
+                            if (page.finding) recount.restart()
                             page.trackCursor()
                             Qt.callLater(page.updateRows)
                         }
@@ -613,7 +768,8 @@ FocusScope {
                 id: noteText
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                text: page.note || (page.diff ? page.title : buffer.encoding)
+                text: page.note || (page.revisionLabel ? page.revisionLabel + "  ·  " + page.title
+                                    : page.diff ? page.title : buffer.encoding)
                 textFormat: Text.PlainText
                 color: page.note ? Theme.attention : Theme.secondary
                 font.pointSize: Theme.smallPointSize
@@ -637,7 +793,18 @@ FocusScope {
                 onClicked: page.search("line")
             }
             ActionButton {
+                objectName: "gitSplitButton"
+                visible: page.splitAvailable
+                glyph: page.sideBySide ? "diff_single" : "split_horizontal"
+                text: page.width > 720 ? hint : ""
+                font.pointSize: Theme.smallPointSize
+                Layout.maximumWidth: Math.max(Theme.rowHeight, page.width * 0.23)
+                hint: page.sideBySide ? qsTr("Unified diff") : qsTr("Compare side by side")
+                onClicked: page.setSplit(!page.sideBySide)
+            }
+            ActionButton {
                 objectName: "editorWrap"
+                visible: !page.sideBySide
                 checked: page.wrapped
                 glyph: "wrap"
                 hint: qsTranslate("SourceBar", "Word wrap")

@@ -112,6 +112,9 @@ public:
   std::function<bool(const QJsonObject &, QString &)> Audit;
   std::shared_ptr<const AnswerSchema> OutputSchema;
   bool AllowTextContinuation = false;
+  // An isolated study catalog, not permission to run a script in chat.
+  bool CalculationTrial = false;
+  QString CalculationSystem;
   bool CompactOnly = false;
   QString requestPhase() const;
   QJsonObject CompactSelection;
@@ -178,6 +181,10 @@ private:
     ModelProfile Request;
     QString Reason, Preferred;
     bool NeedsJudge = false;
+    int ReviewTokens = 0;
+    bool VerifyCalculation = false;
+    int ExpectedOutputSavings = 0;
+    qint64 CalculationCost = 0;
   };
   TurnProfile profileForTurn() const;
   bool startEffortJudge(TurnProfile &turn);
@@ -258,6 +265,9 @@ private:
   ModelProfile Profile;
   // Only posted answer requests, never estimates or background summaries.
   QJsonObject AnswerEffort;
+  // Keep request sizing and receipt calibration on the same instructions.
+  int ReviewTokens = 0;
+  bool CompactCalculation = false;
   // The verdict is scoped to this user turn, including transport retries.
   bool JudgingEffort = false;
   QString EffortVerdict;

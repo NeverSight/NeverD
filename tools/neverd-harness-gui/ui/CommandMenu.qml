@@ -291,7 +291,7 @@ Popup {
             onClicked: menu.choose(modelData)
             background: Rectangle {
                 radius: Theme.toolRadius
-                color: row.highlighted ? Theme.commandSelection : row.down ? Theme.pressed
+                color: row.highlighted ? Theme.rowSelected : row.down ? Theme.pressed
                      : row.hovered ? Theme.chip : "transparent"
                 border.width: Theme.highContrast && (row.highlighted || row.hovered) ? 1 : 0
                 border.color: row.highlighted ? Theme.focusBorder : Theme.toolHoverBorder
@@ -304,7 +304,7 @@ Popup {
                 Icon {
                     name: row.modelData.icon
                     opacity: row.modelData.token && name !== "check" ? 0 : 1
-                    color: Theme.highContrast ? (row.highlighted ? Theme.commandSelectionText : Theme.menuText)
+                    color: Theme.highContrast ? (row.highlighted ? Theme.pickerTitle : Theme.menuText)
                          : name === "check" ? Theme.resultInk
                          : row.modelData.key === "stop" ? Theme.error
                          : row.highlighted ? Theme.activityInk : Theme.secondary
@@ -315,7 +315,7 @@ Popup {
                     text: row.modelData.token || "/" + row.modelData.key
                     horizontalAlignment: Text.AlignLeft
                     elide: Text.ElideRight
-                    color: row.highlighted ? Theme.commandSelectionText : Theme.menuText
+                    color: row.highlighted ? Theme.pickerTitle : Theme.menuText
                     font.weight: Font.Medium
                     Layout.preferredWidth: Math.min(Math.ceil(Theme.baseMetrics.advanceWidth("/progress")) + Theme.spaceMedium, row.width * 0.34)
                 }
@@ -325,7 +325,7 @@ Popup {
                     font.pointSize: Theme.smallPointSize
                     verticalAlignment: Text.AlignVCenter
                     elide: Text.ElideRight
-                    color: row.highlighted ? Theme.commandSelectionText : Theme.secondary
+                    color: row.highlighted ? Theme.rowSelectedText : Theme.secondary
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     Layout.fillHeight: true
@@ -336,7 +336,7 @@ Popup {
                     // Reserve the marker column so moving never re-elides a label.
                     visible: row.width >= 320
                     opacity: row.highlighted ? 1 : 0
-                    name: "enter"; color: Theme.highContrast ? Theme.commandSelectionText : Theme.activityInk
+                    name: "enter"; color: Theme.highContrast ? Theme.rowSelectedText : Theme.secondary
                     Layout.preferredWidth: 16; Layout.preferredHeight: 16
                 }
             }

@@ -122,6 +122,26 @@
         <source>Unstage block</source>
         <translation>Unstage block</translation>
     </message>
+    <message>
+        <source>Match whole word</source>
+        <translation>Match whole word</translation>
+    </message>
+    <message>
+        <source>Find in selection</source>
+        <translation>Find in selection</translation>
+    </message>
+    <message>
+        <source>Replacement exceeds the file size limit.</source>
+        <translation>Replacement exceeds the file size limit.</translation>
+    </message>
+    <message>
+        <source>Compare side by side</source>
+        <translation>Compare side by side</translation>
+    </message>
+    <message>
+        <source>Unified diff</source>
+        <translation>Unified diff</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -176,6 +196,18 @@
     <message>
         <source>Save all</source>
         <translation>Save all</translation>
+    </message>
+    <message>
+        <source>Copy relative path</source>
+        <translation>Copy relative path</translation>
+    </message>
+    <message>
+        <source>Reopen closed file</source>
+        <translation>Reopen closed file</translation>
+    </message>
+    <message>
+        <source>Close other saved files</source>
+        <translation>Close other saved files</translation>
     </message>
 </context>
 <context>
@@ -251,6 +283,30 @@
     <message>
         <source>Commit staged</source>
         <translation>Commit staged</translation>
+    </message>
+    <message>
+        <source>Filter by path</source>
+        <translation>Filter by path</translation>
+    </message>
+    <message>
+        <source>%1 ahead, %2 behind</source>
+        <translation>%1 ahead, %2 behind</translation>
+    </message>
+    <message>
+        <source>Fetch or push…</source>
+        <translation>Fetch or push…</translation>
+    </message>
+    <message>
+        <source>Initial branch</source>
+        <translation>Initial branch</translation>
+    </message>
+    <message>
+        <source>Initialize repository</source>
+        <translation>Initialize repository</translation>
+    </message>
+    <message>
+        <source>Pushed to remote.</source>
+        <translation>Pushed to remote.</translation>
     </message>
 </context>
 <context>
@@ -486,6 +542,10 @@
     <message>
         <source>Complex or multi-part question</source>
         <translation>Complex or multi-part question</translation>
+    </message>
+    <message>
+        <source>Soft reasoning target: %1 tokens</source>
+        <translation>Soft reasoning target: %1 tokens</translation>
     </message>
     <message>
         <source>Historical task feedback</source>
@@ -4310,6 +4370,54 @@ Notes, scripts and reports appear here.</translation>
         <source>The diff changed. Refresh and review it again.</source>
         <translation>The diff changed. Refresh and review it again.</translation>
     </message>
+    <message>
+        <source>Check out a branch before publishing.</source>
+        <translation>Check out a branch before publishing.</translation>
+    </message>
+    <message>
+        <source>Could not add the remote. Check its name and address.</source>
+        <translation>Could not add the remote. Check its name and address.</translation>
+    </message>
+    <message>
+        <source>Create a commit before publishing.</source>
+        <translation>Create a commit before publishing.</translation>
+    </message>
+    <message>
+        <source>Enter a valid branch name.</source>
+        <translation>Enter a valid branch name.</translation>
+    </message>
+    <message>
+        <source>Fetch failed. Check the remote, branch and Git authentication.</source>
+        <translation>Fetch failed. Check the remote, branch and Git authentication.</translation>
+    </message>
+    <message>
+        <source>Protected project files occur in this history. Review them outside Harness.</source>
+        <translation>Protected project files occur in this history. Review them outside Harness.</translation>
+    </message>
+    <message>
+        <source>Push not confirmed. Check the remote and Git authentication before retrying.</source>
+        <translation>Push not confirmed. Check the remote and Git authentication before retrying.</translation>
+    </message>
+    <message>
+        <source>Push rejected. Fetch and integrate the remote changes first.</source>
+        <translation>Push rejected. Fetch and integrate the remote changes first.</translation>
+    </message>
+    <message>
+        <source>Pushed, but the upstream was not set. Check the tracking branch.</source>
+        <translation>Pushed, but the upstream was not set. Check the tracking branch.</translation>
+    </message>
+    <message>
+        <source>Select a configured remote.</source>
+        <translation>Select a configured remote.</translation>
+    </message>
+    <message>
+        <source>The branch or remote changed. Review it again.</source>
+        <translation>The branch or remote changed. Review it again.</translation>
+    </message>
+    <message>
+        <source>Use one HTTPS, SSH or local address without a password, token or query.</source>
+        <translation>Use one HTTPS, SSH or local address without a password, token or query.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -6320,6 +6428,123 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Home</source>
         <translation>Home</translation>
+    </message>
+</context>
+<context>
+    <name>GitSplitView</name>
+    <message>
+        <source>Index</source>
+        <translation>Index</translation>
+    </message>
+    <message>
+        <source>Working tree</source>
+        <translation>Working tree</translation>
+    </message>
+    <message>
+        <source>Parent</source>
+        <translation>Parent</translation>
+    </message>
+</context>
+<context>
+    <name>GitHistoryDialog</name>
+    <message>
+        <source>Changed files</source>
+        <translation>Changed files</translation>
+    </message>
+    <message>
+        <source>Commit history</source>
+        <translation>Commit history</translation>
+    </message>
+    <message>
+        <source>Copy commit ID</source>
+        <translation>Copy commit ID</translation>
+    </message>
+    <message>
+        <source>Newer commits</source>
+        <translation>Newer commits</translation>
+    </message>
+    <message>
+        <source>Older commits</source>
+        <translation>Older commits</translation>
+    </message>
+    <message>
+        <source>File history</source>
+        <translation>File history</translation>
+    </message>
+    <message>
+        <source>No commits for this path.</source>
+        <translation>No commits for this path.</translation>
+    </message>
+    <message>
+        <source>Set as comparison base</source>
+        <translation>Set as comparison base</translation>
+    </message>
+    <message>
+        <source>Clear comparison base</source>
+        <translation>Clear comparison base</translation>
+    </message>
+    <message>
+        <source>Compare from %1 · Select another revision</source>
+        <translation>Compare from %1 · Select another revision</translation>
+    </message>
+    <message>
+        <source>Space: set comparison base · Enter: view diff</source>
+        <translation>Space: set comparison base · Enter: view diff</translation>
+    </message>
+</context>
+<context>
+    <name>GitRemoteDialog</name>
+    <message>
+        <source>Add remote</source>
+        <translation>Add remote</translation>
+    </message>
+    <message>
+        <source>Fetch</source>
+        <translation>Fetch</translation>
+    </message>
+    <message>
+        <source>Fetched. Local files are unchanged.</source>
+        <translation>Fetched. Local files are unchanged.</translation>
+    </message>
+    <message>
+        <source>This branch is behind. Integrate upstream changes outside Harness, then fetch again.</source>
+        <translation>This branch is behind. Integrate upstream changes outside Harness, then fetch again.</translation>
+    </message>
+    <message>
+        <source>Only committed history will be sent. Your working files will not change.</source>
+        <translation>Only committed history will be sent. Your working files will not change.</translation>
+    </message>
+    <message>
+        <source>Publish branch</source>
+        <translation>Publish branch</translation>
+    </message>
+    <message>
+        <source>Publish this branch and set its upstream. Only committed history will be sent.</source>
+        <translation>Publish this branch and set its upstream. Only committed history will be sent.</translation>
+    </message>
+    <message>
+        <source>Push</source>
+        <translation>Push</translation>
+    </message>
+    <message>
+        <source>Push branch</source>
+        <translation>Push branch</translation>
+    </message>
+    <message>
+        <source>Remote</source>
+        <translation>Remote</translation>
+    </message>
+    <message>
+        <source>Remote name</source>
+        <translation>Remote name</translation>
+    </message>
+    <message>
+        <source>Repository URL</source>
+        <translation>Repository URL</translation>
+    </message>
+    <message>
+        <source>Use an existing repository. Git handles authentication. Do not paste a password or token.</source>
+        <translation>Use an existing repository. Git handles authentication. Do not paste a password or token.</translation>
     </message>
 </context>
 </TS>
