@@ -4024,19 +4024,35 @@ QString HarnessLoop::checkpointHint() const {
                 .arg(ImportFacts.count('\n'));
   return hint;
 }
+
+void HarnessLoop::checkPreviewDeadline() {
+  if (!joiningPreview())
+    return;
+  // A native timer can wake just before the elapsed clock reaches the
+  // deadline. Wait only for the remainder of the original join budget.
+  const auto remaining = model_limits::kPreviewJoinMs - PreviewWait.elapsed();
+  if (remaining > 0) {
+    QTimer::singleShot(static_cast<int>(remaining), Qt::PreciseTimer, this,
+                       &HarnessLoop::checkPreviewDeadline);
+    return;
+  }
+  emit previewUnused();
+}
+
 void HarnessLoop::resolvePreview(const QString &summary) {
   if (!PreviewPending)
     return;
   PreviewPending = false;
+  const bool joining = joiningPreview();
+  const auto waited = joining ? PreviewWait.elapsed() : 0;
   if (!summary.isEmpty() && Prepared.Summarized &&
-      (!joiningPreview() ||
-       PreviewWait.elapsed() < model_limits::kPreviewJoinMs))
+      waited < model_limits::kPreviewJoinMs)
     Prepared.Summary = summary;
   else
     Prepared = {};
-  if (!joiningPreview())
+  if (!joining)
     return;
-  Budget->Turn.Phases.PreviewJoinMs = PreviewWait.elapsed();
+  Budget->Turn.Phases.PreviewJoinMs = waited;
   PreviewWait.invalidate();
   // Cancellation can resolve the worker synchronously. Let the owning
   // runtime finish cancelling the foreground before considering a fallback.
@@ -4292,11 +4308,7 @@ void HarnessLoop::beginCompaction(bool forReplay) {
              Prepared.Retained == RetainedGroups && groupsFrom > 0) {
     if (PreviewPending) {
       PreviewWait.start();
-      QTimer::singleShot(model_limits::kPreviewJoinMs, Qt::PreciseTimer, this,
-                         [this] {
-                           if (joiningPreview())
-                             emit previewUnused();
-                         });
+      checkPreviewDeadline();
       emit changed();
       return;
     }

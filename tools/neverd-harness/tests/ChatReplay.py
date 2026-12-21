@@ -2603,8 +2603,9 @@ def preview_join():
                     assert bool(phases.get("prepared")) == reused, phases
                     assert ("previewJoinMs" in phases) == wait
                     if mode == "timeout":
-                        assert phases["previewJoinMs"] >= 250
+                        assert phases["previewJoinMs"] >= 250, phases
                     if reused:
+                        assert 0 <= phases["previewJoinMs"] < 250, phases
                         assert "summary" not in phases
                         assert phases["background"]["summary"]["requests"] == 1
                     elif due:

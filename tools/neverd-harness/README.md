@@ -2939,7 +2939,9 @@ can finish within a 250 ms wait budget. No new background work is scheduled.
 A late or failed preview is discarded; ordinary foreground compaction
 continues under its original deadline. Cancelling the turn cancels both.
 `contextUsage.joiningPreview` indicates the wait; `previewJoinMs` records
-the elapsed wait in the foreground phases, including timeouts.
+the actual elapsed wait in the foreground phases. A result is eligible only
+before 250 ms. An early timer wake-up waits out the remaining time without
+restarting the budget; a timeout is never reported by rounding the clock up.
 
 Starting a new turn consumes or discards the preview; edits, model changes, switching chats and
 closing the app invalidate it. A discarded request may still be billable.
