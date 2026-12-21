@@ -390,6 +390,14 @@ def posts(events, model, prices, protocol=None, *, workspace=False):
                     receipt=False,
                 )
             )
+        if kind == "source_boundary_retry":
+            # Bind the runtime decision to the rejected POST. A completed
+            # response alone is never proof that a retry was warranted.
+            check(result and result[-1]["kind"] == "continuation" and "limited" in result[-1])
+            if not result[-1]["limited"]:
+                check("boundaryRetry" not in result[-1])
+                result[-1]["boundaryRetry"] = event["attempt"]
+            continue
         if kind not in ("model_response", "context_summary_response"):
             continue
         check(result and "limited" not in result[-1])
@@ -648,7 +656,7 @@ def trial(cli, version, model, service, name, server=None, prices=None):
                 and replies
                 and replies[0].get("limited")
                 and any(p["kind"] == "continuation" for p in replies[1:])
-                and not replies[-1].get("limited")
+                and verified_stops(replies)
             )
             good = good and consistent
         settings = c.state["modelSettings"]
@@ -692,6 +700,29 @@ def trial(cli, version, model, service, name, server=None, prices=None):
             posts=attempts,
             http=int(error[1]) if error else None,
         )
+
+
+def verified_stops(replies):
+    for i, post in enumerate(replies):
+        if "boundaryRetry" not in post:
+            if post.get("limited") is not (i < len(replies) - 1):
+                return False
+            continue
+        # The runtime can reject a completed continuation at the join.
+        # Require a real cut, that exact retry ordinal and a new final
+        # continuation, never a guessed retry or duplicate transmission.
+        if (
+            i == 0
+            or i != len(replies) - 2
+            or post["kind"] != "continuation"
+            or post.get("limited") is not False
+            or type(post["boundaryRetry"]) is not int
+            or post["boundaryRetry"] != i + 1
+            or replies[-1]["kind"] != "continuation"
+            or post["fingerprint"] == replies[-1]["fingerprint"]
+        ):
+            return False
+    return True
 
 
 def verified_turns(sample):
@@ -751,7 +782,7 @@ def verified_turns(sample):
                 return False
         elif len(replies) != 1:
             return False
-        if any(p.get("limited") is not (i < len(replies) - 1) for i, p in enumerate(replies)):
+        if any("boundaryRetry" in p for p in summaries) or not verified_stops(replies):
             return False
         if any(p.get("thinkingOff") is not True for p in replies[1:]):
             return False
@@ -1137,6 +1168,26 @@ def route_tests(cli, version, server):
                 and post["cost"] is None
             )
 
+        # The first completed continuation echoes the last field. The
+        # corrected POST is not a second answer or a provider length stop.
+        numbers = sequence(300)
+        split = numbers.index("74 ")
+        sample = run(
+            "limit-512",
+            "boundary_retry",
+            [reply(numbers[:split], True), reply("73 " + numbers[split:]), reply(numbers[split:])],
+        )
+        cut, disputed, final = sample["posts"]
+        assert sample["passed"] and verified_stops(sample["posts"])
+        assert cut["limited"] and not disputed["limited"] and not final["limited"]
+        assert disputed.pop("boundaryRetry") == 2 and not verified_stops(sample["posts"])
+        for invalid in (True, 1, 3, "2", None):
+            disputed["boundaryRetry"] = invalid
+            assert not verified_stops(sample["posts"])
+        disputed["boundaryRetry"] = 2
+        final["fingerprint"] = disputed["fingerprint"]
+        assert not verified_stops(sample["posts"])
+
         numbers = sequence(100).replace("END", MARK)
         split = numbers.index(" 51")
         limited = reply(numbers[:split], True)
@@ -1282,7 +1333,7 @@ def self_test(cli, version):
             count += route_tests(cli, version, server)
         finally:
             server.shutdown()
-    assert count == 121
+    assert count == 131
     print("Passed", count, "quality replays")
 
 

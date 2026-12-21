@@ -4673,7 +4673,12 @@ the runner was blocked. The optional `--report` checks all six cases, a
 single route and build, stable reported model hashes on every request, budget,
 session receipts, timing, correction and continuation. It recomputes task and
 normalized answer digests, checks ordered stages, actual length stops and
-post-restart delivery. Only the compaction task requires a capacity-triggered
+post-restart delivery. A completed continuation before the last POST fails
+delivery unless it is the penultimate reply and Harness recorded a
+`source_boundary_retry` for that exact follow-up. The corrected request
+must have a different fingerprint. Both POSTs count against the original
+budget. An older observation without the receipt cannot establish this
+exception. Only the compaction task requires a capacity-triggered
 summary, commit and separate verification request. The long corrected cutoff
 task is not proof of compaction. Earlier v2 samples lack delivery evidence
 and cannot qualify a v3 campaign. A switch that requests
