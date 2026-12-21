@@ -1077,13 +1077,15 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
     loop->CalculationTrial = true;
     if (Access == ToolAccess::Full && ProjectValue.Objects.isEmpty() &&
         !qEnvironmentVariableIsSet("NEVERD_HARNESS_CHAT_TEXT_ONLY")) {
-      const bool local = loop->localCalculationTrial();
+      const auto form = loop->calculationForm();
+      const bool local = form != HarnessLoop::CalculationForm::Single;
       QJsonArray parameters{
           param("code", {}, model_limits::kMaxToolTextCharacters)};
       if (local) {
         parameters.append(
             param("complement", {}, model_limits::kMaxToolTextCharacters));
-        parameters.append(param("answer"));
+        if (form == HarnessLoop::CalculationForm::LocalPair)
+          parameters.append(param("answer"));
       }
       add("verify_calculation",
           "Run a deterministic calculation twice in fresh Monty Python "

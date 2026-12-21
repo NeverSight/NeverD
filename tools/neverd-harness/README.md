@@ -5578,6 +5578,124 @@ fell from 26 to 17. No follow-up input was sent, yet the opening input
 grew by 6,994 tokens and output by 3,552. Generating both programs and
 committing the answer before seeing the results did not preserve quality.
 
+### Certified count delivery
+
+Use `--certified-count` **instead of** either cross-check flag in the
+[forecast study](#forecasting-verification-gains). This billable trial
+leaves hybrid Auto, manual levels, normal chats and both GUIs unchanged.
+Use an ungated guarded history compatible with the current build and
+profile, not the output of this trial. If the cost of the original
+guarded request has changed, preflight rejects stale observations.
+Do not edit old receipts to force a match.
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --selective-verification 834 --guard-calculation \
+  --calculation-history guarded.jsonl --certified-count \
+  --paired-rounds 4 --samples certified.jsonl
+```
+
+**What can be checked?** Only a complete, self-contained count in this
+restricted notation. For example, either line asks for the same count:
+
+```text
+Count integer solutions: 1<=x<=3, 1<=y<=3, x+y<=4. Integer only.
+整数解有多少组：1≤x≤3，1≤y≤3，x+y≤4。只输出整数。
+```
+
+* After the opening phrase, declare one inclusive integer interval per
+  variable (single lowercase Latin letter), then one or more comparisons.
+  Commas separate clauses, all of which must hold. The final integer-only
+  suffix is optional. Count **ordered assignments** of the named variables.
+* Compare sums or differences of variables, integer literals and products
+  of two factors with `<`, `<=`, `=`, `==`, `!=`, `>=` or `>`. The parser
+  also accepts `≤ ≥ ≠ × −` and Chinese commas. No rounding, implicit
+  multiplication, extra prose, inferred bounds or model-supplied formula.
+* Limits: 1,024 UTF-16 code units after trimming, magnitude at most
+  1,000,000 per bound or literal, 65,536 candidate tuples and at most
+  1,000,000 term visits. Reject partial parses, duplicate or unbound
+  variables, reversed ranges and partitions with no exclusions. A valid
+  count of zero is different from an unsupported query.
+
+**Who supplies the answer?** Before offering a tool, the runtime parses
+the entire original question and enumerates the domain with bounded
+integer arithmetic. It has no access to the study answer key. If this is
+not possible or the existing `high` eligibility and cost checks do not
+pass, the request remains ordinary hybrid Auto. On admission:
+
+1. One model request supplies only `code` and `complement` in one
+   `verify_calculation` call. There is no answer field. The first program
+   counts solutions; the second prints the full box size and number of
+   rejected tuples, counting each rejected tuple once.
+2. Reuse the [local cross-check](#single-request-local-cross-check):
+   distinct programs, two runs each in fresh Monty interpreters, stable
+   outputs and a valid partition. This does **not** establish independent
+   reasoning. Both programs could have implemented the same wrong rule.
+3. Require the full population and both counts to match the native
+   enumeration. In the example, two counts of 3 fail. Even a direct 6
+   and a partition of 8 minus 2 fail: the domain has 9 tuples, not 8.
+   Only the runtime's formatted integer can be returned. Missing evidence
+   means abstention or failure, never a guessed number, raw program output
+   or another request to the model.
+
+Inspect `certified_count`, `crossAgree` and `countCertified` separately.
+The study grades the visible reply against independent references;
+abstentions and missing answers are not successes. Each of the 32 new
+turns runs four times per arm, twice in each order. Eight are deliberately
+eligible formal queries. The other 24 include a forecast veto, unsupported
+prose, optimization, ordinary questions and ten ordered file-read turns
+(two follow-ups). This is not a sample of how often ordinary chat qualifies.
+Neither this panel nor either prior cross-check panel trains the forecast.
+
+**Four rounds on `morph-dsv41flash-1214`: keep hybrid Auto.** Both
+arms ran on the frozen study build based on `f9a982c5bb`, before the
+later change to tool-free conversation instructions and admission cost.
+After integration the preflight rejected the previous cost history.
+An offline replay with the frozen allowances selected the same eight
+questions. It was not another live comparison on the new build.
+The experimental arm answered more questions correctly, but on one selected
+pair it failed to return a number where the baseline was correct. The
+second round also lost one correct answer on complete pairs. The quality
+and accounting requirements were not met.
+
+| All 256 attempts | Hybrid Auto | Certified study |
+| --- | ---: | ---: |
+| Visible answers correct | 98/128 | 108/128 |
+| P90 to completion or failure | 28.937 s | 11.027 s |
+| Provider requests, including assessments and tools | 248 | 243 |
+| Selected turns correct | 16/32 | 27/32 |
+
+All 32 selected experimental turns used one model request each. The
+runtime delivered 27 numbers, all correct against the independent key.
+It withheld four (one disagreement and three incomplete checks), and
+one request yielded no answer. This is **27/32**, not 100% accuracy.
+None of the agreeing pairs was wrong in this sample. Loopback tests
+separately cover correlated wrong counts and wrong populations.
+
+Three baseline turns made an unexpected extra request. The experimental
+arm had one incomplete assessment receipt and two unanswered turns.
+No attempted turn was resampled. Exclude these six pairs **only** from
+matched metrics; unknown usage is not zero. Tokens below are provider
+input plus output, including assessments and tool steps, not a full bill.
+P90 is the nearest rank of end-to-end wall times in each arm.
+
+| 122 complete pairs | Hybrid Auto | Certified study |
+| --- | ---: | ---: |
+| Correct answers | 96 | 104 |
+| Strict passes including required evidence | 96 | 103 |
+| P90 | 24.597 s | 9.947 s |
+| Tokens | 302,159 | 243,903 |
+
+Matched P90 fell 59.56% and tokens fell 19.28%. In the **28 complete
+selected pairs**, correct answers rose from 16 to 24, P90 fell from
+37.897 s to 12.632 s and tokens fell from 94,051 to 43,982. Both arms
+made 28 model requests. The study spent 6,860 more input tokens but
+saved 56,929 output tokens with no result replay. In the 94 remaining
+pairs the requests were unchanged in loopback tests, yet P90 also fell
+(10.950 s to 7.980 s). Both answered 80 correctly, with 80 versus 79
+strict passes. Do not attribute all of the observed difference to the
+new mechanism or extrapolate from eight formal tasks to ordinary chat.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with

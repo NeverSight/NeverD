@@ -9,6 +9,7 @@
 #ifndef NEVERD_TOOLS_HARNESS_RUNTIME_HARNESSLOOP_H
 #define NEVERD_TOOLS_HARNESS_RUNTIME_HARNESSLOOP_H
 #include "ContextUsage.h"
+#include "CountCertificate.h"
 #include "EvidenceReview.h"
 #include "NphTools.h"
 #include "models/ModelClient.h"
@@ -115,7 +116,8 @@ public:
   bool AllowTextContinuation = false;
   // An isolated study catalog, not permission to run a script in chat.
   bool CalculationTrial = false;
-  bool localCalculationTrial() const;
+  enum class CalculationForm { Single, LocalPair, Certified };
+  CalculationForm calculationForm() const;
   QString CalculationSystem;
   // Optional alternate role for plain turns with no advertised tools.
   QString ConversationSystem;
@@ -191,6 +193,7 @@ private:
     bool GuardCalculation = false;
     bool CrossCalculation = false;
     bool LocalCalculation = false;
+    std::optional<CountCertificate> CountProof;
     int ExpectedOutputSavings = 0;
     QString CalculationClass;
     std::optional<int> CalculationForecast;
@@ -295,6 +298,8 @@ private:
   // Only the opening request is visible to the second solver. Keep both
   // complete exchanges in Current for the final review and audit trail.
   QJsonArray CalculationOpening;
+  // Only the trusted interpretation of this turn's original request.
+  std::optional<CountCertificate> CountProof;
   QString CalculationValue, CalculationCode;
   // The verdict is scoped to this user turn, including transport retries.
   bool JudgingEffort = false;

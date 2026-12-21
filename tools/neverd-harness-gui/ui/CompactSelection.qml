@@ -144,6 +144,7 @@ ColumnLayout {
         id: protectionError
         Layout.fillWidth: true
         visible: false
+        textFormat: Text.PlainText
         wrapMode: Text.Wrap
         color: Theme.text
         text: qsTranslate("neverd::harness::HarnessController", "Check the selection and reopen the compaction preview.")

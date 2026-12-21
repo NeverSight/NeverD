@@ -3908,6 +3908,10 @@ Notes, scripts and reports appear here.</source>
         <translation>Нет предыдущих сообщений для сжатия.</translation>
     </message>
     <message>
+        <source>The count could not be verified. No number was returned.</source>
+        <translation>Не удалось проверить результат подсчёта. Число не возвращено.</translation>
+    </message>
+    <message>
         <source>The model did not return a text reply.</source>
         <translation>Модель не вернула текстовый ответ.</translation>
     </message>

@@ -13,6 +13,12 @@
 #include <QtGlobal>
 
 namespace neverd::harness {
+// Synchronous, study-only enumeration of explicitly bounded integer tuples.
+inline constexpr int kCountQueryCharacters = 1024;
+inline constexpr int kCountMagnitude = 1'000'000;
+inline constexpr int kCountPopulation = 65'536;
+inline constexpr int kCountTermVisits = 1'000'000;
+
 // Tool names are shared by the model adapters and the stdio gateway.
 inline constexpr int kPublicToolNameCharacters = 64;
 inline constexpr int kToolNameDigestCharacters = 12;

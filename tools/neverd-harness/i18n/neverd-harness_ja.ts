@@ -3908,6 +3908,10 @@ Notes, scripts and reports appear here.</source>
         <translation>圧縮できる過去の会話がありません。</translation>
     </message>
     <message>
+        <source>The count could not be verified. No number was returned.</source>
+        <translation>件数を検証できなかったため、数値を返しませんでした。</translation>
+    </message>
+    <message>
         <source>The model did not return a text reply.</source>
         <translation>モデルからテキストの応答がありませんでした。</translation>
     </message>

@@ -3908,6 +3908,10 @@ Notes, scripts and reports appear here.</source>
         <translation>لا توجد رسائل سابقة لضغطها.</translation>
     </message>
     <message>
+        <source>The count could not be verified. No number was returned.</source>
+        <translation>تعذر التحقق من العدد، فلم يُرجع النظام أي قيمة عددية.</translation>
+    </message>
+    <message>
         <source>The model did not return a text reply.</source>
         <translation>لم يُرجع النموذج ردًا نصيًا.</translation>
     </message>

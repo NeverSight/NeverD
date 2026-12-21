@@ -3908,6 +3908,10 @@ Qui compaiono note, script e rapporti.</translation>
         <translation>Nessun messaggio precedente da compattare.</translation>
     </message>
     <message>
+        <source>The count could not be verified. No number was returned.</source>
+        <translation>Impossibile verificare il conteggio. Non è stato restituito alcun numero.</translation>
+    </message>
+    <message>
         <source>The model did not return a text reply.</source>
         <translation>Il modello non ha restituito una risposta testuale.</translation>
     </message>

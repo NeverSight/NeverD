@@ -3908,6 +3908,10 @@ Notes, scripts and reports appear here.</translation>
         <translation>There is no earlier conversation to compact.</translation>
     </message>
     <message>
+        <source>The count could not be verified. No number was returned.</source>
+        <translation>The count could not be verified. No number was returned.</translation>
+    </message>
+    <message>
         <source>The model did not return a text reply.</source>
         <translation>The model did not return a text reply.</translation>
     </message>

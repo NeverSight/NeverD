@@ -644,13 +644,15 @@ QByteArray fileReadFact(const QString &label, const QString &id,
 
 // Count only nontrivial partitions. Subtract here, never in model code,
 // and never let an invalid partition wrap to a plausible count.
-QString complementCount(const QString &value) {
+QString complementCount(const QString &value, int expectedPopulation = 0) {
   static const QRegularExpression pair(R"(^([0-9]+) ([0-9]+)$)");
   const auto parts = pair.match(value);
   bool populationOk = false, rejectedOk = false;
   const auto population = parts.capturedView(1).toULongLong(&populationOk);
   const auto rejected = parts.capturedView(2).toULongLong(&rejectedOk);
-  if (!populationOk || !rejectedOk || !rejected || rejected > population)
+  if (!populationOk || !rejectedOk || !rejected || rejected > population ||
+      (expectedPopulation &&
+       population != static_cast<qulonglong>(expectedPopulation)))
     return {};
   return QString::number(population - rejected);
 }
@@ -1049,7 +1051,16 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
                          : turn.Error);
         return;
       }
-      if (!turn.Calls.isEmpty()) {
+      if (CountProof) {
+        if (turn.Calls.size() != 1 ||
+            turn.Calls.first().Name != "verify_calculation") {
+          complete(
+              {},
+              tr("The count could not be verified. No number was returned."),
+              true);
+          return;
+        }
+      } else if (!turn.Calls.isEmpty()) {
         const auto &call = turn.Calls.first();
         const auto answer = call.Arguments["answer"].toString().trimmed();
         bool ok = false;
@@ -2355,6 +2366,14 @@ bool HarnessLoop::preferDirectFileReply() const {
 }
 
 QString HarnessLoop::requestInstructions() const {
+  if (CountProof)
+    return CalculationSystem +
+           "Submit one verify_calculation call. In code print the count of "
+           "integer solutions. In complement independently count tuples "
+           "violating any constraint once each. Print two space-separated "
+           "integers: the size of the entire declared box and the number "
+           "rejected. Use distinct algorithms, no shared variables or "
+           "hardcoded answers. No other text.";
   if (Calculation == CalculationPhase::LocalPair)
     return CalculationSystem +
            "Submit one verify_calculation call. In code print the direct "
@@ -2661,10 +2680,13 @@ void HarnessLoop::finishText(const QString &text) {
     const bool match =
         !CalculationValue.isEmpty() && text.trimmed() == CalculationValue;
     const bool repair = !match && Calculation == CalculationPhase::Review;
-    if (!audit({{"kind", "calculation_check"},
-                {"hasValue", !CalculationValue.isEmpty()},
-                {"matched", match},
-                {"repair", repair}}))
+    QJsonObject check{{"kind", "calculation_check"},
+                      {"hasValue", !CalculationValue.isEmpty()},
+                      {"matched", match},
+                      {"repair", repair}};
+    if (CountProof)
+      check["certifiedCount"] = match;
+    if (!audit(check))
       return;
     if (repair) {
       // The rejected draft is already in Current, but was never streamed.
@@ -4073,10 +4095,12 @@ void HarnessLoop::next() {
                 : withInvestigation(history(Checkpoint, PastGroups, Current));
   if (turn.ExpectedOutputSavings)
     CompactCalculation = true;
-  if (turn.GuardCalculation && !VisibleTools.isEmpty())
+  if (turn.GuardCalculation && !VisibleTools.isEmpty()) {
+    CountProof = turn.CountProof;
     Calculation = turn.LocalCalculation   ? CalculationPhase::LocalPair
                   : turn.CrossCalculation ? CalculationPhase::Direct
                                           : CalculationPhase::Compute;
+  }
   const qint64 allowance = Profile.ContextTokens - Profile.OutputTokens;
   if (!System.isEmpty() && VisibleTools.isEmpty())
     ReviewTokens = turn.ReviewTokens;
@@ -4101,6 +4125,7 @@ void HarnessLoop::next() {
         turn.CalculationCost) {
       CompactCalculation = false;
       Calculation = CalculationPhase::Off;
+      CountProof.reset();
       VisibleTools = {};
       instructions = requestInstructions();
       request = ProviderCodec::request(requestProfile, instructions, History,
@@ -4343,7 +4368,8 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
     receipt["verifyCalculation"] = true;
   if (Calculation != CalculationPhase::Off) {
     receipt["calculationPhase"] =
-        Calculation == CalculationPhase::LocalPair    ? "local_pair"
+        CountProof                                    ? "certified_count"
+        : Calculation == CalculationPhase::LocalPair  ? "local_pair"
         : Calculation == CalculationPhase::Direct     ? "direct"
         : Calculation == CalculationPhase::Complement ? "complement"
         : Calculation == CalculationPhase::Reconcile  ? "reconcile"
@@ -5858,9 +5884,20 @@ void HarnessLoop::invokeNext() {
       if (batch == ToolBatch::Single && direct["repeated"].toBool() &&
           other["repeated"].toBool()) {
         const auto count =
-            complementCount(other["stdout"].toString().trimmed());
+            complementCount(other["stdout"].toString().trimmed(),
+                            CountProof ? CountProof->Population : 0);
         if (count == direct["stdout"].toString().trimmed())
           CalculationValue = count;
+      }
+      if (CountProof) {
+        // Deliver only a freshly formatted native result. Even identical
+        // repeatable mistakes, stale inputs and wrong universes must fail.
+        localAnswer = QString::number(CountProof->Solutions);
+        if (CalculationValue != localAnswer) {
+          CalculationValue.clear();
+          localAnswer =
+              tr("The count could not be verified. No number was returned.");
+        }
       }
     } else if (Calculation == CalculationPhase::Compute ||
                Calculation == CalculationPhase::Repair ||
@@ -5913,8 +5950,8 @@ void HarnessLoop::invokeNext() {
     if (PendingToolSave == ToolSave::AfterBatch && !saveToolProgress())
       return;
     if (!localAnswer.isEmpty()) {
-      // Keep both receipts and the model's declared answer, even when
-      // they disagree. Tool stdout is never an assistant message.
+      // Persist both receipts before the declared or certified answer.
+      // Raw tool output is never an assistant message.
       Current.append(ProviderCodec::message("assistant", localAnswer));
       finishText(localAnswer);
       return;
@@ -6090,7 +6127,8 @@ void HarnessLoop::invokeNext() {
       const auto code = call.Arguments["code"].toString().trimmed();
       if (Calculation == CalculationPhase::LocalPair) {
         const auto other = call.Arguments["complement"].toString().trimmed();
-        if (code.isEmpty() || other.isEmpty() || code == other) {
+        if (code.isEmpty() || other.isEmpty() || code == other ||
+            (CountProof && call.Arguments.size() != 2)) {
           finishCall({{"error", "Not executed. Use two distinct programs."},
                       {"blocked", true}});
           return;
@@ -6124,6 +6162,7 @@ bool HarnessLoop::applySteering() {
       CalculationValue.clear();
       CalculationCode.clear();
       CalculationOpening = {};
+      CountProof.reset();
       CompactCalculation = false;
     }
     LastBatch = ToolBatch::None;

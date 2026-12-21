@@ -3908,6 +3908,10 @@ Notes, scripts and reports appear here.</source>
         <translation>沒有可壓縮的歷史對話。</translation>
     </message>
     <message>
+        <source>The count could not be verified. No number was returned.</source>
+        <translation>無法驗證計數結果，未回傳數值。</translation>
+    </message>
+    <message>
         <source>The model did not return a text reply.</source>
         <translation>模型未傳回文字回覆。</translation>
     </message>

@@ -3908,6 +3908,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Keine früheren Nachrichten zum Komprimieren vorhanden.</translation>
     </message>
     <message>
+        <source>The count could not be verified. No number was returned.</source>
+        <translation>Die Anzahl konnte nicht überprüft werden. Es wurde keine Zahl zurückgegeben.</translation>
+    </message>
+    <message>
         <source>The model did not return a text reply.</source>
         <translation>Das Modell hat keine Textantwort geliefert.</translation>
     </message>

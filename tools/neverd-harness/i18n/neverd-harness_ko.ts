@@ -3908,6 +3908,10 @@ Notes, scripts and reports appear here.</source>
         <translation>압축할 이전 대화가 없습니다.</translation>
     </message>
     <message>
+        <source>The count could not be verified. No number was returned.</source>
+        <translation>개수를 검증할 수 없어 숫자를 반환하지 않았습니다.</translation>
+    </message>
+    <message>
         <source>The model did not return a text reply.</source>
         <translation>모델이 텍스트 응답을 반환하지 않았습니다.</translation>
     </message>

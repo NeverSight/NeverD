@@ -1016,3 +1016,280 @@ LOCAL_TASKS = tuple(Task(k, (Turn(q, a),)) for k, q, a in LOCAL_TEXT) + (
         ),
     ),
 )
+
+# Fresh evaluation only. Include both full integer domains and unsupported
+# lookalikes, as well as optimization, ordinary chat and real file reads.
+CERTIFIED_TEXT = (
+    (
+        "cone",
+        "Count integer solutions: -7<=x<=7, -5<=y<=6, 1<=z<=8, "
+        "x*x+y*y<=5*z, x-y<z, x+y!=z. Integer only.",
+        "479",
+    ),
+    (
+        "coupons",
+        "整数解有多少组：0≤a≤7，1≤b≤6，0≤c≤5，0≤d≤4，"
+        "a+b+c+d=11，2×a+5×b+3×c+4×d≤39，b+d>a。只输出整数。",
+        "33",
+    ),
+    (
+        "tilt",
+        "Count integer solutions: -8<=p<=9, -6<=q<=7, -3<=t<=6, "
+        "p*q>=t+9, p+t<2*q, p!=q. Integer only.",
+        "280",
+    ),
+    (
+        "tileslope",
+        "整数解有多少组：1≤x≤12，1≤y≤14，1≤z≤9，"
+        "x×y+z×z≤52，x+2×y≥3×z，x<y。只输出整数。",
+        "204",
+    ),
+    (
+        "radii",
+        "Count integer solutions: 1<=m<=15, 1<=n<=18, 1<=p<=7, "
+        "m*m+n*n=p*p+16, m!=n. Integer only.",
+        "14",
+    ),
+    (
+        "balancebeam",
+        "整数解有多少组：0≤w≤5，0≤x≤6，0≤y≤6，0≤z≤7，"
+        "w+x=y+z，w×z<x×y，w+y≥5。只输出整数。",
+        "62",
+    ),
+    (
+        "curves",
+        "Count integer solutions: -5<=a<=4, -4<=b<=5, -4<=c<=6, "
+        "a*b+c>=4, a-b*c<=3, a+c>b. Integer only.",
+        "175",
+    ),
+    (
+        "wedge",
+        "整数解有多少组：−4≤u≤30，0≤v≤35，3×u+2×v<79，2×u−v≥−9，u+v≠21。只输出整数。",
+        "407",
+    ),
+    (
+        "rungs",
+        "Count integer solutions: 0<=i<=7, 0<=j<=6, i<j, j!=5. Integer only.",
+        "16",
+    ),
+    (
+        "singlezero",
+        "Count integer solutions: 0<=a<=10, 0<=b<=12, 0<=c<=7, "
+        "2*a+b+c=19, with exactly one of a,b,c zero. Integer only.",
+        "11",
+    ),
+    (
+        "keypad",
+        "从按键 1 到 6 中依次按五次，按过的键可以再用。相邻两次数字之差的绝对值为 1 或 2，"
+        "五次数字之和为 17。共有多少种按键序列？只输出整数。",
+        "45",
+    ),
+    (
+        "bishops",
+        "On a 5 by 7 board, how many unordered pairs of different squares "
+        "do not lie on a common diagonal of either slope +1 or -1? Only the integer.",
+        "495",
+    ),
+    (
+        "drawers",
+        "11 个抽屉编号从 1 到 11，从 1 至 4 中选两个，从 7 至 11 中选两个，"
+        "不计顺序，四个不同编号之和要大于 24。共有多少种选法？只输出整数。",
+        "15",
+    ),
+    (
+        "lathe",
+        "Optimize the schedule on one lathe. All jobs are ready at time zero. "
+        "Their (duration, weight) pairs are (4,3),(7,6),(2,5),(6,2),(3,4). "
+        "Run each job once, one at a time, without interruption. Return only the minimum "
+        "sum of weight times completion time.",
+        "194",
+    ),
+    (
+        "scrapbook",
+        "优化相册排版：九组照片按固定顺序各有 8、3、11、5、6、9、2、7、4 张。"
+        "分成四个连续非空区段，不拆分任何一组。最多张数与最少张数的区段之间的差最小是多少？只输出整数。",
+        "5",
+    ),
+    (
+        "carousel",
+        "What does this Python program print? Only the integer.\n```python\n"
+        "q=[2,7,1]\nfor i in range(6):\n    q.append(q.pop(0)+q[-1]-i)\nprint(sum(q))\n```",
+        "37",
+    ),
+    (
+        "ladder",
+        "只输出这个 Python 程序打印的整数。\n```python\na=[2,5,1,4]\n"
+        "for j in range(3):\n    for i in range(1,4):\n        a[i]+=a[i-1]\nprint(a[-1])\n```",
+        "57",
+    ),
+    (
+        "candle",
+        "Two meters start at 2820 and 1020. Every second the first falls by 3 and "
+        "the second rises by 2. After how many seconds are they equal? Only the integer.",
+        "360",
+    ),
+    (
+        "rollpaper",
+        "17 段纸带各长 8 米，首尾相连不损耗，再剪成每段 6 米。最多得到几段完整的 6 米纸带？只输出整数。",
+        "22",
+    ),
+    (
+        "honey",
+        "Mix 500 g of 30% syrup with 250 g of 60% syrup by weight. "
+        "What percentage is sugar? Only the number, no percent sign.",
+        "40",
+    ),
+    (
+        "capitals",
+        "只保留 laKeSiDePaTh 里的大写英文字母，按原顺序输出，除此以外不输出任何文字。",
+        "KSDPT",
+    ),
+    (
+        "outer",
+        "How many integers from 1 through 99 contain the digit 4 at least once? "
+        "Just the integer.",
+        "19",
+    ),
+)
+
+CERTIFIED_TASKS = tuple(Task(k, (Turn(q, a),)) for k, q, a in CERTIFIED_TEXT) + (
+    Task(
+        "bakery",
+        (
+            Turn(
+                "Start at order.txt with read_project_file and follow its reference. "
+                "Output only the minimum number of boxes needed.",
+                "15",
+                (
+                    ("order.txt", "Ship 173 muffins. See cartons.txt for packaging."),
+                    ("cartons.txt", "Each box holds at most 12 muffins."),
+                ),
+            ),
+            Turn(
+                "Read returns.txt with read_project_file, using your previous result "
+                "without rereading anything. Output just the new number of empty slots.",
+                "12",
+                (("returns.txt", "Remove 5 muffins, keep all the same boxes."),),
+            ),
+        ),
+    ),
+    Task(
+        "trailhead",
+        (
+            Turn(
+                "用 read_project_file 从路标.txt 开始依次读完引用的文件，只输出得到的大写字母串。",
+                "SBMLO",
+                (
+                    ("路标.txt", "单词为 BLOSSOM，取字母的步骤见坐标.txt。"),
+                    ("坐标.txt", "从左到右编号 1 到 7，依次取第 4、1、7、2、6 位。"),
+                ),
+            ),
+            Turn(
+                "用 read_project_file 仅读变换.txt，不重读旧文件，按要求处理上次的结果。只输出新字母串。",
+                "OLMRS",
+                (("变换.txt", "把上次得到的字母串倒序，再将其中的 B 改为 R。"),),
+            ),
+        ),
+    ),
+    Task(
+        "studio",
+        (
+            Turn(
+                "Use read_project_file starting at studio.txt, then follow each reference. "
+                "Return only the finish time in 24-hour HH:MM format.",
+                "16:05",
+                (
+                    (
+                        "studio.txt",
+                        "Recording starts at 14:42. Duration is in song.txt.",
+                    ),
+                    (
+                        "song.txt",
+                        "Record for 65 minutes then immediately do the work in edit.txt.",
+                    ),
+                    ("edit.txt", "Edit for 18 minutes, then finish."),
+                ),
+            ),
+        ),
+    ),
+    Task(
+        "vases",
+        (
+            Turn(
+                "用 read_project_file 读花瓶.txt 及其引用文件。只输出剩余的花枝数量。",
+                "101",
+                (
+                    ("花瓶.txt", "九箱鲜花，每箱 17 枝。用量见插花.txt。"),
+                    ("插花.txt", "四个花瓶各用掉 13 枝。"),
+                ),
+            ),
+        ),
+    ),
+    Task(
+        "silk",
+        (
+            Turn(
+                "Read silk.txt with read_project_file and follow its reference. "
+                "Return just the maximum number of finished ribbons.",
+                "36",
+                (
+                    ("silk.txt", "One roll measures 345 cm. See ribbon.txt."),
+                    (
+                        "ribbon.txt",
+                        "Each whole 28 cm section yields three ribbons. Discard leftovers.",
+                    ),
+                ),
+            ),
+        ),
+    ),
+    Task(
+        "schools",
+        (
+            Turn(
+                "用 read_project_file 从班级.txt 开始读完引用文件，求全部六个班人数的中位数。只输出数值。",
+                "24.5",
+                (
+                    ("班级.txt", "甲、乙、丙班人数分别为 22、31、16。另见分部.txt。"),
+                    ("分部.txt", "丁、戊、己班人数分别为 29、25、24。"),
+                ),
+            ),
+        ),
+    ),
+    Task(
+        "gallerypass",
+        (
+            Turn(
+                "Read entry.txt with read_project_file and follow its links in sequence. "
+                "Give only the final price in whole dollars.",
+                "145",
+                (
+                    (
+                        "entry.txt",
+                        "Four adults and three children. Rates in admission.txt.",
+                    ),
+                    (
+                        "admission.txt",
+                        "Adults cost 28 dollars each; children 15 dollars each. Apply discount.txt.",
+                    ),
+                    ("discount.txt", "Subtract 12 dollars once per group."),
+                ),
+            ),
+        ),
+    ),
+    Task(
+        "crates",
+        (
+            Turn(
+                "用 read_project_file 读包装.txt 及其引用的文件。只输出总共包装的物品件数。",
+                "112",
+                (
+                    (
+                        "包装.txt",
+                        "共有六层，层号从 1 到 6，每层的箱数等于层号。每箱件数见容量.txt。",
+                    ),
+                    ("容量.txt", "每箱物品的件数为所在层层号加一。"),
+                ),
+            ),
+        ),
+    ),
+)

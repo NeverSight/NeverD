@@ -3908,6 +3908,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <translation>Aucun échange antérieur à compacter.</translation>
     </message>
     <message>
+        <source>The count could not be verified. No number was returned.</source>
+        <translation>Le décompte n’a pas pu être vérifié. Aucun nombre n’a été renvoyé.</translation>
+    </message>
+    <message>
         <source>The model did not return a text reply.</source>
         <translation>Le modèle n’a pas renvoyé de réponse textuelle.</translation>
     </message>
