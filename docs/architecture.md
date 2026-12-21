@@ -19348,6 +19348,13 @@ comparison tests the word loaded at that exact address: the same SSA
 index, plus the same field of the same stated data object. Test with
 the data moved away from the original image.
 
+A flat x86 kernel field-copy loop can form one address with LEA and
+the other with ADD. Treat the ADD base as the corresponding data object
+only when the offsets are the same SSA value and the loop exits to an
+exact full-sized REP copy in the reverse direction between those two
+stated objects. Keep the field length and all REP completion results;
+this proves the base address, not the number of bytes copied at runtime.
+
 A safe list iterator can read the next pointer before checking for the
 end of the list. In a linked x86-64 kernel, an unpatched two-pointer
 data object whose initial links both point back to itself identifies a

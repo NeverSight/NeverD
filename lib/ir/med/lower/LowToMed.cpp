@@ -43,6 +43,7 @@
 #include "neverd/ir/intrinsics/RuntimeRoutineIntrinsics.h"
 #include "neverd/ir/intrinsics/X86/X64Syscall.h"
 #include "neverd/ir/intrinsics/X86/X86DescriptorState.h"
+#include "neverd/ir/intrinsics/X86/X86RepState.h"
 #include "neverd/ir/intrinsics/X86/X86Unsupported.h"
 #include "neverd/ir/low/AArch64WritebackMemory.h"
 #include "neverd/ir/low/BlockRegisterConstant.h"
@@ -587,18 +588,105 @@ bool isCircularListHead(const BinaryImage &Image, va_t Head) {
          llvm::support::endian::read64le(Data + 8) == Head;
 }
 
+MedOp *localDefinition(MedBlock &B, const MedVar &V) {
+  if (V.isConst())
+    return nullptr;
+  for (auto &Op : llvm::reverse(B.Ops))
+    if (!Op.Dead && Op.Output.Size == V.Size && Op.Output == V)
+      return &Op;
+  return nullptr;
+}
+
+// A field loop may use LEA for buffer+i but ADD for object+i. The latter
+// immediate is a number until the reverse, whole-object copy identifies
+// both bases. Do not give a numeric offset or a different SSA index this
+// provenance just because the immediate falls in an image segment.
+void bindLinkedFieldCopies(MedFunc &Func, const BinaryImage &Image) {
+  if (Func.SkippedSSA || !Image.LoadsAtLinkAddress || Image.IsRelocatable ||
+      Image.functionHasBytePatch(Func.Entry))
+    return;
+  const auto Word = Image.getPointerSize();
+  const auto Copy = [&](const MedBlock &B) -> const MedOp * {
+    const MedOp *Found = nullptr;
+    for (const auto &Op : B.Ops) {
+      if (Op.Dead || Op.Opcode != NdOp::INTRINSIC || !Op.NumInputs ||
+          !Op.Inputs[0].isConst() ||
+          Op.Inputs[0].ConstVal != unsigned(Intrinsic::X86RepMovsState))
+        continue;
+      const auto C = x86RepControl(Intrinsic::X86RepMovsState, Image.Arch,
+                                   Op.Inputs[5].ConstVal);
+      if (Found || !C || C->Segment || C->AddressBytes != Word ||
+          !Op.Inputs[4].isConst() ||
+          ((Op.Inputs[4].ConstVal >> X86RepDirectionShift) & 1))
+        return nullptr;
+      Found = &Op;
+    }
+    return Found;
+  };
+  const auto Object = [&](va_t Base, uint64_t Size) {
+    const auto *S = Image.findSymbolAt(Base);
+    const auto *Section = Image.getSectionFor(Base);
+    return Section && Section->isReadable() &&
+           Size <= Section->Size - (Base - Section->VA) && S &&
+           S->Size == Size && !S->IsFunc && !S->IsSection &&
+           S->Origin == NameOrigin::Stated && !S->IsBoundaryGuess &&
+           Image.isDataAddress(Base) && !isLinkedPerCpuOffset(Image, Base);
+  };
+  for (auto &Loop : Func.Blocks) {
+    if (Loop.Succs.size() != 2 || !llvm::is_contained(Loop.Succs, Loop.Id))
+      continue;
+    const auto *Field = Copy(Loop);
+    if (!Field || Field->Inputs[3].isConst())
+      continue;
+    auto &Exit =
+        Func.Blocks[Loop.Succs.front() == Loop.Id ? Loop.Succs.back()
+                                                  : Loop.Succs.front()];
+    if (Exit.Preds.size() != 1)
+      continue;
+    const auto *Back = Copy(Exit);
+    if (!Back || !Back->Inputs[1].isConst() || !Back->Inputs[2].isConst() ||
+        !Back->Inputs[3].isConst())
+      continue;
+    auto *Src = localDefinition(Loop, Field->Inputs[1]);
+    auto *Dst = localDefinition(Loop, Field->Inputs[2]);
+    // i386 LEA goes through a zero-extended effective address and then
+    // selects its low word. Only peel the exact, lossless round trip.
+    if (Word == 4 && Dst && Dst->Opcode == NdOp::SUBBYTES &&
+        Dst->Inputs[1].isConst() && !Dst->Inputs[1].ConstVal) {
+      auto *Z = localDefinition(Loop, Dst->Inputs[0]);
+      if (Z && Z->Opcode == NdOp::INT_ZEXT && Z->Inputs[0].Size == Word)
+        Dst = localDefinition(Loop, Z->Inputs[0]);
+    }
+    if (!Src || !Dst || Src->Opcode != NdOp::INT_ADD ||
+        Dst->Opcode != NdOp::INT_ADD || Src->Inputs[0].isConst() ||
+        Src->Inputs[0].Id < 0 || Src->Inputs[0] != Dst->Inputs[0])
+      continue;
+    auto &Base = Src->Inputs[1];
+    const auto &Buffer = Dst->Inputs[1];
+    if (!Base.isConst() ||
+        Base.Provenance != ConstantAddressProvenance::Scalar ||
+        !Buffer.isConst() ||
+        Buffer.Provenance != ConstantAddressProvenance::DataAddress ||
+        Base.ConstVal == Buffer.ConstVal ||
+        Back->Inputs[1].ConstVal != Buffer.ConstVal ||
+        Back->Inputs[2].ConstVal != Base.ConstVal)
+      continue;
+    const auto Control = *x86RepControl(Intrinsic::X86RepMovsState, Image.Arch,
+                                        Back->Inputs[5].ConstVal);
+    const auto Count = Back->Inputs[3].ConstVal;
+    if (!Count || Count > UINT64_MAX / Control.ElementBytes)
+      continue;
+    const auto Size = Count * Control.ElementBytes;
+    if (Object(Base.ConstVal, Size) && Object(Buffer.ConstVal, Size))
+      Base.Provenance = ConstantAddressProvenance::DataAddress;
+  }
+}
+
 void bindComparedHead(MedBlock &B, const BinaryImage &Image) {
   if (B.Ops.empty() || B.Ops.back().Opcode != NdOp::COND_BR ||
       B.Ops.back().NumInputs != 2)
     return;
-  const auto Def = [&](const MedVar &V) -> MedOp * {
-    if (V.isConst())
-      return nullptr;
-    for (auto &Op : llvm::reverse(B.Ops))
-      if (!Op.Dead && Op.Output.Size == V.Size && Op.Output == V)
-        return &Op;
-    return nullptr;
-  };
+  const auto Def = [&](const MedVar &V) { return localDefinition(B, V); };
   auto *Test = Def(B.Ops.back().Inputs[1]);
   if (!Test ||
       (Test->Opcode != NdOp::INT_EQUAL && Test->Opcode != NdOp::INT_NOTEQUAL) ||
@@ -1734,6 +1822,7 @@ MedFunc LowToMedConverter::convertFunction(
   bool MayTransferQ = false, HasPhysicalSVE = false, HasMatrixTransfer = false;
   bool CopiesAArch64ContextSP = false, HasAArch64SystemRegister = false;
   bool HasSegmentAccess = false;
+  unsigned RepeatedCopies = 0;
   bool HasAArch64ExceptionReturn = false;
   bool TransfersAArch64PlatformRegister = false;
   bool HasMIPSScalarValues = false;
@@ -1902,6 +1991,7 @@ MedFunc LowToMedConverter::convertFunction(
           continue;
         }
         if (isX86RepStateIntrinsic(Id)) {
+          RepeatedCopies += Id == Intrinsic::X86RepMovsState;
           if (!x86RepShapeIsValid(Id, x86RepLowShape(Op, TheArch)))
             llvm::report_fatal_error(
                 "invalid x86 REP completion LowIR contract");
@@ -4317,6 +4407,8 @@ MedFunc LowToMedConverter::convertFunction(
       // unused carry/borrow calculations look like escaping cursor uses.
       if (HasSegmentAccess)
         bindPerCpuOffsets(Func, *Image);
+      if (RepeatedCopies >= 2)
+        bindLinkedFieldCopies(Func, *Image);
       if (TheArch == Arch::X64 && !Func.SkippedSSA)
         bindLinkedCursors(Func, *Image);
       markX86LinuxObservedLoads(Func, TheArch);

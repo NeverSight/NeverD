@@ -11464,6 +11464,66 @@ TEST(X86LinuxKernelSource, NullaryStatusTailAfterVoidCallUsesNoScratch) {
   }
 }
 
+TEST(X86LinuxKernelSource, RepeatedIndexedFieldsUseTheCopyBackObject) {
+  enum Case { Match, OtherIndex, PartialCopy, Unstated, DifferentSize };
+  for (auto A : {Arch::X86, Arch::X64})
+    for (auto K : {Match, OtherIndex, PartialCopy, Unstated, DifferentSize}) {
+      SCOPED_TRACE(unsigned(A));
+      SCOPED_TRACE(K);
+      // Copy the selected fields into a buffer, then the entire buffer
+      // back. ADD and LEA must use the same coordinate system.
+      std::vector<uint8_t> Code{0x8b, 0x30, 0x8b, 0x48,
+                                4}; // esi,ecx = [ax],[ax+4]
+      auto Address = [&](uint8_t Opcode, uint8_t ModRM, uint32_t Base) {
+        if (A == Arch::X64)
+          Code.push_back(0x48);
+        Code.insert(Code.end(), {Opcode, ModRM, 0, 0, 0, 0});
+        llvm::support::endian::write32le(Code.data() + Code.size() - 4, Base);
+      };
+      Address(0x8d, K == OtherIndex ? 0xb8 : 0xbe,
+              SiteTable);                    // lea di,[si+buffer]
+      Address(0x81, 0xc6, SiteData);         // add si,object
+      Code.insert(Code.end(), {0xf3, 0xa4}); // rep movsb
+      if (A == Arch::X64)
+        Code.push_back(0x48);
+      Code.insert(Code.end(), {0x83, 0xc0, 8, 0xff, 0xca, 0x75,
+                               0}); // add ax,8; dec edx; jne
+      Code.back() = uint8_t(-Code.size());
+      Address(0xc7, 0xc6, SiteTable);
+      Address(0xc7, 0xc7, SiteData);
+      Code.insert(Code.end(), {0xb9, uint8_t(K == PartialCopy ? 3 : 4), 0, 0, 0,
+                               0xf3, 0xa5, 0xc3}); // rep movsd; ret
+      auto I = linkedSiteImage(A, std::move(Code), ".data.buffer", 16);
+      I.LoadsAtLinkAddress = true;
+      I.addSymbol("buffer", SiteTable, 16, false).Origin = NameOrigin::Stated;
+      auto &Object =
+          I.addSymbol("object", SiteData, K == DifferentSize ? 8 : 16, false);
+      Object.Origin = NameOrigin::Stated;
+      Object.IsBoundaryGuess = K == Unstated;
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+        bool Found = false;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops)
+            if (!Op.Dead && Op.Opcode == NdOp::INT_ADD &&
+                Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == SiteData) {
+              Found = true;
+              EXPECT_EQ(Op.Inputs[1].Provenance ==
+                            ConstantAddressProvenance::DataAddress,
+                        K == Match);
+            }
+        ASSERT_TRUE(Found);
+        if (K == Match)
+          for (auto Line : llvm::split(Text, '\n'))
+            if (Line.contains("__builtin_ia32_rep_movs")) {
+              EXPECT_FALSE(Line.contains("0x" + llvm::utohexstr(SiteData)))
+                  << Line.str();
+              EXPECT_FALSE(Line.contains(std::to_string(SiteData)))
+                  << Line.str();
+            }
+      });
+    }
+}
+
 TEST(X86LinuxKernelSource, RepeatedAccessUsesDataWithinMixedLoad) {
   for (bool Copy : {false, true}) {
     SCOPED_TRACE(Copy);
