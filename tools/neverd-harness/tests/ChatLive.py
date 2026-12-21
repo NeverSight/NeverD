@@ -159,6 +159,8 @@ class TextChat(replay.Workspace):
         # the separate effort comparison opts in to billable routing.
         if not self.effort_judge:
             env["NEVERD_HARNESS_LOCAL_EFFORT_ONLY"] = "1"
+        if self.effort_budget:
+            env["NEVERD_HARNESS_EFFORT_BUDGET"] = json.dumps(self.effort_budget)
         super().open(env=env, cwd=self.root, stderr=subprocess.DEVNULL)
         try:
             while self.state.get("credentialBusy"):
@@ -210,6 +212,7 @@ def project(
     join=False,
     workspace=False,
     effort_judge=None,
+    effort_budget=None,
     window=WINDOW,
     timeout=TIMEOUT,
 ):
@@ -217,6 +220,7 @@ def project(
         c = TextChat(cli, server, Path(root).resolve())
         c.workspace = workspace
         c.effort_judge = effort_judge
+        c.effort_budget = effort_budget
         c.join_test = join
         c.service = service
         c.model = model["model"]

@@ -296,6 +296,11 @@ struct BinaryImage {
   /// other instruction state.  Unlike the file-level Mode, this applies to
   /// every executable instruction and conflicts with contrary local evidence.
   InstructionMode ARMRequiredMode = InstructionMode::Default;
+  /// An AArch32 image built for an M-profile processor.  It runs Thumb code
+  /// only, as ARMRequiredMode states, and its system instructions are the
+  /// M-profile ones: an encoding that reads a banked register on another
+  /// profile reads PRIMASK, BASEPRI, CONTROL or a stack pointer here.
+  bool ARMMicrocontrollerProfile = false;
   /// A file-level mode is a decoder bootstrap, not evidence about an unmarked
   /// entry. ELF sets this because its symbols and mapping intervals are local
   /// proofs even when all proven entries happen to use the same mode.

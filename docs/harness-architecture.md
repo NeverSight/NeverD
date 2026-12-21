@@ -4,7 +4,7 @@
 
 # NeverD Harness and Workbench architecture
 
-**Proposal, not a change to the defaults.** Keep one desktop distribution with two entry points. Start an investigation in Harness when the question spans files or sessions. Open the workbench directly when the analyst already knows the location or wants to edit a project. Neither route should require the other window to stay open for independent work.
+**Implemented architecture. The default entry point is unchanged.** The desktop package offers two independent entry points. Start in Harness for questions spanning files or sessions. Open the workbench directly to inspect a known location or edit a project. Neither window needs the other to remain open.
 
 ## What ships today
 
@@ -15,6 +15,8 @@
 | `neverd`, `neverd-worker` and `libneverd` | Provide command-line analysis, worker sessions and binary semantics. | Harness normally reads through a worker per object. The workbench plugin reads the active session through a local bridge. The model does not define instruction semantics. |
 
 The [desktop package](../tools/neverd-gui/PACKAGING.md) can omit Harness. Both graphical clients start `neverd-harness serve --stdio` with different session modes. Sharing an executable does not share a conversation, writer lock or authorization.
+
+Each client restores its own chat. [HarnessProcess](../tools/neverd-harness/client/HarnessProcess.cpp) assembles a large update before displaying any of it; the plugin receives only the public chat fields. The private desktop protocol is not MCP. The gateway and `neverd-mcp` share [version negotiation](../tools/common/transport/McpProtocol.h), not tools or permissions.
 
 **Automatic reasoning effort.** In Auto, start a chat prompt with `ultrathink` or “Think carefully” to request the highest confirmed level for this turn. A quoted phrase is not a command. Otherwise Harness checks the task, linked context and tool results locally. Multiple constraints can justify high effort without an extra request; even a long translation can use low.
 
@@ -30,6 +32,14 @@ The optional, billable [`ChatEffort.py --study`](../tools/neverd-harness/README.
 
 For paired runs, compare the displayed answer and the verified read chain before speed. Inspect `judgeMs`, `answerMs` and `toolMs` separately. Skipping a check need not save tokens or improve tail latency: higher effort can lengthen the answer phase.
 
+Compare `p90Ms` and `p95Ms` as well as the median. `atOrAboveP90` includes all turns tied at the cutoff. `answerAfterProgressMs` includes generation and transmission, not just reasoning. Paired reports split text and file turns under `byWorkload`. Never add `p90AnswerQueueMs` and `p90AnswerAfterProgressMs`: their cutoffs can come from different turns.
+
+In `auto.vsBaseline`, check both lost and gained answers. A positive `tokenDelta` means higher usage.
+
+**Historical effort budget (off by default).** [`EffortBudget.py`](../tools/neverd-harness/README.md#historical-effort-budget) compares scored runs offline, not private chats. Only an ambiguous first question without tools can reuse `medium` or `high` instead of a model assessment. The model, endpoint and cap must match; manual effort, an enabled effort advisor, explicit depth and tool chains are unchanged. The desktop shows the level and reason. The paired `--history-budget` study is billable. Reject a candidate if any answer or required read fails, or if P90 latency and total tokens do not both decrease. To opt in, pass the validated JSON in `NEVERD_HARNESS_EFFORT_BUDGET` for one process; restart without it to disable.
+
+Four paired rounds on `morph-dsv41flash-1214` scored 20/20 on both sides for the turns that actually changed. Their P90 fell 20.1% and tokens fell 16.2%. Across all 80 pairs, tokens fell 4.1% but P90 rose 7.4%. Both strict score differences (78/80 vs 80/80) were on unchanged tool turns. The experiment stays off.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Tool sharing is not project sharing
@@ -39,6 +49,8 @@ The [Tool Center](harness-tools.md) registers local MCP servers and eligible pro
 External clients use `neverd-harness gateway --stdio` without an open window. They share a catalog, not running providers, credentials or conversations. To inspect a specific input or an explicitly shared workbench session, use [NeverD MCP](../tools/neverd-mcp/README.md) with `--file` or `--attach`. Both registration paths default to the name `neverd`. When using both in one client configuration, give the direct connection a distinct name with `--name`.
 
 The evidence inspector uses the selected worker or MCP provider on the next read. A read already in progress keeps its original source. In plugin chat, an address in a question is not a destination. Following evidence requires a complete, successful read with a resolved address from the same live worker attachment. The workbench checks the project, session and revision again. Older evidence remains readable. An empty disassembly is not a jump target. A function with no cross-references is still navigable if the worker can confirm its address at the same revision.
+
+Harness checks that snapshot pages are consecutive and reach the declared end. A gap or an early end leaves only the verified prefix, marked partial. The inspector offers navigation and rename proposals only for a [verified saved location](../tools/neverd-harness/runtime/WorkbenchLink.cpp). The runtime rereads the evidence on use. For an open project, the user approves the change in the matching workbench, which alone performs the edit.
 
 The workbench advertises its `handoff` operations in `get_info` even without the chat plugin. Harness checks the operation and receipt support before recording a write intent. If an offline open returns `project_locked` before any write, a pending rename stays `pending` for review in the workbench. If the reply to a live write is lost, check the receipt; do not repeat the write.
 
@@ -54,6 +66,6 @@ For example, a function accepting only byte values 1 and 2 does not establish th
 
 Test the round trip with a renamed input, another build, two projects for identical bytes, an intervening edit and a lost reply. Confirm that a rejected change leaves the project intact, an accepted one can be undone at the matching history head, and a gateway client gains no access to the investigation.
 
-Compare workbench-only analysis, the embedded assistant, an external agent using the same engine and the linked Harness workspace. Measure time to a correct, independently checked answer, incorrect changes accepted, recovery time the next day and model cost. Report single-function and cross-object tasks separately. Change the default entry point only if the results justify it. This proposal does not require a new engine, global daemon, second project writer or separate installer.
+Compare workbench-only analysis, the embedded assistant, an external agent using the same engine and the linked Harness workspace. Measure time to a correct, independently checked answer, incorrect changes accepted, recovery time the next day and model cost. Report single-function and cross-object tasks separately. Change the default entry point only if the results justify it. This architecture does not require a new engine, global daemon, second project writer or separate installer.
 
 Copy the [blank CSV](../tools/neverd-harness/tests/fixtures/handoff-study-template.csv) for each participant and assign a distinct anonymous block number. Use [HandoffStudy.py](../tools/neverd-harness/tests/HandoffStudy.py) to summarize the records. Missing measurements appear as `NA`. No human trial results are included.

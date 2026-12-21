@@ -6,7 +6,7 @@
 
 > [Englische Anleitung](../harness-architecture.md)
 
-**Vorschlag, keine Änderung der Standardeinstellungen.** Eine gemeinsame Desktop-Distribution mit zwei Einstiegspunkten bleibt erhalten. Beginnen Sie in Harness, wenn sich eine Frage über mehrere Dateien oder Sitzungen erstreckt. Öffnen Sie die Arbeitsumgebung direkt, wenn Sie die gesuchte Stelle bereits kennen oder ein Projekt bearbeiten möchten. Bei eigenständigen Aufgaben sollte das jeweils andere Fenster geschlossen bleiben können.
+**Die Architektur ist umgesetzt. Der Standardeinstieg bleibt unverändert.** Ein Desktop-Paket bietet zwei unabhängige Einstiege. Starten Sie in Harness, wenn eine Frage mehrere Dateien oder Sitzungen betrifft. Öffnen Sie die Arbeitsumgebung direkt, um eine bekannte Stelle zu prüfen oder ein Projekt zu bearbeiten. Kein Fenster setzt das andere voraus.
 
 ## Heutiger Lieferumfang
 
@@ -17,6 +17,8 @@
 | `neverd`, `neverd-worker` und `libneverd` | Kommandozeilenanalyse, Worker-Sitzungen und die Semantik des Binärcodes bereitstellen. | Harness liest normalerweise über einen Worker je Objekt. Das Plugin der Arbeitsumgebung liest über eine lokale Brücke aus der aktiven Sitzung. Das Modell legt die Bedeutung der Maschinenbefehle nicht fest. |
 
 Das [Desktop-Paket](../../tools/neverd-gui/PACKAGING.md) lässt sich auch ohne Harness ausliefern. Beide grafischen Clients starten `neverd-harness serve --stdio` in unterschiedlichen Sitzungsmodi. Die gleiche ausführbare Datei bedeutet nicht, dass sich die Clients ein Gespräch, eine Schreibsperre oder eine Berechtigung teilen.
+
+Jeder Client stellt seinen eigenen Chat wieder her. [HarnessProcess](../../tools/neverd-harness/client/HarnessProcess.cpp) setzt große Aktualisierungen vor der Anzeige vollständig zusammen. Das Plugin erhält nur die zur Anzeige bestimmten Chatfelder. Das interne Desktop-Protokoll ist kein MCP. Gateway und `neverd-mcp` nutzen dieselbe [Versionsaushandlung](../../tools/common/transport/McpProtocol.h), teilen aber weder Werkzeuge noch Berechtigungen.
 
 **Automatischer Denkaufwand.** Beginnen Sie im Automatikmodus die Chatnachricht mit `ultrathink`, um für diese Runde die höchste bestätigte Stufe anzufordern. Ein Zitat ist kein Befehl. Sonst bewertet Harness Aufgabe, Kontext und Werkzeugergebnisse lokal. Mehrere Bedingungen können direkt hohen Aufwand rechtfertigen, eine lange Übersetzung dagegen geringen.
 
@@ -32,6 +34,14 @@ Der optionale kostenpflichtige Test [`ChatEffort.py --study`](../../tools/neverd
 
 Bei Paarvergleichen zuerst die angezeigte Antwort und die tatsächliche Lesefolge prüfen, dann die Geschwindigkeit. `judgeMs`, `answerMs` und `toolMs` getrennt betrachten. Eine entfallene Prüfung spart nicht unbedingt Tokens oder Zeit bei den langsamsten Anfragen: Höherer Denkaufwand kann die Antwortphase verlängern.
 
+Neben dem Median auch `p90Ms` und `p95Ms` vergleichen. `atOrAboveP90` umfasst alle Runden ab dem Grenzwert. `answerAfterProgressMs` enthält auch Erzeugung und Übertragung, nicht nur Denkzeit. Bei Paarvergleichen trennt `byWorkload` Text- und Dateiaufgaben. Addieren Sie `p90AnswerQueueMs` und `p90AnswerAfterProgressMs` nicht: Die Werte können aus verschiedenen Runden stammen.
+
+Vergleichen Sie in `auto.vsBaseline` die neu falschen mit den neu richtigen Antworten. Ein positiver Wert für `tokenDelta` bedeutet höheren Verbrauch.
+
+**Denkbudget aus früheren Aufgaben (standardmäßig aus).** [`EffortBudget.py`](../../tools/neverd-harness/README.md#historical-effort-budget) vergleicht bewertete Messungen offline, ohne private Chats zu lesen. Nur bei einer unklaren ersten Frage ohne Werkzeuge kann `medium` oder `high` die Einschätzung durch das Modell ersetzen. Modell, Endpunkt und Ausgabelimit müssen übereinstimmen. Manuelle Wahl, aktivierter Berater, ausdrücklich gewünschtes tiefes Nachdenken und Werkzeugketten bleiben unverändert. Die Desktop-App zeigt Stufe und Grund an. Der Paarvergleich mit `--history-budget` ist kostenpflichtig. Bei einer falschen Antwort oder einem fehlgeschlagenen Pflichtlesevorgang oder wenn nicht sowohl P90-Latenz als auch Tokenverbrauch sinken, wird der Vorschlag verworfen. Setzen Sie `NEVERD_HARNESS_EFFORT_BUDGET` für einen Prozess auf den geprüften JSON-Inhalt. Ein Neustart ohne die Variable deaktiviert die Funktion.
+
+In vier gepaarten Durchläufen mit `morph-dsv41flash-1214` erreichten beide Varianten bei den tatsächlich geänderten Entscheidungen 20/20. Dort sanken die P90-Latenz um 20,1 % und der Tokenverbrauch um 16,2 %. Über alle 80 Paare sank der Verbrauch um 4,1 %, aber die P90-Latenz stieg um 7,4 %. Beide Unterschiede in der strengen Wertung (78/80 gegenüber 80/80) betrafen unveränderte Werkzeugabläufe. Das Experiment bleibt deaktiviert.
+
 Im Haupt- und im Seitenchat stehen unter der Antwort die zuletzt gesendete Stufe und der Grund. War die erste Wahl anders, lässt sie sich über das Uhrsymbol vergleichen. Die Anbietervorgabe bedeutet, dass keine Stufe ausdrücklich gesendet wurde. Die Anzeige misst nicht den internen Denkaufwand des Modells.
 
 ## Werkzeuge freigeben heißt nicht, Projekte freizugeben
@@ -41,6 +51,8 @@ Im [Tool-Center](harness-tools.md) registrieren Sie lokale MCP-Server und geeign
 Externe Clients verwenden `neverd-harness gateway --stdio` ohne geöffnetes Fenster. Sie teilen sich einen Katalog, aber keine laufenden Provider, Zugangsdaten oder Gespräche. Um eine bestimmte Eingabe oder eine ausdrücklich freigegebene Sitzung der Arbeitsumgebung zu untersuchen, verwenden Sie [NeverD MCP](../../tools/neverd-mcp/README.md) mit `--file` oder `--attach`. Beide Registrierungswege verwenden standardmäßig den Namen `neverd`. Wenn Sie beide in derselben Clientkonfiguration nutzen, geben Sie der direkten Verbindung mit `--name` einen eigenen Namen.
 
 Der Beleginspektor verwendet den ausgewählten Worker oder MCP-Anbieter ab dem nächsten Lesevorgang. Laufende Abfragen behalten ihre Quelle. Im Plugin-Chat ist eine Adresse aus der Frage kein Sprungziel. Nur ein vollständig und erfolgreich gelesener Beleg mit einer vom selben, noch verbundenen Worker aufgelösten Adresse erlaubt den Sprung. Die Workbench prüft Projekt, Sitzung und Revision erneut. Frühere Belege bleiben lesbar. Eine leere Disassemblierung liefert kein Sprungziel. Eine Funktion ohne Querverweise lässt sich weiterhin aufrufen, wenn der Worker ihre Adresse in derselben Revision bestätigt.
+
+Harness prüft, ob die Seiten eines Schnappschusses lückenlos bis zum angegebenen Ende reichen. Bei Lücken oder vorzeitigem Ende bleibt nur der geprüfte Anfang erhalten, als unvollständig gekennzeichnet. Nur für eine [geprüfte gespeicherte Position](../../tools/neverd-harness/runtime/WorkbenchLink.cpp) bietet der Inspektor den Sprung zur Arbeitsumgebung und einen Umbenennungsvorschlag an. Die Laufzeit liest den Beleg bei jeder Aktion erneut. Änderungen am geöffneten Projekt erfordern die Zustimmung des Nutzers in der passenden Arbeitsumgebung und werden dort ausgeführt.
 
 Auch ohne Chat-Plugin meldet die Workbench ihre `handoff`-Operationen über `get_info`. Harness prüft vor dem Vermerken der Schreibabsicht, ob die Operation und die Abfrage der Bestätigung unterstützt werden. Meldet das Offline-Öffnen vor dem Schreiben `project_locked`, bleibt die Umbenennung zur Prüfung in der Workbench auf `pending`. Geht die Antwort nach dem Schreiben in der aktiven Sitzung verloren, nur die Bestätigung abfragen, nicht erneut schreiben.
 
@@ -56,6 +68,6 @@ Akzeptiert eine Funktion beispielsweise nur die Bytewerte 1 und 2, belegt das ni
 
 Testen Sie die Übergabe in beide Richtungen mit einer umbenannten Eingabedatei, einem anderen Build, zwei Projekten mit identischen Bytes, einer zwischenzeitlichen Änderung und einer verlorenen Antwort. Prüfen Sie, dass eine abgelehnte Änderung das Projekt unberührt lässt, dass eine angenommene Änderung am passenden Stand der Änderungshistorie rückgängig gemacht werden kann und dass ein Gateway-Client keinen Zugriff auf die Untersuchung erhält.
 
-Vergleichen Sie die Analyse allein in der Arbeitsumgebung, den eingebetteten Assistenten, einen externen Agenten mit derselben Engine und den verknüpften Harness-Arbeitsbereich. Messen Sie die Zeit bis zu einer richtigen, unabhängig geprüften Antwort, die Anzahl akzeptierter Fehländerungen, die Zeit bis zur Wiederaufnahme der Arbeit am Folgetag und die Modellkosten. Weisen Sie die Ergebnisse für einzelne Funktionen und für objektübergreifende Aufgaben getrennt aus. Ändern Sie den voreingestellten Einstiegspunkt nur, wenn die Ergebnisse dies rechtfertigen. Der Vorschlag erfordert weder eine neue Engine noch einen globalen Daemon, einen zweiten Schreibprozess für das Projekt oder ein separates Installationsprogramm.
+Vergleichen Sie die Analyse allein in der Arbeitsumgebung, den eingebetteten Assistenten, einen externen Agenten mit derselben Engine und den verknüpften Harness-Arbeitsbereich. Messen Sie die Zeit bis zu einer richtigen, unabhängig geprüften Antwort, die Anzahl akzeptierter Fehländerungen, die Zeit bis zur Wiederaufnahme der Arbeit am Folgetag und die Modellkosten. Weisen Sie die Ergebnisse für einzelne Funktionen und für objektübergreifende Aufgaben getrennt aus. Ändern Sie den voreingestellten Einstiegspunkt nur, wenn die Ergebnisse dies rechtfertigen. Die Architektur erfordert weder eine neue Engine noch einen globalen Daemon, einen zweiten Schreibprozess für das Projekt oder ein separates Installationsprogramm.
 
 Kopieren Sie die [leere CSV-Vorlage](../../tools/neverd-harness/tests/fixtures/handoff-study-template.csv) für jede teilnehmende Person und vergeben Sie jeweils eine eigene anonyme Blocknummer. [HandoffStudy.py](../../tools/neverd-harness/tests/HandoffStudy.py) fasst die Einträge zusammen und kennzeichnet fehlende Messwerte mit `NA`. Ergebnisse aus Nutzertests sind nicht enthalten.

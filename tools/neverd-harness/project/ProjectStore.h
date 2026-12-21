@@ -14,6 +14,7 @@
 #include <QByteArray>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QJsonValue>
 #include <QList>
 #include <QSet>
 #include <QString>
@@ -73,6 +74,7 @@ public:
                                        const QString &name, QString &error);
   static std::optional<Project> open(const QString &directory, QString &error);
   static bool save(const Project &project, QString &error);
+  static bool validHash(const QJsonValue &value);
   static FingerprintResult fingerprint(const QString &path);
   static bool
   addObject(Project &project, const FingerprintResult &input, QString &error,

@@ -175,7 +175,11 @@ int main(int argc, char **argv) {
   const auto inputPath =
       app.arguments().value(app.arguments().indexOf("--file") + 1);
   const bool modules = inputPath.endsWith("module.bin");
-  const QString content = QString(600000, QChar(0x7ed3)) + " snapshot end";
+  // Resource offsets count Unicode scalar values, not UTF-16 code units.
+  const auto content = (QString::fromUcs4(U"\U0001F50D") +
+                        QString(600000, QChar(0x7ed3)) + " snapshot end")
+                           .toStdU32String();
+  const auto total = static_cast<qsizetype>(content.size());
   bool created = false;
   while (!input.atEnd()) {
     const auto request = QJsonDocument::fromJson(input.readLine()).object();
@@ -430,7 +434,7 @@ int main(int argc, char **argv) {
       result = {{"structuredContent",
                  QJsonObject{{"resource_uri", "neverd://result/1"},
                              {"revision", "r1"},
-                             {"total_characters", content.size()}}},
+                             {"total_characters", total}}},
                 {"content", QJsonArray{QJsonObject{{"type", "resource_link"},
                                                    {"uri", "neverd://result/1"},
                                                    {"name", "snapshot"}}}}};
@@ -454,14 +458,18 @@ int main(int argc, char **argv) {
       const QUrlQuery query(
           QUrl(request["params"].toObject()["uri"].toString()));
       const auto offset = query.queryItemValue("offset").toLongLong();
-      const auto text = content.mid(offset, 32768);
-      const auto next = offset + text.size();
-      const QJsonObject page{{"offset", offset},
-                             {"total_characters", content.size()},
-                             {"revision", "r1"},
-                             {"text", text},
-                             {"complete", next == content.size()},
-                             {"next_offset", next}};
+      const auto text = content.substr(offset, 32768);
+      const auto next = offset + static_cast<qsizetype>(text.size());
+      QJsonObject page{{"offset", offset},
+                       {"total_characters", total},
+                       {"revision", "r1"},
+                       {"text", QString::fromStdU32String(text)},
+                       {"complete", next == total},
+                       {"next_offset", next}};
+      if (offset == 32768 && inputPath.endsWith("gap.bin"))
+        page["next_offset"] = next + 1;
+      if (offset == 32768 && inputPath.endsWith("short.bin"))
+        page["complete"] = true;
       result = {{"contents",
                  QJsonArray{QJsonObject{
                      {"text", QString::fromUtf8(QJsonDocument(page).toJson(

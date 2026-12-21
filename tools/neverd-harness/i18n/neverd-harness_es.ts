@@ -488,6 +488,10 @@
         <translation>Pregunta compleja o con varias partes</translation>
     </message>
     <message>
+        <source>Historical task feedback</source>
+        <translation>Resultados de tareas anteriores</translation>
+    </message>
+    <message>
         <source>Conversation or longer request</source>
         <translation>Conversación o solicitud extensa</translation>
     </message>
@@ -5709,6 +5713,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Invalid saved evidence.</source>
         <translation>Evidencia guardada no válida.</translation>
+    </message>
+    <message>
+        <source>The saved text length does not match the evidence record. This text is for reference only.</source>
+        <translation>La longitud del texto guardado no coincide con el registro de la prueba. El texto es solo para consulta.</translation>
     </message>
     <message>
         <source>Evidence belongs to a different analysis object/version.</source>

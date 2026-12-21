@@ -20,6 +20,10 @@ namespace neverd::fast::limits {
 /// Instructions one function may decode. A walk that reaches the bound has
 /// run into data or another function's code, and the function is left out.
 inline constexpr size_t kMaxFunctionInstructions = size_t{1} << 20;
+/// The words an ARM function's instructions read by an offset from the
+/// program counter that its walk remembers, to end a path that runs into
+/// one right after a call. A function that reads more keeps the first.
+inline constexpr size_t kMaxFunctionLiterals = 4096;
 
 /// Initial reach of the single-mode start bitmap in bytes. A dense walk
 /// can grow it one word at a time until a distant start needs the map.
@@ -231,6 +235,31 @@ inline constexpr unsigned kMaxReturnChain = 4;
 /// Blocks that write nothing followed from a way out of a choice to where
 /// the choice goes on, which make that way no arm of the text.
 inline constexpr unsigned kMaxPassedBlocks = 4;
+
+/// Tests written as one condition: a block's own, and those of the blocks
+/// after it that only test and send one way to where an earlier test of
+/// the condition already goes, as the parts of a source `&&` or `||` do.
+inline constexpr unsigned kMaxJoinedTests = 8;
+
+/// Argument registers a returning block leaves zero beside a zero result
+/// register for the zeros to be a clearing of the registers a call may
+/// change, as a compiler option adds before each return.
+inline constexpr unsigned kMinScrubbedArguments = 2;
+
+/// Values of a test looked at for the one read of a call's result that lets
+/// the call be written in the test.
+inline constexpr unsigned kMaxCallTestNodes = 16;
+
+/// Terms of the sum an address is that are looked at for the parameter it
+/// is counted from. An address of more says nothing of any.
+inline constexpr unsigned kMaxAddressTerms = 8;
+
+/// Values of the test a loop's last block ends with that are said again
+/// over what the loop's head is entered with, for the line that opens the
+/// loop to carry the test; and values of what a block before the loop
+/// leaves in a register, or tests, that are looked through for what they
+/// read. A test of more stays where the code has it.
+inline constexpr unsigned kMaxLoopTestNodes = 24;
 
 /// Values looked at in the condition of the branch into a block for the
 /// tests it says hold there: negations, the parts of conjunctions and

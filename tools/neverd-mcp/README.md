@@ -9,7 +9,14 @@ worker's engine in its own process, over the same C ABI library: no interpreter,
 no worker process and no framing between a query and its answer. It has no Qt,
 network listener, model provider, or agent loop. It implements MCP
 **2025-11-25** JSON-RPC over newline-delimited stdio, and answers a client that
-asks for 2025-06-18 in kind. Build it with `cmake --build build --target
+asks for 2025-06-18 in kind. As with the tools-only Harness gateway, send
+`initialize` as a request with an ID. After its reply, send
+`notifications/initialized` **without** an ID. Reversing those message
+roles does not put either server into the ready state. Only
+[negotiation rules](../common/transport/McpProtocol.h) are shared here,
+not a session, tool permissions or investigation data.
+
+Build it with `cmake --build build --target
 neverd-mcp`.
 
 ## Headless use

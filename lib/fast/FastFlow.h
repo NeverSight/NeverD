@@ -124,6 +124,9 @@ public:
   uint64_t leaves(Value V) const { return Leaves[V]; }
   /// The tracked index of \p Cell, or a value of 64 or more.
   unsigned indexOf(uint32_t Cell) const { return CellIndex[Cell]; }
+  /// The cells, as a mask of tracked ones, the statements of \p Block read
+  /// as they stand where it starts: every one its text names is among them.
+  uint64_t reads(uint32_t Block) const { return Reads[Block]; }
 
   /// Whether statement \p Index of the body stores into a slot of the
   /// frame that nothing reads and whose address goes nowhere, and is not
@@ -169,6 +172,14 @@ public:
   /// holding a value, and nowhere else.
   bool returnsInteger(const Statement &S) const;
   bool returnsFloat(const Statement &S) const;
+  /// What a compiler told to clear the registers a call may change before
+  /// each return cleared in \p Block, which returns, rather than wrote to
+  /// return: a result cell the block leaves zero in beside zeros in
+  /// limits::kMinScrubbedArguments or more of the argument registers.
+  enum : uint8_t { IntegerResultCleared = 1, FloatResultCleared = 2 };
+  uint8_t clearedResults(uint32_t Block) const {
+    return Block < ClearedResults.size() ? ClearedResults[Block] : 0;
+  }
   /// Where the floating result cell is a register stack's: whether the
   /// function leaves with that stack holding a value (1) or empty (0), as
   /// the stack's reading found; -1 where nothing says.
@@ -386,6 +397,8 @@ private:
   /// on every path the floating one does.
   std::vector<uint8_t> IntegerUnread;
   std::vector<uint8_t> FloatUnread;
+  /// By block: what clearedResults() answers.
+  std::vector<uint8_t> ClearedResults;
   /// By block: the argument positions whose cell every path to the block
   /// wrote after its last call.
   std::vector<uint16_t> SetIn;

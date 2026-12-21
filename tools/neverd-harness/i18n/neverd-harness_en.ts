@@ -488,6 +488,10 @@
         <translation>Complex or multi-part question</translation>
     </message>
     <message>
+        <source>Historical task feedback</source>
+        <translation>Historical task feedback</translation>
+    </message>
+    <message>
         <source>Conversation or longer request</source>
         <translation>Conversation or longer request</translation>
     </message>
@@ -5709,6 +5713,10 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Invalid saved evidence.</source>
         <translation>Invalid saved evidence.</translation>
+    </message>
+    <message>
+        <source>The saved text length does not match the evidence record. This text is for reference only.</source>
+        <translation>The saved text length does not match the evidence record. This text is for reference only.</translation>
     </message>
     <message>
         <source>Evidence belongs to a different analysis object/version.</source>

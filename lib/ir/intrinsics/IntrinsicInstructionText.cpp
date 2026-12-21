@@ -379,6 +379,93 @@ armCoprocessorAsmField(llvm::StringRef Text) {
   return std::pair(*Id, Field);
 }
 
+namespace {
+
+/// The assembler's name of the M-profile special register \p SYSm numbers;
+/// null for a number no register has.
+const char *armMProfileRegisterName(uint64_t SYSm) {
+  switch (SYSm) {
+  case 0x00:
+    return "apsr";
+  case 0x01:
+    return "iapsr";
+  case 0x02:
+    return "eapsr";
+  case 0x03:
+    return "xpsr";
+  case 0x05:
+    return "ipsr";
+  case 0x06:
+    return "epsr";
+  case 0x07:
+    return "iepsr";
+  case 0x08:
+    return "msp";
+  case 0x09:
+    return "psp";
+  case 0x0A:
+    return "msplim";
+  case 0x0B:
+    return "psplim";
+  case 0x10:
+    return "primask";
+  case 0x11:
+    return "basepri";
+  case 0x12:
+    return "basepri_max";
+  case 0x13:
+    return "faultmask";
+  case 0x14:
+    return "control";
+  case 0x88:
+    return "msp_ns";
+  case 0x89:
+    return "psp_ns";
+  case 0x8A:
+    return "msplim_ns";
+  case 0x8B:
+    return "psplim_ns";
+  case 0x90:
+    return "primask_ns";
+  case 0x91:
+    return "basepri_ns";
+  case 0x93:
+    return "faultmask_ns";
+  case 0x94:
+    return "control_ns";
+  case 0x98:
+    return "sp_ns";
+  default:
+    return nullptr;
+  }
+}
+
+/// The assembly of an MRS or MSR of the M-profile register \p Field names;
+/// empty for a field no such instruction has.
+std::string armMProfileStatusAsm(bool Writes, uint64_t Field) {
+  const uint64_t SYSm = Field & 0xFF;
+  const uint64_t Mask = Field & (ArmMProfileNzcvq | ArmMProfileGe);
+  const char *Name = armMProfileRegisterName(SYSm);
+  if (!Name || (Field & ~(ArmMProfileRegister | ArmMProfileNzcvq |
+                          ArmMProfileGe | 0xFF)) != 0)
+    return {};
+  if (!Writes)
+    return Mask ? std::string() : std::string("mrs $0, ") + Name;
+  // Only an APSR has a g field, and each of the registers that hold one is
+  // written by the fields named: `msr apsr_nzcvq, r0`, `msr xpsr_g, r0`.
+  const bool HoldsApsr = SYSm <= 0x03;
+  if (Mask == 0 || (!HoldsApsr && Mask != ArmMProfileNzcvq))
+    return {};
+  std::string Text = std::string("msr ") + Name;
+  if (HoldsApsr)
+    Text += Mask == ArmMProfileNzcvq ? "_nzcvq"
+            : Mask == ArmMProfileGe  ? "_g"
+                                     : "_nzcvqg";
+  return Text + ", $0";
+}
+
+} // namespace
+
 std::string armStatusInstructionAsm(Intrinsic Id, uint64_t Field) {
   switch (Id) {
   case Intrinsic::ArmMrs:
@@ -386,8 +473,12 @@ std::string armStatusInstructionAsm(Intrinsic Id, uint64_t Field) {
       return "mrs $0, apsr";
     if (Field == ArmMrsSpsr)
       return "mrs $0, spsr";
+    if (Field & ArmMProfileRegister)
+      return armMProfileStatusAsm(/*Writes=*/false, Field);
     return {};
   case Intrinsic::ArmMsr: {
+    if (Field & ArmMProfileRegister)
+      return armMProfileStatusAsm(/*Writes=*/true, Field);
     const uint64_t Mask = Field & 0xF;
     if (Mask == 0 || (Field & ~(ArmMsrSpsr | 0xF)) != 0)
       return {};

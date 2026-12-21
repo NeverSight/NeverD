@@ -423,6 +423,9 @@ inline constexpr size_t kSwiftVirtualCallsNativeSelfCallsBudget = 1U << 18;
 // lib/loader/discovery/ARM/FunctionDiscoveryARM.cpp
 inline constexpr size_t kFunctionDiscoveryARMMaxDiscoveredInstructions =
     4'000'000;
+/// How many instructions the loader reads in a straight line from the address
+/// a rebased data word names before it follows that word as an ARM routine.
+inline constexpr unsigned kFunctionDiscoveryARMPointedRoutineInstructions = 16;
 
 // lib/loader/discovery/X86/FunctionDiscoveryX86.cpp
 /// The most bytes of literals and padding the check reads, and the most

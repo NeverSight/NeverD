@@ -222,7 +222,9 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
   // symbol contradicting the processor refuses only the code it marks.
   if (Img.Arch == Arch::ARM)
     if (const auto Required = elf_loader::readARMRequiredMode(Obj)) {
+      // The build attributes require one state only of an M-profile part.
       Img.ARMRequiredMode = *Required;
+      Img.ARMMicrocontrollerProfile = true;
       Img.Mode = *Required;
     }
   if (IsRelocatable)
@@ -533,6 +535,10 @@ llvm::Expected<BinaryImage> ELFLoader::readBuffer(llvm::MemoryBufferRef Buffer,
   }();
   if (llvm::Error E = applyARMFunctionModeHints(Img, ARMFunctionModes))
     return std::move(E);
+  // Firmware reaches most of its routines through tables and literals no
+  // relocation marks: the image is linked where it runs.
+  if (HasProgramHeaders && ForAnalysis)
+    addCortexMStoredCodePointers(Img);
   ARMModeDiscovery ARMModes(Img);
   if (Img.Arch == Arch::ARM && !Img.IsRelocatable && HasProgramHeaders)
     if (llvm::Error E =

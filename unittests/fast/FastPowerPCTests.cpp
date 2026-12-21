@@ -498,7 +498,7 @@ std::string decompile32(bool Little = false) {
 // reads a slot by it is a call of the import the slot is bound to.
 TEST(FastPowerPC, CallsAnImportThroughTheCallersTableRegister) {
   const std::string Function = functionText(decompile32(), "calls_through");
-  EXPECT_NE(Function.find("calls_through(uint32_t r3)"), std::string::npos)
+  EXPECT_NE(Function.find("calls_through(uint8_t *r3)"), std::string::npos)
       << Function;
   EXPECT_NE(Function.find("puts(r3);"), std::string::npos) << Function;
   EXPECT_NE(Function.find("return *(uint32_t *)&g_20004;"), std::string::npos)
@@ -671,7 +671,7 @@ TEST(FastPowerPC, AcceptsTheRegisterModelOfTheLoadedImage) {
 //           addi 1, 1, 16; blr
 //   keepcr: mflr 0; stwu 1, -16(1); stw 0, 20(1); mfcr 12; stw 12, 8(1);
 //           addi 3, 1, 8; bl ext; lwz 0, 20(1); addi 1, 1, 16; mtlr 0; blr
-//   ext:    blr
+//   ext:    stw 3, 0(3); blr
 constexpr va_t SaveText = 0x20000;
 constexpr uint8_t SaveConditionCode[] = {
     0x94, 0x21, 0xff, 0xf0, 0x7d, 0x80, 0x00, 0x26, 0x91, 0x81, 0x00, 0x08,
@@ -681,7 +681,7 @@ constexpr uint8_t SaveConditionCode[] = {
     0x94, 0x21, 0xff, 0xf0, 0x90, 0x01, 0x00, 0x14, 0x7d, 0x80, 0x00, 0x26,
     0x91, 0x81, 0x00, 0x08, 0x38, 0x61, 0x00, 0x08, 0x48, 0x00, 0x00, 0x15,
     0x80, 0x01, 0x00, 0x14, 0x38, 0x21, 0x00, 0x10, 0x7c, 0x08, 0x03, 0xa6,
-    0x4e, 0x80, 0x00, 0x20, 0x4e, 0x80, 0x00, 0x20,
+    0x4e, 0x80, 0x00, 0x20, 0x90, 0x63, 0x00, 0x00, 0x4e, 0x80, 0x00, 0x20,
 };
 
 TEST(FastPowerPC, LeavesOutASaveOfTheConditionRegister) {
@@ -714,7 +714,10 @@ TEST(FastPowerPC, LeavesOutASaveOfTheConditionRegister) {
                       "cr7_so & 1;"),
             std::string::npos)
       << Text;
-  EXPECT_NE(Kept.find("return &local_8;"), std::string::npos) << Text;
+  // What the callee leaves in the register it was passed the address in
+  // is its caller's argument still, no result of it.
+  EXPECT_NE(Kept.find("    ext(&local_8);\n"), std::string::npos) << Text;
+  EXPECT_EQ(Kept.find("return"), std::string::npos) << Text;
 }
 
 // Little-endian 64-bit code at 0x20000 that saves one field of the

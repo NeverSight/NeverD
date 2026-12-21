@@ -399,6 +399,9 @@ bool FunctionFlow::returnsFloat(const Statement &S) const {
     return false;
   if (StackResult >= 0)
     return StackResult == 1;
+  // Cleared with the registers a call may change, it holds no result.
+  if (clearedResults(S.Block) & FloatResultCleared)
+    return false;
   if (!writtenBefore(S.Block, Registers.FloatResult))
     return false;
   if (Registers.IntegerResult == UINT32_MAX ||
@@ -1473,6 +1476,30 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   };
   IntegerUnread.assign(Blocks, 0);
   FloatUnread.assign(Blocks, 1);
+  // A block that returns with zero in argument registers no call of its
+  // own then reads cleared them, and the result cells it leaves zero in
+  // with them.
+  ClearedResults.assign(Blocks, 0);
+  for (uint32_t Id : Graph.Order) {
+    const BlockBody &B = Body.Blocks[Id];
+    const llvm::ArrayRef<Statement> Statements = Body.statements(B);
+    if (Statements.empty() || Statements.back().Kind != StatementKind::Return)
+      continue;
+    unsigned Arguments = 0;
+    uint8_t Zero = 0;
+    for (const CellValue &C : Body.outs(B)) {
+      if (Values.asConstant(C.V) != std::optional<uint64_t>(0))
+        continue;
+      if (C.Cell == Registers.IntegerResult)
+        Zero |= IntegerResultCleared;
+      else if (C.Cell == Registers.FloatResult)
+        Zero |= FloatResultCleared;
+      else if (llvm::is_contained(Registers.IntegerArguments, C.Cell))
+        ++Arguments;
+    }
+    if (Arguments >= limits::kMinScrubbedArguments)
+      ClearedResults[Id] = Zero;
+  }
   SetIn.assign(Blocks, 0xffff);
   SetOut.assign(Blocks, 0xffff);
   UnreadIn.assign(Blocks, 0xffff);

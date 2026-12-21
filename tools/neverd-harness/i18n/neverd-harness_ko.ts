@@ -488,6 +488,10 @@
         <translation>복잡하거나 여러 부분으로 구성된 질문</translation>
     </message>
     <message>
+        <source>Historical task feedback</source>
+        <translation>이전 작업 피드백</translation>
+    </message>
+    <message>
         <source>Conversation or longer request</source>
         <translation>일반 대화 또는 긴 요청</translation>
     </message>
@@ -5709,6 +5713,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid saved evidence.</source>
         <translation>저장된 근거가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>The saved text length does not match the evidence record. This text is for reference only.</source>
+        <translation>저장된 텍스트 길이가 근거 기록과 일치하지 않습니다. 이 텍스트는 참고용으로만 사용할 수 있습니다.</translation>
     </message>
     <message>
         <source>Evidence belongs to a different analysis object/version.</source>

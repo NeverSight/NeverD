@@ -50,10 +50,12 @@ def check(program, directory, version):
             "clientInfo": {"name": "fixture", "version": "1"},
             "capabilities": {},
         }
+        send({"jsonrpc": "2.0", "method": "initialize", "params": init})
         result = call("initialize", "start", init)
         assert result["protocolVersion"] == version
         assert set(result["capabilities"]) == {"tools"}
         call("initialize", 2, init, -32600)
+        call("notifications/initialized", "not-a-notification", error=-32601)
         call("tools/list", 3, error=-32002)
         send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         # Neither a notification nor an unsolicited response may elicit a reply.

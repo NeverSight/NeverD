@@ -23,6 +23,7 @@
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
+#include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/loader/COFF/ControlFlowEntries.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
@@ -770,10 +771,45 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
               EH->CodeRange.Begin != Region.Start)
             ARMUnwindCandidates.insert(Region.Start);
         }
+      // A processor with one instruction state decodes every byte of its
+      // code one way, so the scan above read every direct call there is.
+      // Consecutive routines share an unwind recipe, and a linker merges
+      // their index rows: a call to an address inside a row names a routine
+      // of its own. The bounded decode below still requires a callable exit.
+      if (Img.isELF() && !Img.IsRelocatable &&
+          Img.ARMRequiredMode != InstructionMode::Default)
+        for (va_t Target : DirectCallTargets) {
+          const auto *EH = Img.ExceptionMetadata.findFunction(Target);
+          if (EH && EH->ARMEHABI &&
+              EH->ParseStatus == ExceptionParseStatus::Complete &&
+              EH->CodeRange.Begin != Target)
+            ARMUnwindCandidates.insert(Target);
+        }
       Entries.insert(Img.ARMVeneerTargets.begin(), Img.ARMVeneerTargets.end());
       for (va_t Start : Img.ARMVeneerTargets) {
         if (Img.isELF() && Img.ExceptionMetadata.findFunction(Start))
           ARMUnwindCandidates.insert(Start);
+      }
+      // A call that is the last thing a routine does is compiled into a
+      // jump, which names its target as a call does. In code of one
+      // instruction state the scan reads every such jump; the ones that
+      // leave their routine are told from its own branches by the starts
+      // already known. The bounded decode below still judges each target.
+      if (Img.isELF() && !Img.IsRelocatable &&
+          Img.ARMRequiredMode != InstructionMode::Default) {
+        std::set<va_t> Jumped;
+        func_detect_detail::findARMTailJumpTargets(Img, Dec, Entries, Jumped,
+                                                   Cancellation);
+        std::erase_if(Jumped,
+                      [&](va_t Addr) { return !IsEntryCandidate(Addr); });
+        for (va_t Target : Jumped) {
+          const auto *EH = Img.ExceptionMetadata.findFunction(Target);
+          if (EH && EH->ARMEHABI &&
+              EH->ParseStatus == ExceptionParseStatus::Complete &&
+              EH->CodeRange.Begin != Target)
+            ARMUnwindCandidates.insert(Target);
+        }
+        Entries.insert(Jumped.begin(), Jumped.end());
       }
     }
     if (IsX86LinkedCOFF) {
@@ -1540,6 +1576,17 @@ bool FuncDetector::verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec,
         Explored;
     std::vector<LowOp> Ops;
     Worklist.push_back({Addr, Img.instructionModeAt(Addr)});
+    // The words ARM code reads by an offset from the program counter are
+    // data it keeps among its instructions, past where a routine returns or
+    // calls what never does. A path that runs into a word its own
+    // instructions read ends there, as one does at a call that does not
+    // return: those bytes decode as nothing the routine executes.
+    llvm::SmallVector<std::pair<va_t, va_t>, 16> Literals;
+    const auto InLiteral = [&](va_t At) {
+      return llvm::any_of(Literals, [&](const std::pair<va_t, va_t> &Read) {
+        return Read.first <= At && At < Read.second;
+      });
+    };
 
     for (size_t Pending = 0; Pending < Worklist.size(); ++Pending) {
       func_detect_detail::checkCancellation(Cancellation);
@@ -1547,6 +1594,8 @@ bool FuncDetector::verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec,
 
       while (true) {
         func_detect_detail::checkCancellation(Cancellation);
+        if (!Literals.empty() && InLiteral(Cur))
+          break;
         // An authenticated successor belongs to another function and supplies
         // none of this candidate's exits. It never enters the visited set.
         if (NeedsCallableExit && Cur != Addr && Entries.count(Cur) &&
@@ -1591,6 +1640,10 @@ bool FuncDetector::verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec,
                  Dec.currentMode()))
           return false;
         Visit->second = Dec.currentMode();
+        if (Img.Arch == Arch::ARM && DI.Raw && DI.Raw->detail)
+          if (const auto Read = armLiteralRead(*DI.Raw, Dec.currentMode());
+              Read && Literals.size() < limits::kMaxVerifyInsns)
+            Literals.push_back(*Read);
 
         Ops.clear();
         try {

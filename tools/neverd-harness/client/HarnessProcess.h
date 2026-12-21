@@ -1,4 +1,4 @@
-//===- HarnessProcess.h - Harness CLI subprocess client -------------*- C++ -*-===//
+//===- HarnessProcess.h - Harness CLI subprocess client ---------*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -23,6 +23,7 @@ public:
   /// Start the CLI with \p directory as its data directory (the default
   /// when empty), writing its messages in interface \p language.
   bool start(const QString &directory, const QString &language, QString &error);
+  bool initialize(const QString &mode, QJsonObject options);
   bool active() const;
   bool send(const QJsonObject &message);
   bool waitForOutput(int milliseconds);
@@ -37,7 +38,8 @@ private:
   void fail(const QString &error);
 
   QProcess Process;
-  QByteArray Input;
+  QByteArray Input, Transcript;
+  bool Workbench = false;
   bool Closing = false;
   bool Failed = false;
 };

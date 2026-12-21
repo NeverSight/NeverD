@@ -11,10 +11,11 @@
 #include "app/HarnessController.h"
 #include "bridge/HarnessWorkbench.h"
 #include "bridge/HarnessWorkspace.h"
-#include "bridge/Stdio.h"
 #include "client/HarnessProtocol.h"
 #include "gateway/Gateway.h"
 #include "platform/AppPaths.h"
+#include "platform/JsonFrame.h"
+#include "platform/JsonStdio.h"
 #include "platform/Translation.h"
 #include "platform/WorkbenchSettings.h"
 #include "runtime/AnswerSchema.h"
@@ -27,6 +28,7 @@
 #include <QTimer>
 #include <cstdio>
 #include <memory>
+#include <utility>
 
 namespace neverd::harness {
 namespace {
@@ -55,8 +57,8 @@ public:
       }
       const auto publish = [this](const auto &message) { post(message); };
       const auto mode = request.value("mode");
+      TranscriptFrames = request.value("transcriptFrames").toBool();
       if (mode == "workspace") {
-        TranscriptFrames = request.value("transcriptFrames").toBool();
         Workspace = std::make_unique<HarnessWorkspace>(Home, publish);
         QString error;
         if (!Workspace->initialize(request, error))
@@ -120,29 +122,27 @@ private:
   void post(const QJsonObject &message, bool markdown = false) {
     if (Closing || ExitCode)
       return;
-    auto frame = wire::encode(message);
-    // A restored transcript (or its export) can now exceed one IPC
-    // frame. Send one logical update, never expose a half-applied tail.
-    if (frame.isEmpty() && TranscriptFrames &&
-        (markdown || message.value("type") == "workspace_messages" ||
-         message.value("type") == "side_chat")) {
-      const auto data = QJsonDocument(message).toJson(QJsonDocument::Compact);
-      if (data.size() <= kMaxTranscriptBytes + wire::kMaxFrameBytes) {
-        constexpr auto chunk = wire::kMaxFrameBytes / 2;
-        for (qsizetype i = 0; i < data.size(); i += chunk) {
-          const auto part = wire::encode(
-              {{"type", "transcript_part"},
-               {"offset", i},
-               {"last", i + chunk >= data.size()},
-               {"data", QString::fromLatin1(data.mid(i, chunk).toBase64())}});
-          if (part.isEmpty() || !writeStdio(part)) {
-            ExitCode = 1;
-            break;
-          }
+    auto data = QJsonDocument(message).toJson(QJsonDocument::Compact);
+    // Send one logical update even when restoring a segmented conversation.
+    if (data.size() >= wire::kMaxFrameBytes &&
+        data.size() <= wire::kMaxTranscriptUpdateBytes && TranscriptFrames &&
+        (markdown ||
+         wire::transcriptUpdate(message.value("type"), Workbench != nullptr))) {
+      constexpr auto chunk = wire::kMaxFrameBytes / 2;
+      for (qsizetype i = 0; i < data.size(); i += chunk) {
+        const auto part = wire::encode(
+            {{"type", "transcript_part"},
+             {"offset", i},
+             {"last", i + chunk >= data.size()},
+             {"data", QString::fromLatin1(data.mid(i, chunk).toBase64())}});
+        if (part.isEmpty() || !writeStdio(part)) {
+          ExitCode = 1;
+          break;
         }
-        return;
       }
+      return;
     }
+    auto frame = wire::frame(std::move(data));
     if (frame.isEmpty()) {
       // One oversized answer must not end the session, or the frontend could
       // neither stop the analysis nor save: the request gets an error reply,

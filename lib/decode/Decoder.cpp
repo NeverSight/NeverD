@@ -140,7 +140,14 @@ void Decoder::reset() {
 // reported from several worker threads at once — hence the serialized writes.
 bool Decoder::init(Arch TheArch, InstructionMode Mode) {
   ThumbState.clearImage();
+  ARMMicrocontroller = false;
   return initWithMIPSRevision(TheArch, Mode, 2);
+}
+
+bool Decoder::initARMMicrocontroller() {
+  ThumbState.clearImage();
+  ARMMicrocontroller = true;
+  return initWithMIPSRevision(Arch::ARM, InstructionMode::Thumb, 2);
 }
 
 bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
@@ -179,7 +186,7 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
     break;
   case Arch::ARM:
     CsArch = CS_ARCH_ARM;
-    CsMode = decoder_detail::armHandleMode(Mode);
+    CsMode = decoder_detail::armHandleMode(Mode, ARMMicrocontroller);
     NewARM = std::make_unique<ARMLifter>(TheArch, Mode);
     NewARM->setStrict(Strict);
     break;
@@ -351,6 +358,7 @@ void Decoder::configureFor(const BinaryImage &Img) {
 
 bool Decoder::init(const BinaryImage &Img) {
   ThumbState.clearImage();
+  ARMMicrocontroller = Img.Arch == Arch::ARM && Img.ARMMicrocontrollerProfile;
   if (Img.Mode == InstructionMode::MixedMIPS) {
     if (!isMIPS(Img.Arch) || !Img.MIPS ||
         Img.MIPS->HasMicroMIPS == Img.MIPS->HasMIPS16)
@@ -385,7 +393,11 @@ bool Decoder::selectMode(const BinaryImage &Img, va_t Addr,
     return false;
   const uint8_t Revision = Img.MIPS ? Img.MIPS->ISARevision : 2;
   const uint8_t Historical = Img.MIPS ? Img.MIPS->HistoricalISA : 0;
-  if (Handle && TargetArch == Img.Arch && CurrentMode == *Mode &&
+  const bool Microcontroller =
+      Img.Arch == Arch::ARM && Img.ARMMicrocontrollerProfile;
+  const bool SameProfile = ARMMicrocontroller == Microcontroller;
+  ARMMicrocontroller = Microcontroller;
+  if (Handle && TargetArch == Img.Arch && CurrentMode == *Mode && SameProfile &&
       (!MIPS ||
        (MIPSISARevision == Revision && MIPSHistoricalISA == Historical))) {
     if (AArch64 || MIPS || isRISCV(Img.Arch))

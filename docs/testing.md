@@ -17039,6 +17039,13 @@ both sides, so this is the check of what the text says a call is passed and
 what it says survives the call. The rewrite takes the address of a frame slot as C
 does, a pointer of the slot's type, so the run checks the text's arithmetic on
 it.
+A parameter the heading declares narrower than its register is a variable of
+that width in the rewrite, as it is in the text: the function is passed the
+whole register and reads the low bytes of it. A parameter the heading names as
+the frame slot the function keeps it in, with its register after the name, is
+that slot of the rewrite's frame, given the register's value before the body
+runs. A parameter the heading declares a pointer is a variable of that
+type, so the rewrite computes on it as C does.
 
 ```sh
 build-release/bin/neverd fast-decompile image -o image.c

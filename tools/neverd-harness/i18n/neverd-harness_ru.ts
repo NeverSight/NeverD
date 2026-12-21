@@ -488,6 +488,10 @@
         <translation>Сложный или составной вопрос</translation>
     </message>
     <message>
+        <source>Historical task feedback</source>
+        <translation>Оценки прошлых задач</translation>
+    </message>
+    <message>
         <source>Conversation or longer request</source>
         <translation>Диалог или длинный запрос</translation>
     </message>
@@ -5709,6 +5713,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid saved evidence.</source>
         <translation>Некорректное сохранённое подтверждение.</translation>
+    </message>
+    <message>
+        <source>The saved text length does not match the evidence record. This text is for reference only.</source>
+        <translation>Длина сохранённого текста не совпадает с указанной в записи свидетельства. Текст доступен только для справки.</translation>
     </message>
     <message>
         <source>Evidence belongs to a different analysis object/version.</source>

@@ -496,7 +496,23 @@ class Function:
     def __init__(self, addr, name, params, body):
         self.addr = addr
         self.name = name
-        self.params = params
+        # A parameter the function keeps in a frame slot is named as the
+        # slot, with the register it arrives in after it: `uint32_t local_c
+        # /* rdi */`. The rewrite takes the register as passed, like any
+        # other, and stores it in the slot before the body runs; `homes`
+        # has each such slot with its type and register. A pointer's star
+        # goes with its type here: `uint8_t* rdi`.
+        self.homes = []
+
+        def kept(m):
+            kind = m.group(1).strip() + (" *" if m.group(2).strip() else "")
+            self.homes.append((m.group(3), kind, m.group(4)))
+            return "%s%s %s" % (m.group(1), m.group(2).strip(), m.group(4))
+
+        params = re.sub(
+            r"([^,()*]*[^,()* ])(\s*\**\s*)((?:local|stack)_[0-9a-f]+)"
+            r" /\* (\w+) \*/", kept, params)
+        self.params = re.sub(r"\s*\*\s*(?=\w+\s*(?:,|$))", "* ", params)
         self.body = body
         self.called = set()
         self.facts = collections.Counter()
@@ -525,7 +541,10 @@ def parse(text):
         j = i + 3
         while j < len(lines) and lines[j] != "}":
             j += 1
-        funcs.append(Function(int(m.group(1), 16), header[:cut],
+        # The heading opens with the type the function returns, which may
+        # be more than one word; its name is the last word before the list.
+        name = header[:cut].rpartition(" ")[2]
+        funcs.append(Function(int(m.group(1), 16), name,
                               header[cut + 1:-1], lines[i + 3:j]))
         i = j + 1
     return funcs
@@ -705,6 +724,12 @@ def transform(f, names, imports, machine, import_slots, takes,
     body = re.sub(
         r"^    (u?int\d+_t|long double|double|float) (local_[0-9a-f]+)"
         r"(\[\d+\])?;$", declared, body, flags=re.M)
+    # The registers the text assigns, which it declares at the top of the
+    # body, those of one width on a line: the rewrite declares every
+    # register the body names.
+    body = re.sub(
+        r"^    u?int\d+_t [A-Za-z_][A-Za-z_0-9]*"
+        r"(?:, [A-Za-z_][A-Za-z_0-9]*)*;$", "", body, flags=re.M)
     # The registers the text says hold floating values: those it declares,
     # and the parameters its heading gives a floating type.
     floating = {}
@@ -735,6 +760,12 @@ def transform(f, names, imports, machine, import_slots, takes,
         lambda m: "%s = %s_of_(float_result_());" % (
             m.group(1), reader[floating[m.group(1)]])
         if m.group(1) in floating else m.group(0), body)
+    # The slot a parameter is kept in holds it from the start.
+    stores = []
+    for name, kind, reg in f.homes:
+        slots[name] = kind
+        stores.append("    %s = (%s)%s;" % (name, kind, reg))
+    body = "\n".join(stores + [body]) if stores else body
     # A word passed on the stack is as wide as a register.
     for name in re.findall(r"\b%s\b" % SLOT, body):
         slots.setdefault(name, "word_t" if name in passed else "uint8_t")
@@ -880,15 +911,37 @@ def transform(f, names, imports, machine, import_slots, takes,
                   lambda m: "((word_t)(uintptr_t)%s)" % strings[int(m.group(1))],
                   body)
 
+    # A parameter the heading declares narrower than its register is a
+    # variable of that width: the function reads the low bytes of what it
+    # is passed, and what the text assigns it is cut to them. One it
+    # declares a pointer is a variable of that type.
+    narrow = {}
+    for param in f.params.split(","):
+        words = param.strip().rsplit(" ", 1)
+        if len(words) == 2 and words[1] in argregs:
+            wide = WIDE.match(words[0])
+            if wide and int(wide.group(1)) < machine.bits:
+                narrow[words[1]] = words[0]
+            elif words[0].endswith("*"):
+                # A pointer the heading declares: C computes on it as one.
+                narrow[words[1]] = words[0][:-1] + " *"
+
+    def incoming(reg):
+        if reg in floating:
+            return reg + "_bits_"
+        return reg + "_passed_" if reg in narrow else reg
+
     # An integer argument register the heading gives a floating type is
     # passed as its bits.
     head = ["uint64_t def_%x(%s)" % (
-        f.addr, ", ".join(["word_t " + (r + "_bits_" if r in floating else r)
-                           for r in argregs] +
+        f.addr, ", ".join(["word_t " + incoming(r) for r in argregs] +
                           (["const word_t *stack_"] if machine.stack
                            else []) +
                           (["const uint64_t *float_"] if machine.floats
                            else []))), "{"]
+    for name, kind in sorted(narrow.items()):
+        if name not in floating:
+            head.append("    %s %s = (%s)%s_passed_;" % (kind, name, kind, name))
     for name, kind in sorted(floating.items()):
         if name in argregs:
             value = "%s_of_(%s_bits_)" % (kind, name)

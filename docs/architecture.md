@@ -14372,7 +14372,11 @@ calls the public API in `include/neverd/sdk/NeverDCAPI.h`. Engine state lives in
 lazily. The `neverd` executable links `neverd_shared`; the component archives
 and their LLVM/Capstone dependencies are private implementation details of
 that shared library. The CLI uses LLVM Support for its command-line UI,
-but it does not bypass the C API to drive the engine.
+but it does not bypass the C API to drive the engine. A session lists what
+the image names until function discovery has run; `funcs` and
+`export --format=funcs` run it first, so they list the functions the
+decompile commands read, which in a stripped image are mostly ones no
+symbol names.
 
 ARM32 ELF code mode is taken from defined executable function symbols,
 ARM/Thumb mapping symbols and an executable entry point, before normalizing
@@ -14388,6 +14392,22 @@ feeds the load and every computed pointer agrees on the instruction set.
 The CFG builder validates the table and preserves that mode during both
 provisional exploration and final edge publication.
 
+Nothing lists the routines of an ARM image that has no exception index,
+such as a boot loader that relocates itself. There a word a relocation
+rebases, kept in a section that holds no code and naming a word-aligned
+address in a section of code that is never written, is taken for the address
+of a routine the program reaches through that word. A branch through a
+pointer takes its instruction state from bit 0, so the routine is ARM code.
+The words at the address must read as the start of one first: every
+instruction decodes, up to `kFunctionDiscoveryARMPointedRoutineInstructions`
+or to the first that does not go on to the next, and the first tests no
+condition flag, because the procedure call standard leaves the flags
+undefined where a routine is entered. Constant data placed among the code
+seldom reads so. A word kept among the code states nothing: it may be an
+entry of a jump table. These starts are followed with the other inferred
+ones, and a conflict withdraws them all. Function discovery still verifies
+each before listing it.
+
 An `.ARM.exidx` record describes an unwind range. Adjacent callbacks may
 share it. A final `CANTUNWIND` at the exclusive end of a covered section
 can close the range without introducing a function in alignment padding.
@@ -14397,6 +14417,28 @@ virtual function pair backed by class RTTI, or a GOT word passed as
 A second address taken beside an indexed callback needs a matching prologue
 immediately after its decoded return. Function discovery still verifies
 such candidates and literal branch veneers before accepting them as callable.
+Where the build attributes allow one instruction state only, as on an
+M-profile processor, all the code decodes one way and every direct call in
+it is read. A linker merges the index rows of consecutive routines that
+unwind alike, so there a call to an address inside a complete row names a
+function candidate as well. It needs a callable exit as the others do, and
+a sized function symbol still owns its interior.
+A call that is the last thing a routine does is compiled into a jump, which
+no table lists and no call names. In such one-state code each routine known
+is read from its start along its own branches, as far as the next start
+known, so the words it keeps among its instructions are never read as
+instructions; a routine is one run of code, so an unconditional jump of it
+to before its start, or past the next start, goes to a routine of its own.
+That target is a candidate like a called one, each one found bounds the
+routine before it and is read in turn, and the bounded decode still judges
+it. A sweep of the bytes cannot do this: a word of a table that holds
+`0x0800E769` reads as a jump.
+The bounded decode of an ARM candidate ends a path at a word the routine's
+own instructions read by an offset from the program counter. Such words
+follow the code that reads them, past a return or a call that does not come
+back, and decode as nothing the routine executes; taking them for code
+refused every routine that ends by calling one the image does not show to
+be without return, and every routine that jumps to one.
 After following landing pads, the loader can establish Thumb at an
 unreferenced compact EHABI entry. One straight-line body must match the
 complete unwind recipe, including the saved register list, any r7-based
@@ -14404,6 +14446,30 @@ stack adjustment and the return. Direct calls must reach previously decoded
 Thumb code. The entry must exclude ARM by alignment or a failed ARM decode
 on the fallthrough path. A trailing alignment NOP stays outside the decoded
 span. Unresolved gaps keep their unknown mode.
+
+An M-profile processor runs Thumb code only and has system instructions of
+its own, which the build attributes of an ELF image, the CPU subtype of a
+Mach-O image or the vector table of a binary file state
+(`BinaryImage::ARMMicrocontrollerProfile`). Every decoder of such an image
+reads that instruction set: the encodings of `mrs r0, primask` and
+`msr basepri, r0` are no instruction of another profile, and a decoder that
+does not know them loses step at each. An MRS or MSR of a special register
+keeps the register's SYSm number as its field (`ArmMProfileRegister`), and
+the C routes run it as the instruction it is. The registers that hold APSR
+read and write the lifted flags as APSR does on every profile. A stack
+pointer the machine keeps may be the one the code runs on, and CONTROL
+chooses between the two, so a read of MSP or PSP and a write of either, of
+a stack limit or of CONTROL are not lifted, and the function says so.
+Such an image is linked where it runs, so no relocation marks the routines
+it reaches through tables and literals. The loader adds the code its words
+point at as function starts discovery still has to decode
+(`addCortexMStoredCodePointers`), by the rule a binary file's flash image
+is read by: an aligned word that holds a Thumb address of the image's code,
+which an instruction loads as a literal or a table of such words holds,
+names a start where the target follows the end of other code, a literal
+pool or padding. The words after an indexed load of the PC
+(`ldr.w pc, [rN, rM, lsl #2]`) are that jump's table and name places inside
+a function. A lone word names nothing.
 
 When recovering AAPCS32 arguments, an unread NZCV result of a Thumb frame
 adjustment does not expose the stack address. A byte saved from an incoming
@@ -16972,6 +17038,10 @@ function. EVM and Solana SBF use their VM instruction semantics and C
 emitters. The route is a separate command beside the
 default decompile pipeline. Neither calls the other and no pipeline option
 selects it. Its text is not recompilable and no patch can be made from it.
+`fast-decompile --func` reads one entry. An address no listing starts a
+function at is read as one the user made for that run, as
+`function-edits --create` makes one, and nothing is saved; an address
+inside a listed function says so first, as `decompile --func` does.
 
 The route shares the loader, the decoder, the LowIR lifters, the scalar
 constant evaluator `lowScalarConstantResult`, the calling-convention register
@@ -17015,6 +17085,16 @@ register effects it cannot model. Discovery can follow their decoded
 fallthrough when checking for transfers alone. The listing can keep earlier
 instructions and identify the unsupported operation. A relocation field
 that extends beyond an unlifted entry instruction prevents quoting it.
+
+ARM code keeps the words its instructions read by an offset from the
+program counter among them, past a return or a call that does not come
+back. The walk remembers those a function's instructions read, up to
+`kMaxFunctionLiterals`. A call followed by one of them, at once or past the
+bytes that align it, is a call that does not return, whether or not the
+function called is known for that: a compiler puts a function's data after
+such a call and nothing between. The path ends at the call, which the text
+marks `// does not return`; reading on took the data for instructions and
+left the function out when one of its words decoded as nothing.
 
 Everything outside the architecture directories is the same for every
 architecture. An architecture gives the route a register model: the register
@@ -18007,6 +18087,13 @@ an address negated. An address moved by a number is an address and two
 addresses subtract and compare to numbers; any other operation on an address
 stays an operation, because its result depends on where the image is loaded.
 
+A choice between the low bits of a number, where its negation is negative,
+and the low bits of that negation, negated, is the remainder of the number's
+signed division by a power of two, which compilers compute so without
+dividing; the value graph keeps it as that remainder, and the text says
+`x % 128`. The most negative number, whose negation is itself, has no low
+bits either way, so the two agree for every number.
+
 Expression text is C. The printer carries, for each text it writes, the type C
 gives that text and whether C reads it as the value zero-extended,
 sign-extended or only in its low bytes. It inserts a cast only where C would
@@ -18014,7 +18101,85 @@ otherwise compute something else: a 64-bit operation on two narrower texts, a
 comparison that needs the other signedness, or a value narrower than `int`
 whose carry C would keep. Registers are variables under their own names and
 are assigned where a block ends; a frame slot is declared with the width it
-is read and written at. The address of a frame slot, where arithmetic takes
+is read and written at. A register the text assigns is declared at the top
+of the body too, with the other registers of its width on one line, unless
+the heading takes it as a parameter: `uint64_t rax, rcx;`. A register the
+text only reads is no variable of the function, and stays undeclared as
+what it was entered with.
+
+A conditional move chooses between two values, and the text writes the
+choice as a conditional expression: `rsi != 0 ? rdx : rdi`. Where the
+value it gives when its condition fails is a number and the other is a
+name or a number, the text is instead the two statements a source usually
+has for it, the number assigned and the other value assigned under the
+condition: `uint32_t v1 = 0;` and `if ((int32_t)rsi >= 0) v1 = rsi;`. Both
+say the same; a default that a condition replaces is what such machine
+code is most often compiled from, and a conditional expression what the
+other choices are. A floating choice stays an expression.
+
+An integer argument register is a parameter as wide as the function reads
+it. Where every value the text can show reads what a block was entered
+with in the register through its low one, two or four bytes, the heading
+gives the parameter that width and the text reads its name without a
+cast: `uint32_t rdi`, and `rdi + 1` in place of `(uint32_t)rdi + 1`. The
+text may assign such a register, since everything after reads only those
+bytes of it; a test that ends the block and reads the whole value just
+assigned is written with the value, where it would otherwise name the
+register that now holds it. A read of the whole register, as in an address, a pass to a
+callee or a copy another block reads, or a read of other bytes of it
+keeps the register's width; so does a register the function is not
+entered with a value in, which the heading lists only for its position.
+A register no heading takes, as in a listing whose prototype is unknown,
+is declared nowhere, so each read of its low bytes keeps its cast. What
+the unwinder leaves a landing pad in an argument register has a name of
+its own and is no read of the parameter. This is a width, as a frame
+slot's is, and no claim about the source type beyond it: code compiled
+without optimization stores each parameter to its slot at the width its
+type has, so there the width is the type's.
+
+The search costs little where it finds nothing. The value graph records
+each first read of the low bytes of what a block was entered with, so a
+function with no such read of an argument register it is entered with is
+not walked for this at all. In the others the walk follows only what the
+flow found to read such a register: the blocks whose statements do, the
+transfers one of whose operands does, and the values made of one.
+
+Code compiled without optimization starts a function by storing each
+parameter in a slot of its frame, and reads and writes the slot from then
+on. Such a slot is the parameter. The heading names the parameter as the
+slot, which says where the function keeps it, and gives the register it
+arrives in after the name: `uint32_t local_c /* rdi */`. The text writes
+no store for it and declares no local, an assignment to the slot is one to
+the parameter, and what read the register reads `local_c`. The store is
+one of the entry block's, of the whole register or of the low bytes the
+heading declares, into a slot the function reads and writes at that one
+width, which no other slot overlaps and nothing reads before the store.
+The register itself carries nothing from block to block under its name.
+What else reads the register as the function was entered with it, a value
+the evaluation read through the slot or the code took from the register,
+reads the parameter only while the slot still holds it: no later than the
+first statement that changes memory other than a store to another slot of
+the frame, a copy a later block reads being assigned where the block ends.
+A register the heading does not list has no such slot, and a register
+stored twice has the first.
+
+A parameter as wide as an address is a pointer to bytes where the function
+says so. Every access through an address counted from the parameter, the
+parameter itself or the sum it is one term of, is of one byte, or the
+function passes it where an imported routine of the C library takes a
+string, and nothing reads more than a byte through it. The heading then
+declares it `uint8_t *`, a byte through it is `*p` or `p[n]`, and a store
+to the slot it is kept in gives it a pointer: itself moved by a number of
+bytes, or a number under a cast to its type. The pointee is one byte wide,
+so `p + n` moves it as the machine moves the address; arithmetic that C
+does not do on a pointer, and a value the function returns, read it as a
+number, `(uint64_t)p`. An address that is the sum of two such parameters
+says of neither that it is the pointer, and a function of the image is not
+taken for a routine of the library at its name. A register the text
+assigns stays a number: only a parameter kept in a frame slot is assigned
+as the pointer it is.
+
+The address of a frame slot, where arithmetic takes
 it, is written as a number as wide as an address, `(uint64_t)&local_20 +
 x`: C would move a pointer to a slot wider than a byte by whole slots, takes
 no bits of a pointer, and a pointer of a 64-bit host does not wrap where a
@@ -18022,15 +18187,120 @@ no bits of a pointer, and a pointer of a 64-bit host does not wrap where a
 
 A block that only returns is written again wherever a jump would go to it,
 with the returned value itself where the jumping block computes it, and a
-block nothing then reaches is not written. A way out of a choice that only
+block nothing then reaches is not written. A block that runs straight on to
+such a return, which is also the block written next, leaves it there: the
+paths of a branch join at that return, and it is written once, after the
+branch, when it gives back nothing or a value the paths share. A return of
+what each path left in the result register stays that path's own, since
+there the text says what the path returns. A function that returns nothing
+ends where its text does, so the `return;` its own tree ends with is not
+written. A way out of a choice that only
 passes blocks that write nothing, which nothing else leads to, on to where
 the choice goes on is no arm: `if (c) { } else { x(); }` is written
-`if (!c) { x(); }`, and an empty `else` is not written. The text leaves a function's stack
+`if (!c) { x(); }`, and an empty `else` is not written.
+
+A block that nothing else leads to, that only tests, and that sends one way
+to where the tests before it already go belongs to their condition, as the
+operands of a source `&&` or `||` do. It is written with them: joined by
+`||` where it is reached when the condition so far fails, by `&&` where it
+holds, up to `kMaxJoinedTests` tests. Each joined test is written in full
+where it stands and nothing of it is computed ahead under a name, because
+it is evaluated only where the tests before it send control on. A test
+that sends control back to the head of its own loop decides whether the
+loop goes round again, as the `while` of a `do` does: it stays that loop's
+own and is not joined to a test before it that leaves the loop, unless the
+loop holds nothing but tests from its head to that one, which are then one
+condition as the source's `while (a && b);` is. A loop whose head's test,
+with the tests joined to it, sends one way round again and the other to
+where the loop's `break` goes, and that writes nothing else, is written as
+that statement: `while (c);`, with no body. A loop that computes something
+for its test under a name computes it each time round and keeps the body
+that holds the name: `while (1) { v = ...; if (...) break; }`. A call whose integer
+result only its block's test reads, once and among constants, with no later
+block handed what the call left, is written in the test: `if (f(a) == 0)`.
+The test may read memory through that result, which it can only do after
+the call: `if (*__errno_location() != 2)`.
+Such a block joins the tests before it as one that only tests does, so the
+call runs only where they send control on: `a != 0 && f(b) != 0`. Its
+arguments are read where the call is written, after the registers the
+block assigns, which is why a test that reads a register they change is
+named first. A way out of a loop that arrives where the loop's `break`
+goes, or where control goes on from there through blocks that write
+nothing, itself passing only such blocks, is written `break;` rather than
+as a copy of the return it leads to; a return each path sets a value for
+still stays with its path. A block outside a loop that one branch inside
+it alone leads to is written in that branch, as the body of an `if` that
+ends in `break` or `return` is in the source, and comes first in its `if`
+where it runs on to where the loop leaves; only what the loop's own test
+leads out to, its head's or the one that jumps back to the head, and what
+several ways lead to, is written after the loop. A choice both ways of
+which only give one integer register a value, and go on to what is written
+next, is one of two values and is written as one conditional expression,
+`r = c ? a : b;`, each value in full since only one is computed. Unoptimized
+code keeps a source `if` that assigns a variable as stores to the variable's
+slot, so what reaches this form is a conditional expression of the source or
+a choice the compiler made of one. A return of what each path set still
+stays each path's own. Where the two values are one and zero, the choice is
+worth what its condition is worth and is written as the condition:
+`r = a && b;`. The block the tests of one condition all lead to where it
+fails, or all where it holds, and that nothing else leads to, is that arm
+of the `if` though several edges enter it: it is written in the `if`, and
+what follows the `if` is the block after it. Where the
+way on that the code keeps right after the test never comes back, ending
+in a call that does not return or being the lone `return;` of a function
+that returns nothing, that way is the body of the `if`, and what the jump
+skips to follows it. The text leaves a function's stack
 protector out and says so in a note: the guard stored in a frame slot where
 the function starts, the comparisons of that slot with the guard, and the
 calls that report an overwritten guard. It does so only when nothing else
 reads or writes the slot or takes its address and every read of the guard in
-the function is one of those; otherwise the protector stays in the text.
+the function is one of those; otherwise the protector stays in the text. The
+guard is stored in the first block, or in the first block after blocks that
+only store and test, which every later block then comes after: the saves of
+a variable argument list come before it.
+
+A compiler that knows a loop runs at least once moves the loop's test from
+its head to its end, and where it does not know, it tests once before the
+loop and again at the end. The text opens such a loop with the test again,
+`while (i != n) {`, where the test can be said of what the head starts
+with and is known of every way into the loop (`findLoopTests`). One edge
+leads back to the head, from a block that ends with a test of whole
+numbers in registers, one way to the head and the other out of the loop.
+The test is said over the registers as that block leaves them, which is
+how the head finds them: a register the block left alone, one it moved by
+a number (the test is then of the register moved back, and an equality
+with a number is with that number moved), and a value it left in a
+register, read from memory or computed, which is that register. It names
+only registers read from where the head starts on, since those are the
+ones every block that leads to the head gives a value; a register a call
+of the block took holds nothing to ask about, and a parameter declared at
+its low bytes is no name for a wider value. Then either the test sends the
+loop round as each block that enters it leaves the registers, as numbers
+or as one value against itself moved by a number, or one test decides
+whether the loop is entered and it is the loop's own as the registers
+stand there, the same two values compared either way round. That test and
+the way past the loop then go unwritten, where passing the loop by and
+going round it no times come to the same: the way past it leads, through
+blocks that write nothing, to where the loop's test leaves it; or both only
+return, and return one value; or both come through blocks that only give
+registers values to one block where every register read from there on
+holds the same. The one block between that test and the loop may only give
+registers values, none read through a pointer or divided, since the test
+no longer keeps it from running. A loop that opens with its test leads on
+to where the test leaves it: that block is written after the loop, first of
+the blocks the loop leads out to, and another way out of the loop is a
+`return` or a jump of its own. The walks without text settle this, since
+what a loop leads on to decides how every way out of it is written: a loop
+asks, is made ready, and is made as it was for good where its opening line
+does not come to carry the test. A function with instructions passed over
+keeps its loops as they are.
+
+A function that takes a variable argument list keeps the argument registers
+its named parameters do not use where `va_arg` finds them. Its heading says
+`...` for that, and the stores are left out where nothing reads their slots
+by their own address: those of the integer argument registers in the first
+block, and the block of vector register stores that the first block's test
+of the register carrying their count leads to, with that test.
 
 A return gives back the integer result register where the function wrote
 it, and otherwise the floating one. Where it wrote both, the floating one is
@@ -18079,7 +18349,21 @@ the second register of to return one: it is written returning the first.
 A function returns nothing where no caller reads what it leaves in the
 integer result register, and some way out of it leaves that register as its
 caller had it, which a function that returns a value does on no path, or
-every way out hands back only what functions that return nothing leave there.
+no way out leaves there a value the function wrote to return: what a way
+out hands back from a callee, whether or not that callee returns a value to
+others, is read by nobody where every caller is known and none reads it.
+A register the function wrote and then read was a place it worked in, and
+what a call left there and the function itself then read was called for to
+be read there: neither is a value written to be returned, and a way out
+that leaves one leaves nothing. Nor is the zero a compiler puts in the
+result register when it is told to clear the registers a call may change
+before each return (`-fzero-call-used-regs`), which it does in a function
+that returns nothing: a zero there beside zeros in `kMinScrubbedArguments`
+argument registers or more, all left by the block that returns, is that
+clearing. The compiler clears the floating result register the same way in
+a function that returns an integer or nothing, and that zero is no floating
+value the function returns either: the return gives back what the integer
+result register holds, as it would had the clearing not been there.
 A caller reads a result where an instruction reads the register after the
 call, in the call's block or in a later one before anything writes it, or
 where a call or a jump takes the register as an argument while it still
@@ -18093,9 +18377,53 @@ it too. Only a function the image calls, that its dynamic symbol table does
 not name, whose address no word of data, relocation or constant of code
 holds, with the low bits a jump through it clears, and that is not the entry
 is known to have no callers beyond those; a caller left out of the text may
-read the result of anything it calls. Each return of a function that returns
-nothing is written `return;`, and a jump from it to another function is
-written as a call of that function followed by `return;`.
+read the result of anything it calls. What a lifter gives the program
+counter before each instruction, the value it holds while that instruction
+runs, and the address a call leaves in a register to come back to, are
+constants of the code too, but they say where execution is: they are not
+addresses the function holds, though on ARM the first is the address of
+whatever starts eight bytes after the instruction. A function that may have
+other callers
+returns nothing only where its own code says so: no way out of it leaves in
+the register a value it wrote there to return, only what it was entered
+with, a value it worked with, or what functions that return nothing left. A
+value it worked with is one it wrote, or a call of it left, and the block
+then read itself: it was written for that read, as the operand of a
+comparison or the value of a store is, and a function that means to return
+a value writes it last. Measured against source on whole program sets, a
+function whose every way out leaves such values returns nothing far more
+often than it hands one of them back. What the check of a stack
+protector computes there, the difference between the guard kept in the
+frame and the guard, is neither: a compiler makes that check in the result
+register only where the function has nothing to hand back in it, and keeps
+a result out of the way in another, so a way out that leaves the check's
+difference in the register leaves no result. Where one register carries the
+first argument and the result, as on ARM, a way out that leaves it as the
+function was entered leaves there what the caller passed or had, as on any
+other machine: no result, unless a caller reads it. A function that does
+hand its first argument back unchanged is one a caller reads the result of,
+and then its return reads the register and its heading takes the argument.
+Taking every such way out for a returned argument made a function that
+returns nothing return its first parameter, gave it that parameter, and
+through it gave results and arguments to the functions around it. Each
+return of a function that returns nothing is written `return;`, and a jump
+from it to another function is written as a call of that function followed
+by `return;`. The `return;` a function's text ends with is not written
+where the function returns nothing or where no way out of it returns a
+value: the function ends where its text does.
+
+A function's heading opens with the type it returns, so the text names a
+function as C does and a C parser reads its parameters and declarations.
+The type is what the `return` statements written for it give back: `void`
+where none gives a value; else the widest integer among them as C types
+their text, `uint32_t` for values of four bytes or less and the type of
+the whole result where one is wider; or the floating format where all
+that is returned is floating. A jump to another function that hands back
+what it returns counts as the whole result register, since the text of
+this function does not say what the other returns. The type is a width,
+not a recovered source type, and is written once every return is: it is
+inserted before the name, and the lines recorded for the statements move
+with it.
 
 A call that cannot return contributes no registers to its caller's
 transitive write set. This matters for a check that preserves a result
@@ -18358,6 +18686,13 @@ and relocations. Native patch output cannot move these sites without
 republishing their tables and is refused.
 
 On linked Linux x86, call setup follows the actual register contract.
+For an amd64 call through the linked Linux Hyper-V page pointer,
+prove the target slot across a possible null check and the final word
+move into R8. The three-word wrapper reads RCX, RDX and R8 and returns
+RAX without clobbering RDI or RSI. This is a source call projection,
+not the native hypercall binding. A two-word fast call, a replaced
+target, or conflicting page symbols do not establish this contract.
+
 A Xen hypercall through the verified amd64 trampoline preserves RCX, R9
 and R11. The exact value of RAX at the original LowIR call can establish
 the number of payload words: two for multicall, three for a vCPU operation.
@@ -18415,6 +18750,15 @@ that prefix are not evidence of parameters. When a split continuation
 reads from its parent's EBP, its physical input list can also contain a
 forwarded register not read locally. Keep just the proven carriers in
 regparm order before the inherited inputs; do not fill unused positions.
+For a loop back to the i386 cold entry, a consumed argument PHI can
+inherit a register on the synthetic entry edge. Bind only that incoming
+word; the latch still supplies its own definition on subsequent visits.
+The synthetic preheader is not a second machine entry. It cannot promote
+unrelated preserved registers into the inherited parameter order.
+For a proven integer result pair, a propagated RETURN operand of exactly
+one register width can supply the first word. Recover the other word
+independently, including across a branch to a shared return.
+
 A bare return can also leave EAX unchanged on just one edge. In both x86 C projections
 an unambiguous embedded DWARF C definition can establish a void return
 when the symbol, entry and extent agree. A line match alone cannot.
@@ -18674,7 +19018,16 @@ On both architectures the result is independent of that prefix: `_printk`
 returns an integer but `__warn_printk` returns void, even when its format
 cannot be resolved. A void call clobber reaching a shared return does not
 supply an integer; a later EAX definition does. An unresolved format is
-not evidence for dropping operands. For a verified Xen static-call trampoline the operation is in AX and the fourth payload
+not evidence for dropping operands. On amd64 a logger's register save
+area is not a list of required words. Keep the named prefix and use the
+same SSA setup proof for direct-only selections and mixed selections.
+A previous call clobber on every path cannot supply an unnamed argument.
+An indexed data section starting at zero must not turn an unrelated null
+format into a pointer to the section. For an untyped SysV callback, the
+load can also precede the call in its only normal predecessor. An actual
+later argument still keeps the earlier positions.
+
+For a verified Xen static-call trampoline the operation is in AX and the fourth payload
 word in R10, not CX. A dynamic operation retains all five payload words.
 An inferred callee arity cannot shorten a validated operand list.
 

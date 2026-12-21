@@ -22,17 +22,20 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
+#include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/X86/X86HypercallEncoding.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExceptionEntryPoints.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/LanguageEHRegistration.h"
 #include "neverd/loader/ReadOnlyBytes.h"
+#include "neverd/support/ProloguePatterns.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Endian.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <memory>
@@ -679,6 +682,15 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
   const auto Unrelocated = [&](va_t At, unsigned Size) {
     return !HasAddressOperands || !Fields.hasAddressField(At, Size);
   };
+  // The words ARM code reads by an offset from the program counter are
+  // data it keeps among its instructions, past where a routine returns or
+  // calls what never does: no instruction of the function is read there.
+  llvm::SmallVector<std::pair<va_t, va_t>, 8> Literals;
+  const auto InLiteral = [&](va_t At) {
+    return llvm::any_of(Literals, [&](const std::pair<va_t, va_t> &Read) {
+      return Read.first <= At && At < Read.second;
+    });
+  };
   while (!Pending.empty()) {
     auto [Cur, Incoming] = Pending.pop_back_val();
     const size_t PendingAtStart = Pending.size();
@@ -738,6 +750,27 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             Instructions.back().Address + Instructions.back().Size == Cur)
           Instructions.back().FallsIntoEntry = true;
         break;
+      }
+      // What follows a call is a word the function reads as data, at once
+      // or past the filler that aligns it: the call is one that does not
+      // come back, for a compiler puts its data after such a call and
+      // nothing between.
+      if (AfterCall && !Literals.empty() && !Instructions.empty()) {
+        bool Data = InLiteral(Cur);
+        if (const va_t Word = llvm::alignTo(Cur, 4);
+            !Data && Word != Cur && InLiteral(Word) && Cur >= CodeBase &&
+            Word <= CodeLimit) {
+          // Zero bytes, or the instruction a toolchain aligns with.
+          const llvm::ArrayRef<uint8_t> Gap(CodeBytes + (Cur - CodeBase),
+                                            static_cast<size_t>(Word - Cur));
+          Data = llvm::all_of(Gap, [](uint8_t Byte) { return Byte == 0; }) ||
+                 alignmentNopLength(Image.Arch, Gap.data(), Gap.size(),
+                                    Dec.currentMode()) == Gap.size();
+        }
+        if (Data) {
+          Instructions.back().CallNeverReturns = true;
+          break;
+        }
       }
       // No image maps code at an address the walk's own map keeps for
       // itself, which it could not tell from one it has seen.
@@ -1664,6 +1697,10 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       if (!Continues)
         break;
       AfterCall = Insn.Calls;
+      if (Image.Arch == Arch::ARM && DI.Raw && DI.Raw->detail)
+        if (const auto Read = armLiteralRead(*DI.Raw, Dec.currentMode());
+            Read && Literals.size() < limits::kMaxFunctionLiterals)
+          Literals.push_back(*Read);
       Incoming = Dec.currentMode();
       Cur = Next;
     }

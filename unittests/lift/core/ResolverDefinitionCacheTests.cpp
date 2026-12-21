@@ -103,6 +103,21 @@ TEST(ResolverDefinitionCache, ColdAndWarmPayEveryOriginalScanBoundary) {
   }
 }
 
+TEST(ResolverDefinitionCache, TemporaryWritersNeedTheSameSpaceAndOffset) {
+  auto Ops = operations();
+  Ops[28].Output = NdVar::reg(7, 1);
+  Ops[29].Output = NdVar::tmp(7, 0);
+  Ops[31].Output = NdVar::tmp(8, 1);
+  // The call at 30 and a same-offset register do not write temporary 7.
+  // Its 8-byte writer at 18 is a candidate even for a 1-byte read.
+  ResolverDefinitionCache Cache;
+  const auto Value = NdVar::tmp(7, 1);
+  for (int Pass = 0; Pass != 2; ++Pass) {
+    EXPECT_EQ(search(Cache, Ops, 34, Value, 15), (Answer{std::nullopt, 0}));
+    EXPECT_EQ(search(Cache, Ops, 34, Value, 17), (Answer{18, 1}));
+  }
+}
+
 TEST(ResolverDefinitionCache, CallsRemainCandidatesForTheAbiConsumer) {
   for (NdOp Call : {NdOp::CALL, NdOp::INDIR_CALL}) {
     auto Ops = operations();

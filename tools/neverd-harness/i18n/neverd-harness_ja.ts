@@ -488,6 +488,10 @@
         <translation>複雑な質問または複数の問い</translation>
     </message>
     <message>
+        <source>Historical task feedback</source>
+        <translation>過去のタスクの評価</translation>
+    </message>
+    <message>
         <source>Conversation or longer request</source>
         <translation>通常の会話または長いリクエスト</translation>
     </message>
@@ -5709,6 +5713,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid saved evidence.</source>
         <translation>保存された根拠が無効です。</translation>
+    </message>
+    <message>
+        <source>The saved text length does not match the evidence record. This text is for reference only.</source>
+        <translation>保存されたテキストの長さが根拠の記録と一致しません。このテキストは参照専用です。</translation>
     </message>
     <message>
         <source>Evidence belongs to a different analysis object/version.</source>

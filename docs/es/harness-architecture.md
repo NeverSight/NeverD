@@ -6,7 +6,7 @@
 
 > [Guía en inglés](../harness-architecture.md)
 
-**Esta propuesta no cambia la configuración predeterminada.** Se propone mantener una única distribución de escritorio con dos puntos de entrada. Inicia una investigación en Harness si la pregunta abarca varios archivos o sesiones. Abre directamente el banco de trabajo si ya sabes dónde buscar o quieres editar un proyecto. Para trabajar de forma independiente en una de las ventanas no debería ser necesario mantener abierta la otra.
+**Arquitectura implementada. El punto de entrada predeterminado no cambia.** Un único paquete de escritorio ofrece dos entradas independientes. Empieza en Harness para investigar varios archivos o sesiones. Abre directamente el banco de trabajo para consultar una ubicación conocida o editar un proyecto. Ninguna ventana requiere que la otra esté abierta.
 
 ## Componentes actuales
 
@@ -17,6 +17,8 @@
 | `neverd`, `neverd-worker` y `libneverd` | Ofrecer análisis por línea de comandos, sesiones de worker y la semántica del código binario. | Harness normalmente lee los datos a través de un worker por objeto. El complemento del banco de trabajo consulta la sesión activa mediante un puente local. El modelo no define la semántica de las instrucciones. |
 
 El [paquete de escritorio](../../tools/neverd-gui/PACKAGING.md) puede prescindir de Harness. Los dos clientes gráficos inician `neverd-harness serve --stdio` con modos de sesión distintos. Usar el mismo ejecutable no implica compartir conversación, bloqueo de escritura ni autorización.
+
+Cada cliente recupera su propia conversación. [HarnessProcess](../../tools/neverd-harness/client/HarnessProcess.cpp) reúne todos los fragmentos de una actualización grande antes de mostrarla. El complemento solo recibe los campos del chat destinados a la interfaz. El protocolo privado de escritorio no es MCP. La pasarela y `neverd-mcp` comparten la [negociación de versión](../../tools/common/transport/McpProtocol.h), pero no las herramientas ni los permisos.
 
 **Esfuerzo de razonamiento automático.** En modo automático, empieza la consulta con `ultrathink` para solicitar el nivel confirmado más alto en ese turno. Una cita no es una orden. En los demás casos, Harness evalúa localmente la tarea, el contexto y los resultados de las herramientas. Varias restricciones pueden justificar un esfuerzo alto sin consulta adicional; una traducción larga puede usar uno bajo.
 
@@ -32,6 +34,14 @@ La prueba opcional de pago [`ChatEffort.py --study`](../../tools/neverd-harness/
 
 En comparaciones por pares, comprueba la respuesta visible y la secuencia de lecturas antes de medir la velocidad. Examina `judgeMs`, `answerMs` y `toolMs` por separado. Omitir la evaluación no siempre ahorra tokens ni acelera las solicitudes más lentas: un esfuerzo mayor puede prolongar la respuesta.
 
+Compara `p90Ms` y `p95Ms` además de la mediana. `atOrAboveP90` incluye todos los turnos que alcanzan o superan el umbral. `answerAfterProgressMs` incluye generación y transmisión, no solo razonamiento. El informe por pares separa las tareas de texto y de archivos en `byWorkload`. No sumes `p90AnswerQueueMs` y `p90AnswerAfterProgressMs`: pueden proceder de turnos diferentes.
+
+En `auto.vsBaseline`, compara los nuevos errores y los nuevos aciertos. Un `tokenDelta` positivo indica mayor consumo.
+
+**Presupuesto de razonamiento basado en el historial (desactivado por defecto).** [`EffortBudget.py`](../../tools/neverd-harness/README.md#historical-effort-budget) compara mediciones calificadas sin conexión y no lee chats privados. Solo en una primera pregunta ambigua sin herramientas se puede sustituir la evaluación del modelo por `medium` o `high`. Deben coincidir el modelo, el endpoint y el límite de salida. Se conservan el nivel manual, el asesor activado, las solicitudes explícitas de razonamiento profundo y las cadenas de herramientas. La aplicación muestra el nivel y el motivo. La comparación por pares con `--history-budget` tiene coste. Descarte la propuesta si falla alguna respuesta o lectura obligatoria, o si no bajan tanto la latencia P90 como el total de tokens. Para probarla, asigne el contenido JSON validado a `NEVERD_HARNESS_EFFORT_BUDGET` solo para ese proceso. Reinicie sin la variable para desactivarla.
+
+En cuatro rondas emparejadas con `morph-dsv41flash-1214`, ambas variantes lograron 20/20 en los turnos cuya decisión cambió. En ellos la latencia P90 bajó un 20,1 % y los tokens un 16,2 %. En los 80 pares, el consumo bajó un 4,1 %, pero la P90 subió un 7,4 %. Las dos diferencias en la puntuación estricta (78/80 frente a 80/80) ocurrieron en turnos con herramientas sin cambios de política. El experimento sigue desactivado.
+
 En el chat principal y en el lateral, debajo de la respuesta aparecen el nivel enviado en la última solicitud y el motivo. Si la primera elección fue distinta, pulsa el reloj para comparar. El valor predeterminado del proveedor indica que no se envió un nivel explícito. No se mide el razonamiento interno del modelo.
 
 ## Compartir herramientas no implica compartir proyectos
@@ -41,6 +51,8 @@ En el [Centro de herramientas](harness-tools.md) se registran una sola vez los s
 Los clientes externos usan `neverd-harness gateway --stdio` sin necesidad de abrir ninguna ventana. Comparten el catálogo, pero no los proveedores en ejecución, las credenciales ni las conversaciones. Para examinar un archivo de entrada concreto o una sesión del banco de trabajo compartida de forma explícita, usa [NeverD MCP](../../tools/neverd-mcp/README.md) con `--file` o `--attach`. Las dos vías de registro usan el nombre `neverd` de forma predeterminada. Si configuras ambas en un mismo cliente, asigna a la conexión directa otro nombre con `--name`.
 
 El inspector de evidencias usa el worker o proveedor MCP elegido a partir de la siguiente lectura. Las lecturas en curso conservan su origen. En el chat del complemento, una dirección escrita en la pregunta no basta para navegar. Hace falta una lectura completa y correcta con una dirección resuelta por el mismo worker aún conectado. El banco de trabajo vuelve a comprobar el proyecto, la sesión y la revisión. Las evidencias anteriores siguen disponibles para consulta. Un desensamblado vacío no ofrece un destino al que saltar. Se puede ir a una función sin referencias cruzadas si el worker confirma su dirección en la misma revisión.
+
+Harness comprueba que las páginas de la instantánea sean consecutivas hasta el final declarado. Si hay un salto o la lectura termina antes de tiempo, solo conserva la parte inicial verificada y la marca como parcial. El inspector permite abrir el banco de trabajo y proponer un cambio de nombre solo para una [ubicación guardada y verificada](../../tools/neverd-harness/runtime/WorkbenchLink.cpp). El entorno de ejecución vuelve a leer las pruebas con cada acción. En un proyecto abierto, el usuario aprueba el cambio en el banco de trabajo correspondiente y este lo ejecuta.
 
 Incluso sin el complemento de chat, el banco de trabajo anuncia en `get_info` las operaciones de `handoff` que admite. Harness comprueba que se admiten la operación y la consulta del comprobante antes de registrar la intención de escribir. Si al abrir sin conexión se recibe `project_locked` antes de escribir, el cambio de nombre sigue en estado `pending` para revisarlo en el banco de trabajo. Si se pierde la respuesta a una escritura en vivo, consulte el comprobante sin repetir la escritura.
 
@@ -56,6 +68,6 @@ Por ejemplo, que una función solo acepte los valores 1 y 2 para un byte no demu
 
 Prueba el recorrido de ida y vuelta con un archivo de entrada renombrado, otra compilación, dos proyectos con bytes idénticos, una modificación intermedia y una respuesta perdida. Comprueba que un cambio rechazado deje el proyecto intacto, que uno aceptado pueda deshacerse cuando siga siendo el último del historial y que un cliente de la pasarela no obtenga acceso a la investigación.
 
-Compara cuatro formas de analizar: solo con el banco de trabajo, con el asistente integrado, con un agente externo que use el mismo motor y con el espacio de trabajo de Harness vinculado al banco de trabajo. Mide el tiempo hasta obtener una respuesta correcta y verificada de forma independiente, el número de cambios erróneos aceptados, el tiempo necesario para retomar el trabajo al día siguiente y el coste del modelo. Presenta por separado los resultados de las tareas que afectan a una sola función y de las que abarcan varios objetos. Cambia el punto de entrada predeterminado solo si los resultados lo justifican. Esta propuesta no requiere un motor nuevo, un demonio global, un segundo proceso de escritura en el proyecto ni un instalador independiente.
+Compara cuatro formas de analizar: solo con el banco de trabajo, con el asistente integrado, con un agente externo que use el mismo motor y con el espacio de trabajo de Harness vinculado al banco de trabajo. Mide el tiempo hasta obtener una respuesta correcta y verificada de forma independiente, el número de cambios erróneos aceptados, el tiempo necesario para retomar el trabajo al día siguiente y el coste del modelo. Presenta por separado los resultados de las tareas que afectan a una sola función y de las que abarcan varios objetos. Cambia el punto de entrada predeterminado solo si los resultados lo justifican. Esta arquitectura no requiere un motor nuevo, un demonio global, un segundo proceso de escritura en el proyecto ni un instalador independiente.
 
 Copie la [plantilla CSV en blanco](../../tools/neverd-harness/tests/fixtures/handoff-study-template.csv) para cada participante y asigne a cada uno un número de bloque anónimo distinto. Resuma los registros con [HandoffStudy.py](../../tools/neverd-harness/tests/HandoffStudy.py). Las mediciones ausentes se muestran como `NA`. No se incluyen resultados de pruebas con personas.

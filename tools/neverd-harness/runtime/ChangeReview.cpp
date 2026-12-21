@@ -6,7 +6,7 @@
 #include "ChangeReview.h"
 
 #include "Config.h"
-#include "app/WorkbenchHandoff.h"
+#include "WorkbenchLink.h"
 #include "project/EvidenceStore.h"
 
 #include <QCoreApplication>
@@ -103,9 +103,7 @@ QJsonObject report(const Project &project, const QJsonObject &proposal,
     if (!EvidenceStore::read(project, id.toString(), evidence, error) ||
         evidence["objectId"] != proposal["objectId"] ||
         evidence["sha256"] != proposal["sha256"] ||
-        !evidence["successful"].toBool() || !evidence["complete"].toBool() ||
-        evidence["revision"].toString().isEmpty() ||
-        evidence["revision"] != evidence["location"].toObject()["revision"] ||
+        !workbench::verifiedLocation(evidence) ||
         evidence["location"].toObject()["state"] != proposal["baseState"] ||
         evidence["analysisProject"] != proposal["analysisProject"])
       return {};
@@ -564,6 +562,12 @@ void ChangeReview::propose(const Project &project,
                           : error}});
       return;
     }
+    // A malformed native citation must not downgrade to an offline rename.
+    if (kind == "rename" && evidence.contains("location") &&
+        !workbench::verifiedLocation(evidence))
+      return done(
+          {{"error",
+            Text::tr("A verified rename with current evidence is required.")}});
     native &= evidence["location"].isObject();
   }
   auto *job = new ReviewJob(owner);

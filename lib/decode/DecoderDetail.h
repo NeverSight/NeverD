@@ -19,7 +19,7 @@
 namespace neverd::decoder_detail {
 
 cs_mode x86HandleMode(Arch A);
-cs_mode armHandleMode(InstructionMode Mode);
+cs_mode armHandleMode(InstructionMode Mode, bool Microcontroller);
 
 /// Return a reusable x86 handle with detail and text enabled, or zero.
 csh takeX86Handle(cs_mode Mode);

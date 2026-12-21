@@ -158,6 +158,7 @@ public:
   void enableAutomaticTitles() { AutomaticTitles = true; }
   void openEvidenceInGui(const QString &id, int choice = -1);
   QJsonObject attachedEvidenceLocation() const;
+  static QString historicalEvidence();
   void proposeRename(const QString &id, const QString &name);
   bool reviewInGui(const QString &id);
   void openInGui(const QString &objectId);
@@ -462,7 +463,7 @@ private:
   QHash<SessionKey, std::shared_ptr<RunBudget>> GoalBudgets;
   bool startChange(const QString &id, bool undo, bool live);
   void linkWorkbench(const QJsonObject &peer, const QJsonObject &record,
-                     const SessionKey &session);
+                     const SessionKey &session, const QString &uri);
   void receiveObservation(const QJsonObject &message, const QJsonObject &record,
                           const SessionKey &session);
   QJsonArray Workbenches;

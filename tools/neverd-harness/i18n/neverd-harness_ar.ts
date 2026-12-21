@@ -488,6 +488,10 @@
         <translation>سؤال معقّد أو متعدّد الأجزاء</translation>
     </message>
     <message>
+        <source>Historical task feedback</source>
+        <translation>ملاحظات المهام السابقة</translation>
+    </message>
+    <message>
         <source>Conversation or longer request</source>
         <translation>محادثة أو طلب أطول</translation>
     </message>
@@ -5709,6 +5713,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid saved evidence.</source>
         <translation>الدليل المحفوظ غير صالح.</translation>
+    </message>
+    <message>
+        <source>The saved text length does not match the evidence record. This text is for reference only.</source>
+        <translation>لا يتطابق طول النص المحفوظ مع سجل الدليل. هذا النص للرجوع إليه فقط.</translation>
     </message>
     <message>
         <source>Evidence belongs to a different analysis object/version.</source>

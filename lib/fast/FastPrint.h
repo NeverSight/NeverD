@@ -22,6 +22,7 @@
 #include "FastFlow.h"
 #include "FastGraph.h"
 #include "FastImageNames.h"
+#include "FastLoopTests.h"
 #include "FastRegisters.h"
 #include "FastStructure.h"
 #include "FastValue.h"
@@ -29,6 +30,7 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 
 #include <cstdint>
@@ -64,6 +66,11 @@ public:
   void setLineMarks(std::vector<std::pair<size_t, va_t>> *Marks) {
     LineMarks = Marks;
   }
+  /// The loops of the function printed next whose last test is known of
+  /// every way into the loop, each with the test over what its head is
+  /// entered with (findLoopTests): the line that opens such a loop carries
+  /// the test where the text of the loop would end with it.
+  void setLoopTests(llvm::ArrayRef<LoopTest> Tests) { LoopTests = Tests; }
 
 private:
   /// Records that the line written next starts a statement made from the
@@ -163,9 +170,85 @@ private:
   uint32_t firstWritten(llvm::ArrayRef<uint32_t> Blocks, size_t From,
                         uint32_t Next) const;
   bool branch(uint32_t X, const Statement &End, uint32_t Next);
+  /// One test of a condition several blocks make together.
+  struct JoinedTest {
+    uint32_t Block;
+    Value V;
+    /// The condition takes the test as holding where V does not.
+    bool Negated;
+    /// Joined to the tests before it by `&&`; otherwise by `||`.
+    bool And;
+  };
+  /// The choice that ends the block being written: its own test, then the
+  /// tests of the blocks joined to it, and where the whole condition leads
+  /// when it holds and when it does not, each with the block that way
+  /// leaves from.
+  struct Choice {
+    llvm::SmallVector<JoinedTest, 4> Tests;
+    uint32_t Taken = NoBlock;
+    uint32_t TakenFrom = NoBlock;
+    uint32_t Else = NoBlock;
+    uint32_t ElseFrom = NoBlock;
+  };
+  Choice Chosen;
+  /// Sets Chosen for the branch \p End that ends \p X. A block that
+  /// nothing else leads to, that only tests, and that sends one way to
+  /// where the condition so far already goes extends the condition: with
+  /// `||` when it is reached where the condition fails, with `&&` where it
+  /// holds. The source wrote such tests as one condition.
+  void choose(uint32_t X, const Statement &End);
+  /// The branch that is all \p Block does, where only \p From leads to it
+  /// and it leaves nothing for later blocks to read; null otherwise.
+  const Statement *onlyTests(uint32_t Block, uint32_t From) const;
+  /// A choice both ways of which only give one register a value and go on
+  /// to the same block: that register, the value it gets where the
+  /// condition holds and where it does not, and the two blocks. The source
+  /// wrote it as one conditional expression.
+  struct Selection {
+    uint32_t Cell = UINT32_MAX;
+    Value Holds = NoValue;
+    Value Fails = NoValue;
+    uint32_t HoldsIn = NoBlock;
+    uint32_t FailsIn = NoBlock;
+  };
+  Selection Selected;
+  /// The block the tests of the condition being written all lead to where
+  /// it fails, or all where it holds, and nothing else leads to: that arm
+  /// of its `if`, though several edges enter it. NoBlock for none.
+  uint32_t JoinArm = NoBlock;
+  /// The block Chosen was just set for, by sharedArm: its own text takes
+  /// the choice as it is.
+  uint32_t ChosenFor = NoBlock;
+  /// The block \p X's condition, with the tests joined to it, leads to by
+  /// more than one of its tests and that nothing else leads to.
+  uint32_t sharedArm(uint32_t X);
+  /// Sets Selected for the choice Chosen holds, where it is one of two
+  /// values and both ways go on to \p Next.
+  void select(uint32_t Next);
+  /// Whether \p Block, which only \p From leads to, writes nothing but
+  /// one integer register a later block reads, \p Cell with \p V, and
+  /// goes on to \p Onward.
+  bool onlyAssigns(uint32_t Block, uint32_t From, uint32_t &Cell, Value &V,
+                   uint32_t &Onward) const;
+  /// The branch \p Block ends with where its text is that test alone, or
+  /// the call the test reads and the test; null where it writes more.
+  const Statement *testOf(uint32_t Block) const;
+  /// The call of \p Block that its test alone reads, once and among
+  /// constants: the statement right before the branch the block ends with,
+  /// whose result no later block is handed. It is written where the test
+  /// reads it. NoStatement for a block with no such call.
+  uint32_t callInTest(uint32_t Block) const;
+  /// The calls written in the tests of the block being written.
+  llvm::SmallVector<uint32_t, 4> CallsInTests;
+  /// Writes the first \p Count tests of \p Whole as one condition, or its
+  /// negation.
+  void tests(const Choice &Whole, size_t Count, bool Negated, unsigned Parent);
   bool table(uint32_t X, const Statement &End, uint32_t Next);
   Arm armOf(uint32_t From, uint32_t To, uint32_t Next) const;
   bool arm(Arm Kind, uint32_t From, uint32_t To, uint32_t Next);
+  /// A `break` or `continue` written for the way from \p From to \p To
+  /// also writes the blocks that way only passes.
+  void passTo(Arm Kind, uint32_t From, uint32_t To);
   void jump(Arm Kind, uint32_t To, const Statement *End);
   const Statement *endOf(uint32_t Id) const;
   void condition(Value V, bool Negated, unsigned Parent);
@@ -206,11 +289,12 @@ private:
   /// (the address \p Literal with \p Address set) when \p R names no
   /// value, for an operation of \p Size bytes whose low bytes follow from
   /// its operands' low bytes.
-  /// Whether \p V is written as the address of a frame slot.
-  bool frameAddress(Value V) const;
-  /// \p V as an operand of arithmetic, at \p Prec: the address of a frame
-  /// slot as a number as wide as an address.
-  Shown frameOperand(Value V, unsigned Prec);
+  /// Whether \p V is written as a pointer of C: the address of a frame
+  /// slot, or a variable the text declares a pointer.
+  bool pointerText(Value V) const;
+  /// \p V as an operand of arithmetic, at \p Prec: such a pointer as a
+  /// number as wide as an address.
+  Shown numberOperand(Value V, unsigned Prec);
   Shown arithmetic(const char *Operator, unsigned Prec, Value L, Value R,
                    unsigned Parent, unsigned Size, NdOp Opcode,
                    uint64_t Literal = 0, bool Address = false);
@@ -256,6 +340,112 @@ private:
   std::vector<uint8_t> CellNamed;
   std::vector<uint8_t> Parameters;
   std::vector<uint32_t> FloatDeclared;
+  /// By cell, for every function: whether its text assigns the register,
+  /// and whether its heading takes it. A register the text assigns and the
+  /// heading does not take is a variable of the function, declared at the
+  /// top of its body with the registers of its width.
+  std::vector<uint8_t> CellAssigned;
+  std::vector<uint8_t> CellTaken;
+  std::vector<uint32_t> RegistersDeclared;
+  /// By cell: the bytes of an integer argument register the function's
+  /// text reads, where every read in it of what a block was entered with
+  /// in the register is a read of its low bytes; zero for any other cell.
+  /// The heading gives such a parameter that width, and the text reads its
+  /// name at it: `uint32_t rdi`.
+  std::vector<uint8_t> ParameterBytes;
+  /// Scratch of narrowParameters(): by value, how the text reads it, zero
+  /// where it shows none of it; by cell, whether it is read whole or is no
+  /// register to narrow.
+  std::vector<uint8_t> ShownValue;
+  std::vector<uint8_t> ReadWhole;
+  /// Finds ParameterBytes for the function printed.
+  void narrowParameters();
+  /// The loops of the function printed whose last test could open them,
+  /// from setLoopTests().
+  llvm::ArrayRef<LoopTest> LoopTests;
+  /// By block, from the last walk without text: for a loop's head, one
+  /// more than the index in LoopTests of the test its opening line carries;
+  /// zero for a head whose line carries none. The loop's text ends with
+  /// the test, one way going round and the other leaving as a `break`
+  /// does, and the text can read the registers the test names where the
+  /// head starts.
+  std::vector<uint32_t> TestsAtTop;
+  /// The test LoopTests has for the loop \p Head heads, or null.
+  const LoopTest *loopTest(uint32_t Head) const;
+  /// That test where \p Latch is the loop's last block and the text can
+  /// read it where the head starts: every register it names holds a whole
+  /// number there, read no wider than its heading declares it. Null for
+  /// none.
+  const LoopTest *testAtTop(uint32_t Head, uint32_t Latch) const;
+  /// Whether the test the block \p Latch ends with is the one the line
+  /// that opens its loop carries.
+  bool testAtTopOf(uint32_t Latch) const;
+  /// What is settled of each test in LoopTests before the text is
+  /// written. A test the text cannot read where the head starts, and one
+  /// whose test before the loop has to stay, is refused before the first
+  /// walk; a test before a loop that can go goes unwritten from the first
+  /// walk on (GuardsLeftOut by block: one more than the test's index;
+  /// GuardsStood says of one walk that it did). A loop whose way out is
+  /// not written as a `break` asks in TopsWanted and, between walks, is
+  /// made to lead on to the block its test leaves it for (ExitOf by head).
+  /// A loop made ready whose opening line does not come to carry the test
+  /// is made as it was and never asks again.
+  enum : uint8_t { TopUndecided, TopApplied, TopRefused };
+  std::vector<uint8_t> TopState;
+  std::vector<uint32_t> ExitOf;
+  std::vector<uint32_t> GuardsLeftOut;
+  std::vector<uint8_t> GuardsStood;
+  llvm::SmallVector<uint32_t, 4> TopsWanted;
+  bool TopsRefused = false;
+  /// Makes the loop of the test \p Index as it was, for good.
+  void refuseTop(uint32_t Index);
+  /// Whether the test that decides whether the loop of \p Top is entered
+  /// can go unwritten, with the way to the loop written as what follows:
+  /// \p Other is where its other way leads. That way and the way out of
+  /// the loop each only return, and return one value; or they join with
+  /// the registers read from there on holding the same; or the first
+  /// comes, through blocks that write nothing, to where the second leads.
+  /// The block between the test and the loop only gives registers values
+  /// that can be computed where the test would have passed them by.
+  bool leavesOutGuard(const LoopTest &Top, uint32_t Other) const;
+  /// Whether computing \p Root reads only registers, the frame and the
+  /// image, and divides nothing: it can be computed where a test would
+  /// have passed it by.
+  bool readsNothingGuarded(Value Root) const;
+  /// The parameters the function printed keeps in frame slots, each with
+  /// its slot's offset: the text names such a parameter as the slot.
+  llvm::SmallVector<std::pair<uint32_t, int64_t>, 8> Homes;
+  /// The integer argument registers the heading declares pointers to
+  /// bytes: every access through one is of one byte, or the function
+  /// passes it where a routine of the C library takes a string.
+  llvm::SmallVector<uint32_t, 8> BytePointers;
+  /// What the function reads and writes through an address that is no
+  /// frame slot's: each address with the bytes of the access.
+  std::vector<std::pair<Value, uint8_t>> Dereferences;
+  /// The import \p S calls by name; empty for any other transfer.
+  llvm::StringRef importCalled(const Statement &S) const;
+  /// Finds BytePointers among the integer argument registers the heading
+  /// lists, which \p Listed has a bit for by position.
+  void findBytePointers(uint32_t Listed);
+  /// Whether the text of \p V is the name of a variable the text declares
+  /// a pointer to bytes.
+  bool pointerVariable(Value V) const;
+  /// Writes \p V as what such a variable is given: a pointer, cast to one
+  /// where its text is a number.
+  void pointerValue(Value V);
+  /// Finds the frame slots that are parameters of the function printed,
+  /// among the integer argument registers its heading lists, which
+  /// \p Listed has a bit for by position, and leaves the stores that put
+  /// them there out of the text.
+  void findParameterHomes(uint32_t Listed);
+  /// Whether the text of \p V is a name or a number: a register, a frame
+  /// slot, a parameter at its own width, a constant, or a value the block
+  /// being written names.
+  bool plainText(Value V) const;
+  /// Whether \p N, what a block was entered with in a cell, is a value
+  /// every landing pad starts with, as the exception's selector is: no read
+  /// of the register the function was entered with, as the flow counts it.
+  bool padValue(const ValueNode &N) const;
   /// Finds them for the function printed.
   void floatTypes();
   /// The text of \p V where a floating value of \p Bytes is wanted: what
@@ -297,12 +487,20 @@ private:
   bool unwrittenResult(uint32_t From, uint32_t To) const;
   /// Writes the return reached from \p From again, without a label.
   void copy(uint32_t From, uint32_t Tail);
+  /// Whether the return at \p Tail hands back what each path left in the
+  /// result register for it, so that each path's own `return` says what it
+  /// returns. A return of nothing, or of a value the paths share, is one
+  /// place they join.
+  bool returnsWhatEachPathSet(uint32_t Tail) const;
   /// Finds the stores that only save a register the convention preserves:
   /// the incoming value of such a register put in a frame slot that nothing
   /// else writes and that is read only to put the value back. Where a path
   /// from a restore saves the register again, revises the liveness of \p Fl
   /// so those saves read nothing.
   void findSaves(FunctionFlow &Fl);
+  /// Leave out the stores of the argument registers a function that takes
+  /// a variable argument list keeps for it.
+  void findArgumentSaves();
   /// The bytes of the integer result register the function returns where
   /// every way it returns one leaves the register's other bytes as its
   /// caller handed them, as a setcc of its low byte does: the caller's own
@@ -367,6 +565,13 @@ private:
     /// Where a break out of it arrives.
     uint32_t Exit;
     bool BreakUsed;
+    /// For a loop: where the line that opens it begins and ends in the
+    /// text, and whether the loop held nothing but the tests of one
+    /// condition and was written whole, as `while (c);`, in that line's
+    /// place.
+    size_t LineBegin = 0;
+    size_t LineEnd = 0;
+    bool Waits = false;
   };
   std::vector<Enclosing> Around;
   std::vector<uint8_t> Emitted;
@@ -399,6 +604,26 @@ private:
   llvm::DenseMap<uint64_t, std::string> Quoted;
   unsigned Level = 1;
   bool Dry = false;
+  /// Where the text of a `return;` that ends the function's own tree
+  /// begins and ends, or equal offsets when there is none: a function that
+  /// returns nothing ends where its text does.
+  size_t EndingReturnBegin = 0;
+  size_t EndingReturnEnd = 0;
+  /// What the function's `return` statements give back, as their text
+  /// types it: the widest integer in bytes, the widest floating format in
+  /// bytes, and whether a jump to another function hands back what that
+  /// one returns. Zero and false where no `return` written gives a value:
+  /// the heading then says `void`.
+  unsigned ReturnedBytes = 0;
+  unsigned ReturnedFloatBytes = 0;
+  bool ReturnsCalled = false;
+  /// Records the width of one value a `return` gives back.
+  void returned(unsigned Bytes, bool Float = false) {
+    unsigned &Widest = Float ? ReturnedFloatBytes : ReturnedBytes;
+    Widest = std::max(Widest, Bytes);
+  }
+  /// The type the heading gives the function, from what its returns gave.
+  void returnTypeName(std::string &To) const;
 
   /// By value: the block that last marked it, how often the block's text
   /// refers to it, the latest memory order it was referred to under, its
@@ -439,6 +664,13 @@ private:
     bool Array = false;
     uint32_t Span = 0;
     int64_t Container = 0;
+    /// The cell, plus one, of the parameter the slot is: the function keeps
+    /// it there from its start and the text names the slot as the parameter.
+    uint32_t Home = 0;
+    /// The lowest memory order a read of the slot was made under.
+    uint32_t FirstRead = UINT32_MAX;
+    /// The slot is a parameter the text declares a pointer to bytes.
+    bool Pointer = false;
   };
   /// The frame slots read or written, by offset from the entry stack
   /// pointer.

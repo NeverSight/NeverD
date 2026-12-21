@@ -102,13 +102,27 @@ public:
     WatchSize = Last - First + 1;
   }
   llvm::ArrayRef<Value> watched() const { return Watched; }
+  /// What blocks were entered with in a cell, each once for every width
+  /// its low bytes were first read at: a cell no such value names is read
+  /// whole wherever it is read.
+  llvm::ArrayRef<Value> lowEntryReads() const { return LowEntryReads; }
 
   Value constant(uint64_t Bits, unsigned Size, uint8_t Provenance = 0);
+  /// The value the program counter, or the register a call leaves its
+  /// return address in, holds while an instruction runs: a constant, but
+  /// no address the function keeps, so it is not among the watched ones
+  /// until something else makes the same constant.
+  Value counter(uint64_t Bits, unsigned Size, uint8_t Provenance = 0);
   Value stack(int64_t Offset, unsigned Size, uint32_t After = 0);
   /// The evaluator requests an incoming cell only on its first read.
   /// Other clients use entry(), which can revisit any block.
   Value entryOnFirstCellRead(uint32_t Cell, uint32_t Block, unsigned Size);
   Value entry(uint32_t Cell, uint32_t Block, unsigned Size);
+  /// An incoming cell for a client that names it only in values of its own
+  /// and compares it with none the evaluation made: where the first reads
+  /// are not indexed yet it is a node apart from the evaluation's, made
+  /// without indexing them all to look one up.
+  Value entryApart(uint32_t Cell, uint32_t Block, unsigned Size);
   Value load(Value Address, uint32_t Order, unsigned Size, uint8_t Space);
   Value result(uint32_t Statement, uint32_t Number, unsigned Size);
   Value clobbered(uint32_t Statement, uint32_t Cell, unsigned Size);
@@ -195,6 +209,9 @@ private:
   /// the operand. A scalar bitwise operation can then use that value directly.
   Value bytes(Value V, unsigned Offset, unsigned Size, bool &Exposed,
               unsigned &Budget);
+  /// The slice node itself, for a value no rule reads the bytes of
+  /// through.
+  Value slice(Value V, ValueKind Kind, unsigned Offset, unsigned Size);
   Value simplify(NdOp Opcode, unsigned Size, Value A, Value B, Value C);
   Value intern(ValueNode Node);
   Value make(ValueKind Kind, NdOp Opcode, unsigned Size, uint8_t Aux,
@@ -232,6 +249,10 @@ private:
   uint64_t WatchFirst = 0;
   uint64_t WatchSize = 0;
   std::vector<Value> Watched;
+  std::vector<Value> LowEntryReads;
+  /// By value: a constant inside the watched range that only counter()
+  /// has made.
+  std::vector<uint8_t> OnlyCounted;
   /// Open-addressed index by content. First reads of incoming cells can
   /// stay out until a general lookup. NoValue marks an empty slot.
   std::vector<Value> Index;

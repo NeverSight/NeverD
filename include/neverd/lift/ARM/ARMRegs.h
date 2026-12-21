@@ -15,6 +15,8 @@
 #include "neverd/lift/LiftCommon.h"
 
 #include <capstone/capstone.h>
+#include <optional>
+#include <utility>
 
 namespace neverd {
 
@@ -107,6 +109,12 @@ inline uint32_t literalBase(va_t Addr, InstructionMode Mode) {
 } // namespace armreg
 
 RegInfo mapCapstoneReg(arm_reg Reg);
+
+/// The bytes a PC-relative load reads, from the first to one past the last:
+/// its literal, which is data in the code. \p Insn is decoded with detail,
+/// in instruction state \p Mode.
+std::optional<std::pair<va_t, va_t>> armLiteralRead(const cs_insn &Insn,
+                                                    InstructionMode Mode);
 const char *getARMRegName(uint64_t Offset, uint16_t Size);
 
 } // namespace neverd

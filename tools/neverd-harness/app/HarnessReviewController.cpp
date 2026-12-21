@@ -8,6 +8,7 @@
 #include "platform/AppPaths.h"
 #include "project/ResearchPlan.h"
 #include "runtime/ChangeReview.h"
+#include "runtime/WorkbenchLink.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -60,10 +61,12 @@ void HarnessController::proposeRename(const QString &id, const QString &name) {
   QJsonObject record;
   QString error;
   if (!project || reviewBusy() || evidenceBusy() || name.trimmed().isEmpty() ||
-      Evidence["id"] != id ||
-      !EvidenceStore::read(*project, id, record, error) ||
-      record["location"].toObject()["state"].toString().isEmpty())
+      Evidence["id"] != id)
     return;
+  if (!EvidenceStore::read(*project, id, record, error))
+    return emit operationError(error);
+  if (!workbench::verifiedLocation(record))
+    return emit operationError(historicalEvidence());
   const auto worker = resolveWorker();
   if (worker.isEmpty())
     return emit operationError(

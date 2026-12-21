@@ -1,5 +1,12 @@
 # NeverD Daily Progress
 
+## Current snapshot — 2026-12-21T01:05:59Z
+
+- Static review sampled the FAST [full-width branch comparison](https://github.com/NeverSight/NeverD/commit/408a531cbc61ee6f322c24050dd4f70ced947c93), [parameter-home display and text checker](https://github.com/NeverSight/NeverD/commit/5f0363644529f614e35de565ae6770fc955d3a51), and the linked Harness handoff review. A branch comparing a full register must not substitute a narrowed parameter. The new text regression expresses that case; checker rewriting is not an equivalence guarantee for untouched output. No product patch from this review. The comparison from the prior snapshot returned 399 commits and a capped 300-path list; coverage is limited to the named samples.
+- GitHub search indexed 62 open issues, two openings ([#3097](https://github.com/NeverSight/NeverD/issues/3097), [#3107](https://github.com/NeverSight/NeverD/issues/3107)), no closures, 22 product PR openings and 22 product merges since 2026-12-18T00:55:48Z, and no closed-unmerged matches after excluding three documentation-only PRs from the opening/merge counts. The sole indexed open dev-targeting product PR, [#3111](https://github.com/NeverSight/NeverD/pull/3111), is a draft; no reviewers were returned in its metadata. Search indexing can lag; direct commits are not PRs.
+- No listed push, PR, manual or scheduled run for the reviewed dev commit at sampling. No build, tests, benchmark or CI dispatch in this static review. Contributor reports are not exact-head independent results.
+- Suggested priorities: (1) compare unaffected and high-half boundary cases against original instruction behavior and untouched emitted text at O0/O2; (2) check surviving address/call/return mappings for parameter homes; (3) validate exception-handler inventory before same-host, same-input FAST timelines for PE/ELF/Mach-O x64 and ARM64. A different printer/checker is not an isolated unwind benchmark.
+
 ## Current snapshot — 2026-12-18T00:55:48Z
 
 - Static review sampled the x86 Linux argument-recovery changes in MedABI and HighC in [#3085](https://github.com/NeverSight/NeverD/pull/3085), and the case-selection and ranking logic addressed by the existing [#3084](https://github.com/NeverSight/NeverD/pull/3084). The latter remains draft: the scheduled test lane reported 13 Python accounting tests, not native Harness replay. No new product patch in this review; the rest of the 130 paths in the comparison were not exhaustively assessed.
@@ -3104,3 +3111,7 @@ See the 2026-12-06T01:03:10Z static review and existing CI snapshot above. No pr
 ## 2026-12-18 — static review
 
 - Reviewed the existing Harness scorecard fix and sampled the merged x86 argument work. Native replay, merge-head verification and FAST timing remain pending.
+
+## 2026-12-21 — static review
+
+- Reviewed FAST width and frame-slot output changes. Full native acceptance and exception-path comparison remain pending.

@@ -13,7 +13,6 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
-#include <QRegularExpression>
 #include <QSaveFile>
 #include <QStringDecoder>
 #include <QUuid>
@@ -142,6 +141,14 @@ bool EvidenceStore::read(const Project &project, const QString &referenceText,
     error = Text::tr("Cannot read the requested evidence page.");
     return false;
   }
+  // Keep a readable historical page, but never treat a truncated or
+  // extended file as the complete snapshot described by the record.
+  if (evidence["bytes"].toInteger(-1) != file.size()) {
+    evidence["complete"] = false;
+    evidence["issue"] =
+        Text::tr("The saved text length does not match the evidence record. "
+                 "This text is for reference only.");
+  }
   auto bytes = file.read(kMaxPreviewBytes);
   if (!file.atEnd()) {
     // Extend only to the end of a UTF-8 code point; page offsets are bytes.
@@ -190,9 +197,8 @@ bool EvidenceStore::validateReference(const QJsonObject &value,
     }
   }
   if (kind != "file" && kind != "selection") {
-    static const QRegularExpression hash("^[a-f0-9]{64}$");
     if (!identity(value["objectId"].toString()) ||
-        !hash.match(value["sha256"].toString()).hasMatch()) {
+        !ProjectStore::validHash(value["sha256"])) {
       error = Text::tr("Context reference has no valid object identity.");
       return false;
     }

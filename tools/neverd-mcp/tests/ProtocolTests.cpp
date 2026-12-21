@@ -1634,6 +1634,30 @@ MCP_TEST(StandardStdioNotWorkerFraming) {
           "initialize is answered");
 }
 
+MCP_TEST(OnlyRequestsInitializeAndOnlyNotificationsSignalReadiness) {
+  FakeBackend Session;
+  Server Service(Session);
+  auto NoID = initialize();
+  NoID.erase("id");
+  const auto Lines = served(
+      Service, Session,
+      line(Json{{"jsonrpc", "2.0"}, {"id", 99}, {"result", Json::object()}}) +
+          line(NoID) + line(initialize()) +
+          line(request("notifications/initialized", nullptr, 2)) +
+          line(request("tools/list", nullptr, 3)) +
+          line(request("notifications/initialized", nullptr, nullptr)) +
+          line(request("tools/list", nullptr, 4)) +
+          line(request("notifications/cancelled", {{"requestId", 99}}, 5)));
+  require(Lines.size() == 5 && Lines[0].contains("result"),
+          "id-less initialize neither starts a session nor elicits a reply");
+  require(Lines[1]["error"]["code"] == -32601 &&
+              Lines[2]["error"]["code"] == -32002,
+          "a request cannot act as the initialized notification");
+  require(Lines[3]["result"]["tools"].is_array(),
+          "the actual notification makes tools available");
+  require(Lines[4]["error"]["code"] == -32601, "only notifications cancel");
+}
+
 MCP_TEST(MalformedJsonAndBatchReportProtocolErrors) {
   FakeBackend Session;
   Server Service(Session);

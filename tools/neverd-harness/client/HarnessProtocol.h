@@ -1,4 +1,4 @@
-//===- HarnessProtocol.h - Local Harness CLI protocol ---------------*- C++ -*-===//
+//===- HarnessProtocol.h - Local Harness CLI protocol -----------*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -9,29 +9,16 @@
 #ifndef NEVERD_TOOLS_HARNESS_CLIENT_HARNESSPROTOCOL_H
 #define NEVERD_TOOLS_HARNESS_CLIENT_HARNESSPROTOCOL_H
 
-#include <QByteArray>
 #include <QJsonArray>
-#include <QJsonDocument>
 #include <QJsonObject>
 #include <QVariant>
 
 namespace neverd::harness::wire {
 inline constexpr int kVersion = 1;
-inline constexpr qsizetype kMaxFrameBytes = 16 * 1024 * 1024;
 
-inline QByteArray encode(const QJsonObject &message) {
-  auto frame = QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n';
-  return frame.size() <= kMaxFrameBytes ? frame : QByteArray{};
-}
-
-inline QJsonDocument decode(const QByteArray &frame) {
-  if (frame.size() > kMaxFrameBytes || !frame.endsWith('\n'))
-    return {};
-  return QJsonDocument::fromJson(frame);
-}
-
-inline QJsonObject initialize(const QString &mode) {
-  return {{"command", "initialize"}, {"protocol", kVersion}, {"mode", mode}};
+inline bool transcriptUpdate(const QJsonValue &type, bool workbench) {
+  return workbench ? type == "messages"
+                   : type == "workspace_messages" || type == "side_chat";
 }
 
 inline QJsonObject invoke(qint64 id, const QString &method,

@@ -488,6 +488,10 @@
         <translation>複雜或包含多個部分的問題</translation>
     </message>
     <message>
+        <source>Historical task feedback</source>
+        <translation>歷史任務回饋</translation>
+    </message>
+    <message>
         <source>Conversation or longer request</source>
         <translation>一般對話或較長的要求</translation>
     </message>
@@ -5709,6 +5713,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid saved evidence.</source>
         <translation>已儲存的證據無效。</translation>
+    </message>
+    <message>
+        <source>The saved text length does not match the evidence record. This text is for reference only.</source>
+        <translation>儲存的文字長度與證據記錄不符。這段文字僅供參考。</translation>
     </message>
     <message>
         <source>Evidence belongs to a different analysis object/version.</source>

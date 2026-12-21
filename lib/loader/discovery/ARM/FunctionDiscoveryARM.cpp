@@ -15,6 +15,7 @@
 #include "neverd/Limits.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCStartup.h"
+#include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/ARM/ARMModeCLIStrings.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/loader/FunctionDiscovery.h"
@@ -28,6 +29,7 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/bit.h"
@@ -145,51 +147,6 @@ private:
   std::map<va_t, va_t> Ranges;
 };
 
-/// The bytes a PC-relative load reads: its literal, which is data.
-std::optional<std::pair<va_t, va_t>> literalRead(const cs_insn &Insn,
-                                                 InstructionMode Mode) {
-  uint64_t Size = 0;
-  switch (Insn.id) {
-  case ARM_INS_LDR:
-  case ARM_INS_VLDR:
-    Size = 4;
-    break;
-  case ARM_INS_LDRB:
-  case ARM_INS_LDRSB:
-    Size = 1;
-    break;
-  case ARM_INS_LDRH:
-  case ARM_INS_LDRSH:
-    Size = 2;
-    break;
-  case ARM_INS_LDRD:
-    Size = 8;
-    break;
-  default:
-    return std::nullopt;
-  }
-  const cs_arm &Arm = Insn.detail->arm;
-  for (uint8_t Index = 0; Index < Arm.op_count; ++Index) {
-    const cs_arm_op &Op = Arm.operands[Index];
-    if (Insn.id == ARM_INS_VLDR && Op.type == ARM_OP_REG &&
-        Op.reg >= ARM_REG_D0 && Op.reg <= ARM_REG_D31)
-      Size = 8;
-    if (Op.type != ARM_OP_MEM || Op.mem.base != ARM_REG_PC ||
-        Op.mem.index != ARM_REG_INVALID)
-      continue;
-    // Thumb reads relative to the word-aligned PC, ARM to the instruction
-    // plus 8; an ARM offset below the PC is a subtracted one.
-    const int64_t Disp = Op.subtracted ? -static_cast<int64_t>(Op.mem.disp)
-                                       : static_cast<int64_t>(Op.mem.disp);
-    const va_t Base = Mode == InstructionMode::Thumb
-                          ? (Insn.address + 4) & ~va_t(3)
-                          : Insn.address + arm::kPCBias;
-    const va_t Begin = Base + static_cast<va_t>(Disp);
-    return std::make_pair(Begin, Begin + Size);
-  }
-  return std::nullopt;
-}
-
 /// What a decoded instruction does with control, for telling the routines
 /// that return to their callers from those that do not.
 struct ControlStep {
@@ -223,7 +180,7 @@ std::optional<uint32_t> r7Value(const cs_insn &Insn, InstructionMode Mode,
       Arm.op_count == 2 && Arm.operands[1].type == ARM_OP_IMM)
     return static_cast<uint32_t>(Arm.operands[1].imm);
   if (Insn.id == ARM_INS_LDR)
-    if (const auto Literal = literalRead(Insn, Mode))
+    if (const auto Literal = armLiteralRead(Insn, Mode))
       if (const uint8_t *Bytes = Img.readVA(Literal->first, 4))
         return readLE<uint32_t>(Bytes);
   return std::nullopt;
@@ -237,7 +194,7 @@ pcRelativeWord(const cs_insn &Insn, InstructionMode Mode,
   if (Insn.id != ARM_INS_LDR || Arm.cc < ARMCC_AL || Arm.op_count != 2 ||
       Arm.operands[0].type != ARM_OP_REG)
     return std::nullopt;
-  const auto Literal = literalRead(Insn, Mode);
+  const auto Literal = armLiteralRead(Insn, Mode);
   if (!Literal || Literal->second - Literal->first != 4)
     return std::nullopt;
   const uint8_t *Bytes = Img.readVA(Literal->first, 4);
@@ -395,7 +352,10 @@ verifyARMFunctionModeHints(const BinaryImage &Img,
             "ARM function mode hint has no materialized entry instruction");
       csh Handle = 0;
       const cs_mode DecodeMode =
-          Mode == InstructionMode::Thumb ? CS_MODE_THUMB : CS_MODE_ARM;
+          Mode != InstructionMode::Thumb ? CS_MODE_ARM
+          : Img.ARMMicrocontrollerProfile
+              ? static_cast<cs_mode>(CS_MODE_THUMB | CS_MODE_MCLASS)
+              : CS_MODE_THUMB;
       if (cs_open(CS_ARCH_ARM, DecodeMode, &Handle) != CS_ERR_OK)
         return llvm::createStringError(
             llvm::inconvertibleErrorCode(),
@@ -511,6 +471,111 @@ void recordARMStoredCodePointerModes(BinaryImage &Img) {
     if (const uint8_t *Bytes = Img.readVA(Slot.Address, sizeof(uint32_t)))
       recordARMCodePointerMode(Img, readLE<uint32_t>(Bytes),
                                ARMCodePointerUse::Stored);
+}
+
+void addCortexMStoredCodePointers(BinaryImage &Img) {
+  if (Img.Arch != Arch::ARM || !Img.ARMMicrocontrollerProfile ||
+      Img.IsRelocatable)
+    return;
+  const auto Halfword = [&](va_t Address) -> std::optional<uint16_t> {
+    const uint8_t *Bytes = Img.readVA(Address, 2);
+    return Bytes ? std::optional<uint16_t>(readLE<uint16_t>(Bytes))
+                 : std::nullopt;
+  };
+  const auto Word = [&](va_t Address) -> std::optional<uint32_t> {
+    const uint8_t *Bytes = Img.readVA(Address, 4);
+    return Bytes ? std::optional<uint32_t>(readLE<uint32_t>(Bytes))
+                 : std::nullopt;
+  };
+  // The code a word names: its address without the Thumb bit, in a section
+  // of code, where neither erased nor blank flash starts.
+  const auto Points = [&](va_t Slot) -> std::optional<va_t> {
+    const std::optional<uint32_t> Value = Word(Slot);
+    if (!Value || !(*Value & 1u))
+      return std::nullopt;
+    const va_t Target = *Value & ~uint32_t(1);
+    const Section *Code = Img.getSectionFor(Target);
+    const std::optional<uint16_t> First = Halfword(Target);
+    if (!Code || !Code->isExecutable() || !First || *First == 0 ||
+        *First == 0xffff)
+      return std::nullopt;
+    return Target;
+  };
+  // The literals the code loads, LDR (literal) in its 16- and 32-bit forms,
+  // and the tables of its indexed loads of the PC (`ldr.w pc, [rN, rM, lsl
+  // #2]`): the words that follow one, as far as they name code.
+  llvm::DenseSet<va_t> Loaded, JumpTables;
+  for (const Section &Sec : Img.Sections) {
+    if (!Sec.isExecutable() || Sec.Size < 2 || !Img.readVA(Sec.VA, Sec.Size))
+      continue;
+    const va_t End = Sec.VA + Sec.Size;
+    for (va_t At = Sec.VA & ~va_t(1); At + 2 <= End; At += 2) {
+      const uint16_t High = *Halfword(At);
+      const va_t PC = (At + 4) & ~va_t(3);
+      if ((High & 0xf800) == 0x4800) {
+        Loaded.insert(PC + (High & 0xffu) * 4);
+      } else if (At + 4 <= End && (High & 0xff7f) == 0xf85f) {
+        const va_t Offset = *Halfword(At + 2) & 0xfffu;
+        if (High & 0x80)
+          Loaded.insert(PC + Offset);
+        else if (Offset <= PC)
+          Loaded.insert(PC - Offset);
+      } else if (At + 4 <= End && (High & 0xfff0) == 0xf850 &&
+                 (*Halfword(At + 2) & 0xffc0) == 0xf000) {
+        for (va_t Slot = llvm::alignTo(At + 4, 4);
+             Slot + 4 <= End && Points(Slot); Slot += 4)
+          JumpTables.insert(Slot);
+      }
+    }
+  }
+  // What a function follows: the start of its section, the end of other
+  // code, a literal pool, or padding.
+  const auto FollowsEnd = [&](va_t Target) {
+    const Section *Code = Img.getSectionFor(Target);
+    if (Target < Code->VA + 2)
+      return true;
+    const std::optional<uint16_t> Last = Halfword(Target - 2);
+    if (!Last)
+      return false;
+    if (*Last == 0x4770 || (*Last & 0xff87) == 0x4700 ||
+        (*Last & 0xff00) == 0xbd00 || (*Last & 0xf800) == 0xe000 ||
+        *Last == 0xbf00 || *Last == 0)
+      return true;
+    if (Target < Code->VA + 4)
+      return false;
+    const std::optional<uint16_t> First = Halfword(Target - 4);
+    return First &&
+           ((*First == 0xe8bd && (*Last & 0x8000)) ||
+            (*First == 0xf85d && *Last == 0xfb04) ||
+            ((*First & 0xf800) == 0xf000 && (*Last & 0xd000) == 0x9000) ||
+            (Target % 4 == 0 && Loaded.count(Target - 4)));
+  };
+  llvm::DenseSet<va_t> Starts;
+  for (const Symbol &Sym : Img.Symbols)
+    if (Sym.IsFunc)
+      Starts.insert(clearThumbBit(Sym.Addr));
+  std::vector<va_t> Targets;
+  for (const Section &Sec : Img.Sections) {
+    if (!Sec.isReadable() || Sec.Size < 4 || !Img.readVA(Sec.VA, Sec.Size))
+      continue;
+    const va_t End = Sec.VA + Sec.Size;
+    for (va_t Slot = llvm::alignTo(Sec.VA, 4); Slot + 4 <= End; Slot += 4) {
+      const std::optional<va_t> Target = Points(Slot);
+      if (!Target || JumpTables.count(Slot) || Starts.count(*Target))
+        continue;
+      const bool InTable = (Slot >= Sec.VA + 4 && Points(Slot - 4)) ||
+                           (Slot + 8 <= End && Points(Slot + 4));
+      if ((Loaded.count(Slot) || InTable) && FollowsEnd(*Target))
+        Targets.push_back(*Target);
+    }
+  }
+  llvm::sort(Targets);
+  Targets.erase(std::unique(Targets.begin(), Targets.end()), Targets.end());
+  for (const va_t Target : Targets) {
+    auto Candidate = Symbol::makeFunc(Target);
+    Candidate.IsBoundaryGuess = true;
+    Img.Symbols.push_back(std::move(Candidate));
+  }
 }
 
 namespace {
@@ -1158,8 +1223,13 @@ struct ARMModeDiscovery::State {
   }
 
   llvm::Error open() {
+    // An M-profile part's system instructions are its own.
+    const cs_mode Thumb =
+        Img.ARMMicrocontrollerProfile
+            ? static_cast<cs_mode>(CS_MODE_THUMB | CS_MODE_MCLASS)
+            : CS_MODE_THUMB;
     if (cs_open(CS_ARCH_ARM, CS_MODE_ARM, &Dec.ARM) != CS_ERR_OK ||
-        cs_open(CS_ARCH_ARM, CS_MODE_THUMB, &Dec.Thumb) != CS_ERR_OK ||
+        cs_open(CS_ARCH_ARM, Thumb, &Dec.Thumb) != CS_ERR_OK ||
         cs_option(Dec.ARM, CS_OPT_DETAIL, CS_OPT_ON) != CS_ERR_OK ||
         cs_option(Dec.Thumb, CS_OPT_DETAIL, CS_OPT_ON) != CS_ERR_OK ||
         !(Dec.ARMInsn = cs_malloc(Dec.ARM)) ||
@@ -1259,6 +1329,39 @@ struct ARMModeDiscovery::State {
 
   bool matchesThumbFrame(const ExceptionFunction &Fn, ThumbFrame Frame);
   llvm::Error followThumbFrames();
+
+  /// Whether the words at \p Address read as the first instructions of an
+  /// ARM routine: each decodes, in the section the first is in, up to one
+  /// that does not go on to the next or to the bound. The procedure call
+  /// standard leaves the condition flags undefined where a routine is
+  /// entered, so the first instruction of one that is reached through a
+  /// pointer does not test them; a word of data seldom reads as unconditional.
+  bool startsARMRoutine(va_t Address) {
+    const Section *Sec = Img.getSectionFor(Address);
+    const Segment *Seg = Img.getSegmentFor(Address);
+    if (!Sec || !Seg)
+      return false;
+    va_t Cur = Address;
+    for (unsigned I = 0;
+         I < ::neverd::limits::loader::
+                 kFunctionDiscoveryARMPointedRoutineInstructions;
+         ++I, Cur += arm::kInsnSize) {
+      if (!Sec->contains(Cur) || !Img.isCodeRange(Cur, arm::kInsnSize) ||
+          Literals.overlaps(Cur, Cur + arm::kInsnSize))
+        return false;
+      const InstructionFacts F = factsAt(Cur, InstructionMode::ARM, *Seg);
+      if (F.Size != arm::kInsnSize || F.has(InstructionFacts::Trap))
+        return false;
+      const bool Conditional = F.has(InstructionFacts::Conditional);
+      if (I == 0 && Conditional)
+        return false;
+      const bool Call = F.has(InstructionFacts::Call);
+      if (!Conditional && (F.has(InstructionFacts::Jump) ||
+                           ((F.Written & gprBit(ARM_REG_PC)) && !Call)))
+        return true;
+    }
+    return true;
+  }
 
   bool fixedBytes(va_t Source, size_t Size) {
     if (!Img.readOnlyAfterRelocations(Source, Size))
@@ -1478,7 +1581,7 @@ InstructionFacts ARMModeDiscovery::State::decodeFacts(va_t Cur,
       F.R7 = *Value;
     }
   }
-  if (const auto Literal = literalRead(*Insn, Mode)) {
+  if (const auto Literal = armLiteralRead(*Insn, Mode)) {
     F.Flags |= InstructionFacts::ReadsLiteral;
     // Within the reach of a PC-relative load, which wraps as the address
     // arithmetic does.
@@ -2003,6 +2106,30 @@ llvm::Error ARMModeDiscovery::discover(const std::set<va_t> &FunctionStarts) {
         PointedStarts.push_back(Value);
     }
   }
+  // Nothing lists the routines of an image that has no exception index. A
+  // word a relocation rebases names something the image keeps the address
+  // of. Kept in a section that holds no code, and naming a word-aligned
+  // address in a section of code that is never written, it is the address
+  // of a routine the program reaches through that word, or of constant data
+  // placed among the code. A branch through a pointer takes its instruction
+  // state from bit 0, so such a routine is ARM code. What the address holds
+  // has to read as the start of one before it is followed, with the other
+  // pointed starts: a conflict withdraws them all.
+  std::vector<va_t> DataPointed;
+  if (Img.Arch == Arch::ARM && Img.isELF() && !Img.IsRelocatable &&
+      FunctionStarts.empty() && Img.ARMRequiredMode == InstructionMode::Default)
+    for (const BaseRelocation &Slot : Img.BaseRelocations) {
+      const Section *Holder = Img.getSectionFor(Slot.Address);
+      const uint8_t *Bytes = Img.readVA(Slot.Address, sizeof(uint32_t));
+      if (!Holder || Holder->isExecutable() || !Bytes)
+        continue;
+      const uint32_t Value = readLE<uint32_t>(Bytes);
+      const Section *Code = Img.getSectionFor(Value);
+      if (Value % arm::kInsnSize != 0 || !Code || !Code->isExecutable() ||
+          Code->isWritable() || Img.ARMCodeModeEntries.count(Value))
+        continue;
+      DataPointed.push_back(Value);
+    }
   // Mapping symbols describe their own section intervals, but a rewritten
   // ELF can append executable program bytes without adding a section-table
   // owner. Mach-O has exact Thumb symbols but no mapping intervals. Follow
@@ -2018,6 +2145,19 @@ llvm::Error ARMModeDiscovery::discover(const std::set<va_t> &FunctionStarts) {
   S = std::make_unique<State>(Img, Disassembled);
   if (llvm::Error E = S->open())
     return E;
+  llvm::sort(DataPointed);
+  DataPointed.erase(std::unique(DataPointed.begin(), DataPointed.end()),
+                    DataPointed.end());
+  for (const va_t Address : DataPointed) {
+    if (!S->startsARMRoutine(Address))
+      continue;
+    recordARMCodePointerMode(Img, Address,
+                             ARMCodePointerUse::StoredInDataWithoutIndex);
+    if (const auto Entry = Img.ARMCodeModeEntries.find(Address);
+        Entry != Img.ARMCodeModeEntries.end() &&
+        Entry->second == InstructionMode::ARM)
+      PointedStarts.push_back(Address);
+  }
   if (llvm::Error E = S->run(FunctionStarts)) {
     if (PointedStarts.empty() && !S->FollowedDispatch &&
         llvm::none_of(S->TakenAddresses, [](const CodeKey &Key) {

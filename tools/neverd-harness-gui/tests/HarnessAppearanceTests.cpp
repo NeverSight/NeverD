@@ -4490,6 +4490,9 @@ private slots:
     run["effort"] = QVariantMap{{"level", "medium"}, {"reason", "fallback"}};
     publish();
     QTRY_VERIFY(effort().contains("No valid assessment"));
+    run["effort"] = QVariantMap{{"level", "high"}, {"reason", "history"}};
+    publish();
+    QTRY_COMPARE(effort(), "Effort: Auto → High · Historical task feedback");
     run["effort"] = QVariantMap{
         {"level", "default"}, {"reason", "chat"}, {"preferred", "medium"}};
     publish();
@@ -5193,9 +5196,12 @@ ChatTranscript {
       QVERIFY(frame.wait());
       auto *button = find(id);
       QVERIFY(button);
-      QTest::mouseClick(
-          &window, Qt::LeftButton, {},
-          button->mapToScene(button->boundingRect().center()).toPoint());
+      // The execution delegate can precede the transcript's follow timer.
+      const auto center = [&] {
+        return button->mapToScene(button->boundingRect().center()).toPoint();
+      };
+      QTRY_VERIFY2(window.contentItem()->contains(center()), id);
+      QTest::mouseClick(&window, Qt::LeftButton, {}, center());
     };
     QTRY_VERIFY(eval("count === 1 && atYEnd").toBool() && find("replyOutline"));
     QTRY_VERIFY(find("executionToggle"));

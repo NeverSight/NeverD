@@ -99,6 +99,15 @@ int runFastDecompile(neverd_session_t Sess, const char *Source) {
                          << "\n";
       return 1;
     }
+    // An address the user names is an entry, listed or not, as it is for
+    // `decompile`.  The route reads listed entries, so the session takes an
+    // unlisted one as a function the user made; nothing saves that edit.
+    if (neverd_func_find_by_addr(Sess, *Entry) < 0 &&
+        neverd_func_create(Sess, *Entry) != 0) {
+      WithColor::error() << "fast decompile failed: " << takeLastError(Sess)
+                         << "\n";
+      return 1;
+    }
     Source = neverd_fast_decompile_function(Sess, *Entry);
   }
   if (!Source) {

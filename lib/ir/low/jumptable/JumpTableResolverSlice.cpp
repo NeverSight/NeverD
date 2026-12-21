@@ -7905,7 +7905,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
       if (!consumeMemoInsert(MemoryKeyWork, MemoryMemo.size()) ||
           !consumeEvidence(2))
         return resolverInvalid();
-      MemoIt = MemoryMemo.try_emplace(Key, ResolverMemoEntry{}).first;
+      MemoIt = MemoryMemo.emplace(Key).first;
     } else {
       MemoIt->second.Result.reset();
     }
@@ -8366,7 +8366,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
       if (!consumeMemoInsert(ValueKeyWork, ValueMemo.size()) ||
           !consumeEvidence(2))
         return resolverInvalid();
-      MemoIt = ValueMemo.try_emplace(Key, ResolverMemoEntry{}).first;
+      MemoIt = ValueMemo.emplace(Key).first;
     } else {
       MemoIt->second.Result.reset();
     }

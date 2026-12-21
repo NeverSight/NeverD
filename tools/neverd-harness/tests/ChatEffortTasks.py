@@ -246,3 +246,32 @@ PAIRED_TASKS = TASKS + (
         ),
     ),
 )
+
+# Additional text holdouts only for the historical budget experiment.
+# These are not part of the multi-arm fit or the original paired suite.
+HISTORY_HOLDOUT = (
+    (
+        "crossing",
+        "A robot takes six steps east and five north from the origin, in any order. "
+        "It cannot visit (2,2) or (4,3). How many routes are possible? Return only the integer.",
+        "150",  # 462 - 6*35 - 35*6 + 6*3*6
+    ),
+    (
+        "rolls",
+        "依次掷四次六面骰，点数总和为15，出现了三种不同点数。可能的有序结果有多少种？只输出整数。",
+        "84",  # Seven multisets with one repeated value, 12 orderings each.
+    ),
+    (
+        "committee",
+        "From six married couples form a committee of four people, with no spouses together. "
+        "How many different committees are possible? Output only an integer.",
+        "240",  # Choose four couples, then one person from each.
+    ),
+    (
+        "connection",
+        "13:20 抵达，需留出 17 分钟换乘。接驳车发车时间及行车分钟数为 13:30/73、13:44/56、"
+        "13:59/39、14:10/33。下车后还要走 9 分钟。最早几点到达？只输出 24 小时制 HH:MM。",
+        "14:47",
+    ),
+)
+HISTORY_TASKS = PAIRED_TASKS + tuple(Task(k, (Turn(q, a),)) for k, q, a in HISTORY_HOLDOUT)

@@ -1,5 +1,6 @@
 #include "McpConnectionManager.h"
 
+#include "../../common/transport/McpProtocol.h"
 #include "../ResourceLimits.h"
 
 #include <QDateTime>
@@ -12,7 +13,7 @@
 #include <QTimer>
 
 namespace {
-constexpr auto Protocol = "2025-11-25";
+constexpr auto Protocol = neverd::mcp::kCurrentVersion;
 } // namespace
 
 McpConnectionManager::McpConnectionManager(QObject *parent) : QObject(parent) {
