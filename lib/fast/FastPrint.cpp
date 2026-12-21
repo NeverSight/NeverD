@@ -852,6 +852,18 @@ FunctionPrinter::arithmetic(const char *Operator, unsigned Prec, Value L,
   return T;
 }
 
+bool FunctionPrinter::laidOutAsElse(uint32_t Kept, uint32_t Taken) const {
+  // Blocks are numbered as their instructions lie. The taken way lies
+  // after the kept one, and the block that ends right where it starts
+  // belongs to the kept way and jumps on past that start: over the taken
+  // way, to where the two meet or to where the function ends.
+  if (Kept >= Taken || !Graph->dominates(Kept, Taken - 1))
+    return false;
+  const Block &B = Graph->Blocks[Taken - 1];
+  return B.CaseCount == 0 && B.Next == NoBlock && B.Taken != NoBlock &&
+         B.Taken > Taken;
+}
+
 bool FunctionPrinter::readBefore(Value First, Value Second) const {
   // Values are numbered as the code makes them, so the lower of two that
   // are read from memory, or that hold such reads, was read first. A
@@ -4456,6 +4468,33 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
     arm(Else, Whole.ElseFrom, Whole.Else, Next);
     Close();
     return arm(Then, Whole.TakenFrom, Whole.Taken, Next);
+  }
+  // Of two ways that are both written as arms, the one the code keeps
+  // right after the test is the `if` where the code has the other laid
+  // out as its `else`: right after it, with a jump over it where the
+  // first ends. That is how a compiler lays out an `if` with an `else` it
+  // does not reorder. The way the jump goes to then follows as the
+  // `else`, or simply follows where the first never comes back. A way the
+  // code keeps elsewhere, as one a compiler moved out of line, is the
+  // `if` itself, written first as before, and so is one that never comes
+  // back, which reads as the source's early way out.
+  if (Else == Arm::Inline && Then == Arm::Inline && !EndsThere(Whole.Taken) &&
+      laidOutAsElse(Whole.Else, Whole.Taken)) {
+    If(true);
+    Done();
+    Open();
+    const bool ElseFalls = arm(Else, Whole.ElseFrom, Whole.Else, Next);
+    Close();
+    if (!ElseFalls)
+      return arm(Then, Whole.TakenFrom, Whole.Taken, Next);
+    if (!Dry) {
+      indent();
+      Out->append("else ");
+    }
+    Open();
+    arm(Then, Whole.TakenFrom, Whole.Taken, Next);
+    Close();
+    return true;
   }
   If(false);
   Done();

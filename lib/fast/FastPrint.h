@@ -669,6 +669,10 @@ private:
   /// Whether \p V reads what the store being written stores to: the
   /// variable an assignment updates.
   bool readsUpdated(Value V) const;
+  /// Whether the code has block \p Taken, where a test's jump goes, laid
+  /// out as the `else` of the way it keeps, \p Kept: right after that way,
+  /// which ends with a jump over it.
+  bool laidOutAsElse(uint32_t Kept, uint32_t Taken) const;
   /// Whether the code read \p First before \p Second, both read from
   /// variables or memory: the text then writes First on the left.
   bool readBefore(Value First, Value Second) const;

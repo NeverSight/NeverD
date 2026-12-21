@@ -420,9 +420,9 @@ TEST(FastX86Windows, FindsWhatAnUnknownCallTookOffFromTheReturn) {
 // calls took off; the return says the rest.
 TEST(FastX86Windows, FindsWhatUnknownCallsTookOffWherePathsMeet) {
   const std::string Function = functionText(decompile(), "mystery_paths");
-  EXPECT_NE(Function.find("v1 = nd_mystery_cdecl(2, 3);"), std::string::npos)
+  EXPECT_NE(Function.find("v1 = nd_mystery(1);"), std::string::npos)
       << Function;
-  EXPECT_NE(Function.find("v2 = nd_mystery(1);"), std::string::npos)
+  EXPECT_NE(Function.find("v2 = nd_mystery_cdecl(2, 3);"), std::string::npos)
       << Function;
 }
 
