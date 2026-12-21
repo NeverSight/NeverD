@@ -2552,6 +2552,14 @@ it. Summary requests don't count as post-compaction samples. A missing or
 inconsistent counter is not a measured zero. The comparison survives reopening
 the chat on the same profile.
 
+For plain DeepSeek conversations with no advertised tools, the system
+message uses the conversation role on both sides of a restart. The project
+label, evidence-report format and unavailable workbench actions are not
+conversation facts. Earlier user turns still supply context; the current
+request controls the answer format. The role does not extract values or
+detect keywords, change access, or grant a second request. A tool-bearing
+turn or a turn with completed calls retains its own workbench instructions.
+
 At 80% of the remaining input allowance, the loop checks for a safe reduction.
 In a tool-free DeepSeek chat it first tries a temporary projection of older
 long public answers. The two latest exchanges, user questions, edited or
@@ -4856,10 +4864,16 @@ The other tests check a short marker first,
 recall after restart, and automatic compaction of synthetic public history.
 For restart recall, the runner compares the restored transcript with the
 original turns (`setup.snapshotMatches`) and the outgoing public messages
-with those turns plus the new question (`primary.historyMatches`). It saves
-only these booleans, not the message text. A wrong answer fails even with
-both checks true; a correct guess cannot override a mismatch. Older reports
-lack both observations and cannot establish where recall was lost.
+with those turns plus the new question (`primary.historyMatches`). For
+each stage, `providerAnswerDigest` hashes only the decoded public response,
+using the same normalization as the delivered `answerDigest`. A disagreement
+indicates a delivery discrepancy. If the snapshot, wire and delivery all
+match but the answer is wrong, the model returned the wrong content for
+that input. A correct guess cannot override missing or contradictory parts
+of a recorded check. Older reports without these observations cannot locate
+the failure. No raw replies, history or reasoning are exported.
+`NeverDHarness.ChatReopen` exercises both chat panes, the three protocols,
+tool availability, corrections and negative receipts on loopback.
 For the last test the runner also reopens its disposable fixture with a neutral summary,
 no prior answer and only the requests retained by Harness. This checks
 correction recall independently of whether the real summary kept the name.

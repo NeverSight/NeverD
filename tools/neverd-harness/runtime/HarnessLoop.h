@@ -116,6 +116,8 @@ public:
   // An isolated study catalog, not permission to run a script in chat.
   bool CalculationTrial = false;
   QString CalculationSystem;
+  // Optional alternate role for plain turns with no advertised tools.
+  QString ConversationSystem;
   bool CompactOnly = false;
   QString requestPhase() const;
   QJsonObject CompactSelection;

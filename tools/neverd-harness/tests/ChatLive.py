@@ -254,11 +254,14 @@ def project(
             settings["reasoningEffort"] = model.get("reasoningEffort", "")
             settings["capabilities"] = model.get("capabilities", {})
         try:
+            # The title can enter workbench instructions. Exercise the
+            # identical synthetic workspace in both transports.
+            title = "Park notes"
             if server:
                 settings["url"] = (
                     f"http://127.0.0.1:{server.server_port}/" + c.endpoint.split("/v1/")[-1]
                 )
-                c.create(settings)
+                c.create(settings, title=title)
                 if workspace:
                     check(c.invoke("updateToolAccess", "read-only"))
             else:
@@ -291,7 +294,7 @@ def project(
                     config["toolAccess"] = "read-only"
                 (home / "config.json").write_text(json.dumps(config), encoding="utf-8")
                 c.open()
-                check(c.invoke("createProject", "Park notes", str(c.book)))
+                check(c.invoke("createProject", title, str(c.book)))
             current = c.state["modelSettings"]
             check(
                 all(
@@ -533,6 +536,17 @@ def answer_digest(text):
     return hashlib.sha256(" ".join(text.split()).encode()).hexdigest()
 
 
+def public_response_digest(events):
+    # A restart stage expects one answer. Compare the decoded provider
+    # output before delivery with the transcript, never with reasoning or
+    # an ID-dependent hash of the entire envelope.
+    outputs = [e.get("output", []) for e in events if e["kind"] == "model_response"]
+    if len(outputs) != 1:
+        return None
+    parts = [text for role, text in replay.public_turns(outputs[0]) if role == "assistant"]
+    return answer_digest("".join(parts)) if parts else None
+
+
 def task(name):
     check(name in CASES)
     joint = name == JOINT
@@ -577,6 +591,8 @@ def trial(cli, version, model, service, name, server=None, prices=None):
                 ),
                 compacted=sum(e["kind"] == "context_compacted" for e in events),
             )
+            if name == "reopen":
+                turns[stage]["providerAnswerDigest"] = public_response_digest(events)
             attempts.extend(dict(p, stage=stage) for p in posts(events, c.model, prices, protocol))
             return row, events
 
@@ -604,7 +620,9 @@ def trial(cli, version, model, service, name, server=None, prices=None):
                     wires[0].get("input", wires[0].get("messages"))
                 ) == [*before, ("user", prompt)]
                 turns["primary"]["historyMatches"] = matched
-                valid = turns["setup"]["snapshotMatches"] and matched
+                valid = turns["setup"]["snapshotMatches"] and matched and all(
+                    t["providerAnswerDigest"] == t["answerDigest"] for t in turns.values()
+                )
 
         summary_kept = correction = consistent = None
         if name == "compaction":
@@ -823,14 +841,18 @@ def verified_turns(sample):
             return False
         ordered.extend(group)
     primary = turns["primary"]
-    # Archived campaigns predate these observations. A partial or negative
-    # receipt is never evidence of successful recall, even on a lucky guess.
-    if name == "reopen" and ("snapshotMatches" in turns["setup"] or "historyMatches" in primary):
-        if (
-            turns["setup"].get("snapshotMatches") is not True
-            or primary.get("historyMatches") is not True
+    if name == "reopen":
+        # Archived trials have either no restart checks or just the
+        # snapshot/wire pair. A new provider receipt must cover both stages.
+        provider = any("providerAnswerDigest" in t for t in turns.values())
+        if provider and any(
+            t.get("providerAnswerDigest") != t["answerDigest"] for t in turns.values()
         ):
             return False
+        setup = turns["setup"]
+        if provider or "snapshotMatches" in setup or "historyMatches" in primary:
+            if setup.get("snapshotMatches") is not True or primary.get("historyMatches") is not True:
+                return False
     return (
         ordered == attempts
         and sample["output"] == cap

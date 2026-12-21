@@ -2202,7 +2202,13 @@ QString HarnessLoop::requestInstructions() const {
            "print only the requested result. Check the method and output "
            "before answering. Retry only to correct an error. Do not expose "
            "private reasoning.";
-  QString instructions = System;
+  // A tool-free wire is not a workbench task. Its project label, evidence
+  // requirements and unavailable tools must not compete with the user's
+  // history. Keep the same role before and after a restart.
+  const bool conversation = !ConversationSystem.isEmpty() &&
+                            !System.isEmpty() && VisibleTools.isEmpty() &&
+                            CompletedCalls.isEmpty() && !CalculationTrial;
+  QString instructions = conversation ? ConversationSystem : System;
   if (ReviewTokens)
     instructions +=
         QStringLiteral("\nAim for a first solution in about %1 reasoning "
@@ -2234,7 +2240,7 @@ QString HarnessLoop::requestInstructions() const {
         "constraint. Print only the requested value. Check the method and "
         "the output before replying directly in the requested format. "
         "Repeatability alone does not prove the method correct.";
-  } else if (ReadResultEvidence && !System.isEmpty()) {
+  } else if (!conversation && ReadResultEvidence && !System.isEmpty()) {
     if (!canSubmitResult() || RecoveringOverflow ||
         !ContinuationPrefix.isEmpty())
       instructions +=
