@@ -717,7 +717,7 @@ def mock_call(key, name, **args):
     )
 
 
-def trial_policy(model, route, mode, savings=None, *, guarded=False):
+def trial_policy(model, route, mode, savings=None, *, guarded=False, gains=None):
     if mode == "baseline":
         return None
     if savings is not None:
@@ -725,6 +725,9 @@ def trial_policy(model, route, mode, savings=None, *, guarded=False):
         choice = dict(verifyCalculation=True, expectedOutputSavings=savings)
         if guarded:
             choice["guardCalculation"] = True
+        if gains is not None:
+            live.check(guarded)
+            choice["calculationGains"] = gains
     else:
         live.check(mode in ("native", "verify"))
         choice = (
@@ -733,7 +736,7 @@ def trial_policy(model, route, mode, savings=None, *, guarded=False):
     return dict(version=1, model=model["model"], route=route, cap=CAP, **choice)
 
 
-def trial_preflight(cli, levels=None, *, savings=None, guarded=False):
+def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=None):
     # Never send a live request with an older binary that would ignore the
     # isolated catalog switch. Check the actual helper next to this CLI too.
     model = dict(
@@ -751,6 +754,8 @@ def trial_preflight(cli, levels=None, *, savings=None, guarded=False):
         try:
             if savings is not None:
                 check_selective(cli, model, server, route, savings, guarded=guarded)
+                if history is not None:
+                    return fit_calculation(cli, model, server, route, savings, *history)
                 return
             for mode in TRIAL_MODES:
                 server.plan = [replay.protocol_reply("responses", "11")]
@@ -781,9 +786,9 @@ def trial_preflight(cli, levels=None, *, savings=None, guarded=False):
 def check_selective(cli, model, server, route, savings, *, guarded=False):
     prompt = "How many integers satisfy 1 < n < 9?"
 
-    def run(saving, *, text=prompt, calculate=False, repair=False):
+    def run(saving, *, text=prompt, calculate=False, repair=False, gains=None):
         mode = "baseline" if saving is None else "auto"
-        policy = trial_policy(model, route, mode, saving, guarded=guarded)
+        policy = trial_policy(model, route, mode, saving, guarded=guarded, gains=gains)
         task = Task("count", (Turn(text, "7"),))
         server.plan = [replay.protocol_reply("responses", "7")]
         server.requests, server.times = [], []
@@ -837,6 +842,23 @@ def check_selective(cli, model, server, route, savings, *, guarded=False):
     if not guarded:
         return
 
+    # Change only the evidence, never the problem or the effort. An
+    # unobserved class and exact break-even must send the no-tool request.
+    for allowance in (0, cost, cost + 1):
+        gains = dict(count=allowance, arithmetic=0)
+        sample, requests = run(CAP - 1, calculate=allowance > cost, gains=gains)
+        assert requests == (active if allowance > cost else reference)
+        assert sample["steps"][0]["calculationForecast"] == allowance
+        assert sample["steps"][0]["calculationClass"] == "count"
+    for text in (
+        "How many integers have 0 < n + 2 < 8?",
+        "整数 n 至少为 1，至多为 10，且乘积 2n 小于 15，共有多少个？",
+    ):
+        sample, _ = run(
+            CAP - 1, text=text, calculate=True, gains=dict(count=0, arithmetic=CAP - 1)
+        )
+        assert sample["steps"][0]["calculationClass"] == "arithmetic"
+
     # The tool disappears on review. Only a disagreement reopens it;
     # reject the draft, not the user's answer or the previous receipt.
     task = Task("dispute", (Turn(prompt, "7"),))
@@ -865,7 +887,70 @@ def check_selective(cli, model, server, route, savings, *, guarded=False):
             live.check(not server.requests[-1].get("tools"))
 
 
-def trial_report(rows, rounds, savings=None, *, guarded=False):
+def fit_calculation(cli, model, server, route, savings, path, identity):
+    """Reclassify the old, ungated guard experiment on loopback before billing."""
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    suite = hashlib.sha256(json.dumps(SELECTIVE_TASKS).encode()).hexdigest()
+    budget.require(
+        rows
+        and all(
+            r["source"] == "live"
+            and r["suite"] == suite
+            and (r["model"], r["route"]) == identity
+            and r["plannedPairs"] * 2 == len(rows)
+            and r.get("usageIssue") in (
+                None, "no_answer_after_judge", "judge_receipt_estimated_or_incomplete"
+            )
+            and not any("calculationForecast" in step for step in r["steps"])
+            for r in rows
+        ),
+        "expected an ungated guarded study for this suite and profile",
+    )
+    rounds = rows[-1]["repeat"]
+    budget.require(
+        type(rounds) is int and 0 < rounds <= len(rows) and not rounds % 2,
+        "expected balanced rounds",
+    )
+    trial_report(rows, rounds, savings, guarded=True)
+    by_turn = {(r["case"], r["repeat"], r["mode"]): r for r in rows}
+    samples = []
+    observed = {
+        r["case"] for r in rows if r["steps"] and r["steps"][0].get("verifyCalculation")
+    }
+    policy = trial_policy(model, route, "auto", savings, guarded=True)
+    for task in SELECTIVE_TASKS:
+        if task.name not in observed:
+            continue
+        # Use the actual runtime classifier and estimator, not a second
+        # copy in Python. A local text reply is not a measured outcome.
+        server.plan = [replay.protocol_reply("responses", "0")]
+        server.requests, server.times = [], []
+        (probe,) = trial(cli, model, task, "auto", server, policy=policy)
+        opening = probe["steps"][0]
+        budget.require(
+            opening.get("verifyCalculation") and "calculationClass" in opening,
+            "classifier or runtime changed since calibration",
+        )
+        for repeat in range(1, rounds + 1):
+            old, new = (by_turn[task.name, repeat, m] for m in ("baseline", "auto"))
+            budget.require(
+                budget.scope(old) == budget.scope(new)
+                and old["cap"] == CAP
+                and old["slot"] != new["slot"]
+                and new["steps"][0].get("calculationPhase") == "compute"
+                and new["steps"][0]["calculationCost"] == opening["calculationCost"],
+                "missing or incompatible guarded observation",
+            )
+            samples.append((opening["calculationClass"], old, new))
+    gains = budget.calculation_gains(samples, savings)
+    budget.require(
+        any(gains[b] > r["steps"][0]["calculationCost"] for b, _, r in samples),
+        "no class has reliable savings above replay cost",
+    )
+    return gains
+
+
+def trial_report(rows, rounds, savings=None, *, guarded=False, gains=None):
     selective = savings is not None
     tasks = SELECTIVE_TASKS if selective else TRIAL_TASKS
     modes = ("baseline", "auto") if selective else TRIAL_MODES
@@ -957,7 +1042,13 @@ def trial_report(rows, rounds, savings=None, *, guarded=False):
                     and cost > 0
                     and opening["expectedOutputSavings"] == savings
                 )
-            verify = mode == "verify" or (cost is not None and cost < savings)
+            forecast = opening.get("calculationForecast")
+            if gains is not None and cost is not None:
+                live.check(guarded and forecast == gains[opening["calculationClass"]])
+            else:
+                live.check(forecast is None)
+            allowance = savings if forecast is None else forecast
+            verify = mode == "verify" or (cost is not None and cost < allowance)
             live.check(bool(opening.get("verifyCalculation")) == (affected and verify))
             live.check(row["correct"] == (row["answerCorrect"] and row["verified"]))
             if affected and verify:
@@ -1010,6 +1101,13 @@ def trial_report(rows, rounds, savings=None, *, guarded=False):
                 if guarded:
                     for field in ("calculationRepairs", "calculationDisputes", "calculationBlocked"):
                         group[field] = sum(row[field] for row in checked)
+                if gains is not None:
+                    group["calculationGains"] = gains
+                    group["forecastVetoes"] = sum(
+                        step["calculationForecast"] <= step["calculationCost"] < savings
+                        for row in arm
+                        if "calculationForecast" in (step := row["steps"][0])
+                    )
     return report
 
 
@@ -1074,6 +1172,14 @@ def check_trial_guards(cli, model, server, route):
     selective = dict(expectedOutputSavings=CAP - 1)
     assert run("verify", text=count, guardCalculation=True) == "high"
     assert run("verify", text=count, guardCalculation="true", **selective) == "high"
+    for gains in (
+        None, {}, {"count": 5}, {"count": True, "arithmetic": 0},
+        {"count": -1, "arithmetic": 0}, {"count": 1, "arithmetic": CAP},
+    ):
+        assert run(
+            "verify", text=count, guardCalculation=True, calculationGains=gains, **selective
+        ) == "high"
+    assert run("verify", text=count, calculationGains={}, **selective) == "high"
     for invalid in (0, -1, True, "1000", 1.5, CAP):
         assert run("verify", text=count, expectedOutputSavings=invalid) == "high"
     for condition in (
@@ -1427,7 +1533,32 @@ def check_history_fit():
         )
 
 
+def check_calculation_gains():
+    def sample(task, slot, *, saved=1000, extra=500, ms=200, passed=True):
+        old = dict(case=task, input=100, output=2000, elapsedMs=1000)
+        new = dict(
+            input=100 + extra, output=2000 - saved, elapsedMs=1000 - ms,
+            slot=slot, correct=passed, steps=[dict(calculationCost=400)],
+        )
+        return "count", old, new
+
+    def fit(rows):
+        return budget.calculation_gains(rows, 1200)["count"]
+
+    pairs = [sample(task, slot) for task in range(budget.MIN_TASKS) for slot in (0, 1)]
+    assert fit(pairs) == 900  # Subtract only the unpriced 100 input tokens.
+    assert fit(pairs[:2] * 20) == 0
+    assert fit(pairs[:-1]) == 0
+    for miss in (dict(ms=-500), dict(passed=False), dict(extra=1800)):
+        assert fit([sample(0, 0, **miss)] + pairs[1:]) == 0
+    # One frequently repeated easy win cannot raise every other estimate.
+    windfall = [sample(0, slot, saved=1900) for slot in (0, 1)] * 10
+    assert fit(pairs + windfall) == 900
+    assert budget.calculation_gains(pairs, 750) == {"count": 750, "arithmetic": 0}
+
+
 def self_test(cli):
+    check_calculation_gains()
     trial_preflight(cli)
     trial_preflight(cli, savings=CAP - 1)
     trial_preflight(cli, savings=CAP - 1, guarded=True)
@@ -1850,6 +1981,11 @@ def main():
         action="store_true",
         help="with --selective-verification: review without tools and allow one correction",
     )
+    parser.add_argument(
+        "--calculation-history",
+        type=Path,
+        help="with --guard-calculation: forecast gains from a prior ungated guarded JSONL",
+    )
     args = parser.parse_args()
     if not __debug__:
         parser.error("Assertions must be enabled")
@@ -1860,6 +1996,8 @@ def main():
     savings = args.selective_verification
     if args.guard_calculation and savings is None:
         parser.error("--guard-calculation requires --selective-verification")
+    if args.calculation_history and not args.guard_calculation:
+        parser.error("--calculation-history requires --guard-calculation")
     calculator = args.budget_trials or savings is not None
     if savings is not None and not (
         args.live
@@ -1922,8 +2060,14 @@ def main():
         versions[helper] = hashlib.sha256(helper.read_bytes()).hexdigest()
         levels = model.get("capabilities", {}).get("effort", {}).get("supported_levels")
         try:
-            trial_preflight(cli, levels, savings=savings, guarded=args.guard_calculation)
-        except ValueError as exc:
+            history = (
+                (args.calculation_history, (model["model"], endpoint))
+                if args.calculation_history else None
+            )
+            gains = trial_preflight(
+                cli, levels, savings=savings, guarded=args.guard_calculation, history=history
+            )
+        except (ValueError, OSError, KeyError, TypeError, IndexError) as exc:
             parser.error(f"Offline check failed: {exc}; check the CLI, calculator and effort support")
         tasks = TRIAL_TASKS if args.budget_trials else SELECTIVE_TASKS
         plan = (
@@ -1947,7 +2091,9 @@ def main():
         for task, mode, slot, repeat in plan:
             exe = baseline if mode == "baseline" and baseline else cli
             if calculator:
-                policy = trial_policy(model, endpoint, mode, savings, guarded=args.guard_calculation)
+                policy = trial_policy(
+                    model, endpoint, mode, savings, guarded=args.guard_calculation, gains=gains
+                )
             signal.alarm(120)
             for row in trial(
                 exe,
@@ -2006,7 +2152,9 @@ def main():
     for f, version in versions.items():
         live.check(hashlib.sha256(f.read_bytes()).hexdigest() == version)
     if calculator:
-        report = trial_report(rows, args.paired_rounds, savings, guarded=args.guard_calculation)
+        report = trial_report(
+            rows, args.paired_rounds, savings, guarded=args.guard_calculation, gains=gains
+        )
         print(json.dumps(report, indent=2))
         if report["baseline"]["excludedTriples" if args.budget_trials else "excludedPairs"]:
             sys.exit("Incomplete assessment usage: matched subset only; promotion rejected")

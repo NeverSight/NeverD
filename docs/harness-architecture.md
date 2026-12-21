@@ -56,6 +56,10 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 
 **Four rounds on `morph-dsv41flash-1214`: keep hybrid Auto.** Of 256 attempts, 126 pairs had complete measurements. Both policies passed 123 strict checks. Bounded review reduced overall P90 by 38.98% and total tokens by 7.40%. All 40 selected turns passed both the answer and evidence checks with one tool call each. Two incomplete pairs and a higher overall P90 in round three rule out enabling it by default.
 
+**Forecasting verification gains (off by default).** Add [`--calculation-history`](../tools/neverd-harness/README.md#forecasting-verification-gains) to the bounded review study. Before billing, fit separate estimates for constrained counts involving arithmetic and for other eligible counts. Each class needs at least three distinct tasks, correct verified answers and positive median time and token savings for every task. The conservative estimate must exceed the current replay cost. Otherwise the model receives the unchanged hybrid Auto request. Forecasting makes no provider call.
+
+**Four rounds on `morph-dsv41flash-1214`: keep hybrid Auto.** The forecast admitted 12 of 40 candidates. Of 256 attempts, two pairs had incomplete accounting. Across 126 complete pairs, both policies passed 120 strict checks. Forecasting reduced overall P90 by 19.82% and total tokens by 10.09%. One admitted answer matched a repeatable but wrong calculation. P90 rose in round three and token use rose in round four.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Tool sharing is not project sharing

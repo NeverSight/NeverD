@@ -5219,6 +5219,66 @@ from 83,834 to 63,205. The 41 additional model requests included the one
 correction. Saving 42,701 output tokens outweighed 22,072 extra input
 tokens, but only 16 of 40 pairs used fewer tokens individually.
 
+### Forecasting verification gains
+
+Use `--calculation-history` with [bounded review](#bounded-calculation-review)
+to test a stricter admission rule. This is an **opt-in, billable** comparison
+against unchanged hybrid Auto, not a new default for the CLI or GUI.
+Keep the previous, ungated guarded JSONL in schedule order. Use a fresh
+output file. Do not use the new run to tune its own forecast.
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --selective-verification 834 --guard-calculation \
+  --calculation-history guarded.jsonl --paired-rounds 4 --samples forecast.jsonl
+```
+
+* **Fit before billing.** Check the prior paired study, model, endpoint,
+  output limit, suite and receipt shape. Replay the eligible prompts on
+  loopback to obtain the current runtime's class and cost; never score
+  these mock replies as observations. Historical answers and timings are
+  not sent to the provider. The runtime receives just two allowances,
+  not task IDs or individual scores.
+* **Require support.** Separate constrained counts with an arithmetic
+  expression or aggregate cue from other eligible counts. These are coarse
+  signals, not a mathematical parser. Each class needs at least three
+  distinct tasks. Every task needs balanced order, strict passes on all
+  guarded attempts and positive median savings in both time and total
+  tokens. Unsupported classes get zero. If no observed task clears the
+  current cost, preflight stops before any paid call.
+* **Price the downside.** From each pair's output savings subtract any
+  extra input above the replay estimate, including correction overhead.
+  Take the nearest-rank lower quartile within each task, then the median
+  across tasks, rounded down. Clamp to zero and the original savings
+  estimate. This ceiling cannot broaden eligibility. The allowance must
+  strictly exceed the new request's estimated cost. Otherwise send the
+  original hybrid Auto request without the calculator.
+
+Inspect `calculationClass`, `calculationForecast` and `calculationCost`
+on the opening receipt. The report includes both `calculationGains` and
+`forecastVetoes` (previously affordable offers now withheld). No extra
+provider request predicts the gain. Review, correction, independent
+grading and promotion checks are unchanged. Fresh rounds on the same
+tasks test repeatability, not generalization to new tasks.
+
+**Decision for `morph-dsv41flash-1214`: keep hybrid Auto.** Four rounds
+covered 256 attempts. The forecast admitted 12 of 40 candidates and
+withheld 28 offers. Across all attempts, correct displayed answers went
+from 123/128 to 124/128. One reference turn included recovery and one
+forecast turn included a summary. Both failed the request-count check.
+Keep their visible grades but exclude both pairs from strict scoring
+and cost comparisons. Neither attempt was repeated.
+
+Across the 126 complete pairs, both arms had 122 correct visible answers
+and 120 strict passes. End-to-end P90 fell from 12.561 s to 10.071 s
+(19.82%) and total tokens from 278,376 to 250,279 (10.09%). These are
+matched totals, not the full bill. Both exclusions were in the admitted
+subset. Of its ten complete pairs, nine were faster and cheaper, but
+each arm made one mistake on a different task. One displayed answer
+agreed with a repeatable wrong calculation. Overall P90 rose 32.08% in
+round three and tokens rose 4.68% in round four. The quality and
+consistency requirements were not met.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with

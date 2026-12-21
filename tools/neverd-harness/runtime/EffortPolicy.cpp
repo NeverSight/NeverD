@@ -35,6 +35,23 @@ bool asksForCount(QStringView prompt) {
   return count.matchView(prompt).hasMatch();
 }
 
+// Only for an already eligible constrained count. Arithmetic coupling
+// (an expression or a condition on an aggregate) can make a closed-form
+// count expensive. Neither class is inherently preferred: the measured
+// profile must support it. Do not classify by question length or literals.
+QString calculationClass(QStringView prompt) {
+  static const QRegularExpression arithmetic(
+      R"([\p{L}\p{N})]\s*[+*/×÷−%]\s*[\p{L}\p{N}(]|\b(?:sum|product|)"
+      R"(difference|average|mean|modulo|remainder|somme|produit|moyenne|)"
+      R"(summe|produkt|mittelwert|suma|producto|promedio|somma|prodotto|)"
+      R"(media|сумм\w*|произведени\w*|مجموع|متوسط)\b|之和|总和|總和|求和|)"
+      R"(和为|和為|之积|之積|乘积|乘積|平均|合計|の和|の積|합계|평균)",
+      QRegularExpression::CaseInsensitiveOption |
+          QRegularExpression::UseUnicodePropertiesOption);
+  return arithmetic.matchView(prompt).hasMatch() ? QStringLiteral("arithmetic")
+                                                 : QStringLiteral("count");
+}
+
 // An instruction at the start of the user turn, not a keyword anywhere
 // in a quotation, a file name, previous messages or tool results.
 bool requestsDeepThinking(QStringView prompt) {
@@ -283,6 +300,9 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
             scopedBudget(Profile, "NEVERD_HARNESS_CHAT_COMPUTE_ONLY");
         if (policy["verifyCalculation"] != true)
           return result;
+        const bool forecast = policy.contains("calculationGains");
+        if (forecast && policy["guardCalculation"] != true)
+          return result;
         if (policy.contains("guardCalculation") &&
             (policy["guardCalculation"] != true ||
              !policy.contains("expectedOutputSavings")))
@@ -295,6 +315,20 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
             return result;
           result.ExpectedOutputSavings = saving;
           result.GuardCalculation = policy["guardCalculation"] == true;
+          if (result.GuardCalculation)
+            result.CalculationClass = calculationClass(prompt);
+          if (forecast) {
+            const auto gains = policy["calculationGains"].toObject();
+            if (gains.size() != 2)
+              return turn;
+            for (const auto &key :
+                 {QStringLiteral("arithmetic"), QStringLiteral("count")}) {
+              const int value = gains[key].toInt(-1);
+              if (value < 0 || value > saving)
+                return turn;
+            }
+            result.CalculationForecast = gains[result.CalculationClass].toInt();
+          }
         }
         result.VerifyCalculation = true;
         return result;

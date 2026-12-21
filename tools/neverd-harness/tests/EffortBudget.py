@@ -106,6 +106,47 @@ def direct_high(row):
     )
 
 
+def calculation_gains(samples, ceiling):
+    """One conservative allowance per class, never a per-prompt lookup.
+
+    Use only *paired* guarded outcomes, with all follow-ups and corrections.
+    A large outlier or a repeatedly sampled task must not set the forecast.
+    """
+    classes = {"arithmetic": {}, "count": {}}
+    for band, baseline, guarded in samples:
+        require(band in classes, "unknown calculation class")
+        task = classes[band].setdefault(baseline["case"], [])
+        extra = guarded["input"] - baseline["input"]
+        saved = baseline["output"] - guarded["output"]
+        # Only debit overruns: the runtime still charges the entire replay
+        # estimate for the new prompt, even if past inputs were cheaper.
+        overrun = max(0, extra - guarded["steps"][0]["calculationCost"])
+        task.append((
+            guarded["slot"], guarded["correct"], saved - overrun,
+            saved - extra, baseline["elapsedMs"] - guarded["elapsedMs"],
+        ))
+
+    gains = {}
+    for band, tasks in classes.items():
+        bounds = []
+        for observations in tasks.values():
+            slots, passed, savings, net, ms = zip(*observations)
+            if (
+                not all(passed)
+                or not slots.count(0) == slots.count(1) > 0
+                or median(net) <= 0
+                or median(ms) <= 0
+            ):
+                break
+            bounds.append(sorted(savings)[ceil(len(savings) / 4) - 1])
+        gains[band] = (
+            max(0, min(ceiling, int(median(bounds))))
+            if len(bounds) == len(tasks) >= MIN_TASKS
+            else 0
+        )
+    return gains
+
+
 def calibrate_high(path, feedback=None):
     """A review point, not a hard cap. Read only the unmodified reference arm."""
     groups = receipts(path, ("baseline", "auto"), paired=True)
