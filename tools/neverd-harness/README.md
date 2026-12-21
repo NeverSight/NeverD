@@ -3415,6 +3415,20 @@ existing retry limit applies. Harness does not silently trim, normalize
 or rewrite the reply. This check is not a formatting rule for a quoted
 source line, a deliberately irregular draft, prose or code.
 
+For a long, uniformly spaced decimal row, a DeepSeek continuation can
+also be checked without a checkpoint. If the current question contains
+just two unsigned decimal bounds and the draft starts at the first and
+advances by one toward the other, Harness checks the whole proposed
+suffix before showing it. A partial field can span a length stop. A
+completed reply cannot silently skip a field, stop early or go past the
+other bound. A single standalone uppercase identifier at a sentence
+end after the bounds can serve as the terminator. These are structural
+checks, not language-specific commands or general proof of intent.
+Short or irregular drafts, quoted source rows and ambiguous bounds do
+not establish such a run. Harness never fills in missing numbers. A
+failed check uses the same single boundary retry; a second conflict
+keeps the earlier draft and reports an interruption.
+
 For a unique numeric join, Harness does not quote the upcoming digits.
 The model can write a literal continuation or, for an unchanged copy,
 select an exact range of the current question. The latter is available
@@ -3451,6 +3465,12 @@ confirmation the draft remains interrupted. Only a complete, text-only
 response containing the exact per-request selector can select either
 operation. The audit records
 `source_gap_omitted` or `source_gap_preserved`, not the selected text.
+If a length stop crosses that space, an otherwise exact literal can
+supply the common prefix up to (not including) the gap. Harness keeps
+those model-written characters private for the one retry. Only the
+unwritten remainder needs room in the remaining windows. A fresh
+selector must still confirm the operation; a mismatched prefix, stale
+selector or second ambiguous reply cannot publish the pending bytes.
 This checks the operation and location, not arbitrary natural-language intent.
 
 A literal reply is held out of deltas and autosaves until its terminal
@@ -4250,7 +4270,10 @@ access checks, 12 stashed repairs and 18 literal cursor and blank retries.
 `ChatDiagnostics` adds 863 recovery and join replays (including 114 decimal
 continuation controls, 156 source selection and verification cases and 168
 checks for edits at a referenced space), 40 frozen dialogue trials and ten
-evaluator controls. `ChatAutomatic` adds 16 capacity
+evaluator controls. `ChatBounded` checks generated ranges and clipped
+edits across all three protocols in main and side chats, including
+restart, export and rejection of incorrect completed responses.
+`ChatAutomatic` adds 16 capacity
 trials, including loopback-only route, model and retained-cut checks.
 `ChatJoinStudy` repeats that design with a third, bounded-wait arm.
 `ChatDeepSeek` checks the shipped languages, synthetic receipt faults,
@@ -4903,7 +4926,10 @@ the runner was blocked. The optional `--report` checks all six cases, a
 single route and build, stable reported model hashes on every request, budget,
 session receipts, timing, correction and continuation. It recomputes task and
 normalized answer digests, checks ordered stages, actual length stops and
-post-restart delivery. A completed continuation before the last POST fails
+post-restart delivery. New cutoff trials also require exact text (including
+spacing), compare the saved reply with the delivered one, and record
+public fragment lengths, delivered length and the first differing offset
+in `cutoffDelivery`. A completed continuation before the last POST fails
 delivery unless it is the penultimate reply and Harness recorded a
 `source_boundary_retry` for that exact follow-up. The corrected request
 must have a different fingerprint. Both POSTs count against the original

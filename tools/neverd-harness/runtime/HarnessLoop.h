@@ -318,6 +318,8 @@ private:
   struct {
     qsizetype Space = -1;
     QString Omit, Keep;
+    // Exact common text produced before an unresolved, referenced gap.
+    QString Pending;
   } Edit;
   bool DecimalLine = false, CheckFieldSpacing = false;
   qsizetype SourceTailAt = -1;

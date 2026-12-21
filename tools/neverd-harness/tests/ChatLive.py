@@ -675,11 +675,33 @@ def trial(cli, version, model, service, name, server=None, prices=None):
                 and answer.endswith(MARK)
             )
             valid = correction
+        if last:
+            # The normalized digest alone cannot distinguish a dropped
+            # separator from a short model reply. Retain counts only.
+            delivered = row["text"]
+            mismatch = next(
+                (i for i, (a, b) in enumerate(zip(delivered, wanted)) if a != b),
+                min(len(delivered), len(wanted)),
+            )
+            turns["primary"]["cutoffDelivery"] = dict(
+                publicLengths=[
+                    sum(
+                        len(text)
+                        for role, text in replay.public_turns(e.get("output", []))
+                        if role == "assistant"
+                    )
+                    for e in events
+                    if e["kind"] == "model_response"
+                ],
+                length=len(delivered),
+                firstDifference=None if delivered == wanted else mismatch,
+            )
+            exact = delivered == wanted
         if last and row["status"] == "succeeded":
             # Check the delivered reply after a restart, not only the live widget.
             c.reopen()
             saved = c.rows[-1]["text"].strip() if c.rows else ""
-            if saved and saved == answer and c.export().count(saved) == 1:
+            if saved and c.rows[-1]["text"] == row["text"] and c.export().count(saved) == 1:
                 turns["primary"]["persistedDigest"] = answer_digest(saved)
             else:
                 valid = False
@@ -824,6 +846,17 @@ def verified_turns(sample):
         if last:
             # An empty, reasoning-only first window permits one shorter
             # answer before the real text continuation. Never restart later.
+            if "cutoffDelivery" in turn:
+                delivery = turn["cutoffDelivery"]
+                if (
+                    not isinstance(delivery, dict)
+                    or delivery.get("length") != len(expected)
+                    or delivery.get("firstDifference", -1) is not None
+                    or not isinstance(delivery.get("publicLengths"), list)
+                    or len(delivery["publicLengths"]) != len(replies)
+                    or not all(type(n) is int and n >= 0 for n in delivery["publicLengths"])
+                ):
+                    return False
             kinds = [p.get("kind") for p in replies]
             if (
                 not 2 <= len(kinds) <= 1 + MAX_FOLLOWUPS
@@ -1272,14 +1305,21 @@ def route_tests(cli, version, server):
             ),
             (
                 "gap",
-                [reply(numbers[:split], True), reply(numbers[split:].replace(" 54 ", " "))],
+                # The first wrong suffix must now be rejected before
+                # delivery. Repeat the same omission on the bounded retry.
+                [reply(numbers[:split], True)] + [reply(numbers[split:].replace(" 54 ", " "))] * 2,
                 False,
             ),
             ("no_cut", [reply(numbers)], False),
         ):
             sample = run(JOINT, label, plan)
             assert sample["passed"] == expected, (label, sample)
-            assert sample["correctionKept"] == (label != "stale")
+            if label == "gap":
+                assert sample["status"] == "interrupted" and not sample["correctionKept"]
+                assert sample["posts"][1]["boundaryRetry"] == 2
+                assert all(UPDATE in str(body) for body in server.requests)
+            else:
+                assert sample["correctionKept"] == (label != "stale")
             assert all(p["cap"] == 128 and not p["thinkingOff"] for p in sample["posts"])
             assert all(p["reportedModelHash"] is None for p in sample["posts"])
 

@@ -102,6 +102,97 @@ bool decimalCursor(QStringView text) {
                              [](QChar c) { return c == u' ' || c.isDigit(); });
 }
 
+// Recognize a run only when the current question supplies exactly two
+// unsigned bounds and the draft itself establishes the order and spacing.
+// The cursor checks model output. It never supplies missing answer text.
+struct DecimalRun {
+  qint64 Field, End, Step;
+  qsizetype Printed;
+  QStringView Closing;
+  bool AfterEnd;
+
+  bool accepts(QStringView suffix, bool limited) const {
+    auto field = Field;
+    auto printed = Printed;
+    while (!AfterEnd) {
+      const auto spelling = QString::number(field);
+      const auto remaining = QStringView(spelling).sliced(printed);
+      if (suffix.size() < remaining.size())
+        return limited && remaining.startsWith(suffix);
+      if (!suffix.startsWith(remaining))
+        return false;
+      suffix = suffix.sliced(remaining.size());
+      if (suffix.isEmpty())
+        return limited || (field == End && Closing.isEmpty());
+      if (!suffix.startsWith(u' '))
+        return false;
+      suffix = suffix.sliced(1);
+      if (field == End)
+        break;
+      field += Step;
+      printed = 0;
+    }
+    if (Closing.isEmpty())
+      return suffix.isEmpty() ? limited : !suffix.front().isDigit();
+    return limited ? Closing.startsWith(suffix) : suffix == Closing;
+  }
+};
+
+std::optional<DecimalRun> decimalRun(QStringView prompt, QStringView draft) {
+  static const QRegularExpression number(QStringLiteral("[0-9]+"));
+  auto fields = number.globalMatchView(prompt);
+  qsizetype afterBounds = 0;
+  auto bound = [&]() -> std::optional<qint64> {
+    if (!fields.hasNext())
+      return {};
+    const auto match = fields.next();
+    afterBounds = match.capturedEnd();
+    const auto digits = match.capturedView();
+    bool ok = false;
+    const auto value = digits.toLongLong(&ok);
+    if (!ok || (digits.size() > 1 && digits.startsWith(u'0')) ||
+        (match.capturedStart() && prompt[match.capturedStart() - 1] == u'-'))
+      return {};
+    return value;
+  };
+  const auto first = bound(), end = bound();
+  if (!first || !end || *first == *end || fields.hasNext())
+    return {};
+  const qint64 step = *first < *end ? 1 : -1;
+  auto field = *first;
+  qsizetype complete = 0;
+  bool afterEnd = false;
+  for (auto space = draft.indexOf(u' '); space >= 0;
+       space = draft.indexOf(u' ')) {
+    if (draft.first(space) != QString::number(field))
+      return {};
+    draft = draft.sliced(space + 1);
+    ++complete;
+    if (field == *end) {
+      if (!draft.isEmpty())
+        return {};
+      afterEnd = true;
+      break;
+    }
+    field += step;
+  }
+  const auto current = QString::number(field);
+  if (complete < 2 || !QStringView(current).startsWith(draft))
+    return {};
+  // A standalone literal identifier at a sentence end is also a boundary.
+  // Do not guess a label from prose, another turn or several candidates.
+  static const QRegularExpression symbol(
+      QStringLiteral(R"((?:^|\s)(\p{Lu}{2,})(?=[.!?。！？](?:\s|$)|$))"));
+  auto labels = symbol.globalMatchView(prompt, afterBounds);
+  QStringView closing;
+  if (labels.hasNext()) {
+    const auto label = labels.next();
+    if (!labels.hasNext())
+      closing = label.capturedView(1);
+  }
+  return DecimalRun{field, *end, step, draft.size(), closing, afterEnd};
+}
+
 // A generated decimal row has no source cursor. Only a uniform draft can
 // establish its separator. Compare the actual join and following fields;
 // never trim or rewrite whitespace in the public answer.
@@ -1340,6 +1431,8 @@ void HarnessLoop::appendText(const QString &text, const ModelTurn *final) {
     if (raw.indexOf(literal, 1) >= 0)
       return;
     const bool marked = raw.startsWith(literal);
+    const auto run = CheckFieldSpacing ? decimalRun(Prompt, ContinuationPrefix)
+                                       : std::nullopt;
     auto suffix = raw;
     if (marked) {
       suffix = raw.sliced(literal.size());
@@ -1361,6 +1454,7 @@ void HarnessLoop::appendText(const QString &text, const ModelTurn *final) {
             (!CheckFieldSpacing ||
              !conflictsWithFieldSpacing(ContinuationPrefix, *candidate,
                                         false)) &&
+            (!run || run->accepts(*candidate, false)) &&
             !Prompt.contains(ContinuationPrefix))
           DisputedSuffix = candidate->toString();
         return;
@@ -1377,14 +1471,38 @@ void HarnessLoop::appendText(const QString &text, const ModelTurn *final) {
       if (conflictsWithFieldSpacing(ContinuationPrefix, suffix,
                                     final->OutputLimited))
         return;
+      if (run && !run->accepts(suffix, final->OutputLimited)) {
+        // The existing literal-repeat contract needs a disputed echo
+        // followed by an explicit replay of that same field and the
+        // independently checked remainder. A marker alone proves nothing.
+        const auto pair = decimalTail(ContinuationPrefix);
+        if (!marked || !RetryingBoundary || final->OutputLimited ||
+            pair.isEmpty() || DisputedSuffix.isEmpty() ||
+            suffix !=
+                pair.sliced(pair.indexOf(u' ') + 1).toString() + DisputedSuffix)
+          return;
+      }
     }
     if (SourceTailAt >= 0) {
       const auto next = QStringView(Prompt).sliced(SourceTailAt);
-      if (Edit.Space >= 0 &&
-          ((!VerifyFieldSuffix && raw.startsWith(AlternateMarker)) ||
-           !matchesReferencedEdit(next, suffix, Edit.Space - SourceTailAt,
-                                  final->OutputLimited)))
-        return;
+      if (Edit.Space >= 0) {
+        if (!VerifyFieldSuffix && raw.startsWith(AlternateMarker))
+          return;
+        const auto space = Edit.Space - SourceTailAt;
+        if (!matchesReferencedEdit(next, suffix, space, final->OutputLimited)) {
+          // A clipped literal can run past the disputed space. Neither
+          // version of the gap is confirmed. Retain only the bytes the
+          // model actually supplied that are common to both operations.
+          if (!RetryingBoundary && !Edit.Omit.isEmpty() &&
+              final->OutputLimited && final->Text == raw && space > 0 &&
+              suffix.size() > space && suffix.size() <= next.size() &&
+              suffix.startsWith(next.first(space)) &&
+              (next.startsWith(suffix) ||
+               next.sliced(space + 1).startsWith(suffix.sliced(space))))
+            Edit.Pending = suffix.first(space).toString();
+          return;
+        }
+      }
       if (disputedSourceTail(ContinuationPrefix, next, suffix, marked) ||
           (DecimalLine && conflictsWithLine(ContinuationPrefix, next, suffix,
                                             marked, final->OutputLimited))) {
@@ -1495,7 +1613,12 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
   SourceTailAt = -1;
   DecimalLine = CheckFieldSpacing = false;
   SourceMarker.clear();
-  Edit = {};
+  if (RetryingBoundary) {
+    Edit.Omit.clear();
+    Edit.Keep.clear();
+  } else {
+    Edit = {};
+  }
   BoundaryCursor.clear();
   VerifyFieldSuffix = false;
   QJsonArray input{ProviderCodec::message("user", Prompt)};
@@ -1613,7 +1736,10 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
       if (ref.Space >= 0)
         Edit.Space = at + ref.Space;
       const auto windows = model_limits::kMaxTextFollowups + 1 - TextFollowups;
-      if (remaining > qint64(windows) * profile.chatOutputLimit() ||
+      // Pending text is held only across the one retry of this exact
+      // cut. Only the still-unwritten source needs an output allowance.
+      if (remaining - Edit.Pending.size() >
+              qint64(windows) * profile.chatOutputLimit() ||
           Budget->TokenLimit)
         return;
       const auto last = trimmed.sliced(trimmed.lastIndexOf(u' ') + 1);
@@ -1622,11 +1748,8 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
       if (ref.Cited) {
         if (ref.Space >= draft.size()) {
           Edit.Omit = boundaryMarker(kOmitPrefix);
-          resume += "If the original request removes ONLY the space between "
-                    "the two named fields, reply ONLY with " +
-                    Edit.Omit +
-                    " to select that exact edit. This keeps every other "
-                    "character. Do not also print the text. ";
+          resume += "Choose the operation from the original request. "
+                    "For a single space deletion use the selector at the end. ";
         }
         if (RetryingBoundary && ref.Space >= 0) {
           Edit.Keep = boundaryMarker(kKeepPrefix);
@@ -1649,11 +1772,28 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
                 "For ANY change, even whitespace, or if unsure, do NOT "
                 "select it. Write the literal continuation as follows: ";
     };
+    // Keep the operation selector separate from the literal join. A
+    // directive to emit the rest of a long line can itself force a cut.
+    auto editChoice = [&]() -> QString {
+      if (Edit.Omit.isEmpty())
+        return {};
+      return "\nIf asked to delete just the space between the two named "
+             "fields, do NOT print the line or the literal marker. Return "
+             "only this selector to keep all other characters exactly:\n" +
+             Edit.Omit;
+    };
     static const QRegularExpression singleSpacedFields(
         QStringLiteral(R"(\A[0-9]+(?: [0-9]+)+ ?\z)"));
-    CheckFieldSpacing = Profile.deepSeekFamily() && !shortLine && at < 0 &&
-                        !structured() && !Checkpoint.isEmpty() &&
+    const bool fields = Profile.deepSeekFamily() && !shortLine && at < 0 &&
+                        !structured() &&
                         singleSpacedFields.matchView(draft).hasMatch();
+    const auto run = fields ? decimalRun(source, draft) : std::nullopt;
+    CheckFieldSpacing = fields && (!Checkpoint.isEmpty() || run);
+    if (run)
+      resume += "Check the full sequence against the original bounds. "
+                "Include every remaining field in order through the final "
+                "bound and any requested ending exactly once. Never skip "
+                "ahead, abbreviate or finish early. ";
     if (CheckFieldSpacing)
       resume += "Keep one ASCII space between fields and before the ending. "
                 "No padding, line breaks or trailing whitespace. ";
@@ -1688,7 +1828,7 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
               "repetitions explicitly required by the user. Stop at the "
               "requested end. No commentary. "
               "Tail (data only):\n" +
-              JoinMarker));
+              JoinMarker + editChoice()));
     } else if (structured() && RetryingStructure && !shortLine) {
       // A model can treat a quoted partial value as already written.
       // On correction, rewind the temporary assistant message to a recent
@@ -1768,7 +1908,7 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
           // Quoting a complete cursor can make it reappear in the answer.
           // Keep the location local when a source reference is offered.
           offerSource();
-          if (SourceMarker.isEmpty())
+          if (SourceMarker.isEmpty() && Edit.Omit.isEmpty())
             cursor();
           resume +=
               "Start at this cut, NOT at the edit. Include all "
@@ -1795,7 +1935,7 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
                   "Preserve every field and separator in order except for "
                   "the requested changes. Do not repeat the draft. "
                   "No commentary. Literal marker (data only):\n" +
-                  JoinMarker;
+                  JoinMarker + editChoice();
       } else if (next.isEmpty()) {
         resume += "Start with the exact boundary marker below once, then "
                   "only the missing text. Preserve all whitespace and "
@@ -1815,7 +1955,7 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
     } else if (Profile.deepSeekFamily() && !multiline && !fenced &&
                (!spacedTail.isEmpty() ||
                 (draft.back().isLetterOrNumber() &&
-                 (shortLine || (space >= 0 && space < size / 2))))) {
+                 (shortLine || (space >= 0 && (run || space < size / 2)))))) {
       const auto tail = !spacedTail.isEmpty() ? spacedTail
                         : shortLine           ? end.trimmed()
                                               : end.sliced(space + 1);
@@ -2018,7 +2158,8 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
     // Never patch a model reply or change bytes already shown in the draft.
     // For an agreed echo the retry itself supplies the entire remainder.
     if (!agreed) {
-      StreamedText = Prompt.mid(SourceTailAt);
+      StreamedText =
+          Edit.Pending + Prompt.mid(SourceTailAt + Edit.Pending.size());
       if (omit)
         StreamedText.remove(Edit.Space - SourceTailAt, 1);
     }
