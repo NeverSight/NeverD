@@ -183,31 +183,6 @@ jobs:
             build-gui/ci-diagnostics/docking-samples/
           if-no-files-found: warn
           retention-days: 7
-      - name: Verify GUI, IPC, MCP and translation contracts
-        if: ${{ !cancelled() && steps.build_workbench.outcome == 'success' }}
-        shell: bash
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: |
-          python scripts/check_gui_i18n.py --check-sources
-          python scripts/check_harness_i18n.py --check-sources
-          python scripts/check_harness_qml_text.py
-          python -m unittest scripts.tests.test_check_harness_qml_text -v
-          python scripts/check_gui_icons.py
-          python -m unittest discover -s tools/neverd-gui/benchmarks/tests -p test_startup_bench.py -v
-          if [ '${{ runner.os }}' != Linux ]; then
-            mkdir -p build-gui/ci-diagnostics
-            set +e
-            ctest --test-dir build-gui --output-on-failure \
-              --output-junit "$GITHUB_WORKSPACE/build-gui/ci-diagnostics/ctest.xml" \
-              > build-gui/ci-diagnostics/ctest.log 2>&1
-            ctest_status=$?
-            set -e
-            printf '%s\n' "$ctest_status" > build-gui/ci-diagnostics/ctest-exit-code.txt || true
-            cat build-gui/ci-diagnostics/ctest.log || true
-            exit "$ctest_status"
-          fi
-          ctest --test-dir build-gui --output-on-failure
       - name: Verify native docking drags
         if: ${{ !cancelled() }}
         shell: bash
@@ -243,8 +218,7 @@ jobs:
           retention-days: 7
       - name: Verify native windows, floating panes and shortcuts
         timeout-minutes: 10
-        # Exercise native ownership and focus as well as the offscreen
-        # contracts, whatever the earlier contract checks found.
+        # Keep native ownership and focus results even if a drag failed.
         if: ${{ !cancelled() && runner.os != 'Linux' }}
         shell: bash
         run: |
@@ -350,6 +324,34 @@ jobs:
             build-gui/ci-diagnostics/quick-start-window-manager.txt
           if-no-files-found: warn
           retention-days: 7
+      # Finish native input first. On macOS a Python test can leave a system
+      # Local Network prompt over the floating title bar. Never interact with
+      # that prompt or change the host's permissions to make a gesture pass.
+      - name: Verify GUI, IPC, MCP and translation contracts
+        if: ${{ !cancelled() && steps.build_workbench.outcome == 'success' }}
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python scripts/check_gui_i18n.py --check-sources
+          python scripts/check_harness_i18n.py --check-sources
+          python scripts/check_harness_qml_text.py
+          python -m unittest scripts.tests.test_check_harness_qml_text -v
+          python scripts/check_gui_icons.py
+          python -m unittest discover -s tools/neverd-gui/benchmarks/tests -p test_startup_bench.py -v
+          if [ '${{ runner.os }}' != Linux ]; then
+            mkdir -p build-gui/ci-diagnostics
+            set +e
+            ctest --test-dir build-gui --output-on-failure \
+              --output-junit "$GITHUB_WORKSPACE/build-gui/ci-diagnostics/ctest.xml" \
+              > build-gui/ci-diagnostics/ctest.log 2>&1
+            ctest_status=$?
+            set -e
+            printf '%s\n' "$ctest_status" > build-gui/ci-diagnostics/ctest-exit-code.txt || true
+            cat build-gui/ci-diagnostics/ctest.log || true
+            exit "$ctest_status"
+          fi
+          ctest --test-dir build-gui --output-on-failure
       - name: Retain desktop GUI contract diagnostics
         id: gui_diagnostics
         if: ${{ always() && runner.os != 'Linux' }}

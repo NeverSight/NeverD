@@ -946,12 +946,15 @@ private slots:
       previous.setAsksForDebugInfo(false);
       previous.openFile(binary);
       QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), 7000);
-      const QSize available = previous.screen()->availableSize();
+      const QRect available = previous.screen()->availableGeometry();
       previous.resize(std::min(950, available.width() - 80),
                       std::min(620, available.height() - 80));
       QTest::qWait(250);
       normal = previous.size();
       geometry = previous.saveWindowedGeometry();
+#ifdef Q_OS_MACOS
+      test::NativeWindowStates previousApplied(*previous.windowHandle());
+#endif
       previous.actions().action(ActionId::ViewFullScreen)->trigger();
       QTRY_VERIFY(previous.isFullScreen());
       if (QGuiApplication::platformName() == QLatin1String("windows"))
@@ -961,6 +964,15 @@ private slots:
       if (globalLayout)
         QVERIFY(KD::LayoutSaver().saveToFile(layout));
       session.saveDatabaseState();
+#ifdef Q_OS_MACOS
+      if (QGuiApplication::platformName() == QLatin1String("cocoa")) {
+        // Keep the serialized full-screen state, not its temporary desktop
+        // work area. The next fixture must start after AppKit leaves the Space.
+        QTRY_VERIFY(previousApplied.is(Qt::WindowFullScreen));
+        QVERIFY(test::setNativeFullScreen(previous, false));
+        QTRY_COMPARE(previous.screen()->availableGeometry(), available);
+      }
+#endif
     }
     Session session(QString::fromLocal8Bit(TEST_WORKER));
     McpConnectionManager mcp;
@@ -1083,9 +1095,9 @@ private slots:
       start.setY(initial.height() - shadow - 2);
       delta.setY(60);
     }
-    if (!maximized) {
+    if (!maximized || platform == QLatin1String("windows")) {
       const QMargins margins(shadow, shadow, shadow, shadow);
-      // The loaded workbench can put a scrollbar at the right-edge midpoint.
+      // A scrollbar can occupy the right midpoint even when maximized.
       // That track intentionally receives clicks instead of resizing the
       // window. Choose an exposed part of the same edge, not a corner.
       if ((edges == int(Qt::LeftEdge) || edges == int(Qt::RightEdge)) &&

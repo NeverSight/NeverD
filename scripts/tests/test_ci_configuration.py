@@ -638,6 +638,16 @@ find() { return 0; }
         self.assertIn("-s tools/neverd-gui/benchmarks/tests -p test_startup_bench.py", gui)
         self.assertNotIn("test_startup_bench", WORKFLOW.read_text(encoding="utf-8"))
 
+    def test_native_desktop_input_precedes_offscreen_contracts(self):
+        # A macOS permission sheet from a Python test can intercept real
+        # pointer events even when the next process owns the active window.
+        gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")
+        contracts = gui.index("ctest --test-dir build-gui")
+        for report in ("native-docking.txt", "native-interactions.txt",
+                       "native-hover-$sample.txt", "native-quick-start.txt"):
+            with self.subTest(report=report):
+                self.assertLess(gui.index(f"build-gui/ci-diagnostics/{report},txt"), contracts)
+
     def test_harness_chat_uses_three_native_runners_without_live_profiles(self):
         gui = WORKFLOW.with_name("gui.yml").read_text()
         self.assertIn("uses: ./.github/workflows/harness-chat.yml", gui)
