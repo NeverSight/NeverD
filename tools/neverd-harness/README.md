@@ -3072,7 +3072,9 @@ can finish within a 250 ms wait budget. No new background work is scheduled.
 A late or failed preview is discarded; ordinary foreground compaction
 continues under its original deadline. Cancelling the turn cancels both.
 `contextUsage.joiningPreview` indicates the wait; `previewJoinMs` records
-the elapsed wait in the foreground phases, including timeouts.
+the actual elapsed wait in the foreground phases. A result is eligible only
+before 250 ms. An early timer wake-up waits out the remaining time without
+restarting the budget; a timeout is never reported by rounding the clock up.
 
 Starting a new turn consumes or discards the preview; edits, model changes, switching chats and
 closing the app invalidate it. A discarded request may still be billable.
@@ -4331,10 +4333,13 @@ choice checks, 31 repair-chain and live-snapshot cases, 84 per-input
 access checks, 12 stashed repairs and 18 literal cursor and blank retries.
 `ChatStudies` adds 28 dialogue trials, nine preview-policy trials,
 16 history controls and 12 summary-segment checks.
-`ChatDiagnostics` adds 863 recovery and join replays (including 114 decimal
-continuation controls, 156 source selection and verification cases and 168
-checks for edits at a referenced space), 40 frozen dialogue trials and ten
-evaluator controls. `ChatBounded` checks generated ranges and clipped
+`ChatDiagnostics` and `ChatSideDiagnostics` together add 863 recovery and
+join replays (including 114 decimal continuation controls, 156 source
+selection and verification cases and 168 checks for edits at a referenced
+space), 40 frozen dialogue trials and ten evaluator controls. Each chat
+runs all three protocols. The main chat runs the shared panels and
+checkpoints once. Running `ChatDiagnostics.py` without `--chat` still
+covers both chats. `ChatBounded` checks generated ranges and clipped
 edits across all three protocols in main and side chats, including
 restart, export and rejection of incorrect completed responses.
 `ChatAutomatic` adds 16 capacity

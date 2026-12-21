@@ -102,9 +102,16 @@ jobs:
         id: build_workbench
         shell: bash
         run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            # Cargo needs the MSVC linker next to cl.exe, not Git Bash's /usr/bin/link.
+            msvc=$(dirname "$(command -v cl.exe)")
+            test -x "$msvc/link.exe"
+            export PATH="$msvc:$PATH"
+          fi
+          qt_root="$RUNNER_TEMP/Qt/6.12.0/${{ matrix.qt_dir }}"
           cmake -S tools/neverd-gui -B build-gui -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/Qt/6.12.0/${{ matrix.qt_dir }}" \
+            -DCMAKE_PREFIX_PATH="$qt_root" \
             -DNEVERD_ENGINE_LIBRARY="$GITHUB_WORKSPACE/build-fixture/bin/${{ matrix.library }}" \
             -DNEVERD_ENGINE_IMPLIB="$GITHUB_WORKSPACE/build-fixture/bin/neverd_fixture.lib" \
             -DNEVERD_GUI_CI_DIAGNOSTICS=${{ runner.os != 'Linux' && 'ON' || 'OFF' }} \
@@ -112,6 +119,13 @@ jobs:
             -DNEVERD_WORKER_REAL_ENGINE_TESTS=OFF
           python scripts/build.py build-gui --parallel 3
           cp "build-fixture/bin/${{ matrix.library }}" build-gui/bin/
+          if [ "$RUNNER_OS" = Windows ]; then
+            # Registration tests deliberately hide installed clients by replacing PATH.
+            # Keep the CLI runnable and GUI plugin discovery on the same Qt kit.
+            cp "$qt_root"/bin/Qt6{Core,Concurrent,Network}.dll build-gui/bin/
+            printf '[Paths]\nPrefix=%s\n' "$(cygpath -m "$qt_root")" > build-gui/bin/qt.conf
+            PATH="" build-gui/bin/neverd-harness.exe --help > /dev/null
+          fi
       - name: Verify native appearance and window gestures before controller regressions
         if: runner.os != 'Linux'
         shell: bash
@@ -169,31 +183,6 @@ jobs:
             build-gui/ci-diagnostics/docking-samples/
           if-no-files-found: warn
           retention-days: 7
-      - name: Verify GUI, IPC, MCP and translation contracts
-        if: ${{ !cancelled() && steps.build_workbench.outcome == 'success' }}
-        shell: bash
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: |
-          python scripts/check_gui_i18n.py --check-sources
-          python scripts/check_harness_i18n.py --check-sources
-          python scripts/check_harness_qml_text.py
-          python -m unittest scripts.tests.test_check_harness_qml_text -v
-          python scripts/check_gui_icons.py
-          python -m unittest discover -s tools/neverd-gui/benchmarks/tests -p test_startup_bench.py -v
-          if [ '${{ runner.os }}' != Linux ]; then
-            mkdir -p build-gui/ci-diagnostics
-            set +e
-            ctest --test-dir build-gui --output-on-failure \
-              --output-junit "$GITHUB_WORKSPACE/build-gui/ci-diagnostics/ctest.xml" \
-              > build-gui/ci-diagnostics/ctest.log 2>&1
-            ctest_status=$?
-            set -e
-            printf '%s\n' "$ctest_status" > build-gui/ci-diagnostics/ctest-exit-code.txt || true
-            cat build-gui/ci-diagnostics/ctest.log || true
-            exit "$ctest_status"
-          fi
-          ctest --test-dir build-gui --output-on-failure
       - name: Verify native docking drags
         if: ${{ !cancelled() }}
         shell: bash
@@ -201,14 +190,11 @@ jobs:
           mkdir -p build-gui/ci-diagnostics
           set +e
           if [ '${{ runner.os }}' = Linux ]; then
-            xvfb-run -a -s '-screen 0 1920x1080x24' sh -c '
-              openbox > build-gui/ci-diagnostics/window-manager.txt 2>&1 &
-              manager=$!
-              trap "kill $manager 2>/dev/null || true" EXIT
-              python tools/neverd-gui/tests/wait_x11_window_manager.py "$manager" || exit $?
-              QT_QPA_PLATFORM=xcb build-gui/bin/neverd-gui-docking-tests \
-                -o build-gui/ci-diagnostics/native-docking.txt,txt
-            '
+            xvfb-run -a -s '-screen 0 1920x1080x24' \
+              python tools/neverd-gui/tests/run_x11_desktop.py \
+              build-gui/ci-diagnostics/window-manager.txt \
+              build-gui/bin/neverd-gui-docking-tests \
+              -o build-gui/ci-diagnostics/native-docking.txt,txt
           else
             NEVERD_SHORTCUT_CAPTURES=build-gui/ci-diagnostics/docking \
               build-gui/bin/neverd-gui-docking-tests \
@@ -229,8 +215,7 @@ jobs:
           retention-days: 7
       - name: Verify native windows, floating panes and shortcuts
         timeout-minutes: 10
-        # Exercise native ownership and focus as well as the offscreen
-        # contracts, whatever the earlier contract checks found.
+        # Keep native ownership and focus results even if a drag failed.
         if: ${{ !cancelled() && runner.os != 'Linux' }}
         shell: bash
         run: |
@@ -312,13 +297,9 @@ jobs:
             -o build-gui/ci-diagnostics/native-quick-start.xml,xml)
           set +e
           if [ '${{ runner.os }}' = Linux ]; then
-            xvfb-run -a -s '-screen 0 1920x1080x24' bash -c '
-              openbox > build-gui/ci-diagnostics/quick-start-window-manager.txt 2>&1 &
-              manager=$!
-              trap "kill $manager 2>/dev/null || true" EXIT
-              python tools/neverd-gui/tests/wait_x11_window_manager.py "$manager" || exit $?
-              QT_QPA_PLATFORM=xcb "$@"
-            ' bash "${command[@]}"
+            xvfb-run -a -s '-screen 0 1920x1080x24' \
+              python tools/neverd-gui/tests/run_x11_desktop.py \
+              build-gui/ci-diagnostics/quick-start-window-manager.txt "${command[@]}"
           else
             "${command[@]}"
           fi
@@ -336,6 +317,34 @@ jobs:
             build-gui/ci-diagnostics/quick-start-window-manager.txt
           if-no-files-found: warn
           retention-days: 7
+      # Finish native input first. On macOS a Python test can leave a system
+      # Local Network prompt over the floating title bar. Never interact with
+      # that prompt or change the host's permissions to make a gesture pass.
+      - name: Verify GUI, IPC, MCP and translation contracts
+        if: ${{ !cancelled() && steps.build_workbench.outcome == 'success' }}
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python scripts/check_gui_i18n.py --check-sources
+          python scripts/check_harness_i18n.py --check-sources
+          python scripts/check_harness_qml_text.py
+          python -m unittest scripts.tests.test_check_harness_qml_text -v
+          python scripts/check_gui_icons.py
+          python -m unittest discover -s tools/neverd-gui/benchmarks/tests -p test_startup_bench.py -v
+          if [ '${{ runner.os }}' != Linux ]; then
+            mkdir -p build-gui/ci-diagnostics
+            set +e
+            ctest --test-dir build-gui --output-on-failure \
+              --output-junit "$GITHUB_WORKSPACE/build-gui/ci-diagnostics/ctest.xml" \
+              > build-gui/ci-diagnostics/ctest.log 2>&1
+            ctest_status=$?
+            set -e
+            printf '%s\n' "$ctest_status" > build-gui/ci-diagnostics/ctest-exit-code.txt || true
+            cat build-gui/ci-diagnostics/ctest.log || true
+            exit "$ctest_status"
+          fi
+          ctest --test-dir build-gui --output-on-failure
       - name: Retain desktop GUI contract diagnostics
         id: gui_diagnostics
         if: ${{ always() && runner.os != 'Linux' }}
@@ -356,6 +365,7 @@ jobs:
               "units.txt": "ci-diagnostics/units.txt",
               "controller.txt": "ci-diagnostics/controller.txt",
               "controller.xml": "ci-diagnostics/controller.xml",
+              "harness-appearance.txt": "HarnessAppearance-qtest.txt",
               "ctest.xml": "ci-diagnostics/ctest.xml",
               "ctest.log": "ci-diagnostics/ctest.log",
               "ctest-exit-code.txt": "ci-diagnostics/ctest-exit-code.txt",

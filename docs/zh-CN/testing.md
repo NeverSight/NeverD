@@ -2155,6 +2155,25 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 
 返回类型分析与调用 ABI 恢复共用有界导入槽证明，跟踪导入地址和已加载目标的复制。测试覆盖 x86/x64/ARM32/ARM64 的 COFF、ELF 和 Mach-O，以及数值碰撞、动态地址、循环、段覆盖和非 void 声明。
 
+<!-- i18n-section: desktop-gui-workflow -->
+## Windows、Linux 和 macOS 桌面验证
+
+将 `BRANCH` 换成待审分支，运行 `gh workflow run gui.yml --ref BRANCH`。两个选项都不勾选时，用测试 SDK 运行完整桌面套件。先验证原生鼠标操作，再运行离屏 CTest，以免后台测试触发的系统弹窗拦截对浮窗的点击。除 CTest 外，还要检查原生停靠日志。窗口最大化后，滚动条仍负责响应轨道上的点击；调整大小时应拖动同一边缘未被遮挡的部分。单独启用 `handoff_only` 可在 Windows 和 Linux 上用真实引擎验证交接。
+
+Linux 上的原生停靠和快速启动测试共用 `run_x11_desktop.py`。除了确认 Openbox 已接管 X11 屏幕，还要等它发出 `--startup` 信号。窗口管理器公布身份时，不一定已经能处理第一个窗口。
+
+首次检查停靠行为时，先等工作台主窗口显示在屏幕上，再分离面板。两个窗口共用 30 秒的等待时限。
+
+启动测试网关时要原样使用登记的参数，包括路径分隔符。`NeverDGuiUnits` 会在主进程读取已保存的页面时再次发送「发现完成」通知。单凭这条通知不应启动分析副本。
+
+如果测试要求编辑时立即返回当前页面，首次读取前先等到 `indexReady()`。索引构建完成时，之前读取的页面可能失效。在文件夹选择器里，等新路径绘制完成后再点击父目录，同时检查按钮确实收到按下事件，且已进入目标目录。
+
+`ChatReplayWorkspace` 要等测试服务器收到重试请求后再读 `retry.json`，并让服务器暂不应答，直到模拟崩溃。Windows 上，过早打开文件读取旧记录，可能阻止 CLI 将重试状态从“已计划”更新为“已开始”。
+
+`ChatReplayEnvelopes` 在测试服务器发出部分回复前记录文件元数据，等 `conversation.json` 发生变化后再打开它。用同一份快照核对生成中的回复和草稿（如有）。
+
+离线聊天验证必须同时运行 `ChatDiagnostics`（主聊天和共享用例）与 `ChatSideDiagnostics`（侧聊天）。两组各覆盖三种协议，共 913 个不同用例。
+
 <!-- i18n-section: interactive-byte-patches -->
 ## 交互式补丁的职责
 

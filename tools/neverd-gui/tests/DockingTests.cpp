@@ -24,6 +24,7 @@
 #include <QAbstractButton>
 #include <QApplication>
 #include <QCursor>
+#include <QDeadlineTimer>
 #include <QDebug>
 #include <QDir>
 #include <QFile>
@@ -394,12 +395,18 @@ struct Desktop {
     Window.addDockWidget(&Target, KD::Location_OnLeft);
     Target.addDockWidgetAsTab(&Source);
     Window.show();
+  }
+
+  QWidget *floatSource() {
     Source.setFloating(true);
-    Source.QWidget::window()->resize(std::min(450, screen.width() / 3),
-                                     std::min(350, screen.height() / 2));
+    auto *floating = Source.QWidget::window();
+    const QSize screen = Window.screen()->availableGeometry().size();
+    floating->resize(std::min(450, screen.width() / 3),
+                     std::min(350, screen.height() / 2));
     // A window manager may map a new window below the focused one. Without a
     // compositor, one entirely behind the workbench would never be exposed.
-    Source.QWidget::window()->raise();
+    floating->raise();
+    return floating;
   }
 
   /// What a test saw of \p Widget's top-level window when it was not exposed.
@@ -474,10 +481,14 @@ private slots:
     QFETCH(bool, nativeCaption);
     QSettings().setValue(settings::NativeTitleBar, nativeCaption);
     Desktop desktop;
-    auto *floating = desktop.Source.QWidget::window();
-    // The process's first windows also load its fonts and platform plugins,
-    // which can take a hosted runner past QTest's default five seconds.
-    QVERIFY2(QTest::qWaitForWindowExposed(floating, 30000),
+    // On a fresh X11 desktop show() can return before the workbench is
+    // mapped. Detach the pane from an exposed workbench, sharing the original
+    // first-window budget between both native windows.
+    const QDeadlineTimer startup(30000);
+    QVERIFY2(QTest::qWaitForWindowExposed(&desktop.Window, startup),
+             Desktop::windowState(&desktop.Window).constData());
+    auto *floating = desktop.floatSource();
+    QVERIFY2(QTest::qWaitForWindowExposed(floating, startup),
              (Desktop::windowState(floating) + "; " +
               Desktop::windowState(&desktop.Window))
                  .constData());
@@ -545,7 +556,7 @@ private slots:
     if (!onWayland())
       QSKIP("Checks the format QtWayland settles when a surface is made.");
     Desktop desktop;
-    auto *floating = desktop.Source.QWidget::window();
+    auto *floating = desktop.floatSource();
     QVERIFY(QTest::qWaitForWindowExposed(floating, 30000));
     QVERIFY(QTest::qWaitForWindowExposed(&desktop.Window, 30000));
     for (QWidget *window :
@@ -557,7 +568,7 @@ private slots:
 
   void retiredFloatingCaptionDoesNotRestoreFocus() {
     Desktop desktop;
-    auto *floating = desktop.Source.QWidget::window();
+    auto *floating = desktop.floatSource();
     QVERIFY(QTest::qWaitForWindowExposed(floating));
     floating->activateWindow();
     QVERIFY(QTest::qWaitForWindowActive(floating));
@@ -597,7 +608,7 @@ private slots:
     if (!onWayland() || !qEnvironmentVariableIsSet("NEVERD_TEST_GNOME_POINTER"))
       QSKIP("Uses the isolated compositor for trusted move/resize input.");
     Desktop desktop;
-    QWidget *floating = desktop.Source.QWidget::window();
+    QWidget *floating = desktop.floatSource();
     QVERIFY(QTest::qWaitForWindowExposed(&desktop.Window));
     QVERIFY(QTest::qWaitForWindowExposed(floating));
     QTest::qWait(250);
@@ -946,12 +957,15 @@ private slots:
       previous.setAsksForDebugInfo(false);
       previous.openFile(binary);
       QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), 7000);
-      const QSize available = previous.screen()->availableSize();
+      const QRect available = previous.screen()->availableGeometry();
       previous.resize(std::min(950, available.width() - 80),
                       std::min(620, available.height() - 80));
       QTest::qWait(250);
       normal = previous.size();
       geometry = previous.saveWindowedGeometry();
+#ifdef Q_OS_MACOS
+      test::NativeWindowStates previousApplied(*previous.windowHandle());
+#endif
       previous.actions().action(ActionId::ViewFullScreen)->trigger();
       QTRY_VERIFY(previous.isFullScreen());
       if (QGuiApplication::platformName() == QLatin1String("windows"))
@@ -961,6 +975,15 @@ private slots:
       if (globalLayout)
         QVERIFY(KD::LayoutSaver().saveToFile(layout));
       session.saveDatabaseState();
+#ifdef Q_OS_MACOS
+      if (QGuiApplication::platformName() == QLatin1String("cocoa")) {
+        // Keep the serialized full-screen state, not its temporary desktop
+        // work area. The next fixture must start after AppKit leaves the Space.
+        QTRY_VERIFY(previousApplied.is(Qt::WindowFullScreen));
+        QVERIFY(test::setNativeFullScreen(previous, false));
+        QTRY_COMPARE(previous.screen()->availableGeometry(), available);
+      }
+#endif
     }
     Session session(QString::fromLocal8Bit(TEST_WORKER));
     McpConnectionManager mcp;
@@ -1083,9 +1106,9 @@ private slots:
       start.setY(initial.height() - shadow - 2);
       delta.setY(60);
     }
-    if (!maximized) {
+    if (!maximized || platform == QLatin1String("windows")) {
       const QMargins margins(shadow, shadow, shadow, shadow);
-      // The loaded workbench can put a scrollbar at the right-edge midpoint.
+      // A scrollbar can occupy the right midpoint even when maximized.
       // That track intentionally receives clicks instead of resizing the
       // window. Choose an exposed part of the same edge, not a corner.
       if ((edges == int(Qt::LeftEdge) || edges == int(Qt::RightEdge)) &&
@@ -1178,6 +1201,7 @@ private slots:
 
   void doubleClickDetachStartsLocked() {
     Desktop desktop;
+    desktop.floatSource();
     desktop.Source.setFloating(false);
     QTRY_VERIFY(!desktop.Source.isFloating());
     auto *bar = desktop.Window.findChild<KD::QtWidgets::TabBar *>();
@@ -1192,7 +1216,7 @@ private slots:
     if (!canPostPointerEvents())
       QSKIP("Cocoa native mouse input requires event-posting permission.");
     Desktop desktop;
-    auto *floating = desktop.Source.QWidget::window();
+    auto *floating = desktop.floatSource();
     QVERIFY(QTest::qWaitForWindowExposed(floating));
     QTest::qWait(250);
     QVERIFY(place(*floating, QPoint(100, 100)));
@@ -1226,7 +1250,7 @@ private slots:
       QSKIP("Wayland needs the isolated compositor's native pointer.");
     QFETCH(bool, tab);
     Desktop desktop;
-    auto *floating = desktop.Source.QWidget::window();
+    auto *floating = desktop.floatSource();
     QVERIFY(QTest::qWaitForWindowExposed(&desktop.Window));
     QVERIFY(QTest::qWaitForWindowExposed(floating));
     QTest::qWait(250);
@@ -1311,7 +1335,7 @@ private slots:
     QFETCH(int, edges);
     QFETCH(bool, locked);
     Desktop desktop;
-    QPointer<QWidget> floating = desktop.Source.QWidget::window();
+    QPointer<QWidget> floating = desktop.floatSource();
     QVERIFY(QTest::qWaitForWindowExposed(&desktop.Window));
     QVERIFY(QTest::qWaitForWindowExposed(floating));
     QTest::qWait(250);
@@ -1405,7 +1429,7 @@ private slots:
     if (QGuiApplication::platformName() == QLatin1String("offscreen"))
       QSKIP("Requires a native window manager.");
     Desktop desktop;
-    QWidget *floating = desktop.Source.QWidget::window();
+    QWidget *floating = desktop.floatSource();
     QVERIFY(QTest::qWaitForWindowExposed(&desktop.Window));
     QVERIFY(QTest::qWaitForWindowExposed(floating));
     QTest::qWait(250);
@@ -1526,7 +1550,7 @@ private slots:
     Theme::instance().setMode(dark ? Theme::Mode::Dark : Theme::Mode::Light);
     Theme::instance().apply();
     Desktop desktop;
-    QWidget *floating = desktop.Source.QWidget::window();
+    QWidget *floating = desktop.floatSource();
     QVERIFY(QTest::qWaitForWindowExposed(&desktop.Window));
     QVERIFY(QTest::qWaitForWindowExposed(floating));
     QTest::qWait(250); // Allow the compositor's initial placement to finish.

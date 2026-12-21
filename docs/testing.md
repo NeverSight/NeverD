@@ -7477,6 +7477,47 @@ The unit checks cover order preservation, invalid plans, text-only and
 provenance-only changes, changed native bodies, engine/input mismatches and
 missing, truncated or modified source artifacts.
 
+<!-- i18n-section: desktop-gui-workflow -->
+## Desktop GUI checks on Windows, Linux and macOS
+
+Run `gh workflow run gui.yml --ref BRANCH` with the branch under review.
+Leave both inputs off for the full desktop suite with the fixture SDK.
+It exercises native pointer gestures before offscreen CTest: a system
+dialog from a background test can intercept clicks on floating panes.
+Check the native docking log as well as CTest. A scrollbar owns its
+track even when maximized; resize by dragging an exposed part of the
+same edge. The separate `handoff_only` run uses the real engine on
+Windows and Linux.
+
+On Linux the docking and Quick Start tests use `run_x11_desktop.py`. Wait
+for the Openbox `--startup` signal as well as X11 ownership. The manager
+can publish its identity before it handles the first window.
+
+In the first docking check, wait for the workbench to be exposed before
+detaching the pane. Both windows share the same 30-second deadline.
+
+Launch the test gateway with the registered arguments, including the
+original path separators. `NeverDGuiUnits` repeats the discovery-complete
+notification while the owner is reading a stored page. That notification
+alone must not start an analysis replica.
+
+For edits that must return the displayed page immediately, wait for
+`indexReady()` before the first read. Finishing the index can invalidate
+an earlier page. In the folder picker, render the new breadcrumb before
+clicking its parent and verify both the press and the destination.
+
+In `ChatReplayWorkspace`, let the test server receive the retry before reading
+`retry.json`, then hold the response until the simulated crash. On Windows an
+open reader can prevent replacement of the scheduled receipt.
+
+In `ChatReplayEnvelopes`, record the file metadata before the test server
+sends the partial reply. Wait for `conversation.json` to change before
+opening it. Check the running reply and any draft in the same snapshot.
+
+For the 913 offline chat cases run both `ChatDiagnostics` (main chat and
+shared panels) and `ChatSideDiagnostics` (side chat). Each covers all three
+protocols.
+
 ## GUI function lists and navigation
 
 `chooserSelectionTextDoesNotFetchUnloadedRows` verifies that reading a selection
@@ -7879,12 +7920,9 @@ in both themes with a window manager and `xdotool` for native X11 input (Xvfb
 alone has no window stacking list):
 
 ```sh
-xvfb-run -a -s '-screen 0 1920x1080x24' sh -c '
-  openbox >/tmp/neverd-test-openbox.log 2>&1 &
-  manager=$!
-  trap "kill $manager 2>/dev/null || true" EXIT
-  QT_QPA_PLATFORM=xcb build-gui/bin/neverd-gui-docking-tests
-'
+xvfb-run -a -s '-screen 0 1920x1080x24' \
+  python tools/neverd-gui/tests/run_x11_desktop.py \
+  build-gui/window-manager.txt build-gui/bin/neverd-gui-docking-tests
 python tools/neverd-gui/tests/run_wayland_docking.py \
   build-gui/bin/neverd-gui-docking-tests
 python tools/neverd-gui/tests/run_wayland_docking.py --scale 1.5 \
@@ -8455,6 +8493,10 @@ could not walk through the index a finished job wrote, walks a file whose index 
 not fit it, and loses only the record an index misplaces. An index whose page
 count exceeds its record's length is discarded; complete records in the original
 file still reproduce their exact source without asking the engine.
+The truncation case cuts into the last render, not its completion marker:
+the marker may include a warm-page cursor. On reopening a complete store,
+`WorkbenchTests::idleProjectRendersBeforeTheFirstSourceView` checks that
+only a saved slow page starts an idle replica before the first source read.
 The mock warming pass advances a cumulative steady-clock deadline by 20 ms
 per chunk and resets it for each pass. This keeps the preparation phase
 observable without adding each late timer wakeup to all subsequent chunks.

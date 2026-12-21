@@ -2299,6 +2299,50 @@ Geprüfte Zeigerargumente verwenden dieselben Bildtextkommentare, auch wenn LLVM
 
 Die Rückgabetypanalyse verfolgt kopierte Importadressen und geladene Aufrufziele mit demselben begrenzten Slotnachweis wie die Aufruf-ABI-Rekonstruktion. Die Tests decken x86/x64/ARM32/ARM64 mit COFF, ELF und Mach-O sowie Zahlenkollisionen, dynamische Adressen, Zyklen, Segmentüberschreibungen und Nicht-void-Deklarationen ab.
 
+<!-- i18n-section: desktop-gui-workflow -->
+## Desktop-Tests unter Windows, Linux und macOS
+
+Ersetzen Sie `BRANCH` in `gh workflow run gui.yml --ref BRANCH` durch den zu prüfenden
+Branch. Wenn beide Optionen deaktiviert sind, läuft die gesamte Desktop-Testsuite mit dem
+Test-SDK. Die nativen Mausgesten kommen vor CTest im Offscreen-Modus, da Systemdialoge aus
+Hintergrundtests Klicks auf schwebende Fenster abfangen können. Prüfen Sie neben CTest auch
+das Protokoll der nativen Andocktests. Die Bildlaufleiste empfängt selbst im maximierten
+Fenster Klicks auf ihre Spur. Ziehen Sie zum Ändern der Größe an einem freien Abschnitt
+derselben Kante. Mit `handoff_only` prüfen Sie die Übergabe separat mit der echten Engine
+unter Windows und Linux.
+
+Unter Linux startet `run_x11_desktop.py` beide nativen Tests erst nach dem
+`--startup`-Signal von Openbox und der Prüfung, wer den X11-Bildschirm
+verwaltet. Openbox kann seine Kennung schon veröffentlichen, bevor es das
+erste Fenster verwalten kann.
+
+Beim ersten Andocktest warten, bis das Hauptfenster sichtbar ist, und
+erst dann den Bereich abdocken. Für beide Fenster zusammen gelten 30 Sekunden.
+
+Starten Sie das Test-Gateway mit den registrierten Argumenten, einschließlich
+der ursprünglichen Pfadtrenner. `NeverDGuiUnits` wiederholt die Meldung über
+die abgeschlossene Erkennung, während der Besitzer eine gespeicherte Seite
+liest. Die Meldung allein darf keine Analysereplik starten.
+
+Soll die Bearbeitung die angezeigte Seite sofort zurückgeben, vor dem
+ersten Lesen auf `indexReady()` warten. Der Abschluss der Indizierung
+kann eine zuvor gelesene Seite ungültig machen. In der Ordnerauswahl
+erst nach dem Zeichnen des neuen Pfads auf den übergeordneten Ordner
+klicken. Prüfen, ob der Klick ankam und der richtige Ordner geöffnet wurde.
+
+In `ChatReplayWorkspace` die Datei `retry.json` erst lesen, wenn der
+Testserver die Wiederholungsanfrage erhalten hat. Die Antwort bis zum
+simulierten Absturz zurückhalten. Unter Windows kann ein offener Lesezugriff
+das Ersetzen des geplanten Eintrags verhindern.
+
+In `ChatReplayEnvelopes` die Dateimetadaten erfassen, bevor der Testserver
+die Teilantwort sendet. `conversation.json` erst nach einer Änderung öffnen.
+Die laufende Antwort und einen etwaigen Entwurf im selben Stand prüfen.
+
+Für die 913 Offline-Tests sind `ChatDiagnostics` (Hauptchat und gemeinsame
+Tests) und `ChatSideDiagnostics` (Seitenchat) erforderlich. Beide Gruppen
+prüfen alle drei Protokolle.
+
 <!-- i18n-section: interactive-byte-patches -->
 ## Zuständigkeit für interaktive Patches
 

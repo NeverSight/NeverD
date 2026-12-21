@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+from queue import SimpleQueue
 import subprocess
 import sys
 import tempfile
@@ -215,8 +216,9 @@ class Handler(BaseHTTPRequestHandler):
             emit(reply)
             self.wfile.write(b"0\r\n\r\n")
             return
-        if mode == "hold_text":
-            emit(frame(TAIL))
+        if mode in ("hold_empty", "hold_text"):
+            if mode == "hold_text":
+                emit(frame(TAIL))
             self.rfile.read(1)  # Keep streaming until the test closes the CLI.
             return
         if mode == "timed":
@@ -296,6 +298,12 @@ class Workspace:
             text=True,
             encoding="utf-8",
         )
+        # Like the desktop client, drain stdout even while a test waits for
+        # an on-disk receipt. A full pipe blocks the CLI before it can make
+        # the next request. Only read() applies frames to workspace state.
+        self.frames = SimpleQueue()
+        self.reader = threading.Thread(target=self._read_frames, daemon=True)
+        self.reader.start()
         self.send(
             command="initialize",
             protocol=1,
@@ -303,6 +311,15 @@ class Workspace:
             automaticTitles=self.automatic_titles,
             interactiveObjectApprovals=self.interactive_approvals,
         )
+
+    def _read_frames(self):
+        try:
+            for line in self.proc.stdout:
+                self.frames.put(line)
+        except (OSError, UnicodeError) as error:
+            self.frames.put(error)
+        finally:
+            self.frames.put(None)
 
     def create(self, settings, *, title="Text notes"):
         self.open()
@@ -329,8 +346,10 @@ class Workspace:
             self.proc.kill()
             self.proc.wait()
             raise
-        self.proc.stdout.close()
-        self.proc = None
+        finally:
+            self.reader.join()
+            self.proc.stdout.close()
+            self.proc = None
         assert crash or code == 0, code
 
     def reopen(self, crash=False):
@@ -341,7 +360,9 @@ class Workspace:
             assert self.invoke("selectSideChat", side_id)
 
     def read(self):
-        line = self.proc.stdout.readline()
+        line = self.frames.get()
+        if isinstance(line, Exception):
+            raise line
         assert line, "CLI closed"
         msg = json.loads(line)
         kind = msg["type"]
@@ -418,15 +439,40 @@ class Workspace:
     def usage(self):
         return self.state["contextUsage"]
 
-    def journal(self, state):
+    def journal(self, state, *, after_requests=0):
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
-            for path in self.book.rglob("retry.json"):
-                entry = json.loads(path.read_bytes())
-                if entry["state"] == state:
-                    return entry
+            if len(self.requests) >= after_requests:
+                for path in self.book.rglob("retry.json"):
+                    entry = json.loads(path.read_bytes())
+                    if entry["state"] == state:
+                        return entry
             time.sleep(0.04)
-        raise AssertionError(f"Missing retry state: {state}")
+        raise AssertionError(f"Missing retry state: {state} ({len(self.requests)} requests)")
+
+    def conversation_versions(self):
+        versions = {}
+        for path in self.book.rglob("conversation.json"):
+            info = path.stat()
+            versions[path] = (info.st_mtime_ns, info.st_size)
+        return versions
+
+    def wait_saved(self, before, *, text=None, draft=None):
+        # Opening the previous conversation can block QSaveFile's replacement
+        # on Windows. Observe the change first, then verify that one snapshot.
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            for path, version in self.conversation_versions().items():
+                if before.get(path) == version:
+                    continue
+                before[path] = version
+                saved = json.loads(path.read_bytes())
+                if draft is not None and saved.get("draft") != draft:
+                    continue
+                if text is None or text in saved["messages"][-1]["text"]:
+                    return path, saved
+            time.sleep(0.05)
+        raise AssertionError("conversation was not autosaved")
 
     def context(self, side=False):
         return (self.side if side else self.state)["contextUsage"]
@@ -933,12 +979,9 @@ def recovery():
     with case("newer_draft", [(429, "120")]) as c:
         c.submit(QUESTION)
         c.journal("scheduled")
+        before = c.conversation_versions()
         c.invoke("setDraft", RULE)
-        conversation = next(c.book.rglob("conversation.json"))
-        deadline = time.monotonic() + 8
-        while json.loads(conversation.read_bytes())["draft"] != RULE:
-            assert time.monotonic() < deadline, "draft was not saved"
-            time.sleep(0.05)
+        c.wait_saved(before, draft=RULE)
         c.reopen(crash=True)
         assert c.state["draft"] == RULE
         assert c.rows[-1]["retryState"] == "paused"
@@ -1003,16 +1046,16 @@ def quality():
         assert not c.usage.get("textOnlyHistory") and "The wind" not in str(c.last)
     for side in (False, True):
         for waiting in (True, False):
-            plan = [(429, "120")] if waiting else [BUSY, "quiet"]
+            plan = [(429, "120")] if waiting else [BUSY, "hold_empty"]
             with case(f"restart_{side}_{waiting}", plan) as c:
                 if side:
                     assert c.invoke("createSideChat")
                 c.submit(QUESTION, side)
-                entry = c.journal("scheduled" if waiting else "started")
+                # The CLI replaces the scheduled receipt before posting the
+                # retry. Don't hold it open during replacement on Windows.
+                # Keep the reply pending until the simulated crash.
+                entry = c.journal("scheduled" if waiting else "started", after_requests=len(plan))
                 assert QUESTION not in str(entry)
-                deadline = time.monotonic() + 3
-                while len(c.requests) < len(plan) and time.monotonic() < deadline:
-                    time.sleep(0.03)
                 assert len(c.requests) == len(plan)
                 c.reopen(crash=True)
                 state = c.side if side else c.state
@@ -1365,7 +1408,8 @@ def optional_envelopes():
             pressure(c)
             c.ask(status="failed")
             assert c.state["queuePaused"] and c.usage["compactions"] == 0
-            assert "diagnostic-only" not in next(c.book.rglob("context.json")).read_text()
+            context = next(c.book.rglob("context.json"))
+            assert "diagnostic-only" not in context.read_text(encoding="utf-8")
     with case("missing_no_margin", capacity(final=59800) + [{}]) as c:
         pressure(c)
         c.ask(status="interrupted")
@@ -1373,6 +1417,15 @@ def optional_envelopes():
 
 
 def saved_replies():
+    class Replies(list):
+        def __getitem__(self, index):
+            reply = super().__getitem__(index)
+            if reply == "hold_text":
+                # Capture the file versions before sending TAIL, even if
+                # the client is slow to read the frame.
+                self.before = c.conversation_versions()
+            return reply
+
     for side in (False, True):
         for variant in (
             "first",
@@ -1398,11 +1451,12 @@ def saved_replies():
             plan.append("hold_text")
             if variant != "damaged":
                 plan.append(chat("OK"))
+            plan = Replies(plan)
             with case(f"saved_{variant}_{side}", plan) as c:
                 if side:
                     assert c.invoke("createSideChat")
                 if prior:
-                    c.ask("First", side)
+                    c.ask("First: 提问", side)
                 if variant == "preflight":
                     for note in NOTES:
                         c.ask(note, side)
@@ -1410,30 +1464,27 @@ def saved_replies():
                 rows = c.side_rows if side else c.rows
                 while not rows or TAIL not in rows[-1]["text"]:
                     c.read()
+                before = plan.before
                 if variant == "saved":
+                    before = c.conversation_versions()
                     c.invoke("side.setDraft" if side else "setDraft", RULE)
-                deadline = time.monotonic() + 8
-                while True:
-                    files = [p for p in c.book.rglob("conversation.json") if TAIL in p.read_text()]
-                    if files and (variant != "saved" or RULE in files[0].read_text()):
-                        break
-                    assert time.monotonic() < deadline, "reply was not autosaved"
-                    time.sleep(0.05)
-                path = files[0]
-                saved = json.loads(path.read_bytes())
+                path, saved = c.wait_saved(
+                    before, text=TAIL, draft=RULE if variant == "saved" else None
+                )
+                assert saved["messages"][-1]["status"] == "running"
                 if variant == "cancel":
                     c.invoke("side.cancel" if side else "cancelRun")
                     c.idle(side)
                 c.close(crash=True)
                 context = path.with_name("context.json")
                 if variant == "damaged":
-                    context.write_text('{"version":')
+                    context.write_text('{"version":', encoding="utf-8")
                 if variant == "edited":
                     saved["messages"][-2]["text"] = "Edited elsewhere"
-                    path.write_text(json.dumps(saved))
+                    path.write_text(json.dumps(saved), encoding="utf-8")
                 if variant == "other_run":
                     saved["messages"][-1]["runId"] = saved["messages"][1]["runId"]
-                    path.write_text(json.dumps(saved))
+                    path.write_text(json.dumps(saved), encoding="utf-8")
                 if variant in ("different", "committed"):
                     state = json.loads(context.read_bytes())
                     if variant == "different":
@@ -1451,7 +1502,7 @@ def saved_replies():
                                 ],
                             )
                         )
-                    context.write_text(json.dumps(state))
+                    context.write_text(json.dumps(state), encoding="utf-8")
                 c.open()
                 c.reopen()
                 assert len(c.requests) == plan.index("hold_text") + 1
@@ -1461,7 +1512,7 @@ def saved_replies():
                 else:
                     assert not row.get("contextSkipped")
                 if variant == "damaged":
-                    assert context.read_text() == '{"version":'
+                    assert context.read_text(encoding="utf-8") == '{"version":'
                     continue
                 if variant == "saved":
                     assert (c.side if side else c.state)["draft"] == RULE
@@ -1991,7 +2042,7 @@ def prefix_experiment():
                     data["groups"][0]["items"][0]["content"] = "Changed text. " * 3200
                 else:
                     data["groups"][0]["answer"] = "Changed elsewhere"
-                path.write_text(json.dumps(data))
+                path.write_text(json.dumps(data), encoding="utf-8")
                 c.reopen()
             c.ask()
             summary = c.requests[3]
@@ -2577,8 +2628,9 @@ def preview_join():
                     assert bool(phases.get("prepared")) == reused, phases
                     assert ("previewJoinMs" in phases) == wait
                     if mode == "timeout":
-                        assert phases["previewJoinMs"] >= 250
+                        assert phases["previewJoinMs"] >= 250, phases
                     if reused:
+                        assert 0 <= phases["previewJoinMs"] < 250, phases
                         assert "summary" not in phases
                         assert phases["background"]["summary"]["requests"] == 1
                     elif due:
@@ -3998,14 +4050,9 @@ def judge_recovery():
                 elif action == "queued":
                     c.submit(RULE, side)
                 elif action == "draft":
+                    before = c.conversation_versions()
                     c.invoke("side.setDraft" if side else "setDraft", RULE)
-                    deadline = time.monotonic() + 8
-                    while not any(
-                        RULE == json.loads(p.read_bytes()).get("draft")
-                        for p in c.book.rglob("conversation.json")
-                    ):
-                        assert time.monotonic() < deadline, "missing saved draft"
-                        time.sleep(0.05)
+                    c.wait_saved(before, draft=RULE)
                 c.reopen(crash=action != "cancel")
                 state = c.side if side else c.state
                 assert not state["running"]
@@ -4160,7 +4207,10 @@ def followup_retry():
                     assert c.export(side).count("甲。乙。") == 1
                     assert (c.side_rows if side else c.rows)[-1]["text"] == row["text"]
     for side in (False, True):
-        with case(f"followup_cancel_{side}", [chat("Start", "length"), (429, "120")]) as c:
+        # Exercise both the original short response and a partial reply
+        # larger than a pipe. No foreground read until the retry is durable.
+        partial = "Start " * 16384 if side else "Start"
+        with case(f"followup_cancel_{side}", [chat(partial, "length"), (429, "120")]) as c:
             if side:
                 assert c.invoke("createSideChat")
             c.submit(QUESTION, side)
@@ -4576,7 +4626,7 @@ def transcript_commit():
                         self.path = next(
                             path
                             for path in c.book.rglob("conversation.json")
-                            if "Which park?" in path.read_text()
+                            if "Which park?" in path.read_text(encoding="utf-8")
                         )
                         self.before = json.loads(self.path.read_bytes())
                         if mode == "failed_write":
@@ -4608,8 +4658,8 @@ def transcript_commit():
                     prior["messages"][-2]["text"] = "Changed question"
                 if mode == "no_commit":
                     del saved["committedChat"]
-                context.write_text(json.dumps(saved))
-                plan.path.write_text(json.dumps(prior))
+                context.write_text(json.dumps(saved), encoding="utf-8")
+                plan.path.write_text(json.dumps(prior), encoding="utf-8")
                 c.open()
                 c.reopen()
                 row = (c.side_rows if side else c.rows)[-1]
@@ -4703,11 +4753,11 @@ def session_totals():
                     c.reopen(crash=True)
                 elif kind == "corrupt":
                     path = next(c.book.rglob("session-usage.json"))
-                    path.write_text('{"version":1,"requests":-1}')
+                    path.write_text('{"version":1,"requests":-1}', encoding="utf-8")
                     c.reopen()
                     assert c.context(side)["sessionTotals"] == {"unavailable": True}
                     c.ask("Next", side)
-                    assert path.read_text() == '{"version":1,"requests":-1}'
+                    assert path.read_text(encoding="utf-8") == '{"version":1,"requests":-1}'
                     continue
                 else:
                     c.ask("Next", side)
@@ -5064,7 +5114,7 @@ def reply_recovery():
                         path = next(c.book.rglob("context.json"))
                         obj = json.loads(path.read_bytes())
                         obj["groups"][-1]["runId"] = "different"
-                        path.write_text(json.dumps(obj))
+                        path.write_text(json.dumps(obj), encoding="utf-8")
                         assert not c.invoke(*action)
                         continue
                     if kind == "format":

@@ -230,6 +230,7 @@ private:
                     int serverWaitMs);
   bool startRetry();
   bool endRetry(const QString &outcome);
+  void checkPreviewDeadline();
   void beginCompaction(bool forReplay);
   QString checkpointHint() const;
   void keepHistory(const QString &reason);

@@ -263,6 +263,8 @@ SheetDialog {
         readonly property bool registered: code === "connected"
         readonly property string suffix: info.id === "codex" ? "Codex" : info.id === "claude-code" ? "Claude" : info.id
         Layout.fillWidth: true
+        // Let the row shrink before its buttons decide how many columns fit.
+        Layout.minimumWidth: 0
         columns: width >= controls.implicitWidth + 260 ? 2 : 1
         columnSpacing: Theme.spaceSmall
         rowSpacing: Theme.spaceTiny

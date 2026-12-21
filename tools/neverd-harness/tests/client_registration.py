@@ -1160,8 +1160,9 @@ def check_batch_undo(cli, root):
         assert b'"late":true' in paths["opencode"].read_bytes()
         assert batches()[1]["undone"] == 3
         # Deleted preimage: never fall back to a remaining older version.
-        args = ("kiro", str(paths["kiro"]))
+        args = ("kiro", paths["kiro"].as_posix())
         history = manage("history", *args)
+        assert history.get("versions"), history
         assert manage("delete-backup", *args, history["versions"][0]["id"],
                       history["revision"])["registration"] == "history-updated"
         plan, apply = preview(second)
@@ -1395,7 +1396,11 @@ def check_clients(cli, root):
         def session(name):
             config = json.loads(Path(initial[name]["path"]).read_bytes())
             server = config[groups[name]]["neverd"]
-            return tool_hub.gateway(server["command"], home, env={**env, **server["env"]})
+            # Provenance binds the exact command. Passing a Path here would
+            # substitute native separators for the registered ones on Windows.
+            args = server["args"]
+            assert args == ["gateway", "--stdio", "--data-dir", home.as_posix()]
+            return tool_hub.gateway(server["command"], args[-1], env={**env, **server["env"]})
 
         gateway = {"scope": "gateway", "tools": visible}
         listed = {"scope": "observed", "tools": visible}
@@ -1411,7 +1416,8 @@ def check_clients(cli, root):
             with session(name) as request:
                 assert manage("test", name) == gateway
                 assert len(request("tools/list")["tools"]) == len(visible)
-                assert manage("test", name) == listed
+                actual = manage("test", name)
+                assert actual == listed, (name, actual)
                 other = "kiro" if name == "windsurf" else "windsurf"
                 assert manage("test", other) == gateway
             assert manage("test", name) == gateway

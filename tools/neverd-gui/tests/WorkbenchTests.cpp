@@ -124,7 +124,6 @@
 #include <QSemaphore>
 #include <QSettings>
 #include <QSignalSpy>
-#include <QThread>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStandardPaths>
@@ -136,6 +135,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBlock>
+#include <QThread>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
@@ -1278,7 +1278,8 @@ private slots:
     Workbench bench;
     LoadDialogAcceptor loads;
     bench.window->openFile(path);
-    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    // Finishing the index invalidates pages read while it was building.
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.indexReady(), OpenTimeoutMs);
     auto *assembly = bench.window->disassembly();
     assembly->navigate(Base + 32);
     QTRY_COMPARE(assembly->currentFunction(),
@@ -10119,11 +10120,21 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(editing.analysisReplicaReady(), OpenTimeoutMs);
   }
 
+  void idleProjectRendersBeforeTheFirstSourceView_data() {
+    QTest::addColumn<bool>("costly");
+    QTest::newRow("complete") << false;
+    QTest::newRow("complete-with-warm-page") << true;
+  }
+
   void idleProjectRendersBeforeTheFirstSourceView() {
+    QFETCH(bool, costly);
     QTemporaryDir directory;
+    // A normal summary page can cross the slow-page threshold on a busy
+    // host. Exercise both inventories explicitly, independent of scheduling.
     const auto path = writeFixture(
-        directory,
-        QStringLiteral("summaries-ready-render-store-source-cache.bin"));
+        directory, costly ? QStringLiteral("costly-warm-page-summaries-ready-"
+                                           "render-store-source-cache.bin")
+                          : QStringLiteral("render-store-source-cache.bin"));
     QFile image(path);
     QVERIFY(image.open(QIODevice::ReadWrite));
     QVERIFY(image.resize(
@@ -10143,7 +10154,12 @@ private slots:
     reader.read(QStringLiteral("kept_renders"), {}, this,
                 [&](const QJsonObject &payload) { kept = payload; });
     QTRY_VERIFY_WITH_TIMEOUT(kept.value("complete").toBool(), OpenTimeoutMs);
-    QVERIFY(!reader.analysisReplicaStarted());
+    QCOMPARE(kept.value("warm_page"), QJsonValue(costly));
+    // Only a saved slow page should start a replica before any source read.
+    QTRY_COMPARE_WITH_TIMEOUT(reader.analysisReplicaStarted(), costly,
+                              OpenTimeoutMs);
+    if (costly)
+      QTRY_VERIFY_WITH_TIMEOUT(reader.analysisReplicaReady(), OpenTimeoutMs);
   }
 
   void ownerAnswersForItsPagesWhileAReplicaIsReady() {
@@ -10162,7 +10178,8 @@ private slots:
     }
     Session session(QString::fromLocal8Bit(TEST_WORKER));
     session.open(path);
-    QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), OpenTimeoutMs);
+    // The same page must still be named after the graph starts a replica.
+    QTRY_VERIFY_WITH_TIMEOUT(session.indexReady(), OpenTimeoutMs);
     QObject reader, other;
     const auto read = [&](QObject &owner, const QJsonObject &function) {
       QJsonObject payload;
@@ -10227,7 +10244,7 @@ private slots:
     }
     Session session(QString::fromLocal8Bit(TEST_WORKER));
     session.open(path);
-    QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), OpenTimeoutMs);
+    QTRY_VERIFY_WITH_TIMEOUT(session.indexReady(), OpenTimeoutMs);
     QObject reader;
     const auto read = [&](const QJsonObject &function) {
       QJsonObject payload;
@@ -10284,7 +10301,7 @@ private slots:
     }
     Session session(QString::fromLocal8Bit(TEST_WORKER));
     session.open(path);
-    QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), OpenTimeoutMs);
+    QTRY_VERIFY_WITH_TIMEOUT(session.indexReady(), OpenTimeoutMs);
     QObject reader;
     const QJsonObject kept{{"address", hexAddress(Base + 32)},
                            {"representation", "source"},
@@ -10350,7 +10367,9 @@ private slots:
     Workbench bench;
     LoadDialogAcceptor loads;
     bench.window->openFile(path);
-    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    // Reading before the index is ready can leave the edit naming a page
+    // of an earlier listing generation. The worker then defers the read.
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.indexReady(), OpenTimeoutMs);
     auto *assembly = bench.window->disassembly();
     assembly->navigate(Base + 32);
     QTRY_COMPARE(assembly->currentFunction(),
@@ -15403,7 +15422,7 @@ private slots:
     QVERIFY(list->currentItem()
                 ->data(Qt::AccessibleDescriptionRole)
                 .toString()
-                .contains(path));
+                .contains(QDir::toNativeSeparators(path)));
 
     // Cancelling the picker leaves both the history and the selection alone.
     QTest::keyClick(list, Qt::Key_Return);

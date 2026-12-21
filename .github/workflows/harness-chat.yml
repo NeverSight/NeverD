@@ -61,7 +61,7 @@ jobs:
           python scripts/build.py build-chat --target neverd-harness NeverDHarnessModelTests --parallel 3
       - name: Check native model policy and offline chat against loopback providers
         run: |
-          suites='CommandLine|Models|ChatQuality|ChatAutomatic|ChatMemory|ChatEffort|ChatCompactionQuality|ChatDiagnostics|ChatStudies|ChatArena|ChatPreviewPolicy|ChatScoreAccounting'
+          suites='CommandLine|Models|ChatQuality|ChatAutomatic|ChatMemory|ChatEffort|ChatCompactionQuality|ChatDiagnostics|ChatSideDiagnostics|ChatStudies|ChatArena|ChatPreviewPolicy|ChatScoreAccounting'
           ctest --test-dir build-chat -C Release --no-tests=error --output-on-failure \
             --test-output-size-passed 65536 -R "^NeverDHarness[.]($suites)$" --output-junit "$PWD/chat.xml"
           # A missing registration or a skip need not make CTest fail.
@@ -75,11 +75,17 @@ jobs:
           for row in results:
               if row.get("status") != "run" or any(row.find(k) is not None for k in ("failure", "error", "skipped")):
                   sys.exit(f"Missing pass for {row.get('name')}")
-          trace = next(t for t in results if t.get("name") == "NeverDHarness.ChatCompactionQuality")
-          ids = [s[4:] for s in (trace.findtext("system-out") or "").splitlines() if s.startswith("RUN ")]
-          if len(ids) != 86 or len(set(ids)) != len(ids):
-              sys.exit("Incomplete or duplicate compaction quality cases")
-          print(f"{len(expected)} Harness suites and {len(ids)} compaction quality cases passed")
+          def check_cases(count, *suites):
+              names = {"NeverDHarness." + name for name in suites}
+              ids = [s[4:] for row in results if row.get("name") in names
+                     for s in (row.findtext("system-out") or "").splitlines() if s.startswith("RUN ")]
+              if len(ids) != count or len(set(ids)) != len(ids):
+                  sys.exit(f"Incomplete or duplicate cases in {suites}: {len(set(ids))}/{count} distinct")
+              print(f"{count} distinct cases passed in {', '.join(suites)}")
+
+          check_cases(86, "ChatCompactionQuality")
+          check_cases(913, "ChatDiagnostics", "ChatSideDiagnostics")
+          print(f"{len(expected)} Harness suites passed")
           PY
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()

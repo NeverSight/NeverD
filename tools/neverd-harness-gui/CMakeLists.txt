@@ -170,7 +170,9 @@ if(BUILD_TESTING)
   elseif(MSVC)
     target_compile_options(NeverDHarnessAppearanceTests PRIVATE /utf-8)
   endif()
-  add_test(NAME NeverDHarness.Appearance COMMAND NeverDHarnessAppearanceTests)
+  # On Windows the CTest output pipe can be empty even on assertion failure.
+  add_test(NAME NeverDHarness.Appearance COMMAND NeverDHarnessAppearanceTests
+    -o "${CMAKE_BINARY_DIR}/HarnessAppearance-qtest.txt,txt" -o "-,txt")
   set_tests_properties(NeverDHarness.Appearance PROPERTIES
     LABELS "NeverDHarness" ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   add_test(NAME NeverDHarness.ScaledForm COMMAND NeverDHarnessAppearanceTests modelFormKeepsToolsVisible)

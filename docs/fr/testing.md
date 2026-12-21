@@ -2298,6 +2298,52 @@ Les arguments pointeurs validés utilisent les mêmes annotations de texte de l�
 
 L’analyse du type de retour suit les copies des adresses d’importation et des cibles chargées avec la même preuve bornée de case que la récupération de l’ABI d’appel. Les tests couvrent x86/x64/ARM32/ARM64 avec COFF, ELF et Mach-O, ainsi que les collisions numériques, adresses dynamiques, cycles, substitutions de segment et déclarations non void.
 
+<!-- i18n-section: desktop-gui-workflow -->
+## Vérification du bureau sous Windows, Linux et macOS
+
+Lancez `gh workflow run gui.yml --ref BRANCH` en indiquant la branche à vérifier. Laissez les
+deux options désactivées pour exécuter toute la suite avec le SDK de test. Les gestes natifs
+sont vérifiés avant CTest hors écran : une boîte de dialogue système ouverte par un test en
+arrière-plan peut intercepter les clics sur un volet flottant. Consultez aussi le journal
+d’ancrage natif. Même si la fenêtre est agrandie, la barre de défilement reçoit les clics sur
+sa piste. Pour redimensionner la fenêtre, faites glisser une partie libre du même bord.
+Utilisez séparément `handoff_only` pour vérifier le transfert avec le moteur réel sous
+Windows et Linux.
+
+Sous Linux, `run_x11_desktop.py` attend le signal `--startup` d’Openbox et
+vérifie que le gestionnaire contrôle l’écran X11 avant de lancer les deux
+tests natifs. Openbox peut annoncer son identité avant de pouvoir afficher la
+première fenêtre.
+
+Au premier test d’ancrage, attendre l’affichage de la fenêtre principale
+avant de détacher le panneau. Les deux fenêtres se partagent un seul
+délai de 30 secondes.
+
+Lancez la passerelle de test avec les arguments enregistrés, sans modifier
+les séparateurs de chemin. `NeverDGuiUnits` répète la notification de fin de
+détection pendant que le processus propriétaire lit une page enregistrée.
+Cette notification seule ne doit pas démarrer une réplique d’analyse.
+
+Pour vérifier qu’une modification renvoie immédiatement la page affichée,
+attendre `indexReady()` avant la première lecture. La fin de l’indexation
+peut invalider une page lue plus tôt. Dans le sélecteur de dossiers,
+attendre le rendu du nouveau chemin avant de cliquer sur le dossier
+parent. Vérifier l’appui sur le bouton et la destination.
+
+Dans `ChatReplayWorkspace`, attendre que le serveur de test reçoive la
+nouvelle requête avant de lire `retry.json`. Garder la réponse en attente
+jusqu’à la panne simulée. Sous Windows, un fichier ouvert en lecture peut
+empêcher le remplacement de la tentative planifiée.
+
+Dans `ChatReplayEnvelopes`, relever les métadonnées du fichier avant
+l’envoi de la réponse partielle par le serveur de test. Attendre que
+`conversation.json` change avant de l’ouvrir. Vérifier la réponse en cours
+et l’éventuel brouillon dans la même version du fichier.
+
+Pour les 913 cas de discussion hors ligne, lancez `ChatDiagnostics`
+(discussion principale et tests communs) et `ChatSideDiagnostics`
+(discussion latérale). Chaque groupe couvre les trois protocoles.
+
 <!-- i18n-section: interactive-byte-patches -->
 ## Responsabilité des correctifs interactifs
 

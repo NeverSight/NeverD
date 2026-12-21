@@ -72,6 +72,12 @@ class HarnessAppearanceTests : public QObject {
     return nullptr;
   }
 
+  static bool waitForFrame(QQuickWindow &window) {
+    QSignalSpy frame(&window, &QQuickWindow::frameSwapped);
+    window.update();
+    return frame.wait();
+  }
+
   // A temporary home directory does not isolate the native clipboard.
   static bool hasIsolatedClipboard() {
     return QGuiApplication::platformName() == "offscreen";
@@ -89,7 +95,8 @@ class HarnessAppearanceTests : public QObject {
         if (key.startsWith("GIT_", Qt::CaseInsensitive))
           env.remove(key);
       env.insert("GIT_CONFIG_NOSYSTEM", "1");
-      env.insert("GIT_CONFIG_GLOBAL", QProcess::nullDevice());
+      // Git for Windows rejects Qt's null device as a configuration path.
+      env.insert("GIT_CONFIG_GLOBAL", root.absoluteFilePath("gitconfig"));
       command.setProcessEnvironment(env);
       command.start("git", arguments);
       if (!command.waitForFinished() ||
@@ -4704,9 +4711,23 @@ private:
       };
       pastePath(root.filePath("Tabs"));
       QTRY_VERIFY(find("pickerName")->hasActiveFocus());
-      // Clicking a parent should browse, not accept or rewrite the draft.
-      QTRY_VERIFY(find("pickerCrumb:project"));
+      const auto folder = [&] {
+        return picker->property("currentFolder").toUrl().fileName();
+      };
+      QTRY_COMPARE(folder(), QStringLiteral("Tabs"));
+      // The recreated buttons can be visible at the same origin until the
+      // first layout. Clicking Tabs edits the path instead of going up.
+      QVERIFY(waitForFrame(*window));
+      auto *projectCrumb = find("pickerCrumb:project");
+      auto *tabsCrumb = find("pickerCrumb:Tabs");
+      QVERIFY(projectCrumb && tabsCrumb);
+      QVERIFY(
+          !projectCrumb->mapRectToItem(tabsCrumb, projectCrumb->boundingRect())
+               .intersects(tabsCrumb->boundingRect()));
+      QSignalSpy pressed(projectCrumb, SIGNAL(pressed()));
       click("pickerCrumb:project");
+      QCOMPARE(pressed.size(), 1);
+      QTRY_COMPARE(folder(), root.dirName());
       QTRY_VERIFY(find("pickerEntry:beta.txt"));
       click("pickerPathEdit");
       QTRY_VERIFY(find("pickerLocation")->hasActiveFocus());
@@ -6902,9 +6923,7 @@ ColumnLayout {
       };
       const auto click = [&](const QString &id) {
         // A menu item is visible a frame before its final position.
-        QSignalSpy frame(&window, &QQuickWindow::frameSwapped);
-        window.update();
-        QVERIFY(frame.wait());
+        QVERIFY(waitForFrame(window));
         auto *button = find(id);
         QVERIFY2(button, qPrintable(id));
         const auto center = button->mapToScene(button->boundingRect().center());
@@ -7118,9 +7137,7 @@ ChatTranscript {
     const auto find = [&](const char *id) { return visibleItem(list, id); };
     const auto click = [&](const char *id) {
       // The delegate exists before the layouts have moved the target.
-      QSignalSpy frame(&window, &QQuickWindow::frameSwapped);
-      window.update();
-      QVERIFY(frame.wait());
+      QVERIFY(waitForFrame(window));
       auto *button = find(id);
       QVERIFY(button);
       // The execution delegate can precede the transcript's follow timer.
@@ -8508,16 +8525,37 @@ ApplicationWindow {
     QVERIFY(dialog);
     auto click = [&](const QString &name) {
       QTRY_VERIFY(visibleItem(window->contentItem(), name));
+      // The dialog, its list and the row grid all reflow on resize.
+      // Resolve the button only after the new layout has been rendered.
+      QVERIFY(waitForFrame(*window));
       auto *button = visibleItem(window->contentItem(), name);
-      QTRY_VERIFY(button->width() > 0);
-      // Switching between Cancel and Back + Test again changes the footer
-      // layout before the next rendered frame. Use the new hit target.
-      button->parentItem()->ensurePolished();
+      QVERIFY2(button && button->width() > 0, qPrintable(name));
       auto center = [&] {
         return button->mapToScene(button->boundingRect().center());
       };
-      QTRY_VERIFY(QRectF(QPointF(), window->size()).contains(center()));
+      // A client row can be inside the window but clipped by the list.
+      // Scroll just enough to expose the whole button before clicking.
+      for (auto *pane = button->parentItem(); pane; pane = pane->parentItem()) {
+        const auto scroll = pane->property("contentY");
+        if (!scroll.isValid())
+          continue;
+        QTRY_VERIFY(pane->height() >= button->height());
+        const auto top = button->mapToItem(pane, QPointF()).y();
+        const auto visible =
+            qBound(0.0, top, pane->height() - button->height());
+        if (top != visible)
+          QVERIFY(
+              pane->setProperty("contentY", scroll.toReal() + top - visible));
+        // A fractional center inside the last pixel can round outside it.
+        QTRY_VERIFY2(pane->boundingRect().contains(
+                         button->mapRectToItem(pane, button->boundingRect())),
+                     qPrintable(name));
+        break;
+      }
+      QTRY_VERIFY2(window->contentItem()->contains(center()), qPrintable(name));
+      QSignalSpy pressed(button, SIGNAL(pressed()));
       QTest::mouseClick(window, Qt::LeftButton, {}, center().toPoint());
+      QVERIFY2(!pressed.isEmpty(), qPrintable(name));
       QCoreApplication::processEvents();
     };
     // An empty list should fit its hint and actions, not reserve the
@@ -8593,9 +8631,17 @@ ApplicationWindow {
       click("disconnect" + client);
       QCOMPARE(status(client), "missing");
     }
+    // Simulate wide translations even on a compact desktop. The three
+    // actions must wrap rather than push the next client's button offscreen.
+    for (const auto *id : {"testCodex", "disconnectCodex", "restoreCodex"}) {
+      auto *action = visibleItem(window->contentItem(), id);
+      QVERIFY2(action, id);
+      action->setImplicitWidth(150);
+    }
     window->resize(460, 640);
     click("connectClaude");
-    QVERIFY(QFileInfo::exists(directory.filePath("claude/.claude.json")));
+    QVERIFY2(QFileInfo::exists(directory.filePath("claude/.claude.json")),
+             qPrintable(dialog->property("problem").toString()));
     QVERIFY(dialog->property("problem").toString().isEmpty());
     QVERIFY(!dialog->property("registration").toString().isEmpty());
     QTRY_VERIFY(visibleItem(window->contentItem(), "disconnectClaude"));

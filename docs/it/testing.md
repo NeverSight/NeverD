@@ -2279,6 +2279,53 @@ Gli argomenti puntatore verificati usano le stesse annotazioni del testo dell’
 
 L’analisi del tipo restituito segue le copie degli indirizzi di importazione e delle destinazioni caricate usando la stessa prova limitata degli slot del recupero dell’ABI di chiamata. I test coprono x86/x64/ARM32/ARM64 con COFF, ELF e Mach-O, oltre a collisioni numeriche, indirizzi dinamici, cicli, override di segmento e dichiarazioni non void.
 
+<!-- i18n-section: desktop-gui-workflow -->
+## Verifica del desktop su Windows, Linux e macOS
+
+Eseguire `gh workflow run gui.yml --ref BRANCH` indicando il ramo da verificare. Lasciare
+entrambe le opzioni disattivate per eseguire tutti i test desktop con l’SDK di prova. I gesti
+nativi vengono verificati prima di CTest in modalità fuori schermo: una finestra di dialogo
+di sistema aperta da un test in background può intercettare i clic sui pannelli mobili.
+Controllare anche il registro dei test di aggancio nativi. Anche a finestra ingrandita, la
+barra di scorrimento riceve i clic sulla propria traccia. Per ridimensionare la finestra,
+trascinare un tratto libero dello stesso bordo. Usare `handoff_only` separatamente per
+verificare il passaggio con il motore reale su Windows e Linux.
+
+Su Linux, `run_x11_desktop.py` attende il segnale `--startup` di Openbox e
+verifica che il gestore controlli lo schermo X11 prima di avviare entrambi i
+test nativi. Openbox può identificarsi prima di essere pronto a gestire la
+prima finestra.
+
+Nella prima prova di aggancio, attendere che la finestra principale sia
+visibile prima di staccare il pannello. Il limite di 30 secondi vale per
+entrambe le finestre insieme.
+
+Avvia il gateway di prova con gli argomenti registrati, senza modificare i
+separatori del percorso. `NeverDGuiUnits` ripete la notifica di fine rilevamento
+mentre il processo proprietario legge una pagina salvata. La sola notifica
+non deve avviare una replica di analisi.
+
+Se una modifica deve restituire subito la pagina visualizzata, attendere
+`indexReady()` prima della prima lettura. Il completamento dell’indice
+può invalidare una pagina letta in precedenza. Nel selettore di cartelle,
+attendere che il nuovo percorso sia visualizzato prima di fare clic sulla
+cartella superiore. Verificare sia la pressione del pulsante sia la
+destinazione.
+
+In `ChatReplayWorkspace`, attendere che il server di prova riceva la nuova
+richiesta prima di leggere `retry.json`. Tenere la risposta in sospeso fino
+all’arresto simulato. In Windows un file aperto in lettura può impedire la
+sostituzione del record del tentativo pianificato.
+
+In `ChatReplayEnvelopes`, registra i metadati del file prima che il server
+di prova invii la risposta parziale. Attendi che `conversation.json` cambi
+prima di aprirlo. Verifica la risposta in corso e l’eventuale bozza nella
+stessa versione del file.
+
+Per i 913 casi di chat offline eseguire sia `ChatDiagnostics` (chat
+principale e test comuni) sia `ChatSideDiagnostics` (chat laterale).
+Entrambi i gruppi coprono tutti e tre i protocolli.
+
 <!-- i18n-section: interactive-byte-patches -->
 ## Responsabilità delle patch interattive
 

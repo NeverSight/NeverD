@@ -2284,6 +2284,52 @@ Los argumentos de puntero validados usan las mismas anotaciones de texto de la i
 
 El análisis del tipo de retorno sigue las copias de las direcciones de importación y de los destinos cargados mediante la misma prueba acotada de ranura que la recuperación de la ABI de llamada. Las pruebas cubren x86/x64/ARM32/ARM64 con COFF, ELF y Mach-O, además de colisiones numéricas, direcciones dinámicas, ciclos, anulaciones de segmento y declaraciones no void.
 
+<!-- i18n-section: desktop-gui-workflow -->
+## Pruebas de escritorio en Windows, Linux y macOS
+
+Ejecute `gh workflow run gui.yml --ref BRANCH` con la rama que va a revisar. Deje ambas
+opciones desactivadas para ejecutar todas las pruebas de escritorio con el SDK de prueba. Los
+gestos nativos se comprueban antes de ejecutar CTest sin pantalla, porque un diálogo del
+sistema abierto por una prueba en segundo plano puede interceptar los clics en paneles
+flotantes. Revise también el registro de acoplamiento nativo. Incluso con la ventana
+maximizada, la barra de desplazamiento recibe los clics en su pista. Para cambiar el tamaño,
+arrastre una zona libre del mismo borde. Use `handoff_only` por separado para probar la
+transferencia con el motor real en Windows y Linux.
+
+En Linux, `run_x11_desktop.py` espera la señal `--startup` de Openbox y
+comprueba que el gestor controle la pantalla X11 antes de iniciar ambas
+pruebas nativas. El gestor puede anunciar su identidad antes de poder mostrar
+la primera ventana.
+
+En la primera prueba de acoplamiento, espera a que se muestre la ventana
+principal antes de separar el panel. Las dos ventanas comparten un único
+plazo de 30 segundos.
+
+Inicia la pasarela de prueba con los argumentos registrados, sin cambiar
+los separadores de ruta. `NeverDGuiUnits` repite el aviso de fin de la
+detección mientras el proceso propietario lee una página guardada. El aviso
+por sí solo no debe iniciar una réplica de análisis.
+
+Si una edición debe devolver de inmediato la página visible, espera a
+`indexReady()` antes de la primera lectura. Al terminar la indexación,
+la página anterior puede quedar invalidada. En el selector de carpetas,
+espera a que se dibuje la nueva ruta antes de pulsar la carpeta superior.
+Comprueba tanto la pulsación como el destino.
+
+En `ChatReplayWorkspace`, espera a que el servidor de prueba reciba el
+reintento antes de leer `retry.json` y retén la respuesta hasta simular el
+cierre inesperado. En Windows, una lectura en curso puede impedir que se
+sustituya el registro del reintento programado.
+
+En `ChatReplayEnvelopes`, registra los metadatos del archivo antes de que
+el servidor de prueba envíe la respuesta parcial. Espera a que cambie
+`conversation.json` antes de abrirlo. Comprueba la respuesta en curso y
+el borrador, si lo hay, en la misma instantánea.
+
+Las 913 pruebas de chat sin conexión requieren `ChatDiagnostics` (chat
+principal y pruebas comunes) y `ChatSideDiagnostics` (chat lateral). Ambos
+grupos cubren los tres protocolos.
+
 <!-- i18n-section: interactive-byte-patches -->
 ## Responsabilidad de los parches interactivos
 
