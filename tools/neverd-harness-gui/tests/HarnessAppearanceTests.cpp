@@ -4310,9 +4310,23 @@ private:
       };
       pastePath(root.filePath("Tabs"));
       QTRY_VERIFY(find("pickerName")->hasActiveFocus());
-      // Clicking a parent should browse, not accept or rewrite the draft.
-      QTRY_VERIFY(find("pickerCrumb:project"));
+      const auto folder = [&] {
+        return picker->property("currentFolder").toUrl().fileName();
+      };
+      QTRY_COMPARE(folder(), QStringLiteral("Tabs"));
+      // The recreated buttons can be visible at the same origin until the
+      // first layout. Clicking Tabs edits the path instead of going up.
+      QVERIFY(waitForFrame(*window));
+      auto *projectCrumb = find("pickerCrumb:project");
+      auto *tabsCrumb = find("pickerCrumb:Tabs");
+      QVERIFY(projectCrumb && tabsCrumb);
+      QVERIFY(
+          !projectCrumb->mapRectToItem(tabsCrumb, projectCrumb->boundingRect())
+               .intersects(tabsCrumb->boundingRect()));
+      QSignalSpy pressed(projectCrumb, SIGNAL(pressed()));
       click("pickerCrumb:project");
+      QCOMPARE(pressed.size(), 1);
+      QTRY_COMPARE(folder(), root.dirName());
       QTRY_VERIFY(find("pickerEntry:beta.txt"));
       click("pickerPathEdit");
       QTRY_VERIFY(find("pickerLocation")->hasActiveFocus());
