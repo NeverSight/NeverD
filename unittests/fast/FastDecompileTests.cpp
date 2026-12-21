@@ -6865,6 +6865,64 @@ TEST(FastDecompile, AParameterPassedToALibraryRoutineIsWhatTheRoutineDeclares) {
   Has("unic", "unic(uint64_t rdi, uint32_t rsi, uint32_t rdx, uint64_t rcx)\n");
 }
 
+// A function that returns nothing and ends with a choice between returning
+// at once and one more statement has the statement under the `if`: compiled,
+// `if (c) statement;` and `if (!c) return; statement;` are the same code,
+// and the first is what a source usually has for one statement.
+//
+//   quiet:   ret
+//   wrapped: cmpl $0, flag(%rip); jne 1f; ret; 1: jmp quiet
+//   turned:  cmpl $0, flag(%rip); je 1f; jmp quiet; 1: ret
+//   stores:  cmpl $0, flag(%rip); jne 1f; ret; 1: movl $7, flag+4(%rip); ret
+//   both2:   cmpl $0, flag(%rip); jne 1f; ret;
+//            1: movl $7, flag+4(%rip); jmp quiet
+//   valued:  cmpl $0, flag(%rip); jne 1f; xor %eax, %eax; ret;
+//            1: mov $1, %eax; ret
+TEST(FastDecompile, OneStatementLeftAfterATestThatReturnsIsUnderTheIf) {
+  static constexpr uint8_t Code[] = {
+      0xc3, 0x0f, 0x1f, 0x40, 0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x83, 0x3d, 0x79, 0x00, 0x00, 0x00, 0x00, 0x75,
+      0x01, 0xc3, 0xeb, 0xe4, 0x0f, 0x1f, 0x40, 0x00, 0x83, 0x3d, 0x69, 0x00,
+      0x00, 0x00, 0x00, 0x74, 0x02, 0xeb, 0xd5, 0xc3, 0x0f, 0x1f, 0x40, 0x00,
+      0x83, 0x3d, 0x59, 0x00, 0x00, 0x00, 0x00, 0x75, 0x01, 0xc3, 0xc7, 0x05,
+      0x50, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0xc3, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x83, 0x3d, 0x39, 0x00,
+      0x00, 0x00, 0x00, 0x75, 0x01, 0xc3, 0xc7, 0x05, 0x30, 0x00, 0x00, 0x00,
+      0x07, 0x00, 0x00, 0x00, 0xeb, 0x9a, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x83, 0x3d, 0x19, 0x00, 0x00, 0x00, 0x00, 0x75,
+      0x03, 0x31, 0xc0, 0xc3, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3, 0x0f, 0x1f,
+      0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  const std::string Text = decompileCode(Code, {{0x401000, "quiet"},
+                                                {0x401010, "wrapped"},
+                                                {0x401020, "turned"},
+                                                {0x401030, "stores"},
+                                                {0x401050, "both2"},
+                                                {0x401070, "valued"}});
+  const auto Has = [&](const char *Name, const char *Part) {
+    EXPECT_NE(functionText(Text, Name).find(Part), std::string::npos)
+        << Name << " lacks " << Part << "\n"
+        << Text;
+  };
+  // Whichever of the two ways the code jumps to, and whatever the one
+  // statement is: a jump to another function, or a store.
+  Has("wrapped", "void wrapped()\n{\n    if (*(uint32_t *)&g_401090 != 0) {\n"
+                 "        quiet(); // jumps there\n    }\n}");
+  Has("turned", "void turned()\n{\n    if (*(uint32_t *)&g_401090 != 0) {\n"
+                "        quiet(); // jumps there\n    }\n}");
+  Has("stores", "void stores()\n{\n    if (*(uint32_t *)&g_401090 != 0) {\n"
+                "        *(uint32_t *)&g_401094 = 7;\n    }\n}");
+  // More than one statement left stays after a `return;`, which is as
+  // often what its source has.
+  Has("both2",
+      "    if (*(uint32_t *)&g_401090 == 0) {\n        return;\n    }\n"
+      "    *(uint32_t *)&g_401094 = 7;\n"
+      "    quiet(); // jumps there\n}");
+  // A function that returns a value returns one on each way.
+  Has("valued", "    if (*(uint32_t *)&g_401090 != 0) {\n        return 1;\n"
+                "    }\n    return 0;\n}");
+}
+
 // A register the text assigns is a variable of the function: it is
 // declared at the top of the body, with the registers of its width on one
 // line. A register the heading takes is declared there already.

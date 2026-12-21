@@ -4485,6 +4485,85 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
     const uint32_t Onward = B.Taken != NoBlock ? B.Taken : B.Next;
     return Onward != NoBlock && armOf(To, Onward, Next) == Arm::Break;
   };
+  // A function that returns nothing may end with a choice between
+  // returning at once and one more statement. `if (c) statement;` and
+  // `if (!c) return; statement;` compile to the same code where nothing
+  // marks the return, and the first is what a source usually has where one
+  // statement is all that is left: the statement is written under the
+  // `if`, and nothing for the way that only returns. A return the code
+  // wrote as a jump of its own is a `return;` of the source and stays.
+  const auto ReturnsAtOnce = [&](uint32_t To) {
+    return Graph->Blocks[To].PredCount == 1 && onlyReturns(To) &&
+           Flow->returnsNothing() && !Graph->Blocks[To].LandingPad;
+  };
+  const auto OneStatementLeft = [&](uint32_t To) {
+    const Block &B = Graph->Blocks[To];
+    if (B.PredCount != 1 || B.Taken != NoBlock || B.Next != NoBlock ||
+        B.CaseCount != 0 || B.ExceptionEntry || B.LandingPad ||
+        Structure->HeadsLoop[To])
+      return false;
+    const BlockBody &Block = Body->Blocks[To];
+    unsigned Written = 0;
+    bool Ends = false;
+    for (uint32_t I = Block.FirstStatement;
+         I != Block.FirstStatement + Block.StatementCount; ++I) {
+      if (Saves[I])
+        continue;
+      const Statement &S = Body->Statements[I];
+      switch (S.Kind) {
+      case StatementKind::Return:
+        Ends = true;
+        break;
+      case StatementKind::TailCall:
+        Ends = true;
+        ++Written;
+        break;
+      case StatementKind::Call:
+        Ends |= S.NeverReturns;
+        ++Written;
+        break;
+      case StatementKind::Store:
+      case StatementKind::Intrinsic:
+      case StatementKind::Atomic:
+        ++Written;
+        break;
+      default:
+        return false;
+      }
+    }
+    return Ends && Written == 1;
+  };
+  if (Level == 1 && Around.empty() && Next == NoBlock && Then == Arm::Inline &&
+      Else == Arm::Inline) {
+    const bool OnElse =
+        ReturnsAtOnce(Whole.Taken) && OneStatementLeft(Whole.Else);
+    if (OnElse ||
+        (ReturnsAtOnce(Whole.Else) && OneStatementLeft(Whole.Taken))) {
+      If(OnElse);
+      Done();
+      // The way that only returns is written by the function's end.
+      Emitted[OnElse ? Whole.Taken : Whole.Else] = 1;
+      Open();
+      arm(OnElse ? Else : Then, OnElse ? Whole.ElseFrom : Whole.TakenFrom,
+          OnElse ? Whole.Else : Whole.Taken, Next);
+      // Running out of the `if` ends the function as the statement's own
+      // `return;` does.
+      if (!Dry) {
+        std::string &Line = InsertionScratch;
+        Line.assign(Level * 4, ' ');
+        Line.append("return;\n");
+        if (llvm::StringRef(*Out).ends_with(Line)) {
+          Out->resize(Out->size() - Line.size());
+          if (LineMarks)
+            while (!LineMarks->empty() &&
+                   LineMarks->back().first >= Out->size())
+              LineMarks->pop_back();
+        }
+      }
+      Close();
+      return true;
+    }
+  }
   if (Else == Arm::Inline && !Simple(Then) &&
       (EndsThere(Whole.Else) || Breaks(Whole.Else))) {
     If(true);
