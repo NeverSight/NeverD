@@ -1131,6 +1131,38 @@
         <translation>Origine: %1 · Messaggio: %2</translation>
     </message>
     <message>
+        <source>Saved text</source>
+        <translation>Testo salvato</translation>
+    </message>
+    <message>
+        <source>Next input estimate: %1 tokens</source>
+        <translation>Prossimo input stimato: %1 token</translation>
+    </message>
+    <message>
+        <source>May be shortened</source>
+        <translation>Può essere abbreviato</translation>
+    </message>
+    <message>
+        <source>Sent for #%1 · Attempt %2: %3</source>
+        <translation>Inviato per #%1 · Tentativo %2: %3</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>Riepilogo</translation>
+    </message>
+    <message>
+        <source>Continuation</source>
+        <translation>Continuazione</translation>
+    </message>
+    <message>
+        <source>%1 characters omitted</source>
+        <translation>%1 caratteri omessi</translation>
+    </message>
+    <message>
+        <source>Quote in draft</source>
+        <translation>Cita nella bozza</translation>
+    </message>
+    <message>
         <source>Retained sources: %1</source>
         <translation>Fonti conservate: %1</translation>
     </message>

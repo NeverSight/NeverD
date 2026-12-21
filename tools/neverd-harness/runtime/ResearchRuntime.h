@@ -105,6 +105,7 @@ public:
   QVariantList progress() const;
   QVariantMap contextUsage() const;
   QJsonObject turnUsage() const { return TurnUsage; }
+  QJsonObject turnUsage(const QJsonArray &messages) const;
   QString runId() const { return RunId; }
   QJsonObject goalReport() const { return GoalReport; }
   bool reviewingGoal() const { return !GoalReviewer.isNull(); }

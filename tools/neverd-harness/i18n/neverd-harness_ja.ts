@@ -1131,6 +1131,38 @@
         <translation>親セッション：%1 · メッセージ：%2</translation>
     </message>
     <message>
+        <source>Saved text</source>
+        <translation>保存済みのテキスト</translation>
+    </message>
+    <message>
+        <source>Next input estimate: %1 tokens</source>
+        <translation>次の入力の推定値：%1 トークン</translation>
+    </message>
+    <message>
+        <source>May be shortened</source>
+        <translation>短縮の可能性あり</translation>
+    </message>
+    <message>
+        <source>Sent for #%1 · Attempt %2: %3</source>
+        <translation>応答 #%1 · %2 回目の送信内容：%3</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>要約</translation>
+    </message>
+    <message>
+        <source>Continuation</source>
+        <translation>続き</translation>
+    </message>
+    <message>
+        <source>%1 characters omitted</source>
+        <translation>%1 文字を省略</translation>
+    </message>
+    <message>
+        <source>Quote in draft</source>
+        <translation>下書きに引用</translation>
+    </message>
+    <message>
         <source>Retained sources: %1</source>
         <translation>保持したソース：%1</translation>
     </message>

@@ -130,6 +130,7 @@ private:
   QMap<int, QString> Arguments;
   bool Completed = false;
   bool NonTextOutput = false;
+  bool AmbiguousChat = false;
   bool InterruptedChat = false;
   bool MalformedResponse = false;
   bool ProviderFailed = false;

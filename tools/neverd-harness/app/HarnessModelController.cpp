@@ -827,7 +827,7 @@ bool HarnessController::beginRequest(const SessionKey &session,
                  !current["pendingInputs"].toArray().isEmpty()))
               Conversations[session]["queuePaused"] = true;
             updateAnswer(session, messageId, display, runtime->resultStatus(),
-                         false, runtime->turnUsage());
+                         false, runtime->turnUsage(pendingMessages));
             QString storageError;
             const auto *target = findProject(session.ProjectId);
             if (target && !ProjectStore::saveConversation(

@@ -258,6 +258,7 @@ ColumnLayout {
                         sessionBackend: view.backend
                         sideContext: true
                         onBranchRequested: id => messageList.previewBranch(id)
+                        onQuoteRequested: text => composer.insertPrompt(text)
                         onSourceRequested: id => {
                             if (view.chat.inheritedMessages.some(m => m.id === id))
                                 view.showInherited = true

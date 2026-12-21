@@ -283,6 +283,10 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
             scopedBudget(Profile, "NEVERD_HARNESS_CHAT_COMPUTE_ONLY");
         if (policy["verifyCalculation"] != true)
           return result;
+        if (policy.contains("guardCalculation") &&
+            (policy["guardCalculation"] != true ||
+             !policy.contains("expectedOutputSavings")))
+          return result;
         if (policy.contains("expectedOutputSavings")) {
           const int saving = policy["expectedOutputSavings"].toInt();
           if (saving <= 0 || saving >= Profile.chatOutputLimit() ||
@@ -290,6 +294,7 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
               !asksForCount(prompt))
             return result;
           result.ExpectedOutputSavings = saving;
+          result.GuardCalculation = policy["guardCalculation"] == true;
         }
         result.VerifyCalculation = true;
         return result;

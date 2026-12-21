@@ -131,6 +131,7 @@ public:
   bool HandoffBlocked = false;
   // Link a retained turn to its transcript without sending IDs to the model.
   QString TranscriptRunId;
+  QJsonArray contextAttempts(const QJsonArray &messages) const;
   bool ReviewAllGaps = false;
   // The first pause before a request that got no answer is sent again.
   int TransientRetryDelayMs = model_limits::kTransientRetryDelayMs;
@@ -183,6 +184,7 @@ private:
     bool NeedsJudge = false;
     int ReviewTokens = 0;
     bool VerifyCalculation = false;
+    bool GuardCalculation = false;
     int ExpectedOutputSavings = 0;
     qint64 CalculationCost = 0;
   };
@@ -269,6 +271,11 @@ private:
   // Keep request sizing and receipt calibration on the same instructions.
   int ReviewTokens = 0;
   bool CompactCalculation = false;
+  // Isolated verification trial. A failed program and a disputed result
+  // share one correction opportunity. Never promote stdout to an answer.
+  enum class CalculationPhase { Off, Compute, Review, Repair, Final };
+  CalculationPhase Calculation = CalculationPhase::Off;
+  QString CalculationValue, CalculationCode;
   // The verdict is scoped to this user turn, including transport retries.
   bool JudgingEffort = false;
   QString EffortVerdict;
@@ -333,6 +340,17 @@ private:
   // Indices in PastGroups, valid only while planning the current checkpoint.
   QList<qsizetype> ExcerptSources;
   QJsonArray ProjectedGroups;
+  qint64 ProjectionSaving = 0;
+  // Shared snapshots live only until the reply is published. Persist
+  // transcript positions, never another copy of messages or native items.
+  struct PostedHistory {
+    QJsonArray Groups;
+    qsizetype First, PairedFrom;
+    qint64 Estimate;
+    bool Summary, Followup;
+  };
+  QList<PostedHistory> Posted;
+  qsizetype FirstSent = 0, PairedFrom = 0;
   qsizetype SummarizedGroups = 0;
   QList<qsizetype> ExchangeStarts, RetainedExchangeStarts;
   qsizetype CompactOffset = 0, CompactEnd = 0;

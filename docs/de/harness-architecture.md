@@ -54,6 +54,10 @@ In drei Durchläufen waren 82 von 84 Dreiervergleichen vollständig. Im Referenz
 
 **Entscheidung: Hybrid-Auto beibehalten.** Vier Durchläufe mit `morph-dsv41flash-1214` ergaben 127 vollständige Paare. Bei einer Referenzantwort ließ sich die Anzahl der Anfragen nicht bestätigen. Das Paar wurde ohne Wiederholung ausgeschlossen. Von Hybrid-Auto zur Testvariante änderte sich die Zahl korrekter angezeigter Antworten von 124 auf 126, die Zahl bestandener strenger Prüfungen von 124 auf 120. Änderung der P90-Latenz: −31,54 %, der gesamten Tokenzahl: −0,18 %. In 33 von 39 ausgewählten Fällen stimmte die Antwort mit dem letzten an das Modell übermittelten Rechenergebnis überein. Das Qualitätsziel wurde verfehlt.
 
+**Begrenzte Nachprüfung (standardmäßig aus).** Ergänzen Sie den kostenpflichtigen selektiven Versuch um [`--guard-calculation`](../../tools/neverd-harness/README.md#bounded-calculation-review). Liefern zwei unabhängige Läufe dieselbe einzelne Anzahl, prüft das Modell den Rechenweg ohne Werkzeug. Bei einem Fehler, unbrauchbarer Ausgabe oder einer Abweichung vom Entwurf ist insgesamt nur eine Korrektur möglich. Der Entwurf bleibt bis zur Prüfung verborgen. Die Ausgabe ersetzt nie die Antwort. Bei einer verbleibenden Abweichung gilt die Prüfung als nicht bestanden.
+
+**Vier Durchgänge mit `morph-dsv41flash-1214`: Hybrid-Auto bleibt Standard.** Bei 256 Versuchen lagen für 126 Paare vollständige Messwerte vor. Beide Verfahren bestanden die strenge Prüfung in je 123 Fällen. Mit der neuen Methode sank die P90-Latenz insgesamt um 38,98 % und der gesamte Tokenverbrauch um 7,40 %. In allen 40 ausgewählten Fällen bestanden Antwort und Nachweis die Prüfung mit nur einem Werkzeugaufruf pro Fall. Für zwei Paare fehlen Messwerte und im dritten Durchgang stieg die P90-Latenz insgesamt.
+
 Im Haupt- und im Seitenchat stehen unter der Antwort die zuletzt gesendete Stufe und der Grund. War die erste Wahl anders, lässt sie sich über das Uhrsymbol vergleichen. Die Anbietervorgabe bedeutet, dass keine Stufe ausdrücklich gesendet wurde. Die Anzeige misst nicht den internen Denkaufwand des Modells.
 
 ## Werkzeuge freigeben heißt nicht, Projekte freizugeben

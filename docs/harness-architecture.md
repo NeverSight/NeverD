@@ -52,6 +52,10 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 
 **Decision: keep hybrid Auto.** Four rounds on `morph-dsv41flash-1214` yielded 127 complete pairs. One baseline turn failed the request-count check; the pair was excluded without retrying. Compared with hybrid Auto, correct displayed answers rose from 124 to 126, but strict passes fell from 124 to 120. P90 latency fell 31.54% and total tokens fell only 0.18%. On the 39 selected turns, 33 trial answers matched the last calculation returned to the model. The trial failed the quality gate.
 
+**Bounded calculation review (off by default).** Add [`--guard-calculation`](../tools/neverd-harness/README.md#bounded-calculation-review) to the paid selective study. Once two runs print the same single count, the model reviews the method without a tool. A failed run, unusable output or disagreement with the draft allows just one correction in total. The draft is held back. The calculator never replaces the answer; a remaining mismatch fails verification.
+
+**Four rounds on `morph-dsv41flash-1214`: keep hybrid Auto.** Of 256 attempts, 126 pairs had complete measurements. Both policies passed 123 strict checks. Bounded review reduced overall P90 by 38.98% and total tokens by 7.40%. All 40 selected turns passed both the answer and evidence checks with one tool call each. Two incomplete pairs and a higher overall P90 in round three rule out enabling it by default.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Tool sharing is not project sharing

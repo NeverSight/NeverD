@@ -797,15 +797,21 @@ ContextMeter {
     property int reads: 0
     property string selected: ""
     property string located: ""
+    property string quoted: ""
+    onQuoteRequested: text => quoted = text
     onSourceRequested: id => located = id
     sideContext: true
     sessionBackend: QtObject {
-        property var sideChat: ({running: false})
+        property var sideChat: ({running: false, messages: [
+            {id:"first", role:"user", text:"/task\n<b>MAPLE</b>"}]})
         function previewNextContext(side) {
             ++meter.reads
             return {through:4, summary:true, stopReason:"stream", manualRetry:true,
                     origin:{kind:"fork", sessionId:"root", messageId:"first"},
                     retainedRanges:[{first:1,last:1},{first:5,last:8}],
+                    lastAnswer:8, projection:{tokens:800,mayCompact:true},
+                    contextAttempts:[{ranges:[{first:5,last:7}], omissions:[
+                        {number:6, reason:"capacity", omittedCharacters:42}]}],
                     recoveries:[{number:2,answerRetriesLeft:0,serverWaitMs:5000}],
                     entries:[{kind:"record",number:2,excerpt:"<b>hello</b>"}],
                     sources:meter.reads > 1 ? [{id:"first", number:1, role:"user", edited:true,
@@ -844,6 +850,12 @@ ContextMeter {
     QVERIFY(origin);
     QVERIFY(origin->property("text").toString().contains("Parent: root"));
     QVERIFY(origin->property("text").toString().contains("#1, #5–8"));
+    QVERIFY(origin->property("text").toString().contains(
+        "Next input estimate: 800"));
+    QVERIFY(origin->property("text").toString().contains(
+        "Sent for #8 · Attempt 1: #5–7"));
+    QVERIFY(
+        origin->property("text").toString().contains("42 characters omitted"));
     auto *item = visibleItem(window.contentItem(), "contextSource2");
     QVERIFY(item);
     QVERIFY(item->property("text").toString().contains("0 / — / —"));
@@ -851,7 +863,8 @@ ContextMeter {
     QVERIFY(QMetaObject::invokeMethod(
         visibleItem(window.contentItem(), "previewContextBranch"), "click"));
     QCOMPARE(root->property("selected").toString(), "side");
-    for (const auto *action : {"locateContextSource", "previewContextBranch"}) {
+    for (const auto *action : {"locateContextSource", "quoteContextSource",
+                               "previewContextBranch"}) {
       QTRY_VERIFY(!visibleItem(window.contentItem(), "previewContextBranch"));
       QVERIFY(QMetaObject::invokeMethod(meter, "click"));
       QTRY_VERIFY(visibleItem(window.contentItem(), "reviewNextContext"));
@@ -869,6 +882,7 @@ ContextMeter {
           visibleItem(window.contentItem(), action), "click"));
       QCOMPARE(root->property("located").toString(), "first");
     }
+    QCOMPARE(root->property("quoted").toString(), "> /task\n> <b>MAPLE</b>");
     QCOMPARE(root->property("selected").toString(), "first");
   }
 

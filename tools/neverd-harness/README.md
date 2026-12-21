@@ -2869,6 +2869,26 @@ not be linked reliably. The edit indicator marks a version replaced in
 the transcript; a transcript-only edit does not rewrite a summary.
 Harness never infers that two similar requests supersede each other.
 
+Saved text, the next estimate and a previous send are different. The
+`projection` estimate adds the public draft and any previously omitted
+middle to the saved baseline. It is not a promise about the final prompt:
+the tool catalog, Auto, a checkpoint or the output reserve can change it.
+If the profile does not match, no projection is shown.
+
+`lastAnswer` and `contextAttempts` identify the latest recorded plain answer
+and its POSTs, in order. Each attempt lists inclusive public transcript
+ranges **at send time**, including the current question. An excerpt is
+marked separately. Local middle cuts and replies dropped for continuation
+show the reason and UTF-16 length omitted. An older partial request can
+lack a length. A summary is indicated separately; an unlinked source is
+unknown, not proof of omission. Attempts exclude judges and summary calls.
+They describe client sends, not provider receipt, billing or recall.
+Only positions and statistics are added to the reply, not another transcript.
+
+Select **Quote in draft** to append the current public text once as a block
+quote to the same conversation. Review it before sending. It does not
+restore old attachments, elevate instructions or issue a model request.
+
 The same review shows a copy's parent and source message, the retained
 message ranges, and recorded recovery details on the affected rows:
 
@@ -3460,9 +3480,17 @@ what you need. Text that had not reached autosave cannot be recovered.
 This does not resume cancelled work, replay operations or reconstruct
 private reasoning.
 
-DeepSeek's `aborted` and `insufficient_system_resource` stops leave an
-interrupted reply with a service-specific explanation. They do not trigger
-an output-limit retry. In [DeepSeek thinking mode](https://api-docs.deepseek.com/guides/thinking_mode/),
+DeepSeek Chat Completions distinguishes [resource exhaustion from an
+aborted reply](https://api-docs.deepseek.com/api/create-chat-completion/).
+An explicit `insufficient_system_resource` on the opening, tool-free POST
+with no public output can spend **one** of the existing transport retries.
+An earlier transient failure still counts. Reasoning-only spend stays on
+the first request; `model_retry` marks `providerStop` and `mayBeBilled`.
+Missing usage stays unknown. If the allowance is exhausted or the resource
+stop repeats, the unsent question can be edited. Visible text (including
+whitespace), calls, refusals, filters, `aborted`, cancellation and an
+incomplete stream do not authorize this retry. Reopening does not resend.
+These are not output-limit retries. In [DeepSeek thinking mode](https://api-docs.deepseek.com/guides/thinking_mode/),
 requests advertising tools require native reasoning fields on earlier
 assistant messages. A joined or unfinished reply is public text only.
 When that history lacks the required fields, the next ordinary chat request
@@ -4513,7 +4541,31 @@ python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --live morph -
 # Offline: replay the evidence checks against one recorded campaign.
 python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --capabilities --samples morph.jsonl
 python3 -IB "$tests/ChatScore.py" --input morph.jsonl --report morph-scores.json
+python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --calibration --samples morph.jsonl
 ```
+
+Cold calibration is offline. Text trials record a hash of the full body
+after effort selection, its byte estimate and the current soft trigger.
+No comparison request is sent. Group by source, build, route, protocol,
+configured ID, reported revision and public text shape. Positive bias means
+overestimation. An early cut needs one matching full-body control whose
+reported answer input was below the smaller trigger. A missing or duplicate
+control is not evidence. Judge and summary input are not answer input.
+The overflow rate uses explicit input rejections and known terminal
+outcomes. Unversioned overflows are counted separately. Signed cache loss
+is full minus projected **reported** hit tokens on complete pairs, not text
+overlap or a claim of causality. Missing measurements are null. These
+diagnostics do not raise limits, change policy or qualify a route.
+
+`NeverDHarness.ChatDeepSeek` exercises Flash/Pro identifiers across three
+wire protocols on loopback. It checks empty answers, terminal events,
+cache receipts, truncation, reopen, paired projection and summary recovery.
+A loopback success is not a native API result. `--capabilities` keeps
+unmeasured routes unknown. A verified `revisionGroup` groups matching
+reported revisions within a service without combining alias scores.
+Compare [model metadata](https://api-docs.deepseek.com/api/list-models/)
+and [effective effort](https://api-docs.deepseek.com/guides/thinking_mode/)
+on that service only. Do not infer native capability from a Morph profile.
 
 The fixed-request `ChatLive.py` campaigns disable extra effort checks.
 For a separate **billable** comparison on the selected Morph profile, run
@@ -5105,6 +5157,69 @@ the runner now records `unverified_request_shape`, request counts and
 the visible-answer check before stopping. The strict score and token
 totals remain unknown. Do not count this as a success, a free turn or a
 reason to resample.
+
+### Bounded calculation review
+
+Add `--guard-calculation` to the [selective verification
+study](#selective-calculation-verification) to compare **ordinary hybrid
+Auto** with bounded review on the same schedule. This is a separate,
+billable experiment, not an option enabled in normal CLI or GUI chats.
+It uses the same frozen cost prior and eligibility rules. The command
+without the flag still runs the earlier experiment.
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --selective-verification 834 --guard-calculation \
+  --paired-rounds 4 --samples guarded.jsonl
+```
+
+1. **Compute.** Offer only `verify_calculation`. Accept one program per
+   step. A successful check still requires two fresh Monty runs with
+   identical output. Expect one nonnegative decimal count, not several
+   subtotals, commentary or instructions.
+2. **Review.** After a stable count, remove the tool schema. The same
+   model sees the original question, program and receipt and checks the
+   method. The runtime compares the complete draft with the count after
+   trimming surrounding whitespace. It never substitutes stdout for
+   the model's answer.
+3. **Correct at most once.** A failed calculation, an unusable count or a
+   conflicting draft shares one correction opportunity. The model can
+   revise the text or try a different program. Extra calls in a batch and
+   identical code after trimming are refused with paired error receipts.
+   After a second program the final request has no tools. Only the last
+   answer is displayed. A remaining mismatch fails verification, even if
+   the displayed answer alone was right.
+
+The study checks the phase and tool list on each request and independently
+checks that results reached the model. `calculationRepairs` counts turns
+entering correction, `calculationDisputes` the subset triggered by a draft
+disagreement, and `calculationBlocked` refused calls. `calculations`
+includes those calls. `replayBytes` counts the common instruction prefix,
+the repeated opening input and any reoffered schema in compact JSON.
+Compare measured tokens, not this byte estimate. All review and correction
+requests count toward end-to-end latency and usage. A repeatable wrong
+program still fails the independent answer key.
+
+**Decision for `morph-dsv41flash-1214`: keep hybrid Auto.** In four rounds
+of 32 turns per arm, both arms answered 125/128 correctly and passed
+124/128 strict checks. Each had one assessment with no answer. We kept
+both failures, resumed at the next scheduled turn without resampling and
+excluded both affected pairs from the cost and latency comparison.
+
+Across the 126 complete pairs, both arms had 124 correct displayed answers
+and 123 strict passes. With bounded review, end-to-end P90 fell from
+12.810 s to 7.817 s (38.98%) and total tokens from 285,752 to 264,602
+(7.40%). These totals do not price the missing pairs. There were two
+strict losses and two gains, all outside the selected subset. Incomplete
+measurements, missed checks and a 4.14% P90 increase in round three rule
+out enabling the policy by default.
+
+All 40 selected pairs passed in both arms. Each verification used one
+tool call. One draft disagreed and the model corrected it without
+running another program. P90 fell from 33.505 s to 13.226 s and tokens
+from 83,834 to 63,205. The 41 additional model requests included the one
+correction. Saving 42,701 output tokens outweighed 22,072 extra input
+tokens, but only 16 of 40 pairs used fewer tokens individually.
 
 ### Comparing DeepSeek pre-compaction policies
 

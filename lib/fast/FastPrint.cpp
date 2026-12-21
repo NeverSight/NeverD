@@ -109,9 +109,16 @@ namespace {
 /// Needs bits. The last is set where a block has counted how deep the
 /// value nests and whether it needs a name.
 enum : uint8_t { NeedsName = 1, StaleRead = 2, InStatements = 4, Settled = 8 };
-/// What Reads says of a value: that it contains a read of memory, or that
-/// it is an address of the frame.
-enum : uint8_t { ReadsMemory = 1, IsFrameAddress = 2 };
+/// What Reads says of a value: that it contains a read of memory; that it
+/// is an address of the frame; and of such an address, once a read of the
+/// slot there asked, whether the slot is one variable of one width in the
+/// text.
+enum : uint8_t {
+  ReadsMemory = 1,
+  IsFrameAddress = 2,
+  SlotAsked = 4,
+  PlainSlot = 8
+};
 
 /// What a value is to the stack protector's frame slot: nothing; a read of
 /// it or its address; or the difference between the guard kept there and
@@ -388,7 +395,7 @@ void FunctionPrinter::label(uint32_t Block) {
   hex(Function->Instructions[Graph->Blocks[Block].First].Address);
 }
 
-bool FunctionPrinter::isCheap(Value V) const {
+bool FunctionPrinter::isCheap(Value V, bool Slots) const {
   const ValueNode &N = Values.node(V);
   switch (N.Kind) {
   case ValueKind::Constant:
@@ -397,15 +404,35 @@ bool FunctionPrinter::isCheap(Value V) const {
   case ValueKind::Result:
   case ValueKind::Clobbered:
     return true;
+  case ValueKind::Load: {
+    // A slot of the frame the text writes as one variable is that variable
+    // wherever it is read: its name, as often as the value is used.
+    if (!Slots || N.Aux != 0 || N.A >= Reads.size() ||
+        !(Reads[N.A] & IsFrameAddress) || (V < FloatOf.size() && FloatOf[V]))
+      return false;
+    // Found for the address once: every read and write of such a slot has
+    // its width.
+    uint8_t &Slot = Reads[N.A];
+    if (!(Slot & SlotAsked)) {
+      Slot |= SlotAsked;
+      if (Values.isStack(N.A))
+        if (const auto Use = SlotBytes.find(Values.stackOffset(N.A));
+            Use != SlotBytes.end() && Use->second.Bytes != 0 &&
+            !Use->second.Inside && !Use->second.Array)
+          Slot |= PlainSlot;
+    }
+    return (Slot & PlainSlot) != 0;
+  }
   case ValueKind::Operation:
     switch (N.Opcode) {
     case NdOp::INT_ZEXT:
     case NdOp::INT_SEXT:
     case NdOp::SUBBYTES:
-      return isCheap(N.A);
+      return isCheap(N.A, Slots);
     case NdOp::INT_ADD:
       return Values.isConstant(N.B) &&
-             Values.node(N.A).Kind != ValueKind::Operation && isCheap(N.A);
+             Values.node(N.A).Kind != ValueKind::Operation &&
+             isCheap(N.A, Slots);
     default:
       return false;
     }
@@ -647,7 +674,10 @@ FunctionPrinter::Shown FunctionPrinter::memory(Value Address, unsigned Size,
     Out->push_back(')');
     return typed(Size, PrecUnary);
   }
+  const bool WasAddress = AsAddress;
+  AsAddress = true;
   value(Address, PrecUnary);
+  AsAddress = WasAddress;
   return typed(Size, PrecUnary);
 }
 
@@ -820,6 +850,44 @@ FunctionPrinter::arithmetic(const char *Operator, unsigned Prec, Value L,
     Out->push_back(')');
   T.Prec = static_cast<uint8_t>(Wrapped ? PrecPrimary : Prec);
   return T;
+}
+
+bool FunctionPrinter::readBefore(Value First, Value Second) const {
+  // Values are numbered as the code makes them, so the lower of two that
+  // are read from memory, or that hold such reads, was read first. A
+  // register, a number and a call's result are not read from anywhere, and
+  // beside one the operands stand as the code has them: but a parameter
+  // the function keeps in a slot is that variable, read where the function
+  // starts.
+  const auto Read = [&](Value V) {
+    if (V >= Reads.size())
+      return false;
+    if (Reads[V] & ReadsMemory)
+      return true;
+    const ValueNode *N = &Values.node(V);
+    if (N->Kind == ValueKind::Operation &&
+        (N->Opcode == NdOp::SUBBYTES || N->Opcode == NdOp::INT_ZEXT ||
+         N->Opcode == NdOp::INT_SEXT))
+      N = &Values.node(N->A);
+    return N->Kind == ValueKind::Entry &&
+           llvm::is_contained(llvm::make_first_range(Homes), N->A);
+  };
+  return First < Second && Read(First) && Read(Second);
+}
+
+bool FunctionPrinter::readsUpdated(Value V) const {
+  if (const uint32_t Name = TempOf[V]) {
+    // What the slot was given just before is read as the slot.
+    return Name >= HeldBase && Held[Name - HeldBase].Address == UpdatedAt &&
+           Held[Name - HeldBase].Size == UpdatedBytes;
+  }
+  const ValueNode &N = Values.node(V);
+  if (N.Kind == ValueKind::Load)
+    return N.Aux == 0 && N.A == UpdatedAt && N.Size == UpdatedBytes;
+  // A parameter the function keeps in the slot.
+  return N.Kind == ValueKind::Entry && Values.isStack(UpdatedAt) &&
+         llvm::is_contained(Homes, std::pair<uint32_t, int64_t>(
+                                       N.A, Values.stackOffset(UpdatedAt)));
 }
 
 bool FunctionPrinter::pointerVariable(Value V) const {
@@ -1113,6 +1181,35 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
                              : Extension::Zero;
     return T;
   };
+  // The two operands of an operation that gives the same either way round,
+  // as the text writes them: two that are read from variables or memory in
+  // the order the code read them, which is the order the source had them
+  // in, since a compiler that does not reorder reads the left one first.
+  // The sums an address is made of keep the order the code has, base
+  // first, and what an assignment gives back to the variable it read keeps
+  // that variable first: `x = x + y`.
+  const bool InAddress = AsAddress;
+  // Only sums are of the address itself: what another operation is made
+  // of is a number the address is counted from.
+  struct Restore {
+    bool &Flag;
+    const bool Was;
+    ~Restore() { Flag = Was; }
+  } RestoreAddress{AsAddress, InAddress};
+  if (N.Opcode != NdOp::INT_ADD)
+    AsAddress = false;
+  const auto Ordered = [&]() -> std::pair<Value, Value> {
+    if (InAddress || Values.isConstant(N.A) || Values.isConstant(N.B))
+      return {N.A, N.B};
+    if (V == UpdatedWith) {
+      if (readsUpdated(N.A))
+        return {N.A, N.B};
+      if (readsUpdated(N.B))
+        return {N.B, N.A};
+    }
+    return readBefore(N.B, N.A) ? std::pair<Value, Value>{N.B, N.A}
+                                : std::pair<Value, Value>{N.A, N.B};
+  };
   const unsigned Natural = naturalBytes(N.Size);
   // C leaves a shift by the width it computes in, or by more, undefined,
   // where the operation leaves nothing of the value, or only its sign.
@@ -1157,19 +1254,27 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
                           NdOp::INT_SUB,
                           uint64_t(0) - static_cast<uint64_t>(Signed), Address);
     }
-    return arithmetic("+", PrecAdditive, N.A, N.B, Parent, N.Size, N.Opcode);
+    const auto [L, R] = Ordered();
+    return arithmetic("+", PrecAdditive, L, R, Parent, N.Size, N.Opcode);
   }
   case NdOp::INT_SUB:
     return arithmetic("-", PrecAdditive, N.A, N.B, Parent, N.Size, N.Opcode);
-  case NdOp::INT_MULT:
-    return arithmetic("*", PrecMultiplicative, N.A, N.B, Parent, N.Size,
-                      N.Opcode);
-  case NdOp::INT_AND:
-    return arithmetic("&", PrecBitAnd, N.A, N.B, Parent, N.Size, N.Opcode);
-  case NdOp::INT_OR:
-    return arithmetic("|", PrecBitOr, N.A, N.B, Parent, N.Size, N.Opcode);
-  case NdOp::INT_XOR:
-    return arithmetic("^", PrecBitXor, N.A, N.B, Parent, N.Size, N.Opcode);
+  case NdOp::INT_MULT: {
+    const auto [L, R] = Ordered();
+    return arithmetic("*", PrecMultiplicative, L, R, Parent, N.Size, N.Opcode);
+  }
+  case NdOp::INT_AND: {
+    const auto [L, R] = Ordered();
+    return arithmetic("&", PrecBitAnd, L, R, Parent, N.Size, N.Opcode);
+  }
+  case NdOp::INT_OR: {
+    const auto [L, R] = Ordered();
+    return arithmetic("|", PrecBitOr, L, R, Parent, N.Size, N.Opcode);
+  }
+  case NdOp::INT_XOR: {
+    const auto [L, R] = Ordered();
+    return arithmetic("^", PrecBitXor, L, R, Parent, N.Size, N.Opcode);
+  }
   case NdOp::INT_DIV:
   case NdOp::INT_REM:
   case NdOp::INT_SDIV:
@@ -1254,7 +1359,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
   case NdOp::INT_LESSEQUAL:
   case NdOp::INT_SLESS:
   case NdOp::INT_SLESSEQUAL:
-    return comparison(N, /*Negated=*/false, Parent);
+    return comparison(V, /*Negated=*/false, Parent);
   case NdOp::FLOAT_EQUAL:
   case NdOp::FLOAT_NOTEQUAL:
   case NdOp::FLOAT_LESS:
@@ -2651,8 +2756,13 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
     else if (Slot != SlotBytes.end() && Slot->second.Pointer &&
              S.Size == Registers.AddressBytes)
       pointerValue(S.B);
-    else
+    else {
+      UpdatedWith = S.B;
+      UpdatedAt = S.A;
+      UpdatedBytes = S.Size;
       value(S.B, PrecLowest);
+      UpdatedWith = NoValue;
+    }
     Out->append(";\n");
     break;
   }
@@ -3004,6 +3114,15 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
         Depth[V] = 0;
         continue;
       }
+      // What a choice gives, where it is read more than once and is no
+      // plain name, has a name: the bytes of a variable the choice tests
+      // and gives are otherwise written twice, once inside the choice.
+      if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::SELECT)
+        for (const Value Given : {N.B, N.C})
+          if (Given != NoValue && Uses[Given] > 1 &&
+              !Values.isConstant(Given) && !plainText(Given) &&
+              !isCheap(Given, /*Slots=*/false))
+            Needs[Given] |= NeedsName;
       if (isCheap(V)) {
         Depth[V] = static_cast<uint8_t>(Deepest);
         continue;
@@ -3366,8 +3485,9 @@ const Statement *FunctionPrinter::endOf(uint32_t Id) const {
   return nullptr;
 }
 
-FunctionPrinter::Shown
-FunctionPrinter::comparison(const ValueNode &N, bool Negated, unsigned Parent) {
+FunctionPrinter::Shown FunctionPrinter::comparison(Value V, bool Negated,
+                                                   unsigned Parent) {
+  const ValueNode &N = Values.node(V);
   // Read without a sign, nothing is below zero: what is below one, or at
   // most zero, is zero, and what is above zero, or at least one, is not.
   if (N.Opcode == NdOp::INT_LESS || N.Opcode == NdOp::INT_LESSEQUAL) {
@@ -3394,11 +3514,15 @@ FunctionPrinter::comparison(const ValueNode &N, bool Negated, unsigned Parent) {
     }
   }
   // Written with a constant on the right, and negated by its opposite.
+  // Two values read from variables or memory stand in the order the code
+  // read them, the comparison written with the opposite sign where that
+  // is the second before the first.
   const bool Signed =
       N.Opcode == NdOp::INT_SLESS || N.Opcode == NdOp::INT_SLESSEQUAL;
   const bool Equality =
       N.Opcode == NdOp::INT_EQUAL || N.Opcode == NdOp::INT_NOTEQUAL;
-  const bool Flip = Values.isConstant(N.A) && !Values.isConstant(N.B);
+  const bool Flip =
+      Values.isConstant(N.A) ? !Values.isConstant(N.B) : readBefore(N.B, N.A);
   const Value L = Flip ? N.B : N.A, R = Flip ? N.A : N.B;
   const char *Operator = "";
   unsigned Prec = PrecRelational;
@@ -3488,7 +3612,7 @@ void FunctionPrinter::condition(Value V, bool Negated, unsigned Parent) {
     case NdOp::INT_LESSEQUAL:
     case NdOp::INT_SLESS:
     case NdOp::INT_SLESSEQUAL:
-      comparison(N, /*Negated=*/true, Parent);
+      comparison(V, /*Negated=*/true, Parent);
       return;
     case NdOp::BOOL_NOT:
       operand(N.A, Parent, Need::Number);
@@ -4170,6 +4294,44 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
     Loop.BreakUsed = true;
     Loop.Waits = true;
     return true;
+  }
+  // A loop whose head asks whether to go on, before anything else is
+  // written for the loop, opens with that test: `while (i < n) {`. One way
+  // leaves as the loop's `break` does and the other goes on into the loop.
+  // The test is computed each time round either way, and a `continue`
+  // comes to it as it came to the head.
+  if (!Dry && !Around.empty() && Around.back().IsLoop &&
+      Around.back().Head == X && !Around.back().Waits && !TestsAtTop[X] &&
+      Out->size() == Around.back().LineEnd &&
+      (Then == Arm::Break) != (Else == Arm::Break)) {
+    const bool Leaves = Then == Arm::Break;
+    if (const Arm On = Leaves ? Else : Then;
+        On == Arm::Falls || On == Arm::Inline) {
+      Enclosing &Loop = Around.back();
+      Out->resize(Loop.LineBegin);
+      if (LineMarks)
+        for (auto &Mark : llvm::reverse(*LineMarks)) {
+          if (Mark.first <= Loop.LineBegin)
+            break;
+          Mark.first = Loop.LineBegin;
+        }
+      mark(End.Address);
+      for (const JoinedTest &Test : llvm::drop_begin(Whole.Tests))
+        for (const Statement &Joined :
+             Body->statements(Body->Blocks[Test.Block]))
+          mark(Joined.Address);
+      Out->append(4 * (Level - 1), ' ');
+      Out->append("while (");
+      tests(Whole, Whole.Tests.size(), /*Negated=*/Leaves, PrecLowest);
+      Out->append(") {\n");
+      Loop.LineEnd = Out->size();
+      Done();
+      passTo(Arm::Break, Leaves ? Whole.TakenFrom : Whole.ElseFrom,
+             Leaves ? Whole.Taken : Whole.Else);
+      Loop.BreakUsed = true;
+      return Leaves ? arm(Else, Whole.ElseFrom, Whole.Else, Next)
+                    : arm(Then, Whole.TakenFrom, Whole.Taken, Next);
+    }
   }
   // The test a loop's text ends with, one way going round and the other
   // leaving the loop, is the loop's own where it holds whenever the loop
