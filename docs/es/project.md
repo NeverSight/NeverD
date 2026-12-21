@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 7633131a56f849a653496e26dfca16eaaa9f89fcc6bc41cdafb85f3a6017ef91 -->
+<!-- i18n-source: 3ceae8a7ac21630a480afe696c44e078e193f1ebcc74458011ddf45353fe1eae -->
 
 <div align="center">
 
@@ -32,7 +32,7 @@ PE · ELF · Mach-O · EVM · Solana SBF &nbsp;|&nbsp; x86-64 · i386 · AArch64
 
 La ingeniería inversa asistida por IA ya permite reconstruir las protecciones de un software cliente con la fidelidad suficiente para publicar un método reproducible de elusión, lo que dificulta la defensa de quienes mantienen esos clientes. Para proteger el ecosistema de seguridad del software cliente, no uses NeverD para publicar métodos, código ni análisis que eludan, desactiven o destruyan esas protecciones.
 
-En trabajos relacionados con la seguridad, usa NeverD únicamente para analizar malware. No lo uses para acceder sin autorización a un sistema, interrumpir o destruir un servicio, robar datos o credenciales, ni para comprometer de otro modo la seguridad de las redes. Debes cumplir las leyes que te sean aplicables y asumir las consecuencias de un uso indebido; los autores y colaboradores declinan toda responsabilidad.
+En trabajos relacionados con la seguridad, usa NeverD únicamente para analizar malware o Claude Code. No lo uses para acceder sin autorización a un sistema, interrumpir o destruir un servicio, robar datos o credenciales, ni para comprometer de otro modo la seguridad de las redes. Debes cumplir las leyes que te sean aplicables y asumir las consecuencias de un uso indebido; los autores y colaboradores declinan toda responsabilidad.
 
 NeverD se publica bajo la [GNU AGPL versión 3](../../LICENSE). Este aviso no modifica esa licencia ni su exención de garantía ni su limitación de responsabilidad.
 

@@ -280,6 +280,18 @@ void ModelProfile::useTextContinuationEffort() {
   useShortReplyEffort(true);
 }
 
+bool ModelProfile::tightChatCheckpoint() const {
+  return deepSeekFamily() &&
+         compactionOutputTokens() <= model_limits::kTightCheckpointTokens;
+}
+
+void ModelProfile::usePreflightEffort(bool afterTruncation) {
+  if (afterTruncation || tightChatCheckpoint())
+    useTextContinuationEffort();
+  else
+    useShortReplyEffort(true);
+}
+
 int ModelProfile::compactionOutputTokens(bool afterTruncation) const {
   // Preserve the profile's analysis allowance and leave room for the
   // retained exchanges. Only a truncated summary may use the extra space.

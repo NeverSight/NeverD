@@ -192,7 +192,7 @@ private:
   void next();
   bool tryLocalReduction(const TurnProfile &turn, const QString &instructions,
                          qint64 before);
-  void appendText(const QString &text, bool final = false);
+  void appendText(const QString &text, const ModelTurn *final = nullptr);
   QString visibleDraft() const;
   void finishChatTimeout(bool unfinishedText);
   void expirePreflight();
@@ -284,9 +284,16 @@ private:
   qint64 FullChatInput = 0;
   int TextFollowups = 0;
   qsizetype MatchingLength = 0, RequestedOverlap = 0;
-  QString JoinMarker;
+  QString JoinMarker, AlternateMarker;
   QString CompletionMarker;
-  QString AfterCopySpace;
+  QString BoundaryCursor, DisputedSuffix, SourceMarker;
+  struct {
+    qsizetype Space = -1;
+    QString Omit, Keep;
+  } Edit;
+  bool DecimalLine = false, CheckFieldSpacing = false;
+  qsizetype SourceTailAt = -1;
+  bool RetryingBoundary = false, VerifyFieldSuffix = false;
   enum class TextFormat { Plain, Json, Csv };
   TextFormat Format = TextFormat::Plain;
   bool RetryingStructure = false;

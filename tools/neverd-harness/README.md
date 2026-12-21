@@ -2530,8 +2530,11 @@ In a tool-free DeepSeek chat it first tries a temporary projection of older
 long public answers. The two latest exchanges, user questions, edited or
 unfinished replies and native call batches are not candidates. Only a
 source-linked user/assistant pair can be shortened, with the gap marked.
-Harness re-estimates the actual request with the full output reserve and
-context margin. If that fits below the threshold, no summary is requested.
+Harness tries the largest serialized savings first (oldest first on ties)
+and stops when the estimated savings cover the deficit. The remaining
+answers stay complete and in order. Harness checks the resulting request
+with the full output reserve and context margin. If that fits below the
+threshold, no summary is requested.
 The transcript, export and stored turns stay intact. This is not lossless
 model input: a fact in the omitted middle is not visible on that request.
 The audit event `context_local_reduction` records source IDs and size estimates.
@@ -2708,9 +2711,16 @@ to correct. This includes `server_error` in Chat and Responses (including
 `response.failed`) and `overloaded_error` in Messages. On an optional
 preflight Harness checks whether it can send the original question directly,
 without another summary request.
-A truncated optional summary can spend its existing correction without
-thinking on native DeepSeek and the supported Morph Responses route. This
-does not raise the configured output cap or change the saved effort.
+
+For a DeepSeek-family preflight with at most 128 output tokens, Harness
+asks for a compact handoff targeting up to 64 tokens, within the actual
+allowance. This leaves room to close the JSON. It still requires the full
+checkpoint schema and never commits an incomplete segment. Native DeepSeek
+and the supported Morph Responses route turn thinking off for these
+summaries from the first segment. Other gateways keep their usual effort
+settings. A larger preflight can still switch thinking off on those verified
+routes after a cutoff. Neither path increases the configured output cap or
+changes the saved effort, answer profile, deadline or retry count.
 
 Fallback normally requires a measured input or prefix baseline. For a
 DeepSeek-family plain chat without either, Harness can instead estimate the
@@ -3251,8 +3261,12 @@ restriction on missing reasoning.
 Each follow-up has no tools. It includes the question, the visible draft,
 a temporary instruction, the contiguous public chat history and any
 text-only checkpoint. With a valid original input receipt, Harness charges
-the added draft and instruction against the remaining window. Without one,
-it reserves earlier questions and corrections before fitting recent answers.
+the added draft and instruction against the remaining window. A turn that
+used local excerpts keeps that projection across retries, blank recoveries
+and further output limits. Its smaller receipt cannot justify sending the
+original long answers again. Harness also sizes the serialized continuation.
+When fitting a shorter history without a matching receipt, it reserves
+earlier questions and corrections before adding recent answers.
 If the required text cannot fit, it keeps the draft rather than silently
 dropping a rule. It does not copy native reasoning, tool calls or old
 unclassified turns. A successful
@@ -3260,22 +3274,29 @@ continuation becomes one assistant message, including in saved history and
 Markdown exports. On ordinary restarts Harness recognizes an exact full
 draft or final Markdown section starting at a complete heading. Section
 matching includes whitespace and is disabled for fenced code. For DeepSeek
-chats with code fences, explicit repetition requests or multiline joins
-sensitive to leading whitespace, Harness can request a separate one-use
-boundary marker instead. For repetition requests it also identifies the
-current line and a bounded, quoted tail, so earlier copies count toward
-the requested total. For an explicit verbatim copy, when a long draft
-matches a unique position in the question, the marker can be followed
-by up to 24 UTF-16 units from that position as a cursor hint. Only an
-exact marker at the beginning is removed. Without a marker, a repeated
-draft or section is still literal. The marker is never saved as history.
+the join is selected from the shape of the draft and its position in the
+source, not words in the user's language. A per-draft marker can frame a
+literal suffix, including an intentional repetition. For a short row, a
+separate restart marker must be followed by that exact row before Harness
+can remove the replay. An unmarked suffix in this framed mode is literal.
+Boundary instructions and verified markers are not added to saved history.
 
-For an explicit verbatim copy, Harness can restore **one ASCII space**
-between digits at that unique source position. The full 23 UTF-16 units
-after the space must match the incoming text. Partial or conflicting
-matches, repeated sources, explicit repetitions, structured data and
-fenced code do not qualify. This is recorded as `copySpaces` in the
-context review. No missing number is filled in.
+A unique long match in the current question can supply up to 24 UTF-16
+units of source text as a cursor. After a digit, that forward cursor stays
+local so it cannot be mistaken for text already delivered. The match alone
+does not establish copy intent. To restore **one ASCII space** between
+digits, Harness requires both
+an explicit unchanged-copy marker from this continuation and a match of
+all 23 units after the source space. A literal marker never authorizes an
+insertion. Already supplied spaces, repeated source positions, structured
+data and code fences cannot trigger the repair. Repairs are counted as
+`copySpaces` in context review; missing digits are never filled in.
+When a bare continuation at that boundary could equally be a deliberate
+edit, or a receipt conflicts with the source, Harness holds the suffix
+out of the displayed draft. It asks once for a marked continuation within
+the same follow-up and output limits (`source_boundary_retry`). If it still
+cannot verify the join, it keeps the earlier draft and reports the stop.
+These checks verify the boundary, not the correctness of the entire answer.
 
 For a DeepSeek continuation ending on a
 word or digit, a gateway may strip the space at the start of a new message.
@@ -3285,6 +3306,90 @@ a few characters: a single line of up to 24 characters can serve as its own
 anchor. Only the exact prefix is removed. For a cut **after** the space following decimal fields,
 the anchor can include the last two complete fields and that space.
 It is requested before sending, never guessed from a partial echo.
+If the model returns only these two fields, even with the final space
+trimmed off, Harness requests a marked suffix within the same retry
+budget instead of showing the echo as a completed answer. An ordinary
+unmarked next field is still valid. Before displaying the suffix, Harness
+checks for a padded or doubled echo of the full pair, or a late or repeated
+marker. These need confirmation even for a generated list with no source
+cursor. A single repeated field also needs confirmation if it conflicts
+with a unique source position, or if a generated list continues with a
+full 24-character cursor of digits and spaces starting with that field.
+A shorter partial echo alone is not enough to remove a number. A repetition
+present in the source or confirmed by a literal marker is preserved.
+
+For generated decimal fields only, a complete correction can corroborate
+an earlier ambiguous echo without a marker. The first reply remains
+private. After the disputed field or pair there must be a full numeric
+cursor, not another echo. The second reply must independently supply
+exactly that entire remainder, including the ending. Both replies must be
+complete and text-only. Harness delivers the second reply unchanged and
+records `source_boundary_agreed`. It does not compute missing values,
+splice an unverified answer, consult localized request words or increase
+any limit. The ordinary queue drains only on success. A clipped, short
+or conflicting unmarked correction still keeps the draft and pauses
+queued input. Source-copy and explicit edit receipts remain separate.
+
+After compaction, a long generated DeepSeek row made of decimal fields
+separated by single spaces has another check. Harness verifies the text
+that would actually be appended after removing any verified echo, not
+the marker or the overlap. A duplicate separator, a tab or a line break
+in the fields, or trailing whitespace on completion requires a fresh
+marked continuation. A length stop may end on a single separator. The
+existing retry limit applies. Harness does not silently trim, normalize
+or rewrite the reply. This check is not a formatting rule for a quoted
+source line, a deliberately irregular draft, prose or code.
+
+For a unique numeric join, Harness does not quote the upcoming digits.
+The model can write a literal continuation or, for an unchanged copy,
+select an exact range of the current question. The latter is available
+only when the entire draft uniquely matches the start of the final line,
+that line contains only ASCII decimal fields and spaces, and the remainder
+fits the remaining output windows (one character per token as an upper
+bound). A goal with a cumulative token budget cannot use this operation.
+The selector is generated for this request. Only a **complete, text-only,
+untruncated reply containing exactly that selector** authorizes the
+range. When the model selects an eligible range, Harness appends it
+without generating digits, calling tools or reading any other turn. The
+audit records `source_span_selected` and the character count. Usage counts
+the actual model request and reply. An ordinary stop, a partial selector,
+extra text or a stale selector cannot select a range.
+
+A request citing two adjacent fields disables the ordinary copy shortcut.
+An instruction with exactly two decimal references can identify one
+space in the source line. References locate the space, not the intent:
+no language-specific keywords decide the edit. For a unique pair whose
+space has not yet been printed, DeepSeek can select a single operation
+in the existing continuation: omit that space and retain everything else.
+Harness applies this only to the remaining source, never to the draft or
+the model's prose. Bare numeric labels and repeated pairs cannot authorize
+this operation. The selector has the same source and budget restrictions
+as a verbatim range.
+
+For a uniquely addressed space, a literal edit must match the entire
+remaining line except for that one omission. A join marker never excuses
+an echoed field, a skipped digit or a second edit. This also holds for a
+cut inside a field. A truncated prefix can advance only as far as the
+unresolved space. The existing boundary retry lets the model issue a
+corrected literal or explicitly confirm an unchanged line. Without
+confirmation the draft remains interrupted. Only a complete, text-only
+response containing the exact per-request selector can select either
+operation. The audit records
+`source_gap_omitted` or `source_gap_preserved`, not the selected text.
+This checks the operation and location, not arbitrary natural-language intent.
+
+A literal reply is held out of deltas and autosaves until its terminal
+event. Harness checks for jumps, repeated cursors, extra separators and
+text beyond the end of the row. A matching prefix of the remaining row
+may advance on another length stop; a short terminal answer is not proof
+of completion. Explicit edits at the cut and changes in spacing are not
+silently rewritten into copies. Dropping multiple spaces from an otherwise
+identical digit stream also counts as a dispute: an intentional bulk
+edit can still be confirmed. A disputed change needs a marked
+confirmation within the existing follow-up budget. Neither a different
+gap nor a clipped reply confirms it. If verification fails, the earlier
+draft remains available. This checks source alignment, not whether a
+model correctly understood an arbitrary editing request.
 Fenced code never uses answer text as the anchor. A lone
 opening sign or a repeated short row may also use an independent marker.
 
@@ -4059,12 +4164,21 @@ choice checks, 31 repair-chain and live-snapshot cases, 84 per-input
 access checks, 12 stashed repairs and 18 literal cursor and blank retries.
 `ChatStudies` adds 28 dialogue trials, nine preview-policy trials,
 16 history controls and 12 summary-segment checks.
-`ChatDiagnostics` adds 245 recovery and join replays, 40 frozen dialogue
-trials and ten evaluator controls. `ChatAutomatic` adds 16 capacity
+`ChatDiagnostics` adds 863 recovery and join replays (including 114 decimal
+continuation controls, 156 source selection and verification cases and 168
+checks for edits at a referenced space), 40 frozen dialogue trials and ten
+evaluator controls. `ChatAutomatic` adds 16 capacity
 trials, including loopback-only route, model and retained-cut checks.
 `ChatJoinStudy` repeats that design with a third, bounded-wait arm.
 `ChatDeepSeek` checks the shipped languages, synthetic receipt faults,
-projection, a separate frozen panel and the Auto/local-only crossover.
+projection across repeated cutoffs and transient retries, 12 small-budget
+checkpoint and control cases, 90 post-compaction continuation/queue cases,
+108 spacing cases, a separate frozen panel and the Auto/local-only
+crossover. Both answers in a crossover must match exactly, including
+whitespace; a normalized answer digest is not enough. Along with delivery
+status, queue state and boundary retry counts, a mismatch records the
+first differing character offset, lengths and whether only whitespace
+differs. No reply text is recorded.
 The crossover runs on the Morph route and each of the three native
 protocols for each configured Flash/Pro alias. These are loopback
 checks, not evidence of provider availability or answer quality.
@@ -4618,7 +4732,12 @@ the runner was blocked. The optional `--report` checks all six cases, a
 single route and build, stable reported model hashes on every request, budget,
 session receipts, timing, correction and continuation. It recomputes task and
 normalized answer digests, checks ordered stages, actual length stops and
-post-restart delivery. Only the compaction task requires a capacity-triggered
+post-restart delivery. A completed continuation before the last POST fails
+delivery unless it is the penultimate reply and Harness recorded a
+`source_boundary_retry` for that exact follow-up. The corrected request
+must have a different fingerprint. Both POSTs count against the original
+budget. An older observation without the receipt cannot establish this
+exception. Only the compaction task requires a capacity-triggered
 summary, commit and separate verification request. The long corrected cutoff
 task is not proof of compaction. Earlier v2 samples lack delivery evidence
 and cannot qualify a v3 campaign. A switch that requests
