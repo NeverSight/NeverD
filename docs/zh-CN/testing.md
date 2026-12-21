@@ -2170,6 +2170,8 @@ Linux 上的原生停靠和快速启动测试共用 `run_x11_desktop.py`。除�
 
 `ChatReplayWorkspace` 要等测试服务器收到重试请求后再读 `retry.json`，并让服务器暂不应答，直到模拟崩溃。Windows 上，过早打开文件读取旧记录，可能阻止 CLI 将重试状态从“已计划”更新为“已开始”。
 
+`ChatReplayEnvelopes` 在测试服务器发出部分回复前记录文件元数据，等 `conversation.json` 发生变化后再打开它。用同一份快照核对生成中的回复和草稿（如有）。
+
 离线聊天验证必须同时运行 `ChatDiagnostics`（主聊天和共享用例）与 `ChatSideDiagnostics`（侧聊天）。两组各覆盖三种协议，共 913 个不同用例。
 
 <!-- i18n-section: interactive-byte-patches -->

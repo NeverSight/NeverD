@@ -2198,6 +2198,8 @@ Linux の両方のネイティブテストでは、`run_x11_desktop.py` が Open
 
 `ChatReplayWorkspace` では、テストサーバーが再試行リクエストを受信してから `retry.json` を読み、クラッシュを再現するまで応答を保留します。Windows では、読み取り用に開いたファイルが再試行の予約記録の置き換えを妨げることがあります。
 
+`ChatReplayEnvelopes` では、テストサーバーが応答の一部を送信する前にファイルのメタデータを記録します。`conversation.json` の変更を待ってからファイルを開き、生成中の応答と下書き（ある場合）を同じスナップショットで確認します。
+
 オフラインのチャット検証では、`ChatDiagnostics`（メインと共通のテスト）と `ChatSideDiagnostics`（サイドチャット）を両方実行します。どちらも 3 種類のプロトコルを対象とし、合わせて 913 ケースです。
 
 <!-- i18n-section: interactive-byte-patches -->

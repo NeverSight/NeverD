@@ -2188,6 +2188,8 @@ Linux의 두 네이티브 테스트에서는 `run_x11_desktop.py`가 Openbox의 
 
 `ChatReplayWorkspace`에서는 테스트 서버가 재시도 요청을 받은 뒤에 `retry.json`을 읽고, 비정상 종료를 재현할 때까지 응답을 보류합니다. Windows에서는 파일을 읽기 위해 열어 두면 예약된 재시도 기록을 교체하지 못할 수 있습니다.
 
+`ChatReplayEnvelopes`에서는 테스트 서버가 응답의 일부를 보내기 전에 파일 메타데이터를 기록합니다. `conversation.json`이 변경된 후에만 파일을 열고, 생성 중인 응답과 초안(있는 경우)을 같은 스냅샷에서 확인합니다.
+
 오프라인 채팅 검증에는 `ChatDiagnostics`(기본 채팅 및 공통 테스트)와 `ChatSideDiagnostics`(사이드 채팅)를 모두 실행합니다. 각 그룹은 세 프로토콜을 모두 다루며 두 그룹을 합치면 서로 다른 913개 사례입니다.
 
 <!-- i18n-section: interactive-byte-patches -->

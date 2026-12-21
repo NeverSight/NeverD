@@ -2317,6 +2317,11 @@ richiesta prima di leggere `retry.json`. Tenere la risposta in sospeso fino
 all’arresto simulato. In Windows un file aperto in lettura può impedire la
 sostituzione del record del tentativo pianificato.
 
+In `ChatReplayEnvelopes`, registra i metadati del file prima che il server
+di prova invii la risposta parziale. Attendi che `conversation.json` cambi
+prima di aprirlo. Verifica la risposta in corso e l’eventuale bozza nella
+stessa versione del file.
+
 Per i 913 casi di chat offline eseguire sia `ChatDiagnostics` (chat
 principale e test comuni) sia `ChatSideDiagnostics` (chat laterale).
 Entrambi i gruppi coprono tutti e tre i protocolli.

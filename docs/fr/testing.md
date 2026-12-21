@@ -2335,6 +2335,11 @@ nouvelle requête avant de lire `retry.json`. Garder la réponse en attente
 jusqu’à la panne simulée. Sous Windows, un fichier ouvert en lecture peut
 empêcher le remplacement de la tentative planifiée.
 
+Dans `ChatReplayEnvelopes`, relever les métadonnées du fichier avant
+l’envoi de la réponse partielle par le serveur de test. Attendre que
+`conversation.json` change avant de l’ouvrir. Vérifier la réponse en cours
+et l’éventuel brouillon dans la même version du fichier.
+
 Pour les 913 cas de discussion hors ligne, lancez `ChatDiagnostics`
 (discussion principale et tests communs) et `ChatSideDiagnostics`
 (discussion latérale). Chaque groupe couvre les trois protocoles.

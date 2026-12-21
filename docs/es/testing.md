@@ -2321,6 +2321,11 @@ reintento antes de leer `retry.json` y retén la respuesta hasta simular el
 cierre inesperado. En Windows, una lectura en curso puede impedir que se
 sustituya el registro del reintento programado.
 
+En `ChatReplayEnvelopes`, registra los metadatos del archivo antes de que
+el servidor de prueba envíe la respuesta parcial. Espera a que cambie
+`conversation.json` antes de abrirlo. Comprueba la respuesta en curso y
+el borrador, si lo hay, en la misma instantánea.
+
 Las 913 pruebas de chat sin conexión requieren `ChatDiagnostics` (chat
 principal y pruebas comunes) y `ChatSideDiagnostics` (chat lateral). Ambos
 grupos cubren los tres protocolos.

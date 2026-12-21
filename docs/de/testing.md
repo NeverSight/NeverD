@@ -2335,6 +2335,10 @@ Testserver die Wiederholungsanfrage erhalten hat. Die Antwort bis zum
 simulierten Absturz zurückhalten. Unter Windows kann ein offener Lesezugriff
 das Ersetzen des geplanten Eintrags verhindern.
 
+In `ChatReplayEnvelopes` die Dateimetadaten erfassen, bevor der Testserver
+die Teilantwort sendet. `conversation.json` erst nach einer Änderung öffnen.
+Die laufende Antwort und einen etwaigen Entwurf im selben Stand prüfen.
+
 Für die 913 Offline-Tests sind `ChatDiagnostics` (Hauptchat und gemeinsame
 Tests) und `ChatSideDiagnostics` (Seitenchat) erforderlich. Beide Gruppen
 prüfen alle drei Protokolle.

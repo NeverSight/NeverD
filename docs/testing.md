@@ -7510,6 +7510,10 @@ In `ChatReplayWorkspace`, let the test server receive the retry before reading
 `retry.json`, then hold the response until the simulated crash. On Windows an
 open reader can prevent replacement of the scheduled receipt.
 
+In `ChatReplayEnvelopes`, record the file metadata before the test server
+sends the partial reply. Wait for `conversation.json` to change before
+opening it. Check the running reply and any draft in the same snapshot.
+
 For the 913 offline chat cases run both `ChatDiagnostics` (main chat and
 shared panels) and `ChatSideDiagnostics` (side chat). Each covers all three
 protocols.
