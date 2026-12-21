@@ -5814,6 +5814,74 @@ TEST(FastDecompile, AValueIsCountedAfterTheOperandsItsBlockMarked) {
       << Text;
 }
 
+// A loop whose head asks whether to go on, before anything else is written
+// for the loop, opens with that test.
+TEST(FastDecompile, ALoopWhoseHeadOnlyTestsOpensWithTheTest) {
+  static constexpr uint8_t Code[] = {
+      0x8d, 0x47, 0x01, 0xc3, 0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x31, 0xc0, 0x48, 0x39, 0xf7, 0x73, 0x09, 0x48,
+      0x01, 0xf8, 0x48, 0x83, 0xc7, 0x01, 0xeb, 0xf2, 0xc3, 0x0f, 0x1f, 0x40,
+      0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x31, 0xc0, 0x48, 0x39, 0xf7, 0x72, 0x02, 0xeb, 0x09, 0x48, 0x01, 0xf8,
+      0x48, 0x83, 0xc7, 0x01, 0xeb, 0xf0, 0x48, 0x83, 0xc0, 0x01, 0xc3, 0x66,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x31, 0xc0, 0xc7, 0x02,
+      0x00, 0x00, 0x00, 0x00, 0x48, 0x39, 0xf7, 0x73, 0x09, 0x48, 0x01, 0xf8,
+      0x48, 0x83, 0xc7, 0x01, 0xeb, 0xec, 0xc3, 0x66, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x48, 0x39, 0xf7, 0x73, 0x0b, 0x80, 0x3f, 0x00,
+      0x74, 0x06, 0x48, 0x83, 0xc7, 0x01, 0xeb, 0xf0, 0x48, 0x89, 0xf8, 0xc3,
+      0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x53, 0x48, 0x89, 0xfb, 0x48, 0x89, 0xdf, 0xe8, 0x64, 0xff, 0xff, 0xff,
+      0x85, 0xc0, 0x74, 0x06, 0x48, 0x83, 0xc3, 0x01, 0xeb, 0xee, 0x48, 0x89,
+      0xd8, 0x5b, 0xc3, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0x85, 0xd2, 0x75, 0x06,
+      0x48, 0x83, 0xc7, 0x05, 0xeb, 0x0b, 0x48, 0x39, 0xf7, 0x73, 0x06, 0x48,
+      0x83, 0xc7, 0x01, 0xeb, 0xf5, 0x48, 0x89, 0xf8, 0xc3};
+  const std::string Text =
+      fasttest::decompile(sysvCaller(Code, "unused"), {{0x401000, "g"},
+                                                       {0x401010, "count"},
+                                                       {0x401030, "stay"},
+                                                       {0x401050, "wrote"},
+                                                       {0x401070, "both"},
+                                                       {0x401090, "called"},
+                                                       {0x4010b0, "elsed"}});
+  const auto Has = [&](const char *Name, const char *Part) {
+    return functionText(Text, Name).find(Part) != std::string::npos;
+  };
+  // The way the jump takes leaves the loop, or the way it does not.
+  EXPECT_TRUE(Has("count", "    rax = 0;\n    while (rsi > rdi) {\n"
+                           "        rax = rax + rdi;\n"
+                           "        rdi = rdi + 1;\n    }\n"
+                           "    return rax;\n"))
+      << Text;
+  EXPECT_TRUE(Has("stay", "    while (rdi < rsi) {\n"
+                          "        rax = rax + rdi;\n"
+                          "        rdi = rdi + 1;\n    }\n"
+                          "    return rax + 1;\n"))
+      << Text;
+  // What the head writes before its test is written each time round: the
+  // test stays after it.
+  EXPECT_TRUE(Has("wrote", "    while (1) {\n"
+                           "        *(uint32_t *)rdx = 0;\n"
+                           "        if (rsi <= rdi) break;\n"))
+      << Text;
+  // Tests joined into one condition open the loop together, and so does a
+  // test of what a call gives.
+  EXPECT_TRUE(Has("both", "    while (rsi > rdi && *(uint8_t *)rdi != 0) {\n"
+                          "        rdi = rdi + 1;\n    }\n"))
+      << Text;
+  EXPECT_TRUE(Has("called", "    while ((uint32_t)g(rbx) != 0) {\n"
+                            "        rbx = rbx + 1;\n    }\n"))
+      << Text;
+  EXPECT_EQ(Text.find("break;"), Text.rfind("break;")) << Text;
+  // Leaving such a loop is running off its end, to what follows it: the
+  // other way of a choice it ends is an `else`.
+  EXPECT_TRUE(Has("elsed", "    if (rdx != 0) {\n"
+                           "        while (rsi > rdi) {\n"
+                           "            rdi = rdi + 1;\n        }\n    }\n"
+                           "    else {\n        rdi = rdi + 5;\n    }\n"
+                           "    return rdi;\n"))
+      << Text;
+}
+
 // A slot of the frame the text writes as one variable is that variable
 // wherever it is read, and two operands of an operation that gives the same
 // either way round stand in the order the code computed them.
@@ -6061,11 +6129,11 @@ TEST(FastDecompile, AParameterReadAByteAtATimeIsAPointerToBytes) {
                "    return *(uint8_t *)local_10;\n}");
   // A register the text assigns stays a number.
   Has("walks", "walks(uint64_t rdi)\n");
-  Has("walks", "if (*(uint8_t *)rdi == 0) break;");
+  Has("walks", "while (*(uint8_t *)rdi != 0) {");
   Has("walks", "rdi = rdi + 1;");
   // A pointer kept in a slot is moved as one, and given back as a number.
-  Has("walk", "walk(uint8_t *local_10 /* rdi */)\n{\n    while (1) {\n"
-              "        if (*local_10 == 0) break;\n"
+  Has("walk", "walk(uint8_t *local_10 /* rdi */)\n{\n"
+              "    while (*local_10 != 0) {\n"
               "        local_10 = local_10 + 1;\n    }\n"
               "    return (uint64_t)local_10;\n}");
   Has("back", "        local_10 = local_10 - 1;\n");
@@ -6441,7 +6509,8 @@ TEST(FastDecompile, ATestThatRepeatsItsLoopIsNotJoinedToTheOneBefore) {
 
 // A way out of a loop that only passes a block that writes nothing, on to
 // where the loop's `break` goes, is that `break`: the return after the loop
-// is written once, not copied into the branch.
+// is written once, not copied into the branch. The test the loop's head
+// starts with is the loop's own, in the line that opens it.
 //
 //   find: 1: cmpl $-1, (%rdi); je 3f; cmp %esi, (%rdi); jne 2f; jmp 3f;
 //         2: add $8, %rdi; jmp 1b; 3: mov 4(%rdi), %eax; ret
@@ -6454,7 +6523,12 @@ TEST(FastDecompile, AWayToWhereALoopLeavesIsItsBreak) {
                           0xff, 0x83, 0xc0, 0x01, 0xc3};
   const std::string Find = functionText(
       decompileCode(Code, {{0x401000, "find"}, {0x401020, "reader"}}), "find");
-  EXPECT_EQ(timesWritten(Find, "break;"), 2u) << Find;
+  EXPECT_NE(Find.find("    while (*(uint32_t *)rdi != 0xffffffff) {\n"
+                      "        if (*(uint32_t *)rdi == rsi) break;\n"
+                      "        rdi = rdi + 8;\n    }\n"),
+            std::string::npos)
+      << Find;
+  EXPECT_EQ(timesWritten(Find, "break;"), 1u) << Find;
   EXPECT_EQ(timesWritten(Find, "return "), 1u) << Find;
   EXPECT_EQ(Find.find("goto"), std::string::npos) << Find;
 }

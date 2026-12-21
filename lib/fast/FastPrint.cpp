@@ -4295,6 +4295,44 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
     Loop.Waits = true;
     return true;
   }
+  // A loop whose head asks whether to go on, before anything else is
+  // written for the loop, opens with that test: `while (i < n) {`. One way
+  // leaves as the loop's `break` does and the other goes on into the loop.
+  // The test is computed each time round either way, and a `continue`
+  // comes to it as it came to the head.
+  if (!Dry && !Around.empty() && Around.back().IsLoop &&
+      Around.back().Head == X && !Around.back().Waits && !TestsAtTop[X] &&
+      Out->size() == Around.back().LineEnd &&
+      (Then == Arm::Break) != (Else == Arm::Break)) {
+    const bool Leaves = Then == Arm::Break;
+    if (const Arm On = Leaves ? Else : Then;
+        On == Arm::Falls || On == Arm::Inline) {
+      Enclosing &Loop = Around.back();
+      Out->resize(Loop.LineBegin);
+      if (LineMarks)
+        for (auto &Mark : llvm::reverse(*LineMarks)) {
+          if (Mark.first <= Loop.LineBegin)
+            break;
+          Mark.first = Loop.LineBegin;
+        }
+      mark(End.Address);
+      for (const JoinedTest &Test : llvm::drop_begin(Whole.Tests))
+        for (const Statement &Joined :
+             Body->statements(Body->Blocks[Test.Block]))
+          mark(Joined.Address);
+      Out->append(4 * (Level - 1), ' ');
+      Out->append("while (");
+      tests(Whole, Whole.Tests.size(), /*Negated=*/Leaves, PrecLowest);
+      Out->append(") {\n");
+      Loop.LineEnd = Out->size();
+      Done();
+      passTo(Arm::Break, Leaves ? Whole.TakenFrom : Whole.ElseFrom,
+             Leaves ? Whole.Taken : Whole.Else);
+      Loop.BreakUsed = true;
+      return Leaves ? arm(Else, Whole.ElseFrom, Whole.Else, Next)
+                    : arm(Then, Whole.TakenFrom, Whole.Taken, Next);
+    }
+  }
   // The test a loop's text ends with, one way going round and the other
   // leaving the loop, is the loop's own where it holds whenever the loop
   // is entered: the line that opens the loop carries it, and nothing is

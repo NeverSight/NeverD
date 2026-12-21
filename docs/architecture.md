@@ -18280,9 +18280,15 @@ loop holds nothing but tests from its head to that one, which are then one
 condition as the source's `while (a && b);` is. A loop whose head's test,
 with the tests joined to it, sends one way round again and the other to
 where the loop's `break` goes, and that writes nothing else, is written as
-that statement: `while (c);`, with no body. A loop that computes something
-for its test under a name computes it each time round and keeps the body
-that holds the name: `while (1) { v = ...; if (...) break; }`. A call whose integer
+that statement: `while (c);`, with no body. A loop whose head asks whether
+to go on before anything else is written for the loop, one way leaving as
+the loop's `break` does and the other going on into the loop, opens with
+that test: `while (i < n) {`. The test is computed each time round either
+way, and a `continue` comes to it as it came to the head; this is how a
+`for` or `while` reads in code that keeps the source's shape. A loop that
+computes something for its test under a name computes it each time round
+and keeps the body that holds the name:
+`while (1) { v = ...; if (...) break; }`. A call whose integer
 result only its block's test reads, once and among constants, with no later
 block handed what the call left, is written in the test: `if (f(a) == 0)`.
 The test may read memory through that result, which it can only do after
