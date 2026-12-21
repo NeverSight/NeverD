@@ -250,7 +250,9 @@ void ResearchRuntime::reply(Call call, QJsonObject result) {
     NphTools::succeed(call, result);
 }
 bool ResearchRuntime::audit(QJsonObject event, QString &error) {
-  event["time"] = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+  const auto now = QDateTime::currentDateTimeUtc();
+  LastActivityAtMs = now.toMSecsSinceEpoch();
+  event["time"] = now.toString(Qt::ISODateWithMs);
   event["runId"] = RunId;
   event["elapsedMs"] = Clock.elapsed();
   for (auto *loop : Nodes)
@@ -679,6 +681,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   LastTool.clear();
   TraceRevision = FinishedTools = FailedTools = EvidenceCount = 0;
   Clock.start();
+  LastActivityAtMs = QDateTime::currentMSecsSinceEpoch();
   Budget = options.Budget ? std::move(options.Budget)
                           : std::make_shared<RunBudget>();
   Budget->Steps = 0;
@@ -2022,9 +2025,12 @@ QVariantMap ResearchRuntime::contextUsage() const {
   if (compactOnly() && !Running)
     usage["manualUsage"] = TurnUsage["phases"].toObject().toVariantMap();
   double liveTps = 0;
+  qint64 activity = LastActivityAtMs;
   if (Running)
-    for (const auto *loop : Nodes)
+    for (const auto *loop : Nodes) {
       liveTps += loop->liveTps();
+      activity = qMax(activity, loop->modelClient().lastProgressAtMs());
+    }
   // Run totals include all participants. They never change the context ring
   // or the history passed to a subsequent request.
   QVariantMap run{
@@ -2041,6 +2047,12 @@ QVariantMap ResearchRuntime::contextUsage() const {
       {"finishedTools", FinishedTools},
       {"failedTools", FailedTools},
       {"evidenceCount", EvidenceCount}};
+  if (Running) {
+    const auto &client = Root->modelClient();
+    run["receiving"] = client.running() && client.lastProgressAtMs() > 0;
+    run["lastActivityAtMs"] = activity;
+    run["quietAfterMs"] = kQuietRunMs;
+  }
   if (!Root->answerEffort().isEmpty())
     run["effort"] = Root->answerEffort().toVariantMap();
   usage.insert("run", run);

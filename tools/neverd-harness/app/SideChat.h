@@ -56,6 +56,7 @@ public:
   ResearchRuntime *chatRuntime() { return &Runtime; }
   QString runId() const { return Runtime.runId(); }
   QVariantList execution() const { return Runtime.execution(); }
+  QVariantList progress() const { return Runtime.progress(); }
   QVariantMap contextUsage() const;
   ToolAccess Access = ToolAccess::Full;
   QString ToolHome, WorkerPath;

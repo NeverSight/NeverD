@@ -797,6 +797,10 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>No update for %1</source>
+        <translation>已有 %1 沒有新進展</translation>
+    </message>
+    <message>
         <source>Message actions</source>
         <translation>訊息操作</translation>
     </message>
@@ -1573,6 +1577,22 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ExecutionView</name>
+    <message>
+        <source>Receiving model output…</source>
+        <translation>正在接收模型輸出…</translation>
+    </message>
+    <message>
+        <source>Subtasks finished: %1/%2</source>
+        <translation>已結束的子任務：%1/%2</translation>
+    </message>
+    <message>
+        <source>Follow up in draft</source>
+        <translation>在草稿中追問</translation>
+    </message>
+    <message>
+        <source>Continue with %1:</source>
+        <translation>請用 %1 繼續處理：</translation>
+    </message>
     <message>
         <source>Show all · %1</source>
         <translation>全部展開 · %1</translation>

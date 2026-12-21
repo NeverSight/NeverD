@@ -72,6 +72,7 @@ public:
   bool steer(const QString &inputId, const QString &text);
   NphTools &tools() { return Tools; }
   ModelClient &modelClient() { return Client; }
+  const ModelClient &modelClient() const { return Client; }
   QString id() const { return Id; }
   QString requestText() const { return Prompt; }
   QString status() const { return Status; }

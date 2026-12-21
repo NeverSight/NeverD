@@ -5995,13 +5995,26 @@ private slots:
                     {"steps", 1},
                     {"finishedTools", 0},
                     {"activeTools", 0}};
-    bool judging = false;
+    bool judging = false, delegating = false;
     const auto publish = [&] {
+      const auto children = [&](const QString &name) {
+        if (!delegating)
+          return QVariantList{};
+        return QVariantList{QVariantMap{{"runId", "live"},
+                                        {"depth", 1},
+                                        {"label", "first"},
+                                        {"state", "succeeded"}},
+                            QVariantMap{{"runId", "live"},
+                                        {"depth", 1},
+                                        {"label", name},
+                                        {"state", "queued"}}};
+      };
       const QVariantMap side{
+          {"progress", children("side_check")},
           {"contextUsage",
            QVariantMap{{"run", run}, {"judgingEffort", judging}}}};
       auto backend = side;
-      backend["progress"] = QVariantList{};
+      backend["progress"] = children(QString(64, 'm'));
       backend["sideChat"] = side;
       list->setProperty("backend", backend);
       list->setProperty("messages", QVariantList{entry});
@@ -6017,6 +6030,16 @@ private slots:
     publish();
     QTRY_COMPARE(progress(), "Waiting for the model…");
     QVERIFY(effort().isEmpty());
+    entry["createdAt"] = QDateTime::currentDateTimeUtc().addSecs(-125).toString(
+        Qt::ISODateWithMs);
+    run["lastActivityAtMs"] = QDateTime::currentMSecsSinceEpoch() - 65000;
+    run["quietAfterMs"] = 15000;
+    publish();
+    QTRY_VERIFY(progress().contains("No update for 1m "));
+    run["receiving"] = true;
+    run["lastActivityAtMs"] = QDateTime::currentMSecsSinceEpoch();
+    publish();
+    QTRY_COMPARE(progress(), "Receiving model output…");
     judging = true;
     publish();
     QTRY_COMPARE(effort(), "Choosing reasoning effort…");
@@ -6065,11 +6088,10 @@ private slots:
     entry["text"] = "Hello";
     publish();
     QTRY_COMPARE(progress(), "Writing reply…");
-    entry["createdAt"] = QDateTime::currentDateTimeUtc().addSecs(-125).toString(
-        Qt::ISODateWithMs);
     run["revision"] = 1;
     run["activeTools"] = 2;
     run["tool"] = "read_project_file";
+    delegating = true;
     auto prefs = appearance.preferences();
     for (auto *name : {"dark", "hc-dark", "light", "hc-light"}) {
       prefs["theme"] = name;
@@ -6078,6 +6100,13 @@ private slots:
       publish();
       QTRY_COMPARE(effort(), "Effort: Auto → Low · Short opening message");
       QTRY_VERIFY(progress().contains("× 2"));
+      QVERIFY(progress().contains("Subtasks finished: 1/2"));
+      QTRY_VERIFY(visibleItem(list, "subagentName"));
+      const auto *child = visibleItem(list, "subagentName");
+      QTRY_COMPARE(child->property("text").toString(),
+                   appearance.light() ? QString("side_check")
+                                      : QString(64, 'm'));
+      QTRY_VERIFY(child->width() <= 0.4 * list->width());
       QVERIFY(progress().contains("Steps: 1"));
       QTRY_VERIFY(visibleItem(list, "runElapsed") &&
                   visibleItem(list, "runElapsed")
@@ -6088,6 +6117,7 @@ private slots:
     }
     // A streaming side answer owns its Copy button. No orphan tools row
     // below the execution log, even when the effort description wraps.
+    delegating = false;
     entry["text"] = "A reply in progress";
     list->setProperty("sideContext", true);
     publish();
@@ -6121,8 +6151,11 @@ private slots:
     QTRY_VERIFY(progress().contains("Failed: 1"));
     QTRY_COMPARE(effort(), "Effort: Auto → High · Tool failure");
     run["id"] = "other";
+    delegating = true;
+    run["lastActivityAtMs"] = QDateTime::currentMSecsSinceEpoch() - 65000;
     publish();
     QTRY_COMPARE(progress(), "Writing reply…");
+    QVERIFY(!visibleItem(list, "subagentName"));
     QTRY_VERIFY(effort().isEmpty());
     QVERIFY(!visibleItem(list, "runElapsed"));
     entry["status"] = "succeeded";
@@ -7081,10 +7114,14 @@ ChatTranscript {
     width: 480; height: 420
     property color neutral: Theme.secondary
     property string attached: ""
+    property string draft: ""
+    onReuseRequested: prompt => draft = prompt
     property int reads: 0
     backend: QtObject {
         property bool running: false
         property bool reviewBusy: false
+        property string toolAccess: "full"
+        property var activeProject: ({sessionId: "main"})
         function attachPassage(text, title, side, id, start) { list.attached = id + ":" + start + ":" + text }
         function execution(id) {
             list.reads++
@@ -7093,6 +7130,9 @@ ChatTranscript {
                 rows.push({id: "r" + i, name: "tool", state: i === 1 ? "failed" : "succeeded",
                     elapsedMs: i * 100, arguments: {query:"item " + i}, extra:"internal",
                     result: i === 1 ? {error:"Not found"} : {truncated:true, preview:"OK"}})
+            rows[7].taskName = "batch_check"
+            rows[7].taskSessionId = "main"
+            rows[7].name = "spawn_subagent"
             return rows
         }
     }
@@ -7142,6 +7182,18 @@ ChatTranscript {
     QTRY_VERIFY(find("executionRow:r1") && find("executionRow:r8"));
     QVERIFY(!find("executionRow:r0"));
     QCOMPARE(list->property("reads").toInt(), 1);
+    click("executionRow:r7");
+    QTRY_VERIFY(find("followupSubagent:r7"));
+    QCOMPARE(list->property("draft").toString(), "");
+    click("followupSubagent:r7");
+    const auto draft = list->property("draft").toString();
+    QVERIFY(draft.contains("followup_subagent"));
+    QVERIFY(draft.contains("batch_check"));
+    QVERIFY(!draft.contains("object_id"));
+    QVERIFY(!draft.contains("item 7"));
+    eval("backend.activeProject = ({sessionId:'other'})");
+    QTRY_VERIFY(!find("followupSubagent:r7"));
+    click("executionRow:r7");
     // Copy exactly one displayed call or the failed subset, not other
     // history, non-public fields or a second synchronous read.
     const auto copied = [] {

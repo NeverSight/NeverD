@@ -29,6 +29,8 @@ inline constexpr int kToolNameDigestCharacters = 12;
 inline constexpr int kToolProcessPollMs = 20;
 // Claude and Copilot report pending while a stdio server starts.
 inline constexpr int kClientStatusPollMs = 250;
+// Presentation only. Silence is not a timeout or a reason to retry.
+inline constexpr int kQuietRunMs = 15000;
 inline constexpr int kStorageVersion = 1;
 inline constexpr qint64 kMaxStateBytes = 8 * 1024 * 1024;
 // Base64 client file plus restore metadata, optionally sealed and Base64

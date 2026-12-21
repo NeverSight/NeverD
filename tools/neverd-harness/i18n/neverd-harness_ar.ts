@@ -797,6 +797,10 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>No update for %1</source>
+        <translation>لا تحديث منذ %1</translation>
+    </message>
+    <message>
         <source>Message actions</source>
         <translation>إجراءات الرسالة</translation>
     </message>
@@ -1573,6 +1577,22 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ExecutionView</name>
+    <message>
+        <source>Receiving model output…</source>
+        <translation>جارٍ تلقّي مخرجات النموذج…</translation>
+    </message>
+    <message>
+        <source>Subtasks finished: %1/%2</source>
+        <translation>المهام الفرعية المنتهية: %1/%2</translation>
+    </message>
+    <message>
+        <source>Follow up in draft</source>
+        <translation>متابعة في المسودة</translation>
+    </message>
+    <message>
+        <source>Continue with %1:</source>
+        <translation>المتابعة باستخدام %1:</translation>
+    </message>
     <message>
         <source>Show all · %1</source>
         <translation>عرض الكل · %1</translation>

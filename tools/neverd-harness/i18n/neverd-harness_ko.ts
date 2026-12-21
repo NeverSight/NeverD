@@ -797,6 +797,10 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>No update for %1</source>
+        <translation>%1 동안 업데이트 없음</translation>
+    </message>
+    <message>
         <source>Message actions</source>
         <translation>메시지 작업</translation>
     </message>
@@ -1573,6 +1577,22 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ExecutionView</name>
+    <message>
+        <source>Receiving model output…</source>
+        <translation>모델 출력 수신 중…</translation>
+    </message>
+    <message>
+        <source>Subtasks finished: %1/%2</source>
+        <translation>종료된 하위 작업: %1/%2</translation>
+    </message>
+    <message>
+        <source>Follow up in draft</source>
+        <translation>초안에서 추가 질문</translation>
+    </message>
+    <message>
+        <source>Continue with %1:</source>
+        <translation>%1을(를) 사용하여 계속하세요:</translation>
+    </message>
     <message>
         <source>Show all · %1</source>
         <translation>모두 보기 · %1</translation>

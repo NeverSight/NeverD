@@ -9689,6 +9689,45 @@ private slots:
     QTRY_VERIFY(!controller.running());
   }
 
+  void liveRunTracksDecodedDeltasNotHeartbeats() {
+    QTemporaryDir directory;
+    QString error;
+    auto project =
+        ProjectStore::create(directory.filePath("project"), "Notes", error);
+    QVERIFY2(project, qPrintable(error));
+    Server server;
+    ModelProfile profile;
+    profile.Model = "fixture";
+    profile.BaseUrl = server.url();
+    ResearchRuntime runtime;
+    QSignalSpy done(&runtime, &ResearchRuntime::finished);
+    QSignalSpy text(&runtime, &ResearchRuntime::textDelta);
+    const auto run = [&] { return runtime.contextUsage()["run"].toMap(); };
+    QVERIFY(runtime.start(*project, profile, {}, {}, "Listen", {}, {}, error));
+    QVERIFY(server.waitForRequest(0));
+    const auto start = run()["lastActivityAtMs"].toLongLong();
+    QVERIFY(start > 0);
+    QVERIFY(run()["quietAfterMs"].toInt() > 0);
+    auto socket = server.Sockets[0];
+    socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                  "Connection: close\r\n\r\n: heartbeat\n\n");
+    socket->flush();
+    QTest::qWait(50);
+    QCOMPARE(run()["lastActivityAtMs"].toLongLong(), start);
+    QVERIFY(!run()["receiving"].toBool());
+    socket->write(sseEvent({{"type", "response.reasoning_summary_text.delta"},
+                            {"delta", "not a public answer"}}));
+    socket->flush();
+    QTRY_VERIFY(run()["receiving"].toBool());
+    QVERIFY(run()["lastActivityAtMs"].toLongLong() > start);
+    QVERIFY(text.isEmpty());
+    QVERIFY(
+        !QJsonDocument::fromVariant(run()).toJson().contains("not a public"));
+    runtime.cancel();
+    QTRY_COMPARE(done.size(), 1);
+    QVERIFY(!run().contains("lastActivityAtMs"));
+    QVERIFY(!run().contains("receiving"));
+  }
   void modelStreamUsesProgressTimeout_data() {
     QTest::addColumn<bool>("progress");
     QTest::newRow("thinking-deltas-extend-the-investigation") << true;

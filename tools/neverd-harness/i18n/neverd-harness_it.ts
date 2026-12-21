@@ -797,6 +797,10 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>No update for %1</source>
+        <translation>Nessun aggiornamento da %1</translation>
+    </message>
+    <message>
         <source>Message actions</source>
         <translation>Azioni sul messaggio</translation>
     </message>
@@ -1573,6 +1577,22 @@ Revisione dell’analisi %3 · %4</translation>
 </context>
 <context>
     <name>ExecutionView</name>
+    <message>
+        <source>Receiving model output…</source>
+        <translation>Ricezione della risposta del modello…</translation>
+    </message>
+    <message>
+        <source>Subtasks finished: %1/%2</source>
+        <translation>Sottoattività terminate: %1/%2</translation>
+    </message>
+    <message>
+        <source>Follow up in draft</source>
+        <translation>Continua in bozza</translation>
+    </message>
+    <message>
+        <source>Continue with %1:</source>
+        <translation>Continua con %1:</translation>
+    </message>
     <message>
         <source>Show all · %1</source>
         <translation>Mostra tutto · %1</translation>

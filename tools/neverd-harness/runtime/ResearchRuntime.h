@@ -236,6 +236,7 @@ private:
   QString LastTool;
   int TraceRevision = 0, FinishedTools = 0, FailedTools = 0, EvidenceCount = 0;
   QElapsedTimer Clock;
+  qint64 LastActivityAtMs = 0;
   QJsonObject TurnUsage;
   bool Running = false;
   bool Cancelling = false;

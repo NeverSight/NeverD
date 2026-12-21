@@ -3178,10 +3178,17 @@ to pause automatic following; scroll to the bottom or choose **Jump to latest**
 to resume. Tool arguments and private reasoning are not displayed as answer
 text. A checked submission appears only after validation.
 
-A status line distinguishes waiting for the model, writing and tool activity.
+A status line distinguishes waiting, receiving model output, writing a reply
+and tool activity. After 15 seconds without a new event it also shows the
+time since the last update. Decoded output from a child counts; network
+heartbeats do not. Silence does not imply a timeout or trigger a retry.
 It shows the current or latest tool, concurrent calls, step, results, failures
 and saved evidence when available. Expand the arrow for the execution log and
 token usage. The folded status uses live counters without loading log details.
+For a batch it shows one pending worker and the number finished. Expand to
+inspect all workers. In a successful named delegation's details, **Follow up
+in draft** inserts its address into this chat's composer. Add the assignment
+and review it before sending. The button does not send a message or run a tool.
 Click a finished reply's failure count to inspect just those calls. When
 available, the first line of the error appears under each failed call.
 Expand a row to see the request and result. **Copy tool call** copies one
