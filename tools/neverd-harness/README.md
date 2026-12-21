@@ -430,6 +430,8 @@ The adjacent copy button always copies the complete value.
 For more room, click the projects toggle at the start of the title bar
 or press **Ctrl+Shift+B** (**⇧⌘B**). Toggle it again to restore the same
 project list and width. This leaves the side chat and your draft alone.
+Object and conversation headings keep **+** in the same place, with no
+count badge. Screen readers still announce each total.
 If only the conversation title fits, hover over it to see the project too.
 
 With the main input focused, **Ctrl+Tab** and **Ctrl+Shift+Tab** move to
@@ -549,7 +551,8 @@ macOS, except for tab cycling). **Ctrl+/** lists editor shortcuts.
 | Navigate | **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through files and the open diff. **Ctrl+L** goes to a line or range. **Alt+Z** toggles wrapping. |
 | Indent | **Tab** indents one level; **Shift+Tab** removes a level. If the selection ends in column one, that line does not change. |
 | Move or duplicate | **Alt+Up/Down** moves the current line or selected lines. Add **Shift** to copy them instead. Each action can be undone in one step. |
-| Edit | **Ctrl+F** finds text. **Ctrl+H** adds replacement controls. **Enter** and **Shift+Enter** step through matches. Replace all is one undo step. |
+| Find | **Ctrl+F** finds text. **Enter** or **F3** moves to the next match. Hold **Shift** to go back. **Alt+W** toggles whole words (**⌘⌥W** on macOS). |
+| Replace | **Ctrl+H** adds replacement controls. To limit edits, select text and enable **Find in selection** (**Alt+L**, **⌘⌥L** on macOS). The range follows edits until you turn it off or close Find. Replace all is one undo step. |
 | Save or leave | **Ctrl+S** saves a file. **Ctrl+Shift+S** saves modified tabs. **Ctrl+W** closes the current tab. Back returns to chat. Unsaved changes require a choice. |
 | Switch panes | **Ctrl+B** toggles the sidebar. **Ctrl+Shift+E** shows files; **Ctrl+Shift+G** opens source control. |
 
@@ -562,16 +565,34 @@ edits you want to keep before choosing **Reload from disk**. Edits are
 manual: they give neither the model nor the workbench plugin access to the
 buffers, Git or a new write tool. They do not apply investigation proposals.
 
-**Review and commit.** Open **Git** in **Files** or the editor. The
-project folder must be the root of an existing Git working tree, with a
-Git executable on `PATH` outside the project. Choose **Trust and open Git**
-only for a repository you trust: local filters and hooks can run. This
-choice lasts for the editor session, not every project or model.
+**Open or initialize Git.** Open **Git** in **Files** or the editor.
+Use a Git executable on `PATH` outside the project. Choose **Trust and
+open Git** only for a folder you trust: local filters and hooks can run.
+This choice lasts for the editor session. Git controls are for the user,
+not the model, and opening a project does not contact a remote.
+
+Use the root of the working tree. For a folder not already in a repository,
+choose an initial branch (default `main`) and **Initialize repository**.
+This creates the local Git metadata without staging, committing or
+publishing anything. A subfolder of a repository cannot initialize another
+one here. Configure your Git name and email before the first commit.
+
+Use **Filter by path** in the Git pane (**Ctrl+F** while the pane has
+focus) to narrow both lists. **Enter** opens the first available match;
+**Esc** clears and closes the filter. This does not change the index:
+the commit review still shows **all** staged paths.
 
 Select a path in **Changes** to compare saved contents with the index,
 or in **Staged** to compare the index with HEAD. Use **+** and **−** to
 stage and unstage one path at a time. The diff shows old and new line
-numbers separately. **F7** and **Shift+F7** step through change blocks.
+numbers separately. In a wide editor, **Compare side by side** aligns the
+old and new lines in each block. It shows just the patch, not the full
+files. Choose **Unified diff** for the full patch headers; Find, Go to line
+and Word wrap also return to that view. **F7** and **Shift+F7** step
+through change blocks in either view. From a block header, the pencil
+opens the first change in the saved working file, not a staged or dirty
+version.
+
 For a modified text file, put the cursor in a block and choose **Stage
 block** or **Unstage block** (**Ctrl+Enter**, **⌘Return** on macOS). This
 changes just that block in the index, not the working file. If the reviewed
@@ -583,11 +604,39 @@ line. While that buffer is clean, click its gutter marks to jump back to
 the reviewed changes. The editor can open either the saved or staged
 diff directly. Check both if the file appears in both lists.
 
-Enter a commit message, review the list,
-then choose **Commit staged**. The commit includes **all** staged changes,
+**Commit locally.** Enter a commit message and choose **Review staged**.
+Check the list, then choose **Commit staged**. This includes **all** staged changes,
 including any staged elsewhere, and does not push. A changed branch or
 index requires another review. Finish conflicts and in-progress operations
 outside Harness. Diff previews are limited to 256 KiB of UTF-8 text.
+
+**Commit history.** The history icon in the Git pane opens the current
+branch’s commits, newest first, in pages of 40. Pick a commit to see
+changed files or copy its full ID. Select a file to read its patch, even
+if it has since been deleted. In either list, use Up and Down to browse
+and Enter to open the highlighted item. A merge is compared with its
+first parent. Historical patches have no edit or stage action.
+
+**Publish and update a branch.** Choose **Fetch or push…**. Select a remote
+or use **Add remote** to save the address of an existing repository. Adding
+a remote does not create a hosted repository or send commits. Use HTTPS,
+SSH or an absolute local path. Configure authentication in Git; do not
+paste credentials into the URL. Check the resolved address, destination
+branch and commit ID:
+
+- **Publish branch** pushes the reviewed commit and its history, and sets
+  the upstream for a branch that has none. **Push** updates the reviewed
+  remote branch. Neither action force-pushes, stages working files or
+  publishes unrelated branches. A changed branch or destination requires
+  a fresh review. History containing protected project state or registered
+  object paths is not published here.
+- **Fetch** updates the remote-tracking branch. The arrows beside the
+  upstream show commits ahead and behind the last known remote state.
+  Fetch does not merge, check out files or change editor buffers. If
+  your branch is behind its tracked destination, **Push** is unavailable
+  until you integrate those changes outside Harness and refresh or fetch
+  again. This does not block a different push address or another remote.
+  If Git cannot confirm a push, check the remote before trying again.
 
 For a finished answer taller than the reading pane, choose **Reply outline**
 at the bottom of the pane, or press **Ctrl+Shift+J** (**⇧⌘J** on macOS)

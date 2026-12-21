@@ -122,6 +122,26 @@
         <source>Unstage block</source>
         <translation>إلغاء تجهيز المقطع</translation>
     </message>
+    <message>
+        <source>Match whole word</source>
+        <translation>مطابقة كلمة كاملة</translation>
+    </message>
+    <message>
+        <source>Find in selection</source>
+        <translation>البحث في التحديد</translation>
+    </message>
+    <message>
+        <source>Replacement exceeds the file size limit.</source>
+        <translation>سيتجاوز الملف حد الحجم بعد الاستبدال.</translation>
+    </message>
+    <message>
+        <source>Compare side by side</source>
+        <translation>مقارنة جنبًا إلى جنب</translation>
+    </message>
+    <message>
+        <source>Unified diff</source>
+        <translation>عرض الفروق الموحّد</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -251,6 +271,30 @@
     <message>
         <source>Commit staged</source>
         <translation>التزام بالمجهّز</translation>
+    </message>
+    <message>
+        <source>Filter by path</source>
+        <translation>تصفية حسب المسار</translation>
+    </message>
+    <message>
+        <source>%1 ahead, %2 behind</source>
+        <translation>متقدم بمقدار %1، متأخر بمقدار %2</translation>
+    </message>
+    <message>
+        <source>Fetch or push…</source>
+        <translation>جلب أو دفع…</translation>
+    </message>
+    <message>
+        <source>Initial branch</source>
+        <translation>الفرع الأولي</translation>
+    </message>
+    <message>
+        <source>Initialize repository</source>
+        <translation>تهيئة المستودع</translation>
+    </message>
+    <message>
+        <source>Pushed to remote.</source>
+        <translation>اكتمل الدفع إلى المستودع البعيد.</translation>
     </message>
 </context>
 <context>
@@ -4310,6 +4354,54 @@ Notes, scripts and reports appear here.</source>
         <source>The diff changed. Refresh and review it again.</source>
         <translation>تغيّرت الفروق. حدّثها وراجعها من جديد.</translation>
     </message>
+    <message>
+        <source>Check out a branch before publishing.</source>
+        <translation>انتقل إلى فرع قبل النشر.</translation>
+    </message>
+    <message>
+        <source>Could not add the remote. Check its name and address.</source>
+        <translation>تعذرت إضافة المستودع البعيد. تحقق من الاسم والعنوان.</translation>
+    </message>
+    <message>
+        <source>Create a commit before publishing.</source>
+        <translation>أنشئ إيداعًا قبل النشر.</translation>
+    </message>
+    <message>
+        <source>Enter a valid branch name.</source>
+        <translation>أدخل اسم فرع صالحًا.</translation>
+    </message>
+    <message>
+        <source>Fetch failed. Check the remote, branch and Git authentication.</source>
+        <translation>تعذر الجلب. تحقق من المستودع البعيد والفرع ومصادقة Git.</translation>
+    </message>
+    <message>
+        <source>Protected project files occur in this history. Review them outside Harness.</source>
+        <translation>يحتوي السجل على ملفات مشروع محمية. راجعها خارج Harness.</translation>
+    </message>
+    <message>
+        <source>Push not confirmed. Check the remote and Git authentication before retrying.</source>
+        <translation>لم يتأكد الدفع. تحقق من المستودع البعيد ومصادقة Git قبل إعادة المحاولة.</translation>
+    </message>
+    <message>
+        <source>Push rejected. Fetch and integrate the remote changes first.</source>
+        <translation>رُفض الدفع. اجلب التغييرات البعيدة وادمجها أولًا.</translation>
+    </message>
+    <message>
+        <source>Pushed, but the upstream was not set. Check the tracking branch.</source>
+        <translation>تم الدفع دون تعيين الفرع المتتبَّع. تحقق من إعدادات التتبّع.</translation>
+    </message>
+    <message>
+        <source>Select a configured remote.</source>
+        <translation>اختر مستودعًا بعيدًا معدًّا مسبقًا.</translation>
+    </message>
+    <message>
+        <source>The branch or remote changed. Review it again.</source>
+        <translation>تغيّر الفرع أو المستودع البعيد. راجعه مجددًا.</translation>
+    </message>
+    <message>
+        <source>Use one HTTPS, SSH or local address without a password, token or query.</source>
+        <translation>استخدم عنوان HTTPS أو SSH أو مسارًا محليًا واحدًا دون كلمة مرور أو رمز وصول أو معلمات استعلام.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -6320,6 +6412,99 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Home</source>
         <translation>المجلد الشخصي</translation>
+    </message>
+</context>
+<context>
+    <name>GitSplitView</name>
+    <message>
+        <source>Index</source>
+        <translation>منطقة التجهيز</translation>
+    </message>
+    <message>
+        <source>Working tree</source>
+        <translation>شجرة العمل</translation>
+    </message>
+    <message>
+        <source>Parent</source>
+        <translation>الإيداع الأب</translation>
+    </message>
+</context>
+<context>
+    <name>GitHistoryDialog</name>
+    <message>
+        <source>Changed files</source>
+        <translation>الملفات المعدّلة</translation>
+    </message>
+    <message>
+        <source>Commit history</source>
+        <translation>سجل الإيداعات</translation>
+    </message>
+    <message>
+        <source>Copy commit ID</source>
+        <translation>نسخ معرّف الإيداع</translation>
+    </message>
+    <message>
+        <source>Newer commits</source>
+        <translation>إيداعات أحدث</translation>
+    </message>
+    <message>
+        <source>Older commits</source>
+        <translation>إيداعات أقدم</translation>
+    </message>
+</context>
+<context>
+    <name>GitRemoteDialog</name>
+    <message>
+        <source>Add remote</source>
+        <translation>إضافة مستودع بعيد</translation>
+    </message>
+    <message>
+        <source>Fetch</source>
+        <translation>جلب</translation>
+    </message>
+    <message>
+        <source>Fetched. Local files are unchanged.</source>
+        <translation>اكتمل الجلب. لم تتغير الملفات المحلية.</translation>
+    </message>
+    <message>
+        <source>This branch is behind. Integrate upstream changes outside Harness, then fetch again.</source>
+        <translation>هذا الفرع متأخر. ادمج تغييرات المنبع خارج Harness ثم اجلب التحديثات مجددًا.</translation>
+    </message>
+    <message>
+        <source>Only committed history will be sent. Your working files will not change.</source>
+        <translation>سيُرسل سجل الإيداعات فقط. لن تتغير ملفات العمل.</translation>
+    </message>
+    <message>
+        <source>Publish branch</source>
+        <translation>نشر الفرع</translation>
+    </message>
+    <message>
+        <source>Publish this branch and set its upstream. Only committed history will be sent.</source>
+        <translation>نشر الفرع وتعيين الفرع المتتبَّع. سيُرسل سجل الإيداعات فقط.</translation>
+    </message>
+    <message>
+        <source>Push</source>
+        <translation>دفع</translation>
+    </message>
+    <message>
+        <source>Push branch</source>
+        <translation>دفع الفرع</translation>
+    </message>
+    <message>
+        <source>Remote</source>
+        <translation>المستودع البعيد</translation>
+    </message>
+    <message>
+        <source>Remote name</source>
+        <translation>اسم المستودع البعيد</translation>
+    </message>
+    <message>
+        <source>Repository URL</source>
+        <translation>عنوان المستودع</translation>
+    </message>
+    <message>
+        <source>Use an existing repository. Git handles authentication. Do not paste a password or token.</source>
+        <translation>استخدم مستودعًا موجودًا. يتولى Git المصادقة. لا تلصق كلمة مرور أو رمز وصول.</translation>
     </message>
 </context>
 </TS>

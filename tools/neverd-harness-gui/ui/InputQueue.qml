@@ -254,7 +254,7 @@ Rectangle {
                     background: Rectangle {
                         radius: Theme.controlRadius
                         color: Theme.raised
-                        border.color: body.activeFocus ? Theme.composerFocus : Theme.inputLine
+                        border.color: body.activeFocus ? Theme.quietFocus : Theme.inputLine
                     }
                     onTextChanged: editor.failed = false
                     Keys.onPressed: event => {

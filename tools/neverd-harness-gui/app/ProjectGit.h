@@ -4,7 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// One explicitly trusted working tree. No session, model or remote API.
+/// One explicitly trusted working tree. Only the user can publish a branch.
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_TOOLS_HARNESS_APP_PROJECTGIT_H
@@ -22,6 +22,19 @@ class ProjectGit : public QObject {
   Q_PROPERTY(QStringList objects MEMBER Objects)
   Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
   Q_PROPERTY(QString branch READ branch NOTIFY statusChanged)
+  Q_PROPERTY(bool canInitialize READ canInitialize NOTIFY statusChanged)
+  Q_PROPERTY(QString head READ head NOTIFY statusChanged)
+  Q_PROPERTY(QString upstream READ upstream NOTIFY statusChanged)
+  Q_PROPERTY(int ahead READ ahead NOTIFY statusChanged)
+  Q_PROPERTY(int behind READ behind NOTIFY statusChanged)
+  Q_PROPERTY(QVariantList history READ history NOTIFY historyChanged)
+  Q_PROPERTY(int historyPage READ historyPage NOTIFY statusChanged)
+  Q_PROPERTY(bool moreHistory READ moreHistory NOTIFY statusChanged)
+  Q_PROPERTY(QString selectedCommit READ selectedCommit NOTIFY statusChanged)
+  Q_PROPERTY(QVariantList commitFiles READ commitFiles NOTIFY statusChanged)
+  Q_PROPERTY(QString diffCommit READ diffCommit NOTIFY statusChanged)
+  Q_PROPERTY(QStringList remotes READ remotes NOTIFY statusChanged)
+  Q_PROPERTY(QVariantMap target READ target NOTIFY statusChanged)
   Q_PROPERTY(QVariantList changes READ changes NOTIFY statusChanged)
   Q_PROPERTY(QVariantList staged READ staged NOTIFY statusChanged)
   Q_PROPERTY(bool canCommit READ canCommit NOTIFY statusChanged)
@@ -39,6 +52,19 @@ public:
   using QObject::QObject;
   bool busy() const;
   QString branch() const;
+  bool canInitialize() const;
+  QString head() const;
+  QString upstream() const;
+  int ahead() const;
+  int behind() const;
+  QVariantList history() const;
+  int historyPage() const;
+  bool moreHistory() const;
+  QString selectedCommit() const;
+  QVariantList commitFiles() const;
+  QString diffCommit() const;
+  QStringList remotes() const;
+  QVariantMap target() const;
   QVariantList changes() const;
   QVariantList staged() const;
   bool canCommit() const;
@@ -54,6 +80,15 @@ public:
 
   /// One-based patch rows. Zero on either side means there is no line.
   Q_INVOKABLE QPoint lineNumbers(int row) const;
+  /// Build the read-only column projection on demand. Each display line
+  /// retains the exact patch row for each side (zero for a blank spacer).
+  Q_INVOKABLE QStringList splitText();
+  Q_INVOKABLE QPoint splitRows(int line) const;
+  Q_INVOKABLE int splitLine(int row) const;
+  /// UTF-16 [start, end) in one side of a paired edit, without +/-.
+  Q_INVOKABLE QPoint splitSpan(int row) const;
+  /// File line for a working-tree diff row, including an @@ header.
+  Q_INVOKABLE int workingLine(int row) const;
   Q_INVOKABLE int nextHunk(int row, bool backward) const;
   Q_INVOKABLE int hunkAt(int row) const;
   /// (patch row, -1 deletion / 0 modification / 1 insertion) for a
@@ -63,6 +98,15 @@ public:
 
   Q_INVOKABLE void trust(const QString &directory);
   Q_INVOKABLE void refresh();
+  Q_INVOKABLE void initialize(const QString &branch);
+  Q_INVOKABLE void logPage(int page);
+  Q_INVOKABLE void inspectCommit(const QString &id);
+  Q_INVOKABLE void showCommitFile(const QString &path);
+  /// Read local configuration only. Neither trust nor review contacts a remote.
+  Q_INVOKABLE void prepareRemote(const QString &name);
+  Q_INVOKABLE void addRemote(const QString &name, const QString &url);
+  Q_INVOKABLE void push();
+  Q_INVOKABLE void fetch();
   Q_INVOKABLE void showDiff(const QString &relative, bool staged);
   Q_INVOKABLE void stage(const QString &relative, bool stage);
   Q_INVOKABLE void commit(const QString &message);
@@ -70,13 +114,15 @@ public:
 signals:
   void busyChanged();
   void statusChanged();
+  void historyChanged();
   void committed();
+  void pushed();
+  void fetched();
   void diffReady();
 
 private:
-  enum class Operation { Refresh, Diff, Stage, Unstage, Hunk, Commit };
-  void run(Operation operation, const QString &file = {}, bool staged = false,
-           const QString &message = {}, int hunk = 0);
+  struct Request;
+  void run(Request request);
 
   void indexDiff();
   QByteArray selectedPatch(int hunk) const;
@@ -87,9 +133,25 @@ private:
   QString Directory;
   QStringList Objects;
   QString Branch;
+  bool CanInitialize = false;
+  QString Head;
+  QString Upstream;
+  int Ahead = 0;
+  int Behind = 0;
+  QVariantList History;
+  int HistoryPage = 0;
+  bool MoreHistory = false;
+  QString SelectedCommit;
+  QVariantList CommitFiles;
+  QString DiffCommit;
+  QStringList Remotes;
+  QVariantMap Target;
   QString Problem;
   QString Diff;
   QList<QPoint> Lines;
+  QList<QPoint> SplitRows;
+  QList<int> SplitLines;
+  QHash<int, QPoint> SplitSpans;
   struct Hunk {
     int Row;
     qsizetype Offset;

@@ -122,6 +122,26 @@
         <source>Unstage block</source>
         <translation>取消暫存此區塊</translation>
     </message>
+    <message>
+        <source>Match whole word</source>
+        <translation>全字拼寫須相符</translation>
+    </message>
+    <message>
+        <source>Find in selection</source>
+        <translation>在選取範圍內尋找</translation>
+    </message>
+    <message>
+        <source>Replacement exceeds the file size limit.</source>
+        <translation>取代後的檔案將超過大小限制。</translation>
+    </message>
+    <message>
+        <source>Compare side by side</source>
+        <translation>並排比較</translation>
+    </message>
+    <message>
+        <source>Unified diff</source>
+        <translation>統一差異檢視</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -251,6 +271,30 @@
     <message>
         <source>Commit staged</source>
         <translation>提交暫存內容</translation>
+    </message>
+    <message>
+        <source>Filter by path</source>
+        <translation>依路徑篩選</translation>
+    </message>
+    <message>
+        <source>%1 ahead, %2 behind</source>
+        <translation>領先 %1 個提交，落後 %2 個提交</translation>
+    </message>
+    <message>
+        <source>Fetch or push…</source>
+        <translation>擷取或推送…</translation>
+    </message>
+    <message>
+        <source>Initial branch</source>
+        <translation>初始分支</translation>
+    </message>
+    <message>
+        <source>Initialize repository</source>
+        <translation>初始化儲存庫</translation>
+    </message>
+    <message>
+        <source>Pushed to remote.</source>
+        <translation>已推送至遠端。</translation>
     </message>
 </context>
 <context>
@@ -4310,6 +4354,54 @@ Notes, scripts and reports appear here.</source>
         <source>The diff changed. Refresh and review it again.</source>
         <translation>差異已變更，請重新整理後再次檢查。</translation>
     </message>
+    <message>
+        <source>Check out a branch before publishing.</source>
+        <translation>請先切換至分支再發佈。</translation>
+    </message>
+    <message>
+        <source>Could not add the remote. Check its name and address.</source>
+        <translation>無法新增遠端，請檢查名稱與位址。</translation>
+    </message>
+    <message>
+        <source>Create a commit before publishing.</source>
+        <translation>發佈前請先建立提交。</translation>
+    </message>
+    <message>
+        <source>Enter a valid branch name.</source>
+        <translation>請輸入有效的分支名稱。</translation>
+    </message>
+    <message>
+        <source>Fetch failed. Check the remote, branch and Git authentication.</source>
+        <translation>擷取失敗，請檢查遠端、分支與 Git 身分驗證。</translation>
+    </message>
+    <message>
+        <source>Protected project files occur in this history. Review them outside Harness.</source>
+        <translation>提交歷程包含受保護的專案檔案，請先在 Harness 外檢查。</translation>
+    </message>
+    <message>
+        <source>Push not confirmed. Check the remote and Git authentication before retrying.</source>
+        <translation>無法確認推送結果。重試前請先檢查遠端與 Git 身分驗證。</translation>
+    </message>
+    <message>
+        <source>Push rejected. Fetch and integrate the remote changes first.</source>
+        <translation>推送遭拒，請先擷取並整合遠端變更。</translation>
+    </message>
+    <message>
+        <source>Pushed, but the upstream was not set. Check the tracking branch.</source>
+        <translation>已推送，但未設定上游，請檢查追蹤分支。</translation>
+    </message>
+    <message>
+        <source>Select a configured remote.</source>
+        <translation>請選擇已設定的遠端。</translation>
+    </message>
+    <message>
+        <source>The branch or remote changed. Review it again.</source>
+        <translation>分支或遠端已變更，請重新確認。</translation>
+    </message>
+    <message>
+        <source>Use one HTTPS, SSH or local address without a password, token or query.</source>
+        <translation>請使用單一 HTTPS、SSH 或本機位址，不含密碼、權杖或查詢參數。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -6320,6 +6412,99 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Home</source>
         <translation>個人資料夾</translation>
+    </message>
+</context>
+<context>
+    <name>GitSplitView</name>
+    <message>
+        <source>Index</source>
+        <translation>暫存區</translation>
+    </message>
+    <message>
+        <source>Working tree</source>
+        <translation>工作目錄</translation>
+    </message>
+    <message>
+        <source>Parent</source>
+        <translation>父提交</translation>
+    </message>
+</context>
+<context>
+    <name>GitHistoryDialog</name>
+    <message>
+        <source>Changed files</source>
+        <translation>變更檔案</translation>
+    </message>
+    <message>
+        <source>Commit history</source>
+        <translation>提交歷程</translation>
+    </message>
+    <message>
+        <source>Copy commit ID</source>
+        <translation>複製提交 ID</translation>
+    </message>
+    <message>
+        <source>Newer commits</source>
+        <translation>較新的提交</translation>
+    </message>
+    <message>
+        <source>Older commits</source>
+        <translation>較早的提交</translation>
+    </message>
+</context>
+<context>
+    <name>GitRemoteDialog</name>
+    <message>
+        <source>Add remote</source>
+        <translation>新增遠端</translation>
+    </message>
+    <message>
+        <source>Fetch</source>
+        <translation>擷取</translation>
+    </message>
+    <message>
+        <source>Fetched. Local files are unchanged.</source>
+        <translation>已擷取，未變更本機檔案。</translation>
+    </message>
+    <message>
+        <source>This branch is behind. Integrate upstream changes outside Harness, then fetch again.</source>
+        <translation>目前的分支落後於上游。請在 Harness 外整合上游變更，再重新擷取。</translation>
+    </message>
+    <message>
+        <source>Only committed history will be sent. Your working files will not change.</source>
+        <translation>僅推送已提交的歷程，不更動工作目錄檔案。</translation>
+    </message>
+    <message>
+        <source>Publish branch</source>
+        <translation>發佈分支</translation>
+    </message>
+    <message>
+        <source>Publish this branch and set its upstream. Only committed history will be sent.</source>
+        <translation>發佈目前分支並設定上游。僅推送已提交的歷程。</translation>
+    </message>
+    <message>
+        <source>Push</source>
+        <translation>推送</translation>
+    </message>
+    <message>
+        <source>Push branch</source>
+        <translation>推送分支</translation>
+    </message>
+    <message>
+        <source>Remote</source>
+        <translation>遠端</translation>
+    </message>
+    <message>
+        <source>Remote name</source>
+        <translation>遠端名稱</translation>
+    </message>
+    <message>
+        <source>Repository URL</source>
+        <translation>儲存庫網址</translation>
+    </message>
+    <message>
+        <source>Use an existing repository. Git handles authentication. Do not paste a password or token.</source>
+        <translation>請填入現有儲存庫的位址。Git 會處理身分驗證，請勿貼上密碼或權杖。</translation>
     </message>
 </context>
 </TS>

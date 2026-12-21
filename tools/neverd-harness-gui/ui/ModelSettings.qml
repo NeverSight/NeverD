@@ -236,10 +236,11 @@ Dialog {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 2
                     spacing: Theme.spaceSmall
-                    Label { textFormat: Text.PlainText; text: qsTr("API protocol"); color: Theme.secondary; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
+                    FormLabel { id: protocolLabel; text: qsTr("API protocol") }
                     ChoiceField {
                         id: protocol
                         objectName: "modelProtocol"
+                        Accessible.name: protocolLabel.text
                         model: ["OpenAI Responses", "Anthropic Messages", "OpenAI Chat Completions"]
                         Layout.fillWidth: true
                         onActivated: { dialog.serverChanged(); dialog.checkLimit() }
@@ -249,9 +250,10 @@ Dialog {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 3
                     spacing: Theme.spaceSmall
-                    Label { textFormat: Text.PlainText; text: qsTr("API URL"); color: Theme.secondary; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
+                    FormLabel { id: urlLabel; text: qsTr("API URL") }
                     Field {
                         id: endpoint; Layout.fillWidth: true
+                        Accessible.name: urlLabel.text
                         onTextEdited: {
                             // A key typed for the previous address needs an explicit new choice.
                             if (secret.text) followLimit.checked = false
@@ -263,7 +265,7 @@ Dialog {
                 }
             }
             Label { textFormat: Text.PlainText; text: qsTr("Enter an API base URL or a full endpoint URL. Self-hosted services can use HTTP."); color: Theme.secondary; wrapMode: Text.Wrap; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
-            Label { id: keyLabel; textFormat: Text.PlainText; text: qsTr("API key"); color: Theme.secondary; font.pointSize: Theme.smallPointSize; Layout.topMargin: 8 }
+            FormLabel { id: keyLabel; text: qsTr("API key"); Layout.topMargin: Theme.spaceSmall }
             Field {
                 id: secret
                 readonly property string instructions: dialog.hasSavedKey
@@ -306,7 +308,7 @@ Dialog {
                     onToggled: { dialog.serverChanged(); dialog.checkLimit() }
                 }
             }
-            Label { id: modelLabel; textFormat: Text.PlainText; text: qsTr("Model name"); color: Theme.secondary; font.pointSize: Theme.smallPointSize; Layout.topMargin: 8 }
+            FormLabel { id: modelLabel; text: qsTr("Model name"); Layout.topMargin: Theme.spaceSmall }
             RowLayout {
                 id: modelRow
                 Layout.fillWidth: true
@@ -406,20 +408,8 @@ Dialog {
                 Layout.topMargin: 8
                 columns: 2; columnSpacing: 16; rowSpacing: 8
                 uniformCellWidths: true
-                Label {
-                    id: contextLabel
-                    textFormat: Text.PlainText
-                    text: qsTr("Context window · tokens")
-                    color: Theme.secondary; font.pointSize: Theme.smallPointSize
-                    wrapMode: Text.Wrap; Layout.fillWidth: true
-                }
-                Label {
-                    id: outputLabel
-                    textFormat: Text.PlainText
-                    text: qsTr("Output limit per response · tokens")
-                    color: Theme.secondary; font.pointSize: Theme.smallPointSize
-                    wrapMode: Text.Wrap; Layout.fillWidth: true
-                }
+                FormLabel { id: contextLabel; text: qsTr("Context window · tokens") }
+                FormLabel { id: outputLabel; text: qsTr("Output limit per response · tokens") }
                 ContextWindowField {
                     id: contextSize
                     objectName: "contextWindow"
@@ -502,8 +492,13 @@ Dialog {
                 text: qsTr("Output space is reserved, and context is compacted automatically at 80% of the available input allowance. Compaction keeps the current question, key evidence and the latest complete calls; the original records stay in the project. Server-reported usage calibrates the local estimate.")
                 color: Theme.secondary; wrapMode: Text.Wrap; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true
             }
-            Label { textFormat: Text.PlainText; text: qsTr("External MCP server executable"); color: Theme.secondary; font.pointSize: Theme.smallPointSize; Layout.topMargin: 8 }
-            Field { id: mcp; Layout.fillWidth: true; placeholderText: qsTr("Leave empty to use built-in NeverD tools") }
+            FormLabel { id: mcpLabel; text: qsTr("External MCP server executable"); Layout.topMargin: Theme.spaceSmall }
+            Field {
+                id: mcp
+                Accessible.name: mcpLabel.text
+                Layout.fillWidth: true
+                placeholderText: qsTr("Leave empty to use built-in NeverD tools")
+            }
             Label { textFormat: Text.PlainText; text: qsTr("Analysis uses NeverD tools. Each object runs in its own process, and files are opened read-only."); color: Theme.secondary; wrapMode: Text.Wrap; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
             RowLayout {
                 Layout.fillWidth: true
@@ -516,7 +511,8 @@ Dialog {
                     Accessible.expandable: true
                     Accessible.expanded: expanded
                     text: qsTr("Advanced run settings")
-                    font.weight: Font.Medium
+                    font.weight: Font.DemiBold
+                    glyphColor: Theme.activityInk
                     glyph: expanded ? "chevron_down" : "chevron_right"
                     onClicked: expanded = !expanded
                     Layout.maximumWidth: form.availableWidth
@@ -530,16 +526,8 @@ Dialog {
                 Layout.fillWidth: true
                 columnSpacing: Theme.spaceMedium
                 rowSpacing: Theme.spaceSmall
-                component Caption: Label {
-                    Layout.fillWidth: true
-                    Layout.alignment: Qt.AlignBottom
-                    textFormat: Text.PlainText
-                    color: Theme.secondary
-                    font.pointSize: Theme.smallPointSize
-                    wrapMode: Text.Wrap
-                }
-                Caption { id: timeoutLabel; text: qsTr("Request timeout · seconds") }
-                Caption { id: agentsLabel; text: qsTr("Concurrent analysis tasks") }
+                FormLabel { id: timeoutLabel; text: qsTr("Request timeout · seconds") }
+                FormLabel { id: agentsLabel; text: qsTr("Concurrent analysis tasks") }
                 Field {
                     id: timeout
                     Accessible.name: timeoutLabel.text
@@ -552,8 +540,8 @@ Dialog {
                     validator: IntValidator { bottom: 1 }
                     Layout.fillWidth: true
                 }
-                Caption { id: depthLabel; text: qsTr("Maximum subtask depth") }
-                Caption { id: effortLabel; text: qsTr("Reasoning effort") }
+                FormLabel { id: depthLabel; text: qsTr("Maximum subtask depth") }
+                FormLabel { id: effortLabel; text: qsTr("Reasoning effort") }
                 Field {
                     id: depth
                     Accessible.name: depthLabel.text
@@ -569,7 +557,7 @@ Dialog {
                     onPicked: key => dialog.selectedEffort = key
                     Layout.fillWidth: true
                 }
-                Caption {
+                FormLabel {
                     id: versionLabel
                     visible: dialog.selectedProtocol === "messages"
                     Layout.columnSpan: 2
@@ -585,7 +573,7 @@ Dialog {
                     onTextEdited: dialog.serverChanged()
                     onEditingFinished: dialog.checkLimit()
                 }
-                Caption {
+                FormLabel {
                     id: tokenFieldLabel
                     visible: dialog.selectedProtocol === "chat-completions"
                     Layout.columnSpan: 2

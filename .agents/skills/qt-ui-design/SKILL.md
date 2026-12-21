@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.82"
+  version: "1.83"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Match the workbench canvas and fonts; check both grips, movable pickers, call copies and single-block Git review."
+  changelog: "Keep tabs flat, toggles and slash rows neutral and sidebar headings free of counts. Verify scoped search, split diffs and the local commit and publication steps."
 ---
 # Qt UI Design
 
@@ -27,6 +27,10 @@ For the standalone Harness, use [the conversation and composer rules](references
 for the same Dark+ or Light+ paper and rails, with quieter chat controls.
 Check the two inputs, their keyboard paths and a rendered answer, not just
 the welcome page. Never blend an icon color into the reading background.
+In forms, compare the title, field name, value and help at normal and
+large type. Reserve a clear focus edge for the active control; pointer
+hover must not suggest a different field is accepting input. Keep checked
+icons free of blue rings and file tabs free of a raised top stripe.
 Compare the same conversation before and after the change. Include a code
 fence, a parked draft and a finished tool call. Check Copy, Edit and More
 before moving the pointer. Include one failed tool in an otherwise successful
@@ -66,12 +70,21 @@ its keys do not reach the editor behind it. Move and resize it with a
 selection, restore it, then navigate a clipped path. Move and duplicate
 selected lines, undo and change a dirty file externally. In a disposable
 repository, review two separated Git blocks, stage just the later one,
-then re-stage externally before confirming.
+then re-stage externally before confirming. Filter out a staged file and
+check that review still lists it. In a side-by-side diff, check different
+numbers of old and new lines, Unicode edits and the jump from a hunk
+header to the corresponding file. Replace whole words in a backwards
+selection. Undo once and verify the text on both sides stayed intact.
+Initialize a disposable folder, inspect a past commit and publish to a
+local bare remote. Verify the result in a second clone. Commit and publish
+are separate actions: no implicit upload, checkout, merge or force push.
 
 Open a project with both an object and a conversation selected. Compare
 the two resting row fills in the rendered sidebar, not just a theme swatch.
 Use neutral gray in light and dark; keep the high contrast foreground,
-outline and focus indicator. Reserve the command highlight for commands.
+outline and focus indicator. Keep counts in accessible names, not beside
+the two add buttons, for empty, single and multiple items. In the slash
+menu reuse the neutral row with a brighter title, not a blue-grey slab.
 
 Select part of a main or side draft, open the shortcut guide, filter by
 translated action and key, then press Enter and Esc. Nothing should run;

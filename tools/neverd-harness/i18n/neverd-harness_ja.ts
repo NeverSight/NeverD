@@ -122,6 +122,26 @@
         <source>Unstage block</source>
         <translation>この変更をステージから外す</translation>
     </message>
+    <message>
+        <source>Match whole word</source>
+        <translation>単語単位で検索</translation>
+    </message>
+    <message>
+        <source>Find in selection</source>
+        <translation>選択範囲内を検索</translation>
+    </message>
+    <message>
+        <source>Replacement exceeds the file size limit.</source>
+        <translation>置換後のファイルがサイズ制限を超えます。</translation>
+    </message>
+    <message>
+        <source>Compare side by side</source>
+        <translation>左右に並べて比較</translation>
+    </message>
+    <message>
+        <source>Unified diff</source>
+        <translation>統合差分</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -251,6 +271,30 @@
     <message>
         <source>Commit staged</source>
         <translation>ステージ済みをコミット</translation>
+    </message>
+    <message>
+        <source>Filter by path</source>
+        <translation>パスで絞り込む</translation>
+    </message>
+    <message>
+        <source>%1 ahead, %2 behind</source>
+        <translation>%1 コミット先行、%2 コミット遅延</translation>
+    </message>
+    <message>
+        <source>Fetch or push…</source>
+        <translation>フェッチまたはプッシュ…</translation>
+    </message>
+    <message>
+        <source>Initial branch</source>
+        <translation>初期ブランチ</translation>
+    </message>
+    <message>
+        <source>Initialize repository</source>
+        <translation>リポジトリを初期化</translation>
+    </message>
+    <message>
+        <source>Pushed to remote.</source>
+        <translation>リモートにプッシュしました。</translation>
     </message>
 </context>
 <context>
@@ -4310,6 +4354,54 @@ Notes, scripts and reports appear here.</source>
         <source>The diff changed. Refresh and review it again.</source>
         <translation>差分が変わりました。更新してもう一度確認してください。</translation>
     </message>
+    <message>
+        <source>Check out a branch before publishing.</source>
+        <translation>公開する前にブランチに切り替えてください。</translation>
+    </message>
+    <message>
+        <source>Could not add the remote. Check its name and address.</source>
+        <translation>リモートを追加できません。名前とアドレスを確認してください。</translation>
+    </message>
+    <message>
+        <source>Create a commit before publishing.</source>
+        <translation>公開する前にコミットを作成してください。</translation>
+    </message>
+    <message>
+        <source>Enter a valid branch name.</source>
+        <translation>有効なブランチ名を入力してください。</translation>
+    </message>
+    <message>
+        <source>Fetch failed. Check the remote, branch and Git authentication.</source>
+        <translation>フェッチできません。リモート、ブランチ、Git の認証を確認してください。</translation>
+    </message>
+    <message>
+        <source>Protected project files occur in this history. Review them outside Harness.</source>
+        <translation>履歴に保護対象のプロジェクトファイルがあります。Harness の外で確認してください。</translation>
+    </message>
+    <message>
+        <source>Push not confirmed. Check the remote and Git authentication before retrying.</source>
+        <translation>プッシュ結果を確認できません。再試行の前にリモートと Git の認証を確認してください。</translation>
+    </message>
+    <message>
+        <source>Push rejected. Fetch and integrate the remote changes first.</source>
+        <translation>プッシュが拒否されました。リモートの変更をフェッチして統合してください。</translation>
+    </message>
+    <message>
+        <source>Pushed, but the upstream was not set. Check the tracking branch.</source>
+        <translation>プッシュしましたが上流を設定できませんでした。追跡ブランチを確認してください。</translation>
+    </message>
+    <message>
+        <source>Select a configured remote.</source>
+        <translation>設定済みのリモートを選択してください。</translation>
+    </message>
+    <message>
+        <source>The branch or remote changed. Review it again.</source>
+        <translation>ブランチまたはリモートが変更されました。再確認してください。</translation>
+    </message>
+    <message>
+        <source>Use one HTTPS, SSH or local address without a password, token or query.</source>
+        <translation>パスワード、トークン、クエリを含まない HTTPS、SSH、ローカルのいずれかのアドレスを 1 つ指定してください。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -6320,6 +6412,99 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Home</source>
         <translation>ホーム</translation>
+    </message>
+</context>
+<context>
+    <name>GitSplitView</name>
+    <message>
+        <source>Index</source>
+        <translation>ステージング領域</translation>
+    </message>
+    <message>
+        <source>Working tree</source>
+        <translation>作業ツリー</translation>
+    </message>
+    <message>
+        <source>Parent</source>
+        <translation>親コミット</translation>
+    </message>
+</context>
+<context>
+    <name>GitHistoryDialog</name>
+    <message>
+        <source>Changed files</source>
+        <translation>変更されたファイル</translation>
+    </message>
+    <message>
+        <source>Commit history</source>
+        <translation>コミット履歴</translation>
+    </message>
+    <message>
+        <source>Copy commit ID</source>
+        <translation>コミット ID をコピー</translation>
+    </message>
+    <message>
+        <source>Newer commits</source>
+        <translation>新しいコミット</translation>
+    </message>
+    <message>
+        <source>Older commits</source>
+        <translation>古いコミット</translation>
+    </message>
+</context>
+<context>
+    <name>GitRemoteDialog</name>
+    <message>
+        <source>Add remote</source>
+        <translation>リモートを追加</translation>
+    </message>
+    <message>
+        <source>Fetch</source>
+        <translation>フェッチ</translation>
+    </message>
+    <message>
+        <source>Fetched. Local files are unchanged.</source>
+        <translation>フェッチしました。ローカルファイルは変更していません。</translation>
+    </message>
+    <message>
+        <source>This branch is behind. Integrate upstream changes outside Harness, then fetch again.</source>
+        <translation>このブランチは上流より遅れています。Harness の外で上流の変更を取り込んでから、再度フェッチしてください。</translation>
+    </message>
+    <message>
+        <source>Only committed history will be sent. Your working files will not change.</source>
+        <translation>コミット済みの履歴だけを送信します。作業中のファイルは変更されません。</translation>
+    </message>
+    <message>
+        <source>Publish branch</source>
+        <translation>ブランチを公開</translation>
+    </message>
+    <message>
+        <source>Publish this branch and set its upstream. Only committed history will be sent.</source>
+        <translation>このブランチを公開し、上流を設定します。送信するのはコミット済みの履歴だけです。</translation>
+    </message>
+    <message>
+        <source>Push</source>
+        <translation>プッシュ</translation>
+    </message>
+    <message>
+        <source>Push branch</source>
+        <translation>ブランチをプッシュ</translation>
+    </message>
+    <message>
+        <source>Remote</source>
+        <translation>リモート</translation>
+    </message>
+    <message>
+        <source>Remote name</source>
+        <translation>リモート名</translation>
+    </message>
+    <message>
+        <source>Repository URL</source>
+        <translation>リポジトリ URL</translation>
+    </message>
+    <message>
+        <source>Use an existing repository. Git handles authentication. Do not paste a password or token.</source>
+        <translation>既存のリポジトリを指定してください。認証は Git が行います。パスワードやトークンは貼り付けないでください。</translation>
     </message>
 </context>
 </TS>

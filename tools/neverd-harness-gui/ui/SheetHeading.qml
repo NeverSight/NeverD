@@ -16,8 +16,8 @@ Label {
     leftPadding: padding + (rtl ? 0 : indent)
     rightPadding: padding + (rtl ? indent : 0)
     font.pointSize: Theme.titlePointSize
-    font.weight: Font.Medium
-    color: Theme.text
+    font.weight: Font.DemiBold
+    color: Theme.emphasis
     textFormat: Text.PlainText
     wrapMode: Text.Wrap
     maximumLineCount: 2
@@ -26,7 +26,7 @@ Label {
         name: heading.glyph
         color: Theme.highContrast ? Theme.text : heading.ink
         x: heading.rtl ? heading.width - heading.padding - width : heading.padding
-        y: heading.topPadding + Math.round((metrics.height - height) / 2)
+        y: Math.round(heading.baselineOffset - metrics.ascent + (metrics.height - height) / 2)
         FontMetrics { id: metrics; font: heading.font }
     }
     HoverHandler { id: hover }

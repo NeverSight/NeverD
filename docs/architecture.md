@@ -18199,6 +18199,21 @@ passes blocks that write nothing, which nothing else leads to, on to where
 the choice goes on is no arm: `if (c) { } else { x(); }` is written
 `if (!c) { x(); }`, and an empty `else` is not written.
 
+Code compiled without optimization keeps a `return;` the source wrote in
+a function that returns nothing as a block of its own: one that does
+nothing, no statement and no register given a value, and leads into the
+block that only returns. A test jumps to it, or it is the way the test runs
+on into and jumps to the end itself. Such a way is the `return;` it was,
+`if (c) { return; }` with what follows after the `if`, and not the end of an
+`if` that holds the rest of the function (`writtenReturn`). The block is
+that statement only where every way to it is one way of a test and a jump:
+a block the code before it runs into is where that code and the test join,
+and one a test only runs on into, which itself runs on into the end, is the
+end of an `if` the function ends with. A test inside a loop does not count,
+since the way out of a loop the function ends with is as much a `break;`,
+nor one inside a `switch`; a function that returns a value computes it
+where it returns, so its returns are blocks that do something.
+
 A block that nothing else leads to, that only tests, and that sends one way
 to where the tests before it already go belongs to their condition, as the
 operands of a source `&&` or `||` do. It is written with them: joined by
