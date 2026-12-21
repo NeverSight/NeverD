@@ -26,6 +26,8 @@
 #include "neverd/loader/NE/NEModule.h"
 #include "neverd/loader/ObjectFileUtils.h"
 #include "neverd/loader/Raw/RawLoader.h"
+#include "neverd/loader/XBE/XBELoader.h"
+#include "neverd/loader/XBE/XBEModule.h"
 #include "neverd/support/Limits.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -220,6 +222,29 @@ std::vector<LoadCandidate> identifyFile(const std::filesystem::path &Path) {
                               llvm::toString(System.takeError()))
                     .str();
       Rows.push_back(std::move(Row));
+    } else if (const auto Bytes = llvm::arrayRefFromStringRef(Ref.getBuffer());
+               xbe::hasXBEHeader(Bytes)) {
+      // Its header names its format and its processor; the title its
+      // certificate names says which program it is.
+      LoadCandidate Row;
+      Row.Row = LoadRow::XBE;
+      Row.Format = BinaryFormat::Raw;
+      Row.TheArch = Arch::X86;
+      Row.Bits = 32;
+      Row.First = true;
+      llvm::Expected<xbe::Module> Module = xbe::readXBE(Bytes);
+      Row.Loadable = static_cast<bool>(Module);
+      Row.Description = llvm::formatv(getLoadRowText(LoadRow::XBE).data(),
+                                      Module && !Module->TitleName.empty()
+                                          ? (" of " + Module->TitleName).c_str()
+                                          : "")
+                            .str();
+      if (!Module)
+        Row.Reason =
+            llvm::formatv(getLoadReasonText(LoadReason::Malformed).data(),
+                          llvm::toString(Module.takeError()))
+                .str();
+      Rows.push_back(std::move(Row));
     } else
       switch (magicToFormat(llvm::identify_magic(Ref.getBuffer()))) {
       case BinaryFormat::ELF:
@@ -306,6 +331,9 @@ std::unique_ptr<Loader> Loader::create(const std::filesystem::path &Path) {
                                             /*RequiresNullTerminator=*/false);
   if (Buffer) {
     const auto Bytes = (*Buffer)->getBuffer();
+    // A header LLVM's readers do not know names an XBE image.
+    if (xbe::hasXBEHeader(llvm::arrayRefFromStringRef(Bytes)))
+      return std::make_unique<XBELoader>();
     if (auto Boot = RawLoader::detect(llvm::arrayRefFromStringRef(Bytes)))
       return Boot;
     if (Fmt == BinaryFormat::Unknown &&

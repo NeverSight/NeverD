@@ -65,6 +65,11 @@ add_neverd_unittest(NeverDNEModuleTests
   LINK_COMPONENTS Loader Support
 )
 
+add_neverd_unittest(NeverDXBEModuleTests
+  XBEModuleTests.cpp
+  LINK_COMPONENTS Fast Loader Support
+)
+
 add_neverd_unittest(NeverDCILMetadataTests
   CILCodeTests.cpp
   CILMetadataTests.cpp

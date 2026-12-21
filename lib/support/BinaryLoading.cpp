@@ -15,6 +15,8 @@
 #include "neverd/loader/MachO/DyldCacheLoad.h"
 #include "neverd/loader/MachO/MachOLoader.h"
 #include "neverd/loader/ObjectFileUtils.h"
+#include "neverd/loader/XBE/XBELoader.h"
+#include "neverd/loader/XBE/XBEModule.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/support/TextEncoding.h"
 
@@ -182,8 +184,12 @@ Expected<BinaryImage> loadBinaryBuffer(llvm::MemoryBufferRef Buffer,
     return make_error<StringError>(
         "a slice is chosen, but the buffer is no universal Mach-O file",
         inconvertibleErrorCode());
-  std::unique_ptr<Loader> TheLoader =
-      RawLoader::detect(llvm::arrayRefFromStringRef(Buffer.getBuffer()));
+  std::unique_ptr<Loader> TheLoader;
+  if (xbe::hasXBEHeader(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
+    TheLoader = std::make_unique<XBELoader>();
+  else
+    TheLoader =
+        RawLoader::detect(llvm::arrayRefFromStringRef(Buffer.getBuffer()));
   if (!TheLoader)
     TheLoader = Loader::create(magicToFormat(Magic));
   if (!TheLoader)

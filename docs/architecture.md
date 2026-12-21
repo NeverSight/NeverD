@@ -24841,6 +24841,20 @@ Input format logic and output rewrite logic are deliberately separate:
 | PE/COFF | `lib/loader/COFF` | `lib/backend/codegen/COFF` |
 | ELF | `lib/loader/ELF` | `lib/backend/codegen/ELF` |
 | Mach-O | `lib/loader/MachO` | `lib/backend/codegen/MachO` |
+| XBE (original Xbox) | `lib/loader/XBE` | none |
+
+An XBE image, the executable of the original Xbox, loads as the system maps
+it (`XBELoader`): its headers at the base address the header names, each
+section at its own address with zeros past the bytes the file holds, and each
+slot of its kernel table bound to the kernel routine its ordinal names, as an
+import of `xboxkrnl.exe` named `ord_N`. The header keeps the entry and the
+kernel table's address XOR-ed with the key of the kind of console the image
+was built for (retail, debug, Chihiro or beta); the reader (`xbe::readXBE`)
+takes the one key under which the entry is an address of executable code and
+the table a table of ordinals that a zero ends, and refuses an image that no
+key, or more than one, reads so. The image's code is 32-bit x86 under the
+Windows conventions (`ConventionFormat` COFF), and `identify` names the title
+its certificate gives.
 
 Architecture lifters live in `lib/lift/X86`, `lib/lift/AArch64`, and
 `lib/lift/ARM`. The corresponding public lifter/register declarations live in

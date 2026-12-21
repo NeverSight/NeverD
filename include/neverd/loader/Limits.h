@@ -298,6 +298,14 @@ inline constexpr uint32_t kMaxNEChainLocations = uint32_t(1) << 22;
 /// 64 KiB, but a module may hold thousands of segments.
 inline constexpr uint32_t kMaxNECodeInstructions = uint32_t(1) << 22;
 
+// lib/loader/XBE/XBEModule.cpp
+/// The most sections an XBE image's header may list, the most routines its
+/// kernel table may name before the zero that ends it (the kernel exports
+/// a few hundred), and the longest name of a section, in bytes.
+inline constexpr uint32_t kMaxXBESections = 4096;
+inline constexpr uint32_t kMaxXBEKernelImports = 4096;
+inline constexpr uint32_t kMaxXBESectionNameBytes = 256;
+
 // lib/loader/Wasm/WasmModule.cpp
 /// The largest WebAssembly module read.
 inline constexpr uint64_t kMaxWasmModuleBytes = uint64_t(1) << 30;

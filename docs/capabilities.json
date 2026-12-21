@@ -15563,6 +15563,110 @@
       }
     },
     {
+      "id": "analysis.xbe-image",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "loader",
+      "targets": [
+        "Original Xbox executables (XBE): the header, the sections mapped where the header says, the certificate's title, and the kernel table whose slots the system fills with the routines each ordinal names",
+        "The entry and the kernel table's address under the key of a retail, debug, Chihiro or beta console, recovered as the one key under which the entry is executable code and the table a table of ordinals that ends",
+        "The image's 32-bit x86 code, analyzed under the Windows conventions its compilers followed, by every route that reads x86"
+      ],
+      "docs": [
+        "docs/architecture.md"
+      ],
+      "limitations": [
+        "A kernel routine is named by its ordinal (ord_49): NeverD has no table of the kernel's export names or of how many bytes of arguments each takes off the stack.",
+        "The library version table, the TLS directory and the non-kernel import directory are not read.",
+        "An image no one key reads, whose tables the file does not hold, or whose sections lie over one another does not load and says why."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/XBEModuleTests.cpp",
+          "filter": "XBEModule.ReadsTheHeaderSectionsCertificateAndKernelTable",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/XBEModuleTests.cpp",
+          "filter": "XBEModule.FindsTheKeyOfEachKindOfConsole",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/XBEModuleTests.cpp",
+          "filter": "XBEModule.RefusesAnImageNoKeyReads",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/XBEModuleTests.cpp",
+          "filter": "XBEModule.RefusesTablesTheFileDoesNotHold",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/XBEModuleTests.cpp",
+          "filter": "XBELoader.MapsTheImageAndBindsTheKernelTable",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/XBEModuleTests.cpp",
+          "filter": "XBELoader.TheFastRouteCallsTheKernelRoutineBySlot",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/XBEModuleTests.cpp",
+          "filter": "XBELoader.IdentifyNamesTheTitleAndALoadPicksTheLoader",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [],
+        "json": []
+      }
+    },
+    {
       "id": "analysis.cil-source-recovery",
       "kind": "analysis",
       "status": "experimental",
