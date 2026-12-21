@@ -78,8 +78,8 @@ Surface {
         signal toggled()
         signal addRequested()
         Layout.fillWidth: true
-        // Group labels share the project name's starting edge. Keep the
-        // count out of long translations and out of the button hit area.
+        // Let the full label reach the add button. Counts are announced,
+        // not painted, so changes never move or shorten the heading.
         Layout.leftMargin: 24
         Layout.rightMargin: 3
         spacing: Theme.spaceTiny
@@ -91,7 +91,7 @@ Surface {
             glyph: group.expanded ? "chevron_down" : "chevron_right"
             clipGlyph: Theme.clipsGlyph(this, tree.contentItem)
             text: group.label
-            hint: group.label + " (" + group.count + ")"
+            Accessible.name: group.label + " (" + group.count + ")"
             font.pointSize: Theme.smallPointSize
             font.weight: Font.Medium
             leftPadding: 8
@@ -99,13 +99,6 @@ Surface {
             onClicked: group.toggled()
             Keys.onLeftPressed: if (group.expanded) group.toggled()
             Keys.onRightPressed: if (!group.expanded) group.toggled()
-        }
-        Label {
-            visible: group.count > 0 && implicitWidth < group.width / 4
-            textFormat: Text.PlainText
-            text: group.count
-            font.pointSize: Theme.smallPointSize
-            color: Theme.quiet
         }
         ActionButton {
             objectName: group.addName

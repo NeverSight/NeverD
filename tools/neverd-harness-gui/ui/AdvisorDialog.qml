@@ -213,11 +213,8 @@ Dialog {
             }
             RowLayout {
                 Layout.fillWidth: true
-                Label {
-                    Layout.fillWidth: true
-                    color: Theme.text
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
+                FormLabel {
+                    Layout.alignment: Qt.AlignVCenter
                     text: dialog.waiting ? qsTranslate("neverd::harness::HarnessController", "Contacting the model.")
                         : dialog.answered ? qsTranslate("TurnUsageLabel", "Answer") : qsTr("One-time question")
                 }

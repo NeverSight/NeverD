@@ -188,23 +188,24 @@ Popup {
     }
     function revealDiffFile() {
         const git = gitPanel.git
-        if (!git.diffPath) return
+        if (!git.diffPath || git.diffCommit) return
         const path = git.diffPath
         // The index may not match either the working tree or a dirty buffer.
-        const line = git.diffStaged || dirtyPaths.includes(path) ? 0 : git.lineNumbers(patch.line).y
+        const line = dirtyPaths.includes(path) ? 0 : git.workingLine(patch.line)
         openFile(root + (root.endsWith("/") ? "" : "/") + path, line)
     }
     Component {
         id: tabComponent
         CodeEditor {
             id: page
-            acceptShortcuts: workspace.ready
+            acceptShortcuts: workspace.ready && !gitScope.activeFocus
             anchors.fill: parent
             visible: workspace.current === page
             // A staged snapshot has no reliable positions in a working
             // buffer. Never project it, or a saved diff over unsaved text.
             reviewed: visible && !dirty && patch.diffTitle === title
-                      && gitPanel.git.diffPath === title && !gitPanel.git.diffStaged ? gitPanel.git : null
+                      && gitPanel.git.diffPath === title && !gitPanel.git.diffStaged
+                      && !gitPanel.git.diffCommit ? gitPanel.git : null
             onRevealChange: row => {
                 workspace.showPage(patch)
                 patch.focusChange(row)
@@ -218,7 +219,7 @@ Popup {
             : null
         readonly property string label: staged ? qsTranslate("GitPanel", "Staged") : qsTranslate("GitPanel", "Changes")
         objectName: staged ? "gitShowStaged" : "gitShowChanges"
-        visible: !!entry?.available
+        visible: !!entry?.available && !(workspace.viewingDiff && gitPanel.git.diffCommit)
         enabled: !workspace.pending
         checked: workspace.viewingDiff && gitPanel.git.diffStaged === staged
         quiet: true
@@ -265,7 +266,17 @@ Popup {
     Shortcut { enabled: workspace.ready; sequence: keys.physical + "Tab"; onActivated: workspace.selectNext(1) }
     Shortcut { enabled: workspace.ready; sequence: keys.physical + "Shift+Tab"; onActivated: workspace.selectNext(-1) }
     Shortcut {
-        enabled: workspace.ready && !workspace.current?.searching
+        enabled: workspace.ready && gitScope.activeFocus && gitPanel.hasTree
+        sequence: "Ctrl+F"
+        onActivated: gitPanel.showFilter()
+    }
+    Shortcut {
+        enabled: workspace.ready && gitScope.activeFocus && gitPanel.filtering
+        sequence: "Escape"
+        onActivated: gitPanel.closeFilter()
+    }
+    Shortcut {
+        enabled: workspace.ready && !workspace.current?.searching && !(gitScope.activeFocus && gitPanel.filtering)
         sequence: "Escape"
         onActivated: {
             if (workspace.viewingDiff) workspace.closeDiff()
@@ -431,18 +442,23 @@ Popup {
                         currentPath: workspace.current?.document.path || ""
                         onFileRequested: path => workspace.openFile(path)
                     }
-                    GitPanel {
-                        id: gitPanel
+                    FocusScope {
+                        id: gitScope
                         visible: workspace.showGit
-                        root: workspace.root
-                        objects: workspace.objects
-                        dirtyPaths: workspace.dirtyPaths
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        onShowDiff: (path, text) => workspace.presentDiff(path, text)
-                        onChanged: {
-                            if (!git.diffPath && patch.diffTitle) workspace.closeDiff()
-                            if (!visible && git.problem) workspace.problem = git.problem
+                        GitPanel {
+                            id: gitPanel
+                            anchors.fill: parent
+                            root: workspace.root
+                            objects: workspace.objects
+                            dirtyPaths: workspace.dirtyPaths
+                            onReturnFocus: if (workspace.current) workspace.current.focusEditor()
+                            onShowDiff: (path, text) => workspace.presentDiff(path, text)
+                            onChanged: {
+                                if (!git.diffPath && patch.diffTitle) workspace.closeDiff()
+                                if (!visible && git.problem) workspace.problem = git.problem
+                            }
                         }
                     }
                 }
@@ -461,7 +477,7 @@ Popup {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: Theme.controlHeight + Theme.spaceTiny
-                    color: Theme.surface
+                    color: Theme.content
                     visible: workspace.tabs.length || !!patch.diffTitle
                     RowLayout {
                         anchors.fill: parent
@@ -477,14 +493,13 @@ Popup {
                             model: workspace.pages
                             onWidthChanged: if (workspace.current) Qt.callLater(workspace.revealCurrent)
                             spacing: Theme.spaceTiny
-                            delegate: Rectangle {
+                            delegate: Item {
                                 id: tab
                                 required property var modelData
                                 readonly property bool active: modelData === workspace.current
                                 readonly property bool clipped: Theme.clipsGlyph(tab, tabList, true)
                                 width: Math.min(218, caption.implicitWidth + dismiss.implicitWidth + Theme.spaceSmall)
                                 height: tabList.height
-                                color: active ? Theme.content : hover.hovered ? Theme.hover : "transparent"
                                 HoverHandler { id: hover }
                                 RowLayout {
                                     anchors.fill: parent
@@ -495,11 +510,22 @@ Popup {
                                         objectName: "editorTab:" + (tab.modelData?.title ?? "")
                                         Layout.fillWidth: true
                                         Layout.minimumWidth: 0
+                                        Layout.fillHeight: true
+                                        // Like the sidebar tabs, share one inset face with
+                                        // the close target. A lone file needs no highlight.
+                                        Accessible.selected: tab.active
+                                        checked: tab.active && tabList.count > 1
+                                        leftInset: checked && mirrored ? -dismiss.width : 0
+                                        rightInset: checked && !mirrored ? -dismiss.width : 0
+                                        topInset: Math.max(0, (height - Theme.navigationHeight) / 2)
+                                        bottomInset: topInset
                                         glyph: tab.modelData?.diff ? "diff" : Theme.fileGlyph(tab.modelData?.language)
                                         glyphColor: tab.active ? Theme.fileInk(glyph) : Theme.secondary
                                         text: {
                                             const page = tab.modelData
                                             if (!page) return ""
+                                            if (page.diff && gitPanel.git.diffCommit)
+                                                return page.filename + " · " + gitPanel.git.diffCommit.slice(0, 8)
                                             if (page.diff || !workspace.tabs.some(t => t !== page && t.filename === page.filename))
                                                 return page.filename
                                             return page.title
@@ -526,14 +552,6 @@ Popup {
                                         }
                                     }
                                 }
-                                Rectangle {
-                                    visible: tab.active
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.top: parent.top
-                                    height: 2
-                                    color: Theme.activityInk
-                                }
                             }
                             WheelScroll {
                                 id: tabWheel
@@ -551,7 +569,7 @@ Popup {
                         DiffSide { staged: true }
                         ActionButton {
                             objectName: "gitEditFile"
-                            visible: workspace.viewingDiff
+                            visible: workspace.viewingDiff && !gitPanel.git.diffCommit
                             glyph: "edit"; hint: qsTr("Edit file")
                             onClicked: workspace.revealDiffFile()
                         }
@@ -591,11 +609,12 @@ Popup {
                     Layout.fillHeight: true
                     CodeEditor {
                         id: patch
-                        acceptShortcuts: workspace.ready
+                        acceptShortcuts: workspace.ready && !gitScope.activeFocus
                         anchors.fill: parent
                         visible: workspace.viewingDiff
                         revision: gitPanel.git
-                        mayStage: !workspace.pending && (gitPanel.git.diffStaged || !workspace.dirtyPaths.includes(diffTitle))
+                        mayStage: !workspace.pending && !gitPanel.git.diffCommit
+                                  && (gitPanel.git.diffStaged || !workspace.dirtyPaths.includes(diffTitle))
                         onApplyChange: row => {
                             workspace.followChange = revision.nextHunk(row + 1, true)
                             revision.stageHunk(row)

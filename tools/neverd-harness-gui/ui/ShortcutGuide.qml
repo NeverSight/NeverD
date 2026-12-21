@@ -56,6 +56,8 @@ Dialog {
         binding(editor, qsTranslate("SidebarTabs", "Close tab"), "Ctrl+W"),
         binding(editor, qsTranslate("CodeEditor", "Find"), "Ctrl+F"),
         binding(editor, qsTranslate("PathDialog", "Replace"), "Ctrl+H"),
+        binding(editor, qsTranslate("CodeEditor", "Match whole word"), Qt.platform.os === "osx" ? "Ctrl+Alt+W" : "Alt+W"),
+        binding(editor, qsTranslate("CodeEditor", "Find in selection"), Qt.platform.os === "osx" ? "Ctrl+Alt+L" : "Alt+L"),
         binding(editor, qsTranslate("ChatFindBar", "Next match"), "F3"),
         binding(editor, qsTranslate("ChatFindBar", "Previous match"), "Shift+F3"),
         binding(editor, qsTranslate("SourceBar", "Go to line"), "Ctrl+L", physical + "G"),

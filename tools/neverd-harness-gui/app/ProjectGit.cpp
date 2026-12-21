@@ -18,6 +18,8 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QStringTokenizer>
+#include <QTextBoundaryFinder>
+#include <QUrl>
 #include <QtConcurrentRun>
 #include <algorithm>
 #include <iterator>
@@ -26,8 +28,37 @@
 namespace neverd::harness {
 namespace {
 
+// Highlight the smallest continuous change in a paired line. UTF-16
+// offsets are shared with TextEdit; do not split a combined glyph.
+QPoint changedSpan(QStringView text, qsizetype prefix, qsizetype suffix) {
+  if (prefix + suffix >= text.size() || (!prefix && !suffix))
+    return {};
+  auto first = prefix;
+  auto end = text.size() - suffix;
+  QTextBoundaryFinder glyphs(QTextBoundaryFinder::Grapheme, text);
+  glyphs.setPosition(first);
+  if (!glyphs.isAtBoundary())
+    first = glyphs.toPreviousBoundary();
+  glyphs.setPosition(end);
+  if (!glyphs.isAtBoundary())
+    end = glyphs.toNextBoundary();
+  return {int(first), int(end)};
+}
+
 struct Result {
   QString Branch;
+  QString Head;
+  QString Upstream;
+  int Ahead = 0;
+  int Behind = 0;
+  bool Missing = false;
+  QVariantList History;
+  bool MoreHistory = false;
+  QVariantList Files;
+  QStringList Remotes;
+  QVariantMap Target;
+  bool Pushed = false;
+  bool Fetched = false;
   QVariantList Changes;
   QVariantList Staged;
   QByteArray Snapshot;
@@ -52,8 +83,7 @@ public:
       : Root(std::move(root)), Objects(std::move(objects)) {}
 
   bool read(Result &result) {
-    if (Root.isEmpty() || QFileInfo(Root).canonicalFilePath() != Root ||
-        !QFileInfo::exists(QDir(Root).filePath(".git")))
+    if (!QFileInfo(Root).isDir() || QFileInfo(Root).canonicalFilePath() != Root)
       return fail(
           ProjectGit::tr("Open a Git working tree at the project root."));
     QStringList paths;
@@ -69,6 +99,21 @@ public:
         isContainedRelativePath(QDir(Root).relativeFilePath(executable)))
       return fail(
           ProjectGit::tr("Install Git on your PATH outside this project."));
+    const QFileInfo metadata(QDir(Root), ".git");
+    if (!metadata.exists() && !metadata.isSymLink()) {
+      // Trust was granted to this folder, not its parent repository.
+      // Never turn a subfolder, broken checkout or bare repo into a new one.
+      QDir dir(Root);
+      do {
+        const QFileInfo entry(dir, ".git");
+        if (entry.exists() || entry.isSymLink() ||
+            (dir.exists("HEAD") && dir.exists("objects") && dir.exists("refs")))
+          return fail(
+              ProjectGit::tr("Open a Git working tree at the project root."));
+      } while (dir.cdUp());
+      result.Missing = true;
+      return true;
+    }
     if (!invoke({"rev-parse", "--show-toplevel", "--absolute-git-dir"}))
       return false;
     const auto directories = Output.split('\n');
@@ -86,7 +131,7 @@ public:
             "Finish the pending Git operation or resolve conflicts first."));
 
     if (!invoke({"status", "--porcelain=v2", "-z", "--branch", "--no-renames",
-                 "--no-ahead-behind", "--untracked-files=all",
+                 "--ahead-behind", "--untracked-files=all",
                  "--ignore-submodules=none"}))
       return false;
 
@@ -107,10 +152,20 @@ public:
         if (line.startsWith("# branch.oid ")) {
           hasHead = true;
           result.Initial = line.endsWith("(initial)");
+          if (!result.Initial)
+            result.Head = QString::fromLatin1(line.sliced(13));
           result.Snapshot += line + '\0';
         } else if (line.startsWith("# branch.head ")) {
           result.Branch = QString::fromUtf8(line.sliced(14));
           result.Snapshot += line + '\0';
+        } else if (line.startsWith("# branch.upstream ")) {
+          result.Upstream = QString::fromUtf8(line.sliced(18));
+        } else if (line.startsWith("# branch.ab ")) {
+          const auto counts = line.sliced(12).split(' ');
+          if (counts.size() != 2)
+            return fail(malformed);
+          result.Ahead = counts[0].toInt();
+          result.Behind = -counts[1].toInt();
         }
         continue;
       }
@@ -156,6 +211,84 @@ public:
     if (!hasHead || result.Branch.isEmpty())
       return fail(malformed);
     result.CanCommit = !result.Staged.isEmpty() && !blocked;
+    return true;
+  }
+
+  bool initialize(const QString &branch) {
+    if (branch.isEmpty() || branch.startsWith('-') ||
+        branch.contains(QChar::Null) ||
+        !invoke({"check-ref-format", "refs/heads/" + branch}))
+      return fail(ProjectGit::tr("Enter a valid branch name."));
+    return invoke({"init", "--initial-branch=" + branch});
+  }
+
+  bool history(Result &status, int page) {
+    if (status.Initial)
+      return true;
+    // Use the resolved revision, not a moving branch, and one extra row
+    // for pagination. Subjects and author names are plain text.
+    if (!invoke(
+            {"log", "--no-color", "--no-show-signature", "--no-notes",
+             "--no-decorate", "--encoding=UTF-8", "-z",
+             "--format=%H%x00%an%x00%at%x00%s",
+             "--skip=" + QString::number(qint64(page) * kGitHistoryPageSize),
+             "--max-count=" + QString::number(kGitHistoryPageSize + 1),
+             status.Head, "--"}))
+      return false;
+    const auto fields = Output.split('\0');
+    if (fields.size() % 4 != 1 || !fields.last().isEmpty())
+      return fail(
+          ProjectGit::tr("Git returned an unsupported status or file name."));
+    for (qsizetype i = 0; i + 3 < fields.size(); i += 4) {
+      if (status.History.size() == kGitHistoryPageSize) {
+        status.MoreHistory = true;
+        break;
+      }
+      status.History.append(
+          QVariantMap{{"id", QString::fromLatin1(fields[i])},
+                      {"author", QString::fromUtf8(fields[i + 1])},
+                      {"time", fields[i + 2].toLongLong()},
+                      {"subject", QString::fromUtf8(fields[i + 3])}});
+    }
+    return true;
+  }
+
+  bool inspect(Result &status, const QString &commit, const QString &path) {
+    // --first-parent here means "what this merge introduced", not a
+    // combined diff. The same rule is used for the file list and patch.
+    QStringList args{
+        "show",          "--format=",    "--no-ext-diff",
+        "--no-textconv", "--no-notes",   "--no-show-signature",
+        "--no-color",    "--no-renames", "--diff-merges=first-parent"};
+    if (!path.isEmpty()) {
+      if (!isProjectFile(Root, path, Objects, true))
+        return fail(ProjectGit::tr(
+            "The change is unavailable. Refresh and review it again."));
+      args << "--src-prefix=a/" << "--dst-prefix=b/" << "--unified=3" << commit
+           << "--" << path;
+      if (!invoke(args, false, kMaxPreviewBytes))
+        return false;
+      if (!Output.isValidUtf8() || Output.contains('\0'))
+        return fail(ProjectGit::tr("Only UTF-8 text diffs can be displayed."));
+      status.Diff = QString::fromUtf8(Output);
+      status.Preview = true;
+      return true;
+    }
+    args << "--name-status" << "-z" << commit << "--";
+    if (!invoke(args))
+      return false;
+    const auto entries = Output.split('\0');
+    if (!Output.isValidUtf8() || entries.size() % 2 != 1 ||
+        !entries.last().isEmpty())
+      return fail(
+          ProjectGit::tr("Git returned an unsupported status or file name."));
+    for (qsizetype i = 0; i + 1 < entries.size(); i += 2) {
+      const auto name = QString::fromUtf8(entries[i + 1]);
+      status.Files.append(
+          QVariantMap{{"path", name},
+                      {"status", QString::fromLatin1(entries[i])},
+                      {"available", isProjectFile(Root, name, Objects, true)}});
+    }
     return true;
   }
 
@@ -232,6 +365,120 @@ public:
     return invoke({"commit", "-m", message});
   }
 
+  bool addRemote(const QString &name, const QString &url) {
+    if (!validRemote(name))
+      return fail(ProjectGit::tr(
+          "Could not add the remote. Check its name and address."));
+    if (!validAddress(url))
+      return fail(addressHint());
+    if (!invoke({"remote", "add", "--", name, url}))
+      return fail(ProjectGit::tr(
+          "Could not add the remote. Check its name and address."));
+    return true;
+  }
+
+  bool review(Result &status, QString name) {
+    // A remote may have a separate push URL. Show the address Git
+    // resolves (including insteadOf), never a guessed origin URL.
+    if (!invoke({"remote"}))
+      return false;
+    status.Remotes = QString::fromUtf8(Output).split('\n', Qt::SkipEmptyParts);
+    if (status.Remotes.isEmpty() && name.isEmpty())
+      return true;
+    if (name.isEmpty()) {
+      const auto upstream = status.Upstream.section('/', 0, 0);
+      name = status.Remotes.contains(upstream)   ? upstream
+             : status.Remotes.contains("origin") ? QStringLiteral("origin")
+                                                 : status.Remotes.front();
+    }
+    if (!status.Remotes.contains(name) || !validRemote(name))
+      return fail(ProjectGit::tr("Select a configured remote."));
+    QString fetchUrl, pushUrl;
+    for (const bool push : {false, true}) {
+      QStringList args{"remote", "get-url", "--all"};
+      if (push)
+        args << "--push";
+      if (!invoke(args << "--" << name) || !Output.endsWith('\n') ||
+          !Output.isValidUtf8())
+        return fail(addressHint());
+      auto url = QString::fromUtf8(Output.chopped(1));
+      // Multiple push URLs could publish the branch more than once.
+      if (!validAddress(url))
+        return fail(addressHint());
+      (push ? pushUrl : fetchUrl) = url;
+    }
+    if (status.Branch == "(detached)")
+      return fail(ProjectGit::tr("Check out a branch before publishing."));
+    QString branch = status.Branch;
+    // An existing upstream need not have the local branch's name.
+    if (status.Upstream.startsWith(name + '/'))
+      branch = status.Upstream.sliced(name.size() + 1);
+    if (!invoke({"check-ref-format", "refs/heads/" + branch}))
+      return fail(ProjectGit::tr("Enter a valid branch name."));
+    status.Target = {{"name", name},
+                     {"url", pushUrl},
+                     {"fetchUrl", fetchUrl},
+                     {"local", status.Branch},
+                     {"branch", branch},
+                     {"id", status.Head},
+                     {"upstream", status.Upstream}};
+    return true;
+  }
+
+  bool transfer(Result &status, const QVariantMap &reviewed, bool push) {
+    const QString name = reviewed.value("name").toString();
+    if (name.isEmpty() || !review(status, name) || status.Target != reviewed) {
+      status.Target.clear();
+      return fail(
+          ProjectGit::tr("The branch or remote changed. Review it again."));
+    }
+    const QString branch = reviewed.value("branch").toString();
+    const QString ref = "refs/heads/" + branch;
+    const QString tracking = "refs/remotes/" + name + "/" + branch;
+    if (!push) {
+      // Update one remote-tracking ref only; never merge or touch buffers.
+      if (!invoke({"fetch", "--no-tags", "--no-prune",
+                   "--no-recurse-submodules", "--no-write-fetch-head",
+                   "--no-auto-maintenance", "--refmap=", "--", name,
+                   ref + ":" + tracking}))
+        return fail(ProjectGit::tr(
+            "Fetch failed. Check the remote, branch and Git authentication."));
+      status.Fetched = true;
+      return true;
+    }
+    if (status.Initial)
+      return fail(ProjectGit::tr("Create a commit before publishing."));
+    if (!reviewPaths(status.Head))
+      return false;
+
+    // A single, fully qualified, non-forcing refspec pins the reviewed
+    // commit even if another client advances the branch during the push.
+    if (!invoke({"push", "--porcelain", "--no-follow-tags",
+                 "--recurse-submodules=no", "--", name,
+                 status.Head + ":" + ref},
+                false, kMaxEditorBytes, {}, name)) {
+      if (Output.contains("(non-fast-forward)") ||
+          Output.contains("(fetch first)"))
+        return fail(ProjectGit::tr(
+            "Push rejected. Fetch and integrate the remote changes first."));
+      // A hook or transport may include a credential in stderr. Never
+      // forward that text to QML, or automatically replay a lost reply.
+      return fail(ProjectGit::tr("Push not confirmed. Check the remote and Git "
+                                 "authentication before retrying."));
+    }
+    status.Pushed = true;
+    // A raw commit ID cannot be passed to push -u as a local branch.
+    // Keep an existing tracking choice if the user selected a second remote.
+    if (status.Upstream.isEmpty() &&
+        (!invoke({"rev-parse", "--verify", tracking}) ||
+         Output.trimmed() != status.Head.toLatin1() ||
+         !invoke(
+             {"branch", "--set-upstream-to=" + tracking, "--", status.Branch})))
+      return fail(ProjectGit::tr(
+          "Pushed, but the upstream was not set. Check the tracking branch."));
+    return true;
+  }
+
   QString Problem;
 
 private:
@@ -245,6 +492,64 @@ private:
     return false;
   }
 
+  static QString addressHint() {
+    return ProjectGit::tr("Use one HTTPS, SSH or local address without a "
+                          "password, token or query.");
+  }
+
+  static bool validRemote(const QString &name) {
+    static const QRegularExpression pattern(
+        R"(\A[A-Za-z0-9_][A-Za-z0-9_.-]*\z)");
+    return pattern.match(name).hasMatch() && !name.contains("..");
+  }
+
+  static bool validAddress(const QString &location) {
+    static const QRegularExpression invalid(R"([\p{Cc}\p{Cf}])");
+    if (location.isEmpty() || invalid.match(location).hasMatch() ||
+        location.trimmed() != location)
+      return false;
+    if (QDir::isAbsolutePath(location))
+      return !isRemotePath(location) && QFileInfo(location).isDir();
+    static const QRegularExpression scp(
+        R"(\A(?:[\w.-]+@)?[\w][\w.-]*:(?![:/]{2})[^?#\s]+\z)");
+    if (scp.match(location).hasMatch() && !location.contains("::"))
+      return true;
+    const QUrl url(location, QUrl::StrictMode);
+    if (!url.isValid() || url.hasQuery() || url.hasFragment() ||
+        url.path().isEmpty() || !url.password().isEmpty())
+      return false;
+    if (url.isLocalFile())
+      return url.host().isEmpty() && QDir::isAbsolutePath(url.toLocalFile()) &&
+             QFileInfo(url.toLocalFile()).isDir();
+    return !url.host().isEmpty() &&
+           (url.scheme() == "ssh" ||
+            (url.scheme() == "https" && url.userInfo().isEmpty()));
+  }
+
+  bool reviewPaths(const QString &head) {
+    // Also check older commits: an externally staged investigation file
+    // might have been deleted again by the time we publish the branch.
+    QStringList args{"rev-list", "--max-count=1", "--full-history", head, "--"};
+    for (const auto *name : {".nd-harness", ".nd-agent", "*.neverd"}) {
+      const QString path =
+          QStringLiteral(":(glob,icase)**/") + QLatin1String(name);
+      args << path << path + "/**";
+    }
+    for (const auto &object : Objects) {
+      if (object.isEmpty())
+        continue;
+      const auto relative = QDir(Root).relativeFilePath(object);
+      if (isContainedRelativePath(relative))
+        args << ":(literal)" + relative;
+    }
+    if (!invoke(args))
+      return false;
+    if (!Output.isEmpty())
+      return fail(ProjectGit::tr("Protected project files occur in this "
+                                 "history. Review them outside Harness."));
+    return true;
+  }
+
   static QVariantMap item(const Result &result, const QString &path,
                           bool staged) {
     const auto &list = staged ? result.Staged : result.Changes;
@@ -255,7 +560,8 @@ private:
   }
 
   bool invoke(const QStringList &args, bool noIndex = false,
-              qint64 limit = kMaxEditorBytes, const QByteArray &input = {}) {
+              qint64 limit = kMaxEditorBytes, const QByteArray &input = {},
+              const QString &pushRemote = {}) {
     QProcess process;
     process.setWorkingDirectory(Root);
     auto environment = QProcessEnvironment::systemEnvironment();
@@ -264,7 +570,10 @@ private:
         environment.remove(key);
     environment.insert("GIT_TERMINAL_PROMPT", "0");
     environment.insert("GIT_NO_LAZY_FETCH", "1");
+    environment.insert("GIT_NO_REPLACE_OBJECTS", "1");
     environment.insert("GIT_EDITOR", "false");
+    if (!pushRemote.isEmpty())
+      environment.insert("LC_ALL", "C");
     process.setProcessEnvironment(environment);
     if (input.isEmpty())
       process.setStandardInputFile(QProcess::nullDevice());
@@ -272,6 +581,12 @@ private:
                         "--literal-pathspecs",  "-c",
                         "core.quotePath=false", "-c",
                         "color.ui=false"};
+    // The internal history scan owns all of its pathspecs. File names
+    // everywhere else are literal, including a leading dash or colon.
+    if (args.first() == "rev-list")
+      options.removeOne("--literal-pathspecs");
+    if (!pushRemote.isEmpty())
+      options << "-c" << "remote." + pushRemote + ".mirror=false";
     process.start(Program, options + args);
     if (!process.waitForStarted())
       return fail(process.errorString());
@@ -286,7 +601,9 @@ private:
     // a local hook prints a long log.
     const bool writing = args.first() == "add" || args.first() == "rm" ||
                          args.first() == "restore" || args.first() == "apply" ||
-                         args.first() == "commit";
+                         args.first() == "commit" || args.first() == "init" ||
+                         args.first() == "push" || args.first() == "fetch" ||
+                         args.first() == "branch";
     QElapsedTimer timer;
     timer.start();
     do {
@@ -295,7 +612,12 @@ private:
       Output.append(process.readAllStandardOutput());
       diagnostics.append(process.readAllStandardError());
       if (writing) {
-        Output.clear();
+        // Keep only the bounded porcelain status of a push. Discard logs
+        // from other writes and never send transport output into the UI.
+        if (pushRemote.isEmpty())
+          Output.clear();
+        else if (Output.size() > kMaxExecutionResultBytes)
+          Output.remove(0, Output.size() - kMaxExecutionResultBytes);
         if (diagnostics.size() > kMaxExecutionResultBytes)
           diagnostics.remove(0, diagnostics.size() - kMaxExecutionResultBytes);
       }
@@ -324,6 +646,19 @@ private:
 
 bool ProjectGit::busy() const { return Busy; }
 QString ProjectGit::branch() const { return Branch; }
+bool ProjectGit::canInitialize() const { return CanInitialize; }
+QString ProjectGit::head() const { return Head; }
+QString ProjectGit::upstream() const { return Upstream; }
+int ProjectGit::ahead() const { return Ahead; }
+int ProjectGit::behind() const { return Behind; }
+QVariantList ProjectGit::history() const { return History; }
+int ProjectGit::historyPage() const { return HistoryPage; }
+bool ProjectGit::moreHistory() const { return MoreHistory; }
+QString ProjectGit::selectedCommit() const { return SelectedCommit; }
+QVariantList ProjectGit::commitFiles() const { return CommitFiles; }
+QString ProjectGit::diffCommit() const { return DiffCommit; }
+QStringList ProjectGit::remotes() const { return Remotes; }
+QVariantMap ProjectGit::target() const { return Target; }
 QVariantList ProjectGit::changes() const { return Changes; }
 QVariantList ProjectGit::staged() const { return Staged; }
 bool ProjectGit::canCommit() const { return CanCommit; }
@@ -339,6 +674,119 @@ int ProjectGit::hunkCount() const { return Hunks.size(); }
 
 QPoint ProjectGit::lineNumbers(int row) const {
   return row > 0 ? Lines.value(row - 1) : QPoint{};
+}
+
+QPoint ProjectGit::splitRows(int line) const {
+  return line > 0 ? SplitRows.value(line - 1) : QPoint{};
+}
+
+int ProjectGit::splitLine(int row) const {
+  return row > 0 ? SplitLines.value(row - 1) : 0;
+}
+
+QPoint ProjectGit::splitSpan(int row) const { return SplitSpans.value(row); }
+
+int ProjectGit::workingLine(int row) const {
+  const int block = hunkAt(row);
+  if (DiffStaged || !DiffCommit.isEmpty() || !block)
+    return 0;
+  if (const auto line = lineNumbers(row).y())
+    return line;
+  // F7 lands on the hunk header, not the first edit. Skip its context.
+  const int header = Hunks[block - 1].Row;
+  const int end =
+      block < Hunks.size() ? Hunks[block].Row : int(Lines.size()) + 1;
+  if (row == header) {
+    ++row;
+    while (row < end && lineNumbers(row).x() && lineNumbers(row).y())
+      ++row;
+  }
+  // A deletion has no destination line. Prefer the following replacement
+  // or surviving line; for deletions at EOF use the last surviving line.
+  for (int i = row; i < end; ++i)
+    if (const auto line = lineNumbers(i).y())
+      return line;
+  for (int i = row - 1; i > header; --i)
+    if (const auto line = lineNumbers(i).y())
+      return line;
+  return 0;
+}
+
+QStringList ProjectGit::splitText() {
+  SplitRows.clear();
+  SplitLines.clear();
+  SplitSpans.clear();
+  if (Hunks.isEmpty())
+    return {};
+  const auto lines = QStringView(Diff).split(u'\n');
+  QStringList columns{QString{}, QString{}};
+  SplitLines.resize(Lines.size());
+
+  // Never patch the projected strings. The raw unified rows remain the
+  // sole input to navigation, staging and Git's stale-review checks.
+  const auto append = [&](int left, int right) {
+    const auto number = int(SplitRows.size()) + 1;
+    SplitRows.append({left, right});
+    const auto side = [&](QString &column, int row) -> QStringView {
+      if (number != 1)
+        column += u'\n';
+      if (!row)
+        return {};
+      SplitLines[row - 1] = number;
+      auto text = lines[row - 1];
+      if (!Lines[row - 1].isNull())
+        text = text.sliced(1); // unified context, deletion or addition
+      if (text.endsWith(u'\r'))
+        text.chop(1);
+      column += text;
+      return text;
+    };
+    const auto oldText = side(columns[0], left);
+    const auto newText = side(columns[1], right);
+    if (!left || !right || left == right || oldText == newText)
+      return;
+    const auto length = std::min(oldText.size(), newText.size());
+    qsizetype first = 0, suffix = 0;
+    while (first < length && oldText[first] == newText[first])
+      ++first;
+    while (suffix < length - first && oldText[oldText.size() - suffix - 1] ==
+                                          newText[newText.size() - suffix - 1])
+      ++suffix;
+    if (auto span = changedSpan(oldText, first, suffix); !span.isNull())
+      SplitSpans.insert(left, span);
+    if (auto span = changedSpan(newText, first, suffix); !span.isNull())
+      SplitSpans.insert(right, span);
+  };
+  // The file header stays available in unified view. Split starts at the
+  // first @@ header; align only adjacent edit runs, never across context.
+  int row = Hunks.first().Row;
+  const auto last = int(lines.size()) - int(lines.back().isEmpty());
+  const auto marker = [&] {
+    return row <= last && lines[row - 1].startsWith(u"\\ ") ? row++ : 0;
+  };
+  while (row <= last) {
+    const auto pair = lineNumbers(row);
+    if (pair.isNull() || (pair.x() && pair.y())) {
+      append(row, row);
+      ++row;
+      continue;
+    }
+    const int removed = row;
+    while (row <= last && lineNumbers(row).x() && !lineNumbers(row).y())
+      ++row;
+    const auto leftCount = row - removed;
+    const int leftMarker = leftCount ? marker() : 0;
+    const int added = row;
+    while (row <= last && lineNumbers(row).y() && !lineNumbers(row).x())
+      ++row;
+    const auto rightCount = row - added;
+    const int rightMarker = rightCount ? marker() : 0;
+    for (int i = 0; i < std::max(leftCount, rightCount); ++i)
+      append(i < leftCount ? removed + i : 0, i < rightCount ? added + i : 0);
+    if (leftMarker || rightMarker)
+      append(leftMarker, rightMarker);
+  }
+  return columns;
 }
 
 bool ProjectGit::canStageHunk() const {
@@ -385,6 +833,9 @@ void ProjectGit::indexDiff() {
   // One file, unified patch. Leave metadata and "no newline" markers
   // unnumbered. A deletion occupies no line on the right (and vice versa).
   Lines.clear();
+  SplitRows.clear();
+  SplitLines.clear();
+  SplitSpans.clear();
   Hunks.clear();
   Markers.clear();
   Added = Removed = LastLine = 0;
@@ -404,14 +855,14 @@ void ProjectGit::indexDiff() {
       }
     } else if (!Hunks.isEmpty()) {
       if (line.startsWith(u'+')) {
-        if (!DiffStaged)
+        if (!DiffStaged && DiffCommit.isEmpty())
           Markers.insert(after, QPoint(row, removed ? 0 : 1));
         if (removed)
           --removed;
         numbers.setY(after++);
         ++Added;
       } else if (line.startsWith(u'-')) {
-        if (!DiffStaged && !removed)
+        if (!DiffStaged && DiffCommit.isEmpty() && !removed)
           Markers.insert(std::max(1, after), QPoint(row, -1));
         ++removed;
         numbers.setX(before++);
@@ -434,61 +885,176 @@ void ProjectGit::trust(const QString &directory) {
   refresh();
 }
 
-void ProjectGit::refresh() { run(Operation::Refresh); }
+struct ProjectGit::Request {
+  enum Kind {
+    Refresh,
+    Init,
+    Diff,
+    Stage,
+    Unstage,
+    Hunk,
+    Commit,
+    Log,
+    Inspect,
+    Historical,
+    ReviewRemote,
+    AddRemote,
+    Push,
+    Fetch
+  } Action;
+  QString Path{};
+  QString Id{};
+  QString Message{};
+  QString Remote{};
+  QString Url{};
+  int Number = 0;
+  bool Staged = false;
+};
+
+void ProjectGit::refresh() { run({Request::Refresh}); }
+
+void ProjectGit::initialize(const QString &branch) {
+  if (CanInitialize)
+    run({.Action = Request::Init, .Id = branch});
+}
+
+void ProjectGit::logPage(int page) {
+  if (page >= 0 && (page == 0 || page == HistoryPage - 1 ||
+                    (MoreHistory && page == HistoryPage + 1)))
+    run({.Action = Request::Log, .Number = page});
+}
+
+void ProjectGit::inspectCommit(const QString &id) {
+  for (const auto &commit : std::as_const(History))
+    if (commit.toMap().value("id").toString() == id) {
+      run({.Action = Request::Inspect, .Id = id});
+      return;
+    }
+}
+
+void ProjectGit::showCommitFile(const QString &path) {
+  for (const auto &file : std::as_const(CommitFiles)) {
+    const auto entry = file.toMap();
+    if (entry.value("path") == path && entry.value("available").toBool()) {
+      run({.Action = Request::Historical, .Path = path, .Id = SelectedCommit});
+      return;
+    }
+  }
+}
+
+void ProjectGit::prepareRemote(const QString &name) {
+  run({.Action = Request::ReviewRemote, .Remote = name});
+}
+
+void ProjectGit::addRemote(const QString &name, const QString &url) {
+  run({.Action = Request::AddRemote, .Remote = name, .Url = url});
+}
+
+void ProjectGit::push() {
+  if (!Target.isEmpty())
+    run({Request::Push});
+}
+
+void ProjectGit::fetch() {
+  if (!Target.isEmpty())
+    run({Request::Fetch});
+}
 
 void ProjectGit::showDiff(const QString &relative, bool staged) {
-  run(Operation::Diff, relative, staged);
+  run({.Action = Request::Diff, .Path = relative, .Staged = staged});
 }
 
 void ProjectGit::stage(const QString &relative, bool stage) {
-  run(stage ? Operation::Stage : Operation::Unstage, relative);
+  run({.Action = stage ? Request::Stage : Request::Unstage, .Path = relative});
 }
 
 void ProjectGit::stageHunk(int row) {
   const int number = hunkAt(row);
   if (canStageHunk() && number)
-    run(Operation::Hunk, DiffPath, DiffStaged, {}, number);
+    run({.Action = Request::Hunk,
+         .Path = DiffPath,
+         .Number = number,
+         .Staged = DiffStaged});
 }
 
 void ProjectGit::commit(const QString &message) {
-  run(Operation::Commit, {}, false, message);
+  run({.Action = Request::Commit, .Message = message});
 }
 
-void ProjectGit::run(Operation operation, const QString &file, bool staged,
-                     const QString &message, int hunk) {
+void ProjectGit::run(Request request) {
   if (Busy || Directory.isEmpty())
     return;
   Busy = true;
   emit busyChanged();
   auto *watcher = new QFutureWatcher<Result>(this);
-  connect(watcher, &QFutureWatcherBase::finished, this,
-          [this, watcher, file, staged] {
-            const auto result = watcher->result();
-            watcher->deleteLater();
-            Branch = result.Branch;
-            Changes = result.Changes;
-            Staged = result.Staged;
-            Snapshot = result.Snapshot;
-            CanCommit = result.CanCommit;
-            Problem = result.Problem;
-            const bool preview = result.Preview && Problem.isEmpty();
-            DiffPath = preview ? file : QString{};
-            DiffStaged = preview && staged;
-            CanStageHunk = preview && result.CanStageHunk;
-            Diff = result.Diff;
-            indexDiff();
-            Busy = false;
-            emit statusChanged();
-            emit busyChanged();
-            if (preview)
-              emit diffReady();
-            if (result.Committed)
-              emit committed();
-          });
+  connect(
+      watcher, &QFutureWatcherBase::finished, this, [this, watcher, request] {
+        const auto result = watcher->result();
+        watcher->deleteLater();
+        const auto op = request.Action;
+        const bool reading = op == Request::Log || op == Request::Inspect ||
+                             op == Request::ReviewRemote ||
+                             op == Request::AddRemote || op == Request::Push ||
+                             op == Request::Fetch;
+        // Don't reset the history list's viewport while inspecting a file.
+        const bool resetHistory =
+            Head != result.Head || op == Request::Log || op == Request::Refresh;
+        if (resetHistory) {
+          History = result.History;
+          HistoryPage = op == Request::Log ? request.Number : 0;
+          MoreHistory = result.MoreHistory;
+          SelectedCommit.clear();
+          CommitFiles.clear();
+        }
+        if ((op == Request::Inspect && !resetHistory) ||
+            (op == Request::Log && !History.isEmpty())) {
+          SelectedCommit = op == Request::Inspect
+                               ? request.Id
+                               : History.front().toMap().value("id").toString();
+          CommitFiles = result.Files;
+        }
+        CanInitialize = result.Missing;
+        Branch = result.Branch;
+        Head = result.Head;
+        Upstream = result.Upstream;
+        Ahead = result.Ahead;
+        Behind = result.Behind;
+        Remotes = result.Remotes;
+        Target = result.Target;
+        Changes = result.Changes;
+        Staged = result.Staged;
+        CanCommit = result.CanCommit;
+        Problem = result.Problem;
+        const bool preview = result.Preview && Problem.isEmpty();
+        if (!reading || Snapshot != result.Snapshot) {
+          DiffPath = preview ? request.Path : QString{};
+          DiffCommit =
+              preview && op == Request::Historical ? request.Id : QString{};
+          DiffStaged = preview && request.Staged;
+          CanStageHunk = preview && result.CanStageHunk;
+          Diff = result.Diff;
+          indexDiff();
+        }
+        Snapshot = result.Snapshot;
+        Busy = false;
+        if (resetHistory)
+          emit historyChanged();
+        emit statusChanged();
+        emit busyChanged();
+        if (preview)
+          emit diffReady();
+        if (result.Committed)
+          emit committed();
+        if (result.Pushed)
+          emit pushed();
+        if (result.Fetched)
+          emit fetched();
+      });
+  const bool hunk = request.Action == Request::Hunk;
   watcher->setFuture(QtConcurrent::run(
-      [root = Directory, objects = Objects, reviewed = Snapshot, operation,
-       file, staged, message, expected = hunk ? Diff : QString{},
-       patch = hunk ? selectedPatch(hunk) : QByteArray{}] {
+      [root = Directory, objects = Objects, reviewed = Snapshot, head = Head,
+       request, target = Target, expected = hunk ? Diff : QString{},
+       patch = hunk ? selectedPatch(request.Number) : QByteArray{}] {
         WorkingTree git(root, objects);
         Result status;
         if (!git.read(status)) {
@@ -496,26 +1062,59 @@ void ProjectGit::run(Operation operation, const QString &file, bool staged,
           failed.Problem = git.Problem;
           return failed;
         }
-        if (operation == Operation::Diff)
-          git.diff(status, file, staged);
-        else if (operation != Operation::Refresh) {
-          const bool committing = operation == Operation::Commit;
-          bool success;
-          if (committing)
-            success = git.commit(status, reviewed, message);
-          else if (operation == Operation::Hunk)
-            success =
-                git.applyHunk(status, file, staged, reviewed, expected, patch);
+        const auto op = request.Action;
+        bool reload = false;
+        if (op == Request::Init) {
+          if (!status.Missing)
+            git.Problem = ProjectGit::tr(
+                "The change is unavailable. Refresh and review it again.");
           else
-            success = git.change(status, file, operation == Operation::Stage);
-          if (success) {
+            reload = git.initialize(request.Id);
+        } else if (status.Missing) {
+          if (op != Request::Refresh)
+            git.Problem =
+                ProjectGit::tr("Open a Git working tree at the project root.");
+        } else if (op == Request::Log || op == Request::Inspect ||
+                   op == Request::Historical) {
+          if (status.Head != head &&
+              (op != Request::Log || request.Number != 0))
+            git.Problem = ProjectGit::tr(
+                "The change is unavailable. Refresh and review it again.");
+          else if (op == Request::Log) {
+            if (git.history(status, request.Number) &&
+                !status.History.isEmpty())
+              git.inspect(status,
+                          status.History.front().toMap().value("id").toString(),
+                          {});
+          } else
+            git.inspect(status, request.Id, request.Path);
+        } else if (op == Request::ReviewRemote || op == Request::AddRemote) {
+          if (op == Request::ReviewRemote ||
+              git.addRemote(request.Remote, request.Url))
+            git.review(status, request.Remote);
+        } else if (op == Request::Push || op == Request::Fetch) {
+          reload = git.transfer(status, target, op == Request::Push);
+        } else if (op == Request::Diff) {
+          git.diff(status, request.Path, request.Staged);
+        } else if (op == Request::Commit) {
+          reload = git.commit(status, reviewed, request.Message);
+        } else if (op == Request::Hunk) {
+          reload = git.applyHunk(status, request.Path, request.Staged, reviewed,
+                                 expected, patch);
+        } else if (op == Request::Stage || op == Request::Unstage) {
+          reload = git.change(status, request.Path, op == Request::Stage);
+        }
+        if (reload) {
+          status = {};
+          if (!git.read(status))
             status = {};
-            if (!git.read(status))
-              status = {};
-            else if (operation == Operation::Hunk)
-              git.remaining(status, file, staged);
-            status.Committed = committing;
-          }
+          else if (op == Request::Hunk)
+            git.remaining(status, request.Path, request.Staged);
+          else if (op == Request::Fetch)
+            git.review(status, target.value("name").toString());
+          status.Committed = op == Request::Commit;
+          status.Pushed = op == Request::Push;
+          status.Fetched = op == Request::Fetch;
         }
         status.Problem = git.Problem;
         return status;

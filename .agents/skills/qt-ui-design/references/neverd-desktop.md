@@ -2102,6 +2102,18 @@ the workbench.
   BOM and line-ending preservation, a changed file and a new-file collision.
   Test tab overflow at large text sizes. Check horizontal clipping of
   glyphs at both edges and cycle through the diff as well as file tabs.
+  A lone file sits flush with the canvas. For several tabs, inset one
+  neutral face around the active label and close action, like sidebar
+  tabs. Keep both targets separate. No raised tab or coloured top rule.
+- Group Find and Replace on the same leading and trailing edges. Show
+  whole-word and selection scope as options, not modes of the entire
+  editor. Check several options together next to Replace. Reuse the
+  neutral checked face and a brighter glyph, never a blue tint or a
+  permanent border. Keep a neutral ring for keyboard focus and respect
+  high-contrast edges. Keep both ends of the original selection when a
+  match becomes selected. Deleting the last match must not widen the
+  search. Check identifier boundaries,
+  non-breaking spaces, one undo, closing Find and reopening it.
 - Separate saved changes from staged ones. Git is a user action in a
   trusted project, not a side effect of browsing. Show the branch, the
   diff side and the exact staged list before committing. Test a file in
@@ -2110,7 +2122,32 @@ the workbench.
   Stage and unstage the second hunk after a line-count change in the first,
   then inspect the index and working file separately. Never show saved
   gutter marks on unsaved text or treat a staged line as a working line.
-  Keep Git separate from investigation proposals and AI permissions.
+  A path filter changes the view, not the commit set. Differentiate no
+  matches from a clean tree. Check the entire staged list under an empty
+  filter result. Escape must close the filter before the editor.
+  In split review, align old and new rows on one scroll position. Blank
+  spacers are not file lines. Retain the raw patch row on each side and
+  stage only from the reviewed patch. Test two unequal runs, CRLF, a
+  missing final newline, a combining mark and navigation from a header.
+  An inline mark should not obscure syntax or change copied text.
+  Include one taller fallback font on just one side. Check the last
+  unchanged row stays aligned after a font change and a hunk jump. Close
+  the split while a scroll update is pending. Git is separate from
+  investigation proposals and AI permissions.
+- Opening Git, initializing a new repository, committing locally and
+  publishing a branch are separate choices. Keep them out of model tools.
+  Show the local branch and actual destination before sending. A remote
+  picker must not contact a server on open. Differentiate Fetch and Push.
+  Test the first publication, a changed remote, a changed HEAD, a teammate
+  ahead and an unconfirmed push with disposable repositories. Check history
+  pagination, a deleted file, explicit commit ID copy and empty commits.
+  In a narrow layout stack the commit and file lists. Repeat Down through
+  a page at large font sizes: keep the keyboard cursor visible even before
+  activation, and the inspected commit distinct. Enter reads the commit
+  or opens its patch without moving the cursor. Never turn a past revision
+  into an editable buffer or a stageable hunk. When a fetch shows the
+  branch is behind, explain why pushing is unavailable. Never carry that
+  state over to another remote or a distinct push URL.
 - Keep switching chats distinct from Find in chat and Jump to question.
   Use the small chevron beside the existing title and Ctrl+K (⌘K in
   the main input on macOS); leave bare caption space draggable. Snapshot
@@ -2357,6 +2394,15 @@ the workbench.
   reuse their existing owners. Match stable keys first and translated labels
   too. Test arrows, completion, click, Escape, input-method composition, paths,
   the queue and side chat. Never dispatch a local action as a model request.
+  Use the same neutral current-row fill as prompt history and project
+  navigation. Keep the slash token brighter than its description; use
+  color on the glyph rather than tinting the whole row. In high contrast
+  preserve the paired foreground and outline. Test the fourth result, not
+  just the initial one, then dismiss and reopen.
+- Check both sidebar headings at zero, one and several items. The add
+  controls align. There is no count badge or numbered tooltip; retain
+  the count in the accessible name. A moving command-menu position, such
+  as 4 / 22, is useful keyboard feedback and is separate from these totals.
 - A popup closing is not always a dismissal. Hold Down through several
   wraps, let the edit menu borrow focus, and cancel an IME preedit. Resume
   at the same command. After Escape or an outside press, a focus round trip
@@ -2596,7 +2642,11 @@ dense tool window; a window that holds a conversation takes these instead
   fields. Check the actual four-theme roles in the settings sample and a
   conversation with both sidebars open. A small blue admixture over every
   surface looks like a different theme. Keep the bubble, table header,
-  idle fields, inline code background and current row neutral.
+  idle fields, inline code background and current row neutral. Use the
+  workbench `Focus` role for active inputs and a neutral hover edge. The
+  sheet title uses emphasis ink, `FormLabel` names the field at UI size,
+  and smaller secondary text explains it. Do not assign the preview
+  sample both the UI point size and its own explicit pixel size.
 - Use the workbench icon roles, not hand-picked RGBs. Navigation blue
   marks activity, amber file ink identifies a draft and teal list ink
   marks a result or copy confirmation. A thin focus edge identifies the

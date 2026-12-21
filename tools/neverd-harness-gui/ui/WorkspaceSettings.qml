@@ -107,8 +107,8 @@ Popup {
         Layout.fillWidth: true
     }
     component Heading: Caption {
-        color: Theme.text
-        font.pointSize: Theme.basePointSize
+        color: Theme.emphasis
+        font.pointSize: Theme.titlePointSize
         font.weight: Font.DemiBold
     }
     component Rule: Rectangle {
@@ -133,7 +133,8 @@ Popup {
         Layout.fillWidth: true
         text: settings.names[number]
         implicitHeight: Theme.navigationHeight
-        // The fill marks selection without widening or eliding the label.
+        // The neutral fill marks selection without widening the label.
+        glyphColor: Theme.secondary
         font.weight: Font.Normal
         checked: settings.page === number
         visible: settings.matches(number, keywords)
@@ -330,7 +331,7 @@ Popup {
                         spacing: Theme.spaceSmall
                         Heading {
                             text: settings.names[settings.page]
-                            font.pointSize: Theme.basePointSize * 1.43
+                            font.pointSize: Theme.basePointSize * 1.55
                         }
                         Caption {
                             text: settings.descriptions[settings.page]
@@ -353,6 +354,7 @@ Popup {
                             ActionButton {
                                 id: modelLink
                                 glyph: "options"
+                                glyphColor: Theme.activityInk
                                 text: qsTranslate("Conversation", "Configure model…")
                                 hint: qsTr("Model and analysis settings…")
                                 Layout.maximumWidth: content.availableWidth * 0.58
@@ -370,6 +372,7 @@ Popup {
                             }
                             ActionButton {
                                 id: toolLink
+                                glyphColor: Theme.activityInk
                                 objectName: "settingsToolCenter"
                                 glyph: "link"
                                 text: qsTr("Tool Center…")
@@ -494,7 +497,7 @@ Popup {
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 5
-                                        Heading { text: entry.modelData.title }
+                                        Heading { text: entry.modelData.title; font.pointSize: Theme.basePointSize }
                                         Caption {
                                             text: entry.modelData.project + "   ·   " + entry.modelData.directory
                                             wrapMode: Text.NoWrap

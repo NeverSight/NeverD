@@ -122,6 +122,26 @@
         <source>Unstage block</source>
         <translation>Rimuovi dall’indice</translation>
     </message>
+    <message>
+        <source>Match whole word</source>
+        <translation>Parola intera</translation>
+    </message>
+    <message>
+        <source>Find in selection</source>
+        <translation>Trova nella selezione</translation>
+    </message>
+    <message>
+        <source>Replacement exceeds the file size limit.</source>
+        <translation>La sostituzione supererebbe il limite di dimensione del file.</translation>
+    </message>
+    <message>
+        <source>Compare side by side</source>
+        <translation>Confronta affiancati</translation>
+    </message>
+    <message>
+        <source>Unified diff</source>
+        <translation>Differenze unificate</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -251,6 +271,30 @@
     <message>
         <source>Commit staged</source>
         <translation>Esegui commit</translation>
+    </message>
+    <message>
+        <source>Filter by path</source>
+        <translation>Filtra per percorso</translation>
+    </message>
+    <message>
+        <source>%1 ahead, %2 behind</source>
+        <translation>%1 avanti, %2 indietro</translation>
+    </message>
+    <message>
+        <source>Fetch or push…</source>
+        <translation>Recupera o invia…</translation>
+    </message>
+    <message>
+        <source>Initial branch</source>
+        <translation>Ramo iniziale</translation>
+    </message>
+    <message>
+        <source>Initialize repository</source>
+        <translation>Inizializza repository</translation>
+    </message>
+    <message>
+        <source>Pushed to remote.</source>
+        <translation>Invio al remoto completato.</translation>
     </message>
 </context>
 <context>
@@ -4310,6 +4354,54 @@ Qui compaiono note, script e rapporti.</translation>
         <source>The diff changed. Refresh and review it again.</source>
         <translation>Le differenze sono cambiate. Aggiorna e ricontrolla.</translation>
     </message>
+    <message>
+        <source>Check out a branch before publishing.</source>
+        <translation>Passa a un ramo prima di pubblicare.</translation>
+    </message>
+    <message>
+        <source>Could not add the remote. Check its name and address.</source>
+        <translation>Impossibile aggiungere il remoto. Controlla nome e indirizzo.</translation>
+    </message>
+    <message>
+        <source>Create a commit before publishing.</source>
+        <translation>Crea un commit prima di pubblicare.</translation>
+    </message>
+    <message>
+        <source>Enter a valid branch name.</source>
+        <translation>Inserisci un nome di ramo valido.</translation>
+    </message>
+    <message>
+        <source>Fetch failed. Check the remote, branch and Git authentication.</source>
+        <translation>Recupero non riuscito. Verifica remoto, ramo e autenticazione Git.</translation>
+    </message>
+    <message>
+        <source>Protected project files occur in this history. Review them outside Harness.</source>
+        <translation>La cronologia contiene file protetti del progetto. Controllali fuori da Harness.</translation>
+    </message>
+    <message>
+        <source>Push not confirmed. Check the remote and Git authentication before retrying.</source>
+        <translation>Invio non confermato. Verifica il remoto e l’autenticazione Git prima di riprovare.</translation>
+    </message>
+    <message>
+        <source>Push rejected. Fetch and integrate the remote changes first.</source>
+        <translation>Invio rifiutato. Prima recupera e integra le modifiche remote.</translation>
+    </message>
+    <message>
+        <source>Pushed, but the upstream was not set. Check the tracking branch.</source>
+        <translation>Invio completato, ma il ramo a monte non è impostato. Controlla il ramo di tracciamento.</translation>
+    </message>
+    <message>
+        <source>Select a configured remote.</source>
+        <translation>Seleziona un remoto configurato.</translation>
+    </message>
+    <message>
+        <source>The branch or remote changed. Review it again.</source>
+        <translation>Il ramo o il remoto è cambiato. Controlla di nuovo.</translation>
+    </message>
+    <message>
+        <source>Use one HTTPS, SSH or local address without a password, token or query.</source>
+        <translation>Usa un solo indirizzo HTTPS, SSH o locale senza password, token o parametri di query.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -6320,6 +6412,99 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>Home</source>
         <translation>Cartella Inizio</translation>
+    </message>
+</context>
+<context>
+    <name>GitSplitView</name>
+    <message>
+        <source>Index</source>
+        <translation>Indice</translation>
+    </message>
+    <message>
+        <source>Working tree</source>
+        <translation>Albero di lavoro</translation>
+    </message>
+    <message>
+        <source>Parent</source>
+        <translation>Commit padre</translation>
+    </message>
+</context>
+<context>
+    <name>GitHistoryDialog</name>
+    <message>
+        <source>Changed files</source>
+        <translation>File modificati</translation>
+    </message>
+    <message>
+        <source>Commit history</source>
+        <translation>Cronologia dei commit</translation>
+    </message>
+    <message>
+        <source>Copy commit ID</source>
+        <translation>Copia ID commit</translation>
+    </message>
+    <message>
+        <source>Newer commits</source>
+        <translation>Commit più recenti</translation>
+    </message>
+    <message>
+        <source>Older commits</source>
+        <translation>Commit precedenti</translation>
+    </message>
+</context>
+<context>
+    <name>GitRemoteDialog</name>
+    <message>
+        <source>Add remote</source>
+        <translation>Aggiungi remoto</translation>
+    </message>
+    <message>
+        <source>Fetch</source>
+        <translation>Recupera</translation>
+    </message>
+    <message>
+        <source>Fetched. Local files are unchanged.</source>
+        <translation>Recupero completato. I file locali sono invariati.</translation>
+    </message>
+    <message>
+        <source>This branch is behind. Integrate upstream changes outside Harness, then fetch again.</source>
+        <translation>Questo ramo è indietro. Integra le modifiche upstream fuori da Harness, poi esegui di nuovo il fetch.</translation>
+    </message>
+    <message>
+        <source>Only committed history will be sent. Your working files will not change.</source>
+        <translation>Verrà inviata solo la cronologia dei commit. I file di lavoro non cambieranno.</translation>
+    </message>
+    <message>
+        <source>Publish branch</source>
+        <translation>Pubblica ramo</translation>
+    </message>
+    <message>
+        <source>Publish this branch and set its upstream. Only committed history will be sent.</source>
+        <translation>Pubblica il ramo e imposta il ramo a monte. Verrà inviata solo la cronologia dei commit.</translation>
+    </message>
+    <message>
+        <source>Push</source>
+        <translation>Invia</translation>
+    </message>
+    <message>
+        <source>Push branch</source>
+        <translation>Invia ramo</translation>
+    </message>
+    <message>
+        <source>Remote</source>
+        <translation>Remoto</translation>
+    </message>
+    <message>
+        <source>Remote name</source>
+        <translation>Nome del remoto</translation>
+    </message>
+    <message>
+        <source>Repository URL</source>
+        <translation>URL del repository</translation>
+    </message>
+    <message>
+        <source>Use an existing repository. Git handles authentication. Do not paste a password or token.</source>
+        <translation>Usa un repository esistente. Git gestisce l’autenticazione. Non incollare password o token.</translation>
     </message>
 </context>
 </TS>

@@ -35,9 +35,12 @@ ColumnLayout {
         {id: "workbench", name: qsTr("Follow NeverD")},
         {id: "system", name: qsTr("Follow system")}
     ]
-    component Caption: Label {
+    component Caption: FormLabel {
+        Layout.alignment: Qt.AlignVCenter
+    }
+    // Preview the actual selected pixels, not the current form label font.
+    component SampleText: Label {
         textFormat: Text.PlainText
-        color: Theme.text
         wrapMode: Text.Wrap
         Layout.fillWidth: true
     }
@@ -113,14 +116,14 @@ ColumnLayout {
                 Layout.fillWidth: true
                 spacing: Theme.spaceSmall
                 Icon { name: "comment"; color: sample.accent }
-                Caption {
+                SampleText {
                     text: qsTr("Font preview")
                     font.pixelSize: interfaceSize.pixels || interfaceSize.automatic
                     font.weight: Font.Medium
                     color: sample.colors.secondary
                 }
             }
-            Caption {
+            SampleText {
                 text: qsTr("The project is ready for analysis.")
                 font.pixelSize: conversationSize.pixels || conversationSize.automatic
                 color: sample.colors.prose

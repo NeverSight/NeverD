@@ -70,8 +70,8 @@ qt_add_qml_module(neverd-harness-gui
     ui/MarkdownView.qml ui/FilePreview.qml ui/SourceBar.qml ui/ContextMeter.qml ui/CostReport.qml ui/CompactSelection.qml ui/OutputRateLabel.qml ui/RunBudgetLabel.qml ui/TurnUsageLabel.qml ui/Backdrop.qml
     ui/ChatTranscript.qml ui/SelectionActions.qml ui/ChatFindBar.qml ui/SideChatView.qml ui/GoalStrip.qml ui/GoalEditor.qml ui/FunctionModesEditor.qml ui/InputQueue.qml ui/ObjectApprovalCard.qml ui/ExecutionView.qml ui/EvidenceView.qml ui/ContextPicker.qml ui/ContextChips.qml ui/ReviewView.qml ui/ResearchView.qml ui/MemoryView.qml ui/CheckField.qml
     ui/ThemedMenu.qml ui/ThemedMenuItem.qml ui/ThemedSeparator.qml ui/ThemedScrollBar.qml ui/FormScrollView.qml ui/ThemedToolTip.qml
-    ui/CodeEditor.qml ui/ProjectTree.qml ui/ProjectFilePicker.qml ui/SourceLocation.js ui/GitPanel.qml ui/EditorWorkspace.qml
-    ui/PathDialog.qml ui/FolderTrail.qml ui/SheetHeading.qml ui/ShortcutGuide.qml ui/PaneHint.qml ui/QueryField.qml
+    ui/CodeEditor.qml ui/ProjectTree.qml ui/ProjectFilePicker.qml ui/SourceLocation.js ui/GitPanel.qml ui/GitHistoryDialog.qml ui/GitRemoteDialog.qml ui/GitSplitView.qml ui/EditorWorkspace.qml
+    ui/PathDialog.qml ui/FolderTrail.qml ui/SheetHeading.qml ui/FormLabel.qml ui/ShortcutGuide.qml ui/PaneHint.qml ui/QueryField.qml
     ui/ModalDim.qml ui/SidebarRow.qml ui/WindowDrag.qml ui/EditMenu.qml)
 
 # Keep attribution alongside the path data, including standalone packages.
