@@ -2801,8 +2801,12 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
           ? End->B
           : End->A;
   if (EndReads != NoValue) {
+    // A parameter the heading declares narrower than its register names
+    // only the low bytes of what it is assigned: the operand reads the
+    // value itself.
     for (const Assignment &A : Pending)
       if (A.V != NoValue && TempOf[A.V] == 0 &&
+          !(A.Cell < ParameterBytes.size() && ParameterBytes[A.Cell]) &&
           (Values.node(A.V).Kind == ValueKind::Operation ||
            Values.node(A.V).Kind == ValueKind::Load))
         Assigned.try_emplace(A.V, A.Cell + 1);

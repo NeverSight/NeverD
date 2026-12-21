@@ -4907,6 +4907,28 @@ TEST(FastDecompile, AChoiceOfANumberWhereItsConditionFailsIsTwoStatements) {
       << Text;
 }
 
+// A parameter the heading declares narrower than its register names only
+// the low bytes of what the text assigns it. A test at the end of the block
+// that reads the whole assigned value reads the value, not the name: the
+// name would cut it to the parameter's width.
+//
+//   mov %edi, (%rdx); lea 8(%rsi), %rdi; cmp %rcx, %rdi; je 1f;
+//   mov %edi, %eax; ret; 1: xor %eax, %eax; ret
+TEST(FastDecompile, ANarrowParameterIsNoNameForAWiderValueItIsAssigned) {
+  const uint8_t Code[] = {0x89, 0x3a, 0x48, 0x8d, 0x7e, 0x08, 0x48, 0x39, 0xcf,
+                          0x74, 0x03, 0x89, 0xf8, 0xc3, 0x31, 0xc0, 0xc3};
+  const std::string Text = decompileCode(Code, {{0x401000, "f"}});
+  const std::string F = functionText(Text, "f");
+  EXPECT_NE(F.find("f(uint32_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx)"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(F.find("    *(uint32_t *)rdx = rdi;\n    rdi = rsi + 8;\n"
+                   "    if (rsi + 8 == rcx) {"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(F.find("    return rdi;\n"), std::string::npos) << Text;
+}
+
 // What a landing pad starts with in an argument register, as the selector
 // of the exception, is no read of the parameter: the parameter is as wide
 // as the function reads it, and the selector as wide as its register.

@@ -18123,7 +18123,9 @@ with in the register through its low one, two or four bytes, the heading
 gives the parameter that width and the text reads its name without a
 cast: `uint32_t rdi`, and `rdi + 1` in place of `(uint32_t)rdi + 1`. The
 text may assign such a register, since everything after reads only those
-bytes of it. A read of the whole register, as in an address, a pass to a
+bytes of it; a test that ends the block and reads the whole value just
+assigned is written with the value, where it would otherwise name the
+register that now holds it. A read of the whole register, as in an address, a pass to a
 callee or a copy another block reads, or a read of other bytes of it
 keeps the register's width; so does a register the function is not
 entered with a value in, which the heading lists only for its position.
