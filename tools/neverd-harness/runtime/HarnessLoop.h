@@ -184,6 +184,7 @@ private:
     bool NeedsJudge = false;
     int ReviewTokens = 0;
     bool VerifyCalculation = false;
+    bool GuardCalculation = false;
     int ExpectedOutputSavings = 0;
     qint64 CalculationCost = 0;
   };
@@ -269,6 +270,11 @@ private:
   // Keep request sizing and receipt calibration on the same instructions.
   int ReviewTokens = 0;
   bool CompactCalculation = false;
+  // Isolated verification trial. A failed program and a disputed result
+  // share one correction opportunity. Never promote stdout to an answer.
+  enum class CalculationPhase { Off, Compute, Review, Repair, Final };
+  CalculationPhase Calculation = CalculationPhase::Off;
+  QString CalculationValue, CalculationCode;
   // The verdict is scoped to this user turn, including transport retries.
   bool JudgingEffort = false;
   QString EffortVerdict;
