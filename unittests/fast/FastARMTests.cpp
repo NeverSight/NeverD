@@ -582,6 +582,169 @@ TEST(FastARM, ACallFollowedByTheFunctionsOwnLiteralDoesNotReturn) {
       << Whole;
 }
 
+// The same word after a call of a function found never to return: the
+// compiler knew the call does not come back, and the zeros that align the
+// word are no code of the caller's.
+//
+//   stops: ldr r0, =0x1234b8b8; cbz r1, 1f; bx lr; 1: bl other;
+//          .balign 4; .word 0x1234b8b8
+//   other: b other
+//   entry: bx lr
+TEST(FastARM, ACallFoundNeverToReturnBeforeTheFunctionsOwnLiteralEndsThere) {
+  const uint8_t Text[] = {0x02, 0x48, 0x01, 0xb1, 0x70, 0x47, 0x00, 0xf0, 0x03,
+                          0xf8, 0x00, 0x00, 0xb8, 0xb8, 0x34, 0x12, 0xfe, 0xe7,
+                          0x00, 0xbf, 0x00, 0xbf, 0x00, 0xbf, 0x00, 0xbf, 0x00,
+                          0xbf, 0x00, 0xbf, 0x00, 0xbf, 0x70, 0x47};
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::Thumb;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401020;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Text), std::end(Text));
+  const std::string Whole = fasttest::decompile(
+      Image, {{0x401000, "stops"}, {0x401010, "other"}, {0x401020, "entry"}});
+  // stops reads four instructions, other and entry one each.
+  EXPECT_NE(Whole.find("3 functions, 0 left out; 6 instructions."),
+            std::string::npos)
+      << Whole;
+  const std::string Stops = functionText(Whole, "stops");
+  EXPECT_NE(Stops.find("other(); // does not return"), std::string::npos)
+      << Whole;
+}
+
+// A no-op and the zeros that fill up to the next function after a call of
+// a function found never to return are no code of the caller's.
+//
+//   forever: b forever; 7 x nop
+//   caller:  push {r3, lr}; bl forever; nop; .hword 0
+//   next:    bx lr
+TEST(FastARM, FillerAfterACallFoundNeverToReturnEndsThere) {
+  const uint8_t Text[] = {0xfe, 0xe7, 0x00, 0xbf, 0x00, 0xbf, 0x00,
+                          0xbf, 0x00, 0xbf, 0x00, 0xbf, 0x00, 0xbf,
+                          0x00, 0xbf, 0x08, 0xb5, 0xff, 0xf7, 0xf5,
+                          0xff, 0x00, 0xbf, 0x00, 0x00, 0x70, 0x47};
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::Thumb;
+  Image.Base = 0x400000;
+  Image.Entry = 0x40101a;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Text), std::end(Text));
+  const std::string Whole = fasttest::decompile(
+      Image, {{0x401000, "forever"}, {0x401010, "caller"}, {0x40101a, "next"}});
+  const std::string Caller = functionText(Whole, "caller");
+  EXPECT_NE(Caller.find("forever(); // does not return"), std::string::npos)
+      << Whole;
+  EXPECT_EQ(Caller.find("next"), std::string::npos) << Whole;
+}
+
+// The code the compiler put after a call of a function found never to
+// return is the caller's own.
+//
+//   forever: b forever; 7 x nop
+//   starter: push {r3, lr}; bl forever; bl after; pop {r3, pc}; 2 x nop
+//   after:   bx lr
+TEST(FastARM, CodeAfterACallFoundNeverToReturnIsTheCallersOwn) {
+  const uint8_t Text[] = {0xfe, 0xe7, 0x00, 0xbf, 0x00, 0xbf, 0x00, 0xbf, 0x00,
+                          0xbf, 0x00, 0xbf, 0x00, 0xbf, 0x00, 0xbf, 0x08, 0xb5,
+                          0xff, 0xf7, 0xf5, 0xff, 0x00, 0xf0, 0x03, 0xf8, 0x08,
+                          0xbd, 0x00, 0xbf, 0x00, 0xbf, 0x70, 0x47};
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::Thumb;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401020;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Text), std::end(Text));
+  const std::string Whole = fasttest::decompile(
+      Image,
+      {{0x401000, "forever"}, {0x401010, "starter"}, {0x401020, "after"}});
+  const std::string Starter = functionText(Whole, "starter");
+  EXPECT_NE(Starter.find("    forever();\n    after();\n"), std::string::npos)
+      << Whole;
+  EXPECT_EQ(Starter.find("does not return"), std::string::npos) << Whole;
+}
+
+// A call after which only a no-op comes before what the image says is
+// data does not come back, whatever it calls.
+//
+//   caller: push {r3, lr}; bl value; nop; .hword 0x1234 ($d); 3 x nop
+//   value:  movs r0, #5; bx lr
+TEST(FastARM, ACallBeforeDataDoesNotComeBack) {
+  const uint8_t Text[] = {0x08, 0xb5, 0x00, 0xf0, 0x05, 0xf8, 0x00,
+                          0xbf, 0x34, 0x12, 0x00, 0xbf, 0x00, 0xbf,
+                          0x00, 0xbf, 0x05, 0x20, 0x70, 0x47};
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::Thumb;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401010;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Text), std::end(Text));
+  Image.ARMCodeRegions = {{0x401000, 0x401008, ARMCodeRegionKind::Thumb},
+                          {0x401008, 0x40100a, ARMCodeRegionKind::Data},
+                          {0x40100a, 0x401014, ARMCodeRegionKind::Thumb}};
+  const std::string Whole =
+      fasttest::decompile(Image, {{0x401000, "caller"}, {0x401010, "value"}});
+  EXPECT_NE(functionText(Whole, "caller").find("value(); // does not return"),
+            std::string::npos)
+      << Whole;
+}
+
+// An M-profile processor leaves reset for the image's entry with a return
+// address that faults: no one reads what the entry hands back, and it
+// returns nothing, unless a call of it in the image reads it. Another
+// processor's entry keeps the result its callee gives it.
+//
+//   reset: push {r3, lr}; bl value; pop {r3, pc}; 4 x nop
+//   value: movs r0, #5; bx lr
+//   again: push {r3, lr}; bl reset; str r0, [r2]; movs r0, #0;
+//          pop {r3, pc}
+TEST(FastARM, AnMProfileEntryReturnsNothing) {
+  const uint8_t Text[] = {0x08, 0xb5, 0x00, 0xf0, 0x05, 0xf8, 0x08, 0xbd,
+                          0x00, 0xbf, 0x00, 0xbf, 0x00, 0xbf, 0x00, 0xbf,
+                          0x05, 0x20, 0x70, 0x47, 0x08, 0xb5, 0xff, 0xf7,
+                          0xf3, 0xff, 0x10, 0x60, 0x00, 0x20, 0x08, 0xbd};
+  const auto Reset = [&](bool Microcontroller, bool Again = false) {
+    BinaryImage Image;
+    Image.Arch = Arch::ARM;
+    Image.Bits = Bitness::Bits32;
+    Image.Format = BinaryFormat::ELF;
+    Image.Mode = InstructionMode::Thumb;
+    Image.ARMMicrocontrollerProfile = Microcontroller;
+    Image.Base = 0x400000;
+    Image.Entry = 0x401000;
+    fasttest::mapBytes(Image, ".text", 0x401000,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       std::begin(Text), std::end(Text));
+    std::vector<std::pair<va_t, std::string>> Functions = {{0x401000, "reset"},
+                                                           {0x401010, "value"}};
+    if (Again)
+      Functions.push_back({0x401014, "again"});
+    return functionText(fasttest::decompile(Image, Functions), "reset");
+  };
+  const std::string Micro = Reset(true);
+  EXPECT_NE(Micro.find("void reset()"), std::string::npos) << Micro;
+  EXPECT_NE(Micro.find("    value();\n"), std::string::npos) << Micro;
+  const std::string Other = Reset(false);
+  EXPECT_NE(Other.find("return value();"), std::string::npos) << Other;
+  const std::string Read = Reset(true, true);
+  EXPECT_NE(Read.find("return value();"), std::string::npos) << Read;
+}
+
 // An instruction between a call and the word is no filler: the call comes
 // back to it.
 //

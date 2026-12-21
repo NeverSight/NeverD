@@ -297,16 +297,7 @@ bool FunctionExplorer::neverReturnsFrom(va_t Target, bool BoundModuleImport) {
     return false;
   if (NoReturnReads)
     NoReturnReads->insert(Target);
-  const auto FromImage = [&] {
-    bool Never = NoReturn.contains(Image, Target);
-    // A stub paired with its slot by its jump calls what the slot holds:
-    // the routine the slot's name binds it to, whichever module defines it.
-    if (!Never && StubSlots)
-      if (const auto Slot = StubSlots->find(Target); Slot != StubSlots->end())
-        Never = (NeverReturningStubs && NeverReturningStubs->count(Target)) ||
-                neverReturnsThrough(Slot->second);
-    return Never;
-  };
+  const auto FromImage = [&] { return neverReturnsByImage(Target); };
   if (SharedReturns) {
     const auto It = SharedReturns->Index.find(Target);
     if (It != SharedReturns->Index.end()) {
@@ -329,6 +320,115 @@ bool FunctionExplorer::neverReturnsFrom(va_t Target, bool BoundModuleImport) {
     Answer->second =
         FromImage() || (AlsoNeverReturn && AlsoNeverReturn->contains(Target));
   return Answer->second;
+}
+
+bool FunctionExplorer::neverReturnsByImage(va_t Target) {
+  bool Never = NoReturn.contains(Image, Target);
+  // A stub paired with its slot by its jump calls what the slot holds:
+  // the routine the slot's name binds it to, whichever module defines it.
+  if (!Never && StubSlots)
+    if (const auto Slot = StubSlots->find(Target); Slot != StubSlots->end())
+      Never = (NeverReturningStubs && NeverReturningStubs->count(Target)) ||
+              neverReturnsThrough(Slot->second);
+  return Never;
+}
+
+bool FunctionExplorer::fillerAt(va_t Address,
+                                std::optional<InstructionMode> Mode,
+                                bool UpToKnown) {
+  const Segment *Seg = Image.getSegmentFor(Address);
+  if (!Seg || Address < Seg->VA || Address - Seg->VA >= Seg->Data.size())
+    return true;
+  const uint8_t *Bytes = Seg->Data.data() + (Address - Seg->VA);
+  const size_t Available = Seg->Data.size() - (Address - Seg->VA);
+  const size_t Window = std::min<size_t>(
+      Available, neverd::limits::kMaxAlignmentPaddingBytes + 1);
+  // GCC and Clang align the next function with no-ops where MSVC pads with
+  // traps, and a linker fills the rest of a section with zeros; the same
+  // no-ops before code of this function run on into it. Up to another
+  // function, the end of the code, a trap, bytes the image says are no code
+  // or as many zeros as a word, which no compiler writes as instructions,
+  // they are filler. Bytes the architecture promises to trap on are what a
+  // compiler puts after a call it knows does not come back.
+  size_t Skipped = 0, Zeros = 0;
+  while (Skipped < Window) {
+    const va_t At = Address + Skipped;
+    if ((UpToKnown && Skipped != 0 &&
+         (startsAnotherFunction(At) || seen(At))) ||
+        isTrapPaddingByte(Image.Arch, Bytes[Skipped]) ||
+        !Image.instructionModeAt(At, Mode))
+      return true;
+    size_t Length =
+        alignmentNopLength(Image.Arch, Bytes + Skipped, Window - Skipped,
+                           Mode.value_or(InstructionMode::Default));
+    if (Length == 0) {
+      if (Bytes[Skipped] != 0)
+        return false;
+      if (++Zeros == sizeof(uint32_t))
+        return true;
+      Length = 1;
+    }
+    Skipped += Length;
+    if (Skipped == Available)
+      return true;
+  }
+  return false;
+}
+
+bool FunctionExplorer::inLiteral(va_t At) const {
+  return llvm::any_of(Literals, [&](const std::pair<va_t, va_t> &Read) {
+    return Read.first <= At && At < Read.second;
+  });
+}
+
+bool FunctionExplorer::literalAt(va_t Cur, InstructionMode Mode) const {
+  if (Literals.empty())
+    return false;
+  if (inLiteral(Cur))
+    return true;
+  const va_t Word = llvm::alignTo(Cur, 4);
+  if (Word == Cur || !inLiteral(Word) || Cur < CodeBase || Word > CodeLimit)
+    return false;
+  // Zero bytes, or the instruction a toolchain aligns with.
+  const llvm::ArrayRef<uint8_t> Gap(CodeBytes + (Cur - CodeBase),
+                                    static_cast<size_t>(Word - Cur));
+  return llvm::all_of(Gap, [](uint8_t Byte) { return Byte == 0; }) ||
+         alignmentNopLength(Image.Arch, Gap.data(), Gap.size(), Mode) ==
+             Gap.size();
+}
+
+bool FunctionExplorer::followInferredEnds(ExploredFunction &Function) {
+  // A call that only a finding of this route says never returns, where the
+  // compiler went on to code after it: no path of the function comes to
+  // that code, now that its computed jumps are known, no other function
+  // starts there, and it is neither filler nor data the function reads.
+  // The compiler took the call to return, as the source has it, and the
+  // code is the source's own; the call goes on to it.
+  bool Followed = false;
+  if (!FollowsInferredEnds || !Function.Refusal.empty())
+    InferredEnds.clear();
+  for (const InferredEnd &End : InferredEnds) {
+    if (seen(End.Next) || startsAnotherFunction(End.Next) ||
+        !enterCode(End.Next) ||
+        literalAt(End.Next, End.Mode.value_or(InstructionMode::Default)) ||
+        fillerAt(End.Next, End.Mode, /*UpToKnown=*/true))
+      continue;
+    const uint32_t Index = Function.indexOf(End.Call);
+    if (Index == UINT32_MAX)
+      continue;
+    ExploredInstruction &Call = Function.Instructions[Index];
+    if (!Call.Calls || !Call.CallNeverReturns ||
+        neverReturnsByImage(Call.Target))
+      continue;
+    Call.CallNeverReturns = false;
+    Function.FollowedCalls.push_back(End.Call);
+    Pending.push_back({End.Next, End.Mode});
+    Followed = true;
+  }
+  InferredEnds.clear();
+  if (Followed)
+    walk(Function);
+  return Followed;
 }
 
 bool FunctionExplorer::neverReturnsThrough(va_t Slot) {
@@ -386,6 +486,8 @@ void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
   SeenWords.clear();
   Pending.clear();
   OwnedParts.clear();
+  InferredEnds.clear();
+  Literals.clear();
   Current = Entry;
   CurrentExceptionEntries = &Function.ExceptionEntries;
   // The decoder's state that runs from one instruction to the next starts
@@ -671,6 +773,13 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
     Part.Target = Target;
     Part.CallNeverReturns =
         neverReturnsFrom(Target) || IsEndingSite(Part.Address);
+    // Kept, the code after a call only a finding says never returns is
+    // looked at once the function's other paths are known.
+    if (Part.CallNeverReturns && AlsoNeverReturn &&
+        AlsoNeverReturn->contains(Target) && !IsEndingSite(Part.Address) &&
+        InferredEnds.size() < limits::kMaxInferredEnds)
+      InferredEnds.push_back(
+          {Part.Address, Part.Address + Part.Size, Dec.currentMode()});
   };
 
   if (!Templates.enabled())
@@ -685,12 +794,6 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
   // The words ARM code reads by an offset from the program counter are
   // data it keeps among its instructions, past where a routine returns or
   // calls what never does: no instruction of the function is read there.
-  llvm::SmallVector<std::pair<va_t, va_t>, 8> Literals;
-  const auto InLiteral = [&](va_t At) {
-    return llvm::any_of(Literals, [&](const std::pair<va_t, va_t> &Read) {
-      return Read.first <= At && At < Read.second;
-    });
-  };
   while (!Pending.empty()) {
     auto [Cur, Incoming] = Pending.pop_back_val();
     const size_t PendingAtStart = Pending.size();
@@ -752,22 +855,17 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         break;
       }
       // What follows a call is a word the function reads as data, at once
-      // or past the filler that aligns it: the call is one that does not
-      // come back, for a compiler puts its data after such a call and
-      // nothing between.
-      if (AfterCall && !Literals.empty() && !Instructions.empty()) {
-        bool Data = InLiteral(Cur);
-        if (const va_t Word = llvm::alignTo(Cur, 4);
-            !Data && Word != Cur && InLiteral(Word) && Cur >= CodeBase &&
-            Word <= CodeLimit) {
-          // Zero bytes, or the instruction a toolchain aligns with.
-          const llvm::ArrayRef<uint8_t> Gap(CodeBytes + (Cur - CodeBase),
-                                            static_cast<size_t>(Word - Cur));
-          Data = llvm::all_of(Gap, [](uint8_t Byte) { return Byte == 0; }) ||
-                 alignmentNopLength(Image.Arch, Gap.data(), Gap.size(),
-                                    Dec.currentMode()) == Gap.size();
-        }
-        if (Data) {
+      // or past the filler that aligns it, or filler up to what is no code
+      // of the function: the call is one that does not come back, for a
+      // compiler puts its data after such a call and nothing between, and
+      // pads the code after it out to the next function.
+      if (AfterCall && !Instructions.empty()) {
+        // An entry after the no-ops may be one the image lists in the
+        // function, as a walk takes its epilogue for one: the path runs
+        // into it.
+        if (literalAt(Cur, Dec.currentMode()) ||
+            (FollowsInferredEnds &&
+             fillerAt(Cur, Dec.currentMode(), /*UpToKnown=*/false))) {
           Instructions.back().CallNeverReturns = true;
           break;
         }

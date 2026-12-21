@@ -24,6 +24,10 @@ inline constexpr size_t kMaxFunctionInstructions = size_t{1} << 20;
 /// program counter that its walk remembers, to end a path that runs into
 /// one right after a call. A function that reads more keeps the first.
 inline constexpr size_t kMaxFunctionLiterals = 4096;
+/// Calls of one function's walk whose path ended only because the function
+/// they call was found never to return, looked at again once the rest of the
+/// function is known; any beyond end their paths as found.
+inline constexpr size_t kMaxInferredEnds = 64;
 
 /// Initial reach of the single-mode start bitmap in bytes. A dense walk
 /// can grow it one word at a time until a distant start needs the map.

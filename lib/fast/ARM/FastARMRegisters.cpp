@@ -57,6 +57,10 @@ RegisterModel neverd::fast::armRegisterModel(const BinaryImage &Image) {
   Model.JumpClears = 1;
   // Addresses and wide constants lie in pools between the functions.
   Model.ReadsLiteralsAmongCode = true;
+  Model.FollowsInferredEnds = true;
+  // An M-profile processor leaves reset for the image's entry with a
+  // return address that faults: no one reads what the entry hands back.
+  Model.EntryResultUnread = Image.ARMMicrocontrollerProfile;
   // A push of one register more than is saved keeps the stack aligned.
   Model.PushesUnreadArguments = true;
   // An argument of 64 bits starts at an even register, named or not.

@@ -346,6 +346,9 @@ struct ExploredFunction {
   /// that said, or leaves the function out for this reason.
   va_t Unread = InvalidVA;
   std::string UnreadWhy;
+  /// Calls of functions found never to return that the walk went on after,
+  /// to the code the compiler put after them.
+  std::vector<va_t> FollowedCalls;
 
   /// Sort by address, using the byte span of the start bitmap when dense.
   void orderInstructions(size_t Span);
@@ -385,6 +388,7 @@ struct ExploredFunction {
     Assembly.reset();
     Unread = InvalidVA;
     UnreadWhy.clear();
+    FollowedCalls.clear();
   }
 };
 
@@ -489,6 +493,15 @@ public:
     NoReturnTargets.clear();
   }
 
+  /// Whether the walk goes on after a call that only those say never
+  /// returns, where RegisterModel::FollowsInferredEnds says it may.
+  void setFollowsInferredEnds(bool Follows) { FollowsInferredEnds = Follows; }
+  /// Once the function's computed jumps are known, goes on to the code the
+  /// compiler put after the calls whose paths the walks ended only because
+  /// what they call was found never to return, where nothing else of the
+  /// function reaches it, and walks it. Whether it went on after any.
+  bool followInferredEnds(ExploredFunction &Function);
+
   /// A foreground page shares one instruction budget across all walks and
   /// records every inferred noreturn lookup, including walks that later fail.
   void setReadBudget(size_t *Budget, llvm::DenseSet<va_t> *Reads) {
@@ -584,6 +597,7 @@ private:
   const ExecutableCodeOwnerIndex &Owners;
   const libc::NoReturnTargetIndex &NoReturn;
   const llvm::DenseSet<va_t> *AlsoNeverReturn = nullptr;
+  bool FollowsInferredEnds = false;
   uint64_t UnfollowedBegin = 0;
   uint64_t UnfollowedEnd = 0;
   /// The decoder's x87 TOP after the instruction lifted last, which no
@@ -676,6 +690,29 @@ private:
   ReturnCache *SharedReturns = nullptr;
   llvm::DenseMap<va_t, bool> NoReturnTargets;
   llvm::DenseMap<va_t, bool> NoReturnSlots;
+  /// A direct call whose path a walk ended only because the function it
+  /// calls was found never to return, and where the path would go on.
+  struct InferredEnd {
+    va_t Call = 0;
+    va_t Next = 0;
+    std::optional<InstructionMode> Mode;
+  };
+  llvm::SmallVector<InferredEnd, 4> InferredEnds;
+  /// Whether the image's names say \p Target never returns.
+  bool neverReturnsByImage(va_t Target);
+  /// The words the function's instructions read by an offset from the
+  /// program counter, which the walks of the function remember, and
+  /// whether one is at \p At, or at \p Cur at once or past the filler that
+  /// aligns it.
+  llvm::SmallVector<std::pair<va_t, va_t>, 8> Literals;
+  bool inLiteral(va_t At) const;
+  bool literalAt(va_t Cur, InstructionMode Mode) const;
+  /// Whether \p Address holds what pads code out to the next function: no-ops
+  /// up to a trap, bytes that are no code or the end of the code, and with
+  /// \p UpToKnown up to another function's entry or code the walk reached
+  /// otherwise, which a compiler aligns with them; or a trap itself.
+  bool fillerAt(va_t Address, std::optional<InstructionMode> Mode,
+                bool UpToKnown);
 };
 
 } // namespace fast

@@ -39,6 +39,7 @@ RegisterModel neverd::fast::aarch64RegisterModel(const BinaryImage &Image) {
       {a64reg::NFLAG, a64reg::VFLAG + 1, General + Vector, 1});
   Model.ReadIntrinsic = readAArch64Intrinsic;
   Model.MatchJumpTable = matchAArch64JumpTable;
+  Model.FollowsInferredEnds = true;
   // The C library keeps the stack protector's value in a variable.
   if (Image.Format == BinaryFormat::ELF) {
     Model.ProtectorVariable = "__stack_chk_guard";

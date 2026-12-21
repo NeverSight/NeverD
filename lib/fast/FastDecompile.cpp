@@ -367,6 +367,7 @@ public:
     Explorer.setWalk(Registers.ModeByAddress, Registers.GuardsInstructions,
                      Registers.InstructionFollowers, Registers.GuardFlags,
                      Registers.GuardFlagsEnd, Registers.IllegalInstruction);
+    Explorer.setFollowsInferredEnds(Registers.FollowsInferredEnds);
     Evaluator.setImportSlots(&Names);
     Explorer.setReturnPops(Registers.ReturnPops, Registers.TakesNextAddress,
                            Registers.ReturnsCallAddress);
@@ -1048,12 +1049,15 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
     // A call through a register that the values show to be a direct call of
     // something that never returns ends its path, which the walk did not
     // know: the function is walked again from its start with that said.
+    // A call the walk went on after, to the code the compiler put after
+    // it, is one the walk knew of.
     const size_t Known = EndingCalls.size();
     for (const Statement &S : Body.Statements)
       if (S.Kind == StatementKind::Call && S.A == NoValue && !S.NeverReturns &&
           (S.ThroughSlot
                ? Explorer.neverReturnsThrough(S.Target)
-               : Explorer.neverReturnsFrom(S.Target, S.BoundModuleImport)))
+               : Explorer.neverReturnsFrom(S.Target, S.BoundModuleImport)) &&
+          !llvm::is_contained(Function.FollowedCalls, S.Address))
         EndingCalls.push_back(S.Address);
     if (EndingCalls.size() != Known) {
       llvm::sort(EndingCalls);
@@ -1161,6 +1165,15 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
         Function.Refusal = Function.UnreadWhy;
         WalkFailed = true;
         break;
+      }
+      // With the function's computed jumps known, the walk goes on after
+      // the calls only a finding says never return, to the code the
+      // compiler put after them, and the function is read again.
+      if (Explorer.followInferredEnds(Function)) {
+        WalkFailed = !Function.Refusal.empty();
+        if (WalkFailed)
+          break;
+        continue;
       }
       // The paths the walk ended at calls by earlier values of the
       // function: the values it has now have to say the same of each.
@@ -4999,13 +5012,19 @@ llvm::Error run(const BinaryImage &Image,
         if (const auto Found = SlotOwns.find(Slot); Found != SlotOwns.end())
           HandedOn[Found->second] = 1;
     }
+    // The image's entry where the processor reads nothing it hands back:
+    // a result of it is one a call of it in the image reads.
+    const auto Unread = [&](size_t I) {
+      return Registers.EntryResultUnread && Entries[I] == Image.Entry;
+    };
     for (size_t I = 0; I < Count; ++I) {
       const Summary &S = Summaries[I];
       const va_t Entry = Entries[I];
-      Void[I] = S.Read && !S.ResultUnknown && !ReadBy[I] &&
-                (Closed(I) || !S.ResultSet) && Entry != Image.Entry &&
-                !Facts.PairResults.count(Entry) &&
-                !Facts.StackResults.count(Entry);
+      Void[I] =
+          S.Read && !ReadBy[I] && !Facts.PairResults.count(Entry) &&
+          !Facts.StackResults.count(Entry) &&
+          (Unread(I) || (!S.ResultUnknown && (Closed(I) || !S.ResultSet) &&
+                         Entry != Image.Entry));
     }
     for (bool Changed = true; Changed;) {
       Changed = false;
@@ -5024,6 +5043,8 @@ llvm::Error run(const BinaryImage &Image,
       for (size_t K = 0; K < Total; ++K) {
         const size_t I = Initial ? K : PendingResultSources[K];
         const Summary &S = Summaries[I];
+        if (Void[I] && Unread(I))
+          continue;
         if (Void[I]) {
           const auto FromNothing = [&] {
             return S.SlotResultFrom.empty() &&

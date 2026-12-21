@@ -81,6 +81,7 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
        WordsCell + static_cast<uint32_t>((WordsEnd - StackEnd) / 2), 8});
   Model.MatchJumpTable = matchX86JumpTable;
   Model.ReadIntrinsic = readX86Intrinsic;
+  Model.FollowsInferredEnds = true;
   Model.TouchesFloatingEnvironment = touchesX86FloatingEnvironment;
   // A function that uses the x87 stack has its registers named in the
   // order control reaches them; one that reads a register of it where it

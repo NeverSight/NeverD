@@ -320,6 +320,16 @@ struct RegisterModel {
   /// where the architecture promises nothing of the kind.
   unsigned (*IllegalInstruction)(const uint8_t *Bytes,
                                  size_t Available) = nullptr;
+  /// The architecture's toolchains put after a call they know does not
+  /// come back only no-ops the walk reads as filler, traps, data the
+  /// function reads, or another function: after a call that only a finding
+  /// of this route says never returns, anything else is the caller's own
+  /// code, which the walk goes on to.
+  bool FollowsInferredEnds = false;
+  /// The processor enters the image at its entry and reads nothing the
+  /// entry leaves in the result registers: only a call of it in the image
+  /// reads its result, as an M-profile processor's reset vector shows.
+  bool EntryResultUnread = false;
   /// The code keeps constants among its instructions and reads them by
   /// their address: such a read, of bytes the image never changes, is the
   /// bytes.

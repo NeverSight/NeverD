@@ -17737,6 +17737,37 @@ The function is then walked again with that said. Otherwise the summary
 retains the refusal and the listing may show a partial path. Every path the walk ended at a call by values has to be
 confirmed by the values the function has once nothing about it is new.
 
+A call that only this route's finding says never returns, of a function of
+the image whose paths all end, is one the compiler may have taken to return:
+where the compiler went on to code after it, that code is the caller's own,
+as its source has it, and the walk goes on to it once the function's other
+paths are known, its computed jumps among them
+(`FunctionExplorer::followInferredEnds`, which the reading calls when
+nothing more is new, and reads the function again after). It does so
+where no other path of the function reaches that code, no other function
+starts there, and it is neither filler nor a word the function reads as
+data, at once or past the filler that aligns it
+(`RegisterModel::FollowsInferredEnds`, for the x86, ARM and AArch64 models,
+whose no-ops `alignmentNopLength` reads). Filler is the no-ops a toolchain
+pads with, up to another function, code the function reaches otherwise,
+the end of the code, a trap, bytes the image says are no code, or as many
+zeros as a word, which no compiler writes as instructions. A call of a function the image's names or the user
+say never returns, the stub of such an import among them, ends its path as
+before. The reading keeps such a call as the walk left it
+(`ExploredFunction::FollowedCalls`). A function that goes on after such a
+call returns when that code does, and its own callers go on after calling
+it. Any call after which only filler comes before what is no code of the
+function, or a word of zeros, does not come back, whatever it calls: the
+compiler put nothing after it to come back to. No-ops up to another listed
+entry or to code the function reaches otherwise are not enough there, for a
+walk may take a function's own epilogue for an entry, and a call that comes
+back runs through the no-ops that align a loop.
+
+An M-profile processor leaves reset for the image's entry with a return
+address that faults, and reads nothing the entry leaves in the result
+registers (`RegisterModel::EntryResultUnread`): the entry returns nothing
+unless a call of it in the image reads its result.
+
 Where no one guard bounds a table's index, each way into the jump is read on
 its own: the branch that ends the block a way comes from bounds the index on
 that edge, also where the edge closes a loop the table's cases go back to. No

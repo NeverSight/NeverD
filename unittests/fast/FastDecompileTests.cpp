@@ -384,10 +384,10 @@ TEST(FastDecompile, LargeCallerRecomputesReachabilityBeforeListing) {
   constexpr va_t Entry = 0x401000;
   constexpr size_t Span = fast::limits::kLargeListingInstructions;
   std::vector<uint8_t> Code(Span, 0x90);
-  // Call a function that only traps. The first walk can reach the MOV
-  // and RET. Neither belongs in the listing once the callee is known.
-  Code.insert(Code.end(),
-              {0xe8, 6, 0, 0, 0, 0xb8, 7, 0, 0, 0, 0xc3, 0x0f, 0x0b});
+  // Call a function that only traps, which no-ops lead up to. The first
+  // walk runs on through them into it. None belongs in the listing once
+  // the callee is known.
+  Code.insert(Code.end(), {0xe8, 3, 0, 0, 0, 0x90, 0x90, 0x90, 0x0f, 0x0b});
   BinaryImage Image;
   Image.Arch = Arch::X64;
   Image.Bits = Bitness::Bits64;
@@ -399,7 +399,7 @@ TEST(FastDecompile, LargeCallerRecomputesReachabilityBeforeListing) {
                      Code.data(), Code.data() + Code.size());
   fast::FastDecompileOutput View;
   ASSERT_FALSE(static_cast<bool>(fast::fastDecompileFunctions(
-      Image, {{Entry, "nd_fixture_112"}, {Entry + Span + 11, "nd_fixture_113"}},
+      Image, {{Entry, "nd_fixture_112"}, {Entry + Span + 8, "nd_fixture_113"}},
       View)));
   ASSERT_EQ(View.Functions.size(), 2u);
   const auto &Caller = View.Functions.front();
@@ -4548,8 +4548,9 @@ TEST(FastDecompile, EndsAPathAtACallThatNeverReturns) {
 
 TEST(FastDecompile, EndsAPathAtAFunctionThatReturnsOnlyThroughItself) {
   // again traps or calls itself, and nothing follows that call: it could
-  // return only if a call of itself did, so it never does, and the path of
-  // onward ends at its call of again.
+  // return only if a call of itself did, so it never does, and its own path
+  // ends at the call. The compiler went on after onward's call of again,
+  // and onward's text keeps what it put there.
   const std::string Text = decompile(fixtureImage());
   const std::string Itself = functionText(Text, "again");
   EXPECT_NE(Itself.find("again(rdi - 1); // does not return"),
@@ -4557,9 +4558,8 @@ TEST(FastDecompile, EndsAPathAtAFunctionThatReturnsOnlyThroughItself) {
       << Itself;
   EXPECT_EQ(Itself.find("onward"), std::string::npos) << Itself;
   const std::string Caller = functionText(Text, "onward");
-  EXPECT_NE(Caller.find("again(rdi); // does not return"), std::string::npos)
-      << Caller;
-  EXPECT_EQ(Caller.find("+ 1"), std::string::npos) << Caller;
+  EXPECT_EQ(Caller.find("does not return"), std::string::npos) << Caller;
+  EXPECT_NE(Caller.find("again(rdi) + 1"), std::string::npos) << Caller;
 }
 
 TEST(FastDecompile, WritesAJumpToAnotherFunctionWithItsArguments) {
@@ -7062,6 +7062,197 @@ TEST(FastDecompile, AParameterPassedToALibraryRoutineIsWhatTheRoutineDeclares) {
 //            1: movl $7, flag+4(%rip); jmp quiet
 //   valued:  cmpl $0, flag(%rip); jne 1f; xor %eax, %eax; ret;
 //            1: mov $1, %eax; ret
+// A function of the image found never to return: what the compiler put
+// after a call of it, where nothing else comes, is the caller's code.
+//   forever: jmp forever
+//   starter: push %rbp; mov %rsp, %rbp; call forever; call after;
+//            pop %rbp; ret
+//   after:   ret
+//   tailnop: push %rbp; mov %rsp, %rbp; call forever; nop; leave; ret
+//   outer:   push %rbp; mov %rsp, %rbp; call starter; call after;
+//            pop %rbp; ret
+//   ends:    push %rbp; mov %rsp, %rbp; call forever; (no-ops to) ending:
+//   ending:  ret
+//   joined:  push %rbp; mov %rsp, %rbp; test %edi, %edi; je 1f;
+//            call forever; 1: call after; pop %rbp; ret
+//   quits:   push %rbp; mov %rsp, %rbp; xor %edi, %edi; call *exit;
+//            call after; pop %rbp; ret
+//   abuts:   push %rbp; mov %rsp, %rbp; 7 x nop; call forever
+//   next16:  call after; ret
+//   stated:  jmp stated
+//   tells:   push %rbp; mov %rsp, %rbp; call stated; call after;
+//            pop %rbp; ret
+//   trapped: push %rbp; mov %rsp, %rbp; call forever; int3; int3
+//   zeroed:  push %rbp; mov %rsp, %rbp; call after; nop; .long 0
+//   zeroword: push %rbp; mov %rsp, %rbp; call after; .long 0;
+//            mov $1, %eax; pop %rbp; ret
+//   padded:  push %rbp; mov %rsp, %rbp; test %edi, %edi; je 1f;
+//            call forever; (no-ops to) 1: call after; pop %rbp; ret
+TEST(FastDecompile, CodeAfterACallFoundNeverToReturnIsTheCallersOwn) {
+  static constexpr uint8_t Code[] = {
+      0xeb, 0xfe, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x55, 0x48, 0x89, 0xe5, 0xe8, 0xe7, 0xff, 0xff,
+      0xff, 0xe8, 0x02, 0x00, 0x00, 0x00, 0x5d, 0xc3, 0xc3, 0x0f, 0x1f, 0x40,
+      0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x55, 0x48, 0x89, 0xe5, 0xe8, 0xc7, 0xff, 0xff, 0xff, 0x90, 0xc9, 0xc3,
+      0x0f, 0x1f, 0x40, 0x00, 0x55, 0x48, 0x89, 0xe5, 0xe8, 0xc7, 0xff, 0xff,
+      0xff, 0xe8, 0xd2, 0xff, 0xff, 0xff, 0x5d, 0xc3, 0x55, 0x48, 0x89, 0xe5,
+      0xe8, 0xa7, 0xff, 0xff, 0xff, 0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00,
+      0xc3, 0x0f, 0x1f, 0x40, 0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x55, 0x48, 0x89, 0xe5, 0x85, 0xff, 0x74, 0x05,
+      0xe8, 0x83, 0xff, 0xff, 0xff, 0xe8, 0x9e, 0xff, 0xff, 0xff, 0x5d, 0xc3,
+      0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x55, 0x48, 0x89, 0xe5, 0x31, 0xff, 0xff, 0x15, 0x64, 0x1f, 0x00, 0x00,
+      0xe8, 0x7f, 0xff, 0xff, 0xff, 0x5d, 0xc3, 0x66, 0x90, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x55, 0x48, 0x89, 0xe5,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0xe8, 0x40, 0xff, 0xff, 0xff,
+      0xe8, 0x5b, 0xff, 0xff, 0xff, 0xc3, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0xeb, 0xfe, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x55, 0x48, 0x89, 0xe5,
+      0xe8, 0xe7, 0xff, 0xff, 0xff, 0xe8, 0x32, 0xff, 0xff, 0xff, 0x5d, 0xc3,
+      0x55, 0x48, 0x89, 0xe5, 0xe8, 0x07, 0xff, 0xff, 0xff, 0xcc, 0xcc, 0x0f,
+      0x1f, 0x44, 0x00, 0x00, 0x55, 0x48, 0x89, 0xe5, 0xe8, 0x17, 0xff, 0xff,
+      0xff, 0x90, 0x00, 0x00, 0x00, 0x00, 0x90, 0x90, 0x55, 0x48, 0x89, 0xe5,
+      0xe8, 0x07, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xb8, 0x01, 0x00,
+      0x00, 0x00, 0x5d, 0xc3, 0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x55, 0x48, 0x89, 0xe5, 0x85, 0xff, 0x74, 0x08,
+      0xe8, 0xc3, 0xfe, 0xff, 0xff, 0x0f, 0x1f, 0x00, 0xe8, 0xdb, 0xfe, 0xff,
+      0xff, 0x5d, 0xc3};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  static constexpr uint8_t Slots[8] = {};
+  fasttest::mapBytes(Image, ".got", 0x403000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Slots), std::end(Slots));
+  fasttest::bindImport(Image, "exit", 0x403000);
+  // The user says stated never returns.
+  Image.UserNoReturn[0x4010d0] = true;
+  const std::string Text = fasttest::decompile(Image, {{0x401000, "forever"},
+                                                       {0x401010, "starter"},
+                                                       {0x401020, "after"},
+                                                       {0x401030, "tailnop"},
+                                                       {0x401040, "outer"},
+                                                       {0x401050, "ends"},
+                                                       {0x401060, "ending"},
+                                                       {0x401070, "joined"},
+                                                       {0x401090, "quits"},
+                                                       {0x4010b0, "abuts"},
+                                                       {0x4010c0, "next16"},
+                                                       {0x4010d0, "stated"},
+                                                       {0x4010e0, "tells"},
+                                                       {0x4010f0, "trapped"},
+                                                       {0x401100, "zeroed"},
+                                                       {0x401110, "zeroword"},
+                                                       {0x401130, "padded"}});
+  const auto Body = [&](const char *Name) {
+    const std::string Heading = std::string(Name) + "(";
+    const size_t At = Text.find(Heading);
+    EXPECT_NE(At, std::string::npos) << Name << "\n" << Text;
+    if (At == std::string::npos)
+      return std::string();
+    return Text.substr(At, Text.find("\n}\n", At) - At);
+  };
+  // The compiler went on after the call: the source did.
+  for (const char *Name : {"starter", "tailnop"})
+    EXPECT_EQ(Body(Name).find("does not return"), std::string::npos)
+        << Body(Name);
+  EXPECT_NE(Body("starter").find("    forever();\n    after();"),
+            std::string::npos)
+      << Body("starter");
+  // So does a caller of a function that goes on.
+  EXPECT_NE(Body("outer").find("    starter();\n    after();"),
+            std::string::npos)
+      << Body("outer");
+  // Filler up to the next function, code another path reaches and a routine
+  // of the library that never returns end the path as before.
+  EXPECT_NE(Body("ends").find("forever(); // does not return"),
+            std::string::npos)
+      << Body("ends");
+  EXPECT_NE(Body("joined").find("forever(); // does not return"),
+            std::string::npos)
+      << Body("joined");
+  // So do the no-ops a compiler aligns that code with.
+  EXPECT_NE(Body("padded").find("forever(); // does not return"),
+            std::string::npos)
+      << Body("padded");
+  EXPECT_NE(Body("quits").find("exit(0); // does not return"),
+            std::string::npos)
+      << Body("quits");
+  // So does another function right after the call, and a function the user
+  // says never returns.
+  EXPECT_NE(Body("abuts").find("forever(); // does not return"),
+            std::string::npos)
+      << Body("abuts");
+  EXPECT_NE(Body("tells").find("stated(); // does not return"),
+            std::string::npos)
+      << Body("tells");
+  // A trap after the call is what a compiler puts after one it knows does
+  // not come back.
+  EXPECT_NE(Body("trapped").find("forever(); // does not return"),
+            std::string::npos)
+      << Body("trapped");
+  // And a call of a function that returns, after which the compiler put
+  // nothing but filler, is one that does not come back here.
+  EXPECT_NE(Body("zeroed").find("after(); // does not return"),
+            std::string::npos)
+      << Body("zeroed");
+  // A word of zeros is no instruction a compiler writes, whatever follows.
+  EXPECT_NE(Body("zeroword").find("after(); // does not return"),
+            std::string::npos)
+      << Body("zeroword");
+}
+
+// What follows a call of a function found never to return may be a case of
+// a table, which the walk knows of only once it has read the jump: it is no
+// code the compiler put after the call.
+//   forever: jmp forever
+//   after:   ret
+//   switchy: push %rbp; mov %rsp, %rbp; test %esi, %esi; jne 2f;
+//            call forever
+//            c1: call after; jmp done
+//            2: cmp $1, %edi; ja done; mov %edi, %edi; lea table, %rax;
+//            movslq (%rax,%rdi,4), %rdx; add %rdx, %rax; jmp *%rax
+//            done: pop %rbp; ret
+//   table, at 0x403000: .long done - table, c1 - table
+TEST(FastDecompile, ACaseAfterACallFoundNeverToReturnIsTheTablesOwn) {
+  static constexpr uint8_t Code[] = {
+      0xeb, 0xfe, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0xc3, 0x0f, 0x1f, 0x40, 0x00, 0x66,
+      0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x55,
+      0x48, 0x89, 0xe5, 0x85, 0xf6, 0x75, 0x0c, 0xe8, 0xd3, 0xff, 0xff,
+      0xff, 0xe8, 0xde, 0xff, 0xff, 0xff, 0xeb, 0x17, 0x83, 0xff, 0x01,
+      0x77, 0x12, 0x89, 0xff, 0x48, 0x8d, 0x05, 0xbe, 0x1f, 0x00, 0x00,
+      0x48, 0x63, 0x14, 0xb8, 0x48, 0x01, 0xd0, 0xff, 0xe0, 0x5d, 0xc3};
+  // The offsets of done and c1 from the table.
+  static constexpr uint8_t Table[] = {0x4b, 0xe0, 0xff, 0xff,
+                                      0x2d, 0xe0, 0xff, 0xff};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  fasttest::mapBytes(Image, ".rodata", 0x403000, SegmentFlags::Readable,
+                     std::begin(Table), std::end(Table));
+  const std::string Text = fasttest::decompile(
+      Image,
+      {{0x401000, "forever"}, {0x401010, "after"}, {0x401020, "switchy"}});
+  const std::string Switchy = fasttest::functionText(Text, "switchy");
+  EXPECT_NE(Switchy.find("forever(); // does not return"), std::string::npos)
+      << Text;
+  EXPECT_NE(Switchy.find("case 1:"), std::string::npos) << Text;
+}
+
 TEST(FastDecompile, OneStatementLeftAfterATestThatReturnsIsUnderTheIf) {
   static constexpr uint8_t Code[] = {
       0xc3, 0x0f, 0x1f, 0x40, 0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
