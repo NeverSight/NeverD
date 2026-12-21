@@ -498,6 +498,50 @@ TEST(FastAArch64, AParameterKeptInAFrameSlotIsThatSlot) {
       << Text;
 }
 
+// count: mov w8, #0; mov w0, #0; 1: add w0, w0, w8; add w8, w8, #1;
+//        cmp w8, #10; b.ne 1b; ret
+// upto:  cbz w0, 2f; mov w8, #0; mov w9, #0; 1: add w9, w9, w8;
+//        add w8, w8, #1; cmp w8, w0; b.ne 1b; mov w0, w9; ret;
+//        2: mov w0, #0; ret
+TEST(FastAArch64, ALoopWhoseLastTestHoldsWhereItIsEnteredOpensWithIt) {
+  static constexpr uint8_t Code[] = {
+      0x08, 0x00, 0x80, 0x52, 0x00, 0x00, 0x80, 0x52, 0x00, 0x00, 0x08,
+      0x0b, 0x08, 0x05, 0x00, 0x11, 0x1f, 0x29, 0x00, 0x71, 0xa1, 0xff,
+      0xff, 0x54, 0xc0, 0x03, 0x5f, 0xd6, 0x1f, 0x20, 0x03, 0xd5, 0x20,
+      0x01, 0x00, 0x34, 0x08, 0x00, 0x80, 0x52, 0x09, 0x00, 0x80, 0x52,
+      0x29, 0x01, 0x08, 0x0b, 0x08, 0x05, 0x00, 0x11, 0x1f, 0x01, 0x00,
+      0x6b, 0xa1, 0xff, 0xff, 0x54, 0xe0, 0x03, 0x09, 0x2a, 0xc0, 0x03,
+      0x5f, 0xd6, 0x00, 0x00, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6};
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const std::string Text =
+      fasttest::decompile(Image, {{0x401000, "count"}, {0x401020, "upto"}});
+  // A count between two numbers opens with the test its last block ends
+  // with.
+  const std::string Count = functionText(Text, "count");
+  EXPECT_NE(Count.find("while ((uint32_t)x8 != 0xa) {"), std::string::npos)
+      << Text;
+  EXPECT_EQ(Count.find("break"), std::string::npos) << Text;
+  // The test before the loop is the loop's own, and the way past the loop
+  // returns what the loop's result starts as.
+  const std::string Upto = functionText(Text, "upto");
+  EXPECT_NE(Upto.find("{\n    uint64_t x8, x9;\n"
+                      "    x8 = 0;\n"
+                      "    x9 = 0;\n"
+                      "    while ((uint32_t)x8 != x0) {"),
+            std::string::npos)
+      << Text;
+  EXPECT_EQ(Upto.find("if ("), std::string::npos) << Text;
+  EXPECT_NE(Upto.find("    return (uint32_t)x9;\n"), std::string::npos) << Text;
+}
+
 TEST(FastAArch64, ReturnsThroughTheLinkRegister) {
   const std::string Function = functionText(decompile(), "add_one");
   EXPECT_NE(Function.find("add_one(uint32_t x0)"), std::string::npos)

@@ -22,6 +22,7 @@
 #include "FastFlow.h"
 #include "FastGraph.h"
 #include "FastImageNames.h"
+#include "FastLoopTests.h"
 #include "FastRegisters.h"
 #include "FastStructure.h"
 #include "FastValue.h"
@@ -65,6 +66,11 @@ public:
   void setLineMarks(std::vector<std::pair<size_t, va_t>> *Marks) {
     LineMarks = Marks;
   }
+  /// The loops of the function printed next whose last test is known of
+  /// every way into the loop, each with the test over what its head is
+  /// entered with (findLoopTests): the line that opens such a loop carries
+  /// the test where the text of the loop would end with it.
+  void setLoopTests(llvm::ArrayRef<LoopTest> Tests) { LoopTests = Tests; }
 
 private:
   /// Records that the line written next starts a statement made from the
@@ -283,11 +289,12 @@ private:
   /// (the address \p Literal with \p Address set) when \p R names no
   /// value, for an operation of \p Size bytes whose low bytes follow from
   /// its operands' low bytes.
-  /// Whether \p V is written as the address of a frame slot.
-  bool frameAddress(Value V) const;
-  /// \p V as an operand of arithmetic, at \p Prec: the address of a frame
-  /// slot as a number as wide as an address.
-  Shown frameOperand(Value V, unsigned Prec);
+  /// Whether \p V is written as a pointer of C: the address of a frame
+  /// slot, or a variable the text declares a pointer.
+  bool pointerText(Value V) const;
+  /// \p V as an operand of arithmetic, at \p Prec: such a pointer as a
+  /// number as wide as an address.
+  Shown numberOperand(Value V, unsigned Prec);
   Shown arithmetic(const char *Operator, unsigned Prec, Value L, Value R,
                    unsigned Parent, unsigned Size, NdOp Opcode,
                    uint64_t Literal = 0, bool Address = false);
@@ -353,9 +360,79 @@ private:
   std::vector<uint8_t> ReadWhole;
   /// Finds ParameterBytes for the function printed.
   void narrowParameters();
+  /// The loops of the function printed whose last test could open them,
+  /// from setLoopTests().
+  llvm::ArrayRef<LoopTest> LoopTests;
+  /// By block, from the last walk without text: for a loop's head, one
+  /// more than the index in LoopTests of the test its opening line carries;
+  /// zero for a head whose line carries none. The loop's text ends with
+  /// the test, one way going round and the other leaving as a `break`
+  /// does, and the text can read the registers the test names where the
+  /// head starts.
+  std::vector<uint32_t> TestsAtTop;
+  /// The test LoopTests has for the loop \p Head heads, or null.
+  const LoopTest *loopTest(uint32_t Head) const;
+  /// That test where \p Latch is the loop's last block and the text can
+  /// read it where the head starts: every register it names holds a whole
+  /// number there, read no wider than its heading declares it. Null for
+  /// none.
+  const LoopTest *testAtTop(uint32_t Head, uint32_t Latch) const;
+  /// Whether the test the block \p Latch ends with is the one the line
+  /// that opens its loop carries.
+  bool testAtTopOf(uint32_t Latch) const;
+  /// What is settled of each test in LoopTests before the text is
+  /// written. A test the text cannot read where the head starts, and one
+  /// whose test before the loop has to stay, is refused before the first
+  /// walk; a test before a loop that can go goes unwritten from the first
+  /// walk on (GuardsLeftOut by block: one more than the test's index;
+  /// GuardsStood says of one walk that it did). A loop whose way out is
+  /// not written as a `break` asks in TopsWanted and, between walks, is
+  /// made to lead on to the block its test leaves it for (ExitOf by head).
+  /// A loop made ready whose opening line does not come to carry the test
+  /// is made as it was and never asks again.
+  enum : uint8_t { TopUndecided, TopApplied, TopRefused };
+  std::vector<uint8_t> TopState;
+  std::vector<uint32_t> ExitOf;
+  std::vector<uint32_t> GuardsLeftOut;
+  std::vector<uint8_t> GuardsStood;
+  llvm::SmallVector<uint32_t, 4> TopsWanted;
+  bool TopsRefused = false;
+  /// Makes the loop of the test \p Index as it was, for good.
+  void refuseTop(uint32_t Index);
+  /// Whether the test that decides whether the loop of \p Top is entered
+  /// can go unwritten, with the way to the loop written as what follows:
+  /// \p Other is where its other way leads. That way and the way out of
+  /// the loop each only return, and return one value; or they join with
+  /// the registers read from there on holding the same; or the first
+  /// comes, through blocks that write nothing, to where the second leads.
+  /// The block between the test and the loop only gives registers values
+  /// that can be computed where the test would have passed them by.
+  bool leavesOutGuard(const LoopTest &Top, uint32_t Other) const;
+  /// Whether computing \p Root reads only registers, the frame and the
+  /// image, and divides nothing: it can be computed where a test would
+  /// have passed it by.
+  bool readsNothingGuarded(Value Root) const;
   /// The parameters the function printed keeps in frame slots, each with
   /// its slot's offset: the text names such a parameter as the slot.
   llvm::SmallVector<std::pair<uint32_t, int64_t>, 8> Homes;
+  /// The integer argument registers the heading declares pointers to
+  /// bytes: every access through one is of one byte, or the function
+  /// passes it where a routine of the C library takes a string.
+  llvm::SmallVector<uint32_t, 8> BytePointers;
+  /// What the function reads and writes through an address that is no
+  /// frame slot's: each address with the bytes of the access.
+  std::vector<std::pair<Value, uint8_t>> Dereferences;
+  /// The import \p S calls by name; empty for any other transfer.
+  llvm::StringRef importCalled(const Statement &S) const;
+  /// Finds BytePointers among the integer argument registers the heading
+  /// lists, which \p Listed has a bit for by position.
+  void findBytePointers(uint32_t Listed);
+  /// Whether the text of \p V is the name of a variable the text declares
+  /// a pointer to bytes.
+  bool pointerVariable(Value V) const;
+  /// Writes \p V as what such a variable is given: a pointer, cast to one
+  /// where its text is a number.
+  void pointerValue(Value V);
   /// Finds the frame slots that are parameters of the function printed,
   /// among the integer argument registers its heading lists, which
   /// \p Listed has a bit for by position, and leaves the stores that put
@@ -592,6 +669,8 @@ private:
     uint32_t Home = 0;
     /// The lowest memory order a read of the slot was made under.
     uint32_t FirstRead = UINT32_MAX;
+    /// The slot is a parameter the text declares a pointer to bytes.
+    bool Pointer = false;
   };
   /// The frame slots read or written, by offset from the entry stack
   /// pointer.

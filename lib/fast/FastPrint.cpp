@@ -18,6 +18,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -504,6 +505,28 @@ FunctionPrinter::Shown FunctionPrinter::memory(Value Address, unsigned Size,
     slot(Offset);
     return typed(Size, Whole ? PrecPrimary : PrecUnary);
   }
+  // A byte through a variable the text declares a pointer to bytes: what
+  // it points to, or an element counted from there.
+  if (Space == 0 && Size == 1 && !Float && !BytePointers.empty()) {
+    if (pointerVariable(Address)) {
+      Out->push_back('*');
+      value(Address, PrecUnary);
+      return typed(Size, PrecUnary);
+    }
+    if (const ValueNode &Sum = Values.node(Address);
+        TempOf[Address] == 0 && !(UseAssigned && Assigned.count(Address)) &&
+        Sum.Kind == ValueKind::Operation && Sum.Opcode == NdOp::INT_ADD &&
+        Sum.B != NoValue && pointerVariable(Sum.A) != pointerVariable(Sum.B)) {
+      // The variable's text is its name, which binds as tightly as the
+      // brackets after it.
+      const bool Left = pointerVariable(Sum.A);
+      value(Left ? Sum.A : Sum.B, PrecUnary);
+      Out->push_back('[');
+      operand(Left ? Sum.B : Sum.A, PrecLowest, Need::Signed);
+      Out->push_back(']');
+      return typed(Size, PrecPrimary);
+    }
+  }
   Out->append("*(");
   Type();
   Out->append(" *)");
@@ -645,7 +668,7 @@ FunctionPrinter::arithmetic(const char *Operator, unsigned Prec, Value L,
   if (Wrapped)
     Out->push_back('(');
   const size_t AtL = Out->size();
-  Shown TL = frameOperand(L, Prec);
+  Shown TL = numberOperand(L, Prec);
   const size_t EndL = Out->size();
   Out->push_back(' ');
   Out->append(Operator);
@@ -653,7 +676,7 @@ FunctionPrinter::arithmetic(const char *Operator, unsigned Prec, Value L,
   const size_t AtR = Out->size();
   Shown TR;
   if (R != NoValue) {
-    TR = frameOperand(R, Prec + 1);
+    TR = numberOperand(R, Prec + 1);
   } else if (Address) {
     address(Literal, /*Whole=*/false);
     TR = typed(Registers.AddressBytes, PrecUnary);
@@ -690,19 +713,81 @@ FunctionPrinter::arithmetic(const char *Operator, unsigned Prec, Value L,
   return T;
 }
 
-bool FunctionPrinter::frameAddress(Value V) const {
+bool FunctionPrinter::pointerVariable(Value V) const {
+  if (BytePointers.empty() || TempOf[V] != 0 ||
+      (UseAssigned && Assigned.count(V)))
+    return false;
+  const ValueNode &N = Values.node(V);
+  // The register as a block was entered with it, or the slot it is kept in.
+  if (N.Kind == ValueKind::Entry)
+    return llvm::is_contained(BytePointers, N.A) && !padValue(N);
+  if (N.Kind != ValueKind::Load || N.Aux != 0 ||
+      N.Size != Registers.AddressBytes || !Values.isStack(N.A))
+    return false;
+  const auto Slot = SlotBytes.find(Values.stackOffset(N.A));
+  return Slot != SlotBytes.end() && Slot->second.Pointer;
+}
+
+bool FunctionPrinter::pointerText(Value V) const {
+  if (pointerVariable(V))
+    return true;
   return Values.isStack(V) && TempOf[V] == 0 &&
          !(UseAssigned && Assigned.count(V)) &&
          !(V < FloatOf.size() && FloatOf[V]);
 }
 
-FunctionPrinter::Shown FunctionPrinter::frameOperand(Value V, unsigned Prec) {
-  // The address of a frame slot, as the machine computes on it: a number as
-  // wide as an address. C moves a pointer to a slot wider than a byte by
-  // whole slots and takes no bits of a pointer, and a pointer moved as the
-  // machine's address would not wrap where the machine's does.
-  if (!frameAddress(V))
+void FunctionPrinter::pointerValue(Value V) {
+  if (pointerText(V)) {
+    value(V, PrecLowest);
+    return;
+  }
+  const ValueNode &N = Values.node(V);
+  // Nothing, as a pointer.
+  if (Values.asConstant(V) == std::optional<uint64_t>(0)) {
+    Out->push_back('0');
+    return;
+  }
+  // Such a variable moved by a number of bytes: C moves a pointer to
+  // bytes as the machine moves the address.
+  if (TempOf[V] == 0 && !(UseAssigned && Assigned.count(V)) &&
+      N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ADD &&
+      N.B != NoValue && pointerVariable(N.A) != pointerVariable(N.B)) {
+    const bool Left = pointerVariable(N.A);
+    const Value Count = Left ? N.B : N.A;
+    value(Left ? N.A : N.B, PrecAdditive);
+    // Moved back by a constant with its top bit set, as an addition of one
+    // reads as a subtraction.
+    const unsigned Shift = 64 - N.Size * 8;
+    if (const std::optional<uint64_t> K = Values.asConstant(Count);
+        K && Values.node(Count).Aux == ValueGraph::NotAddress &&
+        TempOf[Count] == 0 && static_cast<int64_t>(*K << Shift) < 0) {
+      Out->append(" - ");
+      literal(uint64_t(0) - static_cast<uint64_t>(
+                                static_cast<int64_t>(*K << Shift) >> Shift));
+      return;
+    }
+    Out->append(" + ");
+    operand(Count, PrecAdditive + 1, Need::Signed);
+    return;
+  }
+  Out->append("(uint8_t *)");
+  value(V, PrecUnary);
+}
+
+FunctionPrinter::Shown FunctionPrinter::numberOperand(Value V, unsigned Prec) {
+  // A pointer of C, as the machine computes on it: a number as wide as an
+  // address. C moves a pointer to a slot wider than a byte by whole slots
+  // and takes no bits of a pointer, and a pointer moved as the machine's
+  // address would not wrap where the machine's does.
+  if (!pointerText(V))
     return value(V, Prec);
+  if (!Values.isStack(V)) {
+    Out->push_back('(');
+    type(Registers.AddressBytes);
+    Out->push_back(')');
+    value(V, PrecUnary);
+    return typed(Registers.AddressBytes, PrecUnary);
+  }
   const auto Slot = SlotBytes.find(Values.stackOffset(V));
   const bool Inside = Slot != SlotBytes.end() && Slot->second.Inside;
   Out->push_back('(');
@@ -851,8 +936,8 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
     const unsigned Offset = N.C;
     if (N.Size != 4 && N.Size != 8) {
       Out->append("__with_bytes(");
-      if (frameAddress(N.A))
-        frameOperand(N.A, PrecLowest);
+      if (pointerText(N.A))
+        numberOperand(N.A, PrecLowest);
       else
         operand(N.A, PrecLowest, Need::Zero);
       Out->append(", ");
@@ -872,8 +957,8 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
         (Width >= 8 ? ~uint64_t(0) : (uint64_t(1) << (Width * 8)) - 1)
         << (Offset * 8);
     Out->push_back('(');
-    if (frameAddress(N.A))
-      frameOperand(N.A, PrecBitAnd);
+    if (pointerText(N.A))
+      numberOperand(N.A, PrecBitAnd);
     else
       operand(N.A, PrecBitAnd, Need::Number);
     Out->append(" & 0x");
@@ -987,11 +1072,11 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
         N.Opcode == NdOp::INT_DIV || N.Opcode == NdOp::INT_SDIV;
     const Need Each = Signed ? Need::Signed : Need::Zero;
     const bool Wrapped = Open(PrecMultiplicative);
-    const Shown TL = frameAddress(N.A) ? frameOperand(N.A, PrecMultiplicative)
-                                       : operand(N.A, PrecMultiplicative, Each);
+    const Shown TL = pointerText(N.A) ? numberOperand(N.A, PrecMultiplicative)
+                                      : operand(N.A, PrecMultiplicative, Each);
     Out->append(Quotient ? " / " : " % ");
-    const Shown TR = frameAddress(N.B)
-                         ? frameOperand(N.B, PrecMultiplicative + 1)
+    const Shown TR = pointerText(N.B)
+                         ? numberOperand(N.B, PrecMultiplicative + 1)
                          : operand(N.B, PrecMultiplicative + 1, Each);
     Shown T = usual(TL, TR);
     T.Ext = Signed ? Extension::Sign : Extension::Zero;
@@ -1002,7 +1087,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
     const bool Wrapped = Open(Prec);
     const bool Guarded = Tested();
     const size_t At = Out->size();
-    Shown T = frameOperand(N.A, PrecShift);
+    Shown T = numberOperand(N.A, PrecShift);
     // C shifts in the left operand's type alone.
     if (T.Bytes < Natural)
       T = cast(At, Out->size(), N.Size, false, T);
@@ -1017,8 +1102,8 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
     const bool Wrapped = Open(Prec);
     const bool Guarded = Tested();
     const size_t At = Out->size();
-    Shown T = frameAddress(N.A) ? frameOperand(N.A, PrecShift)
-                                : operand(N.A, PrecShift, Need::Zero);
+    Shown T = pointerText(N.A) ? numberOperand(N.A, PrecShift)
+                               : operand(N.A, PrecShift, Need::Zero);
     // A narrower type shifts to the same number while the count stays
     // inside it.
     const std::optional<uint64_t> Count = Values.asConstant(N.B);
@@ -1033,8 +1118,8 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
   }
   case NdOp::INT_ASHR: {
     const bool Wrapped = Open(PrecShift);
-    Shown T = frameAddress(N.A) ? frameOperand(N.A, PrecShift)
-                                : operand(N.A, PrecShift, Need::SignedWide);
+    Shown T = pointerText(N.A) ? numberOperand(N.A, PrecShift)
+                               : operand(N.A, PrecShift, Need::SignedWide);
     Out->append(" >> ");
     if (CountBelowWidth()) {
       operand(N.B, PrecShift + 1, Need::Zero);
@@ -1145,7 +1230,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
     const bool Wrapped = Open(PrecUnary);
     Out->push_back(N.Opcode == NdOp::INT_NEG2 ? '-' : '~');
     const size_t At = Out->size();
-    Shown T = frameOperand(N.A, PrecUnary);
+    Shown T = numberOperand(N.A, PrecUnary);
     if (T.Bytes < Natural)
       T = cast(At, Out->size(), N.Size, false, T);
     return Close(Wrapped, PrecUnary, Computed(T));
@@ -1219,16 +1304,15 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
     // The high part moved up past the low one, in a type that holds both.
     const bool Wrapped = Open(PrecBitOr);
     const size_t At = Out->size();
-    Shown TH = frameAddress(N.A) ? frameOperand(N.A, PrecShift)
-                                 : operand(N.A, PrecShift, Need::Zero);
+    Shown TH = pointerText(N.A) ? numberOperand(N.A, PrecShift)
+                                : operand(N.A, PrecShift, Need::Zero);
     if (TH.Bytes < Natural || (TH.Signed && N.Size * 8 > 31))
       TH = cast(At, Out->size(), Natural, false, TH);
     Out->append(" << ");
     decimal(LowBytes * 8);
     Out->append(" | ");
-    const Shown TL = frameAddress(N.B)
-                         ? frameOperand(N.B, PrecBitOr + 1)
-                         : operand(N.B, PrecBitOr + 1, Need::Zero);
+    const Shown TL = pointerText(N.B) ? numberOperand(N.B, PrecBitOr + 1)
+                                      : operand(N.B, PrecBitOr + 1, Need::Zero);
     Shown T = usual(TH, TL);
     return Close(Wrapped, PrecBitOr, T);
   }
@@ -2229,6 +2313,16 @@ void FunctionPrinter::followingTransfer(const Statement &S) {
                   : "; // stack cleanup unknown, transfer not followed\n");
 }
 
+llvm::StringRef FunctionPrinter::importCalled(const Statement &S) const {
+  if (S.A != NoValue)
+    return {};
+  if (S.BoundModuleImport)
+    return Image.findImportStubAt(S.Target)->Name;
+  if (const std::string *Import = Names.importAt(S.Target))
+    return *Import;
+  return {};
+}
+
 void FunctionPrinter::callee(const Statement &S) {
   if (S.A != NoValue) {
     // Without a mask the machine applies to the address anyway.
@@ -2237,12 +2331,8 @@ void FunctionPrinter::callee(const Statement &S) {
     Out->push_back(')');
     return;
   }
-  if (S.BoundModuleImport) {
-    Out->append(Image.findImportStubAt(S.Target)->Name);
-    return;
-  }
-  if (const std::string *Import = Names.importAt(S.Target)) {
-    Out->append(*Import);
+  if (const llvm::StringRef Import = importCalled(S); !Import.empty()) {
+    Out->append(Import);
     return;
   }
   if (S.ThroughSlot) {
@@ -2436,8 +2526,15 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
         S.B < FloatOf.size() && FloatOf[S.B] == S.Size ? FloatOf[S.B] : 0;
     memory(S.A, S.Size, S.Space, Float);
     Out->append(" = ");
+    // A variable the text declares a pointer is given one.
+    const auto Slot = !Float && S.Space == 0 && Values.isStack(S.A)
+                          ? SlotBytes.find(Values.stackOffset(S.A))
+                          : SlotBytes.end();
     if (Float)
       floatValue(S.B, PrecLowest, Float);
+    else if (Slot != SlotBytes.end() && Slot->second.Pointer &&
+             S.Size == Registers.AddressBytes)
+      pointerValue(S.B);
     else
       value(S.B, PrecLowest);
     Out->append(";\n");
@@ -2655,9 +2752,14 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
     }
   }
 
+  // The test the block ends with is written in the line that opens its
+  // loop: nothing of it is computed here.
+  const bool TestAtTop = testAtTopOf(Id) || GuardsLeftOut[Id] != 0;
   // Mark what the block's text refers to, and under which memory order.
   for (uint32_t I = 0; I < Statements.size(); ++I) {
     const Statement &S = Statements[I];
+    if (TestAtTop && I + 1 == Statements.size())
+      break;
     if (!Saves[B.FirstStatement + I])
       Flow->forEachUse(
           *Body, S, [&](Value V) { reference(V, sameOrder(S.Order)); },
@@ -2678,7 +2780,7 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
   }
   // A call one of them reads is written in it too, with its arguments.
   CallsInTests.clear();
-  if (!Statements.empty() && !Chosen.Tests.empty() &&
+  if (!TestAtTop && !Statements.empty() && !Chosen.Tests.empty() &&
       Chosen.Tests.front().Block == Id) {
     if (const uint32_t Call = callInTest(Id); Call != NoStatement)
       CallsInTests.push_back(Call);
@@ -2752,7 +2854,8 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
   size_t NextUsedResult = 0, NextStale = 0;
   for (uint32_t I = 0; I < Statements.size(); ++I) {
     const Statement &S = Statements[I];
-    if (Saves[B.FirstStatement + I])
+    if (Saves[B.FirstStatement + I] ||
+        (TestAtTop && I + 1 == Statements.size()))
       continue;
     Flow->forEachUse(*Body, S, [&](Value V) { prepare(V); }, /*Written=*/true);
     if (S.ChangesMemory && !Flow->storesUnread(B.FirstStatement + I))
@@ -2796,7 +2899,7 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
   // What the transfer reads: a branch's condition, a table's index, or a
   // computed destination.
   const Value EndReads =
-      !End ? NoValue
+      !End || TestAtTop ? NoValue
       : End->Kind == StatementKind::ComputedJump && End->Jump == JumpKind::Table
           ? End->B
           : End->A;
@@ -3369,6 +3472,10 @@ const Statement *FunctionPrinter::onlyTests(uint32_t Id, uint32_t From) const {
       Structure->HeadsLoop[Id] || !Structure->after(Id).empty() ||
       Survivor[Id] != NoBlock)
     return nullptr;
+  // A test the opening line of a loop stands for is no part of the test
+  // before it: it goes unwritten.
+  if (GuardsLeftOut[Id])
+    return nullptr;
   const Block &G = Graph->Blocks[Id];
   // A test that decides whether its loop goes round again is the loop's
   // own condition, as the `while` of a `do` is, not a part of the test
@@ -3611,6 +3718,10 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
   const Choice Whole = Chosen;
   for (const JoinedTest &Test : llvm::drop_begin(Whole.Tests))
     Emitted[Test.Block] = 1;
+  // A test written as a choice of two values is written: no loop's
+  // opening line stands for it.
+  if (Dry && Selected.Cell != UINT32_MAX && GuardsLeftOut[X])
+    refuseTop(GuardsLeftOut[X] - 1);
   // One of two values for one register, both ways going on to what is
   // written next: `r = c ? a : b;`.
   if (Selected.Cell != UINT32_MAX) {
@@ -3712,6 +3823,40 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
       Out->append("}\n");
     }
   };
+  // The test that decides whether a loop is entered, where it is the loop's
+  // own and the line that opens the loop carries it: the way to the loop is
+  // written as what follows, and nothing for the test or the other way.
+  if (const uint32_t Left = GuardsLeftOut[X]) {
+    const LoopTest &Top = LoopTests[Left - 1];
+    const uint32_t To = Top.Enters != NoBlock ? Top.Enters : Top.Head;
+    const bool Taken = Whole.Taken == To;
+    const Arm In = Taken ? Then : Else;
+    if (Dry && !(Whole.Tests.size() == 1 && (Taken || Whole.Else == To) &&
+                 (In == Arm::Inline || In == Arm::Falls))) {
+      refuseTop(Left - 1);
+    } else {
+      Done();
+      GuardsStood[X] = 1;
+      if (!Dry)
+        mark(End.Address);
+      // What the way past the loop passes before it joins the way out of
+      // the loop, or returns, is written nowhere where nothing else leads
+      // to it.
+      for (uint32_t Id = Taken ? Whole.Else : Whole.Taken, From = X;
+           Id != NoBlock && Id != Next && Id != Top.Joins &&
+           Structure->OnlyFrom[Id] == From && !Structure->Placed[Id] &&
+           (Forward[Id] != NoBlock || onlyReturns(Id) ||
+            Top.Joins != NoBlock);) {
+        Emitted[Id] = 1;
+        const Block &Passed = Graph->Blocks[Id];
+        From = Id;
+        Id = Forward[Id] != NoBlock    ? Forward[Id]
+             : Passed.Taken != NoBlock ? Passed.Taken
+                                       : Passed.Next;
+      }
+      return arm(In, X, To, Next);
+    }
+  }
   // A loop that holds nothing but the tests of one condition waits until
   // the condition fails: `while (a && b);`. One way leaves as the loop's
   // `break` does and the other goes round again, and nothing was written
@@ -3719,7 +3864,7 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
   // time round: the line that opened the loop is this line instead.
   if (!Dry && !Around.empty() && Around.back().IsLoop &&
       Around.back().Head == X && Next == X && !Around.back().Waits &&
-      Out->size() == Around.back().LineEnd &&
+      !TestsAtTop[X] && Out->size() == Around.back().LineEnd &&
       ((Then == Arm::Falls && Else == Arm::Break) ||
        (Then == Arm::Break && Else == Arm::Falls))) {
     const bool Repeats = Then == Arm::Falls;
@@ -3745,6 +3890,36 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
     Loop.BreakUsed = true;
     Loop.Waits = true;
     return true;
+  }
+  // The test a loop's text ends with, one way going round and the other
+  // leaving the loop, is the loop's own where it holds whenever the loop
+  // is entered: the line that opens the loop carries it, and nothing is
+  // written for it here. Leaving the loop is then running off its end,
+  // which is what a `break` does: where the way out is written as
+  // anything else, the loop first has to lead on to where this test
+  // leaves it for, and so with a test before the loop that has to go.
+  if (!Around.empty() && Around.back().IsLoop && Next == Around.back().Head &&
+      Whole.Tests.size() == 1 && (Then == Arm::Falls) != (Else == Arm::Falls)) {
+    Enclosing &Loop = Around.back();
+    const bool Repeats = Then == Arm::Falls;
+    const bool Breaks = (Repeats ? Else : Then) == Arm::Break;
+    if (Dry)
+      if (const LoopTest *Top = loopTest(Loop.Head); Top && Top->Latch == X) {
+        const auto Index = static_cast<uint32_t>(Top - LoopTests.begin());
+        if (TopState[Index] == TopUndecided && Breaks)
+          TopState[Index] = TopApplied;
+        if (TopState[Index] == TopApplied && Breaks)
+          TestsAtTop[Loop.Head] = Index + 1;
+        else if (TopState[Index] != TopRefused)
+          TopsWanted.push_back(Index);
+      }
+    if (TestsAtTop[Loop.Head]) {
+      Done();
+      passTo(Arm::Break, Repeats ? Whole.ElseFrom : Whole.TakenFrom,
+             Repeats ? Whole.Else : Whole.Taken);
+      Loop.BreakUsed = true;
+      return true;
+    }
   }
   // The branch each way leaves from: this block's, or a joined test's.
   const auto EndOf = [&](uint32_t From) {
@@ -4213,8 +4388,19 @@ bool FunctionPrinter::tree(uint32_t X, uint32_t Next) {
   if (!Structure->HeadsLoop[X])
     return sequence(X, Next);
   // A loop: its blocks, then the blocks it leads out to. Leaving it
-  // reaches the first of those, or whatever follows the loop.
-  const llvm::ArrayRef<uint32_t> Exits = Structure->exits(X);
+  // reaches the first of those, or whatever follows the loop; or, where
+  // the loop's opening line carries its test, the block that test leaves
+  // the loop for, which then comes first of them.
+  llvm::ArrayRef<uint32_t> Exits = Structure->exits(X);
+  const uint32_t Leads = ExitOf[X];
+  llvm::SmallVector<uint32_t, 8> Reordered;
+  if (Leads != NoBlock && llvm::is_contained(Exits, Leads)) {
+    Reordered.push_back(Leads);
+    llvm::copy_if(Exits, std::back_inserter(Reordered),
+                  [&](uint32_t Id) { return Id != Leads; });
+    Exits = Reordered;
+  }
+  const uint32_t First = firstWritten(Exits, 0, Next);
   if (!Dry) {
     if (NeedsLabel[X]) {
       // A jump to the loop's head from outside it lands before the loop.
@@ -4223,11 +4409,25 @@ bool FunctionPrinter::tree(uint32_t X, uint32_t Next) {
       NeedsLabel[X] = 2;
     }
   }
-  Around.push_back({true, X, firstWritten(Exits, 0, Next), false});
+  Around.push_back({true, X, Leads != NoBlock ? Leads : First, false});
   if (!Dry) {
     Around.back().LineBegin = Out->size();
-    indent();
-    Out->append("while (1) {\n");
+    if (const uint32_t Test = TestsAtTop[X]) {
+      // The test the loop's last block ends with, which holds whenever
+      // the loop is entered: the loop's own, as the source had it.
+      const LoopTest &Top = LoopTests[Test - 1];
+      mark(Body->statements(Body->Blocks[Top.Latch]).back().Address);
+      indent();
+      Out->append("while (");
+      const bool Was = UseAssigned;
+      UseAssigned = false;
+      condition(Top.Test, Top.Fails, PrecLowest);
+      UseAssigned = Was;
+      Out->append(") {\n");
+    } else {
+      indent();
+      Out->append("while (1) {\n");
+    }
     Around.back().LineEnd = Out->size();
   }
   ++Level;
@@ -4239,6 +4439,23 @@ bool FunctionPrinter::tree(uint32_t X, uint32_t Next) {
   if (!Dry && !Waits) {
     indent();
     Out->append("}\n");
+  }
+  // Where leaving the loop leads is not what is written next, nor comes
+  // to it through blocks that write nothing: the way there is written.
+  if (Leads != NoBlock && Leads != First && Falls) {
+    const uint32_t From = loopTest(X)->Latch;
+    uint32_t Lands = Leads;
+    for (unsigned Step = 0; Lands != First && Forward[Lands] != NoBlock &&
+                            Step < limits::kMaxPassedBlocks;
+         ++Step)
+      Lands = Forward[Lands];
+    if (Lands != First)
+      Falls = arm(armOf(From, Leads, First), From, Leads, First);
+    else
+      for (uint32_t Id = Leads, Before = From; Id != First;
+           Before = Id, Id = Forward[Id])
+        if (Structure->OnlyFrom[Id] == Before && !Structure->Placed[Id])
+          Emitted[Id] = 1;
   }
   for (size_t I = 0; I < Exits.size(); ++I) {
     const uint32_t Id = Exits[I];
@@ -5192,9 +5409,11 @@ void FunctionPrinter::returnedInteger(Value Returned, uint32_t Block) {
   }
   // A value of two registers is given back as wide as it is, though its
   // text be of a narrower type that C would widen as it should.
+  // A pointer of C is given back as the number the heading says the
+  // function returns.
   const unsigned Size = N.Size;
   const size_t At = Out->size();
-  const Shown T = value(Returned, PrecLowest);
+  const Shown T = numberOperand(Returned, PrecLowest);
   if (Size > Registers.AddressBytes && T.Bytes < Size) {
     cast(At, Out->size(), Size, T.Ext == Extension::Sign, T);
     returned(Size);
@@ -5466,6 +5685,335 @@ void FunctionPrinter::findParameterHomes(uint32_t Listed) {
   }
 }
 
+void FunctionPrinter::refuseTop(uint32_t Index) {
+  const LoopTest &Top = LoopTests[Index];
+  TopState[Index] = TopRefused;
+  ExitOf[Top.Head] = NoBlock;
+  if (Top.Guard != NoBlock && GuardsLeftOut[Top.Guard] == Index + 1)
+    GuardsLeftOut[Top.Guard] = 0;
+  TopsRefused = true;
+}
+
+bool FunctionPrinter::leavesOutGuard(const LoopTest &Top,
+                                     uint32_t Other) const {
+  if (Other == NoBlock)
+    return false;
+  // The block between the test and the loop only gives registers values,
+  // none computed from memory the test may have kept it from.
+  bool Seen = false;
+  if (Top.Enters != NoBlock) {
+    const BlockBody &B = Body->Blocks[Top.Enters];
+    for (uint32_t I = B.FirstStatement;
+         I != B.FirstStatement + B.StatementCount; ++I)
+      if (!Saves[I])
+        return false;
+    for (const CellValue &Out : Body->outs(B)) {
+      if (!Flow->liveOut(Top.Enters, Out.Cell))
+        continue;
+      if (!readsNothingGuarded(Out.V))
+        return false;
+      Seen |= Flow->liveIn(Other, Out.Cell);
+    }
+  }
+  const Block &Latch = Graph->Blocks[Top.Latch];
+  const uint32_t Exit = Top.Fails ? Latch.Taken : Latch.Next;
+  // The way past the loop and the way out of it each only return, and
+  // return one value.
+  if (Top.OneReturn)
+    return onlyReturns(Other) && onlyReturns(Exit);
+  // Or they join, with the registers read from there on holding the same
+  // either way.
+  if (Top.Joins != NoBlock)
+    return true;
+  // Or the way past the loop comes, through blocks that write nothing, to
+  // where leaving the loop leads, and reads nothing the block between
+  // gave a value.
+  const auto Lands = [&](uint32_t Id) {
+    for (unsigned Step = 0;
+         Step < limits::kMaxPassedBlocks && Forward[Id] != NoBlock; ++Step)
+      Id = Forward[Id];
+    return Id;
+  };
+  return !Seen && Lands(Other) == Lands(Exit);
+}
+
+bool FunctionPrinter::readsNothingGuarded(Value Root) const {
+  llvm::SmallVector<Value, 8> Work{Root};
+  for (unsigned Seen = 0; !Work.empty(); ++Seen) {
+    if (Seen == limits::kMaxLoopTestNodes)
+      return false;
+    const ValueNode &N = Values.node(Work.pop_back_val());
+    switch (N.Kind) {
+    case ValueKind::Constant:
+    case ValueKind::Entry:
+      break;
+    case ValueKind::Load:
+      // A slot of the frame or a place in the image is there to read
+      // whatever a test decided.
+      if (!Values.isStack(N.A) && !Values.isConstant(N.A))
+        return false;
+      break;
+    case ValueKind::Operation:
+      switch (N.Opcode) {
+      case NdOp::INT_DIV:
+      case NdOp::INT_SDIV:
+      case NdOp::INT_REM:
+      case NdOp::INT_SREM:
+        return false;
+      default:
+        break;
+      }
+      Work.push_back(N.A);
+      if (N.B != NoValue)
+        Work.push_back(N.B);
+      if (N.C != NoValue)
+        Work.push_back(N.C);
+      break;
+    default:
+      return false;
+    }
+  }
+  return true;
+}
+
+bool FunctionPrinter::testAtTopOf(uint32_t Latch) const {
+  const uint32_t Head = Structure->Loop[Latch];
+  return Head != NoBlock && TestsAtTop[Head] != 0 &&
+         LoopTests[TestsAtTop[Head] - 1].Latch == Latch;
+}
+
+const LoopTest *FunctionPrinter::loopTest(uint32_t Head) const {
+  const auto Known = llvm::find_if(
+      LoopTests, [&](const LoopTest &T) { return T.Head == Head; });
+  return Known == LoopTests.end() ? nullptr : &*Known;
+}
+
+const LoopTest *FunctionPrinter::testAtTop(uint32_t Head,
+                                           uint32_t Latch) const {
+  const LoopTest *Known = loopTest(Head);
+  if (!Known || Known->Latch != Latch)
+    return nullptr;
+  // The registers the test names are read from where the head starts on,
+  // so every block that leads to the head gives each a value. The text
+  // reads one as a whole number, no wider than its heading declares it.
+  const auto Reads = [&](const ValueNode &N, unsigned Bytes) {
+    return !(N.A < CellFloat.size() && CellFloat[N.A]) &&
+           !(N.A < ParameterBytes.size() && ParameterBytes[N.A] &&
+             Bytes > ParameterBytes[N.A]);
+  };
+  llvm::SmallVector<Value, 16> Work{Known->Test};
+  while (!Work.empty()) {
+    const ValueNode &N = Values.node(Work.pop_back_val());
+    switch (N.Kind) {
+    case ValueKind::Constant:
+      break;
+    case ValueKind::Entry:
+      if (!Reads(N, N.Size))
+        return nullptr;
+      break;
+    case ValueKind::Operation:
+      if (const ValueNode &Whole = Values.node(N.A);
+          N.Opcode == NdOp::SUBBYTES && Whole.Kind == ValueKind::Entry &&
+          Values.asConstant(N.B) == std::optional<uint64_t>(0)) {
+        if (!Reads(Whole, N.Size))
+          return nullptr;
+        break;
+      }
+      Work.push_back(N.A);
+      if (N.B != NoValue)
+        Work.push_back(N.B);
+      if (N.C != NoValue)
+        Work.push_back(N.C);
+      break;
+    default:
+      return nullptr;
+    }
+  }
+  return Known;
+}
+
+void FunctionPrinter::findBytePointers(uint32_t Listed) {
+  if (Graph->Entry == NoBlock || !Listed)
+    return;
+  // The parameters as wide as an address, each with the slot the function
+  // keeps it in and what was seen of it.
+  enum : uint8_t { Byte = 1, Other = 2, String = 4 };
+  struct Wide {
+    uint32_t Cell;
+    int64_t Home;
+    bool Kept;
+    uint8_t Seen;
+  };
+  llvm::SmallVector<Wide, 8> Candidates;
+  for (unsigned P = 0; P < Registers.IntegerArguments.size() && P < 32; ++P) {
+    const uint32_t Cell = Registers.IntegerArguments[P];
+    // One the function is not entered with a value in, which its heading
+    // lists for its position, is read by nothing.
+    if (!((Listed >> P) & 1) ||
+        Registers.cellBytes(Cell) != Registers.AddressBytes ||
+        (Cell < CellFloat.size() && CellFloat[Cell]) ||
+        !Flow->liveIn(Graph->Entry, Cell))
+      continue;
+    Wide W{Cell, 0, false, 0};
+    for (const auto &[Kept, Offset] : Homes)
+      if (Kept == Cell) {
+        W.Home = Offset;
+        W.Kept = true;
+      }
+    Candidates.push_back(W);
+  }
+  if (Candidates.empty())
+    return;
+  // Most addresses are counted from none of them, which the flow and the
+  // reads of memory say at once: a value is looked into only where it
+  // reads the register of one, by the bit the flow gave it, or reads
+  // memory while one is kept in a slot.
+  uint64_t InRegisters = 0;
+  bool InSlots = false, Unplaced = false;
+  for (const Wide &W : Candidates) {
+    const unsigned Index = Flow->indexOf(W.Cell);
+    InSlots |= W.Kept;
+    Unplaced |= Index >= 64;
+    if (Index < 64)
+      InRegisters |= uint64_t(1) << Index;
+  }
+  const auto MayName = [&](Value V) {
+    return Unplaced || (Flow->leaves(V) & InRegisters) != 0 ||
+           (InSlots && Reads[V]);
+  };
+  // The candidate \p V is the variable of: its register as a block was
+  // entered with it, or the slot it is kept in.
+  const auto Variable = [&](Value V) -> Wide * {
+    const ValueNode &N = Values.node(V);
+    if (N.Kind == ValueKind::Entry) {
+      if (!padValue(N))
+        for (Wide &W : Candidates)
+          if (W.Cell == N.A)
+            return &W;
+    } else if (N.Kind == ValueKind::Load && N.Aux == 0 &&
+               N.Size == Registers.AddressBytes && Values.isStack(N.A)) {
+      const int64_t Offset = Values.stackOffset(N.A);
+      for (Wide &W : Candidates)
+        if (W.Kept && W.Home == Offset)
+          return &W;
+    }
+    return nullptr;
+  };
+  // Every access through an address counted from one such variable says
+  // what it points to: a byte, or something else. An address that is the
+  // sum of two of them, or of more terms than are looked at, says of each
+  // only that it is no plain pointer to bytes.
+  for (const auto &[Address, Bytes] : Dereferences) {
+    if (!MayName(Address))
+      continue;
+    llvm::SmallVector<Wide *, 2> Found;
+    llvm::SmallVector<Value, 8> Terms{Address};
+    unsigned Looked = 0;
+    for (; !Terms.empty() && Looked != limits::kMaxAddressTerms; ++Looked) {
+      const Value V = Terms.pop_back_val();
+      if (Wide *W = Variable(V)) {
+        Found.push_back(W);
+        continue;
+      }
+      const ValueNode &N = Values.node(V);
+      if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ADD &&
+          N.B != NoValue) {
+        Terms.push_back(N.A);
+        Terms.push_back(N.B);
+      }
+    }
+    const bool Plain = Terms.empty() && Found.size() == 1;
+    for (Wide *W : Found) {
+      if (Plain && Bytes == 1) {
+        W->Seen |= Byte;
+        continue;
+      }
+      // Nothing more is asked of one that is no pointer to bytes: later
+      // addresses are not looked into for it.
+      if (W->Seen & Other)
+        continue;
+      W->Seen |= Other;
+      if (const unsigned Index = Flow->indexOf(W->Cell); Index < 64)
+        InRegisters &= ~(uint64_t(1) << Index);
+      if (W->Kept)
+        InSlots = llvm::any_of(Candidates, [](const Wide &Each) {
+          return Each.Kept && !(Each.Seen & Other);
+        });
+    }
+  }
+  if (llvm::all_of(Candidates,
+                   [](const Wide &W) { return (W.Seen & Other) != 0; }))
+    return;
+  // A routine of the C library that takes a string in the register one of
+  // them is in at its call says so too: the routine's own declaration
+  // puts the string there. The routine is an import: a function of the
+  // image is not taken at its name.
+  if (!Registers.ArgumentsOnStack)
+    for (uint32_t Id : Graph->Order) {
+      // A block whose statements read none of their registers passes none
+      // of those.
+      if (!InSlots && !Unplaced && !(Flow->reads(Id) & InRegisters))
+        continue;
+      const BlockBody &B = Body->Blocks[Id];
+      for (uint32_t I = B.FirstStatement;
+           I != B.FirstStatement + B.StatementCount; ++I) {
+        const Statement &S = Body->Statements[I];
+        if (Saves[I] || (S.Kind != StatementKind::Call &&
+                         S.Kind != StatementKind::TailCall &&
+                         !(S.Kind == StatementKind::ComputedJump &&
+                           S.Jump == JumpKind::Tail)))
+          continue;
+        const llvm::ArrayRef<Value> Operands = Body->operands(S);
+        llvm::StringRef Routine;
+        bool Asked = false;
+        for (unsigned K = 0;
+             K < Registers.IntegerArguments.size() && K < Operands.size();
+             ++K) {
+          Wide *W = MayName(Operands[K]) ? Variable(Operands[K]) : nullptr;
+          if (!W)
+            continue;
+          if (!Asked) {
+            Asked = true;
+            Routine = importCalled(S);
+          }
+          if (!Routine.empty() &&
+              libc::isCStringParameter(
+                  std::string_view(Routine.data(), Routine.size()), K))
+            W->Seen |= String;
+        }
+      }
+    }
+  // A register the text assigns stays a number; a parameter kept in a slot
+  // is assigned as the pointer it is.
+  const auto Assigns = [&](uint32_t Cell) {
+    const uint32_t Results[3] = {Registers.IntegerResult,
+                                 Registers.IntegerResultHigh,
+                                 Registers.FloatResult};
+    for (uint32_t Id : Graph->Order) {
+      if (!Flow->liveOut(Id, Cell))
+        continue;
+      const BlockBody &B = Body->Blocks[Id];
+      for (unsigned K = 0; K < 3; ++K)
+        if (Results[K] == Cell && B.ResultOf[K] != NoStatement)
+          return true;
+      for (const CellValue &Left : Body->outs(B))
+        if (Left.Cell == Cell)
+          if (const ValueNode &Held = Values.node(Left.V);
+              Held.Kind != ValueKind::Entry || Held.A != Cell || Held.B != Id)
+            return true;
+    }
+    return false;
+  };
+  for (const Wide &W : Candidates) {
+    if (!(W.Seen & (Byte | String)) || (W.Seen & Other) ||
+        (!W.Kept && Assigns(W.Cell)))
+      continue;
+    BytePointers.push_back(W.Cell);
+    if (W.Kept)
+      SlotBytes.find(W.Home)->second.Pointer = true;
+  }
+}
+
 unsigned FunctionPrinter::narrowResult() {
   const uint32_t Cell = Registers.IntegerResult;
   if (Cell == UINT32_MAX || Flow->returnsNothing())
@@ -5557,6 +6105,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   Temps = 0;
   BitTemps.clear();
   Homes.clear();
+  BytePointers.clear();
 
   const size_t Nodes = Values.size();
   MarkedIn.assign(Nodes, 0);
@@ -5571,6 +6120,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   // Which values contain a read of memory, and how wide each frame slot
   // is read and written.
   SlotBytes.clear();
+  Dereferences.clear();
   auto Slot = [&](Value Address, unsigned Size) -> SlotUse * {
     if (!Values.isStack(Address))
       return nullptr;
@@ -5589,9 +6139,12 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     switch (N.Kind) {
     case ValueKind::Load:
       Reads[V] = 1;
-      if (N.Aux == 0)
+      if (N.Aux == 0) {
         if (SlotUse *Use = Slot(N.A, N.Size))
           Use->FirstRead = std::min(Use->FirstRead, N.B);
+        else
+          Dereferences.emplace_back(N.A, N.Size);
+      }
       break;
     case ValueKind::Operation:
       Reads[V] = Reads[N.A] | Reads[N.B] | Reads[N.C];
@@ -5605,7 +6158,8 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   }
   for (const Statement &S : B.Statements)
     if (S.Kind == StatementKind::Store && S.Space == 0)
-      Slot(S.A, S.Size);
+      if (!Slot(S.A, S.Size))
+        Dereferences.emplace_back(S.A, S.Size);
   // Slots of the frame that overlap are one thing the text names once: a
   // slot inside a wider one that starts where they do, as a word of a
   // double stored whole and passed on as words, is part of that one; slots
@@ -5713,6 +6267,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
              ~uint32_t(Takes.Skipped);
   }
   findParameterHomes(Listed);
+  findBytePointers(Listed);
   // The blocks that write nothing and go on to one block: no statement of
   // theirs is written, no register they change is read later, and one way
   // leads on.
@@ -5742,9 +6297,36 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   // they are jumped to: those are not written, which may leave others
   // unreached. Then for real.
   Dead.assign(G.Blocks.size(), 0);
+  GuardsLeftOut.assign(G.Blocks.size(), 0);
+  ExitOf.assign(G.Blocks.size(), NoBlock);
+  TopState.assign(LoopTests.size(), TopUndecided);
+  // What no walk changes is settled first: a test the text cannot read
+  // where the head starts opens no loop, nor one whose test before the
+  // loop has to stay. The other tests before loops go unwritten from the
+  // first walk on.
+  for (uint32_t Index = 0; Index < LoopTests.size(); ++Index) {
+    const LoopTest &Top = LoopTests[Index];
+    if (!testAtTop(Top.Head, Top.Latch)) {
+      TopState[Index] = TopRefused;
+    } else if (Top.Guard != NoBlock) {
+      const Block &Asks = G.Blocks[Top.Guard];
+      const uint32_t To = Top.Enters != NoBlock ? Top.Enters : Top.Head;
+      if (!GuardsLeftOut[Top.Guard] &&
+          leavesOutGuard(Top, Asks.Taken == To ? Asks.Next : Asks.Taken)) {
+        TopState[Index] = TopApplied;
+        GuardsLeftOut[Top.Guard] = Index + 1;
+      } else {
+        TopState[Index] = TopRefused;
+      }
+    }
+  }
   Dry = true;
   for (unsigned Round = 0;; ++Round) {
     NeedsLabel.assign(G.Blocks.size(), 0);
+    TestsAtTop.assign(G.Blocks.size(), 0);
+    GuardsStood.assign(G.Blocks.size(), 0);
+    TopsWanted.clear();
+    TopsRefused = false;
     walk();
     bool Changed = false;
     for (uint32_t Id : G.Order)
@@ -5752,7 +6334,34 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
         Dead[Id] = 1;
         Changed = true;
       }
-    if (!Changed || Round == limits::kMaxUnreachedRounds)
+    // A loop made ready whose way out is not written as a `break` leads on
+    // to where its test leaves it from the next walk on, while rounds
+    // remain. One made ready that does not open with its test otherwise,
+    // or whose test before it was written after all, is made as it was,
+    // for good: the walk that follows is the text's.
+    const bool Last = Round >= limits::kMaxUnreachedRounds;
+    for (uint32_t Index = 0; Index < LoopTests.size(); ++Index) {
+      const LoopTest &Top = LoopTests[Index];
+      if (TopState[Index] == TopRefused)
+        continue;
+      const bool Stood = Top.Guard == NoBlock || GuardsStood[Top.Guard];
+      if (TestsAtTop[Top.Head] == Index + 1 && Stood)
+        continue;
+      if (Stood && !Last && ExitOf[Top.Head] == NoBlock &&
+          llvm::is_contained(TopsWanted, Index)) {
+        const Block &Latch = G.Blocks[Top.Latch];
+        TopState[Index] = TopApplied;
+        ExitOf[Top.Head] = Top.Fails ? Latch.Taken : Latch.Next;
+        Changed = true;
+      } else if (TopState[Index] == TopApplied) {
+        refuseTop(Index);
+      }
+    }
+    // What nothing reached while a loop was made ready may be reached
+    // again.
+    if (TopsRefused)
+      std::fill(Dead.begin(), Dead.end(), 0);
+    if (!TopsRefused && (!Changed || Last))
       break;
   }
   Dry = false;
@@ -5781,11 +6390,13 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       Text.append(floatTypeName(Registers.cellBytes(Cell)));
     else if (Cell < CellFloat.size() && CellFloat[Cell])
       Text.append(floatTypeName(CellFloat[Cell]));
+    else if (llvm::is_contained(BytePointers, Cell))
+      Text.append("uint8_t");
     else
       type(Cell < ParameterBytes.size() && ParameterBytes[Cell]
                ? ParameterBytes[Cell]
                : Registers.cellBytes(Cell));
-    Text.push_back(' ');
+    Text.append(llvm::is_contained(BytePointers, Cell) ? " *" : " ");
     cellName(Cell);
     // The slot's name says where the function keeps the parameter; the
     // register it arrives in follows.

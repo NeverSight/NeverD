@@ -2490,8 +2490,7 @@ TEST(FastDecompile, ABitwiseResultUsesTheRegisterBytesItReads) {
       0xc3,             // ret
   };
   const std::string LowOr = Read(ByteOr);
-  EXPECT_NE(LowOr.find("*(uint8_t *)rdi | rsi != 0"), std::string::npos)
-      << LowOr;
+  EXPECT_NE(LowOr.find("*rdi | rsi != 0"), std::string::npos) << LowOr;
   EXPECT_EQ(LowOr.find("0xffffffffffffff00"), std::string::npos) << LowOr;
 
   constexpr uint8_t ByteAnd[] = {
@@ -2869,10 +2868,280 @@ TEST(FastDecompile, KernelCallsKeepDeclarationsForUnreadBodies) {
 TEST(FastDecompile, WritesALoopWithoutGotos) {
   const std::string Function =
       functionText(decompile(fixtureImage()), "sum_list");
-  EXPECT_NE(Function.find("while (1) {"), std::string::npos) << Function;
-  EXPECT_NE(Function.find("break;"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("while (rdi != 0) {"), std::string::npos) << Function;
   EXPECT_NE(Function.find("*(uint32_t *)rdi"), std::string::npos) << Function;
   EXPECT_EQ(Function.find("goto"), std::string::npos) << Function;
+}
+
+TEST(FastDecompile, ALoopWhoseLastTestHoldsWhereItIsEnteredOpensWithIt) {
+  static constexpr uint8_t Code[] = {
+      0x31, 0xc0, 0x31, 0xc9, 0x01, 0xc8, 0x83, 0xc1, 0x01, 0x83, 0xf9, 0x0a,
+      0x75, 0xf6, 0xc3, 0x90, 0x48, 0x8d, 0x97, 0x80, 0x00, 0x00, 0x00, 0x31,
+      0xc0, 0x03, 0x07, 0x48, 0x83, 0xc7, 0x04, 0x48, 0x39, 0xd7, 0x75, 0xf5,
+      0xc3, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x31, 0xc0, 0xb9, 0x05, 0x00, 0x00, 0x00, 0x01, 0xc8, 0x83, 0xe9, 0x01,
+      0x75, 0xf9, 0xc3, 0x90, 0x31, 0xc0, 0x31, 0xc9, 0x01, 0xc8, 0x83, 0xc1,
+      0x03, 0x83, 0xf9, 0x08, 0x7c, 0xf6, 0xc3, 0x90, 0x31, 0xc0, 0xbf, 0x00,
+      0x30, 0x40, 0x00, 0x83, 0xc0, 0x01, 0x48, 0x8b, 0x3f, 0x48, 0x85, 0xff,
+      0x75, 0xf5, 0xc3, 0x66, 0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x31, 0xc0, 0x89, 0xf9, 0x01, 0xc8, 0x83, 0xe9,
+      0x01, 0x75, 0xf9, 0xc3, 0x0f, 0x1f, 0x40, 0x00, 0x31, 0xc0, 0xbf, 0x00,
+      0x30, 0x40, 0x00, 0x83, 0xc0, 0x01, 0x48, 0x83, 0xc7, 0x08, 0x48, 0x83,
+      0x3f, 0x00, 0x75, 0xf3, 0xc3, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x53, 0xbb, 0x05, 0x00, 0x00, 0x00, 0x89, 0xdf,
+      0xff, 0x15, 0x52, 0x1f, 0x00, 0x00, 0x85, 0xc0, 0x75, 0xf4, 0x5b, 0xc3,
+      0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x31, 0xc0, 0x31, 0xc9, 0x83, 0xc1, 0x01, 0xf6, 0xc1, 0x01, 0x74, 0xf8,
+      0x01, 0xc8, 0x83, 0xf9, 0x09, 0x75, 0xf1, 0xc3, 0x90, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x31, 0xc0, 0xb9, 0x0a,
+      0x00, 0x00, 0x00, 0x01, 0xc8, 0x83, 0xc1, 0x01, 0x83, 0xf9, 0x0a, 0x7f,
+      0xf6, 0xc3, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x89, 0xf8, 0x31, 0xc9, 0xba, 0x2c, 0x01, 0x00,
+      0x00, 0xbf, 0x07, 0x00, 0x00, 0x00, 0x01, 0xf8, 0x48, 0x83, 0xc1, 0x01,
+      0x4c, 0x8d, 0x04, 0x49, 0x4c, 0x89, 0xc7, 0x45, 0x31, 0xc0, 0x48, 0x39,
+      0xd7, 0x75, 0xeb, 0xc3, 0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x83, 0xef, 0x01, 0x75, 0xfb, 0xc3, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x31, 0xc0, 0xb9, 0x07,
+      0x00, 0x00, 0x00, 0x83, 0xc0, 0x01, 0x48, 0x89, 0xca, 0x83, 0xc1, 0x01,
+      0x48, 0x83, 0xfa, 0x14, 0x75, 0xf1, 0xc3, 0x66, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x31, 0xc0, 0x31, 0xc9, 0x01, 0xc8, 0x83, 0xf9,
+      0x09, 0x8d, 0x49, 0x01, 0x75, 0xf6, 0xc3, 0x90, 0x31, 0xc0, 0x31, 0xc9,
+      0x01, 0xc8, 0x83, 0xc1, 0x01, 0x83, 0xf9, 0x0a, 0x75, 0xf6, 0xff, 0x24,
+      0xfd, 0x00, 0x30, 0x40, 0x00};
+  const std::string Text =
+      fasttest::decompile(sysvCaller(Code, "rand"), {{0x401000, "count"},
+                                                     {0x401010, "walk"},
+                                                     {0x401030, "down"},
+                                                     {0x401040, "less"},
+                                                     {0x401050, "left"},
+                                                     {0x401070, "unknown"},
+                                                     {0x401080, "memory"},
+                                                     {0x4010a0, "called"},
+                                                     {0x4010c0, "two"},
+                                                     {0x4010e0, "stays"},
+                                                     {0x401100, "narrow"},
+                                                     {0x401130, "spin"},
+                                                     {0x401140, "wide"},
+                                                     {0x401160, "leas"},
+                                                     {0x401170, "opened"}});
+  const auto Has = [&](const char *Name, const char *Line) {
+    return functionText(Text, Name).find(Line) != std::string::npos;
+  };
+  // A count from one number to another: the test the code ends the loop
+  // with is said of the counter as the loop's head finds it.
+  EXPECT_TRUE(Has("count", "while ((uint32_t)rcx != 0xa) {")) << Text;
+  EXPECT_FALSE(Has("count", "break")) << Text;
+  EXPECT_FALSE(Has("count", "uint8_t v")) << Text;
+  EXPECT_TRUE(Has("down", "while ((uint32_t)rcx != 0) {")) << Text;
+  EXPECT_TRUE(Has("less", "while ((int32_t)rcx < 8) {")) << Text;
+  // An address against itself moved by a number is never equal to it.
+  EXPECT_TRUE(Has("walk", "while (rdi != rdx) {")) << Text;
+  EXPECT_FALSE(Has("walk", "break")) << Text;
+  // What the last block read from memory and left in a register is the
+  // register where the head starts.
+  EXPECT_TRUE(Has("left", "while (rdi != 0) {")) << Text;
+  EXPECT_TRUE(Has("left", "rdi = *(uint64_t *)rdi;")) << Text;
+  // A counter the function is handed may be anything.
+  EXPECT_TRUE(Has("unknown", "while (1) {")) << Text;
+  EXPECT_TRUE(Has("unknown", "break;")) << Text;
+  // Memory the last block reads and keeps nowhere is read where it is.
+  EXPECT_TRUE(Has("memory", "while (1) {")) << Text;
+  EXPECT_TRUE(Has("memory", "if (*(uint64_t *)rdi == 0) break;")) << Text;
+  // A call the test reads stays in the test.
+  EXPECT_TRUE(Has("called", "while ((uint32_t)rand() != 0);")) << Text;
+  // Two ways back to the head: the test at the end is not the only one.
+  EXPECT_TRUE(Has("two", "while (1) {")) << Text;
+  EXPECT_TRUE(Has("two", "if ((uint32_t)rcx == 9) break;")) << Text;
+  // A test that fails where the loop is entered does not open it: the
+  // loop is gone round once before it is asked.
+  EXPECT_TRUE(Has("stays", "while (1) {")) << Text;
+  EXPECT_TRUE(Has("stays", "if ((int32_t)v1 <= 0xa) break;")) << Text;
+  // A loop the function starts in is entered from its caller, with the
+  // counter anything.
+  EXPECT_TRUE(Has("spin", "while (1) {")) << Text;
+  // A register whose low half was moved, the rest cleared, is not its old
+  // whole value moved.
+  EXPECT_TRUE(Has("wide", "while (1) {")) << Text;
+  // Its low half is, however the sum was made.
+  EXPECT_TRUE(Has("leas", "while ((uint32_t)rcx != 0xa) {")) << Text;
+  // Where an instruction was passed over, not every way to the loop's
+  // head is known.
+  EXPECT_TRUE(Has("opened", "Partial listing.")) << Text;
+  EXPECT_TRUE(Has("opened", "while (1) {")) << Text;
+  // A parameter declared at its low half is no name for the whole value a
+  // later block left in its register.
+  EXPECT_TRUE(Has("narrow", "uint64_t narrow(uint32_t rdi)")) << Text;
+  EXPECT_TRUE(Has("narrow", "while (1) {")) << Text;
+  EXPECT_TRUE(Has("narrow", "if (v1 == 0x12c) break;")) << Text;
+}
+
+TEST(FastDecompile, ATestThatDecidesWhetherALoopIsEnteredIsTheLoopsOwn) {
+  static constexpr uint8_t Code[] = {
+      0x31, 0xc0, 0x48, 0x85, 0xff, 0x74, 0x0b, 0x03, 0x47, 0x08, 0x48, 0x8b,
+      0x3f, 0x48, 0x85, 0xff, 0x75, 0xf5, 0xc3, 0x66, 0x90, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x85, 0xff, 0x74, 0x0e,
+      0x31, 0xc9, 0x31, 0xc0, 0x01, 0xc8, 0x83, 0xc1, 0x01, 0x39, 0xf9, 0x75,
+      0xf7, 0xc3, 0x31, 0xc0, 0xc3, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x85, 0xff, 0x74, 0x0e, 0x31, 0xc9, 0x31, 0xc0,
+      0x01, 0xc8, 0x83, 0xc1, 0x01, 0x39, 0xf9, 0x75, 0xf7, 0xc3, 0xb8, 0xff,
+      0xff, 0xff, 0xff, 0xc3, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x31, 0xc0, 0x85, 0xf6, 0x74, 0x0f, 0x48, 0x8b, 0x17, 0x31, 0xc9, 0x03,
+      0x04, 0x8a, 0x83, 0xc1, 0x01, 0x39, 0xf1, 0x75, 0xf6, 0xc3, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0xb8, 0x07, 0x00, 0x00,
+      0x00, 0x85, 0xff, 0x74, 0x10, 0xb8, 0x03, 0x00, 0x00, 0x00, 0x31, 0xc9,
+      0x01, 0xc8, 0x83, 0xc1, 0x01, 0x39, 0xf9, 0x75, 0xf7, 0xc3, 0x66, 0x0f,
+      0x1f, 0x44, 0x00, 0x00, 0x31, 0xc0, 0x85, 0xff, 0x74, 0x0d, 0x89, 0x3e,
+      0x31, 0xc9, 0x01, 0xc8, 0x83, 0xc1, 0x01, 0x39, 0xf9, 0x75, 0xf7, 0xc3,
+      0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x31, 0xc0, 0x85, 0xff, 0x7e, 0x0b, 0x31, 0xc9, 0x01, 0xc8, 0x83, 0xc1,
+      0x01, 0x39, 0xf9, 0x75, 0xf7, 0xc3, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x31, 0xc0, 0x85, 0xff,
+      0x7e, 0x0b, 0x31, 0xc9, 0x01, 0xc8, 0x83, 0xc1, 0x01, 0x39, 0xf9, 0x7c,
+      0xf7, 0xc3, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x31, 0xc0, 0x85, 0xff, 0x74, 0x0b, 0x31, 0xc9,
+      0x01, 0xc8, 0x83, 0xc1, 0x01, 0x39, 0xf9, 0x75, 0xf7, 0x83, 0xee, 0x01,
+      0x75, 0xf0, 0xc3, 0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x31, 0xc0, 0x48, 0x39, 0xf7, 0x74, 0x0c, 0x83, 0xc0, 0x01, 0x48, 0x83,
+      0xc7, 0x08, 0x48, 0x39, 0xfe, 0x75, 0xf4, 0xc3};
+  const std::string Text =
+      fasttest::decompile(sysvCaller(Code, "unused"), {{0x401000, "sum"},
+                                                       {0x401020, "upto"},
+                                                       {0x401040, "other"},
+                                                       {0x401060, "reads"},
+                                                       {0x401080, "live"},
+                                                       {0x4010a0, "stores"},
+                                                       {0x4010c0, "signd"},
+                                                       {0x4010e0, "less"},
+                                                       {0x401100, "twice"},
+                                                       {0x401120, "swapd"}});
+  const auto Has = [&](const char *Name, const char *Line) {
+    return functionText(Text, Name).find(Line) != std::string::npos;
+  };
+  // The test before the loop is the loop's own, and the way past the loop
+  // runs on to where leaving the loop leads.
+  EXPECT_TRUE(Has("sum", "while (rdi != 0) {")) << Text;
+  EXPECT_FALSE(Has("sum", "if (")) << Text;
+  EXPECT_TRUE(Has("less", "while ((int32_t)rcx < (int32_t)rdi) {")) << Text;
+  EXPECT_FALSE(Has("less", "if (")) << Text;
+  // The way past the loop returns the number the loop's result starts
+  // with: one return is left.
+  EXPECT_TRUE(Has("upto", "while ((uint32_t)rcx != rdi) {")) << Text;
+  EXPECT_FALSE(Has("upto", "if (")) << Text;
+  EXPECT_FALSE(Has("upto", "return 0;")) << Text;
+  EXPECT_TRUE(Has("upto", "return rax;")) << Text;
+  // Another number: the test stays, and the loop's own stays at its end.
+  EXPECT_TRUE(Has("other", "if (rdi == 0) {")) << Text;
+  EXPECT_TRUE(Has("other", "return 0xffffffff;")) << Text;
+  EXPECT_TRUE(Has("other", "while (1) {")) << Text;
+  // What is read through a pointer before the loop is read only where the
+  // test let it be.
+  EXPECT_TRUE(Has("reads", "if (rsi != 0) {")) << Text;
+  EXPECT_TRUE(Has("reads", "while (1) {")) << Text;
+  // A register given a value before the loop and read past the loop keeps
+  // the value it had where the loop is passed by.
+  EXPECT_TRUE(Has("live", "if (rdi != 0) {")) << Text;
+  EXPECT_TRUE(Has("live", "while (1) {")) << Text;
+  // A store before the loop happens only where the loop is entered.
+  EXPECT_TRUE(Has("stores", "if (rdi != 0) {")) << Text;
+  EXPECT_TRUE(Has("stores", "while (1) {")) << Text;
+  // A test of another kind decides more than the loop's own would.
+  EXPECT_TRUE(Has("signd", "if ((int32_t)rdi > 0) {")) << Text;
+  EXPECT_TRUE(Has("signd", "while (1) {")) << Text;
+  // The same two values compared the other way round are the same test.
+  EXPECT_TRUE(Has("swapd", "while (rsi != rdi) {")) << Text;
+  EXPECT_FALSE(Has("swapd", "if (")) << Text;
+  // The block before the loop is come back to from past the loop, where
+  // nothing asks the test again.
+  EXPECT_FALSE(Has("twice", "while ((uint32_t)rcx != rdi)")) << Text;
+  EXPECT_TRUE(Has("twice", "while (1) {")) << Text;
+}
+
+TEST(FastDecompile, ALoopThatOpensWithItsTestLeadsOnToWhereTheTestLeavesIt) {
+  static constexpr uint8_t Code[] = {
+      0x31, 0xc9, 0x83, 0x3c, 0x8f, 0x00, 0x75, 0x0e, 0x83, 0xc1, 0x01, 0x83,
+      0xf9, 0x08, 0x75, 0xf2, 0xb8, 0xff, 0xff, 0xff, 0xff, 0xc3, 0x89, 0xc8,
+      0xc3, 0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00, 0x31, 0xc0, 0x31, 0xc9,
+      0x83, 0x3c, 0x8f, 0x00, 0x74, 0x0e, 0x03, 0x04, 0x8f, 0x83, 0xc1, 0x01,
+      0x83, 0xf9, 0x08, 0x75, 0xef, 0x83, 0xc0, 0x64, 0xc3, 0x0f, 0x1f, 0x80,
+      0x00, 0x00, 0x00, 0x00, 0x85, 0xff, 0x74, 0x11, 0x31, 0xc9, 0xb8, 0x01,
+      0x00, 0x00, 0x00, 0x01, 0xc8, 0x83, 0xc1, 0x01, 0x39, 0xf9, 0x75, 0xf7,
+      0xc3, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xeb, 0xf8, 0x0f, 0x1f, 0x40, 0x00,
+      0x85, 0xff, 0x74, 0x11, 0x31, 0xc9, 0xb8, 0x01, 0x00, 0x00, 0x00, 0x01,
+      0xc8, 0x83, 0xc1, 0x01, 0x39, 0xf9, 0x75, 0xf7, 0xc3, 0xb8, 0x02, 0x00,
+      0x00, 0x00, 0xeb, 0xf8, 0x0f, 0x1f, 0x40, 0x00, 0x31, 0xc0, 0x48, 0x85,
+      0xf6, 0x74, 0x10, 0x85, 0xff, 0x74, 0x0c, 0x31, 0xc9, 0x03, 0x04, 0x8e,
+      0x83, 0xc1, 0x01, 0x39, 0xf9, 0x75, 0xf6, 0xc3, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x53, 0xb9, 0x05, 0x00, 0x00, 0x00, 0x48, 0x89,
+      0xcb, 0x48, 0x83, 0xc3, 0x01, 0xff, 0x15, 0x4d, 0x1f, 0x00, 0x00, 0x48,
+      0x83, 0xfb, 0x04, 0x75, 0xed, 0x5b, 0xc3, 0x0f, 0x1f, 0x44, 0x00, 0x00,
+      0x85, 0xff, 0x74, 0x0f, 0x31, 0xc9, 0x83, 0x3c, 0x8e, 0x00, 0x75, 0x0d,
+      0x83, 0xc1, 0x01, 0x39, 0xf9, 0x75, 0xf3, 0xb8, 0xff, 0xff, 0xff, 0xff,
+      0xc3, 0x89, 0xc8, 0xc3};
+  const std::string Text =
+      fasttest::decompile(sysvCaller(Code, "rand"), {{0x401000, "found"},
+                                                     {0x401020, "second"},
+                                                     {0x401040, "joins"},
+                                                     {0x401060, "differs"},
+                                                     {0x401080, "both"},
+                                                     {0x4010a0, "lost"},
+                                                     {0x4010c0, "forced"}});
+  const auto Has = [&](const char *Name, const char *Line) {
+    return functionText(Text, Name).find(Line) != std::string::npos;
+  };
+  // The test leaves the loop for a block of its own, and another way out
+  // of the loop returns: that return stays where it is, and what the test
+  // leaves the loop for follows the loop.
+  EXPECT_TRUE(Has("found", "while ((uint32_t)rcx != 8) {\n"
+                           "        if (*(uint32_t *)(rdi + rcx * 4) != 0) {\n"
+                           "            return (uint32_t)rcx;\n"
+                           "        }\n"
+                           "        rcx = (uint32_t)rcx + 1;\n"
+                           "    }\n"
+                           "    return 0xffffffff;\n"))
+      << Text;
+  EXPECT_TRUE(Has("second", "while ((uint32_t)rcx != 8) {")) << Text;
+  EXPECT_TRUE(Has("second", "            return rax;\n        }")) << Text;
+  EXPECT_TRUE(Has("second", "    }\n    return (uint32_t)rax + 0x64;\n"))
+      << Text;
+  EXPECT_FALSE(Has("second", "break")) << Text;
+  EXPECT_FALSE(Has("second", "goto")) << Text;
+  // The block the test leaves the loop for is the one the test before
+  // the loop leads to past it, and the loop's other way out has a block of
+  // its own: the loop leads on to the first, and the second is a return
+  // inside it.
+  EXPECT_TRUE(Has("forced", "{\n    uint64_t rcx;\n"
+                            "    rcx = 0;\n"
+                            "    while ((uint32_t)rcx != rdi) {\n"
+                            "        if (*(uint32_t *)(rsi + rcx * 4) != 0) {\n"
+                            "            return (uint32_t)rcx;\n"
+                            "        }\n"
+                            "        rcx = (uint32_t)rcx + 1;\n"
+                            "    }\n"
+                            "    return 0xffffffff;\n"))
+      << Text;
+  // The way past the loop gives a register the value the way into the
+  // loop gives it, and joins the way out of the loop: the test before the
+  // loop and that block go.
+  EXPECT_TRUE(Has("joins", "{\n    uint64_t rax, rcx;\n"
+                           "    rax = 1;\n"
+                           "    rcx = 0;\n"
+                           "    while ((uint32_t)rcx != rdi) {"))
+      << Text;
+  EXPECT_FALSE(Has("joins", "if (")) << Text;
+  // Another value: both stay.
+  EXPECT_TRUE(Has("differs", "if (rdi == 0) {\n        return 2;")) << Text;
+  EXPECT_TRUE(Has("differs", "while (1) {")) << Text;
+  // The second of two tests joined before the loop is the loop's own: the
+  // first stays alone.
+  EXPECT_TRUE(Has("both", "if (rsi != 0) {\n"
+                          "        rcx = 0;\n"
+                          "        while ((uint32_t)rcx != rdi) {"))
+      << Text;
+  EXPECT_FALSE(Has("both", "&&")) << Text;
+  // A register a call of the last block took holds nothing the head can
+  // be asked about.
+  EXPECT_TRUE(Has("lost", "while (1) {")) << Text;
+  EXPECT_TRUE(Has("lost", "rand()")) << Text;
 }
 
 TEST(FastDecompile, SelectedEntryReadsOnlyItsOwnInstructions) {
@@ -4914,6 +5183,35 @@ TEST(FastDecompile, AChoiceOfANumberWhereItsConditionFailsIsTwoStatements) {
       << Text;
 }
 
+// A byte written through what a landing pad starts with in an argument
+// register says nothing of the parameter: it stays the number the function
+// reads it as.
+TEST(FastDecompile, AByteThroughWhatALandingPadStartsWithIsNoPointerParameter) {
+  static constexpr uint8_t Code[] = {
+      0x53,                         // 0x401000 f: push rbx
+      0x48, 0x89, 0xd3,             //   mov rbx, rdx
+      0xe8, 0x17, 0,    0,    0,    //   call g
+      0x48, 0x89, 0xd8,             //   mov rax, rbx
+      0x5b,                         //   pop rbx
+      0xc3,                         //   ret
+      0xc6, 0x02, 0x00,             // 0x40100e pad: mov byte [rdx], 0
+      0x0f, 0x0b,                   //   ud2
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc,             // to 0x401020
+      0xc3,                         // 0x401020 g: ret
+  };
+  BinaryImage Image = sysvCaller(Code, "puts");
+  landsAt(Image, {0x401000, 0x401013, {{0x401004, 0x401009}}, 0x40100e});
+  const std::string Out =
+      fasttest::decompile(Image, {{0x401000, "f"}, {0x401020, "g"}});
+  const std::string F = fasttest::functionText(Out, "f");
+  EXPECT_NE(F.find("f(uint64_t rdi, uint64_t rsi, uint64_t rdx)\n"),
+            std::string::npos)
+      << Out;
+  EXPECT_NE(F.find("*(uint8_t *)eh_selector = 0;"), std::string::npos) << Out;
+}
+
 // A parameter the heading declares narrower than its register names only
 // the low bytes of what the text assigns it. A test at the end of the block
 // that reads the whole assigned value reads the value, not the name: the
@@ -5251,6 +5549,118 @@ TEST(FastDecompile, ARegisterNoHeadingTakesHasNoSlotForIt) {
   EXPECT_EQ(Text.find("&rcx"), std::string::npos) << Text;
 }
 
+// A parameter as wide as an address that the function reads and writes
+// through only a byte at a time, or passes where a routine of the C library
+// takes a string, is a pointer to bytes: the heading declares it one, a
+// byte through it is `*p` or `p[n]`, and arithmetic reads it as a number.
+//
+//   first:  movzbl (%rdi), %eax; ret
+//   at:     movzbl (%rdi,%rsi), %eax; ret
+//   nth:    movslq %esi, %rax; movzbl (%rdi,%rax), %eax; ret
+//   word:   mov (%rdi), %eax; movzbl 4(%rdi), %ecx; add %ecx, %eax; ret
+//   store:  movb $0, 1(%rdi); ret
+//   sum:    movzbl (%rdi), %eax; add %rdi, %rax; ret
+//   keeps:  push %rbp; mov %rsp, %rbp; mov %rdi, -8(%rbp); mov -8(%rbp), %rax;
+//           movzbl (%rax), %eax; pop %rbp; ret
+//   moved:  push %rbp; mov %rsp, %rbp; mov %rdi, -8(%rbp); addq $1, -8(%rbp);
+//           mov -8(%rbp), %rax; movzbl (%rax), %eax; pop %rbp; ret
+//   walks:  1: cmpb $0, (%rdi); je 2f; add $1, %rdi; jmp 1b;
+//           2: mov %rdi, %rax; ret
+//   len:    jmp *strlen@GOT(%rip)
+//   walk:   push %rbp; mov %rsp, %rbp; mov %rdi, -8(%rbp); jmp 2f;
+//           1: addq $1, -8(%rbp); 2: mov -8(%rbp), %rax; movzbl (%rax), %eax;
+//           test %al, %al; jne 1b; mov -8(%rbp), %rax; pop %rbp; ret
+//   back:   the same with subq $1, -8(%rbp)
+//   puts:   mov %rdi, %rax; ret
+//   own:    jmp puts
+TEST(FastDecompile, AParameterReadAByteAtATimeIsAPointerToBytes) {
+  static constexpr uint8_t Code[] = {
+      0x0f, 0xb6, 0x07, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x0f, 0xb6, 0x04, 0x37, 0xc3, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x48, 0x63, 0xc6, 0x0f,
+      0xb6, 0x04, 0x07, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x8b, 0x07, 0x0f, 0xb6, 0x4f, 0x04, 0x01, 0xc8, 0xc3, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0xc6, 0x47, 0x01, 0x00, 0xc3, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x0f, 0xb6, 0x07, 0x48,
+      0x01, 0xf8, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x55, 0x48, 0x89, 0xe5, 0x48, 0x89, 0x7d, 0xf8, 0x48, 0x8b, 0x45, 0xf8,
+      0x0f, 0xb6, 0x00, 0x5d, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x55, 0x48, 0x89, 0xe5,
+      0x48, 0x89, 0x7d, 0xf8, 0x48, 0x83, 0x45, 0xf8, 0x01, 0x48, 0x8b, 0x45,
+      0xf8, 0x0f, 0xb6, 0x00, 0x5d, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x80, 0x3f, 0x00, 0x74, 0x06, 0x48, 0x83, 0xc7,
+      0x01, 0xeb, 0xf5, 0x48, 0x89, 0xf8, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0xff, 0x25, 0x3a, 0x1f, 0x00, 0x00, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x55, 0x48, 0x89, 0xe5, 0x48, 0x89, 0x7d, 0xf8,
+      0xeb, 0x05, 0x48, 0x83, 0x45, 0xf8, 0x01, 0x48, 0x8b, 0x45, 0xf8, 0x0f,
+      0xb6, 0x00, 0x84, 0xc0, 0x75, 0xf0, 0x48, 0x8b, 0x45, 0xf8, 0x5d, 0xc3,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x55, 0x48, 0x89, 0xe5, 0x48, 0x89, 0x7d, 0xf8,
+      0xeb, 0x05, 0x48, 0x83, 0x6d, 0xf8, 0x01, 0x48, 0x8b, 0x45, 0xf8, 0x0f,
+      0xb6, 0x00, 0x84, 0xc0, 0x75, 0xf0, 0x48, 0x8b, 0x45, 0xf8, 0x5d, 0xc3,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x48, 0x89, 0xf8, 0xc3, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0xe9, 0xeb, 0xff, 0xff,
+      0xff};
+  const std::string Text =
+      fasttest::decompile(sysvCaller(Code, "strlen"), {{0x401000, "first"},
+                                                       {0x401010, "at"},
+                                                       {0x401020, "nth"},
+                                                       {0x401030, "word"},
+                                                       {0x401040, "store"},
+                                                       {0x401050, "sum"},
+                                                       {0x401060, "keeps"},
+                                                       {0x401080, "moved"},
+                                                       {0x4010a0, "walks"},
+                                                       {0x4010c0, "len"},
+                                                       {0x4010d0, "walk"},
+                                                       {0x401100, "back"},
+                                                       {0x401130, "puts"},
+                                                       {0x401140, "own"}});
+  const auto Has = [&](const char *Name, const char *Part) {
+    EXPECT_NE(functionText(Text, Name).find(Part), std::string::npos)
+        << Name << " lacks " << Part << "\n"
+        << Text;
+  };
+  Has("first", "first(uint8_t *rdi)\n{\n    return *rdi;\n}");
+  // An element counted from it by a number.
+  Has("nth", "nth(uint8_t *rdi, uint32_t rsi)\n{\n"
+             "    return rdi[(int32_t)rsi];\n}");
+  Has("store", "store(uint8_t *rdi)\n{\n    rdi[1] = 0;\n}");
+  // Arithmetic reads the pointer as the number the machine adds.
+  Has("sum", "sum(uint8_t *rdi)\n{\n    return *rdi + (uint64_t)rdi;\n}");
+  // Kept in a frame slot, the slot is the pointer.
+  Has("keeps", "keeps(uint8_t *local_10 /* rdi */)\n{\n"
+               "    return *local_10;\n}");
+  // Passed where strlen takes its string.
+  Has("len", "len(uint8_t *rdi)\n{\n    return strlen(rdi); // jumps there");
+  // The sum of two parameters says of neither that it is the pointer.
+  Has("at", "at(uint64_t rdi, uint64_t rsi)\n{\n"
+            "    return *(uint8_t *)(rdi + rsi);\n}");
+  // Read four bytes wide as well: no pointer to bytes.
+  Has("word", "word(uint64_t rdi)\n{\n"
+              "    return *(uint32_t *)rdi + *(uint8_t *)(rdi + 4);\n}");
+  // Where the register is read after the slot it was stored in changed,
+  // the two stay apart: the register is the pointer, and the slot is given
+  // the number arithmetic made of it.
+  Has("moved", "moved(uint8_t *rdi)\n{\n    uint64_t local_10;\n"
+               "    local_10 = rdi;\n    local_10 = (uint64_t)rdi + 1;\n"
+               "    return rdi[1];\n}");
+  // A register the text assigns stays a number.
+  Has("walks", "walks(uint64_t rdi)\n");
+  Has("walks", "if (*(uint8_t *)rdi == 0) break;");
+  Has("walks", "rdi = rdi + 1;");
+  // A pointer kept in a slot is moved as one, and given back as a number.
+  Has("walk", "walk(uint8_t *local_10 /* rdi */)\n{\n    while (1) {\n"
+              "        if (*local_10 == 0) break;\n"
+              "        local_10 = local_10 + 1;\n    }\n"
+              "    return (uint64_t)local_10;\n}");
+  Has("back", "        local_10 = local_10 - 1;\n");
+  // A function of the image is not the library's routine of that name.
+  Has("own", "own(uint64_t rdi)\n{\n    return puts(rdi); // jumps there");
+}
+
 // A register the text assigns is a variable of the function: it is
 // declared at the top of the body, with the registers of its width on one
 // line. A register the heading takes is declared there already.
@@ -5370,6 +5780,46 @@ TEST(FastDecompile, ARegisterClearedWithTheArgumentRegistersReturnsNothing) {
   EXPECT_EQ(Scrub.find("return"), std::string::npos) << Scrub;
   EXPECT_NE(functionText(Text, "zero").find("return 0;"), std::string::npos)
       << Text;
+}
+
+// The same compiler option clears the floating result register of a
+// function that returns an integer, with the argument registers. That zero
+// is no floating value the function returns: it returns what the integer
+// result register holds.
+//
+//   checks: sub $8, %rsp; call probe; test %eax, %eax; jne 1f;
+//           movl $1, value(%rip); 1: add $8, %rsp; xor %edx, %edx;
+//           xor %ecx, %ecx; xor %esi, %esi; xor %edi, %edi;
+//           pxor %xmm0, %xmm0; ret
+//   probe:  mov (%rdi), %eax; ret
+//   caller: sub $8, %rsp; call checks; add $1, %eax; add $8, %rsp; ret
+//   value:  .long 0
+TEST(FastDecompile,
+     AFloatingRegisterClearedWithTheArgumentRegistersIsNoResult) {
+  const uint8_t Code[] = {
+      0x48, 0x83, 0xec, 0x08, 0xe8, 0x37, 0x00, 0x00, 0x00, 0x85, 0xc0, 0x75,
+      0x0a, 0xc7, 0x05, 0x69, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x48,
+      0x83, 0xc4, 0x08, 0x31, 0xd2, 0x31, 0xc9, 0x31, 0xf6, 0x31, 0xff, 0x66,
+      0x0f, 0xef, 0xc0, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x8b, 0x07, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x48, 0x83, 0xec, 0x08,
+      0xe8, 0xa7, 0xff, 0xff, 0xff, 0x83, 0xc0, 0x01, 0x48, 0x83, 0xc4, 0x08,
+      0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x00, 0x00, 0x00, 0x00};
+  const std::string Text = decompileCode(
+      Code, {{0x401000, "checks"}, {0x401040, "probe"}, {0x401050, "caller"}},
+      /*Entry=*/0x401050);
+  const std::string Checks = functionText(Text, "checks");
+  // What probe returned is what checks returns, on both ways out.
+  EXPECT_NE(Checks.find("uint64_t v1 = probe(rdi);\n    rax = v1;\n"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Checks.find("        return rax;\n    }\n    return rax;\n"),
+            std::string::npos)
+      << Text;
+  EXPECT_EQ(Checks.find("return 0"), std::string::npos) << Text;
 }
 
 // A function a pointer may call has callers the image does not show. It

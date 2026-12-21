@@ -200,6 +200,10 @@ Value ValueGraph::entryOnFirstCellRead(uint32_t Cell, uint32_t Block,
   return V;
 }
 
+Value ValueGraph::entryApart(uint32_t Cell, uint32_t Block, unsigned Size) {
+  return entryOnFirstCellRead(Cell, Block, Size);
+}
+
 Value ValueGraph::entry(uint32_t Cell, uint32_t Block, unsigned Size) {
   // A landing pad can name a shared cell and a jump resolver can ask
   // about a predecessor. Include all first reads before looking one up.

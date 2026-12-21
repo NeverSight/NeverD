@@ -118,6 +118,11 @@ public:
   /// Other clients use entry(), which can revisit any block.
   Value entryOnFirstCellRead(uint32_t Cell, uint32_t Block, unsigned Size);
   Value entry(uint32_t Cell, uint32_t Block, unsigned Size);
+  /// An incoming cell for a client that names it only in values of its own
+  /// and compares it with none the evaluation made: where the first reads
+  /// are not indexed yet it is a node apart from the evaluation's, made
+  /// without indexing them all to look one up.
+  Value entryApart(uint32_t Cell, uint32_t Block, unsigned Size);
   Value load(Value Address, uint32_t Order, unsigned Size, uint8_t Space);
   Value result(uint32_t Statement, uint32_t Number, unsigned Size);
   Value clobbered(uint32_t Statement, uint32_t Cell, unsigned Size);
