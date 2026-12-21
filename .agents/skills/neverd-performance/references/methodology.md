@@ -746,12 +746,15 @@ throughput, branch and state benchmarks, each row validated, and
   offsets modulo 64 when an untouched row moves.
 - **Re-measure an unsafe bound on an idle core.** Removing `sigsetjmp` from
   observed steps measured 11% to 17% under load and 2% to 5% idle.
-- **Judge a change by the weakest row of the whole board.** The archive
-  links objects in order, so growing one file moves every later function,
-  and branch prediction is indexed by absolute address, which 64-byte
-  alignment does not pin. Inlining one helper into the observed-run path
-  sped hooked short programs by 5% to 9% and slowed block-hooked steps,
-  which never run that code, by 5%.
+- **Judge a change by the weakest row of the whole board.** Inlining one
+  helper into the observed-run path sped hooked short programs by 5% to 9%
+  and slowed block-hooked steps, which never run that code, by 5%. The
+  cause was not isolated; aligning the step entry points to 64 bytes did
+  not remove it.
+- **Benchmark the library the consumer builds.** NeverD compiles the fork
+  with Clang, position-independent, for six guest architectures. That
+  build ran single steps 7% slower than the fork's own GCC build, which
+  turned a block-hooked step row from a 1.08x win into a tie.
 - **Profile what a client does between calls.** 32-bit single steps ran
   9% slower than 64-bit ones with the same instruction count per step and
   the same addresses; the cost was in reading EIP back after each step,
