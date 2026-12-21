@@ -5196,9 +5196,12 @@ ChatTranscript {
       QVERIFY(frame.wait());
       auto *button = find(id);
       QVERIFY(button);
-      QTest::mouseClick(
-          &window, Qt::LeftButton, {},
-          button->mapToScene(button->boundingRect().center()).toPoint());
+      // The execution delegate can precede the transcript's follow timer.
+      const auto center = [&] {
+        return button->mapToScene(button->boundingRect().center()).toPoint();
+      };
+      QTRY_VERIFY2(window.contentItem()->contains(center()), id);
+      QTest::mouseClick(&window, Qt::LeftButton, {}, center());
     };
     QTRY_VERIFY(eval("count === 1 && atYEnd").toBool() && find("replyOutline"));
     QTRY_VERIFY(find("executionToggle"));
