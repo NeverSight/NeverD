@@ -230,14 +230,15 @@ class PairReturnEvidence {
     return false;
   }
 
-  bool phiHasDefinedInputs(const PhiNode &Phi, int BlockId,
-                           bool MayForwardInput) const {
+  bool phiHasDefinedInputs(const PhiNode &Phi, int BlockId, bool ZeroShift,
+                           const MedOp *PairReturn) const {
     const PhiNode *FirstWord = nullptr;
-    if (MayForwardInput)
+    if (ZeroShift || PairReturn)
       for (const PhiNode &P : Blocks.at(BlockId)->Phis)
         if (P.Output.Kind == MedVar::Reg &&
             P.Output.RegOff == TRI.IntReturnReg &&
-            P.Output.Size == TRI.PointerSize && !P.ExceptionalEntry)
+            P.Output.Size == TRI.PointerSize && !P.ExceptionalEntry &&
+            (!PairReturn || P.Output == PairReturn->Inputs[0]))
           FirstWord = &P;
     std::vector<std::pair<MedVar, int>> Pending{{Phi.Output, BlockId}};
     std::set<ValueKey> Seen;
@@ -266,9 +267,15 @@ class PairReturnEvidence {
                        isIncomingWord(Arg.second, TRI.IntReturnReg);
               })) {
             const auto It = Blocks.find(Pred);
+            // A declared pair can have an unchanged exit that shares
+            // its epilogue with a computed pair. Both incoming words
+            // must belong to this edge, with no intervening clobber.
             if (It != Blocks.end() &&
-                forwardsInputOnZero(*It->second, It->second->Ops.size(),
-                                    Blocks.at(Owner)))
+                ((PairReturn && returnsIncomingI386Pair(Func, *It->second,
+                                                        *PairReturn, TRI)) ||
+                 (ZeroShift &&
+                  forwardsInputOnZero(*It->second, It->second->Ops.size(),
+                                      Blocks.at(Owner)))))
               continue;
           }
           Pending.push_back({Input, Pred});
@@ -347,9 +354,9 @@ public:
                                       TRI.PointerSize, TRI.TheArch);
   }
 
-  bool
-  highWordReaches(const MedBlock &ReturnBlock, size_t ReturnIndex,
-                  llvm::function_ref<bool(const MedOp &)> ForwardsPair) const {
+  bool highWordReaches(const MedBlock &ReturnBlock, size_t ReturnIndex,
+                       llvm::function_ref<bool(const MedOp &)> ForwardsPair,
+                       bool DeclaredPair) const {
     bool PairIntact = true;
     const MedBlock *Block = &ReturnBlock;
     size_t End = ReturnIndex;
@@ -412,16 +419,22 @@ public:
           PairIntact = false;
         if (Phi.Output.Kind == MedVar::Reg &&
             Phi.Output.RegOff == TRI.IntReturnReg2 &&
-            Phi.Output.Size >= TRI.PointerSize)
-          return phiHasDefinedInputs(
-              Phi, Block->Id,
-              ShiftReturnsInputOnZero && Block == &ReturnBlock &&
-                  std::none_of(Block->Ops.begin(), Block->Ops.begin() + End,
-                               [&](const MedOp &Op) {
-                                 return Op.Output.Kind == MedVar::Reg &&
-                                        Op.Output.RegOff == TRI.IntReturnReg &&
-                                        Op.Output.Size;
-                               }));
+            Phi.Output.Size >= TRI.PointerSize) {
+          const auto &Return = ReturnBlock.Ops[ReturnIndex];
+          const bool Incoming =
+              DeclaredPair && TRI.TheArch == Arch::X86 && Return.NumInputs == 1;
+          const bool Join =
+              (ShiftReturnsInputOnZero || Incoming) && Block == &ReturnBlock &&
+              std::none_of(Block->Ops.begin(), Block->Ops.begin() + End,
+                           [&](const MedOp &Op) {
+                             return Op.Output.Kind == MedVar::Reg &&
+                                    Op.Output.RegOff == TRI.IntReturnReg &&
+                                    Op.Output.Size;
+                           });
+          return phiHasDefinedInputs(Phi, Block->Id,
+                                     Join && ShiftReturnsInputOnZero,
+                                     Join && Incoming ? &Return : nullptr);
+        }
       }
       if (Block->Preds.size() != 1 || !Block->ExceptionalPreds.empty())
         return false;
@@ -452,7 +465,7 @@ bool returnsRegisterPairI64(
       if (Return.Opcode != NdOp::RETURN)
         continue;
       SawReturn = true;
-      if (Evidence.highWordReaches(Block, I, ForwardsPair) ||
+      if (Evidence.highWordReaches(Block, I, ForwardsPair, DeclaredPair) ||
           Evidence.forwardsInputOnZero(Block, I))
         continue;
       // A zero denominator, for instance, can return the incoming zero

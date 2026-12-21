@@ -19192,6 +19192,23 @@ method and a fallback member may instead have independent BTF proofs:
 their fixed argument widths and result must agree on every path. This
 establishes the call ABI, not a shared receiver type.
 
+On amd64 a complete register can also receive the address of a linked
+function, or the result of a direct call returning a record pointer.
+Use a unique ELF and BTF definition on each path. A literal function
+address supplies the prototype itself; for a returned pointer, validate
+each subsequent member load instead. Neither case authorizes resolving
+a mutable slot to its initializer, crossing a partial register write or
+turning the dispatch into a direct call.
+A per-function cache may skip a repeated backward scan of a full
+block that left a register untouched. Never reuse a partial scan or a
+resolved type, and still visit and charge every predecessor edge.
+
+When a list head is embedded in an indexed object, its address may be
+formed in two ways. Relocate a separately added constant only if the
+comparison tests the word loaded at that exact address: the same SSA
+index, plus the same field of the same stated data object. Test with
+the data moved away from the original image.
+
 In linked x86 Linux, `raw_pci_read` and `raw_pci_write` forward domain,
 bus, devfn, register, length and an output pointer or a 32-bit value.
 Bind the six positions before SSA at the direct call, definition and
@@ -19385,6 +19402,42 @@ the result width: `calc_pmtimer_ref` takes three pairs and returns a word.
 In `__inet_hash_connect`, both the port offset and the following callback
 are stacked. Check the recompiled caller against the original ABI without
 a register-to-stack adapter.
+
+The i386 PAT helpers also take two 64-bit range bounds. Preserve the
+stacked end address **and** any following arguments (e.g. the uniformity
+pointer passed to `mtrr_type_lookup`). Apply the shorter register prefix
+to the call through `x86_platform.is_untracked_pat_range` as well. Derive
+the slot from a unique linked initializer, but call the current value
+of the slot. The width of `pgprot_t` is a separate question: the linked
+`__supported_pte_mask` distinguishes the PAE pair returned by
+`static_protections` from a single-word result.
+
+Check the register prefix even when the only pushed word is a constant.
+For example, `shmem_get_folio` takes its index in EDX, a writable folio
+slot in ECX and the mode on the stack. Losing that address can make a
+later null check constant and remove a reachable static key at O2.
+For pushes on cold paths after an epilogue, include the deepest proved
+entry-relative ESP store in the frame. Do not extend it through a pivot.
+
+For fixed i386 kernel callbacks with three register lanes and a pushed
+tail, preserve the entire
+EAX, EDX, ECX prefix, including words inherited from an earlier block.
+Require the linked interface, a non-argument dispatch register, the
+corresponding setup and exactly the required pushes. Emit a fixed
+function pointer, not an unprototyped call. Recheck void callbacks at
+the original dispatch, independently of result liveness.
+
+An i386 variadic logger takes even its named parameters on the stack.
+Selecting the logger together with its callers must not truncate the
+checked format tail. Prove the first anonymous word, the local list
+home and its use: `vprintk` consumes the pushed value with
+`regparm(0)`, while `__dev_printk` receives a pointer to a
+`va_format` containing the format and **address** of the list. Emit
+the native list lifetime around this use. Test both independent cold
+entries and their parent, which may enter other blocks of the same
+cold fragment. A fixed pointer to a stated data descriptor must relocate
+with the object; the same bits printed as an integer must not.
+
 An EDX loop phi cannot establish a wide result when every continuation
 overwrites all of EDX before any read, implicit call use or return.
 

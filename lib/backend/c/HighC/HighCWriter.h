@@ -1058,7 +1058,8 @@ public:
   std::optional<std::map<std::string, std::vector<std::string>>> GoInterfaces;
   std::string indirectCalleeStr(const HighExpr &E,
                                 const TypeRef &ReturnType = nullptr,
-                                const TypeRef &FunctionType = nullptr);
+                                const TypeRef &FunctionType = nullptr,
+                                std::optional<uint8_t> Regparm = std::nullopt);
   const HighExpr *unwrapIntegerView(const HighExpr *E) const;
   /// The instruction a call \p E of an intrinsic that keeps its operand was
   /// lifted from (`brk #0x3E8`, intrinsicInstructionText); empty for any

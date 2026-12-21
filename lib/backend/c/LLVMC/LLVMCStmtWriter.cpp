@@ -18,6 +18,7 @@
 #include "../HeaderPrototype.h"
 #include "../LibraryPrototype.h"
 #include "../UnalignedMemory.h"
+#include "../render/X86/I386Regparm.h"
 #include "../render/X86/I386SegmentPair.h"
 #include "../render/X86/X64CallRCX.h"
 #include "../render/X86/X86APXAtomic.h"
@@ -5173,12 +5174,13 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
        << valueStr(Call.getArgOperand(2)) << ");\n";
     return true;
   }
-  if (Opts.TheArch == Arch::X64 && Opts.Format == BinaryFormat::ELF &&
+  if ((Opts.TheArch == Arch::X64 || Opts.TheArch == Arch::X86) &&
+      Opts.Format == BinaryFormat::ELF &&
       (IID == llvm::Intrinsic::vastart || IID == llvm::Intrinsic::vaend)) {
     const auto *Owner = Call.getFunction();
     if (!Owner->isVarArg() || Owner->arg_empty() || Call.arg_size() != 1 ||
         !Call.getArgOperand(0)->getType()->isPointerTy())
-      throw std::invalid_argument("invalid x64 va_list lifetime");
+      throw std::invalid_argument("invalid x86 va_list lifetime");
     emitIndent(Indent);
     OS << x86_linux::vaListC(
               valueStr(Call.getArgOperand(0)),
@@ -7080,6 +7082,13 @@ std::string LLVMCWriter::indirectCalleeType(const llvm::CallBase &Call,
       throw std::runtime_error(
           "unsupported preserved indirect-call convention");
     break;
+  }
+  if (const auto Attr = Call.getFnAttr(LLVMSourceI386Regparm); Attr.isValid()) {
+    if (Opts.TheArch != Arch::X86 || Type->isVarArg() ||
+        Call.getCallingConv() != llvm::CallingConv::C)
+      throw std::runtime_error("invalid i386 register-prefix call");
+    Convention =
+        i386RegparmAttribute(Attr.getValueAsString(), Type->getNumParams());
   }
   if (Call.hasFnAttr(LLVMWin64WordPairCall)) {
     const auto *Pair = llvm::dyn_cast<llvm::StructType>(Type->getReturnType());

@@ -24,6 +24,7 @@
 #include "../UnalignedMemory.h"
 #include "../VariadicImportStub.h"
 #include "../render/MIPS/MIPSScalar.h"
+#include "../render/X86/I386Regparm.h"
 #include "../render/X86/Win64CallStackInput.h"
 #include "../render/X86/X64CallRCX.h"
 #include "../render/X86/X86APXAtomic.h"
@@ -2408,7 +2409,7 @@ HighCWriter::renderAArch64ResultCall(const HighExpr &E) {
     const TypeRef ReturnType = callResultType(E);
     Callee =
         indirectCalleeStr(*E.IndirectTarget, ReturnType ? ReturnType : E.Type,
-                          indirectCallFunctionType(E));
+                          indirectCallFunctionType(E), E.I386Regparm);
     if (wrapsRawAArch64Calls())
       Callee = aarch64PAuthRawCalleeC(Callee);
   }
@@ -2462,9 +2463,9 @@ HighCWriter::renderAArch64ResultCall(const HighExpr &E) {
 std::string HighCWriter::renderCallExpr(const HighExpr &E) {
   if (E.IntrinsicId == Intrinsic::X86LinuxVaStart ||
       E.IntrinsicId == Intrinsic::X86LinuxVaEnd) {
-    if (Opts.TheArch != Arch::X64 || !CurrentFunc ||
-        !CurrentFunc->UsesNativeVariadicStack || VaStartLastNamed.empty() ||
-        E.Operands.size() != 1 || !E.Operands[0])
+    if ((Opts.TheArch != Arch::X64 && Opts.TheArch != Arch::X86) ||
+        !CurrentFunc || !CurrentFunc->UsesNativeVariadicStack ||
+        VaStartLastNamed.empty() || E.Operands.size() != 1 || !E.Operands[0])
       throw std::invalid_argument("invalid Linux va_list lifetime");
     return x86_linux::vaListC(
         exprStr(*E.Operands[0]),
@@ -3094,8 +3095,9 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
        E.IndirectTarget->IntrinsicId == Intrinsic::A64_AuthBranch)) {
     CalleeIsTarget = true;
     const TypeRef ReturnType = callResultType(E);
-    Name = indirectCalleeStr(
-        *E.IndirectTarget, ReturnType ? ReturnType : E.Type, IndirectPrototype);
+    Name =
+        indirectCalleeStr(*E.IndirectTarget, ReturnType ? ReturnType : E.Type,
+                          IndirectPrototype, E.I386Regparm);
     if (wrapsRawAArch64Calls() &&
         E.IndirectTarget->IntrinsicId != Intrinsic::A64_AuthBranch)
       Name = aarch64PAuthRawCalleeC(Name);
@@ -8415,12 +8417,13 @@ HighCWriter::goInterfaceMethodCalled(const HighExpr &SlotAddr) {
 
 std::string HighCWriter::indirectCalleeStr(const HighExpr &E,
                                            const TypeRef &ReturnType,
-                                           const TypeRef &FunctionType) {
+                                           const TypeRef &FunctionType,
+                                           std::optional<uint8_t> Regparm) {
   // C calls only function pointers. A code address loaded as `void *` or held
   // in an integer is called through an unprototyped pointer to a function
   // returning what the call yields.
   const std::string CalleeType =
-      "(" +
+      "(" + (Regparm ? i386RegparmAttribute(*Regparm).str() : "") +
       (FunctionType
            ? declarationToC(NdType::makePtr(FunctionType), "")
            : declarationToC(ReturnType ? ReturnType : NdType::makeVoid(),
@@ -8429,7 +8432,7 @@ std::string HighCWriter::indirectCalleeStr(const HighExpr &E,
   if (E.Kind == ExprKind::Call && E.IntrinsicId == Intrinsic::A64_AuthBranch)
     return authenticatedCalleeStr(
         E, llvm::StringRef(CalleeType).drop_front().drop_back());
-  if (FunctionType)
+  if (FunctionType && !Regparm)
     if (auto Pointer =
             implicitPointerConversion(E, NdType::makePtr(FunctionType)))
       return *Pointer;
