@@ -343,3 +343,37 @@ TRIAL_HOLDOUT = (
     ),
 )
 TRIAL_TASKS = HIGH_TASKS + tuple(Task(k, (Turn(q, a),)) for k, q, a in TRIAL_HOLDOUT)
+
+# Frozen after calibration. Include cheap counting and non-counting controls,
+# not just tasks where an extra model round might pay for itself.
+SELECTIVE_HOLDOUT = (
+    (
+        "runs",
+        "How many binary strings of length 11 have exactly five ones, exactly two "
+        "adjacent pairs of ones (count overlaps), and no three consecutive ones? "
+        "Output only the integer.",
+        "105",  # Three orders of runs 2,2,1; choose three of seven gaps.
+    ),
+    (
+        "quartets",
+        "正整数 0<a<b<c<d<20 满足 a+b+c+d=39，且 a*d+b*c 是 5 的倍数。"
+        "共有多少组解？只输出整数。",
+        "25",  # Enumerate increasing quadruples, or solve for d and filter.
+    ),
+    (
+        "letters",
+        "Choose exactly three distinct letters from ABCDEFGHI. At most one may "
+        "be a vowel (A,E,I). How many unordered selections? Reply only with the number.",
+        "65",  # C(6,3) + 3*C(6,2).
+    ),
+    (
+        "tour",
+        "优化一个环游方案：从 0 出发，恰好经过其余各点一次后回到 0。"
+        "各点间距离矩阵为 [[0,4,11,8,2],[4,0,6,7,9],[11,6,0,3,10],"
+        "[8,7,3,0,5],[2,9,10,5,0]]。最长单段距离最小是多少？只输出整数。",
+        "6",  # 0-1-2-3-4-0. Vertex 2 has only one edge below six.
+    ),
+)
+SELECTIVE_TASKS = TRIAL_TASKS + tuple(
+    Task(k, (Turn(q, a),)) for k, q, a in SELECTIVE_HOLDOUT
+)

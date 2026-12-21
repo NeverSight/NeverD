@@ -48,6 +48,10 @@ Four rounds on `morph-dsv41flash-1214` gave 7/8 in both arms on the previously s
 
 Three rounds yielded 82 complete triples out of 84. Two baseline assessments lacked measured usage or an answer. All three arms displayed the right answer on all 39 affected questions. Native `low` increased P90 there. Verification reduced P90 but used more tokens and matched only 38 answers. Neither alternative passed.
 
+**Selective calculation verification (off by default).** The billable [`--selective-verification`](../tools/neverd-harness/README.md#selective-calculation-verification) study offers the calculator only for a first `high` counting question with linked constraints in an isolated project. Estimated output savings must exceed the cost of resending context and any extra opening input. This decision needs no model call. The shorter instructions omit unavailable workbench actions, not the question, code or results. Compare the same selected questions in both arms. Fewer repeated bytes alone do not prove lower token use or faster answers.
+
+**Status:** loopback checks confirm smaller repeated context, not a live quality, P90 or token improvement. Hybrid Auto remains the default.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Tool sharing is not project sharing

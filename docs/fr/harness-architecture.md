@@ -50,6 +50,10 @@ Sur quatre séries avec `morph-dsv41flash-1214`, les deux variantes ont obtenu 7
 
 Sur trois séries, 82 des 84 comparaisons étaient complètes. Une évaluation de référence ne fournissait pas de consommation fiable et une autre n’a pas été suivie de réponse. Pour les 39 questions concernées, les trois modes ont affiché la bonne réponse. Le niveau natif `low` a augmenté le P90. La vérification l’a réduit, mais a consommé plus de jetons et seuls 38 résultats concordaient avec la réponse. Aucune variante n’a satisfait aux critères.
 
+**Vérification sélective des calculs (désactivée par défaut).** L’essai payant [`--selective-verification`](../../tools/neverd-harness/README.md#selective-calculation-verification) ne considère que les premières questions de dénombrement à contraintes liées, classées `high` localement dans un projet isolé. L’outil n’est proposé que si l’économie de jetons de sortie prévue dépasse le coût de renvoi du contexte et du supplément d’entrée initial, sans appel au modèle pour en décider. Les consignes omettent les commandes indisponibles de l’atelier, mais conservent la question, le code et les résultats. Comparez les mêmes questions retenues dans les deux groupes. Renvoyer moins d’octets ne garantit ni moins de jetons ni une réponse plus rapide.
+
+**État :** le test local confirme la réduction du contexte renvoyé. Les gains de précision, de P90 ou de jetons restent à vérifier sur un modèle réel. Auto hybride reste le choix par défaut.
+
 Dans la conversation principale comme dans le volet latéral, le niveau envoyé avec la dernière demande et sa justification figurent sous la réponse. Si le premier choix était différent, cliquez sur l’horloge pour comparer. Le réglage par défaut du fournisseur signifie qu’aucun niveau explicite n’a été envoyé. Il ne s’agit pas d’une mesure du raisonnement interne du modèle.
 
 ## Partager les outils ne partage pas le projet
