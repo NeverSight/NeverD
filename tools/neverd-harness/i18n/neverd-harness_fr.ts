@@ -6392,6 +6392,22 @@ Les notes, scripts et rapports s’affichent ici.</translation>
 <context>
     <name>CompactSelection</name>
     <message>
+        <source>Protected</source>
+        <translation>Protégé</translation>
+    </message>
+    <message>
+        <source>Remove protection</source>
+        <translation>Retirer la protection</translation>
+    </message>
+    <message>
+        <source>Protect selection in this chat</source>
+        <translation>Protéger la sélection dans cette discussion</translation>
+    </message>
+    <message>
+        <source>Protect message in this chat</source>
+        <translation>Protéger le message dans cette discussion</translation>
+    </message>
+    <message>
         <source>Summary focus (optional)</source>
         <translation>Priorité du résumé (facultatif)</translation>
     </message>

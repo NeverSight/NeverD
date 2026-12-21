@@ -200,6 +200,14 @@ if(BUILD_TESTING)
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatPreview.py"
             "$<TARGET_FILE:neverd-harness>" --self-test)
   set_tests_properties(NeverDHarness.ChatPreviewPolicy PROPERTIES LABELS "NeverDHarness" TIMEOUT 120)
+  add_test(NAME NeverDHarness.ChatPolicyGrid
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatAutomatic.py"
+            "$<TARGET_FILE:neverd-harness>" --self-test --policy-grid)
+  set_tests_properties(NeverDHarness.ChatPolicyGrid PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
+  add_test(NAME NeverDHarness.ChatLifecycle
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatLifecycle.py"
+            "$<TARGET_FILE:neverd-harness>" --self-test)
+  set_tests_properties(NeverDHarness.ChatLifecycle PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
   add_test(NAME NeverDHarness.ChatRetention
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatRetention.py"
             "$<TARGET_FILE:neverd-harness>" --self-test)

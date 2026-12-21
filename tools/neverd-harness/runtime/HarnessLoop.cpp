@@ -22,6 +22,7 @@
 #include <QMap>
 #include <QPointer>
 #include <QRegularExpression>
+#include <QTextBoundaryFinder>
 #include <QTimer>
 #include <QUuid>
 #include <algorithm>
@@ -34,6 +35,33 @@ constexpr QStringView kCompletionPrefix = u"[done-";
 constexpr QStringView kVerbatimPrefix = u"[verbatim-";
 constexpr QStringView kOmitPrefix = u"[omit-";
 constexpr QStringView kKeepPrefix = u"[keep-";
+
+// Estimate only complete prose sentences. Do not infer the language from
+// the current question or extrapolate a word rate to code, IDs or raw data.
+qint64 proseBytes(const QString &text) {
+  QTextBoundaryFinder sentences(QTextBoundaryFinder::Sentence, text);
+  qint64 bytes = 0;
+  for (qsizetype start = 0, end = sentences.toNextBoundary(); end > start;
+       start = end, end = sentences.toNextBoundary()) {
+    const auto span = QStringView{text}.sliced(start, end - start).trimmed();
+    if (span.isEmpty() || span.back().category() != QChar::Punctuation_Other)
+      continue;
+    bool letters = false;
+    qint64 size = 0;
+    for (const auto c : span) {
+      if (c.isLetter())
+        letters = true;
+      else if (c != u' ' && c.category() != QChar::Punctuation_Other) {
+        size = 0;
+        break;
+      }
+      size += c.unicode() < 128 ? 1 : c.unicode() < 2048 ? 2 : 3;
+    }
+    if (letters)
+      bytes += size;
+  }
+  return bytes;
+}
 
 QString boundaryMarker(QStringView prefix) {
   return prefix.toString() +
@@ -3188,7 +3216,9 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
       }
       if (!group["items"].isArray() || !group["prompt"].isString() ||
           !group["answer"].isString() ||
-          (group.contains("requestOnly") && !group["requestOnly"].isBool())) {
+          (group.contains("requestOnly") && !group["requestOnly"].isBool()) ||
+          (group.contains("protectedRange") &&
+           protectedText(group).isEmpty())) {
         complete({}, tr("Invalid saved Harness turn."));
         return;
       }
@@ -3588,8 +3618,8 @@ void HarnessLoop::waitForRetry(QJsonObject event, int delay, int attempt,
 }
 
 bool HarnessLoop::tryLocalReduction(const TurnProfile &turn,
-                                    const QString &instructions,
-                                    qint64 before) {
+                                    const QString &instructions, qint64 before,
+                                    const QJsonObject &full) {
   if (!AllowTextContinuation || !Profile.deepSeekFamily() || CompactOnly ||
       RecoveringOverflow || BeforeHandoff || !VisibleTools.isEmpty() ||
       !PendingSteers.isEmpty() || Current.size() != 1 ||
@@ -3603,6 +3633,12 @@ bool HarnessLoop::tryLocalReduction(const TurnProfile &turn,
     qsizetype Index, Saving, Omitted;
     QString Excerpt;
   };
+  // A second estimate is useful only in the soft band. Even here the
+  // original serialized request plus margin and all output must fit.
+  const bool cold = !Usage.Measured && !Usage.PrefixInput &&
+                    before + model_limits::kContextEnvelopeTokens <=
+                        Profile.ContextTokens - Profile.OutputTokens;
+  qint64 prose = 0;
   QList<Cut> cuts;
   for (qsizetype i = 0;
        i < PastGroups.size() - model_limits::kFullRecentReplies; ++i) {
@@ -3634,6 +3670,8 @@ bool HarnessLoop::tryLocalReduction(const TurnProfile &turn,
         (reply.contains("reasoning_content") && !Profile.deepSeekChat()))
       continue;
 
+    if (cold)
+      prose += proseBytes(answer);
     const auto head = span - int(answer.at(span).isLowSurrogate());
     const auto tail = answer.size() - span +
                       int(answer.at(answer.size() - span).isLowSurrogate());
@@ -3654,6 +3692,19 @@ bool HarnessLoop::tryLocalReduction(const TurnProfile &turn,
   }
   if (cuts.isEmpty())
     return false;
+  const auto softEstimate =
+      before - prose * model_limits::kColdProseSavingPercent / 100 /
+                   model_limits::kEstimatedBytesPerToken;
+  if (cold && softEstimate < Profile.compactionThreshold()) {
+    if (!AnswerRequested && EffortVerdict.isEmpty() &&
+        !audit({{"kind", "context_prose_preflight"},
+                {"beforeEstimate", before},
+                {"softEstimate", softEstimate},
+                {"proseBytes", prose}}))
+      return true;
+    sendTurn(turn, instructions, History, {}, full);
+    return true;
+  }
   std::stable_sort(cuts.begin(), cuts.end(), [](const Cut &a, const Cut &b) {
     return a.Saving > b.Saving;
   });
@@ -3909,7 +3960,8 @@ void HarnessLoop::next() {
       return;
     }
   }
-  if (capacity && !repair && tryLocalReduction(turn, instructions, local))
+  if (capacity && !repair &&
+      tryLocalReduction(turn, instructions, local, request))
     return;
   if (capacity || replay) {
     // Keep the rejected draft and its error together for one correction.
@@ -4249,6 +4301,21 @@ void HarnessLoop::resolvePreview(const QString &summary) {
   });
 }
 
+QString HarnessLoop::protectedText(const QJsonObject &group) {
+  const auto range = group["protectedRange"].toArray();
+  if (range.size() != 2)
+    return {};
+  const auto text = group["prompt"].toString();
+  const auto start = range.at(0).toInteger(-1);
+  const auto size = range.at(1).toInteger(-1);
+  if (start < 0 || size <= 0 || start > text.size() ||
+      size > text.size() - start || !group["plainChat"].toBool() ||
+      group["runId"].toString(group["messageId"].toString()).isEmpty())
+    return {};
+  const auto part = text.sliced(start, size);
+  return part.isValidUtf16() && !part.trimmed().isEmpty() ? part : QString{};
+}
+
 void HarnessLoop::beginCompaction(bool forReplay) {
   CheckpointBackoff = {};
   ReplayCheckpoint = forReplay;
@@ -4361,6 +4428,8 @@ void HarnessLoop::beginCompaction(bool forReplay) {
         {"requestOnly", true},
         {"items", QJsonArray{ProviderCodec::message(
                       "user", historicalRequest(text, edited, partial))}}};
+    if (original.contains("protectedRange"))
+      request["protectedRange"] = QJsonArray{0, text.size()};
     if (partial)
       request["excerpt"] = true;
     if (edited)
@@ -4374,38 +4443,58 @@ void HarnessLoop::beginCompaction(bool forReplay) {
     return request;
   };
   const auto pins = CompactSelection.value("pins").toObject();
-  if (!pins.isEmpty()) {
-    // An explicit cut replaces the heuristic request excerpts, not the
-    // transcript. Keep the recent native suffix intact where possible.
-    // Otherwise move whole pairs to the summary, never split a tool batch.
-    QJsonArray candidate;
+  // Reserve protected passages first, even if a later request fills the
+  // ordinary retention budget. Keep their original chronological positions.
+  QMap<qsizetype, QJsonObject> required;
+  qsizetype selected = 0;
+  for (qsizetype i = 0; i < PastGroups.size(); ++i) {
+    const auto group = PastGroups.at(i).toObject();
+    if (pins.isEmpty() && !group.contains("protectedRange"))
+      continue;
+    const auto key = group["runId"].toString(group["messageId"].toString());
+    const bool pinned = pins.contains(key);
+    selected += pinned;
+    if (!pinned && !group.contains("protectedRange"))
+      continue;
+    const auto text =
+        pinned ? pins.value(key).toString() : protectedText(group);
+    required.insert(
+        i, historical(group, text,
+                      group["excerpt"].toBool() || group["prompt"] != text));
+  }
+  if (selected != pins.size()) {
+    complete({}, tr("The selected text cannot fit. Keep a shorter passage."));
+    return;
+  }
+  if (!required.isEmpty()) {
+    // Prefer whole recent turns. When space is tight, move a whole exchange
+    // to the summary, not just its answer or part of a native tool batch.
     for (;;) {
-      candidate = {};
-      qsizetype found = 0;
-      for (qsizetype i = 0; i < PastGroups.size(); ++i) {
-        const auto group = PastGroups.at(i).toObject();
-        const auto key = group["runId"].toString(group["messageId"].toString());
-        if (pins.contains(key))
-          ++found;
-        if (i >= groupsFrom)
-          candidate.append(group);
-        else if (pins.contains(key)) {
-          const auto text = pins.value(key).toString();
-          candidate.append(historical(group, text, group["prompt"] != text));
-        }
-      }
-      if (found == pins.size() &&
-          retainedCost(candidate, RetainedCurrent) <= target)
+      requests = {};
+      for (auto it = required.cbegin();
+           it != required.cend() && it.key() < groupsFrom; ++it)
+        requests.append(it.value());
+      const auto recent = range(PastGroups, groupsFrom, PastGroups.size());
+      auto candidate = requests;
+      for (const auto &group : recent)
+        candidate.append(group);
+      if (retainedCost(candidate, RetainedCurrent) <= target) {
+        RetainedGroups = recent;
         break;
-      if (found != pins.size() || groupsFrom == PastGroups.size()) {
-        complete({},
-                 tr("The selected text cannot fit. Keep a shorter passage."));
+      }
+      if (groupsFrom == PastGroups.size()) {
+        if (forReplay || PreflightTimer.isActive())
+          keepHistory("protected_text");
+        else
+          complete({},
+                   tr("The selected text cannot fit. Keep a shorter passage."));
         return;
       }
       ++groupsFrom;
     }
-    RetainedGroups = candidate;
   }
+  qsizetype insertAt = requests.size();
+  ExcerptSources.fill(-1, insertAt);
   const bool skipLong = PlainChat && Profile.deepSeekFamily();
   // Registration can enable a larger tool catalogue on restart. The fixed
   // request alone may now exceed the native share. Preserve the existing
@@ -4413,9 +4502,12 @@ void HarnessLoop::beginCompaction(bool forReplay) {
   const bool reserveRequests = !shrink && !forReplay && groupsFrom > 0 &&
                                RetainedGroups.isEmpty() &&
                                RetainedCurrent.size() == 1;
-  const auto fixed = (skipLong || reserveRequests)
-                         ? retainedCost(RetainedGroups, RetainedCurrent)
-                         : 0;
+  const auto requestCost = [&](QJsonArray earlier) {
+    for (const auto &group : RetainedGroups)
+      earlier.append(group);
+    return retainedCost(earlier, RetainedCurrent);
+  };
+  const auto fixed = (skipLong || reserveRequests) ? requestCost(requests) : 0;
   const auto requestBudget =
       reserveRequests && fixed > nativeBudget
           ? std::min(
@@ -4425,6 +4517,10 @@ void HarnessLoop::beginCompaction(bool forReplay) {
           : target;
   qint64 available = requestBudget - fixed;
   for (qsizetype i = groupsFrom; pins.isEmpty() && i > 0; --i) {
+    if (required.contains(i - 1)) {
+      --insertAt;
+      continue;
+    }
     const auto original = PastGroups[i - 1].toObject();
     const auto prompt = original["prompt"].toString();
     if (prompt.isEmpty())
@@ -4436,14 +4532,12 @@ void HarnessLoop::beginCompaction(bool forReplay) {
     const auto retain = [&](const QString &text, bool partial) {
       const auto request = historical(original, text, partial);
       auto candidate = requests;
-      candidate.prepend(request);
-      for (const auto &group : RetainedGroups)
-        candidate.append(group);
-      const auto cost = retainedCost(candidate, RetainedCurrent);
+      candidate.insert(insertAt, request);
+      const auto cost = requestCost(candidate);
       if (cost > requestBudget)
         return false;
-      requests.prepend(request);
-      ExcerptSources.prepend(partial && !excerpt ? i - 1 : -1);
+      requests = candidate;
+      ExcerptSources.insert(insertAt, partial && !excerpt ? i - 1 : -1);
       available = requestBudget - cost;
       return true;
     };

@@ -468,7 +468,7 @@ def sequence(last):
     return " ".join(map(str, range(1, last + 1))) + " END"
 
 
-def judge_posts(events):
+def judge_posts(events, prices=None):
     """One optional routing call per turn, separate from the answer budget."""
     requests = [e for e in events if e["kind"] == "effort_judge_request"]
     replies = [e for e in events if e["kind"] == "effort_judge_response"]
@@ -493,6 +493,14 @@ def judge_posts(events):
     if usage and not usage["incomplete"] and not usage["estimated"]:
         check(usage["output"] <= request["cap"] and usage["requests"] == 1)
         post.update(receipt=True, input=usage["input"], output=usage["output"])
+        hit = usage.get("cached")
+        if type(hit) is int and 0 <= hit <= usage["input"]:
+            post["cached"] = hit
+            if prices:
+                post["cost"] = (
+                    hit * prices[0] + (usage["input"] - hit) * prices[1]
+                    + usage["output"] * prices[2]
+                ) / 1_000_000
     return [post]
 
 
@@ -582,9 +590,21 @@ def trial(cli, version, model, service, name, server=None, prices=None):
             row, _ = run("setup", REMEMBER)
             valid = row["status"] == "succeeded" and row["text"].strip() == "OK"
             if valid:
+                # Full-body fingerprints can change across runs. Compare the
+                # actual public turns locally; only export the two verdicts.
+                before = [("user", REMEMBER), ("assistant", row["text"])]
                 c.reopen()
+                restored = [(m["role"], m["text"]) for m in c.rows]
+                turns["setup"]["snapshotMatches"] = restored == before
         if valid:
             row, events = run("primary", prompt)
+            if name == "reopen":
+                wires = [e["request"] for e in events if e["kind"] == "model_request"]
+                matched = len(wires) == 1 and replay.public_turns(
+                    wires[0].get("input", wires[0].get("messages"))
+                ) == [*before, ("user", prompt)]
+                turns["primary"]["historyMatches"] = matched
+                valid = turns["setup"]["snapshotMatches"] and matched
 
         summary_kept = correction = consistent = None
         if name == "compaction":
@@ -803,6 +823,14 @@ def verified_turns(sample):
             return False
         ordered.extend(group)
     primary = turns["primary"]
+    # Archived campaigns predate these observations. A partial or negative
+    # receipt is never evidence of successful recall, even on a lucky guess.
+    if name == "reopen" and ("snapshotMatches" in turns["setup"] or "historyMatches" in primary):
+        if (
+            turns["setup"].get("snapshotMatches") is not True
+            or primary.get("historyMatches") is not True
+        ):
+            return False
     return (
         ordered == attempts
         and sample["output"] == cap
@@ -1336,6 +1364,19 @@ def self_test(cli, version):
                     sample = trial(cli, version, model, service, name, server, (1, 10, 20))
                     score.validate(sample)
                     assert sample["passed"] == expected, (label, sample)
+                    if name == "reopen":
+                        turns = sample["turns"]
+                        assert (
+                            turns["setup"]["snapshotMatches"] and turns["primary"]["historyMatches"]
+                        )
+                        assert verified_turns(sample) is expected
+                        if expected:
+                            for stage, key in (
+                                ("setup", "snapshotMatches"),
+                                ("primary", "historyMatches"),
+                            ):
+                                changed = {**turns, stage: {**turns[stage], key: False}}
+                                assert not verified_turns(dict(sample, turns=changed))
                     assert len(sample["posts"]) == len(server.requests)
                     if name == "compaction":
                         assert sample["correctionKept"] and not sample["summaryKept"]

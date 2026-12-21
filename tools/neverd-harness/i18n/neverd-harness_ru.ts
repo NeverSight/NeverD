@@ -6392,6 +6392,22 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>CompactSelection</name>
     <message>
+        <source>Protected</source>
+        <translation>Защищено</translation>
+    </message>
+    <message>
+        <source>Remove protection</source>
+        <translation>Снять защиту</translation>
+    </message>
+    <message>
+        <source>Protect selection in this chat</source>
+        <translation>Защитить фрагмент в этом чате</translation>
+    </message>
+    <message>
+        <source>Protect message in this chat</source>
+        <translation>Защитить сообщение в этом чате</translation>
+    </message>
+    <message>
         <source>Summary focus (optional)</source>
         <translation>Главное для сводки (необязательно)</translation>
     </message>

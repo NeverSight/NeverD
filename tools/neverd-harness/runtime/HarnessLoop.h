@@ -80,6 +80,7 @@ public:
   bool running() const { return Running; }
   double liveTps() const { return Client.liveTps(); }
   QJsonObject forkContext(const QString &visibleAnswer) const;
+  static QString protectedText(const QJsonObject &group);
   static QString historicalRequest(const QString &prompt, bool edited = false,
                                    bool excerpt = false);
   static QJsonObject publicHistory(const ModelProfile &profile,
@@ -193,7 +194,7 @@ private:
   void finishEffortJudge(const ModelTurn &turn);
   void next();
   bool tryLocalReduction(const TurnProfile &turn, const QString &instructions,
-                         qint64 before);
+                         qint64 before, const QJsonObject &full);
   void appendText(const QString &text, const ModelTurn *final = nullptr);
   QString visibleDraft() const;
   void finishChatTimeout(bool unfinishedText);

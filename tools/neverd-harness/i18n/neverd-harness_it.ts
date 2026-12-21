@@ -6392,6 +6392,22 @@ Qui compaiono note, script e rapporti.</translation>
 <context>
     <name>CompactSelection</name>
     <message>
+        <source>Protected</source>
+        <translation>Protetto</translation>
+    </message>
+    <message>
+        <source>Remove protection</source>
+        <translation>Rimuovi protezione</translation>
+    </message>
+    <message>
+        <source>Protect selection in this chat</source>
+        <translation>Proteggi selezione in questa chat</translation>
+    </message>
+    <message>
+        <source>Protect message in this chat</source>
+        <translation>Proteggi messaggio in questa chat</translation>
+    </message>
+    <message>
         <source>Summary focus (optional)</source>
         <translation>Priorità del riepilogo (facoltativa)</translation>
     </message>

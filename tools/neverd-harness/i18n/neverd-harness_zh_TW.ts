@@ -6392,6 +6392,22 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>CompactSelection</name>
     <message>
+        <source>Protected</source>
+        <translation>已保護</translation>
+    </message>
+    <message>
+        <source>Remove protection</source>
+        <translation>取消保護</translation>
+    </message>
+    <message>
+        <source>Protect selection in this chat</source>
+        <translation>在此對話中保護選取內容</translation>
+    </message>
+    <message>
+        <source>Protect message in this chat</source>
+        <translation>在此對話中保護整則訊息</translation>
+    </message>
+    <message>
         <source>Summary focus (optional)</source>
         <translation>摘要重點（選填）</translation>
     </message>

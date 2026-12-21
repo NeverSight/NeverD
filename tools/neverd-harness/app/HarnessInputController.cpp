@@ -87,6 +87,8 @@ bool reviseTurn(QJsonObject &context, const QJsonArray &messages,
         user ? messagePrompt(change) : group["prompt"].toString();
     const auto answer =
         user ? reply["text"].toString() : change["text"].toString();
+    if (user)
+      group.remove("protectedRange");
     group["prompt"] = prompt;
     group["runId"] = run;
     if (requestOnly) {
@@ -211,7 +213,7 @@ QVariantMap HarnessController::previewNextContext(bool side) {
   // return transcript excerpts, not provider items or attachment contents.
   enum class Kept { Pair, Request, Excerpt };
   QHash<QString, Kept> retained;
-  QHash<QString, QString> originals;
+  QHash<QString, QString> originals, protectedSources;
   bool unlinked = false;
   const auto groups = context["groups"].toArray();
   qsizetype requests = 0;
@@ -221,6 +223,8 @@ QVariantMap HarnessController::previewNextContext(bool side) {
     const bool requestOnly = group["requestOnly"].toBool();
     if (requestOnly)
       ++requests;
+    if (group.contains("protectedRange"))
+      protectedSources.insert(id, HarnessLoop::protectedText(group));
     if (!id.isEmpty() && group["plainChat"].toBool() &&
         !group["excerpt"].toBool())
       originals.insert(id, group["prompt"].toString());
@@ -355,6 +359,12 @@ QVariantMap HarnessController::previewNextContext(bool side) {
       if (user && selectable && !key.isEmpty() &&
           originals.value(key) == entry["text"].toString())
         source["pinKey"] = key;
+      const auto keptText = protectedSources.value(key);
+      if (user && selectable && !keptText.isEmpty() &&
+          entry["text"].toString().contains(keptText)) {
+        source["protectedText"] = keptText;
+        source["protectedKey"] = key;
+      }
       sources.append(source);
     }
     if (!edited && !(user && active))
@@ -409,6 +419,83 @@ QVariantMap HarnessController::previewNextContext(bool side) {
           {"branchId", branch.isEmpty() ? latest : branch}};
 }
 
+bool HarnessController::setContextProtection(bool side,
+                                             const QVariantMap &selection) {
+  const auto *project = findProject(ActiveId);
+  auto *runtime = chatRuntime(side);
+  if (!project || reviewBusy() ||
+      (runtime &&
+       (runtime->reviewPending() || runtime->awaitingConfirmation())))
+    return false;
+  const auto snapshot = previewNextContext(side);
+  const auto session = snapshot.value("session").toString();
+  const auto text = selection.value("text").toString();
+  if (snapshot.value("revision").toString().isEmpty() ||
+      selection.value("session") != snapshot.value("session") ||
+      selection.value("revision") != snapshot.value("revision") ||
+      selection.value("text").typeId() != QMetaType::QString ||
+      (!text.isEmpty() && (text.trimmed().isEmpty() || !text.isValidUtf16())))
+    return false;
+
+  // Only the public user source may grant protection. After an excerpt
+  // replaces it, permit removal but never restore omitted text.
+  QString key;
+  for (const auto &item : snapshot.value("sources").toList()) {
+    const auto source = item.toMap();
+    if (source.value("id") != selection.value("id"))
+      continue;
+    if (!text.isEmpty() && source.contains("protectedKey"))
+      return false;
+    key = source.value(text.isEmpty() ? "protectedKey" : "pinKey").toString();
+    break;
+  }
+  if (key.isEmpty())
+    return false;
+  const auto path = QDir(ProjectStore::sessionDirectory(*project, session))
+                        .filePath("router/context.json");
+  QString error;
+  QJsonObject context;
+  QByteArray revision;
+  if (!ProjectStore::readJson(path, context, error, false, &revision)) {
+    emit operationError(error);
+    return false;
+  }
+  if (QString::fromLatin1(revision.toHex()) !=
+      snapshot.value("revision").toString())
+    return false;
+  auto groups = context["groups"].toArray();
+  bool found = false;
+  for (qsizetype i = 0; i < groups.size(); ++i) {
+    auto group = groups.at(i).toObject();
+    if (group.value("runId").toString(group.value("messageId").toString()) !=
+        key)
+      continue;
+    if (found)
+      return false;
+    found = true;
+    if (text.isEmpty())
+      group.remove("protectedRange");
+    else {
+      const auto start = group["prompt"].toString().indexOf(text);
+      if (start < 0)
+        return false;
+      group["protectedRange"] = QJsonArray{start, text.size()};
+    }
+    groups[i] = group;
+  }
+  if (!found)
+    return false;
+  context["groups"] = groups;
+  if (!ProjectStore::writeJson(path, context, error)) {
+    emit operationError(error);
+    return false;
+  }
+  if (runtime)
+    runtime->discardCompaction();
+  emit workspaceChanged();
+  return true;
+}
+
 bool HarnessController::compactSelected(bool side,
                                         const QVariantMap &selection) {
   const auto snapshot = previewNextContext(side);
@@ -444,8 +531,9 @@ bool HarnessController::compactSelected(bool side,
     const auto original = messages.at(row.value("number").toInt() - 1)
                               .toObject()["text"]
                               .toString();
-    if (selected.contains(key) || text.trimmed().isEmpty() ||
-        !text.isValidUtf16() || !original.contains(text))
+    if (row.contains("protectedKey") || selected.contains(key) ||
+        text.trimmed().isEmpty() || !text.isValidUtf16() ||
+        !original.contains(text))
       return invalid();
     selected[key] = text;
   }

@@ -386,6 +386,7 @@ ToolButton {
                         ? qsTranslate("ChatTranscript", "You") : qsTranslate("TurnUsageLabel", "Answer")
                     readonly property string recovery: review.diagnostics[modelData.number] || ""
                     text: ["#" + modelData.number, author, kind,
+                           modelData.protectedText ? qsTranslate("CompactSelection", "Protected") : "",
                            modelData.edited ? qsTr("Replaces previous version") : ""].filter(Boolean).join(" · ")
                         + (recovery ? "\n" + recovery : "")
                         + "\n" + modelData.excerpt

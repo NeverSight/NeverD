@@ -893,7 +893,19 @@ ContextMeter {
 import QtQuick
 CompactSelection {
     width: 400
-    transcript: ({messages:[{id:"q",text:"April 19 at the park."}]})
+    property string protectedSample: ""
+    transcript: ({messages:[{id:"q",text:"April 19 at the park."}], sideContext:true,
+        backend:{
+            setContextProtection: function(side, value) {
+                if (!side || value.id !== "q" || value.session !== "root") return false
+                protectedSample = value.text
+                return true
+            },
+            previewNextContext: function(side) {
+                return {session:"root", revision:"new", sources:[{id:"q", role:"user", number:1,
+                    kind:"full", pinKey:"turn", excerpt:"April", protectedText:protectedSample}]}
+            }
+        }})
     Component.onCompleted: reset({revision:"saved", session:"root", focusLimit:100,
         bytesPerToken:3, sources:[{role:"user", id:"q", number:1, kind:"full",
             pinKey:"turn", excerpt:"April"}]})
@@ -922,6 +934,16 @@ CompactSelection {
     QVERIFY(root->property("customized").toBool());
     QVERIFY(QMetaObject::invokeMethod(keep, "click"));
     QVERIFY(!root->property("customized").toBool());
+    QCOMPARE(passage->property("text").toString(), "April 19 at the park.");
+    auto *protect = root->findChild<QObject *>("protectPassage");
+    QVERIFY(protect);
+    QVERIFY(QMetaObject::invokeMethod(passage, "select", Q_ARG(int, 0),
+                                      Q_ARG(int, 8)));
+    QVERIFY(QMetaObject::invokeMethod(protect, "click"));
+    QCOMPARE(passage->property("text").toString(), "April 19");
+    QCOMPARE(protect->property("text").toString(), "Remove protection");
+    QVERIFY(!root->property("customized").toBool());
+    QVERIFY(QMetaObject::invokeMethod(protect, "click"));
     QCOMPARE(passage->property("text").toString(), "April 19 at the park.");
   }
 

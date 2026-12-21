@@ -18,6 +18,7 @@ import time
 
 # These fields describe the experiment, not the product. Default settings
 # have their own track and are reported, never equated to a matched budget.
+BLIND_SUITE = "dialogue-holdout-v6"
 DIMENSIONS = ("cache", "language", "length", "fault")
 STRATA = ("source", "suite", "track", "model", "currency", *DIMENSIONS)
 PROFILE = ("product", "version", "route", "context", "output", "timeoutSeconds", "effort")
@@ -105,6 +106,20 @@ def validate(row):
     for key in ("correctionKept", "draftConsistent"):
         if row[key] is not None and type(row[key]) is not bool:
             raise ValueError(f"invalid {key}")
+    rescues = row.get("rescues")
+    if rescues is not None and (
+        type(rescues) is not int or rescues < 0 or bool(rescues) != row["manual"]
+    ):
+        raise ValueError("inconsistent manual intervention count")
+    visit = row.get("returnVisit")
+    if visit is not None and (
+        not isinstance(visit, dict)
+        or set(visit) != {"delayMs", "elapsedMs"}
+        or not number(visit["delayMs"])
+        or visit["delayMs"] < 24 * 60 * 60 * 1000
+        or not number(visit["elapsedMs"])
+    ):
+        raise ValueError("invalid next-day observation")
     first = row["firstTextMs"]
     if not number(row["elapsedMs"]) or (
         first is not None and (not number(first) or first > row["elapsedMs"])
@@ -166,6 +181,13 @@ def measure(rows):
     duplicates = sum(len(r["posts"]) - len({p["fingerprint"] for p in r["posts"]}) for r in rows)
     return dict(
         qualified=accepted,
+        firstAttempt=rate([
+            r["passed"] and not r["manual"] for r in rows if r.get("repeat", 1) == 1
+        ]),
+        rescuedTasks=sum(r["manual"] for r in rows),
+        rescues=None if any(r["manual"] and r.get("rescues") is None for r in rows)
+        else sum(r.get("rescues") or 0 for r in rows),
+        nextDayP95=p95([r["returnVisit"]["elapsedMs"] for r in rows if r.get("returnVisit")]),
         falseSuccess=rate([not r["passed"] for r in rows if r.get("status") == "succeeded"]),
         correction=rate([r["correctionKept"] for r in rows]),
         consistency=rate([r["draftConsistent"] for r in rows]),
@@ -208,6 +230,14 @@ def scoreboard(rows, ratings=None, *, collect=None):
         row = {"fault": "unspecified", "repeat": 1, **sample}
         validate(row)
         axes = STRATA + (PROFILE[2:] if row["track"] == "matched" else ("route",))
+        # A registered default-experience panel compares products as
+        # configured. Never collapse route/model strata on the matched track.
+        drawn = row["suite"] == BLIND_SUITE
+        experience = drawn and row["track"] == "defaults"
+        if drawn:
+            if not re.fullmatch("[a-f0-9]{64}", row.get("planDigest", "")):
+                raise ValueError("missing frozen study identity")
+            axes = (tuple(k for k in STRATA if k != "model") if experience else axes) + ("planDigest",)
         budget_known = all(type(row.get(k)) is int for k in PROFILE[3:6]) and isinstance(
             row.get("effort"), str
         )
@@ -224,6 +254,8 @@ def scoreboard(rows, ratings=None, *, collect=None):
             continue
         group = tuple((k, row[k]) for k in axes)
         settings = tuple((k, row[k]) for k in PROFILE)
+        if experience:
+            settings += (("model", row["model"]),)
         cells = groups[group][settings]
         trial = tuple(row[k] for k in (*DIMENSIONS, "case", "repeat"))
         if trial in cells:
@@ -269,10 +301,14 @@ def clustered_difference(tasks, outcomes):
 
 def compare(products, left, right, ratings, collect):
     wins, votes, tasks = [], [], []
+    first, first_tasks = [], []
     for trial, a in products[left].items():
         b = products[right][trial]
         tasks.append(a["taskDigest"])
         wins.append((a["passed"] and not a["manual"]) - (b["passed"] and not b["manual"]))
+        if a["repeat"] == 1:
+            first.append(wins[-1])
+            first_tasks.append(tasks[-1])
         if collect is not None or ratings is not None:
             # Bind judgments to the exact samples, even if input files are reordered.
             data = json.dumps([a, b], sort_keys=True, allow_nan=False).encode()
@@ -283,6 +319,10 @@ def compare(products, left, right, ratings, collect):
                 votes.append(ratings[digest])
     pair = dict(left=dict(left), right=dict(right), qualified=paired_counts(wins))
     pair["taskDelta"] = clustered_difference(tasks, wins)
+    if first and first != wins:
+        pair["firstAttemptByTask"] = clustered_difference(first_tasks, first)
+    elif first:
+        pair["firstAttemptByTask"] = pair["taskDelta"]
     if votes:
         pair["preference"] = paired_counts(votes)
         pair["preferenceByTask"] = clustered_difference(tasks, votes)
@@ -331,13 +371,19 @@ def panels(groups, unavailable, ratings, collect=None):
             p for cases in products.values() for r in cases.values() for p in r["posts"]
         )
         gaps = evidence_gaps(row for cases in products.values() for row in cases.values())
-        comparable = complete and matched and len(products) > 1 and len(revisions) <= 1 and not gaps
+        drawn = dict(group)["suite"] == BLIND_SUITE
+        experience = drawn and dict(group)["track"] == "defaults"
+        comparable = (
+            complete and matched and len(products) > 1
+            and (experience or len(revisions) <= 1) and not gaps
+        )
         repeated = matched and min(Counter(t[:-1] for t in next(iter(panel))).values()) >= 2
         board, pairs = [], []
         for settings, cases in sorted(products.items()):
             board.append({**dict(settings), **measure(list(cases.values()))})
         if comparable:
-            board.sort(key=lambda r: -r["qualified"]["rate"])
+            metric = "firstAttempt" if drawn else "qualified"
+            board.sort(key=lambda r: -(r[metric]["rate"] or 0))
             for left, right in itertools.combinations(sorted(products), 2):
                 pairs.append(compare(products, left, right, ratings, collect))
         result.append(

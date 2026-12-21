@@ -875,6 +875,18 @@ are desktop actions, not shell commands or requests to the model.
     summary does not reuse a background candidate; this can cost extra.
     Focus goes into the user-level summary request only. Historical text
     remains data in the original order, never a new system instruction.
+  - **Protect selection in this chat** (or **Protect message in this chat**)
+    is different: it saves the choice immediately, without sending a request.
+    It reserves the verbatim passage for later automatic and manual summaries.
+    A complete recent turn may still contain the rest of the message. Once
+    summarized, only the protected passage is guaranteed among that turn's
+    original user text. No duplicate transcript is stored. Use **Next message
+    context → Protected → Show message** to review the source. Choose **Remove
+    protection** in the same selector to release it for future summaries.
+    Removing protection is not deletion. Editing the request invalidates the
+    selection; rewinding, branching and forking do not transfer it. Reopening
+    the original chat preserves it. Changing a selection invalidates a prepared
+    summary. If protection cannot fit, the old context is not silently replaced.
 - **While running:** `/stop` stops the current task and pauses that chat's queue.
   Paths such as `/tmp/notes`, a slash inside a sentence, and multi-line
   messages remain ordinary text.
@@ -4519,9 +4531,51 @@ the two `ChatScore.py` blind-review commands above. Only a moderator sees
 the mapping. Fixtures, version detection and unpaired observations do not
 measure other products or establish a ranking.
 
+### Fresh multilingual panel and cost controls
+
+Freeze a new `dialogue-holdout-v6` plan for each prospective study. Keep the
+organizer's draw, answers and rating key private; distribute only the relevant
+roster slots. The draw instantiates new codes in 11 languages, with a correction
+after reopening. These are variants of one task family, not eleven independent
+product capabilities. Use the same frozen draw for both repeats, interleaved by
+task. Never refill a failed slot or change protocols to multiply the task count.
+
+```sh
+tests=tools/neverd-harness/tests
+python3 -IB "$tests/ChatArena.py" --freeze pins.json --suite dialogue-holdout-v6 --plan plan.json
+python3 -IB "$tests/ChatArena.py" --plan plan.json --roster > slots.jsonl
+# Supply independently authorized observations. Omit both exports for partial coverage.
+python3 -IB "$tests/ChatArena.py" --plan plan.json --input trials.jsonl --matched matched.jsonl --defaults defaults.jsonl > coverage.json
+python3 -IB "$tests/ChatScore.py" --input defaults.jsonl --blind-sheet default-review.json --blind-key default-key.json
+```
+
+Generate a separate review/key for matched rows. Only the default-experience
+board allows unlike providers or budgets. A matched comparison still requires
+a common route, verified model revision and output budget. Rank the first
+scheduled attempt without manual rescue, report repeats separately in the
+aggregate and pair differences by task digest. `rescues` is an optional manual
+intervention count consistent with `manual`. Only supply `returnVisit` with
+`delayMs` and `elapsedMs` for an observed return at least 24 hours later.
+An immediate process restart is not a next-day trial. Missing data stays unknown.
+Raw observations must remain unpriced. Optionally pass `--tariffs rates.json` to
+`--input` with `{"planDigest":"…","usdPerMillion":{"neverd":{"matched":[1,2,3]}}}`
+(example rates only: cache hit, miss, output). Missing receipts, prices or
+cache splits do not count as zero cost.
+
+For the separate, optional Morph text study use `ChatAutomatic.py CLI --self-test
+--policy-grid` for loopback. Replacing `--self-test` with `--live morph --samples
+NEW.jsonl` is a **separate paid** campaign, not part of the release checks.
+It rotates local/Auto routing against foreground/prepared compaction on the same
+tasks. Pair only identical task and history digests, settings and ordering;
+an Auto arm with no routing observations does not establish a comparison.
+Reports include routing, warmups, retries, cancelled work, P95 time to first
+text and total cost per unassisted correct task. Use `--usd-per-million HIT
+MISS OUTPUT` only with an applicable tariff. Unsettled previews leave total
+cost unknown. The study never enables pre-generation by default.
+
 ### Opt-in text quality trials
 
-`NeverDHarness.ChatQuality` runs 121 loopback checks, including incomplete
+`NeverDHarness.ChatQuality` runs 131 loopback checks, including incomplete
 streams, missing usage, revision receipts on cutoffs, delayed compaction
 and correct answers that miss or exceed the limit. These include ten
 read-only recovery chains and a deliberately incorrect copy with intact
@@ -4541,6 +4595,16 @@ python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --capabilities
 python3 -IB "$tests/ChatScore.py" --input morph.jsonl --report morph-scores.json
 python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --calibration --samples morph.jsonl
 ```
+
+For DeepSeek-family cold public text, a full request that is already within
+the original hard allowance **including** the safety margin may get a second
+soft check before excerpting an old reply. Only complete prose sentences in
+eligible linked assistant replies receive a bounded adjustment. The cap is
+the smaller measured relative overestimate rounded down (20%, from the
+English and Chinese samples in `deepSeekCompressionMeasurements`). It is not
+a tokenizer or a general change to byte accounting. The audit event
+`context_prose_preflight` records both estimates. Measured inputs, tool
+schemas, downshifts and real overflow recovery keep the original gates.
 
 Cold calibration is offline. Text trials record a hash of the full body
 after effort selection, its byte estimate and the current soft trigger.
@@ -4775,6 +4839,12 @@ limit must match the test budget and reported output must not exceed it.
 Reasoning-only exhaustion is a failed trial even if the draft is recovered.
 The other tests check a short marker first,
 recall after restart, and automatic compaction of synthetic public history.
+For restart recall, the runner compares the restored transcript with the
+original turns (`setup.snapshotMatches`) and the outgoing public messages
+with those turns plus the new question (`primary.historyMatches`). It saves
+only these booleans, not the message text. A wrong answer fails even with
+both checks true; a correct guess cannot override a mismatch. Older reports
+lack both observations and cannot establish where recall was lost.
 For the last test the runner also reopens its disposable fixture with a neutral summary,
 no prior answer and only the requests retained by Harness. This checks
 correction recall independently of whether the real summary kept the name.
