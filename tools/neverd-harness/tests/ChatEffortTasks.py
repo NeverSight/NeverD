@@ -308,3 +308,38 @@ HIGH_HOLDOUT = (
     ),
 )
 HIGH_TASKS = HISTORY_TASKS + tuple(Task(k, (Turn(q, a),)) for k, q, a in HIGH_HOLDOUT)
+
+# Freeze four more holdouts before the native / calculation trials. Enumerate
+# labeled allocations, circular subsets, compatible triples and intervals.
+TRIAL_HOLDOUT = (
+    (
+        "bins",
+        "把16个相同的球分到甲乙丙丁四个盒子，每盒至少1个、至多6个。甲比丁少，"
+        "乙的球数为偶数。共有几种分法？只输出整数。",
+        "29",
+    ),
+    (
+        "ring",
+        "Pick exactly four of eleven seats numbered 0 through 10 around a circle. "
+        "Leave at least one unchosen seat between consecutive picks (10 neighbors 0). Their numbers must "
+        "sum to a multiple of three. Count distinct subsets, not rotations of an "
+        "unlabeled circle. Output only the integer.",
+        "19",
+    ),
+    (
+        "shifts",
+        "Optimize total pay for exactly three non-overlapping shifts. Times are "
+        "half-open. (Start,end,pay): (0,4,13),(1,3,9),(3,7,10),(4,6,8),(5,9,14),"
+        "(6,8,7),(7,10,12),(8,11,13),(10,12,10). Return only the maximum pay.",
+        "37",
+    ),
+    (
+        "intervals",
+        "下面代码输出什么？只输出整数。\n```python\n"
+        "p = [0]\nfor n in [3,-1,2,0,-3,4,-2,1,5,-4,1,2,-2,3,4,-1]:\n"
+        "    p.append(p[-1]+n)\nprint(sum(p[j]-p[i]>=4 for j in range(1,len(p)) "
+        "for i in range(j-1,-1,-2)))\n```",
+        "34",
+    ),
+)
+TRIAL_TASKS = HIGH_TASKS + tuple(Task(k, (Turn(q, a),)) for k, q, a in TRIAL_HOLDOUT)

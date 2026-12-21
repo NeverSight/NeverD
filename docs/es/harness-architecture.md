@@ -46,6 +46,10 @@ En cuatro rondas emparejadas con `morph-dsv41flash-1214`, ambas variantes lograr
 
 En cuatro rondas con `morph-dsv41flash-1214`, ambas variantes acertaron 7/8 en las tareas antes lentas, pero se perdió un acierto y se ganó otro. La latencia P90 (el máximo con ocho muestras) subió de 17,730 a 37,861 s y el consumo de 18 584 a 24 669 tokens. La prueba no superó los criterios. Auto sigue igual.
 
+**Esfuerzo nativo y verificación de cálculos (desactivados por defecto).** El ensayo de pago [`--budget-trials`](../../tools/neverd-harness/README.md#native-effort-and-calculation-trials) compara por separado dos variantes con Auto híbrido en preguntas iniciales complejas. La primera solicita `reasoning.effort=low` en lugar de `high` sin reducir el límite de respuesta. Es un nivel, no un tope de tokens de razonamiento. La segunda mantiene `high` y solo ofrece `verify_calculation` en un proyecto aislado. Dos ejecuciones independientes de Monty deben producir el mismo resultado y el modelo debe recibirlo. La respuesta visible debe coincidir tanto con el cálculo como con una referencia independiente. Compruebe primero la exactitud y después el P90 y los tokens totales, incluidas las solicitudes posteriores al uso de herramientas. Los chats habituales y los permisos de archivos no cambian.
+
+En tres rondas se completaron 82 de 84 comparaciones. En la referencia, una evaluación carecía de datos fiables de consumo y otra no llegó a producir una respuesta. Las tres variantes mostraron respuestas correctas en las 39 preguntas afectadas. El nivel nativo `low` aumentó el P90. La verificación lo redujo, pero consumió más tokens y solo 38 resultados coincidieron con la respuesta. Ninguna alternativa superó la prueba.
+
 En el chat principal y en el lateral, debajo de la respuesta aparecen el nivel enviado en la última solicitud y el motivo. Si la primera elección fue distinta, pulsa el reloj para comparar. El valor predeterminado del proveedor indica que no se envió un nivel explícito. No se mide el razonamiento interno del modelo.
 
 ## Compartir herramientas no implica compartir proyectos

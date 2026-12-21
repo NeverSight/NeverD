@@ -4812,6 +4812,86 @@ generation. Differences in unchanged controls are not evidence for or
 against the prompt. The offline check returned `policy: null`; the normal
 Auto path is unchanged.
 
+### Native effort and calculation trials
+
+Both alternatives are **study only**. Neither changes hybrid Auto in the
+CLI or desktop, edits a profile or grants tools in an existing project.
+Compare them separately, not as a combined treatment:
+
+- **baseline** runs current hybrid Auto.
+- **native** requests `reasoning.effort=low` instead of `high` on an eligible
+  opening request, through the existing model capability ladder and
+  Responses codec. No extra prompt, judge or model change. This is a
+  [provider effort level](https://www.morphllm.com/blog/deepseek-v4-1-flash),
+  not a measured internal budget. The [Responses output limit](https://api-docs.deepseek.com/api/create-response/)
+  also covers visible answers, so it is **not** lowered to cap reasoning.
+- **verify** retains `high`. The only tool in this isolated trial is
+  `verify_calculation(code)`. The normal action registry dispatches a
+  calculation in two fresh, resource-limited Monty interpreters. Blank,
+  failed or differing outputs are not verification. The model sees the
+  result and can correct a calculation or answer. The trial accepts no
+  project sources, evidence, saved results, plugins or gateway tools.
+  It requires a fresh, empty project with full access and does not extend
+  read-only or chat-only access. The separate file tasks stay read-only.
+
+The selector sees no answer keys or case names. Only a fresh complex
+question that local rules would send directly at `high` is eligible. The
+model, route and output limit must match. Manual effort, explicit depth,
+previous history, advisor checks, ordinary assessments and recovery are
+not targets. Tool follow-ups still use the normal effort policy.
+
+Run the offline check first, with `neverd-harness-python` beside the CLI:
+
+```sh
+python3 -IB tools/neverd-harness/tests/ChatEffort.py build-harness/bin/neverd-harness --self-test
+
+# Billable: use the configured Morph Responses route and a new results path.
+python3 -IB tools/neverd-harness/tests/ChatEffort.py build-harness/bin/neverd-harness \
+  --live morph --study --budget-trials --paired-rounds 3 --samples trials.jsonl
+```
+
+Each block of three rounds rotates the order for every task. The
+[workload](tests/ChatEffortTasks.py) keeps the previous 24 turns and adds
+four unseen questions. Three rounds mean 252 turns, including 90 file
+turns. Before billing, a loopback server checks the native request diff
+and exercises the real calculator. Samples contain counters and digests,
+not code, tool outputs, private reasoning or credentials.
+
+Compare `answersCorrect` (visible reply) with `correct` (strict grade).
+File turns require exact content and the ordered read chain. For treated
+verification turns, `calculations` counts tool calls and `repeated` counts
+matching replays. `calculationMatch` counts turns where the last checked
+output reached the model before its reply and matches the displayed
+answer. Repeating a wrong formula is possible: the independent answer
+key still has to match. A correct guess without the tool is not verified.
+
+Inspect `directHigh`, `holdout`, `byRound` and `vsBaseline.lostCorrect`
+before comparing end-to-end P90 and input plus output tokens. Include
+every assessment and tool follow-up. Reasoning tokens are already part of
+output. The report's `minimumChecksPassed` requires perfect strict scores,
+lower P90 and fewer total tokens overall, on affected questions, on the
+holdout and in each round. Even a pass never installs a policy.
+
+If a standalone text answer succeeds but the effort check has incomplete
+or estimated usage, the study marks `usageIssue` and leaves input and
+output totals null. It does not resend the question. The paired report
+lists the affected round and case in `excludedTriples` and excludes all
+three versions of that turn. This is a partial comparison: both variants
+fail the gate and the command exits nonzero. If assessment fails before
+any answer request, the study records the failed attempt and stops.
+Missing rows are not accepted.
+
+**Decision for `morph-dsv41flash-1214`: keep both experiments off.**
+In three rounds, 82 of 84 triples had complete measurements. One baseline
+assessment lacked reliable usage and another produced no answer. Neither
+was resampled. All 39 affected triples were complete. The displayed answers
+were correct in all three arms, but only 38 verification replies also
+matched the calculation. Native low increased P90 on these tasks.
+Verification lowered P90, but 43 tool calls increased model requests
+from 39 to 82. Extra input exceeded the output savings. The original
+two slow problems alone would have suggested improvements from both
+variants; the wider panel did not support that conclusion.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with

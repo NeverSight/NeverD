@@ -174,7 +174,7 @@ QStringList judgeLevels(const ModelProfile &profile) {
   return levels;
 }
 
-// Both experiments require explicit opt-in for a measured profile. No task
+// Experiments require explicit opt-in for a measured profile. No task
 // identifiers, prompts, tool data or user settings are policy inputs.
 QJsonObject scopedBudget(const ModelProfile &profile, const char *name) {
   const auto bytes = qgetenv(name);
@@ -255,17 +255,37 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
   const auto intent = promptIntent(prompt);
   if (intent == Intent::Complex) {
     auto result = choose(Task::Analysis, "complex");
-    // Benchmark only: the experiment lost a correct answer. A normal
-    // chat-only workspace must not opt in even if a policy was exported.
-    if (TextOnlyTrial && AllowTextContinuation &&
+    // Study only. A normal chat-only workspace must not opt in even if
+    // a budget was exported. Never reclassify a later tool or repair step.
+    if ((TextOnlyTrial || CalculationTrial) && AllowTextContinuation &&
         result.Request.ReasoningEffort == "high" &&
         LastBatch == ToolBatch::None && PastGroups.isEmpty() &&
         Checkpoint.isEmpty() && !BeforeHandoff && !RecoveringOverflow &&
-        !CompactOnly && !Budget->TokenLimit &&
-        (!AnswerRequested || AnswerEffort.contains("reviewTokens"))) {
+        !CompactOnly && !Budget->TokenLimit) {
+      if (CalculationTrial) {
+        result.VerifyCalculation =
+            scopedBudget(
+                Profile,
+                "NEVERD_HARNESS_CHAT_COMPUTE_ONLY")["verifyCalculation"] ==
+            true;
+        return result;
+      }
       const auto policy = scopedBudget(Profile, "NEVERD_HARNESS_HIGH_BUDGET");
+      if (policy.contains("nativeEffort")) {
+        const auto level = policy["nativeEffort"].toString();
+        if (!policy.contains("reviewTokens") &&
+            (level == "low" || level == "medium") &&
+            judgeLevels(Profile).contains(level)) {
+          // Use the same validated ladder and wire codec as ordinary Auto.
+          // A total output cap would also cut off the visible answer.
+          result.Request.ReasoningEffort = level;
+          result.Preferred = level;
+        }
+        return result;
+      }
       const int target = policy["reviewTokens"].toInt();
-      if (target > 0 && target < Profile.chatOutputLimit())
+      if ((!AnswerRequested || AnswerEffort.contains("reviewTokens")) &&
+          target > 0 && target < Profile.chatOutputLimit())
         result.ReviewTokens = target;
     }
     return result;
@@ -413,7 +433,7 @@ void HarnessLoop::finishEffortJudge(const ModelTurn &turn) {
   QJsonObject receipt{{"kind", "effort_judge_response"},
                       {"decision", EffortVerdict},
                       {"usage", Budget->Turn.Phases.Judge.toJson()}};
-  if (TextOnlyTrial && !turn.ReportedModel.isEmpty())
+  if ((TextOnlyTrial || CalculationTrial) && !turn.ReportedModel.isEmpty())
     receipt["reportedModelHash"] = QString::fromLatin1(
         QCryptographicHash::hash(turn.ReportedModel.toUtf8(),
                                  QCryptographicHash::Sha256)
