@@ -2462,9 +2462,9 @@ HighCWriter::renderAArch64ResultCall(const HighExpr &E) {
 std::string HighCWriter::renderCallExpr(const HighExpr &E) {
   if (E.IntrinsicId == Intrinsic::X86LinuxVaStart ||
       E.IntrinsicId == Intrinsic::X86LinuxVaEnd) {
-    if (Opts.TheArch != Arch::X64 || !CurrentFunc ||
-        !CurrentFunc->UsesNativeVariadicStack || VaStartLastNamed.empty() ||
-        E.Operands.size() != 1 || !E.Operands[0])
+    if ((Opts.TheArch != Arch::X64 && Opts.TheArch != Arch::X86) ||
+        !CurrentFunc || !CurrentFunc->UsesNativeVariadicStack ||
+        VaStartLastNamed.empty() || E.Operands.size() != 1 || !E.Operands[0])
       throw std::invalid_argument("invalid Linux va_list lifetime");
     return x86_linux::vaListC(
         exprStr(*E.Operands[0]),

@@ -2364,16 +2364,23 @@ void recoverCallAbi(
         // in that order carries enough information for a fixed pointer.
         if (KernelRegparm && CI.IsIndirect && Op.Output.Size == 4 &&
             !Op.SourceCallHint && !CI.Args.empty() &&
-            CI.Args.size() <= Convention->AlternateRegisterOrder.size() &&
-            llvm::all_of(
-                llvm::enumerate(Op.IntegerCallSignature->Parameters),
-                [&](const auto &Item) {
-                  const auto &P = Item.value();
-                  return P.Kind == SourceABICarrierKind::IntegerRegister &&
-                         P.Bytes == 4 &&
-                         P.Register ==
-                             Convention->AlternateRegisterOrder[Item.index()];
-                }))
+            llvm::all_of(llvm::enumerate(Op.IntegerCallSignature->Parameters),
+                         [&](const auto &Item) {
+                           const auto &P = Item.value();
+                           const auto Index = Item.index();
+                           const auto &Regs =
+                               Convention->AlternateRegisterOrder;
+                           if (P.Bytes != 4)
+                             return false;
+                           if (Index < Regs.size())
+                             return P.Kind ==
+                                        SourceABICarrierKind::IntegerRegister &&
+                                    P.Register == Regs[Index];
+                           return P.Kind == SourceABICarrierKind::Stack &&
+                                  P.StackOffset == Layout.EntryStackBase +
+                                                       (Index - Regs.size()) *
+                                                           Layout.SlotBytes;
+                         }))
           CI.SourceCalleeType = NdType::makeFunc(
               NdType::makeInt(4, false),
               std::vector<TypeRef>(CI.Args.size(), NdType::makeInt(4, false)));
@@ -6275,6 +6282,22 @@ void recoverCallAbi(
         if (!CI.SourceCalleeType)
           CI.SourceCalleeType =
               x86LinuxLoggerType(*Logger, Img->getPointerSize());
+        // A fixed context pointer pushed as an immediate can share its
+        // object with a static key. Keep the two uses in the same image
+        // coordinates. A scalar prefix or an unnamed word proves nothing.
+        if (KernelRegparm && !Img->IsRelocatable)
+          for (unsigned I = 0; I < Logger->formatIndex(); ++I) {
+            auto &V = CI.Args[I];
+            if (!V.isConst() || !V.ConstVal || V.Size != 4 ||
+                V.Provenance != ConstantAddressProvenance::Unknown ||
+                x86LinuxLoggerParameter(*Logger, I, 4)->Kind != NdTypeKind::Ptr)
+              continue;
+            const auto *S = Img->findSymbolAt(V.ConstVal);
+            if (S && S->Size && !S->IsFunc && !S->IsSection &&
+                !S->IsBoundaryGuess && S->Origin == NameOrigin::Stated &&
+                Img->isDataAddress(V.ConstVal))
+              V.Provenance = ConstantAddressProvenance::DataAddress;
+          }
       }
       RecordCall();
     }
@@ -6666,7 +6689,8 @@ void finalizeVariadicCallees(std::vector<MedFunc> &Funcs, Arch TheArch,
   // calls the body directly. Leave indirect and prototyped imports alone.
   std::map<va_t, std::vector<MedCallInfo *>> Calls;
   for (const auto &Callee : Funcs)
-    if (Callee.IsVariadic && !AddressTakenVariadic.count(Callee.Entry))
+    if (Callee.IsVariadic && !Callee.NativeIntegerVaList &&
+        !AddressTakenVariadic.count(Callee.Entry))
       Calls.try_emplace(Callee.Entry);
   if (Calls.empty())
     return;

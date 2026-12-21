@@ -569,11 +569,74 @@ bool inheritedHead(const BinaryImage &Image,
   return false;
 }
 
+// A compiler can form both (base + index) and (base + field + index)
+// independently and test whether the pointer read at the latter address
+// points to itself. The displacement of the LEA is already an address;
+// the ADD immediate is not. Prove the equality of the two addresses in
+// local SSA before extending the relocation to that single occurrence.
+void bindIndexedHead(MedBlock &B, const BinaryImage &Image) {
+  if (B.Ops.empty() || B.Ops.back().Opcode != NdOp::COND_BR ||
+      B.Ops.back().NumInputs != 2)
+    return;
+  const auto Def = [&](const MedVar &V) -> MedOp * {
+    if (V.isConst())
+      return nullptr;
+    for (auto &Op : llvm::reverse(B.Ops))
+      if (!Op.Dead && Op.Output.Size == V.Size && Op.Output == V)
+        return &Op;
+    return nullptr;
+  };
+  const auto *Test = Def(B.Ops.back().Inputs[1]);
+  if (!Test ||
+      (Test->Opcode != NdOp::INT_EQUAL && Test->Opcode != NdOp::INT_NOTEQUAL) ||
+      Test->NumInputs != 2 || Test->Inputs[0].Size != 8 ||
+      Test->Inputs[1].Size != 8 || Test->Inputs[0].isConst() ||
+      Test->Inputs[1].isConst())
+    return;
+  auto *Read = Def(Test->Inputs[0]);
+  auto *Head = Def(Test->Inputs[1]);
+  if (Head && Head->Opcode == NdOp::LOAD)
+    std::swap(Head, Read);
+  if (!Read || Read->Opcode != NdOp::LOAD || Read->NumInputs != 1 ||
+      Read->MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return;
+  const auto Add = [](const MedOp *Op) {
+    return Op && Op->Opcode == NdOp::INT_ADD && Op->NumInputs == 2 &&
+           !Op->Inputs[0].isConst() && Op->Inputs[0].Size == 8 &&
+           Op->Inputs[1].isConst() && Op->Inputs[1].Size == 8;
+  };
+  if (!Add(Head) ||
+      Head->Inputs[1].Provenance != ConstantAddressProvenance::Scalar)
+    return;
+  const auto *Field = Def(Read->Inputs[0]);
+  if (!Add(Field) ||
+      Field->Inputs[1].Provenance != ConstantAddressProvenance::Scalar)
+    return;
+  const auto *Base = Def(Field->Inputs[0]);
+  if (!Add(Base) || Base->Inputs[0] != Head->Inputs[0] ||
+      Base->Inputs[1].Provenance != ConstantAddressProvenance::DataAddress)
+    return;
+  const auto Start = Base->Inputs[1].ConstVal;
+  auto &Address = Head->Inputs[1];
+  if (Address.ConstVal <= Start ||
+      Address.ConstVal - Start != Field->Inputs[1].ConstVal ||
+      isLinkedPerCpuOffset(Image, Start))
+    return;
+  const auto *S = Image.findSymbolAt(Start);
+  if (S && S->Origin == NameOrigin::Stated && !S->IsBoundaryGuess &&
+      !S->IsFunc && !S->IsSection && S->Size >= 8 &&
+      Address.ConstVal - Start <= S->Size - 8 &&
+      Image.isDataAddress(Address.ConstVal))
+    Address.Provenance = ConstantAddressProvenance::DataAddress;
+}
+
 // The x86 CMP immediate starts out as a number. For a two-way list
 // walker, require both the same PHI seed and a flat word load through
 // that very PHI before treating its equality test as a head address.
 // No other occurrence of the number acquires this provenance.
 void bindLinkedCursors(MedFunc &Func, const BinaryImage &Image) {
+  if (Image.functionHasBytePatch(Func.Entry))
+    return;
   using Key = std::pair<int, int>;
   struct Head {
     MedVar *Seed;
@@ -584,6 +647,7 @@ void bindLinkedCursors(MedFunc &Func, const BinaryImage &Image) {
   };
   llvm::SmallDenseMap<Key, Head, 4> Candidates;
   for (auto &B : Func.Blocks) {
+    bindIndexedHead(B, Image);
     if (B.Preds.size() != 2)
       continue;
     for (auto &Phi : B.Phis) {
@@ -601,7 +665,7 @@ void bindLinkedCursors(MedFunc &Func, const BinaryImage &Image) {
     }
   }
   const auto *Part = x86LinuxColdPart(Image, Func.Entry);
-  if ((Candidates.empty() && !Part) || Image.functionHasBytePatch(Func.Entry))
+  if (Candidates.empty() && !Part)
     return;
   const auto ObjectSize = [&](va_t Address, uint64_t Step) -> uint64_t {
     const auto *S = Image.findSymbolAt(Address);
@@ -2069,6 +2133,7 @@ MedFunc LowToMedConverter::convertFunction(
   size_t LowBlockIndex = 0;
   size_t CallTargetWork = limits::ir::kSourceFrameAnalysisRemaining;
   size_t CallbackWork = limits::ir::kConstantRegisterCallOperations;
+  X86LinuxCalls::UnchangedGPRs CallbackTransit;
 
   const auto CachedImports =
       Image && Image->Arch == TheArch && Image->abiFormat() == Fmt &&
@@ -2918,7 +2983,7 @@ MedFunc LowToMedConverter::convertFunction(
             ABI = LinuxCalls->slotCallback(*Image, Slot);
         } else if (!ABI && LookupCallback)
           ABI = LinuxCalls->callback(*Image, Low, LB, LowOpIndex, LOp.Inputs[0],
-                                     CallbackWork);
+                                     CallbackWork, CallbackTransit);
         if (ABI && (!TailCall || ABI->Result || TheArch == Arch::X64)) {
           // A sibling transfer still feeds the physical return. As for
           // direct integer signatures, keep the full AX carrier for a

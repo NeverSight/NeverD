@@ -3401,6 +3401,11 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
           CI.Args.size() == Type->second->ParamTypes.size())
         CI.SourceCalleeType = Type->second;
     }
+  // A co-selected cdecl forwarding body is not an upper bound on the
+  // anonymous stack tail that its callers proved from the format.
+  if (SourceParameterReads && Img.Arch == Arch::X86 && Img.X86LinuxSites)
+    for (auto &F : Result.MedFuncs)
+      recoverI386LinuxVaList(F, Img);
   // Selected and omitted callees obey the same final argument boundary.
   // Leaving selected calls open until an emitter runs makes local frame
   // spills look like observing operands to source preparation.

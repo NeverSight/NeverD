@@ -522,12 +522,33 @@ public:
   }
 
   std::optional<BTFIntegerCallback>
+  definitionCallback(llvm::StringRef Name, llvm::ArrayRef<uint32_t> Offsets,
+                     unsigned Limit) const {
+    const auto *Proto = prototype(Functions.lookup(Name));
+    if (Offsets.empty())
+      return callbackSignature(Proto, Limit, /*Member=*/false);
+    if (!Proto || Proto->Flag)
+      return std::nullopt;
+    const auto *Result = unqualified(Proto->Value);
+    if (!Result || Result->Kind != BTF_KIND_PTR)
+      return std::nullopt;
+    return memberCallback(unqualified(Result->Value), Offsets, Limit);
+  }
+
+  std::optional<BTFIntegerCallback>
   recordCallback(llvm::StringRef Name, uint32_t Size,
                  llvm::ArrayRef<uint32_t> Offsets,
                  unsigned RegisterCount) const {
     const Entry *Record = Records.lookup(Name);
     if (!Record || Record->Value != Size || Offsets.empty())
       return std::nullopt;
+    return memberCallback(Record, Offsets, RegisterCount);
+  }
+
+private:
+  std::optional<BTFIntegerCallback>
+  memberCallback(const Entry *Record, llvm::ArrayRef<uint32_t> Offsets,
+                 unsigned RegisterCount) const {
     for (const auto Offset : Offsets) {
       const Entry *Field = pointerMember(Record, Offset);
       if (!Field)
@@ -537,7 +558,6 @@ public:
     return callbackSignature(Record, RegisterCount, /*Member=*/true);
   }
 
-private:
   std::optional<BTFIntegerCallback>
   callbackSignature(const Entry *P, unsigned RegisterCount, bool Member) const {
     BTFIntegerCallback Out;
@@ -838,6 +858,13 @@ indexBTFIntegerCalls(Bytes Data, unsigned PointerBytes) {
   if (auto Error = Index->build())
     return Error;
   return Index;
+}
+
+std::optional<BTFIntegerCallback>
+btfDefinitionCallback(const BTFIntegerCallIndex &Index,
+                      llvm::StringRef Function,
+                      llvm::ArrayRef<uint32_t> ResultOffsets, unsigned Limit) {
+  return Index.definitionCallback(Function, ResultOffsets, Limit);
 }
 
 std::optional<BTFIntegerCallback>
