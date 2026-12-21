@@ -10,9 +10,11 @@ RowLayout {
     required property string text
     required property string closeName
     property color ink: Theme.activityInk
+    readonly property alias heading: caption
     signal dismissed()
     spacing: Theme.spaceTiny
     SheetHeading {
+        id: caption
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         Layout.leftMargin: Theme.dialogPadding

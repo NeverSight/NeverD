@@ -364,6 +364,9 @@ public:
         !fresh.CanStageHunk || fresh.Diff != expected)
       return fail(
           ProjectGit::tr("The diff changed. Refresh and review it again."));
+    if (patch.isEmpty())
+      return fail(ProjectGit::tr(
+          "Include the change to the final newline in your selection."));
     QStringList args{"apply", "--cached", "--whitespace=nowarn"};
     if (staged)
       args << "--reverse";
@@ -384,7 +387,10 @@ public:
     if (message.trimmed().isEmpty() || message.contains(QChar::Null))
       return fail(ProjectGit::tr("Enter a commit message."));
     // No pathspec, --all, automatic staging, push or automatic retry.
-    return invoke({"commit", "-m", message});
+    // Stream the reviewed subject and optional body as UTF-8; neither a
+    // multiline message nor a long description belongs in the command line.
+    return invoke({"commit", "--file=-"}, false, kMaxEditorBytes,
+                  message.toUtf8());
   }
 
   bool addRemote(const QString &name, const QString &url) {
@@ -737,50 +743,19 @@ int ProjectGit::workingLine(int row) const {
   return 0;
 }
 
-QStringList ProjectGit::splitText() {
-  SplitRows.clear();
-  SplitLines.clear();
-  SplitSpans.clear();
-  if (Hunks.isEmpty())
-    return {};
-  const auto lines = QStringView(Diff).split(u'\n');
-  QStringList columns{QString{}, QString{}};
+// Reuse the same aligned rows for split rendering and partial staging.
+// A selection in unified view needs the mapping but not two more documents.
+void ProjectGit::indexPairs(const QList<QStringView> &lines) {
+  if (!SplitRows.isEmpty() || Hunks.isEmpty())
+    return;
   SplitLines.resize(Lines.size());
-
-  // Never patch the projected strings. The raw unified rows remain the
-  // sole input to navigation, staging and Git's stale-review checks.
   const auto append = [&](int left, int right) {
     const auto number = int(SplitRows.size()) + 1;
     SplitRows.append({left, right});
-    const auto side = [&](QString &column, int row) -> QStringView {
-      if (number != 1)
-        column += u'\n';
-      if (!row)
-        return {};
-      SplitLines[row - 1] = number;
-      auto text = lines[row - 1];
-      if (!Lines[row - 1].isNull())
-        text = text.sliced(1); // unified context, deletion or addition
-      if (text.endsWith(u'\r'))
-        text.chop(1);
-      column += text;
-      return text;
-    };
-    const auto oldText = side(columns[0], left);
-    const auto newText = side(columns[1], right);
-    if (!left || !right || left == right || oldText == newText)
-      return;
-    const auto length = std::min(oldText.size(), newText.size());
-    qsizetype first = 0, suffix = 0;
-    while (first < length && oldText[first] == newText[first])
-      ++first;
-    while (suffix < length - first && oldText[oldText.size() - suffix - 1] ==
-                                          newText[newText.size() - suffix - 1])
-      ++suffix;
-    if (auto span = changedSpan(oldText, first, suffix); !span.isNull())
-      SplitSpans.insert(left, span);
-    if (auto span = changedSpan(newText, first, suffix); !span.isNull())
-      SplitSpans.insert(right, span);
+    if (left)
+      SplitLines[left - 1] = number;
+    if (right)
+      SplitLines[right - 1] = number;
   };
   // The file header stays available in unified view. Split starts at the
   // first @@ header; align only adjacent edit runs, never across context.
@@ -810,6 +785,45 @@ QStringList ProjectGit::splitText() {
       append(i < leftCount ? removed + i : 0, i < rightCount ? added + i : 0);
     if (leftMarker || rightMarker)
       append(leftMarker, rightMarker);
+  }
+}
+
+QStringList ProjectGit::splitText() {
+  if (Hunks.isEmpty())
+    return {};
+  const auto display = displayPatch();
+  const auto lines = QStringView(display).split(u'\n');
+  indexPairs(lines);
+  QStringList columns{QString{}, QString{}};
+  for (int number = 1; number <= SplitRows.size(); ++number) {
+    const auto pair = splitRows(number);
+    const auto left = pair.x(), right = pair.y();
+    const auto side = [&](QString &column, int row) -> QStringView {
+      if (number != 1)
+        column += u'\n';
+      if (!row)
+        return {};
+      auto text = lines[row - 1];
+      if (!Lines[row - 1].isNull())
+        text = text.sliced(1); // unified context, deletion or addition
+      column += text;
+      return text;
+    };
+    const auto oldText = side(columns[0], left);
+    const auto newText = side(columns[1], right);
+    if (!left || !right || left == right || oldText == newText)
+      continue;
+    const auto length = std::min(oldText.size(), newText.size());
+    qsizetype first = 0, suffix = 0;
+    while (first < length && oldText[first] == newText[first])
+      ++first;
+    while (suffix < length - first && oldText[oldText.size() - suffix - 1] ==
+                                          newText[newText.size() - suffix - 1])
+      ++suffix;
+    if (auto span = changedSpan(oldText, first, suffix); !span.isNull())
+      SplitSpans.insert(left, span);
+    if (auto span = changedSpan(newText, first, suffix); !span.isNull())
+      SplitSpans.insert(right, span);
   }
   return columns;
 }
@@ -856,6 +870,18 @@ QString ProjectGit::hunkText(int hunk) const {
   return Diff.sliced(start, end - start);
 }
 
+QString ProjectGit::displayPatch(int hunk) const {
+  // Git counts only LF. TextEdit would turn an embedded CR or paragraph
+  // separator into an extra row and aim a selection at the wrong change.
+  // Show those controls without modifying the patch sent back to Git.
+  auto text = hunk ? hunkText(hunk) : Diff;
+  text.replace("\r\n", "\n");
+  text.replace(u'\r', u'␍');
+  text.replace(u'\u2028', u'↵');
+  text.replace(u'\u2029', u'¶');
+  return text;
+}
+
 QByteArray ProjectGit::selectedPatch(int hunk) const {
   auto body = hunkText(hunk);
   if (hunk > 1) {
@@ -869,6 +895,122 @@ QByteArray ProjectGit::selectedPatch(int hunk) const {
                  origin);
   }
   return (Diff.first(Hunks.first().Offset) + body).toUtf8();
+}
+
+QPoint ProjectGit::selectionCounts(int first, int last, bool split) {
+  if (!canStageHunk() || first < 1 || first > last || last > Lines.size())
+    return {};
+  if (SplitRows.isEmpty())
+    indexPairs(QStringView(Diff).split(u'\n'));
+  if (split && last > SplitRows.size())
+    return {};
+
+  // Walk only the highlighted range during a drag. In a unified diff the
+  // minus row precedes its partner and may already have counted the pair.
+  QPoint counts;
+  for (int n = first; n <= last; ++n) {
+    const auto pair = splitRows(split ? n : splitLine(n));
+    if (pair.x() == pair.y() ||
+        lineNumbers(pair.x() ? pair.x() : pair.y()).isNull())
+      continue;
+    if (!split && n == pair.y() && pair.x() >= first)
+      continue;
+    counts.rx() += pair.y() != 0;
+    counts.ry() += pair.x() != 0;
+  }
+  return counts;
+}
+
+bool ProjectGit::inSelection(int row, int first, int last, bool split) const {
+  const auto line = splitLine(row);
+  const auto pair = splitRows(line);
+  if (pair.x() == pair.y() || lineNumbers(row).isNull())
+    return false;
+  const auto picked = [&](int n) { return first <= n && n <= last; };
+  return split ? picked(line) : picked(pair.x()) || picked(pair.y());
+}
+
+// Git reads the original patch direction even for --reverse. Keep untouched
+// lines from the index as context; never patch the rendered column text.
+// Rebuilding in aligned order also keeps a single selected replacement in
+// place within a run of consecutive removals followed by additions.
+QByteArray ProjectGit::linePatch(int first, int last, bool split) const {
+  const auto lines = QStringView(Diff).split(u'\n');
+  QString patch = Diff.first(Hunks.first().Offset);
+  int shift = 0;
+  for (int i = 0; i < Hunks.size(); ++i) {
+    const auto header = Hunks[i].Row;
+    const int begin = splitLine(header) + 1;
+    const int end = i + 1 < Hunks.size() ? splitLine(Hunks[i + 1].Row)
+                                         : int(SplitRows.size()) + 1;
+    if ((split ? begin : header + 1) > last)
+      break;
+    if (split ? end <= first
+              : (i + 1 < Hunks.size() && Hunks[i + 1].Row <= first))
+      continue;
+    QString body;
+    const auto unterminated = [&](int row) {
+      return row < lines.size() && lines[row].startsWith(u"\\ ");
+    };
+    const auto append = [&](int row, QChar prefix) {
+      body += prefix;
+      body += lines[row - 1].sliced(1);
+      body += u'\n';
+      if (unterminated(row)) {
+        body += lines[row];
+        body += u'\n';
+      }
+    };
+    int source = 0, target = 0;
+    bool changed = false, ended = false;
+    for (int n = begin; n < end; ++n) {
+      const auto pair = splitRows(n);
+      const int left = pair.x(), right = pair.y();
+      const int row = left ? left : right;
+      if (lineNumbers(row).isNull())
+        continue; // Each EOF marker travels with its original line.
+      const int origin = DiffStaged ? right : left;
+      const bool selected = inSelection(row, first, last, split);
+      const int result = selected ? (DiffStaged ? left : right) : origin;
+      if (origin)
+        ++source;
+      if (result) {
+        if (ended)
+          return {}; // Don't join an addition to an unterminated line.
+        ended = unterminated(result);
+        ++target;
+      }
+      if (selected) {
+        changed = true;
+        if (left)
+          append(left, u'-');
+        if (right)
+          append(right, u'+');
+      } else if (origin) {
+        append(origin, u' ');
+      }
+    }
+    if (!changed)
+      continue;
+    // Anchor each side on the reviewed index. Only earlier selected
+    // changes affect the target; an empty range points between lines.
+    const int start = hunkHeader()
+                          .matchView(lines[header - 1])
+                          .capturedView(DiffStaged ? 2 : 1)
+                          .toInt();
+    const int offset = start - (source ? 1 : 0);
+    const auto range = [](int before, int count) {
+      return QString::number(before + (count ? 1 : 0)) + u',' +
+             QString::number(count);
+    };
+    const auto from = range(offset, source);
+    const auto to = range(offset + shift, target);
+    patch += "@@ -" + (DiffStaged ? to : from) + " +" +
+             (DiffStaged ? from : to) + " @@\n";
+    patch += body;
+    shift += target - source;
+  }
+  return patch.toUtf8();
 }
 
 void ProjectGit::indexDiff() {
@@ -953,6 +1095,7 @@ struct ProjectGit::Request {
   QString Message{};
   QString Remote{};
   QString Url{};
+  QByteArray Patch{};
   int Number = 0;
   bool Staged = false;
 };
@@ -1039,7 +1182,15 @@ void ProjectGit::stageHunk(int row) {
   if (canStageHunk() && number)
     run({.Action = Request::Hunk,
          .Path = DiffPath,
-         .Number = number,
+         .Patch = selectedPatch(number),
+         .Staged = DiffStaged});
+}
+
+void ProjectGit::stageSelection(int first, int last, bool split) {
+  if (!Busy && !selectionCounts(first, last, split).isNull())
+    run({.Action = Request::Hunk,
+         .Path = DiffPath,
+         .Patch = linePatch(first, last, split),
          .Staged = DiffStaged});
 }
 
@@ -1130,8 +1281,7 @@ void ProjectGit::run(Request request) {
   const bool hunk = request.Action == Request::Hunk;
   watcher->setFuture(QtConcurrent::run(
       [root = Directory, objects = Objects, reviewed = Snapshot, head = Head,
-       request, target = Target, expected = hunk ? Diff : QString{},
-       patch = hunk ? selectedPatch(request.Number) : QByteArray{}] {
+       request, target = Target, expected = hunk ? Diff : QString{}] {
         WorkingTree git(root, objects);
         Result status;
         if (!git.read(status)) {
@@ -1177,7 +1327,7 @@ void ProjectGit::run(Request request) {
           reload = git.commit(status, reviewed, request.Message);
         } else if (op == Request::Hunk) {
           reload = git.applyHunk(status, request.Path, request.Staged, reviewed,
-                                 expected, patch);
+                                 expected, request.Patch);
         } else if (op == Request::Stage || op == Request::Unstage) {
           reload = git.change(status, request.Path, op == Request::Stage);
         }

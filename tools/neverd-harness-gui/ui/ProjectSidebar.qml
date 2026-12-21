@@ -149,7 +149,7 @@ Surface {
             ActionButton {
                 implicitHeight: Theme.navigationHeight
                 glyph: "folder_new"
-                glyphColor: Theme.activityInk
+                glyphColor: Theme.folderInk
                 text: qsTr("New project")
                 Layout.fillWidth: true
                 onClicked: sidebar.createRequested()
@@ -157,7 +157,7 @@ Surface {
             ActionButton {
                 implicitHeight: Theme.navigationHeight
                 glyph: "open"
-                glyphColor: Theme.draftInk
+                glyphColor: Theme.folderInk
                 text: qsTr("Open project…")
                 Layout.fillWidth: true
                 onClicked: sidebar.openRequested()
@@ -221,7 +221,7 @@ Surface {
                             Layout.fillWidth: true
                             text: projectNode.modelData.name
                             glyph: "folder"
-                            glyphColor: projectNode.open ? Theme.activityInk : Theme.secondary
+                            glyphColor: Theme.fileInk(projectNode.open ? "open" : "folder")
                             hint: projectNode.modelData.name + "\n" + projectNode.modelData.directory
                                   + (projectNode.waiting ? "\n" + qsTr("Approval request pending") : "")
                             foldable: true
@@ -259,7 +259,7 @@ Surface {
                                 objectName: "object:" + modelData.id
                                 viewport: tree.contentItem
                                 indent: 28
-                                glyph: "file"
+                                glyph: Theme.fileGlyph(modelData.name)
                                 text: modelData.name
                                 elideMode: Text.ElideMiddle
                                 hint: modelData.path

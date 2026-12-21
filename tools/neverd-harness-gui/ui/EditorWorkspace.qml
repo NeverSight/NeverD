@@ -287,7 +287,7 @@ Popup {
             objectName: "tabCopyPath"
             text: qsTr("Copy relative path")
             glyph: "copy"
-            onTriggered: gitPanel.types.copyText(tabMenu.page.title)
+            onTriggered: tabMenu.page.copyPath()
         }
         ThemedMenuItem {
             objectName: "tabCopyLocation"
@@ -425,7 +425,7 @@ Popup {
                 ActionButton {
                     id: openButton
                     objectName: "editorOpen"
-                    glyph: "open"; glyphColor: Theme.draftInk
+                    glyph: "open"; glyphColor: Theme.folderInk
                     hint: qsTr("Open file") + " · " + workspace.backend.shortcutText("Ctrl+O")
                     onClicked: workspace.choose(false)
                 }
@@ -488,7 +488,7 @@ Popup {
                         ActionButton {
                             objectName: "editorFiles"
                             glyph: "folder"
-                            glyphColor: Theme.draftInk
+                            glyphColor: Theme.folderInk
                             checked: !workspace.showGit
                             text: qsTranslate("SidePanel", "Files")
                             Layout.maximumWidth: Math.max(Theme.rowHeight, editorGrip.panelWidth - 2 * Theme.spaceSmall
@@ -624,7 +624,7 @@ Popup {
                                         rightInset: checked && !mirrored ? -dismiss.width : 0
                                         topInset: Math.max(0, (height - Theme.navigationHeight) / 2)
                                         bottomInset: topInset
-                                        glyph: tab.modelData?.diff ? "diff" : Theme.fileGlyph(tab.modelData?.language)
+                                        glyph: tab.modelData?.diff ? "diff" : Theme.fileGlyph(tab.modelData?.title, tab.modelData?.language)
                                         glyphColor: tab.active ? Theme.fileInk(glyph) : Theme.secondary
                                         text: {
                                             const page = tab.modelData
@@ -744,7 +744,10 @@ Popup {
                                   && (gitPanel.git.diffStaged || !workspace.dirtyPaths.includes(diffTitle))
                         onApplyChange: row => {
                             workspace.followChange = revision.nextHunk(row + 1, true)
-                            revision.stageHunk(row)
+                            if (patch.selecting)
+                                revision.stageSelection(patch.selectedLines.x, patch.selectedLines.y, patch.sideBySide)
+                            else
+                                revision.stageHunk(row)
                         }
                     }
                     ColumnLayout {
@@ -773,7 +776,7 @@ Popup {
             }
         }
     }
-    Dialog {
+    SheetDialog {
         id: confirm
         property var page
         property string action
@@ -784,7 +787,6 @@ Popup {
             open()
         }
         parent: Overlay.overlay
-        anchors.centerIn: parent
         implicitWidth: 500
         width: Math.min(implicitWidth, workspace.width - 48)
         modal: true

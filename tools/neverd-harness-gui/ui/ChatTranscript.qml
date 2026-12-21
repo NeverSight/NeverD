@@ -61,14 +61,14 @@ ListView {
         branch.preview = preview
         branch.open()
     }
-    Dialog {
+    SheetDialog {
         id: branch
         objectName: "branchPreview"
         property string selector: ""
         property bool rewinding: false
         property var preview: ({})
         parent: Overlay.overlay
-        anchors.centerIn: parent
+        moveHandle: branchTitle
         width: Math.min(460, parent ? parent.width - 48 : 460)
         modal: true
         focus: true
@@ -82,6 +82,7 @@ ListView {
         contentItem: ColumnLayout {
             spacing: Theme.spaceMedium
             SheetHeading {
+                id: branchTitle
                 glyph: branch.rewinding ? "clock" : "graph"
                 padding: 0
                 Layout.fillWidth: true

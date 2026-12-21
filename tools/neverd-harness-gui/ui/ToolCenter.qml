@@ -4,7 +4,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import NeverD.Harness
 
-Dialog {
+SheetDialog {
     id: dialog
     objectName: "toolCenter"
     required property var backend
@@ -28,7 +28,6 @@ Dialog {
     readonly property bool adding: page === "mcp" || page === "plugin"
 
     modal: true
-    anchors.centerIn: parent
     closePolicy: overview.encryptionRequest ? Popup.NoAutoClose : Popup.CloseOnEscape
     width: Math.min(720, parent.width - 48)
     // Fit empty lists and short forms to their actions. Long lists and argument
@@ -513,7 +512,7 @@ Dialog {
                         objectName: "browseTool"
                         text: qsTr("Browse…")
                         glyph: "open"
-                        glyphColor: Theme.draftInk
+                        glyphColor: Theme.folderInk
                         onClicked: picker.choose(program)
                     }
                 }
@@ -529,7 +528,7 @@ Dialog {
                     visible: dialog.page === "plugin"
                     Layout.fillWidth: true
                     Field { id: catalog; Layout.fillWidth: true; Accessible.name: catalogLabel.text; placeholderText: qsTr("Absolute local path") }
-                    ActionButton { text: qsTr("Browse…"); glyph: "open"; glyphColor: Theme.draftInk; onClicked: picker.choose(catalog) }
+                    ActionButton { text: qsTr("Browse…"); glyph: "open"; glyphColor: Theme.folderInk; onClicked: picker.choose(catalog) }
                 }
                 Label {
                     textFormat: Text.PlainText

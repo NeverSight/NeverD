@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -10,6 +11,7 @@ Popup {
     required property string emptyMessage
     required property string titleRole
     required property string detailRole
+    property string fileRole: ""
     required property var matches
     required property int checkedIndex
     property alias input: filter
@@ -123,6 +125,18 @@ Popup {
                 onClicked: picker.choose(index)
                 contentItem: RowLayout {
                     spacing: Theme.spaceSmall
+                    Loader {
+                        active: picker.fileRole !== ""
+                        visible: active
+                        Layout.preferredWidth: Theme.iconSize
+                        Layout.preferredHeight: Theme.iconSize
+                        sourceComponent: Icon {
+                            name: Theme.fileGlyph(row.modelData[picker.fileRole])
+                            color: titleLabel.color
+                            layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
+                                           && (row.y < list.contentY || row.y + row.height > list.contentY + list.height)
+                        }
+                    }
                     Text {
                         id: titleLabel
                         Layout.fillWidth: true

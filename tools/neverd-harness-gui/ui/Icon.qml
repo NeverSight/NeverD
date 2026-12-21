@@ -1,12 +1,17 @@
 import QtQuick
 import QtQuick.Shapes
 import "Codicons.js" as Codicons
+import "Seti.js" as Seti
 import NeverD.Harness
 
 Item {
     id: icon
     property string name: ""
     property color color: Theme.secondary
+    // File identity survives hover and selection. High contrast and disabled
+    // controls still own their foreground, including inverted selections.
+    readonly property var fileIcon: name.startsWith("_") ? Seti.icons[name] : null
+    readonly property color paint: fileIcon && enabled && !Theme.highContrast ? Theme.fileInk(name) : color
     implicitWidth: 16
     implicitHeight: 16
     // Glyphs that point along the reading direction turn around in a
@@ -37,9 +42,10 @@ Item {
         scale: Math.min(icon.width, icon.height) / width
         preferredRendererType: Shape.CurveRenderer
         ShapePath {
-            fillColor: icon.color
+            fillColor: icon.paint
+            fillRule: icon.fileIcon ? ShapePath.WindingFill : ShapePath.OddEvenFill
             strokeWidth: -1
-            PathSvg { path: Codicons.paths[icon.name] || "" }
+            PathSvg { path: icon.fileIcon ? icon.fileIcon[0] : (Codicons.paths[icon.name] || "") }
         }
     }
 }

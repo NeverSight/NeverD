@@ -6,7 +6,7 @@ import NeverD.Harness
 
 // Opening this sheet only reads local configuration. Every transfer has
 // its own button, a resolved destination and a reviewed commit.
-Dialog {
+SheetDialog {
     id: sheet
     required property ProjectGit repo
     property bool adding: false
@@ -23,7 +23,6 @@ Dialog {
     readonly property bool canSend: reviewed && !!destination.id && !repo.busy && !behind
     objectName: "gitRemoteDialog"
     parent: Overlay.overlay
-    anchors.centerIn: parent
     modal: true
     focus: true
     closePolicy: repo.busy ? Popup.NoAutoClose : Popup.CloseOnEscape

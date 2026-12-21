@@ -146,6 +146,34 @@
         <source>Preview change</source>
         <translation>Änderung anzeigen</translation>
     </message>
+    <message>
+        <source>Insert line above</source>
+        <translation>Zeile darüber einfügen</translation>
+    </message>
+    <message>
+        <source>Insert line below</source>
+        <translation>Zeile darunter einfügen</translation>
+    </message>
+    <message>
+        <source>Delete line</source>
+        <translation>Zeile löschen</translation>
+    </message>
+    <message>
+        <source>Stage selected lines</source>
+        <translation>Auswahl bereitstellen</translation>
+    </message>
+    <message>
+        <source>Unstage selected lines</source>
+        <translation>Auswahl zurücknehmen</translation>
+    </message>
+    <message>
+        <source>Both sides of a replacement are included.</source>
+        <translation>Bei Ersetzungen werden alte und neue Zeile gemeinsam übernommen.</translation>
+    </message>
+    <message>
+        <source>No changes selected</source>
+        <translation>Keine Änderungen ausgewählt</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -311,6 +339,10 @@
     <message>
         <source>Pushed to remote.</source>
         <translation>An Remote gepusht.</translation>
+    </message>
+    <message>
+        <source>Description (optional)</source>
+        <translation>Beschreibung (optional)</translation>
     </message>
 </context>
 <context>
@@ -4454,6 +4486,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <source>Use one HTTPS, SSH or local address without a password, token or query.</source>
         <translation>Eine HTTPS-, SSH- oder lokale Adresse ohne Passwort, Token oder Abfrage verwenden.</translation>
     </message>
+    <message>
+        <source>Include the change to the final newline in your selection.</source>
+        <translation>Wählen Sie auch die Änderung am letzten Zeilenumbruch aus.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -5762,8 +5798,8 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Zeile verschieben</translation>
     </message>
     <message>
-        <source>Stage or unstage block</source>
-        <translation>Block vormerken oder zurücknehmen</translation>
+        <source>Stage or unstage selection or block</source>
+        <translation>Auswahl oder Block bereitstellen oder zurücknehmen</translation>
     </message>
     <message>
         <source>Preview next change</source>
@@ -5772,6 +5808,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Preview previous change</source>
         <translation>Vorherige Änderung anzeigen</translation>
+    </message>
+    <message>
+        <source>Line editing</source>
+        <translation>Zeilen bearbeiten</translation>
     </message>
 </context>
 <context>

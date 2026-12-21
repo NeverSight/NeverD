@@ -517,9 +517,16 @@ without taking focus from the preview. The path in the preview and the
 selected row distinguish same-name files. Use the footer of **Project
 files** to copy the folder path or open it.
 
+The file tree, Open dialog, quick open, preview, editor tabs and Git lists
+share the [Seti file icons](../../THIRD_PARTY_NOTICES.md#desktop-icons)
+bundled with Harness. Names like `README.md` and suffixes like `.spec.ts`
+have their own icons. Recognized files keep their colors when selected;
+high contrast uses the same shapes in the row's text color. Unknown files
+use the default document icon. The list does not open files to pick icons.
+
 The preview reads UTF-8 text files up to 256 KiB. It picks a language from
 the file name, or from the beginning of the text for scripts and unfamiliar
-extensions. To change it, choose the language or code icon in the preview
+extensions. To change it, choose the language or file icon in the preview
 header, type a language or extension (for example, `.py`) and press **Enter**.
 **Automatic** restores detection. Use **Plain text** to see Markdown source,
 or **Generic code** for another programming language. The choice lasts only
@@ -557,6 +564,7 @@ macOS, except for tab cycling). **Ctrl+/** lists editor shortcuts.
 | Open or create | **Ctrl+P** searches listed paths and open tabs. **Ctrl+O** opens one or several files. **Ctrl+N** names a new file; it is created on first save. |
 | Navigate | **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through files and the open diff. **Ctrl+L** accepts `42`, `42:7` or `42-48`. **Ctrl+Shift+C** copies a relative path with the selection’s start or line range for **Ctrl+P**. **Alt+Z** toggles wrapping. |
 | Indent | **Tab** indents one level; **Shift+Tab** removes a level. If the selection ends in column one, that line does not change. |
+| Insert or delete | **Ctrl+Enter** inserts an indented line below the cursor without splitting the current line. Add **Shift** to insert above. **Ctrl+Shift+K** deletes the current line or the selected lines. Undo restores them in one step. |
 | Move or duplicate | **Alt+Up/Down** moves the current line or selected lines. Add **Shift** to copy them instead. Each action can be undone in one step. |
 | Find | **Ctrl+F** finds text. **Enter** or **F3** moves to the next match. Hold **Shift** to go back. **Alt+W** toggles whole words (**⌘⌥W** on macOS). |
 | Replace | **Ctrl+H** adds replacement controls. To limit edits, select text and enable **Find in selection** (**Alt+L**, **⌘⌥L** on macOS). The range follows edits until you turn it off or close Find. Replace all is one undo step. |
@@ -610,9 +618,16 @@ version.
 
 For a modified text file, put the cursor in a block and choose **Stage
 block** or **Unstage block** (**Ctrl+Enter**, **⌘Return** on macOS). This
-changes just that block in the index, not the working file. If the reviewed
-diff changes, refresh it first. Use the whole-file controls for new,
-deleted or mode-changing files.
+changes just that block in the index, not the working file.
+
+To pick part of a block, select text on the changed lines in either view.
+Check the highlighted rows and the **+** and **−** totals, then choose
+**Stage selected lines** or **Unstage selected lines** from the status
+bar or the right-click menu. The shortcut follows the selection. Selecting either half of a replacement includes
+both the removed line and its replacement. Selecting only unchanged text
+or headers disables the action. Clear the selection to act on a block
+again. If the reviewed diff changes, refresh it first. Use the whole-file
+controls for new, deleted or mode-changing files.
 
 The pencil in a saved diff opens the working file at the corresponding
 line. While the buffer is clean, click a mark beside a line number to
@@ -626,8 +641,10 @@ staging anything. It is not shown for unsaved edits, the index or past
 commits. The editor can open either the saved or staged diff directly.
 Check both if the file appears in both lists.
 
-**Commit locally.** Enter a commit message and choose **Review staged**.
-Check the list, then choose **Commit staged**. This includes **all** staged changes,
+**Commit locally.** Enter a subject and choose **Review staged**.
+Edit the subject or add a multiline description in the review window.
+Cancel to return to your files without losing the draft. Check the list,
+then choose **Commit staged**. This includes **all** staged changes,
 including any staged elsewhere, and does not push. A changed branch or
 index requires another review. Finish conflicts and in-progress operations
 outside Harness. Diff previews are limited to 256 KiB of UTF-8 text.
@@ -2203,7 +2220,10 @@ expanded. Collapse it for the current visit if you only need to switch
 models. The Anthropic API version appears for Messages and the Chat output
 field for Chat Completions. Switching protocols preserves the saved values
 of inactive fields. On short screens the form scrolls separately from
-**Test connection**, **Cancel** and **Save**.
+**Test connection**, **Cancel** and **Save**. Drag the title, its icon or
+the empty part of the header to move the form inside the window without
+losing edits. Double-click the header to center it. Next time it opens,
+it starts centered.
 
 Enter the API URL and any required key,
 then open the arrow in **Model name** or press **Down** or **Alt+Down** in
