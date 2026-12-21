@@ -2296,6 +2296,10 @@ maximizada, la barra de desplazamiento recibe los clics en su pista. Para cambia
 arrastre una zona libre del mismo borde. Use `handoff_only` por separado para probar la
 transferencia con el motor real en Windows y Linux.
 
+Las 913 pruebas de chat sin conexión requieren `ChatDiagnostics` (chat
+principal y pruebas comunes) y `ChatSideDiagnostics` (chat lateral). Ambos
+grupos cubren los tres protocolos.
+
 <!-- i18n-section: interactive-byte-patches -->
 ## Responsabilidad de los parches interactivos
 

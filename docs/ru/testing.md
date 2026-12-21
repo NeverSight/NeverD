@@ -2262,6 +2262,10 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 Для изменения размера потяните за свободный участок того же края. Опция `handoff_only`
 запускает отдельную проверку передачи управления с настоящим движком в Windows и Linux.
 
+Для всех 913 автономных проверок чата запустите `ChatDiagnostics`
+(основной чат и общие проверки) и `ChatSideDiagnostics` (боковой чат).
+Обе группы проверяют все три протокола.
+
 <!-- i18n-section: interactive-byte-patches -->
 ## Ответственность за интерактивные исправления
 

@@ -4194,10 +4194,13 @@ choice checks, 31 repair-chain and live-snapshot cases, 84 per-input
 access checks, 12 stashed repairs and 18 literal cursor and blank retries.
 `ChatStudies` adds 28 dialogue trials, nine preview-policy trials,
 16 history controls and 12 summary-segment checks.
-`ChatDiagnostics` adds 863 recovery and join replays (including 114 decimal
-continuation controls, 156 source selection and verification cases and 168
-checks for edits at a referenced space), 40 frozen dialogue trials and ten
-evaluator controls. `ChatAutomatic` adds 16 capacity
+`ChatDiagnostics` and `ChatSideDiagnostics` together add 863 recovery and
+join replays (including 114 decimal continuation controls, 156 source
+selection and verification cases and 168 checks for edits at a referenced
+space), 40 frozen dialogue trials and ten evaluator controls. Each chat
+runs all three protocols. The main chat runs the shared panels and
+checkpoints once. Running `ChatDiagnostics.py` without `--chat` still
+covers both chats. `ChatAutomatic` adds 16 capacity
 trials, including loopback-only route, model and retained-cut checks.
 `ChatJoinStudy` repeats that design with a third, bounded-wait arm.
 `ChatDeepSeek` checks the shipped languages, synthetic receipt faults,

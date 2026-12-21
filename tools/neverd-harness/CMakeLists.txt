@@ -214,10 +214,16 @@ if(BUILD_TESTING)
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatStudies.py"
             --self-test "$<TARGET_FILE:neverd-harness>")
   set_tests_properties(NeverDHarness.ChatStudies PROPERTIES LABELS "NeverDHarness" TIMEOUT 120)
+  # Each chat exercises all three transports in separate processes. Give
+  # each its own existing deadline and account for the pool under ctest -j.
   add_test(NAME NeverDHarness.ChatDiagnostics
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatDiagnostics.py"
-            "$<TARGET_FILE:neverd-harness>")
-  set_tests_properties(NeverDHarness.ChatDiagnostics PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
+            "$<TARGET_FILE:neverd-harness>" --chat main)
+  add_test(NAME NeverDHarness.ChatSideDiagnostics
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatDiagnostics.py"
+            "$<TARGET_FILE:neverd-harness>" --chat side)
+  set_tests_properties(NeverDHarness.ChatDiagnostics NeverDHarness.ChatSideDiagnostics
+    PROPERTIES LABELS "NeverDHarness" PROCESSORS 3 TIMEOUT 180)
   add_test(NAME NeverDHarness.ChatCompactionQuality
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatCompactionQualityTests.py"
             "$<TARGET_FILE:neverd-harness>")

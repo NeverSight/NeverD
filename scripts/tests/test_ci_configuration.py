@@ -661,7 +661,8 @@ find() { return 0; }
                        "contents: read", "scripts/build.py", "--no-tests=error",
                        "ChatAutomatic", "ChatMemory", "ChatEffort",
                        "ChatCompactionQuality", "ChatQuality",
-                       "ChatDiagnostics", "ChatArena", "ChatStudies", "--output-junit",
+                       "ChatDiagnostics", "ChatSideDiagnostics",
+                       "ChatArena", "ChatStudies", "--output-junit",
                        "--test-output-size-passed", "len(set(ids))"):
             self.assertIn(needle, source)
         for needle in ("--live", "secrets.", "continue-on-error:", "pull_request:"):

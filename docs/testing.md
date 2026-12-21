@@ -7489,6 +7489,10 @@ track even when maximized; resize by dragging an exposed part of the
 same edge. The separate `handoff_only` run uses the real engine on
 Windows and Linux.
 
+For the 913 offline chat cases run both `ChatDiagnostics` (main chat and
+shared panels) and `ChatSideDiagnostics` (side chat). Each covers all three
+protocols.
+
 ## GUI function lists and navigation
 
 `chooserSelectionTextDoesNotFetchUnloadedRows` verifies that reading a selection

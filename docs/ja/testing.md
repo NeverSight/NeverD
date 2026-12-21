@@ -2188,6 +2188,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 
 対象のブランチを `BRANCH` に指定し、`gh workflow run gui.yml --ref BRANCH` を実行します。両方のオプションをオフにすると、テスト用 SDK でデスクトップの全テストを実行します。バックグラウンドテストで表示されたシステムダイアログがフローティングペインへのクリックを遮らないよう、オフスクリーンの CTest より先にネイティブのマウス操作を検証します。CTest の結果とネイティブのドッキングログを両方確認してください。最大化してもスクロールバーのトラックはクリックに反応するため、サイズ変更には同じ辺の露出した部分をドラッグします。`handoff_only` を単独で指定すると、Windows と Linux で実エンジンによる引き継ぎを検証できます。
 
+オフラインのチャット検証では、`ChatDiagnostics`（メインと共通のテスト）と `ChatSideDiagnostics`（サイドチャット）を両方実行します。どちらも 3 種類のプロトコルを対象とし、合わせて 913 ケースです。
+
 <!-- i18n-section: interactive-byte-patches -->
 ## 対話的パッチの責務
 

@@ -2310,6 +2310,10 @@ sa piste. Pour redimensionner la fenêtre, faites glisser une partie libre du m�
 Utilisez séparément `handoff_only` pour vérifier le transfert avec le moteur réel sous
 Windows et Linux.
 
+Pour les 913 cas de discussion hors ligne, lancez `ChatDiagnostics`
+(discussion principale et tests communs) et `ChatSideDiagnostics`
+(discussion latérale). Chaque groupe couvre les trois protocoles.
+
 <!-- i18n-section: interactive-byte-patches -->
 ## Responsabilité des correctifs interactifs
 

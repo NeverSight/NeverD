@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Inspect recovery metadata after a completed request or process restart."""
 
+import argparse
 from concurrent.futures import ProcessPoolExecutor
 from copy import deepcopy
 from pathlib import Path
@@ -1247,9 +1248,9 @@ def gap_intent(p, side, mode):
             assert turns[-2] == ("assistant", expected)
 
 
-def receipts(protocols):
+def receipts(protocols, sides):
     for p in protocols:
-        for side in (False, True):
+        for side in sides:
             for kind in (
                 ("branch", "rewind", "repair") if side else ("fork", "branch", "rewind", "repair")
             ):
@@ -1303,14 +1304,14 @@ def receipts(protocols):
                 inspect_retry(p, side, crash)
 
 
-def exercise(cli, protocols):
+def exercise(cli, protocols, sides):
     replay.args = SimpleNamespace(cli=cli)
     replay.passed = set()
     with replay.ThreadingHTTPServer(("127.0.0.1", 0), replay.Handler) as replay.server:
         threading.Thread(target=replay.server.serve_forever, daemon=True).start()
         try:
             if protocols:
-                receipts(protocols)
+                receipts(protocols, sides)
             else:
                 panel_receipts(holdout.REGRESSION)
                 panel_receipts(holdout.FRESH)
@@ -1323,14 +1324,22 @@ def exercise(cli, protocols):
 
 if __name__ == "__main__":
     assert __debug__
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("cli")
+    parser.add_argument("--chat", choices=("main", "side"), help="default: both chats")
+    args = parser.parse_args()
+    sides = (False, True) if args.chat is None else (args.chat == "side",)
+    shared = args.chat != "side"
     # Workspace fixtures own a loopback server and mutable module state.
     # Isolate each transport in a process; run the shared panels just once.
     passed = set()
     with ProcessPoolExecutor(max_workers=len(replay.PROTOCOLS)) as pool:
-        jobs = [pool.submit(exercise, sys.argv[1], [p]) for p in replay.PROTOCOLS]
-        jobs.append(pool.submit(exercise, sys.argv[1], []))
+        jobs = [pool.submit(exercise, args.cli, [p], sides) for p in replay.PROTOCOLS]
+        if shared:
+            jobs.append(pool.submit(exercise, args.cli, [], sides))
         for job in jobs:
             cases = job.result()
             assert passed.isdisjoint(cases)
             passed.update(cases)
-    print("Passed", len(passed), "workspace diagnostics and 50 panel checks")
+    panels = " and 50 panel checks" if shared else ""
+    print(f"Passed {len(passed)} workspace diagnostics{panels}")

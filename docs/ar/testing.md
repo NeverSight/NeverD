@@ -2220,6 +2220,10 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 لتغيير الحجم. شغّل `handoff_only` على حدة لاختبار تسليم العمل باستخدام المحرّك الفعلي على
 Windows وLinux.
 
+لتشغيل حالات المحادثة الـ 913 دون اتصال، شغّل `ChatDiagnostics` للمحادثة الرئيسية
+والاختبارات المشتركة و`ChatSideDiagnostics` للمحادثة الجانبية. تشمل كل مجموعة
+البروتوكولات الثلاثة.
+
 <!-- i18n-section: interactive-byte-patches -->
 ## مسؤولية التصحيحات التفاعلية
 

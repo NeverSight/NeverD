@@ -2311,6 +2311,10 @@ Fenster Klicks auf ihre Spur. Ziehen Sie zum Ändern der Größe an einem freien
 derselben Kante. Mit `handoff_only` prüfen Sie die Übergabe separat mit der echten Engine
 unter Windows und Linux.
 
+Für die 913 Offline-Tests sind `ChatDiagnostics` (Hauptchat und gemeinsame
+Tests) und `ChatSideDiagnostics` (Seitenchat) erforderlich. Beide Gruppen
+prüfen alle drei Protokolle.
+
 <!-- i18n-section: interactive-byte-patches -->
 ## Zuständigkeit für interaktive Patches
 
