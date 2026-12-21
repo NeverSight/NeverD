@@ -603,7 +603,7 @@ TEST(FastX86, LeavesOutTheStackProtector) {
 // is the call's and is not written.
 TEST(FastX86, TakesItsOwnAddressWithACallOfTheNextInstruction) {
   const std::string Function = functionText(decompile(), "own_address");
-  EXPECT_NE(Function.find("return *(uint32_t *)&g_20000;"), std::string::npos)
+  EXPECT_NE(Function.find("return dword_20000;"), std::string::npos)
       << Function;
   for (const char *Absent : {"10095", "local_"})
     EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
@@ -616,7 +616,7 @@ TEST(FastX86, TakesItsOwnAddressFromARoutineThatGivesItBack) {
   const std::string Text = decompile();
   const std::string Function = functionText(Text, "uses_gives");
   EXPECT_NE(Function.find("uses_gives()"), std::string::npos) << Text;
-  EXPECT_NE(Function.find("return *(uint32_t *)&g_20000;"), std::string::npos)
+  EXPECT_NE(Function.find("return dword_20000;"), std::string::npos)
       << Function;
   for (const char *Absent : {"gives_ebx", "ebx", "local_"})
     EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
@@ -980,7 +980,7 @@ TEST(FastX86, ReturnsAValueOfTwoRegistersACallerKeeps) {
   const std::string Caller = functionText(Text, "keeps");
   EXPECT_NE(Caller.find("uint64_t v1 = widen(stack_4);"), std::string::npos)
       << Caller;
-  EXPECT_NE(Caller.find("*(uint32_t *)&g_30004 = (uint32_t)(v1 >> 32);"),
+  EXPECT_NE(Caller.find("dword_30004 = (uint32_t)(v1 >> 32);"),
             std::string::npos)
       << Caller;
   EXPECT_EQ(Caller.find("__second_result"), std::string::npos) << Caller;

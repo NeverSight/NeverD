@@ -444,7 +444,9 @@ bool FunctionPrinter::isCheap(Value V, bool Slots) const {
 }
 
 void FunctionPrinter::address(uint64_t Address, bool Whole) {
+  // A function's address is the address C takes of it.
   if (const std::string *Function = Names.functionAt(Address)) {
+    Out->push_back('&');
     Out->append(*Function);
     return;
   }
@@ -666,6 +668,22 @@ FunctionPrinter::Shown FunctionPrinter::memory(Value Address, unsigned Size,
       return typed(Size, PrecPrimary);
     }
   }
+  // A global of the image read or written whole at its own address is the
+  // item IDA names by its width, which C declares of that type: the name
+  // stands for the access through a cast of its address.
+  if (Space == 0 && TempOf[Address] == 0 &&
+      !(UseAssigned && Assigned.count(Address)))
+    if (const char *Prefix = widthPrefix(Size, Float))
+      if (const ValueNode &N = Values.node(Address);
+          N.Kind == ValueKind::Constant && N.Aux == ValueGraph::IsAddress) {
+        const uint64_t Bits = uint64_t(N.A) | (uint64_t(N.B) << 32);
+        if (!Names.functionAt(Bits) && !Names.importAt(Bits)) {
+          Out->append(Prefix);
+          Out->push_back('_');
+          Out->append(llvm::utohexstr(Bits, /*LowerCase=*/false));
+          return typed(Size, PrecPrimary);
+        }
+      }
   Out->append("*(");
   Type();
   Out->append(" *)");
@@ -682,6 +700,23 @@ FunctionPrinter::Shown FunctionPrinter::memory(Value Address, unsigned Size,
   value(Address, PrecUnary);
   AsAddress = WasAddress;
   return typed(Size, PrecUnary);
+}
+
+const char *FunctionPrinter::widthPrefix(unsigned Size, unsigned Float) {
+  if (Float)
+    return Float == 4 ? "flt" : Float == 8 ? "dbl" : nullptr;
+  switch (Size) {
+  case 1:
+    return "byte";
+  case 2:
+    return "word";
+  case 4:
+    return "dword";
+  case 8:
+    return "qword";
+  default:
+    return nullptr;
+  }
 }
 
 void FunctionPrinter::slot(int64_t Offset) {

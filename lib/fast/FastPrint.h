@@ -578,6 +578,10 @@ private:
   const std::string *importReadAt(const ValueNode &Read) const;
   /// The name of the frame slot at \p Offset from the entry stack pointer.
   void slot(int64_t Offset);
+  /// The prefix IDA names a data item read or written \p Size bytes wide
+  /// by (`byte`, `word`, `dword`, `qword`; `flt` and `dbl` for a floating
+  /// one of \p Float bytes), or null where it names none C declares so.
+  static const char *widthPrefix(unsigned Size, unsigned Float);
   void statement(const Statement &S, uint32_t Index, size_t &NextUsedResult);
   void followingTransfer(const Statement &S);
   void callee(const Statement &S);

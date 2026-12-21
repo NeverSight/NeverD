@@ -17776,6 +17776,16 @@ function it knows to be called only directly, and its heading says so:
 `__attribute__((nocf_check)) void f(...)`, which tells a compiler to leave
 the mark out (`RegisterModel::MarksBranchTargets`).
 
+A global of the image read or written whole at its own address is written
+as the item IDA names by the width it is read at (`byte_`, `word_`,
+`dword_`, `qword_`, and `flt_` and `dbl_` for a floating one, then its
+address in hexadecimal, `dword_6E0D0`), which C declares of that type, in
+place of the access through a cast of its address (`*(uint32_t
+*)&g_6e0d0`). An access of another width, one at an address the text only
+computes, one of a function's code or of an import's slot, and the address
+of a global taken as a value, stay as they were (`&g_6e0d0`). The address
+of a function taken as a value is the address C takes of it, `&name`.
+
 Where no one guard bounds a table's index, each way into the jump is read on
 its own: the branch that ends the block a way comes from bounds the index on
 that edge, also where the edge closes a loop the table's cases go back to. No

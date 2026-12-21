@@ -1006,7 +1006,7 @@ TEST(FastDecompile, WritesAStoreToAnAddressHashMapsKeepForThemselves) {
                      std::begin(Code), std::end(Code));
   const std::string Out = fasttest::decompile(Image, {{Text, "stores"}});
   const std::string Stores = fasttest::functionText(Out, "stores");
-  EXPECT_NE(Stores.find("ffffffffffffffff = 0;"), std::string::npos) << Out;
+  EXPECT_NE(Stores.find("FFFFFFFFFFFFFFFF = 0;"), std::string::npos) << Out;
   EXPECT_EQ(Stores.find("*(uint64_t *) ="), std::string::npos) << Out;
 }
 
@@ -5549,7 +5549,7 @@ TEST(FastDecompile, AChoiceOfANumberWhereItsConditionFailsIsTwoStatements) {
       << Text;
   // An address where the condition fails: one expression.
   const std::string Names = functionText(Text, "names");
-  EXPECT_NE(Names.find("    return rdi != 0 ? pick : clamp;\n"),
+  EXPECT_NE(Names.find("    return rdi != 0 ? &pick : &clamp;\n"),
             std::string::npos)
       << Text;
 }
@@ -5918,7 +5918,7 @@ TEST(FastDecompile, AValueIsCountedAfterTheOperandsItsBlockMarked) {
       0x40, 0x03, 0xc1, 0xe0, 0x18, 0x09, 0xd0, 0xc3, 0x31, 0xc0, 0xc3};
   const std::string Text =
       fasttest::decompile(sysvCaller(Code, "unused"), {{0x401000, "join"}});
-  EXPECT_NE(Text.find("    uint64_t v1 = *(uint64_t *)&g_500000;\n"
+  EXPECT_NE(Text.find("    uint64_t v1 = qword_500000;\n"
                       "    uint32_t v2 = *(uint8_t *)v1 | "
                       "*(uint8_t *)(v1 + 1) << 8 | "
                       "*(uint8_t *)(v1 + 2) << 0x10 | "
@@ -7308,6 +7308,85 @@ TEST(FastDecompile, AFunctionWithoutTheBranchTargetMarkIsNoBranchTarget) {
   EXPECT_EQ(Shadow.find("nocf_check"), std::string::npos) << Shadow;
 }
 
+// A global read or written whole at its own address is the item IDA names
+// by its width, which C declares of that type; an address taken, or an
+// access no such name says, stays an address.
+//   widths: movzbl g, %eax; movzwl g+2, %ecx; add %ecx, %eax;
+//           add g+4, %eax; add g+8, %rax; movb $1, g; ret
+//   floats: movss g+16, %xmm0; cvtss2sd %xmm0, %xmm0; addsd g+24, %xmm0; ret
+//   taken:  lea g+32, %rdi; movdqu g+48, %xmm0; movdqu %xmm0, (%rdi);
+//           jmp after
+//   code:   movzbl after, %eax; ret
+//   imp:    mov g+56 (the slot of puts), %rax; ret
+//   patch:  mov %rdi, g+56; ret
+//   abs:    mov $0x1000, %ecx; mov (%rcx), %eax; ret
+//   after:  ret
+TEST(FastDecompile, AGlobalReadWholeIsNamedByItsWidth) {
+  static constexpr uint8_t Code[] = {
+      0x0f, 0xb6, 0x05, 0xf9, 0x1f, 0x00, 0x00, 0x0f, 0xb7, 0x0d, 0xf4, 0x1f,
+      0x00, 0x00, 0x01, 0xc8, 0x03, 0x05, 0xee, 0x1f, 0x00, 0x00, 0x48, 0x03,
+      0x05, 0xeb, 0x1f, 0x00, 0x00, 0xc6, 0x05, 0xdc, 0x1f, 0x00, 0x00, 0x01,
+      0xc3, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0xf3, 0x0f, 0x10, 0x05, 0xd8, 0x1f, 0x00, 0x00, 0xf3, 0x0f, 0x5a, 0xc0,
+      0xf2, 0x0f, 0x58, 0x05, 0xd4, 0x1f, 0x00, 0x00, 0xc3, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8d, 0x3d, 0xc9,
+      0x1f, 0x00, 0x00, 0xf3, 0x0f, 0x6f, 0x05, 0xd1, 0x1f, 0x00, 0x00, 0xf3,
+      0x0f, 0x7f, 0x07, 0xeb, 0x4b, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x0f, 0xb6, 0x05, 0x39, 0x00, 0x00, 0x00, 0xc3,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x05, 0xb1,
+      0x1f, 0x00, 0x00, 0xc3, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x48, 0x89, 0x3d, 0xa1, 0x1f, 0x00, 0x00, 0xc3, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0xb9, 0x00, 0x10, 0x00, 0x00, 0x8b, 0x01, 0xc3,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc3};
+  static constexpr uint8_t Data[64] = {};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  fasttest::mapBytes(Image, ".data", 0x403000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Data), std::end(Data));
+  fasttest::bindImport(Image, "puts", 0x403038);
+  const std::string Text = fasttest::decompile(Image, {{0x401000, "widths"},
+                                                       {0x401030, "floats"},
+                                                       {0x401050, "taken"},
+                                                       {0x401070, "code"},
+                                                       {0x401080, "imp"},
+                                                       {0x401090, "patch"},
+                                                       {0x4010a0, "abs"},
+                                                       {0x4010b0, "after"}});
+  const std::string Widths = fasttest::functionText(Text, "widths");
+  for (const char *Name : {"byte_403000", "word_403002", "dword_403004",
+                           "qword_403008", "    byte_403000 = 1;\n"})
+    EXPECT_NE(Widths.find(Name), std::string::npos) << Name << "\n" << Text;
+  EXPECT_EQ(Widths.find("&g_"), std::string::npos) << Text;
+  const std::string Floats = fasttest::functionText(Text, "floats");
+  EXPECT_NE(Floats.find("flt_403010"), std::string::npos) << Text;
+  EXPECT_NE(Floats.find("dbl_403018"), std::string::npos) << Text;
+  const std::string Taken = fasttest::functionText(Text, "taken");
+  EXPECT_NE(Taken.find("&g_403020"), std::string::npos) << Text;
+  EXPECT_NE(Taken.find("&g_403030"), std::string::npos) << Text;
+  // Nor is a function's code, an import's slot or a number read as an
+  // address such an item.
+  EXPECT_NE(fasttest::functionText(Text, "code").find("*(uint8_t *)&after"),
+            std::string::npos)
+      << Text;
+  EXPECT_EQ(fasttest::functionText(Text, "imp").find("qword_"),
+            std::string::npos)
+      << Text;
+  EXPECT_EQ(fasttest::functionText(Text, "patch").find("qword_"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(fasttest::functionText(Text, "abs").find("*(uint32_t *)0x1000"),
+            std::string::npos)
+      << Text;
+}
+
 TEST(FastDecompile, OneStatementLeftAfterATestThatReturnsIsUnderTheIf) {
   static constexpr uint8_t Code[] = {
       0xc3, 0x0f, 0x1f, 0x40, 0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
@@ -7336,20 +7415,19 @@ TEST(FastDecompile, OneStatementLeftAfterATestThatReturnsIsUnderTheIf) {
   };
   // Whichever of the two ways the code jumps to, and whatever the one
   // statement is: a jump to another function, or a store.
-  Has("wrapped", "void wrapped()\n{\n    if (*(uint32_t *)&g_401090 != 0) {\n"
+  Has("wrapped", "void wrapped()\n{\n    if (dword_401090 != 0) {\n"
                  "        quiet(); // jumps there\n    }\n}");
-  Has("turned", "void turned()\n{\n    if (*(uint32_t *)&g_401090 != 0) {\n"
+  Has("turned", "void turned()\n{\n    if (dword_401090 != 0) {\n"
                 "        quiet(); // jumps there\n    }\n}");
-  Has("stores", "void stores()\n{\n    if (*(uint32_t *)&g_401090 != 0) {\n"
-                "        *(uint32_t *)&g_401094 = 7;\n    }\n}");
+  Has("stores", "void stores()\n{\n    if (dword_401090 != 0) {\n"
+                "        dword_401094 = 7;\n    }\n}");
   // More than one statement left stays after a `return;`, which is as
   // often what its source has.
-  Has("both2",
-      "    if (*(uint32_t *)&g_401090 == 0) {\n        return;\n    }\n"
-      "    *(uint32_t *)&g_401094 = 7;\n"
-      "    quiet(); // jumps there\n}");
+  Has("both2", "    if (dword_401090 == 0) {\n        return;\n    }\n"
+               "    dword_401094 = 7;\n"
+               "    quiet(); // jumps there\n}");
   // A function that returns a value returns one on each way.
-  Has("valued", "    if (*(uint32_t *)&g_401090 != 0) {\n        return 1;\n"
+  Has("valued", "    if (dword_401090 != 0) {\n        return 1;\n"
                 "    }\n    return 0;\n}");
 }
 

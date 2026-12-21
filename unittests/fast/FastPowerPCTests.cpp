@@ -263,7 +263,7 @@ TEST(FastPowerPC, A32BitFunctionTakesOnlyTheStackWordsItReads) {
 TEST(FastPowerPC, ReadsDataByTheModuleRegister) {
   const std::string Function = functionText(decompile64(), "reads_toc");
   EXPECT_NE(Function.find("reads_toc()"), std::string::npos) << Function;
-  EXPECT_NE(Function.find("return *(uint64_t *)&g_20010;"), std::string::npos)
+  EXPECT_NE(Function.find("return qword_20010;"), std::string::npos)
       << Function;
   for (const char *Absent : {"r2", "r12"})
     EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
@@ -276,7 +276,7 @@ TEST(FastPowerPC, KeepsTheModuleRegisterAcrossACallThroughLinkageCode) {
   const std::string Text = decompile64();
   const std::string Function = functionText(Text, "calls_stub");
   EXPECT_NE(Function.find("puts(r3);"), std::string::npos) << Function;
-  EXPECT_NE(Function.find("return *(uint64_t *)&g_20010;"), std::string::npos)
+  EXPECT_NE(Function.find("return qword_20010;"), std::string::npos)
       << Function;
   for (const char *Absent : {"r2", "local_", "stack_", "__plt_puts"})
     EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
@@ -293,8 +293,7 @@ TEST(FastPowerPC, CallsAFunctionByItsSecondWayIn) {
   const std::string Function = functionText(decompile64(), "local_call");
   EXPECT_NE(Function.find("uint64_t u1 = reads_toc();"), std::string::npos)
       << Function;
-  EXPECT_NE(Function.find("return u1 + *(uint64_t *)&g_20018;"),
-            std::string::npos)
+  EXPECT_NE(Function.find("return u1 + qword_20018;"), std::string::npos)
       << Function;
   for (const char *Absent : {"r2", "sub_10018"})
     EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
@@ -346,7 +345,7 @@ TEST(FastPowerPC, LeavesOutTheStackProtector) {
 TEST(FastPowerPC, KeepsAJumpToItsOwnSecondWayInInside) {
   const std::string Function = functionText(decompile64(), "loops");
   EXPECT_NE(Function.find("loops(uint64_t r3)"), std::string::npos) << Function;
-  EXPECT_NE(Function.find("return *(uint64_t *)&g_20010;"), std::string::npos)
+  EXPECT_NE(Function.find("return qword_20010;"), std::string::npos)
       << Function;
   for (const char *Absent : {"r2", "r12", "loops("})
     EXPECT_EQ(Function.find(Absent, Function.find('{')), std::string::npos)
@@ -501,7 +500,7 @@ TEST(FastPowerPC, CallsAnImportThroughTheCallersTableRegister) {
   EXPECT_NE(Function.find("calls_through(uint8_t *r3)"), std::string::npos)
       << Function;
   EXPECT_NE(Function.find("puts(r3);"), std::string::npos) << Function;
-  EXPECT_NE(Function.find("return *(uint32_t *)&g_20004;"), std::string::npos)
+  EXPECT_NE(Function.find("return dword_20004;"), std::string::npos)
       << Function;
   for (const char *Absent : {"stub_puts", "r30", "local_"})
     EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
@@ -568,19 +567,19 @@ TEST(FastPowerPC, SeedsEachELFv1EntryFromItsOwnDescriptor) {
           "probe");
     };
     std::string Known = Body();
-    EXPECT_NE(Known.find("&g_20000"), std::string::npos) << Known;
-    EXPECT_NE(Known.find("&g_20008"), std::string::npos) << Known;
+    EXPECT_NE(Known.find("_20000"), std::string::npos) << Known;
+    EXPECT_NE(Known.find("_20008"), std::string::npos) << Known;
     EXPECT_NE(Known.find("r12"), std::string::npos) << Known;
     // Descriptor aliases disagree on the TOC. The other code entry has one,
     // and the static chain is still known at this entry.
     Context.TOC.reset();
     std::string Partial = Body();
-    EXPECT_EQ(Partial.find("&g_20000"), std::string::npos) << Partial;
-    EXPECT_NE(Partial.find("&g_20008"), std::string::npos) << Partial;
+    EXPECT_EQ(Partial.find("_20000"), std::string::npos) << Partial;
+    EXPECT_NE(Partial.find("_20008"), std::string::npos) << Partial;
     EXPECT_NE(Partial.find("r2"), std::string::npos) << Partial;
     Context.Environment.reset();
     std::string Ambiguous = Body();
-    EXPECT_EQ(Ambiguous.find("&g_20008"), std::string::npos) << Ambiguous;
+    EXPECT_EQ(Ambiguous.find("_20008"), std::string::npos) << Ambiguous;
     EXPECT_NE(Ambiguous.find("r11"), std::string::npos) << Ambiguous;
   }
 }
@@ -624,8 +623,7 @@ TEST(FastPowerPC, BindsELFv1PLTCallsAtTheirLiveTOC) {
       ASSERT_FALSE(Caller.empty()) << Output;
       EXPECT_EQ(Caller.find("remote_apply(") != std::string::npos, !Shifted)
           << Caller;
-      EXPECT_NE(Caller.find(Shifted ? "&g_20048" : "&g_20030"),
-                std::string::npos)
+      EXPECT_NE(Caller.find(Shifted ? "_20048" : "_20030"), std::string::npos)
           << Caller;
       // A standalone veneer can be entered with either r2.
       const auto Veneer = functionText(Output, "veneer");
@@ -638,8 +636,7 @@ TEST(FastPowerPC, BindsELFv1PLTCallsAtTheirLiveTOC) {
       ASSERT_FALSE(Ending.empty());
       EXPECT_EQ(Ending.find("does not return") != std::string::npos, !Shifted)
           << Ending;
-      EXPECT_EQ(Ending.find("&g_20048") != std::string::npos, Shifted)
-          << Ending;
+      EXPECT_EQ(Ending.find("_20048") != std::string::npos, Shifted) << Ending;
     }
   }
 }

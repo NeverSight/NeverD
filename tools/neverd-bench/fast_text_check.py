@@ -63,6 +63,9 @@ TYPES = {
     "int32_t", "int64_t",
 }
 WIDE = re.compile(r"^u?int(\d+)_t$")
+# The C type of a global the text names by its width.
+ITEM_TYPES = {"byte": "uint8_t", "word": "uint16_t", "dword": "uint32_t",
+              "qword": "uint64_t", "flt": "float", "dbl": "double"}
 
 
 class Machine:
@@ -850,6 +853,12 @@ def transform(f, names, imports, machine, import_slots, takes,
             continue
         if re.fullmatch(r"g_[0-9a-f]+", tok):
             pieces.append("(*(word_t *)(BASE_ + 0x%sULL))" % tok[2:])
+            continue
+        # A global read or written whole, named by its width.
+        item = re.fullmatch(r"(byte|word|dword|qword|flt|dbl)_([0-9A-F]+)", tok)
+        if item:
+            pieces.append("(*(%s *)(BASE_ + 0x%sULL))" % (
+                ITEM_TYPES[item.group(1)], item.group(2)))
             continue
         clean = re.sub(r"[^A-Za-z0-9_]", "_", tok)
         if after == "(":
