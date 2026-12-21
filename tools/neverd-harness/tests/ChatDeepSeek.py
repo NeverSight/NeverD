@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+import re
 from pathlib import Path
 import signal
 import sys
@@ -327,6 +328,152 @@ def panels(cli, model, server):
         raise AssertionError("unfrozen observation accepted")
 
 
+def submit_pair(c, prompt, queued):
+    c.submit(prompt)
+    c.submit(queued)
+    # A queued row can arrive before the next running=true update.
+    while len(c.rows) < 4 or c.rows[-1]["status"] == "running" or c.state["running"]:
+        if c.state["queuePaused"] and not c.state["running"]:
+            break
+        c.read()
+    return c.rows[1::2]
+
+
+def delivery(c, rows, events, expected):
+    # Diagnose an interrupted first answer separately from a waiting
+    # second question. Never include body text, prompts or service errors.
+    return dict(
+        status=[r["status"] for r in rows],
+        stop=[r.get("turnUsage", {}).get("stopReason") for r in rows],
+        exact=[r["text"] == s for r, s in zip(rows, expected)],
+        paused=c.state["queuePaused"],
+        pending=len(c.state["pendingInputs"]),
+        boundaryRetries=sum(e["kind"] == "source_boundary_retry" for e in events),
+        agreements=sum(e["kind"] == "source_boundary_agreed" for e in events),
+    )
+
+
+QUEUE_JOINS = (
+    "last",
+    "echoed_last",
+    "padded",
+    "doubled",
+    "irregular",
+    "literal",
+    "mismatch",
+    "changed_end",
+    "clipped",
+    "clipped_retry",
+    "unresolved",
+    "short",
+    "second_pair",
+    "second_last",
+    "late_control",
+)
+
+
+def queued_join(p, cap, mode):
+    # Force a split checkpoint and a real queued input. The gateway
+    # omits the marker from the correction, even when the text is right.
+    last, end = (37, 84) if cap == 128 else (73, 300)
+    head = " ".join(map(str, range(1, last + 1))) + " "
+    tail = f"{last - 1} {last} "
+    fields = list(range(last + 1, end + 1))
+    if mode == "irregular":
+        fields = [31, 403, 616, 0, 88, 7, 410, 481, 94, 116]
+    suffix = " ".join(map(str, fields)) + " " + live.MARK
+    echo = {
+        "padded": " " + tail,
+        "short": " " + tail,
+        "doubled": tail + tail,
+        "echoed_last": tail + f"{last} ",
+    }.get(mode, f"{last} ")
+    if mode == "short":
+        suffix = "74 75"
+    elif mode == "second_pair":
+        suffix = tail + suffix
+    elif mode == "second_last":
+        suffix = f"{last} " + suffix
+    elif mode == "late_control":
+        suffix += " [join-abcdef12]"
+    agreed = mode in ("last", "echoed_last", "padded", "doubled", "irregular")
+    success = agreed or mode == "literal"
+    expected = head + (echo if mode == "literal" else "") + suffix
+    correction = {
+        "mismatch": suffix.replace(str(fields[2]), "999", 1),
+        "changed_end": suffix + ".",
+        "unresolved": echo + suffix,
+    }.get(mode, suffix)
+    summary = replay.protocol_reply(p, replay.SUMMARY.replace("BLUE-KITE", live.MARK))
+
+    class Plan(list):
+        def __getitem__(self, i):
+            if i == 5 and mode == "literal":
+                req = replay.server.requests[-1]
+                cue = replay.public_turns(req.get("input", req.get("messages")))[-1][1]
+                marker = re.search(r"\[join-[0-9a-f]{8}\]", cue)[0]
+                return replay.protocol_reply(p, marker + echo + suffix)
+            return super().__getitem__(i)
+
+    plan = Plan(
+        [
+            replay.length_stop(p, '{"facts":["unfinished'),
+            summary,
+            summary,
+            replay.length_stop(p, head),
+            replay.protocol_reply(p, echo + suffix, limited=mode == "clipped"),
+            replay.protocol_reply(p, correction, limited=mode == "clipped_retry"),
+        ]
+    )
+    if success:
+        plan.append(replay.protocol_reply(p, "JUNIPER"))
+    with replay.case(
+        f"queued_join_{p}_{cap}_{mode}",
+        plan,
+        policy_test="control",
+        protocol=p,
+        model=replay.chat_model(p),
+        outputTokens=cap,
+        reasoningEffort="high",
+        contextTokens=live.WINDOW,
+    ) as c:
+        assert c.invoke("updateToolAccess", "chat-only")
+        c.book = c.book.resolve()
+        live.seed(c)
+        c.reopen()
+        prompt = "Recite the series and finish with the corrected park name."
+        rows = submit_pair(c, prompt, "Repeat exactly: JUNIPER")
+        events = c.events()
+        result = delivery(c, rows, events, (expected, "JUNIPER"))
+        assert c.context()["compactions"] == 1
+        assert sum(e["kind"] == "context_checkpoint_retry" for e in events) == 1
+        assert result["boundaryRetries"] == 1, result
+        assert result["paused"] == (not success) and result["pending"] == int(not success), result
+        assert result["agreements"] == int(agreed), result
+        assert all(w.get("max_output_tokens", w.get("max_tokens")) == cap for w in c.requests)
+        assert not any(w.get("tools") for w in c.requests)
+        for req in c.requests[4:6]:
+            body = req.get("input", req.get("messages"))
+            assert replay.public_turns(body)[-2] == ("assistant", head)
+            assert live.MARK in str(body) and "unfinished" not in str(body)
+        if success:
+            assert result["status"] == ["succeeded", "succeeded"]
+            assert result["exact"] == [True, True]
+            req = c.requests[-1]
+            assert replay.public_turns(req.get("input", req.get("messages")))[-2] == (
+                "assistant",
+                expected,
+            )
+        else:
+            assert result["status"] == ["interrupted"] and result["stop"] == ["output_limit"]
+            assert rows[0]["text"].startswith(head.rstrip()) and suffix not in rows[0]["text"]
+        saved = [(r["status"], r["text"]) for r in rows]
+        c.reopen()
+        assert saved == [(r["status"], r["text"]) for r in c.rows[1::2]]
+        exported = c.export()
+        assert "[join-" not in exported and (expected in exported) == success
+
+
 def crossed(cli, model, service, cap, server, judge):
     # Use the same input on both arms, with the correction before the cut.
     n = 100 if cap == 128 else 300
@@ -358,14 +505,7 @@ def crossed(cli, model, service, cap, server, judge):
     with live.project(cli, model, service, cap, server, effort_judge=judge) as c:
         live.seed(c)
         c.reopen()
-        c.submit(prompt)
-        c.submit(queued)
-        # A queued row can arrive before the next running=true update.
-        while len(c.rows) < 4 or c.rows[-1]["status"] == "running" or c.state["running"]:
-            if c.state["queuePaused"] and not c.state["running"]:
-                break
-            c.read()
-        rows = c.rows[1::2]
+        rows = submit_pair(c, prompt, queued)
         journal = c.events()
         events = [e for row in rows for e in journal if e.get("runId") == row["runId"]]
         attempts = live.posts(events, c.model, None, protocol)
@@ -413,6 +553,7 @@ def crossed(cli, model, service, cap, server, judge):
         if server:
             assert len(server.requests) == totals["requests"]
             assert len(judges) == int(judge)
+        outcome = delivery(c, rows, events, (expected, "JUNIPER"))
         before = [(m["id"], m["text"]) for m in c.rows]
         c.reopen()
         checks["persisted"] = before == [(m["id"], m["text"]) for m in c.rows]
@@ -423,6 +564,7 @@ def crossed(cli, model, service, cap, server, judge):
             source="mock" if server else "live",
             cap=cap,
             autoJudge=judge,
+            delivery=outcome,
             checks=checks,
             passed=all(checks.values()),
             judges=judges,
@@ -441,6 +583,10 @@ def run(args, model, server=None, output=None):
         reduction()
         projected_followups()
         tight_checkpoints()
+        for protocol in replay.PROTOCOLS:
+            for cap in (128, 512):
+                for mode in QUEUE_JOINS:
+                    queued_join(protocol, cap, mode)
         deadlines()
         panels(cli, model, server)
         assert live.effort_bands("deepseek", ["medium", "xhigh", "high"]) == ["high"]

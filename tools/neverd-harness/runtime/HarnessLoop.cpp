@@ -65,21 +65,28 @@ QStringView decimalTail(QStringView draft) {
   return separatedNumbers.matchView(end).capturedView(1);
 }
 
-// A full cursor of numeric data on the new side distinguishes a sustained
-// list from a short, possibly intentional partial echo. It never authorizes
-// removing a value: ask for a marked continuation instead.
-bool conflictingFieldEcho(QStringView pair, QStringView reply) {
+bool decimalCursor(QStringView text) {
+  constexpr auto size = model_limits::kContinuationTailCharacters;
+  return text.size() >= size &&
+         std::ranges::all_of(text.first(size),
+                             [](QChar c) { return c == u' ' || c.isDigit(); });
+}
+
+// A conflict with the requested overlap is not permission to erase it.
+// Return a comparison candidate only. Even an empty candidate means the
+// join needs confirmation; nullopt means no conflict.
+std::optional<QStringView> disputedFieldSuffix(QStringView pair,
+                                               QStringView reply) {
   if (reply.startsWith(u' ') && reply.sliced(1).startsWith(pair))
-    return true;
+    return reply.sliced(1 + pair.size());
   const auto suffix =
       reply.startsWith(pair) ? reply.sliced(pair.size()) : reply;
+  if (suffix.startsWith(pair))
+    return suffix.sliced(pair.size());
   const auto last = pair.sliced(pair.indexOf(u' ') + 1);
-  constexpr auto size = model_limits::kContinuationTailCharacters;
-  return suffix.startsWith(pair) ||
-         (suffix.startsWith(last) && suffix.size() >= size &&
-          std::ranges::all_of(suffix.first(size), [](QChar c) {
-            return c == u' ' || c.isDigit();
-          }));
+  if (suffix.startsWith(last) && decimalCursor(suffix))
+    return suffix.sliced(last.size());
+  return std::nullopt;
 }
 
 // Compare only the unconsumed part of a unique source line. An edit may
@@ -1175,9 +1182,21 @@ void HarnessLoop::appendText(const QString &text, const ModelTurn *final) {
       if (suffix.trimmed().isEmpty())
         return;
     } else if (VerifyFieldSuffix && RequestedOverlap) {
-      if (conflictingFieldEcho(
-              QStringView(ContinuationPrefix).right(RequestedOverlap), raw))
+      const auto pair = QStringView(ContinuationPrefix).right(RequestedOverlap);
+      if (const auto candidate = disputedFieldSuffix(pair, raw)) {
+        // A generated sequence has no source to consult. Keep the whole
+        // remainder private for comparison with the independent retry.
+        // A second echo, a partial stream or a short fragment proves nothing.
+        const auto last = pair.sliced(pair.indexOf(u' ') + 1);
+        if (!final->OutputLimited && final->Text == raw &&
+            decimalCursor(*candidate) && candidate->front().isDigit() &&
+            !candidate->startsWith(last) && !candidate->startsWith(pair) &&
+            !candidate->startsWith(ContinuationPrefix) &&
+            !candidate->contains(u"[join-") &&
+            !Prompt.contains(ContinuationPrefix))
+          DisputedSuffix = candidate->toString();
         return;
+      }
     } else if (!AlternateMarker.isEmpty() && raw.startsWith(AlternateMarker)) {
       suffix = raw.sliced(AlternateMarker.size());
     }
@@ -1753,14 +1772,21 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
     complete({}, turn.Error, false, ContinuationPrefix);
     return false;
   }
-  if (!SourceMarker.isEmpty() && turn.TextOnly && !turn.OutputLimited &&
-      turn.Text == SourceMarker && StreamedText == SourceMarker) {
-    // Resolve the bound range only after a successful terminal receipt.
-    // The provider usage remains the cost of the actual request.
-    const auto span = QStringView(Prompt).sliced(SourceTailAt);
-    if (!audit({{"kind", "source_span_selected"}, {"characters", span.size()}}))
+  const bool selected = !SourceMarker.isEmpty() && turn.Text == SourceMarker;
+  const bool agreed = RetryingBoundary && VerifyFieldSuffix &&
+                      SourceTailAt < 0 && !DisputedSuffix.isEmpty() &&
+                      turn.Text == DisputedSuffix;
+  if ((selected || agreed) && turn.TextOnly && !turn.OutputLimited &&
+      turn.Text == StreamedText) {
+    // A model may correct the echo but omit the requested frame. Only a
+    // complete, identical remainder (including the requested ending) can
+    // confirm that join. Deliver the retry itself, never the disputed text.
+    if (selected)
+      StreamedText = Prompt.mid(SourceTailAt);
+    if (!audit({{"kind",
+                 selected ? "source_span_selected" : "source_boundary_agreed"},
+                {"characters", StreamedText.size()}}))
       return false;
-    StreamedText = span.toString();
     MatchingLength = 0;
     emit textDelta(StreamedText);
     turn.Text = ContinuationPrefix + StreamedText;

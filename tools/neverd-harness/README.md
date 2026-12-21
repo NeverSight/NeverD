@@ -3291,12 +3291,24 @@ trimmed off, Harness requests a marked suffix within the same retry
 budget instead of showing the echo as a completed answer. An ordinary
 unmarked next field is still valid. Before displaying the suffix, Harness
 checks for a padded or doubled echo of the full pair, or a late or repeated
-marker. These need a marked retry even for a generated list with no source
+marker. These need confirmation even for a generated list with no source
 cursor. A single repeated field also needs confirmation if it conflicts
 with a unique source position, or if a generated list continues with a
 full 24-character cursor of digits and spaces starting with that field.
 A shorter partial echo alone is not enough to remove a number. A repetition
 present in the source or confirmed by a literal marker is preserved.
+
+For generated decimal fields only, a complete correction can corroborate
+an earlier ambiguous echo without a marker. The first reply remains
+private. After the disputed field or pair there must be a full numeric
+cursor, not another echo. The second reply must independently supply
+exactly that entire remainder, including the ending. Both replies must be
+complete and text-only. Harness delivers the second reply unchanged and
+records `source_boundary_agreed`. It does not compute missing values,
+splice an unverified answer, consult localized request words or increase
+any limit. The ordinary queue drains only on success. A clipped, short
+or conflicting unmarked correction still keeps the draft and pauses
+queued input. Source-copy and explicit edit receipts remain separate.
 
 For a unique numeric join, Harness does not quote the upcoming digits.
 The model can write a literal continuation or, for an unchanged copy,
@@ -4104,8 +4116,10 @@ trials, including loopback-only route, model and retained-cut checks.
 `ChatJoinStudy` repeats that design with a third, bounded-wait arm.
 `ChatDeepSeek` checks the shipped languages, synthetic receipt faults,
 projection across repeated cutoffs and transient retries, 12 small-budget
-checkpoint and control cases, a separate frozen panel and the Auto/local-only
-crossover.
+checkpoint and control cases, 90 post-compaction continuation/queue cases,
+a separate frozen panel and the Auto/local-only crossover. The crossover
+reports per-answer delivery status, stop reason, exact match, queue state
+and boundary retry/confirmation counts without recording reply text.
 The crossover runs on the Morph route and each of the three native
 protocols for each configured Flash/Pro alias. These are loopback
 checks, not evidence of provider availability or answer quality.
