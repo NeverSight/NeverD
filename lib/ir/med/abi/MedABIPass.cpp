@@ -237,22 +237,34 @@ formatIntegerArguments(const BinaryImage &Img, va_t Address,
           ? linuxFormatArgumentTypes(Units, Img.getPointerSize(), Logger->Scan)
           : objcFormatArgumentTypes(Units,
                                     SourceCallTypeHint::FormatSyntax::Printf);
-  if (!Types || llvm::any_of(*Types, [SingleWord](const TypeRef &Type) {
-        return !Type || Type->Kind == NdTypeKind::Float ||
-               (SingleWord && Type->Kind != NdTypeKind::Ptr &&
-                (Type->Kind != NdTypeKind::Int || !Type->Size ||
-                 Type->Size > sizeof(uint32_t)));
-      }))
+  if (!Types)
     return std::nullopt;
-  if (PointerMask && Logger && Logger->FixedCount + Types->size() <= 64) {
-    uint64_t Mask = 0;
-    for (auto [I, Type] : llvm::enumerate(*Types))
-      if (Type->Kind == NdTypeKind::Ptr)
-        Mask |= uint64_t{1} << (Logger->FixedCount + I);
-    // A join can agree on the arity but not on the type of each word.
-    *PointerMask &= Mask;
+  // A cdecl kernel logger is bound in physical stack words. Count both
+  // halves of a long long, including when indexing a subsequent pointer.
+  // Register wrappers still require a single word per argument.
+  const bool Cdecl = SingleWord && Logger && Img.Arch == Arch::X86;
+  size_t Count = 0;
+  uint64_t Mask = 0;
+  for (const TypeRef &Type : *Types) {
+    if (!Type || Type->Kind == NdTypeKind::Float)
+      return std::nullopt;
+    if (Type->Kind == NdTypeKind::Ptr) {
+      if (PointerMask && Logger && Logger->FixedCount + Count < 64)
+        Mask |= uint64_t{1} << (Logger->FixedCount + Count);
+    } else if (SingleWord) {
+      if (Type->Kind != NdTypeKind::Int || !Type->Size)
+        return std::nullopt;
+      if (Cdecl && Type->Size == 8)
+        ++Count;
+      else if (Type->Size > sizeof(uint32_t))
+        return std::nullopt;
+    }
+    ++Count;
   }
-  return Types->size();
+  // A join can agree on the arity but not on the type of each word.
+  if (PointerMask && Logger && Logger->FixedCount + Count <= 64)
+    *PointerMask &= Mask;
+  return Count;
 }
 
 // The linked quota_module_name table is a sequence of (id, name)
@@ -5875,7 +5887,7 @@ void recoverCallAbi(
       }
       bool CompleteLogger = false;
       // Discard adjacent locals only after the entire proved argument
-      // run is present. Wide conversions never supply this word bound.
+      // run is present, including both physical slots of wide integers.
       if (LoggerWords && IntPart.empty() && FoundFP.empty() &&
           *LoggerWords <= StackPart.size() &&
           StackPartOffsets.size() == StackPart.size()) {

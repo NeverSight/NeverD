@@ -579,6 +579,7 @@ void bindLinkedCursors(MedFunc &Func, const BinaryImage &Image) {
     MedVar *Seed;
     const MedVar *Back;
     uint64_t Step = 0;
+    uint64_t TableSize = 0;
     bool Loaded = false;
   };
   llvm::SmallDenseMap<Key, Head, 4> Candidates;
@@ -602,12 +603,14 @@ void bindLinkedCursors(MedFunc &Func, const BinaryImage &Image) {
   const auto *Part = x86LinuxColdPart(Image, Func.Entry);
   if ((Candidates.empty() && !Part) || Image.functionHasBytePatch(Func.Entry))
     return;
-  const auto Object = [&](va_t Address, uint64_t Step) {
+  const auto ObjectSize = [&](va_t Address, uint64_t Step) -> uint64_t {
     const auto *S = Image.findSymbolAt(Address);
     return S && !S->IsFunc && !S->IsSection && !S->IsBoundaryGuess &&
-           S->Origin == NameOrigin::Stated && Step <= S->Size / 2 &&
-           !(S->Size % Step) && Image.isDataAddress(Address) &&
-           !isLinkedPerCpuOffset(Image, Address);
+                   S->Origin == NameOrigin::Stated && Step <= S->Size / 2 &&
+                   !(S->Size % Step) && Image.isDataAddress(Address) &&
+                   !isLinkedPerCpuOffset(Image, Address)
+               ? S->Size
+               : 0;
   };
   llvm::SmallVector<std::pair<Head *, MedVar *>, 2> Comparisons;
   // The table form loads through (cursor + stride) and feeds that
@@ -619,6 +622,7 @@ void bindLinkedCursors(MedFunc &Func, const BinaryImage &Image) {
   };
   llvm::SmallDenseMap<Key, Advance, 4> Addresses;
   llvm::SmallVector<Advance, 4> Reads;
+  llvm::SmallVector<std::pair<Head *, MedVar *>, 2> Bounds;
   for (auto &B : Func.Blocks)
     for (auto [Index, Op] : llvm::enumerate(B.Ops)) {
       if (Op.Dead)
@@ -657,18 +661,28 @@ void bindLinkedCursors(MedFunc &Func, const BinaryImage &Image) {
       const auto &Cursor = Op.Inputs[Side];
       if (Cursor.isConst() || Cursor.Size != 8)
         continue;
-      if (Load && !Addresses.empty() &&
-          Op.MemoryAddressSpace == NdMemoryAddressSpace::Default)
-        if (auto J = Addresses.find({Cursor.Id, Cursor.SSAVer});
-            J != Addresses.end() && Op.Output.Size <= J->second.Offset)
-          Reads.push_back(J->second);
+      if (!Addresses.empty()) {
+        auto J = Addresses.find({Cursor.Id, Cursor.SSAVer});
+        if (J != Addresses.end()) {
+          const auto [H, Step] = J->second;
+          if (Load && Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+              Op.Output.Size <= Step)
+            Reads.push_back(J->second);
+          if (!Load && Cursor == *H->Back) {
+            auto &Other = Op.Inputs[1 - Side];
+            if (Other.isConst() && Other.Size == 8 &&
+                Other.Provenance == ConstantAddressProvenance::Scalar)
+              Bounds.emplace_back(H, &Other);
+          }
+        }
+      }
       auto It = Candidates.find({Cursor.Id, Cursor.SSAVer});
       if (It == Candidates.end()) {
         if (Part && !Load && Op.Addr - Part->Parent < Part->ParentSize) {
           auto &Other = Op.Inputs[1 - Side];
           if (Other.isConst() && Other.Size == 8 &&
               Other.Provenance == ConstantAddressProvenance::Scalar &&
-              Object(Other.ConstVal, 8) &&
+              ObjectSize(Other.ConstVal, 8) &&
               inheritedHead(Image, *Part, Cursor, Other.ConstVal))
             Other.Provenance = ConstantAddressProvenance::DataAddress;
         }
@@ -686,18 +700,25 @@ void bindLinkedCursors(MedFunc &Func, const BinaryImage &Image) {
           Other.ConstVal == H.Seed->ConstVal)
         Comparisons.emplace_back(&H, &Other);
     }
-  const auto Bind = [&](Head *H, uint64_t Step) {
-    if (!Object(H->Seed->ConstVal, Step))
-      return false;
-    H->Seed->Provenance = ConstantAddressProvenance::DataAddress;
-    return true;
-  };
   for (const auto &[H, Other] : Comparisons)
-    if (H->Loaded && Bind(H, 8))
+    if (H->Loaded && ObjectSize(H->Seed->ConstVal, 8)) {
+      H->Seed->Provenance = ConstantAddressProvenance::DataAddress;
       *Other = *H->Seed;
+    }
   for (const auto &[H, Offset] : Reads)
-    if (H->Step == Offset)
-      Bind(H, Offset);
+    if (H->Step == Offset && !H->TableSize) {
+      H->TableSize = ObjectSize(H->Seed->ConstVal, Offset);
+      if (H->TableSize)
+        H->Seed->Provenance = ConstantAddressProvenance::DataAddress;
+    }
+  // An equality test against a table element must move with its base.
+  // Restrict it to the actual feedback value and an aligned element
+  // strictly inside the same stated object, never an adjacent symbol.
+  for (const auto &[H, Limit] : Bounds) {
+    const auto Delta = Limit->ConstVal - H->Seed->ConstVal;
+    if (Delta && Delta < H->TableSize && !(Delta % H->Step))
+      Limit->Provenance = ConstantAddressProvenance::DataAddress;
+  }
 }
 
 /// A LEA can initialize a loop cursor used through FS/GS. Unlike a direct

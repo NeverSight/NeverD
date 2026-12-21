@@ -9894,6 +9894,44 @@ TEST(X86LinuxKernelSource, ScheduledSystemReadKeepsPushedCdeclArguments) {
   });
 }
 
+TEST(X86LinuxKernelSource, CdeclWideFormatExcludesAdjacentSpill) {
+  // The final argument doubles as a spill above the pushed words.
+  // Each ll conversion consumes *two* words without i386 padding.
+  for (bool Wide : {false, true}) {
+    SCOPED_TRACE(Wide);
+    auto I = linkedSiteImage(
+        Arch::X86,
+        {0x6a, 5, 0x6a, 5,    0x6a, 4, 0x6a, 3, 0x6a, 2,    0x6a, 1,    0x68, 0,
+         0,    0, 0,    0xe8, 4,    0, 0,    0, 0x83, 0xc4, 28,   0xc3, 0xc3},
+        ".rodata", 16);
+    llvm::support::endian::write32le(I.Segments.front().Data.data() + 13,
+                                     SiteTable);
+    I.Symbols.front().Size = 26;
+    I.addSymbol("_printk", Entry + 26, 1, true).Origin = NameOrigin::Stated;
+    I.Segments.back().Flags = SegmentFlags::Readable;
+    for (auto &S : I.Sections)
+      if (S.Name == ".rodata")
+        S.Flags = SegmentFlags::Readable;
+    const llvm::StringRef Format = Wide ? "%llx%llx%d" : "%lx%lx%d";
+    llvm::copy(Format, I.Segments.back().Data.begin());
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &Args = F.CallInfos.front().Args;
+      ASSERT_EQ(Args.size(), Wide ? 6u : 4u) << C.str();
+      for (size_t K = 1; K != Args.size(); ++K) {
+        ASSERT_TRUE(Args[K].isConst()) << C.str();
+        EXPECT_EQ(Args[K].ConstVal, K) << C.str();
+      }
+      const auto At = C.rfind("_printk(");
+      ASSERT_NE(At, llvm::StringRef::npos) << C.str();
+      EXPECT_EQ(C.substr(At).split(';').first.count(','), Args.size() - 1)
+          << C.str();
+      EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, CdeclFormatJoinRequiresEqualArity) {
   for (bool More : {false, true}) {
     // Push one word above the conditional format. Only if *both*
@@ -11198,6 +11236,42 @@ TEST(X86LinuxKernelSource, TableCursorRequiresMatchingReadAndStride) {
                   << C.str();
             }
       EXPECT_TRUE(Found);
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, TableCursorRelocatesTheComparedElement) {
+  // The base and the address of the last element must move together.
+  // A scalar outside this object, or between elements, is not that bound.
+  for (uint32_t Offset : {24u, 20u, 40u}) {
+    SCOPED_TRACE(Offset);
+    // clang-format off
+    auto I = linkedSiteImage(
+        Arch::X64, {0x48, 0xc7, 0xc2, 0, 0, 0, 0,  // mov rdx,base
+                    0x48, 0x8b, 0x42, 8,           // mov rax,[rdx+8]
+                    0x48, 0x83, 0xc2, 8,           // add rdx,8
+                    0x48, 0x81, 0xfa, 0, 0, 0, 0,  // cmp rdx,limit
+                    0x75, 0xef, 0xc3},             // jne loop; ret
+        ".data.rows", 64);
+    // clang-format on
+    auto *Bytes = I.Segments.front().Data.data();
+    llvm::support::endian::write32le(Bytes + 3, SiteTable);
+    llvm::support::endian::write32le(Bytes + 18, SiteTable + Offset);
+    I.addSymbol("rows", SiteTable, 32, false).Origin = NameOrigin::Stated;
+    I.addSymbol("next", SiteTable + 32, 32, false).Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      bool Found = false;
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          if (!Op.Dead && Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
+              Op.Inputs[1].ConstVal == SiteTable + Offset) {
+            Found = true;
+            EXPECT_EQ(Op.Inputs[1].Provenance ==
+                          ConstantAddressProvenance::DataAddress,
+                      Offset == 24)
+                << C.str();
+          }
+      EXPECT_TRUE(Found) << C.str();
     });
   }
 }

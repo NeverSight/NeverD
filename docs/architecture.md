@@ -18961,6 +18961,8 @@ linked object as a dereferenced loop seed. Relocate both occurrences,
 not every constant with that value. A cold continuation needs independent
 evidence from the parent load; the incoming cursor remains live. For a
 table traversal the loaded stride must also feed the cursor backedge.
+An equality limit on the advanced cursor moves with its base only when
+it names a stride-aligned element inside the same object.
 
 ELF local, untyped absolute equates do not name image storage. A number
 that falls within a zero-based per-CPU template remains a number.
@@ -18975,7 +18977,10 @@ return pointers. For `sscanf` and `xenbus_scanf`, each conversion takes
 one destination pointer, independent of the destination width. A
 suppressed conversion or literal percent takes none. Invalid conversions
 and incomplete or unbounded scansets do not establish an argument count.
-On i386 a printed long or size_t occupies one word; a long long does not.
+On i386 a printed long or size_t occupies one word; a long long occupies
+two consecutive cdecl words. Count pointer positions in that same physical
+layout. An adjacent spill can be excluded only after every required word
+has been proved at its stack offset.
 A pointer conversion still needs a pointer at the LLVM ellipsis. Keep it
 only if the format alternatives agree on that argument, and resolve it
 like a fixed pointer rather than printing a linked address as an int.
@@ -29864,6 +29869,10 @@ separate. LLVM C checks that the retained inline assembly and original image
 still match before printing the bridge; body fragments require a complete
 native function. Unknown ordinary calls and physical interrupt/system entry
 return proofs retain their existing admission rules.
+
+LLVMC scopes the no-return marker to the block being emitted. A late
+failure block nested inside a guard cannot suppress the return on the
+sibling edge when that return is inlined after the closing brace.
 
 LLVMC indexes LLVM block order once per immutable function projection. Exclusive skip/else-if layout checks reuse that index instead of scanning the function per candidate. Selecting another function rebuilds the index; branch semantics and source limits are unchanged.
 

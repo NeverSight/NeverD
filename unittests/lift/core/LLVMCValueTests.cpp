@@ -7176,6 +7176,68 @@ int main(void) {
     compileAndRun(Source, Optimization, {}, true);
 }
 
+TEST(LLVMCValues, LateNoReturnArmDoesNotConsumeTheSkippedReturn) {
+  // The no-return block is laid out last but is printed inside the
+  // guard. Its sibling owns a return distinct from the shared exit.
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare void @llvm.trap()
+    define void @guard_failure() noreturn {
+      call void @llvm.trap()
+      unreachable
+    }
+    define i32 @guard_work(i32 %val) {
+      ret i32 %val
+    }
+    define i32 @guard_value(i1 %skip, i1 %bad, i1 %first, i1 %second) {
+    entry:
+      br i1 %skip, label %early, label %check
+    check:
+      br i1 %bad, label %failure, label %pick
+    pick:
+      %a = call i32 @guard_work(i32 41)
+      br i1 %first, label %other, label %choose
+    choose:
+      %b = call i32 @guard_work(i32 %a)
+      br i1 %second, label %other, label %done
+    done:
+      %value = phi i32 [ %b, %choose ], [ 59, %other ]
+      %value2 = call i32 @guard_work(i32 %value)
+      ret i32 %value2
+    early:
+      ret i32 0
+    other:
+      br label %done
+    failure:
+      call void @guard_failure() noreturn
+      unreachable
+    }
+  )",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module);
+  ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+  neverd::CEmitterOptions Options;
+  std::string Source;
+  llvm::raw_string_ostream Output(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, Output, Options));
+  ASSERT_NE(Source.find("return 0;"), std::string::npos) << Source;
+  ASSERT_NE(Source.find("    guard_failure();"), std::string::npos) << Source;
+  Source += R"(
+int main(void) {
+  for (unsigned x = 0; x < 2; ++x)
+    for (unsigned y = 0; y < 2; ++y) {
+      if (guard_value(1, 1, x, y) != 0) return 1;
+      if (guard_value(0, 0, x, y) != (x || y ? 59 : 41)) return 2;
+    }
+  return 0;
+}
+)";
+  for (const char *Level : {"-O0", "-O2"})
+    compileAndRun(Source, Level, {}, true);
+}
+
 TEST(LLVMCValues, ReorderedConditionalBlocksRetainEveryExit) {
   for (bool SharedReturn : {false, true})
     for (bool ReverseArms : {false, true})
