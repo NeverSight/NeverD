@@ -33,6 +33,9 @@ struct NdVar;
 std::optional<uint64_t> i386LinuxDispatchRegister(const BinaryImage &Image,
                                                   const MedOp &Call);
 
+/// Recover the stack cursor used by a linked cdecl logger.
+void recoverI386LinuxVaList(MedFunc &F, const BinaryImage &Image);
+
 /// Restore a kernel integer-only SysV va_list with its named arguments.
 void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image);
 
@@ -150,6 +153,12 @@ struct X86LinuxCalls {
   // identity of the method selected at runtime.
   va_t ApicPointer = InvalidVA;
   llvm::DenseMap<uint32_t, X86LinuxCall> ApicMethods;
+  // x86_platform.is_untracked_pat_range has two u64 inputs on i386.
+  struct PlatformMethod {
+    va_t Slot;
+    va_t Initializer;
+  };
+  std::optional<PlatformMethod> PatRange;
 
   /// The target stays indirect. A proven path from a typed parameter or
   /// a linked operations table supplies the register signature.
@@ -157,10 +166,14 @@ struct X86LinuxCalls {
   std::shared_ptr<CallbackIndex> Callbacks;
   std::optional<X86LinuxCall> slotCallback(const BinaryImage &Image,
                                            va_t Slot) const;
+  // Local to one walk of one immutable LowFunc. Bits certify only that
+  // a complete block passes that register through unchanged.
+  using UnchangedGPRs = llvm::DenseMap<const LowBlock *, uint32_t>;
   std::optional<X86LinuxCall> callback(const BinaryImage &Image,
                                        const LowFunc &Func,
                                        const LowBlock &Block, size_t Index,
-                                       const NdVar &Target, size_t &Work) const;
+                                       const NdVar &Target, size_t &Work,
+                                       UnchangedGPRs &Unchanged) const;
 
   /// An indirect call keeps its actual target. Only the carrier contract
   /// belongs to the storage from which the pointer was loaded.
@@ -176,7 +189,7 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image);
 /// is a status word, independent of the width of the incoming accumulator.
 bool isX86LinuxBoundUserStore(const MedFunc &Func, Arch TheArch);
 
-/// Register prefix for a direct, fixed i386 Linux call projected as words.
+/// Register prefix for a fixed i386 Linux call projected as words.
 /// Only needed when the stack starts before the third register is used.
 std::optional<uint8_t> i386LinuxWordRegparm(const BinaryImage *Image,
                                             const MedOp &Op, size_t Count);

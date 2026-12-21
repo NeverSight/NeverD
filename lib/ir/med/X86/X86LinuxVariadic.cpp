@@ -1,4 +1,4 @@
-//===- X64LinuxVariadic.cpp - Linux integer va_list frames ---------------===//
+//===- X86LinuxVariadic.cpp - Linux integer va_list frames ---------------===//
 //
 // NeverD Decompiler
 //
@@ -251,6 +251,131 @@ bool advancesCursor(const MedVar &Value, int64_t Field, MedDefSiteIndex &Defs,
 }
 
 } // namespace
+
+static MedOp linuxVaLifetime(Intrinsic Id, const MedOp &At,
+                             const MedVar &Address) {
+  MedOp Op;
+  Op.Addr = At.Addr;
+  Op.OriginSeq = At.OriginSeq;
+  Op.Opcode = NdOp::INTRINSIC;
+  Op.addInput(MedVar::makeConst(static_cast<unsigned>(Id), 2));
+  Op.addInput(Address);
+  return Op;
+}
+
+// i386 passes every variadic argument on the stack, including in a regparm
+// kernel. The address just past the named words is the *value* of a
+// va_list. In a recompiled frame the corresponding local address is not a
+// substitute for it. Recover the two common forwarding shapes: a pushed
+// va_list and the pointer in a struct va_format { fmt, &args }.
+void recoverI386LinuxVaList(MedFunc &F, const BinaryImage &Image) {
+  const auto *Log = x86LinuxLogger(&Image, F.Entry);
+  if (Image.Arch != Arch::X86 || !Log || !Log->FixedCount ||
+      F.Params.size() != Log->FixedCount || F.NativeIntegerVaList ||
+      F.SourceParametersBound || F.SourceTypeHint || F.SkippedSSA ||
+      F.VariadicOverflowCount || !F.CompleteLiftCoverage || F.Blocks.empty() ||
+      F.Blocks.front().StartAddr != F.Entry ||
+      !F.Blocks.front().Preds.empty() || F.ExceptionMetadata ||
+      llvm::any_of(F.Params, [](const MedVar &P) {
+        return P.RegOff != kNoParamReg || P.Size != 4;
+      }))
+    return;
+  auto &Entry = F.Blocks.front();
+  auto &Ops = Entry.Ops;
+  MedDefSiteIndex Defs(F);
+  EntryStackOffsetProof Offsets(F, Arch::X86, BinaryFormat::ELF);
+  auto Address = [&](MedVar V) {
+    if (V.Size == 8) {
+      const auto D = Defs.find(V);
+      if (!D.Ambiguous && D.Op && D.Op->Opcode == NdOp::INT_ZEXT &&
+          D.Op->NumInputs == 1 && D.Op->Inputs[0].Size == 4)
+        V = D.Op->Inputs[0];
+    }
+    return V;
+  };
+  const int64_t First = 4 * (Log->FixedCount + 1);
+  const auto Format = F.Params[Log->formatIndex()];
+  size_t Init = Ops.size(), Use = Ops.size();
+  MedVar Home;
+  std::optional<MedVar> Reload;
+  int64_t Slot = 0;
+  std::optional<int64_t> Pair;
+  bool Linked = false;
+  for (auto [I, Op] : llvm::enumerate(Ops)) {
+    if (Op.Dead)
+      continue;
+    if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2) {
+      const auto Dest = Address(Op.Inputs[0]);
+      const auto &V = Op.Inputs[1];
+      const auto At = Offsets.offset(Dest);
+      const auto From = Offsets.offset(V);
+      if (Init == Ops.size() && From != First)
+        continue;
+      if (Op.MemoryOrdering != NdMemoryOrdering::None ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          Dest.Size != 4 || V.Size != 4 || !At || *At > -4 || *At % 4)
+        return;
+      if (Init == Ops.size()) {
+        Init = I;
+        Home = Dest;
+        Slot = *At;
+        continue;
+      }
+      if (*At == Slot || From == First)
+        return;
+      if (V == Format) {
+        if (Pair)
+          return;
+        Pair = *At;
+      } else if (Pair && !Linked && *At == *Pair + 4 && From == Slot) {
+        Linked = true;
+      } else {
+        return;
+      }
+    } else if (Init != Ops.size() && Op.Opcode == NdOp::LOAD) {
+      if (Op.NumInputs != 1 || Op.Output.Size != 4 ||
+          Op.MemoryOrdering != NdMemoryOrdering::None ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+        return;
+      // The fixed asmlinkage signature already materialized the load of
+      // the pushed word. Retain it: after va_start it reads the real list.
+      if (!Pair || Linked || Reload || Offsets.offset(Op.Inputs[0]) != Slot)
+        return;
+      Reload = Op.Output;
+    } else if (Init != Ops.size() && Op.Opcode == NdOp::CALL) {
+      const auto *C = F.findCall(Entry.Id, I);
+      if (!C || C->IsIndirect || C->SourceCallHint || Op.IsTailCall ||
+          Op.DoesNotReturn || !Pair || !Op.IntegerCallSignature ||
+          !Op.NumInputs || !Op.Inputs[0].isConst())
+        return;
+      const auto *S = Image.findSymbolAt(Op.Inputs[0].ConstVal);
+      if (!S)
+        return;
+      if (Linked) {
+        if (S->Name != "__dev_printk" || Reload || C->Args.size() != 3 ||
+            Offsets.offset(C->Args.back()) != Pair)
+          return;
+      } else if (S->Name != "vprintk" || !Reload || *Pair + 4 != Slot ||
+                 C->Args.size() != 2 || C->Args.front() != Format ||
+                 C->Args.back() != *Reload)
+        return;
+      Use = I;
+      break;
+    } else if (Init != Ops.size() &&
+               (Op.Opcode == NdOp::INDIR_CALL || Op.Opcode == NdOp::INTRINSIC))
+      return;
+  }
+  if (Use == Ops.size())
+    return;
+  Ops[Init] = linuxVaLifetime(Intrinsic::X86LinuxVaStart, Ops[Init], Home);
+  Ops.insert(Ops.begin() + Use + 1,
+             linuxVaLifetime(Intrinsic::X86LinuxVaEnd, Ops[Use], Home));
+  for (auto &C : F.CallInfos)
+    if (C.BlockId == Entry.Id && C.OpIdx >= 0 && size_t(C.OpIdx) > Use)
+      ++C.OpIdx;
+  F.IsVariadic = true;
+  F.NativeIntegerVaList = true;
+}
 
 void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
   if (!Image.X86LinuxSites || Image.Arch != Arch::X64 || F.SkippedSSA ||
@@ -780,15 +905,6 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
       return;
 
   const auto List = V->GP->Inputs[0];
-  auto Lifetime = [](Intrinsic Id, const MedOp &At, const MedVar &Address) {
-    MedOp Op;
-    Op.Addr = At.Addr;
-    Op.OriginSeq = At.OriginSeq;
-    Op.Opcode = NdOp::INTRINSIC;
-    Op.addInput(MedVar::makeConst(static_cast<unsigned>(Id), 2));
-    Op.addInput(Address);
-    return Op;
-  };
   // DCE must keep stores. Replace the entire proved prologue now,
   // before the two C paths diverge, and retain every call's position.
   llvm::SmallPtrSet<const MedOp *, 16> Replaced(Seeds.begin(), Seeds.end());
@@ -800,7 +916,7 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
     Replaced.insert(L.Overflow);
     Replaced.insert(L.Save);
     const auto Address = L.GP->Inputs[0];
-    *L.GP = Lifetime(Intrinsic::X86LinuxVaStart, *L.GP, Address);
+    *L.GP = linuxVaLifetime(Intrinsic::X86LinuxVaStart, *L.GP, Address);
     if (L.Consumer)
       EndAfter.try_emplace(L.Consumer, Address);
   }
@@ -823,8 +939,8 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
         Ops[Out] = std::move(Op);
       ++Out;
       if (auto End = EndAfter.find(&Op); End != EndAfter.end()) {
-        Ops[Out] =
-            Lifetime(Intrinsic::X86LinuxVaEnd, Ops[Out - 1], End->second);
+        Ops[Out] = linuxVaLifetime(Intrinsic::X86LinuxVaEnd, Ops[Out - 1],
+                                   End->second);
         ++Out;
       }
     }
@@ -872,8 +988,8 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
     return;
   for (auto &B : F.Blocks)
     if (!B.Ops.empty() && B.Ops.back().Opcode == NdOp::RETURN)
-      B.Ops.insert(B.Ops.end() - 1,
-                   Lifetime(Intrinsic::X86LinuxVaEnd, B.Ops.back(), List));
+      B.Ops.insert(B.Ops.end() - 1, linuxVaLifetime(Intrinsic::X86LinuxVaEnd,
+                                                    B.Ops.back(), List));
 }
 
 } // namespace neverd

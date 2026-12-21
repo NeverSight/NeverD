@@ -22,6 +22,7 @@
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedCallTarget.h"
+#include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/MachO/ImmutableNativeCalls.h"
@@ -371,8 +372,12 @@ void MedToHighConverter::lowerCallInd(HighFunc &Func, const MedBlock &CurBlock,
           ((CurOp.IntegerCallSignature && Info->ArgumentsFromPrototype) ||
            (TargetArch == Arch::X86 && Info->ArgumentsInCalleeRegisterOrder &&
             !Info->SourceCallHint)) &&
-          Call->Operands.size() == Info->Args.size())
+          Call->Operands.size() == Info->Args.size()) {
         Call->SourceCalleeType = Info->SourceCalleeType;
+        if (CurOp.IntegerCallSignature)
+          Call->I386Regparm =
+              i386LinuxWordRegparm(Image, CurOp, Call->Operands.size());
+      }
       Call->DenseIntegerStackArguments =
           hasDenseIntegerCallStack(*Info, Call->Operands.size());
       Call->IndirectResultArgument = Info->IndirectResultArgument &&

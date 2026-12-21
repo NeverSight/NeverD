@@ -61,6 +61,14 @@ struct BTFIntegerCallback {
   uint16_t ResultBytes = 0; // zero for void
 };
 
+/// A uniquely named definition can be the callback itself (no loads)
+/// or return the record from which the callback is loaded. This does not
+/// establish that a literal or a call actually refers to that definition.
+std::optional<BTFIntegerCallback>
+btfDefinitionCallback(const BTFIntegerCallIndex &Index,
+                      llvm::StringRef Function,
+                      llvm::ArrayRef<uint32_t> ResultOffsets, unsigned Limit);
+
 /// Follow a caller parameter through full-width pointer loads at the given
 /// byte offsets. Never infer a callback from the field offset alone.
 std::optional<BTFIntegerCallback>

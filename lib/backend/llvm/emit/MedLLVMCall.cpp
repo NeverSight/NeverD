@@ -2509,14 +2509,18 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     }
     auto *FPtr =
         Builder.CreateIntToPtr(Target, llvm::PointerType::get(*Ctx, 0));
-    Result =
+    auto *Call =
         Builder.CreateCall(IndirectFT, FPtr, CoercedArgs, AuthenticationBundles,
                            IRetTy->isVoidTy()    ? ""
                            : CoercedArgs.empty() ? "icall"
                                                  : "call");
+    Result = Call;
+    if (Op.IntegerCallSignature && !IndirectFT->isVarArg())
+      if (auto Prefix = i386LinuxWordRegparm(Img, Op, Call->arg_size()))
+        Call->addFnAttr(llvm::Attribute::get(*Ctx, LLVMSourceI386Regparm,
+                                             std::to_string(*Prefix)));
     if (CI && CI->IndirectResultArgument && TargetArch == Arch::AArch64)
-      if (auto *Made = llvm::dyn_cast<llvm::CallBase>(Result))
-        Made->addFnAttr(llvm::Attribute::get(*Ctx, kAArch64IndirectResultCall));
+      Call->addFnAttr(llvm::Attribute::get(*Ctx, kAArch64IndirectResultCall));
   }
 
   // Itanium call-site ranges are tight around individual calls rather than

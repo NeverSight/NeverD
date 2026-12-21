@@ -1197,8 +1197,9 @@ bool MedLLVMEmitter::emitX86Sideeffect(const MedOp &Op, Intrinsic IC,
         "x86 floating-point comparison intrinsic requires exact concrete "
         "emulation");
   if (IC == Intrinsic::X86LinuxVaStart || IC == Intrinsic::X86LinuxVaEnd) {
-    if (TargetArch != Arch::X64 || Op.NumInputs != 2 || Op.Output.Size ||
-        Op.Inputs[1].Size != 8 ||
+    if ((TargetArch != Arch::X64 && TargetArch != Arch::X86) ||
+        Op.NumInputs != 2 || Op.Output.Size ||
+        Op.Inputs[1].Size != (TargetArch == Arch::X64 ? 8 : 4) ||
         !Builder.GetInsertBlock()->getParent()->isVarArg())
       throw std::invalid_argument("invalid Linux va_list lifetime");
     auto *List = getVar(Op.Inputs[1], Builder);

@@ -7,7 +7,7 @@ add_neverd_component_library(NeverDIRMed
   X86/X86CpuidSubleaf.cpp
   X86/WindowsStartup.cpp
   X86/X64GuestEntry.cpp
-  X86/X64LinuxVariadic.cpp
+  X86/X86LinuxVariadic.cpp
   X86/X86LinuxCall.cpp
   X86/X86PlainFloating.cpp
   X86/X86AddressIndex.cpp
