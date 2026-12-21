@@ -342,10 +342,29 @@ def submit_pair(c, prompt, queued):
 def delivery(c, rows, events, expected):
     # Diagnose an interrupted first answer separately from a waiting
     # second question. Never include body text, prompts or service errors.
+    differences = []
+    for row, target in zip(rows, expected):
+        text = row["text"]
+        if text == target:
+            differences.append(None)
+            continue
+        offset = next(
+            (i for i, (a, b) in enumerate(zip(text, target)) if a != b),
+            min(len(text), len(target)),
+        )
+        differences.append(
+            dict(
+                offset=offset,
+                actualLength=len(text),
+                expectedLength=len(target),
+                whitespaceOnly=text.split() == target.split(),
+            )
+        )
     return dict(
         status=[r["status"] for r in rows],
         stop=[r.get("turnUsage", {}).get("stopReason") for r in rows],
-        exact=[r["text"] == s for r, s in zip(rows, expected)],
+        exact=[diff is None for diff in differences],
+        differences=differences,
         paused=c.state["queuePaused"],
         pending=len(c.state["pendingInputs"]),
         boundaryRetries=sum(e["kind"] == "source_boundary_retry" for e in events),
@@ -474,6 +493,154 @@ def queued_join(p, cap, mode):
         assert "[join-" not in exported and (expected in exported) == success
 
 
+SPACING_CASES = (
+    "seam",
+    "anchor",
+    "marked",
+    "digits",
+    "tab",
+    "newline",
+    "nbsp",
+    "trailing",
+    "trailing_break",
+    "mixed",
+    "still_wrong",
+    "clipped",
+    "unmarked",
+    "echo_conflict",
+    "echo_bad_retry",
+    "valid",
+    "layout",
+    "prose",
+)
+
+
+def queued_spacing(p, cap, mode):
+    # The old answer digest equated all of these spacing changes. Check
+    # the actual transcript and the next queued request, not just its status.
+    head = " ".join(map(str, range(1, 39))) + " "
+    remaining = " ".join(map(str, range(39, 101))) + " " + live.MARK
+    if mode == "digits":
+        head, remaining = head[:-1], " " + remaining
+    if mode == "layout":
+        head = head.replace(" ", "  ")
+        remaining = remaining.replace(" ", "  ")
+    if mode == "prose":
+        head = "A line of ordinary text, with its own layout."
+        remaining = "\n\n" + live.MARK
+    expected = head + remaining
+    anchor = "37 38 "
+    wrong = {
+        "seam": " " + remaining,
+        "anchor": anchor + " " + remaining,
+        "digits": " " + remaining,
+        "tab": remaining.replace(" ", "\t", 1),
+        "nbsp": remaining.replace(" ", "\u00a0", 1),
+        "newline": remaining.replace(" " + live.MARK, "\n" + live.MARK),
+        "trailing": remaining + " ",
+        "trailing_break": remaining + "\r\n",
+        "mixed": remaining.replace(" ", " \t", 1),
+    }.get(mode, remaining.replace(" ", "  ", 1))
+    retry = mode not in ("valid", "layout", "prose")
+    success = mode not in ("still_wrong", "clipped", "unmarked", "echo_conflict", "echo_bad_retry")
+
+    class Plan(list):
+        def __getitem__(self, i):
+            if i not in (4, 5) or (not retry and i == 5):
+                return super().__getitem__(i)
+            if not retry:
+                return replay.protocol_reply(p, remaining)
+            req = replay.server.requests[-1]
+            cue = replay.public_turns(req.get("input", req.get("messages")))[-1][1]
+            if cue == "Repeat exactly: JUNIPER":
+                return replay.protocol_reply(p, "JUNIPER")
+            join = re.search(r"\[join-[0-9a-f]{8}\]", cue)[0]
+            if i == 4:
+                if mode == "echo_conflict":
+                    return replay.protocol_reply(p, "38 " + wrong)
+                if mode == "echo_bad_retry":
+                    return replay.protocol_reply(p, "38 " + remaining)
+                return replay.protocol_reply(p, (join if mode == "marked" else "") + wrong)
+            if mode == "echo_conflict":
+                return replay.protocol_reply(p, wrong)
+            if mode == "unmarked":
+                return replay.protocol_reply(p, remaining)
+            if mode == "clipped":
+                return replay.length_stop(p, join + wrong)
+            return replay.protocol_reply(p, join + (remaining if success else wrong))
+
+    summary = replay.protocol_reply(p, replay.SUMMARY.replace("BLUE-KITE", live.MARK))
+    plan = Plan(
+        [
+            replay.length_stop(p, '{"facts":["unfinished'),
+            summary,
+            summary,
+            replay.length_stop(p, head),
+            None,
+        ]
+    )
+    if retry:
+        plan.append(None)
+    if success:
+        plan.append(replay.protocol_reply(p, "JUNIPER"))
+    with replay.case(
+        f"queued_spacing_{p}_{cap}_{mode}",
+        plan,
+        policy_test="control",
+        protocol=p,
+        model=replay.chat_model(p),
+        outputTokens=cap,
+        reasoningEffort="high",
+        contextTokens=live.WINDOW,
+    ) as c:
+        assert c.invoke("updateToolAccess", "chat-only")
+        c.book = c.book.resolve()
+        live.seed(c)
+        c.reopen()
+        rows = submit_pair(c, "Continue in the same format.", "Repeat exactly: JUNIPER")
+        result = delivery(c, rows, c.events(), (expected, "JUNIPER"))
+        assert c.context()["compactions"] == 1
+        assert result["boundaryRetries"] == int(retry), result
+        assert result["paused"] == (not success) and result["pending"] == int(not success)
+        assert all(w.get("max_output_tokens", w.get("max_tokens")) == cap for w in c.requests)
+        assert not any(w.get("tools") for w in c.requests)
+        if retry:
+            request = c.requests[5]
+            turns = replay.public_turns(request.get("input", request.get("messages")))
+            assert turns[-2] == ("assistant", head)
+        if success:
+            assert result["exact"] == [True, True] and result["differences"] == [None, None]
+            if mode == "valid":
+                # Even if an older workspace already contains a malformed
+                # success, the crossover must not grade its digest as exact.
+                changed = head + wrong
+                assert live.answer_digest(changed) == live.answer_digest(expected)
+                altered = [dict(rows[0], text=changed), rows[1]]
+                check = delivery(c, altered, (), (expected, "JUNIPER"))
+                assert check["exact"] == [False, True]
+                assert check["differences"] == [
+                    dict(
+                        offset=expected.index(" ", len(head)) + 1,
+                        actualLength=len(changed),
+                        expectedLength=len(expected),
+                        whitespaceOnly=True,
+                    ),
+                    None,
+                ]
+            assert result["status"] == ["succeeded"] * 2
+            request = c.requests[-1]
+            turns = replay.public_turns(request.get("input", request.get("messages")))
+            assert turns[-2] == ("assistant", expected)
+        else:
+            assert result["status"] == ["interrupted"] and result["stop"] == ["output_limit"]
+            assert rows[0]["text"].startswith(head.rstrip()) and live.MARK not in rows[0]["text"]
+        saved = [(row["status"], row["text"]) for row in rows]
+        c.reopen()
+        assert saved == [(row["status"], row["text"]) for row in c.rows[1::2]]
+        exported = c.export()
+        assert "[join-" not in exported and (expected in exported) == success
+
+
 def crossed(cli, model, service, cap, server, judge):
     # Use the same input on both arms, with the correction before the cut.
     n = 100 if cap == 128 else 300
@@ -510,10 +677,11 @@ def crossed(cli, model, service, cap, server, judge):
         events = [e for row in rows for e in journal if e.get("runId") == row["runId"]]
         attempts = live.posts(events, c.model, None, protocol)
         totals = c.context()["sessionTotals"]
+        # This fixture promises literal output. The general answer digest
+        # collapses whitespace and cannot qualify a delivery here.
+        outcome = delivery(c, rows, events, (expected, "JUNIPER"))
         checks = dict(
-            answers=[r["status"] for r in rows] == ["succeeded"] * 2
-            and [live.answer_digest(r["text"]) for r in rows]
-            == [live.answer_digest(a) for a in (expected, "JUNIPER")],
+            answers=outcome["status"] == ["succeeded"] * 2 and outcome["exact"] == [True, True],
             compaction=sum(e["kind"] == "context_compacted" for e in events) == 1
             and any(
                 e["kind"] == "context_compaction_started" and e["trigger"] == "capacity"
@@ -553,7 +721,6 @@ def crossed(cli, model, service, cap, server, judge):
         if server:
             assert len(server.requests) == totals["requests"]
             assert len(judges) == int(judge)
-        outcome = delivery(c, rows, events, (expected, "JUNIPER"))
         before = [(m["id"], m["text"]) for m in c.rows]
         c.reopen()
         checks["persisted"] = before == [(m["id"], m["text"]) for m in c.rows]
@@ -587,6 +754,8 @@ def run(args, model, server=None, output=None):
             for cap in (128, 512):
                 for mode in QUEUE_JOINS:
                     queued_join(protocol, cap, mode)
+                for mode in SPACING_CASES:
+                    queued_spacing(protocol, cap, mode)
         deadlines()
         panels(cli, model, server)
         assert live.effort_bands("deepseek", ["medium", "xhigh", "high"]) == ["high"]

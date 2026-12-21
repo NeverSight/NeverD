@@ -3330,6 +3330,16 @@ any limit. The ordinary queue drains only on success. A clipped, short
 or conflicting unmarked correction still keeps the draft and pauses
 queued input. Source-copy and explicit edit receipts remain separate.
 
+After compaction, a long generated DeepSeek row made of decimal fields
+separated by single spaces has another check. Harness verifies the text
+that would actually be appended after removing any verified echo, not
+the marker or the overlap. A duplicate separator, a tab or a line break
+in the fields, or trailing whitespace on completion requires a fresh
+marked continuation. A length stop may end on a single separator. The
+existing retry limit applies. Harness does not silently trim, normalize
+or rewrite the reply. This check is not a formatting rule for a quoted
+source line, a deliberately irregular draft, prose or code.
+
 For a unique numeric join, Harness does not quote the upcoming digits.
 The model can write a literal continuation or, for an unchanged copy,
 select an exact range of the current question. The latter is available
@@ -4163,9 +4173,12 @@ trials, including loopback-only route, model and retained-cut checks.
 `ChatDeepSeek` checks the shipped languages, synthetic receipt faults,
 projection across repeated cutoffs and transient retries, 12 small-budget
 checkpoint and control cases, 90 post-compaction continuation/queue cases,
-a separate frozen panel and the Auto/local-only crossover. The crossover
-reports per-answer delivery status, stop reason, exact match, queue state
-and boundary retry/confirmation counts without recording reply text.
+108 spacing cases, a separate frozen panel and the Auto/local-only
+crossover. Both answers in a crossover must match exactly, including
+whitespace; a normalized answer digest is not enough. Along with delivery
+status, queue state and boundary retry counts, a mismatch records the
+first differing character offset, lengths and whether only whitespace
+differs. No reply text is recorded.
 The crossover runs on the Morph route and each of the three native
 protocols for each configured Flash/Pro alias. These are loopback
 checks, not evidence of provider availability or answer quality.

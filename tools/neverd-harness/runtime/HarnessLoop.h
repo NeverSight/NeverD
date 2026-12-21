@@ -291,7 +291,7 @@ private:
     qsizetype Space = -1;
     QString Omit, Keep;
   } Edit;
-  bool DecimalLine = false;
+  bool DecimalLine = false, CheckFieldSpacing = false;
   qsizetype SourceTailAt = -1;
   bool RetryingBoundary = false, VerifyFieldSuffix = false;
   enum class TextFormat { Plain, Json, Csv };

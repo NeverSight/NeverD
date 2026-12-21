@@ -74,6 +74,31 @@ bool decimalCursor(QStringView text) {
                              [](QChar c) { return c == u' ' || c.isDigit(); });
 }
 
+// A generated decimal row has no source cursor. Only a uniform draft can
+// establish its separator. Compare the actual join and following fields;
+// never trim or rewrite whitespace in the public answer.
+bool conflictsWithFieldSpacing(QStringView draft, QStringView suffix,
+                               bool limited) {
+  bool separated = draft.endsWith(u' ');
+  bool inLabel = false;
+  for (const auto c : suffix) {
+    if (c.isSpace()) {
+      if (separated || c != u' ')
+        return true;
+      separated = true;
+    } else {
+      // A final label can follow the numbers. Do not impose the field
+      // layout on subsequent prose.
+      if (inLabel && separated)
+        return false;
+      inLabel |= !c.isDigit();
+      separated = false;
+    }
+  }
+  // A cutoff may land on the separator before the next field.
+  return !limited && separated;
+}
+
 // A conflict with the requested overlap is not permission to erase it.
 // Return a comparison candidate only. Even an empty candidate means the
 // join needs confirmation; nullopt means no conflict.
@@ -1237,7 +1262,8 @@ void HarnessLoop::appendText(const QString &text, const ModelTurn *final) {
       suffix = raw.sliced(literal.size());
       if (suffix.trimmed().isEmpty())
         return;
-    } else if (VerifyFieldSuffix && RequestedOverlap) {
+    } else if (VerifyFieldSuffix && RequestedOverlap &&
+               ContinuationPrefix.endsWith(u' ')) {
       const auto pair = QStringView(ContinuationPrefix).right(RequestedOverlap);
       if (const auto candidate = disputedFieldSuffix(pair, raw)) {
         // A generated sequence has no source to consult. Keep the whole
@@ -1249,12 +1275,25 @@ void HarnessLoop::appendText(const QString &text, const ModelTurn *final) {
             !candidate->startsWith(last) && !candidate->startsWith(pair) &&
             !candidate->startsWith(ContinuationPrefix) &&
             !candidate->contains(u"[join-") &&
+            (!CheckFieldSpacing ||
+             !conflictsWithFieldSpacing(ContinuationPrefix, *candidate,
+                                        false)) &&
             !Prompt.contains(ContinuationPrefix))
           DisputedSuffix = candidate->toString();
         return;
       }
     } else if (!AlternateMarker.isEmpty() && raw.startsWith(AlternateMarker)) {
       suffix = raw.sliced(AlternateMarker.size());
+    }
+    if (CheckFieldSpacing) {
+      // Validate what will actually be appended, not the echoed anchor
+      // or control frame. A marker cannot excuse an extra separator.
+      if (!marked)
+        suffix = raw.sliced(replayLength(ContinuationPrefix, raw,
+                                         RequestedOverlap, JoinMarker));
+      if (conflictsWithFieldSpacing(ContinuationPrefix, suffix,
+                                    final->OutputLimited))
+        return;
     }
     if (SourceTailAt >= 0) {
       const auto next = QStringView(Prompt).sliced(SourceTailAt);
@@ -1371,7 +1410,7 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
                                           qint64 &estimate) {
   RequestedOverlap = 0;
   SourceTailAt = -1;
-  DecimalLine = false;
+  DecimalLine = CheckFieldSpacing = false;
   SourceMarker.clear();
   Edit = {};
   BoundaryCursor.clear();
@@ -1527,9 +1566,17 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
                 "For ANY change, even whitespace, or if unsure, do NOT "
                 "select it. Write the literal continuation as follows: ";
     };
-    if (!spacedTail.isEmpty() &&
-        (RetryingBoundary ||
-         (unique && !structured() && !fenced && !multiline))) {
+    static const QRegularExpression singleSpacedFields(
+        QStringLiteral(R"(\A[0-9]+(?: [0-9]+)+ ?\z)"));
+    CheckFieldSpacing = Profile.deepSeekFamily() && !shortLine && at < 0 &&
+                        !structured() && !Checkpoint.isEmpty() &&
+                        singleSpacedFields.matchView(draft).hasMatch();
+    if (CheckFieldSpacing)
+      resume += "Keep one ASCII space between fields and before the ending. "
+                "No padding, line breaks or trailing whitespace. ";
+    if ((RetryingBoundary && (CheckFieldSpacing || !spacedTail.isEmpty())) ||
+        (!spacedTail.isEmpty() && unique && !structured() && !fenced &&
+         !multiline)) {
       // A unique source position needs no echo. Asking for both a marker
       // and an echo can duplicate the pair or consume a real repetition.
       VerifyFieldSuffix = true;
@@ -1543,12 +1590,17 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
         offerSource();
         resume += "Resume at the cut, not at the site of an edit. ";
       }
+      if (spacedTail.isEmpty())
+        resume += "Start with the marker below once. Include the separating "
+                  "space after the marker when starting the next field. ";
+      else
+        resume += "The draft already ends with a space. Start with the marker "
+                  "below once, then the NEXT field immediately against the "
+                  "closing bracket. No leading space. ";
       input.append(ProviderCodec::message(
           "user",
           resume +
-              "The draft already ends with a space. Start with the marker "
-              "below once, then the NEXT field immediately against the "
-              "closing bracket. No leading space. Do not echo the draft. "
+              "Do not echo the draft. "
               "Include each remaining field once, except for edits or "
               "repetitions explicitly required by the user. Stop at the "
               "requested end. No commentary. "
@@ -1685,7 +1737,7 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
                         : shortLine           ? end.trimmed()
                                               : end.sliced(space + 1);
       RequestedOverlap = tail.size();
-      VerifyFieldSuffix = !spacedTail.isEmpty();
+      VerifyFieldSuffix = !spacedTail.isEmpty() || CheckFieldSpacing;
       // A repeated value may be intentional. The model can mark a literal
       // suffix instead of echoing the overlap; no prompt vocabulary needed.
       if (AlternateMarker.isEmpty())
@@ -1703,7 +1755,7 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
                   "including its required ending, reply only with " +
                   CompletionMarker + ". Otherwise: ";
       }
-      if (VerifyFieldSuffix)
+      if (!spacedTail.isEmpty())
         resume += "Both fields below AND the final space have already "
                   "been written. Begin directly with the NEXT field, no "
                   "leading space. If echoing, echo the whole tail once, "
@@ -2810,7 +2862,7 @@ void HarnessLoop::finishOutputLimit(const QString &text, bool plainText) {
       emit textDelta(StreamedText.mid(skip));
     }
   }
-  if (MatchingLength && !DecimalLine) {
+  if (MatchingLength && !DecimalLine && !CheckFieldSpacing) {
     MatchingLength = 0;
     // The final heading may also be the draft's opening. A cutoff can
     // settle that ambiguity without another delta to flush the match.
@@ -5480,7 +5532,7 @@ bool HarnessLoop::applySteering() {
     CompletionMarker.clear();
     RetryingBoundary = VerifyFieldSuffix = false;
     SourceTailAt = -1;
-    DecimalLine = false;
+    DecimalLine = CheckFieldSpacing = false;
     SourceMarker.clear();
     Edit = {};
     DisputedSuffix.clear();
