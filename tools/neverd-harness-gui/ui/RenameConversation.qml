@@ -4,7 +4,7 @@ import QtQuick.Layouts
 import NeverD.Harness
 
 // Keep the original target even if the list is refreshed while typing.
-Dialog {
+SheetDialog {
     id: dialog
     required property var backend
     property string projectId
@@ -25,7 +25,7 @@ Dialog {
         if (saveButton.enabled && backend.renameSession(projectId, sessionId, sideChatId, name.text))
             close()
     }
-    anchors.centerIn: parent
+    moveHandle: heading
     width: Math.min(Math.max(440, 24 * Theme.baseMetrics.height), parent.width - 48)
     padding: Theme.spaceMedium
     modal: true
@@ -49,7 +49,7 @@ Dialog {
         RowLayout {
             Layout.fillWidth: true
             spacing: Theme.spaceSmall
-            Icon { name: dialog.sideChatId ? "comment" : "folder"; color: Theme.secondary }
+            Icon { name: dialog.sideChatId ? "comment" : "folder"; color: dialog.sideChatId ? Theme.secondary : Theme.folderInk }
             Label {
                 Layout.fillWidth: true
                 textFormat: Text.PlainText

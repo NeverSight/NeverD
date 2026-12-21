@@ -28,6 +28,17 @@ retain the upstream SVG path data, combined by glyph and tinted for the current
 theme in Qt Quick. Comments identify each original icon. Notices and license
 are embedded in Harness and installed under `share/neverd-harness-gui/licenses/icons`.
 
+[Harness file icons](tools/neverd-harness-gui/ui/Seti.js) use
+[Seti](https://github.com/jesseweed/seti-ui/tree/2d6c5e68b4ded73c92dac291845ee44e1182d511)
+by Jesse Weed, distributed in
+[Visual Studio Code](https://github.com/microsoft/vscode/tree/fd90a6deb021003d28f232fd2199a70348aa3d28/extensions/theme-seti)
+by Microsoft. [Both MIT notices](tools/neverd-harness-gui/resources/Seti-LICENSE.txt)
+ship with the icon licenses above. The [offline importer](scripts/import_harness_seti.py)
+pins the theme and font hashes, converts the glyphs to centered vector paths
+and combines the theme associations with the built-in language manifests.
+Harness adapts the ink for contrast and supplies additional reader suffixes.
+This does not grant rights to any trademarks.
+
 ## SQLite
 
 The SDK and desktop share a native NDDB reader built with the unchanged SQLite

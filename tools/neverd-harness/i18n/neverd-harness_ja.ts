@@ -146,6 +146,34 @@
         <source>Preview change</source>
         <translation>変更をプレビュー</translation>
     </message>
+    <message>
+        <source>Insert line above</source>
+        <translation>上に行を挿入</translation>
+    </message>
+    <message>
+        <source>Insert line below</source>
+        <translation>下に行を挿入</translation>
+    </message>
+    <message>
+        <source>Delete line</source>
+        <translation>行を削除</translation>
+    </message>
+    <message>
+        <source>Stage selected lines</source>
+        <translation>選択した行をステージ</translation>
+    </message>
+    <message>
+        <source>Unstage selected lines</source>
+        <translation>選択した行のステージを解除</translation>
+    </message>
+    <message>
+        <source>Both sides of a replacement are included.</source>
+        <translation>置換前と置換後の行をまとめて扱います。</translation>
+    </message>
+    <message>
+        <source>No changes selected</source>
+        <translation>変更が選択されていません</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -311,6 +339,10 @@
     <message>
         <source>Pushed to remote.</source>
         <translation>リモートにプッシュしました。</translation>
+    </message>
+    <message>
+        <source>Description (optional)</source>
+        <translation>説明（任意）</translation>
     </message>
 </context>
 <context>
@@ -4454,6 +4486,10 @@ Notes, scripts and reports appear here.</source>
         <source>Use one HTTPS, SSH or local address without a password, token or query.</source>
         <translation>パスワード、トークン、クエリを含まない HTTPS、SSH、ローカルのいずれかのアドレスを 1 つ指定してください。</translation>
     </message>
+    <message>
+        <source>Include the change to the final newline in your selection.</source>
+        <translation>ファイル末尾の改行の変更も選択してください。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -5762,8 +5798,8 @@ Notes, scripts and reports appear here.</source>
         <translation>行を移動</translation>
     </message>
     <message>
-        <source>Stage or unstage block</source>
-        <translation>変更のステージと解除</translation>
+        <source>Stage or unstage selection or block</source>
+        <translation>選択行またはブロックのステージ切り替え</translation>
     </message>
     <message>
         <source>Preview next change</source>
@@ -5772,6 +5808,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Preview previous change</source>
         <translation>前の変更をプレビュー</translation>
+    </message>
+    <message>
+        <source>Line editing</source>
+        <translation>行の編集</translation>
     </message>
 </context>
 <context>

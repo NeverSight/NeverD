@@ -146,6 +146,34 @@
         <source>Preview change</source>
         <translation>Aperçu de la modification</translation>
     </message>
+    <message>
+        <source>Insert line above</source>
+        <translation>Insérer une ligne au-dessus</translation>
+    </message>
+    <message>
+        <source>Insert line below</source>
+        <translation>Insérer une ligne en dessous</translation>
+    </message>
+    <message>
+        <source>Delete line</source>
+        <translation>Supprimer la ligne</translation>
+    </message>
+    <message>
+        <source>Stage selected lines</source>
+        <translation>Indexer les lignes sélectionnées</translation>
+    </message>
+    <message>
+        <source>Unstage selected lines</source>
+        <translation>Désindexer les lignes sélectionnées</translation>
+    </message>
+    <message>
+        <source>Both sides of a replacement are included.</source>
+        <translation>Le remplacement inclut à la fois l’ancienne et la nouvelle ligne.</translation>
+    </message>
+    <message>
+        <source>No changes selected</source>
+        <translation>Aucune modification sélectionnée</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -311,6 +339,10 @@
     <message>
         <source>Pushed to remote.</source>
         <translation>Envoi au dépôt distant terminé.</translation>
+    </message>
+    <message>
+        <source>Description (optional)</source>
+        <translation>Description (facultatif)</translation>
     </message>
 </context>
 <context>
@@ -4454,6 +4486,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <source>Use one HTTPS, SSH or local address without a password, token or query.</source>
         <translation>Indiquez une seule adresse HTTPS, SSH ou locale sans mot de passe, jeton ni paramètres de requête.</translation>
     </message>
+    <message>
+        <source>Include the change to the final newline in your selection.</source>
+        <translation>Sélectionnez aussi la modification du saut de ligne final.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -5762,8 +5798,8 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <translation>Déplacer la ligne</translation>
     </message>
     <message>
-        <source>Stage or unstage block</source>
-        <translation>Indexer ou désindexer le bloc</translation>
+        <source>Stage or unstage selection or block</source>
+        <translation>Indexer ou désindexer la sélection ou le bloc</translation>
     </message>
     <message>
         <source>Preview next change</source>
@@ -5772,6 +5808,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>Preview previous change</source>
         <translation>Aperçu de la modification précédente</translation>
+    </message>
+    <message>
+        <source>Line editing</source>
+        <translation>Édition de lignes</translation>
     </message>
 </context>
 <context>

@@ -72,7 +72,8 @@ Flickable {
                     anchors.left: parent.left
                     anchors.right: remove.left
                     height: parent.height
-                    glyph: referenceRow.excerpt ? "quote" : referenceRow.modelData.kind === "file" ? "file" : "link"
+                    glyph: referenceRow.excerpt ? "quote" : referenceRow.modelData.kind === "file"
+                           ? Theme.fileGlyph(referenceRow.modelData.path || referenceRow.modelData.title) : "link"
                     clipGlyph: referenceRow.clipped
                     font.pointSize: Theme.smallPointSize
                     text: referenceRow.caption
@@ -135,7 +136,10 @@ Flickable {
             spacing: Theme.spaceSmall
             RowLayout {
                 spacing: Theme.spaceSmall
-                Icon { name: details.reference?.kind === "selection" ? "quote" : details.readable ? "file" : "link" }
+                Icon {
+                    name: details.reference?.kind === "selection" ? "quote" : details.readable
+                          ? Theme.fileGlyph(details.reference.path || details.reference.title) : "link"
+                }
                 Label {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0

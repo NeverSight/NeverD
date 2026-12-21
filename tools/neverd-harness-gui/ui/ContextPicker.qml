@@ -3,13 +3,13 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import NeverD.Harness
 
-Dialog {
+SheetDialog {
     id: picker
     required property var backend
     required property string previewLabel
     property bool side: false
     signal addObjectRequested()
-    parent: Overlay.overlay; anchors.centerIn: parent
+    parent: Overlay.overlay
     width: Math.min(560, parent.width - 48)
     height: Math.min(implicitHeight, parent.height - 48)
     modal: true
@@ -92,8 +92,8 @@ Dialog {
             }
             ActionButton {
                 visible: !!picker.previewLabel
-                glyph: "file"
-                glyphColor: Theme.activityInk
+                glyph: Theme.fileGlyph(picker.backend.previewTitle)
+                glyphColor: Theme.fileInk(glyph)
                 text: qsTr("Attach the current file: %1").arg(picker.previewLabel)
                 compactFace: true
                 Layout.maximumWidth: form.availableWidth

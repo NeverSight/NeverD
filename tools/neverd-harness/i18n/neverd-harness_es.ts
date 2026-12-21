@@ -146,6 +146,34 @@
         <source>Preview change</source>
         <translation>Vista previa del cambio</translation>
     </message>
+    <message>
+        <source>Insert line above</source>
+        <translation>Insertar línea arriba</translation>
+    </message>
+    <message>
+        <source>Insert line below</source>
+        <translation>Insertar línea debajo</translation>
+    </message>
+    <message>
+        <source>Delete line</source>
+        <translation>Eliminar línea</translation>
+    </message>
+    <message>
+        <source>Stage selected lines</source>
+        <translation>Preparar líneas seleccionadas</translation>
+    </message>
+    <message>
+        <source>Unstage selected lines</source>
+        <translation>Retirar líneas seleccionadas</translation>
+    </message>
+    <message>
+        <source>Both sides of a replacement are included.</source>
+        <translation>Se incluyen las líneas anteriores y las nuevas de cada sustitución.</translation>
+    </message>
+    <message>
+        <source>No changes selected</source>
+        <translation>Ningún cambio seleccionado</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -311,6 +339,10 @@
     <message>
         <source>Pushed to remote.</source>
         <translation>Enviado al remoto.</translation>
+    </message>
+    <message>
+        <source>Description (optional)</source>
+        <translation>Descripción (opcional)</translation>
     </message>
 </context>
 <context>
@@ -4454,6 +4486,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <source>Use one HTTPS, SSH or local address without a password, token or query.</source>
         <translation>Usa una sola dirección HTTPS, SSH o local sin contraseña, token ni parámetros de consulta.</translation>
     </message>
+    <message>
+        <source>Include the change to the final newline in your selection.</source>
+        <translation>Incluye el cambio del salto de línea final en la selección.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -5762,8 +5798,8 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <translation>Mover línea</translation>
     </message>
     <message>
-        <source>Stage or unstage block</source>
-        <translation>Preparar o retirar bloque</translation>
+        <source>Stage or unstage selection or block</source>
+        <translation>Preparar o retirar la selección o el bloque</translation>
     </message>
     <message>
         <source>Preview next change</source>
@@ -5772,6 +5808,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Preview previous change</source>
         <translation>Vista previa del cambio anterior</translation>
+    </message>
+    <message>
+        <source>Line editing</source>
+        <translation>Edición de líneas</translation>
     </message>
 </context>
 <context>

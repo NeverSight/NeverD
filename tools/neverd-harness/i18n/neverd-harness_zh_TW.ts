@@ -146,6 +146,34 @@
         <source>Preview change</source>
         <translation>預覽變更</translation>
     </message>
+    <message>
+        <source>Insert line above</source>
+        <translation>在上方插入一行</translation>
+    </message>
+    <message>
+        <source>Insert line below</source>
+        <translation>在下方插入一行</translation>
+    </message>
+    <message>
+        <source>Delete line</source>
+        <translation>刪除行</translation>
+    </message>
+    <message>
+        <source>Stage selected lines</source>
+        <translation>暫存選取行</translation>
+    </message>
+    <message>
+        <source>Unstage selected lines</source>
+        <translation>取消暫存選取行</translation>
+    </message>
+    <message>
+        <source>Both sides of a replacement are included.</source>
+        <translation>取代時會一併處理原行和新行。</translation>
+    </message>
+    <message>
+        <source>No changes selected</source>
+        <translation>未選取變更</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -311,6 +339,10 @@
     <message>
         <source>Pushed to remote.</source>
         <translation>已推送至遠端。</translation>
+    </message>
+    <message>
+        <source>Description (optional)</source>
+        <translation>補充說明（選填）</translation>
     </message>
 </context>
 <context>
@@ -4454,6 +4486,10 @@ Notes, scripts and reports appear here.</source>
         <source>Use one HTTPS, SSH or local address without a password, token or query.</source>
         <translation>請使用單一 HTTPS、SSH 或本機位址，不含密碼、權杖或查詢參數。</translation>
     </message>
+    <message>
+        <source>Include the change to the final newline in your selection.</source>
+        <translation>請一併選取檔案結尾的換行變更。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -5762,8 +5798,8 @@ Notes, scripts and reports appear here.</source>
         <translation>移動行</translation>
     </message>
     <message>
-        <source>Stage or unstage block</source>
-        <translation>暫存或取消暫存目前區塊</translation>
+        <source>Stage or unstage selection or block</source>
+        <translation>暫存或取消暫存選取行或整個區塊</translation>
     </message>
     <message>
         <source>Preview next change</source>
@@ -5772,6 +5808,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Preview previous change</source>
         <translation>預覽上一處變更</translation>
+    </message>
+    <message>
+        <source>Line editing</source>
+        <translation>行編輯</translation>
     </message>
 </context>
 <context>

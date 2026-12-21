@@ -247,7 +247,7 @@ ToolButton {
             }
         }
     }
-    Dialog {
+    SheetDialog {
         id: review
         property var snapshot: ({})
         property var selected: null
@@ -292,7 +292,7 @@ ToolButton {
         }
         readonly property string branchId: selected ? (selected.branchable ? selected.id : "") : (snapshot.branchId || "")
         parent: Overlay.overlay
-        anchors.centerIn: parent
+        moveHandle: reviewTitle
         width: Math.min(490, parent ? parent.width - 32 : 490)
         modal: true
         focus: true
@@ -310,6 +310,7 @@ ToolButton {
                 color: Theme.secondary
             }
             SheetHeading {
+                id: reviewTitle
                 glyph: "link"
                 padding: 0
                 Layout.fillWidth: true

@@ -5,7 +5,7 @@ import NeverD.Harness
 
 // Saving the optional tool and sending a manual question are separate actions.
 // Neither action changes the chat model or sends the user's composer draft.
-Dialog {
+SheetDialog {
     id: dialog
     required property var editor
     readonly property var backend: editor.transcript?.backend ?? null
@@ -21,7 +21,7 @@ Dialog {
                                   || model.text.trim() !== (baseline.advisorModel || "")
     readonly property bool ready: !!model.text.trim() && !model.inputMethodComposing
     parent: Overlay.overlay
-    anchors.centerIn: parent
+    moveHandle: advisorTitle
     width: Math.min(560, parent ? parent.width - 48 : 560)
     height: Math.min(implicitHeight, parent ? parent.height - 48 : implicitHeight)
     modal: true
@@ -98,6 +98,7 @@ Dialog {
             RowLayout {
                 Layout.fillWidth: true
                 SheetHeading {
+                    id: advisorTitle
                     glyph: "comment"
                     padding: 0
                     text: qsTr("Advisor")

@@ -9,6 +9,7 @@ import NeverD.Harness
 FocusScope {
     id: split
     required property ProjectGit revision
+    required property Menu textMenu
     required property string language
     required property font codeFont
     required property int patchRow
@@ -21,6 +22,7 @@ FocusScope {
     readonly property real half: Math.floor((view.width - 1) / 2)
     readonly property int activeLine: revision.splitLine(patchRow)
     property bool movingCaret: false
+    readonly property point selectedLines: before.selection.x ? before.selection : after.selection
     FontMetrics { id: metrics; font: split.codeFont }
 
     function alignRows() {
@@ -85,6 +87,9 @@ FocusScope {
         required property string caption
         readonly property alias input: code
         readonly property alias document: source
+        readonly property point selection: code.selectionStart !== code.selectionEnd
+            ? Qt.point(source.lineAt(code.selectionStart), source.lineAt(code.selectionEnd - 1))
+            : Qt.point(0, 0)
         readonly property int cursorLine: code.cursorPosition ? source.lineAt(code.cursorPosition) : 1
         readonly property color mark: original ? Theme.replySyntax.removed : Theme.replySyntax.added
         readonly property var syntaxPalette: Theme.replySyntax
@@ -92,6 +97,7 @@ FocusScope {
         width: split.half
         height: view.contentHeight
         function goTo(line) {
+            code.deselect()
             code.cursorPosition = Math.max(0, source.lineStart(line))
         }
         function updateRows() {
@@ -127,6 +133,8 @@ FocusScope {
                 readonly property point numbers: split.revision.lineNumbers(row)
                 readonly property int number: side.original ? numbers.x : numbers.y
                 readonly property bool changed: number !== 0 && pair.x !== pair.y
+                readonly property bool picked: changed && split.revision.canStageHunk
+                    && entry.number >= split.selectedLines.x && entry.number <= split.selectedLines.y
                 readonly property point span: changed ? split.revision.splitSpan(row) : Qt.point(0, 0)
                 width: side.width
                 readonly property int next: source.lineStart((entry?.number ?? 0) + 1)
@@ -135,12 +143,12 @@ FocusScope {
                 Rectangle {
                     anchors.fill: parent
                     color: !strip.row || !strip.number ? Theme.replyHeader
-                         : strip.changed && !Theme.highContrast ? Theme.tint(side.mark, Theme.light ? 0.075 : 0.085)
+                         : strip.changed && !Theme.highContrast ? Theme.diffPaper(side.mark, strip.picked)
                          : "transparent"
                 }
                 Rectangle {
                     visible: strip.changed
-                    width: 2
+                    width: strip.picked ? 4 : 2
                     height: parent.height
                     color: side.mark
                 }
@@ -150,10 +158,10 @@ FocusScope {
                     visible: strip.row && !strip.number && split.activeLine === strip.entry?.number
                     width: 2
                     height: parent.height
-                    color: Theme.focusBorder
+                    color: Theme.quiet
                 }
-                // Underline the changed fragment, not a second opaque fill
-                // over syntax colours. Keep it clipped behind the gutter.
+                // A translucent word mark stays behind the syntax colours.
+                // Keep it clipped to the text area, outside the gutter.
                 Rectangle {
                     readonly property int start: strip.entry?.position ?? 0
                     readonly property real first: strip.span.y ? code.positionToRectangle(start + strip.span.x).x : 0
@@ -161,9 +169,12 @@ FocusScope {
                     visible: width > 0
                     x: split.gutter + Math.max(0, Math.min(first, last) - view.contentX)
                     width: Math.max(0, Math.min(side.width, split.gutter + Math.max(first, last) - view.contentX) - x)
-                    height: Theme.highContrast ? 2 : 1
-                    y: strip.height - height
-                    color: side.mark
+                    height: strip.rect.height
+                    y: strip.rect.y - strip.y
+                    radius: 2
+                    color: Theme.highContrast ? "transparent" : Theme.tint(side.mark, strip.picked ? 0.11 : 0.15)
+                    border.width: Theme.highContrast ? 1 : 0
+                    border.color: side.mark
                 }
                 Text {
                     width: split.gutter - Theme.spaceMedium
@@ -202,7 +213,11 @@ FocusScope {
                 selectionColor: Theme.passageSelection
                 selectedTextColor: Theme.passageSelectionText
                 Accessible.name: side.caption
-                ContextMenu.menu: EditMenu { editor: side.input }
+                ContextMenu.menu: split.textMenu
+                onActiveFocusChanged: if (activeFocus) {
+                    const peer = side.original ? after : before
+                    peer.input.deselect()
+                }
                 onCursorPositionChanged: split.activate(side)
                 onContentHeightChanged: Qt.callLater(side.updateRows)
             }
