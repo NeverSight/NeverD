@@ -5996,7 +5996,7 @@ private slots:
                     {"finishedTools", 0},
                     {"activeTools", 0}};
     bool judging = false, delegating = false;
-    QString modelPhase;
+    qint64 workerOutputAtMs = -1;
     const auto publish = [&] {
       const auto children = [&](const QString &name) {
         if (!delegating)
@@ -6005,12 +6005,12 @@ private slots:
                                        {"depth", 1},
                                        {"label", "first"},
                                        {"state", "succeeded"}}};
-        if (!modelPhase.isEmpty())
+        if (workerOutputAtMs >= 0)
           tasks.append(QVariantMap{{"runId", "live"},
                                    {"depth", 1},
                                    {"label", "batch_check"},
                                    {"state", "running"},
-                                   {"modelPhase", modelPhase},
+                                   {"modelOutputAtMs", workerOutputAtMs},
                                    {"steps", 1}});
         tasks.append(QVariantMap{{"runId", "live"},
                                  {"depth", 1},
@@ -6128,7 +6128,7 @@ private slots:
     // worker has not received model output until its first decoded delta.
     run["activeTools"] = 2;
     run["tool"] = "spawn_subagent";
-    modelPhase = "waiting";
+    workerOutputAtMs = 0;
     publish();
     QTRY_VERIFY(progress().contains("Subtasks finished: 1/3"));
     QVERIFY(progress().contains("Queued: 1"));
@@ -6138,14 +6138,21 @@ private slots:
       return item ? item->property("text").toString() : QString{};
     };
     QTRY_COMPARE(childActivity(), "Waiting for the model…");
-    modelPhase = "receiving";
+    workerOutputAtMs = QDateTime::currentMSecsSinceEpoch();
     publish();
     QTRY_COMPARE(childActivity(), "Receiving model output…");
-    run["lastActivityAtMs"] = QDateTime::currentMSecsSinceEpoch() - 65000;
+    // Another worker still sends deltas. Its output must not keep this
+    // worker in the receiving phase, or mark the entire run as silent.
+    run["lastActivityAtMs"] = workerOutputAtMs;
+    workerOutputAtMs -= 65000;
     publish();
     QTRY_COMPARE(childActivity(), "Waiting for the model…");
+    QVERIFY(!progress().contains("No update for"));
+    run["lastActivityAtMs"] = workerOutputAtMs;
+    publish();
+    QTRY_VERIFY(progress().contains("No update for"));
     run["lastActivityAtMs"] = QDateTime::currentMSecsSinceEpoch();
-    modelPhase.clear();
+    workerOutputAtMs = -1;
     // A streaming side answer owns its Copy button. No orphan tools row
     // below the execution log, even when the effort description wraps.
     delegating = false;

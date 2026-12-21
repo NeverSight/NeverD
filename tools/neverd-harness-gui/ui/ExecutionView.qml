@@ -14,6 +14,7 @@ ColumnLayout {
     property bool hasReply: false
     property string elapsed: ""
     property string quiet: ""
+    property double quietCutoff: 0
     property var sessionId
     property var progress: []
     signal followupRequested(string prompt)
@@ -122,8 +123,8 @@ ColumnLayout {
                     : modelData.state === "succeeded" ? qsTr("Concluded")
                     : modelData.state === "failed" ? qsTr("Not completed; see details")
                     : modelData.state === "cancelled" ? qsTr("Stopped")
-                    : modelData.modelPhase === "receiving" && !trace.quiet ? qsTr("Receiving model output…")
-                    : modelData.modelPhase ? qsTr("Waiting for the model…")
+                    : modelData.modelOutputAtMs > trace.quietCutoff ? qsTr("Receiving model output…")
+                    : modelData.modelOutputAtMs !== undefined ? qsTr("Waiting for the model…")
                     : modelData.activity === "nd_query" ? qsTr("Querying NeverD")
                     : modelData.activity || qsTr("Preparing analysis")
                 color: modelData.state === "failed" ? Theme.error : Theme.secondary

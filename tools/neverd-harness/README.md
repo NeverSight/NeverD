@@ -3185,8 +3185,9 @@ text. A checked submission appears only after validation.
 
 A status line distinguishes waiting, receiving model output, writing a reply
 and tool activity. After 15 seconds without a new event it also shows the
-time since the last update. Decoded output from a child counts; network
-heartbeats do not. Silence does not imply a timeout or trigger a retry.
+time since the last update. Decoded output from a child counts for the run
+and that child, never for another worker. Network heartbeats do not count.
+Silence does not imply a timeout or trigger a retry.
 It shows the current or latest tool, concurrent calls, step, results, failures
 and saved evidence when available. Expand the arrow for the execution log and
 token usage. The folded status uses live counters without loading log details.

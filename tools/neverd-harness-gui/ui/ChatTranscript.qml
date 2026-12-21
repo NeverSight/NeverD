@@ -34,11 +34,9 @@ ListView {
     readonly property double started: liveRun ? Date.parse(messages[messages.length - 1].createdAt) : NaN
     readonly property string elapsed: Number.isFinite(started) && clock.now >= started
                                       ? Theme.duration(clock.now - started) : ""
-    readonly property string quiet: {
-        if (!liveRun?.lastActivityAtMs || !liveRun.quietAfterMs) return ""
-        const idle = clock.now - liveRun.lastActivityAtMs
-        return idle >= liveRun.quietAfterMs ? qsTr("No update for %1").arg(Theme.duration(idle)) : ""
-    }
+    readonly property double quietCutoff: liveRun?.quietAfterMs ? Math.max(0, clock.now - liveRun.quietAfterMs) : 0
+    readonly property string quiet: liveRun?.lastActivityAtMs && liveRun.lastActivityAtMs <= quietCutoff
+                                    ? qsTr("No update for %1").arg(Theme.duration(clock.now - liveRun.lastActivityAtMs)) : ""
     Timer {
         id: clock
         property double now: 0
@@ -1096,6 +1094,7 @@ ListView {
                     active: messageRow.entry.status === "running"
                     elapsed: active && runId === messageList.liveRun?.id ? messageList.elapsed : ""
                     quiet: active && runId === messageList.liveRun?.id ? messageList.quiet : ""
+                    quietCutoff: active && runId === messageList.liveRun?.id ? messageList.quietCutoff : 0
                     usage: active ? messageList.owner?.contextUsage || ({}) : ({})
                     progress: active ? messageList.owner?.progress || [] : []
                     sessionId: messageList.sideContext ? messageList.owner?.id : backend?.activeProject?.sessionId

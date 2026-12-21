@@ -2084,9 +2084,11 @@ QVariantMap ResearchRuntime::progressRow(qsizetype index,
   const auto context = loop.contextUsage();
   row["context"] = context;
   const auto &client = loop.modelClient();
+  // Absent outside a model request, zero until the first decoded delta.
+  // A sibling can keep the run active while this worker goes quiet.
   if (client.running() && !context.value("compacting").toBool() &&
       !context.value("judgingEffort").toBool())
-    row["modelPhase"] = client.lastProgressAtMs() ? "receiving" : "waiting";
+    row["modelOutputAtMs"] = client.lastProgressAtMs();
   return row;
 }
 

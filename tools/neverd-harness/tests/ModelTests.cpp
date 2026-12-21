@@ -6285,7 +6285,8 @@ private slots:
                              toolCall("spawn_subagent", "queued", second)}));
     QVERIFY(server.waitForRequest(1));
     QTRY_COMPARE(runtime.progress().size(), 3);
-    QCOMPARE(runtime.progress().at(1).toMap()["modelPhase"], "waiting");
+    QCOMPARE(runtime.progress().at(1).toMap()["modelOutputAtMs"], 0LL);
+    QVERIFY(!runtime.progress().last().toMap().contains("modelOutputAtMs"));
     QCOMPARE(runtime.progress().last().toMap()["state"], "queued");
     const auto input = [&](int n) {
       return QJsonDocument(server.Requests[n]["input"].toArray()).toJson();
@@ -9775,12 +9776,13 @@ private slots:
     QTest::qWait(50);
     QCOMPARE(run()["lastActivityAtMs"].toLongLong(), start);
     QVERIFY(!run()["receiving"].toBool());
-    QCOMPARE(runtime.progress().first().toMap()["modelPhase"], "waiting");
+    QCOMPARE(runtime.progress().first().toMap()["modelOutputAtMs"], 0LL);
     socket->write(sseEvent({{"type", "response.reasoning_summary_text.delta"},
                             {"delta", "not a public answer"}}));
     socket->flush();
     QTRY_VERIFY(run()["receiving"].toBool());
-    QCOMPARE(runtime.progress().first().toMap()["modelPhase"], "receiving");
+    QCOMPARE(runtime.progress().first().toMap()["modelOutputAtMs"],
+             run()["lastActivityAtMs"]);
     QVERIFY(run()["lastActivityAtMs"].toLongLong() > start);
     QVERIFY(text.isEmpty());
     QVERIFY(
@@ -9789,7 +9791,7 @@ private slots:
     QTRY_COMPARE(done.size(), 1);
     QVERIFY(!run().contains("lastActivityAtMs"));
     QVERIFY(!run().contains("receiving"));
-    QVERIFY(!runtime.progress().first().toMap().contains("modelPhase"));
+    QVERIFY(!runtime.progress().first().toMap().contains("modelOutputAtMs"));
   }
   void modelStreamUsesProgressTimeout_data() {
     QTest::addColumn<bool>("progress");
