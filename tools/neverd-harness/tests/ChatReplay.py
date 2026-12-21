@@ -216,8 +216,9 @@ class Handler(BaseHTTPRequestHandler):
             emit(reply)
             self.wfile.write(b"0\r\n\r\n")
             return
-        if mode == "hold_text":
-            emit(frame(TAIL))
+        if mode in ("hold_empty", "hold_text"):
+            if mode == "hold_text":
+                emit(frame(TAIL))
             self.rfile.read(1)  # Keep streaming until the test closes the CLI.
             return
         if mode == "timed":
@@ -438,15 +439,16 @@ class Workspace:
     def usage(self):
         return self.state["contextUsage"]
 
-    def journal(self, state):
+    def journal(self, state, *, after_requests=0):
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
-            for path in self.book.rglob("retry.json"):
-                entry = json.loads(path.read_bytes())
-                if entry["state"] == state:
-                    return entry
+            if len(self.requests) >= after_requests:
+                for path in self.book.rglob("retry.json"):
+                    entry = json.loads(path.read_bytes())
+                    if entry["state"] == state:
+                        return entry
             time.sleep(0.04)
-        raise AssertionError(f"Missing retry state: {state}")
+        raise AssertionError(f"Missing retry state: {state} ({len(self.requests)} requests)")
 
     def context(self, side=False):
         return (self.side if side else self.state)["contextUsage"]
@@ -1023,16 +1025,16 @@ def quality():
         assert not c.usage.get("textOnlyHistory") and "The wind" not in str(c.last)
     for side in (False, True):
         for waiting in (True, False):
-            plan = [(429, "120")] if waiting else [BUSY, "quiet"]
+            plan = [(429, "120")] if waiting else [BUSY, "hold_empty"]
             with case(f"restart_{side}_{waiting}", plan) as c:
                 if side:
                     assert c.invoke("createSideChat")
                 c.submit(QUESTION, side)
-                entry = c.journal("scheduled" if waiting else "started")
+                # The CLI replaces the scheduled receipt before posting the
+                # retry. Don't hold it open during replacement on Windows.
+                # Keep the reply pending until the simulated crash.
+                entry = c.journal("scheduled" if waiting else "started", after_requests=len(plan))
                 assert QUESTION not in str(entry)
-                deadline = time.monotonic() + 3
-                while len(c.requests) < len(plan) and time.monotonic() < deadline:
-                    time.sleep(0.03)
                 assert len(c.requests) == len(plan)
                 c.reopen(crash=True)
                 state = c.side if side else c.state
