@@ -19287,6 +19287,13 @@ comparison tests the word loaded at that exact address: the same SSA
 index, plus the same field of the same stated data object. Test with
 the data moved away from the original image.
 
+A safe list iterator can read the next pointer before checking for the
+end of the list. In a linked x86-64 kernel, an unpatched two-pointer
+data object whose initial links both point back to itself identifies a
+circular head. Rebase a branch comparison with that head only if the
+same block also reads a flat pointer through the exact SSA cursor being
+compared. The initial links do not justify folding either runtime load.
+
 In linked x86 Linux, `raw_pci_read` and `raw_pci_write` forward domain,
 bus, devfn, register, length and an output pointer or a 32-bit value.
 Bind the six positions before SSA at the direct call, definition and

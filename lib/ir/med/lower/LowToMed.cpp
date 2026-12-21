@@ -112,6 +112,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Debug.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -569,12 +570,24 @@ bool inheritedHead(const BinaryImage &Image,
   return false;
 }
 
-// A compiler can form both (base + index) and (base + field + index)
-// independently and test whether the pointer read at the latter address
-// points to itself. The displacement of the LEA is already an address;
-// the ADD immediate is not. Prove the equality of the two addresses in
-// local SSA before extending the relocation to that single occurrence.
-void bindIndexedHead(MedBlock &B, const BinaryImage &Image) {
+// A safe list walk may prefetch cursor->next before testing cursor
+// against the head. Its two initial links prove the identity of the
+// head, never the runtime contents of either mutable link.
+bool isCircularListHead(const BinaryImage &Image, va_t Head) {
+  if (!Head || Head % 8 || !Image.LoadsAtLinkAddress || Image.IsRelocatable)
+    return false;
+  const auto *S = Image.findSymbolAt(Head);
+  if (!S || S->Size != 16 || S->Name.empty() || S->IsFunc || S->IsSection ||
+      S->IsBoundaryGuess || S->Origin != NameOrigin::Stated ||
+      !Image.isDataAddress(Head) || Image.hasBytePatchIn(Head, 16) ||
+      isLinkedPerCpuOffset(Image, Head))
+    return false;
+  const auto *Data = Image.readVA(Head, 16);
+  return Data && llvm::support::endian::read64le(Data) == Head &&
+         llvm::support::endian::read64le(Data + 8) == Head;
+}
+
+void bindComparedHead(MedBlock &B, const BinaryImage &Image) {
   if (B.Ops.empty() || B.Ops.back().Opcode != NdOp::COND_BR ||
       B.Ops.back().NumInputs != 2)
     return;
@@ -586,13 +599,31 @@ void bindIndexedHead(MedBlock &B, const BinaryImage &Image) {
         return &Op;
     return nullptr;
   };
-  const auto *Test = Def(B.Ops.back().Inputs[1]);
+  auto *Test = Def(B.Ops.back().Inputs[1]);
   if (!Test ||
       (Test->Opcode != NdOp::INT_EQUAL && Test->Opcode != NdOp::INT_NOTEQUAL) ||
       Test->NumInputs != 2 || Test->Inputs[0].Size != 8 ||
-      Test->Inputs[1].Size != 8 || Test->Inputs[0].isConst() ||
-      Test->Inputs[1].isConst())
+      Test->Inputs[1].Size != 8 || Test->Inputs[0].isConst())
     return;
+  auto &Limit = Test->Inputs[1];
+  if (Limit.isConst()) {
+    if (Limit.Provenance == ConstantAddressProvenance::Scalar &&
+        isCircularListHead(Image, Limit.ConstVal) &&
+        llvm::any_of(B.Ops, [&](const MedOp &Op) {
+          return !Op.Dead && Op.Opcode == NdOp::LOAD && Op.NumInputs == 1 &&
+                 Op.Output.Size == 8 &&
+                 Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+                 Op.Inputs[0] == Test->Inputs[0];
+        }))
+      Limit.Provenance = ConstantAddressProvenance::DataAddress;
+    return;
+  }
+
+  // A compiler can form both (base + index) and (base + field + index)
+  // independently and test whether the pointer read at the latter address
+  // points to itself. The displacement of the LEA is already an address;
+  // the ADD immediate is not. Prove the equality of the two addresses in
+  // local SSA before extending the relocation to that single occurrence.
   auto *Read = Def(Test->Inputs[0]);
   auto *Head = Def(Test->Inputs[1]);
   if (Head && Head->Opcode == NdOp::LOAD)
@@ -647,7 +678,7 @@ void bindLinkedCursors(MedFunc &Func, const BinaryImage &Image) {
   };
   llvm::SmallDenseMap<Key, Head, 4> Candidates;
   for (auto &B : Func.Blocks) {
-    bindIndexedHead(B, Image);
+    bindComparedHead(B, Image);
     if (B.Preds.size() != 2)
       continue;
     for (auto &Phi : B.Phis) {
@@ -2973,17 +3004,22 @@ MedFunc LowToMedConverter::convertFunction(
           if (ABI)
             MOp.CallPreservedGPRs = ABI->Preserved;
         }
+        const auto MayBindSlot = [&](va_t Slot) {
+          return (!UserPrototypeCallees ||
+                  !UserPrototypeCallees->count(Slot)) &&
+                 (!SourceEntryTypeHints ||
+                  !SourceEntryTypeHints->contains(Slot)) &&
+                 !LinuxCalls->ParavirtSites.contains(MOp.Addr);
+        };
         if (!ABI && (CachedTarget || LOp.Inputs[0].isConst())) {
           const va_t Slot =
               CachedTarget ? CachedTarget->Address : LOp.Inputs[0].Offset;
-          if ((!UserPrototypeCallees || !UserPrototypeCallees->count(Slot)) &&
-              (!SourceEntryTypeHints ||
-               !SourceEntryTypeHints->contains(Slot)) &&
-              !LinuxCalls->ParavirtSites.contains(MOp.Addr))
+          if (MayBindSlot(Slot))
             ABI = LinuxCalls->slotCallback(*Image, Slot);
         } else if (!ABI && LookupCallback)
-          ABI = LinuxCalls->callback(*Image, Low, LB, LowOpIndex, LOp.Inputs[0],
-                                     CallbackWork, CallbackTransit);
+          ABI =
+              LinuxCalls->callback(*Image, Low, LB, LowOpIndex, LOp.Inputs[0],
+                                   CallbackWork, CallbackTransit, MayBindSlot);
         if (ABI && (!TailCall || ABI->Result || TheArch == Arch::X64)) {
           // A sibling transfer still feeds the physical return. As for
           // direct integer signatures, keep the full AX carrier for a

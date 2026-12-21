@@ -3329,11 +3329,10 @@ i386StackCallback(const BinaryImage &Image, const LowFunc &Func,
   return ABI;
 }
 
-std::optional<X86LinuxCall>
-X86LinuxCalls::callback(const BinaryImage &Image, const LowFunc &Func,
-                        const LowBlock &Block, size_t Index,
-                        const NdVar &Target, size_t &Work,
-                        UnchangedGPRs &Unchanged) const {
+std::optional<X86LinuxCall> X86LinuxCalls::callback(
+    const BinaryImage &Image, const LowFunc &Func, const LowBlock &Block,
+    size_t Index, const NdVar &Target, size_t &Work, UnchangedGPRs &Unchanged,
+    llvm::function_ref<bool(va_t)> MayBindSlot) const {
   if (rawPciAccess(Func.Name)) {
     const auto It = Direct.find(Func.Entry);
     if (It == Direct.end() || helperName(Image, Func.Entry) != Func.Name ||
@@ -3491,7 +3490,16 @@ X86LinuxCalls::callback(const BinaryImage &Image, const LowFunc &Func,
   if (!visitCallbackRoots(Image, *this, Func, Block, Index, Target, Work,
                           !Image.IsRelocatable, Accept, &Unchanged))
     Signature.reset();
-  else if (!Signature && !First->Value.isConst())
+  else if (!Signature && First->Value.isConst() && !First->Definition &&
+           First->Offsets.empty()) {
+    // A NULL check can split a table load from its call. Without a
+    // signature Accept permits only identical roots on all paths.
+    // Apply the same slot policy as for a block-local load.
+    const auto Slot = First->Value.Offset;
+    if (!MayBindSlot || MayBindSlot(Slot))
+      return slotCallback(Image, Slot);
+    return std::nullopt;
+  } else if (!Signature && !First->Value.isConst())
     Signature = forwardedCallback(Image, *this, Name, Func, Block, Index,
                                   *First, Layout.Registers.size(), Work);
   // A complete path to an untyped input is not a call contract. The

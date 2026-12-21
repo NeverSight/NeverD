@@ -11463,6 +11463,51 @@ TEST(X86LinuxKernelSource, NullaryStatusTailAfterVoidCallUsesNoScratch) {
   }
 }
 
+TEST(X86LinuxKernelSource, PrefetchedListHeadRebasesOnlyAComparedPointer) {
+  // list_for_each_entry_safe reads the next pointer before the head test.
+  // Empty and populated lists use the same mutable, initially circular head.
+  enum Case { Match, OtherCursor, WrongPrev, OtherSize, NotLinked, Guessed };
+  for (auto K :
+       {Match, OtherCursor, WrongPrev, OtherSize, NotLinked, Guessed}) {
+    SCOPED_TRACE(K);
+    // clang-format off
+    auto I = linkedSiteImage(Arch::X64,
+        {0x48, 0x8b, 0x05, 0, 0, 0, 0,           // mov rax,[rip+head]
+         0x48, 0x8b, uint8_t(K == OtherCursor ? 0x17 : 0x10), // mov rdx,[rax]
+         0x48, 0x3d, 0, 0, 0, 0,                 // cmp rax,head
+         0x74, 3, 0x48, 0x89, 0xd0, 0xc3},       // je done; mov rax,rdx; ret
+        ".data.head", 32);
+    // clang-format on
+    I.LoadsAtLinkAddress = K != NotLinked;
+    auto *Code = I.Segments.front().Data.data();
+    llvm::support::endian::write32le(Code + 3, SiteTable - (Entry + 7));
+    llvm::support::endian::write32le(Code + 12, SiteTable);
+    auto *Data = I.Segments.back().Data.data();
+    llvm::support::endian::write64le(Data, SiteTable);
+    llvm::support::endian::write64le(Data + 8, K == WrongPrev ? 0 : SiteTable);
+    auto &Head =
+        I.addSymbol("events", SiteTable, K == OtherSize ? 32 : 16, false);
+    Head.Origin = NameOrigin::Stated;
+    Head.IsBoundaryGuess = K == Guessed;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+      bool Found = false;
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          if (!Op.Dead &&
+              (Op.Opcode == NdOp::INT_EQUAL ||
+               Op.Opcode == NdOp::INT_NOTEQUAL) &&
+              Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == SiteTable) {
+            Found = true;
+            EXPECT_EQ(Op.Inputs[1].Provenance ==
+                          ConstantAddressProvenance::DataAddress,
+                      K == Match)
+                << Text.str();
+          }
+      EXPECT_TRUE(Found) << Text.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, ListHeadComparisonChecksTheIndexedField) {
   // Compare (object + index) -> next against the separately formed
   // &object[index].next. Neither a nearby field nor another index is
@@ -12555,6 +12600,33 @@ TEST(X86LinuxKernelSource, LinkedBTFBindsGlobalTableSlotsNotInitialTargets) {
         EXPECT_EQ(Call.SourceCalleeType->RetType->Kind, NdTypeKind::Void);
       }
     });
+
+    if (K == 1) {
+      // test rax,rax; je done separates the slot from the call. A
+      // partial register write on the call edge invalidates the proof.
+      I.Symbols.front().Origin = NameOrigin::Stated;
+      auto &Text = I.Segments.front();
+      Text.Data.insert(Text.Data.begin() + 12,
+                       {0x48, 0x85, 0xc0, 0x74, 4, 0xb1, 0});
+      Text.Size = Text.FileSz = Text.Data.size();
+      I.Symbols.front().Size = Text.Size;
+      for (bool Overwrite : {false, true}) {
+        Text.Data[17] = Overwrite ? 0xb0 : 0xb1;
+        checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+          ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+          const auto &Call = F.CallInfos.front();
+          EXPECT_TRUE(Call.IsIndirect);
+          const auto &Op = F.Blocks[Call.BlockId].Ops[Call.OpIdx];
+          EXPECT_EQ(bool(Op.IntegerCallSignature), !Overwrite) << C.str();
+          if (!Overwrite) {
+            EXPECT_EQ(Call.Args.size(), 1u);
+            EXPECT_FALSE(Op.Output.Size);
+            ASSERT_TRUE(Call.SourceCalleeType);
+            EXPECT_EQ(Call.SourceCalleeType->RetType->Kind, NdTypeKind::Void);
+          }
+        });
+      }
+    }
 
     // A direct memory call through the same slot is a balanced C call
     // on the way to a cold partition. An untyped slot is not proof.
