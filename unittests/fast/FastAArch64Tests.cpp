@@ -473,7 +473,7 @@ TEST(FastAArch64, AGoImageListsNoStackWords) {
 }
 
 // Code compiled without optimization keeps a parameter in a slot of the
-// frame: the slot is the parameter.
+// frame: the slot is the parameter, and names it.
 //
 //   sub sp, sp, #16; str w0, [sp, #12]; ldr w0, [sp, #12]; add w0, w0, #1;
 //   add sp, sp, #16; ret
@@ -492,7 +492,8 @@ TEST(FastAArch64, AParameterKeptInAFrameSlotIsThatSlot) {
                      SegmentFlags::Readable | SegmentFlags::Executable,
                      std::begin(Code), std::end(Code));
   const std::string Text = fasttest::decompile(Image, {{0x401000, "bump"}});
-  EXPECT_NE(Text.find("bump(uint32_t x0)\n{\n    return x0 + 1;\n}"),
+  EXPECT_NE(Text.find("bump(uint32_t local_4 /* x0 */)\n{\n"
+                      "    return local_4 + 1;\n}"),
             std::string::npos)
       << Text;
 }

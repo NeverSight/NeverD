@@ -18146,19 +18146,20 @@ transfers one of whose operands does, and the values made of one.
 
 Code compiled without optimization starts a function by storing each
 parameter in a slot of its frame, and reads and writes the slot from then
-on. Such a slot is the parameter: the text names it as the heading does,
-writes no store for it and declares no local, so `local_14 = rdi;` and
-every later `local_14` are `rdi`, an assignment to the slot is one to the
-parameter, and the slot's address is `&rdi`. The store is one of the entry
-block's, of the whole register or of the low bytes the heading declares,
-into a slot the function reads and writes at that one width, which no
-other slot overlaps and nothing reads before the store. The register
-itself carries nothing from block to block under its name. What else
-reads the register as the function was entered with it, a value the
-evaluation read through the slot or the code took from the register, reads
-the parameter only while the slot still holds it: no later than the first
-statement that changes memory other than a store to another slot of the
-frame, a copy a later block reads being assigned where the block ends.
+on. Such a slot is the parameter. The heading names the parameter as the
+slot, which says where the function keeps it, and gives the register it
+arrives in after the name: `uint32_t local_c /* rdi */`. The text writes
+no store for it and declares no local, an assignment to the slot is one to
+the parameter, and what read the register reads `local_c`. The store is
+one of the entry block's, of the whole register or of the low bytes the
+heading declares, into a slot the function reads and writes at that one
+width, which no other slot overlaps and nothing reads before the store.
+The register itself carries nothing from block to block under its name.
+What else reads the register as the function was entered with it, a value
+the evaluation read through the slot or the code took from the register,
+reads the parameter only while the slot still holds it: no later than the
+first statement that changes memory other than a store to another slot of
+the frame, a copy a later block reads being assigned where the block ends.
 A register the heading does not list has no such slot, and a register
 stored twice has the first.
 

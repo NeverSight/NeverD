@@ -353,6 +353,9 @@ private:
   std::vector<uint8_t> ReadWhole;
   /// Finds ParameterBytes for the function printed.
   void narrowParameters();
+  /// The parameters the function printed keeps in frame slots, each with
+  /// its slot's offset: the text names such a parameter as the slot.
+  llvm::SmallVector<std::pair<uint32_t, int64_t>, 8> Homes;
   /// Finds the frame slots that are parameters of the function printed,
   /// among the integer argument registers its heading lists, which
   /// \p Listed has a bit for by position, and leaves the stores that put

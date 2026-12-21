@@ -220,6 +220,12 @@ void FunctionPrinter::type(unsigned Size, bool Signed) {
 }
 
 void FunctionPrinter::cellName(uint32_t Cell) {
+  // A parameter the function keeps in a frame slot is named as the slot.
+  for (const auto &[Kept, Offset] : Homes)
+    if (Kept == Cell) {
+      slot(Offset);
+      return;
+    }
   Out->append(CellNames[Cell]);
   if (!Dry && Cell < CellNamed.size())
     CellNamed[Cell] = 1;
@@ -514,14 +520,8 @@ FunctionPrinter::Shown FunctionPrinter::memory(Value Address, unsigned Size,
 }
 
 void FunctionPrinter::slot(int64_t Offset) {
-  if (const auto Known = SlotBytes.find(Offset); Known != SlotBytes.end()) {
-    // The slot a parameter is kept in is the parameter.
-    if (Known->second.Home) {
-      cellName(Known->second.Home - 1);
-      return;
-    }
+  if (const auto Known = SlotBytes.find(Offset); Known != SlotBytes.end())
     Known->second.Named = true;
-  }
   if (Offset < 0) {
     Out->append("local_");
     hex(static_cast<uint64_t>(-Offset));
@@ -5393,8 +5393,10 @@ void FunctionPrinter::findParameterHomes(uint32_t Listed) {
   uint32_t Homed = 0;
   for (uint32_t I = Begin; I != End; ++I) {
     const Statement &S = Body->Statements[I];
+    // A store the text leaves out anyway, as of a word a call takes from
+    // the frame, keeps no parameter.
     if (Saves[I] || S.Kind != StatementKind::Store || S.Space != 0 ||
-        !Values.isStack(S.A))
+        !Values.isStack(S.A) || Flow->storesUnread(I))
       continue;
     const int64_t Offset = Values.stackOffset(S.A);
     const ValueNode &Stored = Values.node(S.B);
@@ -5458,6 +5460,7 @@ void FunctionPrinter::findParameterHomes(uint32_t Listed) {
     if (Later)
       continue;
     Slot->second.Home = Cell + 1;
+    Homes.emplace_back(Cell, Offset);
     Homed |= uint32_t(1) << P;
     Saves[I] = 1;
   }
@@ -5553,6 +5556,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   Out = &Text;
   Temps = 0;
   BitTemps.clear();
+  Homes.clear();
 
   const size_t Nodes = Values.size();
   MarkedIn.assign(Nodes, 0);
@@ -5783,6 +5787,13 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
                : Registers.cellBytes(Cell));
     Text.push_back(' ');
     cellName(Cell);
+    // The slot's name says where the function keeps the parameter; the
+    // register it arrives in follows.
+    if (llvm::is_contained(llvm::make_first_range(Homes), Cell)) {
+      Text.append(" /* ");
+      Text.append(CellNames[Cell]);
+      Text.append(" */");
+    }
   };
   // The address its result goes to comes first.
   if (Takes.ResultAddress)
@@ -5880,7 +5891,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   // read and written at, lowest first, before the statements.
   Declared.clear();
   for (const auto &[Offset, Use] : SlotBytes)
-    if (Use.Named && Offset < 0 && !Use.Inside &&
+    if (Use.Named && Offset < 0 && !Use.Inside && !Use.Home &&
         (!Use.Array || Use.Container == Offset))
       Declared.emplace_back(Offset, Use.Widest);
   // And the registers it names that hold floating values, but those it

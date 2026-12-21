@@ -3850,7 +3850,14 @@ TEST(FastDecompile, ForgetsBothOverlappingValuesInALargeFrame) {
   EXPECT_NE(Read(0).find("return *(uint64_t *)"), std::string::npos);
   EXPECT_NE(Read(8).find("return *(uint64_t *)"), std::string::npos);
   EXPECT_NE(Read(4).find("return rsi;"), std::string::npos);
-  EXPECT_NE(Read(16).find("return rdi;"), std::string::npos);
+  // The slot the function reads is the first it keeps rdi in that nothing
+  // else overlaps: it is the parameter.
+  const std::string Kept = Read(16);
+  const std::string Slot = "local_" + llvm::utohexstr(8 * Count - 16, true);
+  EXPECT_NE(Kept.find("read_slot(uint64_t " + Slot + " /* rdi */, "),
+            std::string::npos)
+      << Kept;
+  EXPECT_NE(Kept.find("return " + Slot + ";"), std::string::npos) << Kept;
 }
 
 // A single instruction can lift to more operations than the chunk target.
@@ -5064,17 +5071,17 @@ TEST(FastDecompile, AParameterReadAtItsLowBytesIsThatWide) {
 
 // Code compiled without optimization starts a function by storing each
 // parameter in a slot of its frame, and reads and writes the slot from
-// then on. Such a slot is the parameter: the text names it as the heading
-// does, and writes no store and no local for it.
+// then on. Such a slot is the parameter: the heading names the parameter
+// as the slot, with the register it arrives in after it, and the text
+// writes no store and no local for it.
 //
 //   bump:   push %rbp; mov %rsp, %rbp; mov %edi, -4(%rbp); mov -4(%rbp), %eax;
 //           add $1, %eax; pop %rbp; ret
 //   count:  push %rbp; mov %rsp, %rbp; mov %edi, -4(%rbp); jmp 2f;
 //           1: subl $1, -4(%rbp); 2: cmpl $0, -4(%rbp); jg 1b;
 //           mov -4(%rbp), %eax; pop %rbp; ret
-//   stale:  push %rbp; mov %rsp, %rbp; sub $16, %rsp; mov %edi, -4(%rbp);
-//           movl $5, -4(%rbp); mov %edi, %eax; mov %eax, -8(%rbp); call g;
-//           mov -4(%rbp), %eax; add -8(%rbp), %eax; leave; ret
+//   stale:  push %rbp; mov %rsp, %rbp; mov %edi, -4(%rbp); addl $5, -4(%rbp);
+//           mov %edi, %eax; add -4(%rbp), %eax; pop %rbp; ret
 //   addr:   push %rbp; mov %rsp, %rbp; sub $16, %rsp; mov %edi, -4(%rbp);
 //           lea -4(%rbp), %rdi; call h; mov -4(%rbp), %eax; leave; ret
 //   kept:   push %rbp; mov %rsp, %rbp; push %rbx; sub $24, %rsp;
@@ -5105,10 +5112,10 @@ TEST(FastDecompile, AParameterKeptInAFrameSlotIsThatSlot) {
       0x04, 0x83, 0x6d, 0xfc, 0x01, 0x83, 0x7d, 0xfc, 0x00, 0x7f, 0xf6, 0x8b,
       0x45, 0xfc, 0x5d, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
       0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
-      0x90, 0x90, 0x90, 0x90, 0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x10,
-      0x89, 0x7d, 0xfc, 0xc7, 0x45, 0xfc, 0x05, 0x00, 0x00, 0x00, 0x89, 0xf8,
-      0x89, 0x45, 0xf8, 0xe8, 0x94, 0x00, 0x00, 0x00, 0x8b, 0x45, 0xfc, 0x03,
-      0x45, 0xf8, 0xc9, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x55, 0x48, 0x89, 0xe5, 0x89, 0x7d, 0xfc, 0x83,
+      0x45, 0xfc, 0x05, 0x89, 0xf8, 0x03, 0x45, 0xfc, 0x5d, 0xc3, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
       0x90, 0x90, 0x90, 0x90, 0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x10,
       0x89, 0x7d, 0xfc, 0x48, 0x8d, 0x7d, 0xfc, 0xe8, 0x74, 0x00, 0x00, 0x00,
       0x8b, 0x45, 0xfc, 0xc9, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
@@ -5147,24 +5154,32 @@ TEST(FastDecompile, AParameterKeptInAFrameSlotIsThatSlot) {
                                                 {0x401140, "carry"},
                                                 {0x401160, "later"}});
   EXPECT_NE(functionText(Text, "bump")
-                .find("bump(uint32_t rdi)\n{\n    return rdi + 1;\n}"),
+                .find("bump(uint32_t local_c /* rdi */)\n{\n"
+                      "    return local_c + 1;\n}"),
             std::string::npos)
       << Text;
   // The function changes the parameter where it writes the slot.
   const std::string Count = functionText(Text, "count");
-  EXPECT_NE(Count.find("count(uint32_t rdi)\n"), std::string::npos) << Text;
-  EXPECT_NE(Count.find("rdi = rdi - 1;"), std::string::npos) << Text;
-  EXPECT_NE(Count.find("    return rdi;\n"), std::string::npos) << Text;
-  EXPECT_EQ(Count.find("local_"), std::string::npos) << Text;
+  EXPECT_NE(Count.find("count(uint32_t local_c /* rdi */)\n"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Count.find("local_c = local_c - 1;"), std::string::npos) << Text;
+  EXPECT_NE(Count.find("    return local_c;\n"), std::string::npos) << Text;
+  EXPECT_EQ(Count.find("uint32_t local_c;"), std::string::npos) << Text;
+  EXPECT_EQ(Count.find("rdi;"), std::string::npos) << Text;
   // The address of the slot is the address of the parameter.
   const std::string Addr = functionText(Text, "addr");
-  EXPECT_NE(Addr.find("{\n    h(&rdi);\n    return rdi;\n}"), std::string::npos)
+  EXPECT_NE(Addr.find("{\n    h(&local_c);\n    return local_c;\n}"),
+            std::string::npos)
       << Text;
   // The register is read after the slot was given another value: the two
   // are not one variable.
   const std::string Stale = functionText(Text, "stale");
-  EXPECT_NE(Stale.find("    local_c = 5;\n"), std::string::npos) << Text;
-  EXPECT_NE(Stale.find("return local_c + rdi;"), std::string::npos) << Text;
+  EXPECT_NE(Stale.find("stale(uint32_t rdi)\n{\n    uint32_t local_c;\n"
+                       "    local_c = rdi;\n    uint32_t v1 = rdi + 5;\n"
+                       "    local_c = v1;\n    return rdi + v1;\n}"),
+            std::string::npos)
+      << Text;
   // And after a call, which may have changed the slot.
   const std::string Kept = functionText(Text, "kept");
   EXPECT_NE(Kept.find("    local_1c = rdi;\n"), std::string::npos) << Text;
@@ -5186,18 +5201,24 @@ TEST(FastDecompile, AParameterKeptInAFrameSlotIsThatSlot) {
   // Stored in two slots: the first is the parameter, the second a local
   // that takes its value.
   const std::string Twice = functionText(Text, "twice");
-  EXPECT_NE(Twice.find("    local_10 = rdi;\n    g();\n"), std::string::npos)
+  EXPECT_NE(Twice.find("twice(uint32_t local_c /* rdi */)\n{\n"
+                       "    uint32_t local_10;\n    local_10 = local_c;\n"
+                       "    g();\n"),
+            std::string::npos)
       << Text;
-  EXPECT_NE(Twice.find("return rdi + v2;"), std::string::npos) << Text;
+  EXPECT_NE(Twice.find("return local_c + v2;"), std::string::npos) << Text;
   // A copy of the register a later block reads is assigned where the entry
   // block ends, with the slot still as it was.
   const std::string Carry = functionText(Text, "carry");
-  EXPECT_NE(Carry.find("    rax = rdi;\n    if (rsi != 0) {"),
+  EXPECT_NE(Carry.find("carry(uint32_t local_c /* rdi */, uint32_t rsi)\n"),
             std::string::npos)
       << Text;
-  EXPECT_NE(Carry.find("return (uint32_t)rax + rdi;"), std::string::npos)
+  EXPECT_NE(Carry.find("    rax = local_c;\n    if (rsi != 0) {"),
+            std::string::npos)
       << Text;
-  EXPECT_EQ(Carry.find("local_"), std::string::npos) << Text;
+  EXPECT_NE(Carry.find("return (uint32_t)rax + local_c;"), std::string::npos)
+      << Text;
+  EXPECT_EQ(Carry.find("uint32_t local_c;"), std::string::npos) << Text;
   // Such a copy is assigned after a call of the block, which may have
   // changed the slot.
   const std::string Later = functionText(Text, "later");
