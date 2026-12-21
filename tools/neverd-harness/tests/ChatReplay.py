@@ -450,6 +450,30 @@ class Workspace:
             time.sleep(0.04)
         raise AssertionError(f"Missing retry state: {state} ({len(self.requests)} requests)")
 
+    def conversation_versions(self):
+        versions = {}
+        for path in self.book.rglob("conversation.json"):
+            info = path.stat()
+            versions[path] = (info.st_mtime_ns, info.st_size)
+        return versions
+
+    def wait_saved(self, before, *, text=None, draft=None):
+        # Opening the previous conversation can block QSaveFile's replacement
+        # on Windows. Observe the change first, then verify that one snapshot.
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            for path, version in self.conversation_versions().items():
+                if before.get(path) == version:
+                    continue
+                before[path] = version
+                saved = json.loads(path.read_bytes())
+                if draft is not None and saved.get("draft") != draft:
+                    continue
+                if text is None or text in saved["messages"][-1]["text"]:
+                    return path, saved
+            time.sleep(0.05)
+        raise AssertionError("conversation was not autosaved")
+
     def context(self, side=False):
         return (self.side if side else self.state)["contextUsage"]
 
@@ -955,12 +979,9 @@ def recovery():
     with case("newer_draft", [(429, "120")]) as c:
         c.submit(QUESTION)
         c.journal("scheduled")
+        before = c.conversation_versions()
         c.invoke("setDraft", RULE)
-        conversation = next(c.book.rglob("conversation.json"))
-        deadline = time.monotonic() + 8
-        while json.loads(conversation.read_bytes())["draft"] != RULE:
-            assert time.monotonic() < deadline, "draft was not saved"
-            time.sleep(0.05)
+        c.wait_saved(before, draft=RULE)
         c.reopen(crash=True)
         assert c.state["draft"] == RULE
         assert c.rows[-1]["retryState"] == "paused"
@@ -1396,6 +1417,15 @@ def optional_envelopes():
 
 
 def saved_replies():
+    class Replies(list):
+        def __getitem__(self, index):
+            reply = super().__getitem__(index)
+            if reply == "hold_text":
+                # Capture the file versions before sending TAIL, even if
+                # the client is slow to read the frame.
+                self.before = c.conversation_versions()
+            return reply
+
     for side in (False, True):
         for variant in (
             "first",
@@ -1421,6 +1451,7 @@ def saved_replies():
             plan.append("hold_text")
             if variant != "damaged":
                 plan.append(chat("OK"))
+            plan = Replies(plan)
             with case(f"saved_{variant}_{side}", plan) as c:
                 if side:
                     assert c.invoke("createSideChat")
@@ -1433,22 +1464,14 @@ def saved_replies():
                 rows = c.side_rows if side else c.rows
                 while not rows or TAIL not in rows[-1]["text"]:
                     c.read()
+                before = plan.before
                 if variant == "saved":
+                    before = c.conversation_versions()
                     c.invoke("side.setDraft" if side else "setDraft", RULE)
-                deadline = time.monotonic() + 8
-                while True:
-                    files = [
-                        p for p in c.book.rglob("conversation.json")
-                        if TAIL in p.read_text(encoding="utf-8")
-                    ]
-                    if files and (
-                        variant != "saved" or RULE in files[0].read_text(encoding="utf-8")
-                    ):
-                        break
-                    assert time.monotonic() < deadline, "reply was not autosaved"
-                    time.sleep(0.05)
-                path = files[0]
-                saved = json.loads(path.read_bytes())
+                path, saved = c.wait_saved(
+                    before, text=TAIL, draft=RULE if variant == "saved" else None
+                )
+                assert saved["messages"][-1]["status"] == "running"
                 if variant == "cancel":
                     c.invoke("side.cancel" if side else "cancelRun")
                     c.idle(side)
@@ -4027,14 +4050,9 @@ def judge_recovery():
                 elif action == "queued":
                     c.submit(RULE, side)
                 elif action == "draft":
+                    before = c.conversation_versions()
                     c.invoke("side.setDraft" if side else "setDraft", RULE)
-                    deadline = time.monotonic() + 8
-                    while not any(
-                        RULE == json.loads(p.read_bytes()).get("draft")
-                        for p in c.book.rglob("conversation.json")
-                    ):
-                        assert time.monotonic() < deadline, "missing saved draft"
-                        time.sleep(0.05)
+                    c.wait_saved(before, draft=RULE)
                 c.reopen(crash=action != "cancel")
                 state = c.side if side else c.state
                 assert not state["running"]
