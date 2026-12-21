@@ -1278,7 +1278,8 @@ private slots:
     Workbench bench;
     LoadDialogAcceptor loads;
     bench.window->openFile(path);
-    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    // Finishing the index invalidates pages read while it was building.
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.indexReady(), OpenTimeoutMs);
     auto *assembly = bench.window->disassembly();
     assembly->navigate(Base + 32);
     QTRY_COMPARE(assembly->currentFunction(),
@@ -10177,7 +10178,8 @@ private slots:
     }
     Session session(QString::fromLocal8Bit(TEST_WORKER));
     session.open(path);
-    QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), OpenTimeoutMs);
+    // The same page must still be named after the graph starts a replica.
+    QTRY_VERIFY_WITH_TIMEOUT(session.indexReady(), OpenTimeoutMs);
     QObject reader, other;
     const auto read = [&](QObject &owner, const QJsonObject &function) {
       QJsonObject payload;
@@ -10242,7 +10244,7 @@ private slots:
     }
     Session session(QString::fromLocal8Bit(TEST_WORKER));
     session.open(path);
-    QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), OpenTimeoutMs);
+    QTRY_VERIFY_WITH_TIMEOUT(session.indexReady(), OpenTimeoutMs);
     QObject reader;
     const auto read = [&](const QJsonObject &function) {
       QJsonObject payload;
@@ -10299,7 +10301,7 @@ private slots:
     }
     Session session(QString::fromLocal8Bit(TEST_WORKER));
     session.open(path);
-    QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), OpenTimeoutMs);
+    QTRY_VERIFY_WITH_TIMEOUT(session.indexReady(), OpenTimeoutMs);
     QObject reader;
     const QJsonObject kept{{"address", hexAddress(Base + 32)},
                            {"representation", "source"},
@@ -10365,7 +10367,9 @@ private slots:
     Workbench bench;
     LoadDialogAcceptor loads;
     bench.window->openFile(path);
-    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    // Reading before the index is ready can leave the edit naming a page
+    // of an earlier listing generation. The worker then defers the read.
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.indexReady(), OpenTimeoutMs);
     auto *assembly = bench.window->disassembly();
     assembly->navigate(Base + 32);
     QTRY_COMPARE(assembly->currentFunction(),
