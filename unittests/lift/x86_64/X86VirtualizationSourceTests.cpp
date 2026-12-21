@@ -5700,6 +5700,32 @@ TEST(X86LinuxKernelSource, I386FourthWordAfterSavedEBXIsOnTheStack) {
   }
 }
 
+TEST(X86LinuxKernelSource, I386ShmemKeepsTheFolioOutputBeforeTheMode) {
+  // EAX and EDX arrive from the caller. Pass the address of the cleared
+  // word in ECX, push the mode, then read the word back after the call.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x55, 0x89, 0xe5, 0x6a, 0,    0x8d, 0x4d, 0xfc, 0x6a,
+                  1,    0xe8, 6,    0,    0,    0,    0x5a, 0x8b, 0x45,
+                  0xfc, 0xc9, 0xc3, 0x89, 0x11, 0x31, 0xc0, 0xc3});
+  I.Symbols.front().Size = 21;
+  I.addSymbol("shmem_get_folio", Entry + 21, 5, true).Origin =
+      NameOrigin::Stated;
+  for (va_t Other : {InvalidVA, Entry + 21})
+    checkKernelProjection(
+        I,
+        [](const MedFunc &F, llvm::StringRef C) {
+          ASSERT_EQ(F.CallInfos.size(), 1u);
+          const auto &Args = F.CallInfos.front().Args;
+          ASSERT_EQ(Args.size(), 4u) << C.str();
+          EXPECT_FALSE(Args[2].isConst()) << C.str();
+          ASSERT_TRUE(Args[3].isConst());
+          EXPECT_EQ(Args[3].ConstVal, 1u);
+          EXPECT_FALSE(C.contains("no recovered")) << C.str();
+          EXPECT_TRUE(C.contains("shmem_get_folio(")) << C.str();
+        },
+        Other);
+}
+
 TEST(X86LinuxKernelSource, I386PathFlagSurvivesSelectionOfTheWrapper) {
   // The wrapper consumes DL before clearing EDX. It forwards the flag
   // on the stack, but its own callers must still pass it in EDX.
@@ -5952,9 +5978,10 @@ TEST(X86LinuxKernelSource, I386ThreePairsHaveOnlyTwoRegisterWords) {
 }
 
 TEST(X86LinuxKernelSource, I386StackedNumberKeepsFollowingWord) {
-  // Both helpers take two register words, a stacked u64 and a final
-  // word (width or callback). No part of the pair can occupy ECX.
-  for (const char *Name : {"num_to_str", "__inet_hash_connect"}) {
+  // Two register words, a stacked u64 and a final word (width, callback
+  // or output pointer). No part of the stacked pair can occupy ECX.
+  for (const char *Name :
+       {"num_to_str", "__inet_hash_connect", "mtrr_type_lookup"}) {
     SCOPED_TRACE(Name);
     auto I = image(Arch::X86, BinaryFormat::ELF,
                    {0x6a, 13,   0x6a, 8,  0x6a, 9,    0xe8, 4,    0,  0,
@@ -5984,6 +6011,26 @@ TEST(X86LinuxKernelSource, I386StackedNumberKeepsFollowingWord) {
           },
           Other);
   }
+}
+
+TEST(X86LinuxKernelSource, I386PatProtectionReturnsTheConfiguredPteWidth) {
+  // A non-present entry is unchanged. On the other path clear NX in
+  // the high half and the write bit in the low half of the PAE pair.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0xa8, 1, 0x74, 9, 0x81, 0xe2, 0xff, 0xff, 0xff, 0x7f, 0x83,
+                  0xe0, 0xfd, 0xc3});
+  I.Symbols.front().Name = "static_protections";
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  markLinkedKernel(I);
+  auto &Mask = I.addSymbol("__supported_pte_mask", Entry + 64, 4, false);
+  Mask.Origin = NameOrigin::Stated;
+  EXPECT_FALSE(x86LinuxCalls(I)->Pairs.contains(Entry));
+  Mask.Size = 8;
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_TRUE(F.ReturnType);
+    EXPECT_EQ(F.ReturnType->Size, 8u) << C.str();
+    EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+  });
 }
 
 TEST(X86LinuxKernelSource, I386DeviceLookupTakesFullDeviceID) {
@@ -8372,6 +8419,58 @@ TEST(X86LinuxKernelSource, I386ParavirtCalleeSaveKeepsOnlyCX) {
   }
 }
 
+TEST(X86LinuxKernelSource, I386PatRangeKeepsTwoStackWordsAndMutableSlot) {
+  using llvm::support::endian::write32le;
+  for (bool Thunk : {false, true}) {
+    for (bool Match : {true, false}) {
+      SCOPED_TRACE(Thunk);
+      SCOPED_TRACE(Match);
+      // EDX:EAX holds start. Both halves of end must stay on the stack,
+      // even though the compiler has flattened these u64s to four words.
+      std::vector<uint8_t> Code{0x6a, 4, 0x6a, 3, 0x8b, 0x0d, 0, 0, 0, 0};
+      write32le(Code.data() + 6, SiteData + 4);
+      if (Thunk)
+        Code.insert(Code.end(), {0xe8, 5, 0, 0, 0});
+      else
+        Code.insert(Code.end(), {0xff, 0xd1});
+      Code.insert(Code.end(), {0x83, 0xc4, 8, 0xc3});
+      const auto Size = Code.size();
+      Code.push_back(0xc3);
+      if (Thunk)
+        Code.insert(Code.end(),
+                    {0xe8, 1, 0, 0, 0, 0xcc, 0x89, 0x0c, 0x24, 0xc3});
+      auto I = linkedSiteImage(Arch::X86, std::move(Code), ".data", 4);
+      I.Symbols.front().Size = Size;
+      I.addSymbol("x86_platform", SiteData, 12).Origin = NameOrigin::Stated;
+      I.addSymbol("is_ISA_range", Entry + Size, 1, true).Origin =
+          NameOrigin::Stated;
+      if (Thunk)
+        I.addSymbol("__x86_indirect_thunk_ecx", Entry + Size + 1, 10, true)
+            .Origin = NameOrigin::Stated;
+      auto *Table = I.Segments.back().Data.data() + 0x100;
+      write32le(Table + (Match ? 4 : 8), Entry + Size);
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+        ASSERT_EQ(F.CallInfos.size(), 1u);
+        const auto &Call = F.CallInfos.front();
+        EXPECT_TRUE(Call.IsIndirect);
+        EXPECT_EQ(C.contains("regparm(2)"), Match) << C.str();
+        if (!Match)
+          return;
+        ASSERT_EQ(Call.Args.size(), 4u) << C.str();
+        const auto &Op = F.Blocks[Call.BlockId].Ops[Call.OpIdx];
+        ASSERT_TRUE(Op.IntegerCallSignature);
+        const auto &Args = Op.IntegerCallSignature->Parameters;
+        ASSERT_EQ(Args.size(), 4u);
+        EXPECT_EQ(Args[0].Register, x86reg::RAX);
+        EXPECT_EQ(Args[1].Register, x86reg::RDX);
+        EXPECT_EQ(Args[2].StackOffset, 4);
+        EXPECT_EQ(Args[3].StackOffset, 8);
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+      });
+    }
+  }
+}
+
 TEST(X86LinuxKernelSource, I386ApicMethodKeepsTheRegisterAndValue) {
   using llvm::support::endian::write32le;
   for (bool Thunk : {false, true}) {
@@ -8594,6 +8693,27 @@ TEST(X86LinuxKernelSource, LoopPushesAfterEpilogueFitInFrame) {
         EXPECT_EQ(F.Params.size(), 7u) << C.str();
         EXPECT_FALSE(C.contains("no recovered")) << C.str();
       }
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, I386PatColdPushReservesTheDeepestWord) {
+  // Five pushes on top of a 60-byte frame, after the hot RET in address
+  // order. A switch to a different stack must not grow the original one.
+  for (bool Pivot : {false, true}) {
+    SCOPED_TRACE(Pivot);
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0x83, 0xec, 60,   0x89, 0x04, 0x24,
+                    0x85, 0xc0, 0x75, 4,    0x83, 0xc4,
+                    60,   0xc3, 0x89, 0xe7, 0x89, uint8_t(Pivot ? 0xcc : 0xc9),
+                    0x51, 0x52, 0x50, 0x51, 0x52, 0xe8,
+                    7,    0,    0,    0,    0x83, 0xc4,
+                    20,   0x89, 0xfc, 0xeb, 0xe7, 0xc3});
+    I.Symbols.front().Size = 35;
+    I.addSymbol("callee", Entry + 35, 1, true).Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      EXPECT_EQ(F.FrameSize >= 80, !Pivot) << C.str();
+      EXPECT_TRUE(C.contains("callee(")) << C.str();
     });
   }
 }
@@ -9894,6 +10014,161 @@ TEST(X86LinuxKernelSource, ScheduledSystemReadKeepsPushedCdeclArguments) {
   });
 }
 
+TEST(X86LinuxKernelSource, I386LinkedDescriptorRelocatesOnlyThePointer) {
+  // The same word is a descriptor and the value printed as %x.
+  auto I = linkedSiteImage(
+      Arch::X86, {0x68, 0, 0,    0, 0, 0x68, 0, 0,    0,    0,  0x68, 0,   0,
+                  0,    0, 0xe8, 4, 0, 0,    0, 0x83, 0xc4, 12, 0xc3, 0xc3},
+      ".rodata", 16);
+  auto *Code = I.Segments.front().Data.data();
+  llvm::support::endian::write32le(Code + 1, SiteData);
+  llvm::support::endian::write32le(Code + 6, SiteTable);
+  llvm::support::endian::write32le(Code + 11, SiteData);
+  I.Symbols.front().Size = 24;
+  I.addSymbol("__dynamic_pr_debug", Entry + 24, 1, true).Origin =
+      NameOrigin::Stated;
+  I.addSymbol("descriptor", SiteData, 16, false).Origin = NameOrigin::Stated;
+  for (auto &S : I.Sections)
+    if (S.Name == ".rodata")
+      S.Flags = SegmentFlags::Readable;
+  llvm::copy(llvm::StringRef("%x"), I.Segments.back().Data.begin());
+  readX86LinuxPatchSites(I);
+  checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_EQ(F.CallInfos.size(), 1u);
+    const auto &Args = F.CallInfos[0].Args;
+    ASSERT_EQ(Args.size(), 3u) << C.str();
+    EXPECT_EQ(Args[0].Provenance, ConstantAddressProvenance::DataAddress);
+    EXPECT_NE(Args[2].Provenance, ConstantAddressProvenance::DataAddress);
+    EXPECT_TRUE(C.contains("descriptor") || C.contains("(uintptr_t)(unk_"))
+        << C.str();
+  });
+}
+
+TEST(X86LinuxKernelSource, I386SelectedLoggerKeepsStackCursorAndWideTail) {
+  for (bool FirstAnonymous : {false, true}) {
+    SCOPED_TRACE(FirstAnonymous);
+    // Caller pushes a high word, a low word and the format. The wrapper
+    // passes &stack[2] to vprintk. An address of the named word is not
+    // the start of a va_list, even at a known logger.
+    auto I = linkedSiteImage(
+        Arch::X86,
+        {0x6a, 2,    0x6a, 1,    0x68, 0,
+         0,    0,    0,    0xe8, 4,    0,
+         0,    0,    0x83, 0xc4, 12,   0xc3,
+         0x55, 0x89, 0xe5, 0x8d, 0x45, uint8_t(FirstAnonymous ? 12 : 8),
+         0x50, 0xff, 0x75, 8,    0xe8, 2,
+         0,    0,    0,    0xc9, 0xc3, 0x8b,
+         0x44, 0x24, 4,    0x03, 0x44, 0x24,
+         8,    0xc3},
+        ".rodata", 16);
+    llvm::support::endian::write32le(I.Segments.front().Data.data() + 5,
+                                     SiteTable);
+    I.Symbols.front().Size = 18;
+    I.addSymbol("_printk", Entry + 18, 17, true).Origin = NameOrigin::Stated;
+    I.addSymbol("vprintk", Entry + 35, 9, true).Origin = NameOrigin::Stated;
+    I.Segments.back().Flags = SegmentFlags::Readable;
+    for (auto &S : I.Sections)
+      if (S.Name == ".rodata")
+        S.Flags = SegmentFlags::Readable;
+    llvm::copy(llvm::StringRef("%llx"), I.Segments.back().Data.begin());
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(
+        I,
+        [&](const MedFunc &F, llvm::StringRef C) {
+          EXPECT_EQ(C.contains("__builtin_va_start("), FirstAnonymous)
+              << C.str();
+          EXPECT_EQ(C.contains("__builtin_va_end("), FirstAnonymous) << C.str();
+          if (!FirstAnonymous)
+            return;
+          ASSERT_EQ(F.CallInfos.size(), 1u);
+          ASSERT_EQ(F.CallInfos[0].Args.size(), 3u) << C.str();
+          EXPECT_TRUE(C.contains("regparm(0)")) << C.str();
+          EXPECT_TRUE(C.contains("...")) << C.str();
+          EXPECT_TRUE(C.contains("%llx")) << C.str();
+          EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+        },
+        Entry + 18);
+  }
+}
+
+TEST(X86LinuxKernelSource, I386CallbackPrefixPrecedesPushedTail) {
+  for (bool HasWord : {false, true}) {
+    SCOPED_TRACE(HasWord);
+    // A nonvolatile dispatch register is not an argument. The saved
+    // owner above the one pushed word must not be appended after it.
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0x55,
+                    0x89,
+                    0xe5,
+                    0x53,
+                    0x83,
+                    0xec,
+                    4,
+                    0x8b,
+                    0x58,
+                    4,
+                    0x8b,
+                    0x40,
+                    8,
+                    0xba,
+                    2,
+                    0,
+                    0,
+                    0,
+                    uint8_t(HasWord ? 0x6a : 0x66),
+                    uint8_t(HasWord ? 4 : 0x90),
+                    0xb9,
+                    3,
+                    0,
+                    0,
+                    0,
+                    0x89,
+                    0x5d,
+                    0xf8,
+                    0xe8,
+                    6,
+                    0,
+                    0,
+                    0,
+                    0x8b,
+                    0x5d,
+                    0xfc,
+                    0xc9,
+                    0xc3,
+                    0x90,
+                    0xe8,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0xcc,
+                    0x89,
+                    0x1c,
+                    0x24,
+                    0xc3});
+    I.Symbols.front().Size = 38;
+    I.Symbols.front().Name = "nvmem_access_with_keepouts";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.addSymbol("dispatch", Entry + 39, 10, true);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+      const auto &Call = F.CallInfos.front();
+      ASSERT_TRUE(Call.IsIndirect);
+      EXPECT_EQ(Call.IntegerRegisterArgCount == 3, HasWord) << C.str();
+      if (!HasWord)
+        return;
+      ASSERT_EQ(Call.Args.size(), 4u) << C.str();
+      ASSERT_TRUE(Call.SourceCalleeType);
+      ASSERT_EQ(Call.StackArgumentOffsets.size(), 1u);
+      EXPECT_EQ(Call.StackArgumentOffsets.front(), 0);
+      EXPECT_FALSE(C.contains("(*)()")) << C.str();
+      EXPECT_TRUE(C.contains(", 2, 3, ")) << C.str();
+      EXPECT_TRUE(C.contains(", 3, 4)") || C.contains(" = 4;")) << C.str();
+      EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, CdeclWideFormatExcludesAdjacentSpill) {
   // The final argument doubles as a spill above the pushed words.
   // Each ll conversion consumes *two* words without i386 padding.
@@ -11120,6 +11395,45 @@ TEST(X86LinuxKernelSource, NullaryStatusTailAfterVoidCallUsesNoScratch) {
       EXPECT_EQ(Calls, 2u);
       EXPECT_TRUE(C.contains("gnttab_setup()")) << C.str();
       EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, ListHeadComparisonChecksTheIndexedField) {
+  // Compare (object + index) -> next against the separately formed
+  // &object[index].next. Neither a nearby field nor another index is
+  // interchangeable with the address from which the pointer was read.
+  enum Case { Match, OtherIndex, OtherField, NoRelocation };
+  for (auto K : {Match, OtherIndex, OtherField, NoRelocation}) {
+    SCOPED_TRACE(K);
+    const uint32_t Candidate = SiteTable + (K == OtherField ? 8 : 16);
+    // clang-format off
+    auto I = linkedSiteImage(Arch::X64,
+        {0x48, 0x8d, 0x87, 0, 0, 0, 0,             // lea rax,[rdi+object]
+         0x48, 0x81, uint8_t(K == OtherIndex ? 0xc6 : 0xc7), 0, 0, 0, 0,
+         0x48, 0x8b, 0x40, 16,                     // mov rax,[rax+16]
+         0x48, 0x39, uint8_t(K == OtherIndex ? 0xf0 : 0xf8),
+         0x75, 3, 0x31, 0xc0, 0xc3, 0xc3},
+        ".data.head", 32);
+    // clang-format on
+    I.LoadsAtLinkAddress = K != NoRelocation;
+    auto *Code = I.Segments.front().Data.data();
+    llvm::support::endian::write32le(Code + 3, SiteTable);
+    llvm::support::endian::write32le(Code + 10, Candidate);
+    I.addSymbol("heads", SiteTable, 32, false).Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+      unsigned Seen = 0;
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          if (!Op.Dead && Op.Opcode == NdOp::INT_ADD &&
+              Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == Candidate) {
+            ++Seen;
+            EXPECT_EQ(Op.Inputs[1].Provenance ==
+                          ConstantAddressProvenance::DataAddress,
+                      K == Match)
+                << Text.str();
+          }
+      EXPECT_EQ(Seen, 1u) << Text.str();
     });
   }
 }
@@ -12672,6 +12986,102 @@ TEST(X86LinuxKernelSource, PacketDeliveryUsesTheRegisteredMember) {
       EXPECT_EQ(bool(Op.IntegerCallSignature), K == Match) << Text.str();
       if (K == Match)
         EXPECT_EQ(CI.Args.size(), 4u);
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, LinkedBTFChecksEverySelectedFunctionAddress) {
+  // Two constants reach the same indirect call through distinct arms.
+  // An unrelated RSI write is not evidence for a second parameter.
+  for (bool Agree : {false, true}) {
+    SCOPED_TRACE(Agree);
+    auto I = image(Arch::X64, BinaryFormat::ELF,
+                   {0x85, 0xff, 0x74, 9,    0x48, 0xc7, 0xc0, 0,   0, 0,    0,
+                    0xeb, 7,    0x48, 0xc7, 0xc0, 0,    0,    0,   0, 0xbe, 3,
+                    0,    0,    0,    0xff, 0xd0, 0xc3, 0xc3, 0xc3});
+    auto *Data = I.Segments.front().Data.data();
+    llvm::support::endian::write32le(Data + 7, Entry + 28);
+    llvm::support::endian::write32le(Data + 16, Entry + 29);
+    I.Symbols.front().Size = 28;
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.addSymbol("first", Entry + 28, 1, true).Origin = NameOrigin::Stated;
+    I.addSymbol("other", Entry + 29, 1, true).Origin = NameOrigin::Stated;
+    constexpr char Names[] = "\0int\0first\0other";
+    const uint32_t Types[] = {1, 0x01000000, 4,          0x01000020,
+                              0, 0x0d000001, 0,          0,
+                              1, 0,          0x0d000001, 1,
+                              0, 1,          5,          0x0c000001,
+                              2, 11,         0x0c000001, Agree ? 2u : 3u};
+    addCallbackBTF(I, Types, Names);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      EXPECT_TRUE(CI.IsIndirect);
+      ASSERT_EQ(bool(Op.IntegerCallSignature), Agree) << Text.str();
+      if (Agree) {
+        ASSERT_EQ(CI.Args.size(), 1u);
+        ASSERT_TRUE(CI.SourceCalleeType);
+        EXPECT_EQ(CI.SourceCalleeType->RetType->Kind, NdTypeKind::Void);
+      }
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, LinkedBTFTracksMethodsOfReturnedRecords) {
+  for (bool Full : {false, true}) {
+    SCOPED_TRACE(Full);
+    // The result, not the caller's own first argument, owns this table.
+    // A write to AL between the call and the load invalidates that proof.
+    auto I = image(Arch::X64, BinaryFormat::ELF,
+                   {0xe8,
+                    19,
+                    0,
+                    0,
+                    0,
+                    uint8_t(Full ? 0x66 : 0xb0),
+                    uint8_t(Full ? 0x90 : 1),
+                    0x48,
+                    0x8b,
+                    0x40,
+                    8,
+                    0xbf,
+                    17,
+                    0,
+                    0,
+                    0,
+                    0xbe,
+                    7,
+                    0,
+                    0,
+                    0,
+                    0xff,
+                    0xd0,
+                    0xc3,
+                    0x48,
+                    0x89,
+                    0xf8,
+                    0xc3});
+    I.Symbols.front().Size = 24;
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.addSymbol("lookup", Entry + 24, 4, true).Origin = NameOrigin::Stated;
+    constexpr char Names[] = "\0int\0ops\0fn\0lookup";
+    const uint32_t Types[] = {
+        1, 0x01000000, 4,          0x01000020, 0, 0x0d000001, 1,          0,
+        1, 0,          0x02000000, 2,          5, 0x04000001, 16,         9,
+        3, 64,         0,          0x02000000, 4, 0,          0x0d000001, 5,
+        0, 5,          12,         0x0c000001, 6};
+    addCallbackBTF(I, Types, Names);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+      ASSERT_EQ(F.CallInfos.size(), 2u);
+      const auto &CI = F.CallInfos.back();
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      EXPECT_TRUE(CI.IsIndirect);
+      ASSERT_EQ(bool(Op.IntegerCallSignature), Full) << Text.str();
+      if (Full) {
+        ASSERT_EQ(CI.Args.size(), 1u);
+        EXPECT_EQ(CI.Args[0].ConstVal, 17u);
+      }
     });
   }
 }

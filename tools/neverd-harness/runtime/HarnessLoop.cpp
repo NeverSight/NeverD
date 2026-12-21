@@ -551,6 +551,19 @@ QByteArray fileReadFact(const QString &label, const QString &id,
   return line + '\n';
 }
 
+// Count only nontrivial partitions. Subtract here, never in model code,
+// and never let an invalid partition wrap to a plausible count.
+QString complementCount(const QString &value) {
+  static const QRegularExpression pair(R"(^([0-9]+) ([0-9]+)$)");
+  const auto parts = pair.match(value);
+  bool populationOk = false, rejectedOk = false;
+  const auto population = parts.capturedView(1).toULongLong(&populationOk);
+  const auto rejected = parts.capturedView(2).toULongLong(&rejectedOk);
+  if (!populationOk || !rejectedOk || !rejected || rejected > population)
+    return {};
+  return QString::number(population - rejected);
+}
+
 // Project only the model-facing copy. The audit log and evidence store retain
 // the full receipts, including URLs and individual pagination metadata.
 QJsonObject compactToolResult(const QString &tool, QJsonObject result) {
@@ -934,6 +947,28 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     if (Usage.Compacting) {
       acceptCompaction(turn);
       return;
+    }
+    // One generation means no argument repair, continuation or retry.
+    // Keep an unanswered attempt rather than billing a second request.
+    if (Calculation == CalculationPhase::LocalPair) {
+      if (!turn.Error.isEmpty() || turn.OutputLimited ||
+          turn.Interrupted != ModelTurn::Interruption::None) {
+        complete({}, turn.Error.isEmpty()
+                         ? tr("The model returned an empty answer.")
+                         : turn.Error);
+        return;
+      }
+      if (!turn.Calls.isEmpty()) {
+        const auto &call = turn.Calls.first();
+        const auto answer = call.Arguments["answer"].toString().trimmed();
+        bool ok = false;
+        const auto count = answer.toULongLong(&ok);
+        if (turn.Calls.size() != 1 || call.Name != "verify_calculation" ||
+            !ok || answer != QString::number(count)) {
+          complete({}, tr("The model did not return a text reply."), true);
+          return;
+        }
+      }
     }
     // A preflight summary counts towards usage but is not the first reply
     // to the user. Consume eligibility only on a non-summary response.
@@ -2179,6 +2214,32 @@ bool HarnessLoop::preferDirectFileReply() const {
 }
 
 QString HarnessLoop::requestInstructions() const {
+  if (Calculation == CalculationPhase::LocalPair)
+    return CalculationSystem +
+           "Submit one verify_calculation call. In code print the direct "
+           "count. In complement independently count exclusions from a "
+           "strict finite superset; print population and rejected (>0), "
+           "space-separated. Count each invalid case once. Use separate "
+           "algorithms, no hardcoded results or shared state. In answer "
+           "give your final unsigned decimal count. No other text.";
+  if (Calculation == CalculationPhase::Direct)
+    return CalculationSystem +
+           "Use one verify_calculation call. Count valid cases directly, "
+           "enforcing every constraint. Print only the count. No private "
+           "reasoning.";
+  if (Calculation == CalculationPhase::Complement)
+    return CalculationSystem +
+           "Use one verify_calculation call. Solve by complement: choose a "
+           "finite strict superset of candidates and count those violating "
+           "any rule once each. Do not count valid cases first. Print only "
+           "two space-separated integers: population and rejected (>0). "
+           "No private reasoning.";
+  if (Calculation == CalculationPhase::Reconcile)
+    return CalculationSystem +
+           "Review both methods against the original constraints. The first "
+           "count should equal population minus rejected from the second. "
+           "Agreement alone is not proof. Resolve any error independently. "
+           "Return only the requested answer, not private reasoning.";
   if (Calculation == CalculationPhase::Compute)
     return CalculationSystem +
            "Use one verify_calculation call. Encode all constraints in one "
@@ -2447,6 +2508,14 @@ void HarnessLoop::describeDecompilationRepresentations() {
   }
 }
 void HarnessLoop::finishText(const QString &text) {
+  if (Calculation == CalculationPhase::Complement) {
+    // A tool-free guess is not a second method. The final turn still
+    // needs the first receipt, withheld from this blind request.
+    CalculationValue.clear();
+    Calculation = CalculationPhase::Reconcile;
+    QTimer::singleShot(0, this, &HarnessLoop::next);
+    return;
+  }
   if (Calculation != CalculationPhase::Off) {
     const bool match =
         !CalculationValue.isEmpty() && text.trimmed() == CalculationValue;
@@ -3826,10 +3895,12 @@ void HarnessLoop::next() {
   const bool omitTools = TextOnlyTrial ||
                          RecoveryDetail.contains("resourceRetry") ||
                          Calculation == CalculationPhase::Review ||
+                         Calculation == CalculationPhase::Reconcile ||
                          Calculation == CalculationPhase::Final ||
                          (AllowTextContinuation && Usage.TextOnlyHistory) ||
                          (CalculationTrial && !turn.VerifyCalculation &&
                           Calculation != CalculationPhase::Repair &&
+                          Calculation != CalculationPhase::Complement &&
                           (!AnswerEffort.contains("verifyCalculation") ||
                            AnswerEffort.contains("calculationPhase")));
   VisibleTools = omitTools ? QJsonArray{}
@@ -3856,11 +3927,15 @@ void HarnessLoop::next() {
     VisibleTools = {};
   describeResearchTools();
   describeDecompilationRepresentations();
-  History = withInvestigation(history(Checkpoint, PastGroups, Current));
+  History = Calculation == CalculationPhase::Complement
+                ? CalculationOpening
+                : withInvestigation(history(Checkpoint, PastGroups, Current));
   if (turn.ExpectedOutputSavings)
     CompactCalculation = true;
   if (turn.GuardCalculation && !VisibleTools.isEmpty())
-    Calculation = CalculationPhase::Compute;
+    Calculation = turn.LocalCalculation   ? CalculationPhase::LocalPair
+                  : turn.CrossCalculation ? CalculationPhase::Direct
+                                          : CalculationPhase::Compute;
   const qint64 allowance = Profile.ContextTokens - Profile.OutputTokens;
   if (!System.isEmpty() && VisibleTools.isEmpty())
     ReviewTokens = turn.ReviewTokens;
@@ -3868,10 +3943,8 @@ void HarnessLoop::next() {
   auto request = ProviderCodec::request(requestProfile, instructions, History,
                                         VisibleTools);
   if (turn.ExpectedOutputSavings && !VisibleTools.isEmpty()) {
-    // Price one full, uncached replay (including the estimate's envelope)
-    // and any extra opening input. Do not spend savings from a shorter
-    // system message twice. Decide only before offering the calculator:
-    // after a call the model must see the intact result and may correct it.
+    // Count the extra opening input and, only for a model follow-up,
+    // one uncached replay. Never credit a shorter system message twice.
     const auto replay = ContextUsage::estimate(request);
     // The price comparison is only made on the isolated first turn.
     // A veto must pay for the same tool-free role as the control arm.
@@ -3879,7 +3952,8 @@ void HarnessLoop::next() {
         ConversationSystem.isEmpty() ? System : ConversationSystem;
     const auto plain = ContextUsage::estimate(
         ProviderCodec::request(requestProfile, plainRole, History, {}));
-    turn.CalculationCost = replay + std::max<qint64>(0, replay - plain);
+    turn.CalculationCost = (turn.LocalCalculation ? 0 : replay) +
+                           std::max<qint64>(0, replay - plain);
     // A measured class can only tighten the original break-even test.
     // A zero forecast is a veto, never a fallback to the pooled estimate.
     if (turn.CalculationForecast.value_or(turn.ExpectedOutputSavings) <=
@@ -3892,6 +3966,8 @@ void HarnessLoop::next() {
                                        VisibleTools);
     }
   }
+  if (Calculation == CalculationPhase::Direct)
+    CalculationOpening = History;
   auto local = Usage.prepare(request, BeforeHandoff.has_value());
   // Drop the optional hint before it could cause compaction or take space
   // from the user's prompt or full answer reserve.
@@ -4100,6 +4176,12 @@ QString HarnessLoop::requestPhase() const {
 void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
                            const QJsonArray &input, const QJsonArray &tools,
                            const QJsonObject &estimate) {
+  // Even on recovery, never disclose an earlier method to the blind pass.
+  if (Calculation == CalculationPhase::Complement &&
+      (input != CalculationOpening || tools.isEmpty())) {
+    rejectInput();
+    return;
+  }
   // Below the threshold (or on a checkpoint backoff), never wait.
   if (PreviewPending)
     emit previewUnused();
@@ -4120,10 +4202,14 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
     receipt["verifyCalculation"] = true;
   if (Calculation != CalculationPhase::Off) {
     receipt["calculationPhase"] =
-        Calculation == CalculationPhase::Compute  ? "compute"
-        : Calculation == CalculationPhase::Review ? "review"
-        : Calculation == CalculationPhase::Repair ? "repair"
-                                                  : "final";
+        Calculation == CalculationPhase::LocalPair    ? "local_pair"
+        : Calculation == CalculationPhase::Direct     ? "direct"
+        : Calculation == CalculationPhase::Complement ? "complement"
+        : Calculation == CalculationPhase::Reconcile  ? "reconcile"
+        : Calculation == CalculationPhase::Compute    ? "compute"
+        : Calculation == CalculationPhase::Review     ? "review"
+        : Calculation == CalculationPhase::Repair     ? "repair"
+                                                      : "final";
   }
   if (turn.CalculationCost) {
     receipt["calculationCost"] = turn.CalculationCost;
@@ -5623,24 +5709,46 @@ void HarnessLoop::invokeNext() {
         FileReadsOnly = false;
     }
     LastBatch = batch;
-    if (Calculation == CalculationPhase::Compute ||
-        Calculation == CalculationPhase::Repair) {
-      CalculationValue.clear();
+    QString localAnswer;
+    if (Calculation == CalculationPhase::LocalPair && PendingSteers.isEmpty()) {
+      localAnswer = Calls.first().Arguments["answer"].toString().trimmed();
+      const auto direct = Results.first()["direct"].toObject();
+      const auto other = Results.first()["complement"].toObject();
+      if (batch == ToolBatch::Single && direct["repeated"].toBool() &&
+          other["repeated"].toBool()) {
+        const auto count =
+            complementCount(other["stdout"].toString().trimmed());
+        if (count == direct["stdout"].toString().trimmed())
+          CalculationValue = count;
+      }
+    } else if (Calculation == CalculationPhase::Compute ||
+               Calculation == CalculationPhase::Repair ||
+               Calculation == CalculationPhase::Direct ||
+               Calculation == CalculationPhase::Complement) {
+      QString value;
       if (batch == ToolBatch::Single && Calls.size() == 1 &&
           Calls.first().Name == "verify_calculation" &&
-          Results.first()["repeated"].toBool()) {
+          Results.first()["repeated"].toBool())
+        value = Results.first()["stdout"].toString().trimmed();
+      if (Calculation == CalculationPhase::Complement) {
+        if (CalculationValue != complementCount(value))
+          CalculationValue.clear();
+        Calculation = CalculationPhase::Reconcile;
+      } else {
         // The cost prior applies to counts only. Chatter, subtotals and
         // multiple values cannot establish a single answer to check.
-        const auto value = Results.first()["stdout"].toString().trimmed();
+        CalculationValue.clear();
         if (std::all_of(value.cbegin(), value.cend(),
                         [](QChar c) { return c >= u'0' && c <= u'9'; }))
           CalculationValue = value;
+        if (Calculation == CalculationPhase::Direct)
+          Calculation = CalculationPhase::Complement;
+        else if (Calculation == CalculationPhase::Repair)
+          Calculation = CalculationPhase::Final;
+        else
+          Calculation = CalculationValue.isEmpty() ? CalculationPhase::Repair
+                                                   : CalculationPhase::Review;
       }
-      if (Calculation == CalculationPhase::Repair)
-        Calculation = CalculationPhase::Final;
-      else
-        Calculation = CalculationValue.isEmpty() ? CalculationPhase::Repair
-                                                 : CalculationPhase::Review;
     }
     ProviderCodec::toolResults(Profile.Protocol, Current, Calls, Results);
     const bool checkpoint = !Candidate.Receipt.isEmpty() &&
@@ -5663,6 +5771,13 @@ void HarnessLoop::invokeNext() {
     // waiting for another model request, even if it never gets a response.
     if (PendingToolSave == ToolSave::AfterBatch && !saveToolProgress())
       return;
+    if (!localAnswer.isEmpty()) {
+      // Keep both receipts and the model's declared answer, even when
+      // they disagree. Tool stdout is never an assistant message.
+      Current.append(ProviderCodec::message("assistant", localAnswer));
+      finishText(localAnswer);
+      return;
+    }
     QTimer::singleShot(0, this, &HarnessLoop::next);
     return;
   }
@@ -5832,6 +5947,14 @@ void HarnessLoop::invokeNext() {
     if (Calculation != CalculationPhase::Off &&
         call.Name == "verify_calculation") {
       const auto code = call.Arguments["code"].toString().trimmed();
+      if (Calculation == CalculationPhase::LocalPair) {
+        const auto other = call.Arguments["complement"].toString().trimmed();
+        if (code.isEmpty() || other.isEmpty() || code == other) {
+          finishCall({{"error", "Not executed. Use two distinct programs."},
+                      {"blocked", true}});
+          return;
+        }
+      }
       if (index != 0 || (!code.isEmpty() && code == CalculationCode)) {
         finishCall(
             {{"error", "Not executed. Use one distinct program per step."},
@@ -5859,6 +5982,7 @@ bool HarnessLoop::applySteering() {
       Calculation = CalculationPhase::Off;
       CalculationValue.clear();
       CalculationCode.clear();
+      CalculationOpening = {};
       CompactCalculation = false;
     }
     LastBatch = ToolBatch::None;

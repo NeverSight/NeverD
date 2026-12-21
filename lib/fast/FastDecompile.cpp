@@ -185,6 +185,13 @@ struct Summary {
   AddressList ResultCallees;
   uint8_t ResultNarrowest = 8;
   uint8_t ResultNarrowestSigned = 8;
+  /// What its own body does with each integer argument register it is
+  /// entered with (ParameterFact), each whole one it passes on to a known
+  /// destination set apart: Passes has those, and OnlyPassed a bit for
+  /// each position whose register it reads nowhere itself.
+  ParameterFacts Parameters{};
+  uint8_t OnlyPassed = 0;
+  llvm::SmallVector<ParameterPass, 0> Passes;
   bool Read = false;
   /// It was not read because its walk failed. The walk of a function runs
   /// on past a call that is not yet known never to return, into whatever
@@ -345,6 +352,7 @@ public:
         NeverReturns(NeverReturns), Storage(Storage),
         Explorer(Image, Entries, Owners, NoReturn),
         Evaluator(Registers, Values), Flow(Registers, Values),
+        ParameterReader(Image, Registers, Values),
         Printer(Image, Registers, Values, Names) {
     // A code address held as a value may carry the low bits a jump
     // through it clears.
@@ -437,6 +445,23 @@ public:
   }
   /// The argument cells the function last analyzed reads as passed.
   ArgumentShape takes() const { return Flow.parameters(Graph); }
+  /// What the body last analyzed does with each integer argument register
+  /// it is entered with. With \p Passes given, a whole register it passes
+  /// on to a known destination is listed there and read as nothing, and
+  /// \p OnlyPassed gets the positions it reads nowhere itself; without,
+  /// the facts say what each destination does with what it is passed.
+  void readParameters(ParameterFacts &Own, uint8_t *OnlyPassed = nullptr,
+                      llvm::SmallVectorImpl<ParameterPass> *Passes = nullptr);
+  /// The low bytes the body last analyzed reads of each integer argument
+  /// register, by position, with what the facts say each destination
+  /// reads of one passed on: 1, 2 or 4, or zero for the whole register.
+  /// \p Printed says the text was just written, which found them. Returns
+  /// a bit for each position whose register something reads as the
+  /// function was entered with it: the others are read by nothing.
+  /// \p Narrowed gets each destination, with whether it is a slot, that
+  /// one of the registers is passed on to whole and read at its low bytes.
+  uint8_t bytesRead(bool Printed, std::array<uint8_t, kParameterFacts> &Bytes,
+                    llvm::SmallVectorImpl<std::pair<va_t, bool>> &Narrowed);
   /// What the function last walked takes off the stack as it returns, and
   /// where it leaves for by a jump, as Summary keeps them.
   void stackEffect(Summary &Out, bool Read) const;
@@ -547,6 +572,17 @@ private:
   /// What pairEvidence() walks back over, kept from one function to the
   /// next.
   mutable std::vector<uint32_t> PairSeen;
+  /// What readParameters() reads the body with, and its scratch: the
+  /// body's calls and jumps to named destinations, by statement, and
+  /// whether it has an instruction that was skipped or a jump whose
+  /// destinations are not all known, which may read anything.
+  ParameterReads ParameterReader;
+  std::vector<uint8_t> ParameterBytes;
+  std::vector<std::pair<Value, uint8_t>> ParameterAccesses;
+  std::vector<uint32_t> NamedTransfers;
+  bool OpaqueBody = false;
+  /// Finds NamedTransfers and OpaqueBody for the body last analyzed.
+  void findNamedTransfers();
   FunctionPrinter Printer;
   /// The loops of the function being printed whose opening line may carry
   /// their test.
@@ -1573,8 +1609,15 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
   Out.MayReturn = false;
   size_t Count = 0;
   const Statement *Only = nullptr;
+  NamedTransfers.clear();
+  OpaqueBody = false;
   for (uint32_t Id : Graph.Order)
     for (const Statement &S : Body.statements(Body.Blocks[Id])) {
+      // What readParameters() goes by.
+      if (ParameterReads::isNamedTransfer(S))
+        NamedTransfers.push_back(
+            static_cast<uint32_t>(&S - Body.Statements.data()));
+      OpaqueBody |= S.Kind == StatementKind::Gap || S.hasUnknownSuccessor();
       // Linkage code may keep the module register for its caller before
       // it jumps: that store is the convention's, and the callers of the
       // code are read with it.
@@ -1644,6 +1687,7 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
         Bound && Names.Imports.count(Bound->IATAddr))
       Out.ThunkSlot = Bound->IATAddr;
   Out.ReturnsOnlyThroughItself = Out.MayReturn && returnsOnlyThroughItself();
+  readParameters(Out.Parameters, &Out.OnlyPassed, &Out.Passes);
   llvm::sort(Out.Callees);
   Out.Callees.erase(std::unique(Out.Callees.begin(), Out.Callees.end()),
                     Out.Callees.end());
@@ -1652,6 +1696,86 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
       std::unique(Out.SlotCallees.begin(), Out.SlotCallees.end()),
       Out.SlotCallees.end());
   Out.Writes = Evaluator.ownWrites();
+}
+
+void Worker::findNamedTransfers() {
+  NamedTransfers.clear();
+  OpaqueBody = false;
+  for (uint32_t Id : Graph.Order)
+    for (const Statement &S : Body.statements(Body.Blocks[Id])) {
+      if (ParameterReads::isNamedTransfer(S))
+        NamedTransfers.push_back(
+            static_cast<uint32_t>(&S - Body.Statements.data()));
+      OpaqueBody |= S.Kind == StatementKind::Gap || S.hasUnknownSuccessor();
+    }
+}
+
+uint8_t
+Worker::bytesRead(bool Printed, std::array<uint8_t, kParameterFacts> &Bytes,
+                  llvm::SmallVectorImpl<std::pair<va_t, bool>> &Narrowed) {
+  Bytes = {};
+  if (Graph.Entry == NoBlock)
+    return 0;
+  const unsigned Integers =
+      std::min<unsigned>(Registers.IntegerArguments.size(), kParameterFacts);
+  uint8_t Live = 0;
+  for (unsigned P = 0; P < Integers; ++P)
+    if (Flow.liveIn(Graph.Entry, Registers.IntegerArguments[P]))
+      Live |= static_cast<uint8_t>(1u << P);
+  if (Printed) {
+    llvm::copy(Printer.parameterBytesRead(), Bytes.begin());
+    llvm::append_range(Narrowed, Printer.narrowedDestinations());
+    return Live;
+  }
+  // A body with a skipped instruction reads what nobody knows.
+  findNamedTransfers();
+  if (OpaqueBody)
+    return Live;
+  ParameterReader.start(Graph, Body, Flow, /*Settled=*/true, NamedTransfers);
+  ParameterReader.widths({}, {}, ParameterBytes, &Narrowed);
+  for (unsigned P = 0; P < Integers; ++P)
+    Bytes[P] = ParameterBytes[Registers.IntegerArguments[P]];
+  return Live;
+}
+
+void Worker::readParameters(ParameterFacts &Own, uint8_t *OnlyPassed,
+                            llvm::SmallVectorImpl<ParameterPass> *Passes) {
+  Own = {};
+  if (OnlyPassed)
+    *OnlyPassed = 0;
+  if (Graph.Entry == NoBlock)
+    return;
+  const unsigned Integers =
+      std::min<unsigned>(Registers.IntegerArguments.size(), kParameterFacts);
+  // An instruction that was skipped, or a jump whose destinations are not
+  // all known, may read anything: such a body says nothing its callers can
+  // rely on.
+  if (OpaqueBody)
+    return;
+  ParameterReader.start(Graph, Body, Flow, /*Settled=*/!Passes, NamedTransfers);
+  ParameterReader.widths({}, {}, ParameterBytes, nullptr, Passes,
+                         Passes ? OnlyPassed : nullptr);
+  // The registers as wide as an address that it is entered with a value
+  // in may be pointers.
+  llvm::SmallVector<ParameterReads::Candidate, kParameterFacts> Candidates;
+  for (unsigned P = 0; P < Integers; ++P)
+    if (const uint32_t Cell = Registers.IntegerArguments[P];
+        Registers.cellBytes(Cell) == Registers.AddressBytes &&
+        Flow.liveIn(Graph.Entry, Cell))
+      Candidates.push_back({Cell, 0, false, 0});
+  if (!Candidates.empty()) {
+    ParameterReader.accesses(ParameterAccesses);
+    ParameterReader.pointers(Candidates, ParameterAccesses, {}, 0, {},
+                             Registers.AddressBytes > 4);
+  }
+  for (unsigned P = 0; P < Integers; ++P) {
+    const uint32_t Cell = Registers.IntegerArguments[P];
+    unsigned Uses = 0;
+    for (const ParameterReads::Candidate &W : Candidates)
+      if (W.Cell == Cell)
+        Uses = W.Seen;
+    Own[P] = ParameterFact(ParameterBytes[Cell], Uses);
+  }
 }
 
 void Worker::incomingWords(uint32_t &Read, uint32_t &PassedOn,
@@ -3248,7 +3372,7 @@ llvm::Error run(const BinaryImage &Image,
   // has arguments, and more where the call shows more. How many words a
   // floating one takes the catalog does not say either, so a routine with
   // one is passed what the call shows.
-  const auto Catalog = [&](llvm::StringRef Name) {
+  const auto CatalogArguments = [&](llvm::StringRef Name) {
     if (const std::optional<ArgumentShape> Declared =
             declaredArguments(Image, Registers, Name)) {
       CalleeFacts Known;
@@ -3338,6 +3462,48 @@ llvm::Error run(const BinaryImage &Image,
           std::min<unsigned>(Integers, Registers.IntegerArguments.size());
       Known->Arguments.Floats =
           std::min<unsigned>(Floats, Registers.positionalFloats());
+    }
+    return Known;
+  };
+  // And what the library's declarations say of the arguments a routine
+  // takes in registers: where it takes a string, and, of a routine of the
+  // GNU library on a target whose registers are eight bytes wide, how wide
+  // each integer is and which pointers are to characters or to anything.
+  const auto Catalog = [&](llvm::StringRef Name) {
+    std::optional<CalleeFacts> Known = CatalogArguments(Name);
+    if (!Known || Registers.ArgumentsOnStack)
+      return Known;
+    const std::string_view Routine(Name.data(), Name.size());
+    const uint8_t Strings = libc::cStringParameters(Routine);
+    for (unsigned K = 0; K < kParameterFacts; ++K)
+      if ((Strings >> K) & 1)
+        Known->Parameters[K].Uses |= ParameterFact::IsString;
+    if (Registers.AddressBytes != 8)
+      return Known;
+    unsigned Position = 0;
+    for (const char Shape : libc::libcParameterShapes(Routine, Variant)) {
+      // Past a parameter the letters do not place, nothing is known.
+      if (Shape == '?')
+        break;
+      if (Shape == 'F') {
+        // A floating argument goes in a register of its own, or takes the
+        // position an integer would.
+        if (Registers.SharesArgumentPositions ||
+            Registers.FloatsTakeArgumentPositions)
+          ++Position;
+        continue;
+      }
+      if (Position >= kParameterFacts || Position >= Known->Arguments.Integers)
+        break;
+      ParameterFact &Fact = Known->Parameters[Position++];
+      Fact =
+          ParameterFact(Shape == 'b'   ? 1
+                        : Shape == 'h' ? 2
+                        : Shape == 'i' ? 4
+                                       : 0,
+                        Fact.Uses | (Shape == 's'   ? ParameterFact::IsString
+                                     : Shape == 'v' ? ParameterFact::IsPointer
+                                                    : 0));
     }
     return Known;
   };
@@ -4400,6 +4566,126 @@ llvm::Error run(const BinaryImage &Image,
       Known.Variadic = SavesAll[Own];
     }
 
+  // What each function does with the integer argument registers it takes:
+  // what its own body does with one, and what each destination does with
+  // one the function passes on to it whole, to a fixed point. The low bytes
+  // read only widen and the ways memory is reached only add up, so this
+  // ends; a register only passed around a cycle is read by nothing.
+  {
+    // By function and position: the low bytes read, zero while nothing
+    // reads the register and Whole for all of it; and the uses seen.
+    constexpr uint8_t Whole = 8;
+    struct Seen {
+      std::array<uint8_t, kParameterFacts> Low, Uses;
+    };
+    std::vector<Seen> Of(Count);
+    struct Edge {
+      uint32_t From, To;
+      uint8_t FromPosition, ToPosition;
+    };
+    std::vector<Edge> Edges;
+    // The slot of a stub that stands for a function of the image by its
+    // name is that function.
+    llvm::DenseMap<va_t, size_t> NamedSlots;
+    for (size_t I = 0; I < Count; ++I)
+      if (Summaries[I].ThunkSlot != InvalidVA && SameName[I] != NoFunction)
+        NamedSlots.try_emplace(Summaries[I].ThunkSlot, SameName[I]);
+    for (size_t I = 0; I < Count; ++I) {
+      const Summary &S = Summaries[I];
+      for (unsigned P = 0; P < kParameterFacts; ++P) {
+        const unsigned Bytes = S.Parameters[P].bytes();
+        Of[I].Low[P] = static_cast<uint8_t>(((S.OnlyPassed >> P) & 1) ? 0
+                                            : Bytes                   ? Bytes
+                                                                      : Whole);
+        Of[I].Uses[P] = S.Parameters[P].Uses;
+      }
+      for (const ParameterPass &Pass : S.Passes) {
+        const auto Reads = [&](unsigned Bytes, unsigned Uses) {
+          uint8_t &Low = Of[I].Low[Pass.From];
+          Low = std::max<uint8_t>(Low,
+                                  static_cast<uint8_t>(Bytes ? Bytes : Whole));
+          Of[I].Uses[Pass.From] |= static_cast<uint8_t>(Uses);
+        };
+        size_t Callee = NoFunction;
+        if (!Pass.ThroughSlot)
+          Callee = Defined(Pass.Target);
+        else if (const auto Named = NamedSlots.find(Pass.Target);
+                 Named != NamedSlots.end())
+          Callee = Named->second;
+        if (Callee != NoFunction && HasArguments(Callee)) {
+          // One that takes no argument there reads nothing of it, unless
+          // it takes whatever follows the arguments it names.
+          if (!Takes(Shape[Callee], Pass.To)) {
+            if (SavesAll[Callee])
+              Reads(Whole, 0);
+          } else if (SavesAll[Callee]) {
+            Reads(Whole, 0);
+          } else if (Declared[Callee]) {
+            // A prototype says how wide, and nothing else.
+            Reads(Pass.To < Shape[Callee].RegisterBytes.size()
+                      ? Shape[Callee].RegisterBytes[Pass.To]
+                      : 0,
+                  0);
+          } else {
+            Edges.push_back({static_cast<uint32_t>(I),
+                             static_cast<uint32_t>(Callee), Pass.From,
+                             Pass.To});
+          }
+        } else if (const CalleeFacts *Known =
+                       Callee == NoFunction
+                           ? Facts.find(Pass.Target, Pass.ThroughSlot)
+                           : nullptr;
+                   Known && Known->ArgumentsKnown) {
+          // A routine of the library, by its declaration.
+          if (Takes(Known->Arguments, Pass.To))
+            Reads(Known->Parameters[Pass.To].bytes(),
+                  Known->Parameters[Pass.To].Uses);
+          else if (Known->Variadic)
+            Reads(Whole, 0);
+        } else {
+          Reads(Whole, 0);
+        }
+      }
+    }
+    for (bool Changed = true; Changed;) {
+      Changed = false;
+      for (const Edge &E : Edges) {
+        uint8_t &Low = Of[E.From].Low[E.FromPosition];
+        if (const uint8_t Read = Of[E.To].Low[E.ToPosition]; Read > Low) {
+          Low = Read;
+          Changed = true;
+        }
+        uint8_t &Uses = Of[E.From].Uses[E.FromPosition];
+        if (const uint8_t Read = Of[E.To].Uses[E.ToPosition]; Read & ~Uses) {
+          Uses |= Read;
+          Changed = true;
+        }
+      }
+    }
+    const auto Settled = [&](size_t I) {
+      ParameterFacts Told{};
+      for (unsigned P = 0; P < kParameterFacts; ++P)
+        Told[P] = ParameterFact(Of[I].Low[P] == Whole ? 0 : Of[I].Low[P],
+                                Of[I].Uses[P]);
+      return Told;
+    };
+    for (size_t I = 0; I < Count; ++I) {
+      // A prototype's widths are told with it, a function that was not
+      // read says nothing, and what one that takes whatever follows its
+      // named arguments does with a register is not told: the text pass
+      // does not check it again.
+      if (!Summaries[I].Read || Declared[I] || SavesAll[I])
+        continue;
+      Facts.Functions[Entries[I]].Parameters = Settled(I);
+    }
+    for (const auto &[Slot, Own] : NamedSlots)
+      if (Summaries[Own].Read && !Declared[Own] && !SavesAll[Own])
+        Facts.Slots[Slot].Parameters = Settled(Own);
+    for (const auto &[Stub, Own] : StubsOfOwn)
+      if (Summaries[Own].Read && !Declared[Own] && !SavesAll[Own])
+        Facts.Functions[Stub].Parameters = Settled(Own);
+  }
+
   // Where a function may return a value of two registers: which do.
   if (Registers.returnsPairs()) {
     llvm::DenseSet<va_t> Read, SlotRead;
@@ -4795,6 +5081,13 @@ llvm::Error run(const BinaryImage &Image,
     bool CheckResults;
     bool Listed = false;
     bool Grew = false;
+    /// Its text reads more bytes of an integer argument register than its
+    /// callers were told.
+    bool Widened = false;
+    /// The destinations, each with whether it is a slot, that the text
+    /// last written passes one of the function's own argument registers
+    /// on to whole, taking it to be read there at its low bytes.
+    llvm::SmallVector<std::pair<va_t, bool>, 0> Narrowed;
   };
   std::vector<PrintCalls> Calls(Count);
   if (Registers.ArgumentsOnStack)
@@ -4848,6 +5141,13 @@ llvm::Error run(const BinaryImage &Image,
   // function takes more than its callers were told, and they are written
   // again with that said, until every heading and every call agree.
   bool CallerDependent = false;
+  // And what its callers were told it does with each integer argument
+  // register, which its text may likewise go beyond.
+  std::vector<ParameterFacts> ToldParameters(Count);
+  for (size_t I = 0; I < Count; ++I)
+    if (const auto Known = Facts.Functions.find(Entries[I]);
+        Known != Facts.Functions.end())
+      ToldParameters[I] = Known->second.Parameters;
   // Refinement changes register argument reads and result liveness, not
   // stack widths, control flow or the evaluated operations of a listing
   // with no summary. Keep one large such body through the barrier. Every
@@ -4984,6 +5284,15 @@ llvm::Error run(const BinaryImage &Image,
           }
           if (Calls[I].CheckResults)
             W.usedResults(Facts, Used);
+          // What the text reads of each integer argument register, and the
+          // destinations whose facts it took a register passed on to be
+          // read narrowly by: it is written again when one of them turns
+          // out to read more.
+          std::array<uint8_t, kParameterFacts> Now;
+          Calls[I].Narrowed.clear();
+          Calls[I].Widened = false;
+          const uint8_t Live =
+              W.bytesRead(Emit && !Defer, Now, Calls[I].Narrowed);
           if (!Calls[I].CanRefine)
             continue;
           // Workers own disjoint shapes. All call sites still read the
@@ -5007,6 +5316,20 @@ llvm::Error run(const BinaryImage &Image,
             W.analyzeReturns(Facts, false);
           }
           Calls[I].Grew = refineArguments(Registers, Told, Reads);
+          // Nor may the text read more bytes of a register than its
+          // callers were told it reads: they pass it no more. What it
+          // reaches memory through says only how a caller's own parameter
+          // is declared, and stays as the first pass found it.
+          for (unsigned P = 0; P < kParameterFacts; ++P) {
+            ParameterFact &Was = ToldParameters[I][P];
+            const unsigned Before = Was.bytes(), Bytes = Now[P];
+            if (!Before || !((Live >> P) & 1) ||
+                Bytes == FunctionPrinter::NoBytesRead ||
+                (Bytes && Bytes <= Before))
+              continue;
+            Was = ParameterFact(Bytes, Was.Uses);
+            Calls[I].Widened = true;
+          }
         }
       }
       if (!Used.empty()) {
@@ -5026,39 +5349,50 @@ llvm::Error run(const BinaryImage &Image,
       break;
     // The functions whose text takes more than their callers were told,
     // and with each the stubs that stand for it.
-    llvm::DenseSet<va_t> Grown, GrownSlots;
-    const auto Tell = [&](size_t I) {
+    // And those whose text reads more bytes of a register than their
+    // callers were told: only a caller that passed one of its own
+    // parameters on to such a function, taking it for as narrow, has a
+    // text that says otherwise.
+    llvm::DenseSet<va_t> Grown, GrownSlots, Widened, WidenedSlots;
+    const auto Tell = [&](size_t I, bool Takes) {
       CalleeFacts &Known = Facts.Functions[Entries[I]];
       Known.Arguments = Shape[I];
-      Grown.insert(Entries[I]);
+      Known.Parameters = ToldParameters[I];
+      (Takes ? Grown : Widened).insert(Entries[I]);
       if (Calls[I].ThunkSlot != InvalidVA) {
-        Facts.Slots[Calls[I].ThunkSlot].Arguments = Shape[I];
-        GrownSlots.insert(Calls[I].ThunkSlot);
+        CalleeFacts &Slot = Facts.Slots[Calls[I].ThunkSlot];
+        Slot.Arguments = Shape[I];
+        Slot.Parameters = ToldParameters[I];
+        (Takes ? GrownSlots : WidenedSlots).insert(Calls[I].ThunkSlot);
       }
     };
     for (size_t I : Todo) {
-      if (!Calls[I].Grew)
+      if (!Calls[I].Grew && !Calls[I].Widened)
         continue;
-      Tell(I);
+      const bool Takes = Calls[I].Grew;
+      Tell(I, Takes);
       // A stub that only jumps to it takes what it takes.
       for (size_t T : NamedStubsOf(I)) {
         Shape[T] = Shape[I];
-        Tell(T);
+        ToldParameters[T] = ToldParameters[I];
+        Tell(T, Takes);
       }
       for (va_t Stub : OwnStubsOf(I)) {
-        Facts.Functions[Stub].Arguments = Shape[I];
-        Grown.insert(Stub);
+        CalleeFacts &Known = Facts.Functions[Stub];
+        Known.Arguments = Shape[I];
+        Known.Parameters = ToldParameters[I];
+        (Takes ? Grown : Widened).insert(Stub);
       }
     }
     Todo.clear();
     TodoWeight.clear();
-    if (Grown.empty() && Needed.empty())
+    if (Grown.empty() && Needed.empty() && Widened.empty())
       break;
     // A result can only become live. Revisit its producer, whose own
     // return may in turn expose an earlier call's result.
     for (va_t Entry : Needed)
       Facts.VoidResults.erase(Entry);
-    if (Grown.empty()) {
+    if (Grown.empty() && Widened.empty()) {
       // A chain of forwarded results need not rescan the whole image
       // at every step. These entries came from VoidResults itself.
       for (va_t Entry : Needed)
@@ -5074,9 +5408,14 @@ llvm::Error run(const BinaryImage &Image,
               llvm::any_of(
                   Calls[I].Callees,
                   [&](va_t Callee) { return Grown.contains(Callee); }) ||
-              llvm::any_of(Calls[I].SlotCallees, [&](va_t Slot) {
-                return GrownSlots.contains(Slot);
-              }));
+              llvm::any_of(
+                  Calls[I].SlotCallees,
+                  [&](va_t Slot) { return GrownSlots.contains(Slot); }) ||
+              llvm::any_of(Calls[I].Narrowed,
+                           [&](const std::pair<va_t, bool> &From) {
+                             return (From.second ? WidenedSlots : Widened)
+                                 .contains(From.first);
+                           }));
     });
   }
 

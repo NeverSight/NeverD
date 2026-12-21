@@ -258,7 +258,7 @@ TEST(FastRISCV, LeavesTheSavedLinkRegisterOut) {
   // The return goes to the masked value of the register put back: a value
   // nothing else reads, which does not make the save a use of the slot.
   const std::string Function = functionText(decompile(), "keeps");
-  EXPECT_NE(Function.find("keeps(uint64_t a0, uint64_t a1)"), std::string::npos)
+  EXPECT_NE(Function.find("keeps(uint32_t a0, uint64_t a1)"), std::string::npos)
       << Function;
   EXPECT_NE(Function.find("add_one(a0)"), std::string::npos) << Function;
   EXPECT_NE(Function.find("+ a1;"), std::string::npos) << Function;

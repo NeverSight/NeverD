@@ -3441,13 +3441,8 @@ LLVMCWriter::definitionConvention(const llvm::Function &Fn) const {
   if (Opts.TheArch != Arch::X86 || Fn.isVarArg())
     return {};
   if (const auto Attr = Fn.getFnAttribute(LLVMSourceI386Regparm);
-      Attr.isValid()) {
-    unsigned Prefix;
-    if (Attr.getValueAsString().getAsInteger(10, Prefix) ||
-        Prefix >= Fn.arg_size())
-      throw std::invalid_argument("Invalid i386 register/stack boundary");
-    return i386RegparmAttribute(Prefix);
-  }
+      Attr.isValid())
+    return i386RegparmAttribute(Attr.getValueAsString(), Fn.arg_size());
   if (Fn.isDeclaration())
     return {};
   if (Fn.getCallingConv() == llvm::CallingConv::X86_StdCall)

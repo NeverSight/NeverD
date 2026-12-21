@@ -25,6 +25,14 @@ inline llvm::StringRef i386RegparmAttribute(unsigned Prefix) {
   }
 }
 
+inline llvm::StringRef i386RegparmAttribute(llvm::StringRef Value,
+                                            unsigned Parameters) {
+  unsigned Prefix;
+  if (Value.getAsInteger(10, Prefix) || Prefix >= Parameters)
+    throw std::invalid_argument("Invalid i386 register/stack boundary");
+  return i386RegparmAttribute(Prefix);
+}
+
 } // namespace neverd
 
 #endif // NEVERD_LIB_BACKEND_C_RENDER_X86_I386REGPARM_H

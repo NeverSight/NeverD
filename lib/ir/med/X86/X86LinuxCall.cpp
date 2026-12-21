@@ -111,7 +111,7 @@ zstdMemoryParameters(llvm::StringRef Name) {
 }
 
 static llvm::ArrayRef<FixedIntegerCallArguments::Parameter>
-stackedVoidParameters(llvm::StringRef Name, Arch TheArch) {
+extendedVoidParameters(llvm::StringRef Name, Arch TheArch) {
   using Param = FixedIntegerCallArguments::Parameter;
   using Kind = SourceABICarrierKind;
   if (TheArch == Arch::X86) {
@@ -140,6 +140,9 @@ stackedVoidParameters(llvm::StringRef Name, Arch TheArch) {
         {Kind::Stack, 0, 4, 4},
         {Kind::Stack, 0, 8, 4},
         {Kind::Stack, 0, 12, 4}};
+    // drivers/base/core.c passes level, device and a va_format pointer.
+    if (Name == "__dev_printk")
+      return llvm::ArrayRef(Words).take_front(3);
     // kernel/panic.c: file, line, caller, taint, regs, args.
     if (Name == "__warn")
       return Words;
@@ -153,7 +156,7 @@ stackedVoidParameters(llvm::StringRef Name, Arch TheArch) {
 
 std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name,
                                                Arch TheArch) {
-  if (const auto Args = stackedVoidParameters(Name, TheArch); !Args.empty())
+  if (const auto Args = extendedVoidParameters(Name, TheArch); !Args.empty())
     return Args.size();
   // DEFINE_IDTENTRY_IRQ takes regs and an unsigned long. Its inner
   // helper takes regs and the extracted u32 vector. Neither returns AX.
@@ -671,7 +674,7 @@ std::optional<X86LinuxCall> atomic64Call(llvm::StringRef Name, bool &Pair) {
 std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
                                                   const Symbol &S,
                                                   bool WidePhysical,
-                                                  bool &Pair) {
+                                                  bool WidePte, bool &Pair) {
   const auto Target = S.Addr;
   const llvm::StringRef Name(S.Name);
   if (auto ABI = hweightCall(Image, S))
@@ -685,6 +688,26 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
   if (Atomic.consume_front("atomic64_"))
     return atomic64Call(Atomic, Pair);
   if (S.IsFunc && S.Size && Image.isCodeRange(S.Addr, S.Size)) {
+    // include/linux/printk.h: vprintk is asmlinkage, even though its
+    // own signature is fixed. Both the format and va_list are pushed.
+    if (Name == "vprintk") {
+      auto Call = registers({}, RAX, Volatile);
+      Call.BindDefinition = true;
+      Call.Arguments.Parameters = {{SourceABICarrierKind::Stack, 0, 4, 4},
+                                   {SourceABICarrierKind::Stack, 0, 8, 4}};
+      return Call;
+    }
+    // arch/x86/mm/pat/set_memory.c: PAE pgprot_t occupies EDX:EAX on
+    // entry and return, start is in ECX, and four scalar words follow.
+    if (WidePte && Name == "static_protections") {
+      Pair = true;
+      auto Call = sixRegparmWords();
+      Call.Arguments.Parameters.push_back(
+          {SourceABICarrierKind::Stack, 0, 16, 4});
+      Call.BindDefinition = true;
+      Call.I386FirstArgumentPair = true;
+      return Call;
+    }
     // lib/bitmap.c: start is forwarded in ECX on the first iteration;
     // the retry defines a new ECX. The three alignment/count words stay
     // on the stack regardless of which helper bodies are selected.
@@ -916,20 +939,24 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     }
     // On regparm(3), a second 64-bit integer cannot fit in the one
     // remaining register. Both words are stacked, not ECX then one slot.
-    // calc_pmtimer_ref consumes three pairs but returns unsigned long.
-    // num_to_str and __inet_hash_connect take two words, a pair and
-    // a stacked word (field width or check_established, respectively).
-    const bool StackedPairAndWord =
-        Name == "num_to_str" || Name == "__inet_hash_connect";
-    if (Name == "ktime_add_safe" || Name == "to_ratio" || Name == "div64_u64" ||
-        Name == "calc_pmtimer_ref" || StackedPairAndWord) {
-      const int Words = Name == "calc_pmtimer_ref" ? 4
-                        : StackedPairAndWord       ? 3
-                                                   : 2;
-      Pair = Name != "calc_pmtimer_ref" && !StackedPairAndWord;
+    // PAT's range is always u64 start, u64 end, regardless of the
+    // width of phys_addr_t. Keep the trailing mode and output pointers.
+    // Only the arithmetic helpers also return a pair.
+    const int Words =
+        llvm::StringSwitch<int>(Name)
+            .Cases({"ktime_add_safe", "to_ratio", "div64_u64", "is_ISA_range",
+                    "memtype_free", "memtype_erase"},
+                   2)
+            .Cases({"num_to_str", "__inet_hash_connect", "mtrr_type_lookup"}, 3)
+            .Cases({"calc_pmtimer_ref", "memtype_reserve"}, 4)
+            .Default(0);
+    if (Words) {
+      Pair =
+          Name == "ktime_add_safe" || Name == "to_ratio" || Name == "div64_u64";
       auto Call = registers({RAX, RDX}, RAX, Volatile);
       Call.BindDefinition = true;
-      Call.I386FirstArgumentPair = !StackedPairAndWord;
+      Call.I386FirstArgumentPair =
+          Name != "num_to_str" && Name != "__inet_hash_connect";
       for (int I = 1; I <= Words; ++I)
         Call.Arguments.Parameters.push_back(
             {SourceABICarrierKind::Stack, 0, I * 4, 4});
@@ -940,8 +967,10 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     // __alloc_pages takes nodemask on the stack, even when a non-NUMA
     // build ignores preferred_nid in ECX. ACPICA's walkers likewise take
     // three register arguments and a stacked flag or context.
+    // mm/shmem.c: shmem_get_folio(inode, index, &folio, sgp). The stacked
+    // mode must not displace the live index or the ECX output address.
     if (Name == "__alloc_pages" || Name == "acpi_ns_build_normalized_path" ||
-        Name == "acpi_walk_resources") {
+        Name == "acpi_walk_resources" || Name == "shmem_get_folio") {
       auto Call = fourRegparmWords();
       Call.BindDefinition = true;
       return Call;
@@ -983,7 +1012,7 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
       return std::nullopt;
     if (auto Count = x86LinuxVoidParameters(Name, Image.Arch)) {
       if (*Count > 2) {
-        const auto Params = stackedVoidParameters(Name, Image.Arch);
+        const auto Params = extendedVoidParameters(Name, Image.Arch);
         X86LinuxCall Call;
         Call.Arguments.Parameters.assign(Params.begin(), Params.end());
         return Call;
@@ -1744,7 +1773,8 @@ std::optional<uint8_t> i386LinuxWordRegparm(const BinaryImage *Image,
                                             const MedOp &Op, size_t Count) {
   if (!Image || Image->Arch != Arch::X86 || !Op.IntegerCallSignature ||
       Op.SourceCallHint || !Op.CalleeStackArgs || Op.CalleeRegisterArgs >= 3 ||
-      !Op.NumInputs || !Op.Inputs[0].isConst())
+      !Op.NumInputs ||
+      (Op.Opcode != NdOp::INDIR_CALL && !Op.Inputs[0].isConst()))
     return std::nullopt;
   const auto &Params = Op.IntegerCallSignature->Parameters;
   using Kind = SourceABICarrierKind;
@@ -2006,7 +2036,7 @@ bool isX86LinuxBoundVoidHelper(const BinaryImage &Image, const MedOp &Op) {
     return false;
   const auto Name = helperName(Image, Target);
   if (Params.size() > 2)
-    return stackedVoidParameters(Name, Image.Arch) == llvm::ArrayRef(Params);
+    return extendedVoidParameters(Name, Image.Arch) == llvm::ArrayRef(Params);
   if (x86LinuxVoidParameters(Name, Image.Arch) != Params.size() ||
       (Op.IsTailCall && i386StackTransfer(Name) != X86LinuxCall::Stack::None))
     return false;
@@ -2051,6 +2081,7 @@ void collectVoidCallbacks(const BinaryImage &Image, const X86LinuxCalls &Calls,
                           const LowFunc &Low, VoidCallbackSites &Sites) {
   size_t Work = limits::ir::kConstantRegisterCallOperations;
   size_t SlotWork = Work;
+  X86LinuxCalls::UnchangedGPRs Unchanged;
   for (const auto &Block : Low.Blocks) {
     std::optional<std::map<size_t, MedCallTarget>> Targets;
     for (auto [I, Call] : llvm::enumerate(Block.Ops)) {
@@ -2066,7 +2097,7 @@ void collectVoidCallbacks(const BinaryImage &Image, const X86LinuxCalls &Calls,
         Target = NdVar::reg(*Reg, Image.getPointerSize());
       } else if (Call.Opcode != NdOp::INDIR_CALL)
         continue;
-      auto ABI = Calls.callback(Image, Low, Block, I, Target, Work);
+      auto ABI = Calls.callback(Image, Low, Block, I, Target, Work, Unchanged);
       if (!ABI && SlotWork && Call.Opcode == NdOp::INDIR_CALL &&
           !Target.isConst()) {
         // Recheck the LOAD, not the slot initializer. Share one reaching
@@ -2118,13 +2149,17 @@ void bindX86LinuxVoidCalls(const BinaryImage &Image,
           (CI.IsIndirect && Op.IsTailCall && Image.Arch != Arch::X64) ||
           !Op.NumInputs)
         continue;
+      const bool TraceTrigger = Image.Arch == Arch::X86 &&
+                                CI.Args.size() == 4 &&
+                                F.Name == "event_triggers_post_call";
       if (CI.IsIndirect && !Op.Inputs[0].isConst() &&
-          (Image.Arch == Arch::X64 || CI.Args.size() == 2)) {
+          (Image.Arch == Arch::X64 || CI.Args.size() == 2 || TraceTrigger)) {
         // The argument signature deliberately carries no result evidence.
         // Recheck the original occurrence, not the renamed SSA target.
         if (!Slots)
           Slots = x86LinuxCalls(Image);
-        if ((!Slots->Callbacks && Slots->ApicMethods.empty()) ||
+        if ((!TraceTrigger && !Slots->Callbacks &&
+             Slots->ApicMethods.empty()) ||
             Op.OriginSeq < 0 || CI.Args.size() + 1 != Op.NumInputs)
           continue;
         if (!Callbacks) {
@@ -2281,6 +2316,9 @@ namespace {
 struct CallbackPath {
   NdVar Value;
   llvm::SmallVector<uint32_t, 4> Offsets;
+  // Distinguish a definition from a mutable slot even when the loaded
+  // pointer happens to equal an address of code in the linked image.
+  bool Definition = false;
   bool operator==(const CallbackPath &) const = default;
 };
 
@@ -2482,10 +2520,18 @@ bool reloadsReceiver(const BinaryImage &Image,
 
 bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
                 const LowFunc &Func, const LowBlock &B, size_t End,
-                CallbackPath &Path, size_t &Work, bool GlobalRoot = false) {
+                CallbackPath &Path, size_t &Work, bool GlobalRoot = false,
+                X86LinuxCalls::UnchangedGPRs *Unchanged = nullptr) {
   const auto &TRI = getTargetRegInfo(Image.Arch);
   auto &V = Path.Value;
   auto &Offsets = Path.Offsets;
+  // Large dispatchers repeatedly cross the same prefix. Cache only
+  // complete passes without a definition, never a result, path or type.
+  // Keep charging the predecessor edges on every visit.
+  bool Whole = Unchanged && End == B.Ops.size() && V.isReg() && V.Size == 8 &&
+               V.Offset <= R15 && V.Offset % 8 == 0;
+  if (Whole && (Unchanged->lookup(&B) & family(V.Offset)))
+    return true;
   va_t Use = End < B.Ops.size() ? B.Ops[End].Addr : InvalidVA;
   while (End && Work) {
     --Work;
@@ -2502,6 +2548,16 @@ bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
         continue;
       if (!V.isReg())
         return false;
+      // A direct SysV call can define the receiver in RAX. This ends
+      // the path: never trace a caller-saved value through that call.
+      if (GlobalRoot && Calls.Callbacks && !Offsets.empty() &&
+          V == NdVar::reg(RAX, 8) && Op.Output == V &&
+          Op.Opcode == NdOp::CALL && Op.NumInputs == 1 &&
+          Op.Inputs[0].isConst() && Op.Inputs[0].Size == 8) {
+        V = Op.Inputs[0];
+        Path.Definition = true;
+        return true;
+      }
       if (!TRI.isCallPreserved(V.Offset, V.Size, Image.abiFormat())) {
         // A verified PVOP_*CALLEE slot also preserves the temporary
         // GPR holding the table pointer. AX is not such a carrier.
@@ -2550,6 +2606,7 @@ bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
         (Out.Offset <= V.Offset ? V.Offset - Out.Offset >= Out.Size
                                 : Out.Offset - V.Offset >= V.Size))
       continue;
+    Whole = false;
     if (Out != V || !Op.NumInputs)
       return false;
     if (Address) {
@@ -2592,17 +2649,27 @@ bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
     else if (Op.Opcode != NdOp::COPY || Op.NumInputs != 1)
       return false;
     V = Op.Inputs[0];
+    if (GlobalRoot && Calls.Callbacks && Offsets.empty() && V.isConst() &&
+        V.Size == 8 && Op.Opcode == NdOp::COPY && Out.isReg()) {
+      Path.Definition = true;
+      return true;
+    }
     Use = Op.Addr;
   }
-  return !End && V.isReg() && V.Size == TRI.PointerSize &&
-         B.ExceptionalPreds.empty();
+  if (End || !V.isReg() || V.Size != TRI.PointerSize ||
+      !B.ExceptionalPreds.empty())
+    return false;
+  if (Whole)
+    (*Unchanged)[&B] |= family(V.Offset);
+  return true;
 }
 
 bool visitCallbackRoots(const BinaryImage &Image, const X86LinuxCalls &Calls,
                         const LowFunc &Func, const LowBlock &Block,
                         size_t Index, const NdVar &Target, size_t &Work,
                         bool GlobalRoot,
-                        llvm::function_ref<bool(const CallbackPath &)> Accept) {
+                        llvm::function_ref<bool(const CallbackPath &)> Accept,
+                        X86LinuxCalls::UnchangedGPRs *Unchanged = nullptr) {
   if (!Work || !lowBlocksShowEveryEntry(CallRegisterBodyView(Func)) ||
       !Image.isCodeAddress(Func.Entry))
     return false;
@@ -2613,7 +2680,8 @@ bool visitCallbackRoots(const BinaryImage &Image, const X86LinuxCalls &Calls,
   bool Found = false;
   const LowBlock *B = &Block;
   for (;;) {
-    if (!traceBlock(Image, Calls, Func, *B, Index, Current, Work, GlobalRoot))
+    if (!traceBlock(Image, Calls, Func, *B, Index, Current, Work, GlobalRoot,
+                    Unchanged))
       return false;
     if (Current.Value.isConst() || B->StartAddr == Func.Entry) {
       if (!Accept(Current))
@@ -2918,10 +2986,91 @@ X86LinuxCalls::slotCallback(const BinaryImage &Image, va_t Slot) const {
                      Layout.Registers);
 }
 
+// Fixed callbacks in linked regparm kernels can have a live prefix word
+// from a predecessor (the level of a namespace walk or the port of a
+// connection). A scan of the pushes alone sees only the cdecl-looking
+// tail, and may even include a spill directly above it. These interfaces
+// supply the contract; verify a non-argument dispatch register, setup of
+// the prefix and the whole pushed tail before binding it in LowToMed.
+static std::optional<X86LinuxCall>
+i386StackCallback(const BinaryImage &Image, const LowFunc &Func,
+                  const LowBlock &Block, size_t Index, const NdVar &Target,
+                  size_t &Work) {
+  enum class Kind { None, Walk, Connect, Nvmem, Header, Trigger };
+  const auto Contract = llvm::StringSwitch<Kind>(Func.Name)
+                            .Case("acpi_ns_walk_namespace", Kind::Walk)
+                            .Case("__inet_hash_connect", Kind::Connect)
+                            .Cases({"nvmem_access_with_keepouts",
+                                    "__nvmem_reg_read", "__nvmem_reg_write"},
+                                   Kind::Nvmem)
+                            .Case("neigh_connected_output", Kind::Header)
+                            .Case("event_triggers_post_call", Kind::Trigger)
+                            .Default(Kind::None);
+  if (Contract == Kind::None || !Target.isReg() || Target.Size != 4 ||
+      (Target.Offset != RBX && Target.Offset != RSI && Target.Offset != RDI) ||
+      Image.IsRelocatable || helperName(Image, Func.Entry) != Func.Name)
+    return std::nullopt;
+  const auto SP = NdVar::reg(RSP, 4);
+  const unsigned Words = Contract == Kind::Header ? 3 : 1;
+  unsigned Pushed = 0;
+  uint32_t Prepared = 0;
+  while (Index && Work) {
+    --Work;
+    const auto &Op = Block.Ops[--Index];
+    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+        Op.Opcode == NdOp::INTRINSIC || Op.Output == SP)
+      break;
+    if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 && Op.Inputs[0] == SP) {
+      if (!Index || !Work || Op.Inputs[1].Size != 4 || Pushed == Words)
+        return std::nullopt;
+      --Work;
+      const auto &Sub = Block.Ops[--Index];
+      if (Sub.Opcode != NdOp::INT_SUB || Sub.Addr != Op.Addr ||
+          Sub.NumInputs != 2 || Sub.Output != SP || Sub.Inputs[0] != SP ||
+          !Sub.Inputs[1].isConst() || Sub.Inputs[1].Offset != 4 ||
+          (Contract == Kind::Trigger &&
+           (!Op.Inputs[1].isConst() || Op.Inputs[1].Offset)))
+        return std::nullopt;
+      ++Pushed;
+    }
+    if (Op.Opcode == NdOp::COPY && Op.Output.isReg() && Op.Output.Size == 4 &&
+        (Op.Output.Offset == RAX || Op.Output.Offset == RDX ||
+         Op.Output.Offset == RCX)) {
+      if (Contract == Kind::Trigger && !(Prepared & family(Op.Output.Offset)) &&
+          Op.Output.Offset != RAX &&
+          (!Op.Inputs[0].isConst() || Op.Inputs[0].Offset))
+        return std::nullopt;
+      Prepared |= family(Op.Output.Offset);
+    }
+  }
+  // The ACPI level and header device may already be live in EDX;
+  // check_established can inherit the port in ECX. Only the trigger
+  // takes a live EAX and requires two explicitly cleared registers.
+  uint32_t Required = family(RAX) | family(RDX) | family(RCX);
+  if (Contract == Kind::Walk || Contract == Kind::Header)
+    Required &= ~family(RDX);
+  else if (Contract == Kind::Connect)
+    Required &= ~family(RCX);
+  else if (Contract == Kind::Trigger)
+    Required &= ~family(RAX);
+  if ((!Work && Index) || Pushed != Words || (Prepared & Required) != Required)
+    return std::nullopt;
+  if (Contract == Kind::Header)
+    return sixRegparmWords();
+  auto ABI = fourRegparmWords();
+  if (Contract == Kind::Trigger) {
+    if (Prepared & family(RAX))
+      return std::nullopt;
+    ABI.Result.reset();
+  }
+  return ABI;
+}
+
 std::optional<X86LinuxCall>
 X86LinuxCalls::callback(const BinaryImage &Image, const LowFunc &Func,
                         const LowBlock &Block, size_t Index,
-                        const NdVar &Target, size_t &Work) const {
+                        const NdVar &Target, size_t &Work,
+                        UnchangedGPRs &Unchanged) const {
   if (rawPciAccess(Func.Name)) {
     const auto It = Direct.find(Func.Entry);
     if (It == Direct.end() || helperName(Image, Func.Entry) != Func.Name ||
@@ -2962,6 +3111,8 @@ X86LinuxCalls::callback(const BinaryImage &Image, const LowFunc &Func,
           return It->second;
       }
     }
+    if (auto ABI = i386StackCallback(Image, Func, Block, Index, Target, Work))
+      return ABI;
     // vfs_llseek's only dispatch forwards its own arguments and loff_t
     // result. Require file->f_op->llseek and the same file in EAX.
     // Neither embedded offset is a stable property of the kernel build.
@@ -3036,6 +3187,14 @@ X86LinuxCalls::callback(const BinaryImage &Image, const LowFunc &Func,
   llvm::StringRef Name;
   const auto Resolve = [&](const CallbackPath &Path)
       -> std::optional<types::BTFIntegerCallback> {
+    if (Path.Definition) {
+      const auto TargetName = Callbacks->lookup(Image, Path.Value.Offset);
+      if (TargetName.empty() || !Image.isCodeAddress(Path.Value.Offset))
+        return std::nullopt;
+      return types::btfDefinitionCallback(*Callbacks->Types, TargetName,
+                                          Path.Offsets,
+                                          limits::ir::kMaxSourceABIParameters);
+    }
     if (Path.Value.isConst())
       return driverCallback(Image, *Callbacks->Types, Name, Path,
                             Layout.Registers.size());
@@ -3067,7 +3226,7 @@ X86LinuxCalls::callback(const BinaryImage &Image, const LowFunc &Func,
            Signature->Widths == Other->Widths;
   };
   if (!visitCallbackRoots(Image, *this, Func, Block, Index, Target, Work,
-                          !Image.IsRelocatable, Accept))
+                          !Image.IsRelocatable, Accept, &Unchanged))
     Signature = guardedSelfCallback(Image, *Callbacks, Func, Block, Index,
                                     Target, Layout.Registers, Work);
   else if (!Signature && !First->Value.isConst())
@@ -3089,13 +3248,24 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
   }
   // linux/initrd.h declares phys_initrd_start as phys_addr_t. Its
   // linked storage distinguishes 64-bit physical addresses on i386.
-  const bool WidePhysical = llvm::any_of(Image.Symbols, [](const Symbol &S) {
-    return !S.IsFunc && !S.IsSection && S.Origin == NameOrigin::Stated &&
-           S.Name == "phys_initrd_start" && S.Size == 8;
-  });
+  // The linked pteval_t mask independently proves the size of pgprot_t.
+  // An untouched early exit in static_protections returns both input words
+  // only on PAE, even when no caller was selected to consume EDX.
+  bool WidePhysical = false, WidePte = false;
+  for (const auto &S : Image.Symbols) {
+    if (S.Size != 8 || S.IsFunc || S.IsSection ||
+        S.Origin != NameOrigin::Stated)
+      continue;
+    WidePhysical |= S.Name == "phys_initrd_start";
+    WidePte |= S.Name == "__supported_pte_mask" && !S.IsBoundaryGuess;
+    if (WidePhysical && WidePte)
+      break;
+  }
   I386TracePoints Trace;
   ParavirtIndex PV;
   const Symbol *Apic = nullptr, *Default = nullptr, *Read = nullptr;
+  const Symbol *Platform = nullptr;
+  va_t Range = InvalidVA;
   SelectedSymbols Selected;
   for (const auto &S : Image.Symbols) {
     if (S.IsSection || S.IsBoundaryGuess || S.Origin != NameOrigin::Stated)
@@ -3109,6 +3279,8 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
         Apic = &S;
       else if (S.Name == "apic_default")
         Default = &S;
+      else if (S.Name == "x86_platform")
+        Platform = &S;
       // asm/mshyperv.h: control, input and output addresses are pairs.
       // clocksource.read is the first field and takes the source itself.
       if (S.Size == 4 && S.Name == "hv_hypercall_pg" &&
@@ -3130,8 +3302,10 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
     }
     if (S.Name == "native_apic_icr_read")
       Read = &S;
+    else if (S.Name == "is_ISA_range")
+      Range = S.Addr;
     bool Pair = i386LinuxPairResult(S.Name, WidePhysical);
-    auto ABI = i386LinuxAssemblyCall(Image, S, WidePhysical, Pair);
+    auto ABI = i386LinuxAssemblyCall(Image, S, WidePhysical, WidePte, Pair);
     if ((!ABI && !Pair) || !Image.isCodeAddress(S.Addr) ||
         Image.functionHasBytePatch(S.Addr) ||
         !Selected.try_emplace(S.Addr, &S).second)
@@ -3159,12 +3333,34 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
   PV.publish(Image, *Calls);
   if (Apic && Default && !Image.IsRelocatable)
     indexApic(Image, *Apic, *Default, Read, *Calls);
+  // arch/x86/kernel/x86_init.c initializes this method to is_ISA_range.
+  // Derive the slot from the image, not the configured record layout.
+  if (Platform && Range != InvalidVA && Calls->Direct.contains(Range) &&
+      !Image.IsRelocatable && Platform->Size && Platform->Size % 4 == 0 &&
+      Platform->Size <= UINT32_MAX && Image.isDataAddress(Platform->Addr) &&
+      !Image.hasBytePatchIn(Platform->Addr, Platform->Size) &&
+      Image.findSymbolAt(Platform->Addr) == Platform)
+    if (const auto *Data = Image.readVA(Platform->Addr, Platform->Size))
+      for (uint32_t I = 0; I < Platform->Size; I += 4) {
+        if (llvm::support::endian::read32le(Data + I) != Range)
+          continue;
+        if (Calls->PatRange) {
+          Calls->PatRange.reset();
+          break;
+        }
+        Calls->PatRange =
+            X86LinuxCalls::PlatformMethod{Platform->Addr + I, Range};
+      }
   return Calls;
 }
 
 const FixedIntegerCallArguments *
 X86LinuxCalls::forwardedSlotArguments(const BinaryImage &Image, va_t Wrapper,
                                       va_t Slot) const {
+  // The initial target establishes the calling convention. Never turn
+  // a dispatch through the writable platform table into a direct call.
+  if (PatRange && Slot == PatRange->Slot)
+    return &Direct.find(PatRange->Initializer)->second.Arguments;
   const auto It = Direct.find(Wrapper);
   if (It == Direct.end() || helperName(Image, Wrapper) != "acpi_register_gsi")
     return nullptr;

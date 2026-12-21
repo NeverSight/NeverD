@@ -115,6 +115,7 @@ public:
   bool AllowTextContinuation = false;
   // An isolated study catalog, not permission to run a script in chat.
   bool CalculationTrial = false;
+  bool localCalculationTrial() const;
   QString CalculationSystem;
   // Optional alternate role for plain turns with no advertised tools.
   QString ConversationSystem;
@@ -188,6 +189,8 @@ private:
     int ReviewTokens = 0;
     bool VerifyCalculation = false;
     bool GuardCalculation = false;
+    bool CrossCalculation = false;
+    bool LocalCalculation = false;
     int ExpectedOutputSavings = 0;
     QString CalculationClass;
     std::optional<int> CalculationForecast;
@@ -277,8 +280,21 @@ private:
   bool CompactCalculation = false;
   // Isolated verification trial. A failed program and a disputed result
   // share one correction opportunity. Never promote stdout to an answer.
-  enum class CalculationPhase { Off, Compute, Review, Repair, Final };
+  enum class CalculationPhase {
+    Off,
+    Compute,
+    Review,
+    Repair,
+    Final,
+    Direct,
+    Complement,
+    Reconcile,
+    LocalPair
+  };
   CalculationPhase Calculation = CalculationPhase::Off;
+  // Only the opening request is visible to the second solver. Keep both
+  // complete exchanges in Current for the final review and audit trail.
+  QJsonArray CalculationOpening;
   QString CalculationValue, CalculationCode;
   // The verdict is scoped to this user turn, including transport retries.
   bool JudgingEffort = false;

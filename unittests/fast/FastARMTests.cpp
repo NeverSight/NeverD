@@ -659,6 +659,34 @@ TEST(FastARM, ReadsARMAndThumbInEachLinkedImageFormat) {
   }
 }
 
+// What the C library's declarations say of each parameter is read from
+// its headers for a target with registers of eight bytes, where every
+// argument of a routine takes one register: on this one a stub of `free`
+// takes a number as wide as the register.
+TEST(FastARM, AStubOfALibraryRoutineTakesNumbersOnThisTarget) {
+  //   stub: adr ip, #0; add ip, ip, #0x1000; ldr pc, [ip, #0xff8]!
+  constexpr uint8_t Bytes[] = {0x00, 0xc0, 0x8f, 0xe2, 0x01, 0xca,
+                               0x8c, 0xe2, 0xf8, 0xff, 0xbc, 0xe5};
+  constexpr va_t Stub = 0x401000, Slot = 0x403000;
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::ARM;
+  Image.Base = 0x400000;
+  Image.Entry = Stub;
+  fasttest::mapBytes(Image, ".text", Stub,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  static constexpr uint8_t Got[4] = {};
+  fasttest::mapBytes(Image, ".got", Slot,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Got), std::end(Got));
+  fasttest::bindImport(Image, "free", Slot);
+  const std::string Text = fasttest::decompile(Image, {{Stub, "free_stub"}});
+  EXPECT_NE(Text.find("free_stub(uint32_t r0)\n"), std::string::npos) << Text;
+}
+
 // The catalog says __libc_start_main takes seven integer arguments, and
 // the convention passes four in registers. A stub that jumps through the
 // routine's slot takes what the routine takes: no more arguments than

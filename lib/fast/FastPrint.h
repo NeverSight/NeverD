@@ -23,6 +23,7 @@
 #include "FastGraph.h"
 #include "FastImageNames.h"
 #include "FastLoopTests.h"
+#include "FastParameters.h"
 #include "FastRegisters.h"
 #include "FastStructure.h"
 #include "FastValue.h"
@@ -71,6 +72,18 @@ public:
   /// entered with (findLoopTests): the line that opens such a loop carries
   /// the test where the text of the loop would end with it.
   void setLoopTests(llvm::ArrayRef<LoopTest> Tests) { LoopTests = Tests; }
+  /// By integer argument position: the low bytes the text last printed
+  /// reads of the register, 1, 2 or 4, or zero where it reads all of it;
+  /// NoBytesRead where the register carries a floating value, of which the
+  /// text says no integer width.
+  static constexpr uint8_t NoBytesRead = 0xff;
+  llvm::ArrayRef<uint8_t> parameterBytesRead() const { return BytesRead; }
+  /// The destinations, each with whether it is a slot, that the text last
+  /// printed passes one of those registers on to whole and reads at its
+  /// low bytes there by what the facts say.
+  llvm::ArrayRef<std::pair<va_t, bool>> narrowedDestinations() const {
+    return NarrowedFrom;
+  }
 
 private:
   /// Records that the line written next starts a statement made from the
@@ -295,9 +308,12 @@ private:
   /// \p V as an operand of arithmetic, at \p Prec: such a pointer as a
   /// number as wide as an address.
   Shown numberOperand(Value V, unsigned Prec);
+  /// \p Bare, where it is one of the operands, is a pointer the sum moves
+  /// by a number of bytes and is written as itself, not as a number.
   Shown arithmetic(const char *Operator, unsigned Prec, Value L, Value R,
                    unsigned Parent, unsigned Size, NdOp Opcode,
-                   uint64_t Literal = 0, bool Address = false);
+                   uint64_t Literal = 0, bool Address = false,
+                   Value Bare = NoValue);
   /// What C makes of a variable declared with the type of \p Size bytes.
   Shown typed(unsigned Size, unsigned Prec) const;
   /// Floating values: by value, the bytes of the floating format its text
@@ -353,11 +369,13 @@ private:
   /// The heading gives such a parameter that width, and the text reads its
   /// name at it: `uint32_t rdi`.
   std::vector<uint8_t> ParameterBytes;
-  /// Scratch of narrowParameters(): by value, how the text reads it, zero
-  /// where it shows none of it; by cell, whether it is read whole or is no
-  /// register to narrow.
-  std::vector<uint8_t> ShownValue;
-  std::vector<uint8_t> ReadWhole;
+  /// What reads the body for them, as the first pass does for the facts
+  /// callers are given.
+  ParameterReads ParameterReader;
+  std::array<uint8_t, kParameterFacts> BytesRead{};
+  /// The body's calls and jumps to named destinations, by statement.
+  std::vector<uint32_t> NamedTransfers;
+  llvm::SmallVector<std::pair<va_t, bool>, 4> NarrowedFrom;
   /// Finds ParameterBytes for the function printed.
   void narrowParameters();
   /// The loops of the function printed whose last test could open them,
@@ -419,6 +437,11 @@ private:
   /// bytes: every access through one is of one byte, or the function
   /// passes it where a routine of the C library takes a string.
   llvm::SmallVector<uint32_t, 8> BytePointers;
+  /// The integer argument registers the heading declares pointers to
+  /// nothing told, `void *`: the function reads or writes memory at one
+  /// itself or a number of bytes from it, and not only by the byte, so it
+  /// is the address of a record of which nothing else is known.
+  llvm::SmallVector<uint32_t, 8> RecordPointers;
   /// What the function reads and writes through an address that is no
   /// frame slot's: each address with the bytes of the access.
   std::vector<std::pair<Value, uint8_t>> Dereferences;
@@ -430,6 +453,9 @@ private:
   /// Whether the text of \p V is the name of a variable the text declares
   /// a pointer to bytes.
   bool pointerVariable(Value V) const;
+  /// Whether the text of \p V is the name of a parameter the text declares
+  /// a pointer to a record of which nothing is known.
+  bool recordPointer(Value V) const;
   /// Writes \p V as what such a variable is given: a pointer, cast to one
   /// where its text is a number.
   void pointerValue(Value V);

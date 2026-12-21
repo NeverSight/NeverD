@@ -18138,8 +18138,8 @@ cast: `uint32_t rdi`, and `rdi + 1` in place of `(uint32_t)rdi + 1`. The
 text may assign such a register, since everything after reads only those
 bytes of it; a test that ends the block and reads the whole value just
 assigned is written with the value, where it would otherwise name the
-register that now holds it. A read of the whole register, as in an address, a pass to a
-callee or a copy another block reads, or a read of other bytes of it
+register that now holds it. A read of the whole register, as in an address
+or a copy another block reads, or a read of other bytes of it
 keeps the register's width; so does a register the function is not
 entered with a value in, which the heading lists only for its position.
 A register no heading takes, as in a listing whose prototype is unknown,
@@ -18150,12 +18150,51 @@ slot's is, and no claim about the source type beyond it: code compiled
 without optimization stores each parameter to its slot at the width its
 type has, so there the width is the type's.
 
+A register passed on whole to a callee is read as the callee reads it. The
+first pass reads this of every function: how many low bytes of each
+integer argument register its own body reads, how it reaches memory
+through one as wide as an address, and each whole register it finds in an
+argument register at a call or a jump to a function of the image, set
+apart. Once every function is read these are settled to a fixed point,
+`ParameterFact`: a register reads as many low bytes as the function and
+every destination it is passed on to read of it, and reaches memory in
+every way any of them does. The bytes only widen and the ways only add up,
+so a function that passes a register to itself, or around a cycle, ends
+with what the others read. A routine of the C library says what its
+declaration says: where it takes a string, and, for the GNU library on a
+target whose registers are eight bytes wide, what the machine passes for
+each parameter, one letter a parameter (`LibCParameterShapes.inc`,
+generated from the library's headers and checked against the header
+libraries NeverD ships): an integer of one, two or four bytes is read that
+wide, a pointer to characters is a string, and a pointer to `void` is a
+pointer to anything. A floating parameter takes a register of its own, or
+the position an integer would where the convention numbers them together;
+past a parameter the letters do not place, nothing is known. A function
+that takes whatever follows its named
+arguments, one a prototype declares, and one with a skipped instruction or
+a jump whose destinations are not all known tell their callers nothing.
+The text is then written from the same reading of the body
+(`ParameterReads`), with the settled facts standing for each register
+passed on: `uint32_t rdi` where the function only hands `rdi` to one that
+reads four bytes of it.
+
+The first pass takes a call to lose every register its callee may write,
+and the text pass finds some of them kept, so the text can read more bytes
+of a register than the callers were told. A function whose text does is
+told again with what it reads, and each function that passed one of its
+own parameters on to it, taking it for as narrow, is written again, like a
+function whose text takes more arguments than its callers were told. How a
+function reaches memory through a register only decides how a caller's own
+parameter is declared and is not checked again.
+
 The search costs little where it finds nothing. The value graph records
 each first read of the low bytes of what a block was entered with, so a
-function with no such read of an argument register it is entered with is
-not walked for this at all. In the others the walk follows only what the
-flow found to read such a register: the blocks whose statements do, the
-transfers one of whose operands does, and the values made of one.
+function with no such read of an argument register it is entered with,
+and none passed on, is not walked for this at all. In the others the walk
+follows only what the flow found to read such a register: the blocks whose
+statements do, the transfers one of whose operands does, and the values
+made of one. A register nothing reads the low bytes of needs no marks on
+values: whatever reads it reads it whole.
 
 Code compiled without optimization starts a function by storing each
 parameter in a slot of its frame, and reads and writes the slot from then
@@ -18188,9 +18227,30 @@ so `p + n` moves it as the machine moves the address; arithmetic that C
 does not do on a pointer, and a value the function returns, read it as a
 number, `(uint64_t)p`. An address that is the sum of two such parameters
 says of neither that it is the pointer, and a function of the image is not
-taken for a routine of the library at its name. A register the text
+taken for a routine of the library at its name: it says of a parameter
+passed on to it what its own body does with it. A register the text
 assigns stays a number: only a parameter kept in a frame slot is assigned
 as the pointer it is.
+
+What an address of the image is counted from is an index into what lies
+there, and a number whatever is read through it: an address the code names
+as one, or a number that can only be one because the image lies at no low
+address a record's offset could reach.
+
+A register parameter that memory is read or written at, itself or a number
+of bytes from it, and not only by the byte, points to a record of which
+nothing else is known. The heading declares it `void *`. An address counted
+from it is written with the parameter as it is, `*(uint32_t *)(p + 8)`,
+since the sum is cast to a pointer to what is read and a pointer to nothing
+moves by bytes as the machine's address does; everywhere else arithmetic
+reads it as a number, `(uint64_t)p`. This holds only where an address is
+wider than four bytes. Code whose addresses are as wide as the integers C
+computes with keeps the addresses of devices in integers, and nothing in a
+function tells such an integer from a pointer. A parameter passed where a
+routine of the C library takes a pointer to anything, as `free` and
+`memcpy` do, is declared `void *` too; one that is also a string to
+another routine, with nothing but bytes read through it, stays a pointer
+to bytes.
 
 The address of a frame slot, where arithmetic takes
 it, is written as a number as wide as an address, `(uint64_t)&local_20 +
@@ -19192,6 +19252,23 @@ method and a fallback member may instead have independent BTF proofs:
 their fixed argument widths and result must agree on every path. This
 establishes the call ABI, not a shared receiver type.
 
+On amd64 a complete register can also receive the address of a linked
+function, or the result of a direct call returning a record pointer.
+Use a unique ELF and BTF definition on each path. A literal function
+address supplies the prototype itself; for a returned pointer, validate
+each subsequent member load instead. Neither case authorizes resolving
+a mutable slot to its initializer, crossing a partial register write or
+turning the dispatch into a direct call.
+A per-function cache may skip a repeated backward scan of a full
+block that left a register untouched. Never reuse a partial scan or a
+resolved type, and still visit and charge every predecessor edge.
+
+When a list head is embedded in an indexed object, its address may be
+formed in two ways. Relocate a separately added constant only if the
+comparison tests the word loaded at that exact address: the same SSA
+index, plus the same field of the same stated data object. Test with
+the data moved away from the original image.
+
 In linked x86 Linux, `raw_pci_read` and `raw_pci_write` forward domain,
 bus, devfn, register, length and an output pointer or a 32-bit value.
 Bind the six positions before SSA at the direct call, definition and
@@ -19385,6 +19462,42 @@ the result width: `calc_pmtimer_ref` takes three pairs and returns a word.
 In `__inet_hash_connect`, both the port offset and the following callback
 are stacked. Check the recompiled caller against the original ABI without
 a register-to-stack adapter.
+
+The i386 PAT helpers also take two 64-bit range bounds. Preserve the
+stacked end address **and** any following arguments (e.g. the uniformity
+pointer passed to `mtrr_type_lookup`). Apply the shorter register prefix
+to the call through `x86_platform.is_untracked_pat_range` as well. Derive
+the slot from a unique linked initializer, but call the current value
+of the slot. The width of `pgprot_t` is a separate question: the linked
+`__supported_pte_mask` distinguishes the PAE pair returned by
+`static_protections` from a single-word result.
+
+Check the register prefix even when the only pushed word is a constant.
+For example, `shmem_get_folio` takes its index in EDX, a writable folio
+slot in ECX and the mode on the stack. Losing that address can make a
+later null check constant and remove a reachable static key at O2.
+For pushes on cold paths after an epilogue, include the deepest proved
+entry-relative ESP store in the frame. Do not extend it through a pivot.
+
+For fixed i386 kernel callbacks with three register lanes and a pushed
+tail, preserve the entire
+EAX, EDX, ECX prefix, including words inherited from an earlier block.
+Require the linked interface, a non-argument dispatch register, the
+corresponding setup and exactly the required pushes. Emit a fixed
+function pointer, not an unprototyped call. Recheck void callbacks at
+the original dispatch, independently of result liveness.
+
+An i386 variadic logger takes even its named parameters on the stack.
+Selecting the logger together with its callers must not truncate the
+checked format tail. Prove the first anonymous word, the local list
+home and its use: `vprintk` consumes the pushed value with
+`regparm(0)`, while `__dev_printk` receives a pointer to a
+`va_format` containing the format and **address** of the list. Emit
+the native list lifetime around this use. Test both independent cold
+entries and their parent, which may enter other blocks of the same
+cold fragment. A fixed pointer to a stated data descriptor must relocate
+with the object; the same bits printed as an integer must not.
+
 An EDX loop phi cannot establish a wide result when every continuation
 overwrites all of EDX before any read, implicit call use or return.
 

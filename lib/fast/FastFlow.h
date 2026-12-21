@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <type_traits>
 #include <vector>
 
 namespace neverd::fast {
@@ -200,14 +201,27 @@ public:
   /// The argument positions the text of \p S lists.
   uint16_t listed(const Statement &S) const;
 
+  /// The position forEachUse() gives with a value that no argument
+  /// register passes.
+  static constexpr unsigned NoPosition = ~0u;
   /// Calls \p Visit with each value \p S reads; with \p Written set, with
   /// each value its text names, which for a call are the arguments it
   /// lists.
   /// With \p Deferring set, what a transfer passes a function whose facts
   /// are still to come in the registers it set is not visited.
+  /// A \p Visit that takes a second argument is given the position of the
+  /// argument register a transfer passes the value in, integer positions
+  /// first and the floating ones after them, and NoPosition with any other
+  /// value.
   template <typename Fn>
-  void forEachUse(const FunctionBody &Body, const Statement &S, Fn Visit,
+  void forEachUse(const FunctionBody &Body, const Statement &S, Fn Call,
                   bool Written = false, bool Deferring = false) const {
+    const auto Visit = [&](Value V, unsigned Position = NoPosition) {
+      if constexpr (std::is_invocable_v<Fn &, Value, unsigned>)
+        Call(V, Position);
+      else
+        Call(V);
+    };
     const llvm::ArrayRef<Value> Operands = Body.operands(S);
     const auto Passed = [&] {
       // The address of the result, where the transfer passes one.
@@ -243,7 +257,7 @@ public:
         Visit(S.A);
       if (S.Jump == JumpKind::Tail) {
         for (uint16_t Mask = Passed(); Mask; Mask &= Mask - 1)
-          Visit(Operands[llvm::countr_zero(Mask)]);
+          Visit(Operands[llvm::countr_zero(Mask)], llvm::countr_zero(Mask));
         for (unsigned K = 0; K < S.StackArguments; ++K)
           if (const Value V = Operands[Operands.size() - S.StackArguments + K];
               V != NoValue)
@@ -256,7 +270,7 @@ public:
       if (S.A != NoValue)
         Visit(S.A);
       for (uint16_t Mask = Passed(); Mask; Mask &= Mask - 1)
-        Visit(Operands[llvm::countr_zero(Mask)]);
+        Visit(Operands[llvm::countr_zero(Mask)], llvm::countr_zero(Mask));
       // The words passed on the stack follow the registers' values and
       // the stack pointer; one the callee does not take is none.
       for (unsigned K = 0; K < S.StackArguments; ++K)
