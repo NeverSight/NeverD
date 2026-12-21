@@ -18324,7 +18324,10 @@ result register when it is told to clear the registers a call may change
 before each return (`-fzero-call-used-regs`), which it does in a function
 that returns nothing: a zero there beside zeros in `kMinScrubbedArguments`
 argument registers or more, all left by the block that returns, is that
-clearing.
+clearing. The compiler clears the floating result register the same way in
+a function that returns an integer or nothing, and that zero is no floating
+value the function returns either: the return gives back what the integer
+result register holds, as it would had the clearing not been there.
 A caller reads a result where an instruction reads the register after the
 call, in the call's block or in a later one before anything writes it, or
 where a call or a jump takes the register as an argument while it still

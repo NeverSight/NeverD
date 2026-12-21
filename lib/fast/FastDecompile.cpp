@@ -2231,25 +2231,6 @@ void Worker::resultEvidence(Summary &Out) const {
     }
     (S.ThroughSlot ? Out.SlotResultFrom : Out.ResultFrom).push_back(S.Target);
   };
-  // A compiler told to clear the registers a call may change before each
-  // return clears the result register of a function that returns nothing
-  // with the argument registers: a zero there beside zeros in two of them
-  // or more, all left by the block that returns, is that clearing and no
-  // value written to return.
-  const auto Scrubbed = [&](const BlockBody &B) {
-    unsigned Cleared = 0;
-    bool Zero = false;
-    for (const CellValue &C : Body.outs(B)) {
-      const std::optional<uint64_t> Bits = Values.asConstant(C.V);
-      if (!Bits || *Bits != 0)
-        continue;
-      if (C.Cell == Result)
-        Zero = true;
-      else if (llvm::is_contained(Registers.IntegerArguments, C.Cell))
-        ++Cleared;
-    }
-    return Zero && Cleared >= fast::limits::kMinScrubbedArguments;
-  };
   // What the ways out hand back is the same whichever return a block is
   // walked back from: one walk from all of them.
   std::vector<uint32_t> &Seen = PairSeen;
@@ -2284,11 +2265,14 @@ void Worker::resultEvidence(Summary &Out) const {
       // function has nothing to hand back in: a compiler keeps a result
       // out of the way of the check. What the check left there is nothing
       // the function wrote to return; nor is a value the block wrote and
-      // then read itself, which was written for that read.
+      // then read itself, which was written for that read; nor the zero a
+      // compiler told to clear the registers a call may change left there
+      // with the argument registers.
       if (Registers.isProtectorCheck(
               Values, Left->V,
               [&](va_t Slot) { return Names.importAt(Slot); }) ||
-          (B.ResultUses[0] & ResultReadSince) || Scrubbed(B))
+          (B.ResultUses[0] & ResultReadSince) ||
+          (Flow.clearedResults(At) & FunctionFlow::IntegerResultCleared))
         Out.ResultUnset = true;
       else
         Out.ResultSet = true;
