@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ChatEffortTasks import (  # noqa: E402
     CERTIFIED_TASKS,
     CROSS_TASKS,
+    FALLBACK_TASKS,
     HIGH_TASKS,
     HISTORY_TASKS,
     LOCAL_TASKS,
@@ -41,6 +42,9 @@ STOP_REASONS = {
     "unverified_request_shape": "Unexpected request count",
 }
 CAP = 8192
+# The explicitly bounded arithmetic slice of the previous panel. Never
+# fit on the new fallback evaluation or pass task identifiers to Harness.
+COUNT_CALIBRATION = CERTIFIED_TASKS[:8]
 # Fixed answers, no sampling until a preferred result appears. History is public
 # synthetic test data, seeded on disk without calling the model to create it.
 CASES = (
@@ -259,14 +263,14 @@ def verify_calculation(events, digest, evidence, *, guarded=False, cross=False):
     # A review needs both receipts on the wire. Single-generation trials
     # either precommit an answer or deliver a certified count locally.
     # Check both locally; never export code, answers or stdout.
-    certified = cross == "certified"
+    certified = cross in ("certified", "fallback")
     local = certified or cross == "local"
     pending, sent, seen = set(), {}, set()
     repeated = 0
     matched = False
     prefix = None
     replay_bytes = 0
-    phases, checks = [], []
+    phases, checks, recoveries = [], [], []
     outputs = {"direct": [], "complement": []}
     blocked = 0
     offered = False
@@ -296,6 +300,10 @@ def verify_calculation(events, digest, evidence, *, guarded=False, cross=False):
             else:
                 opening = request["input"][: len(prefix[2])]
                 live.check(opening == prefix[2] and (not tools or tools == prefix[1]))
+                if phase == "hybrid_fallback":
+                    live.check(cross == "fallback" and not tools and request["input"] == opening)
+                    live.check(not request.get("previous_response_id") and not request.get("conversation"))
+                    live.check(event["effort"]["reason"] == "complex" and event["effort"]["level"] == "high")
                 shared = commonprefix([prefix[0], request["instructions"]])
                 if not guarded:
                     live.check(request["instructions"] == prefix[0])
@@ -357,15 +365,41 @@ def verify_calculation(events, digest, evidence, *, guarded=False, cross=False):
         elif kind == "calculation_check":
             live.check(not sent and not pending)
             checks.append(event)
+        elif kind == "count_fallback_result":
+            live.check(cross == "fallback" and len(checks) == 1)
+            recoveries.append(event)
     live.check(not pending and not sent and len(seen) == evidence["otherTools"])
     if guarded:
         if cross:
-            if local:
+            used = cross == "fallback" and phases[-1] == "hybrid_fallback"
+            if used:
+                live.check(phases == ["certified_count", "hybrid_fallback"])
+                live.check(len(recoveries) == 1 and replay_bytes)
+            elif local:
                 live.check(phases == ["certified_count" if certified else "local_pair"])
                 live.check(not replay_bytes)
             else:
                 live.check(phases in (["direct"], ["direct", "complement", "reconcile"]))
             matched = compare_methods(outputs, digest, evidence)
+            if cross == "fallback":
+                # A fresh answer can be visibly correct, but it must never
+                # turn the failed first check into a double-verified pass.
+                live.check(bool(recoveries) == used and len(checks) == 1)
+                live.check(bool(checks[0].get("countFallback")) == used)
+                evidence.update(
+                    countFallback=used,
+                    fallbackMatched=used and recoveries[0]["matched"],
+                )
+                if used:
+                    evidence["fallbackReason"] = (
+                        "call_shape" if not seen else
+                        "blocked" if blocked else
+                        "execution" if not repeated else
+                        "invalid_partition" if not evidence["crossComplete"] else
+                        "disagreement" if not evidence["crossAgree"] else
+                        "native_mismatch"
+                    )
+                    matched = False
         else:
             live.check(phases[0] == "compute")
             live.check(phases[1:] in (
@@ -558,7 +592,8 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
         verify_calculation(
             events, digest, evidence,
             guarded=c.effort_budget.get("guardCalculation", False),
-            cross="certified" if c.effort_budget.get("certifiedCount")
+            cross="fallback" if c.effort_budget.get("countFallback")
+            else "certified" if c.effort_budget.get("certifiedCount")
             else "local" if c.effort_budget.get("localCalculation")
             else c.effort_budget.get("crossCalculation", False),
         )
@@ -810,10 +845,12 @@ def trial_policy(model, route, mode, savings=None, *, guarded=False, gains=None,
         if cross:
             live.check(gains is not None)
             choice["crossCalculation"] = True
-            if cross in ("local", "certified"):
+            if cross in ("local", "certified", "fallback", "calibrate"):
                 choice["localCalculation"] = True
-            if cross == "certified":
+            if cross in ("certified", "fallback", "calibrate"):
                 choice["certifiedCount"] = True
+            if cross == "fallback":
+                choice["countFallback"] = True
     else:
         live.check(mode in ("native", "verify"))
         choice = (
@@ -840,12 +877,18 @@ def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=No
         try:
             if savings is not None:
                 check_selective(cli, model, server, route, savings, guarded=guarded)
-                if cross == "certified":
+                if cross in ("certified", "fallback", "calibrate"):
                     check_certified(cli, model, server, route)
+                    if cross == "fallback":
+                        check_count_fallback(cli, model, server, route)
                 elif cross == "local":
                     check_local(cli, model, server, route)
                 elif cross:
                     check_cross(cli, model, server, route)
+                if cross == "calibrate":
+                    return dict(arithmetic=savings, count=0)
+                if history is not None and cross == "fallback":
+                    return fit_count_fallback(cli, model, server, route, savings, *history)
                 if history is not None:
                     return fit_calculation(cli, model, server, route, savings, *history)
                 return
@@ -1159,6 +1202,127 @@ def check_certified(cli, model, server, route):
         live.check(row["correct"] and not server.requests[0].get("tools"))
 
 
+def check_count_fallback(cli, model, server, route):
+    policy = trial_policy(
+        model, route, "auto", CAP - 1, guarded=True,
+        gains=dict(count=0, arithmetic=CAP - 1), cross="fallback",
+    )
+    task = Task("recover", (Turn("Count integer solutions: 1<=x<=3, 1<=y<=3, x+y<=4", "6"),))
+
+    def run(plan, choice):
+        server.requests, server.times, server.plan = [], [], plan
+        (row,) = trial(
+            cli, model, task, "auto" if choice else "baseline", server,
+            policy=choice, keep_incomplete=True,
+        )
+        live.check(len(server.requests) == row["requests"] == len(plan))
+        return row
+
+    def call(code, other):
+        return mock_call("isolated", "verify_calculation", code=code, complement=other)
+
+    direct = replay.protocol_reply("responses", "6")
+    live.check(run([direct], None)["correct"])
+    (control,) = server.requests
+    valid = call("print(6)", "print(9,3)")
+    ok = run([valid], policy)
+    live.check(ok["correct"] and not ok["countFallback"] and ok["requests"] == 1)
+    for first in (
+        call("print(1//0)", "print(9,3)"),  # program failure
+        call("print(6)", "print(9)"),  # incomplete partition
+        call("print(6)", "print(9,4)"),  # disagreement
+        call("print(3)", "print(9,6)"),  # correlated mistake
+        call("print(6)", "print(8,2)"),  # right difference, wrong population
+        call("print(6)", "print(6)"),  # blocked duplicate
+        direct,  # no tool call: never trust the draft
+        dict(valid, output=valid["output"] + [dict(valid["output"][0], call_id="other")]),
+    ):
+        row = run([first, direct], policy)
+        live.check(server.requests[1] == control and row["countFallback"])
+        live.check(row["answerCorrect"] and row["fallbackMatched"] and not row["correct"])
+        live.check(not row["countCertified"] and not row["calculationMatch"])
+        live.check(row["input"] > row["followupInput"] > 0 and row["replayBytes"] > 0)
+    for bad in (replay.protocol_reply("responses", "3"), valid):
+        rejected = run([direct, bad], policy)
+        live.check(not rejected["answerCorrect"] and not rejected["fallbackMatched"])
+        live.check(rejected["requests"] == 2 and not rejected["verified"])
+    duplicate_id = dict(valid, output=valid["output"] * 2)
+    for plan in ([duplicate_id], [replay.BUSY], [direct, replay.BUSY]):
+        failed = run(plan, policy)
+        live.check(failed["usageIssue"] == "no_answer_after_request" and not failed["correct"])
+
+
+def fit_count_fallback(cli, model, server, route, savings, path, identity):
+    """Reprice only the previous finite domains. Never fit the new test set."""
+    tasks = COUNT_CALIBRATION
+    suite = hashlib.sha256(json.dumps(tasks).encode()).hexdigest()
+    pairs = budget.receipts(path, ("baseline", "auto"), paired=True)
+    plan = list(paired_schedule(2, tasks))
+    budget.require(
+        [(n, t.name, m) for t, m, _, n in plan]
+        == [(n, name, mode) for (n, name), pair in pairs.items() for mode in pair],
+        "expected the two complete, counterbalanced count calibration rounds",
+    )
+    versions, providers = set(), set()
+    samples = {task.name: [] for task in tasks}
+    policy = trial_policy(
+        model, route, "auto", savings, guarded=True, gains=dict(arithmetic=savings, count=0),
+        cross="calibrate",
+    )
+    for t in tasks:
+        server.requests, server.times = [], []
+        server.plan = [mock_call("probe", "verify_calculation", code="print(0)", complement="print(1,1)")]
+        (probe,) = trial(cli, model, t, "auto", server, policy=policy)
+        opening = probe["steps"][0]
+        budget.require(
+            opening.get("calculationPhase") == "certified_count"
+            and opening["calculationClass"] == "arithmetic",
+            "calibration no longer matches the active count policy",
+        )
+        for n in (1, 2):
+            pair = pairs[n, t.name]
+            old, new = pair["baseline"], pair["auto"]
+            complete = True
+            for slot, row in enumerate(pair.values()):
+                budget.require(
+                    row["suite"] == suite and row["task"] == t.name
+                    and (row["model"], row["route"]) == identity and row["plannedPairs"] == len(plan) // 2
+                    and not row["workspace"] and not row["hasPrior"] and row["cap"] == CAP
+                    and row["slot"] == slot and row["steps"] and row["steps"][0]["level"] == "high"
+                    and row["steps"][0]["reason"] == "complex",
+                    "incompatible count calibration scope",
+                )
+                versions.add((row["version"], row["calculatorVersion"]))
+                if row.get("usageIssue"):
+                    budget.require(row["usageIssue"] in STOP_REASONS and row["input"] is row["output"] is None,
+                                   "invalid incomplete count observation")
+                    complete = False
+                    continue
+                budget.require(
+                    row["requests"] == len(row["steps"]) == 1 and not row["judge"]
+                    and all(type(row[k]) is int and row[k] > 0 for k in ("input", "output", "elapsedMs"))
+                    and row["answerCorrect"] == (row["answerDigest"] == live.answer_digest(t.turns[0].answer)),
+                    "invalid count observation",
+                )
+                providers.add(row["reportedModelHash"])
+            budget.require(
+                not old["steps"][0].get("verifyCalculation") and new["steps"][0] == opening,
+                "count calibration request cost or policy changed",
+            )
+            if not new.get("usageIssue"):
+                budget.require(
+                    new["countCertified"] == new["verified"] == new["correct"] == new["answerCorrect"]
+                    and not new.get("countFallback")
+                    and (not new["countCertified"] or (new["crossAgree"] and new["repeated"] == 1)),
+                    "unsafe or inconsistent count certificate",
+                )
+            if complete:
+                samples[t.name].append((old, new))
+    budget.require(len(versions) == len(providers) == 1 and all(providers), "mixed count calibration builds")
+    allowance = budget.count_allowance(samples.values(), savings)
+    return dict(arithmetic=allowance, count=0)
+
+
 def fit_calculation(cli, model, server, route, savings, path, identity):
     """Reclassify the old, ungated guard experiment on loopback before billing."""
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
@@ -1227,6 +1391,10 @@ def fit_calculation(cli, model, server, route, savings, path, identity):
 
 
 def trial_tasks(selective, cross):
+    if cross == "calibrate":
+        return COUNT_CALIBRATION
+    if cross == "fallback":
+        return FALLBACK_TASKS
     if cross == "certified":
         return CERTIFIED_TASKS
     if cross == "local":
@@ -1236,7 +1404,8 @@ def trial_tasks(selective, cross):
     return SELECTIVE_TASKS if selective else TRIAL_TASKS
 
 
-def trial_report(rows, rounds, savings=None, *, guarded=False, gains=None, cross=False):
+def trial_report(rows, rounds, savings=None, *, guarded=False, gains=None, cross=False,
+                 measurement_prior=None):
     selective = savings is not None
     tasks = trial_tasks(selective, cross)
     modes = ("baseline", "auto") if selective else TRIAL_MODES
@@ -1345,13 +1514,21 @@ def trial_report(rows, rounds, savings=None, *, guarded=False, gains=None, cross
             live.check(row["correct"] == (row["answerCorrect"] and row["verified"]))
             if affected and verify:
                 if cross:
-                    local = cross in ("local", "certified")
+                    local = cross in ("local", "certified", "fallback")
                     phase = "local_pair" if local else "direct"
-                    if cross == "certified":
+                    if cross in ("certified", "fallback"):
                         phase = "certified_count"
                         live.check(row["countCertified"] == row["verified"])
                     live.check(guarded and opening.get("calculationPhase") == phase)
-                    if local:
+                    if cross == "fallback":
+                        used = row["countFallback"]
+                        live.check(used != row["countCertified"])
+                        live.check(row["requests"] == 1 + int(used) and row["calculations"] <= 1)
+                        live.check(bool(row["followupInput"]) == bool(row["replayBytes"]) == used)
+                        live.check(not row["fallbackMatched"] or used)
+                        if used:
+                            live.check(not row["verified"] and row["steps"][1]["calculationPhase"] == "hybrid_fallback")
+                    elif local:
                         live.check(row["requests"] == 1 and row["calculations"] <= 1)
                         live.check(not row["followupInput"] and not row["replayBytes"])
                     live.check(not row["verified"] or row["crossAgree"])
@@ -1412,13 +1589,24 @@ def trial_report(rows, rounds, savings=None, *, guarded=False, gains=None, cross
                     if cross:
                         for field in ("crossComplete", "crossAgree"):
                             group[field] = sum(row[field] for row in checked)
-                        if cross == "certified":
+                        if cross in ("certified", "fallback"):
                             group["countCertified"] = sum(row["countCertified"] for row in checked)
+                        if cross == "fallback":
+                            for field in ("countFallback", "fallbackMatched"):
+                                group[field] = sum(row[field] for row in checked)
+                            group["fallbackReasons"] = Counter(
+                                row["fallbackReason"] for row in checked if row["countFallback"]
+                            )
                     group["forecastVetoes"] = sum(
                         step["calculationForecast"] <= step["calculationCost"] < savings
                         for row in arm
                         if "calculationForecast" in (step := row["steps"][0])
                     )
+    if measurement_prior is not None:
+        live.check(cross == "fallback" and gains == dict(arithmetic=savings, count=0))
+        report["auto"].update(
+            measurementOnly=True, calibratedGains=measurement_prior, minimumChecksPassed=False
+        )
     return report
 
 
@@ -1496,6 +1684,8 @@ def check_trial_guards(cli, model, server, route):
         dict(localCalculation=True), dict(crossCalculation=True, localCalculation="yes"),
         dict(crossCalculation=True, certifiedCount=True),
         dict(crossCalculation=True, localCalculation=True, certifiedCount="yes"),
+        dict(crossCalculation=True, localCalculation=True, countFallback=True),
+        dict(crossCalculation=True, localCalculation=True, certifiedCount=True, countFallback=1),
     ):
         assert run(
             "verify", text=count, guardCalculation=True,
@@ -1880,6 +2070,12 @@ def check_calculation_gains():
     windfall = [sample(0, slot, saved=1900) for slot in (0, 1)] * 10
     assert fit(pairs + windfall) == 900
     assert budget.calculation_gains(pairs, 750) == {"count": 750, "arithmetic": 0}
+    complete = [(old, dict(new, countCertified=True)) for _, old, new in pairs[:2]]
+    failed = [(old, dict(new, countCertified=False)) for old, new in complete]
+    assert budget.count_allowance([complete] * 3, 1200) == 900
+    assert budget.count_allowance([complete] * 3, 750) == 750
+    assert budget.count_allowance([failed] * 2 + [complete], 1200) == 0
+    assert budget.count_allowance([complete] * 3 + [complete[:1]] * 3, 1200) == 450
 
 
 def self_test(cli):
@@ -1887,7 +2083,7 @@ def self_test(cli):
     trial_preflight(cli)
     trial_preflight(cli, savings=CAP - 1)
     previous = SELECTIVE_TASKS
-    for method in ("blind", "local", "certified"):
+    for method in ("blind", "local", "certified", "fallback"):
         trial_preflight(cli, savings=CAP - 1, guarded=True, cross=method)
         fresh = trial_tasks(True, method)
         assert sum(len(t.turns) for t in fresh) == 32
@@ -2319,7 +2515,7 @@ def main():
     parser.add_argument(
         "--calculation-history",
         type=Path,
-        help="with --guard-calculation: forecast gains from a prior ungated guarded JSONL",
+        help="with --guard-calculation: prior guarded JSONL or paired count calibration for fallback",
     )
     methods = parser.add_mutually_exclusive_group()
     methods.add_argument(
@@ -2343,6 +2539,25 @@ def main():
         const="certified",
         help="with --calculation-history: check two programs against the original finite domain",
     )
+    methods.add_argument(
+        "--calibrate-count-fallback",
+        dest="cross",
+        action="store_const",
+        const="calibrate",
+        help="billable: compare Auto and certified counts on the previous panel in both orders",
+    )
+    methods.add_argument(
+        "--count-fallback",
+        dest="cross",
+        action="store_const",
+        const="fallback",
+        help="with count calibration: one isolated hybrid Auto answer after an inconclusive check",
+    )
+    parser.add_argument(
+        "--measure-count-fallback",
+        action="store_true",
+        help="billable experiment only: measure fallback at the calibration ceiling, never promote",
+    )
     args = parser.parse_args()
     if not __debug__:
         parser.error("Assertions must be enabled")
@@ -2356,8 +2571,14 @@ def main():
     if args.calculation_history and not args.guard_calculation:
         parser.error("--calculation-history requires --guard-calculation")
     cross = args.cross
-    if cross and not args.calculation_history:
+    if args.measure_count_fallback and cross != "fallback":
+        parser.error("--measure-count-fallback requires --count-fallback")
+    if cross == "calibrate":
+        if not args.guard_calculation or args.calculation_history or args.paired_rounds != 2:
+            parser.error("--calibrate-count-fallback requires --guard-calculation, two rounds and no history")
+    elif cross and not args.calculation_history:
         flag = {
+            "fallback": "--count-fallback",
             "certified": "--certified-count",
             "local": "--local-cross-check",
             "blind": "--cross-check-calculation",
@@ -2418,6 +2639,7 @@ def main():
     versions = {
         f: hashlib.sha256(f.read_bytes()).hexdigest() for f in (cli, baseline) if f
     }
+    measurement_prior = None
     if calculator:
         helper = cli.with_name("neverd-harness-python")
         if not helper.is_file():
@@ -2435,6 +2657,13 @@ def main():
             )
         except (ValueError, OSError, KeyError, TypeError, IndexError) as exc:
             parser.error(f"Offline check failed: {exc}; check the CLI, calculator and effort support")
+        if args.measure_count_fallback:
+            # Do not edit the fitted allowance or mislabel a forced study
+            # as an economical decision. The evidence requirements stay on.
+            measurement_prior = gains
+            gains = dict(arithmetic=savings, count=0)
+        elif cross == "fallback" and not any(gains.values()):
+            parser.error("no calibrated count savings; no live requests sent")
         tasks = trial_tasks(savings is not None, cross)
         plan = (
             trial_schedule(args.paired_rounds)
@@ -2453,6 +2682,7 @@ def main():
         plan = ((*entry, 1) for entry in schedule(args.study, bool(baseline)))
     suite = hashlib.sha256(json.dumps(tasks).encode()).hexdigest()
     rows = []
+    provider = None
     with args.samples.open("x", encoding="utf-8") as output:
         for task, mode, slot, repeat in plan:
             exe = baseline if mode == "baseline" and baseline else cli
@@ -2485,19 +2715,20 @@ def main():
                     route=endpoint,
                 )
                 problem = STOP_REASONS.get(row.get("usageIssue"))
+                if cross in ("calibrate", "fallback") and row.get("usageIssue") == "unverified_request_shape":
+                    # The reply finished; its receipt cannot price a pair.
+                    # Keep this attempt and move to the next isolated task.
+                    print(json.dumps(row), file=output, flush=True)
+                    rows.append(row)
+                    continue
                 if problem:
                     print(json.dumps(row), file=output, flush=True)
                     sys.exit(f"{problem}; saved attempt, stopping")
                 check_budget(row, policy)
                 # Identity hashes are available on isolated trials, not file turns.
                 if not row["workspace"]:
-                    live.check(
-                        row["reportedModelHash"]
-                        and (
-                            not rows
-                            or row["reportedModelHash"] == rows[0]["reportedModelHash"]
-                        )
-                    )
+                    provider = provider or row["reportedModelHash"]
+                    live.check(provider and row["reportedModelHash"] == provider)
                 print(json.dumps(row), file=output, flush=True)
                 print(
                     row["case"],
@@ -2513,10 +2744,17 @@ def main():
             signal.alarm(0)
     for f, version in versions.items():
         live.check(hashlib.sha256(f.read_bytes()).hexdigest() == version)
+    if cross == "calibrate":
+        gains = trial_preflight(
+            cli, levels, savings=savings, guarded=True,
+            history=(args.samples, (model["model"], endpoint)), cross="fallback",
+        )
+        print(json.dumps(dict(calibrationTurns=len(rows), calculationGains=gains), indent=2))
+        return
     if calculator:
         report = trial_report(
             rows, args.paired_rounds, savings, guarded=args.guard_calculation, gains=gains,
-            cross=cross,
+            cross=cross, measurement_prior=measurement_prior,
         )
         print(json.dumps(report, indent=2))
         if report["baseline"]["excludedTriples" if args.budget_trials else "excludedPairs"]:

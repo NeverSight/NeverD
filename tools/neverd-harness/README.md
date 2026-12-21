@@ -5741,6 +5741,127 @@ pairs the requests were unchanged in loopback tests, yet P90 also fell
 strict passes. Do not attribute all of the observed difference to the
 new mechanism or extrapolate from eight formal tasks to ordinary chat.
 
+### Hybrid Auto after an inconclusive count
+
+This is an **opt-in, billable comparison**, not a change to chat or GUI
+defaults. `--count-fallback` retains every [certified count](#certified-count-delivery)
+check. It applies only to an eligible, isolated opening request with a
+complete native interpretation and sufficient forecast savings. No task
+names, expected answers or holdout statistics enter the runtime.
+
+* A successful certificate still takes one model request. Both distinct
+  programs must run reproducibly and confirm the original domain, the
+  exclusions and the number of solutions. Agreement alone is insufficient.
+* If a completed request supplies no usable pair, fails execution, disagrees
+  or contradicts the native count, record the failed check. Ask hybrid Auto
+  **once** with the original user input, ordinary conversation instructions
+  and no tools. No generated program, candidate, output, previous response
+  ID or failure hint is sent. The second request is not a repair. Do not
+  retry a transport error, cancellation, truncated response or incomplete
+  usage receipt.
+* Buffer the reply. Accept only plain text equal, after trimming, to the
+  native count in canonical decimal notation. Otherwise withhold the
+  number. Even a correct fallback has `countCertified=false` and
+  `verified=false`. Track `countFallback`, `fallbackReason` and
+  `fallbackMatched` separately. Grade the delivered answer against an
+  independent key. Include both calls in elapsed time and usage.
+
+Use a POSIX host and fresh sample paths. Calibrate on the previous eight
+formal questions, not on the new comparison. Each task runs in both orders
+against hybrid Auto, without fallback (32 user turns):
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --guard-calculation --selective-verification 834 \
+  --calibrate-count-fallback --paired-rounds 2 --samples count-calibration.jsonl
+```
+
+The offline preflight checks the schedule, model, route, measurement scope
+and current opening costs. For each missing certificate in a complete pair,
+reserve another full Auto turn in time and tokens. Average the two orders
+per task. Credit output saved less any input overrun above the predicted
+cost and the fallback charge. Incomplete tasks get zero; tasks that do not
+save **both** time and tokens cannot earn positive credit. Require at least
+three complete tasks. Clamp the median over all eight to the range from
+zero to the calibration ceiling. Plain counts remain disabled.
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --guard-calculation --selective-verification 834 \
+  --count-fallback --calculation-history count-calibration.jsonl \
+  --paired-rounds 4 --samples count-auto.jsonl
+```
+
+On the study build, four of 16 calibration pairs lacked comparable usage.
+Only two of eight tasks saved both time and tokens. The fitted allowance
+was **zero**. The command above therefore stops before paid evaluation.
+For the separately authorized measurement, we appended
+`--measure-count-fallback` to that command. It tests arithmetic counts at
+the original ceiling (834), **not** at a refitted or recommended budget.
+It preserves `calibratedGains`, sets `measurementOnly=true` and forces
+`minimumChecksPassed=false`. The ordinary path matched hybrid Auto on all
+32 opening scenarios in loopback tests.
+
+**Four rounds on `morph-dsv41flash-1214`: keep hybrid Auto.** We froze
+the live comparison on dev `870579dfc8` with the fallback changes. Both
+arms used the same Release binary. The new English and Chinese panel
+contains 22 standalone questions and ten ordered file turns (including two
+follow-ups). Each arm took each turn four times, twice in each order.
+These are repeated measurements of eight eligible arithmetic questions,
+not 32 different eligible problems.
+
+| All attempts | Hybrid Auto | Measurement only |
+| --- | ---: | ---: |
+| Correct replies | 108/128 | 124/128 |
+| P90 to completion or failure | 27.579 s | 11.133 s |
+| Provider requests, including assessments and tools | 248 | 247 |
+| Correct replies on selected questions | 19/32 | 32/32 |
+
+All 32 selected experimental turns earned a certificate on the first
+request. **Zero live fallbacks** means no estimate of recovery probability
+or incremental fallback cost. This is not evidence that fallback rescued
+the five previous non-deliveries. In particular, the earlier case where
+Auto was right lacked a reproducible program pair. Loopback tests inject
+that failure and others, compare the fresh request with the control, and
+check both correct and wrong answers. They are not additional live trials.
+
+The baseline made an unexpected extra request on the same question in
+each round. Retain the four attempts for accuracy and wall time; exclude
+their pairs only from matched metrics. Do not resample or count unknown
+usage as zero. The study exits nonzero after reporting the incomplete
+accounting. P90 is nearest rank per arm; token totals include provider
+input and output for every step of each complete pair.
+
+| 124 complete pairs | Hybrid Auto | Measurement only |
+| --- | ---: | ---: |
+| Correct replies | 108 | 120 |
+| Strict passes, including required evidence | 107 | 115 |
+| P90 | 24.007 s | 10.679 s |
+| Tokens | 284,442 | 243,492 |
+
+Matched P90 fell 55.52% and tokens fell 14.40%. On the 28 complete
+selected pairs, P90 fell from 30.883 s to 14.874 s. Both arms made 28
+requests. The experiment spent 9,884 more input tokens but saved 59,906
+output tokens (90,186 to 40,164 total). None of the 19 correct selected
+baseline answers was lost.
+
+Two correct baseline replies were lost **outside** the selected group.
+Loopback showed unchanged requests on these controls, not deterministic
+model outcomes. On the 40 file pairs, strict passes fell from 37 to 34,
+P90 rose 36.36% and tokens rose 5.84%. Overall strict passes in round two
+also fell from 27 to 26 on 31 complete pairs. Better aggregate scores do
+not establish that quality is preserved.
+
+**After integration.** Upstream changed the system instructions while
+this comparison was running. In loopback on the integrated build, the
+estimated opening surcharge for the eight arithmetic questions went
+from 193–194 to 197 tokens. Preflight correctly rejected the earlier
+calibration for reuse. A separate offline check at zero still produced
+the same requests as the integrated control. At the measurement ceiling,
+the same eight questions qualified, and injected failures produced the
+ordinary control request as the fallback. These are not new live results;
+run a fresh calibration before a future comparison.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with

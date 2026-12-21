@@ -147,6 +147,36 @@ def calculation_gains(samples, ceiling):
     return gains
 
 
+def count_allowance(tasks, ceiling):
+    """Price the whole fallback before it is available, not just the first POST.
+
+    Each task gets one vote. Missing counterbalanced measurements give
+    no positive credit. Never mistake a fast abstention for saved work.
+    """
+    bounds = []
+    full = 0
+    for orders in tasks:
+        if len(orders) != 2:
+            bounds.append(0)
+            continue
+        full += 1
+        net = elapsed = benefit = 0
+        for baseline, trial in orders:
+            prior = baseline["input"] + baseline["output"]
+            saved = baseline["output"] - trial["output"]
+            extra = trial["input"] - baseline["input"]
+            # A non-delivery would incur a fresh full-price Auto answer.
+            fallback = not trial["countCertified"]
+            if fallback:
+                saved -= prior
+            net += saved - extra
+            elapsed += (0 if fallback else baseline["elapsedMs"]) - trial["elapsedMs"]
+            benefit += saved - max(0, extra - trial["steps"][0]["calculationCost"])
+        bounds.append(benefit // 2 if min(net, elapsed) > 0 else min(0, benefit // 2))
+    require(full >= MIN_TASKS, "insufficient complete count calibration tasks")
+    return max(0, min(ceiling, int(median(bounds))))
+
+
 def calibrate_high(path, feedback=None):
     """A review point, not a hard cap. Read only the unmodified reference arm."""
     groups = receipts(path, ("baseline", "auto"), paired=True)

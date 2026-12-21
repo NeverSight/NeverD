@@ -74,6 +74,10 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 
 **Four rounds on `morph-dsv41flash-1214`: keep hybrid Auto.** Across 256 attempts, correct answers rose from 98/128 to 108/128. Six pairs lacked comparable usage. On the 122 complete pairs, P90 fell 59.56% and tokens fell 19.28%. The experiment delivered 27 correct counts in 32 selected turns. Five returned no number, including one where the baseline was correct. The quality and accounting checks did not pass. The comparison used hybrid Auto at `f9a982c5bb`, before the later tool-free prompt change.
 
+**One fallback to hybrid Auto (off by default).** In [`--count-fallback`](../tools/neverd-harness/README.md#hybrid-auto-after-an-inconclusive-count), if a completed request fails the two-program check, Auto receives only the original question, without tools, programs or candidate answers. Return a number only if the plain decimal reply matches independent enumeration. A correct fallback is not a certificate. Count the time and tokens of both calls. Do not retry communication failures.
+
+**Four rounds, measurement only. Keep hybrid Auto.** The 32 calibration turns yielded a zero budget. In the separate 256-turn experiment on `morph-dsv41flash-1214`, correct answers rose from 108/128 to 124/128. Across 124 complete pairs, P90 fell 55.52% and tokens fell 14.40%. All 32 selected turns passed the first check. No fallback ran, so these gains do not measure its benefit. Live base: `870579dfc8`. After integration the opening cost changed and the preflight rejected those receipts.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Tool sharing is not project sharing

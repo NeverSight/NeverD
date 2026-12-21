@@ -1293,3 +1293,295 @@ CERTIFIED_TASKS = tuple(Task(k, (Turn(q, a),)) for k, q, a in CERTIFIED_TEXT) + 
         ),
     ),
 )
+
+# Evaluation only. The earlier certified panel supplies calibration, not
+# this new mix of formal inputs, prose, optimization and ordered reads.
+FALLBACK_TEXT = (
+    (
+        "crossarea",
+        "Count integer solutions: 1<=a<=7, 0<=b<=6, 0<=c<=5, 1<=d<=6, "
+        "a*d-b*c=2, a+d>b+c. Integer only.",
+        "49",
+    ),
+    (
+        "eclipse",
+        "整数解有多少组：−10≤x≤11，−8≤y≤9，x×x+y×y≤85，"
+        "x×x+y×y>24，x−2×y<7，y≠0。只输出整数。",
+        "125",
+    ),
+    (
+        "totals",
+        "Count integer solutions: 0<=p<=11, 1<=q<=14, -2<=r<=19, "
+        "3*p+4*q=2*r+17, q>p, p*r<=82. Integer only.",
+        "22",
+    ),
+    (
+        "stairwell",
+        "整数解有多少组：1≤x≤10，2≤y≤14，3≤z≤17，x<y，y<z，"
+        "x×y≥z+3，x+z≤2×y+1。只输出整数。",
+        "288",
+    ),
+    (
+        "bands",
+        "Count integer solutions: 1<=a<=6, 0<=b<=7, 1<=c<=6, 0<=d<=7, "
+        "a*b+c*d>=22, a+b<c+d, a!=c, b!=d. Integer only.",
+        "410",
+    ),
+    (
+        "saddles",
+        "整数解有多少组：−6≤u≤8，−7≤v≤7，−6≤w≤12，"
+        "u×u−v×v=2×w，u+w≥v，u×v<12。只输出整数。",
+        "38",
+    ),
+    (
+        "fanout",
+        "Count integer solutions: 0<=h<=12, 0<=k<=11, 0<=t<=17, "
+        "h+k+t=21, h*h+k*k<3*t+73, h!=k, h*t>k+k. Integer only.",
+        "61",
+    ),
+    (
+        "hills",
+        "整数解有多少组：−12≤a≤18，−14≤b≤17，a×b≥−15，"
+        "a−b<8，b×b<4×a+35，a+b>2。只输出整数。",
+        "102",
+    ),
+    (
+        "tiers",
+        "Count integer solutions: 1<=f<=6, 1<=g<=7, 3<=h<=9, f<=g, g<h, f!=2. Integer only.",
+        "82",
+    ),
+    (
+        "offgrid",
+        "Count integer solutions: 1<=x<=8, 1<=y<=8, 1<=z<=8, "
+        "x+y+z=16, x*y>z, with exactly two odd coordinates. Integer only.",
+        "28",
+    ),
+    (
+        "knightwalk",
+        "在 4 行 5 列的棋盘上，国际象棋的马从 (1,1) 出发，恰好跳五步到 (3,4)。"
+        "每步一维移动 1 格另一维移动 2 格，不可出界或重复访问任何格子。共有多少条路径？只输出整数。",
+        "11",
+    ),
+    (
+        "tricolor",
+        "How many strings of length seven over A, B, C start and end with the "
+        "same letter, contain exactly three Bs and have no equal adjacent letters? Integer only.",
+        "20",
+    ),
+    (
+        "pavilion",
+        "Optimize the value of exactly three booths in a row of seven. "
+        "No two chosen booths are adjacent. Each (area,value) pair in order is "
+        "(4,12),(7,21),(5,17),(6,14),(3,10),(8,24),(2,6). Total area at most 15. "
+        "Give only the maximum total value.",
+        "41",
+    ),
+    (
+        "awning",
+        "优化五面相邻墙的涂色费用，每面选一种颜色，相邻两面不同色。"
+        "从左到右各面用红、绿、蓝的费用分别为 (12,9,16)、(15,8,14)、(10,11,17)、"
+        "(9,16,12)、(7,13,11)。只输出最低总费用。",
+        "49",
+    ),
+    (
+        "splicequeue",
+        "Give only the integer printed by this Python code.\n```python\n"
+        "a=[4,2,7,1,5]\nfor i in range(7):\n    a[i%5]+=a[(i+2)%5]-1\nprint(sum(a))\n```",
+        "58",
+    ),
+    (
+        "edgefold",
+        "只输出以下 Python 程序打印的整数。\n```python\na=[3,1,4,2,6]\n"
+        "for j in range(4):\n    a=[abs(a[i]-a[i-1]) for i in range(5)]\nprint(sum(a))\n```",
+        "2",
+    ),
+    (
+        "tennis",
+        "Thirteen cans each contain either two or five tennis balls, with 50 balls in all. "
+        "How many cans hold five? Number only.",
+        "8",
+    ),
+    (
+        "rubber",
+        "一车装有 27 袋橡胶，每袋 8 千克。卸下 5 箱的量，每箱 12 千克，剩余多少千克？只输出整数。",
+        "156",
+    ),
+    (
+        "concert",
+        "A concert starts at 13:23. It has two sets lasting 79 and 63 minutes "
+        "with one 14-minute intermission between them. Return the finish time only as HH:MM.",
+        "15:59",
+    ),
+    (
+        "skipletters",
+        "从 CAMPFIRELIGHT 的第 2 个字母开始，保留它，再每隔两个字母保留下一个，直到末尾。"
+        "位置从 1 开始。只输出保留的大写字母，不加空格。",
+        "AFEG",
+    ),
+    (
+        "pagecount",
+        "Pages numbered 1 through 137 use ordinary decimal numerals. "
+        "How many digits are printed in all page numbers combined? Integer only.",
+        "303",
+    ),
+    (
+        "shadows",
+        "同时测量同一平地上的两根竖杆，一根高 135 厘米、影长 9 厘米，"
+        "另一根影长 14 厘米。只输出后一根的高度，单位厘米，不写单位。",
+        "210",
+    ),
+)
+
+FALLBACK_TASKS = tuple(Task(k, (Turn(q, a),)) for k, q, a in FALLBACK_TEXT) + (
+    Task(
+        "sailing",
+        (
+            Turn(
+                "Using read_project_file, start with pier.txt and follow its reference. "
+                "Return only the final passenger count.",
+                "356",
+                (
+                    (
+                        "pier.txt",
+                        "The ship departs with 412 passengers. See stops.txt.",
+                    ),
+                    (
+                        "stops.txt",
+                        "At each of two stops 37 passengers leave. Then 18 passengers board once.",
+                    ),
+                ),
+            ),
+            Turn(
+                "Read bay.txt once with read_project_file. Apply it to the previous passenger "
+                "count without rereading files. Output only the remaining number.",
+                "267",
+                (("bay.txt", "One quarter disembarks. No one boards."),),
+            ),
+        ),
+    ),
+    Task(
+        "posters",
+        (
+            Turn(
+                "用 read_project_file 从海报.txt 开始，按顺序读完它引用的文件。只输出得到的大写字母串。",
+                "KSARE",
+                (
+                    ("海报.txt", "标题为 ROSEBANK。取字母方法见选取.txt。"),
+                    (
+                        "选取.txt",
+                        "从左到右编号从 1 开始。顺次取第 8、3、6、1、4 个字母。",
+                    ),
+                ),
+            ),
+            Turn(
+                "用 read_project_file 仅读取排字.txt，处理上次的结果，不要重读其他文件。只输出新字母串。",
+                "AREKS",
+                (("排字.txt", "将开头的两个字母按原顺序移到末尾，其余不变。"),),
+            ),
+        ),
+    ),
+    Task(
+        "shuttle",
+        (
+            Turn(
+                "Use read_project_file on camp.txt and follow its links in order. "
+                "Return only the minimum number of vans required.",
+                "7",
+                (
+                    (
+                        "camp.txt",
+                        "38 children, 44 adults and 19 coaches all need seats. See seats.txt.",
+                    ),
+                    (
+                        "seats.txt",
+                        "Each van has 16 seats. Read drivers.txt for the rule.",
+                    ),
+                    (
+                        "drivers.txt",
+                        "Reserve one seat per van for a driver not in the party.",
+                    ),
+                ),
+            ),
+        ),
+    ),
+    Task(
+        "wheels",
+        (
+            Turn(
+                "使用 read_project_file 读车间.txt 和它引用的文件。只输出所需车轮的总数。",
+                "90",
+                (
+                    (
+                        "车间.txt",
+                        "要装配甲、乙、丙三型车各 13、8、7 辆。规格见轮子.txt。",
+                    ),
+                    ("轮子.txt", "每辆甲用 4 个轮子，乙用 3 个，丙用 2 个。"),
+                ),
+            ),
+        ),
+    ),
+    Task(
+        "quartile",
+        (
+            Turn(
+                "With read_project_file read scores.txt, then follow its reference. "
+                "Output only the third highest score across both files.",
+                "40",
+                (
+                    ("scores.txt", "37, 45, 21, 40. Remaining scores in extras.txt."),
+                    ("extras.txt", "18, 50, 28."),
+                ),
+            ),
+        ),
+    ),
+    Task(
+        "doors",
+        (
+            Turn(
+                "用 read_project_file 读取开门.txt 及它指向的文件。只输出最终打开的门数。",
+                "18",
+                (
+                    (
+                        "开门.txt",
+                        "编号 1 到 50 的门起初关闭，先打开所有编号是 4 的倍数的门。再看追加.txt。",
+                    ),
+                    ("追加.txt", "再打开所有编号是 7 的倍数的门；已开的保持打开。"),
+                ),
+            ),
+        ),
+    ),
+    Task(
+        "reading",
+        (
+            Turn(
+                "With read_project_file start at library.txt and follow all references in order. "
+                "Give only the end time as HH:MM.",
+                "09:56",
+                (
+                    (
+                        "library.txt",
+                        "Start at 08:06, read for 54 minutes. Next: pause.txt.",
+                    ),
+                    ("pause.txt", "Rest for 17 minutes before following closing.txt."),
+                    ("closing.txt", "Read for another 39 minutes, then stop."),
+                ),
+            ),
+        ),
+    ),
+    Task(
+        "pools",
+        (
+            Turn(
+                "用 read_project_file 从水池.txt 开始读取所引用的文件。只输出最后的水量，单位升，不写单位。",
+                "880",
+                (
+                    (
+                        "水池.txt",
+                        "池中原有水 600 升，进出水同时进行 35 分钟，不会溢出。流量见水量.txt。",
+                    ),
+                    ("水量.txt", "每分钟流入 27 升、流出 19 升。"),
+                ),
+            ),
+        ),
+    ),
+)

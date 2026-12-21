@@ -320,6 +320,10 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
             (policy["localCalculation"] != true ||
              policy["certifiedCount"] != true))
           return result;
+        if (policy.contains("countFallback") &&
+            (policy["certifiedCount"] != true ||
+             policy["countFallback"] != true))
+          return result;
         if (forecast && policy["guardCalculation"] != true)
           return result;
         if (policy.contains("guardCalculation") &&
@@ -355,6 +359,7 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
               result.CountProof = certifyCount(prompt);
               if (!result.CountProof)
                 return turn;
+              result.CountFallback = policy["countFallback"] == true;
             }
           }
         }
