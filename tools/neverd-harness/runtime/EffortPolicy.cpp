@@ -18,7 +18,22 @@
 namespace neverd::harness {
 namespace {
 using Task = ModelProfile::EffortTask;
-enum class Intent { Direct, Complex, Linked, Simple, Unclear };
+enum class Intent { Direct, Complex, Constrained, Linked, Simple, Unclear };
+
+bool complexIntent(Intent intent) {
+  return intent == Intent::Complex || intent == Intent::Constrained;
+}
+
+// A cost prior for constrained counting does not apply to open-ended
+// analysis, source code, definitions or requests to transform quoted text.
+bool asksForCount(QStringView prompt) {
+  static const QRegularExpression count(
+      R"(\b(?:how many|count|number of|combien|wie viele|cuánt[oa]s|)"
+      R"(quant[ie]|сколько|كم)\b|多少|几[个种]|幾[個種]|何通り|いくつ|몇 개)",
+      QRegularExpression::CaseInsensitiveOption |
+          QRegularExpression::UseUnicodePropertiesOption);
+  return count.matchView(prompt).hasMatch();
+}
 
 // An instruction at the start of the user turn, not a keyword anywhere
 // in a quotation, a file name, previous messages or tool results.
@@ -90,13 +105,14 @@ Intent promptIntent(QStringView prompt) {
       R"(|至少|至多|恰好|不[少多]于|不[少多]於|[大小等][于於]|互不相同|先于|先於)",
       options);
   int constraints = 0;
-  if (!defining && !prompt.contains(u'"') && !prompt.contains(u'“') &&
-      !prompt.contains(u'\x60')) {
+  const bool unquoted = !defining && !prompt.contains(u'"') &&
+                        !prompt.contains(u'“') && !prompt.contains(u'\x60');
+  if (unquoted) {
     auto matches = restriction.globalMatchView(prompt);
     while (matches.hasNext()) {
       matches.next();
       if (++constraints >= model_limits::kLinkedConstraintCount)
-        return Intent::Complex;
+        return Intent::Constrained;
     }
   }
   bool question = false, content = false;
@@ -104,7 +120,7 @@ Intent promptIntent(QStringView prompt) {
   for (const auto ch : prompt) {
     if (ch.isLetterOrNumber()) {
       if (relation && ++constraints >= model_limits::kLinkedConstraintCount)
-        return Intent::Complex;
+        return unquoted ? Intent::Constrained : Intent::Complex;
       relation = false;
       operand = true;
     } else if (QStringView(u"=<>≤≥≠→").contains(ch)) {
@@ -253,7 +269,7 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
     return choose(Task::Analysis, "analysis");
 
   const auto intent = promptIntent(prompt);
-  if (intent == Intent::Complex) {
+  if (complexIntent(intent)) {
     auto result = choose(Task::Analysis, "complex");
     // Study only. A normal chat-only workspace must not opt in even if
     // a budget was exported. Never reclassify a later tool or repair step.
@@ -263,11 +279,19 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
         Checkpoint.isEmpty() && !BeforeHandoff && !RecoveringOverflow &&
         !CompactOnly && !Budget->TokenLimit) {
       if (CalculationTrial) {
-        result.VerifyCalculation =
-            scopedBudget(
-                Profile,
-                "NEVERD_HARNESS_CHAT_COMPUTE_ONLY")["verifyCalculation"] ==
-            true;
+        const auto policy =
+            scopedBudget(Profile, "NEVERD_HARNESS_CHAT_COMPUTE_ONLY");
+        if (policy["verifyCalculation"] != true)
+          return result;
+        if (policy.contains("expectedOutputSavings")) {
+          const int saving = policy["expectedOutputSavings"].toInt();
+          if (saving <= 0 || saving >= Profile.chatOutputLimit() ||
+              CalculationSystem.isEmpty() || intent != Intent::Constrained ||
+              !asksForCount(prompt))
+            return result;
+          result.ExpectedOutputSavings = saving;
+        }
+        result.VerifyCalculation = true;
         return result;
       }
       const auto policy = scopedBudget(Profile, "NEVERD_HARNESS_HIGH_BUDGET");
@@ -298,7 +322,7 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
       const auto prior = PastGroups.at(i - 1).toObject();
       const auto text = prior["prompt"].toString();
       const auto previous = promptIntent(QStringView(text).trimmed());
-      if (previous == Intent::Complex || prior["items"].toArray().size() > 2)
+      if (complexIntent(previous) || prior["items"].toArray().size() > 2)
         return choose(Task::Analysis, "context");
       if (previous == Intent::Direct || previous == Intent::Simple)
         return choose(Task::Conversation, "chat");

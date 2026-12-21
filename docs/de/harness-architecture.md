@@ -50,6 +50,10 @@ In vier Runden mit `morph-dsv41flash-1214` erzielten beide Varianten bei den zuv
 
 In drei Durchläufen waren 82 von 84 Dreiervergleichen vollständig. Im Referenzlauf fehlten einmal verlässliche Verbrauchsdaten zur Einstufung und einmal die Antwort. Bei allen 39 betroffenen Fragen zeigten alle drei Varianten die richtige Antwort. Die native Stufe `low` erhöhte dort den P90. Die Rechenprüfung senkte ihn, verbrauchte aber mehr Tokens, und nur 38 Ergebnisse stimmten mit der Antwort überein. Keine Variante bestand die Prüfung.
 
+**Selektive Rechenprüfung (standardmäßig aus).** Der kostenpflichtige Versuch [`--selective-verification`](../../tools/neverd-harness/README.md#selective-calculation-verification) berücksichtigt nur Zählaufgaben mit verknüpften Bedingungen, die als erste Frage in einem isolierten Projekt lokal als `high` eingestuft werden. Das Werkzeug wird nur angeboten, wenn die erwartete Einsparung an Ausgabetokens die Kosten für den erneut gesendeten Kontext und die zusätzliche erste Eingabe übersteigt. Die Entscheidung erfordert keinen Modellaufruf. Nur Hinweise auf nicht verfügbare Werkbankaktionen entfallen; Frage, Code und Ergebnisse bleiben erhalten. Vergleichen Sie dieselben ausgewählten Fragen in beiden Gruppen. Weniger erneut gesendete Bytes belegen weder weniger Tokens noch kürzere Antwortzeiten.
+
+**Stand:** Im lokalen Test wurde weniger Kontext erneut gesendet. Verbesserungen bei Trefferquote, P90 oder Tokenverbrauch sind am realen Modell noch nicht belegt. Hybrid-Auto bleibt voreingestellt.
+
 Im Haupt- und im Seitenchat stehen unter der Antwort die zuletzt gesendete Stufe und der Grund. War die erste Wahl anders, lässt sie sich über das Uhrsymbol vergleichen. Die Anbietervorgabe bedeutet, dass keine Stufe ausdrücklich gesendet wurde. Die Anzeige misst nicht den internen Denkaufwand des Modells.
 
 ## Werkzeuge freigeben heißt nicht, Projekte freizugeben

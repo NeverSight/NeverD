@@ -50,6 +50,10 @@ In quattro serie con `morph-dsv41flash-1214`, entrambe le varianti hanno ottenut
 
 In tre cicli sono stati completati 82 confronti su 84. Nel riferimento, una valutazione non riportava consumi attendibili e un’altra non è stata seguita da una risposta. Le tre varianti hanno mostrato risposte corrette per tutte le 39 domande interessate. Il livello nativo `low` ha aumentato il P90. La verifica lo ha ridotto, ma ha consumato più token e solo 38 risultati coincidevano con la risposta. Nessuna delle alternative ha superato la prova.
 
+**Verifica selettiva dei calcoli (disattivata per impostazione predefinita).** La prova a pagamento [`--selective-verification`](../../tools/neverd-harness/README.md#selective-calculation-verification) riguarda solo problemi di conteggio con vincoli collegati, classificati localmente come `high` alla prima domanda in un progetto isolato. Lo strumento viene offerto solo se il risparmio previsto di token in uscita supera il costo del reinvio del contesto e dell’input iniziale aggiuntivo. La decisione non richiede una chiamata al modello. Si omettono le istruzioni per le azioni non disponibili nel banco di lavoro, non la domanda, il codice o i risultati. Confrontare le stesse domande selezionate nei due gruppi. Reinviare meno byte non garantisce meno token o risposte più rapide.
+
+**Stato:** il test locale conferma che viene reinviato meno contesto. Non sono ancora dimostrati miglioramenti in termini di accuratezza, P90 o token totali con un modello reale. Auto ibrido rimane l’impostazione predefinita.
+
 Nella chat principale e in quella laterale, sotto la risposta compaiono il livello inviato con l’ultima richiesta e il motivo. Se la prima scelta era diversa, fai clic sull’orologio per confrontarle. Il valore predefinito del fornitore indica che non è stato specificato un livello. Non è una misura del ragionamento interno del modello.
 
 ## Condividere gli strumenti non significa condividere il progetto

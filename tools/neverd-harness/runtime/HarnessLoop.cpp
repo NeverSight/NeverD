@@ -2007,6 +2007,12 @@ bool HarnessLoop::preferDirectFileReply() const {
 }
 
 QString HarnessLoop::requestInstructions() const {
+  if (CompactCalculation && !VisibleTools.isEmpty())
+    return CalculationSystem +
+           "Use verify_calculation directly. Encode every constraint and "
+           "print only the requested result. Check the method and output "
+           "before answering. Retry only to correct an error. Do not expose "
+           "private reasoning.";
   QString instructions = System;
   if (ReviewTokens)
     instructions +=
@@ -3522,7 +3528,7 @@ void HarnessLoop::next() {
   // owns the projection. A new step or overflow checkpoint replans it.
   if (ContinuationPrefix.isEmpty() && !shortAnswer)
     ProjectedGroups = {};
-  const auto turn = profileForTurn();
+  auto turn = profileForTurn();
   ReviewTokens = 0;
   const auto &requestProfile = turn.Request;
   if (!ContinuationPrefix.isEmpty() || RecoveringOverflow || shortAnswer) {
@@ -3598,12 +3604,31 @@ void HarnessLoop::next() {
   describeResearchTools();
   describeDecompilationRepresentations();
   History = withInvestigation(history(Checkpoint, PastGroups, Current));
+  if (turn.ExpectedOutputSavings)
+    CompactCalculation = true;
   const qint64 allowance = Profile.ContextTokens - Profile.OutputTokens;
   if (!System.isEmpty() && VisibleTools.isEmpty())
     ReviewTokens = turn.ReviewTokens;
   auto instructions = requestInstructions();
   auto request = ProviderCodec::request(requestProfile, instructions, History,
                                         VisibleTools);
+  if (turn.ExpectedOutputSavings && !VisibleTools.isEmpty()) {
+    // Price one full, uncached replay (including the estimate's envelope)
+    // and any extra opening input. Do not spend savings from a shorter
+    // system message twice. Decide only before offering the calculator:
+    // after a call the model must see the intact result and may correct it.
+    const auto replay = ContextUsage::estimate(request);
+    const auto plain = ContextUsage::estimate(
+        ProviderCodec::request(requestProfile, System, History, {}));
+    turn.CalculationCost = replay + std::max<qint64>(0, replay - plain);
+    if (turn.ExpectedOutputSavings <= turn.CalculationCost) {
+      CompactCalculation = false;
+      VisibleTools = {};
+      instructions = requestInstructions();
+      request = ProviderCodec::request(requestProfile, instructions, History,
+                                       VisibleTools);
+    }
+  }
   auto local = Usage.prepare(request, BeforeHandoff.has_value());
   // Drop the optional hint before it could cause compaction or take space
   // from the user's prompt or full answer reserve.
@@ -3749,6 +3774,10 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
   QJsonObject receipt{{"level", level}, {"reason", turn.Reason}};
   if (CalculationTrial && !tools.isEmpty())
     receipt["verifyCalculation"] = true;
+  if (turn.CalculationCost) {
+    receipt["calculationCost"] = turn.CalculationCost;
+    receipt["expectedOutputSavings"] = turn.ExpectedOutputSavings;
+  }
   if (ReviewTokens)
     receipt["reviewTokens"] = ReviewTokens;
   if (!EffortJudgeModel.isEmpty() &&

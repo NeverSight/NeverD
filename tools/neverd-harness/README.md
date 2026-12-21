@@ -4977,6 +4977,60 @@ from 39 to 82. Extra input exceeded the output savings. The original
 two slow problems alone would have suggested improvements from both
 variants; the wider panel did not support that conclusion.
 
+### Selective calculation verification
+
+This **opt-in, billable** comparison pairs unchanged hybrid Auto with
+the same model, effort and answer limit. It does not change ordinary
+CLI or GUI chats. Use a fresh sample file on the same configured Morph
+Responses profile as the calibration, with the calculator beside the CLI:
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --selective-verification 834 --paired-rounds 4 \
+  --samples selective.jsonl
+```
+
+The argument is a **forecast of output tokens saved**, not a cap or a
+runtime default. Freeze it before running the comparison. For the pilot
+on `morph-dsv41flash-1214`, use the previous three-way trial's 21 complete
+constrained-count pairs. Subtract **all** verification output tokens
+from baseline output within each pair. Keep negative values, cap positive
+outliers at the nearest-rank P90 of those differences and round the mean
+down. This yielded 834. The CLI receives one aggregate with the model,
+endpoint and answer limit, never task IDs, solutions or per-question
+timings. Do not transfer this estimate to another profile.
+
+* Only a first, local `high` decision based on linked constraints and
+  a counting request qualifies. The experiment requires an empty,
+  memory-free project. Manual settings, explicit depth, prior turns,
+  code blocks, ordinary model assessments and file tasks stay outside it.
+* Using the normal request codec and context estimator, price one
+  uncached replay of the compact request plus any extra opening input.
+  If `expectedOutputSavings` does not strictly exceed `calculationCost`,
+  send the original tool-free request. No model call estimates the gain.
+  This is a forecast: program length, retries and provider billing vary.
+* When selected, omit instructions for unavailable editing, approvals
+  and delegation. Retain the language and trust rules, original question,
+  tool schema, calls, outputs and provider history. The model can correct
+  a mistake. Never use stdout as an automatic answer.
+
+An even number of passes reverses each pair's order. Four passes cover
+256 turns, including four new problems per arm per pass. Loopback checks
+both sides of the break-even point with the real helper before billing.
+It rejects estimates that cannot cover even the short preflight probe.
+Inspect `selected` in **both** arms alongside `directHigh`, the new
+`holdout`, the whole run and each round. The same strict criteria as
+above apply, including to selected turns. An incomplete pair is reported
+in `excludedPairs` and blocks promotion. `replayBytes` measures repeated
+instructions, schema and opening input in compact JSON, not wire traffic
+or tokens. `followupInput` is measured input after the initial calculation
+request, already included in total tokens. Never add it twice.
+
+**Decision: keep hybrid Auto.** The loopback comparison confirms a
+smaller repeated prefix with identical calls and outputs. That is not
+evidence of better live accuracy, P90 or total tokens. A complete paired
+live comparison of the compact policy is still required.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with
