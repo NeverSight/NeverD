@@ -532,6 +532,10 @@
         <translation>Complex or multi-part question</translation>
     </message>
     <message>
+        <source>Soft reasoning target: %1 tokens</source>
+        <translation>Soft reasoning target: %1 tokens</translation>
+    </message>
+    <message>
         <source>Historical task feedback</source>
         <translation>Historical task feedback</translation>
     </message>

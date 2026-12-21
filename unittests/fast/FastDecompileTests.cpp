@@ -3198,6 +3198,45 @@ TEST(FastDecompile, IndependentLeafHasTheWholeProgramsTextAndInstructionMap) {
   }
 }
 
+// Functions no call of the image leads to, at 0x401000:
+//
+//   valued: mov $7, %eax; ret
+//   open:   test %edi, %edi; je 1f; call valued; 1: ret
+//   mixed:  test %edi, %edi; je 1f; mov $5, %eax; 1: ret
+//   hands:  add $1, %edi; call valued; ret
+TEST(FastDecompile, AWayOutThatLeavesTheResultAloneReturnsNothing) {
+  static constexpr uint8_t Code[] = {
+      0xb8, 0x07, 0x00, 0x00, 0x00, 0xc3, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x85, 0xff, 0x74, 0x05, 0xe8, 0xe7, 0xff, 0xff,
+      0xff, 0xc3, 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0x85, 0xff, 0x74, 0x05,
+      0xb8, 0x05, 0x00, 0x00, 0x00, 0xc3, 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00,
+      0x83, 0xc7, 0x01, 0xe8, 0xc8, 0xff, 0xff, 0xff, 0xc3};
+  const std::string Text =
+      fasttest::decompile(sysvCaller(Code, "unused"), {{0x401000, "valued"},
+                                                       {0x401010, "open"},
+                                                       {0x401020, "mixed"},
+                                                       {0x401030, "hands"}});
+  // One way out leaves the result register as the caller had it and no
+  // way out puts a value of the function's own there: what a callee left
+  // on the other way is no result, whoever may call the function.
+  EXPECT_NE(Text.find("void open(uint32_t rdi)\n{\n"
+                      "    if (rdi != 0) {\n        valued();\n    }\n}"),
+            std::string::npos)
+      << Text;
+  // A value of its own on one way out is a result, though another way
+  // leaves the register alone.
+  EXPECT_NE(functionText(Text, "mixed").find("return 5;"), std::string::npos)
+      << Text;
+  EXPECT_EQ(functionText(Text, "mixed").find("void mixed"), std::string::npos)
+      << Text;
+  // And a function that hands back what a callee returns on every way out
+  // may be read by a caller the image does not show.
+  EXPECT_EQ(functionText(Text, "hands").find("void hands"), std::string::npos)
+      << Text;
+  EXPECT_NE(functionText(Text, "hands").find("return"), std::string::npos)
+      << Text;
+}
+
 TEST(FastDecompile, OnlyVisibleLeavesCanKeepAnUntouchedScalarResultAlone) {
   auto Image = fixtureImage();
   const va_t Entry = 0x404000;

@@ -532,6 +532,10 @@
         <translation>سؤال معقّد أو متعدّد الأجزاء</translation>
     </message>
     <message>
+        <source>Soft reasoning target: %1 tokens</source>
+        <translation>هدف استرشادي للاستدلال: %1 رمز</translation>
+    </message>
+    <message>
         <source>Historical task feedback</source>
         <translation>ملاحظات المهام السابقة</translation>
     </message>

@@ -40,6 +40,10 @@ In `auto.vsBaseline`, check both lost and gained answers. A positive `tokenDelta
 
 Four paired rounds on `morph-dsv41flash-1214` scored 20/20 on both sides for the turns that actually changed. Their P90 fell 20.1% and tokens fell 16.2%. Across all 80 pairs, tokens fell 4.1% but P90 rose 7.4%. Both strict score differences (78/80 vs 80/80) were on unchanged tool turns. The experiment stays off.
 
+**High-effort latency study.** [`--high-budget`](../tools/neverd-harness/README.md#high-effort-latency-study) tests a soft reasoning target derived offline from earlier successful runs. It preserves `high`, the answer cap and all checks. Only the isolated text trial receives it; normal chats and tool chains do not. Freeze the slow tasks from the old reference before comparing the same tasks again.
+
+Four rounds on `morph-dsv41flash-1214` gave 7/8 in both arms on the previously slow tasks, but one correct answer was lost and a different one gained. P90 (the maximum at this sample size) rose from 17.730 to 37.861 s and total tokens from 18,584 to 24,669. The trial failed; ordinary Auto is unchanged.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Tool sharing is not project sharing

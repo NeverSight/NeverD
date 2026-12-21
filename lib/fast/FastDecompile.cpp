@@ -4748,12 +4748,15 @@ llvm::Error run(const BinaryImage &Image,
           // function wrote there to return on every way out is a result.
           // Handed on by a function with callers the image does not show,
           // it may be read by one of those, and is a result where the
-          // callee's is.
+          // callee's is. Such a function itself returns nothing where a
+          // way out leaves the cell with nothing put there to return, as
+          // no function that returns a value does: what a callee left on
+          // another way out is then no result of it either.
           if (Closed(I) ? S.ResultUnset ||
                               (!S.ResultSet &&
                                (!HandedOn[I] ||
                                 (!S.ResultFrom.empty() && FromNothing())))
-                        : !S.ResultSet && FromNothing()) {
+                        : !S.ResultSet && (S.ResultUnset || FromNothing())) {
             if (!S.ResultFrom.empty() || !S.SlotResultFrom.empty()) {
               if (Initial)
                 PendingResultSources.push_back(I);

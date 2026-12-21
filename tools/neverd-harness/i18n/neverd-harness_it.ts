@@ -532,6 +532,10 @@
         <translation>Domanda complessa o in più parti</translation>
     </message>
     <message>
+        <source>Soft reasoning target: %1 tokens</source>
+        <translation>Obiettivo indicativo di ragionamento: %1 token</translation>
+    </message>
+    <message>
         <source>Historical task feedback</source>
         <translation>Riscontri sulle attività precedenti</translation>
     </message>

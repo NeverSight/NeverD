@@ -532,6 +532,10 @@
         <translation>Komplexe oder mehrteilige Frage</translation>
     </message>
     <message>
+        <source>Soft reasoning target: %1 tokens</source>
+        <translation>Richtwert für die Schlussfolgerung: %1 Token</translation>
+    </message>
+    <message>
         <source>Historical task feedback</source>
         <translation>Rückmeldungen zu früheren Aufgaben</translation>
     </message>

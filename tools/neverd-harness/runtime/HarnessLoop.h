@@ -178,6 +178,7 @@ private:
     ModelProfile Request;
     QString Reason, Preferred;
     bool NeedsJudge = false;
+    int ReviewTokens = 0;
   };
   TurnProfile profileForTurn() const;
   bool startEffortJudge(TurnProfile &turn);
@@ -258,6 +259,8 @@ private:
   ModelProfile Profile;
   // Only posted answer requests, never estimates or background summaries.
   QJsonObject AnswerEffort;
+  // Keep request sizing and receipt calibration on the same instructions.
+  int ReviewTokens = 0;
   // The verdict is scoped to this user turn, including transport retries.
   bool JudgingEffort = false;
   QString EffortVerdict;

@@ -2333,6 +2333,10 @@ it can reuse a measured level instead of paying for an assessment. It never
 learns from a project's chat log. The desktop shows **Historical task feedback**
 next to the actual level when this happens.
 
+The separate [high-effort latency study](#high-effort-latency-study)
+does not change ordinary chats. It tests an advisory reasoning target while
+keeping the high level and full answer allowance. It lost a correct answer.
+
 Start a chat prompt with `ultrathink:`, “Think carefully” or “请仔细思考”
 to request the highest confirmed effort for that turn, including its
 ordinary tool steps. This is an instruction, not a substring search:
@@ -4761,6 +4765,101 @@ turns, nearest-rank P90 is the ninth slowest: a judged question on one
 side and an unchanged file turn on the other. The full P90 rose despite
 the savings on changed turns. Neither that gate nor offline validation
 passed. These measurements do not justify enabling the policy by default.
+
+### High-effort latency study
+
+**Benchmark only.** This is not the historical shortcut for ambiguous
+questions. The eight slowest baseline turns in the previous 80-pair study
+were local `complex` decisions at `high`. Each made one answer request,
+without an assessment or tools. Of 169.640 seconds in total, 0.178 s was
+outside the answer requests, 23.511 s elapsed before their first progress,
+and 145.951 s after it. The service reported 25,598 reasoning tokens.
+Progress is not necessarily visible text; the last interval includes
+generation, transport and client work. These counters cannot isolate
+server queueing or private reasoning time.
+
+A separate local control sent the Release CLI a fixed Responses reply
+over loopback, with either zero or 6,306 synthetic progress frames before
+the visible text. With 12 alternating pairs, median end-to-end time was
+14 vs 32 ms. This tests decoding many events in a burst, not the service's
+actual event count or network pacing. It does not explain a delay of tens
+of seconds on its own.
+
+The experiment takes the median reported reasoning count, rounded up, of
+all eligible high-effort openings in a prior paired reference run. It
+requires at least three distinct tasks, complete measurements and no
+incorrect eligible answers. The 20 reference turns from five tasks gave
+a target of 490 tokens. This is neither a tuned constant nor a new output
+limit. The system instruction suggests a first solution near that point,
+reconsidering a stalled approach and spending more as needed to verify
+the answer. It does not interrupt a response, lower effort or ask another
+model. Task names and solutions never enter the runtime policy.
+
+```sh
+# Offline. The source is a complete paired study with an unmodified baseline.
+python3 -IB tools/neverd-harness/tests/EffortBudget.py --calibrate-high \
+  --train budget-pairs.jsonl --output high-trial.json
+# Billable. One trusted executable, both arms, alternating first position.
+python3 -IB tools/neverd-harness/tests/ChatEffort.py build-harness/bin/neverd-harness \
+  --live morph --study --paired-rounds 4 --high-budget high-trial.json \
+  --samples high-pairs.jsonl
+# Offline. Check the frozen choice, never refit it on the new responses.
+python3 -IB tools/neverd-harness/tests/EffortBudget.py --calibrate-high \
+  --train budget-pairs.jsonl --feedback high-pairs.jsonl
+```
+
+Each arm keeps the previous 20 turns and adds four [independently
+gradable problems](tests/ChatEffortTasks.py) on selection, ordering, load
+balancing and code execution. Four rounds mean 96 turns per arm, including
+40 read-only workspace turns with eight follow-ups. Requests for reads and
+ordinary assessments are also billable. Use new output files. Never retry a
+failure to improve the score.
+
+Only the temporary text-only trial can use the target. Normal chat-only
+workspaces ignore it, even if the budget variable is present. The model,
+route and output cap must match. Manual choices, explicit deep requests,
+advisors, prior context, recovery, tools and ordinary judge routing do not
+receive the hint. If the hint would push a request into compaction it is
+removed. In a trial receipt, `reviewTokens` (shown as **Soft reasoning
+target**) records the requested guidance, not observed usage.
+
+Compare `feedback.priorTail` using the same tasks in both arms. Membership
+comes from direct high turns at or above the prior baseline P90, not the
+fastest or slowest answers from the new run. The report also separates
+the full panel, previous workload, all affected high turns, unseen high
+tasks and file controls. Check `lostCorrect` as well as the totals. A
+candidate must preserve perfect strict scores and improve both P90 and
+total tokens across the scored panels; file controls count in the full
+panel. Unbalanced order or fewer than three new high tasks also veto the
+result. Calibration alone is not validation. Neither step enables anything.
+
+**Release measurement, Morph Responses (`morph-dsv41flash-1214`).** Four
+alternating rounds, all 192 turns accounted for. Columns compare current
+hybrid Auto with the experiment. Subsets overlap.
+
+| Turns per arm | Strictly correct | P90 seconds | Total tokens |
+|---|---:|---:|---:|
+| All (96) | 92 → 86 | 11.112 → 9.719 | 218,340 → 221,235 |
+| Previous panel (80) | 76 → 72 | 5.260 → 7.474 | 198,834 → 201,473 |
+| Direct high (36) | 35 → 33 | 13.975 → 13.259 | 46,232 → 52,576 |
+| Prior slow tasks (8) | 7 → 7 | 17.730 → 37.861 | 18,584 → 24,669 |
+| New problems (16) | 16 → 14 | 11.533 → 11.560 | 19,506 → 19,762 |
+| Unchanged file controls (40) | 37 → 35 | 4.723 → 4.727 | 159,086 → 156,097 |
+
+Among the 36 directly affected turns, 18 were faster and 18 slower.
+Three previously correct replies became wrong, all three faster. One
+previous error was corrected. The full-panel P90 decrease does not
+imply a better result: P95 rose from 12.100 to 13.259 s.
+
+On the previous slow tasks, one correct answer was lost and another
+gained. A shorter incorrect response is not a speedup. With eight turns
+per arm P90 is the maximum: median latency fell from 12.746 to 11.820 s,
+but the longest experimental turn took 37.861 s, including 36.184 s after
+first progress. Across these eight turns the extra input was 336 tokens
+and output grew by 5,749 tokens. The target did not reliably shorten
+generation. Differences in unchanged controls are not evidence for or
+against the prompt. The offline check returned `policy: null`; the normal
+Auto path is unchanged.
 
 ### Comparing DeepSeek pre-compaction policies
 

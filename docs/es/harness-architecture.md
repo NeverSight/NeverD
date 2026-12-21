@@ -42,6 +42,10 @@ En `auto.vsBaseline`, compara los nuevos errores y los nuevos aciertos. Un `toke
 
 En cuatro rondas emparejadas con `morph-dsv41flash-1214`, ambas variantes lograron 20/20 en los turnos cuya decisión cambió. En ellos la latencia P90 bajó un 20,1 % y los tokens un 16,2 %. En los 80 pares, el consumo bajó un 4,1 %, pero la P90 subió un 7,4 %. Las dos diferencias en la puntuación estricta (78/80 frente a 80/80) ocurrieron en turnos con herramientas sin cambios de política. El experimento sigue desactivado.
 
+**Latencia con razonamiento alto.** [`--high-budget`](../../tools/neverd-harness/README.md#high-effort-latency-study) calcula sin conexión un objetivo orientativo a partir de ejecuciones anteriores correctas. Conserva `high`, el límite de salida y las comprobaciones. La indicación solo se aplica a la prueba de texto aislada, no a los chats normales ni a las cadenas de herramientas. Las tareas lentas se fijan según la referencia anterior para comparar las mismas tareas en ambas variantes.
+
+En cuatro rondas con `morph-dsv41flash-1214`, ambas variantes acertaron 7/8 en las tareas antes lentas, pero se perdió un acierto y se ganó otro. La latencia P90 (el máximo con ocho muestras) subió de 17,730 a 37,861 s y el consumo de 18 584 a 24 669 tokens. La prueba no superó los criterios. Auto sigue igual.
+
 En el chat principal y en el lateral, debajo de la respuesta aparecen el nivel enviado en la última solicitud y el motivo. Si la primera elección fue distinta, pulsa el reloj para comparar. El valor predeterminado del proveedor indica que no se envió un nivel explícito. No se mide el razonamiento interno del modelo.
 
 ## Compartir herramientas no implica compartir proyectos

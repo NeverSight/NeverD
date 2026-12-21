@@ -72,6 +72,8 @@ Label {
         }
         const autoMode = decision.reason !== "manual" && decision.reason !== "recovery"
         if (decision.judgeModel) reason += " · " + qsTr("Advisor: %1").arg(decision.judgeModel)
+        if (Number.isInteger(decision.reviewTokens) && decision.reviewTokens > 0)
+            reason += " · " + qsTr("Soft reasoning target: %1 tokens").arg(decision.reviewTokens)
         const selected = autoMode ? qsTranslate("ReasoningChoice", "Auto") + " → " + level : level
         const preferred = levelName(decision.preferred)
         return qsTranslate("ReasoningChoice", "Effort: %1").arg(selected) + " · " + reason

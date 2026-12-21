@@ -42,6 +42,10 @@ Vergleichen Sie in `auto.vsBaseline` die neu falschen mit den neu richtigen Antw
 
 In vier gepaarten Durchläufen mit `morph-dsv41flash-1214` erreichten beide Varianten bei den tatsächlich geänderten Entscheidungen 20/20. Dort sanken die P90-Latenz um 20,1 % und der Tokenverbrauch um 16,2 %. Über alle 80 Paare sank der Verbrauch um 4,1 %, aber die P90-Latenz stieg um 7,4 %. Beide Unterschiede in der strengen Wertung (78/80 gegenüber 80/80) betrafen unveränderte Werkzeugabläufe. Das Experiment bleibt deaktiviert.
 
+**Latenz bei hohem Denkaufwand.** [`--high-budget`](../../tools/neverd-harness/README.md#high-effort-latency-study) ermittelt offline aus früheren erfolgreichen Durchläufen einen Richtwert. Die Stufe `high`, das Ausgabelimit und die Prüfungen bleiben erhalten. Nur der isolierte Textversuch erhält den Hinweis, nicht normale Chats oder Werkzeugketten. Die langsamen Aufgaben werden vor dem Vergleich anhand der früheren Referenz festgelegt.
+
+In vier Runden mit `morph-dsv41flash-1214` erzielten beide Varianten bei den zuvor langsamen Aufgaben 7/8. Eine richtige Antwort wurde jedoch falsch und eine andere richtig. Die P90-Latenz (bei acht Werten das Maximum) stieg von 17,730 auf 37,861 s, der Verbrauch von 18.584 auf 24.669 Token. Der Versuch bestand die Prüfung nicht. Auto bleibt unverändert.
+
 Im Haupt- und im Seitenchat stehen unter der Antwort die zuletzt gesendete Stufe und der Grund. War die erste Wahl anders, lässt sie sich über das Uhrsymbol vergleichen. Die Anbietervorgabe bedeutet, dass keine Stufe ausdrücklich gesendet wurde. Die Anzeige misst nicht den internen Denkaufwand des Modells.
 
 ## Werkzeuge freigeben heißt nicht, Projekte freizugeben
