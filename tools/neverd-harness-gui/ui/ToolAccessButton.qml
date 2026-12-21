@@ -33,7 +33,7 @@ ActionButton {
     FontMetrics { id: metrics; font: control.font }
     background: InputSurface {
         paper: control.down ? Theme.pressed : Theme.fieldPaper
-        hovered: control.hovered
+        hovered: control.hovered && !control.down
         focused: control.visualFocus || menu.visible
     }
     contentItem: RowLayout {
@@ -61,7 +61,7 @@ ActionButton {
         margins: Theme.spaceSmall
         padding: Theme.spaceSmall
         background: Rectangle {
-            color: Theme.menu
+            color: Theme.pickerPaper
             border.color: Theme.pickerEdge
             radius: Theme.radius
         }

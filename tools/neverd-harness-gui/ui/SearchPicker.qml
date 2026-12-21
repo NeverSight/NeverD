@@ -50,7 +50,7 @@ Popup {
     focus: true
     background: Rectangle {
         radius: Theme.radius
-        color: Theme.menu
+        color: Theme.pickerPaper
         border.color: Theme.pickerEdge
     }
     onOpened: {

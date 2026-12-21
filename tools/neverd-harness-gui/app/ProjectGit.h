@@ -121,7 +121,9 @@ public:
   Q_INVOKABLE void initialize(const QString &branch);
   /// An empty path lists the branch. A literal file path opens a read-only
   /// timeline. Only a commit on the current page can be pinned or opened.
-  Q_INVOKABLE void logPage(int page, const QString &path = {});
+  /// A literal query filters the entire timeline before it is paged.
+  Q_INVOKABLE void logPage(int page, const QString &path = {},
+                           const QString &query = {}, bool byAuthor = false);
   Q_INVOKABLE void pinRevision(const QString &id);
   Q_INVOKABLE void inspectCommit(const QString &id);
   Q_INVOKABLE void showCommitFile(const QString &path);
@@ -167,6 +169,7 @@ private:
   int Behind = 0;
   QVariantList History;
   QString HistoryPath;
+  QString HistoryFilter;
   QString ComparisonBase;
   QString DiffBase;
   int HistoryPage = 0;

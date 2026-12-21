@@ -332,6 +332,26 @@ int ProjectDocument::restorePosition(int line, int column) const {
   return syntax::columnPosition(block, std::clamp(column, 1, block.length()));
 }
 
+int ProjectDocument::navigationLimit() const {
+  return kEditorNavigationLocations;
+}
+
+QTextCursor ProjectDocument::mark(int anchor, int position) const {
+  if (!Document || anchor < 0 || position < 0 ||
+      std::max(anchor, position) >= Document->characterCount())
+    return {};
+  QTextCursor cursor(Document);
+  cursor.setPosition(anchor);
+  cursor.setPosition(position, QTextCursor::KeepAnchor);
+  return cursor;
+}
+
+QPoint ProjectDocument::resolveMark(const QTextCursor &mark) const {
+  if (mark.isNull() || mark.document() != Document)
+    return {-1, -1};
+  return {mark.anchor(), mark.position()};
+}
+
 QVariantList ProjectDocument::visibleLines(int first, int last) const {
   return Document ? syntax::lineOffsets(*Document, first, last)
                   : QVariantList{};

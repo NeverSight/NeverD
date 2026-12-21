@@ -2122,9 +2122,15 @@ the workbench.
   Do not read a file or create a document just to choose its icon.
   Keep Codicons for folders, commands, diffs and Git status. Update the
   Seti assets through `scripts/import_harness_seti.py`, including the
-  source revision and notices when upgrading.
+  source revision and notices when upgrading. Where Seti has no match,
+  reuse the bundled desktop and single-diff Codicons for QML and patches.
+  Verify the reader's canonical language IDs independently of suffixes:
+  an extensionless file may have a language only after opening it.
 - Tint the file shape, never the name or selection. Check C++ blue,
   Python jade, Markdown violet and JSON sand side by side on both papers.
+  Distinguish C from C++ and C#, Java from Kotlin and Swift from Rust.
+  Keep configuration gears quieter. A language family is not a new
+  button, field or selection color.
   Hover and selection must not wash out the ink. Use row text on both
   high-contrast selections. Check a mixed-case extension, an unknown file,
   a path with a line number, and a long right-to-left row.
@@ -2150,6 +2156,16 @@ the workbench.
   again at a smaller host size, in both layout directions. Narrow the
   rail at large type: keep room for filenames and let Git actions flow
   below the branch rather than squeezing out its name.
+- Separate live file locations from closed-file recovery. Record a jump
+  only after parsing its target. Use a live document cursor for the
+  anchor and focus; keep the viewport, not an undo stack or text copy.
+  Test a reverse selection, an insertion above it, horizontal scroll,
+  a failed jump, a new branch after Back, closing other tabs and reload.
+  If closing a tab already returned to the previous stop, the first
+  Back should reach the next distinct location. Respect a reader who
+  scrolled the caret off screen.
+  A transient diff is not an editable destination. A modal picker, input
+  method or history search must not send its keys through to the editor.
 - Group Find and Replace on the same leading and trailing edges. Show
   whole-word and selection scope as options, not modes of the entire
   editor. Check several options together next to Replace. Reuse the
@@ -2202,7 +2218,14 @@ the workbench.
   the filename target separate from both markers. Verify the glyphs
   against Harness's own Codicons role list, not the workbench registry.
 - Distinguish a branch log from the literal history of a file. Filter
-  before paging. A comparison goes from the pinned commit to the chosen
+  before paging. Search a literal subject, body or author across all
+  pages, not by mutating the visible list. Keep draft and submitted
+  queries distinct. Check punctuation, an empty result, clearing with Esc
+  and switching scopes. Retain a visible file pin when a narrower query
+  hides it, and reset it when the path or HEAD changes. A single match
+  can be the base for a second search. Hold the search field still when
+  the list shrinks. Backspacing through an old query is not a submission.
+  A comparison goes from the pinned commit to the chosen
   one; never label an arbitrary base as the parent. Test Space on the
   focused delegate (which might otherwise activate it), Enter, copy ID,
   an off-page base, a path containing brackets and returning from the
@@ -2474,6 +2497,22 @@ the workbench.
   Check populated states, large text and both high-contrast themes. Mirror
   the actual window root in RTL fixtures so overlays inherit direction;
   compare a popup with the packaged app, not just the sidebar.
+- A title beside tools is not a full form field. Use a quiet trigger and
+  let its list span the toolbar. Keep both ends of a long session name
+  in the trigger and allow a second line in the list. Separate the
+  surface from the rail with opaque neutral paper and a darker seam,
+  not a bright perimeter, colored underline or blur. Reserve an actual
+  check and scrollbar gutter on the trailing side. Browsing changes the
+  highlight, never the saved check. Verify pointer, arrows, Esc and a
+  deep initial selection in both directions. Test mixed one- and two-line
+  rows by holding an arrow key and then reversing it. Press an arrow
+  mid-glide with the mouse parked on the list. The row must stay visible
+  until actual pointer movement or another key. Keep the system focus
+  edge and selected foreground in high contrast. Increase the interface
+  font with the same options, then switch languages without changing the
+  row count. Check the closed label as well as the open list. A call to
+  `FontMetrics.advanceWidth()` alone does not track font changes; bind
+  sizing to a notifying metric and allow space before the chevron.
 - A slash menu floats **above** the composer, outside its scroll clip. The
   editor keeps focus during inline completion. A leading blank line or
   whitespace does not count as prose. Recognize both / and ／ in the filter,
@@ -2482,8 +2521,8 @@ the workbench.
   reuse their existing owners. Match stable keys first and translated labels
   too. Test arrows, completion, click, Escape, input-method composition, paths,
   the queue and side chat. Never dispatch a local action as a model request.
-  Use the same neutral current-row fill as prompt history and project
-  navigation. Keep the slash token brighter than its description; use
+  Share the neutral popup selection with prompt history. Keep project
+  navigation one surface lower. Keep the slash token brighter than its description; use
   color on the glyph rather than tinting the whole row. In high contrast
   preserve the paired foreground and outline. Test the fourth result, not
   just the initial one, then dismiss and reopen.

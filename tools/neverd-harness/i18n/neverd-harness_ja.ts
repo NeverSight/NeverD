@@ -241,6 +241,14 @@
         <source>Close other saved files</source>
         <translation>保存済みの他のファイルを閉じる</translation>
     </message>
+    <message>
+        <source>Previous location</source>
+        <translation>前の位置</translation>
+    </message>
+    <message>
+        <source>Next location</source>
+        <translation>次の位置</translation>
+    </message>
 </context>
 <context>
     <name>GitPanel</name>
@@ -4494,6 +4502,10 @@ Notes, scripts and reports appear here.</source>
         <source>Include the change to the final newline in your selection.</source>
         <translation>ファイル末尾の改行の変更も選択してください。</translation>
     </message>
+    <message>
+        <source>Enter a single line of text.</source>
+        <translation>1 行で入力してください。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -6594,6 +6606,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Space: set comparison base · Enter: view diff</source>
         <translation>スペース：比較元に設定 · Enter：差分を表示</translation>
+    </message>
+    <message>
+        <source>Message</source>
+        <translation>メッセージ</translation>
+    </message>
+    <message>
+        <source>Author</source>
+        <translation>作成者</translation>
+    </message>
+    <message>
+        <source>Search commit messages</source>
+        <translation>コミットメッセージを検索</translation>
+    </message>
+    <message>
+        <source>Search authors</source>
+        <translation>作成者を検索</translation>
+    </message>
+    <message>
+        <source>Search by</source>
+        <translation>検索対象</translation>
+    </message>
+    <message>
+        <source>No matching commits.</source>
+        <translation>一致するコミットはありません。</translation>
     </message>
 </context>
 <context>

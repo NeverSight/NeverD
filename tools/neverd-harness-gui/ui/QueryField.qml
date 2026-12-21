@@ -9,6 +9,9 @@ Field {
     // Width comes from the host row, not the conditional clear button's
     // padding. Long queries scroll inside the available space.
     implicitWidth: 160
+    // A button reset commits a clear even in a search submitted with Enter.
+    // Deleting the last character while drafting a query is not a submission.
+    signal resetClicked()
     property string glyph: "search"
     property int inset: 10
     readonly property int leading: inset + (mark.visible ? mark.width + Theme.spaceSmall : 0)
@@ -40,6 +43,7 @@ Field {
         hint: qsTr("Clear search")
         onClicked: {
             field.clear()
+            field.resetClicked()
             field.forceActiveFocus(Qt.MouseFocusReason)
         }
     }

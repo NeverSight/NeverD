@@ -6,8 +6,8 @@ import NeverD.Harness
 Rectangle {
     property bool glass: false
     radius: Theme.radius
-    color: glass ? Theme.menu : Theme.surface
+    color: glass ? Theme.pickerPaper : Theme.surface
     border.width: glass ? 1 : 0
-    border.color: !glass ? Theme.border : Theme.highContrast ? Theme.borderStrong : Theme.inputLine
+    border.color: !glass ? Theme.border : Theme.highContrast ? Theme.borderStrong : Theme.pickerEdge
     antialiasing: true
 }

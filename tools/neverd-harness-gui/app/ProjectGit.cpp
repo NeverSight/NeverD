@@ -222,7 +222,12 @@ public:
     return invoke({"init", "--initial-branch=" + branch});
   }
 
-  bool history(Result &status, int page, const QString &path) {
+  bool history(Result &status, int page, const QString &path,
+               const QString &filter) {
+    // Git treats embedded newlines as separate patterns.
+    if (filter.contains(QChar::Null) || filter.contains('\n') ||
+        filter.contains('\r'))
+      return fail(ProjectGit::tr("Enter a single line of text."));
     if (!path.isEmpty() && !isProjectFile(Root, path, Objects, true))
       return fail(ProjectGit::tr(
           "The change is unavailable. Refresh and review it again."));
@@ -241,9 +246,10 @@ public:
                      "--format=%H%x00%an%x00%at%x00%s",
                      "--skip=" +
                          QString::number(qint64(page) * kGitHistoryPageSize),
-                     "--max-count=" + QString::number(kGitHistoryPageSize + 1),
-                     status.Head,
-                     "--"};
+                     "--max-count=" + QString::number(kGitHistoryPageSize + 1)};
+    if (!filter.isEmpty())
+      args << "--fixed-strings" << "--regexp-ignore-case" << filter;
+    args << status.Head << "--";
     // Filter before paging. Even with log.follow=true, every row must
     // refer to this literal path: the patch reader never remaps a name.
     if (!path.isEmpty())
@@ -1093,6 +1099,7 @@ struct ProjectGit::Request {
   QString Id{};
   QString Base{};
   QString Message{};
+  QString Filter{};
   QString Remote{};
   QString Url{};
   QByteArray Patch{};
@@ -1107,11 +1114,19 @@ void ProjectGit::initialize(const QString &branch) {
     run({.Action = Request::Init, .Id = branch});
 }
 
-void ProjectGit::logPage(int page, const QString &path) {
+void ProjectGit::logPage(int page, const QString &path, const QString &query,
+                         bool byAuthor) {
+  // One argv entry, including a possible leading dash in the user's text.
+  QString filter;
+  if (!query.isEmpty())
+    filter = (byAuthor ? "--author=" : "--grep=") + query;
   if (page == 0 ||
-      (page > 0 && path == HistoryPath &&
+      (page > 0 && path == HistoryPath && filter == HistoryFilter &&
        (page == HistoryPage - 1 || (MoreHistory && page == HistoryPage + 1))))
-    run({.Action = Request::Log, .Path = path, .Number = page});
+    run({.Action = Request::Log,
+         .Path = path,
+         .Filter = filter,
+         .Number = page});
 }
 
 bool ProjectGit::onHistoryPage(const QString &id) const {
@@ -1224,6 +1239,7 @@ void ProjectGit::run(Request request) {
           ComparisonBase.clear();
         if (resetHistory) {
           HistoryPath = op == Request::Log ? request.Path : QString{};
+          HistoryFilter = request.Filter;
           History = result.History;
           HistoryPage = op == Request::Log ? request.Number : 0;
           MoreHistory = result.MoreHistory;
@@ -1308,7 +1324,8 @@ void ProjectGit::run(Request request) {
             git.Problem = ProjectGit::tr(
                 "The change is unavailable. Refresh and review it again.");
           else if (op == Request::Log) {
-            if (git.history(status, request.Number, request.Path) &&
+            const auto &filter = request.Filter;
+            if (git.history(status, request.Number, request.Path, filter) &&
                 request.Path.isEmpty() && !status.History.isEmpty())
               git.inspect(status,
                           status.History.front().toMap().value("id").toString(),

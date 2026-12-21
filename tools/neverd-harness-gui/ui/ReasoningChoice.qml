@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -61,7 +62,7 @@ ChoiceField {
         required property var modelData
         required property int index
         readonly property int gap: index === 0 && choice.count > 1 ? Theme.spaceSmall : 0
-        readonly property int gutter: ListView.view?.contentHeight > ListView.view?.height ? ListView.view.bar.width : 0
+        readonly property int gutter: choice.optionGutter
         width: ListView.view ? ListView.view.width : choice.width - 2 * choice.popup.padding
         implicitHeight: Theme.navigationHeight + gap
         LayoutMirroring.enabled: appearance.rightToLeft
@@ -72,7 +73,7 @@ ChoiceField {
         leftPadding: Theme.spaceSmall + (mirrored ? gutter : 0)
         rightPadding: Theme.spaceSmall + (mirrored ? 0 : gutter)
         text: modelData
-        hoverEnabled: !parkedPointer.enabled
+        hoverEnabled: !choice.keyboardBrowsing
         highlighted: choice.highlightedIndex === index
         Accessible.selected: index === choice.selected
         ThemedToolTip {
@@ -114,24 +115,13 @@ ChoiceField {
             }
         }
     }
-    // Opening under a stationary cursor can send hover events before the
-    // first arrow key. Leave clicks enabled, but wait for actual movement
-    // before letting Qt move the highlight away from the saved level.
-    HoverHandler {
-        id: parkedPointer
-        parent: choice.Overlay.overlay
-        enabled: false
-        property point origin
-        onHoveredChanged: if (hovered) origin = point.scenePosition
-        onPointChanged: if (hovered && point.scenePosition !== origin) enabled = false
-    }
     Shortcut {
         id: shortcut
         sequence: Qt.platform.os === "osx" ? "Meta+Shift+M" : "Ctrl+Shift+M"
         enabled: choice.visible && choice.enabled && !!choice.editor?.activeFocus && !choice.editor.inputMethodComposing
         autoRepeat: false
         onActivated: {
-            parkedPointer.enabled = true
+            choice.browseWithKeys()
             choice.popup.open()
             choice.forceActiveFocus(Qt.ShortcutFocusReason)
         }
@@ -139,15 +129,12 @@ ChoiceField {
     Connections {
         target: choice.popup
         function onClosed() {
-            parkedPointer.enabled = false
             if (choice.editor && choice.activeFocus) choice.editor.forceActiveFocus()
         }
     }
-    ThemedToolTip {
-        visible: choice.hovered && !choice.popup.visible &&
-                 (choice.quiet || choice.currentIndex === 0)
-        text: choice.title + " · " + choice.Accessible.description + (choice.quiet ? " · " + shortcut.nativeText : "")
-    }
+    hint: quiet || currentIndex === 0
+        ? title + " · " + Accessible.description + (quiet ? " · " + shortcut.nativeText : "")
+        : clippedHint
 
     function command(openSettings) {
         return {key: "effort", icon: "options", label: title, acceptsText: true, run: openSettings,

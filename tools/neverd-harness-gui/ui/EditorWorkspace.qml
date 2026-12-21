@@ -20,6 +20,8 @@ Popup {
         ? originalObjects.concat((backend.activeProject.objects || []).map(o => o.path || "")) : originalObjects
     property var tabs: []
     property var closedFiles: []
+    property var past: []
+    property var future: []
     readonly property string reopenLabel: qsTr("Reopen closed file")
     readonly property string reopenKeys: backend.shortcutText("Ctrl+Shift+T")
     readonly property var pages: patch.diffTitle ? tabs.concat(patch) : tabs
@@ -65,6 +67,42 @@ Popup {
             Qt.callLater(workspace.revealCurrent)
         } else openButton.forceActiveFocus()
     }
+    // Only explicit jumps and file changes make stops. Typing, scrolling,
+    // finding the next match and refreshing the one reusable diff do not.
+    function record(page) {
+        past = past.concat(page.visit()).slice(-page.document.navigationLimit)
+        future = []
+    }
+    function activate(page) {
+        const previous = viewingDiff ? returnPage : current
+        if (!page.diff && previous && previous !== page) record(previous)
+        showPage(page)
+    }
+    function pruneVisits(reloaded = null) {
+        const prune = trail => {
+            const live = trail.filter(point => point.page !== reloaded && tabs.includes(point.page))
+            // Closing the front tab may have already returned us to the
+            // destination. Do not spend the next Back or Forward on it.
+            while (live.length) {
+                const last = live[live.length - 1]
+                if (last.page !== current || !current.atVisit(last)) break
+                live.pop()
+            }
+            return live
+        }
+        past = prune(past)
+        future = prune(future)
+    }
+    function travel(back) {
+        const trail = back ? past : future
+        if (!trail.length || !current || viewingDiff) return
+        const target = trail[trail.length - 1]
+        const here = current.visit()
+        past = back ? past.slice(0, -1) : past.concat(here)
+        future = back ? future.concat(here) : future.slice(0, -1)
+        showPage(target.page)
+        target.page.resumeVisit(target)
+    }
     function openFile(path, location = 0, create = false) {
         let page = tabs.find(tab => tab.document.path === path)
         if (!page) {
@@ -75,11 +113,12 @@ Popup {
                 return
             }
             tabs = tabs.concat(page)
-            showPage(page)
+            activate(page)
             page.reset(location || 1)
         } else {
-            showPage(page)
-            if (location) page.jump(location)
+            const same = current === page
+            activate(page)
+            if (location) page.jump(location, same)
         }
         closedFiles = closedFiles.filter(entry => entry.path !== page.document.path)
         return page
@@ -118,7 +157,7 @@ Popup {
     }
     function selectNext(offset) {
         if (!pages.length) return
-        showPage(pages[(pages.indexOf(current) + offset + pages.length) % pages.length])
+        activate(pages[(pages.indexOf(current) + offset + pages.length) % pages.length])
     }
     function rememberPreview(page) {
         if (page.document.path !== backend.previewPath) return
@@ -160,6 +199,7 @@ Popup {
         tabs = tabs.filter(tab => tab !== page)
         if (page === returnPage) returnPage = null
         if (page === current) showPage(tabs[Math.min(index, tabs.length - 1)] || (patch.diffTitle ? patch : null))
+        pruneVisits()
         page.destroy()
     }
     function closeOthers(keep) {
@@ -168,6 +208,7 @@ Popup {
         if (closing.includes(returnPage)) returnPage = null
         tabs = tabs.filter(tab => tab === keep || tab.dirty)
         if (closing.includes(current)) showPage(keep)
+        pruneVisits()
         for (const tab of closing) tab.destroy()
     }
     function closeTab(page) {
@@ -191,6 +232,7 @@ Popup {
         }
         rememberPreview(page)
         problem = ""
+        pruneVisits(page)
         page.reset(line)
         gitPanel.refresh()
     }
@@ -224,6 +266,7 @@ Popup {
             acceptShortcuts: workspace.ready && !gitScope.activeFocus
             anchors.fill: parent
             visible: workspace.current === page
+            onLeavingLocation: workspace.record(page)
             // A staged snapshot has no reliable positions in a working
             // buffer. Never project it, or a saved diff over unsaved text.
             reviewed: visible && !dirty && !document.conflict && !workspace.pending && patch.diffTitle === title
@@ -330,6 +373,23 @@ Popup {
         }
     }
     ShortcutGuide { id: keys; backend: workspace.backend; editorMode: true }
+    component TravelButton: ActionButton {
+        id: travelButton
+        required property bool back
+        readonly property string keysText: back ? keys.backKey : keys.forwardKey
+        objectName: back ? "editorBack" : "editorForward"
+        glyph: back ? "back" : "forward"
+        hint: (back ? qsTr("Previous location") : qsTr("Next location"))
+            + " · " + workspace.backend.shortcutText(keysText)
+        enabled: workspace.ready && !!workspace.current && !workspace.viewingDiff
+                 && (back ? workspace.past.length : workspace.future.length) > 0
+        onClicked: workspace.travel(back)
+        Shortcut {
+            enabled: travelButton.enabled && !gitScope.activeFocus
+            sequence: travelButton.keysText
+            onActivated: workspace.travel(travelButton.back)
+        }
+    }
     Shortcut { enabled: workspace.ready; sequence: "Ctrl+/"; onActivated: keys.open() }
     Shortcut { enabled: workspace.ready && !workspace.pending; sequence: "Ctrl+Shift+S"; onActivated: workspace.saveAll() }
     Shortcut { enabled: workspace.ready && !workspace.pending; sequence: "Ctrl+S"; onActivated: workspace.save(workspace.current) }
@@ -384,7 +444,7 @@ Popup {
                 spacing: 0
                 ActionButton {
                     objectName: "backToConversation"
-                    glyph: "back"; hint: qsTr("Back to conversation")
+                    glyph: "comment"; hint: qsTr("Back to conversation")
                     enabled: !workspace.pending
                     onClicked: workspace.requestExit(false)
                 }
@@ -394,6 +454,15 @@ Popup {
                     checked: workspace.sidebar
                     onClicked: workspace.sidebar = !workspace.sidebar
                 }
+                Rectangle {
+                    Layout.leftMargin: Theme.spaceSmall
+                    Layout.rightMargin: Theme.spaceSmall
+                    implicitWidth: 1
+                    implicitHeight: Theme.iconSize
+                    color: Theme.softLine
+                }
+                TravelButton { back: true }
+                TravelButton { back: false }
                 Label {
                     Layout.leftMargin: Theme.spaceSmall
                     Layout.rightMargin: Theme.spaceSmall
@@ -638,7 +707,7 @@ Popup {
                                         elideMode: Text.ElideMiddle
                                         hint: (tab.modelData?.title || "")
                                               + (tab.modelData?.revisionLabel ? " · " + tab.modelData.revisionLabel : "")
-                                        onClicked: workspace.showPage(tab.modelData)
+                                        onClicked: workspace.activate(tab.modelData)
                                         Keys.onMenuPressed: tabMenu.show(tab.modelData, caption)
                                         TapHandler {
                                             acceptedButtons: Qt.RightButton | Qt.MiddleButton

@@ -455,7 +455,10 @@ keyboard focus outlines.
 
 Press **Ctrl+Alt+S** (**⌘⌥S** on macOS) to open the side chat and focus
 its input. This creates a side chat only if there isn't one yet. Press it
-again to return to the same draft, not to start another thread.
+again to return to the same draft, not to start another thread. Open the
+title in the side pane to switch chats. In the list the check marks the
+current chat; the arrow keys move the highlight. Press **Enter** to
+switch or **Esc** to keep your chat and draft.
 
 In the right pane, **×** closes the active tab, even the last one. Closing
 the last tab returns focus to the conversation or file preview. The arrow
@@ -560,7 +563,8 @@ share the [Seti file icons](../../THIRD_PARTY_NOTICES.md#desktop-icons)
 bundled with Harness. Names like `README.md` and suffixes like `.spec.ts`
 have their own icons. Recognized files keep their colors when selected;
 high contrast uses the same shapes in the row's text color. Unknown files
-use the default document icon. The list does not open files to pick icons.
+use the default document icon. QML and patches use the bundled desktop
+and diff Codicons. The list does not open files just to pick icons.
 
 The preview reads UTF-8 text files up to 256 KiB. It picks a language from
 the file name, or from the beginning of the text for scripts and unfamiliar
@@ -595,12 +599,14 @@ attaching anything. To use the file in a request, choose **Attach file**.
 **Files** pane. This opens the editor inside the same window. The main
 conversation, draft and file preview stay separate from the editor tabs.
 The following shortcuts apply inside the editor (use Command for Ctrl on
-macOS, except for tab cycling). **Ctrl+/** lists editor shortcuts.
+macOS, except for tab cycling and the location shortcuts below).
+**Ctrl+/** lists editor shortcuts.
 
 | Task | In the editor |
 | --- | --- |
 | Open or create | **Ctrl+P** searches listed paths and open tabs. **Ctrl+O** opens one or several files. **Ctrl+N** names a new file; it is created on first save. |
 | Navigate | **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through files and the open diff. **Ctrl+L** accepts `42`, `42:7` or `42-48`. **Ctrl+Shift+C** copies a relative path with the selection’s start or line range for **Ctrl+P**. **Alt+Z** toggles wrapping. |
+| Return to a location | **Previous location** and **Next location** retrace file switches and jumps. Windows: **Alt+Left/Right**. macOS: **Control+−** and **Control+Shift+−**. Linux: **Ctrl+Alt+−** and **Ctrl+Shift+−**. Use the minus key. |
 | Indent | **Tab** indents one level; **Shift+Tab** removes a level. If the selection ends in column one, that line does not change. |
 | Insert or delete | **Ctrl+Enter** inserts an indented line below the cursor without splitting the current line. Add **Shift** to insert above. **Ctrl+Shift+K** deletes the current line or the selected lines. Undo restores them in one step. |
 | Move or duplicate | **Alt+Up/Down** moves the current line or selected lines. Add **Shift** to copy them instead. Each action can be undone in one step. |
@@ -610,6 +616,12 @@ macOS, except for tab cycling). **Ctrl+/** lists editor shortcuts.
 | Recover a file | **Ctrl+Shift+T** (**⌘⇧T** on macOS) reopens the last closed file from disk near its previous cursor position. You can repeat this within the editor session. Discarded edits and never-saved files are not restored. |
 | Manage tabs | Right-click a tab to copy its relative path, close other saved files or reopen a file. Middle-click closes a tab with the same unsaved-changes prompt. |
 | Switch panes | **Ctrl+B** toggles the sidebar. **Ctrl+Shift+E** shows files; **Ctrl+Shift+G** opens source control. Drag the inner edge to resize each pane independently. Double-click it to reset that pane. |
+
+The arrows beside the project name return to a position or selection in
+an open file, including unsaved edits. A new jump after going back replaces
+the forward path. Closing or reloading a file removes its locations.
+Use **Reopen closed file** for a file that is no longer open. The speech
+bubble returns to the conversation.
 
 The editor reads local project text up to 2 MiB, separately from the
 256 KiB preview. It preserves a UTF-8 BOM, consistent LF or CRLF endings
@@ -696,13 +708,20 @@ first parent. Historical patches have no edit or stage action. In either
 commit list, **Ctrl+C** (**⌘C** on macOS) copies the focused revision’s
 full ID without opening it.
 
+In either history, **Ctrl+F** (**⌘F** on macOS) focuses search. Choose
+**Message** (including the commit body) or **Author** (name or email).
+Press **Enter** to search the entire current scope, not just the visible
+page. The text is literal, not a regular expression. **Esc** clears the
+query before it closes history. To compare two file revisions, pin the
+first match, then search for the other one without leaving file history.
+
 **File history.** After opening Git, right-click a file tab and select
 **File history**, or switch from **Commit history** with the file open.
 Only commits affecting this exact path are listed, not its former names.
 Click a revision for its patch. With two or more revisions, choose a
 starting point with the pin icon or **Space**, then click a second
 revision or press **Enter**. The pinned one stays on the left even if
-it is newer. You can page with the pin in place. **File history** on
+it is newer. You can search or page with the pin in place. **File history** on
 the diff takes you back to the list; **Esc** returns to the editor.
 No checkout or change to staged, saved or unsaved text is involved.
 

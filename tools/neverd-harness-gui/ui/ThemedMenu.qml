@@ -37,7 +37,7 @@ Menu {
     background: Rectangle {
         implicitWidth: menu.width
         radius: Theme.radius
-        color: Theme.menu
+        color: Theme.pickerPaper
         border.width: 1
         border.color: Theme.pickerEdge
     }

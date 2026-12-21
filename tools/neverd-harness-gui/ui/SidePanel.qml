@@ -10,7 +10,7 @@ Surface {
     property bool floating: false
     color: Theme.navigationSurface
     border.width: floating || Theme.highContrast ? 1 : 0
-    border.color: Theme.borderStrong
+    border.color: Theme.highContrast ? Theme.borderStrong : Theme.pickerEdge
     radius: Theme.radius
     required property var backend
     property var views: []

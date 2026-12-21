@@ -241,6 +241,14 @@
         <source>Close other saved files</source>
         <translation>Chiudi gli altri file salvati</translation>
     </message>
+    <message>
+        <source>Previous location</source>
+        <translation>Posizione precedente</translation>
+    </message>
+    <message>
+        <source>Next location</source>
+        <translation>Posizione successiva</translation>
+    </message>
 </context>
 <context>
     <name>GitPanel</name>
@@ -4494,6 +4502,10 @@ Qui compaiono note, script e rapporti.</translation>
         <source>Include the change to the final newline in your selection.</source>
         <translation>Seleziona anche la modifica al ritorno a capo finale.</translation>
     </message>
+    <message>
+        <source>Enter a single line of text.</source>
+        <translation>Inserisci una sola riga di testo.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -6594,6 +6606,30 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>Space: set comparison base · Enter: view diff</source>
         <translation>Spazio: imposta base · Invio: mostra differenze</translation>
+    </message>
+    <message>
+        <source>Message</source>
+        <translation>Messaggio</translation>
+    </message>
+    <message>
+        <source>Author</source>
+        <translation>Autore</translation>
+    </message>
+    <message>
+        <source>Search commit messages</source>
+        <translation>Cerca nei messaggi di commit</translation>
+    </message>
+    <message>
+        <source>Search authors</source>
+        <translation>Cerca autori</translation>
+    </message>
+    <message>
+        <source>Search by</source>
+        <translation>Cerca per</translation>
+    </message>
+    <message>
+        <source>No matching commits.</source>
+        <translation>Nessun commit corrispondente.</translation>
     </message>
 </context>
 <context>

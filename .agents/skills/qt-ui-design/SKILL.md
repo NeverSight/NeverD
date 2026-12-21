@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.86"
+  version: "1.87"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Show the scope of a partial Git change before staging. Keep commit notes through review, move forms by their headings and preserve Seti file shapes and colors on selection."
+  changelog: "Separate a saved choice from the moving highlight without a bright popup rim. Check language icons, live editor locations and literal commit search across pages."
 ---
 # Qt UI Design
 
@@ -71,6 +71,14 @@ In the same tree, put C++, Python, Markdown and JSON beside a folder.
 Use the built-in VS Code Seti outlines and theme ink, not a generic code
 mark. Compare the selected file in the tree, Open, quick open, editor tabs
 and Git. In high contrast the shape must still identify the file.
+Check every syntax ID and its suffixes, including QML, patches and XSL.
+
+Compare a side chat title at rest, open and after pressing Down. The
+popup should read as a separate surface, not as a second input frame.
+Keep the check on the saved chat until activation. Test Esc, a long
+title, large type and a mirrored pane. Jump between modified files and
+back to a reverse selection. Find a commit by its body beyond page one,
+then by author, without losing a pinned revision in that file.
 
 Open two same-name files in different folders. Check the highlighted row
 and the relative path after switching. Find a phrase in the rendered

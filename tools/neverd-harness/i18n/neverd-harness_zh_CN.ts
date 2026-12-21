@@ -241,6 +241,14 @@
         <source>Close other saved files</source>
         <translation>关闭其他已保存的文件</translation>
     </message>
+    <message>
+        <source>Previous location</source>
+        <translation>上一处</translation>
+    </message>
+    <message>
+        <source>Next location</source>
+        <translation>下一处</translation>
+    </message>
 </context>
 <context>
     <name>GitPanel</name>
@@ -4494,6 +4502,10 @@ Notes, scripts and reports appear here.</source>
         <source>Include the change to the final newline in your selection.</source>
         <translation>请同时选中文件末尾的换行改动。</translation>
     </message>
+    <message>
+        <source>Enter a single line of text.</source>
+        <translation>请输入单行文本。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -6594,6 +6606,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Space: set comparison base · Enter: view diff</source>
         <translation>空格键设为比较起点 · 回车查看差异</translation>
+    </message>
+    <message>
+        <source>Message</source>
+        <translation>提交说明</translation>
+    </message>
+    <message>
+        <source>Author</source>
+        <translation>作者</translation>
+    </message>
+    <message>
+        <source>Search commit messages</source>
+        <translation>搜索提交说明</translation>
+    </message>
+    <message>
+        <source>Search authors</source>
+        <translation>搜索作者</translation>
+    </message>
+    <message>
+        <source>Search by</source>
+        <translation>搜索范围</translation>
+    </message>
+    <message>
+        <source>No matching commits.</source>
+        <translation>没有匹配的提交。</translation>
     </message>
 </context>
 <context>

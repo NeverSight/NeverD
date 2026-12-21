@@ -32,7 +32,14 @@ ColumnLayout {
         Layout.fillWidth: true
         ChoiceField {
             id: chooser
+            objectName: "sideChatChooser"
             Layout.fillWidth: true
+            // The session title is part of this toolbar, not a form field.
+            // The list can borrow the space under the neighbouring actions.
+            quiet: true
+            elide: Text.ElideMiddle
+            popup.width: parent.width
+            popup.x: mirrored ? width - popup.width : 0
             textRole: "label"; valueRole: "id"
             model: view.backend.sideChats.map(item => ({id: item.id, label:
                 view.chatsWaiting.some(request => request.sideChatId === item.id)

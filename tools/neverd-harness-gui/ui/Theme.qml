@@ -182,7 +182,7 @@ QtObject {
     readonly property color quietFocus: highContrast ? focusBorder : tint(emphasis, light ? 0.56 : 0.43)
     // Flatten against the idle field once. A translucent edge over a changing
     // fill would light up all four sides on focus.
-    readonly property color fieldLine: highContrast ? inputLine : Qt.tint(fieldPaper, inputLine)
+    readonly property color fieldLine: highContrast ? inputLine : Qt.tint(fieldPaper, tint(emphasis, light ? 0.14 : 0.085))
     readonly property color chip: highContrast ? surface : tint(emphasis, 0.055)
     readonly property color hover: highContrast ? chrome("Hover") : tint(emphasis, 0.055)
     readonly property color pressed: highContrast ? chrome("ButtonPressed") : tint(emphasis, 0.155)
@@ -192,7 +192,13 @@ QtObject {
                                          : Qt.tint(chrome("Base"), tint(chrome("Text"), light ? 0.126 : 0.124))
     readonly property color rowSelectedText: highContrast ? chrome("ToolButtonCheckedText") : text
     readonly property color pickerTitle: highContrast ? rowSelectedText : emphasis
-    readonly property color pickerEdge: highContrast ? focusBorder : Qt.tint(menu, inputLine)
+    // Lift an open list off the rail with opaque paper, not a bright frame.
+    // Hover, keyboard selection and the saved choice are separate states.
+    readonly property color pickerPaper: highContrast || light ? menu : ink(0.074)
+    readonly property color pickerEdge: highContrast ? focusBorder
+        : Qt.tint(pickerPaper, tint(windowEdge, light ? 0.115 : 0.38))
+    readonly property color pickerRow: highContrast ? rowSelected
+        : Qt.tint(pickerPaper, tint(emphasis, light ? 0.073 : 0.076))
     readonly property color paneLine: highContrast ? chrome("Separator") : "transparent"
     readonly property color selection: chrome("Highlight")
     readonly property color selectionText: chrome("HighlightedText")
@@ -210,7 +216,6 @@ QtObject {
         return tint(ink, picked ? 0.16 : light ? 0.075 : 0.085)
     }
     readonly property color inputBorder: inputLine
-    readonly property color fieldHover: highContrast ? toolHoverBorder : tint(emphasis, light ? 0.29 : 0.21)
     // High contrast outlines what the other themes fill.
     readonly property color primaryBorder: highContrast ? chrome("ButtonPrimaryBorder") : primary
     readonly property color toolHoverBorder: chrome("ToolBarHoverBorder")
@@ -247,7 +252,7 @@ QtObject {
     readonly property color checkBoxCheckedBorder: highContrast ? chrome("CheckboxCheckedBorder") : primary
     readonly property color menu: chrome("Menu")
     readonly property color menuText: chrome("MenuText")
-    readonly property color menuSelection: chrome("MenuSelection")
+    readonly property color menuSelection: highContrast ? chrome("MenuSelection") : pickerRow
     readonly property color menuSelectionBorder: chrome("MenuSelectionBorder")
     readonly property color menuSelectionText: chrome("MenuSelectionText")
     readonly property color menuSeparator: chrome("MenuSeparator")

@@ -41,6 +41,10 @@ SheetDialog {
     // Qt's portable Ctrl is Command on macOS. Tab cycling and effort
     // intentionally use the physical Control key there.
     readonly property string physical: Qt.platform.os === "osx" ? "Meta+" : "Ctrl+"
+    readonly property string backKey: Qt.platform.os === "osx" ? "Meta+-"
+        : Qt.platform.os === "windows" ? "Alt+Left" : "Ctrl+Alt+-"
+    readonly property string forwardKey: Qt.platform.os === "osx" ? "Meta+Shift+-"
+        : Qt.platform.os === "windows" ? "Alt+Right" : "Ctrl+Shift+-"
     function binding(group, label, sequence, alternate = "") {
         const keys = backend.shortcutText(sequence)
         return {group, label, sequence, alternate,
@@ -66,6 +70,8 @@ SheetDialog {
         binding(editor, qsTranslate("EditorWorkspace", "Save all"), "Ctrl+Shift+S"),
         binding(editor, qsTranslate("SidebarTabs", "Close tab"), "Ctrl+W"),
         binding(editor, qsTranslate("EditorWorkspace", "Reopen closed file"), "Ctrl+Shift+T"),
+        binding(editor, qsTranslate("EditorWorkspace", "Previous location"), backKey),
+        binding(editor, qsTranslate("EditorWorkspace", "Next location"), forwardKey),
         binding(editor, qsTranslate("CodeEditor", "Find"), "Ctrl+F"),
         binding(editor, qsTranslate("PathDialog", "Replace"), "Ctrl+H"),
         binding(editor, qsTranslate("CodeEditor", "Match whole word"), Qt.platform.os === "osx" ? "Ctrl+Alt+W" : "Alt+W"),
