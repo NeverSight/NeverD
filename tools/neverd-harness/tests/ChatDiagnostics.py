@@ -1074,6 +1074,178 @@ def source_join(p, side, mode):
             assert turns[-2] == ("assistant", expected)
 
 
+GAP_INTENTS = (
+    "echo",
+    "edited_echo",
+    "echo_retry",
+    "bad_digit",
+    "two_gaps",
+    "short_edit",
+    "mid_field",
+    "mid_literal",
+    "near_end",
+    "limited_prefix",
+    "limited_after",
+    "extra_tail",
+    "unchanged",
+    "bare",
+    "implicit_space",
+    "wrong_gap",
+    "past",
+    "omitted",
+    "split",
+    "leading_zero",
+    "at_cut",
+    "retry",
+    "literal",
+    "preserve",
+    "mixed",
+    "clipped",
+    "stale",
+    "duplicate",
+)
+
+
+def gap_intent(p, side, mode):
+    # Same final line and cut as the failed delivery: an aligned prefix
+    # and even a valid literal marker do not prove the edit happened.
+    source = " ".join(map(str, range(501, 580)))
+    left, right = "565", "566"
+    if mode == "leading_zero":
+        source = source.replace("565 566", "009 42")
+        left, right = "009", "42"
+    if mode == "duplicate":
+        source += " " + left + " " + right
+    pair = left + " " + right
+    cut = 96
+    if mode in ("echo", "edited_echo", "echo_retry"):
+        cut = 184
+    if mode in ("mid_field", "mid_literal"):
+        cut += 1
+    if mode == "near_end":
+        cut = source.index("577")
+    if mode == "implicit_space":
+        cut -= 1
+    if mode == "at_cut":
+        cut = source.index(pair) + len(left)
+    if mode == "past":
+        cut = source.index("570 ")
+    head, rest = source[:cut], source[cut:]
+    instruction = f"不要照抄。仅删除 {left} 与 {right} 之间的空格，保留其余内容。"
+    if mode in ("echo", "edited_echo", "echo_retry"):
+        instruction = (
+            "Delete only the space between 565 and 566. Keep all other characters unchanged. "
+            "Return only the result:"
+        )
+    if mode == "preserve":
+        instruction = f"Conserve même cet espace entre {left} et {right}."
+    if mode == "leading_zero":
+        instruction = f"Entre {left} e {right}, remova somente o espaço."
+    prompt = instruction + "\n" + source
+    edited = source.replace(pair, left + right, 1)
+    expected = source if mode == "preserve" else edited
+    omit = mode in ("omitted", "split", "leading_zero", "at_cut", "retry", "echo_retry")
+    success = omit or mode in ("literal", "mid_literal", "preserve", "limited_prefix")
+    retry = not success or mode in ("retry", "echo_retry", "preserve")
+    progress = mode == "limited_prefix"
+    drafts = [head]
+    if progress or retry:
+        drafts.append(source[: cut + 16] if progress else head)
+
+    class Frames(list):
+        def __getitem__(self, i):
+            if not 1 <= i <= len(drafts):
+                return super().__getitem__(i)
+            cue = continuation_cue()
+            join = re.search(r"\[join-[0-9a-f]{8}\]", cue)[0]
+            remove = re.search(r"\[omit-[0-9a-f]{8}\]", cue)
+            keep = re.search(r"\[keep-[0-9a-f]{8}\]", cue)
+            assert "[verbatim-" not in cue and rest[-12:] not in cue
+            if mode in ("echo", "edited_echo") or (mode == "echo_retry" and i == 1):
+                # A short replay is not an intentional repeat in a one-gap edit.
+                echo = head.rstrip().split()[-1] + " "
+                tail = edited[cut:] if mode == "edited_echo" else rest
+                return split_reply(p, join + echo + tail)
+            if progress:
+                if i == 1:
+                    return replay.length_stop(p, join + rest[:16])
+                return split_reply(p, join + edited[len(drafts[-1]) :])
+            if mode == "limited_after":
+                return replay.length_stop(p, join + edited[cut:-8])
+            if mode == "bad_digit":
+                return split_reply(p, join + edited[cut:].replace("570", "579"))
+            if mode == "extra_tail":
+                return split_reply(p, join + edited[cut:] + " 580")
+            if mode == "short_edit":
+                return split_reply(p, join + edited[cut:-4])
+            if mode == "two_gaps":
+                return split_reply(p, join + edited[cut:].replace("552 553", "552553"))
+            if mode in ("duplicate", "past", "near_end"):
+                assert not remove
+                return split_reply(p, "[omit-00000000]" if mode == "duplicate" else join + rest)
+            if mode == "bare":
+                return split_reply(p, rest)
+            if mode == "implicit_space":
+                return split_reply(p, re.search(r"\[copy-[0-9a-f]{8}\]", cue)[0] + rest[1:])
+            if mode == "wrong_gap":
+                return split_reply(p, join + rest.replace("552 553", "552553"))
+            if mode == "unchanged" or (i == 1 and retry):
+                return split_reply(p, join + rest)
+            if mode == "mid_field":
+                return split_reply(p, join + rest)
+            if mode in ("literal", "mid_literal"):
+                return split_reply(p, join + edited[cut:])
+            if mode == "preserve":
+                return split_reply(p, keep[0])
+            token = remove[0]
+            if mode == "stale":
+                return split_reply(p, token[:-2] + ("1" if token[-2] == "0" else "0") + "]")
+            if mode == "mixed":
+                return split_reply(p, token + rest)
+            if mode == "clipped":
+                return replay.length_stop(p, token)
+            return split_reply(p, token) if mode == "split" else replay.protocol_reply(p, token)
+
+    plan = Frames([replay.length_stop(p, head)] + [None] * len(drafts))
+    if success:
+        plan.append(replay.protocol_reply(p, "OK"))
+    with replay.case(
+        f"gap_intent_{p}_{side}_{mode}",
+        plan,
+        protocol=p,
+        model=replay.chat_model(p),
+        outputTokens=128,
+    ) as c:
+        if side:
+            assert c.invoke("createSideChat")
+        row = c.ask(prompt, side, "succeeded" if success else "interrupted")
+        if success:
+            assert row["text"] == expected
+        else:
+            assert row["text"].startswith(head.rstrip()) and rest[-12:] not in row["text"]
+            assert row["turnUsage"]["stopReason"] == "output_limit"
+        kinds = [e["kind"] for e in c.events()]
+        assert kinds.count("source_boundary_retry") == int(retry)
+        assert kinds.count("source_gap_omitted") == int(omit)
+        assert kinds.count("source_gap_preserved") == int(mode == "preserve")
+        for w, draft in zip(c.requests[1:], drafts, strict=True):
+            assert w.get("max_output_tokens", w.get("max_tokens")) == 128 and not w.get("tools")
+            assert replay.public_turns(w.get("input", w.get("messages")))[-2] == (
+                "assistant",
+                draft,
+            )
+        c.reopen()
+        saved = (c.side_rows if side else c.rows)[-1]
+        assert (saved["status"], saved["text"]) == (row["status"], row["text"])
+        exported = c.export(side)
+        assert not any(s in exported for s in ("[omit-", "[keep-", "[join-", "[copy-"))
+        if success:
+            assert expected in exported and c.ask("Next.", side)["text"] == "OK"
+            w = c.requests[-1]
+            turns = replay.public_turns(w.get("input", w.get("messages")))
+            assert turns[-2] == ("assistant", expected)
+
+
 def receipts():
     for p in replay.PROTOCOLS:
         for side in (False, True):
@@ -1105,6 +1277,8 @@ def receipts():
                 source_field(p, side, mode)
             for mode in DECIMAL_JOINS:
                 decimal_join(p, side, mode)
+            for mode in GAP_INTENTS:
+                gap_intent(p, side, mode)
             for mode in SOURCE_JOINS:
                 source_join(p, side, mode)
             for mode in COPY_CASES:

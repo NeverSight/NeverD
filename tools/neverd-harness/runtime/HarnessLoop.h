@@ -287,6 +287,10 @@ private:
   QString JoinMarker, AlternateMarker;
   QString CompletionMarker;
   QString BoundaryCursor, DisputedSuffix, SourceMarker;
+  struct {
+    qsizetype Space = -1;
+    QString Omit, Keep;
+  } Edit;
   bool DecimalLine = false;
   qsizetype SourceTailAt = -1;
   bool RetryingBoundary = false, VerifyFieldSuffix = false;

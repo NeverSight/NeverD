@@ -3319,14 +3319,34 @@ fits the remaining output windows (one character per token as an upper
 bound). A goal with a cumulative token budget cannot use this operation.
 The selector is generated for this request. Only a **complete, text-only,
 untruncated reply containing exactly that selector** authorizes the
-range. If the preceding request cites a pair of adjacent fields, Harness
-withholds the whole-line shortcut and asks for the literal remainder.
-A reference is not permission to add, remove or merge fields. When the
-model does select an eligible range, Harness appends it without generating
-digits, calling tools or reading any other turn. The audit records
-`source_span_selected` and the character count. Usage counts the actual
-model request and reply. An ordinary stop, a partial selector, extra text
-or a stale selector cannot select a range.
+range. When the model selects an eligible range, Harness appends it
+without generating digits, calling tools or reading any other turn. The
+audit records `source_span_selected` and the character count. Usage counts
+the actual model request and reply. An ordinary stop, a partial selector,
+extra text or a stale selector cannot select a range.
+
+A request citing two adjacent fields disables the ordinary copy shortcut.
+An instruction with exactly two decimal references can identify one
+space in the source line. References locate the space, not the intent:
+no language-specific keywords decide the edit. For a unique pair whose
+space has not yet been printed, DeepSeek can select a single operation
+in the existing continuation: omit that space and retain everything else.
+Harness applies this only to the remaining source, never to the draft or
+the model's prose. Bare numeric labels and repeated pairs cannot authorize
+this operation. The selector has the same source and budget restrictions
+as a verbatim range.
+
+For a uniquely addressed space, a literal edit must match the entire
+remaining line except for that one omission. A join marker never excuses
+an echoed field, a skipped digit or a second edit. This also holds for a
+cut inside a field. A truncated prefix can advance only as far as the
+unresolved space. The existing boundary retry lets the model issue a
+corrected literal or explicitly confirm an unchanged line. Without
+confirmation the draft remains interrupted. Only a complete, text-only
+response containing the exact per-request selector can select either
+operation. The audit records
+`source_gap_omitted` or `source_gap_preserved`, not the selected text.
+This checks the operation and location, not arbitrary natural-language intent.
 
 A literal reply is held out of deltas and autosaves until its terminal
 event. Harness checks for jumps, repeated cursors, extra separators and
@@ -4114,9 +4134,10 @@ choice checks, 31 repair-chain and live-snapshot cases, 84 per-input
 access checks, 12 stashed repairs and 18 literal cursor and blank retries.
 `ChatStudies` adds 28 dialogue trials, nine preview-policy trials,
 16 history controls and 12 summary-segment checks.
-`ChatDiagnostics` adds 665 recovery and join replays (including 114 decimal
-continuation controls and 126 source selection and verification cases), 40 frozen dialogue
-trials and ten evaluator controls. `ChatAutomatic` adds 16 capacity
+`ChatDiagnostics` adds 863 recovery and join replays (including 114 decimal
+continuation controls, 156 source selection and verification cases and 168
+checks for edits at a referenced space), 40 frozen dialogue trials and ten
+evaluator controls. `ChatAutomatic` adds 16 capacity
 trials, including loopback-only route, model and retained-cut checks.
 `ChatJoinStudy` repeats that design with a third, bounded-wait arm.
 `ChatDeepSeek` checks the shipped languages, synthetic receipt faults,

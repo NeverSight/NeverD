@@ -32,6 +32,8 @@ namespace {
 constexpr QStringView kReplayPrefix = u"[replay-";
 constexpr QStringView kCompletionPrefix = u"[done-";
 constexpr QStringView kVerbatimPrefix = u"[verbatim-";
+constexpr QStringView kOmitPrefix = u"[omit-";
+constexpr QStringView kKeepPrefix = u"[keep-";
 
 QString boundaryMarker(QStringView prefix) {
   return prefix.toString() +
@@ -127,26 +129,51 @@ bool disputedSourceTail(QStringView draft, QStringView next, QStringView suffix,
          suffix[next.size()] == u' ' && suffix.endsWith(next);
 }
 
-// A reference to two adjacent fields makes a whole-line shortcut
-// ambiguous. It identifies a location, not what to do there: require the
-// model to spell out the suffix. Never infer an edit from the references.
-bool citesFieldPair(QStringView preamble, QStringView line) {
+// References bind an address, not an operation. A bare pair of labels
+// or a repeated target still disables the whole-line shortcut, but does
+// not identify an instruction with a unique editable space.
+struct FieldReference {
+  bool Cited = false;
+  qsizetype Space = -1;
+};
+
+FieldReference fieldReference(QStringView preamble, QStringView line) {
   static const QRegularExpression number(QStringLiteral("[0-9]+"));
   auto fields = number.globalMatchView(preamble);
   if (!fields.hasNext())
-    return false;
+    return {};
   const auto left = fields.next().capturedView();
   if (!fields.hasNext())
-    return false;
+    return {};
   const auto right = fields.next().capturedView();
   if (fields.hasNext())
-    return false;
+    return {};
   const auto pair = left.toString() + u' ' + right;
-  const auto at = line.indexOf(pair);
-  if (at < 0 || (at && line[at - 1] != u' '))
-    return false;
-  const auto end = at + pair.size();
-  return end == line.size() || line[end] == u' ';
+  FieldReference result;
+  for (auto at = line.indexOf(pair); at >= 0; at = line.indexOf(pair, at + 1)) {
+    const auto end = at + pair.size();
+    if ((at && line[at - 1] != u' ') ||
+        (end < line.size() && line[end] != u' '))
+      continue;
+    if (result.Cited)
+      return {true, -1};
+    result = {true, at + left.size()};
+  }
+  if (!std::ranges::any_of(preamble, [](QChar c) { return c.isLetter(); }))
+    result.Space = -1;
+  return result;
+}
+
+// A literal can select the edit only by delivering the entire expected
+// suffix. Even a marked replay of a single field would change the result.
+// Until then a length stop can advance at most to the unresolved space.
+bool matchesReferencedEdit(QStringView next, QStringView suffix,
+                           qsizetype space, bool limited) {
+  if (limited)
+    return suffix.size() <= space && next.startsWith(suffix);
+  return space >= 0 && suffix.size() + 1 == next.size() &&
+         suffix.startsWith(next.first(space)) &&
+         suffix.sliced(space) == next.sliced(space + 1);
 }
 
 // A provider stop is not proof that the remaining fields were delivered.
@@ -1196,9 +1223,11 @@ void HarnessLoop::appendText(const QString &text, const ModelTurn *final) {
     const QStringView raw(StreamedText);
     // A source selection must be the entire completed response. Never
     // stream a partial, stale, clipped or mixed control frame as text.
-    if (DecimalLine &&
-        (raw.contains(kVerbatimPrefix) || kVerbatimPrefix.startsWith(raw)))
-      return;
+    if (DecimalLine) {
+      for (auto control : {kVerbatimPrefix, kOmitPrefix, kKeepPrefix})
+        if (raw.contains(control) || control.startsWith(raw))
+          return;
+    }
     const auto &literal = VerifyFieldSuffix ? AlternateMarker : JoinMarker;
     if (raw.indexOf(literal, 1) >= 0)
       return;
@@ -1229,6 +1258,11 @@ void HarnessLoop::appendText(const QString &text, const ModelTurn *final) {
     }
     if (SourceTailAt >= 0) {
       const auto next = QStringView(Prompt).sliced(SourceTailAt);
+      if (Edit.Space >= 0 &&
+          ((!VerifyFieldSuffix && raw.startsWith(AlternateMarker)) ||
+           !matchesReferencedEdit(next, suffix, Edit.Space - SourceTailAt,
+                                  final->OutputLimited)))
+        return;
       if (disputedSourceTail(ContinuationPrefix, next, suffix, marked) ||
           (DecimalLine && conflictsWithLine(ContinuationPrefix, next, suffix,
                                             marked, final->OutputLimited))) {
@@ -1339,6 +1373,7 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
   SourceTailAt = -1;
   DecimalLine = false;
   SourceMarker.clear();
+  Edit = {};
   BoundaryCursor.clear();
   VerifyFieldSuffix = false;
   QJsonArray input{ProviderCodec::message("user", Prompt)};
@@ -1439,7 +1474,7 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
     // An exact source reference is an explicit model choice, not a
     // default inferred from matching digits. Offer only the remainder of
     // a single decimal line in this request, never a history or tool span.
-    auto offerSource = [&] {
+    auto offerSource = [&](bool editOnly = false) {
       if (!unique || (at && source[at - 1] != u'\n'))
         return;
       const auto line = source.sliced(at);
@@ -1449,7 +1484,12 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
             return c == u' ' || (c >= u'0' && c <= u'9');
           }))
         return;
+      const auto ref = fieldReference(source.first(at), line);
+      if (editOnly && ref.Space < 0)
+        return;
       DecimalLine = true;
+      if (ref.Space >= 0)
+        Edit.Space = at + ref.Space;
       const auto windows = model_limits::kMaxTextFollowups + 1 - TextFollowups;
       if (remaining > qint64(windows) * profile.chatOutputLimit() ||
           Budget->TokenLimit)
@@ -1457,11 +1497,25 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
       const auto last = trimmed.sliced(trimmed.lastIndexOf(u' ') + 1);
       if (last.size() <= size)
         resume += QStringLiteral("Last field already written: %1. ").arg(last);
-      if (citesFieldPair(source.first(at), line)) {
-        resume += "The request references two adjacent fields. Write the "
-                  "literal remainder from the cut. Apply only the requested "
-                  "changes at their specified locations. Preserve every "
-                  "other space, including those AFTER a change. ";
+      if (ref.Cited) {
+        if (ref.Space >= draft.size()) {
+          Edit.Omit = boundaryMarker(kOmitPrefix);
+          resume += "If the original request removes ONLY the space between "
+                    "the two named fields, reply ONLY with " +
+                    Edit.Omit +
+                    " to select that exact edit. This keeps every other "
+                    "character. Do not also print the text. ";
+        }
+        if (RetryingBoundary && ref.Space >= 0) {
+          Edit.Keep = boundaryMarker(kKeepPrefix);
+          resume += "Only if the user wants the entire line UNCHANGED, "
+                    "reply ONLY with " +
+                    Edit.Keep + ". ";
+        }
+        resume += "For a literal answer instead, start at the cut, apply "
+                  "only the requested change and preserve every other "
+                  "character. The following instructions apply ONLY to "
+                  "literal answers. ";
         return;
       }
       SourceMarker = boundaryMarker(kVerbatimPrefix);
@@ -1543,7 +1597,7 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
       if (!fenced && !structured()) {
         if (RetryingBoundary)
           resume += "The previous boundary was not verified. Reissue the "
-                    "suffix with exactly one of the two markers. ";
+                    "suffix with the appropriate marker. ";
         if (shortLine && draft.endsWith(u'\n') && draft.count(u'\n') == 1) {
           BoundaryCursor = ContinuationPrefix;
           if (AlternateMarker.isEmpty())
@@ -1587,8 +1641,16 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
               AlternateMarker +
               ". For edits, repetitions or uncertainty, start with "
               "the literal marker below instead. ";
-        } else
+        } else {
+          // A cut inside a field or close to the end has no copy cursor.
+          // Still hold a referenced edit until the whole suffix is checked.
+          offerSource(true);
+          if (Edit.Space >= 0) {
+            VerifyFieldSuffix = true;
+            AlternateMarker = JoinMarker;
+          }
           resume += "Start with the literal marker below. ";
+        }
         if (next.front() == u' ')
           resume += "The source has a space here. Put it immediately after "
                     "the marker unless the user explicitly removes THIS "
@@ -1810,16 +1872,23 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
   const bool agreed = RetryingBoundary && VerifyFieldSuffix &&
                       SourceTailAt < 0 && !DisputedSuffix.isEmpty() &&
                       turn.Text == DisputedSuffix;
-  if ((selected || agreed) && turn.TextOnly && !turn.OutputLimited &&
-      turn.Text == StreamedText) {
-    // A model may correct the echo but omit the requested frame. Only a
-    // complete, identical remainder (including the requested ending) can
-    // confirm that join. Deliver the retry itself, never the disputed text.
-    if (selected)
+  const bool omit = !Edit.Omit.isEmpty() && turn.Text == Edit.Omit;
+  const bool keep = !Edit.Keep.isEmpty() && turn.Text == Edit.Keep;
+  if ((selected || agreed || omit || keep) && turn.TextOnly &&
+      !turn.OutputLimited && turn.Text == StreamedText) {
+    // Only an exact, terminal selection can operate on the bound source.
+    // Never patch a model reply or change bytes already shown in the draft.
+    // For an agreed echo the retry itself supplies the entire remainder.
+    if (!agreed) {
       StreamedText = Prompt.mid(SourceTailAt);
-    if (!audit({{"kind",
-                 selected ? "source_span_selected" : "source_boundary_agreed"},
-                {"characters", StreamedText.size()}}))
+      if (omit)
+        StreamedText.remove(Edit.Space - SourceTailAt, 1);
+    }
+    const auto kind = omit       ? "source_gap_omitted"
+                      : keep     ? "source_gap_preserved"
+                      : selected ? "source_span_selected"
+                                 : "source_boundary_agreed";
+    if (!audit({{"kind", kind}, {"characters", StreamedText.size()}}))
       return false;
     MatchingLength = 0;
     emit textDelta(StreamedText);
@@ -5413,6 +5482,7 @@ bool HarnessLoop::applySteering() {
     SourceTailAt = -1;
     DecimalLine = false;
     SourceMarker.clear();
+    Edit = {};
     DisputedSuffix.clear();
     BoundaryCursor.clear();
     Format = TextFormat::Plain;
