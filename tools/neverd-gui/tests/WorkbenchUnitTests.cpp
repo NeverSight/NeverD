@@ -4262,9 +4262,14 @@ private slots:
     reply(1);
     QTRY_COMPARE(sent.size(), 3);
     QCOMPARE(sent.at(2), QStringLiteral("decompile"));
+    // Another discovery-complete heartbeat is not a cache miss. The
+    // owner is still looking for the view's page.
+    analysis.setSnapshotBlocked(false);
+    QVERIFY(!analysis.replicaStarted());
     reply(2, {{"status", "error"},
               {"error",
                QJsonObject{{"code", "not_kept"}, {"message", "not kept"}}}});
+    QTRY_VERIFY(analysis.replicaStarted());
     QTRY_COMPARE(sent.size(), 4);
     QCOMPARE(sent.at(3), QStringLiteral("kept_renders"));
   }
@@ -4406,11 +4411,15 @@ private slots:
     // The owner gives the page.
     read();
     QTRY_VERIFY(sent.contains(QStringLiteral("decompile")));
+    // The same heartbeat can arrive while a kept read is in flight.
+    analysis.setSnapshotBlocked(false);
+    QVERIFY(!analysis.replicaStarted());
     reply(int(sent.indexOf(QStringLiteral("decompile"))),
           {{"payload", QJsonObject{{"etag", "page-1"}, {"text", "page-1"}}}},
           QStringLiteral("1"));
     QTRY_COMPARE(shown, QStringLiteral("page-1"));
     QTRY_VERIFY(!owner.hasPending());
+    QVERIFY(!analysis.replicaStarted());
     const auto edit = [&](const QString &page, const QString &revision,
                           std::function<void()> answered) {
       const auto before = sent.size();

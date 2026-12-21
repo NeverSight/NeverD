@@ -405,10 +405,13 @@ void AnalysisService::forgetKeptRequests() {
 }
 
 void AnalysisService::setSnapshotBlocked(bool blocked) {
-  snapshotBlocked_ = blocked;
+  const bool wasBlocked = std::exchange(snapshotBlocked_, blocked);
   if (blocked)
     return;
-  requestSnapshot();
+  // A discovery-complete heartbeat can arrive while the owner is still
+  // answering a kept read. Only a real unblock resumes a waiting read.
+  if (wasBlocked)
+    requestSnapshot();
   if (fastViews_ && !owner_.projectId().isEmpty())
     startReplica();
   // A view's read that took the page its edit's reply carried is no read on
