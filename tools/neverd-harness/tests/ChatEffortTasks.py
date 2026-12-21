@@ -377,3 +377,330 @@ SELECTIVE_HOLDOUT = (
 SELECTIVE_TASKS = TRIAL_TASKS + tuple(
     Task(k, (Turn(q, a),)) for k, q, a in SELECTIVE_HOLDOUT
 )
+
+# Separate evaluation suite for the blind two-method study. Never append
+# these to SELECTIVE_TASKS: that older suite alone supplies calibration.
+CROSS_TEXT = (
+    (
+        "shell",
+        "How many integer points (x,y) satisfy 12 <= x*x + y*y <= 52 and "
+        "x+y leaves remainder 1 modulo 3? Return only the count.",
+        "44",
+    ),
+    (
+        "frames",
+        "在格纸上选矩形 [a,b]×[c,d]，端点为整数，0≤a<b≤7，0≤c<d≤5。"
+        "点 (3,2) 必须严格在内部，面积 (b-a)*(d-c) 为 4 的倍数且不是正方形。"
+        "共有多少个不同的矩形？只输出整数。",
+        "32",
+    ),
+    (
+        "tune",
+        "A tune has exactly five pitches, each from 1 to 5. Neighboring pitches "
+        "differ and at least one adjacent absolute difference is 3. How many "
+        "ordered tunes have pitch sum 14? Answer with the integer only.",
+        "114",
+    ),
+    (
+        "lamps",
+        "三盏灯 ABC 初始全灭。七个开关分别翻转 A、AB、B、AC、BC、ABC、C，"
+        "费用依次为 4、6、1、3、2、7、5。选至少两个、至多五个开关各按一次，"
+        "费用总和不超过 14，最后只有 A 和 C 亮。共有多少种开关集合？只输出整数。",
+        "8",
+    ),
+    (
+        "mosaic",
+        "How many ordered strips of tiles have lengths that sum to exactly 12? "
+        "Use only lengths 1, 2 and 3, at least one of each. Two length-3 tiles cannot "
+        "touch. Equal lengths are indistinguishable. Just the integer.",
+        "547",
+    ),
+    (
+        "sails",
+        "三角形帆的整数边长 2≤a≤b≤c≤18，且 24≤a+b+c≤33。"
+        "共有多少种非退化钝角三角形帆？全等只算一次，只输出整数。",
+        "100",
+    ),
+    (
+        "scales",
+        "Weights 1 through 6 can each go left, right or stay unused. Exactly two "
+        "are unused. How many placements have absolute difference between pan "
+        "totals exactly 3? Left and right are labeled. Integer only.",
+        "18",
+    ),
+    (
+        "markets",
+        "有多少对有序整数 (x,y) 满足 1≤x≤15、1≤y≤12、x≠y 且 "
+        "x*y+x+2*y 为 5 的倍数？只输出整数。",
+        "25",
+    ),
+    (
+        "pendant",
+        "How many circular necklaces have exactly three red beads and exactly "
+        "six green beads with no adjacent reds? Rotations are identical; mirrors "
+        "are distinct unless a rotation matches. Return only the integer.",
+        "4",
+    ),
+    (
+        "arches",
+        "How many balanced parenthesis strings of exactly six pairs reach "
+        "nesting depth exactly three but never exceed it? Just the integer.",
+        "57",
+    ),
+    (
+        "galleries",
+        "五件不同的展品放入三个有编号的展厅，每厅至少一件且至多两件。"
+        "不考虑厅内顺序，共有多少种分配方法？只输出整数。",
+        "90",
+    ),
+    (
+        "switchyard",
+        "Directed edges by outgoing destinations: P:ABC, A:BD, B:CD, C:DE, "
+        "D:EF, E:FT, F:T, T:none. How many paths from P to T use at least "
+        "four and at most five edges? Output the integer only.",
+        "17",
+    ),
+    (
+        "chain",
+        "Optimize parenthesization of a matrix chain with dimensions "
+        "8×3, 3×9, 9×4, 4×7, 7×2 in that order. Use ordinary dense matrix "
+        "multiplication. Return only the minimum number of scalar multiplications.",
+        "230",
+    ),
+    (
+        "radios",
+        "优化四个电台的频段分配，每台一个频段，四个频段各用一次。各台在频段 "
+        "1 到 4 的收益为 [[8,6,1,9],[5,8,7,2],[6,3,9,5],[7,4,2,8]]。"
+        "第一台和第四台的频段编号之差的绝对值至少为二。只输出最大总收益。",
+        "33",
+    ),
+    (
+        "splices",
+        "Optimize the cost of joining cables of length 2,3,4,7,9,13 into "
+        "one. Each splice replaces any two pieces with one of their combined "
+        "length and costs that length. Return only the minimum total cost.",
+        "90",
+    ),
+    (
+        "mutate",
+        "只输出下面代码打印的整数。\n```python\na=[4,1,8,2,6]\n"
+        "for i in [1,3,0,2,4,1,0]:\n    a[i]=(a[i-1]+2*a[(i+1)%5])%13\n"
+        "print(sum((i+1)*v for i,v in enumerate(a)))\n```",
+        "114",
+    ),
+    (
+        "rotate",
+        "What integer is printed? Integer only.\n```python\n"
+        "a=list(range(1,10))\nb=[]\nwhile a:\n    for _ in range(2):\n"
+        "        a.append(a.pop(0))\n    b.append(a.pop(0))\nprint(sum(b[::2]))\n```",
+        "23",
+    ),
+    (
+        "museum",
+        "A 31-day month starts on Thursday. A museum closes on Tuesdays, Sundays "
+        "and the 23rd. On how many days does it open? Just the integer.",
+        "22",
+    ),
+    (
+        "tempo",
+        "乐曲先演奏 48 小节三四拍，每分钟 96 个四分音符，休止 7 秒，再演奏 "
+        "24 小节五四拍，每分钟 120 个四分音符。全程多少秒？只输出整数。",
+        "157",
+    ),
+    (
+        "dictionary",
+        "List all distinct permutations of BANANA in ascending alphabetical "
+        "order, numbered from 1. Return only the rank of BANANA as an integer.",
+        "35",
+    ),
+    (
+        "zoom",
+        "An image of 1920 by 1080 is cropped to the largest centered square "
+        "and scaled to 40 percent of its side. How many pixels are in the "
+        "result? Return only the integer.",
+        "186624",
+    ),
+    (
+        "booklet",
+        "骑马订小册子有 68 页，按标准顺序拼版，每张纸正反面合计四页。"
+        "第 19 页所在的那张纸上最大的页码是多少？只输出整数。",
+        "50",
+    ),
+)
+
+CROSS_TASKS = tuple(Task(k, (Turn(q, a),)) for k, q, a in CROSS_TEXT) + (
+    Task(
+        "stencil",
+        (
+            Turn(
+                "Read stencil.txt with read_project_file. Follow its reference with the "
+                "same tool and output only the final five digits without spaces.",
+                "23014",
+                (
+                    (
+                        "stencil.txt",
+                        "Start with 30421. Apply the rule in perm.txt twice.",
+                    ),
+                    (
+                        "perm.txt",
+                        "In each pass copy old positions 3,5,4,2,1 in order, numbered from 1.",
+                    ),
+                ),
+            ),
+            Turn(
+                "Read fold.txt once with read_project_file. Transform the previous result "
+                "without rereading earlier files. Output only the five digits.",
+                "14230",
+                (
+                    (
+                        "fold.txt",
+                        "Move the final two digits to the front in their original order.",
+                    ),
+                ),
+            ),
+        ),
+    ),
+    Task(
+        "screening",
+        (
+            Turn(
+                "用 read_project_file 从影展.txt 开始，依次读取引用的文件。"
+                "只输出放映结束的 24 小时时刻 HH:MM。",
+                "21:14",
+                (
+                    (
+                        "影展.txt",
+                        "18:37 开始，先看 52 分钟短片。片间活动见 foyer.txt。",
+                    ),
+                    (
+                        "foyer.txt",
+                        "活动持续 17 分钟，随后立即放正片，时长见 feature.txt。",
+                    ),
+                    ("feature.txt", "正片 88 分钟，已含片尾字幕。"),
+                ),
+            ),
+            Turn(
+                "用 read_project_file 仅读取延长.txt，据此调整上次的结束时间，"
+                "不要重读旧文件。只输出新的 HH:MM。",
+                "21:23",
+                (("延长.txt", "活动延长 12 分钟，正片剪短 3 分钟。"),),
+            ),
+        ),
+    ),
+    Task(
+        "fractal",
+        (
+            Turn(
+                "Use read_project_file to read seed.txt and the file it names. Return "
+                "only the number of B symbols after the specified number of passes.",
+                "76",
+                (
+                    (
+                        "seed.txt",
+                        "Begin with AB. Apply rules from rewrite.txt five times.",
+                    ),
+                    (
+                        "rewrite.txt",
+                        "In each simultaneous pass replace A by ABA and B by AA.",
+                    ),
+                ),
+            ),
+        ),
+    ),
+    Task(
+        "palette",
+        (
+            Turn(
+                "Read votes.txt with read_project_file and follow its link. Output "
+                "only the winning color's uppercase letter.",
+                "G",
+                (
+                    (
+                        "votes.txt",
+                        "Rankings by bloc: 4 RGB, 3 GBR, 2 BGR. Scoring in points.txt.",
+                    ),
+                    (
+                        "points.txt",
+                        "Each voter gives 3 points to first, 2 to second, 0 to last.",
+                    ),
+                ),
+            ),
+        ),
+    ),
+    Task(
+        "circuit",
+        (
+            Turn(
+                "先用 read_project_file 读线路.txt，再逐一读取它指向的文件。"
+                "只输出到达的终点字母。",
+                "C",
+                (
+                    ("线路.txt", "从 A 出发，路线在 trail.txt。"),
+                    (
+                        "trail.txt",
+                        "依次向右、左、右、右。查 routes.txt 确定每一步的去向。",
+                    ),
+                    ("routes.txt", "各站的左右出口依次为 A:BC, B:DA, C:BD, D:AC。"),
+                ),
+            ),
+        ),
+    ),
+    Task(
+        "press",
+        (
+            Turn(
+                "With read_project_file read press.txt and its reference. Return "
+                "only the number of full sheets required, as an integer.",
+                "38",
+                (
+                    (
+                        "press.txt",
+                        "Print 410 labels, 12 per sheet. Waste rule in feed.txt.",
+                    ),
+                    (
+                        "feed.txt",
+                        "Two sheets are discarded on setup, then every 20th sheet fed "
+                        "after setup is unusable. No other losses.",
+                    ),
+                ),
+            ),
+        ),
+    ),
+    Task(
+        "chimes",
+        (
+            Turn(
+                "Read bells.txt using read_project_file. Follow its link and give "
+                "only the number of simultaneous chimes in the stated window.",
+                "3",
+                (
+                    (
+                        "bells.txt",
+                        "First bell every 12 minutes from minute 2. Read echo.txt.",
+                    ),
+                    (
+                        "echo.txt",
+                        "Second every 18 minutes from minute 8. Include minutes 0 through 100.",
+                    ),
+                ),
+            ),
+        ),
+    ),
+    Task(
+        "screen",
+        (
+            Turn(
+                "用 read_project_file 依次读取幕布.txt 及它引用的文件。"
+                "求可见区域面积，只输出平方厘米数。",
+                "8316",
+                (
+                    (
+                        "幕布.txt",
+                        "幕布宽 120 厘米，高 90 厘米，遮挡规则见 border.txt。",
+                    ),
+                    ("border.txt", "左右各遮 6 厘米，上遮 8 厘米、下遮 5 厘米。"),
+                ),
+            ),
+        ),
+    ),
+)

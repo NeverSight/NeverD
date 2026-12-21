@@ -60,6 +60,10 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 
 **Four rounds on `morph-dsv41flash-1214`: keep hybrid Auto.** The forecast admitted 12 of 40 candidates. Of 256 attempts, two pairs had incomplete accounting. Across 126 complete pairs, both policies passed 120 strict checks. Forecasting reduced overall P90 by 19.82% and total tokens by 10.09%. One admitted answer matched a repeatable but wrong calculation. P90 rose in round three and token use rose in round four.
 
+**Blind cross-check (off by default).** Add [`--cross-check-calculation`](../tools/neverd-harness/README.md#blind-calculation-cross-check) to the forecast study. On admitted tasks the same model first counts valid cases, then starts again with only the original question and counts exclusions from a larger finite set. The runtime subtracts the exclusions and shows both methods to the model for a final answer without tools. Agreement can still be wrong: the study checks the answer against an independent reference. All 32 evaluation turns are separate from calibration.
+
+**Four rounds on `morph-dsv41flash-1214`: keep hybrid Auto.** Over 256 attempts, correct answers fell from 120/128 to 119/128. Three baseline turns had unexpected request counts and two experimental turns returned no answer. Across the 123 complete pairs, strict passes fell from 117 to 110. P90 fell 7.42%, but token use rose 7.49%. Of the 27 complete pairs selected for verification, 24 produced two usable results. The extra input cost exceeded the output savings.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Tool sharing is not project sharing
